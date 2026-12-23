@@ -325,6 +325,28 @@ const PERSISTENCE_SCHEMA = JSON.parse(
   ),
 ) as Readonly<Record<string, readonly string[]>>;
 
+// The password and capabilities of a run reach it only through its environment, which no shell or
+// child inherits. No file Keiko writes for the run may carry one.
+function expectNoRunSecretOnDisk(runRoot: string, env: Readonly<Record<string, string>>): void {
+  const secrets = [
+    "OPENCODE_SERVER_PASSWORD",
+    "KEIKO_MODEL_GATEWAY_CAPABILITY",
+    "KEIKO_TOOL_FACADE_CAPABILITY",
+  ].map((name) => env[name] ?? "");
+  for (const secret of secrets) expect(secret.length).toBeGreaterThanOrEqual(32);
+  const files = readdirSync(runRoot, { recursive: true, withFileTypes: true }).filter((entry) =>
+    entry.isFile(),
+  );
+  expect(files.length).toBeGreaterThan(1);
+  for (const file of files) {
+    const content = readFileSync(join(file.parentPath, file.name), "utf8");
+    expect(
+      secrets.filter((secret) => content.includes(secret)),
+      file.name,
+    ).toEqual([]);
+  }
+}
+
 function materializedV2PluginPaths(runRoot: string): readonly string[] {
   return Object.keys(createGeneratedOpenCodeV2Plugins()).map((name) =>
     join(runRoot, "config", "opencode", "plugins", `${name}.ts`),
@@ -5726,6 +5748,17 @@ describe("native policy asks on the tool bridge (#3897 review)", () => {
           mcp: { servers: Readonly<Record<string, unknown>> };
         };
         const sandboxed = toolIsolation === "sandbox";
+        // The run keeps the configuration it started with, and Git records Undo in a deep directory.
+        expect(fixture.preparation.env).toMatchObject({
+          OPENCODE_DISABLE_FILEWATCHER: "true",
+          GIT_CONFIG_COUNT: "1",
+          GIT_CONFIG_KEY_0: "core.longpaths",
+          GIT_CONFIG_VALUE_0: "true",
+        });
+        expectNoRunSecretOnDisk(
+          join(fixture.stateBaseRoot, FIXTURE_RUN_ID),
+          fixture.preparation.env,
+        );
         expect(Object.keys(mcp.servers)).toEqual(sandboxed ? [] : ["docs"]);
         const lines = activityLog.events;
         expect(

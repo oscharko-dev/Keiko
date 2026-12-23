@@ -421,6 +421,21 @@ export function buildOpenCodeLaunchProfile(
   };
 }
 
+/**
+ * A run with an isolation is a Windows run. It keeps the configuration it started with, so an
+ * AGENTS.md changed during the run is read at the next one. Its state directory is deep, and the
+ * runtime's Undo record is a Git directory below it: without long paths Git cannot create that
+ * directory (260 characters), the turn is not recorded, and no Undo is offered.
+ */
+function windowsRunEnvironment(): Readonly<Record<string, string>> {
+  return {
+    OPENCODE_DISABLE_FILEWATCHER: "true",
+    GIT_CONFIG_COUNT: "1",
+    GIT_CONFIG_KEY_0: "core.longpaths",
+    GIT_CONFIG_VALUE_0: "true",
+  };
+}
+
 /** The child environment: private state roots, the server-owned binding and the run's password. */
 function launchEnvironment(
   input: OpenCodeLaunchProfileInput,
@@ -463,6 +478,7 @@ function launchEnvironment(
       ? { OPENCODE_CONFIG_CONTENT: JSON.stringify(nativeServerOwnedBinding(configValue)) }
       : {}),
     ...packageManagerEnvironment(input, formatter),
+    ...(input.toolIsolation === undefined ? {} : windowsRunEnvironment()),
     // Keeps OpenCode's hosted free models out of the catalog (proven on the original executable);
     // the provider policy above refuses them too. The model catalog is never fetched from
     // models.dev: the one model is the gateway's, and a firewalled customer has no route there.

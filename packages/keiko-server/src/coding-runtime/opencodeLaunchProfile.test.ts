@@ -382,6 +382,13 @@ describe("OpenCode launch profile", () => {
         expect(record(JSON.parse(launched.config)).policies, toolProfile).toEqual(expected);
         expect(launched.env.OPENCODE_DISABLE_FREE_MODELS, toolProfile).toBe("1");
         expect(launched.env.OPENCODE_DISABLE_MODELS_FETCH, toolProfile).toBe("1");
+        // Only a Windows run has an isolation; macOS keeps following an AGENTS.md of the run.
+        expect(launched.env.GIT_CONFIG_COUNT, toolProfile).toBeUndefined();
+        expect(launched.env.OPENCODE_DISABLE_FILEWATCHER, toolProfile).toBeUndefined();
+        // A command line is readable by any program of the account, so the password is never on it.
+        expect(launched.args.join(" "), toolProfile).not.toContain(
+          launched.env.OPENCODE_SERVER_PASSWORD,
+        );
         expect(launched.env.OPENCODE_DISABLE_CLAUDE_CODE, toolProfile).toBe("1");
         expect(launched.env.OPENCODE_DISABLE_CLAUDE_CODE_PROMPT, toolProfile).toBe("1");
         // zsh here-documents go to TMPPREFIX, never the shared /tmp (#4546).
