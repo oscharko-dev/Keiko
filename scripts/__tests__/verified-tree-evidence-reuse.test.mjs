@@ -704,12 +704,14 @@ describe("acceptMergedPullCandidate", () => {
     merged_at: "2026-09-20T07:16:40Z",
     merge_commit_sha: SHA,
     head: { sha: "ff5c58ea61685b4de7b9546c8ae7fe48fa75c77d" },
+    base: { ref: "dev" },
   });
 
   it("accepts the pull request this commit is the squash of", () => {
     expect(acceptMergedPullCandidate(valid, SHA)).toEqual({
       number: 3561,
       headSha: "ff5c58ea61685b4de7b9546c8ae7fe48fa75c77d",
+      base: "dev",
     });
   });
 
@@ -737,6 +739,8 @@ describe("acceptMergedPullCandidate", () => {
     ["the head sha is missing", { ...valid, head: {} }],
     ["the head is missing", { ...valid, head: undefined }],
     ["the head sha is empty", { ...valid, head: { sha: "" } }],
+    ["the base is missing", { ...valid, base: undefined }],
+    ["the base name is empty", { ...valid, base: { ref: "" } }],
   ])("refuses a candidate with no usable identity (%s)", (_d, candidate) => {
     expect(acceptMergedPullCandidate(candidate, SHA)).toBeNull();
   });

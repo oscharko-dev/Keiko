@@ -17,7 +17,9 @@
 //   * no merged pull request whose `merge_commit_sha` is exactly this commit -> no reuse
 //   * the pull-request head tree differs from this commit's tree by one byte -> no reuse
 //   * no `pull_request` CI run on that head -> no reuse
-//   * a job that did not run there, or did not conclude `success` -> THAT job runs here
+//   * that run measured another pull request or another base -> no reuse
+//   * a job that did not run there, or did not conclude `success` -> on a push to `dev` THAT job runs
+//     here, everywhere else no reuse
 //   * any API error, malformed payload, or unreadable field -> no reuse
 // The unit of reuse on a push to `dev` is one job, one matrix leg. A pull-request run that is not
 // green as a whole still proves every job that succeeded in it: on 2026-12-23 one leg of #4969 got
@@ -29,8 +31,10 @@
 // edit starts no such run (ADR-0178 D6).
 
 import { appendFile } from "node:fs/promises";
+import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 
+import { measuredPullRequest } from "./check-pull-request-base.mjs";
 import {
   FULL_CROSS_PLATFORM_EXCLUDE,
   HOTFIX_LANE_JOB_NAME,
@@ -89,7 +93,7 @@ const COVERAGE_SUITES = Object.freeze(["coverage-packages", "coverage-scripts", 
 
 const legsOf = (gate) => gate.legs ?? [{ name: gate.name }];
 
-/** Jobs whose verdict this run reuses. A candidate that skipped one of them is not evidence. */
+/** Jobs whose verdict a whole run lends. One that skipped any of them is not green as a whole. */
 export const REUSED_JOB_NAMES = Object.freeze(
   Object.values(REUSABLE_GATES).flatMap((gate) => legsOf(gate).map(({ name }) => name)),
 );
@@ -102,6 +106,7 @@ const API_ROOT = "https://api.github.com";
 const SHA = /^[0-9a-f]{40}$/u;
 
 /** @typedef {{ verified: false, reason: string }} NotVerified */
+/** @typedef {{ number: number, headSha: string, base: string }} MergedPull */
 /**
  * What a pull-request run proved. `gates` are the workflow keys of the jobs that need not run,
  * `legs` the single proven legs of a matrix that is not proven as a whole, `unproven` the job names
@@ -123,24 +128,48 @@ export function requireEnv(name) {
   return value.trim();
 }
 
+/** Milliseconds before the second and the third read. */
+const READ_AGAIN_AFTER = Object.freeze([2000, 5000]);
+const READ_TIMEOUT_MS = 30_000;
+
+/** One read. A server error or a lost connection is no answer; every other status is one. */
+async function read(path, token) {
+  const response = await request(path, token).catch((error) => ({ ok: false, status: 0, error }));
+  const answered = response.ok || (response.status > 0 && response.status < 500);
+  return { response, answered };
+}
+
 /**
- * Call the GitHub REST API and parse the JSON body, failing closed on any non-2xx status.
+ * Call the GitHub REST API and parse the JSON body, failing closed on any non-2xx status. A read
+ * without an answer is repeated twice: one lost read would otherwise measure a proven tree again.
  * @param {string} path
  * @param {string} token
+ * @param {(milliseconds: number) => Promise<unknown>} [wait]
  * @returns {Promise<unknown>}
  */
-export async function api(path, token) {
-  const response = await globalThis.fetch(`${API_ROOT}${path}`, {
+export async function api(path, token, wait = delay) {
+  let { response, answered } = await read(path, token);
+  for (const milliseconds of READ_AGAIN_AFTER) {
+    if (answered) break;
+    await wait(milliseconds);
+    ({ response, answered } = await read(path, token));
+  }
+  if (response.error !== undefined) throw response.error;
+  if (!response.ok) {
+    throw new Error(`GitHub API ${response.status} for ${path}`);
+  }
+  return response.json();
+}
+
+function request(path, token) {
+  return globalThis.fetch(`${API_ROOT}${path}`, {
+    signal: globalThis.AbortSignal.timeout(READ_TIMEOUT_MS),
     headers: {
       accept: "application/vnd.github+json",
       authorization: `Bearer ${token}`,
       "x-github-api-version": "2022-11-28",
     },
   });
-  if (!response.ok) {
-    throw new Error(`GitHub API ${response.status} for ${path}`);
-  }
-  return response.json();
 }
 
 /**
@@ -165,7 +194,7 @@ export async function resolveTreeSha(repo, sha, token) {
  * @param {string} repo
  * @param {string} sha
  * @param {string} token
- * @returns {Promise<{ number: number, headSha: string } | null>}
+ * @returns {Promise<MergedPull | null>}
  */
 export async function resolveMergedPullRequest(repo, sha, token) {
   const pulls = await api(`/repos/${repo}/commits/${sha}/pulls?per_page=100`, token);
@@ -190,35 +219,65 @@ export async function resolveMergedPullRequest(repo, sha, token) {
  *     non-string field, letting an unmerged pull request satisfy it;
  *   * `merge_commit_sha` must be THIS commit — the endpoint also returns pull requests that merely
  *     CONTAIN the commit, whose green run would then stand in as evidence for a different tree;
- *   * `number` and `head.sha` must be usable, or there is nothing to look evidence up with.
+ *   * `number`, `head.sha` and `base.ref` must be usable, or there is nothing to look evidence up
+ *     with.
  * @param {unknown} pull
  * @param {string} sha
- * @returns {{ number: number, headSha: string } | null}
+ * @returns {MergedPull | null}
  */
 export function acceptMergedPullCandidate(pull, sha) {
   const candidate =
-    /** @type {{ number?: unknown, merged_at?: unknown, merge_commit_sha?: unknown, head?: { sha?: unknown } }} */ (
+    /** @type {{ number?: unknown, merged_at?: unknown, merge_commit_sha?: unknown, head?: { sha?: unknown }, base?: { ref?: unknown } }} */ (
       pull
     );
-  if (typeof candidate?.merged_at !== "string" || candidate.merged_at.length === 0) {
+  if (!isFilled(candidate?.merged_at)) {
     return null;
   }
-  if (typeof candidate.merge_commit_sha !== "string" || candidate.merge_commit_sha !== sha) {
+  if (candidate.merge_commit_sha !== sha) {
     return null;
   }
   const number = candidate.number;
   const headSha = candidate.head?.sha;
-  if (typeof number !== "number" || typeof headSha !== "string" || headSha.length === 0) {
+  const base = candidate.base?.ref;
+  if (typeof number !== "number" || !isFilled(headSha) || !isFilled(base)) {
     return null;
   }
-  return { number, headSha };
+  return { number, headSha, base };
 }
 
 /**
- * Find a completed, successful pull-request CI run on the given head that skipped none of the jobs
- * whose verdict would be reused.
+ * @param {unknown} value
+ * @returns {value is string}
+ */
+function isFilled(value) {
+  return typeof value === "string" && value.length > 0;
+}
+
+/**
+ * Whether a run measured this pull request on its head against the base it was merged into. A run
+ * measures the merge of head and base, so the same head against another base is another tree.
+ * @param {unknown} run
+ * @param {MergedPull} pull
+ * @returns {boolean}
+ */
+function measured(run, { number, headSha, base }) {
+  const { event, head_sha: sha } = /** @type {{ event?: unknown, head_sha?: unknown }} */ (
+    run ?? {}
+  );
+  const subject = measuredPullRequest(run);
+  return (
+    event === "pull_request" &&
+    sha === headSha &&
+    subject?.number === String(number) &&
+    subject.base === base
+  );
+}
+
+/**
+ * Find a completed, successful CI run of the merged pull request that skipped none of the jobs whose
+ * verdict would be reused.
  * @param {string} repo
- * @param {string} headSha
+ * @param {MergedPull} pull
  * @param {string} workflowFile
  * @param {string} token
  * @param {boolean} [separateDevCoverage] dev's coverage job independently requires complete artifacts
@@ -226,13 +285,13 @@ export function acceptMergedPullCandidate(pull, sha) {
  */
 export async function resolveGreenPullRequestRun(
   repo,
-  headSha,
+  pull,
   workflowFile,
   token,
   separateDevCoverage = false,
 ) {
   const runs = await api(
-    `/repos/${repo}/actions/workflows/${workflowFile}/runs?head_sha=${headSha}&event=pull_request&status=success&per_page=20`,
+    `/repos/${repo}/actions/workflows/${workflowFile}/runs?head_sha=${pull.headSha}&event=pull_request&status=success&per_page=20`,
     token,
   );
   const candidates = /** @type {{ workflow_runs?: unknown }} */ (runs).workflow_runs;
@@ -240,15 +299,12 @@ export async function resolveGreenPullRequestRun(
     return null;
   }
   for (const candidate of candidates) {
-    const run =
-      /** @type {{ id?: unknown, conclusion?: unknown, event?: unknown, head_sha?: unknown }} */ (
-        candidate
-      );
+    const run = /** @type {{ id?: unknown, conclusion?: unknown }} */ (candidate);
     if (typeof run.id !== "number" || run.conclusion !== "success") {
       continue;
     }
-    // Asked for in the query and checked again: a run of another event or head proves another tree.
-    if (run.event !== "pull_request" || run.head_sha !== headSha) {
+    // Event and head are asked for in the query and checked again.
+    if (!measured(candidate, pull)) {
       continue;
     }
     if (await candidateProvedEveryReusedJob(repo, run.id, token, separateDevCoverage)) {
@@ -354,8 +410,10 @@ async function runRecordedArtifact(repo, runId, name, token) {
   );
 }
 
-const JOBS_PER_PAGE = 100;
-const MAX_JOB_PAGES = 10;
+// GitHub gives up on a read after ten seconds. A page of 100 jobs of #4969's three attempts took ten
+// and failed in two of seven reads (2026-12-23); a page of 30 takes one and a half.
+const JOBS_PER_PAGE = 30;
+const MAX_JOB_PAGES = 30;
 
 /** Whether `job` replaces what is known about its name: a later attempt, or a worse result of one. */
 function supersedes(job, known) {
@@ -364,8 +422,8 @@ function supersedes(job, known) {
 }
 
 /**
- * The newest result of every job of a run, over all its attempts. A job that runs again right now
- * has no conclusion yet and therefore proves nothing, whatever its earlier attempt said.
+ * The newest result of every job of a run, over all its attempts. A job listed again without a
+ * conclusion proves nothing, whatever its earlier attempt said.
  * @param {string} repo
  * @param {number} runId
  * @param {string} token
@@ -394,8 +452,14 @@ export async function newestConclusions(repo, runId, token) {
   throw new Error(`run ${runId} has more jobs than this resolver reads`);
 }
 
+/**
+ * An attempt that ended before GitHub expanded the matrix lists the job once under its raw name
+ * (`… (${{ matrix.os }})`). No later attempt ever replaces that entry, and it is no leg.
+ */
 function crossPlatformProven(conclusions) {
-  const ran = [...conclusions].filter(([name]) => name.startsWith(CROSS_PLATFORM.prefix));
+  const ran = [...conclusions].filter(
+    ([name]) => name.startsWith(CROSS_PLATFORM.prefix) && !name.includes("${{"),
+  );
   return ran.length > 0 && ran.every(([, conclusion]) => conclusion === "success");
 }
 
@@ -416,9 +480,12 @@ export function proofOf(conclusions) {
       proof.gates.push(key);
       return;
     }
-    const done = legs.filter((leg) => proven(leg));
+    // A gate that is not proven although all its known legs are failed in one this table does not
+    // know. All of them run then: a matrix without a single leg is no job at all.
+    const known = legs.filter(proven);
+    const done = known.length === legs.length ? [] : known;
     if (done.length > 0) proof.legs[key] = done.map(({ leg }) => leg);
-    proof.unproven.push(...legs.filter((leg) => !proven(leg)).map(({ name }) => name));
+    proof.unproven.push(...legs.filter((leg) => !done.includes(leg)).map(({ name }) => name));
   };
   for (const [key, gate] of Object.entries(REUSABLE_GATES)) {
     const legs = legsOf(gate);
@@ -434,24 +501,24 @@ function completeProof() {
 }
 
 /**
- * What the newest pull-request run on the head proved when none is green as a whole. Only the newest
- * run counts, so an older success never outvotes a newer failure.
+ * What the newest run of the merged pull request proved when none is green as a whole. Only the
+ * newest run counts, so an older success never outvotes a newer failure.
  * @param {string} repo
- * @param {string} headSha
+ * @param {MergedPull} pull
  * @param {string} workflowFile
  * @param {string} token
  * @returns {Promise<{ runId: number, lane: "full" | "hotfix", proof: Proof } | null>}
  */
-export async function resolvePartialPullRequestRun(repo, headSha, workflowFile, token) {
+export async function resolvePartialPullRequestRun(repo, pull, workflowFile, token) {
   const { workflow_runs: runs } = /** @type {{ workflow_runs?: unknown }} */ (
     await api(
-      `/repos/${repo}/actions/workflows/${workflowFile}/runs?head_sha=${headSha}&event=pull_request&per_page=100`,
+      `/repos/${repo}/actions/workflows/${workflowFile}/runs?head_sha=${pull.headSha}&event=pull_request&per_page=100`,
       token,
     )
   );
   if (!Array.isArray(runs)) return null;
   const runId = runs
-    .filter((run) => run?.event === "pull_request" && run.head_sha === headSha)
+    .filter((run) => measured(run, pull))
     .map(({ id }) => id)
     .filter(Number.isSafeInteger)
     .reduce((newest, id) => Math.max(newest, id), 0);
@@ -496,7 +563,7 @@ export async function resolveEvidence() {
 /**
  * The verdict once the trees matched: the green pull-request run that proved them, and its lane.
  * @param {string} repo
- * @param {{ number: number, headSha: string }} pull
+ * @param {MergedPull} pull
  * @param {string} workflowFile
  * @param {string} token
  * @param {boolean} separateDevCoverage
@@ -506,7 +573,7 @@ export async function resolveEvidence() {
 async function provenIntegration(repo, pull, workflowFile, token, separateDevCoverage, treeSha) {
   const green = await resolveGreenPullRequestRun(
     repo,
-    pull.headSha,
+    pull,
     workflowFile,
     token,
     separateDevCoverage,
@@ -518,7 +585,7 @@ async function provenIntegration(repo, pull, workflowFile, token, separateDevCov
   }
   // Only `dev` runs the coverage chain from files, so only there can single jobs be left out.
   const partial = separateDevCoverage
-    ? await resolvePartialPullRequestRun(repo, pull.headSha, workflowFile, token)
+    ? await resolvePartialPullRequestRun(repo, pull, workflowFile, token)
     : null;
   if (partial === null) {
     return {
