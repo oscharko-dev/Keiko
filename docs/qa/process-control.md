@@ -202,7 +202,14 @@ A control that stops working must not look like a calm process:
 
 ### The lock on proof reuse
 
-No local proof replaces a GitHub check yet. This is the contract for the change that introduces it:
+One leg stands outside this lock, because the owner decided that the arm64 Mac jobs run on the
+project's own Mac: a signed proof from that Mac answers `Portable secure-read smoke (macos-arm64)`
+([local-ci.md](local-ci.md)). Nothing compares the two automatically yet, so the operator does: if a
+Mac proof and a GitHub run of the same tree ever disagree, the operator sets `KEIKO_MAC_PROOF=off`
+and uses "Re-run all jobs", and the Mac proof stops counting.
+
+No other local proof replaces a GitHub check yet. This is the contract for the change that introduces
+one:
 a proof from a developer machine counts only while the job `Local proofs may count` ended `success`
 in the newest `process-control.yml` run on `dev` that finished without being skipped, and the job
 `Measure the delivery process` of that run finished at most 36 hours ago. Its verifier reads that
