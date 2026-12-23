@@ -50,7 +50,8 @@ port and the same browser profile, for the old and for the new version alike.
 | `damage/<kind>` | restore the snapshot, plant one damage, new: verify (the negative control, below)        |
 | `unclean`       | a second sandbox: old: seed, killed; new: verify, clean stop                             |
 
-The lab starts `keiko ui` itself with `--experimental-sqlite`, so the process it stops is the server.
+The lab starts `keiko ui` itself with `--experimental-sqlite`, so the process it stops is the
+server.
 A clean stop writes the pid-bound `ui.shutdown` request that `keiko stop` writes; an unclean stop
 kills the process tree. Both stops wait until the process is gone and its port is free, and fail the
 run otherwise.
@@ -84,8 +85,8 @@ tool) from the new start up to the lab's own reactivation, or to the end of its 
 none; any such check loses `model-connection` with the reason `model-asked-again`. A model that is
 no longer active is activated again, as a person would, and the check records
 `recovery: activated-again` (or `recovery: failed` when that does not work either). That is a
-repair: the check stays `lost`, and the later checks of the
-same start run with the repaired model, so they say nothing about the activation itself.
+repair: the check stays `lost`, and the later checks of the same start run with the repaired model,
+so they say nothing about the activation itself.
 
 ### The negative control
 
@@ -137,12 +138,14 @@ threw and every lost check, `verify-<start>-<check>.png`, the page when a check 
 - Every Keiko and git process gets a fresh home, data, temp and browser profile folder inside the
   sandbox, an environment built from scratch (only system variables such as `PATH` pass through)
   and `KEIKO_OS_KEYCHAIN=off`. Chromium (through Playwright) and the PowerShell that copies access
-  lists on Windows inherit the lab process's environment; neither is given a Keiko folder.
+  lists on Windows inherit the lab process's environment; neither is given a Keiko folder. So does
+  the install step (`prepare-artifact.mjs`): its npm reads your own npm configuration, and it is
+  the only step that reaches the network.
 - Outbound traffic goes to a closed proxy that refuses and counts every attempt. Chromium uses that
   proxy for everything that leaves loopback, so requests of a service worker or a WebSocket meet it
   too; in addition the page's own requests pass a filter that lets only loopback, `data:` and
-  `blob:` through. The model is the e2e model mock behind a small
-  front that adds the model list and the tool-calling probe the gateway setup needs.
+  `blob:` through. The model is the e2e model mock behind a small front that adds the model list
+  and the tool-calling probe the gateway setup needs.
 - The operating system's file dialog is answered with the lab's own files, as the e2e suites do;
   everything after the pick is the product's own path.
 - The lab lists the person's own Keiko folders (the standard places and any absolute
@@ -168,8 +171,9 @@ Every adapter uses the workspace driver `adapters/workspace-ui.mjs` and the stor
 request. `v1.5-unpaired` also reads the model connection from 1.5.15's single gateway card
 (`adapters/model-card-ui.mjs`). Each replacement gives the same record as the newer window, so an
 item seeded in the older interface is read in the newer one. Only `v1.7` verifies, so only it can
-be `--to`; the older adapters seed and read the expected records. A range whose interface or stores differ gets its own adapter that overrides only what
-changed, and names every function it lacks in `missing`, with the reason.
+be `--to`; the older adapters seed and read the expected records. A range whose interface or
+stores differ gets its own adapter that overrides only what changed, and names every function it
+lacks in `missing`, with the reason.
 
 ## Known limits
 

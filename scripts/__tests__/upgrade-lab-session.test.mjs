@@ -465,7 +465,15 @@ describe("prepare", () => {
       const { label } = parseTarget(file);
       expect(() => sandboxLayout(tempRoot(), `${label}-unclean`)).not.toThrow();
     }
-    for (const value of ["", "latest", "1.7", "../x", undefined])
+    for (const value of [
+      "",
+      "latest",
+      "1.7",
+      "../x",
+      undefined,
+      "1.8.0-RC.1",
+      `1.8.0-${"a".repeat(60)}`,
+    ])
       expect(() => parseTarget(value)).toThrow(BenchError);
   });
 

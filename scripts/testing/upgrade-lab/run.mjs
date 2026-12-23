@@ -6,7 +6,7 @@
 //
 // Exit 0: every item kept. Exit 1: an item was lost (listed in result.json and summary.md).
 // Exit 2: the bench itself failed, or its negative control did not prove it; the run does not count.
-import { writeFileSync } from "node:fs";
+import { appendFileSync, writeFileSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
 import { inspect } from "node:util";
 import { setTimeout as delay } from "node:timers/promises";
@@ -210,6 +210,24 @@ function writeResult(out, { checks, body, failure }) {
   });
 }
 
+/**
+ * Stops the services and kills any Keiko server still running. A server the scenarios did not stop
+ * means a stop failed somewhere: it is killed, written to `bench-error.log` and fails the run.
+ */
+async function stopEverything(services, out) {
+  running.services = undefined;
+  const left = killLiveServers();
+  await services.mock?.stop();
+  await services.proxy?.close();
+  if (left === 0) return undefined;
+  const error = new BenchError(
+    "process-left",
+    `${String(left)} Keiko server(s) still ran after the run`,
+  );
+  appendFileSync(join(out, "bench-error.log"), `${error.message}; killed\n`);
+  return error;
+}
+
 /** The whole run; returns the exit code. A person's error text goes to `bench-error.log`, not into the result. */
 export async function main(argv, { log = (line) => process.stdout.write(`${line}\n`) } = {}) {
   const startedAt = Date.now();
@@ -239,9 +257,7 @@ export async function main(argv, { log = (line) => process.stdout.write(`${line}
     failure = error;
     writeFileSync(join(out, "bench-error.log"), `${inspect(error, { depth: 6 })}\n`);
   } finally {
-    running.services = undefined;
-    await services.mock?.stop();
-    await services.proxy?.close();
+    failure ??= await stopEverything(services, out);
   }
   const realAfter = listingDigest(realFolders);
   const body = resultBody({ ...run, options, realBefore, realAfter, services, startedAt });

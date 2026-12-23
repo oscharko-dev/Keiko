@@ -105,6 +105,19 @@ function applicable(adapter, check) {
   return adapter.missing[check] === undefined;
 }
 
+/**
+ * The browser keeps these settings itself: a reload proves the old version stored them, so a value
+ * it never stored is a failed seed, not a loss of the new version.
+ */
+async function seedBrowserSettings(ui, page) {
+  const seeded = await ui.seedBrowserSettings(page, { gridSteps: SEED.gridSteps });
+  await ui.reloadWorkspace(page);
+  const stored = await ui.readBrowserSettings(page);
+  if (stored?.theme !== seeded?.theme || stored?.grid !== seeded?.grid) {
+    throw new BenchError("seed", "the old version did not keep its browser settings over a reload");
+  }
+}
+
 /** Creates every item the old version has, through its interface. */
 export async function seedThroughUi({ page, adapter, mockBaseUrl, fixtures }) {
   const { ui } = adapter;
@@ -114,8 +127,7 @@ export async function seedThroughUi({ page, adapter, mockBaseUrl, fixtures }) {
   if (applicable(adapter, "settings-server")) {
     await ui.seedServerSettings(page, { fontSize: SEED.fontSize, tabSize: SEED.tabSize });
   }
-  if (applicable(adapter, "settings-browser"))
-    await ui.seedBrowserSettings(page, { gridSteps: SEED.gridSteps });
+  if (applicable(adapter, "settings-browser")) await seedBrowserSettings(ui, page);
   // The chat is created before the repository is added, so it belongs to the start folder's project
   // and the repository's damage cannot reach it.
   if (applicable(adapter, "chat")) {

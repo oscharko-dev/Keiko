@@ -62,10 +62,13 @@ export function unreadableFailure(sections) {
   );
 }
 
-/** The losses a person must look at: version, scenario, check and the part that failed. */
+/**
+ * The losses a person must look at: version, scenario, check and the part that failed. A check the
+ * lab could not read proves no loss and is left out; it voids the run instead (exit 2).
+ */
 export function realLosses(sections) {
   return flatChecks(sections)
-    .filter((check) => check.status === "lost")
+    .filter((check) => check.status === "lost" && check.part !== "unreadable")
     .map((check) => ({
       check: check.id,
       part: check.part,
@@ -77,9 +80,10 @@ function tableRows(sections) {
   const rows = [];
   for (const section of sections) {
     for (const [scenario, checks] of Object.entries(section.scenarios)) {
-      const cells = checks.map((check) =>
-        check.status === "lost" ? `lost (${check.part})` : check.status,
-      );
+      const cells = checks.map((check) => {
+        if (check.part === "unreadable") return "unreadable";
+        return check.status === "lost" ? `lost (${check.part})` : check.status;
+      });
       rows.push(`| ${section.from} | ${scenario} | ${cells.join(" | ")} |`);
     }
   }

@@ -321,6 +321,8 @@ describe("seed", () => {
       "closeAllWindows",
       "seedServerSettings",
       "seedBrowserSettings",
+      "reloadWorkspace",
+      "readBrowserSettings",
       "seedChat",
       "seedRepository",
       "seedPod",
@@ -342,6 +344,26 @@ describe("seed", () => {
       fixtures: {},
     });
     expect(calls).toEqual(["setupGateway", "waitForWorkspace", "closeAllWindows"]);
+  });
+
+  it("fails the seed when the browser settings do not survive a reload in the old version", async () => {
+    const calls = [];
+    const ui = new Proxy(
+      {
+        seedBrowserSettings: async () => ({ theme: "light", grid: "40" }),
+        readBrowserSettings: async () => ({ theme: "light", grid: "24" }),
+      },
+      { get: (target, name) => target[name] ?? (async () => calls.push(name)) },
+    );
+    await expect(
+      seedThroughUi({
+        page: {},
+        adapter: { ui, missing: { chat: "x", repository: "x", "knowledge-pod": "x" } },
+        mockBaseUrl: "",
+        fixtures: {},
+      }),
+    ).rejects.toMatchObject({ reason: "seed" });
+    expect(calls).toContain("reloadWorkspace");
   });
 
   it("reads the expected record of every applicable item", async () => {

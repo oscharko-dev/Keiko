@@ -250,6 +250,19 @@ describe("result", () => {
       },
     });
     expect(realLosses([reason])[0].reason).toBe("model-asked-again");
+    // A check the lab could not read is no loss: it voids the run and shows as unreadable.
+    const unreadable = section({ scenarios: { clean: [lost("chat", "unreadable")] } });
+    expect(realLosses([unreadable])).toEqual([]);
+    const text = renderSummary({
+      to: { label: "checkout", productVersion: "1.7.2" },
+      exitCode: 2,
+      benchFailure: { reason: "unreadable" },
+      verdictDigest: "abc",
+      startVersions: [unreadable],
+      losses: [],
+    });
+    expect(text).toContain("| 1.6.0 | clean | unreadable |");
+    expect(text).not.toContain("lost (unreadable)");
   });
 
   it("fails the run when a negative control is wrong, unproven or did not run", () => {

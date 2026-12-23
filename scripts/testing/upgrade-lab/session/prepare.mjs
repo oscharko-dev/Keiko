@@ -7,6 +7,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { BenchError } from "./bench-error.mjs";
+import { assertLabel } from "./sandbox.mjs";
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "..");
 const PREPARE_ARTIFACT_SCRIPT = join(
@@ -43,7 +44,16 @@ export function parseTarget(value) {
   if (typeof value !== "string" || value === "")
     throw new BenchError("usage", "a version is empty");
   if (value === "checkout") return { from: "checkout", source: undefined, label: "checkout" };
-  if (VERSION_PATTERN.test(value)) return { from: "npm", source: value, label: value };
+  if (VERSION_PATTERN.test(value)) {
+    // The version names its sandboxes too: a tag a sandbox label cannot carry is refused up front,
+    // before a long install.
+    try {
+      assertLabel(`${value}-unclean`);
+    } catch {
+      throw new BenchError("usage", "a version must be lower case and at most 56 characters");
+    }
+    return { from: "npm", source: value, label: value };
+  }
   if (value.toLowerCase().endsWith(".tgz")) {
     const source = resolve(value);
     return { from: "tarball", source, label: tarballLabel(source) };

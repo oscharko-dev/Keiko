@@ -13,19 +13,24 @@ export async function readModelConnection(page) {
   await gateway.waitFor({ timeout: WINDOW_TIMEOUT_MS });
   // The card lists its models after it loads; its gateway line then reads connected or not.
   const model = await appears(settings.getByText(CHAT_MODEL, { exact: false }).first());
-  const connected = (await settings.getByText(/^Gateway connected$/u).count()) > 0;
+  // Each part of the card follows its own check, so each is waited for, not counted once.
   const record = model
     ? {
-        connected,
+        connected: await appears(settings.getByText(/^Gateway connected$/u).first()),
         model: CHAT_MODEL,
         // The embedding model's status reads "Available for embeddings": only the chat model's
         // eligibility can read "Activated", and only its capabilities can read "tools yes".
-        active:
-          (await settings.getByRole("status", { name: "Model eligibility: Activated" }).count()) >
-          0,
-        tools: (await settings.getByText(/^tools yes\b/u).count()) > 0,
+        active: await appears(
+          settings.getByRole("status", { name: "Model eligibility: Activated" }).first(),
+        ),
+        tools: await appears(settings.getByText(/^tools yes\b/u).first()),
       }
-    : { connected, model: undefined, active: false, tools: false };
+    : {
+        connected: (await settings.getByText(/^Gateway connected$/u).count()) > 0,
+        model: undefined,
+        active: false,
+        tools: false,
+      };
   await closeAllWindows(page);
   return record;
 }

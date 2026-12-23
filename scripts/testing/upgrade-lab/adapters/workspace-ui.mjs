@@ -104,7 +104,6 @@ export function appears(locator, timeoutMs = PRESENCE_TIMEOUT_MS) {
   );
 }
 
-/** Polls `probe` until it answers true; the interface settles asynchronously after a change. */
 /** Polls `probe` until it answers true; false when it did not within `timeoutMs`. */
 export async function settles(page, probe, timeoutMs = WINDOW_TIMEOUT_MS) {
   const deadline = Date.now() + timeoutMs;
@@ -202,11 +201,20 @@ export async function seedBrowserSettings(page, { gridSteps }) {
   for (let step = 0; step < gridSteps; step += 1) await slider.press("ArrowRight"); // NOSONAR typescript:S9382 -- key presses are sequential
   // A seed that leaves the default in place could not tell a lost value from a kept one.
   await settled(page, async () => (await slider.inputValue()) !== before, "the grid strength");
+  const grid = await slider.inputValue();
   await closeAllWindows(page);
   await rail(page).getByRole("button", { name: "Light mode" }).click();
   await rail(page)
     .getByRole("button", { name: "Dark mode" })
     .waitFor({ timeout: WINDOW_TIMEOUT_MS });
+  return { theme: "light", grid };
+}
+
+/** Loads the page again on the same profile and session: what survives was stored. */
+export async function reloadWorkspace(page) {
+  await page.reload();
+  await waitForWorkspace(page);
+  await closeAllWindows(page);
 }
 
 export async function readBrowserSettings(page) {
@@ -247,7 +255,7 @@ export async function readModelConnection(page) {
   const connectedLabel = connection.getByText("Connected", { exact: true }).first();
   const row = modelRow(settings);
   if (!(await appears(row.first()))) {
-    // The list had its whole wait: the label beside it has settled too.
+    // Without the model there is nothing to wait for: the label is read as it stands.
     return {
       connected: (await connectedLabel.count()) > 0,
       model: undefined,

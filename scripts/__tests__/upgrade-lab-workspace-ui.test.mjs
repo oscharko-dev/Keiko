@@ -653,7 +653,10 @@ describe("model connection on the gateway card (1.5.15)", () => {
     });
     expect(has(log, "click region:^Settings(?: —|$) > first > button:Models")).toBe(true);
     expect(
-      has(log, "count region:^Settings(?: —|$) > first > status:Model eligibility: Activated"),
+      has(
+        log,
+        "waitFor region:^Settings(?: —|$) > first > status:Model eligibility: Activated > first",
+      ),
     ).toBe(true);
   });
 
@@ -670,10 +673,10 @@ describe("model connection on the gateway card (1.5.15)", () => {
       tools: false,
     });
     const inactive = fakePage((method, path) => {
-      if (method !== "count") return undefined;
-      if (path.endsWith("status:Model eligibility: Activated")) return 0;
-      if (path.endsWith("text:^tools yes\\b")) return 0;
-      if (path.endsWith("text:^Gateway connected$")) return 0;
+      if (method !== "waitFor") return undefined;
+      if (path.includes("status:Model eligibility: Activated")) return new Error("absent");
+      if (path.includes("text:^tools yes\\b")) return new Error("absent");
+      if (path.includes("text:^Gateway connected$")) return new Error("absent");
       return undefined;
     });
     expect(await modelCard.readModelConnection(inactive.page)).toEqual({

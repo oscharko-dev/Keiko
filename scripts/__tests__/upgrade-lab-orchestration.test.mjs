@@ -1,7 +1,7 @@
 // Unit tests for the upgrade lab's scenario order and run orchestration (scripts/testing/
 // upgrade-lab/scenario.mjs and run.mjs, #4956). Keiko, the browser, the model mock and the installs
 // are replaced by fakes; the sandboxes, snapshots and result files are real files in a temp folder.
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -14,12 +14,13 @@ const fakes = vi.hoisted(() => ({
   closeError: undefined,
   screenshotError: undefined,
   runError: undefined,
+  leftServers: 0,
   realDigests: [],
   sections: [],
 }));
 
 vi.mock("../testing/upgrade-lab/session/keiko-process.mjs", () => ({
-  killLiveServers: () => 0,
+  killLiveServers: () => fakes.leftServers,
   startKeiko: async ({ artifact, port }) => {
     fakes.started.push(`${artifact.productVersion}@${String(port)}`);
     return {
@@ -59,6 +60,7 @@ vi.mock("../testing/upgrade-lab/seed.mjs", async (importOriginal) => ({
   ...(await importOriginal()),
   writeFixtures: () => ({ attachment: "a", repositoryPath: "/w/repo", podFiles: [] }),
   seedThroughUi: async () => {
+    fakes.beforeSeed?.();
     if (fakes.seedError !== undefined) throw fakes.seedError;
   },
   readExpected: async () => ({ chat: { turns: ["a"] } }),
@@ -149,6 +151,8 @@ beforeEach(() => {
     closeError: undefined,
     screenshotError: undefined,
     runError: undefined,
+    leftServers: 0,
+    beforeSeed: undefined,
     realDigests: [],
     sections: [],
   });
@@ -250,6 +254,27 @@ describe("runStartVersion", () => {
     expect(log).toContain("browser close: Error: profile locked");
   });
 
+  it("writes a cleanup failure to stderr when failure.log cannot be written, and goes on", async () => {
+    fakes.seedError = new Error("button not found");
+    fakes.screenshotError = new Error("page crashed");
+    const { context } = scenarioContext();
+    // A folder in the place of the log file makes every append fail.
+    fakes.beforeSeed = () =>
+      mkdirSync(join(context.root, "1.6.0-clean", "logs", "failure.log"), { recursive: true });
+    const written = [];
+    const spy = vi.spyOn(process.stderr, "write").mockImplementation((line) => {
+      written.push(String(line));
+      return true;
+    });
+    try {
+      await expect(runStartVersion(context)).rejects.toMatchObject({ reason: "seed" });
+    } finally {
+      spy.mockRestore();
+    }
+    expect(written.some((line) => line.includes("screenshot: Error: page crashed"))).toBe(true);
+    expect(fakes.stops).toEqual(["unclean"]);
+  });
+
   it("stops the server when the browser does not close after a good step", async () => {
     fakes.closeError = new Error("profile locked");
     const { context } = scenarioContext();
@@ -347,6 +372,18 @@ describe("main", () => {
     expect(JSON.parse(readFileSync(join(out, "result.json"), "utf8")).benchFailure).toEqual({
       reason: "negative-control",
     });
+  });
+
+  it("kills a server still running after the run and fails the run with process-left", async () => {
+    fakes.leftServers = 1;
+    const out = join(tempRoot(), "out");
+    expect(
+      await main(["--from", "1.6.0", "--to", "checkout", "--out", out], { log: () => undefined }),
+    ).toBe(2);
+    expect(JSON.parse(readFileSync(join(out, "result.json"), "utf8")).benchFailure).toEqual({
+      reason: "process-left",
+    });
+    expect(readFileSync(join(out, "bench-error.log"), "utf8")).toContain("1 Keiko server(s)");
   });
 
   it("refuses a target whose adapter cannot verify, before any start version runs", async () => {
