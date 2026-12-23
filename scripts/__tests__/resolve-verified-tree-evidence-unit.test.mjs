@@ -82,10 +82,10 @@ describe("api", () => {
     expect(calls[0]).toContain("/repos/x");
   });
 
-  it("throws on any non-2xx status, so the caller cannot mistake it for evidence", async () => {
-    stubFetch({ "/repos/": { status: 401, body: {} } });
+  it.each([401, 403, 404, 429])("throws on status %i without a second read", async (status) => {
+    stubFetch({ "/repos/": { status, body: {} } });
     const wait = vi.fn();
-    await expect(api("/repos/x", TOKEN, wait)).rejects.toThrow(/401/u);
+    await expect(api("/repos/x", TOKEN, wait)).rejects.toThrow(String(status));
     expect(wait).not.toHaveBeenCalled();
   });
 
@@ -95,6 +95,10 @@ describe("api", () => {
   it.each([
     ["a server error", async () => lost],
     ["a lost connection", async () => Promise.reject(new Error("socket hang up"))],
+    [
+      "a broken body",
+      async () => ({ ...answer, json: async () => Promise.reject(new Error("terminated")) }),
+    ],
   ])("reads again after %s", async (_label, failure) => {
     const wait = vi.fn();
     globalThis.fetch = vi.fn().mockImplementationOnce(failure).mockImplementationOnce(failure);
