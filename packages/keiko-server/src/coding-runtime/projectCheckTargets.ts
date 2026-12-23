@@ -1,10 +1,6 @@
 import { createHash } from "node:crypto";
 import type { VerificationKind } from "@oscharko-dev/keiko-contracts";
-import {
-  detectScripts,
-  scriptTableDigest,
-  type ScriptMapping,
-} from "@oscharko-dev/keiko-verification";
+import { detectScripts, type ScriptMapping } from "@oscharko-dev/keiko-verification";
 import { nodeWorkspaceFs } from "@oscharko-dev/keiko-workspace/internal/fs";
 import { openCodeNativeScriptCallDigests } from "./opencodeNativePolicy.js";
 
@@ -40,39 +36,26 @@ export interface NativeCheckTarget {
   readonly sameAsGoverned: boolean;
 }
 
-interface ProjectScript {
-  readonly name: string;
-  readonly scripts: string;
-}
-
-type CheckOrigin = "governed" | "native";
-
 /**
- * Which check a result belongs to, for one run. Keiko's own check and the run's shell can run the
- * same project script, `npm test` in the project root for example, and then either result answers
- * the other. That holds only for the plain call of that script, and only while the package's
- * scripts are the ones the other side ran: every other command line, folder or selection, and a
- * script that was rewritten in between, stays a check of its own.
+ * Which check a result belongs to. Keiko's own check and the run's shell can run the same project
+ * script, `npm test` in the project root for example, and then either result answers the other.
+ * That holds only for the plain call of that script: every other command line, folder or selection
+ * stays a check of its own. It holds also after the script was rewritten. What counts is the state
+ * after the last edit, and that edit already made every earlier result stale. An identity that
+ * followed the script's content would leave a failed check behind that no later pass could answer.
  */
 export class ProjectCheckTargets {
-  private readonly shared = new Map<string, Map<CheckOrigin, string>>();
-
   constructor(
     private readonly workspaceRoot: string,
     private readonly windowsShell = false,
   ) {}
 
-  /** Read before the check runs, so the scripts are the ones it was started with. */
   governed(request: GovernedCheckRequest): string {
-    const digest = codingVerificationTargetDigest(
+    return codingVerificationTargetDigest(
       request.verifierId,
       request.targetPath,
       request.packageDir,
     );
-    if (request.targetPath !== undefined || request.packageDir !== undefined) return digest;
-    const script = this.projectScript(request.verifierId);
-    if (script === undefined || this.join(request.verifierId, "governed", script)) return digest;
-    return sha256(JSON.stringify(["governed", request.verifierId]));
   }
 
   native(result: NativeCheckResult): NativeCheckTarget {
@@ -82,8 +65,7 @@ export class ProjectCheckTargets {
     const script = this.projectScript(kind);
     if (
       script !== undefined &&
-      openCodeNativeScriptCallDigests(script.name, this.windowsShell).has(scope) &&
-      this.join(kind, "native", script)
+      openCodeNativeScriptCallDigests(script, this.windowsShell).has(scope)
     )
       return { digest: codingVerificationTargetDigest(kind), sameAsGoverned: true };
     return {
@@ -92,16 +74,8 @@ export class ProjectCheckTargets {
     };
   }
 
-  private join(kind: string, origin: CheckOrigin, { scripts }: ProjectScript): boolean {
-    const seen = this.shared.get(kind) ?? new Map<CheckOrigin, string>();
-    const other = seen.get(origin === "governed" ? "native" : "governed");
-    if (other !== undefined && other !== scripts) return false;
-    this.shared.set(kind, seen.set(origin, scripts));
-    return true;
-  }
-
-  private projectScript(kind: string): ProjectScript | undefined {
-    const { scripts, mapping } = detectScripts(
+  private projectScript(kind: string): string | undefined {
+    const { mapping } = detectScripts(
       {
         root: this.workspaceRoot,
         selectedRoot: this.workspaceRoot,
@@ -115,8 +89,7 @@ export class ProjectCheckTargets {
       },
       nodeWorkspaceFs,
     );
-    const name = Object.hasOwn(mapping, kind) ? mapping[kind as keyof ScriptMapping] : undefined;
-    return name === undefined ? undefined : { name, scripts: scriptTableDigest(scripts) };
+    return Object.hasOwn(mapping, kind) ? mapping[kind as keyof ScriptMapping] : undefined;
   }
 }
 

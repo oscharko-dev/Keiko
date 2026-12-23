@@ -5891,7 +5891,7 @@ describe("native verification publication through the production facade", () => 
     });
 
     it.each(["governed", "shell"] as const)(
-      "keeps the failed %s check open when the scripts were rewritten before the other passed",
+      "closes the failed %s check with a later pass of the rewritten script",
       async (first) => {
         const run = checkedRun();
         if (first === "governed") await run.governed("failed");
@@ -5900,7 +5900,23 @@ describe("native verification publication through the production facade", () => 
         run.edit("package.json");
         if (first === "governed") run.shell("npm test", 0);
         else await run.governed("passed");
+        expect(run.ledger.needsVerification("run-1")).toBe(false);
+      },
+    );
+
+    // #4931: the run repaired its own script. The old failure had an identity that followed the
+    // script's content, so no later result could answer it and the run stayed unverified for good.
+    it.each(["failed", "passed"] as const)(
+      "leaves nothing open after Keiko's check %s, the shell failed and the script was repaired",
+      async (governed) => {
+        const run = checkedRun();
+        await run.governed(governed);
+        run.shell("npm test", 1);
+        run.scripts({ test: "node --test test" });
+        run.edit("package.json");
         expect(run.ledger.needsVerification("run-1")).toBe(true);
+        run.shell("npm test", 0);
+        expect(run.ledger.needsVerification("run-1")).toBe(false);
       },
     );
 
