@@ -28,7 +28,11 @@ import {
 } from "../check-before-push.mjs";
 import { gitIn } from "../lib/ci-local/candidate.mjs";
 import { rebuildsPackages } from "../lib/package-rebuilds.mjs";
+import { secretScan } from "../lib/secret-scan.mjs";
 import { checkProperty } from "../../tests/support/property-testing.ts";
+
+// The scan downloads its scanner; secret-scan.test.mjs covers it. Without a job there is none.
+vi.mock("../lib/secret-scan.mjs", () => ({ secretScan: vi.fn(() => undefined) }));
 
 const WORKFLOWS = resolve(import.meta.dirname, "..", "..", ".github", "workflows");
 const REPOSITORY = resolve(WORKFLOWS, "..", "..");
@@ -505,18 +509,30 @@ describe.skipIf(process.platform === "win32")("npm run check:before-push", () =>
   }, 60_000);
 
   it("runs a slow check that builds the packages after the first stage, once", async () => {
-    checkout({ "check:activity-log": 'node -e "" # build:packages' });
+    checkout({ "check:workspace-supply-chain": 'node -e "" # build:packages' });
     writeFileSync(
       join(root, ".github", "workflows", "ci.yml"),
-      workflow("npm run check:activity-log\nnpm run check:a"),
+      workflow("npm run check:workspace-supply-chain\nnpm run check:a"),
     );
     git("add", ".");
     git("commit", "--quiet", "-m", "slow build");
     vi.spyOn(process, "platform", "get").mockReturnValue("linux");
     expect(await main([], root)).toBe(0);
     const stage = printed.indexOf("Stage 1 of 2 finished");
-    expect(printed.indexOf("✔ npm run check:activity-log")).toBeGreaterThan(stage);
-    expect(printed.split("✔ npm run check:activity-log")).toHaveLength(2);
+    expect(printed.indexOf("✔ npm run check:workspace-supply-chain")).toBeGreaterThan(stage);
+    expect(printed.split("✔ npm run check:workspace-supply-chain")).toHaveLength(2);
+  }, 60_000);
+
+  it("is red when the secret scan is red, and says when ci.yml has none", async () => {
+    checkout();
+    vi.spyOn(process, "platform", "get").mockReturnValue("linux");
+    expect(await main([], root)).toBe(0);
+    expect(printed).toContain("Not checked here: the pull request's secret scan");
+    printed = "";
+    secretScan.mockReturnValueOnce({ code: 1, output: "leaks found: 1", ms: 0 });
+    expect(await main([], root)).toBe(1);
+    expect(printed).toContain("leaks found: 1");
+    expect(printed).toContain("RED:\n  the pull request's secret scan");
   }, 60_000);
 
   it("says on a red run too that no reading test was found", async () => {

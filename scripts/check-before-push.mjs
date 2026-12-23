@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // The quick check before a push (docs/qa/local-ci.md): the repository checks of the pull request's Linux
-// jobs that need no container, and the tests that only read the repository, in this checkout.
+// jobs that need no container, its secret scan, and the tests that only read the repository, in this
+// checkout.
 //
 //   npm run check:before-push              # build once, then every quick check
 //   npm run check:before-push -- --list    # what runs and what does not, without running it
@@ -25,6 +26,7 @@ import { hostNpmInvocation } from "./lib/host-npm-invocation.mjs";
 import { pullRequestTrigger, X64_ONLY_COMMANDS } from "./lib/ci-local/plan.mjs";
 import { startedDirectly } from "./lib/started-directly.mjs";
 import { rebuildsPackages } from "./lib/package-rebuilds.mjs";
+import { secretScan } from "./lib/secret-scan.mjs";
 import { GUARD_FOLDERS, readingTests } from "./lib/reading-tests.mjs";
 import { LOCAL_MAX_WORKERS } from "./lib/vitest-workers.mjs";
 
@@ -54,7 +56,7 @@ export const PREPARATION = Object.freeze([
 
 /** Checks of the workflows this command does not run, each with the reason. */
 export const LEFT_OUT = Object.freeze([
-  { command: /check:(?:retrieval|grounded|context|knowledge)-/u, reason: "a quality measurement" },
+  { command: /check:[\w-]+-(?:latency|scale)/u, reason: "it measures time on this machine" },
   { command: /check:package-surface/u, reason: "it needs a pruned installation" },
   { command: /check:(?:coverage|perf-evidence)|check-lcov/u, reason: "it needs a test run" },
   { command: /check-(?:sonar-analysis|sonar-pr)/u, reason: "it needs the SonarCloud analysis" },
@@ -262,7 +264,21 @@ function gitIn(cwd) {
   };
 }
 
+const SECRET_SCAN = "the pull request's secret scan";
+
+function runSecretScan(base, { cwd }) {
+  const ci = join(cwd, WORKFLOWS, "ci.yml");
+  const result = secretScan({ base, cwd, workflow: readFileSync(ci, "utf8") });
+  if (result === undefined) {
+    console.log(`Not checked here: ${SECRET_SCAN} (ci.yml has no job secret-scan).`);
+    return [];
+  }
+  report({ ...result, command: SECRET_SCAN });
+  return result.code === 0 ? [] : [SECRET_SCAN];
+}
+
 function printPlan({ run, leftOut }, { reading, others, marked }) {
+  console.log(`run       ${SECRET_SCAN}`);
   for (const command of [...PREPARATION, ...run]) console.log(`run       ${command}`);
   const count = `${String(reading.length + marked.length)} test files that only read the repository`;
   const windows = process.platform === "win32";
@@ -358,8 +374,7 @@ export async function main(argv, cwd) {
 
 // These take minutes and were not red in any pull request run of 2026-12-20 to 22, so they come second.
 // The order is all this decides: every planned command runs, and a new one runs in the first stage.
-const SECOND_STAGE =
-  /format:check|check:activity-log|check:workspace-supply-chain|typecheck:native/u;
+const SECOND_STAGE = /format:check|check:workspace-supply-chain|typecheck:native/u;
 
 function summarizeFirstStage(failed, second, started) {
   const minutes = String(Math.max(1, Math.round((Date.now() - started) / 60_000)));
@@ -377,7 +392,9 @@ async function judge(planned, { base, evidence, git, cwd }) {
   const alone = planned.run.filter((command) => rebuildsPackages(command, cwd));
   const later = alone.filter((command) => SECOND_STAGE.test(command));
   const early = alone.filter((command) => !later.includes(command));
-  const failed = await runAll([...PREPARATION, ...early], context, 1);
+  // First: it takes seconds, and needs no build.
+  const failed = runSecretScan(base, context);
+  failed.push(...(await runAll([...PREPARATION, ...early], context, 1)));
   // A type check needs up to 4 GB, so the number of checks at once stays small.
   const parallel = Math.max(1, Math.min(6, Math.floor(availableParallelism() / 2)));
   const others = planned.run.filter((command) => !alone.includes(command));

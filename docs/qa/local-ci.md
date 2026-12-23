@@ -42,8 +42,8 @@ the triggered workflows is accounted for. With `--job`, the jobs left out are on
 
 ## The quick check
 
-`npm run check:before-push` runs the repository checks of the same workflows without containers or lint, and
-the tests that only read the repository, in this checkout. On a 16-core Mac a run took 11.5 minutes and its
+`npm run check:before-push` runs the repository checks of the same workflows without containers or lint,
+their secret scan, and the tests that only read the repository, in this checkout. On a 16-core Mac a run took 11.5 minutes and its
 first stage was done after 7. Those are the test files in
 `scripts/__tests__`, `tests/architecture`, `tests/design-system`, `tests/qa` and `tests/scripts` that
 themselves import no socket module and start no program but Git (a helper they import may), so a new guard
@@ -53,10 +53,13 @@ the editor release evidence can only be judged on a fresh build. It finds stale 
 evidence, type errors and SonarJS findings. `-- --list` shows what it runs and what it leaves out, with the
 reason. A command added to a step of a Linux job is included without a change here when its name says that it
 is a check: `npm run check:…`, `verify:…`, `typecheck`, `format:check` or `node scripts/check-…`. Commands of
-macOS and Windows jobs and of repository actions are not read. Coverage, package surface and quality
-measurements, and checks that need a token, stay out; `-- --list` names each. Commit first: it refuses uncommitted
+macOS and Windows jobs and of repository actions are not read. Coverage, package surface, checks that
+measure time and checks that need a token stay out; `-- --list` names each. The secret scan is the job
+`secret-scan` of `ci.yml`: the same Gitleaks release, `.gitleaks.toml` and both scans, over the branch's
+commits and over the one commit a squash merge would add. Its archive is downloaded once, checked against
+the pinned SHA-256 and kept in `~/.cache/keiko/gitleaks`; a scan that cannot run is red. Commit first: it refuses uncommitted
 work, because that is not what you push. It runs in two stages: first what has turned pull requests red,
-then the slow checks that have not (formatting, the Activity Log, the supply chain, the native type check).
+then the slow checks that have not (formatting, the supply chain, the native type check).
 After the first stage it says what is red and what is still unchecked. The result covers your branch as it is, so fetch and merge `dev`
 first; the command warns when the fetched `dev` has commits the branch lacks.
 
