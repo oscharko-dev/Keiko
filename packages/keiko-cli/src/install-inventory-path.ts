@@ -15,7 +15,6 @@ import type {
   InstallInventoryScope,
   InstallInventorySkip,
   InstallSourceResult,
-  InstalledAs,
   PathRole,
 } from "./install-inventory.js";
 import type { InstallReadFailureLog } from "./install-inventory-failures.js";
@@ -140,22 +139,53 @@ export function parsePathValue(
   return { folders, skipped };
 }
 
-export function isNodeModulesBin(folder: string, platform: NodeJS.Platform): boolean {
-  const api = pathApiFor(platform);
-  const name = (path: string): string =>
-    foldsCase(platform) ? api.basename(path).toLowerCase() : api.basename(path);
-  return name(folder) === ".bin" && name(api.dirname(folder)) === "node_modules";
+function folderName(path: string, platform: NodeJS.Platform): string {
+  const name = pathApiFor(platform).basename(path);
+  return foldsCase(platform) ? name.toLowerCase() : name;
 }
 
-/** The npm package a shim folder starts, and how it was installed when not globally. */
+export function isNodeModulesBin(folder: string, platform: NodeJS.Platform): boolean {
+  const api = pathApiFor(platform);
+  return (
+    folderName(folder, platform) === ".bin" &&
+    folderName(api.dirname(folder), platform) === "node_modules"
+  );
+}
+
+/** How npm installed Keiko's package: globally, into a project, or Keiko cannot tell. */
+export type PackageInstallType = "global" | "project" | "unknown";
+
+/** The npm package a shim folder starts, and how it was installed. */
 export interface ShimPackage {
   readonly root: string;
-  readonly installedAs?: InstalledAs;
+  readonly installType: PackageInstallType;
 }
 
 /**
- * Where npm put the package a shim in `folder` starts, or `undefined` when Keiko cannot tell how the
- * POSIX `keiko` in it was installed. Only these fixed places are looked at.
+ * How npm installed the package at `root`, `<owner>/node_modules/@oscharko-dev/keiko`. npm's own
+ * sign of a global install wins: the shims beside `node_modules` on Windows, and on POSIX its command
+ * link from `<prefix>/bin` into `<prefix>/lib/node_modules`. Next comes the project's package.json
+ * beside `node_modules`. A folder named `lib` or a `node_modules` alone is no sign.
+ */
+export function packageInstallType(
+  root: string,
+  platform: NodeJS.Platform,
+  readFailureLog: InstallReadFailureLog,
+): PackageInstallType {
+  const api = pathApiFor(platform);
+  const owner = api.dirname(api.dirname(api.dirname(root)));
+  const globalPrefix =
+    platform === "win32"
+      ? hasShim(owner, platform, regularFileProbe(readFailureLog))
+      : folderName(owner, platform) === "lib" &&
+        isNpmCommandLink(api.dirname(owner), platform, readFailureLog);
+  if (globalPrefix) return "global";
+  return hasProjectManifest(owner, platform, readFailureLog) ? "project" : "unknown";
+}
+
+/**
+ * Where npm put the package a shim in `folder` starts and how, or `undefined` when the POSIX
+ * `keiko` in it leads to no npm package. Only these fixed places are looked at.
  */
 export function packageForShimFolder(
   folder: string,
@@ -164,44 +194,57 @@ export function packageForShimFolder(
 ): ShimPackage | undefined {
   const api = pathApiFor(platform);
   if (isNodeModulesBin(folder, platform)) {
+    const root = api.join(api.dirname(folder), "@oscharko-dev", "keiko");
+    return { root, installType: packageInstallType(root, platform, readFailureLog) };
+  }
+  if (platform === "win32") {
     return {
-      root: api.join(api.dirname(folder), "@oscharko-dev", "keiko"),
-      installedAs: "project-bin",
+      root: api.join(folder, "node_modules", "@oscharko-dev", "keiko"),
+      installType: "global",
     };
   }
-  if (platform === "win32")
-    return { root: api.join(folder, "node_modules", "@oscharko-dev", "keiko") };
   // npm's own command link, also one a half-installed package left dangling, names its prefix.
   const prefix = api.dirname(folder);
-  if (api.basename(folder) === "bin" && isNpmCommandLink(prefix, platform, readFailureLog)) {
-    return { root: api.join(prefix, "lib", "node_modules", "@oscharko-dev", "keiko") };
+  if (
+    folderName(folder, platform) === "bin" &&
+    isNpmCommandLink(prefix, platform, readFailureLog)
+  ) {
+    const root = api.join(prefix, "lib", "node_modules", "@oscharko-dev", "keiko");
+    return { root, installType: "global" };
   }
-  // Any other link counts only when it leads into a package whose install Keiko recognizes.
+  // Any other link counts only when it leads into an npm package, installed however npm did it.
   const linked = packageRootOfCliEntry(
     realPathOrSelf(api.join(folder, "keiko"), readFailureLog),
     platform,
   );
-  return linked === undefined ? undefined : recognizedPackage(linked, platform, readFailureLog);
+  return linked === undefined ? undefined : npmPackage(linked, platform, readFailureLog);
 }
 
-/** A package in a project's `node_modules` (beside its package.json) or in a POSIX npm prefix. */
-export function recognizedPackage(
+/** The package at `root` when npm put it in some `node_modules/@oscharko-dev`, with its install type. */
+export function npmPackage(
   root: string,
   platform: NodeJS.Platform,
   readFailureLog: InstallReadFailureLog,
 ): ShimPackage | undefined {
   const api = pathApiFor(platform);
   const scope = api.dirname(root);
-  const modules = api.dirname(scope);
-  if (api.basename(scope) !== "@oscharko-dev" || api.basename(modules) !== "node_modules") {
-    return undefined;
+  const inNodeModules =
+    folderName(scope, platform) === "@oscharko-dev" &&
+    folderName(api.dirname(scope), platform) === "node_modules";
+  if (!inNodeModules) return undefined;
+  return { root, installType: packageInstallType(root, platform, readFailureLog) };
+}
+
+/** A package candidate marked with how npm installed it; an unknown install type is a finding. */
+export function withInstallType(
+  candidate: InstallCandidate,
+  installType: PackageInstallType,
+): InstallCandidate {
+  if (installType === "project") return { ...candidate, installedAs: "project-bin" };
+  if (installType === "unknown") {
+    return { ...candidate, finding: candidate.finding ?? "layout-unrecognized" };
   }
-  const owner = api.dirname(modules);
-  if (hasProjectManifest(owner, platform, readFailureLog))
-    return { root, installedAs: "project-bin" };
-  const globalPrefix =
-    api.basename(owner) === "lib" && isNpmCommandLink(api.dirname(owner), platform, readFailureLog);
-  return globalPrefix ? { root } : undefined;
+  return candidate;
 }
 
 function shimCandidate(
@@ -224,9 +267,7 @@ function shimCandidate(
     };
   }
   const candidate = packageCandidate({ kind: "path-shim", root: found.root, context, pathRole });
-  return found.installedAs === undefined
-    ? candidate
-    : { ...candidate, installedAs: found.installedAs };
+  return withInstallType(candidate, found.installType);
 }
 
 /**

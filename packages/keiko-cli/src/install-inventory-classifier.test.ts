@@ -209,6 +209,47 @@ describe("classifyInstallFolder", () => {
     },
   );
 
+  it("gives one package the same install type through its .bin, its project and its package root", () => {
+    const root = makeRoot();
+    const project = join(root, "proj");
+    const packageRoot = writeProject(project, "1.6.0");
+    const bin = join(project, "node_modules", ".bin");
+    mkdirSync(bin, { recursive: true });
+    writeFileSync(join(bin, process.platform === "win32" ? "keiko.cmd" : "keiko"), "", "utf8");
+    const layouts = (): string[] =>
+      [bin, project, packageRoot].map(
+        (folder) => classifyInstallFolder(folder, context(root)).layout,
+      );
+    expect(layouts()).toEqual(["project", "project", "project"]);
+    rmSync(join(project, "package.json"));
+    expect(layouts()).toEqual(["unknown-package", "unknown-package", "unknown-package"]);
+  });
+
+  it.skipIf(process.platform === "win32")(
+    "takes npm's command link over a package.json in lib at every entry point",
+    () => {
+      const root = makeRoot();
+      const packageRoot = writeGlobalPrefix(root, "1.7.2");
+      writeFileSync(join(root, "lib", "package.json"), "{}", "utf8");
+      mkdirSync(join(root, "other", "bin"), { recursive: true });
+      symlinkSync(join(root, "bin", "keiko"), join(root, "other", "bin", "keiko"));
+      const folders = [
+        join(root, "bin"),
+        root,
+        join(root, "lib"),
+        packageRoot,
+        join(root, "other", "bin"),
+      ];
+      expect(folders.map((folder) => classifyInstallFolder(folder, context(root)).layout)).toEqual([
+        "shim-folder",
+        "global-package",
+        "global-package",
+        "global-package",
+        "shim-folder",
+      ]);
+    },
+  );
+
   it.skipIf(process.platform === "win32")(
     "calls a folder whose keiko links into a project's node_modules/.bin that project's install",
     () => {

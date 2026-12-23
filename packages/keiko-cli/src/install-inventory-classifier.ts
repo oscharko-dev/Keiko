@@ -23,7 +23,6 @@ import {
 import {
   createInstallReadFailureLog,
   type InstallReadFailure,
-  type InstallReadFailureLog,
 } from "./install-inventory-failures.js";
 import {
   canonicalIdentity,
@@ -34,11 +33,11 @@ import {
 } from "./install-inventory-package.js";
 import {
   fileOrLinkProbe,
-  hasProjectManifest,
   hasShim,
-  isNpmCommandLink,
   packageForShimFolder,
-  regularFileProbe,
+  packageInstallType,
+  type PackageInstallType,
+  withInstallType,
 } from "./install-inventory-path.js";
 import { portableRootCandidate } from "./install-inventory-portable.js";
 import {
@@ -67,44 +66,38 @@ function isInstalledPackageRoot(folder: string, platform: NodeJS.Platform): bool
   );
 }
 
-// A POSIX npm global prefix: the package in `<prefix>/lib/node_modules` and its command in
-// `<prefix>/bin`, npm's link into that package, which may dangle when the package is half-installed.
-// A folder named `lib` or some other `bin/keiko` is no evidence, since projects and people use them.
-function isPosixGlobalPrefix(
-  prefix: string,
-  platform: NodeJS.Platform,
-  readFailureLog: InstallReadFailureLog,
-): boolean {
-  return isNpmCommandLink(prefix, platform, readFailureLog);
-}
-
-// npm puts a global package in `<prefix>/lib/node_modules` on POSIX and in `<prefix>\node_modules`
-// beside the shims on Windows, and a project's in `node_modules` beside the project's `package.json`.
-// Without either sign the install type is unknown.
-function installedPackageLayout(
-  folder: string,
-  platform: NodeJS.Platform,
-  readFailureLog: InstallReadFailureLog,
-): InstallFolderLayout | undefined {
-  const api = pathApiFor(platform);
-  const modulesParent = api.dirname(api.dirname(api.dirname(folder)));
-  const globalPrefix =
-    platform === "win32"
-      ? hasShim(modulesParent, platform, regularFileProbe(readFailureLog))
-      : baseName(modulesParent, platform) === "lib" &&
-        isPosixGlobalPrefix(api.dirname(modulesParent), platform, readFailureLog);
-  if (globalPrefix) return "global-package";
-  return hasProjectManifest(modulesParent, platform, readFailureLog) ? "project" : undefined;
-}
-
 // Keiko's package without a sign of how it was installed, for example in a global npm folder whose
 // commands are gone. Its own finding wins; otherwise the reason is `layout-unrecognized`.
-function unknownPackage(root: string, context: InstallInventoryScope): ClassifiedFolder {
-  const candidate = packageCandidate({ kind: "project-package", root, context });
-  return classified("unknown-package", {
-    ...candidate,
-    finding: candidate.finding ?? "layout-unrecognized",
-  });
+function unknownPackage(
+  root: string,
+  context: InstallInventoryScope,
+  kind: "project-package" | "path-shim" = "project-package",
+): ClassifiedFolder {
+  return classified(
+    "unknown-package",
+    withInstallType(packageCandidate({ kind, root, context }), "unknown"),
+  );
+}
+
+const PACKAGE_LAYOUTS = {
+  global: "global-package",
+  project: "project",
+} as const satisfies Record<Exclude<PackageInstallType, "unknown">, InstallFolderLayout>;
+
+const SHIM_LAYOUTS = {
+  global: "shim-folder",
+  project: "project",
+} as const satisfies Record<Exclude<PackageInstallType, "unknown">, InstallFolderLayout>;
+
+// Keiko's package at `root`, by how npm installed it (`packageInstallType` decides that for every
+// entry point, the PATH scan included).
+function installedPackage(root: string, context: InstallInventoryScope): ClassifiedFolder {
+  const installType = packageInstallType(root, context.platform, context.readFailureLog);
+  if (installType === "unknown") return unknownPackage(root, context);
+  return classified(
+    PACKAGE_LAYOUTS[installType],
+    packageCandidate({ kind: "project-package", root, context }),
+  );
 }
 
 function classified(layout: InstallFolderLayout, candidate: InstallCandidate): ClassifiedFolder {
@@ -164,8 +157,11 @@ function shimFolder(folder: string, context: InstallInventoryScope): ClassifiedF
   if (!hasShim(folder, context.platform, fileOrLinkProbe(context.readFailureLog))) return undefined;
   const found = packageForShimFolder(folder, context.platform, context.readFailureLog);
   if (found === undefined || !existsSync(found.root)) return undefined;
-  const layout = found.installedAs === "project-bin" ? "project" : "shim-folder";
-  return classified(layout, packageCandidate({ kind: "path-shim", root: found.root, context }));
+  if (found.installType === "unknown") return unknownPackage(found.root, context, "path-shim");
+  return classified(
+    SHIM_LAYOUTS[found.installType],
+    packageCandidate({ kind: "path-shim", root: found.root, context }),
+  );
 }
 
 // On POSIX the npm global prefix the troubleshooting page names holds the package in
@@ -183,13 +179,11 @@ function globalPrefixFolder(
     "keiko",
   );
   if (!existsSync(root)) return undefined;
-  // Without its command in `bin`, for example after an interrupted uninstall, it is no sure prefix,
-  // unless `lib` is a project of its own, whose package says nothing about the folder above it.
-  if (!isPosixGlobalPrefix(folder, context.platform, context.readFailureLog)) {
-    const lib = pathApiFor(context.platform).join(folder, "lib");
-    if (hasProjectManifest(lib, context.platform, context.readFailureLog)) return undefined;
-    return unknownPackage(root, context);
-  }
+  // Without npm's command in `bin`, for example after an interrupted uninstall, it is no sure
+  // prefix, and when `lib` is a project of its own, its package says nothing about the folder above.
+  const installType = packageInstallType(root, context.platform, context.readFailureLog);
+  if (installType === "project") return undefined;
+  if (installType === "unknown") return unknownPackage(root, context);
   return classified("global-package", packageCandidate({ kind: "project-package", root, context }));
 }
 
@@ -198,22 +192,11 @@ function projectFolder(
   context: InstallInventoryScope,
 ): ClassifiedFolder | undefined {
   const root = pathApiFor(context.platform).join(folder, "node_modules", "@oscharko-dev", "keiko");
-  if (!existsSync(root)) return undefined;
-  if (!hasProjectManifest(folder, context.platform, context.readFailureLog)) {
-    return unknownPackage(root, context);
-  }
-  return classified("project", packageCandidate({ kind: "project-package", root, context }));
+  return existsSync(root) ? installedPackage(root, context) : undefined;
 }
 
 function classifyFolder(folder: string, context: InstallInventoryScope): ClassifiedFolder {
-  if (isInstalledPackageRoot(folder, context.platform)) {
-    const layout = installedPackageLayout(folder, context.platform, context.readFailureLog);
-    if (layout === undefined) return unknownPackage(folder, context);
-    return {
-      layout,
-      candidate: packageCandidate({ kind: "project-package", root: folder, context }),
-    };
-  }
+  if (isInstalledPackageRoot(folder, context.platform)) return installedPackage(folder, context);
   // The setup manifest is a more specific signal than a shim name, so a portable root, whose
   // launcher `Keiko.exe` looks like a shim on Windows, is recognised before a shim folder. A Windows
   // npm global prefix keeps its package in `node_modules` beside the shims, so a folder with shims
