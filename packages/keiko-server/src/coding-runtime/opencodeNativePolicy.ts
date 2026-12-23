@@ -467,8 +467,24 @@ export function openCodeNativeVerificationScope(command: string, windows = false
 
 // The check calls a line may narrow by naming files, each with the call that runs them all. Nothing
 // else is equated: another script, an option or a package selector is a check of its own.
-const NARROWABLE_CALL =
-  /^((?:CI=(?:1|true) )?(?:node --test|npx (?:vitest run|jest|mocha|playwright test)|(?:python3? -m )?pytest|npm (?:test|run test(?::[A-Za-z0-9_-]+)?)(?= --)))(?: --)?((?: (?:\.\/)?[A-Za-z0-9_][A-Za-z0-9_./-]*)+)(?: 2>&1)?$/u;
+const NARROWABLE_CALLS: readonly RegExp[] = [
+  /^(?:node --test|npx (?:vitest run|jest|mocha|playwright test))(?= )/u,
+  /^(?:python3? -m )?pytest(?= )/u,
+  /^npm (?:test|run test(?::[A-Za-z0-9_-]+)?)(?= -- )/u,
+];
+const CI_PREFIX = /^CI=(?:1|true) /u;
+const FILE_NAMES = /^(?: (?:\.\/)?[A-Za-z0-9_][A-Za-z0-9_./-]*)+$/u;
+
+// The call a line starts with, when everything after it only names files.
+function narrowedCall(line: string): string | undefined {
+  const text = line.replace(/ 2>&1$/u, "");
+  const prefix = CI_PREFIX.exec(text)?.[0] ?? "";
+  const rest = text.slice(prefix.length);
+  const call = NARROWABLE_CALLS.map((pattern) => pattern.exec(rest)?.[0]).find(Boolean);
+  if (call === undefined) return undefined;
+  const names = rest.slice(call.length).replace(/^ --(?= )/u, "");
+  return FILE_NAMES.test(names) && !names.includes("..") ? `${prefix}${call}` : undefined;
+}
 
 // The same line without its file names, or undefined when the line is not such a narrowing.
 function wholeRunLine(command: string): string | undefined {
@@ -476,10 +492,9 @@ function wholeRunLine(command: string): string | undefined {
   const last = segments?.at(-1);
   if (segments === undefined || last === undefined) return undefined;
   const directories = segments.slice(0, -1);
-  const call = NARROWABLE_CALL.exec(last);
-  if (call?.[1] === undefined || call[2]?.includes("..") === true) return undefined;
-  if (!directories.every((part) => part.startsWith("cd "))) return undefined;
-  return [...directories, call[1]].join(" && ");
+  const call = narrowedCall(last);
+  if (call === undefined || !directories.every((part) => part.startsWith("cd "))) return undefined;
+  return [...directories, call].join(" && ");
 }
 
 /**
