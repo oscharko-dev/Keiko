@@ -620,10 +620,10 @@ function recordWindowsTree(
   policy: RuntimeGatewayConfinement,
   grants: readonly WindowsFilesystemGrant[],
 ): void {
-  const workspaceRoot = safeRealDirectory(options.workspaceRoot);
+  // The options hold the resolved path already; a second look could throw after the tree started.
   recordWindowsGatewayConfinementSpawned(options.activityLog, runId, policy, {
     grants,
-    workspaceRoot,
+    workspaceRoot: options.workspaceRoot,
   });
 }
 

@@ -1145,7 +1145,8 @@ packet and before the broker open (`native/runtime-supervisor/windows/gateway_gr
   workspace in place of that capability, revoked with the tree's other grants, and a linked
   worktree's common Git directory becomes readable through a capability of its own. The relay still
   reaches the gateway only, so a native run is admitted there with loopback-only egress in every
-  mode. Windows keeps the mapped profile until the native one is proven there.
+  mode. These grants only add access, so they do not carry the write protection inside the workspace
+  that macOS and Linux have. Windows keeps the mapped profile until the native one is proven there.
   No other path is granted. The state directory is owner-private with inheritable entries, and a
   resumed run's database copy is handed back to that inherited DACL (ADR-0182), so the tree's grant
   reaches every file there.

@@ -1067,7 +1067,12 @@ describe("production OpenCode backend composition", () => {
         resolveWorkspaceRootAccess: (): WorkspaceRootAccess =>
           ({ kind: "managed-task", repositoryRoot }) as unknown as WorkspaceRootAccess,
       };
-      const input = { ...backendInput(root, portable), ripgrep: UNVERIFIED_RIPGREP };
+      const events: ServerLogEvent[] = [];
+      const input = {
+        ...backendInput(root, portable),
+        ripgrep: UNVERIFIED_RIPGREP,
+        activityLog: { write: (event: ServerLogEvent) => events.push(event) },
+      };
       const common = join(repositoryRoot, ".git");
 
       expect(windowsFilesystemGrants(portable, input, run, "native").slice(2)).toEqual([
@@ -1078,6 +1083,16 @@ describe("production OpenCode backend composition", () => {
           principal: "capability",
           capability: windowsWorkspaceCapability(common),
         },
+      ]);
+      expect(events).toEqual([
+        expect.objectContaining({
+          op: "coding-runtime.git-metadata.resolved",
+          correlationId: "run-windows",
+          extra: expect.objectContaining({
+            layout: "linked-worktree",
+            readRootCount: 1,
+          }) as unknown,
+        }),
       ]);
       // The mapped tools act through Keiko: their tree still only reads the workspace.
       expect(windowsFilesystemGrants(portable, input, run, "direct").slice(2)).toEqual([
@@ -1092,6 +1107,30 @@ describe("production OpenCode backend composition", () => {
       rmSync(root, { force: true, recursive: true });
     }
   });
+
+  it.each(["governed-assist", "supervised-coding", "autonomous-delivery"] as const)(
+    "promises a native Windows run in %s no more egress than its relay enforces",
+    (effectiveMode) => {
+      const root = mkdtempSync(join(tmpdir(), "keiko-windows-native-egress-"));
+      const factory = vi.spyOn(nativeBackend, "createNativeRuntimeProcessBackend");
+      try {
+        const portable = windowsDevLaneRuntime(root);
+        const base = runInput(root);
+        createProductionOpenCodeBackend({
+          ...backendInput(root, portable),
+          gatewayReadiness: createOpenCodeGatewayReadinessRegistry("native"),
+          activityLog: { write: (): void => undefined },
+        }).createRun({ ...base, minted: { ...base.minted, effectiveMode } });
+        expect(factory.mock.calls.at(-1)?.[0].gatewayConfinement).toMatchObject({
+          profile: "keiko-native",
+          egress: "loopback-only",
+        });
+      } finally {
+        factory.mockRestore();
+        rmSync(root, { force: true, recursive: true });
+      }
+    },
+  );
 
   it("grants a native run nothing in a protected folder", () => {
     const root = mkdtempSync(join(tmpdir(), "keiko-windows-native-protected-"));

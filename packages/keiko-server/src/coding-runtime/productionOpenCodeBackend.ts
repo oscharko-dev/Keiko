@@ -2526,7 +2526,7 @@ function nativeFilesystemFields(
  */
 export function windowsFilesystemGrants(
   portable: ResolvedPortableOpenCodeRuntime,
-  input: Pick<LaunchInput, "runtimeStateRoot" | "ripgrep" | "processEnv">,
+  input: Pick<LaunchInput, "runtimeStateRoot" | "ripgrep" | "processEnv" | "activityLog">,
   run: ProductionRuntimeBackendInput,
   toolProfile: OpenCodeToolProfile,
 ): readonly WindowsFilesystemGrant[] {
@@ -2551,7 +2551,7 @@ export function windowsFilesystemGrants(
   if (grantableWindowsWorkspace(input, run))
     grants.push(
       ...(toolProfile === "native"
-        ? nativeWindowsWorkspaceGrants(run)
+        ? nativeWindowsWorkspaceGrants(input, run)
         : [windowsCapabilityReadGrant(run.context.workspaceRoot)]),
     );
   return grants;
@@ -2559,10 +2559,16 @@ export function windowsFilesystemGrants(
 
 /** The workspace a native tree writes, and a linked worktree's Git directory, which it only reads. */
 function nativeWindowsWorkspaceGrants(
+  input: Pick<LaunchInput, "activityLog">,
   run: ProductionRuntimeBackendInput,
 ): readonly WindowsFilesystemGrant[] {
   const { workspaceRoot } = run.context;
   const git = resolveNativeGitMetadata(workspaceRoot, run.resolveWorkspaceRootAccess());
+  recordNativeGitMetadataResolution(
+    input.activityLog ?? processServerLogSink(),
+    run.minted.authorityRef.runId,
+    git,
+  );
   return [
     { path: workspaceRoot, access: "modify", principal: "tree" },
     ...git.readRoots.map(windowsCapabilityReadGrant),
@@ -2590,7 +2596,7 @@ function grantableWindowsWorkspace(
   );
 }
 
-/** One capability per folder, so only the runs of that folder can read it. */
+/** One capability per folder: only runs working in it, or in a worktree of that Git folder, carry it. */
 export function windowsWorkspaceCapability(workspaceRoot: string): string {
   const identity = createHash("sha256").update(workspaceRoot.toLowerCase()).digest("hex");
   return `keiko.workspace.${identity.slice(0, 32)}`;
