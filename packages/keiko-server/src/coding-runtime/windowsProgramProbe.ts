@@ -1,4 +1,5 @@
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
+import { lstatSync } from "node:fs";
 import {
   detachUnconfirmedWindowsProgram,
   waitForWindowsProgramStart,
@@ -7,6 +8,7 @@ import {
 } from "@oscharko-dev/keiko-security";
 import { raceAbort } from "../abort-race.js";
 import { emitServerDiagnostic } from "../diagnostics-log.js";
+import { sha256FileAsync } from "../file-sha256.js";
 import { createCodingRuntimeStderrDrainer } from "./codingRuntimeProcessIo.js";
 import { correlationIdOrUnknown } from "../correlation.js";
 import { HelperNotCreated } from "./nativeChildCreation.js";
@@ -23,6 +25,56 @@ export function isWindowsProgramCreationRefusalCode(code: unknown): boolean {
 export interface WindowsProbeSource {
   readonly path: string;
   readonly identity: string;
+}
+
+/** A program file Keiko ships: where it lies and the exact bytes the installation is bound to. */
+export interface PinnedWindowsProgram {
+  readonly path: string;
+  readonly sha256: string;
+  readonly sizeBytes: number;
+}
+
+interface ProgramFileStat {
+  /** The file object itself; it changes when another file takes the place. */
+  readonly object: string;
+  /** Moves with every write, and also when application control only looks at the file. */
+  readonly times: string;
+}
+
+function programFileStat(program: PinnedWindowsProgram): ProgramFileStat | undefined {
+  const stat = lstatSync(program.path, { bigint: true });
+  if (!stat.isFile() || stat.nlink !== 1n || stat.size !== BigInt(program.sizeBytes))
+    return undefined;
+  return {
+    object: [stat.dev, stat.ino, stat.size].join(":"),
+    times: [stat.mtimeNs, stat.ctimeNs].join(":"),
+  };
+}
+
+// The file state whose bytes were hashed and matched, so an untouched file is hashed once.
+const verifiedPrograms = new Map<string, string>();
+
+/**
+ * Names a shipped program by its content, or answers `undefined` when the file in place is not that
+ * program. Application control can move a file's change time while it decides about a start; that is
+ * no other program (#4931). A moved time therefore only means that the bytes are read again.
+ */
+export async function pinnedWindowsProgramSource(
+  program: PinnedWindowsProgram,
+): Promise<WindowsProbeSource | undefined> {
+  const before = programFileStat(program);
+  if (before === undefined) return undefined;
+  const key = JSON.stringify([program.path, program.sha256]);
+  const state = JSON.stringify([before.object, before.times]);
+  if (verifiedPrograms.get(key) !== state) {
+    const known = verifiedPrograms.has(key);
+    verifiedPrograms.delete(key);
+    const matches = (await sha256FileAsync(program.path)) === program.sha256;
+    if (!matches || programFileStat(program)?.object !== before.object) return undefined;
+    verifiedPrograms.set(key, state);
+    if (known) recordProbe({ correlationId: undefined }, "SAME_PROGRAM_NEW_TIME");
+  }
+  return { path: program.path, identity: [program.sha256, before.object].join(":") };
 }
 
 export type WindowsProbeTrigger = "use" | "workbench-open";

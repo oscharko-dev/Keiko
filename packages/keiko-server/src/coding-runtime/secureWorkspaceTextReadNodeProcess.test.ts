@@ -1,6 +1,16 @@
 /* eslint-disable @typescript-eslint/explicit-function-return-type, @typescript-eslint/unbound-method */
 import { spawn as spawnChild, execFileSync } from "node:child_process";
-import { mkdtempSync, realpathSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import {
+  chmodSync,
+  mkdtempSync,
+  realpathSync,
+  mkdirSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -16,6 +26,7 @@ import {
   decodeSecureWorkspaceReadRequest,
   encodeSecureWorkspaceNativeRequest,
   encodeSecureWorkspaceReadRequest,
+  encodeSecureWorkspaceReadResponse,
   SECURE_WORKSPACE_TEXT_READ_MAX_BYTES,
 } from "./secureWorkspaceTextReadProtocol.js";
 import type { PortableSecureWorkspaceReadBinding } from "./secureWorkspaceTextReadPortable.js";
@@ -356,3 +367,97 @@ it.skipIf(process.platform !== "darwin" && process.platform !== "linux")(
     }
   },
 );
+
+// #4931: application control moves the change time of a program while it decides about its start. The
+// first read after that ended as failed, although the program was the very same.
+describe("the start check of the Windows reader", () => {
+  const BYTES = "the shipped reader";
+  const REPLY = Buffer.from(
+    encodeSecureWorkspaceReadResponse({ status: "malformed-request" }),
+  ).toString("base64");
+
+  function installedReader(content = BYTES) {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "keiko-reader-start-")));
+    const executable = join(root, "reader.exe");
+    writeFileSync(executable, content);
+    const reader = {
+      ...artifact,
+      target: "win32-x64",
+      sha256: createHash("sha256").update(BYTES).digest("hex"),
+    } as const;
+    // Stands in for the reader: it answers the empty request, once the file was touched.
+    const starts = vi.fn();
+    const probe = (whileStarting: (path: string) => void) => {
+      const factory = createNodeSecureWorkspaceReadProcessFactory({
+        binding: {
+          artifact: reader,
+          executable,
+          helperSizeBytes: BYTES.length,
+          resourceRoot: root,
+        },
+        safeCwd: root,
+        probeSpawn: () => {
+          starts();
+          whileStarting(executable);
+          return spawnChild(process.execPath, [
+            "-e",
+            `process.stdin.resume().on("end", () => process.stdout.write(Buffer.from("${REPLY}", "base64")))`,
+          ]);
+        },
+      });
+      return factory.probeWindowsStart?.(reader, new AbortController().signal);
+    };
+    return { executable, probe, starts, remove: () => rmSync(root, { recursive: true }) };
+  }
+
+  it("stands when only the program's change time moved, and is asked once", async () => {
+    const reader = installedReader();
+    try {
+      const before = statSync(reader.executable, { bigint: true }).ctimeNs;
+      const touch = (path: string): void => {
+        chmodSync(path, 0o600);
+        chmodSync(path, 0o644);
+      };
+      await expect(reader.probe(touch)).resolves.toBe("started");
+      expect(statSync(reader.executable, { bigint: true }).ctimeNs).not.toBe(before);
+      touch(reader.executable);
+      await expect(reader.probe(touch)).resolves.toBe("started");
+      expect(reader.starts).toHaveBeenCalledOnce();
+    } finally {
+      reader.remove();
+    }
+  });
+
+  it.each([
+    [
+      "other bytes of the same size",
+      (path: string): void => {
+        writeFileSync(path, "the swapped reader".slice(0, BYTES.length).padEnd(BYTES.length));
+      },
+    ],
+    [
+      "another file with the same bytes",
+      (path: string): void => {
+        writeFileSync(`${path}.new`, BYTES);
+        renameSync(`${path}.new`, path);
+      },
+    ],
+  ])("is no answer when the program was exchanged for %s", async (_what, exchange) => {
+    const reader = installedReader();
+    try {
+      await expect(reader.probe(exchange)).resolves.toBe("probe-failed");
+    } finally {
+      reader.remove();
+    }
+  });
+
+  it("never starts a file that is not the shipped program", async () => {
+    const reader = installedReader("not that reader...");
+    try {
+      await expect(reader.probe(() => undefined)).resolves.toBe("probe-failed");
+      expect(reader.starts).not.toHaveBeenCalled();
+    } finally {
+      reader.remove();
+    }
+  });
+});
