@@ -91,15 +91,12 @@ installation, contact the team that supplies the package. Keep application contr
 The notice about the missing Windows sandbox alone needs no action. A person can close it until
 Keiko is started again.
 
-Open the interrupted run in Coding History and check the saved work. While the workspace
-cannot switch, the saved conversation remains available read-only.
+An interrupted run blocks nothing. Open its task in Coding History and check the saved work.
 
-- `windows-cleanup-pending` means the Windows check has no saved result yet. Files in the folder may
-  still change. Wait for the check, or choose **Acknowledge recovery** to go on without it.
-- `windows-cleanup-unconfirmed` means files in the folder may still change. Check Task Manager
-  or restart Windows. Open the interrupted run and choose **Acknowledge recovery**.
-- `recovery-unacknowledged` means the run still needs **Acknowledge recovery**. A completed
-  Windows check removes the process notice. It does not confirm the recovery for you.
+- "The run was interrupted" names the last action when it was still open. Check its result first.
+- "A program of this run may still be running" means that files in the folder may still change.
+  Choose **New worktree** for the next task, or look for the program in Task Manager. Keiko checks
+  again by itself and removes the note once the end is proven.
 
 ## Release impact
 

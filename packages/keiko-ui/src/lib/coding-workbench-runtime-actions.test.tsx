@@ -16,7 +16,6 @@ function mutations(): RuntimeMutationActions {
     stop: vi.fn(() => Promise.resolve()),
     takeover: vi.fn(() => Promise.resolve()),
     retry: vi.fn(() => Promise.resolve()),
-    acknowledgeRecovery: vi.fn(() => Promise.resolve()),
     pause: vi.fn(() => Promise.resolve()),
     resume: vi.fn(() => Promise.resolve()),
     submitFollowUp: vi.fn(() => Promise.resolve()),

@@ -265,7 +265,38 @@ describe("paired coding history routes", () => {
     }
   });
 
-  it("completes a task while the current run only awaits recovery acknowledgement", async () => {
+  it("closes the note of one ended run on its own and logs which run", async () => {
+    const sink = createBufferedServerLogSink();
+    const loggingDeps = withHistory(deps, "operator", sink);
+    const update = vi.spyOn(store.codingHistory!, "update");
+    const body = (patch: object): RouteContext => context(JSON.stringify(patch));
+
+    for (const refused of [
+      { closedRunNote: "run-1", title: "New title" },
+      { closedRunNote: "run-1", status: "completed" },
+      { closedRunNote: "" },
+      { closedRunNote: "../run" },
+      { closedRunNote: 3 },
+      { closedRunNote: null },
+    ])
+      expect((await updateCodingHistory(body(refused), loggingDeps)).status).toBe(400);
+    expect(update).not.toHaveBeenCalled();
+
+    // A run that works does not hold the note of an ended one.
+    executing.mockReturnValue(true);
+    expect((await updateCodingHistory(body({ closedRunNote: "run-1" }), loggingDeps)).status).toBe(
+      200,
+    );
+    expect(update).toHaveBeenCalledExactlyOnceWith(id, { closedRunNote: "run-1" });
+    const lines = sink.events
+      .map((event) => JSON.parse(formatActivityLogProofLine(event)) as Record<string, unknown>)
+      .filter((line) => line.noteClosed === true);
+    expect(lines).toMatchObject([
+      { op: "coding-runtime.history", correlationId: "history-route-test", runId: "run-1" },
+    ]);
+  });
+
+  it("completes a task whose latest run was interrupted", async () => {
     executing.mockReturnValue(false);
     expect(await updateCodingHistory(context('{"status":"completed"}'), deps)).toMatchObject({
       status: 200,

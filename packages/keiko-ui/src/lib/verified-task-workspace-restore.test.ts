@@ -117,12 +117,7 @@ describe("restoreVerifiedActiveTaskWorkspace", () => {
     expect(diagnostics).toEqual([]);
   });
 
-  it.each([
-    "run-starting",
-    "retained-undo",
-    "runtime-slot-held",
-    "recovery-unacknowledged",
-  ] as const)(
+  it.each(["run-starting", "retained-undo", "runtime-slot-held"] as const)(
     "restores a healthy binding as read-only while reconciliation reports %s",
     async (reason) => {
       api.getActive.mockResolvedValue(activeView("ws-2"));
@@ -161,7 +156,7 @@ describe("restoreVerifiedActiveTaskWorkspace", () => {
     "fails closed when a run hold coexists with an unusable workspace, %o",
     async (observed) => {
       api.getActive.mockResolvedValue(activeView("ws-2"));
-      api.reconcile.mockResolvedValue(liveHeldReport("recovery-unacknowledged", observed));
+      api.reconcile.mockResolvedValue(liveHeldReport("runtime-slot-held", observed));
 
       await expect(restoreVerifiedActiveTaskWorkspace()).rejects.toMatchObject({
         name: "TaskWorkspaceRestoreVerificationError",

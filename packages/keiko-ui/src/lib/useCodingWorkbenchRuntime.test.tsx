@@ -891,7 +891,6 @@ describe("useCodingWorkbenchRuntime", () => {
       snapshot({
         state: "recovery-required",
         pendingPermission: undefined,
-        recoveryAcknowledged: true,
       }),
     );
     const activeWorkspace = workspace();

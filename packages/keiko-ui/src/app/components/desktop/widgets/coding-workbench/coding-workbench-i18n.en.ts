@@ -1,12 +1,5 @@
 import { EN_AUTONOMY_MODE_LABELS } from "@/lib/autonomy-mode-labels";
 
-const ACKNOWLEDGE_INTERRUPTED_RUN =
-  "Open the interrupted run and choose “Acknowledge recovery” ({code}).";
-const WINDOWS_CHECK =
-  "The result of the Windows process check is still pending. Files in this folder may still change. The interrupted run stays in Coding History.";
-const WINDOWS_UNCONFIRMED =
-  "Keiko could not confirm that the earlier process has ended. Files in this folder may still change. Check Task Manager or restart Windows.";
-
 const EDITS_BLOCKED =
   "Keiko stopped this run because it could not safely apply an edit. If a rollback was incomplete, review the workspace before trying again. Edits may be refused several times in a row when no Coding Workbench is connected for this workspace, access was lost or a policy protects the path. Fix the cause before you start the task again.";
 
@@ -63,6 +56,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
     "The change was held back while the last turn could still be undone. Try again once Undo last turn is no longer offered, for example when the next run starts.",
   "codingWorkbench.schedules.error": "The schedules could not be read or changed. Try again.",
   "codingWorkbench.history.scheduled": "Scheduled continuation",
+  "codingWorkbench.history.runNote": "Note about a run",
   "codingWorkbench.history.title": "Coding History",
   "codingWorkbench.history.action": "History",
   "codingWorkbench.history.taskMenu": "Task actions",
@@ -646,8 +640,6 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
     "A Coding run is still active. Wait until it ends, or stop it first.",
   "codingWorkbench.composer.blocked.runDecision":
     "The current Coding run waits for your decision. Answer its request first.",
-  "codingWorkbench.composer.blocked.runRecovery":
-    "The last Coding run was interrupted. Choose “Acknowledge recovery” first.",
   "codingWorkbench.composer.blocked.modelSelection":
     "No coding model is selected yet. Keiko picks one as soon as a model is ready. If none appears, pick one with Choose coding model or activate a model under Settings > Models first.",
   "codingWorkbench.editorBridge.reconnecting": "Edits are paused: reconnecting the editor bridge.",
@@ -695,8 +687,6 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
     "The workspace is read-only while Undo is available for a Coding run.",
   "codingWorkbench.repository.holdOther":
     "The workspace is read-only while another Coding operation uses it.",
-  "codingWorkbench.repository.holdRecovery":
-    "The workspace is read-only until you acknowledge the Coding run’s recovery.",
   "codingWorkbench.repository.holdRecheck": "Check again",
   "codingWorkbench.repository.locationError":
     "The selected checkout could not be opened. Choose a branch in Git, then try again.",
@@ -718,7 +708,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.repository.locationUnregistered":
     "Keiko no longer finds this folder among the added folders. Add it again, then try again.",
   "codingWorkbench.repository.locationRunActive":
-    "A Coding run is still active or waits for you to acknowledge its recovery, in this or in another repository. Open that run in the Coding Workbench and choose “Acknowledge recovery” or “Stop run”, then choose Retry.",
+    "A Coding run is still active, in this or in another repository. Open that run in the Coding Workbench and choose “Stop run”, then choose Retry.",
   "codingWorkbench.repository.locationUnbound":
     "Reconnect this repository in Git, then choose Retry.",
   "codingWorkbench.repository.locationGitUnreadable":
@@ -752,7 +742,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.repository.removeNotPaired":
     "Deleting Coding History needs this window to be paired with Keiko, so nothing was removed. Open Keiko through the launcher and remove the repository there.",
   "codingWorkbench.repository.removeRunActive":
-    "A Coding run of this repository is still active or waits for you to acknowledge its recovery. Open that run in the Coding Workbench and choose “Acknowledge recovery” or “Stop run”, then remove the repository. If no run is shown, restart Keiko.",
+    "A Coding run of this repository is still active. Open that run in the Coding Workbench and choose “Stop run”, then remove the repository. If no run is shown, restart Keiko.",
   "codingWorkbench.repository.removeOptionHint": "{path} · choose to remove it from Keiko",
   "codingWorkbench.repository.search": "Search repositories",
   "codingWorkbench.repository.searchBranch": "Search branches",
@@ -1373,7 +1363,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.commitResult.reason.authority-denied":
     "Current authority does not permit this commit.",
   "codingWorkbench.commitResult.reason.checkout-busy":
-    "Another Coding run or Git operation is using this checkout. Finish it or acknowledge its recovery, then try the same commit again.",
+    "Another Coding run or Git operation is using this checkout. Wait until it is finished, then try the same commit again.",
   "codingWorkbench.commitResult.reason.verification-missing":
     "Run the required verification before proposing this commit.",
   "codingWorkbench.commitResult.reason.buffers-dirty":
@@ -1569,24 +1559,26 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
     "Could not confirm this decision with the run. Try again.",
   "codingWorkbench.changesetReview.deliveryFailedCode":
     "Could not confirm this decision with the run ({code}). The change was not written — try again.",
-  "codingWorkbench.recovery.eyebrow": "Recovery required",
-  "codingWorkbench.recovery.title": "Reconcile before retrying",
-  "codingWorkbench.recovery.windows.pending": WINDOWS_CHECK,
-  "codingWorkbench.recovery.windows.unconfirmed": WINDOWS_UNCONFIRMED,
+  "codingWorkbench.recovery.openAction":
+    "This action was still open when the run ended: {action}. Check its result first. Keiko never sends it again by itself.",
+  "codingWorkbench.recovery.settled": "All actions of this run had finished.",
+  "codingWorkbench.recovery.goOn":
+    "Your changes so far stay in the folder. You can go on right away: your next message starts a new run.",
+  "codingWorkbench.recovery.programsTitle": "A program of this run may still be running",
+  "codingWorkbench.recovery.resultStands":
+    "The result of the run stands and you can go on right away.",
+  "codingWorkbench.recovery.programsOpen":
+    "Keiko could not confirm that all programs of this run have ended, so one of them may still change files in this folder. A new worktree keeps your next task apart.",
+  "codingWorkbench.recovery.close": "Close note",
+  "codingWorkbench.recovery.title": "The run was interrupted",
   "codingWorkbench.recovery.summary":
     "Keiko does not know whether the last action went through, for example a change in Jira or an edit to files. Check the result there first. Keiko never sends it again by itself.",
-  "codingWorkbench.recovery.summaryNoAction":
-    "Keiko's activity record shows no action had started. Check your workspace if you are unsure, then retry as a fresh run.",
   "codingWorkbench.recovery.retry": "Retry as a fresh run",
   "codingWorkbench.recovery.retryPending": "Starting a fresh run…",
   "codingWorkbench.recovery.cancelRetry": "Cancel retry",
-  "codingWorkbench.recovery.acknowledge": "Acknowledge recovery",
   "codingWorkbench.recovery.newTask": "Start a new task",
   "codingWorkbench.recovery.retryUnavailable":
-    "Keiko can no longer read the settings used for this run. Start a new task.",
-  "codingWorkbench.recovery.retryUnavailableNeedsAcknowledgement":
-    "Keiko can no longer read the settings used for this run. Acknowledge recovery before starting a new task.",
-  "codingWorkbench.recovery.unavailableTitle": "Review this recovery",
+    "Keiko can no longer read the settings this run started with, so it cannot be repeated from here.",
   "codingWorkbench.recovery.observedNoAction":
     "Keiko’s activity record shows no action had started.",
   "codingWorkbench.recovery.retryMode": "Retry uses the mode {mode}.",
@@ -1616,13 +1608,13 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.runState.failed": "Failed",
   "codingWorkbench.runState.cancelled": "Stopped",
   "codingWorkbench.runState.taken-over": "Taken over",
-  "codingWorkbench.runState.recovery-required": "Recovery required",
+  "codingWorkbench.runState.recovery-required": "Interrupted",
   "codingWorkbench.runStatus.memoryWait.memory-pressure":
-    "Waiting for free memory. On macOS the run starts once the system is no longer under memory pressure, on Windows once enough memory is free, at most about 3 GB. Close other apps, or cancel.",
+    "Little memory is free. The run starts as soon as there is enough, after one minute at the latest. Closing other apps helps, or cancel.",
   "codingWorkbench.runStatus.memoryWait.in-flight-starts":
     "Waiting for other runs to finish starting.",
   "codingWorkbench.runStatus.memoryWait.observation-unavailable":
-    "Available memory could not be measured. Waiting to retry.",
+    "Available memory could not be measured. Keiko tries again and starts the run after one minute at the latest.",
   "codingWorkbench.runStatus.elapsed": "Elapsed {duration}",
   "codingWorkbench.runStatus.duration": "Took {duration}",
   "codingWorkbench.runStatus.duration.seconds": "{seconds} s",
@@ -1662,7 +1654,6 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.announcement.runChecking": "Checking the run status.",
   "codingWorkbench.announcement.answerNeeded": "Your answer is needed",
   "codingWorkbench.announcement.noActiveRun": "No active coding run.",
-  "codingWorkbench.announcement.recoveryComplete": "Recovery acknowledged",
   "codingWorkbench.announcement.setupReady": "Authentication setup plan ready.",
   "codingWorkbench.announcement.setupChecking": "Authentication setup plan checking.",
   "codingWorkbench.announcement.setupUnavailable": "Authentication setup plan unavailable.",
@@ -1725,7 +1716,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.event.failure.edit-retries-exhausted":
     "Keiko stopped the run because the model's edits were refused several times in a row, for example because they no longer matched the file. Start the task again, rephrase or split it, or choose another model; your changes so far stay in the task workspace.",
   "codingWorkbench.event.failure.runtime":
-    "Keiko ended the run after the actions shown above because of an internal error. Start the task again. If the error recurs, create an error report below and pass it to your support.",
+    "The run ended unexpectedly after the actions shown above. Your changes so far are still there. Send your next message to continue. If it happens again, create an error report below and pass it to your support.",
   "codingWorkbench.event.failure.invalid-intent":
     "Keiko refused the task before it ran, for example because a file you referenced with @ is missing, outside the workspace or protected, because an attached file is not an image or PDF the selected model accepts, or because the slash command is not available. Check the referenced and attached files and the command, then start the task again.",
   "codingWorkbench.event.failure.workspace-unqualified":
@@ -2217,12 +2208,10 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.alert.startRefusedBranchChanged":
     "The branch of this repository changed to {branch} outside Keiko after the window last read it, so nothing was started and nothing was changed ({code}). Keiko has read the checkout again and shows {branch} now. Check the branch, and press Start again.",
   "codingWorkbench.alert.startRefusedActiveRun": "Check the current run and try again ({code}).",
-  "codingWorkbench.hold.recovery-unacknowledged": ACKNOWLEDGE_INTERRUPTED_RUN,
-  "codingWorkbench.hold.windows-cleanup-pending":
-    "The Windows process check was still pending. The interrupted run is still in Coding History. Open it, check recovery and try again ({code}).",
-  "codingWorkbench.hold.windows-cleanup-unconfirmed": `${WINDOWS_UNCONFIRMED} The interrupted run stays in Coding History. ${ACKNOWLEDGE_INTERRUPTED_RUN}`,
   "codingWorkbench.hold.runtime-slot-held":
     "Keiko cannot confirm cleanup of the last run yet. Try again later ({code}).",
+  "codingWorkbench.hold.action-finishing":
+    "The previous task has ended, but one of its actions is still finishing in this folder. The folder becomes free by itself. Try again in a moment, or choose another branch or worktree ({code}).",
   "codingWorkbench.hold.run-executing":
     "A Coding run is still active. Wait for it to finish or stop it ({code}).",
   "codingWorkbench.hold.run-starting": "A Coding run is starting. Wait for its status ({code}).",
@@ -2230,8 +2219,6 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
     "This task is in use elsewhere. Try again later ({code}).",
   "codingWorkbench.hold.checkout-switching":
     "Wait for the checkout switch to finish, then try again ({code}).",
-  "codingWorkbench.alert.startRefusedRecoveryRequired":
-    "A run in this task was interrupted and still needs your decision before anything new can start ({code}). Open that run and choose “Acknowledge recovery”, then start again.",
   "codingWorkbench.alert.startRefusedIssueContext":
     "Keiko could not read the issue this task is bound to ({code}). Check that you are still signed in to the issue tracker and that the issue still exists, then start again.",
   "codingWorkbench.alert.startRefusedDrift":

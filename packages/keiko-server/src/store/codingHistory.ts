@@ -3,10 +3,12 @@ import { withImmediateTransaction } from "./transaction.js";
 import type { DatabaseSync } from "node:sqlite";
 import type {
   CodingTaskAutomaticMessageType,
+  CodingHistoryRunNote,
   CodingHistoryTask,
   CodingHistoryDetail,
   ChatMessage,
 } from "@oscharko-dev/keiko-contracts/bff-wire";
+import type { CodingWorkbenchRuntimeFailureCode } from "@oscharko-dev/keiko-contracts";
 import type { NewChatMessage, UiStore } from "./types.js";
 import { invalidRequest, notFound } from "./errors.js";
 import { listRecentMessageRows } from "./messages.js";
@@ -180,6 +182,8 @@ export interface CodingHistoryStore {
       readonly status?: "active" | "completed";
       /** The branch the task's next message is admitted on (a governed task branch moved it). */
       readonly branch?: string;
+      /** The ended run whose note the person closed. */
+      readonly closedRunNote?: string;
     },
   ) => CodingHistoryTask;
   readonly upsert: (
@@ -281,7 +285,55 @@ function readTask(
     createdAt: chat.createdAt,
     updatedAt: chat.updatedAt,
     ...latestRun(db, id),
+    ...runNotes(db, id),
   };
+}
+
+const RUN_NOTE_LIMIT = 5;
+
+/**
+ * The notes of the task's newest runs that nobody has closed. Versions before 1.8.0 stored the
+ * confirmation of an interrupted run in the same column, so a confirmed run has no note.
+ */
+function runNotes(db: DatabaseSync, id: string): Pick<CodingHistoryTask, "runNotes"> {
+  const rows = db
+    .prepare(
+      `SELECT r.run_id, s.state, s.failure_code, w.cleanup FROM coding_history_runs r
+       JOIN coding_runtime_snapshots s ON s.run_id = r.run_id
+       LEFT JOIN coding_windows_runtime_recovery w ON w.run_id = r.run_id
+       WHERE r.chat_id = ? AND s.terminal_at IS NOT NULL AND s.recovery_acknowledged_at IS NULL
+         AND (s.state = 'recovery-required' OR w.cleanup = 'unconfirmed')
+       ORDER BY r.sequence DESC LIMIT ?`,
+    )
+    .all(id, RUN_NOTE_LIMIT) as unknown as readonly RunNoteRow[];
+  return rows.length === 0 ? {} : { runNotes: rows.map(runNote) };
+}
+
+interface RunNoteRow {
+  readonly run_id: string;
+  readonly state: string;
+  readonly failure_code: CodingWorkbenchRuntimeFailureCode | null;
+  readonly cleanup: string | null;
+}
+
+function runNote(row: RunNoteRow): CodingHistoryRunNote {
+  const interrupted = row.state === "recovery-required";
+  const cause = row.failure_code;
+  return {
+    runId: row.run_id,
+    ...(interrupted ? { interrupted } : {}),
+    ...(interrupted && cause !== null && cause !== "recovery-required" ? { cause } : {}),
+    ...(row.cleanup === "unconfirmed" ? { processEnd: "unconfirmed" } : {}),
+  };
+}
+
+/** Closes the note of one ended run of this task. The run's result and the task's place stay. */
+function closeRunNote(db: DatabaseSync, id: string, runId: string, at: string): void {
+  db.prepare(
+    `UPDATE coding_runtime_snapshots SET recovery_acknowledged_at = ?
+     WHERE run_id = ? AND terminal_at IS NOT NULL AND recovery_acknowledged_at IS NULL
+       AND EXISTS (SELECT 1 FROM coding_history_runs WHERE chat_id = ? AND run_id = ?)`,
+  ).run(at, runId, id, runId);
 }
 
 /**
@@ -1011,7 +1063,10 @@ function updateTask(
         patch.status,
         id,
       );
-    db.prepare("UPDATE chats SET updated_at = ? WHERE id = ?").run(now(), id);
+    if (patch.closedRunNote !== undefined)
+      closeRunNote(db, id, patch.closedRunNote, new Date(now()).toISOString());
+    // Closing a note is no work on the task, so the task keeps its place in the list.
+    else db.prepare("UPDATE chats SET updated_at = ? WHERE id = ?").run(now(), id);
     return requireTask(db, store, id);
   });
 }

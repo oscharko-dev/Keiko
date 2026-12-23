@@ -354,8 +354,13 @@ export type {
 export * as PromptEnhancer from "./promptEnhancer/index.js";
 export * as PrDescription from "./prDescription/index.js";
 
-export { createGatewayToolCatalogBridge, GatewayToolCatalogError } from "./toolCatalogBridge.js";
-export { ProviderResponseInvalidError, ResponseRedactionError } from "./openai-adapter.js";
+export {
+  createGatewayToolCatalogBridge,
+  GatewayToolCatalogError,
+  toolCallCorrector,
+} from "./toolCatalogBridge.js";
+export { ProviderResponseInvalidError } from "@oscharko-dev/keiko-security/errors/gateway";
+export { ResponseRedactionError } from "./openai-adapter.js";
 export type { GatewayToolCatalogBridge } from "./toolCatalogBridge.js";
 
 export { cancellableDelay } from "./resilience.js";

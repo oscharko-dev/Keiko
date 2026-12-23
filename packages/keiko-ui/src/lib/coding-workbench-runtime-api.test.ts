@@ -4,7 +4,6 @@ import { WORKBENCH_SLOT_HEADER } from "@oscharko-dev/keiko-contracts/runtime/dia
 import { resetClientDiagnosticWriter, setClientDiagnosticWriter } from "./client-diagnostics";
 import { genericDescriptionArtifact } from "../app/components/desktop/widgets/coding-workbench/_workbenchDescriptionStatusTestSupport";
 import {
-  acknowledgeCodingWorkbenchRuntimeRecovery,
   answerCodingWorkbenchRuntimeQuestion,
   codingWorkbenchFailureStatus,
   codingWorkbenchRuntimeActionError,
@@ -848,15 +847,6 @@ describe("Coding Workbench runtime API endpoints", () => {
     });
     expect(fetchMock).toHaveBeenLastCalledWith(
       "/api/coding-workbench/runtime/runs/run-1/retry",
-      expect.objectContaining({ method: "POST" }),
-    );
-
-    await acknowledgeCodingWorkbenchRuntimeRecovery("run-1", {
-      requestId: "run-1",
-      acknowledged: true,
-    });
-    expect(fetchMock).toHaveBeenLastCalledWith(
-      "/api/coding-workbench/runtime/runs/run-1/recovery-ack",
       expect.objectContaining({ method: "POST" }),
     );
   });

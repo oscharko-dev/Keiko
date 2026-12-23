@@ -12,7 +12,11 @@ import {
   serverDiagnosticFromError,
   type ServerDiagnosticSink,
 } from "./diagnostics-log.js";
-import { readOwnerPrivateFile } from "./ownerPrivateStateFile.js";
+import {
+  OWNER_CHECK_GAPS,
+  readActivationRecordFile,
+  type OwnerCheckGap,
+} from "./ownerPrivateStateFile.js";
 import { savePrivateJson } from "./private-json.js";
 
 /**
@@ -121,6 +125,13 @@ const MODEL_ACTIVATION_PERSISTENCE_OPERATION = defineActivityLogOperation({
       values: ACTIVATION_DISCARD_REASONS,
     },
     count: { type: "integer", dataClass: "count", required: true },
+    // Only when the record was read although the owner check of Windows had no answer.
+    ownerCheck: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: OWNER_CHECK_GAPS,
+    },
     completeness: { type: "string", dataClass: "completeness-state", required: true },
     loss: { type: "string", dataClass: "loss-state", required: true },
   },
@@ -302,6 +313,10 @@ interface StoredFileOutcome {
   readonly kind: "file";
   readonly file: StoredFile;
 }
+interface ReadRecord {
+  readonly outcome: ReadOutcome;
+  readonly ownerCheck?: OwnerCheckGap | undefined;
+}
 
 /** The stored entry count as the file declares it, never capped: a discard reports what it lost. */
 function entryCountOf(record: Record<string, unknown>): number {
@@ -407,7 +422,7 @@ class FileModelActivationMemory implements ModelActivationMemory {
     providers: readonly ModelProviderConfig[],
     correlationId: string,
   ): readonly RestoredActivation[] {
-    const outcome = this.read(correlationId);
+    const { outcome, ownerCheck } = this.read(correlationId);
     const { counts, restored } = this.classify(outcome, providers);
     const entries = new Map(restored.map(({ entry }) => [entry.modelDigest, entry]));
     this.durable = entries;
@@ -423,8 +438,9 @@ class FileModelActivationMemory implements ModelActivationMemory {
       ]),
     );
     this.commitBindings();
-    this.logChange("restored", undefined, restored.length, correlationId);
-    for (const [reason, count] of counts) this.logChange("discarded", reason, count, correlationId);
+    this.logChange("restored", undefined, restored.length, correlationId, ownerCheck);
+    for (const [reason, count] of counts)
+      this.logChange("discarded", reason, count, correlationId, ownerCheck);
     // A record every entry of which was restored is already what the file should hold: rewriting it
     // is redundant, and a failed redundant write must never withdraw a valid record.
     // A missing file writes nothing; every other discard, even one of zero entries, rewrites.
@@ -737,15 +753,17 @@ class FileModelActivationMemory implements ModelActivationMemory {
     return { provider };
   }
 
-  private read(correlationId: string): ReadOutcome {
-    if (!existsSync(this.options.path)) return { kind: "none" };
+  private read(correlationId: string): ReadRecord {
+    if (!existsSync(this.options.path)) return { outcome: { kind: "none" } };
+    let ownerCheck: OwnerCheckGap | undefined;
     try {
-      const raw = readOwnerPrivateFile(this.options.path, MAX_FILE_BYTES);
-      if (raw === undefined) return { kind: "none" };
-      return parseFile(raw, this.installation);
+      const record = readActivationRecordFile(this.options.path, MAX_FILE_BYTES);
+      if (record === undefined) return { outcome: { kind: "none" } };
+      ownerCheck = record.ownerCheck;
+      return { outcome: parseFile(record.bytes, this.installation), ownerCheck };
     } catch (error) {
       reportActivationFailure(this.options, "gateway.activation.restore", error, correlationId);
-      return { kind: "unreadable", entries: 0 };
+      return { outcome: { kind: "unreadable", entries: 0 }, ownerCheck };
     }
   }
 
@@ -769,6 +787,7 @@ class FileModelActivationMemory implements ModelActivationMemory {
     reason: ActivationDiscardReason | undefined,
     count: number,
     correlationId: string,
+    ownerCheck?: OwnerCheckGap,
   ): void {
     this.options.log.write(
       activityLogEvent(
@@ -778,6 +797,7 @@ class FileModelActivationMemory implements ModelActivationMemory {
           change,
           ...(reason === undefined ? {} : { reason }),
           count,
+          ...(ownerCheck === undefined ? {} : { ownerCheck }),
           completeness: "complete",
           loss: "none",
         },

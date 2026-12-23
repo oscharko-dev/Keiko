@@ -5,7 +5,7 @@ describe("macOS memory pressure", () => {
   it.each([
     ["normal", { status: 0, stdout: "1\n" }, "normal"],
     ["warn", { status: 0, stdout: "2\n" }, "pressured"],
-    ["critical", { status: 0, stdout: "4\n" }, "pressured"],
+    ["critical", { status: 0, stdout: "4\n" }, "critical"],
     ["an unknown level", { status: 0, stdout: "0\n" }, undefined],
     ["a failed read", { status: 1, stdout: "1\n" }, undefined],
     ["a killed read", { status: null, stdout: "" }, undefined],

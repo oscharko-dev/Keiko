@@ -1615,20 +1615,17 @@ observed. The cleanup receipt describes the observed process tree. D20 governs c
 
 **After an interrupted plain run (#4931).** The private run ledger records the child PID at
 spawn and binds its creation time on the first direct-child observation, with boot time when
-available. Neither identifier is public. At startup Keiko holds the run during verification.
-An absent root or a changed boot time completes this check. Only an exact PID and creation
+available. Neither identifier is public. At startup Keiko closes the run and checks its
+process beside later work (#4966). An absent root or a changed boot time completes this check. Only an exact PID and creation
 time match on an unambiguous tree permits an immediate `taskkill /T /F`. A fresh list checks
 the observed family afterwards. A missing identity, refused query, mismatch or uncertain
-stop leaves a notice that files may still change. Check Task Manager or restart Windows.
-Acknowledging the notice releases the run through the ordinary recovery rule. It does not
-certify that a process ended. An already acknowledged run is never targeted again.
+stop leaves a note at that run that files may still change. The note offers a new worktree and
+holds nothing. Every later start checks again until the end is proven.
 
 Keiko saves a pending check before querying Windows. If saving the result fails, the
 bootstrap actor retries the same result once and retains it for later status reads in
-any Workbench window. These retries never repeat the query or tree stop. A pending
-row continues to hold the slot and refuses acknowledgment. Confirmation of an uncertain
-result requires the revision of the notice shown to the person. A pending view or an older
-window cannot confirm a notice disclosed while the server reads the acknowledgment request.
+any Workbench window. These retries never repeat the query or tree stop. A check without a
+saved result keeps the note.
 
 **Follow-up after 1.8.0.** Windows can reuse the PID between the last observation and
 `taskkill`. The two operations are not atomic. A later change must bind the stop itself to

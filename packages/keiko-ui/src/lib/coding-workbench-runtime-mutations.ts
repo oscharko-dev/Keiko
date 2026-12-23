@@ -27,7 +27,6 @@ import {
   lastAllowedCodingRunMode,
 } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 import {
-  acknowledgeCodingWorkbenchRuntimeRecovery,
   codingWorkbenchRuntimeActionError,
   decideCodingWorkbenchRuntimeApproval,
   newCodingWorkbenchRuntimeRequestId,
@@ -645,36 +644,6 @@ export function createResearchRevokeMutation(
           requestId: id,
           expectedRevision: snapshot.revision,
           grantId: grant.grantId,
-        },
-        signal,
-      ),
-  };
-}
-
-export type CodingWorkbenchRecoveryTarget = NonNullable<CodingWorkbenchMutationCommand["expected"]>;
-
-export function createRecoveryAcknowledgementMutation(
-  current: CodingWorkbenchRuntimeState,
-  target: CodingWorkbenchRecoveryTarget,
-): CodingWorkbenchMutationCommand {
-  const snapshot = current.run.value;
-  if (
-    snapshot?.runId !== target.runId ||
-    snapshot.revision !== target.revision ||
-    snapshot.state !== "recovery-required"
-  )
-    throw codingWorkbenchRuntimeActionError("No recovery acknowledgement is available.");
-  return {
-    requestId: target.runId,
-    expected: target,
-    mayInstallNewRun: false,
-    run: (signal) =>
-      acknowledgeCodingWorkbenchRuntimeRecovery(
-        target.runId,
-        {
-          requestId: target.runId,
-          acknowledged: true,
-          expectedRevision: target.revision,
         },
         signal,
       ),

@@ -2,9 +2,9 @@
 
 The first start of Keiko 1.8.0 upgrades the UI database, and earlier versions refuse to open it.
 The forward migration runs automatically; a return to an earlier version needs a copy of the data
-folder made before the update. The release cut of 1.8.0 adds the row in
-[`release-impact.catalog.json`](../../release-impact.catalog.json) and the
-[changelog](../../CHANGELOG.md) entry. The instructions for users are in
+folder made before the update. The release-impact row is in
+[`release-impact.catalog.json`](../../release-impact.catalog.json) and the instructions for users
+are in the [changelog](../../CHANGELOG.md) and in
 [support and updates](../trust/support-and-updates.md#before-you-update).
 
 | Database version | Workbench change                                                   |

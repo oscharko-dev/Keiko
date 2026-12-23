@@ -136,6 +136,11 @@ const SECRET_SHAPE_PATTERNS = [
   { label: "OpenAI-style API key", re: /\bsk-[A-Za-z0-9_-]{16,}/g },
   { label: "GitHub token", re: /\bgh[pousr]_[A-Za-z0-9]{20,}/g },
   { label: "GitHub fine-grained token", re: /\bgithub_pat_\w{20,}/g },
+  {
+    label: "npm access token",
+    re: /npm_(?:[A-Za-z0-9]{36,}|(?=[a-z0-9]{0,19}[A-Z])(?=[A-Za-z]{0,19}[0-9])[A-Za-z0-9]{20,})/g,
+  },
+  { label: "GitLab access token", re: /glpat-(?=[a-z_-]{0,19}[A-Z0-9])[A-Za-z0-9_-]{20,}/g },
   { label: "AWS access key id", re: /\bAKIA[0-9A-Z]{16}\b/g },
   { label: "Slack token", re: /\bxox[baprs]-[A-Za-z0-9-]{10,}/g },
   { label: "Google API key", re: /\bAIza[0-9A-Za-z_-]{20,}/g },

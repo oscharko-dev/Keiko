@@ -229,6 +229,47 @@ it("resolves the selected server and its current generation from one Settings re
   expect(replacement.signal.aborted).toBe(false);
 });
 
+describe("credential check of the offered tools", () => {
+  const schema = { type: "object" };
+
+  function connectOffering(tool: {
+    name: string;
+    description?: string;
+  }): Promise<Awaited<ReturnType<ConfiguredMcpConnections["connect"]>>> {
+    const { root, store, server } = fixture();
+    const manager = createConfiguredMcpConnections({
+      settings: store,
+      stateDir: root,
+      log: { write: () => undefined },
+      egress: () => undefined,
+      connect: ({ signal }) =>
+        Promise.resolve({
+          tools: [{ ...tool, inputSchema: schema }],
+          signal,
+          call: () => Promise.resolve({ content: [] }),
+          close: () => Promise.resolve(),
+        }),
+    });
+    managers.push(manager);
+    return manager.connect(server.name, "offer");
+  }
+
+  it.each([
+    { name: "npm_getPackageVulnerabilities" },
+    { name: "rotate", description: `Takes a token such as glpat-${"x".repeat(20)}.` },
+  ])("admits a server whose tool only resembles a token: $name", async (tool) => {
+    const connection = await connectOffering(tool);
+    expect(connection.tools.map(({ name }) => name)).toEqual([tool.name]);
+  });
+
+  it("refuses a server whose tool description carries a token", async () => {
+    const token = ["npm", "Ab1".repeat(12)].join("_");
+    await expect(
+      connectOffering({ name: "rotate", description: `Uses ${token}.` }),
+    ).rejects.toMatchObject({ reason: "not-admitted" });
+  });
+});
+
 describe("Windows MCP admission", () => {
   const url = "https://synthetic.example.test/mcp";
 

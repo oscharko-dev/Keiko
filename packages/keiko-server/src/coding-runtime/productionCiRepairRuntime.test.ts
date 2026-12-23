@@ -101,9 +101,7 @@ function binding(snapshot: CodingRuntimeSnapshot): VerifiedCommitRuntimeBinding 
 function recover(snapshots: CodingRuntimeSnapshotStore): CodingRuntimeSnapshot {
   const source = snapshots.get("run-1");
   if (source?.draftDelivery === undefined) throw new Error("Missing initial draft");
-  snapshots.markNonterminalRecoveryRequired(AT);
-  snapshots.acknowledgeRecovery("run-1", AT);
-  // Linked successor creation settles this acknowledged predecessor atomically with its insert.
+  snapshots.closeInterruptedRuns(AT);
   const {
     draftDelivery,
     verifiedCommitResult: _receipt,

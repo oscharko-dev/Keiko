@@ -3166,7 +3166,6 @@ export const CLIENT_CODING_RUNTIME_CALLS = [
   "stop",
   "takeover",
   "retry",
-  "recovery-ack",
   "pause",
   "resume",
   "follow-up",

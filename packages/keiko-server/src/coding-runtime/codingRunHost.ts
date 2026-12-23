@@ -71,7 +71,6 @@ export interface CodingRunOperations {
     abandoned?: AbortSignal,
     authority?: CodingRuntimeAdmissionAuthority,
   ) => Promise<CodingRuntimeStartResult>;
-  readonly acknowledgeRecovery: RunMutation;
   readonly pause: PairedControlMutation;
   readonly resume: PairedControlMutation;
   readonly revokeResearch: RunMutation;
@@ -238,12 +237,6 @@ export function retainedCodingRunOperations({
     },
     retry: (...invocation) =>
       recordFor(invocation[0]) === undefined ? unavailableRunMutation() : retry(...invocation),
-    acknowledgeRecovery: (requestedId, input): Promise<CodingRuntimeOrchestratorResult> => {
-      const record = recordFor(requestedId);
-      return Promise.resolve(
-        record === undefined ? ACTOR_REQUIRED : records.acknowledgeRecovery(record, input),
-      );
-    },
     reviewDescriptionDraft: (
       requestedId,
       proposalId,

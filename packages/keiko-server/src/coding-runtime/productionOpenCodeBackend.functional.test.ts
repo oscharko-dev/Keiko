@@ -781,7 +781,7 @@ describe("production OpenCode backend functional pipeline", () => {
   );
 
   it.skipIf(!devLaneDiscoveryFunctionalEnabled())(
-    "[functional-only] preserves acknowledged recovery when a capacity-waiting Retry is cancelled",
+    "[functional-only] leaves an interrupted run as it is when a capacity-waiting Retry is cancelled",
     async () => {
       const memory = roomyHostMemory();
       const native = trackParallelNativeSpawns();
@@ -794,13 +794,9 @@ describe("production OpenCode backend functional pipeline", () => {
         ]);
         if (snapshots === undefined) throw new Error("Missing snapshot store");
         const predecessor = await seedParallelRecovery(base, snapshots, checkout);
-        // The confirmation itself settles the interrupted run. A waiting Retry must not change it.
-        const confirmed = snapshots.get(predecessor);
-        expect(confirmed).toMatchObject({
-          state: "recovery-required",
-          recoveryAcknowledgedAt: confirmed?.terminalAt,
-        });
-        expect(confirmed?.terminalAt).toBeDefined();
+        const interrupted = snapshots.get(predecessor);
+        expect(interrupted).toMatchObject({ state: "recovery-required" });
+        expect(interrupted?.terminalAt).toBeDefined();
         memory.short();
         const cancelled = retryParallelRun(base, predecessor, checkout, client.signal).then(
           () => null,
@@ -813,7 +809,7 @@ describe("production OpenCode backend functional pipeline", () => {
           }),
         ]);
         expect(snapshots.listAll().map(({ runId }) => runId)).toEqual([predecessor]);
-        expect(snapshots.get(predecessor)).toEqual(confirmed);
+        expect(snapshots.get(predecessor)).toEqual(interrupted);
         await expectParallelRecoveryStatus(base, predecessor);
         client.abort();
         await expect(cancelled).resolves.toMatchObject({ name: "AbortError" });
@@ -827,7 +823,7 @@ describe("production OpenCode backend functional pipeline", () => {
           );
         });
         expect(snapshots.listAll().map(({ runId }) => runId)).toEqual([predecessor]);
-        expect(snapshots.get(predecessor)).toEqual(confirmed);
+        expect(snapshots.get(predecessor)).toEqual(interrupted);
         expect(native.spawns).toEqual([]);
         expect(observedReads.has(checkout.slot)).toBe(false);
         await expectParallelRecoveryStatus(base, predecessor);
@@ -1149,6 +1145,7 @@ async function seedParallelRecovery(
     modelSource: "keiko-model-gateway",
     createdAt: at,
     updatedAt: at,
+    terminalAt: at,
     taskDigest: digest(active.instance.taskId),
     ...runtimeWorkspaceBindingFacts(active),
     operatorDigest: digest("native-concurrency-operator"),
@@ -1157,26 +1154,15 @@ async function seedParallelRecovery(
     patchByteCount: 0,
     modelRequestCount: 0,
   });
-  const acknowledgement = await post(base, `${parallelRunPath(runId)}/recovery-ack`, {
-    requestId: runId,
-    acknowledged: true,
-  });
-  expect(acknowledgement.status, await acknowledgement.clone().text()).toBe(200);
-  expect(await acknowledgement.json()).toMatchObject({
-    runId,
-    state: "recovery-required",
-    recoveryAcknowledged: true,
-  });
   return runId;
 }
 
 async function expectParallelRecoveryStatus(base: string, runId: string): Promise<void> {
-  const response = await functionalGet(`${base}/api/coding-workbench/runtime/status`);
+  const response = await functionalGet(`${base}${parallelRunPath(runId)}`);
   expect(response.status, await response.clone().text()).toBe(200);
   expect(await response.json()).toMatchObject({
     runId,
     state: "recovery-required",
-    recoveryAcknowledged: true,
   });
 }
 
@@ -2680,16 +2666,10 @@ describe.skipIf(!devLaneDiscoveryFunctionalEnabled())(
         },
         { timeout: 30_000, interval: 100 },
       );
-      // A runtime ended by a signal nobody in Keiko sent is a human reconciliation (ADR-0137 D5):
-      // the Workbench offers "Acknowledge recovery", and the next start takes the slot.
+      // A runtime ended by a signal nobody in Keiko sent leaves an interrupted run (ADR-0137 D5):
+      // the next message starts at once, without a confirmation.
       const crashed = await runSnapshot(run.pipeline, run.runId);
       expect(crashed?.state).toBe("recovery-required");
-      const acknowledged = await post(
-        run.pipeline.baseUrl,
-        `/api/coding-workbench/runtime/runs/${run.runId}/recovery-ack`,
-        { requestId: run.runId, acknowledged: true },
-      );
-      expect(acknowledged.status).toBe(200);
       run.fixture.script.mode = "lifecycle-continue";
       transcripts.length = 0;
       const continued = await startRun(run.pipeline, {

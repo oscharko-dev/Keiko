@@ -1441,3 +1441,9 @@ The message catalogs changed the text that counts the options of a selection, so
 shows the English word. No updater text or layout changed. All nine Chromium cases passed on Linux x64
 with Node 26.13.1, and the three records bind the new sources. The captures were not kept; the
 committed captures stay.
+
+## Ended coding runs — 2026-12-23 (#4944)
+
+The message for a task workspace that a coding run still uses no longer asks to confirm a recovery. No
+updater text or layout changed. All nine Chromium cases passed on Linux x64 with Node 26.15.1, and the
+three records bind the new sources. The captures were not kept; the committed captures stay.

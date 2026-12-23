@@ -9,6 +9,7 @@
 // memoriaviva/components/format-error).
 
 import type { ChatPathErrorCode } from "@oscharko-dev/keiko-contracts/bff-wire";
+import { replaceIssuerTokens } from "@oscharko-dev/keiko-contracts/runtime/issuer-token-shapes";
 import { ApiError } from "@/lib/api";
 import { errorTextForSelectedLocale, type ErrorTextKey } from "./format-error-i18n";
 
@@ -31,7 +32,7 @@ const SECRET_PATTERNS: readonly RegExp[] = [
 ];
 
 function sanitizeMessage(message: string): string {
-  let out = message;
+  let out = replaceIssuerTokens(message, "[REDACTED]");
   for (const pattern of SECRET_PATTERNS) {
     out = out.replace(pattern, "[REDACTED]");
   }

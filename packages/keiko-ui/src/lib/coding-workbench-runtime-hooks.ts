@@ -37,7 +37,6 @@ import {
   createApprovalMutation,
   createFollowUpMutation,
   createLifecycleMutation,
-  createRecoveryAcknowledgementMutation,
   createResearchRevokeMutation,
   createRetryMutation,
   createInboxMutation,
@@ -48,7 +47,6 @@ import {
   runBoundTarget,
   type CodingWorkbenchFollowUpInputs,
   type CodingWorkbenchMutationCommand,
-  type CodingWorkbenchRecoveryTarget,
   type CodingWorkbenchRevertTarget,
   type CodingWorkbenchRetryTarget,
 } from "./coding-workbench-runtime-mutations";
@@ -101,7 +99,6 @@ export interface RuntimeMutationActions {
   readonly takeover: () => Promise<void>;
   /** Retries the run the target names, bound to it at the click (#4698 review). */
   readonly retry: (taskIntent: string, target: CodingWorkbenchRetryTarget) => Promise<void>;
-  readonly acknowledgeRecovery: (target: CodingWorkbenchRecoveryTarget) => Promise<void>;
   readonly pause: () => Promise<void>;
   readonly resume: (requestedMode: CodingWorkbenchMode) => Promise<void>;
   readonly submitFollowUp: (
@@ -903,13 +900,6 @@ export function useCodingWorkbenchRuntimeMutations(
     (): Promise<void> => runBoundMutation("takeover"),
     [runBoundMutation],
   );
-  const acknowledgeRecovery = useCallback(
-    (target: CodingWorkbenchRecoveryTarget): Promise<void> =>
-      enqueueMutation("recovery-ack", (current) =>
-        createRecoveryAcknowledgementMutation(current, target),
-      ),
-    [enqueueMutation],
-  );
   const pause = useCallback(
     (): Promise<void> =>
       enqueueMutation("pause", (current) => createLifecycleMutation("pause", current)),
@@ -954,7 +944,6 @@ export function useCodingWorkbenchRuntimeMutations(
     stop,
     takeover,
     retry,
-    acknowledgeRecovery,
     pause,
     resume,
     submitFollowUp,

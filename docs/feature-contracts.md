@@ -182,7 +182,7 @@ and the closed `targetClass`; it is no longer an error-level `server.diagnostic.
 
 `client.coding-workbench.request-timed-out` records, at warn on the failure budget, a runtime
 request the Coding Workbench gave up on at its own client-side deadline (#4109): the closed `call`
-(`status`, `snapshot`, `start`, `approval`, `stop`, `takeover`, `retry`, `recovery-ack`, `pause`,
+(`status`, `snapshot`, `start`, `approval`, `stop`, `takeover`, `retry`, `pause`,
 `resume`, `follow-up`, `revert`, `inbox`, `research-revoke`, `question-answer`,
 `question-reject`) and `deadlineMs`, under the failed request's correlation id; a mutation that
 Stop preempted is not a timeout and is not reported. The deadlines come from measurements: 10 s for

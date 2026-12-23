@@ -239,10 +239,32 @@ describe("a record whose process id now names another program", () => {
   it("keeps the refusal while the process's command line cannot be read", async () => {
     const setup = fixture(["down"], { verify: (): boolean => false });
     expect(await start(setup)).toBe(1);
-    expect(setup.err.join("")).toContain("ownership is retained");
+    expect(setup.err.join("")).toContain(
+      `a program with process id ${String(TRACKED_PID)} still runs that Keiko started earlier`,
+    );
+    expect(setup.err.join("")).toContain("Otherwise run `keiko stop`");
     expect(setup.killed).not.toHaveBeenCalled();
     expect(setup.spawned).not.toHaveBeenCalled();
     expect(trackedDecision(setup.events)).toMatchObject({ outcome: "identity-mismatch" });
+  });
+
+  // PowerShell is refused, so the command line stays unknown; Keiko's own pipe still proves it.
+  it("on Windows recognizes and reuses a Keiko that holds its launch witness", async () => {
+    const setup = fixture(["down", "down", "current"], { verify: (): boolean => false });
+    const asked: string[] = [];
+    setup.deps = {
+      ...setup.deps,
+      platform: () => "win32",
+      launchWitnessHeld: (address): Promise<boolean> => {
+        asked.push(address);
+        return Promise.resolve(true);
+      },
+    };
+    expect(await start(setup)).toBe(0);
+    expect(asked).toEqual([String.raw`\\.\pipe\keiko-ui-` + `${String(TRACKED_PID)}-${LAUNCH_ID}`]);
+    expect(setup.killed).not.toHaveBeenCalled();
+    expect(setup.spawned).not.toHaveBeenCalled();
+    expect(trackedDecision(setup.events)).toMatchObject({ outcome: "healthy", launchBound: true });
   });
 
   it("never reads its own launch identity on the command line as another program", async () => {

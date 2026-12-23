@@ -350,16 +350,27 @@ function updateBlocked(
   return undefined;
 }
 
-function validPatch(value: unknown): value is { title?: string; status?: "active" | "completed" } {
+interface HistoryPatch {
+  readonly title?: string;
+  readonly status?: "active" | "completed";
+  readonly closedRunNote?: string;
+}
+
+const RUN_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u;
+
+function validPatch(value: unknown): value is HistoryPatch {
   if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
   const patch = value as Record<string, unknown>;
-  if (
-    Object.keys(patch).length === 0 ||
-    Object.keys(patch).some((key) => key !== "title" && key !== "status")
-  )
-    return false;
+  const keys = Object.keys(patch);
+  // Closing a run's note is an answer of its own, never a side effect of another change.
+  if (keys.includes("closedRunNote")) return keys.length === 1 && validRunId(patch.closedRunNote);
+  if (keys.length === 0 || keys.some((key) => key !== "title" && key !== "status")) return false;
   if (!validTitle(patch.title)) return false;
   return patch.status === undefined || patch.status === "active" || patch.status === "completed";
+}
+
+function validRunId(value: unknown): boolean {
+  return typeof value === "string" && RUN_ID.test(value);
 }
 
 function validTitle(value: unknown): boolean {

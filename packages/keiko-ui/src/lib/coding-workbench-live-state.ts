@@ -123,7 +123,6 @@ export type CodingWorkbenchMutationKind =
   | "stop"
   | "takeover"
   | "retry"
-  | "recovery-ack"
   | "pause"
   | "resume"
   | "follow-up"
@@ -393,18 +392,12 @@ const STARTABLE_RUN_STATES: ReadonlySet<CodingWorkbenchRuntimeStateName> = new S
   "failed",
   "cancelled",
   "taken-over",
+  // An interrupted run is over; its note informs and holds nothing back.
+  "recovery-required",
 ]);
 
 export const STREAMABLE_CODING_WORKBENCH_RUNTIME_STATES: ReadonlySet<CodingWorkbenchRuntimeStateName> =
-  new Set([
-    "starting",
-    "ready",
-    "running",
-    "paused",
-    "awaiting-approval",
-    "stopping",
-    "recovery-required",
-  ]);
+  new Set(["starting", "ready", "running", "paused", "awaiting-approval", "stopping"]);
 
 function isConcreteTerminalState(state: CodingWorkbenchRuntimeStateName): boolean {
   return state !== "idle" && STARTABLE_RUN_STATES.has(state);
@@ -521,18 +514,6 @@ function markStreamReconnecting(state: CodingWorkbenchRuntimeState): CodingWorkb
   };
 }
 
-/**
- * #3390 recovery-ack-restart: once the operator has explicitly acknowledged a `recovery-required`
- * predecessor, the server treats that acknowledgement as the reconciliation ADR-0137 D5 requires
- * before a replacement run may start (`CodingRuntimeOrchestrator.start` auto-detects it). The
- * client-side start guard must agree, or the composer's single "Start coding run" action stays
- * disabled forever after a restart and the operator has no way to launch a replacement run short
- * of wiping local state.
- */
-function isAcknowledgedRecoveryRequired(run: CodingWorkbenchRuntimeSnapshot | null): boolean {
-  return run?.state === "recovery-required" && run.recoveryAcknowledged === true;
-}
-
 function withoutMutationError(state: CodingWorkbenchRuntimeState): CodingWorkbenchRuntimeState {
   return state.mutation.status === "error"
     ? projectReadiness({ ...state, mutation: IDLE_MUTATION })
@@ -547,7 +528,6 @@ function failedAgainstLiveRun(state: CodingWorkbenchRuntimeState): boolean {
     runId !== undefined &&
     runId !== null &&
     run?.runId === runId &&
-    !isAcknowledgedRecoveryRequired(run) &&
     !STARTABLE_RUN_STATES.has(run.state)
   );
 }
@@ -604,7 +584,8 @@ function failedMutation(
 /** A condition of the runtime state that withholds Start; the window adds the ones it owns. */
 export type CodingWorkbenchStartBlocker = Exclude<
   ClientCodingWorkbenchStartBlocker,
-  "location-unavailable" | "task-branch-moved" | "unclassified"
+  // `run-recovery` is what earlier versions logged; an interrupted run holds nothing back any more.
+  "location-unavailable" | "task-branch-moved" | "run-recovery" | "unclassified"
 >;
 
 /** Whether the selected model waits for its explicit tool-calling check. */
@@ -671,8 +652,7 @@ function runBlocker(state: CodingWorkbenchRuntimeState): CodingWorkbenchStartBlo
   if (readFailed(state.run)) return "run-read-failed";
   const run = state.run.value ?? state.hiddenRun ?? null;
   if (state.run.status !== "ready" || run === null) return "run-checking";
-  if (STARTABLE_RUN_STATES.has(run.state) || isAcknowledgedRecoveryRequired(run)) return null;
-  if (run.state === "recovery-required") return "run-recovery";
+  if (STARTABLE_RUN_STATES.has(run.state)) return null;
   return run.state === "awaiting-approval" ? "run-decision" : "run-active";
 }
 
@@ -716,9 +696,9 @@ function projectReadiness(state: CodingWorkbenchRuntimeState): CodingWorkbenchRu
     canRetry:
       sharedBlocker(state) === null &&
       state.run.status === "ready" &&
-      isAcknowledgedRecoveryRequired(state.run.value) &&
+      state.run.value?.state === "recovery-required" &&
       // A run whose start selection cannot be read has nothing to inherit (#4698 review).
-      state.run.value?.retryUnavailable === undefined,
+      state.run.value.retryUnavailable === undefined,
   };
 }
 
@@ -949,7 +929,7 @@ function terminalSnapshotFromEvents(
     if (latest === undefined || event.revision >= latest.revision) latest = event;
   }
   if (latest === undefined) return null;
-  const terminal = {
+  return {
     ...current,
     state: latest.state,
     revision: latest.revision,
@@ -958,8 +938,6 @@ function terminalSnapshotFromEvents(
     failureCode: latest.failureCode,
     pendingPermission: undefined,
   };
-  delete terminal.recoveryAcknowledged;
-  return terminal;
 }
 
 function acceptEvents(
@@ -1087,7 +1065,7 @@ const runtimeActionHandlers = {
   // A refusal belongs to the session it was given under; a new session shows the present instead.
   "session-renewed": (state): CodingWorkbenchRuntimeState => withoutMutationError(state),
   // Leaving a task ends the alert of its refused start, never the failure of a run that is still
-  // live (a failed stop, approval or recovery acknowledgement): that failure still applies (U-42).
+  // live (a failed stop or approval): that failure still applies (U-42).
   "refusal-dismissed": (state): CodingWorkbenchRuntimeState =>
     failedAgainstLiveRun(state) ? state : withoutMutationError(state),
   // The person left the task whose Start is still in flight: the Start stays pending (a second one

@@ -1183,6 +1183,8 @@ describe("observability-stores: closed grammar and bounded size (#3533 audit)", 
 describe("auditLocalState — secret-shape detection", () => {
   it.each([
     ["openai", fake("sk-", "proj-abcdefghijklmnop0123456789")],
+    ["npm", fake("npm_", "Ab1".repeat(12))],
+    ["gitlab", fake("glpat-", "Ab1-_".repeat(4))],
     ["github-oauth", fake("gho", "_abcdefghijklmnopqrstuvwxyz0123456789")],
     ["github-fine-grained", fake("github", "_pat_", "AbCdEfGhIj_KlMnOpQrStUv")],
     ["google", fake("AIza", "SyABCDEFGHIJKLMNOPQRSTUVWXYZ0123456")],
@@ -1205,6 +1207,17 @@ describe("auditLocalState — secret-shape detection", () => {
     });
     expect(auditLocalState(stateDir).classes.find((c) => c.id === "evidence-qi").status).toBe(
       "fail",
+    );
+  });
+
+  it("does not flag ordinary names that only start like an issuer's token", () => {
+    const stateDir = freshStateDir("look-alikes-ok");
+    const evidenceDir = join(stateDir, "evidence");
+    mkdirSync(evidenceDir, { recursive: true, mode: 0o700 });
+    const names = ["npm_getPackageVulnerabilities", "glpat-access-for-build-runners"];
+    writeFileSync(join(evidenceDir, "run-1.json"), JSON.stringify({ names }), { mode: 0o600 });
+    expect(auditLocalState(stateDir).classes.find((c) => c.id === "evidence-qi").status).toBe(
+      "pass",
     );
   });
 

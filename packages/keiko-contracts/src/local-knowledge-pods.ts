@@ -6,6 +6,7 @@
 // privacy posture, and compatibility lineage. It carries no document bodies, source paths, prompts,
 // endpoints, credentials, vectors, or raw evidence.
 
+import { containsIssuerToken } from "./issuer-token-shapes.js";
 import type {
   EmbeddingProfileCompatibilityReason,
   EmbeddingProfileCompatibilityStatus,
@@ -752,13 +753,17 @@ function matchesAnyPattern(value: string, patterns: readonly RegExp[]): boolean 
   return patterns.some((pattern) => pattern.test(value));
 }
 
+function containsSecretShape(value: string): boolean {
+  return matchesAnyPattern(value, SECRET_PATTERNS) || containsIssuerToken(value);
+}
+
 function isSafePodText(value: unknown, allowEmpty: boolean): value is string {
   if (typeof value !== "string") return false;
   if (!allowEmpty && value.trim().length === 0) return false;
   return (
     isSafeDisplaySummary(value) &&
     !matchesAnyPattern(value, FILESYSTEM_PATH_PATTERNS) &&
-    !matchesAnyPattern(value, SECRET_PATTERNS) &&
+    !containsSecretShape(value) &&
     !containsTokenParameterKey(value) &&
     !containsEndpointLikeText(value) &&
     !COOKIE_HEADER_RE.test(value) &&

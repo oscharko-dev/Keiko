@@ -370,6 +370,50 @@ describe.skipIf(process.platform === "win32")("npm run check:before-push", () =>
     expect(printed).toContain("git fetch origin dev");
   });
 
+  /** A commit as Git stores it, on the current one; Git itself never judges the signature here. */
+  function commitWith(signature) {
+    const who = "Test <test@example.invalid> 1700000000 +0000";
+    const header = [
+      `tree ${git("rev-parse", "HEAD^{tree}")}`,
+      `parent ${git("rev-parse", "HEAD")}`,
+    ];
+    const raw = [
+      ...header,
+      `author ${who}`,
+      `committer ${who}`,
+      ...signature,
+      "",
+      "gpgsig in the text",
+    ];
+    const file = join(root, ".git", "raw-commit");
+    writeFileSync(file, `${raw.join("\n")}\n`);
+    git("reset", "--quiet", "--hard", git("hash-object", "-t", "commit", "-w", file));
+    return git("rev-parse", "HEAD");
+  }
+  const SIGNATURE = [
+    "gpgsig -----BEGIN SSH SIGNATURE-----",
+    " AAAA",
+    " -----END SSH SIGNATURE-----",
+  ];
+
+  it("refuses a branch that holds an unsigned commit, also below signed ones", async () => {
+    checkout();
+    const unsigned = commitWith([]);
+    const signed = commitWith(SIGNATURE);
+    expect(await main([], root)).toBe(2);
+    expect(printed).toContain("1 of the commits this branch adds to dev have no signature");
+    expect(printed).toContain(unsigned.slice(0, 12));
+    expect(printed).not.toContain(signed.slice(0, 12));
+  });
+
+  it("accepts signed commits, and unsigned ones that dev already has", async () => {
+    checkout();
+    commitWith([]);
+    git("update-ref", "refs/remotes/origin/dev", "HEAD");
+    commitWith(SIGNATURE);
+    expect(await main([], root)).toBe(0);
+  }, 30_000);
+
   it("warns when dev has commits the branch lacks", async () => {
     checkout();
     const behind = git("rev-parse", "HEAD");

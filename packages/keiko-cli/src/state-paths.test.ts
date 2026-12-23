@@ -17,11 +17,13 @@ import {
   KEIKO_STATE_FILES,
   UI_SHUTDOWN_REQUEST_FILE,
   classifyPid,
+  clearOpenPrograms,
   clearShutdownRequest,
   defaultUiDataDir,
   defaultIsProcessAlive,
   isInsidePath,
   peekShutdownRequest,
+  readOpenPrograms,
   readPidFile,
   readPidRecord,
   removePidFileIfMatches,
@@ -33,6 +35,7 @@ import {
   resolveContainedStateDir,
   scanRuntimeState,
   writeExclusivePidFile,
+  writeOpenPrograms,
   writeShutdownRequest,
   type RuntimeStateCategory,
 } from "./state-paths.js";
@@ -238,6 +241,30 @@ describe("KEIKO_STATE_FILES", () => {
     expect(KEIKO_STATE_FILES).toContain(UI_SHUTDOWN_REQUEST_FILE);
     expect(KEIKO_STATE_FILES).toContain("launcher-state.json");
     expect(KEIKO_STATE_FILES).toContain("portable-install-state.json");
+  });
+});
+
+describe("the note about programs a server could not end", () => {
+  it("keeps at most eight ids, and none reads as an empty note", () => {
+    const stateDir = makeRoot();
+    expect(readOpenPrograms(stateDir)).toBeUndefined();
+    writeOpenPrograms(stateDir, [11, 12, 13, 14, 15, 16, 17, 18, 19]);
+    expect(readOpenPrograms(stateDir)).toEqual([11, 12, 13, 14, 15, 16, 17, 18]);
+    clearOpenPrograms(stateDir);
+    expect(readOpenPrograms(stateDir)).toBeUndefined();
+    writeOpenPrograms(stateDir, []);
+    expect(readOpenPrograms(stateDir)).toEqual([]);
+  });
+
+  it("reads nothing out of a damaged note or through a link", () => {
+    const stateDir = makeRoot();
+    const note = join(stateDir, "ui.open-programs");
+    writeFileSync(note, "open-programs 12; rm\n");
+    expect(readOpenPrograms(stateDir)).toBeUndefined();
+    rmSync(note);
+    writeFileSync(join(stateDir, "other"), "open-programs 12\n");
+    linkSync(join(stateDir, "other"), note);
+    expect(readOpenPrograms(stateDir)).toBeUndefined();
   });
 });
 

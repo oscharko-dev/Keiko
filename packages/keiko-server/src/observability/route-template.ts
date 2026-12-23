@@ -84,7 +84,7 @@ export const API_ROUTE_LITERAL_SEGMENTS: ReadonlySet<string> = new Set(
     "patch-apply pause pin pods policy pr pr-description preflight preview producer profile " +
     "profiles projects prompt-enhancement propose protection-notice prove pull push " +
     "quality-intelligence questions re-check read readiness recap reconcile reconciliation " +
-    "recovery-ack refresh regenerate regenerate-stale reindex reject relationships " +
+    "refresh regenerate regenerate-stale reindex reject relationships " +
     "remediation remotes rename repair replace-apply replace-preview report repository " +
     "repositories request research resume retrieval-settings retrieve retry revert review " +
     "review-description revoke root roots rotate rotation runs runtime " +

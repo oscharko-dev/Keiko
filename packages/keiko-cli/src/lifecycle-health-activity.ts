@@ -9,6 +9,8 @@ export type LifecycleHealthOutcome =
   | "healthy"
   | "process-exited"
   | "health-timeout"
+  // Windows: the started process lives but reported nothing yet, so it was left to go on starting.
+  | "still-starting"
   | "identity-mismatch"
   | "spawn-refused"
   | "state-dir-unavailable"
@@ -44,6 +46,7 @@ const LIFECYCLE_HEALTH_OPERATION = defineActivityLogOperation({
         "healthy",
         "process-exited",
         "health-timeout",
+        "still-starting",
         "identity-mismatch",
         "spawn-refused",
         "state-dir-unavailable",
@@ -80,7 +83,8 @@ export function emitLifecycleHealth(
   healthRetries?: number,
 ): void {
   let errorKind: ActivityLogErrorKind = "unavailable";
-  if (outcome === "health-timeout" || outcome === "busy") errorKind = "timeout";
+  if (outcome === "health-timeout" || outcome === "still-starting" || outcome === "busy")
+    errorKind = "timeout";
   if (outcome === "identity-mismatch" || outcome === "stale-version") errorKind = "conflict";
   if (outcome === "state-dir-unavailable") errorKind = "permission-denied";
   emitSecurityLogEvent(

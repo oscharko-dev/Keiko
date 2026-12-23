@@ -458,6 +458,64 @@ describe("OpenCode V2 native tool history", () => {
   );
 });
 
+// A model may call a tool it was not offered (ADR-0003, #4944). The pinned runtime lists the call as
+// streaming, then running, then failed with this error (observed on the real binary), and the turn
+// goes on. Until 1.8.0 the first such row ended the run.
+describe("a call of a tool the run does not offer", () => {
+  const OFFERS = ["direct", "code-mode", "native"] as const;
+
+  function row(
+    toolProfile: (typeof OFFERS)[number],
+    name: string,
+    state: Record<string, unknown>,
+  ): unknown {
+    const projection = createOpenCodeV2HistoryProjection({
+      runId: "run-unoffered",
+      activityLog: undefined,
+      toolProfile,
+    });
+    const [user = {}, assistant = {}] = toolHistory(name);
+    const part = { type: "tool", id: "call_1", name, time: { created: 2 }, state };
+    return projection
+      .project("ses_unoffered", [user, { ...assistant, content: [part] }], undefined)
+      .map((event) => projection.takeSignal(event))
+      .find((signal) => signal?.kind === "tool");
+  }
+
+  it.each(OFFERS)("shows the call as a step that failed (%s)", (toolProfile) => {
+    expect(row(toolProfile, "bash", { status: "streaming", input: "{" })).toMatchObject({
+      tool: "bash",
+      state: "pending",
+    });
+    expect(row(toolProfile, "bash", { status: "running", input: {} })).toMatchObject({
+      tool: "bash",
+      state: "running",
+    });
+    expect(
+      row(toolProfile, "bash", {
+        status: "error",
+        input: {},
+        error: { type: "tool.execution", message: 'No tool named "shell" is currently available.' },
+      }),
+    ).toMatchObject({ tool: "bash", state: "failed" });
+  });
+
+  it.each(["direct", "code-mode"] as const)(
+    "still refuses a row that says such a tool completed (%s)",
+    (toolProfile) => {
+      expect(() =>
+        row(toolProfile, "bash", { status: "completed", input: {}, output: "x" }),
+      ).toThrow("opencode-v2-tool-invalid");
+    },
+  );
+
+  it.each(OFFERS)("refuses a name no tool can have (%s)", (toolProfile) => {
+    expect(() => row(toolProfile, "ba sh;\n", { status: "running", input: {} })).toThrow(
+      "opencode-v2-tool-invalid",
+    );
+  });
+});
+
 // #3878: OpenCode records the model's reasoning (`reasoning_content`) as a `reasoning` content
 // part. It reaches the live timeline as its own growing signal and never Coding History. The pulls
 // below model a history that grows by suffix; OpenCode 2.0.10 persists the part empty and then
@@ -1724,7 +1782,7 @@ it("preserves only the original native execute parent in the captured inactive p
   expect(() =>
     createOpenCodeV2HistoryProjection().project(
       "ses_native_parent",
-      toolHistory("execute", "running"),
+      toolHistory("execute", "completed"),
       undefined,
     ),
   ).toThrow("opencode-v2-tool-invalid");

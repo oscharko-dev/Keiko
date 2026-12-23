@@ -541,8 +541,7 @@
   box-shadow: var(--card-shadow);
 }
 
-.permission,
-.recovery {
+.permission {
   border-radius: var(--radius-surface);
   padding: var(--space-5);
 }
@@ -550,29 +549,6 @@
 .permission {
   border: thin solid var(--border-subtle);
   background: var(--surface-inset);
-}
-
-.recovery {
-  border-inline-start: var(--focus-w) solid var(--feedback-warning);
-}
-
-.recovery .cardTitle > svg {
-  flex: none;
-  color: var(--feedback-warning);
-}
-
-.recovery .cardTitle {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--space-2);
-}
-
-.cmpRecoveryCancelSlot {
-  display: inline-block;
-}
-
-.cmpRecoveryCancelUnavailable {
-  visibility: hidden;
 }
 
 .eyebrow,

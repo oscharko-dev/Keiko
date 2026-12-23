@@ -3187,6 +3187,11 @@ export function toolLabelKey(tool: string): CodingWorkbenchMessageKey | undefine
   return Object.hasOwn(KNOWN_TOOL_LABEL_KEYS, tool) ? KNOWN_TOOL_LABEL_KEYS[tool] : undefined;
 }
 
+/** A tool call's name in words, as its row shows it. */
+export function toolName(tool: CodingSafeActivityTool, t: CodingWorkbenchTranslate): string {
+  return humanizeToolName(tool, toolLabelKey(tool.tool), t);
+}
+
 // A tool Keiko has no name for (an MCP server's, a newer runtime's) is a "Tool"; its raw id stays
 // in the row's tooltip, never in the row's text.
 function humanizeToolName(

@@ -201,10 +201,9 @@ function startableStateWithSource(
 }
 
 describe("Coding Workbench live state", () => {
-  it("only overlays an exact queued Retry reason on its acknowledged predecessor", () => {
+  it("only overlays an exact queued Retry reason on its interrupted predecessor", () => {
     const predecessor = snapshot({
       state: "recovery-required",
-      recoveryAcknowledged: true,
       pendingPermission: undefined,
     });
     const initial = codingWorkbenchRuntimeReducer(readyState(), {
@@ -481,28 +480,8 @@ describe("Coding Workbench live state", () => {
     },
   );
 
-  it("removes recovery acknowledgement when an SSE event settles the run", (): void => {
-    let state = codingWorkbenchRuntimeReducer(readyState(), {
-      kind: "run-set",
-      snapshot: snapshot({
-        state: "recovery-required",
-        revision: 6,
-        recoveryAcknowledged: true,
-        pendingPermission: undefined,
-      }),
-    });
-
-    state = codingWorkbenchRuntimeReducer(state, {
-      kind: "events-received",
-      events: [statusEvent(1, "cancelled", 7)],
-    });
-
-    expect(state.run.value).toMatchObject({ state: "cancelled", revision: 7 });
-    expect(state.run.value).not.toHaveProperty("recoveryAcknowledged");
-  });
-
-  it("enables recovery Retry only after a server-confirmed acknowledgement", () => {
-    const unacknowledged = codingWorkbenchRuntimeReducer(readyState(), {
+  it("lets an interrupted run be retried or followed by a new one at once", () => {
+    const interrupted = codingWorkbenchRuntimeReducer(readyState(), {
       kind: "run-set",
       snapshot: snapshot({
         state: "recovery-required",
@@ -511,54 +490,39 @@ describe("Coding Workbench live state", () => {
         pendingPermission: undefined,
       }),
     });
-    expect(unacknowledged.canStart).toBe(false);
-    expect(unacknowledged.canRetry).toBe(false);
-
-    const acknowledged = codingWorkbenchRuntimeReducer(unacknowledged, {
-      kind: "run-set",
-      snapshot: snapshot({
-        state: "recovery-required",
-        revision: 7,
-        failureCode: "recovery-required",
-        recoveryAcknowledged: true,
-        pendingPermission: undefined,
-      }),
-    });
-    expect(acknowledged.canRetry).toBe(true);
+    expect(interrupted.canRetry).toBe(true);
     // #4698 review: a run whose start selection cannot be read offers no Retry.
-    const unreadable = codingWorkbenchRuntimeReducer(acknowledged, {
+    const unreadable = codingWorkbenchRuntimeReducer(interrupted, {
       kind: "run-set",
       snapshot: snapshot({
         state: "recovery-required",
         revision: 8,
         failureCode: "recovery-required",
-        recoveryAcknowledged: true,
         pendingPermission: undefined,
         retryUnavailable: "start-selection-unreadable",
       }),
     });
     expect(unreadable.canRetry).toBe(false);
-    // #3390: the composer's single "Start coding run" action — not only the recovery panel's
-    // separate Retry button — must become reachable once the server has recorded the
-    // acknowledgement, or an operator who used the primary control after a restart sends no
-    // request at all and has no way to launch a replacement run short of wiping local state.
-    expect(acknowledged.canStart).toBe(true);
+    expect(unreadable.canStart).toBe(true);
+    // #3390: the composer's single "Start coding run" action, not only the note's Retry button,
+    // must be reachable after a restart, or a person who uses the primary control sends no request
+    // at all.
+    expect(interrupted.canStart).toBe(true);
   });
 
   it.each(["error", "unavailable"] as const)(
-    "withholds Retry while the acknowledged run is loading and after a read %s",
+    "withholds Retry while the interrupted run is loading and after a read %s",
     (status) => {
       const recovery = snapshot({
         state: "recovery-required",
-        recoveryAcknowledged: true,
         pendingPermission: undefined,
       });
-      const acknowledged = codingWorkbenchRuntimeReducer(readyState(), {
+      const shown = codingWorkbenchRuntimeReducer(readyState(), {
         kind: "run-set",
         snapshot: recovery,
       });
-      expect(acknowledged.canRetry).toBe(true);
-      const loading = codingWorkbenchRuntimeReducer(acknowledged, {
+      expect(shown.canRetry).toBe(true);
+      const loading = codingWorkbenchRuntimeReducer(shown, {
         kind: "resource-loading",
         resource: "run",
       });
@@ -642,7 +606,6 @@ describe("app-session pairing readiness (release-audit F-08/RG-12)", () => {
           state: "recovery-required",
           revision: 7,
           failureCode: "recovery-required",
-          recoveryAcknowledged: true,
           pendingPermission: undefined,
         }),
       });
@@ -1247,11 +1210,10 @@ describe("a refused action belongs to the attempt that produced it (U-42, U-46)"
     expect(left.mutation).toMatchObject({ status: "idle", error: null });
   });
 
-  it("clears a refused Retry on confirmed recovery when leaving the task", () => {
+  it("clears a refused Retry of an interrupted run when leaving the task", () => {
     const run = snapshot({
       runId: "run-1",
       state: "recovery-required",
-      recoveryAcknowledged: true,
       pendingPermission: undefined,
     });
     const recovered = codingWorkbenchRuntimeReducer(readyState(), {

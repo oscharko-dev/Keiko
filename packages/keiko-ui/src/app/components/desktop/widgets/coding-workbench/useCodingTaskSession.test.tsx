@@ -574,15 +574,12 @@ describe("coding task selection", () => {
     expect(result.current.visibleRun).toBe(true);
   });
 
-  // F30: an outcome-unknown run ends in "Recovery required". Its panel is forced visible so the
-  // person reads it. Once the recovery is acknowledged, New task is a way out: the run stays
-  // recoverable from Coding History, and it never locks the window onto itself. Until then the
-  // panel holds the only button that acknowledges it, and no run can start, so New task keeps it.
+  // F30: an outcome-unknown run ends in "Interrupted". It stays in view, so its note is read, until
+  // New task leaves it. The run stays reachable from Coding History and never locks the window.
   describe("leaving a recovery-required run", () => {
-    const recovery = (acknowledged = true): CodingWorkbenchRuntimeSnapshot => ({
+    const recovery = (): CodingWorkbenchRuntimeSnapshot => ({
       ...snapshot("chat-one"),
       state: "recovery-required",
-      ...(acknowledged ? { recoveryAcknowledged: true } : {}),
     });
     const render = (
       selection?: string,
@@ -607,34 +604,17 @@ describe("coding task selection", () => {
         { initialProps: { run: first as CodingWorkbenchRuntimeSnapshot | null } },
       );
 
-    it("keeps an unacknowledged recovery run in view through New task, until it is acknowledged", async () => {
-      const { result, rerender } = render(undefined, recovery(false));
-      await act(async () => {
-        await result.current.newTask();
-      });
-      // The only button that acknowledges the recovery is on the run's panel: it must stay.
-      expect(result.current.visibleRun).toBe(true);
-      rerender({ run: recovery(true) });
-      expect(result.current.visibleRun).toBe(false);
-    });
-
-    it("keeps an unacknowledged recovery run in view through a New task pick from Coding History", async () => {
-      const { result } = render("new:1", recovery(false));
-      await waitFor(() => expect(result.current.pending).toBe(false));
-      expect(result.current.visibleRun).toBe(true);
-    });
-
     it.each(["button", "history pick"] as const)(
-      "keeps the draft until an unreadable recovery is acknowledged through %s",
+      "leaves a run whose settings cannot be read at once through %s",
       async (entry) => {
         const onDraftReset = vi.fn();
-        const blocked = {
-          ...recovery(false),
+        const unreadable = {
+          ...recovery(),
           retryUnavailable: "start-selection-unreadable",
         } as const;
-        const { result, rerender } = render(
+        const { result } = render(
           entry === "history pick" ? "new:1" : undefined,
-          blocked,
+          unreadable,
           onDraftReset,
         );
         if (entry === "button") {
@@ -642,19 +622,12 @@ describe("coding task selection", () => {
             await result.current.newTask();
           });
         }
-        expect(onDraftReset).not.toHaveBeenCalled();
-        expect(result.current.visibleRun).toBe(true);
-
-        rerender({ run: { ...blocked, recoveryAcknowledged: true } });
-        await act(async () => {
-          await result.current.newTask();
-        });
-        expect(onDraftReset).toHaveBeenCalledOnce();
+        await waitFor(() => expect(onDraftReset).toHaveBeenCalledOnce());
         expect(result.current.visibleRun).toBe(false);
       },
     );
 
-    it("lets New task detach the window from an acknowledged recovery run", async () => {
+    it("lets New task detach the window from an interrupted run", async () => {
       const { result } = render();
       expect(result.current.visibleRun).toBe(true);
       await act(async () => {
@@ -1665,7 +1638,6 @@ describe("read-only history after a refused workspace switch (#4944)", () => {
       snapshot: {
         ...snapshot("chat-one"),
         state: "recovery-required" as const,
-        recoveryAcknowledged: true,
       },
       active: false,
       root: "/repo",
