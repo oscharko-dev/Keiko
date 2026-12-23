@@ -14,7 +14,7 @@ import {
   type InstallInventorySkip,
 } from "./install-inventory.js";
 import { foldsCase, pathApiFor } from "./install-inventory-package.js";
-import { CURRENT_MEANING, printableText } from "./install-inventory-text.js";
+import { CURRENT_MEANING, NOT_COUNTED, printableText } from "./install-inventory-text.js";
 
 const SKIP_TEXT: Readonly<Record<InstallInventorySkip["reason"], string>> = {
   "running-entry-unavailable": "the running entry is not known",
@@ -201,7 +201,7 @@ export function renderInstallInventory(
   const lines = [
     "Installs on this computer:",
     `  "current" means the ${CURRENT_MEANING}; a release is compared with releases only.`,
-    "  Keiko does not check for newer releases here.",
+    `  ${NOT_COUNTED} Keiko does not check for newer releases here.`,
     "",
   ];
   if (inventory.entries.length === 0) lines.push("  No Keiko install found in the places checked.");

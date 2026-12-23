@@ -13,6 +13,8 @@ import type {
 } from "./install-inventory.js";
 
 export const CURRENT_MEANING = "newest version found on this computer";
+/** Which installs the newest version leaves out: those that cannot be used or relied on as they are. */
+export const NOT_COUNTED = "Installs marked unsupported, ambiguous or needs repair do not count.";
 
 // C0 and C1 control characters, the line and paragraph separators and the bidirectional marks,
 // embeddings, overrides and isolates can rewrite or fake terminal lines.

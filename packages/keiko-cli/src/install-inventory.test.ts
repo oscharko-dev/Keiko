@@ -21,7 +21,8 @@ import {
   type InstallInventoryContext,
 } from "./install-inventory.js";
 import { MAX_PACKAGE_MANIFEST_BYTES } from "./install-inventory-package.js";
-import { installRecommendation } from "./install-inventory-text.js";
+import { renderInstallInventory } from "./install-inventory-render.js";
+import { CURRENT_MEANING, NOT_COUNTED, installRecommendation } from "./install-inventory-text.js";
 import { hashContent, saveState } from "./launcher-state.js";
 import { launcherFor, type Platform } from "./launcher-platforms.js";
 import { targetForHost, type PortableTarget } from "./portable-shared.js";
@@ -227,6 +228,21 @@ describe("inventory status rules", () => {
         recommendation: "Run the portable setup again to restore this portable Keiko.",
       }),
     ]);
+  });
+
+  it("leaves an install that cannot run here out of the newest version and says so", () => {
+    const project = candidate({ kind: "project-package", version: "1.8.0", identity: "p" });
+    const unsupported = candidate({
+      version: "1.9.0",
+      identity: "s",
+      finding: "node-engine-mismatch",
+    });
+    const inventory = inventoryFrom([{ candidates: [project, unsupported], skipped: [] }]);
+    expect(inventory.newestVersion).toBe("1.8.0");
+    expect(inventory.entries.map((entry) => entry.status)).toEqual(["current", "unsupported"]);
+    const text = renderInstallInventory(inventory, { home: "/home/dev", platform: "linux" });
+    expect(text).toContain(`"current" means the ${CURRENT_MEANING}`);
+    expect(text).toContain(NOT_COUNTED);
   });
 
   it("gives a running global npm install the next step of its npm folder", () => {
