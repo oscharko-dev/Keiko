@@ -182,8 +182,8 @@ required check or review rule. Publishing a release and dismissing a review stay
 (ADR-0135).
 
 Integration goes through native auto-merge only (2026-12-21, #4931): a head merged before its
-required checks concluded leaves `dev` no proof to reuse, so `dev` runs the full matrix and the
-release waits for it (Keiko 1.7.2: more than 60 minutes). Auto-merge merges the moment the checks
+required checks concluded leaves jobs without a result, so `dev` runs those (ADR-0178 D9) and the
+release waits for them (Keiko 1.7.2, before D9: more than 60 minutes). Auto-merge merges the moment the checks
 succeed on the exact head (ADR-0178 D8).
 
 ## Pods are configured in one place (2026-12-03)

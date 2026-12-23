@@ -131,6 +131,13 @@ function changedPaths({ base, execute, head, root }) {
   );
 }
 
+// The early analysis runs before any coverage exists and names one empty report.
+function emptyLcovReport({ makeDirectory, root, write }) {
+  makeDirectory(resolve(root, LCOV_SCOPE_DIRECTORY), { recursive: true });
+  write(resolve(root, LCOV_EMPTY_REPORT), "");
+  return [LCOV_EMPTY_REPORT];
+}
+
 function writeFilteredLcovReports({
   makeDirectory,
   properties,
@@ -152,8 +159,7 @@ function writeFilteredLcovReports({
     reports.push(target);
   }
   if (reports.length > 0) return reports;
-  write(resolve(root, LCOV_EMPTY_REPORT), "");
-  return [LCOV_EMPTY_REPORT];
+  return emptyLcovReport({ makeDirectory, root, write });
 }
 
 function reportOutcome({ githubOutput, log, outcome, write }) {
@@ -193,6 +199,7 @@ function resolveScopeInput(input) {
     head: input.head,
     root: input.root ?? process.cwd(),
     selection: input.selection ?? null,
+    withoutCoverage: input.withoutCoverage === true,
   };
 }
 
@@ -229,7 +236,9 @@ export async function runPullRequestScope(input = {}) {
   scope.makeDirectory(scope.directory, { recursive: true });
   const scannerArguments = pullRequestScannerArguments({
     id,
-    lcovReports: writeFilteredLcovReports({ ...scope, properties, sources: partition.sources }),
+    lcovReports: scope.withoutCoverage
+      ? emptyLcovReport(scope)
+      : writeFilteredLcovReports({ ...scope, properties, sources: partition.sources }),
     partition,
     tsconfigPaths: await scope.writePrograms({
       changedPaths: paths,
@@ -258,6 +267,7 @@ export async function executePullRequestScopeCli(input = {}) {
       credentialExpected: env.SONAR_TOKEN_EXPECTED !== "false",
       tokenAvailable: env.SONAR_TOKEN_AVAILABLE === "true",
       selection: coverageSelection(env.KEIKO_CI_TEST_PACKAGES ?? ""),
+      withoutCoverage: argv.includes("--without-coverage"),
     });
   } catch (error) {
     (input.error ?? console.error)(

@@ -31,6 +31,11 @@ const REPOSITORY = /^[\w.-]+\/[\w.-]+$/u;
 /** The start of ci.yml's `run-name`. A branch name holds no space and no colon, a title follows both. */
 const RUN_NAME = /^PR (?<number>[1-9]\d*) into (?<base>[^\s:]+): /u;
 
+/** The pull request a CI run started for and the base it measured, or undefined without that name. */
+export function measuredPullRequest(run) {
+  return RUN_NAME.exec(String(run?.display_title))?.groups;
+}
+
 /** The events that start CI, and every other workflow that judges the merge candidate. */
 const CI_STARTS = new Set(["opened", "reopened", "synchronize"]);
 
@@ -55,7 +60,7 @@ function ownRuns(runGh, repository, number, sha) {
     .map((run) => ({
       order: run?.run_number,
       started: Date.parse(String(run?.run_started_at)),
-      ...RUN_NAME.exec(String(run?.display_title))?.groups,
+      ...measuredPullRequest(run),
     }))
     .filter((run) => run.number === String(number));
   if (own.some((run) => !Number.isSafeInteger(run.order) || Number.isNaN(run.started)))

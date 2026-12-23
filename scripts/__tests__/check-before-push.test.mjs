@@ -23,12 +23,30 @@ import {
   main,
   plan,
   PREPARATION,
+  runsAlone,
   serviceCommands,
   workflowCommands,
 } from "../check-before-push.mjs";
 import { gitIn } from "../lib/ci-local/candidate.mjs";
 import { rebuildsPackages } from "../lib/package-rebuilds.mjs";
+import { secretScan } from "../lib/secret-scan.mjs";
 import { checkProperty } from "../../tests/support/property-testing.ts";
+
+// Every script the quick check starts, and when it ended.
+const spawned = vi.hoisted(() => []);
+vi.mock("node:child_process", async (load) => {
+  const real = await load();
+  const spawn = (file, args, options) => {
+    const child = real.spawn(file, args, options);
+    spawned.push(`start ${String(args.at(-1))}`);
+    child.on("close", () => spawned.push(`end ${String(args.at(-1))}`));
+    return child;
+  };
+  return { ...real, spawn };
+});
+
+// The scan downloads its scanner; secret-scan.test.mjs covers it. Without a job there is none.
+vi.mock("../lib/secret-scan.mjs", () => ({ secretScan: vi.fn(() => undefined) }));
 
 const WORKFLOWS = resolve(import.meta.dirname, "..", "..", ".github", "workflows");
 const REPOSITORY = resolve(WORKFLOWS, "..", "..");
@@ -159,6 +177,29 @@ describe("the commands read from the workflows", () => {
       partly: true,
     });
     expect(PREPARATION.indexOf("npm run build:ui")).toBeGreaterThan(0);
+  });
+
+  it("runs the quality checks, and leaves out only those that measure time", () => {
+    const { run, leftOut } = plan(workflowCommands(FILES), "x64");
+    for (const name of [
+      "retrieval-quality",
+      "grounded-retrieval-quality",
+      "grounded-faithfulness",
+      "grounded-entailment",
+      "context-quality",
+      "knowledge-m2-closeout",
+    ]) {
+      expect(run).toContain(`npm run check:${name}`);
+    }
+    const timed = leftOut.filter(({ reason }) => reason === "it measures time on this machine");
+    expect(timed.map(({ command }) => command).sort()).toEqual([
+      "npm run check:grounded-retrieval-latency",
+      "npm run check:retrieval-latency",
+      "npm run check:retrieval-scale",
+    ]);
+    // Its own limits are milliseconds: nothing may run beside it.
+    expect(runsAlone("npm run check:context-quality", REPOSITORY)).toBe(true);
+    expect(runsAlone("npm run check:adr-index", REPOSITORY)).toBe(false);
   });
 
   it("finds every check that builds the packages again, however deep the build is hidden", () => {
@@ -553,18 +594,64 @@ describe.skipIf(process.platform === "win32")("npm run check:before-push", () =>
   }, 60_000);
 
   it("runs a slow check that builds the packages after the first stage, once", async () => {
-    checkout({ "check:activity-log": 'node -e "" # build:packages' });
+    checkout({ "check:workspace-supply-chain": 'node -e "" # build:packages' });
     writeFileSync(
       join(root, ".github", "workflows", "ci.yml"),
-      workflow("npm run check:activity-log\nnpm run check:a"),
+      workflow("npm run check:workspace-supply-chain\nnpm run check:a"),
     );
     git("add", ".");
     commitSigned();
     vi.spyOn(process, "platform", "get").mockReturnValue("linux");
     expect(await main([], root)).toBe(0);
     const stage = printed.indexOf("Stage 1 of 2 finished");
-    expect(printed.indexOf("✔ npm run check:activity-log")).toBeGreaterThan(stage);
-    expect(printed.split("✔ npm run check:activity-log")).toHaveLength(2);
+    expect(printed.indexOf("✔ npm run check:workspace-supply-chain")).toBeGreaterThan(stage);
+    expect(printed.split("✔ npm run check:workspace-supply-chain")).toHaveLength(2);
+  }, 60_000);
+
+  it("runs the Activity Log check before the first stage ends", async () => {
+    checkout({ "check:activity-log": 'node -e "" # build:packages', "format:check": 'node -e ""' });
+    writeFileSync(
+      join(root, ".github", "workflows", "ci.yml"),
+      workflow("npm run check:activity-log\nnpm run format:check"),
+    );
+    git("add", ".");
+    commitSigned();
+    vi.spyOn(process, "platform", "get").mockReturnValue("linux");
+    expect(await main([], root)).toBe(0);
+    const stage = printed.indexOf("Stage 1 of 2 finished");
+    expect(stage).toBeGreaterThan(printed.indexOf("✔ npm run check:activity-log"));
+    expect(printed.indexOf("✔ npm run check:activity-log")).toBeGreaterThan(0);
+  }, 60_000);
+
+  it("runs the context quality check before the others, alone", async () => {
+    // check:a comes first in ci.yml. The order of starts and ends is read from the spawns, so a
+    // parallel run cannot pass by chance: it starts both before either has ended.
+    checkout({ "check:context-quality": 'node -e ""' });
+    spawned.length = 0;
+    writeFileSync(
+      join(root, ".github", "workflows", "ci.yml"),
+      workflow("npm run check:a\nnpm run check:context-quality"),
+    );
+    git("add", ".");
+    commitSigned();
+    vi.spyOn(process, "platform", "get").mockReturnValue("linux");
+    expect(await main([], root)).toBe(0);
+    const ended = spawned.indexOf("end check:context-quality");
+    expect(spawned.indexOf("start check:context-quality")).toBeGreaterThanOrEqual(0);
+    expect(spawned.indexOf("start check:a")).toBeGreaterThan(ended);
+    expect(ended).toBeGreaterThan(0);
+  }, 60_000);
+
+  it("is red when the secret scan is red, and says when ci.yml has none", async () => {
+    checkout();
+    vi.spyOn(process, "platform", "get").mockReturnValue("linux");
+    expect(await main([], root)).toBe(0);
+    expect(printed).toContain("Not checked here: the pull request's secret scan");
+    printed = "";
+    secretScan.mockReturnValueOnce({ code: 1, output: "leaks found: 1", ms: 0 });
+    expect(await main([], root)).toBe(1);
+    expect(printed).toContain("leaks found: 1");
+    expect(printed).toContain("RED:\n  the pull request's secret scan");
   }, 60_000);
 
   it("says on a red run too that no reading test was found", async () => {

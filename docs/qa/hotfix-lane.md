@@ -66,11 +66,11 @@ reuse and ran the full matrix, and the publish waited about 45 minutes for it. T
 the hotfix pull request's proof (ADR-0178): the resolver accepts that run on a `dev` push only, names it
 `evidence-lane=hotfix`, and the coverage chain and the browser engines are not measured a
 second time. The dev run therefore takes about 4 minutes, and `release-advance.yml` dispatches the
-publish as soon as the stable tag build is green. The whole-project SonarCloud analysis skips that
-one dev push (it has no coverage to analyze); the next dev push analyzes the hotfix with it.
+publish as soon as the stable tag build is green. That dev push merges no coverage, so the nightly
+SonarCloud analysis takes the hotfix with the next dev push that does.
 
-The coverage floors and the whole-project SonarCloud analysis of a hotfix are first measured on the
-next `dev` push, after the hotfix shipped. The lane refuses gate data and test deletions so that
+The coverage floors and the whole-project SonarCloud analysis of a hotfix are first measured with the
+next `dev` push that merges coverage (the analysis that night), after the hotfix shipped. The lane refuses gate data and test deletions so that
 this deferral cannot loosen a floor; a hotfix that edits a test is still reviewed like any change.
 
 ## Release side

@@ -504,60 +504,47 @@ describe("dev quality workflows", () => {
     );
   });
 
-  it("keeps the reviewed dev analysis trigger anchored when CI cache lines move", () => {
-    const config = parse(readFileSync(resolve(root, ".github/zizmor.yml"), "utf8"));
-    const line = sonarDev.split(/\r?\n/u).findIndex((text) => text.trimEnd() === "on:") + 1;
-    expect(config.rules["dangerous-triggers"].ignore).toContain(`sonar-dev-analysis.yml:${line}`);
-  });
-
-  // #4812 (owner decision 2026-12-17): the whole-project analysis of dev is a signal, not a release
-  // gate. It runs after a green CI run of a dev push or dispatch, on the head that run proved and
-  // the coverage it merged, so neither the `ci` aggregate nor release-advance waits for it.
-  it("analyzes dev after the CI run completed, on the head that run proved", () => {
+  // #4812 (owner decision 2026-12-17) and #4947: the whole-project analysis of dev is a signal, not
+  // a gate. It runs once a night, never after a merge, so no merge and no release waits for it.
+  it("analyzes dev once a night, never after a merge", () => {
     expect(sonarDevWorkflow.on).toEqual({
-      workflow_run: { workflows: ["CI"], types: ["completed"] },
+      schedule: [{ cron: expect.stringMatching(/^\d+ \d+ \* \* \*$/u) }],
+      workflow_dispatch: null,
     });
     expect(sonarDevWorkflow.permissions).toEqual({});
     const job = sonarDevWorkflow.jobs.analyze;
     const gate = sonarDevWorkflow.jobs.coverage;
-    // docs/qa/hotfix-lane.md: the dev push of a hotfix merge measured no coverage; the analysis
-    // waits for the next dev push instead of failing on a missing artifact.
     expect(job.needs).toBe("coverage");
     expect(gate.permissions).toEqual({ actions: "read" });
-    expect(gate.steps[0].run).toContain('.conclusion == "skipped"');
-    const devGuard = [
-      "github.event.workflow_run.conclusion == 'success'",
-      "(github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch')",
-      "github.event.workflow_run.head_branch == 'dev'",
-      "github.event.workflow_run.head_repository.full_name == github.repository",
-      "github.event.workflow_run.head_sha == github.sha",
-    ];
-    expect(gate.if.trim().split(/\s*&&\s*/u)).toEqual(devGuard);
+    expect(gate.if).toBe("github.ref == 'refs/heads/dev'");
     // The job holding the Sonar token repeats the guard itself, never only through `needs`.
-    expect(job.if.trim().split(/\s*&&\s*/u)).toEqual([
-      "needs.coverage.outputs.present == 'true'",
-      ...devGuard,
-    ]);
+    expect(job.if).toBe("needs.coverage.outputs.run-id != '' && github.ref == 'refs/heads/dev'");
     expect(job.permissions).toEqual({ actions: "read", contents: "read" });
-    // A skipped pull-request completion, or an older dev completion that the job condition would
-    // skip, must never displace the pending analysis of the current dev head.
-    expect(sonarDevWorkflow.concurrency.group).toContain(
-      "github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'dev' && (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch') && github.event.workflow_run.head_sha == github.sha && 'sonar-dev-analysis'",
-    );
-    expect(sonarDevWorkflow.concurrency.group).toContain("sonar-dev-analysis-ignored-{0}");
-    expect(sonarDevWorkflow.concurrency["cancel-in-progress"]).toBe(false);
+    expect(sonarDevWorkflow.concurrency).toEqual({
+      group: "sonar-dev-analysis",
+      "cancel-in-progress": false,
+    });
+    const find = gate.steps[0].run;
+    // Only this repository's green dev runs of ci.yml lend their coverage and their commit.
+    expect(find).toContain('.workflow_run.head_branch == "dev"');
+    expect(find).toContain(".workflow_run.head_repository_id");
+    expect(find).toContain('".github/workflows/ci.yml push success"');
+    expect(find).toContain('".github/workflows/ci.yml workflow_dispatch success"');
+    // The newest commit, not the newest upload, and a re-run never skips.
+    expect(find).toContain("sort_by(.workflow_run.id) | reverse");
+    expect(find).toContain('[ "$last" = "success" ] && [ "$GITHUB_RUN_ATTEMPT" = "1" ]');
     const steps = job.steps;
     const checkout = steps.find((step) => step.uses?.startsWith("actions/checkout@"));
-    // Never the triggering run's head: the job condition proves the two are the same commit.
+    // The commit of the run that measured the coverage, so both describe one tree.
     expect(checkout.with).toEqual({
       "fetch-depth": 0,
       "persist-credentials": false,
-      ref: "${{ github.sha }}",
+      ref: "${{ needs.coverage.outputs.sha }}",
     });
-    expect(sonarDev).not.toContain("workflow_run.head_sha }}");
+    expect(sonarDev).not.toContain("github.event.workflow_run");
     const stepNamed = (name) => steps.find((step) => step.name === name);
     expect(stepNamed("Download the coverage the CI run merged").with).toMatchObject({
-      "run-id": "${{ github.event.workflow_run.id }}",
+      "run-id": "${{ needs.coverage.outputs.run-id }}",
       name: "sonar-dev-coverage",
     });
     const order = (name) => steps.findIndex((step) => step.name === name);
@@ -574,7 +561,10 @@ describe("dev quality workflows", () => {
     expect(stepNamed("Verify SonarCloud Banking Grade dev evidence")).toEqual({
       name: "Verify SonarCloud Banking Grade dev evidence",
       if: "${{ always() && steps.sonar-scan.outcome != 'skipped' }}",
-      env: { SONAR_HEAD_SHA: "${{ github.sha }}", SONAR_TOKEN: "${{ secrets.SONAR_TOKEN }}" },
+      env: {
+        SONAR_HEAD_SHA: "${{ needs.coverage.outputs.sha }}",
+        SONAR_TOKEN: "${{ secrets.SONAR_TOKEN }}",
+      },
       run: "node scripts/check-sonar-main-quality-gate.mjs",
     });
     // Amendment 2026-12-05: the pull-request evidence is read after the scan that produced it.
@@ -762,6 +752,90 @@ describe("dev quality workflows", () => {
     );
   });
 
+  // The selector is executed with a stand-in GitHub: which run lends its coverage, and whether an
+  // unchanged commit is analyzed again (#4947).
+  describe.skipIf(process.platform === "win32")("the nightly analysis picks its input", () => {
+    const find = sonarDevWorkflow.jobs.coverage.steps[0].run;
+    const artifact = (id, extra = {}) => ({
+      expired: false,
+      workflow_run: { id, head_sha: `sha-${id}`, head_branch: "dev", head_repository_id: 7 },
+      ...extra,
+    });
+    const ci = (conclusion) => ({
+      path: ".github/workflows/ci.yml",
+      event: "push",
+      conclusion,
+    });
+    const answers = (artifacts, runs, nights) => ({
+      "actions/artifacts": { artifacts },
+      ...Object.fromEntries(Object.entries(runs).map(([id, run]) => [`actions/runs/${id}`, run])),
+      "actions/workflows": { workflow_runs: nights },
+    });
+    const select = (world, analyzed = "") => {
+      const temp = mkdtempSync(join(tmpdir(), "keiko-sonar-select-"));
+      try {
+        writeFileSync(join(temp, "world.json"), JSON.stringify(world));
+        // `gh api <path> --jq <filter>`: the answer of the longest matching path, filtered by jq.
+        const gh = `gh() { local key; key="$(jq -r --arg url "$2" '[keys[] | select(. as $k | $url | contains($k))] | max_by(length)' "$W")"; jq --arg key "$key" '.[$key]' "$W" | jq -r "$4"; }`;
+        const curl = `curl() { printf '{"analyses":[{"revision":"%s"}]}' "$ANALYZED"; }`;
+        const output = join(temp, "output");
+        writeFileSync(output, "");
+        const ran = spawnSync("bash", ["-c", `${gh}\n${curl}\n${find}`], {
+          encoding: "utf8",
+          env: {
+            ...process.env,
+            W: join(temp, "world.json"),
+            ANALYZED: analyzed,
+            GITHUB_OUTPUT: output,
+            GITHUB_REPOSITORY: "o/r",
+            GITHUB_RUN_ATTEMPT: "1",
+            REPOSITORY_ID: "7",
+          },
+        });
+        return { status: ran.status, output: readFileSync(output, "utf8") };
+      } finally {
+        rmSync(temp, { force: true, recursive: true });
+      }
+    };
+    const night = (conclusion, updated_at) => ({ conclusion, updated_at });
+    const eligible = answers(
+      [
+        artifact(9, { expired: true }),
+        artifact(8, {
+          workflow_run: { id: 8, head_sha: "x", head_branch: "other", head_repository_id: 7 },
+        }),
+        artifact(6),
+        artifact(5),
+      ],
+      // Runs 9 and 8 are green: only the expiry and the branch may rule their coverage out.
+      { 9: ci("success"), 8: ci("success"), 6: ci("failure"), 5: ci("success") },
+      [night("success", "2026-01-02T00:00:00Z")],
+    );
+
+    it("takes the newest green dev run whose coverage is still there", () => {
+      expect(select(eligible)).toEqual({ status: 0, output: "run-id=5\nsha=sha-5\n" });
+    });
+
+    it("fails without an eligible run", () => {
+      expect(select(answers([artifact(6)], { 6: ci("failure") }, [])).status).toBe(1);
+    });
+
+    it("skips an analyzed commit only while the run that ended last is green", () => {
+      expect(select(eligible, "sha-5")).toEqual({ status: 0, output: "" });
+      // Created before the green night, run again and red afterwards: listed second, ended last.
+      const again = {
+        ...eligible,
+        "actions/workflows": {
+          workflow_runs: [
+            night("success", "2026-01-02T00:00:00Z"),
+            night("failure", "2026-01-03T00:00:00Z"),
+          ],
+        },
+      };
+      expect(select(again, "sha-5").output).toBe("run-id=5\nsha=sha-5\n");
+    });
+  });
+
   // ADR-0131 amendment 2026-12-05: the changed-file scope is the only thing that keeps a
   // pull-request analysis from being the whole-project scan the 2026-11-21 amendment removed. The
   // guard is executed, not read: a missing, empty or foreign scope file must stop the step.
@@ -849,9 +923,9 @@ describe("dev quality workflows", () => {
     // Pin the pull-request analysis revision to the head so the merge-ref checkout does not trip
     // the SonarCloud "detected as changed but without having changed lines" SCM warning.
     expect(ci).toContain("SONAR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}");
-    // The dev analysis names the commit it checked out, which the job condition binds to the head
-    // the CI run proved.
-    expect(sonarDev).toContain("SONAR_HEAD_SHA: ${{ github.sha }}");
+    // The dev analysis names the commit it checked out: the head of the green run it takes the
+    // coverage from.
+    expect(sonarDev).toContain("SONAR_HEAD_SHA: ${{ needs.coverage.outputs.sha }}");
     expect(sonarDev).toContain("--require-full-analysis");
   });
 
@@ -934,7 +1008,7 @@ describe("dev quality workflows", () => {
     // tree, so SonarCloud's branch history keeps moving. The clause is pinned exactly together with
     // `!cancelled()` and the guard, so none of the three can be altered without failing here.
     expect(coverageJob).toContain(
-      "if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && (needs.verified-tree.outputs.tree-verified != 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/dev')) && needs.verified-tree.outputs.hotfix-lane != 'true' }}",
+      "if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && (!contains(needs.verified-tree.outputs.proven-gates, ',coverage-sonar,') || (github.event_name == 'push' && github.ref == 'refs/heads/dev')) && needs.verified-tree.outputs.hotfix-lane != 'true' }}",
     );
     expect(coverageJob).toContain('if [ "${entry#*:}" != "$expected" ]');
     expect(coverageJob).toContain("needs.coverage-packages.result");
@@ -1382,7 +1456,7 @@ describe("dev quality workflows", () => {
   // unreadable or missing answer runs it.
   it("runs the Windows native quality gate exactly when the Windows full leg would have", () => {
     const { steps, needs } = ciWorkflow.jobs["portable-secure-read"];
-    expect(needs).toEqual(["change-scope", "verified-tree"]);
+    expect(needs).toEqual(["change-scope", "verified-tree", "mac-proof"]);
     const quality = steps.findIndex((step) => step.run === "npm run check:native:windows");
     const condition =
       "runner.os == 'Windows' && needs.change-scope.outputs.hotfix-lane != 'true' && needs.change-scope.outputs.cross-platform-os != '" +
