@@ -216,6 +216,18 @@ function useRepositorySourceReport(
   }, [source]);
 }
 
+// A pinned repository keeps the window's identity while the workspace is gone or unreadable. It is
+// not a selection: once another window moved the active workspace elsewhere, this window follows it
+// instead of binding its own pin back, which two such windows would do forever.
+function ownRepositoryRoot(
+  cfg: WindowCfgRecord,
+  cfgRoot: string | undefined,
+  active: WorkspaceInstance | null,
+): string | undefined {
+  const movedOn = active !== null && active.repositoryRoot !== cfgRoot;
+  return cfg.repositoryPinned === true && movedOn ? undefined : cfgRoot;
+}
+
 /**
  * The repository the window shows and where it came from. A window without a repository of its own
  * follows the active workspace: once a workspace is active the shell's seed never overrides it, so
@@ -238,13 +250,7 @@ function useWindowRepository(
   const cfgRoot = typeof cfg.repositoryPath === "string" ? cfg.repositoryPath : undefined;
   const { root: decidedSeed, forget: forgetSeed } = useShellSeedRoot(context, cfgRoot);
   const active = workspace?.activeInstance ?? null;
-  // A pinned repository keeps the window's identity while the workspace is gone or unreadable. It
-  // is not a selection: once another window moved the active workspace elsewhere, this window
-  // follows it instead of binding its own pin back, which two such windows would do forever.
-  const ownRoot =
-    cfg.repositoryPinned === true && active !== null && active.repositoryRoot !== cfgRoot
-      ? undefined
-      : cfgRoot;
+  const ownRoot = ownRepositoryRoot(cfg, cfgRoot, active);
   const seedRoot = active === null ? decidedSeed : null;
   useRepositorySourceReport(repositorySourceOf(cfgRoot, decidedSeed));
   const source = repositorySourceOf(ownRoot, seedRoot);
@@ -319,6 +325,20 @@ function useFollowedRepositoryPin(
   useEffect(() => {
     pin();
   }, [followed, workspaceId, cfg.repositoryPath]);
+  // What an older version left open is written down once: it must outlive the pin it came from. The
+  // window below may have answered it in the same commit, and that answer stands.
+  const inherited = Array.isArray(cfg.followedWorktreeRoots)
+    ? undefined
+    : followedWorktreeRootsOf(cfg)?.[0];
+  const keepInherited = useEffectEvent((repositoryRoot: string): void => {
+    context.updateCfg(
+      { followedWorktreeRoots: [repositoryRoot] },
+      (current) => !Array.isArray(current.followedWorktreeRoots),
+    );
+  });
+  useEffect(() => {
+    if (inherited !== undefined) keepInherited(inherited);
+  }, [inherited]);
   return {
     forget: (): void => {
       removedFrom.current = workspaceId;
@@ -339,14 +359,22 @@ function followedWorktreeRootsOf(cfg: WindowCfgRecord): readonly string[] | unde
     : undefined;
 }
 
-function followedWorktreeProps(
+/** What the window keeps about the repository on screen, each stored with that repository. */
+function repositoryMemoryProps(
   cfg: WindowCfgRecord,
   context: WindowRenderContext,
+  shownRoot: string | undefined,
 ): Pick<
   ComponentProps<typeof CodingWorkbenchWindow>,
-  "followedWorktreeRoots" | "onFollowWorktree"
+  "followedWorktreeRoots" | "onFollowWorktree" | "onPinRepository" | "onSelectLocation"
 > {
   return {
+    onPinRepository: (repositoryPath): void => {
+      pinRepository(cfg, context, repositoryPath);
+    },
+    onSelectLocation: (executionLocation): void => {
+      context.updateCfg({ executionLocation, executionLocationRoot: shownRoot });
+    },
     followedWorktreeRoots: followedWorktreeRootsOf(cfg),
     onFollowWorktree: (followedWorktreeRoots): void => {
       context.updateCfg({ followedWorktreeRoots });
@@ -401,7 +429,7 @@ function CodingWorkbenchSlotWindow({
         selectedRoot={root ?? undefined}
         selectedBranch={targetBranch}
         selectedLocation={selectedLocation}
-        {...followedWorktreeProps(cfg, context)}
+        {...repositoryMemoryProps(cfg, context, shownRoot)}
         onSelectRepository={(repositoryPath) => {
           // #A review: a selection is local window state until Start, not a failure — routine
           // diagnostics were removed here (they showed up server-side as warn-level client
@@ -415,10 +443,6 @@ function CodingWorkbenchSlotWindow({
         onSelectBranch={(branch, shownRoot) => {
           context.updateCfg(branchSelectionPatch(branch, root, shownRoot));
         }}
-        onPinRepository={(repositoryPath) => pinRepository(cfg, context, repositoryPath)}
-        onSelectLocation={(executionLocation) =>
-          context.updateCfg({ executionLocation, executionLocationRoot: shownRoot })
-        }
         onOpenGit={(target) => openGit(context, target)}
         onOpenEditorFile={context.openEditorFile}
         taskSeed={taskSeed.seed}

@@ -149395,7 +149395,7 @@
     {
       "op": "coding-runtime.windows-program-probe",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/windowsProgramProbe.ts:236",
+      "site": "packages/keiko-server/src/coding-runtime/windowsProgramProbe.ts:249",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },

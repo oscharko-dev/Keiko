@@ -334,10 +334,13 @@ describe("a window whose worktree is gone", () => {
     });
 
     it.each([
-      ["worktree-choice-new", (s: WorkbenchExecutionLocationState) => s.requestFreshWorktree()],
+      [
+        "worktree-choice-new",
+        (s: WorkbenchExecutionLocationState): void => s.requestFreshWorktree(),
+      ],
       [
         "worktree-choice-local",
-        (s: WorkbenchExecutionLocationState) =>
+        (s: WorkbenchExecutionLocationState): void =>
           s.requestSelection({ kind: "location", root: "/repo", location: "local" }),
       ],
     ] as const)(

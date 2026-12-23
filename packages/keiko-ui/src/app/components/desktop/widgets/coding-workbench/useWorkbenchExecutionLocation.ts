@@ -488,6 +488,11 @@ function selectedBindingReady(input: LocationInput): boolean {
   );
 }
 
+// A held workspace and the open question about a lost worktree wait for the person's own request.
+function bindsByItself(input: LocationInput): boolean {
+  return input.workspaceHold === undefined && input.worktreeLost !== true;
+}
+
 function selectionCanBind(input: LocationInput): boolean {
   return (
     input.locationsPending !== true &&
@@ -497,8 +502,7 @@ function selectionCanBind(input: LocationInput): boolean {
     !input.workspaceError &&
     !input.runIsActive &&
     input.root !== null &&
-    ((input.workspaceHold === undefined && input.worktreeLost !== true) ||
-      input.selectionIntent !== undefined) &&
+    (bindsByItself(input) || input.selectionIntent !== undefined) &&
     !selectedBindingReady(input)
   );
 }
@@ -952,8 +956,8 @@ function followedWorktreeLost(input: LocationInput): boolean {
 type WorktreeChoice = "worktree-choice-new" | "worktree-choice-local";
 
 // The question and its answers are one operation in the Activity Log, recorded once per question: a
-// question ends when a workspace is ready or the window shows another repository. Which answer was
-// chosen, never a path.
+// question ends when a workspace is ready, and another repository's lost worktree is a new one.
+// Which answer was chosen, never a path.
 function useWorktreeChoiceReport(
   lost: boolean,
   ready: boolean,
@@ -968,6 +972,39 @@ function useWorktreeChoiceReport(
   }, [lost, ready, root]);
   return (interaction): void => {
     reportCodingWorkbenchInteraction({ interaction }, asked.current?.id);
+  };
+}
+
+type SelectionRequests = Pick<
+  WorkbenchExecutionLocationState,
+  "requestSelection" | "requestFreshWorktree"
+>;
+
+// The question about a lost worktree as the window shows it, and the requests that answer it.
+function useWorktreeChoice(
+  input: LocationInput,
+  attempt: Pick<BindingAttemptState, "pending" | "failure">,
+  ready: boolean,
+  requests: SelectionRequests,
+): SelectionRequests & { readonly worktreeLost: boolean } {
+  // A branch that is read again takes nothing away from the question, so it stays where it is.
+  const worktreeLost =
+    input.worktreeLost === true &&
+    !attempt.pending &&
+    input.locationsPending !== true &&
+    attempt.failure === null;
+  const answer = useWorktreeChoiceReport(worktreeLost, ready, input.root);
+  return {
+    worktreeLost,
+    requestSelection: (target): void => {
+      if (worktreeLost && target.kind === "location" && target.location === "local")
+        answer("worktree-choice-local");
+      requests.requestSelection(target);
+    },
+    requestFreshWorktree: (): void => {
+      answer("worktree-choice-new");
+      requests.requestFreshWorktree();
+    },
   };
 }
 
@@ -1016,18 +1053,24 @@ function locationRetries(
   };
 }
 
-export function useWorkbenchExecutionLocation(
-  rawInput: LocationInput,
-): WorkbenchExecutionLocationState {
-  const { unbound, recheck } = useUnboundSelection(rawInput.root);
-  const { refresh: refreshWorkspace } = rawInput;
-  // A bind is confirmed by the folder's own availability, read before the attempt settles, so a
-  // successful bind never shows the stale selection's error in between.
-  const refresh = useCallback(async (): Promise<boolean> => {
+// A bind is confirmed by the folder's own availability, read before the attempt settles, so a
+// successful bind never shows the stale selection's error in between.
+function useConfirmedRefresh(
+  refreshWorkspace: LocationInput["refresh"],
+  recheck: () => Promise<void>,
+): LocationInput["refresh"] {
+  return useCallback(async (): Promise<boolean> => {
     const refreshed = await refreshWorkspace();
     await recheck();
     return refreshed;
   }, [refreshWorkspace, recheck]);
+}
+
+export function useWorkbenchExecutionLocation(
+  rawInput: LocationInput,
+): WorkbenchExecutionLocationState {
+  const { unbound, recheck } = useUnboundSelection(rawInput.root);
+  const refresh = useConfirmedRefresh(rawInput.refresh, recheck);
   // A held binding the folder no longer backs is stale: it counts as no binding at all.
   // The primary Workbench sends its requests exactly as before: no slot named.
   const slot = useWorkbenchSlot();
@@ -1054,14 +1097,8 @@ export function useWorkbenchExecutionLocation(
     input.locationsPending === true ||
     input.workspaceLoading ||
     (!ready && input.branchLoading);
-  // A branch that is read again takes nothing away from the question, so it stays where it is.
-  const worktreeLost =
-    input.worktreeLost &&
-    !attempt.pending &&
-    input.locationsPending !== true &&
-    attempt.failure === null;
-  const answer = useWorktreeChoiceReport(worktreeLost, ready, input.root);
-  const error = !worktreeLost && bindingError(input, ready, pending, attempt);
+  const worktreeChoice = useWorktreeChoice(input, attempt, ready, choice);
+  const error = !worktreeChoice.worktreeLost && bindingError(input, ready, pending, attempt);
   return {
     ready,
     pending,
@@ -1069,16 +1106,7 @@ export function useWorkbenchExecutionLocation(
     denied: bindingDenied(error, input),
     ...failureReason(attempt, error, unbound),
     unbound,
-    worktreeLost,
-    requestSelection: (target): void => {
-      if (worktreeLost && target.kind === "location" && target.location === "local")
-        answer("worktree-choice-local");
-      choice.requestSelection(target);
-    },
-    requestFreshWorktree: (): void => {
-      answer("worktree-choice-new");
-      choice.requestFreshWorktree();
-    },
+    ...worktreeChoice,
     ...locationRetries(input, choice.requestRetry, attempt, recheck),
   };
 }

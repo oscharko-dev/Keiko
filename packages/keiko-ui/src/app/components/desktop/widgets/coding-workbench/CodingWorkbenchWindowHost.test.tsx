@@ -686,8 +686,8 @@ describe("CodingWorkbenchWindowHost", () => {
           <CodingWorkbenchWindowHost cfg={cfg} context={context} />
         </ActiveWorkspaceProvider>
       );
-      vi.mocked(context.updateCfg).mockImplementation((patch) => {
-        cfg = { ...cfg, ...patch };
+      vi.mocked(context.updateCfg).mockImplementation((patch, accepts) => {
+        if (accepts?.(cfg) !== false) cfg = { ...cfg, ...patch };
       });
       const view = render(tree());
       return {
@@ -731,6 +731,27 @@ describe("CodingWorkbenchWindowHost", () => {
     ] as const)("%s", (_what, saved, followed) => {
       const view = mounted({ repositoryPath: "/repos/a", repositoryPinned: true, ...saved });
       expect(view.props()?.followedWorktreeRoots).toEqual(followed);
+    });
+
+    // The answer lived only as long as the pin: another pick in between opened A's own folder.
+    it("still asks in a repository from an older version after another one was picked", () => {
+      const view = mounted({ repositoryPath: "/repos/a", repositoryPinned: true });
+      view.props()?.onSelectRepository?.("/repos/b");
+      view.props()?.onSelectRepository?.("/repos/a");
+      view.show(null);
+      expect(view.cfg()).toMatchObject({
+        repositoryPath: "/repos/a",
+        followedWorktreeRoots: ["/repos/a"],
+      });
+    });
+
+    it("keeps what the window itself answered in the same commit", () => {
+      const context = contextFixture();
+      const cfg = { repositoryPath: "/repos/a", repositoryPinned: true };
+      render(<CodingWorkbenchWindowHost cfg={cfg} context={context} />);
+      const accepts = vi.mocked(context.updateCfg).mock.calls[0]?.[1];
+      expect(accepts?.({ repositoryPath: "/repos/a" })).toBe(true);
+      expect(accepts?.({ repositoryPath: "/repos/a", followedWorktreeRoots: [] })).toBe(false);
     });
 
     it("leaves the person's own pick and a checkout in place alone", () => {
