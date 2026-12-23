@@ -1432,9 +1432,14 @@ output.helpText {
   padding: 0;
 }
 
+/* The words line up with the file names and code of the shared diff rows (12px). */
+.cmp-approval-edit-files :global(.rv-empty-p) {
+  padding-inline: 12px;
+}
+
 .cmp-approval-edit-masked {
   margin: 0;
-  padding: var(--space-3);
+  padding: var(--space-3) 12px;
   color: var(--text-secondary);
   font-size: var(--text-caption);
 }

@@ -5396,11 +5396,7 @@ function ApprovalDecisionControls({
   const noteId = useWorkbenchDomId()(APPROVAL_EVIDENCE_NOTE_ID);
   return (
     <>
-      {evidenceBound ? null : (
-        <output className={styles.helpText} id={noteId}>
-          {t(unboundNoteKey)}
-        </output>
-      )}
+      {evidenceBound ? null : <UnboundNote id={noteId} text={t(unboundNoteKey)} />}
       <div className={cx(styles.controls, styles.cmpDecisionAnswers)}>
         {denyOnly ? null : (
           <WorkbenchDecisionButton
@@ -5424,6 +5420,14 @@ function ApprovalDecisionControls({
         </WorkbenchDecisionButton>
       </div>
     </>
+  );
+}
+
+function UnboundNote({ id, text }: { readonly id: string; readonly text: string }): ReactNode {
+  return (
+    <output className={styles.helpText} id={id}>
+      {text}
+    </output>
   );
 }
 

@@ -15,7 +15,7 @@ const LINE_SIGNS = { add: "+", del: "-", ctx: " ", meta: "" } as const;
  * in another way is shown whole and unparsed, line by line, instead of shown wrongly.
  */
 export function nativeEditDiffFile(change: CodingWorkbenchNativeActionChange): GitEditorDiffFile {
-  const { path, previousPath, status, patch } = change;
+  const { path, previousPath, patch } = change;
   const text = patch.endsWith("\n") ? patch.slice(0, -1) : patch;
   const parsed = parseUnifiedDiff(patch, { maxBytes: Number.POSITIVE_INFINITY });
   const [file] = parsed.files;
@@ -26,13 +26,20 @@ export function nativeEditDiffFile(change: CodingWorkbenchNativeActionChange): G
     path,
     ...(previousPath === undefined ? {} : { oldPath: previousPath }),
     layer: "worktree",
-    status: previousPath !== undefined && status === "modified" ? "renamed" : status,
+    status: movedStatus(change),
     binary: false,
     hunks,
     addedLines: lines.filter((line) => line.startsWith("+")).length,
     removedLines: lines.filter((line) => line.startsWith("-")).length,
     truncated: false,
   };
+}
+
+function movedStatus({
+  previousPath,
+  status,
+}: CodingWorkbenchNativeActionChange): GitEditorDiffFile["status"] {
+  return previousPath !== undefined && status === "modified" ? "renamed" : status;
 }
 
 function shownText(hunks: readonly GitEditorDiffHunk[]): string {
