@@ -327,6 +327,24 @@ describe("CodingRuntimeRunEffortLedger", () => {
     expect(ledger.repairBlockedReason("run-a")).toBe("verification-command-denied");
   });
 
+  it("sends the model to the failed check it can run again, not to one that is owed", () => {
+    const ledger = new CodingRuntimeRunEffortLedger();
+    ledger.begin("run-a");
+    const failure = { check: "test", failedCount: 1 } as const;
+    const settle = (target: string, passed: boolean): void => {
+      const revision = ledger.verificationRevision("run-a");
+      ledger.verification("run-a", passed, target, revision, passed ? undefined : failure);
+    };
+    for (const target of ["target-a", "target-b"]) settle(target, true);
+    ledger.edit("run-a");
+    settle("target-a", false);
+    ledger.verificationBlocked("run-a", "VERIFICATION_NOT_RUN", "target-a", "still-owed");
+    expect(ledger.failedCheckTarget("run-a")?.target).toBe("target-a");
+    settle("target-b", false);
+    expect(ledger.failedCheckTarget("run-a")?.target).toBe("target-b");
+    expect(ledger.repairBlockedReason("run-a")).toBeUndefined();
+  });
+
   it("remembers that an owed check had passed before the run's next edit", () => {
     const ledger = new CodingRuntimeRunEffortLedger();
     ledger.begin("run-a");

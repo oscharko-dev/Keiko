@@ -411,7 +411,8 @@ generic "verification is not complete" request at the end of a run. Three facts 
   may have failed before the run, and the requested changes stay in the workspace. It never says
   green. It never
   runs when no check ran at all (`no-failed-check`), when a check could not start or was refused or
-  blocked (`blocked`, any `CODING_VERIFICATION_BLOCKED_REASONS` member), when the run's tool-call or
+  blocked (`blocked`, any `CODING_VERIFICATION_BLOCKED_REASONS` member; a check whose script file Windows refused stops only
+  its own repair, not that of another check that failed, #4931), when the run's tool-call or
   patch budget refused a delegation (`budget-exhausted`; the budget refusal tells the model to
   finish and report, so a request to verify would contradict it) or when the run already continued
   once (`already-continued`). Each of these decisions is logged as `state: skipped` with its closed

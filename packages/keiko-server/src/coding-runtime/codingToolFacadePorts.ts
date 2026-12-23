@@ -175,7 +175,7 @@ export type CodingVerificationBlockedReason = (typeof CODING_VERIFICATION_BLOCKE
  * step as no evidence either way and blocks nothing: a run with its own shell verifies that target
  * there, so the continuation still sends the model back to repair it (#4519). `still-owed` is a check
  * that was started and that Windows kept from running (#4931): it stays owed, so another check that
- * passes never stands in for it, and the run ends naming a check that could not start.
+ * passes never stands in for it, and the run ends naming a check that could not be carried out.
  */
 export type CodingVerificationNotRunScope = "blocks-repair" | "evidence-only" | "still-owed";
 

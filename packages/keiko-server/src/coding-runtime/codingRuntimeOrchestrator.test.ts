@@ -14194,29 +14194,35 @@ describe("verification truth at task settlement", () => {
   });
 
   // #4931: Windows did not run the script file of one check, and another check really failed.
-  it("still asks for the repair of a failed check while another one is owed", async () => {
-    const { f, finish } = await runningTask();
-    f.taskDispatcher.dispatch.mockResolvedValueOnce({
-      ok: true,
-      completion: Promise.resolve("succeeded"),
-    });
-    f.orchestrator.observeEditOutcome("run-1", { kind: "applied", changedPaths: ["src/a.ts"] });
-    await provenFailure(f);
-    f.orchestrator.observeVerificationBlocked(
-      "run-1",
-      "VERIFICATION_NOT_RUN",
-      "c".repeat(64),
-      "still-owed",
-    );
-    finish();
-    await vi.waitFor(() => {
-      expect(f.orchestrator.getSnapshot("run-1")).toMatchObject({
-        state: "failed",
-        verificationGap: "check-failed",
+  // Beside the refused step another step of the same check passed.
+  it.each(["before", "after"])(
+    "still asks for the repair of a failed check when another one is refused %s it",
+    async (order) => {
+      const { f, finish } = await runningTask();
+      f.taskDispatcher.dispatch.mockResolvedValueOnce({
+        ok: true,
+        completion: Promise.resolve("succeeded"),
       });
-    });
-    expect(f.taskDispatcher.dispatch).toHaveBeenCalledTimes(2);
-  });
+      const target = codingVerificationTargetDigest("test");
+      const refuse = async (): Promise<void> => {
+        const reason = "VERIFICATION_NOT_RUN";
+        f.orchestrator.observeVerificationBlocked("run-1", reason, target, "still-owed");
+        await summarized(f, 1, 1, { passedCount: 1 });
+      };
+      f.orchestrator.observeEditOutcome("run-1", { kind: "applied", changedPaths: ["src/a.ts"] });
+      if (order === "before") await refuse();
+      await provenFailure(f);
+      if (order === "after") await refuse();
+      finish();
+      await vi.waitFor(() => {
+        expect(f.orchestrator.getSnapshot("run-1")).toMatchObject({
+          state: "failed",
+          verificationGap: "check-failed",
+        });
+      });
+      expect(f.taskDispatcher.dispatch).toHaveBeenCalledTimes(2);
+    },
+  );
 
   // #4491 part 3: the budget refusal said "finish and report"; a continuation that said "verify"
   // would contradict it, so an exhausted budget sends no continuation and names itself.

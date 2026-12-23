@@ -122,6 +122,7 @@ const PROGRAM_FILES = [
   ".jse",
   ".wsf",
   ".wsh",
+  ".msc",
 ];
 
 /** What cmd.exe finds under a bare name before, or instead of, the launcher in `node_modules/.bin`. */

@@ -511,11 +511,19 @@ export class CodingRuntimeRunEffortLedger {
   failedCheckTarget(runId: string): FailedCheckTarget | undefined {
     const run = this.runs.get(runId);
     if (run === undefined) return undefined;
-    for (const [target, state] of run.verificationTargets) {
-      if (state.selected && !state.passed && state.failure !== undefined)
-        return { target, failure: state.failure, provenOwn: state.passedBeforeEdit === true };
-    }
-    return undefined;
+    const failed = [...run.verificationTargets].flatMap(([target, state]) =>
+      state.selected && !state.passed && state.failure !== undefined
+        ? [{ target, failure: state.failure, provenOwn: state.passedBeforeEdit === true }]
+        : [],
+    );
+    // A check that can be run again after a repair comes before one that Windows keeps from running.
+    return failed.find(({ target }) => !isOwed(run, target)) ?? failed[0];
+  }
+
+  /** Whether Windows kept this check from running, which its target carries by itself. */
+  verificationOwed(runId: string, targetDigest: string | undefined): boolean {
+    const run = this.runs.get(runId);
+    return run !== undefined && targetDigest !== undefined && isOwed(run, targetDigest);
   }
 
   /** Whether the run applied edits and every one of them changed documentation alone. */
