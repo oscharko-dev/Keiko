@@ -16,7 +16,7 @@ export const EXIT_FINDINGS = 1;
 export const EXIT_BENCH_FAILURE = 2;
 
 // Fields that differ between two healthy runs and are left out of `compare`.
-const VOLATILE_KEYS = new Set(["durationMs", "peakRssBytes", "runId", "startedAt", "cancelledAt"]);
+const VOLATILE_KEYS = new Set(["durationMs", "peakRssBytes", "runId", "cancelledAt"]);
 
 function verdictFor(entry, record) {
   if (record.problems.length > 0) return "finding";
@@ -104,14 +104,25 @@ export function buildResult({ corpus, run, setup, benchFailure = null, runId }) 
   return { ...result, exitCode: exitCodeFor(result) };
 }
 
-/** The result of a run that could not finish: only the failure and the exit code. */
-export function failedResult({ corpus, setup, reason, runId }) {
+function partialRows(partial) {
+  if (partial === undefined) return [];
+  return partial.available
+    .filter((entry) => partial.records.has(entry.id))
+    .map((entry) => documentRow(entry, partial.records.get(entry.id)));
+}
+
+/**
+ * The result of a run that could not finish: the failure, the exit code and the single-document
+ * rows gathered before it, which do not count but keep what was observed.
+ */
+export function failedResult({ corpus, setup, reason, runId, partial }) {
   return {
     benchVersion: BENCH_VERSION,
     runId,
     corpusDigest: corpus?.digest ?? null,
     setup,
     benchFailure: { reason },
+    partialDocuments: partialRows(partial),
     exitCode: EXIT_BENCH_FAILURE,
   };
 }
@@ -159,11 +170,24 @@ function wholeCorpusLines({ allDocuments, cancelResume }) {
   ];
 }
 
+function failedMarkdown(result) {
+  const head = `# Document corpus lab\n\nBench failure: ${result.benchFailure.reason}\n\nExit code: ${String(result.exitCode)}\n`;
+  const rows = result.partialDocuments ?? [];
+  if (rows.length === 0) return head;
+  return [
+    head,
+    "## Documents observed before the failure (not counted)",
+    "",
+    "| Id | Properties | Expected | Observed | Problems | Verdict |",
+    "| --- | --- | --- | --- | --- | --- |",
+    ...documentLines(rows),
+    "",
+  ].join("\n");
+}
+
 /** The Markdown report for the pull request: property by result, then every document. */
 export function toMarkdown(result) {
-  if (result.documents === undefined) {
-    return `# Document corpus lab\n\nBench failure: ${result.benchFailure.reason}\n\nExit code: ${String(result.exitCode)}\n`;
-  }
+  if (result.documents === undefined) return failedMarkdown(result);
   const { summary } = result;
   return [
     "# Document corpus lab",

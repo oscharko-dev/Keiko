@@ -4,13 +4,18 @@
 // only argument. The job indexes the spec's folder through the product's own `runIndexingJob`,
 // composed like `buildIndexingOptions` in `packages/keiko-server/src/local-knowledge-handlers.ts`:
 // the default parser registry, the progressive PDF extractor, the default large-document policy and
-// `nodeWorkspaceFs`. Two deliberate differences, stated in every result: OCR is off
-// (`nullOcrAdapter`), and the embedding function is the package's deterministic local
-// `scriptedAdapter`, so no model and no network is needed. Network access is refused in this
-// process before any product code loads.
+// `nodeWorkspaceFs`. The differences from the server are stated in every result (`SETUP` in
+// cli.mjs) and in docs/qa/document-corpus-lab.md: OCR is off (`nullOcrAdapter`), the embedding
+// function is the package's deterministic local `scriptedAdapter`, there is no audit sink, the log
+// sink only feeds the heartbeat, and resume is a plain `resume: true` on a reopened store. The global
+// `fetch` is replaced before any product code loads, so the product's own network path fails loudly;
+// nothing in the job needs the network.
 //
-// Every product event and activity line is a heartbeat to the parent, which classifies a job that
-// sends none for its stated time as a hang. The result is written to the spec's result file.
+// Only setup failures (product modules, store, capsule, extraction capabilities) end the child with
+// BENCH_ERROR_EXIT. Anything that fails once the first `runIndexingJob` has started is a finding of
+// that job, recorded by step and error name in `afterJobErrors`. Every product event and activity
+// line is a heartbeat to the parent, which classifies a job that sends none for its stated time as a
+// hang. The result is written to the spec's result file.
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -33,7 +38,7 @@ export const LAB_EMBEDDING_IDENTITY = Object.freeze({
 
 export const NETWORK_REFUSED_MESSAGE = "network access is refused inside the document corpus lab";
 
-/** Replaces global fetch so any attempt to reach the network fails loudly inside a job. */
+/** Replaces the global fetch, the product's network path, so a call to it fails loudly in a job. */
 export function refuseNetwork(target = globalThis) {
   target.fetch = () => {
     throw new Error(NETWORK_REFUSED_MESSAGE);
@@ -81,10 +86,14 @@ export function prepareStore(product, spec) {
   return store;
 }
 
-async function indexingOptions(product, store, { signal, onActivity, resume }) {
+/** The extraction capabilities the server discovers once; part of the job's setup. */
+export async function discoverCapabilities(product) {
+  return await product.lk.discoverExtractionCapabilities({ ocr: product.lk.nullOcrAdapter });
+}
+
+function indexingOptions(product, store, { signal, onActivity, resume, extractionCapabilities }) {
   const { lk, testing, contracts, workspace } = product;
   const ocr = lk.nullOcrAdapter;
-  const extractionCapabilities = await lk.discoverExtractionCapabilities({ ocr });
   return {
     capsuleId: CAPSULE_ID,
     parserRegistry: lk.createDefaultParserRegistry({ ocrAdapter: ocr }),
@@ -118,32 +127,59 @@ function jobSummary(result) {
   };
 }
 
+function errorName(error) {
+  return error instanceof Error ? error.name : "non-error-throw";
+}
+
+/** Runs one step after a job has started; a throw becomes a finding of that job, never a lab failure. */
+export function afterJob(errors, step, fn) {
+  try {
+    return fn();
+  } catch (error) {
+    errors.push(`${step}:${errorName(error)}`);
+    return null;
+  }
+}
+
 /**
  * Runs one `runIndexingJob` to its end. A throw that escapes the product's iterator is recorded by
- * its error name only, as a finding; it never stops the lab.
+ * its error name only, as a finding; it never stops the lab. `names` seeds the document names a
+ * previous run on the same store learned, because the product names a skipped document only by id.
  */
-export async function runOnce(product, store, { heartbeat, cancelAfter, resume }) {
-  const tracker = createDocumentTracker();
+export async function runOnce(product, store, options) {
+  const { heartbeat, cancelAfter, resume, extractionCapabilities, names, errors } = options;
+  const tracker = createDocumentTracker({ names });
   const controller = new globalThis.AbortController();
-  const options = await indexingOptions(product, store, {
+  const jobOptions = indexingOptions(product, store, {
     signal: controller.signal,
     onActivity: heartbeat,
     resume,
+    extractionCapabilities,
   });
   let terminal;
   let escaped = null;
   try {
-    for await (const event of product.lk.runIndexingJob(options)) {
+    for await (const event of product.lk.runIndexingJob(jobOptions)) {
       heartbeat();
       tracker.observe(event);
       if (event.kind.startsWith("job-") && event.kind !== "job-started") terminal = event.result;
       if (cancelAfter !== undefined && tracker.settledCount() >= cancelAfter) controller.abort();
     }
   } catch (error) {
-    escaped = error instanceof Error ? error.name : "non-error-throw";
+    escaped = errorName(error);
   }
-  const notRunning = product.lk.findResumableJob(store, CAPSULE_ID) === undefined;
-  return { job: jobSummary(terminal), escaped, notRunning, documents: tracker.snapshot() };
+  const notRunning = afterJob(
+    errors,
+    "find-resumable-job",
+    () => product.lk.findResumableJob(store, CAPSULE_ID) === undefined,
+  );
+  return {
+    job: jobSummary(terminal),
+    escaped,
+    notRunning,
+    documents: tracker.snapshot(),
+    names: tracker.names(),
+  };
 }
 
 function podCounts(product, store) {
@@ -156,32 +192,55 @@ function podCounts(product, store) {
   };
 }
 
-async function runCancelResume(product, spec, heartbeat) {
-  let store = prepareStore(product, spec);
-  const cancelled = await runOnce(product, store, { heartbeat, cancelAfter: spec.cancelAfter });
-  store.close();
+function runSummary(run) {
+  return { job: run.job, escaped: run.escaped, notRunning: run.notRunning };
+}
+
+async function runCancelResume(product, spec, setup) {
+  const errors = [];
+  const first = prepareStore(product, spec);
+  const base = { ...setup, errors };
+  const cancelled = await runOnce(product, first, { ...base, cancelAfter: spec.cancelAfter });
+  afterJob(errors, "store-close", () => first.close());
   // A new handle, as after a restart: the resumed run reads only what the store kept.
-  store = product.lk.openKnowledgeStore({ dbPath: join(spec.storeDir, "knowledge.sqlite") });
-  const resumed = await runOnce(product, store, { heartbeat, resume: true });
-  const counts = podCounts(product, store);
-  store.close();
+  const store = afterJob(errors, "store-reopen", () =>
+    product.lk.openKnowledgeStore({ dbPath: join(spec.storeDir, "knowledge.sqlite") }),
+  );
+  if (store === null) {
+    const documents = cancelled.documents;
+    return {
+      mode: spec.mode,
+      cancelled: runSummary(cancelled),
+      resumed: null,
+      documents,
+      counts: null,
+      afterJobErrors: errors,
+    };
+  }
+  const resumed = await runOnce(product, store, { ...base, resume: true, names: cancelled.names });
+  const counts = afterJob(errors, "pod-summary", () => podCounts(product, store));
+  afterJob(errors, "store-close", () => store.close());
   return {
     mode: spec.mode,
-    cancelled: { job: cancelled.job, escaped: cancelled.escaped, notRunning: cancelled.notRunning },
-    resumed: { job: resumed.job, escaped: resumed.escaped, notRunning: resumed.notRunning },
+    cancelled: runSummary(cancelled),
+    resumed: runSummary(resumed),
     documents: mergeResumed(cancelled.documents, resumed.documents),
     counts,
+    afterJobErrors: errors,
   };
 }
 
 /** Runs the job the spec describes and returns its body-free result. */
 export async function runJobSpec(spec, { product, heartbeat = () => undefined }) {
-  if (spec.mode === "cancel-resume") return await runCancelResume(product, spec, heartbeat);
+  const extractionCapabilities = await discoverCapabilities(product);
+  const setup = { heartbeat, extractionCapabilities };
+  if (spec.mode === "cancel-resume") return await runCancelResume(product, spec, setup);
+  const errors = [];
   const store = prepareStore(product, spec);
-  const run = await runOnce(product, store, { heartbeat });
-  const counts = podCounts(product, store);
-  store.close();
-  return { mode: spec.mode, ...run, counts };
+  const { names, ...run } = await runOnce(product, store, { ...setup, errors });
+  const counts = afterJob(errors, "pod-summary", () => podCounts(product, store));
+  afterJob(errors, "store-close", () => store.close());
+  return { mode: spec.mode, ...run, counts, afterJobErrors: errors };
 }
 
 // Exit code of a job whose own setup failed (store, capsule, product modules): a lab failure, never

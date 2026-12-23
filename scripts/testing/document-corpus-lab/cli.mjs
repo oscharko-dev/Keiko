@@ -19,7 +19,7 @@ import { fileURLToPath } from "node:url";
 
 import { CorpusError, loadCorpus } from "./corpus.mjs";
 import { downloadCorpus } from "./download.mjs";
-import { MEMORY_LIMIT_BYTES, NO_PROGRESS_LIMIT_MS } from "./job-runner.mjs";
+import { INHERITED_ENVIRONMENT, MEMORY_LIMIT_BYTES, NO_PROGRESS_LIMIT_MS } from "./job-runner.mjs";
 import {
   buildResult,
   compareResults,
@@ -38,12 +38,17 @@ export const DEFAULT_LAB_DIR = join(REPO_ROOT, ".keiko-lab", "document-corpus-la
 
 export const SETUP = Object.freeze({
   summary:
-    "default parser registry, progressive PDF extractor and default large-document policy as composed by local-knowledge-handlers.ts; differences: OCR off (nullOcrAdapter), deterministic local embedding (scriptedAdapter), network refused",
+    "default parser registry, progressive PDF extractor, default large-document policy and discovered extraction capabilities as composed by local-knowledge-handlers.ts; differences: OCR off (nullOcrAdapter), deterministic local embedding (scriptedAdapter), no audit sink, log sink only as heartbeat, no embedding preflight cache scope or id source, resume as resume: true on a reopened store without the server's resume-job selection, global fetch refused, minimal environment",
   parserRegistry: "createDefaultParserRegistry",
   progressiveExtractors: "createProgressivePdfExtractor",
   largeDocumentPolicy: "DEFAULT_LARGE_DOCUMENT_RESOURCE_POLICY",
   ocr: "off",
   embedding: "scriptedAdapter",
+  auditSink: "none",
+  logSink: "heartbeat only",
+  resume: "resume: true on a reopened store",
+  network: "global fetch refused",
+  environment: INHERITED_ENVIRONMENT,
   memoryLimitBytes: MEMORY_LIMIT_BYTES,
   noProgressLimitMs: NO_PROGRESS_LIMIT_MS,
 });
@@ -53,7 +58,8 @@ function readOptions(rest) {
   const options = { labDir: DEFAULT_LAB_DIR, keepStores: false, files: [] };
   for (let index = 0; index < rest.length; index += 1) {
     const arg = rest[index];
-    if (arg === "--lab-dir" && rest[index + 1] !== undefined) {
+    if (arg === "--lab-dir") {
+      if (rest[index + 1] === undefined) return { error: "--lab-dir needs a folder" };
       options.labDir = resolve(rest[index + 1]);
       index += 1;
     } else if (arg === "--keep-stores") options.keepStores = true;
@@ -162,7 +168,7 @@ export async function commandRun(options) {
     if (!(error instanceof BenchFailure)) throw error;
     return writeResult(
       runDir,
-      failedResult({ corpus, setup: SETUP, runId, reason: error.reason }),
+      failedResult({ corpus, setup: SETUP, runId, reason: error.reason, partial: error.partial }),
       log,
     );
   }

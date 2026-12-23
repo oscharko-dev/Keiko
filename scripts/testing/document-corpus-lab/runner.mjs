@@ -47,6 +47,22 @@ function placeDocuments(ctx, docsDir, documents) {
   }
 }
 
+// Antivirus scanners and a closing SQLite handle can hold a file for a moment on Windows.
+const REMOVE_OPTIONS = Object.freeze({
+  recursive: true,
+  force: true,
+  maxRetries: 5,
+  retryDelay: 200,
+});
+
+function removeJobFolders(ctx, name, folders) {
+  try {
+    for (const folder of folders) rmSync(folder, REMOVE_OPTIONS);
+  } catch {
+    ctx.log(`kept the folders of ${name}: they could not be removed`);
+  }
+}
+
 /** Runs one job over the given documents in a fresh folder and store; returns its classified end. */
 export async function runJob(ctx, name, documents, extra = {}) {
   const jobDir = join(ctx.runDir, "jobs", name);
@@ -57,10 +73,7 @@ export async function runJob(ctx, name, documents, extra = {}) {
     { mode: extra.mode ?? "single", docsDir, storeDir, ...extra },
     { jobDir, memoryLimitBytes: ctx.memoryLimitBytes, noProgressMs: ctx.noProgressMs },
   );
-  if (!ctx.keepStores) {
-    rmSync(docsDir, { recursive: true, force: true });
-    rmSync(storeDir, { recursive: true, force: true });
-  }
+  if (!ctx.keepStores) removeJobFolders(ctx, name, [docsDir, storeDir]);
   if (job.status === "bench-error") throw new BenchFailure(`job ${name} could not set itself up`);
   ctx.log(`${job.status === "completed" ? "ran" : job.status} ${name}`);
   return job;
@@ -74,15 +87,24 @@ function documentObservation(result, fileName) {
       : { outcome: doc.outcome, cause: doc.cause, messageSha256: doc.messageSha256 };
   }
   if (result.job.lastErrorCode !== null) {
-    return { outcome: "failed", cause: result.job.lastErrorCode };
+    return { outcome: "failed", cause: result.job.lastErrorCode, unnamed: true };
   }
   return { outcome: "missing" };
 }
 
-function jobProblems(result) {
+function runProblems(run) {
   const problems = [];
-  if (!result.notRunning) problems.push("job-left-running");
-  if (result.escaped !== null) problems.push("escaped-throw");
+  if (run.notRunning === false) problems.push("job-left-running");
+  if (run.escaped !== null) problems.push("escaped-throw");
+  return problems;
+}
+
+function afterJobProblems(result) {
+  return (result.afterJobErrors ?? []).map((error) => `after-job-error:${error}`);
+}
+
+function jobProblems(result) {
+  const problems = [...runProblems(result), ...afterJobProblems(result)];
   if (result.documents["(unattributed)"] !== undefined) problems.push("unattributed-event");
   return problems;
 }
@@ -92,19 +114,22 @@ export function observeSingle(job, fileName) {
   if (job.status !== "completed")
     return { observed: { outcome: job.status }, problems: [job.status] };
   const { result } = job;
+  const { unnamed, ...outcome } = documentObservation(result, fileName);
   const observed = {
-    ...documentObservation(result, fileName),
-    chunks: result.counts.chunkCount,
-    vectors: result.counts.vectorCount,
+    ...outcome,
+    chunks: result.counts?.chunkCount ?? null,
+    vectors: result.counts?.vectorCount ?? null,
     jobStatus: result.job.status,
   };
   const problems = [...jobProblems(result), ...causeProblems(observed)];
   if (observed.outcome === "missing") problems.push("no-document-outcome");
+  // The job failed but no event named the document: the cause comes from the job, not the document.
+  if (unnamed === true) problems.push("failure-not-named-for-document");
   return { observed, problems };
 }
 
 async function runSingles(ctx, available) {
-  const records = new Map();
+  const records = ctx.records;
   for (const entry of available) {
     const job = await runJob(ctx, `single-${entry.id}`, [{ entry }]); // NOSONAR typescript:S9382 -- one measured job at a time keeps memory figures per document.
     records.set(entry.id, { job, ...observeSingle(job, fileNameFor(entry)) });
@@ -153,6 +178,17 @@ async function runAllDocuments(ctx, available, records) {
   };
 }
 
+/** Why a cancel-resume job cannot be judged for "in the middle": its own findings, if any. */
+function cancelResumeFindings(result) {
+  const { cancelled, resumed } = result;
+  const problems = afterJobProblems(result);
+  if (resumed === null) return [...runProblems(cancelled), ...problems, "resume-not-reached"];
+  if (cancelled.job.status === "no-terminal-event") {
+    return [...runProblems(cancelled), ...problems, "cancelled-run-without-end"];
+  }
+  return [];
+}
+
 // Settled documents of the cancelled run, counted against the whole corpus: the product may not have
 // discovered every document yet when the cancel lands.
 function settledAtCancel(job) {
@@ -173,19 +209,29 @@ async function runCancelResume(ctx, available, uninterrupted) {
   const documents = available.map((entry) => ({ entry }));
   const job = await runJob(ctx, "cancel-resume", documents, { mode: "cancel-resume", cancelAfter });
   if (job.status !== "completed") return { status: job.status, problems: [job.status], job };
+  const early = cancelResumeFindings(job.result);
+  if (early.length > 0) return { status: "not-judged", problems: early, job };
   const { cancelled, resumed, counts } = job.result;
   if (!cancelledMidway(cancelled, available.length)) {
     throw new BenchFailure("the cancelled job did not stop in the middle of the corpus");
   }
   const own = projection(job.result, available);
-  const problems = [cancelled, resumed].flatMap((run) => jobProblems({ ...run, documents: {} }));
+  const problems = [
+    ...runProblems(cancelled),
+    ...runProblems(resumed),
+    ...afterJobProblems(job.result),
+  ];
+  if (job.result.documents["(unattributed)"] !== undefined) problems.push("unattributed-event");
   return {
     status: resumed.job.status,
     midway: true,
     cancelledAt: { settled: settledAtCancel(cancelled.job), corpus: available.length },
     problems,
     statusEqual: resumed.job.status === uninterrupted.status,
-    countsEqual: uninterrupted.counts !== undefined && sameCounts(counts, uninterrupted.counts),
+    countsEqual:
+      counts !== null &&
+      uninterrupted.counts !== undefined &&
+      sameCounts(counts, uninterrupted.counts),
     differsFromUninterrupted:
       uninterrupted.projection === undefined ? [] : differingIds(own, uninterrupted.projection),
     counts,
@@ -202,7 +248,9 @@ async function runNegativeControl(ctx, available) {
     const bytes = apply(readFileSync(cachePathFor(ctx.cacheDir, entry)));
     const job = await runJob(ctx, `negative-control-${entry.id}`, [{ entry, bytes }]); // NOSONAR typescript:S9382 -- the two damaged copies run one after the other.
     const { observed, problems } = observeSingle(job, fileNameFor(entry));
-    entries.push({ id: entry.id, damage, observed, problems, red: isRedAtRightPlace(observed) });
+    // Red counts only with the cause named for the damaged document itself and no other problem.
+    const red = problems.length === 0 && isRedAtRightPlace(observed);
+    entries.push({ id: entry.id, damage, observed, problems, red });
   }
   return { entries, ok: entries.every((entry) => entry.red) };
 }
@@ -220,14 +268,21 @@ export async function runCorpus(corpus, options) {
     memoryLimitBytes: options.memoryLimitBytes ?? MEMORY_LIMIT_BYTES,
     noProgressMs: options.noProgressMs ?? NO_PROGRESS_LIMIT_MS,
     log: options.log ?? console.log,
+    records: new Map(),
   };
   mkdirSync(ctx.runDir, { recursive: true });
   const { available, unavailable } = await checkAvailability(corpus, ctx.cacheDir);
   if (available.length === 0)
     throw new BenchFailure("no corpus document is in the cache; run download first");
-  const records = await runSingles(ctx, available);
-  const allDocuments = await runAllDocuments(ctx, available, records);
-  const cancelResume = await runCancelResume(ctx, available, allDocuments);
-  const negativeControl = await runNegativeControl(ctx, available);
-  return { available, unavailable, records, allDocuments, cancelResume, negativeControl, ctx };
+  try {
+    const records = await runSingles(ctx, available);
+    const allDocuments = await runAllDocuments(ctx, available, records);
+    const cancelResume = await runCancelResume(ctx, available, allDocuments);
+    const negativeControl = await runNegativeControl(ctx, available);
+    return { available, unavailable, records, allDocuments, cancelResume, negativeControl, ctx };
+  } catch (error) {
+    // The single-job rows gathered so far stay in the failed result.
+    if (error instanceof BenchFailure) error.partial = { available, records: ctx.records };
+    throw error;
+  }
 }

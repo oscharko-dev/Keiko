@@ -15,12 +15,21 @@ import {
   refuseNetwork,
   throttledHeartbeat,
 } from "../testing/document-corpus-lab/job-child.mjs";
-import { classifyExit, spawnJob } from "../testing/document-corpus-lab/job-runner.mjs";
+import {
+  childEnvironment,
+  classifyExit,
+  spawnJob,
+} from "../testing/document-corpus-lab/job-runner.mjs";
 import {
   NEGATIVE_CONTROL_CAUSE,
   truncatePdf,
 } from "../testing/document-corpus-lab/negative-control.mjs";
-import { buildResult, EXIT_FINDINGS } from "../testing/document-corpus-lab/result.mjs";
+import {
+  buildResult,
+  EXIT_FINDINGS,
+  failedResult,
+  toMarkdown,
+} from "../testing/document-corpus-lab/result.mjs";
 import {
   BenchFailure,
   checkAvailability,
@@ -402,5 +411,208 @@ describe("document corpus lab: run edge cases", () => {
     expect(result.exitCode).toBe(2);
     expect(result.benchFailure.reason).toContain("negative control");
     expect(EXIT_FINDINGS).toBe(1);
+  });
+});
+
+describe("document corpus lab: progress, exits and environment", () => {
+  const dir = freshDir("progress");
+
+  it("keeps a job that reports progress alive past the no-progress limit", async () => {
+    const steady = childScript(
+      dir,
+      "steady",
+      [
+        'import { readFileSync, writeFileSync } from "node:fs";',
+        'const spec = JSON.parse(readFileSync(process.argv[2], "utf8"));',
+        'const beat = setInterval(() => process.send({ type: "progress" }), 50);',
+        "setTimeout(() => {",
+        "  clearInterval(beat);",
+        '  writeFileSync(spec.resultPath, JSON.stringify({ mode: "single" }));',
+        "  process.exit(0);",
+        "}, 1200);",
+        "",
+      ].join("\n"),
+    );
+    const spec = { mode: "single", docsDir: dir, storeDir: dir };
+    const job = await spawnJob(spec, {
+      jobDir: join(dir, "j-steady"),
+      childPath: steady,
+      noProgressMs: 300,
+    });
+    expect(job.status).toBe("completed");
+    expect(job.durationMs).toBeGreaterThan(300);
+  }, 60_000);
+
+  it("calls exit code 3 a crash unless the child wrote its own setup record", async () => {
+    const abort = childScript(dir, "abort", "process.exit(3);\n");
+    const spec = { mode: "single", docsDir: dir, storeDir: dir };
+    const job = await spawnJob(spec, { jobDir: join(dir, "j-abort"), childPath: abort });
+    expect(job).toMatchObject({ status: "crash", exitCode: 3 });
+  }, 60_000);
+
+  it("passes only the allowlisted variables to a job", () => {
+    const env = childEnvironment("peak.txt", 5, {
+      PATH: "p",
+      SECRET_TOKEN: "s",
+      KEIKO_QWEN3_TOKENIZER_ENABLED: "1",
+      KEIKO_USEARCH_BINARY_PATH: "u",
+    });
+    expect(env).toEqual({
+      PATH: "p",
+      KEIKO_USEARCH_BINARY_PATH: "u",
+      KEIKO_OS_KEYCHAIN: "off",
+      KEIKO_PEAK_RSS_FILE: "peak.txt",
+      KEIKO_PEAK_RSS_BUDGET_BYTES: "5",
+    });
+  });
+});
+
+function twoEntryCache(prefix) {
+  const cacheDir = freshDir(prefix);
+  const pdf = cacheEntry(cacheDir, "pdf-a", "pdf", buildTextPdf(["a"]), { outcome: "indexed" });
+  const docx = cacheEntry(cacheDir, "doc-a", "docx", buildDocx(["a"]), { outcome: "indexed" });
+  return { cacheDir, pdf, docx, entries: [pdf, docx] };
+}
+
+function indexedSingle(entries, extra = {}) {
+  return () =>
+    completed({
+      job: { status: "succeeded", lastErrorCode: null },
+      counts: { chunkCount: 1, vectorCount: 1, documentCount: 1 },
+      notRunning: true,
+      escaped: null,
+      documents: Object.fromEntries(
+        entries.map((entry) => [fileNameFor(entry), { outcome: "indexed" }]),
+      ),
+      afterJobErrors: [],
+      ...extra,
+    });
+}
+
+function cancelResumeStub({ settled, status = "cancelled", resumed, escaped = null, errors = [] }) {
+  return () =>
+    completed({
+      cancelled: {
+        job:
+          status === "no-terminal-event"
+            ? { status }
+            : { status, processedDocuments: settled, failedDocuments: 0, skippedDocuments: 0 },
+        notRunning: true,
+        escaped,
+      },
+      resumed:
+        resumed === null ? null : { job: { status: "succeeded" }, notRunning: true, escaped: null },
+      documents: {},
+      counts: resumed === null ? null : { chunkCount: 1, vectorCount: 1, documentCount: 2 },
+      afterJobErrors: errors,
+    });
+}
+
+async function runStubbed(fixture, cancelResume, single = indexedSingle(fixture.entries)) {
+  return await runCorpus(
+    { documents: fixture.entries },
+    {
+      cacheDir: fixture.cacheDir,
+      runDir: join(fixture.cacheDir, `run-${String(Math.random()).slice(2)}`),
+      log: () => undefined,
+      spawn: stubSpawn({ single, all: single, "cancel-resume": cancelResume }),
+    },
+  );
+}
+
+describe("document corpus lab: cancel and resume judged only in the middle", () => {
+  it("refuses a cancel that settled no document or every document", async () => {
+    const fixture = twoEntryCache("midway");
+    await expect(runStubbed(fixture, cancelResumeStub({ settled: 0 }))).rejects.toThrow(
+      /did not stop in the middle/,
+    );
+    await expect(runStubbed(fixture, cancelResumeStub({ settled: 2 }))).rejects.toThrow(
+      /did not stop in the middle/,
+    );
+  });
+
+  it("records a cancelled run without an end and a failed reopen as findings, not lab failures", async () => {
+    const fixture = twoEntryCache("no-end");
+    const noEnd = await runStubbed(
+      fixture,
+      cancelResumeStub({ settled: 1, status: "no-terminal-event", escaped: "TypeError" }),
+    );
+    expect(noEnd.cancelResume).toMatchObject({
+      status: "not-judged",
+      problems: ["escaped-throw", "cancelled-run-without-end"],
+    });
+    const noReopen = await runStubbed(
+      fixture,
+      cancelResumeStub({ settled: 1, resumed: null, errors: ["store-reopen:SqliteError"] }),
+    );
+    expect(noReopen.cancelResume.problems).toEqual([
+      "after-job-error:store-reopen:SqliteError",
+      "resume-not-reached",
+    ]);
+    const result = buildResult({
+      corpus: { digest: "x", documents: fixture.entries },
+      run: noReopen,
+      setup: { summary: "s" },
+    });
+    expect(result.batchFindings).toContain("cancel-resume-invariant");
+  });
+});
+
+describe("document corpus lab: after-job failures, attribution and partial results", () => {
+  it("names a failure after the job as a finding of that job", () => {
+    const job = completed({
+      job: { status: "succeeded", lastErrorCode: null },
+      counts: null,
+      notRunning: null,
+      escaped: null,
+      documents: { "a.pdf": { outcome: "indexed", chunks: 1, vectors: 1 } },
+      afterJobErrors: ["find-resumable-job:SqliteError", "pod-summary:SqliteError"],
+    });
+    const { observed, problems } = observeSingle(job, "a.pdf");
+    expect(observed).toMatchObject({ outcome: "indexed", chunks: null, vectors: null });
+    expect(problems).toEqual([
+      "after-job-error:find-resumable-job:SqliteError",
+      "after-job-error:pod-summary:SqliteError",
+    ]);
+  });
+
+  it("counts the negative control red only when the damaged document itself is named", async () => {
+    const fixture = twoEntryCache("attribution");
+    const damaged = (spec) =>
+      spec.docsDir.includes("negative-control")
+        ? completed({
+            job: { status: "failed", lastErrorCode: NEGATIVE_CONTROL_CAUSE },
+            counts: { chunkCount: 0, vectorCount: 0, documentCount: 1 },
+            notRunning: true,
+            escaped: null,
+            documents: {},
+            afterJobErrors: [],
+          })
+        : indexedSingle(fixture.entries)(spec);
+    const run = await runStubbed(fixture, cancelResumeStub({ settled: 1 }), damaged);
+    const [first] = run.negativeControl.entries;
+    expect(first.observed).toMatchObject({ outcome: "failed", cause: NEGATIVE_CONTROL_CAUSE });
+    expect(first.problems).toContain("failure-not-named-for-document");
+    expect(first.red).toBe(false);
+    expect(run.negativeControl.ok).toBe(false);
+  });
+
+  it("keeps the rows gathered before a lab failure in the failed result", async () => {
+    const fixture = twoEntryCache("partial");
+    const failure = await runStubbed(fixture, cancelResumeStub({ settled: 2 })).catch(
+      (error) => error,
+    );
+    expect(failure).toBeInstanceOf(BenchFailure);
+    const result = failedResult({
+      corpus: { digest: "x" },
+      setup: { summary: "s" },
+      runId: "r",
+      reason: failure.reason,
+      partial: failure.partial,
+    });
+    expect(result.exitCode).toBe(2);
+    expect(result.partialDocuments.map((row) => row.id)).toEqual(["pdf-a", "doc-a"]);
+    expect(toMarkdown(result)).toContain("observed before the failure");
+    expect(toMarkdown(failedResult({ setup: {}, reason: "r" }))).not.toContain("observed before");
   });
 });

@@ -21,6 +21,26 @@ const BENCH_ERROR_EXIT = 3;
 const STDERR_TAIL_BYTES = 4096;
 const MEMORY_MARKER = "peak-rss:";
 
+// The only variables a job inherits: what Node and the OS need to start a process and find a
+// temporary folder, plus the path of the digest-checked usearch runtime. Everything else, the
+// product's tokenizer switches (KEIKO_QWEN3_*) included, stays out, so two machines index alike.
+export const INHERITED_ENVIRONMENT = Object.freeze([
+  "PATH",
+  "Path",
+  "PATHEXT",
+  "SystemRoot",
+  "SYSTEMROOT",
+  "SystemDrive",
+  "windir",
+  "ComSpec",
+  "TEMP",
+  "TMP",
+  "TMPDIR",
+  "HOME",
+  "USERPROFILE",
+  "KEIKO_USEARCH_BINARY_PATH",
+]);
+
 function readPeak(path) {
   if (!existsSync(path)) return null;
   const value = Number.parseInt(readFileSync(path, "utf8").trim(), 10);
@@ -36,20 +56,28 @@ function readResult(path) {
   }
 }
 
+function overMemory(memoryMarker, peakRssBytes, memoryLimitBytes) {
+  return memoryMarker || (peakRssBytes !== null && peakRssBytes > memoryLimitBytes);
+}
+
 /** How a finished job process is classified; only counts and closed statuses leave it. */
 export function classifyExit({ hung, code, peakRssBytes, memoryMarker, result, memoryLimitBytes }) {
   if (hung) return "hang";
-  if (memoryMarker || (peakRssBytes !== null && peakRssBytes > memoryLimitBytes)) {
-    return "memory-limit";
-  }
-  if (code === BENCH_ERROR_EXIT) return "bench-error";
+  if (overMemory(memoryMarker, peakRssBytes, memoryLimitBytes)) return "memory-limit";
+  // A native abort() also exits with 3 on Windows: only the child's own setup record makes it ours.
+  if (code === BENCH_ERROR_EXIT && result?.benchError !== undefined) return "bench-error";
   if (code === 0 && result !== undefined && result.benchError === undefined) return "completed";
   return "crash";
 }
 
-function childEnvironment(peakPath, memoryLimitBytes) {
+/** The job's whole environment: the inherited allowlist and the lab's own settings. */
+export function childEnvironment(peakPath, memoryLimitBytes, source = process.env) {
+  const inherited = {};
+  for (const name of INHERITED_ENVIRONMENT) {
+    if (source[name] !== undefined) inherited[name] = source[name];
+  }
   return {
-    ...process.env,
+    ...inherited,
     KEIKO_OS_KEYCHAIN: "off",
     KEIKO_PEAK_RSS_FILE: peakPath,
     KEIKO_PEAK_RSS_BUDGET_BYTES: String(memoryLimitBytes),
