@@ -198,6 +198,15 @@ describe("model speed trace", () => {
     }
   });
 
+  it("keeps measuring slices after one close pair of updates", () => {
+    let trace = observeModelText(startModelSpeedTrace(0), 40, 1_000);
+    trace = observeModelText(trace, 44, 1_030);
+    for (let at = 4_030; at <= 19_030; at += 3_000) {
+      trace = observeModelText(trace, 44 + ((at - 1_030) / 1000) * 10 * 4, at);
+    }
+    expect(rawTokensPerSecond(trace, 19_030)).toBeCloseTo(10, 6);
+  });
+
   it("still measures afresh after a pause between slices", () => {
     let trace = startModelSpeedTrace(0);
     for (let at = 1_000; at <= 9_000; at += 2_000) {
