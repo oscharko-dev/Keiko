@@ -33,6 +33,7 @@ import {
   ProviderEmptyAnswerError,
   ProviderError,
   ProviderOutputExhaustedError,
+  ProviderResponseInvalidError,
   RateLimitError,
   TimeoutError,
   TransportError,
@@ -1139,26 +1140,6 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 // without minting a new ERROR_CODES entry for one call site. Deterministic on the payload shape, so
 // retrying the identical response can never succeed.
 export class ResponseRedactionError extends MalformedToolCallError {}
-
-// A provider answer the gateway cannot use and that no retry can change: the response exceeded the
-// body size limit, or a complete SSE frame was not JSON. The provider answered (HTTP 200), so this is
-// neither a transport cut (TransportError, retried for the whole outage window) nor an outage; the
-// identical request produces the identical oversized or unparseable answer. Not retried by the
-// gateway, and the coding sidecar answers it as a final rejection instead of a stream interruption.
-// `reason` is the closed validation class, never provider text.
-export class ProviderResponseInvalidError extends ProviderError {
-  override readonly retryable = false;
-  readonly reason: GatewayResponseBodyValidationError["validation"];
-
-  constructor(
-    modelId: string,
-    reason: GatewayResponseBodyValidationError["validation"],
-    secrets: readonly string[] = [],
-  ) {
-    super(`provider response for '${modelId}' was unusable (${reason})`, 200, secrets);
-    this.reason = reason;
-  }
-}
 
 // KEIKO-0778 sibling (see qualityIntelligence/redaction.ts and promptEnhancement/redaction.ts,
 // which already fix the identical defect for their own deepRedact): without a ceiling, a

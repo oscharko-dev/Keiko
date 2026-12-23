@@ -6534,6 +6534,9 @@ describe("coding sidecar gateway turn failure projection", () => {
   it.each([
     [new ProviderError("synthetic unavailable", 503), "provider-failed", 503],
     [new ProviderError("empty assistant stream", 200), "stream-incomplete", 503],
+    // One damaged data line is retried like a cut stream; an oversized answer stays a final rejection.
+    [new ProviderResponseInvalidError("coding", "json-invalid"), "stream-incomplete", 503],
+    [new ProviderResponseInvalidError("coding", "size-exceeded"), "provider-failed", 400],
     // #3591 (1.1.7): the budget ran out before any content — a budget to raise, not a broken stream.
     [new ProviderOutputExhaustedError("coding"), "output-exhausted", 503],
     // #3610: the provider answered with neither content nor a tool call — not a broken stream.
@@ -9201,38 +9204,44 @@ describe("coding sidecar gateway model reasoning (#3878)", () => {
     expect(response.body()).not.toContain("partial");
   });
 
-  // An oversized or unparseable provider answer is the same answer on every attempt: the runtime
-  // must not retry it as a dropped connection.
-  it("ends a live turn whose provider answer was unusable as a final rejection, not a stream interruption", async () => {
-    const sink = captureServerLog("info");
-    const response = mockResponse({ captureBody: true });
-    const deps = {
-      ...runtimeGatewayDeps(
-        () => ({ ok: true, binding: { runId: "run-invalid-answer" } }),
-        undefined,
-        createOpenCodeGatewayReadinessRegistry(),
-        (): (() => AsyncIterable<GatewayStreamChunk>) =>
-          async function* (): AsyncGenerator<GatewayStreamChunk> {
-            await Promise.resolve();
-            yield { type: "delta", token: "partial" };
-            throw new ProviderResponseInvalidError("azure-coding-model", "size-exceeded");
-          },
-      ),
-      codingRuntimeOrchestrator: {
-        getSnapshot: () => ({ state: "running", revision: 3 }),
-      } as unknown as UiHandlerDeps["codingRuntimeOrchestrator"],
-    } as UiHandlerDeps;
+  // An oversized answer is the same answer on every attempt, so the runtime must not retry it. One
+  // damaged data line is a fault of that one answer: the runtime retries it like a cut stream.
+  it.each([
+    ["size-exceeded", "provider-failed", "refused"],
+    ["json-invalid", "stream-incomplete", "allowed"],
+  ] as const)(
+    "settles a live turn whose provider answer was %s as %s, retry %s",
+    async (reason, failureCode, runtimeRetry) => {
+      const sink = captureServerLog("info");
+      const response = mockResponse({ captureBody: true });
+      const deps = {
+        ...runtimeGatewayDeps(
+          () => ({ ok: true, binding: { runId: "run-invalid-answer" } }),
+          undefined,
+          createOpenCodeGatewayReadinessRegistry(),
+          (): (() => AsyncIterable<GatewayStreamChunk>) =>
+            async function* (): AsyncGenerator<GatewayStreamChunk> {
+              await Promise.resolve();
+              yield { type: "delta", token: "partial" };
+              throw new ProviderResponseInvalidError("azure-coding-model", reason);
+            },
+        ),
+        codingRuntimeOrchestrator: {
+          getSnapshot: () => ({ state: "running", revision: 3 }),
+        } as unknown as UiHandlerDeps["codingRuntimeOrchestrator"],
+      } as UiHandlerDeps;
 
-    await handleCodingSidecarGatewayChatCompletions(liveTurnContext(response), deps);
+      await handleCodingSidecarGatewayChatCompletions(liveTurnContext(response), deps);
 
-    expect(
-      sink.events.find((event) => event.op === "coding-sidecar.gateway.turn-failed")?.extra,
-    ).toMatchObject({
-      runId: "run-invalid-answer",
-      failureCode: "provider-failed",
-      runtimeRetry: "refused",
-    });
-  });
+      expect(
+        sink.events.find((event) => event.op === "coding-sidecar.gateway.turn-failed")?.extra,
+      ).toMatchObject({
+        runId: "run-invalid-answer",
+        failureCode,
+        runtimeRetry,
+      });
+    },
+  );
 });
 
 // #3873 (F17): the allowance a coding turn actually sends, derived from the production entry points

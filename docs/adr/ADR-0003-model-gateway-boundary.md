@@ -846,6 +846,14 @@ coding sidecar route adds a grace so the gateway settles its own timeout first. 
 non-empty answer delta or terminal response; forwarded reasoning does not commit the answer (see the
 streamed chunk model below), and empty role deltas do not either. Once answer text is delivered, a
 failure is terminal: replay must never duplicate text or tool effects.
+A complete SSE data line that is not JSON is a fault of that one answer (`ProviderResponseInvalidError`,
+`json-invalid`, 2026-12-23): it is retried by the configured attempt count, never through the outage
+window, and, like an empty answer, it does not count toward the circuit breaker. The attempt count is
+the call's own: attempts an outage already used count too. Its tool calls were
+never handed out, because they are delivered only with the terminal answer. Once answer text was
+delivered the gateway does not replay it; the coding sidecar then names it `stream-incomplete` and
+lets the runtime repeat the turn, as after a cut stream. An answer over the body size limit
+(`size-exceeded`) stays final, because the same request produces the same answer.
 Startup retries use the existing retry executor, configured retry count, backoff, cancellation,
 and activity-log events; every attempt reserves and settles its own spend budget. On a terminal response, the provider iterator closes, the admission and reservation settle, and completion evidence is emitted before `done` reaches the consumer. A consumer that stops reading at `done` without another `next()` or `return()` cannot strand a half-open probe, spend reservation or outcome line. A later iterator cleanup never duplicates settlement. Cancellation before the first attempt and early consumer departure release their admitted circuit probe without counting as provider recovery or failure. Every admission settles once and is bound to its circuit generation; old completions cannot release, close or reopen a later probe window. This applies to streamed and buffered calls, including spend refusal. Stream startup retries treat tool-catalog validation failures as terminal rather than replaying unchanged tool arguments. Half-open
 circuit probes get one attempt. All attempts and delays share one `streamRequestBudgetMs`
@@ -945,8 +953,9 @@ States:
 
 - **Closed**: requests pass through. Consecutive failure counter increments on each `GatewayError`
   except the ones in `gateway.ts`'s `NON_PROVIDER_FAULTS` list — `CancelledError`,
-  `ConfigInvalidError`, `MalformedToolCallError`, since #3591 `ProviderOutputExhaustedError`, and,
-  since #3610, `ProviderEmptyAnswerError`: a reasoning model that spends its whole output budget on
+  `ConfigInvalidError`, `MalformedToolCallError`, `ProviderResponseInvalidError` (an HTTP 200 answer
+  that cannot be read), since #3591 `ProviderOutputExhaustedError`, and, since #3610,
+  `ProviderEmptyAnswerError`: a reasoning model that spends its whole output budget on
   an HTTP 200 answer is a caller-fixable budget problem, not a provider failure, and must not open
   the breaker and lock out every other caller of that model. The same holds for an HTTP 200 answer
   that completed with neither content nor a tool call: the provider answered, the model produced

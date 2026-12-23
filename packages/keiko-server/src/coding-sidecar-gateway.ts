@@ -3317,11 +3317,11 @@ function isStreamInterruption(error: unknown): boolean {
   return (
     error instanceof TimeoutError ||
     error instanceof TransportError ||
-    // An oversized or unparseable answer is HTTP 200 too, but the provider did answer, and the same
-    // request answers the same way: that is a final rejection, not an interruption to retry.
+    // An answer over the size limit is HTTP 200 too, but the same request answers the same way: that
+    // is a final rejection. A damaged answer broke off mid-way like a cut stream and is retried.
     (error instanceof ProviderError &&
       error.httpStatus === 200 &&
-      !(error instanceof ProviderResponseInvalidError))
+      (!(error instanceof ProviderResponseInvalidError) || error.retryable))
   );
 }
 

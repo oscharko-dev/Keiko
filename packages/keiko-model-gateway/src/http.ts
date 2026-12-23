@@ -2623,8 +2623,8 @@ async function nextRead(
 // The data payloads of complete SSE lines, up to `data: [DONE]`, which sets `ended.done`.
 //
 // `complete` marks lines the provider terminated with a newline. A complete line that is not JSON is
-// a deterministic fault of the provider's frame (GatewayResponseBodyValidationError, not retried as a
-// transport cut). The unterminated remainder at the end of the body can be a connection cut mid-frame,
+// a fault of that one answer (GatewayResponseBodyValidationError, retried by attempt count and never
+// as a transport cut). The unterminated remainder at the end of the body can be a connection cut mid-frame,
 // so its SyntaxError stays a plain transport-class fault.
 function* dataPayloads(
   lines: readonly string[],

@@ -359,7 +359,8 @@ export {
   GatewayToolCatalogError,
   toolCallCorrector,
 } from "./toolCatalogBridge.js";
-export { ProviderResponseInvalidError, ResponseRedactionError } from "./openai-adapter.js";
+export { ProviderResponseInvalidError } from "@oscharko-dev/keiko-security/errors/gateway";
+export { ResponseRedactionError } from "./openai-adapter.js";
 export type { GatewayToolCatalogBridge } from "./toolCatalogBridge.js";
 
 export { cancellableDelay } from "./resilience.js";

@@ -780,7 +780,8 @@ its output again and settles `output-exhausted-repeated`; the cut is kept as the
 failed turn's own frame names), and `runtime-failed` (the runtime crashed or failed internally) only
 when no such cause is on record. `provider-unavailable` is the provider that could not be reached,
 stopped answering, or stayed down: the gateway's `stream-incomplete` (a timeout, a refused or
-dropped connection, a stream that broke before the answer completed), or its `provider-failed`
+dropped connection, a stream that broke before the answer completed or carried a damaged data line),
+or its `provider-failed`
 together with the gateway's fact that the call ended on a retryable provider status (408, 429, 5xx),
 a rate limit or an open breaker once its outage window had passed (F10). That fact is positively
 identified from the error — `provider-failed` alone still names a provider that rejected the turn,
