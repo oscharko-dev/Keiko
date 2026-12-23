@@ -35,7 +35,7 @@ index acdaf76f4..4da248941 100644
        ["reads-refused", 1, "The file could not be read"],
        // The answer sounds like success, but the file kept its content.
 diff --git a/scripts/__tests__/release-customer-replaced-programs.test.mjs b/scripts/__tests__/release-customer-replaced-programs.test.mjs
-index 7327875be..5ea3f883d 100644
+index 7327875be..c1360f693 100644
 --- a/scripts/__tests__/release-customer-replaced-programs.test.mjs
 +++ b/scripts/__tests__/release-customer-replaced-programs.test.mjs
 @@ -1,6 +1,11 @@
@@ -59,14 +59,24 @@ index 7327875be..5ea3f883d 100644
    replacedVerdict,
    runtimeChains,
  } from "../testing/release-lab/customer-replaced-programs.mjs";
-@@ -49,8 +55,26 @@ describe("programs that protection software replaces", () => {
+@@ -48,9 +54,36 @@ describe("programs that protection software replaces", () => {
+     ...{ first: done, second: done, refused: done, found: done, later: done, window: done },
      coding: [coded, coded, asked, coded, coded, coded],
      maven: [done, done],
++    undone: [done, done],
      consent: done,
 +    firstRuns: { "first-run-full-access": asked, "first-run-supervised": coded },
    };
  
++  it("judges every Undo, also one that has no result", () => {
++    expect(replacedVerdict({ ...all, undone: [done] })).toBe("undo-broke");
++    expect(replacedVerdict({ ...all, undone: undefined })).toBe("undo-broke");
++    const left = { ...done, defect: "undo-left-the-file" };
++    expect(replacedVerdict({ ...all, undone: [done, left] })).toBe("undo-left-the-file");
++  });
++
 +  it("lets each mode be the very first task once, and judges both", () => {
++    expect(firstRunWays("nothing").every(({ mode }) => mode?.label !== undefined)).toBe(true);
 +    expect(firstRunWays("nothing").map(({ name }) => name)).toEqual([
 +      "first-run-full-access",
 +      "first-run-supervised",
@@ -86,7 +96,7 @@ index 7327875be..5ea3f883d 100644
    it("names the first thing a person could not do", () => {
      expect(replacedVerdict(all)).toBe("works-without-programs");
      const failed = { state: "failed", told: "{}" };
-@@ -185,6 +209,30 @@ describe("programs that protection software replaces", () => {
+@@ -185,6 +218,33 @@ describe("programs that protection software replaces", () => {
      expect(searchDefect(searchPlan())).toBe("search-not-measured");
    });
  
@@ -102,6 +112,9 @@ index 7327875be..5ea3f883d 100644
 +      governed.next(undefined, { offered: new Set(["keiko_changeset_edit"]) }),
 +    ).toBeUndefined();
 +    expect(governed.native).toBe(false);
++    const without = oneEditPlan();
++    expect(without.next(undefined, { offered: new Set(["read"]) })).toBeUndefined();
++    expect(undoDefect(without)).toBe("undo-not-measured");
 +  });
 +
 +  it("takes an Undo for done only when the old file is back", () => {
@@ -118,7 +131,7 @@ index 7327875be..5ea3f883d 100644
      const workflow = readFileSync(".github/workflows/coding-workbench-customer-shape.yml", "utf8");
      const script = readFileSync("scripts/testing/release-lab/customer-applocker.ps1", "utf8");
 diff --git a/scripts/testing/release-lab/customer-coding-task.mjs b/scripts/testing/release-lab/customer-coding-task.mjs
-index bfad9b189..a7292145f 100644
+index bfad9b189..09d3e8525 100644
 --- a/scripts/testing/release-lab/customer-coding-task.mjs
 +++ b/scripts/testing/release-lab/customer-coding-task.mjs
 @@ -313,6 +313,15 @@ const native = {
@@ -205,16 +218,22 @@ index bfad9b189..a7292145f 100644
      return toolCall({
        name: "keiko_repository_search",
        arguments: {
-@@ -621,6 +639,30 @@ export function searchPlan() {
+@@ -621,6 +639,36 @@ export function searchPlan() {
    return plan;
  }
  
++/** Undefined where a run offers no edit at all: that measures nothing. */
++function editsNatively(offered) {
++  if (offered.has("keiko_changeset_edit")) return false;
++  return offered.has("edit") ? true : undefined;
++}
++
 +/** One edit of the runtime's own tools, for a person to take back; nothing where they are missing. */
 +export function oneEditPlan() {
 +  const plan = { native: undefined, answer: undefined, mayAsk: () => false, next: undefined };
 +  const calls = [NATIVE_WORK[0]];
 +  plan.next = (_result, { content, offered = new Set() } = {}) => {
-+    plan.native ??= usesNativeTools(offered);
++    plan.native ??= editsNatively(offered);
 +    if (!plan.native) return undefined;
 +    const call = calls.shift();
 +    if (call !== undefined) return toolCall(call);
@@ -237,7 +256,7 @@ index bfad9b189..a7292145f 100644
  export function searchDefect({ answer }) {
    if (answer === undefined) return "search-not-measured";
 diff --git a/scripts/testing/release-lab/customer-replaced-programs.mjs b/scripts/testing/release-lab/customer-replaced-programs.mjs
-index ffdccc705..f28efd00a 100644
+index ffdccc705..797d6d22e 100644
 --- a/scripts/testing/release-lab/customer-replaced-programs.mjs
 +++ b/scripts/testing/release-lab/customer-replaced-programs.mjs
 @@ -16,17 +16,21 @@ import {
@@ -263,7 +282,15 @@ index ffdccc705..f28efd00a 100644
    admitted,
    ASK_FIRST,
    FULL_ACCESS,
-@@ -168,6 +172,24 @@ const WAYS = [
+@@ -40,6 +44,7 @@ import {
+   selectWorktree,
+   startSimpleRun,
+   startWorkbench,
++  SUPERVISED,
+   trustWhenAsked,
+   until,
+   watchRun,
+@@ -168,6 +173,24 @@ const WAYS = [
  ];
  const MAVEN_WAYS = WAYS.filter(({ mode }) => mode === FULL_ACCESS);
  
@@ -280,7 +307,7 @@ index ffdccc705..f28efd00a 100644
 + */
 +export function firstRunWays(answer) {
 +  const full = { name: "first-run-full-access", mode: FULL_ACCESS };
-+  const supervised = { name: "first-run-supervised" };
++  const supervised = { name: "first-run-supervised", mode: SUPERVISED };
 +  const ordered = answer === "refused" ? [supervised, full] : [full, supervised];
 +  return ordered.map((way) => ({ ...way, inWindow: true, unchosen: true, first: reportPlace }));
 +}
@@ -288,7 +315,7 @@ index ffdccc705..f28efd00a 100644
  export function createProject(context, name, addProject) {
    const repository = join(dirname(context.repository), name);
    createRepository(repository, `https://code.example.invalid/team/${name}.git`);
-@@ -175,7 +197,11 @@ export function createProject(context, name, addProject) {
+@@ -175,7 +198,11 @@ export function createProject(context, name, addProject) {
    return realpathSync(repository);
  }
  
@@ -301,7 +328,7 @@ index ffdccc705..f28efd00a 100644
    if (!worktree) {
      await selectRepository(session, repository);
      return repository;
-@@ -207,7 +233,7 @@ export async function runWay(context, session, way, work) {
+@@ -207,7 +234,7 @@ export async function runWay(context, session, way, work) {
      const name = basename(repository);
      const { viewport } = way;
      const place = { name, repository, viewport };
@@ -310,7 +337,7 @@ index ffdccc705..f28efd00a 100644
      const shown = await runInWindow(context, { ...place, prepare, task, budgetMs, ...watched });
      reportWindow(name, shown.text);
      const { runId, snapshot, buttons } = shown;
-@@ -254,6 +280,46 @@ async function mavenTests(context, session, way) {
+@@ -254,6 +281,46 @@ async function mavenTests(context, session, way) {
    return { told, notice, defect: singleCheckDefect(planned.answer) };
  }
  
@@ -357,7 +384,7 @@ index ffdccc705..f28efd00a 100644
  /** A task without any tool in the window, for what the window itself says after a restart. */
  async function windowAfterRestart(context, session) {
    const repository = createProject(context, "task-window-after-restart", addCodingProject);
-@@ -294,8 +360,9 @@ function repeatedNoticeDefect(looked) {
+@@ -294,8 +361,9 @@ function repeatedNoticeDefect(looked) {
    return undefined;
  }
  
@@ -369,7 +396,7 @@ index ffdccc705..f28efd00a 100644
    return noticeDefect(before, guardMissing) ?? noticeDefect([window?.notice], guardMissing);
  }
  
-@@ -425,6 +492,15 @@ export async function qualifyReplacedPrograms(context) {
+@@ -425,6 +493,15 @@ export async function qualifyReplacedPrograms(context) {
  
  async function exerciseReplacedPrograms(context) {
    let session;
@@ -385,7 +412,7 @@ index ffdccc705..f28efd00a 100644
    await phase("start", async () => {
      session = await prepareWorkbench(context);
    });
-@@ -444,6 +520,9 @@ async function exerciseReplacedPrograms(context) {
+@@ -444,6 +521,9 @@ async function exerciseReplacedPrograms(context) {
    const refused = await phase("refused-approval", () => refusedApproval(context, session));
    const consent = await phase("open-consent", () => openConsent(context, session));
    const found = await phase("search", () => search(context, session));
@@ -395,7 +422,7 @@ index ffdccc705..f28efd00a 100644
    await phase("restart", async () => {
      context.stop();
      context.start();
-@@ -452,7 +531,8 @@ async function exerciseReplacedPrograms(context) {
+@@ -452,7 +532,8 @@ async function exerciseReplacedPrograms(context) {
    const later = await phase("task-after-restart", () => simple(context, session));
    const window = await phase("window-after-restart", () => windowAfterRestart(context, session));
    const guardMissing = lacksGuard(process.env.KEIKO_CUSTOMER_ANSWER);
@@ -405,7 +432,7 @@ index ffdccc705..f28efd00a 100644
    return replacedVerdict({ ...answers, guardMissing });
  }
  
-@@ -484,8 +564,9 @@ function mavenDefect(way, maven, index) {
+@@ -484,8 +565,9 @@ function mavenDefect(way, maven, index) {
  
  /** The first thing a person could not do; `works-without-programs` when everything worked. */
  export function replacedVerdict(answers) {
@@ -416,11 +443,13 @@ index ffdccc705..f28efd00a 100644
      taskDefect("first-task", first),
      taskDefect("second-task", second),
      ...WAYS.map((way, index) => codingDefect(way, coding[index])),
-@@ -493,6 +574,7 @@ export function replacedVerdict(answers) {
+@@ -493,6 +575,9 @@ export function replacedVerdict(answers) {
      refused?.told === undefined ? "refused-approval-broke" : refused.defect,
      consent?.told === undefined ? "open-consent-broke" : consent.defect,
      found?.told === undefined ? "search-broke" : found.defect,
-+    ...(undone ?? []).map((undo) => (undo?.told === undefined ? "undo-broke" : undo.defect)),
++    ...MAVEN_WAYS.map((_way, index) =>
++      undone?.[index]?.told === undefined ? "undo-broke" : undone[index].defect,
++    ),
      taskDefect("later-task", later),
      taskDefect("window-after-restart", window),
      noticesDefect(answers),
@@ -474,7 +503,7 @@ index 66d857a51..8ea2ef08f 100644
        step += 1;
        if (step === steps.length) beforeLastAnswer();
 diff --git a/scripts/testing/release-lab/customer-window.mjs b/scripts/testing/release-lab/customer-window.mjs
-index 305209a05..3e8de7cac 100644
+index 305209a05..98245b655 100644
 --- a/scripts/testing/release-lab/customer-window.mjs
 +++ b/scripts/testing/release-lab/customer-window.mjs
 @@ -161,7 +161,9 @@ export async function withPersonsWindow(product, folder, { watch, work }) {
@@ -494,7 +523,7 @@ index 305209a05..3e8de7cac 100644
    const undo = window.getByRole("button", { name: "Undo last turn", exact: true });
 -  if (!(await undo.isVisible())) return "not-offered";
 +  // The window asks for it a moment after the run ended.
-+  const offered = await undo.waitFor({ timeout: NOTICE_MS }).then(
++  const offered = await undo.waitFor({ timeout: PLACE_MS }).then(
 +    () => true,
 +    () => false,
 +  );
@@ -503,7 +532,7 @@ index 305209a05..3e8de7cac 100644
      await undo.click({ timeout: NOTICE_MS });
      await window
 diff --git a/scripts/testing/release-lab/customer-workbench.mjs b/scripts/testing/release-lab/customer-workbench.mjs
-index 93223b06a..0c506856c 100644
+index 93223b06a..ed0d0f12e 100644
 --- a/scripts/testing/release-lab/customer-workbench.mjs
 +++ b/scripts/testing/release-lab/customer-workbench.mjs
 @@ -14,6 +14,7 @@ import {
@@ -514,6 +543,24 @@ index 93223b06a..0c506856c 100644
    selectLabCheckout,
    stopUnfinishedRun,
  } from "../coding-workbench-lab/lab-common.mjs";
+@@ -39,7 +40,7 @@ import { editHinderedFiles, editWithoutHardLinks } from "./customer-held-files.m
+ import { catchChanged, holdOpen } from "./windows-file-identity.mjs";
+ import { withMemoryPressure } from "./customer-memory.mjs";
+ 
+-const MODE = { id: "supervised-coding", label: "Supervised workspace" };
++export const SUPERVISED = { id: "supervised-coding", label: "Supervised workspace" };
+ export const ASK_FIRST = { id: "governed-assist", label: "Ask for approval" };
+ export const FULL_ACCESS = { id: "autonomous-delivery", label: "Full access" };
+ export const RUNS = "/api/coding-workbench/runtime/runs";
+@@ -88,7 +89,7 @@ export async function startWorkbench(
+   repository,
+   taskIntent,
+   model = CUSTOMER_SHAPE_MODEL,
+-  mode = MODE,
++  mode = SUPERVISED,
+ ) {
+   return requestRunStart(session, {
+     repository: realpathSync(repository),
 @@ -128,6 +129,11 @@ export async function watchRun(session, runId, approve = "none", budgetMs = RUN_
    return snapshot;
  }
