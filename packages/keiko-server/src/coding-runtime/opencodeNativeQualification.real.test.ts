@@ -6743,6 +6743,9 @@ function launchLab(
         ? {}
         : { OPENCODE_CONFIG_CONTENT: JSON.stringify({ ...object(parseJson(content)), ...open }) }),
       PATH: process.env.PATH,
+      // Without the endings of programs PowerShell finds no command by its plain name.
+      PATHEXT: process.env.PATHEXT,
+      ComSpec: process.env.ComSpec,
       SystemRoot: process.env.SystemRoot,
       KEIKO_MODEL_GATEWAY_URL: "http://127.0.0.1:" + String(ports.gateway) + "/v1",
       KEIKO_MODEL_GATEWAY_CAPABILITY: GATEWAY_CAPABILITY,

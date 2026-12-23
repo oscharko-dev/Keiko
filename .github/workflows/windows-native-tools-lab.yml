@@ -1,12 +1,12 @@
 name: Windows native file tools lab
 
-# A trial on this branch only, not for a merge (#3897). It records and seals; it judges nothing.
+# A trial on this branch only, not for a merge (#3897). It records, judges in numbers and seals.
 on:
   push:
     branches:
       - claude/project-thread-gcr03t
     paths:
-      - "scripts/testing/windows-native-tools-lab*"
+      - "scripts/testing/windows-native-tools-*"
       - "packages/keiko-server/src/coding-runtime/opencodeNativeQualification.real.test.ts"
 
 permissions: {}
@@ -79,3 +79,10 @@ jobs:
           path: sealed
           if-no-files-found: error
           retention-days: 3
+      - name: Judge the reports in numbers
+        shell: pwsh
+        env:
+          LAB_PARTS: ${{ matrix.parts }}
+        run: |
+          node scripts/testing/windows-native-tools-verdict.mjs C:/native-lab $env:LAB_PARTS.Split(',')
+          exit $LASTEXITCODE
