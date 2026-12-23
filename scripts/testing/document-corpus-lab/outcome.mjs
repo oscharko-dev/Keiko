@@ -59,6 +59,27 @@ export function isClosedCause(code) {
   return typeof code === "string" && CLOSED_CODES.has(code);
 }
 
+const shortDigest = (text) => createHash("sha256").update(text).digest("hex").slice(0, 16);
+
+/**
+ * A failure code as the result may hold it. Product output is untrusted: a code outside the closed
+ * sets could carry a path or document text, so only a closed code (or the recovery code, its own
+ * finding) is kept as it is, and any other value becomes `open:<digest>`, still a finding.
+ */
+export function safeCause(code) {
+  if (isClosedCause(code) || code === INTERRUPTED_CODE) return code;
+  return `open:${shortDigest(String(code))}`;
+}
+
+const ERROR_NAME = /^[A-Za-z_$][\w$]{0,63}$/u;
+
+/** An error's name as the result may hold it: a bounded identifier, otherwise only its digest. */
+export function safeErrorName(name) {
+  return typeof name === "string" && ERROR_NAME.test(name)
+    ? name
+    : `unnamed-error:${shortDigest(String(name))}`;
+}
+
 export function messageDigest(message) {
   return createHash("sha256")
     .update(typeof message === "string" ? message : "")
@@ -133,7 +154,7 @@ function trackerHandlers({ pathById, stateOf, settled }) {
     "document-failed": (event, name) => {
       stateOf(name).terminal = {
         outcome: "failed",
-        cause: event.error.code,
+        cause: safeCause(event.error.code),
         messageSha256: messageDigest(event.error.message),
       };
       settled.add(name);

@@ -28,7 +28,14 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
-import { TERMINAL_KINDS, createDocumentTracker, eventFlaw, mergeResumed } from "./outcome.mjs";
+import {
+  TERMINAL_KINDS,
+  createDocumentTracker,
+  eventFlaw,
+  mergeResumed,
+  safeCause,
+  safeErrorName,
+} from "./outcome.mjs";
 
 const CAPSULE_ID = "document-corpus-lab";
 
@@ -175,12 +182,12 @@ function jobSummary(result) {
     processedDocuments: result.processedDocuments,
     failedDocuments: result.failedDocuments,
     skippedDocuments: result.skippedDocuments,
-    lastErrorCode: result.lastError?.code ?? null,
+    lastErrorCode: result.lastError?.code === undefined ? null : safeCause(result.lastError.code),
   };
 }
 
 function errorName(error) {
-  return error instanceof Error ? error.name : "non-error-throw";
+  return error instanceof Error ? safeErrorName(error.name) : "non-error-throw";
 }
 
 /** Runs one step after a job has started; a throw becomes a finding of that job, never a lab failure. */
@@ -437,7 +444,7 @@ async function main(specPath) {
     };
     result = await runJobSpec(spec, options);
   } catch (error) {
-    if (!writeRecord(spec.resultPath, { benchError: error?.name ?? "unknown" })) {
+    if (!writeRecord(spec.resultPath, { benchError: errorName(error) })) {
       return await exitLabIo();
     }
     process.exit(BENCH_ERROR_EXIT);

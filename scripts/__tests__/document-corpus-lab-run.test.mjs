@@ -1232,6 +1232,29 @@ describe("document corpus lab: who a throw belongs to", () => {
     expect(errors).toEqual(["pod-summary:MalformedCounts"]);
   });
 
+  it("keeps the product's own text out of a job's cause and a thrown error's name", async () => {
+    const leaky = "C:/Users/someone/private/a.pdf | quoted page text";
+    const product = fakeProduct([]);
+    const result = {
+      status: "failed",
+      totalDocuments: 0,
+      processedDocuments: 0,
+      failedDocuments: 0,
+      skippedDocuments: 0,
+      lastError: { code: leaky },
+    };
+    product.lk.runIndexingJob = async function* () {
+      yield { kind: "job-failed", error: { code: "INDEXING_INTERNAL_ERROR" }, result };
+      const error = new Error("x");
+      error.name = leaky;
+      throw error;
+    };
+    const run = await runOnce(product, {}, options);
+    expect(run.job.lastErrorCode).toMatch(/^open:[0-9a-f]{16}$/u);
+    expect(run.escaped).toMatch(/^unnamed-error:[0-9a-f]{16}$/u);
+    expect(JSON.stringify(run)).not.toContain("someone");
+  });
+
   it("counts the embedding requests a job makes after the cancel", async () => {
     const product = fakeProduct([]);
     product.lk.runIndexingJob = async function* (jobOptions) {

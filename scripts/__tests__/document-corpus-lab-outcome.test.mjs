@@ -19,6 +19,8 @@ import {
   causeProblems,
   createDocumentTracker,
   INTERRUPTED_CODE,
+  safeCause,
+  safeErrorName,
   closedCauses,
   isClosedCause,
   judge,
@@ -41,6 +43,21 @@ import { buildDocx, buildTextPdf } from "../testing/document-corpus-lab/test-doc
 const doc = (name) => `doc:cap:src:${name}`;
 
 describe("document corpus lab: event tracking", () => {
+  it("keeps an open code or error name only as a digest, never as the product's text", () => {
+    const tracker = createDocumentTracker();
+    const leaky = "C:/Users/someone/private/a.pdf | quoted page text";
+    tracker.observe({ kind: "document-failed", relativePath: "a.pdf", error: { code: leaky } });
+    const cause = tracker.snapshot()["a.pdf"].cause;
+    expect(cause).toMatch(/^open:[0-9a-f]{16}$/u);
+    expect(causeProblems({ outcome: "failed", cause })).toEqual(["cause-outside-closed-set"]);
+    expect(safeCause("DISCOVERY_FAILED:MALFORMED_INPUT")).toBe("DISCOVERY_FAILED:MALFORMED_INPUT");
+    expect(safeCause(INTERRUPTED_CODE)).toBe(INTERRUPTED_CODE);
+    expect(safeCause(undefined)).toMatch(/^open:/u);
+    expect(safeErrorName("TypeError")).toBe("TypeError");
+    expect(safeErrorName(leaky)).toMatch(/^unnamed-error:[0-9a-f]{16}$/u);
+    expect(safeErrorName(42)).toMatch(/^unnamed-error:/u);
+  });
+
   it("keeps per document only outcomes, closed codes, digests and counts", () => {
     const tracker = createDocumentTracker();
     for (const event of [
