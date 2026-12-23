@@ -384,6 +384,7 @@ interface VerificationTicket {
   readonly untracked: boolean;
 }
 interface VerificationProof extends VerificationTicket {
+  readonly editRevision?: number | undefined;
   readonly evidenceId: string;
   readonly passed: boolean;
   /** The checks ran on this unchanged candidate and at least one failed: evidence, not proof. */
@@ -681,6 +682,7 @@ function verificationGuardLive(
 type VerificationTicketIdentity = Pick<VerifiedCommitRunContext, "runId" | "correlationId"> & {
   readonly verificationGeneration: number;
 };
+type IssuedTicketIdentity = VerificationTicketIdentity & { readonly facts: VerifiedCommitFacts };
 
 /** What a recorded result may carry beyond its status and reason. */
 interface VerifiedCommitRecordExtras {
@@ -709,25 +711,24 @@ interface VerifiedCommitCheckout {
 }
 
 // A green verification of a candidate on which an earlier check is still red is evidence of a
-// failure, not a proof: Full access commits it as it commits any red candidate (#3907).
-function heldByOpenFailures(verdict: VerificationVerdict, open: number): VerificationVerdict {
-  if (open === 0 || verdict.unproven) {
-    return open === 0 ? verdict : { ...verdict, rejection: "verification-failed" };
-  }
-  return verdict.passed
-    ? { rejection: "verification-failed", passed: false, failed: true, unproven: false }
-    : verdict;
+// failure, not a proof: Full access commits it as it commits any red candidate (#3907). The proof
+// is judged where it is read, so a red result that arrives after it holds it too.
+function heldByOpenFailures(
+  proof: VerificationProof,
+  open: readonly VerificationKind[],
+): VerificationProof {
+  if (open.length === 0 || !proof.passed) return proof;
+  return { ...proof, passed: false, failed: true, heldBy: [...new Set(open)] };
 }
 
 class VerifiedCommitController implements VerifiedCommitService {
   // Weak, body-free log identities survive invalidation without retaining any authority or facts.
-  private readonly ticketIdentities = new WeakMap<object, VerificationTicketIdentity>();
+  private readonly ticketIdentities = new WeakMap<object, IssuedTicketIdentity>();
   private generation = 0;
   private tickets = new WeakMap<object, VerificationTicket>();
   private proof: VerificationProof | undefined;
-  // Kept across invalidate() and across runs on this checkout: the files are what was red.
-  private readonly openFailures = new OpenFailedChecks();
-  private heldProof = false;
+  // Kept across invalidate(): the files are what was red.
+  private readonly openFailures: OpenFailedChecks;
   // The run's verification history for the pull request's check list (F57). Keyed by run so a new
   // run starts empty, and kept across invalidate(), which every new verification calls.
   private checks:
@@ -738,7 +739,9 @@ class VerifiedCommitController implements VerifiedCommitService {
     object,
     { readonly proposalId: string; readonly claim: GitDeliveryApprovalRequirement }
   >();
-  public constructor(private readonly options: VerifiedCommitServiceOptions) {}
+  public constructor(private readonly options: VerifiedCommitServiceOptions) {
+    this.openFailures = options.openFailures ?? new OpenFailedChecks();
+  }
 
   private now(): number {
     return (this.options.execution?.now ?? Date.now)();
@@ -789,7 +792,7 @@ class VerifiedCommitController implements VerifiedCommitService {
     }
     const ticket = {};
     this.tickets.set(ticket, { context, facts, startedAtMs: this.now(), untracked });
-    this.ticketIdentities.set(ticket, identity);
+    this.ticketIdentities.set(ticket, { ...identity, facts });
     return { kind: "ticket", ticket };
   }
 
@@ -812,6 +815,15 @@ class VerifiedCommitController implements VerifiedCommitService {
     this.tickets.delete(ticket);
     const identity = this.ticketIdentities.get(ticket);
     this.ticketIdentities.delete(ticket);
+    // A red result is held before anything can discard the ticket: a later check of the same
+    // candidate invalidates this one, and its failure still happened.
+    if (identity !== undefined) {
+      this.openFailures.recordRed(report, scope, {
+        runId: identity.runId,
+        candidate: identity.facts,
+        editRevision: scope.editRevision,
+      });
+    }
     const context = this.context();
     if (before === undefined || context === undefined || !contextMatches(context, before.context)) {
       this.recordDiscardedTicket(identity);
@@ -828,11 +840,14 @@ class VerifiedCommitController implements VerifiedCommitService {
     if (!this.verificationGuardLive(context, guard)) return false;
     const now = this.now();
     const measured = verificationVerdict(context, before, after, report, now);
-    this.openFailures.record(report, scope, before.facts);
-    const stillRed = this.openFailures.open(before.facts, scope.editRevision);
-    const open = stillRed.length;
-    this.heldProof = measured.passed && open > 0;
-    const { rejection, passed, failed, unproven } = heldByOpenFailures(measured, open);
+    const state = {
+      runId: context.runId,
+      candidate: before.facts,
+      editRevision: scope.editRevision,
+    };
+    if (measured.passed) this.openFailures.recordPassed(report, scope, state);
+    const open = this.openFailures.open(state).length;
+    const { rejection, passed, failed, unproven } = measured;
     const history = this.recordCheck(context.runId, report, before.facts.stagedTreeDigest);
     const status = open > 0 && report.overallStatus === "passed" ? "failed" : report.overallStatus;
     const evidenceId = this.recordVerificationEvidence(
@@ -841,23 +856,29 @@ class VerifiedCommitController implements VerifiedCommitService {
       { ...report, overallStatus: status },
       history,
     );
-    const held = this.heldProof ? { heldBy: [...new Set(stillRed)] } : {};
-    this.proof = { ...before, passed, failed, unproven, evidenceId, ...held };
+    const editRevision = scope.editRevision;
+    this.proof = { ...before, editRevision, passed, failed, unproven, evidenceId };
+    const reason = open > 0 ? "verification-failed" : rejection;
     this.log(context, "verification", {
-      passed,
-      ...(rejection === undefined ? {} : { reason: rejection }),
+      passed: passed && open === 0,
+      ...(reason === undefined ? {} : { reason }),
       ...blockingCounts(after),
       verificationEvidenceId: evidenceId,
       checkCount: history.records.length,
       failedCheckCount: failedVerificationCheckCount(report),
       openFailedCheckCount: open,
     });
-    return passed;
+    return passed && open === 0;
   }
 
-  private recordDiscardedTicket(identity: VerificationTicketIdentity | undefined): void {
+  private recordDiscardedTicket(identity: IssuedTicketIdentity | undefined): void {
     if (identity === undefined) return;
     this.log(identity, "verification-discarded", {
+      openFailedCheckCount: this.openFailures.open({
+        runId: identity.runId,
+        candidate: identity.facts,
+        editRevision: undefined,
+      }).length,
       reason: "verification-stale",
       verificationGeneration: identity.verificationGeneration,
       currentGeneration: this.generation,
@@ -867,7 +888,13 @@ class VerifiedCommitController implements VerifiedCommitService {
   public observeVerification(report: VerificationReport, scope: VerificationCheckScope = {}): void {
     const context = this.context();
     if (context === undefined) return;
-    this.openFailures.record(report, scope, undefined);
+    const state = {
+      runId: context.runId,
+      candidate: undefined,
+      editRevision: scope.editRevision,
+    };
+    this.openFailures.recordRed(report, scope, state);
+    if (report.overallStatus === "passed") this.openFailures.recordPassed(report, scope, state);
     const history = this.recordCheck(context.runId, report);
     // The history is what the pull request's check list reads, so an addition on the unstaged path
     // leaves a line just as the proof path's does (review on PR #3452).
@@ -875,6 +902,7 @@ class VerifiedCommitController implements VerifiedCommitService {
       checkCount: history.records.length,
       failedCheckCount: failedVerificationCheckCount(report),
       omittedCount: history.omitted,
+      openFailedCheckCount: this.openFailures.open(state).length,
     });
   }
 
@@ -932,7 +960,7 @@ class VerifiedCommitController implements VerifiedCommitService {
     if (context === undefined) return undefined;
     const facts = await this.facts(context);
     const binding = this.binding(context, facts, message);
-    const verification = this.proof;
+    const verification = this.standingProof();
     // Two different facts, two words (#3390): no verification of this workspace at all, or a
     // latest verification that did not pass (it failed, or executed nothing). Rehearsal run-16's
     // model read "verification-missing" after a verification it had just watched succeed and gave
@@ -1019,7 +1047,17 @@ class VerifiedCommitController implements VerifiedCommitService {
 
   /** Whether the latest passing verification proves nothing because an earlier check is red. */
   public heldByEarlierFailure(): boolean {
-    return this.heldProof;
+    return this.standingProof()?.heldBy !== undefined;
+  }
+
+  private standingProof(): VerificationProof | undefined {
+    const proof = this.proof;
+    if (proof === undefined) return undefined;
+    const { context, facts: candidate, editRevision } = proof;
+    return heldByOpenFailures(
+      proof,
+      this.openFailures.open({ runId: context.runId, candidate, editRevision }),
+    );
   }
 
   /** The untracked paths a Full-access commit leaves outside, once its verification ran (#3907). */
@@ -1340,6 +1378,10 @@ class VerifiedCommitController implements VerifiedCommitService {
       this.options.policyAllowsWithoutApproval?.("commit") !== true
     )
       return this.record(context, binding, "verification-failed", "verification-failed");
+    // A red result can still arrive after the proposal, from a check a later one had overtaken.
+    const held = this.standingProof();
+    if (held?.heldBy !== undefined && this.options.policyAllowsWithoutApproval?.("commit") !== true)
+      return this.recordRefusedProof(context, binding, held);
     this.proposals.delete(binding.proposalId);
     this.proof = undefined;
     // Review finding (comment 3941793530, #3384 audit): the write-ahead recovery-required marker

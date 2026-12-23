@@ -10,6 +10,7 @@ import type { WorkspaceInfo } from "@oscharko-dev/keiko-workspace";
 import { isGitZeroObjectId } from "@oscharko-dev/keiko-tools/internal/git-mutation";
 import { correlationIdOrUnknown } from "../correlation.js";
 import { createVerifiedCommitService } from "../gitDelivery/verifiedCommitService.js";
+import { OpenFailedChecks } from "../gitDelivery/openFailedChecks.js";
 import type {
   VerifiedCommitRunContext,
   VerifiedCommitService,
@@ -43,6 +44,15 @@ export interface VerifiedCommitRuntimeBinding {
     ((action: CodingWorkbenchCodeTaskDeliveryAction) => boolean) | undefined;
   readonly signal: AbortSignal;
 }
+// One record per server: a follow-up run on the same files still owes a check that ran red.
+const openFailuresByServer = new WeakMap<VerifiedCommitRuntimeDependencies, OpenFailedChecks>();
+
+function openFailuresOf(deps: VerifiedCommitRuntimeDependencies): OpenFailedChecks {
+  const known = openFailuresByServer.get(deps) ?? new OpenFailedChecks();
+  openFailuresByServer.set(deps, known);
+  return known;
+}
+
 export function createProductionVerifiedCommitService(
   deps: VerifiedCommitRuntimeDependencies | undefined,
   binding: VerifiedCommitRuntimeBinding,
@@ -51,6 +61,7 @@ export function createProductionVerifiedCommitService(
     ? undefined
     : createVerifiedCommitService({
         ...deps,
+        openFailures: openFailuresOf(deps),
         context: () => resolveVerifiedCommitContext(deps, binding),
         reserveCheckoutMutation: binding.reserveCheckoutMutation,
         policyAllowsWithoutApproval: binding.policyAllowsWithoutApproval ?? ((): boolean => false),

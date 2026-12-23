@@ -9,9 +9,9 @@ described in the [release policy](docs/release/release-policy.md).
 
 ### Fixed
 
-- A verification with a skipped step is no longer reported as passed. The result, the run summary,
-  the commit evidence and delivery say that the change is not fully checked. `keiko verify` prints
-  "not fully checked"; its exit code is unchanged.
+- A verification with a skipped step is no longer reported as passed and does not prove a commit.
+  Its report and `keiko verify` say "not fully checked"; the exit code of `keiko verify` is
+  unchanged.
 - Coding Workbench: a different check that passes no longer replaces a failed one for the same
   change. With Ask for approval and Supervised workspace the commit waits until the failed check
   passes, and the commit card names it. With Full access you can still commit, and the failure is

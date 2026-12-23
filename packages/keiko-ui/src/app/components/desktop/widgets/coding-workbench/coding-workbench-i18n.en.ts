@@ -1374,7 +1374,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.commitResult.reason.verification-failed":
     "The required verification did not pass.",
   "codingWorkbench.commitResult.reason.earlier-check-failed":
-    "Another check that passed does not replace it. Ask Keiko to run the failed check again. Once it passes, you can commit.",
+    "Ask Keiko to fix and rerun the listed checks. Once they pass, you can commit.",
   "codingWorkbench.commitResult.reason.verification-stale":
     "The verification no longer matches the staged change. Verify it again.",
   "codingWorkbench.commitResult.reason.candidate-drift":

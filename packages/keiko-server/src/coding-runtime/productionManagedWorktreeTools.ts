@@ -1922,7 +1922,7 @@ async function runVerificationCall(
   const executed = input.verificationAdmitted?.();
   const target = run.checkTargets.governed(request);
   // One governed call is one check, so every step of its report answers for the same target.
-  const scope = { targets: [target], editRevision };
+  const scope = { targetOf: (): string => target, editRevision };
   let attempt = await runVerificationAttempt(input, request, kind, guard, signal, bound, scope);
   if (attempt.outcome === "threw" && attempt.error instanceof WorkspaceTrustRequiredError) {
     if (await settleWorkspaceScriptTrust(input, signal, enteredAtMs, attempt.error.trustScope)) {
@@ -2751,7 +2751,11 @@ async function completeCandidateVerification(
   scope: VerificationCheckScope,
 ): Promise<CodingToolCommitProofResult | undefined> {
   if (input.verifiedCommitService === undefined || begun === undefined) return undefined;
-  if (begun.kind === "proof-unavailable") return unavailableCommitProof(begun.cause);
+  if (begun.kind === "proof-unavailable") {
+    // No proof could be opened, but a red check still ran and is still owed.
+    input.verifiedCommitService.observeVerification(report, scope);
+    return unavailableCommitProof(begun.cause);
+  }
   try {
     return await recordCandidateVerification(
       input.verifiedCommitService,
@@ -3127,11 +3131,12 @@ function nativeCommitProof(
   const opened = openNativeCommitProof(input);
   return {
     settle: (outcome): void => {
-      const targets = outcome.kinds.map((kind) => {
-        const { checkScopeDigest } = outcome;
-        return checkTargets.native({ kind, checkScopeDigest }).digest;
+      const { checkScopeDigest } = outcome;
+      void settleNativeCommitProof(input, opened, outcome, {
+        targetOf: (kind) => checkTargets.native({ kind, checkScopeDigest }).digest,
+        commandLine: checkScopeDigest !== undefined,
+        editRevision,
       });
-      void settleNativeCommitProof(input, opened, outcome, { targets, editRevision });
     },
   };
 }

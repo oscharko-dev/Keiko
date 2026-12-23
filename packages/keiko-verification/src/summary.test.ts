@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { buildVerificationSummary, renderMarkdownSummary, summarizeForAudit } from "./summary.js";
+import { verificationOverallStatus } from "@oscharko-dev/keiko-contracts/runtime/verification";
 import { buildAppliedLimits } from "./limits.js";
 import { DEFAULT_VERIFICATION_LIMITS } from "./types.js";
 import type { VerificationReport, VerificationResult, VerificationStatus } from "./types.js";
@@ -31,9 +32,7 @@ function report(results: readonly VerificationResult[]): VerificationReport {
   return {
     workspaceRoot: "/ws",
     results,
-    overallStatus: results.every((r) => r.status === "passed" || r.status === "skipped")
-      ? "passed"
-      : "failed",
+    overallStatus: verificationOverallStatus(results),
     startedAtMs: 0,
     durationMs: 100,
     counts: {

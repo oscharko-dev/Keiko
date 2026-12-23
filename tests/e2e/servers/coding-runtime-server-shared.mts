@@ -177,9 +177,9 @@ export interface CodingRuntimeJourneyServerConfig {
   readonly requireVerificationScriptTrust?: boolean;
   /** Actual runtime search result must determine the model boundary's subsequent read. */
   readonly proveRepositorySearch?: boolean;
-  /** #3417: the runtime's own skill discovery must determine the skill the model invokes. */
   /** The repository's tests are red once and green afterwards (commit journeys). */
   readonly redTestsOnce?: boolean;
+  /** #3417: the runtime's own skill discovery must determine the skill the model invokes. */
   readonly proveSkillDiscovery?: boolean;
   readonly defaultPort: number;
   readonly originalContent: string;

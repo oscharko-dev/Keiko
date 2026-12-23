@@ -66,6 +66,8 @@ import {
 } from "../coding-runtime/codingRuntimeSnapshotStore.js";
 import { createCodingRunAdmission } from "../coding-runtime/codingRunAdmission.js";
 import { runMigrations } from "../store/schema.js";
+import { codingVerificationTargetDigest } from "../coding-runtime/projectCheckTargets.js";
+import { OpenFailedChecks, type VerificationCheckScope } from "./openFailedChecks.js";
 import { createVerifiedCommitService } from "./verifiedCommitService.js";
 import { createInMemoryGitDeliveryApprovalStore } from "./approvalStore.js";
 import { executeGovernedMutation } from "./execution.js";
@@ -1016,7 +1018,7 @@ describe("verified Code-task commit service", () => {
   describe("a red check is not answered by another green one", () => {
     async function verify(
       verification: VerificationReport,
-      scope?: { targets?: string[]; editRevision?: number },
+      scope?: VerificationCheckScope,
     ): Promise<boolean> {
       const ticket = ticketOf(await service.beginVerification());
       if (ticket === undefined) throw new Error("verification ticket unavailable");
@@ -1059,17 +1061,17 @@ describe("verified Code-task commit service", () => {
     });
 
     it("clears once the same check passes", async () => {
-      await verify(redReport({ kind: "test" }), { targets: ["tests"] });
-      await verify(lint(), { targets: ["lint"] });
+      await verify(redReport({ kind: "test" }), { targetOf: () => "tests" });
+      await verify(lint(), { targetOf: () => "lint" });
 
-      expect(await verify(report(), { targets: ["tests"] })).toBe(true);
+      expect(await verify(report(), { targetOf: () => "tests" })).toBe(true);
       expect(service.heldByEarlierFailure?.()).toBe(false);
     });
 
     it("holds a narrower check of the same kind apart from the red one", async () => {
-      await verify(redReport({ kind: "test" }), { targets: ["tests-package-a"] });
+      await verify(redReport({ kind: "test" }), { targetOf: () => "tests-package-a" });
 
-      expect(await verify(report(), { targets: ["tests-package-b"] })).toBe(false);
+      expect(await verify(report(), { targetOf: () => "tests-package-b" })).toBe(false);
     });
 
     it("holds a red check of unstaged work at the same edit revision", async () => {
@@ -1085,6 +1087,82 @@ describe("verified Code-task commit service", () => {
       git(["add", "code.js"]);
 
       expect(await verify(lint())).toBe(true);
+    });
+
+    const open = async (): Promise<object> => {
+      const ticket = ticketOf(await service.beginVerification());
+      if (ticket === undefined) throw new Error("verification ticket unavailable");
+      return ticket;
+    };
+
+    it("holds a red check that a later, overlapping check had overtaken", async () => {
+      const tests = await open();
+      const linting = await open();
+
+      await service.completeVerification(tests, redReport({ kind: "test" }));
+
+      expect(await service.completeVerification(linting, lint())).toBe(false);
+      expect((await service.propose("feat: x"))?.reason).toBe("earlier-check-failed");
+    });
+
+    it("holds the standing proof and its proposal when the red result arrives last", async () => {
+      const tests = await open();
+      expect(await verify(lint())).toBe(true);
+      const proposalId = (await service.propose("feat: x"))?.proposalId ?? "";
+
+      await service.completeVerification(tests, redReport({ kind: "test" }));
+
+      expect(service.heldByEarlierFailure?.()).toBe(true);
+      const executed = await service.execute(proposalId, undefined, { check: () => true });
+      expect(executed?.status).not.toBe("succeeded");
+      expect((await service.propose("feat: x"))?.reason).toBe("earlier-check-failed");
+    });
+
+    it("lets the whole check of a kind answer a shell line that can never pass", async () => {
+      await verify(redReport({ kind: "test" }), {
+        targetOf: () => "vitest-on-a-mistyped-file",
+        commandLine: true,
+      });
+
+      // Another kind's whole check says nothing about the failed tests.
+      expect(await verify(report(), { targetOf: codingVerificationTargetDigest })).toBe(false);
+      const green = report();
+      const tests: VerificationReport = {
+        ...green,
+        results: green.results.map((r): VerificationResult => ({ ...r, kind: "test" })),
+      };
+      expect(await verify(tests, { targetOf: codingVerificationTargetDigest })).toBe(true);
+    });
+
+    it("keeps a red check open when the passing run saw other files", async () => {
+      await verify(redReport({ kind: "test" }));
+      const ticket = await open();
+      writeFileSync(join(root, "code.js"), "export const drifted = 1;\n");
+      await service.completeVerification(ticket, report());
+      git(["checkout", "--", "code.js"]);
+
+      expect(await verify(lint())).toBe(false);
+    });
+
+    it("keeps a red check across a staged change at the same edit revision", async () => {
+      await verify(redReport({ kind: "test" }), { editRevision: 2 });
+      writeFileSync(join(root, "notes.md"), "note\n");
+      git(["add", "notes.md"]);
+
+      expect(await verify(lint(), { editRevision: 2 })).toBe(false);
+    });
+
+    it("owes the red check to a follow-up run on the same files", async () => {
+      const openFailures = new OpenFailedChecks();
+      service = createVerifiedCommitService({ ...options, openFailures });
+      await verify(redReport({ kind: "test" }));
+      service = createVerifiedCommitService({
+        ...options,
+        openFailures,
+        context: () => ({ ...context(), runId: "follow-up-run" }),
+      });
+
+      expect(await verify(lint())).toBe(false);
     });
 
     it("never holds a commit for a check that did not run", async () => {

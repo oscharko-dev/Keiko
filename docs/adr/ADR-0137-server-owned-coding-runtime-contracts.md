@@ -2855,6 +2855,14 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
   A denied, cancelled, timed-out, limit-breached or entirely skipped run, a candidate that changed
   during its verification, an unstaged candidate and unsaved editor buffers still refuse. A mode
   lowered after the proposal turns the red checks back into the gate before the Git effect.
+  A later passing check never cancels an earlier red one for the same state of the files, meaning
+  the same staged candidate, or the same code-edit revision within a run. Only the same check
+  releases it, and only from a run that measured as passed. The project's whole check of a kind
+  also releases a shell line of that kind. A red result counts even when a later check had voided
+  its ticket. While a check is open the passing verification is failing evidence: Ask for approval
+  and Supervised workspace refuse with `earlier-check-failed` and name the checks, and Full access
+  commits and records the failure. The server keeps the open checks in memory for all its runs, so
+  a restart forgets them together with the proof.
   The governed verifications of one run execute one at a time (#3907 AC3, lab lane T6 on the
   task-branch build): every candidate ticket voids the tickets issued before it, so Gemma's
   parallel typecheck, lint and test calls refused one another as `candidate-not-staged` on a fully

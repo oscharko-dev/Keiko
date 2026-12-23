@@ -1,5 +1,5 @@
 import type { ReserveCodingCheckout } from "../coding-runtime/codingRunAdmission.js";
-import type { VerificationCheckScope } from "./openFailedChecks.js";
+import type { OpenFailedChecks, VerificationCheckScope } from "./openFailedChecks.js";
 import type { WorkspaceInfo } from "@oscharko-dev/keiko-workspace";
 import type {
   VerificationReport,
@@ -78,6 +78,8 @@ export type VerifiedCommitMessageVerdict = GitCommitMessageValidation & {
 };
 
 export interface VerifiedCommitServiceOptions {
+  /** The red checks every run of this server still owes; absent, only this service's own. */
+  readonly openFailures?: OpenFailedChecks | undefined;
   readonly context: () => VerifiedCommitRunContext | undefined;
   /** Holds this run's physical checkout until its HEAD effect and receipt have settled. */
   readonly reserveCheckoutMutation?: ReserveCodingCheckout | undefined;

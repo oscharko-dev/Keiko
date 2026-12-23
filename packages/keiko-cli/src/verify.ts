@@ -159,9 +159,9 @@ export async function runVerifyCli(args: readonly string[], io: CliIo): Promise<
     } else {
       await renderText(report, io);
     }
-    // "skipped" (every step skipped, nothing executed) is reported as such since #3390 instead of
-    // masquerading as "passed"; for the operator's CLI it is still not a failure -- exit 0, with
-    // the summary naming what did not run.
+    // "skipped" (at least one planned step did not run) is printed as "not fully checked", never as
+    // "passed" (#3390); for the operator's CLI it is still not a failure -- exit 0, with the summary
+    // naming what did not run.
     return report.overallStatus === "passed" || report.overallStatus === "skipped" ? 0 : 1;
   } catch (error) {
     if (error instanceof WorkspaceError) {
