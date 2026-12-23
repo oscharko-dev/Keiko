@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "a2243d24f716a05f3665f115b7099f92a957489e5f1adc6b69d5a128e7d9b8fc",
+    "catalogDigest": "172bd5b81bd912c81319dc07b09564adda7f9a7aa18251387e0b1228b838f8f2",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -54528,7 +54528,7 @@
         "failureClasses": ["runtime-confinement"],
         "proofIds": ["runtime.confinement.job-reconciled.emitted-line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/coding-runtime/codingRuntimeActivityOperations.ts:663",
+        "registrationSite": "packages/keiko-server/src/coding-runtime/codingRuntimeActivityOperations.ts:664",
         "emitterSites": [
           "packages/keiko-server/src/coding-runtime/nativeRuntimeProcessBackend.ts:795"
         ]
@@ -54943,8 +54943,8 @@
         "failureClasses": ["runtime-confinement-unavailable"],
         "proofIds": ["runtime.process-guard.unavailable.emitted-line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/coding-runtime/codingRuntimeActivityOperations.ts:596",
-        "emitterSites": ["packages/keiko-server/src/coding-runtime/windowsUnguardedRuntime.ts:124"]
+        "registrationSite": "packages/keiko-server/src/coding-runtime/codingRuntimeActivityOperations.ts:597",
+        "emitterSites": ["packages/keiko-server/src/coding-runtime/windowsUnguardedRuntime.ts:125"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -54993,8 +54993,8 @@
         "failureClasses": ["runtime-confinement-unavailable"],
         "proofIds": ["runtime.process-guard.unguarded-reap.emitted-line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/coding-runtime/codingRuntimeActivityOperations.ts:631",
-        "emitterSites": ["packages/keiko-server/src/coding-runtime/windowsUnguardedRuntime.ts:409"]
+        "registrationSite": "packages/keiko-server/src/coding-runtime/codingRuntimeActivityOperations.ts:632",
+        "emitterSites": ["packages/keiko-server/src/coding-runtime/windowsUnguardedRuntime.ts:410"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -149644,7 +149644,7 @@
     {
       "op": "coding-runtime.windows-program-probe",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/productionOpenCodeBackend.ts:460",
+      "site": "packages/keiko-server/src/coding-runtime/productionOpenCodeBackend.ts:465",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -152284,7 +152284,7 @@
     {
       "op": "runtime.confinement.job-reconciled",
       "category": "process",
-      "site": "packages/keiko-server/src/coding-runtime/codingRuntimeActivityOperations.ts:666",
+      "site": "packages/keiko-server/src/coding-runtime/codingRuntimeActivityOperations.ts:667",
       "package": "keiko-server"
     },
     {
@@ -152326,13 +152326,13 @@
     {
       "op": "runtime.process-guard.unavailable",
       "category": "process",
-      "site": "packages/keiko-server/src/coding-runtime/codingRuntimeActivityOperations.ts:599",
+      "site": "packages/keiko-server/src/coding-runtime/codingRuntimeActivityOperations.ts:600",
       "package": "keiko-server"
     },
     {
       "op": "runtime.process-guard.unguarded-reap",
       "category": "process",
-      "site": "packages/keiko-server/src/coding-runtime/codingRuntimeActivityOperations.ts:634",
+      "site": "packages/keiko-server/src/coding-runtime/codingRuntimeActivityOperations.ts:635",
       "package": "keiko-server"
     },
     {

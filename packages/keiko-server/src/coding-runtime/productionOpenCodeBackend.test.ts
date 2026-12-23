@@ -79,6 +79,7 @@ import {
   onAnotherWindowsVolume,
   recordContextTelemetry,
   windowsFilesystemGrants,
+  windowsRunIsolation,
   windowsWorkspaceCapability,
 } from "./productionOpenCodeBackend.js";
 import {
@@ -747,6 +748,9 @@ describe("production OpenCode backend composition", () => {
           resolveWindowsIsolation,
         }).createRun(runInput(root));
         const options = factory.mock.calls.at(-1)?.[0];
+        const { projectId, workspaceRoot } = runInput(root).context;
+        if (profile === "native")
+          expect(resolveWindowsIsolation).toHaveBeenCalledWith({ projectId, workspaceRoot });
         expect(options?.windowsSupervisorUnavailable).toBe(absence);
         expect(options?.helperPath).toBe(
           absence === undefined ? portable.nativeHelperPath : undefined,
@@ -758,6 +762,16 @@ describe("production OpenCode backend composition", () => {
       }
     },
   );
+
+  it.each(["macos-arm64", "linux-x64"] as const)("asks for no choice on %s", (target) => {
+    const resolveWindowsIsolation = vi.fn(() => "standalone" as const);
+    const portable = { target } as ResolvedPortableOpenCodeRuntime;
+    const project = { projectId: "project", workspaceRoot: "/project" };
+    expect(
+      windowsRunIsolation({ portable, resolveWindowsIsolation }, project, "native"),
+    ).toBeUndefined();
+    expect(resolveWindowsIsolation).not.toHaveBeenCalled();
+  });
 
   // #4068 (ADR-0043 D21): every pinned Windows lane runs through its verified supervisor, which
   // confines the tree itself as the signed-in user; readiness asks no installed service.

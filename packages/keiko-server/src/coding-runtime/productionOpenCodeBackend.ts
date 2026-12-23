@@ -239,6 +239,10 @@ export type ResolvedPortableOpenCodeRuntime =
   | DevLanePortableOpenCodeRuntime;
 
 export type WindowsRunIsolation = "sandbox" | "standalone";
+export type WindowsRunProject = Pick<
+  ProductionRuntimeBackendInput["context"],
+  "projectId" | "workspaceRoot"
+>;
 
 export interface ProductionOpenCodeBackendInput {
   readonly scheduleWorkspacePatchCleanup?: OpenCodeRuntimeCompositionInput["scheduleWorkspacePatchCleanup"];
@@ -275,11 +279,12 @@ export interface ProductionOpenCodeBackendInput {
       >
     >;
   /**
-   * The person's stored choice for one project on Windows: Keiko's sandbox without a shell, or the
-   * same conditions as OpenCode alone, with one. Absent, or nothing stored, means the sandbox.
+   * The person's stored choice for one project on Windows: Keiko's sandbox, or the same conditions as
+   * OpenCode alone. Absent, or nothing stored, means the sandbox. A managed worktree has a root of its
+   * own, so the choice is looked up by `projectId`, the repository's id, and never by the root alone.
    */
   readonly resolveWindowsIsolation?:
-    ((workspaceRoot: string) => WindowsRunIsolation | undefined) | undefined;
+    ((project: WindowsRunProject) => WindowsRunIsolation | undefined) | undefined;
   readonly fetch?: typeof globalThis.fetch | undefined;
   /** The host environment from which the runtime inherits only allowlisted names. */
   readonly processEnv?: NodeJS.ProcessEnv | undefined;
@@ -650,7 +655,7 @@ type QualifiedMcpBackendInput = ProductionOpenCodeBackendInput & {
  * names and the kernel read allowlist cannot disagree.
  */
 type LaunchInput = QualifiedMcpBackendInput & {
-  /** Read once per run, so the shell, the texts and the supervisor cannot disagree. */
+  /** Read once per run, so that everything which depends on it agrees. */
   readonly windowsIsolation: WindowsRunIsolation | undefined;
   readonly ripgrep: OpenCodeRipgrepResolution;
 };
@@ -703,21 +708,22 @@ function withVerifiedRipgrep(
     ...input,
     ...(processEnv === undefined ? {} : { processEnv }),
     ripgrep,
-    windowsIsolation: windowsRunIsolation(input, run.context.workspaceRoot, toolProfile),
+    windowsIsolation: windowsRunIsolation(input, run.context, toolProfile),
   };
 }
 
 /**
- * Where a native run on Windows works. A PC that refuses the helper changes nothing here: a run gets
- * a shell only after the person has read what that means and chosen it for this project.
+ * Where a native run on Windows was meant to work. "sandbox" does not promise that the helper starts:
+ * a PC that refuses it runs the tree without it and says so (ADR-0043 D21). The value stays "sandbox"
+ * there, because only the person's own choice may give a project the conditions of OpenCode alone.
  */
 export function windowsRunIsolation(
   input: Pick<ProductionOpenCodeBackendInput, "portable" | "resolveWindowsIsolation">,
-  workspaceRoot: string,
+  { projectId, workspaceRoot }: WindowsRunProject,
   toolProfile: OpenCodeToolProfile,
 ): WindowsRunIsolation | undefined {
   if (toolProfile !== "native" || input.portable.target !== "windows-x64") return undefined;
-  return input.resolveWindowsIsolation?.(workspaceRoot) ?? "sandbox";
+  return input.resolveWindowsIsolation?.({ projectId, workspaceRoot }) ?? "sandbox";
 }
 
 function compositionPortableInput(

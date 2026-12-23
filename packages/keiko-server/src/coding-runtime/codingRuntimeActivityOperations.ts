@@ -591,7 +591,8 @@ export const GIT_CI_REPAIR_BUDGET_OPERATION = defineActivityLogOperation({
 });
 
 // Windows Coding runs whose pinned process supervisor cannot start (application control such as
-// AppLocker or WDAC blocks it, or it is missing) run as plain child processes guarded only by
+// AppLocker or WDAC blocks it, or it is missing), or whose project the person set to the conditions
+// of OpenCode alone (`chosen-standalone`), run as plain child processes guarded only by
 // Keiko's own controls (ADR-0043 D21, #4931). One line says the guard is unavailable and why.
 export const RUNTIME_PROCESS_GUARD_UNAVAILABLE_OPERATION = defineActivityLogOperation({
   contractKind: "activity-log-operation",

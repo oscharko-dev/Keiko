@@ -1424,6 +1424,11 @@ temporary home. The person's file permissions and network policy apply. The repo
 inherited network access without OS enforcement. Keiko records the decision in
 `editor.verification.workspace` and the reason in `runtime.process-guard.unavailable`.
 
+A native Windows run (#3897) can also start without the supervisor because the person chose, for
+that project, the conditions of OpenCode alone. That choice is stored per repository, takes effect
+with the next run and is recorded as `chosen-standalone`. Without a stored choice the run uses the
+supervisor.
+
 A targeted test under enforced isolation keeps its synthesized invocation. On the Windows
 Workbench host, every mode including Full access requires a current human grant for package
 scripts. The grant can cover the root, an unchanged managed worktree through its repository,
