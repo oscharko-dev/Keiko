@@ -47,10 +47,6 @@ async function openWindow(page, railLabel, title = railLabel) {
   return region.first();
 }
 
-/**
- * Closes every open workspace window, so each step starts from the same empty workspace. A window
- * that is still moving or re-rendering is tried again until the deadline.
- */
 /** Closes the topmost window it can reach: a window restored below another cannot be clicked. */
 async function closeOneWindow(closers, count) {
   for (let index = count - 1; index >= 0; index -= 1) {
@@ -66,6 +62,10 @@ async function closeOneWindow(closers, count) {
   return false;
 }
 
+/**
+ * Closes every open workspace window, so each step starts from the same empty workspace. A window
+ * that is still moving or re-rendering is tried again until the deadline.
+ */
 export async function closeAllWindows(page) {
   const closers = page.getByRole("button", { name: /^Close .+ window$/u });
   const deadline = Date.now() + WINDOW_TIMEOUT_MS;
@@ -105,18 +105,24 @@ export function appears(locator, timeoutMs = PRESENCE_TIMEOUT_MS) {
 }
 
 /** Polls `probe` until it answers true; the interface settles asynchronously after a change. */
-export async function settled(page, probe, what, timeoutMs = WINDOW_TIMEOUT_MS) {
+/** Polls `probe` until it answers true; false when it did not within `timeoutMs`. */
+export async function settles(page, probe, timeoutMs = WINDOW_TIMEOUT_MS) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() <= deadline) {
-    if (await probe()) return; // NOSONAR typescript:S9382 -- a poll is sequential by design
+    if (await probe()) return true; // NOSONAR typescript:S9382 -- a poll is sequential by design
     await page.waitForTimeout(200); // NOSONAR typescript:S9382 -- a poll is sequential by design
   }
-  throw new Error(`${what} did not settle`);
+  return false;
+}
+
+export async function settled(page, probe, what, timeoutMs = WINDOW_TIMEOUT_MS) {
+  if (!(await settles(page, probe, timeoutMs))) throw new Error(`${what} did not settle`);
 }
 
 // ---------------------------------------------------------------- settings stored by the server
 
-// The field shows the server's value: it changes only once the server accepted the new one.
+// The field shows the typed value at once; only its "Source: user" line proves that the server
+// stored it.
 async function setSpin(page, settings, name, value) {
   const field = settings.getByRole("spinbutton", { name });
   await field.fill(value);
@@ -191,8 +197,11 @@ async function gridSlider(page) {
 
 export async function seedBrowserSettings(page, { gridSteps }) {
   const slider = await gridSlider(page);
+  const before = await slider.inputValue();
   await slider.focus();
   for (let step = 0; step < gridSteps; step += 1) await slider.press("ArrowRight"); // NOSONAR typescript:S9382 -- key presses are sequential
+  // A seed that leaves the default in place could not tell a lost value from a kept one.
+  await settled(page, async () => (await slider.inputValue()) !== before, "the grid strength");
   await closeAllWindows(page);
   await rail(page).getByRole("button", { name: "Light mode" }).click();
   await rail(page)
@@ -235,22 +244,27 @@ export async function readModelConnection(page) {
   const connection = settings.getByRole("region", { name: "Connection" });
   await connection.waitFor({ timeout: WINDOW_TIMEOUT_MS });
   // Only the status label itself: "Gateway connected, but none of the models …" is not connected.
-  const connected = (await connection.getByText("Connected", { exact: true }).count()) > 0;
+  const connectedLabel = connection.getByText("Connected", { exact: true }).first();
   const row = modelRow(settings);
   if (!(await appears(row.first()))) {
-    return { connected, model: undefined, active: false, tools: false };
+    // The list had its whole wait: the label beside it has settled too.
+    return {
+      connected: (await connectedLabel.count()) > 0,
+      model: undefined,
+      active: false,
+      tools: false,
+    };
   }
   let text = "";
-  await settled(
-    page,
-    async () => {
-      text = (await row.first().innerText()).replaceAll(/\s+/gu, " ");
-      return MODEL_STATE.test(text);
-    },
-    "the model's state",
-  );
+  // A row whose state never settles is read as it stands: that is what a person sees.
+  await settles(page, async () => {
+    text = (await row.first().innerText()).replaceAll(/\s+/gu, " ");
+    return MODEL_STATE.test(text);
+  });
   return {
-    connected,
+    // The section reads "Configured" while models load and the readiness is unknown; "Connected"
+    // follows once both are there, so it is waited for, not counted once.
+    connected: await appears(connectedLabel),
     model: DEFAULT_LABELS.chatModel,
     active: /\bActive\b/u.test(text) && !/\bNot active\b/u.test(text),
     tools: /\bUses tools\b/u.test(text),
@@ -318,11 +332,8 @@ async function openChatFromHistory(page, title) {
   await entry.first().click();
   const chat = windowRegion(page, `Chat — ${title}`).first();
   await chat.waitFor({ timeout: WINDOW_TIMEOUT_MS });
-  await chat
-    .getByRole("log", { name: "Conversation" })
-    .getByRole("article")
-    .first()
-    .waitFor({ timeout: WINDOW_TIMEOUT_MS });
+  // A chat whose messages are gone still opens: it is then read with no turns, a changed record.
+  await appears(chat.getByRole("log", { name: "Conversation" }).getByRole("article").first());
   return chat;
 }
 
@@ -413,18 +424,12 @@ export async function readRepository(page, { name }) {
   // History again until its commit list is really there.
   const history = git.getByRole("tab", { name: "History" });
   const commit = git.getByRole("list", { name: "Commit history" }).getByRole("button").first();
-  await settled(
-    page,
-    async () => {
-      if ((await history.getAttribute("aria-selected")) !== "true")
-        await history.click({ timeout: 5_000 }).catch(() => undefined);
-      return commit.waitFor({ timeout: 2_000 }).then(
-        () => true,
-        () => false,
-      );
-    },
-    "the commit history",
-  );
+  const listed = await settles(page, async () => {
+    // A click that misses a panel still re-mounting is simply tried again on the next poll.
+    if ((await history.getAttribute("aria-selected")) !== "true")
+      await history.click({ timeout: 5_000 }).catch(() => false);
+    return appears(commit, 2_000);
+  });
   // Once the history is there the branch is loaded too; a branch that never shows stays "No branch".
   const branch = (
     (await git.getByRole("button", { name: /^Branch: /u }).getAttribute("aria-label")) ?? ""
@@ -432,11 +437,13 @@ export async function readRepository(page, { name }) {
     .replace(/^Branch: /u, "")
     .trim();
   // The commit's subject and short id; the author's initials and the date around them are left out.
-  const head =
-    /(\S+)\s+([0-9a-f]{7,40})\b/u
-      .exec(await commit.innerText())
-      ?.slice(1)
-      .join(" ") ?? "";
+  // A history that never lists a commit reads as no head: a changed record, not a failed read.
+  const head = listed
+    ? (/(\S+)\s+([0-9a-f]{7,40})\b/u
+        .exec(await commit.innerText())
+        ?.slice(1)
+        .join(" ") ?? "")
+    : "";
   await closeAllWindows(page);
   return { name, branch, head };
 }
@@ -505,10 +512,11 @@ async function openPod(page, name) {
 export async function readPod(page, { name }) {
   const pods = await openPod(page, name);
   if (pods === undefined) return undefined;
-  // A Pod still processing after the start is waited for: only a settled state counts.
+  // A Pod still processing after the start is waited for: only a settled state counts. One that
+  // never settles counts no ready documents, a changed record.
   const state = pods.getByText(/^(Ready|Empty|Needs)/u).first();
-  await state.waitFor({ timeout: INDEX_TIMEOUT_MS });
-  const match = /^Ready · (\d+) documents?/u.exec((await state.innerText()).trim());
+  const shown = await appears(state, INDEX_TIMEOUT_MS);
+  const match = shown ? /^Ready · (\d+) documents?/u.exec((await state.innerText()).trim()) : null;
   await closeAllWindows(page);
   return { name, documents: match === null ? 0 : Number(match[1]) };
 }

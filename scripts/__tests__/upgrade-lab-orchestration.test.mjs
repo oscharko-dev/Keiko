@@ -11,12 +11,15 @@ const fakes = vi.hoisted(() => ({
   started: [],
   stops: [],
   seedError: undefined,
+  closeError: undefined,
+  screenshotError: undefined,
   runError: undefined,
   realDigests: [],
   sections: [],
 }));
 
 vi.mock("../testing/upgrade-lab/session/keiko-process.mjs", () => ({
+  killLiveServers: () => 0,
   startKeiko: async ({ artifact, port }) => {
     fakes.started.push(`${artifact.productVersion}@${String(port)}`);
     return {
@@ -37,10 +40,17 @@ vi.mock("../testing/upgrade-lab/session/browser.mjs", () => ({
   openPairedBrowser: async ({ beforeFirstNavigation }) => {
     await beforeFirstNavigation({}, { route: async () => undefined });
     return {
-      page: { screenshot: async () => fakes.stops.push("screenshot") },
+      page: {
+        screenshot: async () => {
+          if (fakes.screenshotError !== undefined) throw fakes.screenshotError;
+          fakes.stops.push("screenshot");
+        },
+      },
       pairedVia: "launcher-attestation",
       blockedRequests: () => 0,
-      close: async () => undefined,
+      close: async () => {
+        if (fakes.closeError !== undefined) throw fakes.closeError;
+      },
     };
   },
 }));
@@ -136,6 +146,8 @@ beforeEach(() => {
     started: [],
     stops: [],
     seedError: undefined,
+    closeError: undefined,
+    screenshotError: undefined,
     runError: undefined,
     realDigests: [],
     sections: [],
@@ -224,6 +236,25 @@ describe("runStartVersion", () => {
     const { context } = scenarioContext();
     await expect(runStartVersion(context)).rejects.toMatchObject({ reason: "seed" });
     expect(fakes.stops).toEqual(["screenshot", "unclean"]);
+  });
+
+  it("writes every failed cleanup step to failure.log and still stops the server", async () => {
+    fakes.seedError = new Error("button not found");
+    fakes.screenshotError = new Error("page crashed");
+    fakes.closeError = new Error("profile locked");
+    const { context } = scenarioContext();
+    await expect(runStartVersion(context)).rejects.toMatchObject({ reason: "seed" });
+    expect(fakes.stops).toEqual(["unclean"]);
+    const log = readFileSync(join(context.root, "1.6.0-clean", "logs", "failure.log"), "utf8");
+    expect(log).toContain("screenshot: Error: page crashed");
+    expect(log).toContain("browser close: Error: profile locked");
+  });
+
+  it("stops the server when the browser does not close after a good step", async () => {
+    fakes.closeError = new Error("profile locked");
+    const { context } = scenarioContext();
+    await expect(runStartVersion(context)).rejects.toThrow("profile locked");
+    expect(fakes.stops).toEqual(["unclean"]);
   });
 });
 

@@ -3,7 +3,7 @@
 // becomes a readable path such as `region:Settings > button:Editor`, and the test answers the
 // counts, texts and values the driver reads. The real driver runs against real Keiko versions in
 // the bench's own runs; these tests pin what it concludes from what a window shows.
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import * as localKnowledge from "../testing/upgrade-lab/adapters/local-knowledge-ui.mjs";
 import * as modelCard from "../testing/upgrade-lab/adapters/model-card-ui.mjs";
@@ -46,7 +46,17 @@ function defaultAnswer(method, path, args, filled) {
  * A fake page. `answer(method, path)` returns what a terminal call resolves to; `undefined` falls
  * back to the defaults: one match for `count` (none for window close buttons), empty text.
  */
-function fakePage(answer = () => undefined) {
+/** Runs `action` on a fake clock that a `passTime` page moves on with every wait. */
+async function withPassingTime(action) {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  try {
+    return await action();
+  } finally {
+    vi.useRealTimers();
+  }
+}
+
+function fakePage(answer = () => undefined, { passTime = false } = {}) {
   const log = [];
   // A field keeps what was filled in, as the product's fields show the accepted value.
   const values = new Map();
@@ -85,7 +95,9 @@ function fakePage(answer = () => undefined) {
         if (method === "waitForEvent") return async () => chooser;
         if (method === "keyboard") return { press: async (key) => log.push(`key ${key}`) };
         if (method === "waitForTimeout") {
-          return async () => {
+          return async (ms) => {
+            // A test of a wait that runs out lets the fake clock pass instead of the real one.
+            if (passTime) return vi.setSystemTime(Date.now() + ms);
             waits += 1;
             // A poll that never settles fails the test at once instead of spinning for a minute.
             if (waits > 500) throw new Error("the fake page never settled");
@@ -226,10 +238,16 @@ describe("settings", () => {
 
   it("seeds and reads the browser-stored theme and grid strength", async () => {
     let light = false;
+    let grid = 24;
+    // Each key press moves the slider one step.
+    const slider = (method) => {
+      if (method === "press") grid += 4;
+      return method === "inputValue" ? String(grid) : undefined;
+    };
     const { page, log } = fakePage((method, path) => {
+      if (path.endsWith("slider:Workspace grid strength")) return slider(method);
       if (method === "click" && path.endsWith("button:Light mode")) light = true;
       if (method === "count" && path.endsWith("button:Dark mode")) return light ? 1 : 0;
-      if (method === "inputValue" && path.endsWith("slider:Workspace grid strength")) return "32";
       if (method === "evaluate") return "theme-light light";
       return undefined;
     });
@@ -240,6 +258,21 @@ describe("settings", () => {
     expect(await ui.readBrowserSettings(page)).toEqual({ theme: "light", grid: "32" });
     expect(await ui.useBrowserSettings(page, { theme: "light" })).toBe(true);
     expect(await ui.useBrowserSettings(page, { theme: "dark" })).toBe(false);
+  });
+
+  it("fails the seed when the grid strength does not move from its default", async () => {
+    const { page } = fakePage(
+      (method, path) =>
+        method === "inputValue" && path.endsWith("slider:Workspace grid strength")
+          ? "100"
+          : undefined,
+      { passTime: true },
+    );
+    await withPassingTime(() =>
+      expect(ui.seedBrowserSettings(page, { gridSteps: 4 })).rejects.toThrow(
+        "the grid strength did not settle",
+      ),
+    );
   });
 
   it("reads the dark theme when no switch to dark is offered", async () => {
@@ -286,6 +319,28 @@ describe("model connection", () => {
       active: false,
       tools: false,
     });
+  });
+
+  it("waits for the Connected label, which follows the model list, and reads Configured as not connected", async () => {
+    let rowRead = false;
+    const late = fakePage((method, path) => {
+      if (method === "innerText" && path.includes(row)) {
+        rowRead = true;
+        return "e2e-chat-model Uses tools Active";
+      }
+      // The section says "Configured" until models are listed and the readiness is known.
+      if (method === "count" && path.includes("text:Connected")) return rowRead ? 1 : 0;
+      if (method === "waitFor" && path.includes("text:Connected") && !rowRead)
+        return new Error("still Configured");
+      return undefined;
+    });
+    expect((await ui.readModelConnection(late.page)).connected).toBe(true);
+    const configured = fakePage((method, path) => {
+      if (method === "innerText" && path.includes(row)) return "e2e-chat-model Uses tools Active";
+      if (method === "waitFor" && path.includes("text:Connected")) return new Error("Configured");
+      return undefined;
+    });
+    expect((await ui.readModelConnection(configured.page)).connected).toBe(false);
   });
 
   it("activates the model again only when the button is offered", async () => {
@@ -361,6 +416,18 @@ describe("chat", () => {
     expect(await ui.useChat(silent.page, { title: "Lab chat", text: "continue" })).toBeUndefined();
   });
 
+  it("reads a chat whose messages are gone as a chat without turns", async () => {
+    const empty = fakePage((method, path) => {
+      if (method === "waitFor" && path.endsWith("article: > first")) return new Error("no turn");
+      if (method === "evaluate" && path.endsWith("log:Conversation")) return { turns: [] };
+      return undefined;
+    });
+    expect(await ui.readChat(empty.page, { title: "Lab chat" })).toEqual({
+      title: "Lab chat",
+      turns: [],
+    });
+  });
+
   it("proves the model connection with an answered turn in a fresh chat", async () => {
     const answered = fakePage((method) =>
       method === "evaluate" ? { turns: ["probe", "pong"] } : undefined,
@@ -398,6 +465,23 @@ describe("repository", () => {
     expect(
       await ui.useRepository(page, { name: "sample-repo", file: "src/marker.txt", marker: "MARK" }),
     ).toBe(true);
+  });
+
+  it("reads a repository whose history never lists a commit as one without a head", async () => {
+    const { page } = fakePage(
+      (method, path) => {
+        if (method === "getAttribute" && path.endsWith("button:^Branch: ")) return "Branch: main";
+        if (method === "getAttribute" && path.endsWith("tab:History")) return "true";
+        if (method === "waitFor" && path.includes("list:Commit history")) return new Error("empty");
+        return undefined;
+      },
+      { passTime: true },
+    );
+    expect(await withPassingTime(() => ui.readRepository(page, { name: "sample-repo" }))).toEqual({
+      name: "sample-repo",
+      branch: "main",
+      head: "",
+    });
   });
 
   it("reports a repository missing from the list, and a file without its marker", async () => {
@@ -456,6 +540,15 @@ describe("Knowledge Pod", () => {
     const { page } = fakePage((method, path) =>
       method === "innerText" && path.includes("text:^(Ready|Empty|Needs)")
         ? "Needs attention · 2 failed"
+        : undefined,
+    );
+    expect(await ui.readPod(page, { name: "Lab pod" })).toEqual({ name: "Lab pod", documents: 0 });
+  });
+
+  it("counts no documents for a pod that never settles", async () => {
+    const { page } = fakePage((method, path) =>
+      method === "waitFor" && path.includes("text:^(Ready|Empty|Needs)")
+        ? new Error("still processing")
         : undefined,
     );
     expect(await ui.readPod(page, { name: "Lab pod" })).toEqual({ name: "Lab pod", documents: 0 });

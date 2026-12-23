@@ -26,6 +26,7 @@ import {
   portFree,
   processAlive,
   secretHandoff,
+  killLiveServers,
   startKeiko,
 } from "../testing/upgrade-lab/session/keiko-process.mjs";
 import {
@@ -355,6 +356,25 @@ describe("startKeiko", () => {
     expect(world.state.alive).toBe(false);
   });
 
+  it("kills every server still running when the bench crashes, and forgets an exited one", async () => {
+    killLiveServers(); // servers earlier tests left to their fakes
+    const running = fakeWorld();
+    await startKeiko(
+      { artifact: { bin: "/k" }, sandbox: sandboxFor(tempRoot()), port: 4111 },
+      running.deps,
+    );
+    const gone = fakeWorld();
+    const exited = await startKeiko(
+      { artifact: { bin: "/k" }, sandbox: sandboxFor(tempRoot()), port: 4112 },
+      gone.deps,
+    );
+    gone.exit(0);
+    await exited.exited;
+    expect(killLiveServers()).toBe(1);
+    expect(running.state.alive).toBe(false);
+    expect(killLiveServers()).toBe(0);
+  });
+
   it("refuses a port another process holds, before anything is spawned", async () => {
     const world = fakeWorld();
     world.deps.portFree = () => false;
@@ -435,11 +455,16 @@ describe("prepare", () => {
     expect(parseTarget("pkg/Keiko.TGZ")).toMatchObject({
       from: "tarball",
       source: resolve("pkg/Keiko.TGZ"),
-      label: expect.stringMatching(/^tarball-Keiko-[0-9a-f]{12}$/u),
+      label: expect.stringMatching(/^tarball-keiko-[0-9a-f]{12}$/u),
     });
     // Two package files never share an install folder, even with the same file name.
     expect(parseTarget("a/keiko 1.8.tgz").label).not.toBe(parseTarget("b/keiko 1.8.tgz").label);
     expect(parseTarget("a/keiko 1.8.tgz").label).toMatch(/^tarball-keiko-1\.8-[0-9a-f]{12}$/u);
+    // Every label makes valid sandbox labels, also for the longest scenario.
+    for (const file of ["C:/x/Keiko.tgz", `/x/${"Very-Long_Build.Name".repeat(6)}.tgz`]) {
+      const { label } = parseTarget(file);
+      expect(() => sandboxLayout(tempRoot(), `${label}-unclean`)).not.toThrow();
+    }
     for (const value of ["", "latest", "1.7", "../x", undefined])
       expect(() => parseTarget(value)).toThrow(BenchError);
   });

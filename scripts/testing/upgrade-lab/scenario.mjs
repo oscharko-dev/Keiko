@@ -28,12 +28,20 @@ import { verifyThroughUi } from "./verify.mjs";
  * Every cleanup step that fails is written to the sandbox's `logs/failure.log`, never dropped: a
  * process or port left behind must be visible there.
  */
+function failureNote(sandbox, step) {
+  return (error) => {
+    const line = `${step}: ${inspect(error, { depth: 4 })}\n`;
+    try {
+      appendFileSync(join(sandbox.logDir, "failure.log"), line);
+    } catch {
+      // The log folder itself failed: the line still reaches a person, and cleanup goes on.
+      process.stderr.write(`[upgrade-lab] ${line}`);
+    }
+  };
+}
+
 async function cleanUpAfterFailure({ browser, server, sandbox }) {
-  const note = (step) => (error) =>
-    appendFileSync(
-      join(sandbox.logDir, "failure.log"),
-      `${step}: ${inspect(error, { depth: 4 })}\n`,
-    );
+  const note = (step) => failureNote(sandbox, step);
   await browser?.page
     .screenshot({ path: join(sandbox.logDir, "failure.png"), fullPage: true })
     .catch(note("screenshot"));
@@ -67,8 +75,14 @@ async function withKeiko({ side, sandbox, port, fixtures, stop }, action) {
     await cleanUpAfterFailure({ browser, server, sandbox });
     throw error;
   }
-  // The profile is closed before the server stops, so the next start finds it unlocked.
-  await browser.close();
+  // The profile is closed before the server stops, so the next start finds it unlocked. A close
+  // that fails still stops the server, so no Keiko outlives the lab.
+  try {
+    await browser.close();
+  } catch (error) {
+    await server.stopUnclean().catch(failureNote(sandbox, "unclean stop"));
+    throw error;
+  }
   const exited = stop === "clean" ? await server.stopClean() : await server.stopUnclean();
   return { ...run, exited: { stop, code: exited.code } };
 }

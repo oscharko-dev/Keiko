@@ -20,15 +20,20 @@ const VERSION_PATTERN = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/u;
 const PREPARE_TIMEOUT_MS = 1_800_000;
 const SOURCES = new Set(["npm", "tarball", "checkout"]);
 
+// A sandbox label is at most 64 characters and the longest scenario adds "-unclean" (8): the
+// label keeps 56, of which "tarball-", "-" and the 12-character digest take 21.
+const TARBALL_NAME_LENGTH = 35;
+
 /**
- * A package file's label names its own install folder: the file name and a digest of its full
- * path, so two package files never share an install folder.
+ * A package file's label names its own install folder: the file name (lower case, as a sandbox
+ * label must be) and a digest of its full path, so two package files never share an install folder.
  */
 function tarballLabel(source) {
   const name = basename(source)
     .replace(/\.tgz$/iu, "")
-    .replaceAll(/[^0-9A-Za-z.-]+/gu, "-")
-    .slice(0, 48);
+    .toLowerCase()
+    .replaceAll(/[^0-9a-z.-]+/gu, "-")
+    .slice(0, TARBALL_NAME_LENGTH);
   const digest = createHash("sha256").update(source, "utf8").digest("hex").slice(0, 12);
   return `tarball-${name}-${digest}`;
 }

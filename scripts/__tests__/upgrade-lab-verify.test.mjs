@@ -273,6 +273,22 @@ describe("verifyThroughUi", () => {
     expect(statusOf(checks).chat).toBe("kept");
   });
 
+  it("keeps the model connection lost and names a recovery that failed", async () => {
+    const records = {
+      ...RECORDS,
+      "model-connection": { ...RECORDS["model-connection"], active: false },
+    };
+    const { adapter } = fakeAdapter({ records });
+    adapter.ui.activateModel = async () => {
+      throw new Error("Activate button missing");
+    };
+    const heard = [];
+    const report = async (check, phase) => heard.push(`${check} ${phase}`);
+    const { checks } = await verifyThroughUi(context(adapter, { report }));
+    expect(checks[0]).toMatchObject({ status: "lost", part: "changed", recovery: "failed" });
+    expect(heard.slice(0, 2)).toEqual(["model-connection recovery", "model-connection lost"]);
+  });
+
   it("marks a function the start version did not have as not applicable, without reading it", async () => {
     const { adapter, calls } = fakeAdapter();
     const { checks, nextExpected } = await verifyThroughUi(

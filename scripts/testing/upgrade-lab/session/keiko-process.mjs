@@ -84,6 +84,18 @@ export function killTree(pid, platform = process.platform, run = spawnSync) {
   }
 }
 
+// Every server still running, with the kill its start used: a bench that crashes kills them all,
+// since on Windows a server is not detached and would outlive the lab.
+const LIVE_SERVERS = new Set();
+
+/** Kills every server this process started and that has not exited; returns how many. */
+export function killLiveServers() {
+  const live = [...LIVE_SERVERS];
+  LIVE_SERVERS.clear();
+  for (const { pid, kill } of live) kill(pid);
+  return live.length;
+}
+
 const DEFAULT_DEPS = Object.freeze({
   spawn: nodeSpawn,
   fetch: (url, init) => globalThis.fetch(url, init),
@@ -227,6 +239,9 @@ export async function startKeiko(options, overrides = {}) {
     dataDir: sandbox.dataDir,
     exited: exitPromise(child),
   };
+  const live = { pid: state.pid, kill: deps.killTree };
+  LIVE_SERVERS.add(live);
+  void state.exited.then(() => LIVE_SERVERS.delete(live));
   await awaitReadiness(state, deps, readinessTimeoutMs);
   return {
     origin: state.origin,

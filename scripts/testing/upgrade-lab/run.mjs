@@ -9,6 +9,7 @@
 import { writeFileSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
 import { inspect } from "node:util";
+import { setTimeout as delay } from "node:timers/promises";
 import { URL, fileURLToPath, pathToFileURL } from "node:url";
 import { isMainModule } from "../../lib/is-main-module.mjs";
 import { reserveLoopbackPort } from "../../lib/smoke-browser-pairing.mjs";
@@ -25,6 +26,7 @@ import {
 import { runStartVersion } from "./scenario.mjs";
 import { BenchError, benchFailureReason } from "./session/bench-error.mjs";
 import { startDenyProxy } from "./session/deny-proxy.mjs";
+import { killLiveServers } from "./session/keiko-process.mjs";
 import { startModelMock } from "./session/model-mock.mjs";
 import { parseTarget, prepareKeiko } from "./session/prepare.mjs";
 import { listingDigest, realKeikoFolders } from "./session/real-folders.mjs";
@@ -228,6 +230,7 @@ export async function main(argv, { log = (line) => process.stdout.write(`${line}
   };
   const run = { to: undefined, sections: [] };
   let failure;
+  running.services = services;
   try {
     services.proxy = await startDenyProxy();
     services.mock = await startModelMock();
@@ -236,6 +239,7 @@ export async function main(argv, { log = (line) => process.stdout.write(`${line}
     failure = error;
     writeFileSync(join(out, "bench-error.log"), `${inspect(error, { depth: 6 })}\n`);
   } finally {
+    running.services = undefined;
     await services.mock?.stop();
     await services.proxy?.close();
   }
@@ -247,9 +251,22 @@ export async function main(argv, { log = (line) => process.stdout.write(`${line}
   return exitCode;
 }
 
-/** A stray rejection must never end the run with exit 1, which means "an item was lost". */
-function benchCrash(error) {
+// The services of the run in progress, for a crash to stop.
+const running = { services: undefined };
+const CRASH_CLEANUP_MS = 10_000;
+
+/**
+ * A stray rejection must never end the run with exit 1, which means "an item was lost". Before the
+ * exit every Keiko server, the model mock and the proxy are stopped, so none outlives the lab.
+ */
+async function benchCrash(error) {
   process.stderr.write(`[upgrade-lab] bench failure (internal): ${inspect(error, { depth: 4 })}\n`);
+  killLiveServers();
+  const { services } = running;
+  await Promise.race([
+    Promise.allSettled([services?.mock?.stop(), services?.proxy?.close()]),
+    delay(CRASH_CLEANUP_MS),
+  ]);
   process.exit(2);
 }
 

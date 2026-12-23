@@ -72,16 +72,19 @@ was seeded; a record that does not is a failed seed (exit 2), never a later loss
 A check is `kept` when the new version shows the same record the old one showed and the item still
 works. Otherwise it is `lost`, with the part that failed: `missing` (the new version does not show
 the item, for example a chat absent from Chat History after its wait), `changed` (the record
-differs) or `unusable` (the record is the same, the use failed). A read that throws is
-`unreadable`: the lab could not look, so it proves nothing, and the run does not count (exit 2). A
-function the start version does not have is `not-applicable`, with the reason.
+differs, for example a chat that opens without its messages, a history without commits or a Pod that
+never settles) or `unusable` (the record is the same, the use failed). A read that throws (a
+window that does not open, a page that crashed) is `unreadable`: the lab could not look, so it
+proves nothing, and the run does not count (exit 2). A function the start version does not have is
+`not-applicable`, with the reason.
 
 The model connection follows owner decision ADR-0171 D2: a restored model is active without any new
 model request. The lab counts the model readiness checks (the requests that offer the readiness
-tool) from the new start to the end of its checks, leaving out the one its own reactivation causes;
-any such check loses `model-connection` with the reason `model-asked-again`. A model that is no
-longer active is activated again, as a person would, and the check records
-`recovery: activated-again`. That is a repair: the check stays `lost`, and the later checks of the
+tool) from the new start up to the lab's own reactivation, or to the end of its checks when there is
+none; any such check loses `model-connection` with the reason `model-asked-again`. A model that is
+no longer active is activated again, as a person would, and the check records
+`recovery: activated-again` (or `recovery: failed` when that does not work either). That is a
+repair: the check stays `lost`, and the later checks of the
 same start run with the repaired model, so they say nothing about the activation itself.
 
 ### The negative control
@@ -115,7 +118,8 @@ second check turned red) means the lab is broken: the run does not count (exit 2
 statuses and parts, digests of the records (never the records), stop exit codes, how the page was
 paired, the negative control's outcomes, the real-folder guard and the lab's source digest.
 `verdictDigest` covers everything except durations and the `volatile` section (refused outbound
-requests, blocked browser requests), so two runs of the same versions give the same digest.
+requests, blocked browser requests), so two runs of the same versions give the same digest. A
+package file counts as the same only at the same path: its label holds a digest of that path.
 
 | Exit | Meaning                                                                                                                                                                                             |
 | ---- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -152,17 +156,19 @@ range `[from, below)`. A version outside every range fails the run with
 `unknown-version-range`. A prerelease of a range's `below` version belongs to no range (it may
 already have the next range's interface), so it fails the same way instead of being guessed.
 
-| Adapter         | Versions           | Launcher secret | Pairing                                  | Knowledge Pods           |
-| --------------- | ------------------ | --------------- | ---------------------------------------- | ------------------------ |
-| `v1.5-unpaired` | 1.5.15             | environment     | optional (routes did not need it, #4673) | "Local Knowledge" window |
-| `v1.5-paired`   | 1.5.16 up to 1.7.0 | standard input  | required                                 | "Local Knowledge" window |
-| `v1.7`          | 1.7.0 up to 2.0.0  | standard input  | required                                 | "Knowledge Pods" window  |
+| Adapter         | Versions           | Launcher secret | Pairing                                  | Knowledge Pods           | Model connection      | Target |
+| --------------- | ------------------ | --------------- | ---------------------------------------- | ------------------------ | --------------------- | ------ |
+| `v1.5-unpaired` | 1.5.15             | environment     | optional (routes did not need it, #4673) | "Local Knowledge" window | one gateway card      | no     |
+| `v1.5-paired`   | 1.5.16 up to 1.7.0 | standard input  | required                                 | "Local Knowledge" window | Connection and Models | no     |
+| `v1.7`          | 1.7.0 up to 2.0.0  | standard input  | required                                 | "Knowledge Pods" window  | Connection and Models | yes    |
 
 Every adapter uses the workspace driver `adapters/workspace-ui.mjs` and the store damage
-`adapters/store-damage.mjs`. The two older ranges replace only the Knowledge Pod functions with
+`adapters/store-damage.mjs`. The two older ranges replace the Knowledge Pod functions with
 `adapters/local-knowledge-ui.mjs`: there a Pod is connected to its folder by path and indexed on
-request. Both windows give the same record, so a Pod seeded in the older window is read in the
-newer one. A range whose interface or stores differ gets its own adapter that overrides only what
+request. `v1.5-unpaired` also reads the model connection from 1.5.15's single gateway card
+(`adapters/model-card-ui.mjs`). Each replacement gives the same record as the newer window, so an
+item seeded in the older interface is read in the newer one. Only `v1.7` verifies, so only it can
+be `--to`; the older adapters seed and read the expected records. A range whose interface or stores differ gets its own adapter that overrides only what
 changed, and names every function it lacks in `missing`, with the reason.
 
 ## Known limits

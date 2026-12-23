@@ -77,11 +77,16 @@ function useOutcome(use, expected) {
  * A model that is no longer active is activated again, as a person would, so the later checks
  * still have one; the readiness checks counted until then are the start's own.
  */
+// A model that cannot be activated again stays lost and is named so; the checks after it then run
+// without a model, as a person would be left.
 async function modelConnectionFollowUp(observed, context) {
   if (observed === undefined || observed.active) return {};
   context.readiness.beforeRecovery = context.readinessRequests();
-  await context.adapter.ui.activateModel(context.page);
-  return { recovery: "activated-again" };
+  const activated = await attempt(
+    () => context.adapter.ui.activateModel(context.page),
+    (error) => context.report("model-connection", "recovery", error),
+  );
+  return { recovery: activated.error === undefined ? "activated-again" : "failed" };
 }
 
 async function verifyOne(check, context) {
