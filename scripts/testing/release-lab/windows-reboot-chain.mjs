@@ -82,7 +82,7 @@ async function assertRound(round) {
     const refusesUnsigned = answer.unsigned !== "exit 0";
     return (
       refusesShell === (round === "shell-refused") &&
-      refusesUnsigned === (round !== "helper-allowed") &&
+      refusesUnsigned === ["shell-refused", "helper-refused"].includes(round) &&
       answer.ms >= delayOf(round)
     );
   };
@@ -185,6 +185,20 @@ function counted(names) {
   return [...times].map(([name, count]) => (count > 1 ? `${String(count)}x ${name}` : name));
 }
 
+/** What was reported: a task that finished asks for a recovery, and confirming it frees nothing. */
+export const showsTheLock = ({ state, answers }) =>
+  state === "recovery-required" && answers[0]?.outcome === "locked";
+
+/** Without the reported lock before the restart, the time after it would answer nothing. */
+function tellShown(facts, report) {
+  const { KEIKO_CHAIN_SHOWN: file } = process.env;
+  if (!file) return;
+  const shown = showsTheLock(facts);
+  report.say(shown ? "shows the reported lock" : "NOT the reported lock");
+  // The driver ends the chain without this file, also when this part broke before it came here.
+  if (shown) writeFileSync(file, "shown");
+}
+
 /** The runs as Keiko's own log has them; a log that is missing must not hide why the part broke. */
 function tellRuns({ stateDir }, report) {
   let lines;
@@ -235,6 +249,7 @@ async function firstPart({ folder, round, saved, report, source }) {
       const { state, stoppedAs, confirmed, reportOffered, changed, kept, answers } = facts;
       report.say("first task:", { state, stoppedAs, confirmed, reportOffered, changed, kept });
       for (const answer of answers) report.say("then", short(answer));
+      tellShown(facts, report);
     });
   } finally {
     tellRuns(context, report);

@@ -117,32 +117,9 @@ function Find-Block([long]$After, [datetime]$Began, [string]$Name, [string]$Sid,
 }
 
 function Set-ReplacedPrograms {
-    # Windows starts the stand-in under its own name, with the refused command line behind these arguments.
+    . (Join-Path $PSScriptRoot 'stand-in.ps1')
     $standIn = Join-Path $nodeRoot 'message-program.exe'
-    Add-Type -OutputAssembly $standIn -OutputType ConsoleApplication -Language CSharp -TypeDefinition @'
-using System; using System.IO; using System.Threading;
-public static class MessageProgram {
-    // Keiko's own copy for project checks has the file name of every Node.js, but a folder of its own.
-    static string Name(string image) {
-        string folder = Path.GetFileName(Path.GetDirectoryName(image) ?? "") ?? "";
-        return (folder.StartsWith("keiko-step-node-") ? "step-" : "") + Path.GetFileName(image);
-    }
-    static void Note(string file, string what, string image) {
-        for (int i = 0; i < 50; i++) {
-            try { File.AppendAllText(file, DateTime.UtcNow.ToString("o") + " " + what + " " + Name(image) + "\r\n"); return; }
-            catch (Exception) { Thread.Sleep(20); }
-        }
-    }
-    public static int Main(string[] a) {
-        int seconds = int.Parse(a[0]);
-        Note(a[1], "started", a[4]);
-        if (a[3] == "tells") Console.Error.WriteLine("This program was blocked by your administrator.");
-        Thread.Sleep(seconds < 0 ? Timeout.Infinite : seconds * 1000);
-        Note(a[1], "ended", a[4]);
-        return int.Parse(a[2]);
-    }
-}
-'@
+    New-StandIn $standIn
     $seconds = @{
         'closed-with-0' = 5; 'closed-with-1' = 5; 'closed-never' = -1; 'ends-at-once' = 0; 'waits-30' = 30; 'waits-120' = 120
         'never-ends' = -1; 'shell-ends' = 0; 'shell-never-ends' = -1; 'runtime' = 0; 'tells-why' = 5
@@ -157,10 +134,10 @@ public static class MessageProgram {
     if ($LASTEXITCODE -ne 0) { throw 'Could not share the list of starts' }
     $isStepNode = $Replaced -like 'step-node*'
     # The proof that the person's own Node.js still works starts the stand-in, which must end for it.
-    Set-StandIn $standIn $(if ($isStepNode) { 0 } else { $seconds }) $attempts $code $says
+    Set-StandIn $replacedImages $standIn $(if ($isStepNode) { 0 } else { $seconds }) $attempts $code $says
     if ($isStepNode) {
         Set-PersonsNode $attempts
-        Set-StandIn $standIn $seconds $attempts $code $says
+        Set-StandIn $replacedImages $standIn $seconds $attempts $code $says
     }
     if ($Replaced -like '*slow-shell') { Set-SlowShell }
 }
@@ -174,14 +151,6 @@ function Set-SlowShell {
     $answer = "$(& (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') -NoProfile -NonInteractive -Command '''{0} {1}'' -f 6, 7')"
     if ($answer -ne '6 7' -or $clock.ElapsedMilliseconds -lt $delayMs) { throw "not measured: the slow Windows PowerShell answered '$answer'" }
     Write-Host "Windows PowerShell answers after $($clock.ElapsedMilliseconds) ms"
-}
-
-function Set-StandIn([string]$Program, [int]$Seconds, [string]$Attempts, [int]$Code, [string]$Says) {
-    foreach ($image in $replacedImages) {
-        # Without -Force, because that would also remove the exempted path below an existing key.
-        if (!(Test-Path -LiteralPath "$imageOptions\$image")) { New-Item -Path "$imageOptions\$image" | Out-Null }
-        Set-ItemProperty -LiteralPath "$imageOptions\$image" -Name Debugger -Value ('"{0}" {1} "{2}" {3} {4}' -f $Program, $Seconds, $Attempts, $Code, $Says)
-    }
 }
 
 function Set-PersonsNode([string]$Attempts) {

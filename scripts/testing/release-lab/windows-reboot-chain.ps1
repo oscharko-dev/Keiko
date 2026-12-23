@@ -7,14 +7,18 @@
 param(
     [ValidateSet('Start', 'Boot', 'Status', 'Log', 'End')][string]$Action = 'Status',
     [string]$User = 'keikotest', [string]$Version = '1.7.2',
-    # In this order. 'shell-refused' also refuses Windows PowerShell to the account; 'slow-3' refuses the
-    # helper and lets every Windows PowerShell of the account start so many seconds later.
+    # A package that is not published: its file on this machine, its SHA-256 and the commit it was built from.
+    [string]$Archive, [string]$Sha256, [string]$BuildCommit,
+    # In this order. 'shell-refused' also refuses Windows PowerShell to the account. 'helper-replaced' starts
+    # another program in the place of the helper; 'slow-3' does so as well and lets every Windows PowerShell
+    # of the account start so many seconds later.
     [string]$Rounds = 'shell-refused,helper-refused,helper-allowed',
     # For `Log`: a file below the results and the part of it that fits into one answer.
     [string]$Name, [int]$Skip = 0, [int]$Take = 60
 )
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'slow-shell.ps1')
+. (Join-Path $PSScriptRoot 'stand-in.ps1')
 # A program installed since the last start is not yet on the path of the service that runs this.
 $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine')
 $chain = Join-Path $env:SystemDrive 'KeikoChain'
@@ -22,6 +26,9 @@ $results = Join-Path $chain 'results'
 $state = Join-Path $chain 'state.json'
 $run = Join-Path $chain 'run.cmd'
 $canary = Join-Path $chain 'canary.exe'
+$helper = 'keiko-runtime-supervisor.exe'
+$attempts = Join-Path $results 'attempts.log'
+$shown = Join-Path $results 'shown.txt'
 $summary = Join-Path $results 'summary.txt'
 $shellFolder = Join-Path $env:ProgramFiles 'KeikoChain'
 $labShell = Join-Path $shellFolder 'lab-shell.exe'
@@ -61,8 +68,10 @@ function Assert-Machine {
     if ("$($signIn.AutoAdminLogon)" -ne '1' -or $signIn.DefaultUserName -ne $User) { throw "Windows does not sign $User in by itself after a start" }
 }
 
+function Test-Rules([string]$Round) { return $Round -in 'shell-refused', 'helper-refused' }
+
 function New-RoundPolicy([string]$Round) {
-    if ($Round -eq 'helper-allowed') { return '<AppLockerPolicy Version="1" />' }
+    if (!(Test-Rules $Round)) { return '<AppLockerPolicy Version="1" />' }
     $path = '<FilePathRule Id="{0}" Name="{1}" Description="" UserOrGroupSid="{2}" Action="{3}"><Conditions><FilePathCondition Path="{4}" /></Conditions></FilePathRule>'
     $signed = '<FilePublisherRule Id="{0}" Name="Signed" Description="" UserOrGroupSid="S-1-1-0" Action="Allow"><Conditions><FilePublisherCondition PublisherName="*" ProductName="*" BinaryName="*"><BinaryVersionRange LowSection="{1}" HighSection="*" /></FilePublisherCondition></Conditions></FilePublisherRule>'
     $rules = @(
@@ -79,20 +88,35 @@ function New-RoundPolicy([string]$Round) {
         '</RuleCollection><RuleCollection Type="Appx" EnforcementMode="Enabled">' + $apps + '</RuleCollection></AppLockerPolicy>'
 }
 
+function Set-ReplacedHelper {
+    Set-StandIn $helper (Join-Path $shellFolder 'message-program.exe') 5 $attempts 0 'quiet'
+    # A program of our own under that name proves that Windows starts the other one.
+    $proof = Join-Path $chain 'proof'
+    New-Item -ItemType Directory -Path $proof -Force | Out-Null
+    Copy-Item -LiteralPath $canary -Destination (Join-Path $proof $helper) -Force
+    Set-Content -LiteralPath $attempts -Value ''
+    & (Join-Path $proof $helper) | Out-Null
+    if (!(Select-String -LiteralPath $attempts -SimpleMatch "started $helper" -Quiet)) { throw 'Windows did not start the other program in the place of the helper' }
+    # That proof is no start by Keiko.
+    Set-Content -LiteralPath $attempts -Value ''
+}
+
 function Set-RoundPolicy([string]$Round) {
     Uninstall-SlowShell
+    Remove-StandIn $helper
+    if ($Round -match '^(slow-|helper-replaced)') { Set-ReplacedHelper }
     if ($Round -match '^slow-(\d+)$') { Install-SlowShell (Join-Path $shellFolder 'slow-shell.exe') $labShell ([int]$Matches[1] * 1000) $User }
     Import-Module AppLocker
     $file = Join-Path $chain 'policy.xml'
     Set-Content -LiteralPath $file -Value (New-RoundPolicy $Round)
     Set-AppLockerPolicy -XmlPolicy $file
     & gpupdate.exe /target:computer /force | Out-Null
-    if ($Round -ne 'helper-allowed') {
+    if (Test-Rules $Round) {
         # Hands the rules to the part of Windows that decides about a start, also after a restart.
         & appidtel.exe start -mionly | Out-Null
         if ((Get-Service AppIDSvc).Status -ne 'Running') { Start-Service AppIDSvc }
     }
-    $wanted = if ($Round -eq 'helper-allowed') { 0 } else { 2 }
+    $wanted = if (Test-Rules $Round) { 2 } else { 0 }
     for ($poll = 0; $poll -lt 60; $poll++) {
         $rules = @(([xml](Get-AppLockerPolicy -Effective -Xml)).AppLockerPolicy.RuleCollection | Where-Object { $_ -and $_.ChildNodes.Count -gt 0 })
         if ($rules.Count -eq $wanted) { return }
@@ -130,17 +154,26 @@ function Wait-Desktop {
     throw "$User was not signed in after this start"
 }
 
+function Test-Expected($Now, [string]$Round, [string]$Part) {
+    # The published 1.7.2 has to show the reported lock there; without it the chain would answer nothing.
+    return !$Now.Archive -and $Now.Version -eq '1.7.2' -and $Round -like 'slow-*' -and $Part -eq 'before'
+}
+
 function Write-Run([string]$Round, [string]$Part) {
     $node = (Get-Command node.exe).Source
     $now = Get-Content -LiteralPath $state -Raw | ConvertFrom-Json
+    $package = if ($now.Archive) { "tarball ""$($now.Archive)"" $($now.Sha256)" } else { "npm $($now.Version)" }
+    $expects = if (Test-Expected $now $Round $Part) { $shown } else { '' }
     $lines = @(
         '@echo off'
+        "set KEIKO_CHAIN_SHOWN=$expects"
+        "set KEIKO_CUSTOMER_BUILD_COMMIT=$($now.BuildCommit)"
         "set KEIKO_CHAIN_ID=$($now.Id)"
         "set KEIKO_CUSTOMER_SHELL=$labShell"
         "set KEIKO_CUSTOMER_PICTURES=$results\pictures"
         "set KEIKO_CHAIN_CANARY=$canary"
         "cd /d ""$chain\checkout"""
-        """$node"" scripts\testing\release-lab\windows-reboot-chain.mjs $Round $Part ""$results"" npm $($now.Version) >> ""$results\$Round-$Part.log"" 2>&1"
+        """$node"" scripts\testing\release-lab\windows-reboot-chain.mjs $Round $Part ""$results"" $package >> ""$results\$Round-$Part.log"" 2>&1"
         "echo ended> ""$results\$Round-$Part.done"""
     )
     [IO.File]::WriteAllText($run, ($lines -join "`r`n") + "`r`n", [Text.Encoding]::ASCII)
@@ -149,7 +182,9 @@ function Write-Run([string]$Round, [string]$Part) {
 function Start-Chain {
     if (Test-Path -LiteralPath $results) { throw "The results of an earlier chain are still in $results" }
     Assert-Machine
-    foreach ($round in $Rounds -split ',') { if ($round -notmatch '^(shell-refused|helper-refused|helper-allowed|slow-\d{1,2})$') { throw "There is no round $round" } }
+    foreach ($round in $Rounds -split ',') { if ($round -notmatch '^(shell-refused|helper-refused|helper-allowed|helper-replaced|slow-\d{1,2})$') { throw "There is no round $round" } }
+    if ($Archive -and $BuildCommit -notmatch '^[a-f0-9]{40}$') { throw 'Name the commit the package was built from' }
+    if ($Archive -and (Get-FileHash -LiteralPath $Archive -Algorithm SHA256).Hash -ne $Sha256) { throw 'The package is not the named one' }
     New-Item -ItemType Directory -Path $results, $shellFolder -Force | Out-Null
     # The account reads the lab and writes only its results.
     $sid = (Get-LocalUser -Name $User).SID.Value
@@ -159,12 +194,14 @@ function Start-Chain {
     if ($LASTEXITCODE -ne 0) { throw 'Could not open the results folder for the account' }
     # Of an earlier chain; one that still runs is the same program.
     Remove-Item -LiteralPath (Join-Path $shellFolder 'slow-shell.exe') -Force -ErrorAction SilentlyContinue
+    $standIn = Join-Path $shellFolder 'message-program.exe'
+    if (!(Test-Path -LiteralPath $standIn)) { New-StandIn $standIn }
     # The lab watches the processes with it, also where the rules refuse Windows PowerShell itself.
     Copy-Item (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') $labShell -Force
     # An unsigned program, which the account may start only in the round without rules.
     Add-Type -TypeDefinition 'public static class ChainCanary { public static int Main() { return 0; } }' -OutputAssembly $canary -OutputType ConsoleApplication -Language CSharp
     $parts = @(foreach ($round in $Rounds -split ',') { "$round before"; "$round after" })
-    @{ Next = 0; Parts = $parts; Version = $Version; Id = (Get-Date -Format 'MMddHHmm') } | ConvertTo-Json | Set-Content -LiteralPath $state
+    @{ Next = 0; Parts = $parts; Version = $Version; Archive = $Archive; Sha256 = $Sha256.ToLowerInvariant(); BuildCommit = $BuildCommit; Id = (Get-Date -Format 'MMddHHmm') } | ConvertTo-Json | Set-Content -LiteralPath $state
     & wevtutil.exe set-log $eventLog /maxsize:67108864
     # A counted sign-in would run out in the middle of the chain.
     Remove-ItemProperty -LiteralPath $winlogon -Name AutoLogonCount -ErrorAction SilentlyContinue
@@ -176,7 +213,12 @@ function Start-Chain {
     & shutdown.exe /r /f /t 30 | Out-Null
 }
 
-function Write-Refused([datetime]$Began) {
+function Write-Refused([datetime]$Began, [string]$Round) {
+    if ($Round -match '^(slow-|helper-replaced)') {
+        $starts = @(Select-String -LiteralPath $attempts -SimpleMatch "started $helper").Count
+        Say "another program ran in the place of the helper: $(if ($starts) { "${starts}x" } else { 'never, so this part measured nothing' })"
+        return
+    }
     # Which programs the rules refused in this part; without any, the round did not measure its state.
     $names = Get-WinEvent -FilterHashtable @{ LogName = $eventLog; Id = 8004; StartTime = $Began } -ErrorAction SilentlyContinue |
         ForEach-Object { ("$(([xml]$_.ToXml()).Event.UserData.RuleAndFileData.FilePath)" -split '\\')[-1] } |
@@ -196,7 +238,7 @@ function Invoke-Part([string]$Round, [string]$Part) {
     $until = (Get-Date).AddMinutes($partMinutes)
     while (!(Test-Path -LiteralPath $done) -and (Get-Date) -lt $until) { Start-Sleep -Seconds 3 }
     if (!(Test-Path -LiteralPath $done)) { Say "$Round $Part did not end within $partMinutes minutes; its task answers $((Get-ScheduledTaskInfo -TaskName $userTask).LastTaskResult)" }
-    Write-Refused $began
+    Write-Refused $began $Round
 }
 
 function Resume-Chain {
@@ -204,9 +246,14 @@ function Resume-Chain {
     $parts = @($now.Parts)
     if ($now.Next -ge $parts.Count) { return }
     $round, $part = $parts[$now.Next] -split ' '
+    Remove-Item -LiteralPath $shown -Force -ErrorAction SilentlyContinue
     # A part that breaks must not keep the later ones from running.
     try { Invoke-Part $round $part } catch { Say "driver broke in $round ${part}: $($_.Exception.Message)" }
     $now.Next += 1
+    if ((Test-Expected $now $round $part) -and !(Test-Path -LiteralPath $shown)) {
+        Say 'the reported lock did not show, so the later parts would answer nothing'
+        $now.Next = $parts.Count
+    }
     $now | ConvertTo-Json | Set-Content -LiteralPath $state
     if ($now.Next -lt $parts.Count) { & shutdown.exe /r /f /t 5 | Out-Null; return }
     Say 'the chain is complete'

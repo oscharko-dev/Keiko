@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { MODEL_FAULTS } from "../lib/customer-shape-litellm-twin.mjs";
 import { startFacts, startsDefect } from "../testing/release-lab/customer-starts.mjs";
+import { showsTheLock } from "../testing/release-lab/windows-reboot-chain.mjs";
 import { parseProcess, programPurpose } from "../testing/release-lab/customer-processes.mjs";
 import {
   lockedBy,
@@ -218,6 +219,16 @@ describe("a run that breaks in the middle", () => {
       "process-list",
     );
     expect(programPurpose("powershell.exe", "powershell -File C:\\a.ps1")).toBeUndefined();
+  });
+
+  it("recognises the reported lock only when a finished task and the next message show it", () => {
+    const state = "recovery-required";
+    expect(showsTheLock({ state, answers: [{ outcome: "locked" }] })).toBe(true);
+    expect(showsTheLock({ state, answers: [{ outcome: "ended" }, { outcome: "locked" }] })).toBe(
+      false,
+    );
+    expect(showsTheLock({ state: "failed", answers: [{ outcome: "locked" }] })).toBe(false);
+    expect(showsTheLock({ state, answers: [] })).toBe(false);
   });
 
   it("judges a start by the first try and names what helped", () => {
