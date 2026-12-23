@@ -324,13 +324,15 @@ export function npmCopiesIn(folder) {
 async function judgeNestedNpm(context, session, guarded) {
   if (!guarded) return [];
   const way = { ...WAYS[0], name: "nested-npm" };
+  const before = activityLogLines(context.stateDir).length;
   const { planned, told } = await runWay(context, session, way, {
     repository: createProject(context, way.name, addNestedNpmProject),
     text: "Run the tests.",
     budgetMs: CHECK_MS,
     plan: () => singleCheckPlan(way.name),
   }).catch((error) => ({ told: withoutPaths(`${error.name} ${error.message.split("\n")[0]}`) }));
-  const defect = singleCheckDefect(planned?.answer);
+  const own = activityLogLines(context.stateDir).slice(before);
+  const defect = singleCheckDefect(planned?.answer) ?? guardDefect(own);
   process.stdout.write(`${way.name}: ${told}, ${defect ?? "as expected"}\n`);
   return defect === undefined ? [] : [`${way.name}-${defect}`];
 }

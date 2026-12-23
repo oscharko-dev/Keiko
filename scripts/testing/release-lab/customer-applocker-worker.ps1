@@ -167,6 +167,19 @@ try {
         $env:KEIKO_CUSTOMER_ANSWER = $config.Answer
         if ($config.Repeats) { $env:KEIKO_CUSTOMER_REPEATS = $config.Repeats }
         if ($config.FolderPauseMs) { $env:KEIKO_CUSTOMER_FOLDER_PAUSE_MS = $config.FolderPauseMs }
+        if ($config.ScriptRules) {
+            # The rule this measurement is about: a launcher of the account's own must not start.
+            $launcher = Join-Path $env:TEMP 'keiko-customer-lab.cmd'
+            Set-Content -LiteralPath $launcher -Value '@echo started' -Encoding ascii
+            for ($attempt = 0; $attempt -lt 60; $attempt++) {
+                $started = "$(& cmd.exe /d /c $launcher 2>$null)" -match 'started'
+                if (!$started) { break }
+                Start-Sleep -Seconds 2
+            }
+            Remove-Item $launcher -Force
+            if ($started) { throw 'not measured: a launcher in the temporary folder could start' }
+            Add-Content -LiteralPath (Join-Path $output "${Case}.log") -Value 'a launcher in the temporary folder was refused' -Encoding utf8
+        }
         if ($config.Answer -eq 'temp-denied') {
             # Programs in the temporary folder may be written and read, but not started. Keiko's supervisor is
             # copied elsewhere; its Node.js for project checks is copied there.

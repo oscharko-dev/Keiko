@@ -58,6 +58,7 @@ if ($Repeats -and $CustomerProfile -ne 'windows-publish') { throw 'Only the publ
 if ($FolderPauseMs -and !$Repeats) { throw 'A busy folder is part of the repeated task' }
 if ($Helper -ne 'blocked' -and !$Cleanup) { throw 'The cases of the gate name their own policy' }
 $eventLog = 'Microsoft-Windows-AppLocker/EXE and DLL'
+$scriptLog = 'Microsoft-Windows-AppLocker/MSI and Script'
 $userName = 'KeikoCustomerLab'
 $imageOptions = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options'
 $interception = "$imageOptions\keiko-runtime-supervisor.exe"
@@ -344,9 +345,11 @@ function Expand-AppLockerLog {
     # Windows keeps about a thousand entries. A case of several minutes writes that many for programs
     # it allowed, and the one entry that proves a refusal is overwritten before anybody reads it.
     $size = 64MB
-    & wevtutil.exe set-log $eventLog "/maxsize:$size"
-    if ($LASTEXITCODE -ne 0 -or (Get-WinEvent -ListLog $eventLog).MaximumSizeInBytes -lt $size) {
-        throw 'not measured: the AppLocker log is too small to keep a refusal'
+    foreach ($log in $eventLog, $scriptLog) {
+        & wevtutil.exe set-log $log "/maxsize:$size"
+        if ($LASTEXITCODE -ne 0 -or (Get-WinEvent -ListLog $log).MaximumSizeInBytes -lt $size) {
+            throw 'not measured: the AppLocker log is too small to keep a refusal'
+        }
     }
 }
 
@@ -380,7 +383,7 @@ function Write-Refusals([datetime]$Began) {
         Write-Host "programs AppLocker refused: $(($names | Group-Object | ForEach-Object { "$($_.Name) x$($_.Count)" }) -join ', ')"
         if (!$ScriptRules) { return }
         # Windows keeps the refused scripts in a log of their own.
-        $scripts = @(Get-WinEvent -FilterHashtable @{ LogName = 'Microsoft-Windows-AppLocker/MSI and Script'; Id = 8007; StartTime = $Began } -ErrorAction SilentlyContinue |
+        $scripts = @(Get-WinEvent -FilterHashtable @{ LogName = $scriptLog; Id = 8007; StartTime = $Began } -ErrorAction SilentlyContinue |
             ForEach-Object { "$(([xml]$_.ToXml()).Event.UserData.RuleAndFileData.FilePath)" -replace '^.*\\', '' })
         Write-Host "scripts AppLocker refused: $(($scripts | Group-Object | ForEach-Object { "$($_.Name) x$($_.Count)" }) -join ', ')"
     } catch { Write-Host "no list of refused programs: $($_.Exception.GetType().Name)" }
@@ -532,9 +535,9 @@ try {
     if ($Archive) { $cases = $cases -replace '^(negative|reference)', 'staged' }
     if ($ordinary) {
         Assert-WithoutPolicy
-        # Otherwise both states would be the same machine, and the first would prove nothing.
         # A person's PC scans every file a program writes and reads, and so the copies Keiko makes.
         Enable-FileScanner
+        # Otherwise both states would be the same machine, and the first would prove nothing.
         $access = (Get-Acl -LiteralPath (Join-Path $env:ProgramFiles 'nodejs')).GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])
         if ($access.IdentityReference.Value -contains 'S-1-15-2-1') { throw 'not measured: the installed Node.js is already shared with the sandbox' }
         if ($ScriptRules) {
