@@ -3260,9 +3260,9 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
   therefore compares the named files with the digests the plugin sent and the old side of every hunk
   with the file on disk; a file that is to be created, or the target of a move, must not exist yet.
   A file that changed or can no longer be read is refused as `file-changed`. A place that is already
-  taken, a change that does not fit its file, a file that is no UTF-8 text and a diff the `patch`
-  tool wrote without its indentation are refused as `nothing-to-review`; the decision line names
-  which it was (`editRefusal`). After the approval the digests are compared again, and
+  taken, a change that does not fit its file, a file that is no UTF-8 text and every change of the
+  `patch` tool, whose diff leaves out the common indentation, are refused as `nothing-to-review`;
+  the decision line names which it was (`editRefusal`). After the approval the digests are compared again, and
   an edit whose file differs is refused as `file-changed` and nothing is written. The mapped profile
   keeps its governed changeset approval unchanged.
 - **A selected private skill reaches every productive dispatch.** The Markdown skill pinned on a

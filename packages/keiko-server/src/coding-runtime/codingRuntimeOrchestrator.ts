@@ -110,12 +110,13 @@ import {
   VERIFICATION_GAP_WORDS,
   type VerificationContinuationSkipReason,
 } from "./codingRuntimeVerificationContinuation.js";
-import type {
-  CodingRuntimeApprovalIssueResult,
-  CodingRuntimeFailureCode,
-  CodingRuntimeHoldResult,
-  CodingRuntimeManager,
-  CodingRuntimeStartupObservation,
+import {
+  MAX_QUEUED_APPROVALS_PER_RUN,
+  type CodingRuntimeApprovalIssueResult,
+  type CodingRuntimeFailureCode,
+  type CodingRuntimeHoldResult,
+  type CodingRuntimeManager,
+  type CodingRuntimeStartupObservation,
 } from "./codingRuntimeManager.js";
 import {
   codingRunExecutes,
@@ -2554,7 +2555,6 @@ export interface CodingRetainedRunRecords {
  * (keiko-contracts GOVERNED_TOOL_HUMAN_DECISION_WAIT_MS, PR #3452).
  */
 export const MAX_APPROVAL_CHALLENGE_TTL_MS = GOVERNED_TOOL_HUMAN_DECISION_WAIT_MS;
-export const MAX_QUEUED_APPROVALS_PER_RUN = 64;
 
 const DIGEST = (value: string): string => createHash("sha256").update(value).digest("hex");
 const GRANT_VISIBLE_STATES: ReadonlySet<CodingWorkbenchRuntimeStateName> = new Set([
@@ -3852,14 +3852,14 @@ export class CodingRuntimeOrchestrator {
     });
   }
 
+  /** Every answered ask ends here, native or governed, so its kept review is released here too. */
   private async resolveRuntimePermission(
     runId: string,
     requestId: string,
     decision: "approved" | "denied",
   ): Promise<boolean> {
-    if (this.deps.permissionPort === undefined) return true;
     try {
-      return await this.deps.permissionPort.resolve({ runId, requestId, decision });
+      return (await this.deps.permissionPort?.resolve({ runId, requestId, decision })) ?? true;
     } catch (error) {
       recordRuntimeLifecycleFailure(
         this.deps.diagnostics,
@@ -3868,6 +3868,8 @@ export class CodingRuntimeOrchestrator {
         error,
       );
       return false;
+    } finally {
+      this.deps.manager.releaseApprovalReview?.(runId, requestId);
     }
   }
 

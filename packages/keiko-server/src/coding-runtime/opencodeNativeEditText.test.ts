@@ -14,10 +14,10 @@ function hunksOf(before: string, after: string): string {
   return before === after ? "" : patch.slice(patch.indexOf("\n@@ ") + 1);
 }
 
-function shown(text: string, created = false): { readonly text: string; readonly masked: boolean } {
+function shown(text: string): { readonly text: string; readonly masked: boolean } {
   const hunks = parseNativeEditHunks(text);
   if (hunks === undefined) throw new TypeError("expected readable hunks");
-  return projectNativeEditHunks(hunks, { created });
+  return projectNativeEditHunks(hunks);
 }
 
 /** One hunk that only adds these lines. */
@@ -189,6 +189,9 @@ describe("characters nobody can see", () => {
     ["a variation selector on a digit that is no keycap", "1\ufe0f0", "1‹U+FE0F›0"],
     ["a no-break space", "a\u00a0b", "a‹U+00A0›b"],
     ["a thin and an empty braille space", "\u2009\u2800", "‹U+2009›‹U+2800›"],
+    ["an ogham and a narrow space", "\u1680\u202f\u205f", "‹U+1680›‹U+202F›‹U+205F›"],
+    ["an ideographic space", "a\u3000b", "a‹U+3000›b"],
+    ["a hieroglyph joiner", "\u{13430}", "‹U+13430›"],
   ])("writes out %s", (_name, text, expected) => {
     expect(visibleFormatChars(text)).toBe(expected);
   });
@@ -215,8 +218,17 @@ describe("characters nobody can see", () => {
     expect(text).toContain(" a\r\n");
   });
 
+  it.each([
+    ["an empty file", ""],
+    ["one line without its end", "#!/bin/sh"],
+  ])("writes out the first Windows line endings of %s", (_name, before) => {
+    expect(shown(hunksOf(before, "#!/bin/sh\r\nrun\r\n")).text).toContain(
+      "+#!/bin/sh‹U+000D›\n+run‹U+000D›\n",
+    );
+  });
+
   it("writes out every carriage return of a new file, whose endings nobody knows yet", () => {
-    expect(shown("@@ -0,0 +1,2 @@\n+a\r\n+b\r\n", true).text).toBe(
+    expect(shown("@@ -0,0 +1,2 @@\n+a\r\n+b\r\n").text).toBe(
       "@@ -0,0 +1,2 @@\n+a‹U+000D›\n+b‹U+000D›\n",
     );
   });

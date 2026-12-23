@@ -1,7 +1,10 @@
+import { join } from "node:path";
+
 import { describe, expect, it } from "vitest";
 import { validateCodingWorkbenchRuntimeApprovalReviewChannelPayload } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-approval-review";
 import { GOVERNED_PATCH_MAX_BYTES } from "@oscharko-dev/keiko-contracts/runtime/tools";
 
+import { producedPatch } from "../test-support/native-edit-producer.js";
 import {
   openCodeNativeEditReview,
   parseNativeEditChanges,
@@ -135,6 +138,22 @@ describe("openCodeNativeEditReview", () => {
   it("writes out a space at the edge of a file name, which makes it another file", () => {
     expect(review([change({ file: "src/a.ts " })]).changes[0]?.path).toBe("src/a.ts‹U+0020›");
     expect(review([change({ file: " src/a.ts" })]).changes[0]?.path).toBe("‹U+0020›src/a.ts");
+    // The other protections of a name still apply to it.
+    expect(review([change({ file: "src/\u202Ea.ts " })]).changes[0]?.path).toBe(
+      "src/‹U+202E›a.ts‹U+0020›",
+    );
+    expect(review([change({ file: join(ROOT, "src/a.ts ") })]).changes[0]?.path).toBe(
+      "src/a.ts‹U+0020›",
+    );
+  });
+
+  it("does not mistake a file name with a line break for a moved file", () => {
+    const file = "src/a\nb.ts";
+    const [shown] = review([
+      change({ file, patch: producedPatch(file, "one\n", "two\n") }),
+    ]).changes;
+    expect(shown?.path).toContain("‹U+000A›");
+    expect(shown?.previousPath).toBeUndefined();
   });
 
   it("removes a credential, says so and keeps every line", () => {

@@ -50,7 +50,7 @@ import {
   type CodingRuntimeSnapshotStore,
 } from "./codingRuntimeSnapshotStore.js";
 import { noteWindowsStartCheckUnanswered } from "./windowsProgramProbe.js";
-import type { CodingRuntimeManager } from "./codingRuntimeManager.js";
+import { MAX_QUEUED_APPROVALS_PER_RUN, type CodingRuntimeManager } from "./codingRuntimeManager.js";
 import type { CodingRuntimeEventHubInput } from "./codingRuntimeEventHub.js";
 import { reconcileInterruptedWindowsRoot } from "./windowsRuntimeReconciliation.js";
 import type { CodingRuntimeQuestionPort } from "./codingRuntimeQuestionPort.js";
@@ -70,7 +70,6 @@ import {
 import {
   createCodingRuntimeOrchestrator,
   MAX_APPROVAL_CHALLENGE_TTL_MS,
-  MAX_QUEUED_APPROVALS_PER_RUN,
   type CodingRuntimeDescriptionSupport,
   type CodingRuntimeIssueIntake,
   type CodingRuntimeOrchestrator,
@@ -765,6 +764,7 @@ function fixtureFrom({
       expiresAtMs: 1,
     })),
     declineApproval: vi.fn<NonNullable<CodingRuntimeManager["declineApproval"]>>(() => true),
+    releaseApprovalReview: vi.fn<NonNullable<CodingRuntimeManager["releaseApprovalReview"]>>(),
     pause: vi.fn<CodingRuntimeManager["pause"]>(() => ({ ok: true, paused: true })),
     resume: vi.fn<CodingRuntimeManager["resume"]>(() => ({ ok: true, paused: false })),
     reconcile: vi.fn<CodingRuntimeManager["reconcile"]>(() =>
@@ -4509,6 +4509,11 @@ describe("CodingRuntimeOrchestrator", () => {
       decision: "denied",
     });
     expect(f.manager.declineApproval).not.toHaveBeenCalled();
+    // Both answers give the room of the shown change back, or later edits lose theirs.
+    expect(f.manager.releaseApprovalReview.mock.calls).toEqual([
+      ["run-1", "permission-91"],
+      ["run-1", "permission-92"],
+    ]);
     expect(f.orchestrator.getSnapshot("run-1")?.state).toBe("running");
     expect(linesWithOp(captured, "coding-runtime.event.dropped")).toEqual([]);
     expect(

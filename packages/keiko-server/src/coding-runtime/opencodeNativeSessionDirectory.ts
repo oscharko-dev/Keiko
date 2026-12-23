@@ -61,11 +61,15 @@ function slashes(path: string): string {
   return path.split(sep).join("/");
 }
 
-/** A directory the filesystem cannot answer for keeps its name; the policy then judges the file. */
+/**
+ * A directory the filesystem cannot answer for keeps its name: the policy resolves the files below
+ * it again and refuses them as `path-unresolvable` on its own decision line.
+ */
 function physicalOrGiven(path: string): string {
   try {
     return physicalOrAncestor(resolve(path)) ?? resolve(path);
-  } catch {
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === undefined) throw error;
     return resolve(path);
   }
 }

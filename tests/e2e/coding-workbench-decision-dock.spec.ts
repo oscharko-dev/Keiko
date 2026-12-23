@@ -264,6 +264,34 @@ test("a native edit shows its whole change, also large, and is approved once @sm
   await expect.poll(() => fixture.approvalDecisionCount()).toBe(1);
 });
 
+// A name without a place to break used to push the words and the counts out of the card.
+test("a long file name leaves the kind of change and the counts in sight @smoke", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const fixture = await installLiveCodingWorkbenchRuntime(page, {
+    initialState: "awaiting-approval",
+    nativeEdit: [
+      {
+        path: "src/app/components/desktop/widgets/settings/ApplicationSettingsConfirmationDialog.ts",
+        status: "deleted",
+        patch: "@@ -1,1 +0,0 @@\n-export {};\n",
+      },
+    ],
+  });
+  await fixture.open();
+  const change = fixture.workbench.getByRole("region", { name: "The change Keiko would write" });
+  await change.scrollIntoViewIfNeeded();
+  const card = await change.boundingBox();
+  for (const text of [/^will be deleted$/u, /^[-−]1$/u]) {
+    const box = await change.getByText(text).first().boundingBox();
+    expect(box, String(text)).not.toBeNull();
+    expect((box?.x ?? 0) + (box?.width ?? 0), String(text)).toBeLessThanOrEqual(
+      (card?.x ?? 0) + (card?.width ?? 0),
+    );
+  }
+});
+
 // One question with one choice is answered by its options themselves: they are the list that scrolls,
 // and the row below them, which only rejects the question, is not pinned over them.
 for (const { width, height } of WINDOWS) {

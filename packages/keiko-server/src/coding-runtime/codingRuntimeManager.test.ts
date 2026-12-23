@@ -7926,11 +7926,9 @@ it("shows a native edit with the change it would write and keeps the change off 
     resources: ["src/a.ts"],
   });
   // An answered ask gives its room back, and so does one nobody answered in time.
-  manager.declineApproval({
-    runId: "run-1991",
-    requestId: "permission-1",
-    actionKind: "file-edit",
-  });
+  manager.releaseApprovalReview("run-9999", "permission-1");
+  expect(withChange(["permission-1"])).toHaveLength(1);
+  manager.releaseApprovalReview("run-1991", "permission-1");
   expect(manager.pendingApprovalReview("run-1991", "permission-1")).toBeUndefined();
   askLarge("permission-8");
   expect(withChange(["permission-8"])).toEqual(["permission-8"]);

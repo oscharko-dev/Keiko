@@ -1,4 +1,5 @@
-import { mkdirSync, mkdtempSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { mkdirSync, mkdtempSync, rmSync, truncateSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -165,6 +166,18 @@ describe("an edit ask that arrives", () => {
       });
     },
   );
+
+  it("is refused when its file is too large to be compared", async () => {
+    const size = 64 * 1024 * 1024 + 1;
+    const ask = producedEditAsk(root, [{ file: "a.ts", after: "x\n" }]);
+    truncateSync(join(root, "a.ts"), size);
+    const zeros = Buffer.alloc(size);
+    zeros.write("one\ntwo\n");
+    const digest = createHash("sha256").update(zeros).digest("hex");
+    expect(
+      await verifyNativeEditArrival({ ...ask, base: [{ file: "a.ts", digest }] }, root, log),
+    ).toEqual({ ok: false, reason: "unreadable" });
+  });
 
   it("is refused when the producer says that its lines lost their indentation", async () => {
     const ask = producedEditAsk(root, [{ file: "a.ts", after: "x\n" }]);

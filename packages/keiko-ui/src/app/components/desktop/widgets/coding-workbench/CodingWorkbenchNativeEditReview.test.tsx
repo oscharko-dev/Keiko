@@ -2,7 +2,7 @@ import { cleanup, render, screen, waitFor, within } from "@testing-library/react
 import userEvent from "@testing-library/user-event";
 import { axe } from "jest-axe";
 import type { ReactElement } from "react";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { CodingWorkbenchNativeActionChange } from "@oscharko-dev/keiko-contracts";
 
 import {
@@ -12,6 +12,7 @@ import {
 } from "./CodingWorkbenchNativeActionReview";
 import { CodingWorkbenchLineCommentProvider } from "./codingWorkbenchLineComment";
 import { CodingWorkbenchOpenFileProvider } from "./codingWorkbenchOpenFile";
+import { resetClientDiagnosticWriter, setClientDiagnosticWriter } from "@/lib/client-diagnostics";
 import { WorkbenchSlotProvider } from "@/lib/workbench-slot";
 import { translateCodingWorkbench, type CodingWorkbenchTranslate } from "./coding-workbench-i18n";
 
@@ -34,6 +35,8 @@ function view(
 }
 
 describe("CodingWorkbenchNativeEditReview", () => {
+  afterEach(resetClientDiagnosticWriter);
+
   it("shows the lines that go and come, in a focusable region", async () => {
     const { container } = view([MODIFIED]);
     const region = screen.getByRole("region", { name: "The change Keiko would write" });
@@ -63,6 +66,16 @@ describe("CodingWorkbenchNativeEditReview", () => {
     expect(screen.getByRole("region", { name: "The change Keiko would write" })).toHaveTextContent(
       "src/old.ts",
     );
+  });
+
+  it("reports a change so large that it is paged under its own surface, without its text", () => {
+    const writer = vi.fn();
+    setClientDiagnosticWriter(writer);
+    const rows = Array.from({ length: 2_500 }, (_, row) => `+secret_${String(row)}\n`).join("");
+    view([{ path: "src/big.ts", status: "added", patch: `@@ -0,0 +1,2500 @@\n${rows}` }]);
+    const reports = JSON.stringify(writer.mock.calls);
+    expect(reports).toContain('"interaction":"diff-windowed","surface":"approval-diff"');
+    expect(reports).not.toMatch(/secret_|big\.ts/u);
   });
 
   it("names hidden passwords and keys only when something is hidden", () => {

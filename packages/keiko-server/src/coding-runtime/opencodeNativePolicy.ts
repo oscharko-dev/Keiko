@@ -1169,18 +1169,21 @@ function unshownEdit({
       ? "not-showable"
       : undefined;
   if (request.patchBytes !== undefined) return "not-showable";
-  const named = request.resources.map((name) => lstatIfPresent(resolve(workspaceRoot, name)));
-  if (named.every((stat) => stat?.isDirectory() === true)) return undefined;
-  return named.every((stat) => stat?.isFile() === true) ? "no-change" : "no-file";
+  const named = request.resources.map((name) => resolve(workspaceRoot, name));
+  if (named.every((path) => lstatIfPresent(path)?.isDirectory() === true)) return undefined;
+  // A file tool writes through a link, so an edit of a linked file fails for its text as well.
+  return named.every((path) => statSync(path, { throwIfNoEntry: false })?.isFile() === true)
+    ? "no-change"
+    : "no-file";
 }
 
 const UNSHOWN_EDIT_MESSAGES = {
   "no-change":
     "Keiko refused this action: the edit does not apply to the current file, so there is no change to review. Read the file again, repeat the edit with text that occurs exactly once, or set replaceAll.",
   "no-file":
-    "Keiko refused this action: there is no file or folder at this path to change or delete, or it is a link. Check the path and try again.",
+    "Keiko refused this action: there is no file to change and no folder to delete at this path (a link to a folder is not one). Check the path and try again.",
   "not-showable":
-    "Keiko refused this action: the change is too large or has too many files to be shown to the person who approves it. Split it into several smaller edits and try again.",
+    "Keiko refused this action: the change is too large, has too many files or cannot be read line by line, so it cannot be shown to the person who approves it. Split it into several smaller edits and try again.",
 } as const;
 
 /** Every reason an edit is not put to a person, or no longer counts after the answer. */

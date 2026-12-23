@@ -1171,10 +1171,10 @@ could no longer be read: found before the question (then nobody was asked, and n
 `coding-runtime.approval.decided` line follows for its `requestId`) or after the approval. The edit
 was refused and nothing was written. `nothing-to-review` also covers an edit that was never asked
 because its change could not be shown whole and true. `editRefusal` names the reason of both:
-`changed`; `no-change` (the edit does not apply), `no-file` (nothing at the path, or a link),
-`not-showable` (too large or too many files), `occupied` (a new or moved file would replace one that
-exists), `unfaithful` (the shown lines are not the file's), `unreadable` (no UTF-8 text, larger than
-64 MiB or not readable), `reindented` (the diff of the `patch` tool lost its indentation) or
+`changed`; `no-change` (the edit does not apply), `no-file` (no file and no folder at the path),
+`not-showable` (too large, too many files or no readable diff), `occupied` (a new or moved file would replace one that
+exists), `unfaithful` (the shown lines are not the file's), `unreadable` (no UTF-8 text, or larger than
+64 MiB), `reindented` (any change of the `patch` tool, whose diff leaves out the indentation) or
 `byte-order-mark` (the content adds one that no shown line contains). The change itself is shown on
 the approval review only and never reaches the line, which keeps `patchBytes` and counts.
 A read or list of an accepted external reference that the same call's approved
@@ -1479,7 +1479,8 @@ bridge registration
 (`bridge-registration-refused` with the closed `refusal` `root-boundary` or `lease`, under the
 refused request's correlation and the run as parent; #4117) and a diff that switched to the
 windowed review (`diff-windowed` with the closed `surface` `changeset-review`, `run-changes`,
-`answer-diff` or `tool-diff` (a file-change tool call's diff in the run timeline), and `fileCount`, `totalLineCount`, `totalByteCount`; once per diff, not per page turn;
+`answer-diff`, `tool-diff` (a file-change tool call's diff in the run timeline) or `approval-diff`
+(the change on a decision card), and `fileCount`, `totalLineCount`, `totalByteCount`; once per diff, not per page turn;
 never a path or diff text; #4108). An unpaired window names the missing pairing once, in the
 run status sentence, and holds its secondary notices until it is paired; each hold is recorded as
 `notice-held` with the closed `notice` (`task-session`, `skills`, `mcp`, `activity`, `questions`,

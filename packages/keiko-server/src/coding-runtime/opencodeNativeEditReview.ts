@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { isAbsolute, relative, resolve, sep } from "node:path";
 
 import type { CodingWorkbenchNativeActionChange } from "@oscharko-dev/keiko-contracts";
 import {
@@ -15,7 +16,6 @@ import {
   visibleFormatChars,
   type NativeEditHunk,
 } from "./opencodeNativeEditText.js";
-import { workspaceRelative } from "./opencodeNativePaths.js";
 
 /**
  * The exact change behind a native edit ask. OpenCode computes the result of an `edit`, `write` or
@@ -159,10 +159,8 @@ function projectedChange(
 ): CodingWorkbenchNativeActionChange {
   const path = displayPath(change.file, workspaceRoot);
   const source = previous === undefined ? path : displayPath(previous, workspaceRoot);
-  const created = change.status === "added";
   const { text, masked } = projectNativeEditHunks(
-    created && change.byteOrderMark === true ? withByteOrderMark(hunks) : hunks,
-    { created },
+    change.status === "added" && change.byteOrderMark === true ? withByteOrderMark(hunks) : hunks,
   );
   return {
     path,
@@ -206,6 +204,8 @@ export function nativeEditFacts(change: OpenCodeNativeEditChange): NativeEditFac
 }
 
 function headerSource(head: string, file: string): string | undefined {
+  // A name may hold a line break itself, so it is looked for as a whole before a line is read.
+  if (head.includes(`--- ${file}\n`) || head.includes(`--- ${file}\t`)) return undefined;
   const header = /^--- (.+)$/mu.exec(head)?.[1];
   return header === undefined || namesFile(header, file) ? undefined : header.split("\t")[0];
 }
@@ -220,10 +220,14 @@ function namesFile(header: string, file: string): boolean {
   );
 }
 
-/** The name relative to the workspace; a space at its edge belongs to it and is written out. */
+/** The name relative to the workspace; a space at its edge or a line break in it is written out. */
 function displayPath(path: string, workspaceRoot: string): string {
-  if (path !== path.trim())
-    return path.replaceAll(/^\s+|\s+$/gu, (edge) => Array.from(edge, codePoint).join(""));
-  const relative = workspaceRelative(path, workspaceRoot);
-  return visibleFormatChars(relative === undefined || relative === "" ? path : relative);
+  const inside = isAbsolute(path) ? relative(resolve(workspaceRoot), path) : path;
+  const name = inside === "" || inside === ".." || inside.startsWith(`..${sep}`) ? path : inside;
+  return visibleFormatChars(
+    name
+      .split(sep)
+      .join("/")
+      .replaceAll(/^\s+|\s+$|\p{Cc}/gu, (hidden) => Array.from(hidden, codePoint).join("")),
+  );
 }

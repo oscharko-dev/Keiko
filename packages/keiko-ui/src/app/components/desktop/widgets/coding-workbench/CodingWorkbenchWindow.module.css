@@ -1432,6 +1432,16 @@ output.helpText {
   padding: 0;
 }
 
+/* A long path takes a second line, so the kind of change and the counts stay in sight. */
+.cmp-approval-edit-files :global(.rv-file) {
+  flex-wrap: wrap;
+}
+
+.cmp-approval-edit-files :global(.rv-path) {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
 /* The words line up with the file names and code of the shared diff rows (12px). */
 .cmp-approval-edit-files :global(.rv-empty-p) {
   padding-inline: 12px;

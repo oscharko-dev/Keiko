@@ -477,7 +477,7 @@ describe("native policy asks", () => {
       expect(blind(undefined)).toMatchObject({
         effect: "deny",
         reason: "nothing-to-review",
-        message: expect.stringContaining("no file or folder at this path") as string,
+        message: expect.stringContaining("no file to change") as string,
       });
       expect(blind(9 * 1_048_576)).toMatchObject({
         effect: "deny",
@@ -513,6 +513,8 @@ describe("an edit ask that names no change", () => {
     expect(ask("worktree", "a.ts")).toMatchObject({ effect: "deny" });
     expect(ask("missing")).toMatchObject({ editRefusal: "no-file" });
     expect(ask("linked")).toMatchObject({ editRefusal: "no-file" });
+    plantSymlinkOrSkip(context, join(root, "a.ts"), join(root, "linked.ts"), "file");
+    expect(ask("linked.ts")).toMatchObject({ editRefusal: "no-change" });
   });
 });
 

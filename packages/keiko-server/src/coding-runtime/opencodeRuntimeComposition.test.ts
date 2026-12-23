@@ -6369,6 +6369,56 @@ describe("native policy asks on the tool bridge (#3897 review)", () => {
     },
   );
 
+  it.each([
+    ["no-change", "reviewed.md", undefined, "does not apply"],
+    ["no-file", "missing.md", undefined, "no file to change"],
+    ["not-showable", "reviewed.md", "@@ no line numbers @@\n", "cannot be read line by line"],
+  ] as const)(
+    "refuses an edit without a readable change as %s, says why and logs it body-free",
+    async (editRefusal, file, patch, words) => {
+      const runtimeEvents: CodingWorkbenchRuntimeEvent[] = [];
+      const activityLog = createBufferedServerLogSink();
+      const fixture = await startBridgeFixture(facadeWith(admitWith(CHARGED)), undefined, {
+        mode: "governed-assist",
+        runtimeEvents,
+        activityLog,
+      });
+      const workspaceRoot = fixture.preparation.env.KEIKO_CODING_WORKSPACE_ROOT ?? "";
+      writeFileSync(join(workspaceRoot, "reviewed.md"), "one\n");
+      try {
+        const ask = JSON.parse(
+          nativeAsk("ses_tool", "edit", { messageID: "msg_1", id: "call_1" }),
+        ) as Record<string, unknown>;
+        const change =
+          patch === undefined
+            ? {}
+            : {
+                changes: [{ file, status: "modified", patch }],
+                patchBytes: Buffer.byteLength(patch, "utf8"),
+              };
+        const response = await fixture.runtime.toolBridge.handle({
+          method: "POST",
+          headers: new Headers(authorized),
+          body: JSON.stringify({ ...ask, resources: [file], ...change }),
+        });
+        expect(JSON.parse(response.body)).toMatchObject({
+          effect: "deny",
+          message: expect.stringContaining(words) as string,
+        });
+        expect(runtimeEvents.some((event) => event.kind === "permission-requested")).toBe(false);
+        expect(
+          activityLog.events.find((event) => event.op === "coding-runtime.native-policy.decided"),
+        ).toMatchObject({
+          correlationId: FIXTURE_RUN_ID,
+          extra: { outcome: "nothing-to-review", editRefusal },
+        });
+        expect(JSON.stringify(activityLog.events)).not.toContain(file);
+      } finally {
+        await fixture.stop();
+      }
+    },
+  );
+
   // #4271 A2: the human may take minutes; a link swapped in meanwhile must not ride the approval.
   it("re-checks the paths after the human approved, so a link swapped in while waiting is refused", async (testContext) => {
     const runtimeEvents: CodingWorkbenchRuntimeEvent[] = [];

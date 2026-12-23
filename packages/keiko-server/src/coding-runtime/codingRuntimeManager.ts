@@ -684,6 +684,11 @@ export interface CodingRuntimeManager {
    * was one of the active run's server-raised proposals and its decline was recorded.
    */
   declineApproval?(request: CodingRuntimeApprovalDeclineRequest): boolean;
+  /**
+   * Drops the review kept for an ask that was answered, whichever way and by whom: the change it
+   * shows takes the room of the next one. An ask nobody answers drops with its expiry.
+   */
+  releaseApprovalReview?(runId: string, requestId: string): void;
   pause(runId: string): CodingRuntimePauseResult;
   resume(runId: string, requestedMode?: CodingWorkbenchMode): CodingRuntimePauseResult;
   /**
@@ -1303,7 +1308,6 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
       return { ok: false, failureCode: "approval-activation-failed", retryable: false };
     }
     rememberIssuedTaskApproval(active, binding, issued.approval.approvalId);
-    active.pendingApprovalReviews.delete(request.requestId);
     return {
       ok: true,
       approval: issued.approval,
@@ -1347,7 +1351,6 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
     const settle =
       request.cause === "queue-full" ? approvals?.refuseProposal : approvals?.declineProposal;
     if (this.active?.context.runId !== request.runId) return false;
-    this.active.pendingApprovalReviews.delete(request.requestId);
     if (!isOwnedGitApproval(request)) {
       // The runtime is told "no" by the permission port; the bridge only has to let the ask go.
       approvals?.forgetPermission?.(request.runId, request.requestId);
@@ -1356,6 +1359,10 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
     if (settle === undefined) return false;
     settle(request.runId, request.requestId);
     return true;
+  }
+
+  public releaseApprovalReview(runId: string, requestId: string): void {
+    if (this.active?.context.runId === runId) this.active.pendingApprovalReviews.delete(requestId);
   }
 
   public pendingApprovalReview(
@@ -4130,8 +4137,10 @@ function unavailableRuntimeActionEvent(
   return undefined;
 }
 
-/** The most asks whose review facts a run keeps; the runtime's own pending-ask bound. */
-const MAX_PENDING_APPROVAL_REVIEWS = 64;
+/** The most asks that queue behind the shown one; the ask past it is refused as a denial. */
+export const MAX_QUEUED_APPROVALS_PER_RUN = 64;
+/** The most asks whose review facts a run keeps: every queued one, the shown one and a new one. */
+const MAX_PENDING_APPROVAL_REVIEWS = MAX_QUEUED_APPROVALS_PER_RUN + 2;
 /** The most change text those reviews keep together: asks wait in parallel, but not at full size. */
 const MAX_PENDING_APPROVAL_REVIEW_CHARS = 4 * GOVERNED_PATCH_MAX_BYTES;
 

@@ -6227,9 +6227,9 @@ const NATIVE_EDIT_REFUSALS: Readonly<Record<OpenCodeNativeEditMismatch, string>>
   unfaithful:
     "Keiko refused this action: the change it describes does not match the current file line by line, so nobody can review it. Read the file again and use the edit tool.",
   unreadable:
-    "Keiko refused this action: the file is not UTF-8 text, is larger than 64 MiB or cannot be read, so its change cannot be shown to the person as it is and an edit could damage it. Tell the person, and change it only with a command that keeps its encoding.",
+    "Keiko refused this action: the file is not UTF-8 text or is larger than 64 MiB, so its change cannot be shown to the person as it is. Tell the person, and change it only with a command that keeps the rest of the file as it is.",
   reindented:
-    "Keiko refused this action: the patch tool describes its change without the original indentation, so the person would not see exactly what is written. Use the edit or write tool.",
+    "Keiko refused this action: the patch tool describes its change without the common indentation, so the person would not see exactly what is written. Use the edit or write tool, and a command to move or delete a file.",
   "byte-order-mark":
     "Keiko refused this action: the content begins with a byte order mark (U+FEFF) that the shown change does not contain. Repeat the write without it; a file that has one keeps it.",
 };

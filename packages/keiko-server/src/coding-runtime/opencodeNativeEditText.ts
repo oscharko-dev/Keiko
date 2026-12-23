@@ -87,14 +87,13 @@ function parseLine(row: string): NativeEditLine | undefined {
 }
 
 /** The shown text of the hunks, and whether a credential in it was masked. */
-export function projectNativeEditHunks(
-  hunks: readonly NativeEditHunk[],
-  { created }: { readonly created: boolean },
-): { readonly text: string; readonly masked: boolean } {
+export function projectNativeEditHunks(hunks: readonly NativeEditHunk[]): {
+  readonly text: string;
+  readonly masked: boolean;
+} {
   const lines = hunks.flatMap((hunk) => hunk.lines);
   const contents = maskedContents(lines);
-  // A new file has no line endings yet, so the ones it would get are news as well.
-  const everyReturn = created || hasMixedLineEndings(lines);
+  const everyReturn = !keepsWindowsLineEndings(lines);
   const text = lines.map(({ sign }, index) => {
     const lineEnd = lines[index + 1]?.sign !== "\\";
     const shown = visibleLine(contents[index] ?? "", lineEnd && !everyReturn);
@@ -233,11 +232,10 @@ function codeIn(hidden: string): string {
 // ─── Characters nobody can see ──────────────────────────────────────────────────────────────────
 
 /**
- * Characters no font draws, and spaces that look like the ordinary one but are another character to
- * a program, beyond the ones `stripUnsafeFormatChars` already knows.
+ * Characters no font draws (ignorable ones, every format character, the empty braille cell), and
+ * every space except the ordinary one, which a program tells apart and a person does not.
  */
-const UNSEEN =
-  /[\p{Default_Ignorable_Code_Point}\uFFF9-\uFFFB\u{E0000}-\u{E0FFF}\u00A0\u1680\u2000-\u200A\u202F\u205F\u2800]/u;
+const UNSEEN = /[\p{Default_Ignorable_Code_Point}\p{Cf}\u2800]|(?! )\p{Zs}/u;
 const EMOJI_FORM = "\uFE0F";
 const KEYCAP = "\u20E3";
 
@@ -277,10 +275,15 @@ function visibleLine(content: string, plainReturn: boolean): string {
     : visibleFormatChars(content);
 }
 
-function hasMixedLineEndings(lines: readonly NativeEditLine[]): boolean {
+/**
+ * Every shown line ends the Windows way, and the file already had such a line: a new file, an empty
+ * one or a single line without its end has no line ending yet, so the one it would get is news.
+ */
+function keepsWindowsLineEndings(lines: readonly NativeEditLine[]): boolean {
   const ended = lines.filter(
     ({ sign }, index) => sign !== "@" && sign !== "\\" && lines[index + 1]?.sign !== "\\",
   );
-  const windows = ended.filter((line) => line.content.endsWith("\r")).length;
-  return windows > 0 && windows < ended.length;
+  return (
+    ended.some(({ sign }) => sign !== "+") && ended.every(({ content }) => content.endsWith("\r"))
+  );
 }
