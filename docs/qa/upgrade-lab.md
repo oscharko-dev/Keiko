@@ -129,8 +129,12 @@ package file counts as the same only at the same path: its label holds a digest 
 | 1    | an item was lost: `losses` lists version, scenario, check and part                                                                                                                                                                                             |
 | 2    | the lab failed (install, start, pairing, stop, seed, negative control missing or skipped, unreadable check, real folder touched, a Keiko server or lab service still running after the run, unknown version range, unsupported target): the run does not count |
 
+A usage error or an output folder the lab refuses also ends with exit 2, before the lab writes any
+`result.json`: the error goes to the console only.
+
 For a person, and never in the result: `<out>/bench-error.log` (the error of a failed run),
-`<out>/sandboxes/<scenario>/logs/` (the server log, `verify-<start>.log` with every read or use that
+`<out>/sandboxes/<version>-clean/logs/` (clean, second start and every damage case) and
+`<out>/sandboxes/<version>-unclean/logs/` (the server log, `verify-<start>.log` with every read or use that
 threw and every lost check, `verify-<start>-<check>.png`, the page when a check was lost, and
 `failure.png`, the page when a step failed) and the sandboxes themselves.
 

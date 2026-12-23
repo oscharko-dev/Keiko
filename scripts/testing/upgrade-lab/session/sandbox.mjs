@@ -1,4 +1,4 @@
-// Upgrade lab (#4956), shared session helpers: one sandbox per scenario. Everything a Keiko run
+// Upgrade lab (#4956), shared session helpers: one sandbox per seeded data folder. Everything a Keiko run
 // reads or writes lives below the sandbox root: the home folder (HOME, USERPROFILE, APPDATA,
 // LOCALAPPDATA, XDG_*), Keiko's state folder inside that home, the start folder, the browser
 // profile and the process log. Nothing in this folder knows about upgrades, so the clock bench

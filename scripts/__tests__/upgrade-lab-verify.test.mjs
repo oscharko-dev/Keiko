@@ -15,7 +15,7 @@ import {
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { STORE_DAMAGE } from "../testing/upgrade-lab/adapters/store-damage.mjs";
 import {
@@ -34,6 +34,7 @@ import {
   seededNames,
   writeFixtures,
 } from "../testing/upgrade-lab/seed.mjs";
+import { settles } from "../testing/upgrade-lab/adapters/workspace-ui.mjs";
 import { createSandbox } from "../testing/upgrade-lab/session/sandbox.mjs";
 import { judge, recordDigest, verifyThroughUi } from "../testing/upgrade-lab/verify.mjs";
 
@@ -375,6 +376,47 @@ describe("seed", () => {
     stored = "24";
     reads = 0;
     await expect(seed()).rejects.toMatchObject({ reason: "seed" });
+  });
+
+  it("waits for the stored theme after the reload, and fails a seed whose theme never comes back", async () => {
+    const reads = [];
+    // Before the reload Settings shows light; right after it the page paints dark first.
+    const sequence = (after) => async () => {
+      reads.push(reads.length);
+      if (reads.length === 1) return { theme: "light", grid: "32" };
+      return { theme: after(reads.length), grid: "32" };
+    };
+    const seed = (readBrowserSettings, page) =>
+      seedThroughUi({
+        page,
+        adapter: {
+          ui: new Proxy(
+            { readBrowserSettings, settles },
+            { get: (target, name) => target[name] ?? (async () => undefined) },
+          ),
+          missing: { chat: "x", repository: "x", "knowledge-pod": "x" },
+        },
+        mockBaseUrl: "",
+        fixtures: {},
+      });
+    const waits = [];
+    await seed(
+      sequence((count) => (count === 2 ? "dark" : "light")),
+      { waitForTimeout: async (ms) => waits.push(ms) },
+    );
+    expect(waits.length).toBeGreaterThan(0);
+    reads.length = 0;
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      await expect(
+        seed(
+          sequence(() => "dark"),
+          { waitForTimeout: async (ms) => vi.setSystemTime(Date.now() + ms) },
+        ),
+      ).rejects.toMatchObject({ reason: "seed" });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("reads the expected record of every applicable item", async () => {

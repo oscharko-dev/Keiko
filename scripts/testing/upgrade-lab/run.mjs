@@ -9,6 +9,7 @@
 import { appendFileSync, writeFileSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
 import { inspect } from "node:util";
+import { clearTimeout as clearTimer, setTimeout as setTimer } from "node:timers";
 import { setTimeout as delay } from "node:timers/promises";
 import { URL, fileURLToPath, pathToFileURL } from "node:url";
 import { isMainModule } from "../../lib/is-main-module.mjs";
@@ -210,11 +211,26 @@ function writeResult(out, { checks, body, failure }) {
   });
 }
 
+const SERVICE_STOP_MS = 30_000;
+
+/** `action()`'s promise, or a rejection once `ms` passed; leaves no timer behind. */
+async function bounded(action, ms) {
+  let timer;
+  const timeout = new Promise((_resolve, reject) => {
+    timer = setTimer(() => reject(new Error(`no answer within ${String(ms)} ms`)), ms);
+  });
+  try {
+    return await Promise.race([Promise.resolve().then(action), timeout]);
+  } finally {
+    clearTimer(timer);
+  }
+}
+
 /**
  * Stops the services and kills any Keiko server still running. A server the scenarios did not stop
  * means a stop failed somewhere: it is killed, written to `bench-error.log` and fails the run.
  */
-async function stopEverything(services, out) {
+async function stopEverything(services, out, stopMs) {
   running.services = undefined;
   const left = killLiveServers();
   const problems = [];
@@ -222,10 +238,12 @@ async function stopEverything(services, out) {
     ["model mock", () => services.mock?.stop()],
     ["proxy", () => services.proxy?.close()],
   ]) {
-    // Each service is stopped even when the one before failed; a failed stop is written down.
-    await Promise.resolve() // NOSONAR typescript:S9382 -- one service after the other
-      .then(stop)
-      .catch((error) => problems.push(`${what} did not stop: ${inspect(error, { depth: 4 })}`));
+    // Each service is stopped even when the one before failed, and within a bound; a failed or
+    // hanging stop is written down.
+    await bounded(stop, stopMs).catch((error) =>
+      // NOSONAR typescript:S9382 -- one service after the other
+      problems.push(`${what} did not stop: ${inspect(error, { depth: 4 })}`),
+    );
   }
   if (left > 0) problems.unshift(`${String(left)} Keiko server(s) still ran after the run; killed`);
   if (problems.length === 0) return undefined;
@@ -240,7 +258,10 @@ async function stopEverything(services, out) {
 }
 
 /** The whole run; returns the exit code. A person's error text goes to `bench-error.log`, not into the result. */
-export async function main(argv, { log = (line) => process.stdout.write(`${line}\n`) } = {}) {
+export async function main(
+  argv,
+  { log = (line) => process.stdout.write(`${line}\n`), serviceStopMs = SERVICE_STOP_MS } = {},
+) {
   const startedAt = Date.now();
   const options = parseArgs(argv);
   const segment = deniedOutputSegment(options.out, await deniedPatterns());
@@ -268,7 +289,9 @@ export async function main(argv, { log = (line) => process.stdout.write(`${line}
     failure = error;
     writeFileSync(join(out, "bench-error.log"), `${inspect(error, { depth: 6 })}\n`);
   } finally {
-    failure ??= await stopEverything(services, out);
+    // Always stop: `failure ??= await …` would skip the stops after a failed run.
+    const stopFailure = await stopEverything(services, out, serviceStopMs);
+    failure ??= stopFailure;
   }
   const realAfter = listingDigest(realFolders);
   const body = resultBody({ ...run, options, realBefore, realAfter, services, startedAt });

@@ -216,9 +216,11 @@ export async function reloadWorkspace(page) {
 }
 
 export async function readBrowserSettings(page) {
+  // The page applies its stored theme in an effect after the first paint: the theme is read once
+  // the Settings window stands, not at once.
+  const slider = await gridSlider(page);
   const theme =
     (await rail(page).getByRole("button", { name: "Dark mode" }).count()) > 0 ? "light" : "dark";
-  const slider = await gridSlider(page);
   const grid = await slider.inputValue();
   await closeAllWindows(page);
   return { theme, grid };

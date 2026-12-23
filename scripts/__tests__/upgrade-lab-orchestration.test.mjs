@@ -20,7 +20,10 @@ const fakes = vi.hoisted(() => ({
 }));
 
 vi.mock("../testing/upgrade-lab/session/keiko-process.mjs", () => ({
-  killLiveServers: () => fakes.leftServers,
+  killLiveServers: () => {
+    fakes.killCalls += 1;
+    return fakes.leftServers;
+  },
   startKeiko: async ({ artifact, port }) => {
     fakes.started.push(`${artifact.productVersion}@${String(port)}`);
     return {
@@ -120,7 +123,19 @@ vi.mock("../testing/upgrade-lab/session/model-mock.mjs", () => ({
     baseUrl: "http://127.0.0.1:1/v1",
     readinessRequests: () => 0,
     stop: async () => {
+      fakes.mockStops += 1;
+      if (fakes.mockStopHangs) await new Promise(() => undefined);
       if (fakes.mockStopError !== undefined) throw fakes.mockStopError;
+    },
+  }),
+}));
+
+vi.mock("../testing/upgrade-lab/session/deny-proxy.mjs", () => ({
+  startDenyProxy: async () => ({
+    url: "http://127.0.0.1:9",
+    attempts: () => 0,
+    close: async () => {
+      fakes.proxyCloses += 1;
     },
   }),
 }));
@@ -154,6 +169,10 @@ beforeEach(() => {
     screenshotError: undefined,
     runError: undefined,
     leftServers: 0,
+    killCalls: 0,
+    mockStops: 0,
+    mockStopHangs: false,
+    proxyCloses: 0,
     mockStopError: undefined,
     beforeSeed: undefined,
     realDigests: [],
@@ -378,7 +397,7 @@ describe("main", () => {
   });
 
   it("still writes the result when a lab service does not stop, and names that", async () => {
-    fakes.mockStopError = new Error("mock hung");
+    fakes.mockStopError = new Error("mock refused to stop");
     const out = join(tempRoot(), "out");
     expect(
       await main(["--from", "1.6.0", "--to", "checkout", "--out", out], { log: () => undefined }),
@@ -387,6 +406,33 @@ describe("main", () => {
       reason: "service-stop",
     });
     expect(readFileSync(join(out, "bench-error.log"), "utf8")).toContain("model mock did not stop");
+    // The proxy is still closed after the mock's stop failed.
+    expect(fakes.proxyCloses).toBe(1);
+  });
+
+  it("bounds a service stop that never answers, and still writes the result", async () => {
+    fakes.mockStopHangs = true;
+    const out = join(tempRoot(), "out");
+    expect(
+      await main(["--from", "1.6.0", "--to", "checkout", "--out", out], {
+        log: () => undefined,
+        serviceStopMs: 20,
+      }),
+    ).toBe(2);
+    expect(JSON.parse(readFileSync(join(out, "result.json"), "utf8")).benchFailure).toEqual({
+      reason: "service-stop",
+    });
+    expect(readFileSync(join(out, "bench-error.log"), "utf8")).toContain("no answer within 20 ms");
+    expect(fakes.proxyCloses).toBe(1);
+  });
+
+  it("stops every service and kills leftover servers also after a failed run", async () => {
+    fakes.runError = new Error("window did not open");
+    const out = join(tempRoot(), "out");
+    expect(
+      await main(["--from", "1.6.0", "--to", "checkout", "--out", out], { log: () => undefined }),
+    ).toBe(2);
+    expect([fakes.killCalls, fakes.mockStops, fakes.proxyCloses]).toEqual([1, 1, 1]);
   });
 
   it("kills a server still running after the run and fails the run with process-left", async () => {
