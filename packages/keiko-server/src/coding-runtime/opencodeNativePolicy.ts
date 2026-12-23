@@ -470,10 +470,10 @@ export function openCodeNativeVerificationScope(command: string, windows = false
 const NARROWABLE_CALLS: readonly RegExp[] = [
   /^(?:node --test|npx (?:vitest run|jest|mocha|playwright test))(?= )/u,
   /^(?:python3? -m )?pytest(?= )/u,
-  /^npm (?:test|run test(?::[A-Za-z0-9_-]+)?)(?= -- )/u,
+  /^npm (?:test|run test(?::[\w-]+)?)(?= -- )/u,
 ];
 const CI_PREFIX = /^CI=(?:1|true) /u;
-const FILE_NAMES = /^(?: (?:\.\/)?[A-Za-z0-9_][A-Za-z0-9_./-]*)+$/u;
+const FILE_NAMES = /^(?: (?:\.\/)?\w[\w./-]*)+$/u;
 
 // The call a line starts with, when everything after it only names files.
 function narrowedCall(line: string): string | undefined {
