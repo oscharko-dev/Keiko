@@ -417,6 +417,15 @@ function stoppable() {
   };
 }
 
+/** About 1 GB, and packed in the published commits. An unsigned run keeps it to be compared. */
+function removeUploads(folder) {
+  try {
+    rmSync(join(folder, "artifacts"), { recursive: true, force: true });
+  } catch (error) {
+    console.warn(`The uploads were not removed: ${error.message.split("\n")[0]}`);
+  }
+}
+
 /** Signals arrive between two steps of this process, so it has to let them in. */
 const letSignalsIn = () => new Promise((resolve) => setImmediate(resolve));
 
@@ -444,8 +453,7 @@ async function proveAll(cwd, values, { program, work, beatMs }) {
     requireGoingOn();
     if (sign) {
       publishProofs(cwd, statements, { tree, key, at });
-      // About 1 GB, and packed in the published commits. An unsigned run keeps it to be compared.
-      rmSync(join(folder, "artifacts"), { recursive: true, force: true });
+      removeUploads(folder);
     }
     return { out, tree, ...answer };
   } finally {

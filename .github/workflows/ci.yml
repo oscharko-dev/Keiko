@@ -885,6 +885,9 @@ jobs:
       proofs: ${{ steps.verify.outputs.proofs }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        # Like the step below: no answer is "no proof", never a red run.
+        continue-on-error: true
+        timeout-minutes: 3
         with:
           persist-credentials: false
           ref: ${{ github.sha }}
@@ -895,7 +898,7 @@ jobs:
         # A helper that cannot answer means "no proof", never a red run: the evidence of a run that is
         # not green as a whole cannot be reused after the merge (ADR-0178 D2).
         continue-on-error: true
-        timeout-minutes: 43
+        timeout-minutes: 41
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           TEST_PACKAGES: ${{ needs.change-scope.outputs.test-packages }}
@@ -964,7 +967,10 @@ jobs:
         if: ${{ env.MAC_PROOF != '' && steps.mac-proof.outputs.restored != 'true' }}
         run: |
           for attempt in 1 2 3; do
-            git fetch --quiet --unshallow --tags origin "+refs/heads/*:refs/remotes/origin/*" && exit 0
+            # An attempt may bring the history and then fail; a complete repository refuses --unshallow.
+            depth=""
+            if [ "$(git rev-parse --is-shallow-repository)" = true ]; then depth=--unshallow; fi
+            git fetch --quiet $depth --tags origin "+refs/heads/*:refs/remotes/origin/*" && exit 0
             sleep "$((attempt * 10))"
           done
           exit 1
@@ -1119,7 +1125,10 @@ jobs:
         if: ${{ env.MAC_PROOF != '' && steps.mac-proof.outputs.restored != 'true' }}
         run: |
           for attempt in 1 2 3; do
-            git fetch --quiet --unshallow --tags origin "+refs/heads/*:refs/remotes/origin/*" && exit 0
+            # An attempt may bring the history and then fail; a complete repository refuses --unshallow.
+            depth=""
+            if [ "$(git rev-parse --is-shallow-repository)" = true ]; then depth=--unshallow; fi
+            git fetch --quiet $depth --tags origin "+refs/heads/*:refs/remotes/origin/*" && exit 0
             sleep "$((attempt * 10))"
           done
           exit 1
@@ -1233,7 +1242,10 @@ jobs:
         if: ${{ env.MAC_PROOF != '' && steps.mac-proof.outputs.restored != 'true' }}
         run: |
           for attempt in 1 2 3; do
-            git fetch --quiet --unshallow --tags origin "+refs/heads/*:refs/remotes/origin/*" && exit 0
+            # An attempt may bring the history and then fail; a complete repository refuses --unshallow.
+            depth=""
+            if [ "$(git rev-parse --is-shallow-repository)" = true ]; then depth=--unshallow; fi
+            git fetch --quiet $depth --tags origin "+refs/heads/*:refs/remotes/origin/*" && exit 0
             sleep "$((attempt * 10))"
           done
           exit 1

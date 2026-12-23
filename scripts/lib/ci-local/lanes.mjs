@@ -17,7 +17,7 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
-  statSync,
+  lstatSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -170,13 +170,21 @@ function agentSpec(job, contexts, paths, machine, tools) {
   };
 }
 
-function readResult(path, code) {
-  if (code !== 0 || statSync(path, { throwIfNoEntry: false }) === undefined) {
+const ANSWERS = ["result", "outputs", "openOutputs", "steps", "memory", "cpuSeconds", "crashed"];
+
+/**
+ * The container wrote this file, and `docker cp` keeps links: only a regular file is read, and of it
+ * only the answers, so a job cannot say which job it was or which file holds its log.
+ */
+export function readResult(path, code) {
+  if (code !== 0 || lstatSync(path, { throwIfNoEntry: false })?.isFile() !== true) {
     // The agent writes its result last and then ends normally, also for a failed job. Otherwise the
     // job crashed, ran out of memory or was killed, and a file it left says nothing.
     return { result: "failure", outputs: {}, steps: [], crashed: `ended with exit code ${code}` };
   }
-  return JSON.parse(readFileSync(path, "utf8"));
+  const written = JSON.parse(readFileSync(path, "utf8"));
+  const answers = ANSWERS.filter((name) => written?.[name] !== undefined);
+  return Object.fromEntries(answers.map((name) => [name, written[name]]));
 }
 
 async function closeLog(log) {

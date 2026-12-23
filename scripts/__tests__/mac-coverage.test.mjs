@@ -623,9 +623,11 @@ const wait = () => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 
 if (plan.beats) for (let turn = 0; turn < 500 && refs() === seen[0]; turn += 1) wait();
 seen.push(refs());
 if (plan.hang) {
+  const told = new Promise((resolve) => process.on("SIGTERM", resolve));
   writeFileSync(plan.hang, "started");
-  setInterval(() => undefined, 1000);
-  await new Promise(() => undefined);
+  const alive = setInterval(() => undefined, 1000);
+  await told;
+  clearInterval(alive);
 }
 const uploads = join(run, "artifacts", "ci.yml");
 mkdirSync(uploads, { recursive: true });
@@ -781,6 +783,7 @@ posix("a run on the Mac", () => {
   it("publishes nothing once it is told to stop, and ends its claim", async () => {
     const pr = pullRequest();
     const started = join(root, "started");
+    // The stand-in ends itself green when it is told to stop, so only the runner's guard is left.
     const running = run(signing(pr), { hang: started });
     while (!existsSync(started)) await delay(20);
     // As the terminal would, but to this program's own handlers only.
@@ -848,13 +851,13 @@ posix("a run on the Mac", () => {
     const pr = pullRequest();
     const day = (age) => new Date(Date.now() - age * 24 * HOUR).toISOString().slice(0, 10);
     const filesOf = (age) => `refs/mac-coverage-files/${day(age).replaceAll("-", "")}/tree/check`;
-    const kept = [coverageRef("0".repeat(40), FIRST), filesOf(1)];
+    const kept = [coverageRef("0".repeat(40), FIRST), filesOf(2)];
     const stored = storeCommit(work, { x: "x" }, "old");
-    pushRefs(work, Object.fromEntries([...kept, filesOf(4)].map((ref) => [ref, stored])));
+    pushRefs(work, Object.fromEntries([...kept, filesOf(3)].map((ref) => [ref, stored])));
     expect((await run(signing(pr))).code).toBe(0);
     const own = [FIRST, SECOND].map((id) => `refs/mac-coverage-files/${TODAY}/${pr.tree}/${id}`);
     expect(refs()).toEqual(expect.arrayContaining([...kept, ...own]));
-    expect(refs()).not.toContain(filesOf(4));
+    expect(refs()).not.toContain(filesOf(3));
   });
 
   it("claims and publishes nothing with --no-sign, also for a head no branch carries", async () => {
@@ -1106,6 +1109,71 @@ describe("the registered coverage jobs", () => {
     expect(run).toContain('git show "FETCH_HEAD:scripts/$file"');
     expect(run).not.toMatch(/node scripts\//u);
     expect(job["timeout-minutes"]).toBeGreaterThan(40);
+  });
+
+  it("ask for each job's own proof, restore it under that name and measure without one", () => {
+    const shard = "matrix.shard";
+    for (const [id, proofKey, checkId] of [
+      [
+        "coverage-packages",
+        `[format('linux-coverage-packages-{0}', ${shard})]`,
+        "linux-coverage-packages-$SHARD",
+      ],
+      ["coverage-ui", "['linux-coverage-ui']", "linux-coverage-ui"],
+      [
+        "coverage-scripts",
+        `[format('linux-coverage-scripts-{0}', ${shard})]`,
+        "linux-coverage-scripts-$SHARD",
+      ],
+    ]) {
+      const job = workflow.jobs[id];
+      expect(job.needs).toEqual(["change-scope", "verified-tree", "mac-coverage"]);
+      expect(job.env.MAC_PROOF).toBe(
+        `\${{ needs.mac-coverage.result == 'success' && fromJSON(needs.mac-coverage.outputs.proofs || '{}')${proofKey} || '' }}`,
+      );
+      const [checkout] = job.steps;
+      expect(checkout.with["fetch-depth"]).toBe("${{ env.MAC_PROOF != '' && 1 || 0 }}");
+      const restoreAt = job.steps.findIndex((step) => step.id === "mac-proof");
+      const [restore, fetch] = job.steps.slice(restoreAt, restoreAt + 2);
+      expect(restore.if).toBe("${{ env.MAC_PROOF != '' }}");
+      expect(restore["continue-on-error"]).toBe(true);
+      expect(restore["timeout-minutes"]).toBe(5);
+      expect(restore.run).toBe(
+        `node scripts/restore-mac-coverage.mjs --check "${checkId}" --proof "$MAC_PROOF"`,
+      );
+      expect(fetch.if).toBe(
+        "${{ env.MAC_PROOF != '' && steps.mac-proof.outputs.restored != 'true' }}",
+      );
+      expect(fetch.run).toContain("for attempt in 1 2 3; do");
+      expect(fetch.run).toContain("--is-shallow-repository");
+      expect(fetch.run).toContain("exit 1");
+    }
+  });
+
+  it("are waited for by a job that cannot turn the run red", () => {
+    const job = workflow.jobs["mac-coverage"];
+    expect(job.needs).toEqual(["change-scope", "verified-tree"]);
+    for (const step of job.steps) {
+      expect(step["continue-on-error"]).toBe(true);
+      expect(step["timeout-minutes"]).toBeLessThan(job["timeout-minutes"]);
+    }
+    expect(job.if).toBe(
+      "${{ github.event_name == 'pull_request' && github.event.pull_request.state == 'open' && github.event.pull_request.head.repo.full_name == github.repository && github.base_ref == 'dev' && vars.KEIKO_MAC_COVERAGE == 'on' && needs.change-scope.outputs.hotfix-lane != 'true' && !startsWith(github.head_ref, 'release/') && !startsWith(github.head_ref, 'hotfix/') && !startsWith(github.head_ref, 'dependabot/') }}",
+    );
+    expect(job.steps.at(-1).env).toEqual({
+      BASE_SHA: "${{ github.event.pull_request.base.sha }}",
+      TEST_PACKAGES: "${{ needs.change-scope.outputs.test-packages }}",
+      TEST_UI: "${{ needs.change-scope.outputs.test-ui }}",
+      TEST_COMPLEMENT: "${{ needs.verified-tree.outputs.coverage-complement }}",
+    });
+    // The job copies these two files and no other, so they import nothing else.
+    for (const name of ["verify-mac-coverage", "verify-mac-proof"]) {
+      const source = readFileSync(join(ROOT, `scripts/${name}.mjs`), "utf8");
+      const imported = [...source.matchAll(/\bfrom\s+"([^"]+)"/gu)].map(([, from]) => from);
+      for (const from of imported) {
+        expect(from === "./verify-mac-proof.mjs" || from.startsWith("node:"), from).toBe(true);
+      }
+    }
   });
 
   it("are answered by nobody while their calibration is pending", () => {

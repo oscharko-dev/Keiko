@@ -94,8 +94,11 @@ function readTimings(path) {
   return existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : {};
 }
 
-function workflowFiles(reader) {
-  const names = reader.list(".github/workflows").filter((name) => /\.ya?ml$/u.test(name));
+/** The workflow files of the candidate, or the one `--workflow` names: no other is even parsed. */
+function workflowFiles(reader, only) {
+  const names = reader
+    .list(".github/workflows")
+    .filter((name) => /\.ya?ml$/u.test(name) && (only === undefined || name === only));
   return Object.fromEntries(names.map((name) => [name, reader.read(`.github/workflows/${name}`)]));
 }
 
@@ -117,8 +120,7 @@ function describeCandidate(options, repository, directory) {
   });
   const reader = candidateReader(origin, identity.candidate);
   const change = { action: "synchronize", baseRef: BASE_REF, paths: identity.paths };
-  const wanted = ({ file }) => options.workflow === undefined || file === options.workflow;
-  const workflows = triggeredWorkflows(workflowFiles(reader), change).filter(wanted);
+  const workflows = triggeredWorkflows(workflowFiles(reader, options.workflow), change);
   return { origin, identity, github, reader, workflows };
 }
 

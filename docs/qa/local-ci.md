@@ -310,16 +310,24 @@ The command names the run's folder. The comparison is equal only when in all nin
 shards the same tests ran with the same outcome and both sides hold the UI job's coverage. That job
 uploads no list of its tests: compare their number in the two logs. The control adds one failing test to
 each of the three suites; exit 0 means that each made its job red and was named. Then record the
-compared tree as `calibration.tree` in the `coverage.history` of [`mac-proof.json`](mac-proof.json),
-register the public key in `signers` and set `KEIKO_MAC_COVERAGE` to `on`; `off` stops it for new runs.
+compared tree as `calibration.tree` in the `coverage.history` of [`mac-proof.json`](mac-proof.json). A
+public key goes into `signers` only once the secure-read check and the coverage jobs are both calibrated,
+because both accept the same keys. Then set `KEIKO_MAC_COVERAGE` to `on`; `off` stops it for new runs.
 
 What stays open:
 
 - The Mac's containers are arm64, GitHub's runners x64. A test that fails only on x64 is seen when a job
   measures on GitHub: in every release pull request except a hotfix, which runs no coverage job. The
-  `dev` run after the merge reuses the pull request's uploads (ADR-0178) and does not see it.
+  `dev` run after the merge reuses the pull request's uploads (ADR-0178) and, while they still exist,
+  does not see it.
 - The step results and files are written inside the containers, where the change's code has `sudo`. A
   head's own code can forge them, so only a head that the coordinator or the pull request's thread named
   is measured there.
-- The containers of all runs share one npm cache volume. npm checks its contents against the lockfile.
+- The containers of all runs share one cache volume for npm and USearch. npm checks its contents against
+  the lockfile, USearch against a pinned digest.
+- The coverage jobs prepare Keiko's sandbox, so their containers have `sudo` and run without Docker's
+  system-call and `/proc` restrictions. Code with those rights may reach Docker's virtual machine, which
+  on a Mac shares the home folders by default, and the signing key lies on that Mac. Check what Docker
+  shares and keep the key outside of it, before the first signed run. Containers can also reach services
+  the Mac offers.
 - Nothing compares Mac and GitHub regularly after the switch-on.

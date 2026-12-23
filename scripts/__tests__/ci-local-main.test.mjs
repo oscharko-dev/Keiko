@@ -9,6 +9,7 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -173,6 +174,55 @@ describe.skipIf(process.platform === "win32")("npm run ci:local", () => {
     expect(unit).toMatchObject({ outputs: {}, log: expect.stringMatching(/-unit\.log$/u) });
     expect(existsSync(join(root, "work", kept, unit.log))).toBe(true);
     expect(record.image).toMatch(/^keiko-ci-deps:/u);
+  });
+
+  it("starts no hook of a checkout it reads, wherever the hooks path points", async () => {
+    const directory = join(root, "repository");
+    const git = gitIn(directory);
+    const marker = join(root, "hook-ran");
+    mkdirSync(join(directory, ".githooks"));
+    const hook = join(directory, ".githooks", "post-index-change");
+    writeFileSync(hook, `#!/bin/sh\ntouch '${marker}'\n`);
+    chmodSync(hook, 0o755);
+    git("add", ".");
+    git("commit", "--quiet", "-m", "hooks");
+    git("config", "core.hooksPath", ".githooks");
+    // A newer time makes `git status` write the index again, which is what calls the hook.
+    utimesSync(join(directory, "package.json"), new Date(), new Date(Date.now() + 60_000));
+    expect(await runMain("--list")).toBe(0);
+    expect(existsSync(marker)).toBe(false);
+  });
+
+  it("runs nothing on this machine itself and reads no other workflow when told so", async () => {
+    const directory = join(root, "repository");
+    const git = gitIn(directory);
+    const workflows = join(directory, ".github", "workflows");
+    const mac = `on: { pull_request: {} }
+jobs:
+  mac: { name: On the Mac, runs-on: macos-latest, steps: [{ run: "true" }] }
+`;
+    writeFileSync(
+      join(workflows, "ci.yml"),
+      `${WORKFLOW}  mac: { name: Mac smoke, runs-on: macos-latest, steps: [{ run: "true" }] }\n`,
+    );
+    writeFileSync(join(workflows, "other.yml"), mac);
+    writeFileSync(join(workflows, "broken.yml"), "on: [");
+    git("add", ".");
+    git("commit", "--quiet", "-m", "workflows");
+    const host = { platform: process.platform, arch: process.arch };
+    Object.defineProperty(process, "platform", { value: "darwin" });
+    Object.defineProperty(process, "arch", { value: "arm64" });
+    try {
+      expect(await runMain("--containers-only", "--workflow", "ci.yml", "--list")).toBe(0);
+    } finally {
+      for (const [name, value] of Object.entries(host)) {
+        Object.defineProperty(process, name, { value });
+      }
+    }
+    expect(written).toContain("Mac smoke");
+    expect(written).toContain("not here");
+    expect(written).not.toContain("On the Mac");
+    expect(written).not.toMatch(/^macos\s/mu);
   });
 
   it("does not start next to another run", async () => {

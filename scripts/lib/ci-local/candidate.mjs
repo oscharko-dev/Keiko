@@ -33,8 +33,11 @@ function gitEnvironment(executable) {
 export function gitIn(cwd) {
   const executable = resolveHostExecutable("git");
   const env = gitEnvironment(executable);
+  // These commands also run inside checkouts of the branch. A relative `core.hooksPath` points into
+  // the checkout, so no hook and no file monitor may start: the branch's code runs only in the jobs.
+  const quiet = ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false"];
   return (...args) =>
-    execFileSync(executable, args, {
+    execFileSync(executable, [...quiet, ...args], {
       cwd,
       encoding: "utf8",
       env,

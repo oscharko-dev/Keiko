@@ -22,7 +22,7 @@ import { finished } from "node:stream/promises";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { UnavailableHereError } from "../lib/ci-local/expressions.mjs";
-import { LinuxLane, MacLane } from "../lib/ci-local/lanes.mjs";
+import { LinuxLane, MacLane, readResult } from "../lib/ci-local/lanes.mjs";
 import { approvedRelease, nodeRelease } from "../lib/ci-local/node-release.mjs";
 import { resolveHostExecutable } from "../lib/host-executable.mjs";
 
@@ -647,5 +647,25 @@ describe.skipIf(process.platform === "win32")("the Node.js release", () => {
   it("is the one this repository approves for Apple silicon", () => {
     expect(approvedRelease().url).toMatch(/\/node-v26\.\d+\.\d+-darwin-arm64\.tar\.gz$/u);
     expect(approvedRelease().sha256).toMatch(/^[0-9a-f]{64}$/u);
+  });
+});
+
+describe("the answer of a job's container", () => {
+  it("is read only from a regular file, and only its answers", () => {
+    const folder = mkdtempSync(join(tmpdir(), "ci-local-result-"));
+    try {
+      const real = join(folder, "real.json");
+      writeFileSync(
+        real,
+        JSON.stringify({ result: "success", steps: [], key: "ci.yml/x", log: "/etc" }),
+      );
+      expect(readResult(real, 0)).toEqual({ result: "success", steps: [] });
+      symlinkSync(real, join(folder, "link.json"));
+      expect(readResult(join(folder, "link.json"), 0)).toMatchObject({ result: "failure" });
+      expect(readResult(folder, 0)).toMatchObject({ result: "failure" });
+      expect(readResult(real, 1)).toMatchObject({ result: "failure" });
+    } finally {
+      rmSync(folder, { recursive: true, force: true });
+    }
   });
 });
