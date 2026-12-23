@@ -1,0 +1,285 @@
+// Document corpus lab (#4836): the command line, its result files and exit codes, without network.
+import { createHash } from "node:crypto";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+
+import { afterAll, describe, expect, it } from "vitest";
+
+import {
+  commandCompare,
+  commandDownload,
+  commandRun,
+  main,
+  parseArgs,
+  productBuilt,
+} from "../testing/document-corpus-lab/cli.mjs";
+import {
+  fileNameFor,
+  MIN_ENTRIES,
+  REQUIRED_PROPERTIES,
+} from "../testing/document-corpus-lab/corpus.mjs";
+import { buildDocx, buildTextPdf } from "../testing/document-corpus-lab/test-documents.mjs";
+
+const roots = [];
+
+function freshDir() {
+  const root = mkdtempSync(join(tmpdir(), "document-corpus-lab-cli-"));
+  roots.push(root);
+  return root;
+}
+
+afterAll(() => {
+  for (const root of roots) rmSync(root, { recursive: true, force: true });
+});
+
+/** A valid list of generated documents, with their bytes by digest. */
+function generatedList(dir) {
+  const bytesByDigest = new Map();
+  const documents = Array.from({ length: MIN_ENTRIES }, (_value, index) => {
+    const isWord = index === 1;
+    const bytes = isWord
+      ? buildDocx([`word ${String(index)}`])
+      : buildTextPdf([`page ${String(index)}`]);
+    const sha256 = createHash("sha256").update(bytes).digest("hex");
+    bytesByDigest.set(sha256, bytes);
+    return {
+      id: `gen-${String(index).padStart(2, "0")}`,
+      url: `https://example.test/gen-${String(index)}.${isWord ? "docx" : "pdf"}`,
+      sha256,
+      sizeBytes: bytes.length,
+      licence: "generated in the test",
+      termsUrl: "https://example.test/terms",
+      properties: [REQUIRED_PROPERTIES[index % REQUIRED_PROPERTIES.length]],
+      expected: { outcome: "indexed" },
+      rationale: "generated text document",
+      verifiedBy: "built in code",
+    };
+  });
+  const corpusPath = join(dir, "corpus.json");
+  writeFileSync(corpusPath, JSON.stringify({ schemaVersion: 1, documents }));
+  return { corpusPath, documents, bytesByDigest };
+}
+
+function fetchFrom(documents, bytesByDigest, missing = new Set()) {
+  return async (url) => {
+    const entry = documents.find((item) => item.url === String(url));
+    if (entry === undefined || missing.has(entry.id))
+      return new globalThis.Response(null, { status: 404 });
+    return new globalThis.Response(bytesByDigest.get(entry.sha256), { status: 200 });
+  };
+}
+
+function okSpawn(documents) {
+  const names = Object.fromEntries(
+    documents.map((entry) => [fileNameFor(entry), { outcome: "indexed" }]),
+  );
+  const single = (spec) => {
+    const listed = Object.keys(names).filter((name) => existsSync(join(spec.docsDir, name)));
+    const damaged = spec.docsDir.includes("negative-control");
+    const documentsOut = Object.fromEntries(
+      listed.map((name) => [
+        name,
+        damaged
+          ? { outcome: "failed", cause: "DISCOVERY_FAILED:MALFORMED_INPUT", messageSha256: "m" }
+          : { outcome: "indexed" },
+      ]),
+    );
+    return {
+      status: "completed",
+      durationMs: 1,
+      peakRssBytes: 1,
+      result: {
+        job: { status: "succeeded", lastErrorCode: null },
+        counts: { chunkCount: 1, vectorCount: 1, documentCount: listed.length },
+        notRunning: true,
+        escaped: null,
+        documents: documentsOut,
+      },
+    };
+  };
+  const cancelResume = () => ({
+    status: "completed",
+    durationMs: 1,
+    peakRssBytes: 1,
+    result: {
+      cancelled: {
+        job: {
+          status: "cancelled",
+          processedDocuments: 3,
+          failedDocuments: 0,
+          skippedDocuments: 0,
+        },
+        notRunning: true,
+        escaped: null,
+      },
+      resumed: { job: { status: "succeeded" }, notRunning: true, escaped: null },
+      documents: names,
+      counts: { chunkCount: 1, vectorCount: 1, documentCount: documents.length },
+    },
+  });
+  return async (spec) => (spec.mode === "cancel-resume" ? cancelResume() : single(spec));
+}
+
+describe("document corpus lab: command line", () => {
+  it("parses the three commands and refuses everything else", () => {
+    expect(parseArgs(["run", "--keep-stores", "--lab-dir", "x"])).toMatchObject({
+      command: "run",
+      keepStores: true,
+    });
+    expect(parseArgs(["compare", "a.json", "b.json"]).files).toEqual(["a.json", "b.json"]);
+    expect(parseArgs(["fly"]).error).toContain("command must be");
+    expect(parseArgs(["run", "--fast"]).error).toBe("unknown option --fast");
+    expect(parseArgs(["compare", "a.json"]).error).toBe("compare needs two result files");
+    expect(parseArgs(["download", "extra"]).error).toBe("unexpected argument extra");
+  });
+
+  it("downloads a list into the cache and reports a missing address with exit code 1", async () => {
+    const dir = freshDir();
+    const { corpusPath, documents, bytesByDigest } = generatedList(dir);
+    const lines = [];
+    const labDir = join(dir, "lab");
+    expect(
+      await commandDownload({
+        labDir,
+        corpusPath,
+        fetchImpl: fetchFrom(documents, bytesByDigest),
+        log: (line) => lines.push(line),
+      }),
+    ).toBe(0);
+    expect(readdirSync(join(labDir, "cache"))).toHaveLength(MIN_ENTRIES);
+    expect(lines.at(-1)).toBe(
+      `PASS download: ${String(MIN_ENTRIES)} of ${String(MIN_ENTRIES)} documents verified in the cache`,
+    );
+    const report = JSON.parse(readFileSync(join(labDir, "download-report.json"), "utf8"));
+    expect(report.report.every((item) => item.status === "downloaded")).toBe(true);
+    rmSync(join(labDir, "cache"), { recursive: true });
+    const missing = new Set([documents[0].id]);
+    expect(
+      await commandDownload({
+        labDir,
+        corpusPath,
+        fetchImpl: fetchFrom(documents, bytesByDigest, missing),
+        log: () => undefined,
+      }),
+    ).toBe(1);
+  });
+
+  it("refuses an invalid list with exit code 2 before any download or job", async () => {
+    const dir = freshDir();
+    const corpusPath = join(dir, "corpus.json");
+    writeFileSync(corpusPath, JSON.stringify({ schemaVersion: 1, documents: [] }));
+    const lines = [];
+    const fetchImpl = async () => {
+      throw new Error("must not fetch");
+    };
+    expect(
+      await commandDownload({
+        labDir: dir,
+        corpusPath,
+        fetchImpl,
+        log: (line) => lines.push(line),
+      }),
+    ).toBe(2);
+    expect(lines.some((line) => line.startsWith("FAIL corpus:"))).toBe(true);
+    expect(await commandRun({ labDir: dir, corpusPath, log: () => undefined })).toBe(2);
+  });
+
+  it("writes a failed result with exit code 2 when the product is not built or the cache is empty", async () => {
+    const dir = freshDir();
+    const { corpusPath } = generatedList(dir);
+    expect(
+      await commandRun({
+        labDir: dir,
+        corpusPath,
+        runId: "unbuilt",
+        productBuilt: () => false,
+        log: () => undefined,
+      }),
+    ).toBe(2);
+    const unbuilt = JSON.parse(readFileSync(join(dir, "runs", "unbuilt", "result.json"), "utf8"));
+    expect(unbuilt.benchFailure.reason).toContain("npm run build:packages");
+    expect(readFileSync(join(dir, "runs", "unbuilt", "result.md"), "utf8")).toContain(
+      "Bench failure",
+    );
+    expect(
+      await commandRun({
+        labDir: dir,
+        corpusPath,
+        runId: "empty",
+        productBuilt: () => true,
+        log: () => undefined,
+      }),
+    ).toBe(2);
+    expect(
+      JSON.parse(readFileSync(join(dir, "runs", "empty", "result.json"), "utf8")).benchFailure
+        .reason,
+    ).toContain("run download first");
+  });
+
+  it("runs a downloaded list into a result and compares two runs", async () => {
+    const dir = freshDir();
+    const { corpusPath, documents, bytesByDigest } = generatedList(dir);
+    await commandDownload({
+      labDir: dir,
+      corpusPath,
+      fetchImpl: fetchFrom(documents, bytesByDigest),
+      log: () => undefined,
+    });
+    const lines = [];
+    const options = {
+      labDir: dir,
+      corpusPath,
+      productBuilt: () => true,
+      runOptions: { spawn: okSpawn(documents) },
+      log: (line) => lines.push(line),
+    };
+    expect(await commandRun({ ...options, runId: "one" })).toBe(0);
+    expect(await commandRun({ ...options, runId: "two" })).toBe(0);
+    expect(lines.filter((line) => line.startsWith("PASS run"))).toHaveLength(2);
+    const first = join(dir, "runs", "one", "result.json");
+    const second = join(dir, "runs", "two", "result.json");
+    expect(readFileSync(join(dir, "runs", "one", "result.md"), "utf8")).toContain(
+      "## Property by result",
+    );
+    const compareLines = [];
+    expect(commandCompare({ files: [first, second], log: (line) => compareLines.push(line) })).toBe(
+      0,
+    );
+    expect(compareLines).toEqual(["PASS compare: both runs gave the same result"]);
+    const changed = JSON.parse(readFileSync(second, "utf8"));
+    changed.documents[0].observed.outcome = "hang";
+    writeFileSync(second, JSON.stringify(changed));
+    expect(commandCompare({ files: [first, second], log: () => undefined })).toBe(1);
+    expect(commandCompare({ files: [first, join(dir, "absent.json")], log: () => undefined })).toBe(
+      2,
+    );
+  }, 60_000);
+
+  it("finds the built product and reports a missing one", () => {
+    expect(productBuilt()).toBe(true);
+    expect(
+      productBuilt(
+        () => pathToFileURL(join(tmpdir(), "absent-document-corpus-lab", "index.js")).href,
+      ),
+    ).toBe(false);
+    expect(
+      productBuilt(() => {
+        throw new Error("not resolvable");
+      }),
+    ).toBe(false);
+  });
+
+  it("answers a bad command line with exit code 2", async () => {
+    const lines = [];
+    expect(await main(["nope"], (line) => lines.push(line))).toBe(2);
+    expect(lines[0]).toMatch(/^FAIL command must be/);
+    expect(
+      await main(
+        ["compare", join(tmpdir(), "a-absent.json"), join(tmpdir(), "b-absent.json")],
+        () => undefined,
+      ),
+    ).toBe(2);
+  });
+});

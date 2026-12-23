@@ -1,0 +1,199 @@
+#!/usr/bin/env node
+// Document corpus lab (#4836): indexes a fixed list of real public documents through the product's
+// own indexing and shows which ones fail, hang, crash, grow without limit or report a wrong cause.
+//
+//   npm run lab:document-corpus -- download [--lab-dir <dir>]
+//   npm run lab:document-corpus -- run [--lab-dir <dir>] [--keep-stores]
+//   npm run lab:document-corpus -- compare <result-a.json> <result-b.json>
+//
+// `download` fetches the pinned documents into `<lab-dir>/cache` (default
+// `.keiko-lab/document-corpus-lab`, ignored by Git). `run` reads only that cache, never the network,
+// and writes `result.json` and `result.md` into a new folder under `<lab-dir>/runs/`. It needs
+// `npm run build:packages` first. `compare` checks that two runs gave the same result.
+//
+// Exit codes: 0 as expected; 1 at least one finding (or two runs differ); 2 the lab itself failed and
+// the result does not count. Details: docs/qa/document-corpus-lab.md.
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { CorpusError, loadCorpus } from "./corpus.mjs";
+import { downloadCorpus } from "./download.mjs";
+import { MEMORY_LIMIT_BYTES, NO_PROGRESS_LIMIT_MS } from "./job-runner.mjs";
+import {
+  buildResult,
+  compareResults,
+  EXIT_BENCH_FAILURE,
+  EXIT_FINDINGS,
+  EXIT_OK,
+  failedResult,
+  toMarkdown,
+} from "./result.mjs";
+import { BenchFailure, runCorpus } from "./runner.mjs";
+
+const here = dirname(fileURLToPath(import.meta.url));
+export const REPO_ROOT = resolve(here, "..", "..", "..");
+export const CORPUS_PATH = join(here, "corpus.json");
+export const DEFAULT_LAB_DIR = join(REPO_ROOT, ".keiko-lab", "document-corpus-lab");
+
+export const SETUP = Object.freeze({
+  summary:
+    "default parser registry, progressive PDF extractor and default large-document policy as composed by local-knowledge-handlers.ts; differences: OCR off (nullOcrAdapter), deterministic local embedding (scriptedAdapter), network refused",
+  parserRegistry: "createDefaultParserRegistry",
+  progressiveExtractors: "createProgressivePdfExtractor",
+  largeDocumentPolicy: "DEFAULT_LARGE_DOCUMENT_RESOURCE_POLICY",
+  ocr: "off",
+  embedding: "scriptedAdapter",
+  memoryLimitBytes: MEMORY_LIMIT_BYTES,
+  noProgressLimitMs: NO_PROGRESS_LIMIT_MS,
+});
+
+/** Parses the arguments; returns the command or an error line. */
+function readOptions(rest) {
+  const options = { labDir: DEFAULT_LAB_DIR, keepStores: false, files: [] };
+  for (let index = 0; index < rest.length; index += 1) {
+    const arg = rest[index];
+    if (arg === "--lab-dir" && rest[index + 1] !== undefined) {
+      options.labDir = resolve(rest[index + 1]);
+      index += 1;
+    } else if (arg === "--keep-stores") options.keepStores = true;
+    else if (arg.startsWith("--")) return { error: `unknown option ${arg}` };
+    else options.files.push(arg);
+  }
+  return options;
+}
+
+export function parseArgs(argv) {
+  const [command, ...rest] = argv;
+  const options = readOptions(rest);
+  if (options.error !== undefined) return options;
+  if (!["download", "run", "compare"].includes(command))
+    return { error: "command must be download, run or compare" };
+  if (command === "compare" && options.files.length !== 2)
+    return { error: "compare needs two result files" };
+  if (command !== "compare" && options.files.length > 0)
+    return { error: `unexpected argument ${options.files[0]}` };
+  return { command, ...options };
+}
+
+/** True when the product package the jobs import has been built. */
+export function productBuilt(resolveImpl = (name) => import.meta.resolve(name)) {
+  try {
+    return existsSync(fileURLToPath(resolveImpl("@oscharko-dev/keiko-local-knowledge")));
+  } catch {
+    return false;
+  }
+}
+
+function loadCorpusOrNull(log, corpusPath) {
+  try {
+    return loadCorpus(corpusPath);
+  } catch (error) {
+    if (!(error instanceof CorpusError)) throw error;
+    for (const problem of error.problems) log(`FAIL corpus: ${problem}`);
+    return null;
+  }
+}
+
+export async function commandDownload({
+  labDir,
+  corpusPath = CORPUS_PATH,
+  fetchImpl,
+  log = console.log,
+}) {
+  const corpus = loadCorpusOrNull(log, corpusPath);
+  if (corpus === null) return EXIT_BENCH_FAILURE;
+  const report = await downloadCorpus(corpus, { cacheDir: join(labDir, "cache"), fetchImpl, log });
+  mkdirSync(labDir, { recursive: true });
+  writeFileSync(
+    join(labDir, "download-report.json"),
+    `${JSON.stringify({ corpusDigest: corpus.digest, report }, null, 2)}\n`,
+  );
+  const missing = report.filter((item) => item.status !== "cached" && item.status !== "downloaded");
+  log(
+    `${missing.length === 0 ? "PASS" : "FAIL"} download: ${String(report.length - missing.length)} of ${String(report.length)} documents verified in the cache`,
+  );
+  return missing.length === 0 ? EXIT_OK : EXIT_FINDINGS;
+}
+
+function writeResult(runDir, result, log) {
+  mkdirSync(runDir, { recursive: true });
+  writeFileSync(join(runDir, "result.json"), `${JSON.stringify(result, null, 2)}\n`);
+  writeFileSync(join(runDir, "result.md"), toMarkdown(result));
+  log(
+    `${result.exitCode === EXIT_OK ? "PASS" : "FAIL"} run: exit code ${String(result.exitCode)}; result in ${join(runDir, "result.json")}`,
+  );
+  return result.exitCode;
+}
+
+export async function commandRun(options) {
+  const {
+    labDir,
+    keepStores,
+    corpusPath = CORPUS_PATH,
+    log = console.log,
+    runId = new Date().toISOString().replaceAll(/[:.]/g, "-"),
+  } = options;
+  const runDir = join(labDir, "runs", runId);
+  const corpus = loadCorpusOrNull(log, corpusPath);
+  if (corpus === null) return EXIT_BENCH_FAILURE;
+  if (!(options.productBuilt ?? productBuilt)()) {
+    return writeResult(
+      runDir,
+      failedResult({
+        corpus,
+        setup: SETUP,
+        runId,
+        reason: "the product is not built; run npm run build:packages",
+      }),
+      log,
+    );
+  }
+  try {
+    const run = await runCorpus(corpus, {
+      cacheDir: join(labDir, "cache"),
+      runDir,
+      keepStores,
+      log,
+      ...options.runOptions,
+    });
+    return writeResult(runDir, buildResult({ corpus, run, setup: SETUP, runId }), log);
+  } catch (error) {
+    if (!(error instanceof BenchFailure)) throw error;
+    return writeResult(
+      runDir,
+      failedResult({ corpus, setup: SETUP, runId, reason: error.reason }),
+      log,
+    );
+  }
+}
+
+export function commandCompare({ files, log = console.log }) {
+  let left;
+  let right;
+  try {
+    [left, right] = files.map((file) => JSON.parse(readFileSync(file, "utf8")));
+  } catch {
+    log("FAIL compare: a result file could not be read");
+    return EXIT_BENCH_FAILURE;
+  }
+  const differences = compareResults(left, right);
+  for (const path of differences) log(`FAIL compare: results differ at ${path}`);
+  if (differences.length === 0) log("PASS compare: both runs gave the same result");
+  return differences.length === 0 ? EXIT_OK : EXIT_FINDINGS;
+}
+
+export async function main(argv, log = console.log) {
+  const parsed = parseArgs(argv);
+  if (parsed.error !== undefined) {
+    log(`FAIL ${parsed.error}`);
+    return EXIT_BENCH_FAILURE;
+  }
+  if (parsed.command === "download") return await commandDownload({ ...parsed, log });
+  if (parsed.command === "run") return await commandRun({ ...parsed, log });
+  return commandCompare({ ...parsed, log });
+}
+
+if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  process.exitCode = await main(process.argv.slice(2));
+}
