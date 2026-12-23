@@ -944,7 +944,8 @@ describe("this repository", () => {
       if (seen.has(path)) return;
       seen.add(path);
       const source = readFileSync(join(root, path), "utf8");
-      for (const [, specifier] of source.matchAll(/(?:from|import)\s+"(\.[^"]+)"/gu)) {
+      const imports = /(?:\bfrom|\bimport|\brequire)\s*\(?\s*["'](\.[^"']+)["']/gu;
+      for (const [, specifier] of source.matchAll(imports)) {
         walk(posixPath.join(posixPath.dirname(path), specifier));
       }
     };

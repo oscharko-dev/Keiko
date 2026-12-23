@@ -225,8 +225,8 @@ The job `mac-proof` of `ci.yml` asks which checks are proven:
 - It runs only for pull requests into `dev` from branches of this repository, never for a fork or for a
   `release/`, `hotfix/` or `dependabot/` branch. The tag and publish workflows run their own jobs
   and never read a proof, but they rely on the `dev` run of the tagged commit, which may reuse the
-  pull request's evidence. Cut releases from a `release/` or `hotfix/` branch, so that run is a full
-  one.
+  pull request's evidence. Cut releases from a `release/` or `hotfix/` branch, so that pull request uses no proof and the
+  macOS evidence the `dev` run reuses comes from GitHub.
 - A proof counts only for the same tree, when `ci.yml` of the merge commit equals `dev`'s byte for
   byte, for 24 hours, and when no file of the verification itself changed. What the job runs from the
   tree is the code under test, as on a hosted runner.
