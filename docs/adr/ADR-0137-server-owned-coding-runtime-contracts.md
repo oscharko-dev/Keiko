@@ -1293,6 +1293,15 @@ shutdown, and product update first revoke the run's Authority Envelope and block
 then terminate the complete tree. A run reaches a terminal/reusable slot only after the supervisor
 proves tree exit. If complete exit cannot be proven, state becomes `recovery-required`; the active-run
 slot remains occupied and no replacement run may start until reconciliation proves reap.
+The proof is about processes only. Once the tree's end is proven, the run settles with its real
+result, whatever its clean-up does (#4944): a file another program holds open, or a run directory that
+cannot be removed, is no recovery. The clean-up is repeated in the background and the startup sweep
+removes what a stop of Keiko leaves behind. Neither takes the slot or the folder. Only an action of
+Keiko itself that may still write there keeps the folder, until it ends (ADR-0187). A run whose
+process end is unproven keeps the cause that ended it beside the open recovery (`recoveryCause`), in
+the snapshot, on the card and in the log, so the question about the process never replaces it. A
+runtime that ended by itself while its turn was cut off settles `failed` as `runtime-failed`, never
+`cancelled`, which means that a person stopped the run.
 Command and verification runners schedule work across run ids so one run's queued work cannot take
 every admission opportunity. Keiko bounds its retained per-run evidence and runner output. Native
 process confinement follows the qualified platform. Per-tree RSS enforcement remains a qualification
@@ -1927,7 +1936,9 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
   by name only and grants nothing (ADR-0175 D2). A model that names a tool the request did not
   offer (a hallucinated `bash`, say) reaches OpenCode, which answers with its own unavailable-tool
   result and continues the turn, as standalone; refusing it at the gateway ended the whole turn.
-  `gateway.tool-catalog.native-passthrough` counts such calls as `unofferedCount`.
+  `gateway.tool-catalog.native-passthrough` counts such calls as `unofferedCount`. The mapped
+  profiles do the same since #4944 (ADR-0003). A history row of an unoffered tool is shown as a step
+  that failed; a row that says such a tool completed is still refused as `opencode-v2-tool-invalid`.
 - **Narrowing cannot outlive the launch egress.** Seatbelt binds a native tree's egress when it
   execs (`openCodeNativeEgress`). A tree launched in Full access keeps inherited egress, so a
   resume that narrows it below Full access is refused (`authority-resolution-failed`, recorded on

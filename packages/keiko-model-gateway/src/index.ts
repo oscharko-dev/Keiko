@@ -357,7 +357,7 @@ export * as PrDescription from "./prDescription/index.js";
 export {
   createGatewayToolCatalogBridge,
   GatewayToolCatalogError,
-  toolCallCorrection,
+  toolCallCorrector,
 } from "./toolCatalogBridge.js";
 export { ProviderResponseInvalidError, ResponseRedactionError } from "./openai-adapter.js";
 export type { GatewayToolCatalogBridge } from "./toolCatalogBridge.js";

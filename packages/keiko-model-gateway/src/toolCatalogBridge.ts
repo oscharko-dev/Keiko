@@ -1166,27 +1166,37 @@ function withHandBack(
 /**
  * What the model is told about a call of an earlier round that this offer refuses: the correction the
  * gateway's own retry would carry. Undefined for a call the offer accepts, and for a refusal that is
- * no mistake of the model. Writes no log line; the round that produced the call already did.
+ * no mistake of the model. Writes no log line; the round that produced the call already did. The
+ * offer is prepared once, for every refused call of one transcript.
  */
-export function toolCallCorrection(
-  toolCatalog: GatewayRequest["toolCatalog"],
-  call: Pick<NormalizedToolCall, "id" | "name" | "arguments">,
+export function toolCallCorrector(
+  toolCatalog: NonNullable<GatewayRequest["toolCatalog"]>,
   now: () => number,
-): string | undefined {
-  if (toolCatalog === undefined) return undefined;
-  try {
-    const offered = prepare(
-      { modelId: "", messages: [], toolCatalog },
-      { offerNow: now },
-      resolveLogSink(undefined),
-      false,
-    );
-    offered.bind({ id: call.id, name: call.name, arguments: call.arguments });
-    return undefined;
-  } catch (error) {
-    if (!(error instanceof GatewayToolCatalogError)) throw error;
-    return error.correction();
-  }
+): (call: Pick<NormalizedToolCall, "id" | "name" | "arguments">) => string | undefined {
+  const offered = prepare(
+    { modelId: "", messages: [], toolCatalog },
+    { offerNow: now },
+    resolveLogSink(undefined),
+    false,
+  );
+  // The native transport forwards every name and leaves the refusal to the runtime (ADR-0175 D2), so
+  // what is offered is read here and not from a rejected binding.
+  const nativeNames =
+    toolCatalog.kind === "native" ? offered.tools.map((tool) => tool.name) : undefined;
+  return (call) => {
+    if (nativeNames !== undefined) {
+      return nativeNames.includes(call.name)
+        ? undefined
+        : offeredAliasExamples(ALIAS_CORRECTION_PREFIXES.gateway, nativeNames);
+    }
+    try {
+      offered.bind({ id: call.id, name: call.name, arguments: call.arguments });
+      return undefined;
+    } catch (error) {
+      if (!(error instanceof GatewayToolCatalogError)) throw error;
+      return error.correction();
+    }
+  };
 }
 
 /**

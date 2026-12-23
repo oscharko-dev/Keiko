@@ -6142,6 +6142,8 @@
         "Improved: when Git takes too long, the Git window, Files and the editor say so and offer Retry. #4952",
         "Improved: the Updates window reminds you of the backup before you install. #4931",
         "Fixed: Coding Workbench: tasks open again from History after an interrupted run, and a confirmed recovery no longer blocks the next message. #4944",
+        "Fixed: Coding Workbench: a finished run keeps its result when another program still holds one of its files open, and no longer asks you to confirm a recovery for that. If Keiko does ask, it also says what ended the run. #4944",
+        "Fixed: Coding Workbench: when a model calls a tool that does not exist or leaves out a required value, Keiko tells the model and the run goes on. #4944",
         "Fixed: Coding Workbench: when a change to several files fails, Keiko takes it back more reliably. If it cannot put everything back, it says so and can show where a saved original is. #4931",
         "Fixed: Coding Workbench: when the worktree of a task is gone, Keiko asks where to work next. It no longer moves on to your own folder by itself. It may also ask before it goes on with an old task from History. After the update, a window may ask once for each repository or folder. #4931",
         "Fixed: Coding Workbench: when a build or another program creates files while Keiko reads, Keiko reads again and no longer takes the worktree for damaged. #4931",

@@ -51,6 +51,7 @@ import {
   ProviderResponseInvalidError,
   ReasoningHistoryUnavailableError,
   ResponseRedactionError,
+  toolCallCorrector,
   type Gateway,
   type GatewayCallRequest,
   type GatewayConfig,
@@ -191,6 +192,11 @@ import {
   parseImageUrlContentPart,
   type CodingSidecarImageRejection,
 } from "./coding-sidecar-image-parts.js";
+import {
+  assertModelMistakesBounded,
+  withModelMistakeCorrections,
+  type ToolCallCorrector,
+} from "./coding-sidecar-model-mistakes.js";
 import {
   CODING_SIDECAR_DOCUMENT_REJECTION_MESSAGES,
   CODING_SIDECAR_DOCUMENT_REJECTIONS,
@@ -468,6 +474,10 @@ const CODING_SIDECAR_GATEWAY_REQUEST_VALIDATED_OPERATION = defineActivityLogOper
     // `inputMessageCount` describe what is actually sent upstream. A count; the reasoning is never
     // recorded. `required: false` only because a record written before this field existed lacks it.
     droppedReasoningMessageCount: { type: "integer", dataClass: "count", required: false },
+    // #4944: how many refused tool calls of the history carry a correction for the model, and how
+    // many rounds in a row brought nothing but such mistakes. Present only when there are any.
+    correctedToolCallCount: { type: "integer", dataClass: "count", required: false },
+    mistakenToolRoundCount: { type: "integer", dataClass: "count", required: false },
     // #3907 AC3: how many assistant messages of the history carry text beside their tool calls; the
     // gateway resends that text upstream as the model wrote it. A count; the text is never recorded.
     toolCallTextMessageCount: { type: "integer", dataClass: "count", required: false },
@@ -1547,6 +1557,10 @@ export interface CodingSidecarGatewayChatCompletionRequest {
    * the route admits against includes them.
    */
   readonly droppedReasoningMessageCount: number;
+  /** Refused tool calls of the history that carry a correction for the model. */
+  readonly correctedToolCallCount?: number | undefined;
+  /** Rounds at the end of the history in which every tool call was a mistake of the model. */
+  readonly mistakenToolRoundCount?: number | undefined;
   readonly tools?: readonly ToolDefinition[] | undefined;
   readonly stream?: boolean | undefined;
   readonly temperature?: number | undefined;
@@ -2155,6 +2169,9 @@ function toolRequestFields(
   return {};
 }
 
+/** A correction reads the offer at once and never sends it. */
+const CORRECTION_OFFER_LIFETIME_MS = 60_000;
+
 const OPENCODE_OPTIONAL_TOOL_NAMES: ReadonlySet<string> = new Set<OpenCodeOptionalToolName>([
   "keiko_research_fetch",
   "keiko_skill_discover",
@@ -2215,6 +2232,59 @@ function resolveToolCatalogHandlerCoverage(
     ),
   );
   return coverage;
+}
+
+/** Reads a refused call against what this very request offers; the offer is minted at most once. */
+function offeredToolCorrector(
+  deps: UiHandlerDeps,
+  authentication: AuthenticatedGatewayRequest,
+  tools: readonly ToolDefinition[] | undefined,
+): ToolCallCorrector {
+  let correct: ToolCallCorrector | undefined;
+  return (call) => {
+    correct ??= newOfferedToolCorrector(deps, authentication, tools);
+    return correct(call);
+  };
+}
+
+function newOfferedToolCorrector(
+  deps: UiHandlerDeps,
+  authentication: AuthenticatedGatewayRequest,
+  tools: readonly ToolDefinition[] | undefined,
+): ToolCallCorrector {
+  const binding = gatewayToolBinding(gatewayReadinessRegistry(deps), authentication);
+  const unavailable =
+    binding.toolProfile === "native"
+      ? undefined
+      : runtimeCapabilityAuthenticator(deps)?.unavailableOptionalTools?.(authentication.runId);
+  const offer = toolCatalogFor(tools, {
+    ...binding,
+    coverage:
+      unavailable === undefined
+        ? undefined
+        : createCanonicalOpenCodeHandlerCoverage(unavailable, binding.toolProfile),
+    offerLifetimeMs: CORRECTION_OFFER_LIFETIME_MS,
+  });
+  return offer === undefined ? (): undefined => undefined : toolCallCorrector(offer, Date.now);
+}
+
+/** The transcript with what was wrong told on each mistaken call, before the prompt is estimated. */
+function withToolCallCorrections(
+  deps: UiHandlerDeps,
+  authentication: AuthenticatedGatewayRequest,
+  parsed: CodingSidecarGatewayChatCompletionRequest,
+): CodingSidecarGatewayChatCompletionRequest {
+  if (!authentication.runtimeAuthenticated) return parsed;
+  const { messages, correctedToolCallCount, mistakenToolRoundCount } = withModelMistakeCorrections(
+    parsed.messages,
+    offeredToolCorrector(deps, authentication, parsed.tools),
+  );
+  return {
+    ...parsed,
+    messages,
+    ...(correctedToolCallCount === 0 ? {} : { correctedToolCallCount }),
+    ...(mistakenToolRoundCount === 0 ? {} : { mistakenToolRoundCount }),
+  };
 }
 
 /** What one gateway call of a sidecar turn is bound to, beside the parsed request itself. */
@@ -2329,7 +2399,12 @@ function openAiToolCalls(calls: readonly NormalizedToolCall[]): readonly Record<
     index,
     id: call.id,
     type: "function",
-    function: { name: call.name, arguments: JSON.stringify(call.arguments) },
+    function: {
+      name: call.name,
+      // A call handed back with unreadable arguments goes on as the model wrote it, so the runtime
+      // refuses it with its own words instead of running it with none (ADR-0003).
+      arguments: call.unparsedArguments ?? JSON.stringify(call.arguments),
+    },
   }));
 }
 
@@ -4339,6 +4414,7 @@ function gatewayDispatchRequest(
     readonly sendGate: GatewayCallRequest["sendGate"];
   },
 ): GatewayCallRequest {
+  assertModelMistakesBounded(parsed.mistakenToolRoundCount ?? 0);
   return {
     ...requestForGatewayDelivery(ctx, parsed, delivery, gateway.signal, gateway.observer, runId),
     ...(gateway.sendGate === undefined ? {} : { sendGate: gateway.sendGate }),
@@ -6957,7 +7033,10 @@ function validatedChatRequest(
   const registry = gatewayReadinessRegistry(deps);
   const readinessRefusal = mappedMcpReadinessRefusal(ctx, deps, registry, admitted, routed);
   if (readinessRefusal !== undefined) return readinessRefusal;
-  const { parsed, resolved } = routed;
+  const { resolved } = routed;
+  const parsed = isRouteResult(routed.parsed)
+    ? routed.parsed
+    : withToolCallCorrections(deps, authentication, routed.parsed);
   const estimatedPromptTokens = isRouteResult(parsed) ? 0 : promptTokenEstimate(parsed, resolved);
   const validationError = validationErrorForChatRequest(
     parsed,
@@ -7369,6 +7448,7 @@ function logValidatedRequestBounds(
         inputMessageCount: request.messages.length,
         offeredToolCount: request.tools?.length ?? 0,
         droppedReasoningMessageCount: request.droppedReasoningMessageCount,
+        ...modelMistakeEvidence(request),
         toolCallTextMessageCount: countToolCallTextMessages(request.messages),
         reasoningContinuationMessages: request.messages.filter(
           (message) => message.reasoningContent !== undefined,
@@ -7383,6 +7463,17 @@ function logValidatedRequestBounds(
       },
     ),
   );
+}
+
+function modelMistakeEvidence(request: CodingSidecarGatewayChatCompletionRequest): {
+  readonly correctedToolCallCount?: number;
+  readonly mistakenToolRoundCount?: number;
+} {
+  const { correctedToolCallCount, mistakenToolRoundCount } = request;
+  return {
+    ...(correctedToolCallCount === undefined ? {} : { correctedToolCallCount }),
+    ...(mistakenToolRoundCount === undefined ? {} : { mistakenToolRoundCount }),
+  };
 }
 
 function imageCountEvidence(request: CodingSidecarGatewayChatCompletionRequest): {

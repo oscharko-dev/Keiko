@@ -1789,7 +1789,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.event.failure.edit-retries-exhausted":
     "Keiko hat den Lauf beendet, weil die Änderungen des Modells mehrmals hintereinander abgelehnt wurden, etwa weil sie nicht mehr zur Datei passten. Starte die Aufgabe erneut, formuliere sie um oder teile sie auf, oder wähle ein anderes Modell; deine bisherigen Änderungen bleiben im Aufgaben-Arbeitsbereich.",
   "codingWorkbench.event.failure.runtime":
-    "Keiko hat den Lauf nach den angezeigten Aktionen wegen eines internen Fehlers beendet. Starte die Aufgabe erneut. Tritt der Fehler wieder auf, erstelle unten einen Fehlerbericht und gib ihn an deinen Support weiter.",
+    "Der Lauf wurde nach den angezeigten Aktionen unerwartet beendet. Deine bisherigen Änderungen sind noch da. Schicke deine nächste Nachricht, um weiterzumachen. Passiert es wieder, erstelle unten einen Fehlerbericht und gib ihn an deinen Support weiter.",
   "codingWorkbench.event.failure.invalid-intent":
     "Keiko hat die Aufgabe abgelehnt, bevor sie lief, zum Beispiel weil eine mit @ referenzierte Datei fehlt, außerhalb des Arbeitsbereichs liegt oder geschützt ist, weil eine angehängte Datei kein Bild oder PDF ist, das das gewählte Modell annimmt, oder weil der Slash-Befehl nicht verfügbar ist. Prüfe die referenzierten und angehängten Dateien und den Befehl und starte die Aufgabe dann erneut.",
   "codingWorkbench.event.failure.workspace-unqualified":

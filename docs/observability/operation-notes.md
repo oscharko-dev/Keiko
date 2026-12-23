@@ -1234,6 +1234,8 @@ refused task-workspace selection under the selection request's correlation id, w
 the slot. A removal refused by a pending admission or a ledger run writes the same line under the
 removal request's correlation id beside `project.removal` with `refused-run-active` (#4667).
 The run id and closed cause are available when the blocking run's Workbench is retired.
+A run in recovery names what ended it as `recoveryCause` on `coding-runtime.run.settled`, beside
+`failureCode: recovery-required`.
 
 `coding-runtime.run.started` records `bindingDigest` and `workspaceDigest` under the run's correlation.
 These are the SHA-256 digests of the selected workspace id and its canonical bound root. The full
@@ -1281,7 +1283,9 @@ a start can report `active-run-conflict` and record `coding-runtime.start` with
 tree under the run's correlation id. It includes the closed `stage` (`control-write-failed`,
 `graceful-timed-out`, `graceful-failed`,
 `forced`, `force-failed`, `recovery-required`, `recovery-mark-failed`), the closed `outcome`
-(`escalated`, `reaped`, `root-only`, `unproven`, `failed`) and `durationMs`. A failing step adds `frames` and
+(`escalated`, `reaped`, `root-only`, `unproven`, `failed`) and `durationMs`. After a proven end,
+`cleanup-pending` says that the run's files could not be removed yet, `cleanup-finished` that they are
+gone, and `cleanup-release` that giving the folder back failed; none of them asks for recovery. A failing step adds `frames` and
 `causeChain`. For `control-write-failed`, duration starts at the most recent control write. The
 helper can still confirm a clean stop through its separate reply pipe and successful exit.
 A run that needs recovery therefore names the step that left its tree unproven
@@ -2326,7 +2330,11 @@ carries `textualToolCallRecovery` (`retried-native`, `retry-exhausted`, `retry-s
 never the markup. The correction the model receives is one fixed
 sentence, and the failed answer's reasoning is never recorded. For default and shared-history profiles, runtime reasoning fields are
 never forwarded directly: the coding sidecar drops echoed reasoning fields and reasoning-only assistant
-messages, and `coding-sidecar.gateway.request-validated` counts the dropped messages. By default
+messages, and `coding-sidecar.gateway.request-validated` counts the dropped messages. The same line
+carries `correctedToolCallCount`, the refused tool calls of the history that were told what was wrong,
+and `mistakenToolRoundCount`, the rounds in a row that brought nothing but mistakes; at 20 the turn
+ends as `invalid-tool-call`. `gateway.tool-catalog.handed-back` is written when the gateway gives a
+mistaken call to the coding runtime instead of ending the turn. By default
 prior reasoning is omitted. A qualified provider can explicitly select `reasoningHistory`:
 `required-with-tools` restores all previous assistant reasoning when tools are advertised;
 `current-turn` restores only assistants after the latest user message. The gateway restores only

@@ -59,6 +59,11 @@ described in the [release policy](docs/release/release-policy.md).
 
 - Coding Workbench: tasks open again from History after an interrupted run, and a confirmed
   recovery no longer blocks the next message. #4944
+- Coding Workbench: a finished run keeps its result when another program still holds one of its
+  files open, and no longer asks you to confirm a recovery for that. If Keiko does ask, it also says
+  what ended the run. #4944
+- Coding Workbench: when a model calls a tool that does not exist or leaves out a required value,
+  Keiko tells the model and the run goes on. #4944
 - Coding Workbench: when a change to several files fails, Keiko takes it back more reliably. If it
   cannot put everything back, it says so and can show where a saved original is. #4931
 - Coding Workbench: when the worktree of a task is gone, Keiko asks where to work next. It no

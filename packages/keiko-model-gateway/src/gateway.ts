@@ -2655,7 +2655,9 @@ export class Gateway {
     try {
       opened = await this.openRetriedStream(state, failedAttempt);
     } catch (error) {
-      yield this.handedBackChunk(state, error);
+      const handedBack = this.handedBackChunk(state, error);
+      if (handedBack === undefined) throw error;
+      yield handedBack;
       return;
     }
     let resumable: Error | undefined;
@@ -2685,16 +2687,19 @@ export class Gateway {
       return undefined;
     } catch (error) {
       if (!committed && resumableAfterReasoning(state, error)) return error;
-      yield this.handedBackChunk(state, error);
+      const handedBack = this.handedBackChunk(state, error);
+      if (handedBack === undefined) throw error;
+      yield handedBack;
       return undefined;
     }
   }
 
   // The terminal answer in place of a tool-call rejection nothing can correct any more: the coding
-  // runtime gets the call and answers the model (`toolCallHandBack.ts`). Rethrows everything else.
-  private handedBackChunk(state: PreparedStream, error: unknown): GatewayStreamChunk {
+  // runtime gets the call and answers the model (`toolCallHandBack.ts`). Undefined for every other
+  // failure, which stays the caller's to rethrow.
+  private handedBackChunk(state: PreparedStream, error: unknown): GatewayStreamChunk | undefined {
     const response = handedBackAnswer(error);
-    if (response === undefined) throw error;
+    if (response === undefined) return undefined;
     state.promptAdmission.recordUsageOf(response.usage);
     return { type: "done", response };
   }

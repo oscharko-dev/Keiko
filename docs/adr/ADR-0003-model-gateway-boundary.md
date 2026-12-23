@@ -970,11 +970,19 @@ States:
   as `gateway.tool-catalog.rejected` with its `unofferedNameClass`, then `gateway.retry.scheduled`.
   For every other profile the rejection stays terminal in the gateway: a chat turn gives the
   correction in its own next round, where the model can also select further tools (#4357, #4931). Its stable `GATEWAY_MALFORMED_TOOL_CALL` code is classified as `validation-failed`,
-  including retry diagnostics, rather than an internal Keiko fault. A rejection that follows
-  answer text the caller already received (a sentence of preface, then a malformed call) surfaces at
-  once, because a repair would deliver that text a second time; the coding sidecar then ends the turn
-  as `invalid-tool-call` with `runtimeRetry=refused`. OpenCode must not repeat the identical
-  malformed turn after the gateway's bounded correction has ended or answer text has committed.
+  including retry diagnostics, rather than an internal Keiko fault.
+  Where the gateway's own correction ends, because answer text already reached the caller or its
+  attempts are used up, a coding run gets the answer with the mistaken call in it, on Windows and
+  macOS alike (#4944): an unoffered name, arguments that do not match the schema, and arguments that
+  are no JSON object. OpenCode answers the model with a refused tool result, as standalone, and the
+  turn goes on. Nothing runs for such a call: an unoffered name has no tool behind it, and every Keiko
+  tool validates its arguments again on the host. `gateway.tool-catalog.handed-back` counts the
+  mistakes by kind. In the next request the coding sidecar adds to that result what was wrong and
+  which tools are offered, for every refused call of the transcript, before the prompt is estimated.
+  Only a loop ends the turn: after 20 rounds in a row in which every call was a mistake it ends as
+  `invalid-tool-call` with `runtimeRetry=refused`, the run settles `failed` with its changes in place,
+  and the next message starts the count again. A chat turn, a code-mode program and a rejection that
+  is no mistake of the model, such as an expired offer, are never handed back.
   Reserved model tool-transport markers in assistant text outside Markdown code, naming a tool
   from the captured offer without a native structured call, are the same failure. Keiko never
   executes them as prose. Before answer text commits, the existing schema-repair mechanism asks

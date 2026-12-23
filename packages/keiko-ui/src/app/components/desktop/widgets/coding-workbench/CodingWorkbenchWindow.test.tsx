@@ -1182,7 +1182,9 @@ describe("CodingWorkbenchWindow", () => {
       expect(timeline).toHaveTextContent("I read the parser and ran the tests.");
       expect(settledRows()).toHaveLength(1);
       expect(settledRows()[0]).toHaveAttribute("data-event-tone", "attention");
-      expect(settledRows()[0]).toHaveTextContent("because of an internal error");
+      expect(settledRows()[0]).toHaveTextContent(
+        "ended unexpectedly after the actions shown above",
+      );
       expect(
         within(settledRows()[0] as HTMLElement).getByRole("button", {
           name: "Create error report",
@@ -2661,7 +2663,7 @@ describe("CodingWorkbenchWindow", () => {
     expect(dialog).toHaveTextContent("task-1 · issue/2257 · changed outside Keiko");
     expect(dialog).not.toHaveTextContent("drifted");
     expect(within(dialog).getByText("Run failure").nextElementSibling).toHaveTextContent(
-      "because of an internal error",
+      "ended unexpectedly after the actions shown above",
     );
     expect(dialog).not.toHaveTextContent("runtime-failed");
   });

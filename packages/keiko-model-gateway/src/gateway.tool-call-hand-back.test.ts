@@ -7,7 +7,7 @@ import {
 import { Gateway, type GatewayCallRequest } from "./gateway.js";
 import type { ModelGatewayLogEvent } from "./observability.js";
 import { parsesAsJson } from "./normalize.js";
-import { GatewayToolCatalogError, toolCallCorrection } from "./toolCatalogBridge.js";
+import { GatewayToolCatalogError, toolCallCorrector } from "./toolCatalogBridge.js";
 import type { GatewayConfig, NormalizedResponse } from "./types.js";
 import {
   expectActivityLogProof,
@@ -309,29 +309,43 @@ describe("a rejection that is no mistake for a runtime to answer stays terminal"
   });
 });
 
-describe("toolCallCorrection", () => {
+describe("toolCallCorrector", () => {
   const toolCatalog = openCodeGatewayCatalogAdvertisement(NOW);
-  const now = (): number => NOW;
+  const correct = toolCallCorrector(toolCatalog, () => NOW);
 
   it("names the offered tools for a name that was not offered", () => {
-    const text = toolCallCorrection(toolCatalog, { id: "c", name: "bash", arguments: {} }, now);
+    const text = correct({ id: "c", name: "bash", arguments: {} });
     expect(text).toMatch(/not offered.*keiko_workspace_read/u);
     expect(text).not.toContain("bash");
   });
 
   it("names the missing field and never the arguments", () => {
-    const text = toolCallCorrection(
-      toolCatalog,
-      { id: "c", name: "keiko_workspace_read", arguments: { other: PRIVATE } },
-      now,
-    );
+    const text = correct({
+      id: "c",
+      name: "keiko_workspace_read",
+      arguments: { other: PRIVATE },
+    });
     expect(text).toContain("Missing required properties: ");
     expect(text).not.toContain(PRIVATE);
   });
 
-  it("says nothing for a call the offer accepts, or without an offer", () => {
+  it("says nothing for a call the offer accepts, however often it is asked", () => {
     const call = { id: "c", name: "question", arguments: {} };
-    expect(toolCallCorrection(toolCatalog, call, now)).toBeUndefined();
-    expect(toolCallCorrection(undefined, { ...call, name: "bash" }, now)).toBeUndefined();
+    expect([correct(call), correct(call)]).toEqual([undefined, undefined]);
+  });
+
+  it("names the offered tools of a native offer, whose refusal the runtime words", () => {
+    const native = toolCallCorrector(
+      {
+        kind: "native",
+        runtime: { id: "opencode", version: "2.1.4" },
+        tools: [{ name: "read", description: "Reads.", parameters: { type: "object" } }],
+        toolSetDigest: "0".repeat(64),
+        offered: { offerId: "native-1", expiresAt: new Date(NOW + 60_000).toISOString() },
+      },
+      () => NOW,
+    );
+    expect(native({ id: "c", name: "bash", arguments: {} })).toMatch(/not offered.*read/u);
+    expect(native({ id: "c", name: "read", arguments: {} })).toBeUndefined();
   });
 });

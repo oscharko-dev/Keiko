@@ -21877,6 +21877,16 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         dataClass: "count",
         required: false,
       },
+      correctedToolCallCount: {
+        type: "integer",
+        dataClass: "count",
+        required: false,
+      },
+      mistakenToolRoundCount: {
+        type: "integer",
+        dataClass: "count",
+        required: false,
+      },
       toolCallTextMessageCount: {
         type: "integer",
         dataClass: "count",

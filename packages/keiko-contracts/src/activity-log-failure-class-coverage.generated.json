@@ -22709,6 +22709,12 @@
               "required": false
             },
             {
+              "name": "correctedToolCallCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
               "name": "documentCount",
               "type": "integer",
               "dataClass": "count",
@@ -22767,6 +22773,12 @@
               "type": "integer",
               "dataClass": "count",
               "required": true
+            },
+            {
+              "name": "mistakenToolRoundCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
             },
             {
               "name": "offeredToolCount",

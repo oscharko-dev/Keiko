@@ -2205,8 +2205,9 @@ export class OpenAiAdapter implements ProviderAdapter {
   // terminal `done` with the assembled, redacted, catalog-bound NormalizedResponse. Tool calls are
   // accumulated from `choices[0].delta.tool_calls` fragments across chunks and bound against the
   // advertised catalog only once fully assembled at `done` — never exposed mid-stream, and never
-  // reaching the caller unbound if the catalog rejects them (catalog.bindCalls throws, so this
-  // generator throws before yielding `done`). With `bounds` it is the read of a buffered attempt
+  // yielded unbound here if the catalog rejects them (catalog.bindCalls throws, so this generator
+  // throws before yielding `done`; `toolCallHandBack.ts` says when the gateway still gives such an
+  // answer to the coding runtime). With `bounds` it is the read of a buffered attempt
   // (ADR-0003): their silence and budget bound the read instead of one `timeoutMs`.
   callStream = async function* (
     this: OpenAiAdapter,

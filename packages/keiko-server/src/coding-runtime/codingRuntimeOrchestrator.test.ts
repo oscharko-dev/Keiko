@@ -12452,6 +12452,26 @@ describe("terminal run cause (F9, #3873)", () => {
     },
   );
 
+  // Windows lab 2026-12-23: a runtime that ended from outside in the middle of a turn left the run
+  // `cancelled` without a word, as if a person had stopped it.
+  it.each(["failed", "signalled"] as const)(
+    "names the unexpected end of a runtime that ended as %s while its turn was cut off",
+    async (status) => {
+      const { f, records } = settledWith("cancelled", terminalFacts(undefined));
+      f.manager.stop.mockResolvedValue({ ok: true, status: "stopped" });
+      const nothing = { byteCount: 0, lineCount: 0, sha256: "0".repeat(64), truncated: false };
+      f.manager.result.mockReturnValue({ status, exitCode: 1, output: nothing, error: nothing });
+      await f.orchestrator.start(start);
+      await vi.waitFor(() => {
+        expect(f.orchestrator.getSnapshot(RUN_ID)).toMatchObject({
+          state: "failed",
+          failureCode: "runtime-failed",
+        });
+      });
+      expect(settledLine(records)).toMatchObject({ extra: { failureCode: "runtime-failed" } });
+    },
+  );
+
   it("settles a run whose model call the gateway cut at its output bound as output-limit-reached", async () => {
     const { f, records } = settledWith(
       "failed",
