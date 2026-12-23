@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "f242d543a6e5d44e974a24b882d61aac4a97a5a9bb2842dd899eff85ad8c14e7",
+    "catalogDigest": "d854217314ec9c5e3b1ef9008d5c6f3f096500c0b90ae8baf606d0e14b3069bb",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -17984,8 +17984,8 @@
         "failureClasses": ["coding-runtime-revert"],
         "proofIds": ["coding-runtime.revert.applied.emitted-line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/coding-runtime/opencodeRevert.ts:96",
-        "emitterSites": ["packages/keiko-server/src/coding-runtime/opencodeRevert.ts:1579"]
+        "registrationSite": "packages/keiko-server/src/coding-runtime/opencodeRevert.ts:97",
+        "emitterSites": ["packages/keiko-server/src/coding-runtime/opencodeRevert.ts:1621"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -18088,6 +18088,7 @@
               "run-unavailable",
               "turn-blocked",
               "turn-boundary-missing",
+              "turn-not-recorded",
               "workspace-changed",
               "write-gate-busy",
               "write-gate-timeout"
@@ -18123,6 +18124,11 @@
             "dataClass": "closed-enum",
             "required": false,
             "values": ["capture-timed-out", "capture-aborted"]
+          },
+          "missingFileCount": {
+            "type": "integer",
+            "dataClass": "count",
+            "required": false
           }
         },
         "causal": "correlation",
@@ -18131,8 +18137,8 @@
         "failureClasses": ["coding-runtime-revert"],
         "proofIds": ["coding-runtime.revert.refused.emitted-line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/coding-runtime/opencodeRevert.ts:142",
-        "emitterSites": ["packages/keiko-server/src/coding-runtime/opencodeRevert.ts:1615"]
+        "registrationSite": "packages/keiko-server/src/coding-runtime/opencodeRevert.ts:143",
+        "emitterSites": ["packages/keiko-server/src/coding-runtime/opencodeRevert.ts:1658"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -98205,6 +98211,12 @@
                   "required": false
                 },
                 {
+                  "name": "missingFileCount",
+                  "type": "integer",
+                  "dataClass": "count",
+                  "required": false
+                },
+                {
                   "name": "operation",
                   "type": "string",
                   "dataClass": "closed-enum",
@@ -149307,7 +149319,7 @@
     {
       "op": "coding-runtime.revert.applied",
       "category": "process",
-      "site": "packages/keiko-server/src/coding-runtime/opencodeRevert.ts:99",
+      "site": "packages/keiko-server/src/coding-runtime/opencodeRevert.ts:100",
       "package": "keiko-server"
     },
     {
@@ -149319,7 +149331,7 @@
     {
       "op": "coding-runtime.revert.refused",
       "category": "process",
-      "site": "packages/keiko-server/src/coding-runtime/opencodeRevert.ts:145",
+      "site": "packages/keiko-server/src/coding-runtime/opencodeRevert.ts:146",
       "package": "keiko-server"
     },
     {

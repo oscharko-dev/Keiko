@@ -18906,6 +18906,12 @@
               "required": false
             },
             {
+              "name": "missingFileCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
               "name": "operation",
               "type": "string",
               "dataClass": "closed-enum",

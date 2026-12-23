@@ -74,6 +74,7 @@ const OPENCODE_REVERT_REFUSALS = [
   "run-unavailable",
   "turn-blocked",
   "turn-boundary-missing",
+  "turn-not-recorded",
   "workspace-changed",
   "write-gate-busy",
   "write-gate-timeout",
@@ -191,6 +192,8 @@ const CODING_RUNTIME_REVERT_REFUSED_OPERATION = defineActivityLogOperation({
       required: false,
       values: TURN_INDEX_START_BOUNDS,
     },
+    // How many files the turn's own edits changed that the runtime's record of the turn lacks.
+    missingFileCount: { type: "integer", dataClass: "count", required: false },
   },
   causal: "correlation",
   lifecycle: "failure",
@@ -1457,7 +1460,7 @@ export function recordOpenCodeTurnImage(
   activityLog: ServerLogSink | undefined,
 ): void {
   if (run.turnIndex !== undefined) settleTurnIndex(run.workspaceRoot, run.turnIndex);
-  run.turnImage = turnImage(run).catch((error: unknown) => {
+  run.turnImage = turnImage(run, activityLog).catch((error: unknown) => {
     recordRevertRefused(activityLog, {
       runId: run.runId,
       operation: "state",
@@ -1469,9 +1472,48 @@ export function recordOpenCodeTurnImage(
   });
 }
 
-async function turnImage(run: OpenCodeRevertRun): Promise<OpenCodeRevertWitness> {
+async function turnImage(
+  run: OpenCodeRevertRun,
+  activityLog: ServerLogSink | undefined,
+): Promise<OpenCodeRevertWitness> {
+  const images = run.agentImages;
   const files = (await turnDiff(run)).map((diff) => diff.file);
+  await images?.work;
+  const missing = unrecordedEdits(images, new Set(files));
+  if (missing > 0) recordTurnNotRecorded(activityLog, run.runId, missing);
   return captureWitness(run.workspaceRoot, files);
+}
+
+/**
+ * The files the turn's edits changed for good and the runtime's own record does not name: no Undo
+ * reaches them, and with none recorded the window offers no Undo at all (#3897).
+ */
+function unrecordedEdits(
+  images: OpenCodeAgentImages | undefined,
+  recorded: ReadonlySet<string>,
+): number {
+  if (images === undefined) return 0;
+  return [...images.files].filter(([file, after]) => {
+    const before = images.turnStart.get(file);
+    if (recorded.has(file) || after === "unverifiable") return false;
+    return before !== undefined && before !== START_UNKNOWN && before !== after;
+  }).length;
+}
+
+function recordTurnNotRecorded(
+  activityLog: ServerLogSink | undefined,
+  runId: string,
+  missingFileCount: number,
+): void {
+  recordRevertRefused(activityLog, {
+    runId,
+    operation: "state",
+    reason: "turn-not-recorded",
+    correlationId: undefined,
+    error: undefined,
+    errorKind: "unavailable",
+    missingFileCount,
+  });
 }
 
 const GATE_WAIT_BUCKETS_MS = [1_000, 5_000, 15_000, 30_000, 60_000] as const;
@@ -1606,6 +1648,7 @@ function recordRevertRefused(
     readonly error: unknown;
     readonly uncertainReason?: UncertainReason | undefined;
     readonly waitBucketMs?: number | undefined;
+    readonly missingFileCount?: number | undefined;
     /** A closed kind the caller already knows, instead of one derived from an error. */
     readonly errorKind?: ActivityLogErrorKind | undefined;
   },
@@ -1628,6 +1671,9 @@ function recordRevertRefused(
           : {}),
         ...(input.uncertainReason === undefined ? {} : { uncertainReason: input.uncertainReason }),
         ...(input.waitBucketMs === undefined ? {} : { waitBucketMs: input.waitBucketMs }),
+        ...(input.missingFileCount === undefined
+          ? {}
+          : { missingFileCount: input.missingFileCount }),
         ...(input.error instanceof TurnIndexStartBoundError
           ? { indexCaptureCause: input.error.bound }
           : {}),
