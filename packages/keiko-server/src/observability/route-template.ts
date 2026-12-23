@@ -82,7 +82,7 @@ export const API_ROUTE_LITERAL_SEGMENTS: ReadonlySet<string> = new Set(
     "servers chat-write-approval memory merge messages model-choice model-policy model-status models " +
     "native-file-dialog navigate open open-browser operations options order orphans packs pair pairing-failure " +
     "patch-apply pause pin pods policy pr pr-description preflight preview producer profile " +
-    "profiles projects prompt-enhancement propose prove pull push " +
+    "profiles projects prompt-enhancement propose protection-notice prove pull push " +
     "quality-intelligence questions re-check read readiness recap reconcile reconciliation " +
     "recovery-ack refresh regenerate regenerate-stale reindex reject relationships " +
     "remediation remotes rename repair replace-apply replace-preview report repository " +

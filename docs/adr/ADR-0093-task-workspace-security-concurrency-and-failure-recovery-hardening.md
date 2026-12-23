@@ -264,7 +264,7 @@ The deterministic, total mapping of all 19 current codes:
 | `REPAIR_FAILED` | `terminal` | an authorized repair mutation errored |
 | `CLEANUP_NOT_ELIGIBLE` | `blocked` | lifecycle is not cleanup-eligible; caller must archive/abandon first |
 | `CLEANUP_FAILED` | `terminal` | a governed removal errored after the safety gate passed |
-| `IDENTITY_PROOF_FAILED` | `retryable` | the managed-identity proof itself could not run (EIO, EACCES, a vanished path); never a verdict on the worktree (#3376) |
+| `IDENTITY_PROOF_FAILED` | `retryable` | the managed-identity proof itself could not run (EIO, EACCES, a vanished path, files created or removed beside the pointer during every attempt); never a verdict on the worktree (#3376) |
 | `REPOSITORY_UNREACHABLE` | `retryable` | a reconciliation or health pass could not consult one repository at all; the others are still reported |
 
 Notes on the two non-obvious choices, defended explicitly:

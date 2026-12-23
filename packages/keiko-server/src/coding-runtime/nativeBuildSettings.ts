@@ -32,10 +32,12 @@ import {
   type NativeRepositoryRelayInput,
 } from "./nativeRepositoryRelayBinding.js";
 import { OPENCODE_NATIVE_NPM_RELAY_ENV } from "./opencodeNativePolicyPlugin.js";
+import { mergedNpmConfig } from "../repository-relay/npmPackageSource.js";
+import { NPMRC_MAX_CHARS } from "../repository-relay/npmRepositoryCredentials.js";
 import {
-  npmGlobalConfigPath,
-  npmUserConfigPath,
   packageSourceFileReader,
+  readNpmConfigFiles,
+  REFUSED_PACKAGE_SOURCE_FILE,
   readPythonConfigFiles,
   type PackageSourceFileReader,
   type PackageSourceLocation,
@@ -404,13 +406,13 @@ export interface NativeBuildSettingsInput {
   readonly signal?: AbortSignal | undefined;
   readonly activityLog?: ServerLogSink | undefined;
   /**
-   * Reads a package-manager configuration file outside the real home (npm's global config, pip's
-   * and uv's system config) and pip's and uv's user config; the production reader when absent.
+   * Reads the user and administrator configuration for npm, pip and uv in a fixture.
+   * Production retains the native user settings reader and its failure diagnostics.
    */
   readonly packageSourceRead?: PackageSourceFileReader | undefined;
   /** The host platform the package-source paths follow; the process's own when absent. */
   readonly platform?: NodeJS.Platform | undefined;
-  /** The Node executable npm's global prefix derives from; the process's own when absent. */
+  /** The Node executable used if no npm prefix is configured. */
   readonly execPath?: string | undefined;
 }
 
@@ -852,14 +854,21 @@ function packageSourceLocation(input: NativeBuildSettingsInput): PackageSourceLo
  * administrator's registry reaches the run through the relay as well.
  */
 function npmConfigSource(input: NativeBuildSettingsInput): Source {
-  const location = packageSourceLocation(input);
-  const user = readSettingsFile(npmUserConfigPath(location), input.runId);
-  const global = (input.packageSourceRead ?? packageSourceFileReader(input.runId))(
-    npmGlobalConfigPath(location),
+  const files = readNpmConfigFiles(
+    packageSourceLocation(input),
+    input.packageSourceRead ?? packageSourceFileReader(input.runId),
+    input.packageSourceRead ??
+      ((path): ReturnType<PackageSourceFileReader> => {
+        const source = readSettingsFile(path, input.runId);
+        if (source.state === "refused") return REFUSED_PACKAGE_SOURCE_FILE;
+        return source.state === "read" ? source.text : undefined;
+      }),
   );
-  if (typeof global === "object") return { state: "refused" };
-  if (global === undefined || user.state === "refused") return user;
-  return { state: "read", text: user.state === "read" ? `${global}\n${user.text}` : global };
+  if (files.refused > 0) return { state: "refused" };
+  if (files.global === undefined && files.user === undefined) return { state: "absent" };
+  // Enforce the relay's whole-document bound before sanitizing or writing a private config.
+  const text = mergedNpmConfig(files);
+  return text.length > NPMRC_MAX_CHARS ? { state: "refused" } : { state: "read", text };
 }
 
 /** The person's pip and uv indexes, resolved only for a run that is offered the relay. */

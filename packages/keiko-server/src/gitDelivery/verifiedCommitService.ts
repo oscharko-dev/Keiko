@@ -1,3 +1,8 @@
+import {
+  approvalRequestIsLive,
+  issueApprovalOnce,
+  withdrawApprovalRequest,
+} from "../coding-runtime/approvalRequest.js";
 import { hasIssueClosingDirective } from "@oscharko-dev/keiko-contracts/runtime/issue-closing-directive";
 import { MAX_RUNTIME_MAX_DURATION_MINUTES } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime";
 import { GOVERNED_TOOL_HUMAN_DECISION_WAIT_MS } from "@oscharko-dev/keiko-contracts/runtime/tools";
@@ -60,6 +65,7 @@ import {
   verifiedHeadObjectId,
   untrackedOutsideCandidate,
   verifiedCommitMessageDigest,
+  sameVerifiedCheckout,
 } from "./verifiedCommitFacts.js";
 import { reconcileVerifiedCommit } from "./verifiedCommitRecovery.js";
 import {
@@ -496,19 +502,7 @@ function approvalBinding(proposal: VerifiedCommitProposal): GitDeliveryApprovalB
 }
 
 function contextMatches(a: VerifiedCommitRunContext, b: VerifiedCommitRunContext): boolean {
-  return [
-    a.runId === b.runId,
-    a.envelopeDigest === b.envelopeDigest,
-    a.runtimeAuthorityDigest === b.runtimeAuthorityDigest,
-    a.workspace.root === b.workspace.root,
-    a.baseRef === b.baseRef,
-    a.headRef === b.headRef,
-    a.workspaceDigest === b.workspaceDigest,
-    a.repositoryDigest === b.repositoryDigest,
-    a.issueBindingDigest === b.issueBindingDigest,
-    a.stillAuthorized(),
-    b.stillAuthorized(),
-  ].every(Boolean);
+  return sameVerifiedCheckout(a, b) && a.stillAuthorized() && b.stillAuthorized();
 }
 
 // Git signs a commit before it moves HEAD, so a signing failure left nothing behind: the commit
@@ -905,7 +899,10 @@ class VerifiedCommitController implements VerifiedCommitService {
     return evidenceId;
   }
 
-  public async propose(message: string): Promise<VerifiedCommitResult | undefined> {
+  public async propose(
+    message: string,
+    signal?: AbortSignal,
+  ): Promise<VerifiedCommitResult | undefined> {
     const context = this.context();
     if (context === undefined) return undefined;
     const facts = await this.facts(context);
@@ -934,7 +931,7 @@ class VerifiedCommitController implements VerifiedCommitService {
       });
     if (hasIssueClosingDirective(message))
       return this.record(context, binding, "blocked", "issue-directive");
-    return this.prepareProposal(context, facts, binding, message, !verification.passed);
+    return this.prepareProposal(context, facts, binding, message, !verification.passed, signal);
   }
 
   // Why a passing proof no longer describes this candidate, or undefined while it still does: the
@@ -994,7 +991,8 @@ class VerifiedCommitController implements VerifiedCommitService {
     binding: VerifiedCommitBinding,
     message: string,
     verificationFailed: boolean,
-  ): Promise<VerifiedCommitResult> {
+    signal: AbortSignal | undefined,
+  ): Promise<VerifiedCommitResult | undefined> {
     const awaiting = this.result(binding, "approval-required", "approval-required");
     const read = await readVerifiedCommitReview(
       context,
@@ -1007,6 +1005,7 @@ class VerifiedCommitController implements VerifiedCommitService {
     const afterReview = await this.facts(context);
     if (!this.candidateCurrent(context, facts, afterReview))
       return this.record(context, binding, "drift", "candidate-drift");
+    if (signal?.aborted === true) return undefined;
     const proposal: VerifiedCommitProposal = {
       binding,
       review,
@@ -1016,11 +1015,23 @@ class VerifiedCommitController implements VerifiedCommitService {
       ...(verificationFailed ? { verificationFailed: true as const } : {}),
       command: commitCommand(context, facts, message),
     };
-    this.proposals.clear();
+    this.withdrawProposals();
     this.proposals.set(binding.proposalId, proposal);
-    return this.record(context, binding, "approval-required", "approval-required", {
-      activity: reviewActivity(review, read.renameCount),
+    return this.recordProposal(proposal, read.renameCount, signal);
+  }
+
+  private recordProposal(
+    proposal: VerifiedCommitProposal,
+    renameCount: number,
+    signal: AbortSignal | undefined,
+  ): VerifiedCommitResult | undefined {
+    const { context, binding, review } = proposal;
+    const recorded = this.record(context, binding, "approval-required", "approval-required", {
+      activity: reviewActivity(review, renameCount),
     });
+    if (signal?.aborted !== true) return recorded;
+    this.proposals.delete(binding.proposalId);
+    return undefined;
   }
 
   private reviewIncomplete(
@@ -1060,7 +1071,7 @@ class VerifiedCommitController implements VerifiedCommitService {
     const context = this.context();
     return proposal !== undefined &&
       context !== undefined &&
-      this.now() < proposal.expiresAtMs &&
+      approvalRequestIsLive(proposal.binding, proposal.expiresAtMs, this.now()) &&
       contextMatches(context, proposal.context)
       ? proposal
       : undefined;
@@ -1075,14 +1086,16 @@ class VerifiedCommitController implements VerifiedCommitService {
   public issueApproval(proposalId: string): GitDeliveryIssuedApproval | undefined {
     const proposal = this.review(proposalId);
     if (proposal === undefined) return undefined;
-    const issued = (
-      this.options.execution?.approvalStore ?? DEFAULT_GIT_DELIVERY_APPROVAL_STORE
-    ).issue({
-      binding: approvalBinding(proposal),
-      approvedByUserId: GIT_DELIVERY_LOCAL_OPERATOR_ID,
-      nowMs: this.now(),
-      ttlMs: proposal.expiresAtMs - this.now(),
-    });
+    const store = this.options.execution?.approvalStore ?? DEFAULT_GIT_DELIVERY_APPROVAL_STORE;
+    const issued = issueApprovalOnce(proposal.binding, () =>
+      store.issue({
+        binding: approvalBinding(proposal),
+        approvedByUserId: GIT_DELIVERY_LOCAL_OPERATOR_ID,
+        nowMs: this.now(),
+        ttlMs: proposal.expiresAtMs - this.now(),
+      }),
+    );
+    if (issued === undefined) return undefined;
     this.log(proposal.context, "approval", { proposalId, state: "issued" });
     return issued;
   }
@@ -1346,7 +1359,9 @@ class VerifiedCommitController implements VerifiedCommitService {
           checkoutClaimHeld: checkout.claimHeld ? true : undefined,
           signal: context.signal,
           ...(context.readSession === undefined ? {} : { readSession: context.readSession }),
-          beforeCommitRefUpdate: () => this.contextIsCurrent(context),
+          beforeCommitRefUpdate: () =>
+            this.contextIsCurrent(context) &&
+            approvalRequestIsLive(binding, proposal.expiresAtMs, this.now()),
           snapshotReader: () =>
             readGitRawWorktreeSnapshotAtHead(
               runtimeGitReadDeps(checkout.context, this.options.execution ?? {}),
@@ -1512,12 +1527,17 @@ class VerifiedCommitController implements VerifiedCommitService {
     );
   }
 
+  private withdrawProposals(): void {
+    for (const proposal of this.proposals.values()) withdrawApprovalRequest(proposal.binding);
+    this.proposals.clear();
+  }
+
   public invalidate(): void {
     this.generation += 1;
     this.executionLeases = new WeakMap();
     this.tickets = new WeakMap();
     this.proof = undefined;
-    this.proposals.clear();
+    this.withdrawProposals();
   }
 
   public async reconcile(): Promise<VerifiedCommitResult | undefined> {

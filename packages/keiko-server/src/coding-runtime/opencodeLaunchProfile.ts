@@ -157,6 +157,7 @@ export interface OpenCodeLaunchProfileInput {
    */
   readonly mcp?: { readonly servers: Readonly<Record<string, unknown>> } | undefined;
   readonly mappedMcpActions?: readonly string[] | undefined;
+  readonly windowsShell?: boolean | undefined;
   /**
    * The native run's accepted external references (#3900 AC5, `opencodeNativeExternalRoots.ts`):
    * each gets an `external_directory` rule that hands the decision to the policy hook. Absent or
@@ -399,6 +400,7 @@ export function buildOpenCodeLaunchProfile(
       formatter,
       mcp: input.mcp,
       mappedMcpActions: input.mappedMcpActions,
+      windowsShell: input.windowsShell,
       externalReadRoots: input.externalReadRoots,
       formatterDocuments: input.formatterDocuments,
       agentModels: input.agentModels,
@@ -451,6 +453,7 @@ function launchEnvironment(
     // not touch.
     OPENCODE_DISABLE_PROJECT_CONFIG: "true",
     ...(input.toolProfile === "native" ||
+    input.windowsShell === true ||
     input.mappedMcpActions !== undefined ||
     input.contextGeometry?.reasoningContinuation === "required-with-tools"
       ? { OPENCODE_CONFIG_CONTENT: JSON.stringify(nativeServerOwnedBinding(configValue)) }
@@ -730,6 +733,7 @@ export interface OpenCodeNativeConfigOptions {
   readonly formatter?: OpenCodeNativeFormatterDisposition | undefined;
   readonly mcp?: { readonly servers: Readonly<Record<string, unknown>> } | undefined;
   readonly mappedMcpActions?: readonly string[] | undefined;
+  readonly windowsShell?: boolean | undefined;
   readonly externalReadRoots?: readonly string[] | undefined;
   readonly formatterDocuments?: readonly Readonly<Record<string, unknown>>[] | undefined;
   readonly agentModels?: OpenCodeAgentModelsInput | undefined;
@@ -764,6 +768,7 @@ export function createFixedOpenCodeV2Config(
     contextGeometry,
     unavailableOptionalTools,
     profile,
+    profile === "direct" && native.windowsShell === true,
     native.mappedMcpActions === undefined ? undefined : { mcp, actions: native.mappedMcpActions },
   );
 }
@@ -795,6 +800,7 @@ function createGovernedOpenCodeV2Config(
   contextGeometry: OpenCodeContextGeometry,
   unavailableOptionalTools: ReadonlySet<OpenCodeOptionalToolName> | undefined,
   profile: Exclude<OpenCodeToolProfile, "native">,
+  windowsShell: boolean,
   mappedMcp?: {
     readonly mcp: { readonly servers: Readonly<Record<string, unknown>> };
     readonly actions: readonly string[];
@@ -804,6 +810,7 @@ function createGovernedOpenCodeV2Config(
   const permissions = [
     { action: "*", resource: "*", effect: "deny" },
     { action: "question", resource: "*", effect: "allow" },
+    ...(windowsShell ? [{ action: "shell", resource: "*", effect: "allow" }] : []),
     ...(profile === "code-mode" ? [{ action: "execute", resource: "*", effect: "allow" }] : []),
     ...OPENCODE_TOOL_SOURCE_DEFINITIONS.filter(
       ({ name }) => !unavailable.has(name as OpenCodeOptionalToolName),

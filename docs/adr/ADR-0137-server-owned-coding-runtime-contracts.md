@@ -411,7 +411,8 @@ generic "verification is not complete" request at the end of a run. Three facts 
   may have failed before the run, and the requested changes stay in the workspace. It never says
   green. It never
   runs when no check ran at all (`no-failed-check`), when a check could not start or was refused or
-  blocked (`blocked`, any `CODING_VERIFICATION_BLOCKED_REASONS` member), when the run's tool-call or
+  blocked (`blocked`, any `CODING_VERIFICATION_BLOCKED_REASONS` member; a check whose script file Windows refused stops only
+  its own repair, not that of another check that failed, #4931), when the run's tool-call or
   patch budget refused a delegation (`budget-exhausted`; the budget refusal tells the model to
   finish and report, so a request to verify would contradict it) or when the run already continued
   once (`already-continued`). Each of these decisions is logged as `state: skipped` with its closed
@@ -441,6 +442,28 @@ generic "verification is not complete" request at the end of a run. Three facts 
   what the person can do, in place of the error report. The "Changes not checked" title and the
   "Run the check now" button (de: "Prüfung nachholen") no longer exist (owner decision 2026-11-28);
   an older stored `no-check-run` row renders the same ordinary failed run with its sentence.
+- A successful turn can include a request for checks that the environment refused. Each
+  summary belongs to its verifier, package directory, target and workspace revision. Native
+  shell checks bind the working directory and command scope. A full check of the same script
+  or runner can replace an earlier failure with or without a single `CI=1` or `CI=true` prefix,
+  including through `env`. The npm test shorthands name one script. A different package, selector,
+  coverage option, environment setting or compound line keeps its own target. Unknown scope
+  requires the exact command. Keiko's own check and the shell share one target only when the
+  shell line is the plain call of the project script that Keiko's check of that kind runs, in the
+  run's own directory. That stays so after the script was rewritten: the edit already made every
+  earlier result stale, and an identity that followed the script's content would leave a failure
+  behind that no later pass could answer. Such a result is logged as
+  `coding-runtime.verification` with `state: "shared-target"`. Only a current result replaces a measured failure. Keiko keeps
+  that identity as a private digest through settlement, including for checks credited to the
+  same command. A later edit invalidates earlier evidence, including a check still executing at the time. At settlement
+  Keiko reports at most one current measured summary per verifier. A pass for a different target
+  cannot erase a failed or stale check. The individual cards remain in the history. A terminal
+  status read supplies those results to the status line and run information even after a
+  stream interruption or event eviction. Without that evidence, including after server
+  restart, the line reports only completion. Run details classify the individual events the
+  same way. A denial with no executed checks reads "Not run". An interrupted check without
+  a verdict reads "Incomplete". These summaries describe check attempts. Only server
+  settlement decides whether the latest change has been verified.
 
 A turn Keiko dispatches itself (the one verification continuation above and the delivery
 continuation) is never shown as the person's own message. Its runtime message carries the closed
@@ -468,13 +491,51 @@ refusals the model cannot repair by changing its edit — no connected Workbench
 (`OUT_OF_SCOPE`, `POLICY_DENIED`, `APPROVAL_REQUIRED`), a buffer only the operator can save, an
 editor or transport fault, and an edit the port refused while preparing it for a cause the model
 cannot change (below) — settle the run `failed` with `edits-blocked` once three of them stand in the
-streak (`UNREPAIRABLE_EDIT_REFUSAL_BOUND`). Every refusal counts toward the second bound: an edit that
+streak (`UNREPAIRABLE_EDIT_REFUSAL_BOUND`). Every counted refusal contributes to the second bound: an edit that
 does not apply (`INVALID_EDITS`), a stale base (`CONTENT_HASH_MISMATCH`, `VERSION_MISMATCH`), a
 missing precondition, an invalid changeset, or a refusal that carried no closed code keeps its
 guidance, and fifteen refusals of any kind in the streak (six until the 2026-11-24 owner decision)
 settle the run with `edit-retries-exhausted` (`REPAIRABLE_EDIT_REFUSAL_BOUND`). A refusal that meets
 both bounds at once is named by the unrepairable one: three refusals the environment dictated say
 more than fifteen of any kind.
+
+A write refusal with verified unchanged or fully restored files
+(`EDIT_WRITE_NOT_APPLIED` or `EDIT_WRITE_ROLLED_BACK`) remains visible to the person and model.
+A confirmed sharing lock neither consumes nor clears a refusal streak. Other filesystem failures
+count toward the ordinary refusal bound. A fault while preparing a Windows publication records
+that no changes were applied and retains the original diagnostic. A pending cleanup is reported
+separately. The lease preserves the previous mutation outcome and a later edit requires its own
+admission.
+
+A Windows replacement changeset that deletes a file and creates a descendant, or deletes a
+descendant and creates its ancestor as a file, is refused before materialization reads or writes.
+The same rule applies to the source and destination of a rename. Keiko reports
+`EDIT_WRITE_NOT_APPLIED` with the path-conflict evidence and asks the model to split the change
+into two edits. This keeps directory creation outside the original-file rollback.
+
+For a Windows sharing refusal proved by a same-name probe, Keiko may retry the same edit
+for up to two seconds from the first attempt. Only the wait between synchronous attempts
+is asynchronous. No retry follows a pending cleanup, incomplete restoration or ambiguous
+rename. Each attempt rechecks the original live claim, root, buffers and file contents.
+A Stop interrupts the wait. No approval or authority deadline is extended.
+
+Windows recovery flushes the private reservation before creating a second name. The same
+SQLite transaction claim serializes recovery and publication across Keiko processes. Keiko commits
+the receipt for a completed batch before discarding any retained original. If publication or
+restoration ends before that commit, a retained original that is the only copy stays available for
+review. Cleanup proves the recorded name and identity using the receipt, independently of any later
+changes at the original path. It can remove an extra link to a live file while the live name still
+points to that same file. Only a remaining link to the live file blocks a later read or write.
+Startup, a later read or write, and the asynchronous run-end sweep apply the same rule. The Activity
+Log carries counts and failure categories. The authenticated Workbench presentation names the
+retained original, with its folder, when restoration is incomplete. On Windows it also names a
+temporary file that blocks access. On other systems such a file beside a restored one is counted.
+
+An incomplete rollback requires review after the first occurrence. The editor sends the same
+typed outcome through a reviewed mutation lease as on a direct write. The run invalidates its
+check evidence and stops with `edits-blocked`. A subsequent success cannot reset this condition.
+A pending Undo hold does not delay this stop. Cleanup still requires its own proof.
+
 `EDIT_PREPARE_FAILED` is classified by its cause, not by its code alone: the edit port gives the
 facade the closed step that refused the edit before the editor route saw it and, for a failed
 governed read of a file the edit names, the closed read reason, and the facade reports both beside
@@ -484,7 +545,8 @@ mutation lease that could not be had, and a read that did not answer (not text, 
 unavailable workspace) are conditions no edit the model writes changes. The escalation writes one
 `coding-runtime.run.refusal-escalated` line: `reasonCode` is the latest refusal's closed code;
 `refusalClass`, `consecutiveCount`, `bound` and `failureCode` describe the count that met its bound
-(`unrepairable` at three for `edits-blocked`, `repairable` at six for `edit-retries-exhausted`);
+(`unrepairable` at three for `edits-blocked` or one for incomplete rollback, `repairable`
+at fifteen for `edit-retries-exhausted`);
 `refusalCount` and `unrepairableCount` carry both counts; and `prepareCause` and `readReason` are the
 latest refusal's closed words when it had them. The run then settles through the same path as a
 failed turn, its runtime stopped and its changes kept in the task workspace, and
@@ -766,6 +828,14 @@ the orchestrator. A count nothing was observed for is 0; a run this process did 
 completion count without saying whether the provider reported it or it was estimated from output
 bytes, and the roll-up never presents an estimate as a provider count.
 
+On the direct profile, OpenCode itself handles questions and the managed MCP aliases offered
+to that run. Their committed successful, failed and denied calls enter the same tool accounting by
+message and call identity as native completions. A repeated history read adds no call. A
+permission request alone adds no completion. A committed permission rejection counts as a
+denied call even if no local policy request preceded it. It reports no mutation or successful
+execution. Generated Keiko tools still report through the
+facade exactly once. Counting a call neither approves it nor reserves a second budget slot.
+
 The runtime adapter port accepts only the opaque authority reference, immutable execution binding,
 and closed runtime/model sources. Launch paths, argv, environment, endpoint, and credentials are
 adapter-internal server concerns deliberately excluded from the public contract.
@@ -962,7 +1032,7 @@ The authenticated live safe-activity tool projection also carries canonical per-
 count; the actual number of discovery entries returned; a closed edit refusal and the affected
 relative path only when materialization identified it; a governed verification's closed outcome
 (`passed`, `failed-check`, `waiting-for-trust`, `no-runnable-steps`, `not-run`, #3579, and
-`isolation-unavailable`, below); and elapsed
+`isolation-unavailable` and `scripts-refused`, below); and elapsed
 bridge service time. Service time includes governed waits and excludes model generation. These
 facts come from the governed producer, remain bounded by the existing aggregate feed limits, and
 survive native restatement and immutable replay. Raw arguments/results, unknown refusal strings,
@@ -992,15 +1062,28 @@ verification continuation runs: no model turn can change the host. The denial st
 nothing runs unconfined. The run settles through the existing not-verified outcome (`failed` with
 `verification-not-evidenced`, the change kept) with `errorKind=unavailable` instead of `internal`, and
 `coding-runtime.run.settled` records the closed `verificationBlockedReason`. A continuation for a run
-whose tool profile has no shell tool (the mapped profiles) never tells the model to use a shell. A
+whose tool profile has no shell tool never tells the model to use a shell. A
 dedicated failure code for this outcome would need a snapshot-store migration and is not taken.
-A run whose model has a shell of its own (the native profile) is instead told
+A native macOS run with a shell is told
 `VERIFICATION_NOT_RUN` with the step reason and to run the check in that shell, where its result
 counts. For it a governed check whose every unrun step is `isolation-unavailable` or
 `native-shell-required` is no evidence either way and no blocker: it enters the ledger with the
 `evidence-only` scope, so its empty summary changes no target, an earlier shell pass stands, and a
 failing shell check still gets its one fact-based repair continuation instead of settling as blocked
 (#4519, 2026-11-22; #4491). Every other unrun step keeps the default `blocks-repair` scope.
+
+A check that began and whose script file Windows did not run (`scripts-refused`, #4931, 2026-12-23)
+ends like a failing one: exit code 1. Keiko names it so only when the step printed nothing after
+npm's own header and a probe of Keiko's own, in the same sandbox, ended the same way (ADR-0043 D21).
+The report stays `failed`, so every delivery decision stays as it is and the outcome is never a pass.
+The model reads that it is no failure of the code and gives nothing to repair; the person reads
+"Cannot run here" with the reason and the next step. Another check of the same call that really
+failed keeps the call on `failed-check`.
+
+On Windows, a Workbench verification step using the host checks the same human script grant as
+a targeted test. The mode cannot substitute for that grant. npm test, lint, typecheck, build,
+Maven and Gradle wrapper steps use the same wait-for-trust decision before execution, including
+after a supervisor non-start. The grant and the run's authority are checked again at dispatch.
 
 The same projection carries a governed Git step's closed outcome (`gitOutcome`: `completed`,
 `waiting-for-approval`, `prepared`, `verification-failed`, `verification-missing`, `not-staged`,
@@ -1243,19 +1326,25 @@ native closed loopback URL record or the existing ordinary-serve line. The exist
 confinement-spawn record identifies the selected lifetime form. This does not extend authority,
 replace explicit tree reap, or qualify the sealed helper and other platforms by inference.
 
-An acknowledged recovery row remains visible until a replacement starts, but no longer blocks
-workspace selection when the runtime manager reports `stopped`. Workspace activation uses that
-specific predicate rather than treating every retained recovery row as a running process. The
-checks before body parsing and immediately before checkout mutation remain; an unacknowledged row
-or a host in any other state still blocks selection. History and shutdown keep the broader live-row
-predicate, and acknowledgement never turns an unproven host into a stopped one.
+If the final write after Stop or takeover fails, the owner reads the durable state.
+It preserves a committed outcome and publishes a transition whose store reply was
+lost. Otherwise it records `recovery-required`, just as for a failed turn settlement.
+If storage remains unavailable the row holds the slot. Later reads can retry the
+recovery write without issuing another stop.
 
-A replacement start releases an acknowledged recovery row whatever task it starts, in the same write
-that inserts the replacement, so the one active slot never holds both rows. If that write fails (a
-locked database, a full disk), the run the launch already minted is released and the start is refused
-as `runtime-failed`, so the authority never stays `starting` and refuses every later start; the
-recovery row stays open. Two separate rules decide what the replacement takes over from the row
-(#4666):
+A Stop whose first write could have committed still reaches the manager when the
+store cannot confirm the write. The run stays reserved while Stop is in flight.
+Keiko settles the result only against the durable state.
+
+Acknowledgment closes a recovery row and releases its slot in the same write. An
+unacknowledged recovery holds the slot. Workspace selection also requires the runtime
+manager to report `stopped`. Acknowledgment does not prove process exit. The checks
+before body parsing and immediately before checkout mutation remain.
+
+A replacement can refer to an acknowledged recovery even after its slot was released.
+If inserting the replacement fails, Keiko releases its newly minted authority and
+refuses the start as `runtime-failed`. The earlier recovery decision stays intact.
+Two separate rules decide what the replacement takes over from the row (#4666).
 
 - **Issue:** the row's durable issue is re-attached when the replacement names none and both runs are
   one task in one workspace. The active workspace names its task before the launch resolves, so the
@@ -2920,10 +3009,17 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
   runtime port. At the application level the runtime routes still verify run-bound credentials at
   their own ingress, and the human BFF routes and voice upgrades require a paired browser session
   in every operating mode ([ADR-0141](ADR-0141-authenticated-local-app-session-channel.md)), so the
-  authority boundary does not rest on either check alone. The child inherits the launcher's allowlisted
+  authority boundary does not rest on either check alone. The macOS child inherits the launcher's allowlisted
   environment (`PATH`, locale, `TZ`, `TERM`, `SHELL`) with the attested Git directory first, so the
-  agent's shell finds the project's toolchains the way it does standalone; the mapped profiles
-  still inherit nothing. An operator's explicit OpenSSL and FIPS configuration is kept as a
+  agent's shell finds the project's toolchains the way it does standalone.
+  On Windows the direct profile offers no general shell in 1.8.0. The server withholds the
+  gateway binding, shell permission and shell toolchain in every mode, with or without the
+  supervisor. Plan stays read-only. Build uses `keiko_verification` for project checks with
+  the existing authority and script-trust checks. Selected Knowledge Pods remain available.
+  The model receives no instruction to use a shell or claim a shell result as verification.
+  Before offering a Windows shell, qualify a fixed interpreter, its command and path syntax,
+  delivery restrictions, the workspace boundary and the effect of writes on check evidence.
+  On macOS an operator's explicit OpenSSL and FIPS configuration is kept as a
   standalone shell keeps it (#3901 AC4): `OPENSSL_CONF`, `OPENSSL_CONF_INCLUDE` and
   `OPENSSL_MODULES` are inherited, `NODE_OPTIONS` only when it consists of Node's OpenSSL and FIPS
   switches alone, read with Node's own grammar (quotes, escapes inside quotes, `_` for `-`): the
@@ -3395,8 +3491,16 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
     run has another workspace or runtime version likewise leaves its source entry intact; it does
     not copy that entry to the refused destination. Integrity and expiry refusals keep the existing
     cleanup rules.
-  - **Fallback.** Every refusal starts a fresh runtime with the Coding History context, today's
-    behaviour, and says why with a closed reason on the Activity Log: `disabled`,
+  - **Fallback.** A refusal before seeding can select a fresh runtime with Coding History
+    context. After seeding, the service must bind the expected session in the admitted workspace.
+    A failed read or an unexpected session stops this start and preserves the retained entry.
+    During a resume or fork, the handshake may repeat one session list or message GET
+    within its original deadlines. A dropped connection, a short body, a transient server
+    error or a transport timeout while the request is still live can trigger this repeat.
+    The client discards the incomplete page and repeats that cursor only. It never replays
+    a write, a tool call or a model response. The Workbench identifies unavailable, timed out, incomplete,
+    invalid and oversized reads separately. The Activity Log uses the following closed reasons,
+    including `session-read-failed` for a failed read and `disabled`,
     `not-native-profile`, `not-succeeded`, `no-session`, `no-task`, `no-retained-state`, `expired`,
     `integrity-failed`, `version-changed`, `workspace-changed`, `window-shrunk`, `schema-unknown`,
     `grant-present`, `credential-present`, `pending-input`, `revert-staged`, `session-mismatch`,
@@ -3404,8 +3508,13 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
     `history-oversized`, `scratch-session-failed`, `fork-boundary-unresolved` and `fork-failed`.
     A refusal that proves the entry unusable removes it, except `window-shrunk`, which a larger
     window can still take.
+  - **Continuity reads.** A lost socket before the session list or history response starts can
+    repeat one GET per handshake under the original request and launch deadlines. Fork, creation,
+    deletion, cancellation, HTTP errors and response decoding never qualify for replay. Only a
+    measured size violation counts as oversized history. A failed read preserves the transport
+    evidence and leaves the retained source in place.
   - **Evidence.** `coding-runtime.session-continuity` records, per retain, resume, fork and prune, the
-    action, the outcome (`retained`, `resumed`, `forked`, `pruned`, `fresh`, `skipped`, `refused`,
+    action, the outcome (`retained`, `resumed`, `forked`, `pruned`, `fresh`, `skipped`, `refused`, `retrying`,
     `failed`), the closed reason, byte and message counts and digests of the task and its fork source;
     never a path, a message or a session id. A refused or failed line keeps its diagnostic frames
     and cause chain under the run's correlation id.
@@ -3736,6 +3845,11 @@ relay entry and reader identity; nothing is shared between runs or Workbench slo
 run-memory ledger, which is shared on purpose so start context and recalls of one run land in one
 "Memories used" list whichever Workbench serves it.
 
+- On Windows, the qualified direct profile with explicit MCP selection also offers
+  `keiko-knowledge` for read-only context. The same binding, confirmation, local scope and model-use
+  policy apply with a verified supervisor or a verified unavailable supervisor. The mapped relay
+  checks the admitted run host's tool catalog alongside any explicitly chosen Settings servers.
+  Selecting Knowledge alone starts no configured server. Jira, GitHub and recall stay native.
 - A Coding run advertises `knowledge.documents` for its selected Knowledge Pods. Its tool description
   names that run and explains inventory, search, and source windows. Chat also offers its dedicated
   requirements and review tools. Chat and Coding resolve a document window from the current

@@ -3,6 +3,7 @@ import {
   GATEWAY_NATIVE_EXACT_CONTENT_TOOLS,
   isGatewayNativeToolAdvertisement,
   isGatewayMappedMcpToolName,
+  isGatewayMappedWindowsShell,
   toolArgumentLimitsByToolName,
   type GatewayNativeToolAdvertisement,
   type GatewayToolAdvertisement,
@@ -279,6 +280,10 @@ export class GatewayToolCatalogError extends MalformedToolCallError {
     this.retryable = retryable;
     if (cause !== undefined) this.cause = cause;
   }
+  hasCorrection(): boolean {
+    return this.#aliasCorrection !== undefined || this.repair !== undefined;
+  }
+
   /** The body-free correction the model receives for this rejection; undefined when none applies. */
   correction(): string | undefined {
     return this.#aliasCorrection ?? toolSchemaCorrectionMessage(this.repair);
@@ -370,27 +375,35 @@ function captureAdvertisementValue(input: unknown): unknown {
   return kind === "bound" ? captureCatalogBinding(input) : captureCatalogEnvelope(input);
 }
 
-function capturedMcpAdvertisement(input: object): GatewayToolCatalogAdvertisement | undefined {
-  if (!Object.hasOwn(input, "runtimeMcpTools")) return undefined;
+function capturedRuntimeAdvertisement(input: object): GatewayToolCatalogAdvertisement | undefined {
+  const hasMcp = Object.hasOwn(input, "runtimeMcpTools");
+  const hasShell = Object.hasOwn(input, "runtimeWindowsShell");
+  if (!hasMcp && !hasShell) return undefined;
   requireBridge(
-    Reflect.ownKeys(input).length === BOUND_ADVERTISEMENT_KEYS.length + 1 &&
+    Reflect.ownKeys(input).length ===
+      BOUND_ADVERTISEMENT_KEYS.length + Number(hasMcp) + Number(hasShell) &&
       BOUND_ADVERTISEMENT_KEYS.every((key) => Object.hasOwn(input, key)),
     "projection-mismatch",
   );
   const mapped = capturedAdvertisement(
     Object.fromEntries(BOUND_ADVERTISEMENT_KEYS.map((key) => [key, dataField(input, key)])),
   );
-  const mcp = captureAdvertisementValue(dataField(input, "runtimeMcpTools"));
-  requireBridge(
-    mapped.kind === "bound" && isGatewayNativeToolAdvertisement(mcp),
-    "projection-mismatch",
-  );
-  return Object.freeze({ ...mapped, runtimeMcpTools: mcp });
+  requireBridge(mapped.kind === "bound", "projection-mismatch");
+  const capture = (key: string): GatewayNativeToolAdvertisement => {
+    const value = captureAdvertisementValue(dataField(input, key));
+    requireBridge(isGatewayNativeToolAdvertisement(value), "projection-mismatch");
+    return value;
+  };
+  return Object.freeze({
+    ...mapped,
+    ...(hasMcp ? { runtimeMcpTools: capture("runtimeMcpTools") } : {}),
+    ...(hasShell ? { runtimeWindowsShell: capture("runtimeWindowsShell") } : {}),
+  });
 }
 
 function capturedAdvertisement(input: unknown): GatewayToolAdvertisement {
   if (typeof input === "object" && input !== null) {
-    const extended = capturedMcpAdvertisement(input);
+    const extended = capturedRuntimeAdvertisement(input);
     if (extended !== undefined) return extended;
   }
   const frozen = frozenBoundAdvertisement(input);
@@ -601,7 +614,7 @@ function recordAndReject(
   cause: unknown,
   details: CatalogRejectionDetails = {},
   repair?: GatewayToolCallRepair,
-  aliasCorrection?: string,
+  aliasCorrection?: AliasCorrection,
   unofferedName?: UnofferedNameClass,
 ): never {
   const reason = phase === "projection" ? "projection-mismatch" : "invalid-arguments";
@@ -611,9 +624,10 @@ function recordAndReject(
       : new GatewayToolCatalogError(
           reason,
           cause,
-          retryableResponseRejection(phase, cause, repair),
+          retryableResponseRejection(phase, cause, repair) ||
+            (phase === "response" && aliasCorrection?.retriedByGateway === true),
           repair,
-          aliasCorrection,
+          aliasCorrection?.message,
           unofferedName,
         );
   log.write(
@@ -641,8 +655,19 @@ function schemaRepair(
   });
 }
 
-const ALIAS_CORRECTION_PREFIX =
-  "The previous call named a tool that is not offered, so nothing ran. Call one of the offered tools exactly as named; if the action you need is not offered, select it first. Examples of valid names: ";
+// Two consumers answer an unoffered name in different places (#4357, #4931). OpenCode has no round of
+// its own for it, so the gateway asks the model once more, with the whole fixed tool set. A chat turn
+// holds the next round itself and can open further tools with its selection tool, so the gateway only
+// words the correction: its own retry would run beside the turn's and end as "try again later".
+interface AliasCorrection {
+  readonly message: string;
+  readonly retriedByGateway: boolean;
+}
+const ALIAS_CORRECTION_PREFIXES = {
+  turn: "The previous call named a tool that is not offered, so nothing ran. Call one of the offered tools exactly as named; if the action you need is not offered, select it first. Examples of valid names: ",
+  gateway:
+    "The previous call named a tool that is not offered, so nothing ran. Use an offered tool by its exact name or continue without that action. Offered tools: ",
+} as const;
 const ALIAS_CORRECTION_BYTES_MAX = 8192;
 const ALIAS_CORRECTION_NAMES_MAX = 128;
 const CORRECTION_UTF8 = new TextEncoder();
@@ -653,7 +678,8 @@ function unofferedAliasCorrection(
   cause: unknown,
   now: () => number,
   log: ModelGatewayLogSink,
-): string | undefined {
+  runtimeNames: readonly string[],
+): AliasCorrection | undefined {
   if (
     normalizer === undefined ||
     call === undefined ||
@@ -663,26 +689,30 @@ function unofferedAliasCorrection(
   )
     return undefined;
   try {
-    const tools = normalizer.tools(now());
-    if (tools.some((tool) => tool.alias === call.name)) return undefined;
-    return offeredAliasExamples(tools);
+    // Everything the request offered: the catalog's tools, its native extensions and the run's own.
+    const names = [...definitions(normalizer, now()).map((tool) => tool.name), ...runtimeNames];
+    if (names.includes(call.name)) return undefined;
+    const retriedByGateway = normalizer.binding.projection.profile.id === "opencode";
+    const prefix = ALIAS_CORRECTION_PREFIXES[retriedByGateway ? "gateway" : "turn"];
+    const message = offeredAliasExamples(prefix, names);
+    return message === undefined ? undefined : { message, retriedByGateway };
   } catch (error_) {
     // A binding that expired between the rejected call and correction is still a hard refusal.
     return recordAndReject(log, "response", error_, rejectionDetails(normalizer, call, error_));
   }
 }
 
-function offeredAliasExamples(tools: readonly { readonly alias: string }[]): string | undefined {
+function offeredAliasExamples(prefix: string, aliases: readonly string[]): string | undefined {
   const names: string[] = [];
-  let bytes = CORRECTION_UTF8.encode(ALIAS_CORRECTION_PREFIX).byteLength;
-  for (const tool of tools) {
-    const added = CORRECTION_UTF8.encode(tool.alias).byteLength + (names.length === 0 ? 0 : 2);
+  let bytes = CORRECTION_UTF8.encode(prefix).byteLength;
+  for (const alias of aliases) {
+    const added = CORRECTION_UTF8.encode(alias).byteLength + (names.length === 0 ? 0 : 2);
     if (names.length >= ALIAS_CORRECTION_NAMES_MAX || bytes + added > ALIAS_CORRECTION_BYTES_MAX)
       break;
-    names.push(tool.alias);
+    names.push(alias);
     bytes += added;
   }
-  return names.length === 0 ? undefined : ALIAS_CORRECTION_PREFIX + names.join(", ");
+  return names.length === 0 ? undefined : prefix + names.join(", ");
 }
 
 function rejectionDetails(
@@ -784,6 +814,7 @@ function bindCall(
   now: () => number,
   log: ModelGatewayLogSink,
   native?: GatewayNativeToolAdvertisement,
+  runtimeNames: readonly string[] = [],
 ): NormalizedToolCall {
   let captured: NormalizedToolCall | undefined;
   let resolution: ToolNameResolution | undefined;
@@ -822,7 +853,7 @@ function bindCall(
         ...(nameClass === undefined ? {} : unofferedAttribution(input.name, nameClass)),
       },
       captured === undefined ? undefined : schemaRepair(normalizer, captured, cause),
-      unofferedAliasCorrection(normalizer, captured, cause, now, log),
+      unofferedAliasCorrection(normalizer, captured, cause, now, log, runtimeNames),
       nameClass,
     );
   }
@@ -885,9 +916,12 @@ function bindCalls(
   now: () => number,
   log: ModelGatewayLogSink,
   native?: GatewayNativeToolAdvertisement,
+  runtimeNames: readonly string[] = [],
 ): readonly NormalizedToolCall[] {
   const entries = captureCallBatch(normalizer, calls, log, native);
-  return Object.freeze(entries.map((call) => bindCall(normalizer, call, now, log, native)));
+  return Object.freeze(
+    entries.map((call) => bindCall(normalizer, call, now, log, native, runtimeNames)),
+  );
 }
 
 // Reserved model transport markers outside Markdown code are a failed tool invocation, never
@@ -940,23 +974,26 @@ function bridge(
   tools: readonly ToolDefinition[],
   now: () => number,
   log: ModelGatewayLogSink,
+  runtimeNames: readonly string[] = [],
 ): GatewayToolCatalogBridge {
   return Object.freeze({
     tools,
     assertNativeTransport: (response: NormalizedResponse): void => {
       assertNativeTransport(response, tools, log);
     },
-    bind: (call: NormalizedToolCall): NormalizedToolCall => bindCall(normalizer, call, now, log),
+    bind: (call: NormalizedToolCall): NormalizedToolCall =>
+      bindCall(normalizer, call, now, log, undefined, runtimeNames),
     bindCalls: (calls: readonly NormalizedToolCall[]): readonly NormalizedToolCall[] =>
-      bindCalls(normalizer, calls, now, log),
+      bindCalls(normalizer, calls, now, log, undefined, runtimeNames),
     isExactContentTool: (alias: string): boolean => isExactContentTool(normalizer, alias),
   });
 }
 
-function mappedMcpBridge(
+function mappedRuntimeBridge(
   normalizer: ToolInvocationNormalizer,
   mapped: GatewayToolCatalogBridge,
-  mcp: GatewayNativeToolAdvertisement,
+  channel: "mcp" | "windows-shell",
+  runtime: GatewayNativeToolAdvertisement,
   now: () => number,
   log: ModelGatewayLogSink,
 ): GatewayToolCatalogBridge {
@@ -965,15 +1002,18 @@ function mappedMcpBridge(
     ...projection.tools.map(({ alias }) => alias.toLowerCase()),
     ...projection.nativeExtensions.map(({ alias }) => alias.toLowerCase()),
   ]);
-  const names = new Set(mcp.tools.map(({ name }) => name));
+  const names = new Set(runtime.tools.map(({ name }) => name));
+  const admitted =
+    channel === "windows-shell"
+      ? isGatewayMappedWindowsShell(runtime.tools)
+      : runtime.tools.every(({ name }) => isGatewayMappedMcpToolName(name));
   requireBridge(
     projection.profile.id === "opencode" &&
-      mcp.tools.every(
-        ({ name }) => isGatewayMappedMcpToolName(name) && !reserved.has(name.toLowerCase()),
-      ),
+      admitted &&
+      runtime.tools.every(({ name }) => !reserved.has(name.toLowerCase())),
     "projection-mismatch",
   );
-  const transport = nativeBridge(mcp, now, log);
+  const transport = nativeBridge(runtime, now, log);
   const tools = Object.freeze([...mapped.tools, ...transport.tools]);
   const bind = (call: NormalizedToolCall): NormalizedToolCall => {
     const name = dataField(call, "name");
@@ -987,7 +1027,8 @@ function mappedMcpBridge(
     bind,
     bindCalls: (calls: readonly NormalizedToolCall[]): readonly NormalizedToolCall[] =>
       Object.freeze(captureCallBatch(normalizer, calls, log).map(bind)),
-    isExactContentTool: mapped.isExactContentTool,
+    isExactContentTool: (name: string): boolean =>
+      names.has(name) ? transport.isExactContentTool(name) : mapped.isExactContentTool(name),
   });
 }
 
@@ -998,16 +1039,16 @@ function recordBoundOffer(
   toolCount: number,
   now: number,
 ): void {
-  const { runtimeMcpTools: mcp, offered } = advertisement;
-  const digest = normalizer.binding.projection.projectionDigest;
-  const mappedExpiresAt = Date.parse(offered.expiresAt);
-  const expiresAt =
-    mcp === undefined
-      ? mappedExpiresAt
-      : Math.min(mappedExpiresAt, Date.parse(mcp.offered.expiresAt));
+  let digest: string = normalizer.binding.projection.projectionDigest;
+  let expiresAt = Date.parse(advertisement.offered.expiresAt);
+  for (const runtime of [advertisement.runtimeMcpTools, advertisement.runtimeWindowsShell]) {
+    if (runtime === undefined) continue;
+    digest = sha256Hex(digest + runtime.toolSetDigest);
+    expiresAt = Math.min(expiresAt, Date.parse(runtime.offered.expiresAt));
+  }
   log.write(
     activityLogEvent(TOOL_CATALOG_PROJECTED_OPERATION, toolCatalogEnvelope(log, "info"), {
-      projectionDigest: mcp === undefined ? digest : sha256Hex(digest + mcp.toolSetDigest),
+      projectionDigest: digest,
       toolCount,
       compatibility: advertisement.kind,
       offerRemainingMs: Math.max(0, expiresAt - now),
@@ -1049,9 +1090,13 @@ function prepare(
   }
   const normalizer = normalizerFor(advertisement, clocks.wallNow);
   const tools = definitions(normalizer, now());
-  const mapped = bridge(normalizer, tools, now, log);
-  const mcp = advertisement.runtimeMcpTools;
-  const combined = mcp === undefined ? mapped : mappedMcpBridge(normalizer, mapped, mcp, now, log);
+  const { runtimeMcpTools: mcp, runtimeWindowsShell: shell } = advertisement;
+  // The single shell first: a long list of connected tools must never push it out of the hint.
+  const runtimeNames = [shell, mcp].flatMap((own) => own?.tools.map((tool) => tool.name) ?? []);
+  let combined = bridge(normalizer, tools, now, log, runtimeNames);
+  if (mcp !== undefined) combined = mappedRuntimeBridge(normalizer, combined, "mcp", mcp, now, log);
+  if (shell !== undefined)
+    combined = mappedRuntimeBridge(normalizer, combined, "windows-shell", shell, now, log);
   if (recordProjection)
     recordBoundOffer(log, advertisement, normalizer, combined.tools.length, now());
   return combined;

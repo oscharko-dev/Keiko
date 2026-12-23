@@ -6,7 +6,11 @@
 // field, whose non-empty value REPLACES the picked option of a single-choice question. Two questions
 // in one form may legitimately offer the same option text. This reproduces that markup exactly.
 import { describe, expect, it } from "vitest";
-import { planQuestionAnswers, questionFieldFacts } from "./coding-issue-journey-live.js";
+import {
+  directChoiceLabels,
+  planQuestionAnswers,
+  questionFieldFacts,
+} from "./coding-issue-journey-live.js";
 
 interface RenderedQuestion {
   readonly header: string;
@@ -124,6 +128,21 @@ describe("runtime questions, answered per question", () => {
       { kind: "option", field: 0, option: 0, label: "Keep going" },
       { kind: "custom", field: 1 },
     ]);
+  });
+
+  // #4923: a single question answered by its choices shows one button per choice, with the shortcut
+  // digit drawn inside the label of the first four.
+  it("reads the choices of a question answered at once without their shortcut digits", () => {
+    document.body.innerHTML =
+      "<form><fieldset><legend>Next step</legend>" +
+      '<button type="button"><span><strong><kbd aria-hidden="true">1</kbd>Keep going</strong>' +
+      "<span>Stay on the issue</span></span></button>" +
+      '<button type="button"><span><strong>Hand off</strong></span></button></fieldset></form>';
+    expect(directChoiceLabels([...document.querySelectorAll("fieldset button")])).toEqual([
+      "Keep going",
+      "Hand off",
+    ]);
+    expect(document.querySelectorAll("kbd")).toHaveLength(1);
   });
 
   it("answers a question without options through its free-text field", () => {

@@ -2,7 +2,7 @@
 // always there, coloured while the window's model answers, grey at rest, with its details on hover
 // and focus. These tests drive the real store, provider and gauge together.
 import { act, fireEvent, render, screen } from "@testing-library/react";
-import { useState, type ReactNode } from "react";
+import { StrictMode, useState, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { axe } from "jest-axe";
 import { I18N_STORAGE_KEY, I18nProvider, loadLocaleMessages } from "@/lib/i18n";
@@ -99,7 +99,7 @@ describe("createModelSpeedReadingStore", () => {
     store.report("turn-1", view({}));
     expect(listener).toHaveBeenCalledTimes(1);
     store.reset();
-    expect(store.getSnapshot()).toEqual({ live: undefined, last: undefined });
+    expect(store.getSnapshot()).toEqual({ outputSeen: false, live: undefined, last: undefined });
     expect(listener).toHaveBeenCalledTimes(2);
     unsubscribe();
     store.report("turn-1", view({}));
@@ -164,6 +164,29 @@ function face(): HTMLElement {
 }
 
 describe("ModelSpeedGauge", () => {
+  it("continues reporting after a StrictMode effect replay", () => {
+    window.localStorage.setItem(I18N_STORAGE_KEY, "en");
+    const viewOfWindow = render(<StrictMode>{windowWith({})}</StrictMode>);
+    viewOfWindow.rerender(
+      <StrictMode>{windowWith({ scope: "run-1", speed: view({}) })}</StrictMode>,
+    );
+    expect(face()).toHaveAccessibleName(/about 24 tokens per second/u);
+  });
+
+  it("distinguishes an unrated output in German and forgets it on a model change", () => {
+    const speed = view({ level: undefined, tokensPerSecond: undefined, firstTokenMs: undefined });
+    const { rerender } = renderWindow("de", { scope: "run-1", speed });
+    expect(gauge()).not.toHaveAttribute("data-level");
+    expect(face()).toHaveAccessibleName(
+      "Modellgeschwindigkeit. Ausgabe empfangen. Zu wenige Messwerte für eine Schätzung.",
+    );
+    expect(screen.getByRole("tooltip", { hidden: true })).toHaveTextContent(
+      "Zu wenige Messwerte für eine Schätzung.",
+    );
+    rerender(windowWith({ modelKey: "model-b" }));
+    expect(face()).toHaveAccessibleName("Modellgeschwindigkeit. Noch keine Antwort gemessen.");
+  });
+
   it("rests grey before anything was measured and says so", async () => {
     const { container } = renderWindow("en", {});
     expect(gauge()).not.toHaveAttribute("data-level");
@@ -206,6 +229,27 @@ describe("ModelSpeedGauge", () => {
     expect(tip).toHaveTextContent("Grün ab 40 Token/s, Gelb ab 8, Rot unter 8.");
   });
 
+  it("describes a retained speed as the last measured rate after a short answer", () => {
+    vi.useFakeTimers();
+    const { rerender } = renderWindow("en", { scope: "turn-1", speed: view({}) });
+    rerender(
+      windowWith({
+        scope: "turn-2",
+        speed: view({ level: undefined, tokensPerSecond: undefined }),
+      }),
+    );
+    rerender(windowWith({}));
+    act(() => {
+      vi.advanceTimersByTime(MODEL_SPEED_REST_DELAY_MS);
+    });
+    expect(face()).toHaveAccessibleName(
+      "Model speed. Last measured speed: about 24 tokens per second.",
+    );
+    expect(screen.getByRole("tooltip", { hidden: true })).toHaveTextContent(
+      "Last measured speed: 24 tokens/s",
+    );
+  });
+
   it("rests after the answer and names the last measured speed", () => {
     vi.useFakeTimers();
     const { rerender } = renderWindow("en", { scope: "turn-1", speed: view({}) });
@@ -214,9 +258,11 @@ describe("ModelSpeedGauge", () => {
       vi.advanceTimersByTime(MODEL_SPEED_REST_DELAY_MS);
     });
     expect(gauge()).not.toHaveAttribute("data-level");
-    expect(face()).toHaveAccessibleName("Model speed. Last answer: about 24 tokens per second.");
+    expect(face()).toHaveAccessibleName(
+      "Model speed. Last measured speed: about 24 tokens per second.",
+    );
     expect(screen.getByRole("tooltip", { hidden: true })).toHaveTextContent(
-      "Last answer: 24 tokens/s",
+      "Last measured speed: 24 tokens/s",
     );
   });
 

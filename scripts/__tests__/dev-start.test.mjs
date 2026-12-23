@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { CODING_APP_SESSION_BROWSER_OPEN_WAIT_MS } from "../../packages/keiko-contracts/src/coding-app-session.ts";
-import { openExternal } from "../lib/browser-opener.mjs";
+import { openExternal, resolveExternalOpener } from "../lib/browser-opener.mjs";
 
 // Default seams must never observe or stop the developer's running application.
 const stateDirectory = mkdtempSync(join(tmpdir(), "keiko-dev-start-test-"));
@@ -651,10 +651,23 @@ describe("dev-start app-session pairing launcher", () => {
   const OPENED = "[dev:start] opened a paired browser window (single-use app-session pairing).";
   const FAILED = "[dev:start] could not open a paired browser window: the browser opener";
 
+  // The Windows opener names its own exit status: a program that took its place also ends with 0.
+  function openedStatus(platform) {
+    return resolveExternalOpener("http://localhost:1983/", platform).successStatus ?? 0;
+  }
+
+  it("does not take a plain exit of the Windows opener for an opened window", async () => {
+    expect(openedStatus("win32")).not.toBe(0);
+    expect(await reported(["close", 0, null], "win32")).toMatchObject({
+      log: [],
+      error: [`${FAILED} ended with 0`],
+    });
+  });
+
   it.each(["darwin", "win32", "linux"])(
     "says that a window opened only after the opener succeeded (%s)",
     async (platform) => {
-      expect(await reported(["close", 0, null], platform)).toMatchObject({
+      expect(await reported(["close", openedStatus(platform), null], platform)).toMatchObject({
         log: [OPENED],
         error: [],
       });
@@ -675,7 +688,9 @@ describe("dev-start app-session pairing launcher", () => {
   );
 
   it("keeps a console for the Windows opener and detaches the others", async () => {
-    expect((await reported(["close", 0, null], "win32")).options.detached).toBe(false);
+    expect((await reported(["close", openedStatus("win32"), null], "win32")).options.detached).toBe(
+      false,
+    );
     expect((await reported(["close", 0, null], "darwin")).options.detached).toBe(true);
   });
 

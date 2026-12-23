@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  CODING_SESSION_READ_FAILURE_CODES,
   CODING_WORKBENCH_RUNTIME_FAILURE_CODES,
   type CodingWorkbenchRuntimeFailureCode,
 } from "./coding-workbench-runtime-constants.js";
@@ -44,6 +45,21 @@ describe("CODING_WORKBENCH_RUNTIME_FAILURE_CODES", () => {
     "runtime-path-lookup-denied",
   ] as const)("carries the %s Windows start failure", (failureCode) => {
     expect(CODING_WORKBENCH_RUNTIME_FAILURE_CODES).toContain(failureCode);
+  });
+
+  it("admits only the closed session read causes when resuming a run", () => {
+    const causes = CODING_WORKBENCH_RUNTIME_FAILURE_CODES.filter((code) =>
+      code.startsWith("session-read-"),
+    );
+    expect(Object.isFrozen(CODING_SESSION_READ_FAILURE_CODES)).toBe(true);
+    expect(causes).toEqual(CODING_SESSION_READ_FAILURE_CODES);
+    expect(causes).toEqual([
+      "session-read-unavailable",
+      "session-read-timeout",
+      "session-read-incomplete",
+      "session-read-invalid",
+      "session-read-oversized",
+    ]);
   });
 
   // F9 (#3873): the terminal causes a run that ended on one of its bounds or on a failed model call

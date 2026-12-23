@@ -232,6 +232,20 @@ describe("what a verification attests on the npm lane (#4491)", () => {
     expect(state.treeAttestations).toBe(0);
   });
 
+  it("requires the pinned supervisor for steps even when its optional reader is missing", async () => {
+    const install = windowsInstall();
+    rmSync(join(dirname(install.supervisorPath), "keiko-secure-workspace-read.exe"));
+    const events: ServerLogEvent[] = [];
+    const result = await resolveWindowsStepSupervisor(resolveInput(install, events));
+    expect(result?.stepNode?.executable).toBe(install.stepNodePath);
+    expect(supervisorOutcome(events)).toBe("available");
+    expect(state.hashedFiles).toEqual([install.supervisorPath, install.stepNodePath]);
+    expect(resolveWindowsStepSupervisorSync(resolveInput(install))).toBeDefined();
+    write(install.supervisorPath, "supervisor-bin4ry");
+    expect(await resolveWindowsStepSupervisor(resolveInput(install))).toBeUndefined();
+    expect(resolveWindowsStepSupervisorSync(resolveInput(install))).toBeUndefined();
+  });
+
   it("does not consult the payload, which the sidecar attests on its own launch path", async () => {
     const install = windowsInstall();
     write(install.payloadExecutable, "a payload that is not the approved one");

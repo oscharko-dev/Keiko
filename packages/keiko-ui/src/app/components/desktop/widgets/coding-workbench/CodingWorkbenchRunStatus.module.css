@@ -93,22 +93,44 @@
   overflow-wrap: anywhere;
 }
 
-.cmpRunStatusNote {
+.cmpRunStatus > .cmpRunStatusNote {
   flex: 1 1 100%;
+}
+
+.cmpRunStatusNote {
   margin: 0;
   overflow-wrap: anywhere;
 }
 
-.cmpProcessGuardHint {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--space-1);
+.cmpRunStatusNote[role="alert"] {
+  color: var(--feedback-danger);
 }
 
-.cmpProcessGuardHint > svg {
-  flex: 0 0 auto;
-  inline-size: var(--space-4);
-  block-size: var(--space-4);
+.cmpRunStatus > section {
+  flex: 1 1 100%;
+  min-width: 0;
+}
+
+.cmpProtectionLink {
+  display: inline-block;
+  min-block-size: 24px;
+  color: var(--text-accent);
+  font-size: var(--text-body-sm);
+  line-height: 24px;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+/* Under the notice's words, as in the design system; in the details it runs on with the text. */
+.cmpRunStatus > section .cmpProtectionLink {
+  font-size: 12.5px;
+  margin-block-start: var(--space-3);
+}
+
+.cmpProtectionLink:focus-visible {
+  border-radius: var(--radius-sm);
+  outline: var(--focus-w) solid var(--focus-ring);
+  outline-offset: 2px;
 }
 
 .cmpRunStatusReadiness {
@@ -136,9 +158,10 @@
   color: var(--text-primary);
 }
 
+/* The dock clips what stands out on its left edge, so the ring stays inside the control. */
 .cmpRunStatusReadiness > summary:focus-visible {
   outline: var(--focus-w) solid var(--focus-ring);
-  outline-offset: 2px;
+  outline-offset: calc(-1 * var(--focus-w));
 }
 
 .cmpRunStatusReadiness > p {

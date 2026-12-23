@@ -12,6 +12,8 @@ import { createGzip } from "node:zlib";
 const CONTENT_TYPES: Readonly<Record<string, string>> = {
   ".html": "text/html; charset=utf-8",
   ".js": "text/javascript; charset=utf-8",
+  // Browsers refuse a module script or worker under any other type; the PDF preview's worker is one.
+  ".mjs": "text/javascript; charset=utf-8",
   ".css": "text/css; charset=utf-8",
   ".json": "application/json; charset=utf-8",
   ".txt": "text/plain; charset=utf-8",
@@ -40,7 +42,7 @@ function isImmutableAsset(filePath: string): boolean {
 }
 
 function isCompressible(filePath: string): boolean {
-  return [".html", ".js", ".css", ".json", ".txt", ".svg", ".webmanifest"].includes(
+  return [".html", ".js", ".mjs", ".css", ".json", ".txt", ".svg", ".webmanifest"].includes(
     extname(filePath).toLowerCase(),
   );
 }

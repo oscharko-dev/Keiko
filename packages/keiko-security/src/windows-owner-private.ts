@@ -46,6 +46,7 @@ import {
 import {
   announceWindowsProgram,
   commandOutputText,
+  windowsHostNeverAnswered,
   kernel32PInvokePrelude,
   runBoundedPowerShellProgram,
   runBoundedPowerShellProgramAsync,
@@ -332,6 +333,13 @@ function ownerPrivateQuestion(
   return { run, count: paths.length, byPath };
 }
 
+/** A host that never identified itself cannot supply ownership facts, and an optional caller may then
+ * give up what needed them. After its marker a refusal, an invalid answer and a timeout are failed
+ * inspections. */
+export function windowsOwnerInspectionDidNotStart(error: unknown): boolean {
+  return windowsHostNeverAnswered(error);
+}
+
 function acceptProgramResult(result: BoundedPowerShellResult): void {
   const failed = [
     !result.started,
@@ -347,7 +355,12 @@ function acceptProgramResult(result: BoundedPowerShellResult): void {
 
 /** `whoami` names the account: the constrained program cannot ask for its own process token. */
 function whoami(options: InspectionOptions): string {
-  return (options.resolveSystemBinary ?? resolveWindowsSystemBinary)("whoami.exe");
+  try {
+    return (options.resolveSystemBinary ?? resolveWindowsSystemBinary)("whoami.exe");
+  } catch (error) {
+    // Not the missing-program error itself: PowerShell has run and answered by now.
+    throw new WindowsAccountUnknownError(error);
+  }
 }
 
 function concludeByPath(

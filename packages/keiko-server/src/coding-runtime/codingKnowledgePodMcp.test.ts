@@ -123,6 +123,42 @@ describe("Knowledge Pods in a native Coding run", () => {
     expect(base.connect).toHaveBeenCalledExactlyOnceWith("wiki", RUN);
   });
 
+  it("keeps configured catalog checks alongside a run-bound Knowledge catalog", async () => {
+    const f = await unboundPods();
+    const pods = createCodingKnowledgePods(undefined);
+    pods.attach(f.deps);
+    const [capsuleId] = f.capsuleIds;
+    if (capsuleId === undefined) throw new Error("Expected a capsule.");
+    const binding = pods.resolve(RUN, [{ kind: "capsule", capsuleId }]);
+    if (binding === undefined) throw new Error("Expected a binding.");
+    const base = {
+      generation: (): AbortSignal => new AbortController().signal,
+      serve: vi.fn(() => Promise.resolve(new Response("ok"))),
+    };
+    const controller = new AbortController();
+    const relay = pods.connections(base, binding, authority({ signal: controller.signal }));
+    const context = {
+      correlationId: RUN,
+      invocationId: "configured",
+      signal: controller.signal,
+      beforeEffect: (): boolean => true,
+    };
+    const check = vi.fn();
+    const request = new Request("https://wiki.example.test/mcp");
+    try {
+      await relay.serve("wiki", request, context, check);
+      expect(base.serve).toHaveBeenCalledExactlyOnceWith("wiki", request, context, check);
+      await expect(relay.readCatalog("other-run")).rejects.toThrow();
+      const offered = await relay.readCatalog(RUN);
+      expect(offered.tools.map(({ name }) => name)).toEqual(["knowledge.documents"]);
+      controller.abort();
+      expect(offered.signal.aborted).toBe(true);
+      await expect(relay.readCatalog(RUN)).rejects.toThrow();
+    } finally {
+      await pods.close();
+    }
+  });
+
   it("offers the read-only documents tool and reads exactly the selected Pod", async () => {
     const f = await unboundPods();
     const pods = createCodingKnowledgePods(undefined);

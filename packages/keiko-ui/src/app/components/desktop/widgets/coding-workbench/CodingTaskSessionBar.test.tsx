@@ -10,6 +10,7 @@ import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/go
 import { I18N_STORAGE_KEY, I18nProvider, loadLocaleMessages } from "@/lib/i18n";
 import { loadOptionalWidgetMessages } from "@/lib/optional-widget-i18n";
 import {
+  CodingTaskPreview,
   CodingTaskSessionBar,
   CodingTaskTranscript,
   TRANSCRIPT_WINDOW_MESSAGES,
@@ -153,8 +154,8 @@ describe.each(["en", "de"] as const)("pending native Coding input in %s", (local
   });
   afterEach(() => localStorage.removeItem(I18N_STORAGE_KEY));
 
-  it("loads a same-run revision and renders the real protected form, including after remount", async () => {
-    const view: JiraHumanInputView = {
+  function pendingInput(): JiraHumanInputView {
+    return {
       requestId: `jhi_${"b".repeat(64)}`,
       revision: "12345678-1234-4123-8123-123456789abc",
       purpose: "login",
@@ -171,6 +172,37 @@ describe.each(["en", "de"] as const)("pending native Coding input in %s", (local
         targetUsername: "synthetic-operator",
       },
     };
+  }
+
+  it("shows a read-only transcript without opening the task's live input", async () => {
+    const detail = sessionWith([inputMessage(pendingInput(), "pending")]).detail;
+    if (detail === null) throw new TypeError("Missing task fixture");
+    const { container } = render(
+      <I18nProvider>
+        <CodingTaskPreview
+          detail={detail}
+          onClose={vi.fn()}
+          onHistory={vi.fn()}
+          retry={vi.fn()}
+          pending={false}
+          error={false}
+        />
+      </I18nProvider>,
+    );
+    expect(screen.getByText(locale === "de" ? /schreibgeschützt/iu : /read-only/iu)).toBeVisible();
+    expect(screen.getByText("Request already shown in the live feed")).toBeVisible();
+    expect(
+      screen.getByRole("button", { name: locale === "de" ? "Erneut versuchen" : "Try again" }),
+    ).toBeEnabled();
+    expect(screen.queryByLabelText(password)).toBeNull();
+    expect(screen.queryByRole("button", { name: submit })).toBeNull();
+    expect(await axe(container)).toHaveNoViolations();
+    expect(inputApi.getJiraHumanInput).not.toHaveBeenCalled();
+    expect(inputApi.submitJiraHumanInput).not.toHaveBeenCalled();
+  });
+
+  it("loads a same-run revision and renders the real protected form, including after remount", async () => {
+    const view = pendingInput();
     const empty = sessionWith([]).detail;
     const pending = sessionWith([inputMessage(view, "pending")]).detail;
     if (empty === null || pending === null) throw new TypeError("Missing task fixture");

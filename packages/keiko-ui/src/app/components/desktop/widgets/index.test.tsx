@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { useEffect, useRef, type ReactElement, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import type { Chat } from "@/lib/types";
+import { codingRepositorySelectionPatch } from "../hooks/codingWorkbenchSlots";
 import type { WindowRenderContext } from "../windows/WindowsRegistry";
 import type { AppWindow } from "../windows/types";
 import { makeMutations } from "../hooks/workspaceActions";
@@ -684,6 +685,7 @@ function makeCtx(): WindowRenderContext & {
     openWindow: vi.fn(() => "win-1"),
     focusWindow: vi.fn(),
     updateWindow: vi.fn(),
+    updateWindowCfg: vi.fn(),
     openEditorFile: vi.fn(() => ({ ok: false as const, message: "Unable to open editor." })),
   };
 }
@@ -1221,9 +1223,12 @@ describe("active workspace binding override (Issue #446)", () => {
       </>,
     );
     fireEvent.click(await screen.findByRole("button", { name: "Complete issue clone" }));
-    expect(ctx.updateWindow).toHaveBeenCalledWith("coding-source", {
-      cfg: { repositoryPath: "/repos/cloned" },
-    });
+    // Merged, never replaced: the window keeps its slot, its held draft and its worktrees.
+    expect(ctx.updateWindow).not.toHaveBeenCalled();
+    expect(ctx.updateWindowCfg).toHaveBeenCalledExactlyOnceWith(
+      "coding-source",
+      codingRepositorySelectionPatch("/repos/cloned"),
+    );
     expect(ctx.focusWindow).toHaveBeenCalledWith("coding-source");
     expect(ctx.updateCfg).toHaveBeenCalledWith({ repositoryReturnWindow: "" });
   });
@@ -1243,10 +1248,12 @@ describe("active workspace binding override (Issue #446)", () => {
     );
     fireEvent.click(await screen.findByRole("button", { name: "Complete folder choice" }));
 
-    expect(ctx.updateWindow).toHaveBeenCalledTimes(1);
-    expect(ctx.updateWindow).toHaveBeenCalledWith("asking-window", {
-      cfg: { repositoryPath: "/repos/opened" },
-    });
+    // Merged, never replaced: the window keeps its slot, its held draft and its worktrees.
+    expect(ctx.updateWindow).not.toHaveBeenCalled();
+    expect(ctx.updateWindowCfg).toHaveBeenCalledExactlyOnceWith(
+      "asking-window",
+      codingRepositorySelectionPatch("/repos/opened"),
+    );
     const lines = reports.mock.calls.filter(([note]) => note.includes("repository-returned"));
     expect(lines).toHaveLength(1);
     expect(JSON.stringify(lines[0])).not.toContain("/repos/opened");
@@ -1259,7 +1266,7 @@ describe("active workspace binding override (Issue #446)", () => {
     render(<>{WIN_TYPES.governedGit.render({ repositoryDialog: "open" }, ctx)}</>);
     fireEvent.click(await screen.findByRole("button", { name: "Complete folder choice" }));
 
-    expect(ctx.updateWindow).not.toHaveBeenCalled();
+    expect(ctx.updateWindowCfg).not.toHaveBeenCalled();
     expect(reports.mock.calls.filter(([note]) => note.includes("repository-returned"))).toEqual([]);
   });
 

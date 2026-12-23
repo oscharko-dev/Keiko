@@ -69,6 +69,7 @@ export type RegistrySourceKind = NpmPackageSource["status"];
 export interface RegistryOutcome {
   readonly status: "ok" | "unavailable" | "malformed";
   readonly source?: RegistrySourceKind;
+  readonly manualUpdateReason?: string;
   readonly latestVersion?: string;
   readonly warning?: string;
   readonly failure?: RegistryCheckFailure;
@@ -390,7 +391,13 @@ export async function fetchRegistryLatestVersion(
         warning: "The update registry did not return package metadata.",
       };
     }
-    return { ...registryLatest(latest, currentVersion), source: source.status };
+    return {
+      ...registryLatest(latest, currentVersion),
+      source: source.status,
+      ...(source.manualUpdateReason === undefined
+        ? {}
+        : { manualUpdateReason: source.manualUpdateReason }),
+    };
   } catch (error) {
     const failure = registryFailure(error);
     return failure === "json-invalid"

@@ -156,7 +156,10 @@ interface MacosFallbackTestSpies {
   readonly signalTree: ReturnType<typeof vi.fn<RuntimeProcessBackend["signalTree"]>>;
 }
 
-function macosFallbackFixture(failedToStart = false): {
+function macosFallbackFixture(
+  failedToStart = false,
+  production = false,
+): {
   readonly child: FakeHelper;
   readonly launch: RuntimeSupervisorLaunchRequest;
   readonly fallbackTree: RuntimeProcessTree;
@@ -197,7 +200,7 @@ function macosFallbackFixture(failedToStart = false): {
     runtimeRoots: [join(paths.runtime, "..")],
     workspaceRoot: paths.workspace,
     identity: launch.qualification,
-    spawnHelper: () => child,
+    ...(production ? {} : { spawnHelper: (): FakeHelper => child }),
     macosSandboxFallback: fallback,
     activityLog: { write },
   });
@@ -219,13 +222,25 @@ function macosFallbackFixture(failedToStart = false): {
 }
 
 describe("macOS supervisor fallback", () => {
+  it("uses the same Seatbelt plan when an OS refusal precedes the supervisor pipes", async () => {
+    const f = macosFallbackFixture(false, true);
+    // The executable fixture has no execute permission. The Node process creation error
+    // must be consumed even on a host that supplies no descriptors for a rejected spawn.
+    const result = await f.supervisor.spawnOwnedTreeAsync?.(f.launch, f.admission);
+    expect(result).toMatchObject({ ok: true, processGuardUnavailable: true, tree: f.fallbackTree });
+    expect(f.fallback.spawnOwnedTree).toHaveBeenCalledWith(f.launch, f.sandbox);
+    expect(f.admission.beforeSpawn).toHaveBeenCalledTimes(2);
+  });
+
   it.each(["helper-start-failed", "monitor-unavailable"] as const)(
     "uses the Seatbelt backend and logs %s before the runtime starts",
     async (reason) => {
       const f = macosFallbackFixture(reason === "helper-start-failed");
       const spawned = f.supervisor.spawnOwnedTreeAsync?.(f.launch, f.admission);
-      if (reason === "monitor-unavailable")
-        f.child.controlOutput.write(response(3, Buffer.from([6, 0])));
+      if (reason === "monitor-unavailable") {
+        f.child.controlOutput.end(response(3, Buffer.from([6, 0])));
+        f.child.emit("exit", 1);
+      }
       await expect(spawned).resolves.toMatchObject({
         ok: true,
         tree: f.fallbackTree,
@@ -258,6 +273,23 @@ describe("macOS supervisor fallback", () => {
     },
   );
 
+  it("never launches a Seatbelt fallback from a refusal followed by another frame", async () => {
+    const f = macosFallbackFixture();
+    const spawned = f.supervisor.spawnOwnedTreeAsync?.(f.launch, f.admission);
+    f.child.controlOutput.write(response(3, Buffer.from([6, 0])));
+    f.child.controlOutput.end(response(1));
+    f.child.emit("exit", 1);
+    await expect(spawned).resolves.toMatchObject({
+      ok: true,
+      tree: { treeId: f.launch.recoveryHandle },
+    });
+    expect(f.fallback.spawnOwnedTree).not.toHaveBeenCalled();
+    expect(f.admission.beforeSpawn).toHaveBeenCalledOnce();
+    expect(f.write).not.toHaveBeenCalledWith(
+      expect.objectContaining({ op: "runtime.process-guard.seatbelt-fallback" }),
+    );
+  });
+
   it("does not start a fallback after the caller cancelled", async () => {
     const f = macosFallbackFixture();
     const controller = new AbortController();
@@ -266,16 +298,60 @@ describe("macOS supervisor fallback", () => {
       signal: controller.signal,
     });
     controller.abort();
-    f.child.controlOutput.write(response(3, Buffer.from([6, 0])));
+    f.child.controlOutput.end(response(3, Buffer.from([6, 0])));
+    f.child.emit("exit", 1);
     await spawned;
     expect(f.fallback.spawnOwnedTree).not.toHaveBeenCalled();
   });
+
+  it.each(["error event", "throw"] as const)(
+    "logs a failed control write (%s) independently of a successful reap",
+    async (fault) => {
+      const f = macosFallbackFixture();
+      const spawned = f.supervisor.spawnOwnedTreeAsync?.(f.launch, f.admission);
+      f.child.controlOutput.write(response(1));
+      const result = await spawned;
+      if (!result?.ok) throw new Error("expected a launched supervisor");
+      f.supervisor.terminate(result.tree, "graceful");
+      const error = new Error("private control write detail");
+      if (fault === "throw") {
+        vi.spyOn(f.child.controlInput, "write").mockImplementationOnce(() => {
+          throw error;
+        });
+      }
+      f.supervisor.terminate(result.tree, "force");
+      if (fault === "error event") f.child.controlInput.emit("error", error);
+      f.child.controlOutput.end(response(2, Buffer.alloc(8)));
+      f.child.emit("exit", 0);
+      await expect(f.supervisor.waitForCompleteTreeExit(result.tree, 1_000)).resolves.toMatchObject(
+        { status: "reaped" },
+      );
+      const lines = f.write.mock.calls
+        .map(([event]) => event)
+        .filter((event) => event.op === "coding-runtime.reap.stage");
+      expect(lines).toHaveLength(1);
+      expect(lines[0]).toMatchObject({
+        correlationId: f.launch.runId,
+        errorKind: "internal",
+        extra: {
+          stage: "control-write-failed",
+          outcome: "failed",
+        },
+      });
+      expect(lines[0]).toHaveProperty("extra.durationMs", expect.any(Number));
+      expect(lines[0]).toHaveProperty("extra.frames", expect.any(Array));
+      expect(lines[0]).toHaveProperty("extra.causeChain", expect.any(Array));
+      expect(JSON.stringify(lines)).not.toContain(error.message);
+      expect(f.fallback.spawnOwnedTree).not.toHaveBeenCalled();
+    },
+  );
 
   it("keeps the existing native owner once the helper has observed the root", async () => {
     const f = macosFallbackFixture();
     const spawned = f.supervisor.spawnOwnedTreeAsync?.(f.launch, f.admission);
     f.child.controlOutput.write(response(1));
-    f.child.controlOutput.write(response(3, Buffer.from([6, 0])));
+    f.child.controlOutput.end(response(3, Buffer.from([6, 0])));
+    f.child.emit("exit", 1);
     await expect(spawned).resolves.toMatchObject({
       ok: true,
       tree: { treeId: f.launch.recoveryHandle },
@@ -352,7 +428,9 @@ describe("native runtime process backend", () => {
     const payload = Buffer.alloc(8);
     payload.writeInt32LE(0, 0);
     payload.writeUInt32LE(0, 4);
-    child.controlOutput.write(response(2, payload));
+    child.controlOutput.write(response(1));
+    child.controlOutput.end(response(2, payload));
+    child.emit("exit", 0);
 
     await expect(backend.waitForCompleteTreeExit(tree, 50)).resolves.toBe(true);
   });

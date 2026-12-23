@@ -90,6 +90,13 @@ describe("buildCspHeader", () => {
     expect(scriptDirective).toBe("script-src 'self'");
   });
 
+  it("shows attached pictures from the page itself and no remote picture", () => {
+    const imageDirective = buildCspHeader([])
+      .split("; ")
+      .find((directive) => directive.startsWith("img-src "));
+    expect(imageDirective).toBe("img-src 'self' data: blob:");
+  });
+
   it("permits unsafe-inline only for style-src and locks the framing directives", () => {
     const header = buildCspHeader([]);
     expect(header).toContain("style-src 'self' 'unsafe-inline'");

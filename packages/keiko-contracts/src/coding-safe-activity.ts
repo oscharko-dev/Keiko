@@ -99,6 +99,39 @@ export type CodingSafeActivityTextPart = (typeof CODING_SAFE_ACTIVITY_TEXT_PARTS
 /** Most deltas one channel update carries; the rest are read as pages. */
 export const CODING_SAFE_ACTIVITY_MAX_TEXT_DELTAS = 64;
 
+/** Closed preparation facts shared by governed edits, the activity log and the live UI. */
+export const EDIT_PREPARE_CAUSES = [
+  "workspace-access-lost",
+  "cancelled",
+  "guard-denied",
+  "changeset-invalid",
+  "binding-unavailable",
+  "editor-context-unavailable",
+  "lease-unavailable",
+  // #3873: the governed read a replacement edit is materialized against did not answer.
+  "replacement-read-failed",
+] as const;
+
+export const EDIT_READ_REASONS = [
+  "unsupported-platform",
+  "workspace-unavailable",
+  "artifact-unverified",
+  "busy",
+  "cancelled",
+  "timeout",
+  "process-failed",
+  "protocol-invalid",
+  "denied",
+  "not-found",
+  "not-text",
+  "too-large",
+  "unstable",
+  "exception",
+  "postflight-refused",
+  "preflight-refused",
+  "response-too-large",
+] as const;
+
 /** The existing governed edit facade's closed refusal vocabulary, shared with its live UI. */
 export const CODING_SAFE_ACTIVITY_EDIT_REFUSAL_REASON_CODES = [
   ...EDITOR_AGENT_CONFLICT_CODES,
@@ -107,9 +140,25 @@ export const CODING_SAFE_ACTIVITY_EDIT_REFUSAL_REASON_CODES = [
   "TRANSPORT_FAILURE",
   "REDIRECT_BLOCKED",
   "EDIT_TRANSPORT_ERROR",
+  "EDIT_SESSION_LOOKUP_FAILED",
   "EDIT_PREPARE_FAILED",
   "WORKSPACE_ACCESS_LOST",
-  "EDIT_MUTATION_FAILED",
+  "EDIT_MUTATION_FAILED", // Retained for recorded activity from earlier runs.
+  "EDIT_IDENTITY_MISMATCH",
+  "EDIT_LEASE_REFUSED",
+  "EDIT_WORKSPACE_UNAVAILABLE",
+  "EDIT_OUTSIDE_WORKSPACE",
+  "EDIT_REVIEW_REQUIRED",
+  "EDIT_WRITE_BUSY",
+  "EDIT_VALIDATION_FAILED",
+  "EDIT_WRITE_NOT_APPLIED",
+  "EDIT_LEASE_ROLLED_BACK",
+  "EDIT_CANCELLED_ROLLED_BACK",
+  "EDIT_WRITE_ROLLED_BACK",
+  "EDIT_COMMIT_FAILED",
+  "EDIT_RESULT_UNAVAILABLE",
+  "EDIT_REVIEW_FAILED",
+  "EDIT_ROLLBACK_INCOMPLETE",
   // The native runtime refused to edit a file that is not UTF-8 text and left its bytes unchanged.
   "FILE_NOT_UTF8",
   "ci-observation-required",
@@ -126,7 +175,9 @@ export type CodingSafeActivityEditRefusalReason =
  * `not-run` a run whose steps were skipped, denied or cancelled, and `isolation-unavailable` a run
  * whose steps were denied because this computer has no enforcing isolation backend (no container
  * runtime), a host condition rather than a policy decision. `dependencies-unavailable` is a run whose
- * dependency installation was refused or failed, so no check ran (#4522). `failed-check` is a check
+ * dependency installation was refused or failed, so no check ran (#4522). `scripts-refused` is a
+ * run whose check could not be completed because Windows did not run a script file it needs, usually a rule of
+ * the organization (ADR-0043 D21). `failed-check` is a check
  * that ran and went red, `passed` every requested check green.
  */
 export const CODING_SAFE_ACTIVITY_VERIFICATION_OUTCOMES = [
@@ -136,6 +187,7 @@ export const CODING_SAFE_ACTIVITY_VERIFICATION_OUTCOMES = [
   "no-runnable-steps",
   "not-run",
   "isolation-unavailable",
+  "scripts-refused",
   "dependencies-unavailable",
 ] as const;
 export type CodingSafeActivityVerificationOutcome =
@@ -309,6 +361,8 @@ export interface CodingSafeActivityToolPresentation extends CodingSafeActivityTo
   /** Actual discovery items returned after filtering and limits, not inventory or text lines. */
   readonly returnedPathCount?: number;
   readonly refusalReason?: CodingSafeActivityEditRefusalReason;
+  readonly editPrepareCause?: (typeof EDIT_PREPARE_CAUSES)[number];
+  readonly editReadReason?: (typeof EDIT_READ_REASONS)[number];
   /** Why a governed verification ended as it did; present on `keiko_verification` calls only. */
   readonly verificationOutcome?: CodingSafeActivityVerificationOutcome;
   /** How a governed Git step really ended; present on `keiko_git` and commit calls only. */
@@ -1177,6 +1231,8 @@ export function isCodingSafeActivityToolPresentation(
     "totalFileLines",
     "returnedPathCount",
     "refusalReason",
+    "editPrepareCause",
+    "editReadReason",
     "verificationOutcome",
     "gitOutcome",
     "gitAction",
@@ -1246,10 +1302,26 @@ function validPresentationVocabulary(value: Record<string, unknown>): boolean {
   );
 }
 
+function validEditRefusal(value: Record<string, unknown>): boolean {
+  const { refusalReason, editPrepareCause, editReadReason } = value;
+  if (
+    refusalReason !== undefined &&
+    !isOneOf(refusalReason, CODING_SAFE_ACTIVITY_EDIT_REFUSAL_REASON_CODES)
+  )
+    return false;
+  if (editPrepareCause === undefined) return editReadReason === undefined;
+  if (refusalReason !== "EDIT_PREPARE_FAILED" || !isOneOf(editPrepareCause, EDIT_PREPARE_CAUSES))
+    return false;
+  if (editReadReason === undefined) return true;
+  if (editPrepareCause === "cancelled") return editReadReason === "cancelled";
+  return (
+    editPrepareCause === "replacement-read-failed" && isOneOf(editReadReason, EDIT_READ_REASONS)
+  );
+}
+
 function validPresentationOutcomeVocabulary(value: Record<string, unknown>): boolean {
   return (
-    (value.refusalReason === undefined ||
-      isOneOf(value.refusalReason, CODING_SAFE_ACTIVITY_EDIT_REFUSAL_REASON_CODES)) &&
+    validEditRefusal(value) &&
     (value.verificationOutcome === undefined ||
       isOneOf(value.verificationOutcome, CODING_SAFE_ACTIVITY_VERIFICATION_OUTCOMES)) &&
     (value.gitOutcome === undefined ||

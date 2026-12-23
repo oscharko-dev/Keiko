@@ -1,3 +1,4 @@
+import { ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -42,10 +43,82 @@ beforeAll(async () => {
 }, SERVER_GRAPH_WARMUP_MS);
 
 afterEach(() => {
+  execFile.mockReset();
   for (const root of roots.splice(0)) rmSync(root, { force: true, recursive: true });
 });
 
 describe("activateMacosPortableRuntime", () => {
+  it.each([
+    ["EPERM", "guard-unavailable"],
+    ["EACCES", "guard-unavailable"],
+    ["EINVAL", "unavailable"],
+  ] as const)(
+    "classifies a synchronous %s from execFile after manager validation",
+    async (code, outcome) => {
+      const fixture = activationFixture();
+      execFile.mockImplementationOnce(() => {
+        throw Object.assign(new Error("spawn refused"), { code });
+      });
+
+      await expect(
+        activateMacosPortableRuntime(fixture.layout, "macos-arm64", {
+          carriesReleaseSignature: () => true,
+          verifyImmutableOwnership: () => true,
+        }),
+      ).resolves.toBe(outcome);
+      expect(execFile).toHaveBeenCalledExactlyOnceWith(
+        fixture.manager,
+        ["--activate"],
+        expect.objectContaining({ cwd: fixture.layout.installRoot, env: {}, shell: false }),
+        expect.any(Function),
+      );
+    },
+  );
+
+  it("reports an inactive manager through the execFile callback", async () => {
+    const fixture = activationFixture();
+    execFile.mockImplementationOnce(
+      (
+        _path: string,
+        _args: readonly string[],
+        _options: unknown,
+        complete: (error: Error | null, stdout: string, stderr: string) => void,
+      ) => {
+        queueMicrotask(() => {
+          complete(null, "inactive\n", "");
+        });
+        return new ChildProcess();
+      },
+    );
+
+    await expect(
+      activateMacosPortableRuntime(fixture.layout, "macos-arm64", {
+        carriesReleaseSignature: () => true,
+        verifyImmutableOwnership: () => true,
+      }),
+    ).resolves.toBe("guard-unavailable");
+    expect(execFile).toHaveBeenCalledOnce();
+  });
+
+  it.each(["signature", "ownership"])(
+    "keeps an EPERM during %s validation closed",
+    async (stage) => {
+      const fixture = activationFixture();
+      const check = (name: string): boolean => {
+        if (stage === name) throw Object.assign(new Error("validation refused"), { code: "EPERM" });
+        return true;
+      };
+
+      await expect(
+        activateMacosPortableRuntime(fixture.layout, "macos-arm64", {
+          carriesReleaseSignature: () => check("signature"),
+          verifyImmutableOwnership: () => check("ownership"),
+        }),
+      ).resolves.toBe("unavailable");
+      expect(execFile).not.toHaveBeenCalled();
+    },
+  );
+
   it("ends the availability wait without terminating the manager that owns the permission flow", async () => {
     vi.useFakeTimers();
     const fixture = activationFixture();
@@ -79,7 +152,6 @@ describe("activateMacosPortableRuntime", () => {
       expect(child.stderr.unref).toHaveBeenCalledOnce();
     } finally {
       vi.useRealTimers();
-      execFile.mockReset();
     }
   });
 

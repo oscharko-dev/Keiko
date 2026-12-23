@@ -548,7 +548,8 @@
                   >
                 </td>
                 <td class="ex">
-                  An approval to give, a merge conflict, a limit near, the context almost full.
+                  An approval to give, a merge conflict, a limit near, the context almost full, a
+                  worktree that is gone and needs a new place to work.
                 </td>
               </tr>
               <tr>
@@ -583,6 +584,18 @@
                 <td class="ex">
                   A step outside the chosen mode or the deployment's ceiling — say why, and who can
                   change it.
+                </td>
+              </tr>
+              <tr>
+                <td>Works, with less protection than usual</td>
+                <td>Info</td>
+                <td>
+                  <span class="sev-swatch" style="--sev-c: var(--feedback-info)"><i></i>Blue</span>
+                </td>
+                <td class="ex">
+                  A run without the Windows sandbox because the computer doesn't start Keiko's
+                  helper. Nothing failed and work goes on — say what it means, what still holds and
+                  who can change it. <a href="#notices">Closed once per start</a>.
                 </td>
               </tr>
               <tr>
@@ -850,9 +863,103 @@
         </div>
       </section>
 
+      <section class="sec" id="notices">
+        <div class="sec-head">
+          <div class="num">05 — NOTICES</div>
+          <h2>Notices — seen once is enough</h2>
+          <p>
+            Some facts are worth knowing and need nothing from the person: Keiko works, but
+            something about this computer is different. Say it once, calmly, let the person close
+            it, and don't nag. <span class="cls">.c-msg--info</span> with
+            <span class="cls">.c-msg-close</span>.
+          </p>
+        </div>
+        <div class="card" style="padding: 8px 24px">
+          <table class="tbl">
+            <tbody>
+              <tr>
+                <th scope="row" class="fgw">When</th>
+                <td>
+                  The state is <b>Info</b>, it holds for the whole computer or installation, and the
+                  person can't change it inside Keiko. A to-do is a warning and a missing setup is a
+                  hint; neither can be closed this way.
+                </td>
+              </tr>
+              <tr>
+                <th scope="row" class="fgw">Icon</th>
+                <td>
+                  <span class="cls">info</span> in <span class="cls">--feedback-info</span> on the
+                  neutral card. No tint, no shield, no amber.
+                </td>
+              </tr>
+              <tr>
+                <th scope="row" class="fgw">Title</th>
+                <td>
+                  The fact in one short sentence: “This run works without the Windows sandbox”.
+                </td>
+              </tr>
+              <tr>
+                <th scope="row" class="fgw">Line</th>
+                <td>
+                  What it means here, what still holds, and what the person can do — in that order,
+                  in at most two short sentences. If only another team can change it, say which one.
+                  Causes and background belong behind the link and in the details. No vendor names.
+                </td>
+              </tr>
+              <tr>
+                <th scope="row" class="fgw">Action</th>
+                <td>
+                  One quiet text link to the explanation, below the line. No button: nothing is
+                  required.
+                </td>
+              </tr>
+              <tr>
+                <th scope="row" class="fgw">Close</th>
+                <td>
+                  <span class="cls">.c-msg-close</span> with the
+                  <span class="cls">close</span> glyph, top right, at least 24px, named “Close
+                  notice”. One press, no question.
+                </td>
+              </tr>
+              <tr>
+                <th scope="row" class="fgw">Lifetime</th>
+                <td>
+                  Seen once is enough. Closing it closes it in every window, task and browser tab
+                  until Keiko is started again. The server remembers it, not the browser. It never
+                  comes back for the next task or run.
+                </td>
+              </tr>
+              <tr>
+                <th scope="row" class="fgw">After closing</th>
+                <td>
+                  The state stays readable where the person looks for facts, such as the details of
+                  a run, with the full explanation and the same link. Focus moves there, never to
+                  the top of the page. While those details sit in a closed panel, focus moves to the
+                  status line of the run instead.
+                </td>
+              </tr>
+              <tr>
+                <th scope="row" class="fgw">Place</th>
+                <td>
+                  One per window, with the thing it speaks about. In a window it is a
+                  <span class="cls">.c-msg--compact</span>.
+                </td>
+              </tr>
+              <tr>
+                <th scope="row" class="fgw">Announce</th>
+                <td>
+                  Politely, once, through <span class="cls">&lt;output&gt;</span> around the words.
+                  The link and the close control stay outside the live region.
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
       <section class="sec" id="in-product">
         <div class="sec-head">
-          <div class="num">05 — IN CHAT AND WORKBENCH</div>
+          <div class="num">06 — IN CHAT AND WORKBENCH</div>
           <h2>The same states, in the windows</h2>
           <p>
             How each level looks where people meet it most. The examples are illustrative, written
@@ -1023,6 +1130,57 @@
           </figure>
 
           <figure class="mock-fig">
+            <div class="mock" lang="en" id="mock-wb-notice">
+              <div class="mock-hd">
+                <span class="ico" data-licon="terminal" data-size="15"></span
+                ><span data-copy="win.wb">Coding Workbench</span
+                ><span class="st" data-copy="st.run">Running</span>
+              </div>
+              <div class="mock-bd">
+                <div class="c-msg c-msg--info c-msg--compact">
+                  <span class="c-msg-ico"
+                    ><span class="ico" data-licon="info" data-size="18"></span
+                  ></span>
+                  <div class="c-msg-bd">
+                    <output>
+                      <span class="c-msg-tt" data-copy="info.guard.tt"
+                        >This run works without the Windows sandbox</span
+                      >
+                      <span class="c-msg-tx" data-copy="info.guard.tx"
+                        >It has your account’s file and network access, and the mode you chose still
+                        applies. If keiko-runtime-supervisor.exe is blocked, your IT team can allow
+                        it.</span
+                      >
+                    </output>
+                    <a
+                      class="c-msg-link"
+                      href="../docs/security-and-audit-boundaries.md#without-the-windows-sandbox"
+                      data-copy="info.guard.link"
+                      >How Keiko protects runs</a
+                    >
+                  </div>
+                  <button class="c-msg-close" aria-label="Close notice" data-copy-label="act.close">
+                    <span class="ico" data-licon="close" data-size="16"></span>
+                  </button>
+                </div>
+                <div class="mock-comp">
+                  <span class="ph" data-copy="wb.ph"
+                    >Ask Keiko to check something in this project…</span
+                  ><span class="chip"
+                    ><span class="ico" data-licon="llm" data-size="13"></span
+                    ><span data-copy="chip.model">Model</span></span
+                  ><span class="send"
+                    ><span class="ico" data-licon="send" data-size="13"></span
+                  ></span>
+                </div>
+              </div>
+            </div>
+            <figcaption class="mock-cap">
+              <b>Notice</b> · info that closes once per start. The run's details keep it.
+            </figcaption>
+          </figure>
+
+          <figure class="mock-fig">
             <div class="mock" lang="en" id="mock-wb-warn">
               <div class="mock-hd">
                 <span class="ico" data-licon="terminal" data-size="15"></span
@@ -1107,7 +1265,7 @@
 
       <section class="sec" id="banners">
         <div class="sec-head">
-          <div class="num">06 — BANNERS</div>
+          <div class="num">07 — BANNERS</div>
           <h2>Banners</h2>
           <p>
             System-level state that affects the whole surface, pinned to the top of a window.
@@ -1175,7 +1333,7 @@
 
       <section class="sec" id="toasts">
         <div class="sec-head">
-          <div class="num">07 — TOASTS</div>
+          <div class="num">08 — TOASTS</div>
           <h2>Toasts</h2>
           <p>
             Transient confirmation for a thing that just happened and needs no decision.
@@ -1218,7 +1376,7 @@
 
       <section class="sec" id="validation">
         <div class="sec-head">
-          <div class="num">08 — FORM VALIDATION</div>
+          <div class="num">09 — FORM VALIDATION</div>
           <h2>Inline field messages</h2>
           <p>
             Validate on blur or submit, never on every keystroke. An entry Keiko can't use is a
@@ -1266,7 +1424,7 @@
 
       <section class="sec" id="voice">
         <div class="sec-head">
-          <div class="num">09 — VOICE</div>
+          <div class="num">10 — VOICE</div>
           <h2>Write the message</h2>
           <p>
             Same rules as the content guide, sharpened for trouble: say what happened, why, and the
@@ -1324,7 +1482,7 @@
 
       <section class="sec" id="a11y">
         <div class="sec-head">
-          <div class="num">10 — ACCESSIBILITY</div>
+          <div class="num">11 — ACCESSIBILITY</div>
           <h2>So everyone gets the message</h2>
         </div>
         <div class="card" style="padding: 8px 24px">
@@ -1370,7 +1528,8 @@
                 <td>
                   Every close control has an <span class="cls">aria-label</span> and a ≥ 24px
                   target; dismissing is never the only way to act on an error, and a hint has no
-                  dismiss.
+                  dismiss. Closing a <a href="#notices">notice</a> hands the focus to the place that
+                  keeps its words.
                 </td>
               </tr>
               <tr>
@@ -1424,6 +1583,11 @@
             "info.pods.tt": "Antworten kommen nur vom Modell",
             "info.pods.tx":
               "Noch ist kein Knowledge Pod bereit, deshalb zitiert dieser Chat keine deiner Dateien.",
+            "info.guard.tt": "Dieser Lauf arbeitet ohne Windows-Sandbox",
+            "info.guard.tx":
+              "Er hat die Datei- und Netzwerkrechte deines Kontos, der gewählte Modus gilt weiter. Ist keiko-runtime-supervisor.exe blockiert, kann deine IT das erlauben.",
+            "info.guard.link": "So schützt Keiko Läufe",
+            "act.close": "Hinweis schließen",
             "warn.ctx.tt": "Kontext fast voll",
             "warn.ctx.tx":
               "Keiko fasst die ältesten Schritte dieses Laufs zusammen, um weiterzuarbeiten. Die Zusammenfassung steht im Verlauf.",
@@ -1440,8 +1604,18 @@
         });
         var mocks = Array.prototype.slice.call(document.querySelectorAll(".mock"));
         var buttons = Array.prototype.slice.call(document.querySelectorAll("[data-lang-set]"));
+        var labels = Array.prototype.slice.call(document.querySelectorAll("[data-copy-label]"));
+        labels.forEach(function (n) {
+          n.dataset.enLabel = n.getAttribute("aria-label");
+        });
         function apply(lang) {
           var table = COPY[lang];
+          labels.forEach(function (n) {
+            n.setAttribute(
+              "aria-label",
+              (table && table[n.dataset.copyLabel]) || n.dataset.enLabel,
+            );
+          });
           nodes.forEach(function (n) {
             n.textContent = table ? table[n.dataset.copy] || n.dataset.en : n.dataset.en;
           });

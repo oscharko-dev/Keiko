@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { join } from "node:path";
+import { setImmediate as yieldToEventLoop } from "node:timers/promises";
 import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
 import type {
   ExternalMcpConnection,
@@ -63,7 +64,7 @@ export interface ConfiguredMcpConnections {
   ) => Promise<Response>;
   readonly close: () => Promise<void>;
 }
-interface Options {
+interface ConnectionOptions {
   readonly nativeOwner?: McpNativeProcessOwnerSource | undefined;
   readonly authorization?: McpAuthorization;
   readonly settings: McpSettingsStore;
@@ -75,6 +76,7 @@ interface Options {
   /** Clock for the reconnect backoff; tests inject one. */
   readonly now?: () => number;
 }
+type Options = ConnectionOptions & { readonly windows: boolean };
 
 /**
  * What the shared connection's callers report back: a success clears the failure history, and a
@@ -178,6 +180,38 @@ function governedRequestOptions(
   };
 }
 
+function remoteRequest(
+  server: McpServerDefinition,
+  input: RequestInfo | URL,
+  init: RequestInit | undefined,
+): Request {
+  const request = new Request(input, init);
+  if (
+    !targetAllowed(server, new URL(request.url)) ||
+    !new Set(["GET", "POST", "DELETE"]).has(request.method)
+  )
+    throw new ManagedMcpError("not-admitted");
+  return request;
+}
+
+// The SDK may already have committed a durable dispatch for a write. Only discovery traffic
+// and explicitly read-only catalogues can safely yield here, before live credential admission.
+function namedReadsOnly(server: McpServerDefinition): boolean {
+  const risks = Object.values(server.tools);
+  return (
+    server.discovery !== "automatic" && risks.length > 0 && risks.every((risk) => risk === "read")
+  );
+}
+
+function assertRequestActive(
+  signal: AbortSignal,
+  request: Request,
+  invocation: ManagedMcpInvocationContext | undefined,
+): void {
+  if (signal.aborted || request.signal.aborted || invocation?.signal.aborted)
+    throw new ManagedMcpError("not-admitted");
+}
+
 function remoteTransport(
   options: Options,
   server: McpServerDefinition,
@@ -186,6 +220,9 @@ function remoteTransport(
 ): ExternalMcpTransportOptions {
   if (server.transport.kind !== "remote") throw new ManagedMcpError("not-admitted");
   const transport = server.transport;
+  const readOnly = options.windows && namedReadsOnly(server);
+  const canYield = (invocation?: ManagedMcpInvocationContext): boolean =>
+    options.windows && (invocation === undefined || readOnly);
   return {
     kind: "remote",
     url: transport.url,
@@ -193,14 +230,15 @@ function remoteTransport(
     fetch: async (input, init, invocation): Promise<Response> => {
       // Runs share a connection: a call belongs to the run that makes it, not to the one that opened it.
       const requestCorrelationId = invocation?.correlationId ?? correlationId;
+      const yieldForChecks = canYield(invocation);
+      if (yieldForChecks) await yieldToEventLoop();
       requireRequestCurrent(options, server, requestCorrelationId, signal, invocation);
-      const request = new Request(input, init);
-      if (
-        !targetAllowed(server, new URL(request.url)) ||
-        !new Set(["GET", "POST", "DELETE"]).has(request.method)
-      )
-        throw new ManagedMcpError("not-admitted");
+      const request = remoteRequest(server, input, init);
       const body = await requestPayload(request);
+      if (yieldForChecks) {
+        await yieldToEventLoop();
+        assertRequestActive(signal, request, invocation);
+      }
       const headers = await authorizedHeaders(
         options,
         server,
@@ -384,14 +422,13 @@ function guardedConnection(
   health: ConnectionHealth,
   correlationId: string,
 ): ExternalMcpConnection {
-  const values = options.settings.connectionSecrets(server, correlationId);
-  const secrets = [...values.values(), ...oauthCredentials(options, server)];
-  admitMetadata(connection, secrets);
   // OAuth refreshes keep the connection alive, so the current tokens join the floor each time.
   const floor = (known: Iterable<string>): string[] => [
     ...known,
     ...oauthCredentials(options, server),
   ];
+  const secrets = floor(options.settings.connectionSecrets(server, correlationId).values());
+  admitMetadata(connection, secrets);
   return {
     signal: connection.signal,
     tools: connection.tools,
@@ -404,6 +441,10 @@ function guardedConnection(
     ...(connection.dispatchGate === true ? { dispatchGate: true } : {}),
     close: () => connection.close(),
     call: async (name, args, context): Promise<CatalogJsonObject> => {
+      if (options.windows && server.transport.kind === "remote" && server.tools[name] === "read") {
+        await yieldToEventLoop();
+        if (context.signal.aborted) throw noEffectError("aborted");
+      }
       const credentials = new Set(secrets);
       const beforeEffect = (): boolean => {
         currentGeneration(options, server, context.correlationId);
@@ -690,7 +731,8 @@ async function waitForRelayConnection(
   }
 }
 
-export function createConfiguredMcpConnections(options: Options): ConfiguredMcpConnections {
+export function createConfiguredMcpConnections(input: ConnectionOptions): ConfiguredMcpConnections {
+  const options = { ...input, windows: process.platform === "win32" };
   const lifetime = new AbortController();
   const connections = new Map<string, ConnectionEntry>();
   const policy = new McpReconnectPolicy(options.now);
@@ -707,7 +749,10 @@ export function createConfiguredMcpConnections(options: Options): ConfiguredMcpC
       const pending = manager.connect(name, context.correlationId);
       const entry = connections.get(name);
       const connection = await waitForRelayConnection(pending, context.signal);
+      const mappedOnWindows = options.windows && checkCatalog !== undefined;
+      if (mappedOnWindows) await yieldToEventLoop();
       assertRelayCallerActive(context.signal);
+      if (mappedOnWindows && connection.signal.aborted) throw new ManagedMcpError("not-admitted");
       const server = currentServer(options, name, context.correlationId);
       return endpointFor(entry, connection, server, checkCatalog).fetch(request, context);
     },

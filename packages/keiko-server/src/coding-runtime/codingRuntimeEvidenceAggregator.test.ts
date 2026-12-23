@@ -71,6 +71,33 @@ describe("CodingRuntimeEvidenceAggregator", () => {
       ],
     });
   });
+  it("distinguishes Windows process tracking from enforced network isolation", () => {
+    const backing = createInMemoryEvidenceStore();
+    const aggregator = createCodingRuntimeEvidenceAggregator(backing);
+    const observed = {
+      schemaVersion: 1,
+      backend: "windows-process-tree",
+      plannedBackend: "windows-wfp",
+      platform: "win32",
+      isolation: "process-guard-unavailable",
+      networkEnforced: false,
+      policyKind: "loopback-only",
+      runtimeSource: "keiko-sidecar",
+      modelSource: "keiko-model-gateway",
+      authorityEnvelopeDigest: digest,
+      reviewedEgressReceipt: `sha256:${digest}`,
+      policyDigest: digest,
+    } as const;
+    aggregator.observe("run-evidence", {
+      kind: "sandbox-attestation",
+      state: "starting",
+      sandboxAttestation: observed,
+    });
+    aggregator.settle(settlement);
+    expect(JSON.parse(backing.get("run-evidence") ?? "")).toMatchObject({
+      sandboxAttestations: [observed],
+    });
+  });
   it("preserves sorted content-free sandbox attestations with optional proxy digests", () => {
     const backing = createInMemoryEvidenceStore();
     const aggregator = createCodingRuntimeEvidenceAggregator(backing);

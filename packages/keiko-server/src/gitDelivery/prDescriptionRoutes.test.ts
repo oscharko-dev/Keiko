@@ -1,3 +1,4 @@
+import { privateWorkspaceId } from "../coding-runtime/runtimeIdentifiers.js";
 // Route tests for the governed PR-description application routes (#3399, epic #3384 correction 4).
 //
 // Proves the acceptance criteria at the BFF seam:
@@ -170,7 +171,7 @@ function primaryAuthorityContext(
     taskId: "primary-task",
     projectId: root,
     projectDigest: sha256Hex(root),
-    workspaceId: active.instance.workspaceId,
+    workspaceId: privateWorkspaceId(active.instance.workspaceId),
     workspaceRoot: root,
     branchRef: "feature",
     branchHeadDigest: sha256Hex(active.instance.lastVerifiedHead ?? "unborn"),

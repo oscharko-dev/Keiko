@@ -1,3 +1,4 @@
+import { CommandDeniedError } from "@oscharko-dev/keiko-tools";
 import {
   existsSync,
   mkdirSync,
@@ -277,6 +278,36 @@ describe("planDependencyBootstrap", () => {
     });
   });
 
+  it.each(["\n", "\r\n"])(
+    "installs a project that opts out of creating a lockfile (%j)",
+    (newline) => {
+      const root = tempRoot();
+      writeManifest(root, { dependencies: { "left-pad": "1.0.0" } });
+      writeFileSync(
+        join(root, ".npmrc"),
+        ["; Project settings", "", "package-lock=false", ""].join(newline),
+      );
+      expect(planDependencyBootstrap(workspaceAt(root), nodeWorkspaceFs)).toEqual({
+        kind: "install",
+        lockfile: "absent",
+      });
+    },
+  );
+
+  it.each(["npm-shrinkwrap.json", "package-lock.json"])(
+    "does not allow npm to ignore an existing %s",
+    (file) => {
+      const root = tempRoot();
+      writeManifest(root, { dependencies: { "left-pad": "1.0.0" } });
+      writeFileSync(join(root, ".npmrc"), "package-lock=false\n");
+      writeFileSync(join(root, file), JSON.stringify({ lockfileVersion: 3, packages: {} }));
+      expect(planDependencyBootstrap(workspaceAt(root), nodeWorkspaceFs)).toMatchObject({
+        kind: "refused",
+        reason: "project-npm-config",
+      });
+    },
+  );
+
   it("keeps an absent project npm config approved and silent", () => {
     const root = tempRoot();
     writeManifest(root, { dependencies: { "left-pad": "1.0.0" } });
@@ -303,6 +334,9 @@ describe("planDependencyBootstrap", () => {
   });
 
   it.each([
+    "package-lock=false\nregistry=https://example.invalid",
+    "package-lock=false\nignore-scripts=false",
+    "package-lock=false\npackage-lock=true",
     "strict-allow-scripts=false",
     "ignore-scripts=false",
     "registry=https://example.invalid",
@@ -1319,6 +1353,60 @@ describe("runDependencyBootstrap — registry egress", () => {
     });
   });
 
+  it.each(["npm-shrinkwrap.json", "package-lock.json"])(
+    "refuses package-lock=false if %s appears before spawn",
+    async (file) => {
+      const root = tempRoot();
+      const plan = installPlan(root);
+      writeFileSync(join(root, ".npmrc"), "package-lock=false\n");
+      const rec = recordingSpawn();
+      scriptChildClose(rec.child, { exitCode: 0 });
+      const outcome = await runDependencyBootstrap(plan, {
+        ...bootstrapDepsFor(root, rec.fn),
+        startEgressProxy: () => {
+          writeFileSync(join(root, file), JSON.stringify({ lockfileVersion: 3, packages: {} }));
+          return Promise.resolve(fakeEgressProxy());
+        },
+      });
+      expect(rec.calls()).toHaveLength(0);
+      expect(outcome.summary.completionRecorded).toBe(false);
+      expect(outcome.summary.state).toBe("failed");
+    },
+  );
+
+  it.each(["package-lock.json", "npm-shrinkwrap.json"])(
+    "refuses an ignored %s that appears during final tree inspection",
+    async (file) => {
+      const root = tempRoot();
+      const plan = installPlan(root);
+      writeFileSync(join(root, ".npmrc"), "package-lock=false\n");
+      writeInstalledTree(root);
+      let inspect = false;
+      const rec = recordingSpawn();
+      scriptChildClose(rec.child, { exitCode: 0 });
+      const result = await runDependencyBootstrap(plan, {
+        ...bootstrapDepsFor(root, rec.fn),
+        startEgressProxy: () => {
+          inspect = true;
+          return Promise.resolve(fakeEgressProxy());
+        },
+        fs: {
+          ...nodeWorkspaceFs,
+          readDir: (path: string, limit?: number): ReturnType<typeof nodeWorkspaceFs.readDir> => {
+            if (inspect) {
+              inspect = false;
+              writeFileSync(join(root, file), JSON.stringify({ lockfileVersion: 3, packages: {} }));
+            }
+            return nodeWorkspaceFs.readDir(path, limit);
+          },
+        },
+      });
+      expect(existsSync(join(root, file))).toBe(true);
+      expect(rec.calls()).toHaveLength(0);
+      expect(result.summary.completionRecorded).toBe(false);
+    },
+  );
+
   it("refuses CR-only hidden npm settings at the final pre-spawn boundary", async () => {
     const root = tempRoot();
     const plan = installPlan(root);
@@ -2056,6 +2144,27 @@ describe("dependency execution target resolver", () => {
     expect(second.summary.state).toBe("current");
     expect(resolver).toHaveBeenCalledTimes(2);
     expect(rec.calls()).toHaveLength(1);
+  });
+
+  it("keeps denied target probes distinct from failed dependency installs", async () => {
+    const root = installedTargetFixture();
+    const rec = recordingSpawn();
+    const onFailure = vi.fn();
+    const refusal = new CommandDeniedError("isolation unavailable: Windows step", "node");
+    const result = await runDependencyBootstrap(planFor(root), {
+      ...bootstrapDepsFor(root, rec.fn),
+      onFailure,
+      resolveDependencyInstallTarget: () => Promise.reject(refusal),
+    });
+    expect(result.summary).toMatchObject({
+      state: "refused",
+      exitCode: null,
+      refusalReason: "install-target-invalid",
+    });
+    expect(result.summary.detail).toMatch(/^isolation unavailable:/u);
+    expect(isVerificationDependencySummary(result.summary)).toBe(true);
+    expect(rec.calls()).toHaveLength(0);
+    expect(onFailure).toHaveBeenCalledWith(expect.objectContaining({ stage: "target-probe" }));
   });
 
   it.each([new Error("probe unavailable"), undefined])(

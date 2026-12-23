@@ -1,3 +1,4 @@
+import { createPatchCleanupStore } from "./patchCleanup.js";
 import { chatToolTranscriptSize, updateChatToolTranscript } from "./chatToolTranscript.js";
 import { readContinuityCheckpoint, writeContinuityCheckpoint } from "./chatContinuity.js";
 import { createChatToolMutationStore } from "./chatToolMutations.js";
@@ -891,6 +892,7 @@ function messageBatchWriter(
 function buildStore(db: DatabaseSync, options: ResolvedFactoryOptions): UiStore {
   const stagedTurnAssistants: StagedTurnAssistants = new Map();
   const store: UiStore = {
+    patchCleanup: createPatchCleanupStore(db),
     chatToolReadGrants: createChatReadGrantStore(db),
     memoryLearning: createChatMemoryLearningStore(db),
     chatToolMutations: createChatToolMutationStore(db, options.now),

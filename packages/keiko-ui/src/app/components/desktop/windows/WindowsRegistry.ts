@@ -254,6 +254,8 @@ export interface WindowRenderContext {
   readonly currentWindowStack?: (() => readonly string[]) | undefined;
   readonly restoreWindow?: ((id: string) => void) | undefined;
   readonly updateWindow: (id: string, patch: Partial<AppWindow>) => void;
+  /** Merges into another window's configuration; `updateWindow` replaces what it is given. */
+  readonly updateWindowCfg: (id: string, patch: AppWindow["cfg"]) => void;
   readonly openEditorFile: (request: OpenEditorFileRequest) => OpenEditorFileResult;
 }
 

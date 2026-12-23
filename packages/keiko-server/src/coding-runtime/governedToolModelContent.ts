@@ -102,6 +102,7 @@ const CODING_RUNTIME_TOOL_RESULT_RENDERED_OPERATION = defineActivityLogOperation
         "no-runnable-steps",
         "not-run",
         "isolation-unavailable",
+        "scripts-refused",
         "dependencies-unavailable",
       ],
     },

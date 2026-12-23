@@ -1,5 +1,7 @@
-import { existsSync, readFileSync } from "node:fs";
-import { isAbsolute, join } from "node:path";
+import type { APIRequestContext } from "@playwright/test";
+import { createHash } from "node:crypto";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { dirname, isAbsolute, join } from "node:path";
 import { HERMETIC_OUTBOUND_ENV } from "./dev-server-env.js";
 
 /**
@@ -60,6 +62,20 @@ export interface ArtifactServerOptions {
   readonly launcherSecret: string;
 }
 
+// Earlier CLI versions prefer a built checkout at cwd. Package versions alone cannot distinguish
+// two builds of the same version, so check the served shell before accepting any artifact evidence.
+export async function assertArtifactShell(request: APIRequestContext): Promise<void> {
+  const artifact = artifactUnderTest();
+  if (artifact === undefined) return;
+  const dist = dirname(dirname(realpathSync(artifact.bin)));
+  const expected = readFileSync(join(dist, "ui", "static", "index.html"));
+  const response = await request.get("/", { maxRedirects: 0 });
+  const hash = (bytes: Buffer): string => createHash("sha256").update(bytes).digest("hex");
+  if (response.status() !== 200 || hash(await response.body()) !== hash(expected)) {
+    throw new Error("The release lab served a different UI from the installed artifact.");
+  }
+}
+
 /**
  * The installed `keiko ui` on the journeys' public port, with the same isolated state, fixture
  * configuration, hermetic outbound traffic and test pairing secret the development runner gets.
@@ -67,6 +83,7 @@ export interface ArtifactServerOptions {
  */
 export function artifactServerCommand(options: ArtifactServerOptions): {
   readonly command: string;
+  readonly cwd: string;
   readonly env: Record<string, string>;
 } {
   const command = [
@@ -80,6 +97,8 @@ export function artifactServerCommand(options: ArtifactServerOptions): {
   ].join(" ");
   return {
     command,
+    // Keep an older CLI's checkout discovery inside the lab's own installation.
+    cwd: options.artifact.installDir,
     env: {
       KEIKO_OS_KEYCHAIN: "off",
       KEIKO_STATE_DIR: options.stateDir,

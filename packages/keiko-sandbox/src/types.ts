@@ -126,6 +126,13 @@ export interface BackendAvailability {
   readonly seatbeltDescendantOwner?: boolean | undefined;
 }
 
+// The only Apple Git installations a repository step can name. The spawn boundary verifies
+// the file and every ancestor before supplying one of these paths.
+export const EXECUTION_ROOT_GIT_PATHS = Object.freeze([
+  "/Library/Developer/CommandLineTools/usr/bin/git",
+  "/Applications/Xcode.app/Contents/Developer/usr/bin/git",
+] as const);
+
 // A command to run under isolation. `cwd` must already be a real, workspace-contained directory:
 // keiko-tools' exec.ts owns containment, env name-allowlisting, and HOME scrubbing — keiko-sandbox
 // owns the requested network/filesystem wrapper and local container endpoint validation.
@@ -141,6 +148,8 @@ export interface IsolatedRunPlan {
    * shared `.keiko-sandbox-tmp` directory of the execution root is used.
    */
   readonly executionTmp?: string | undefined;
+  /** Attested system Git for a network-denied Seatbelt repository step only. */
+  readonly executionGit?: (typeof EXECUTION_ROOT_GIT_PATHS)[number] | undefined;
   /** Exact trusted child executable admitted by the long-lived gateway profile. */
   readonly gatewayChildExecutable?: string | undefined;
   readonly gatewayFilesystem?: RuntimeGatewayFilesystem | undefined;

@@ -166,3 +166,21 @@ export function verifiedHeadObjectId(facts: Pick<VerifiedCommitFacts, "head">): 
 export function verifiedBaseObjectId(facts: Pick<VerifiedCommitFacts, "base">): string {
   return gitHeadStateObjectId(facts.base);
 }
+
+/** The exact checkout an approval describes, independent of the call that inspected it. */
+export function sameVerifiedCheckout(
+  a: VerifiedCommitRunContext,
+  b: VerifiedCommitRunContext,
+): boolean {
+  return [
+    a.runId === b.runId,
+    a.envelopeDigest === b.envelopeDigest,
+    a.runtimeAuthorityDigest === b.runtimeAuthorityDigest,
+    a.workspace.root === b.workspace.root,
+    a.baseRef === b.baseRef,
+    a.headRef === b.headRef,
+    a.workspaceDigest === b.workspaceDigest,
+    a.repositoryDigest === b.repositoryDigest,
+    a.issueBindingDigest === b.issueBindingDigest,
+  ].every(Boolean);
+}

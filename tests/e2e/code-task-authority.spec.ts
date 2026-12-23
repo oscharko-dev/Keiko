@@ -64,6 +64,11 @@ import {
 } from "./support/coding-runtime-2386-authority.js";
 import { activateChatModel } from "./support/chat-model-activation.js";
 import { pairBrowserPage } from "./support/browser-pairing.js";
+import {
+  answerApproveQuestion,
+  awaitApproveQuestion,
+  runtimeQuestions,
+} from "./support/runtime-questions.js";
 import { openEditorWorkspace, openTreeFile } from "./support/editorWorkspace.js";
 import { activateWindow } from "./support/window-chrome.js";
 
@@ -190,27 +195,6 @@ async function currentRunId(page: Page): Promise<string> {
   const body = (await response.json()) as { readonly runId?: string };
   expect(typeof body.runId).toBe("string");
   return body.runId ?? "";
-}
-
-function runtimeQuestions(page: Page): Locator {
-  return page.getByRole("region", { name: "Runtime questions" });
-}
-
-// The scripted required question halts the agent loop server-side until the browser answers it
-// through the mounted question routes. The single scripted option is labelled "Approve".
-async function awaitRequiredQuestion(page: Page): Promise<void> {
-  await expect(
-    runtimeQuestions(page).getByRole("heading", { name: "Runtime needs your input" }),
-  ).toBeVisible({ timeout: 90_000 });
-}
-
-async function answerVisibleQuestion(page: Page): Promise<void> {
-  const questions = runtimeQuestions(page);
-  await questions.getByRole("radio", { name: /Approve/u }).check();
-  await questions.getByRole("button", { name: "Send answer" }).click();
-  await expect(questions.getByRole("heading", { name: "Runtime needs your input" })).toBeHidden({
-    timeout: 30_000,
-  });
 }
 
 // #2478 negative step, executed WHILE the real question is pending so the refusal is meaningful:
@@ -382,9 +366,35 @@ async function proveVerificationActivity(timeline: Locator): Promise<void> {
     await expandCompletedActivity(timeline);
     await openCompletedTool(verification, NATIVE_VERIFICATION_COMMAND);
   }
-  await expect(timeline.getByText("Verification summarized", { exact: true })).toBeVisible({
-    timeout: 90_000,
+  await withTechnicalEvents(timeline.page(), async (events) => {
+    const check = technicalEvent(events, "Verification summarized");
+    await expect(check).toHaveCount(1, { timeout: 90_000 });
+    await check.getByText("Verification summarized", { exact: true }).click();
+    await expect(check).toContainText(": Passed");
   });
+}
+
+// The design page keeps the run's own events out of the story of the work: they open from the
+// task's menu, in a viewer of their own.
+async function withTechnicalEvents<T>(
+  page: Page,
+  read: (events: Locator) => Promise<T>,
+): Promise<T> {
+  await selectWorkbenchAction(workbench(page), "technical");
+  const viewer = page.getByRole("dialog", { name: "Technical events" });
+  const events = viewer.getByRole("list", { name: "Coding run event timeline" });
+  // A run always has its start here, so a count is never taken from an empty viewer.
+  await expect(technicalEvent(events, "Runtime started")).toHaveCount(1);
+  const result = await read(events);
+  await page.keyboard.press("Escape");
+  await expect(viewer).toHaveCount(0);
+  return result;
+}
+
+function technicalEvent(events: Locator, label: string): Locator {
+  return events
+    .getByRole("listitem")
+    .filter({ has: events.page().getByText(label, { exact: true }) });
 }
 
 // #2482 negative step: the generic Git routes resolve the managed worktree and require the same
@@ -522,7 +532,7 @@ async function proveLiveActivityTimeline(
   timeline: Locator,
   runId: string,
 ): Promise<void> {
-  await awaitRequiredQuestion(page);
+  await awaitApproveQuestion(page);
   await expandCompletedActivity(timeline);
   if (realBinaryJourney) {
     await proveRepositorySearchConsumption(timeline);
@@ -533,7 +543,7 @@ async function proveLiveActivityTimeline(
   await expect(timeline.getByText(FUNCTIONAL_PLAN_STEP_READ, { exact: true })).toBeVisible();
   if (!realBinaryJourney) await proveScriptedWorkspaceRead(timeline);
   await proveUnpairedClientReadsNoQuestionText(request, new URL(page.url()).origin, runId);
-  await answerVisibleQuestion(page);
+  await answerApproveQuestion(page);
   await proveRealBinaryEditApplied(page, runId);
   await openRealBinaryManualEditor(page);
   await proveVerificationActivity(timeline);
@@ -566,7 +576,7 @@ async function proveScriptedWorkspaceRead(timeline: Locator): Promise<void> {
   await expect(toolActivity(timeline, "keiko_workspace_read")).toHaveCount(1);
 }
 
-// A row names a known tool by its localized label ("Workspace read") and keeps the raw tool id as
+// A row names a known tool by its localized label ("Read file") and keeps the raw tool id as
 // the title's tooltip; a tool without a label, or a command row, still shows the raw id as text.
 function toolActivity(timeline: Locator, tool: string): Locator {
   const page = timeline.page();
@@ -768,11 +778,18 @@ test("#2386 authority: question, sticky pause, widening rejection, follow-up, se
   // dispatched against the resumed revision, at the authority the run already holds. It runs BEFORE
   // the narrowing request below: since #2644 the mode is product-wide, so a narrowed policy would
   // legitimately hold a NEW task turn for approval instead of admitting it.
-  const taskSubmitted = timeline.getByText("Task submitted", { exact: true });
-  const submittedBefore = await taskSubmitted.count();
-  await page.getByLabel("Task instructions").fill("Follow up: tighten the constant name");
+  const submittedBefore = await withTechnicalEvents(page, (events) =>
+    technicalEvent(events, "Task submitted").count(),
+  );
+  const followUp = "Follow up: tighten the constant name";
+  await page.getByLabel("Task instructions").fill(followUp);
   await page.getByRole("button", { name: "Send follow-up" }).click();
-  await expect(taskSubmitted).toHaveCount(submittedBefore + 1, { timeout: 90_000 });
+  await expect(timeline.getByText(followUp, { exact: true })).toBeVisible({ timeout: 90_000 });
+  await withTechnicalEvents(page, async (events) => {
+    await expect(technicalEvent(events, "Task submitted")).toHaveCount(submittedBefore + 1, {
+      timeout: 90_000,
+    });
+  });
   await expect(workbench(page)).toHaveAttribute("data-state", "running");
   await expectEffectiveMode(page, "supervised-coding");
 

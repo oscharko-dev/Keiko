@@ -29,10 +29,10 @@ it("runs the product's own statements, so neither copy calls .NET under script r
   expect(program.split("\n")).toEqual(own);
 });
 
-it("ends a hung opener when the product does", () => {
+it("ends a hung opener and recognizes a success as the product does", () => {
   const url = "http://127.0.0.1:1983/";
-  const { timeoutMs } = resolveWindowsUrlOpener(url, ENV);
-  expect(resolveExternalOpener(url, "win32").timeoutMs).toBe(timeoutMs);
+  const { timeoutMs, successStatus } = resolveWindowsUrlOpener(url, ENV);
+  expect(resolveExternalOpener(url, "win32")).toMatchObject({ timeoutMs, successStatus });
 });
 
 describe.each(OPENERS)("the Windows opener of %s", (_name, line) => {

@@ -49,6 +49,18 @@ export const RUNTIME_DESCENDANTS_SWEPT_OPERATION = defineActivityLogOperation({
         "membership-unavailable",
       ],
     },
+    gitAdmission: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: [
+        "no-checkout",
+        "lookup-failed",
+        "attestation-failed",
+        "attested",
+        "fallback-attested",
+      ],
+    },
     roundCount: { type: "integer", dataClass: "count", required: true },
     checkCount: { type: "integer", dataClass: "count", required: true },
     identityProofCount: { type: "integer", dataClass: "count", required: true },
@@ -111,6 +123,7 @@ export function recordDescendantSweep(
         : { level: "info", correlationId: runId },
       {
         outcome: sweep.outcome,
+        ...(sweep.gitAdmission === undefined ? {} : { gitAdmission: sweep.gitAdmission }),
         roundCount: sweep.roundCount,
         checkCount: sweep.checkCount,
         identityProofCount: sweep.identityProofCount,

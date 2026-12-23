@@ -1738,9 +1738,13 @@ describe("POST /api/diagnostics/client", () => {
     { interaction: "history-repository-switched" },
     { interaction: "event-stream-reconnecting" },
     { interaction: "history-workspace-switched" },
+    { interaction: "history-preview-opened" },
     // #4271: the starting repository of a window without a stored one, decided once.
     { interaction: "repository-seeded" },
     { interaction: "repository-seed-skipped" },
+    { interaction: "worktree-choice-asked" },
+    { interaction: "worktree-choice-new" },
+    { interaction: "worktree-choice-local" },
     { interaction: "bridge-registration-refused", refusal: "root-boundary" },
     { interaction: "bridge-registration-refused", refusal: "lease" },
     {
@@ -1818,6 +1822,10 @@ describe("POST /api/diagnostics/client", () => {
     { interaction: "workspace-activation-requested", activationTrigger: "active-follow" },
     // U-37: a failed readiness read read again, never a body.
     { interaction: "runtime-readiness-retry", readinessRetryOutcome: "started", attempt: 1 },
+    { interaction: "start-blocked", startBlocker: "source-unverified" },
+    { interaction: "start-blocked", startBlocker: "unclassified" },
+    { interaction: "start-blocked", startBlocker: "run-read-failed" },
+    { interaction: "run-read-superseded" },
     { interaction: "runtime-readiness-retry", readinessRetryOutcome: "recovered", attempt: 2 },
     { interaction: "runtime-readiness-retry", readinessRetryOutcome: "exhausted", attempt: 3 },
   ])("persists the Coding Workbench interaction $interaction at info", async (interaction) => {
@@ -1860,6 +1868,7 @@ describe("POST /api/diagnostics/client", () => {
     { interaction: "tool-check-requested", modelId: "private-model-name" },
     { interaction: "event-stream-reconnecting", readyState: 2 },
     { interaction: "history-workspace-switched", workspaceId: "ws-other" },
+    { interaction: "history-preview-opened", workspaceId: "ws-other" },
     { interaction: "bridge-registration-refused" },
     { interaction: "bridge-registration-refused", refusal: "EDITOR_AGENT_ROOT_BINDING_INVALID" },
     { interaction: "notice-held" },
@@ -1881,6 +1890,9 @@ describe("POST /api/diagnostics/client", () => {
     { interaction: "workspace-activation-requested" },
     { interaction: "workspace-activation-requested", activationTrigger: "/repos/a" },
     { interaction: "runtime-readiness-retry", readinessRetryOutcome: "/repos/a", attempt: 1 },
+    { interaction: "start-blocked" },
+    { interaction: "start-blocked", startBlocker: "/repos/a" },
+    { interaction: "start-blocked", startBlocker: "run-active", modelId: "private-model-name" },
     { interaction: "runtime-readiness-retry", readinessRetryOutcome: "started", attempt: -1 },
     { interaction: "runtime-readiness-retry", readinessRetryOutcome: "started" },
     { interaction: "repository-resolved" },

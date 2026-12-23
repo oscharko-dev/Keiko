@@ -29,13 +29,25 @@
 // it on a native x64 host. So
 // every program turns the search off and names the Windows modules it needs by their path
 // (`windowsModuleImport`), which also keeps a module out that somebody put into such a folder.
-import { execFile } from "node:child_process";
+//
+// A HOST THAT ENDS WITHOUT AN ANSWER IS ASKED ONCE, a slow one is waited for. What a start teaches about the
+// next one is kept in `windows-powershell-host.ts`.
+import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { win32 as win32Path } from "node:path";
 import {
   activityLogEvent,
   defineActivityLogOperation,
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import { emitSecurityLogEvent, securityErrorKind, type SecurityLogSink } from "./log-port.js";
+import {
+  CONSTRAINED_LANGUAGE_MARKER,
+  WINDOWS_PROGRAM_STARTED_MARKER,
+  windowsPowerShellHost,
+  windowsPowerShellHostOf,
+  type WindowsHostRefusal,
+  type WindowsPowerShellHost,
+} from "./windows-powershell-host.js";
+import { windowsHostResourcesExhausted } from "./windows-process-creation.js";
 import {
   WindowsSystemBinaryMissingError,
   WindowsSystemDirectoryError,
@@ -137,16 +149,10 @@ export function commandOutputText(value: string | Buffer | null): string {
  */
 export const WINDOWS_POWERSHELL_HOST_START_TIMEOUT_MS = 60_000;
 const MAX_WORK_TIMEOUT_MS = 600_000;
-// Written instead of the start marker when the host refuses .NET methods; the program did not run.
-const CONSTRAINED_LANGUAGE_MARKER = "KEIKO_CONSTRAINED_LANGUAGE";
 const LANGUAGE_MODE_GUARD = `if ($ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage') { '${CONSTRAINED_LANGUAGE_MARKER}'; exit 0 }`;
 /** Last line of every constrained program: output without it is incomplete. */
 export const WINDOWS_PROGRAM_FINISHED_MARKER = "KEIKO_PROGRAM_FINISHED";
-/**
- * First line of a bounded program: without it nothing of the program was executed. The browser opener
- * alone (`boundedConstrainedPowerShellProgram`) runs in Constrained Language Mode without writing it.
- */
-export const WINDOWS_PROGRAM_STARTED_MARKER = "KEIKO_PROGRAM_STARTED";
+export { WINDOWS_PROGRAM_STARTED_MARKER };
 // `Process.Kill()` ends the process with exit code -1.
 const WATCHDOG_EXIT_STATUS = 0xffffffff;
 /** Programs at or above this total duration are recorded, so a slow host is visible in the log. */
@@ -174,6 +180,7 @@ export type WindowsProgramRunner = (
   },
 ) => {
   readonly error?: Error | undefined;
+
   readonly status: number | null;
   readonly stdout: string | Buffer | null;
   readonly stderr: string | Buffer | null;
@@ -181,6 +188,10 @@ export type WindowsProgramRunner = (
 
 type WindowsProgramParameters = Parameters<WindowsProgramRunner>;
 type WindowsProgramResult = ReturnType<WindowsProgramRunner>;
+
+function notCreated(error: Error): WindowsProgramResult {
+  return { status: null, error, stdout: null, stderr: null };
+}
 
 /**
  * Runs an inbox executable under the command bound or the caller's shorter startup budget. A program
@@ -198,7 +209,7 @@ export async function runWindowsProgramCommandAsync(
     return await startWindowsProgramCommand(command, args, options, signal);
   } catch (error) {
     if (!(error instanceof Error)) throw error;
-    return { status: null, error, stdout: null, stderr: null };
+    return notCreated(error);
   }
 }
 
@@ -222,12 +233,22 @@ function startWindowsProgramCommand(
         }
       },
     );
-    const abort = (): void => {
+    const kill = (): void => {
       child.kill();
+    };
+    // A process the child started may hold its output open for as long as it lives, and `close` waits for
+    // the pipes. Closing our ends as well leaves only the end of the child itself to wait for.
+    // One turn later, because output that has already arrived may not have been read yet.
+    const abort = (): void => {
+      kill();
+      setImmediate(() => {
+        child.stdout?.destroy();
+        child.stderr?.destroy();
+      });
     };
     const timer = setTimeout(() => {
       timedOut = true;
-      child.kill();
+      abort();
     }, timeout);
     timer.unref();
     signal.addEventListener("abort", abort, { once: true });
@@ -241,7 +262,7 @@ function startWindowsProgramCommand(
       resolve({ ...completed, error });
     });
     // A child refusing its bounded input cannot produce an accepted response.
-    child.stdin?.once("error", abort);
+    child.stdin?.once("error", kill);
     child.stdin?.end(input);
   });
 }
@@ -264,7 +285,7 @@ const SECURITY_WINDOWS_PROGRAM_RUN_OPERATION = defineActivityLogOperation({
       type: "string",
       dataClass: "closed-enum",
       required: true,
-      values: ["completed", "host-start-timeout", "work-timeout", "unavailable"],
+      values: ["completed", "host-start-timeout", "work-timeout", "unavailable", "answered-late"],
     },
     languageMode: {
       type: "string",
@@ -275,6 +296,8 @@ const SECURITY_WINDOWS_PROGRAM_RUN_OPERATION = defineActivityLogOperation({
     // Why there is no answer, for `unavailable`: Windows' own code, how the host ended, or that the
     // program ran and could not answer.
     failureKind: { type: "string", dataClass: "error-kind", required: false, maxLength: 64 },
+    // How the host ended when it gave no answer; Windows writes some of these codes above 2^31.
+    exitCode: { type: "integer", dataClass: "count", required: false },
   },
   causal: "none",
   lifecycle: "state",
@@ -292,7 +315,12 @@ const SECURITY_WINDOWS_PROGRAM_RUN_OPERATION = defineActivityLogOperation({
 export class WindowsProgramNotRunError extends Error {
   public override readonly name = "WindowsProgramNotRunError";
   public readonly code: string;
-  public constructor(code: "host-ended" | "constrained-language", cause?: Error) {
+  public constructor(
+    code: "host-ended" | "constrained-language" | WindowsHostRefusal,
+    cause?: Error,
+    /** A first host had identified itself with our marker before this one failed. */
+    public readonly hostAnswered = false,
+  ) {
     super("Windows PowerShell did not run the program", { cause });
     this.code = cause === undefined ? code : securityErrorKind(cause);
   }
@@ -302,7 +330,8 @@ export class WindowsProgramNotRunError extends Error {
 export class WindowsProgramHostStartError extends Error {
   public override readonly name = "WindowsProgramHostStartError";
   public readonly code = "host-start-timeout";
-  public constructor() {
+  /** `hostAnswered`: a first host had identified itself with our marker before this one hung. */
+  public constructor(public readonly hostAnswered = false) {
     super("Windows PowerShell did not start in time");
   }
 }
@@ -328,6 +357,42 @@ export function windowsProgramRecorded(error: unknown): boolean {
   );
 }
 
+function causeChain(error: unknown): readonly Error[] {
+  const chain: Error[] = [];
+  for (let at = error; at instanceof Error && chain.length < MAX_CAUSE_DEPTH; at = at.cause) {
+    chain.push(at);
+  }
+  return chain;
+}
+
+/**
+ * Whether no PowerShell host ever identified itself with our marker: it was refused, ended silently,
+ * wrote something else or stayed silent until the limit, as where application control puts another
+ * program in its place. An optional caller may then go on without the work that needed the answer; the
+ * question itself stays unanswered and is never a proof. A program that broke off after a marker is a
+ * failure, and a host without free resources must stop the work.
+ */
+export function windowsHostNeverAnswered(error: unknown): boolean {
+  return causeChain(error).some(
+    (at) =>
+      (at instanceof WindowsProgramHostStartError || at instanceof WindowsProgramNotRunError) &&
+      !at.hostAnswered &&
+      !windowsHostResourcesExhausted(at.cause),
+  );
+}
+
+/**
+ * Whether the missing answer is only a slow one: PowerShell was still silent at the limit, or an earlier
+ * one is being waited for. A later check may get the answer.
+ */
+export function windowsHostStillStarting(error: unknown): boolean {
+  return causeChain(error).some(
+    (at) =>
+      (at instanceof WindowsProgramHostStartError && !at.hostAnswered) ||
+      (at instanceof WindowsProgramNotRunError && at.code === "not-answered-yet"),
+  );
+}
+
 /**
  * Whether `error`, or an error it was made from, says that Windows PowerShell never ran the question:
  * it, or another Windows program the check needs, is missing, or it was refused or did not come up in
@@ -336,19 +401,13 @@ export function windowsProgramRecorded(error: unknown): boolean {
  * answers for a refused volume or ownership check.
  */
 export function windowsProgramDidNotRun(error: unknown): boolean {
-  let at = error;
-  for (let depth = 0; depth < MAX_CAUSE_DEPTH && at instanceof Error; depth += 1) {
-    if (
+  return causeChain(error).some(
+    (at) =>
       at instanceof WindowsProgramNotRunError ||
       at instanceof WindowsProgramHostStartError ||
       at instanceof WindowsSystemBinaryMissingError ||
-      at instanceof WindowsSystemDirectoryError
-    ) {
-      return true;
-    }
-    at = at.cause;
-  }
-  return false;
+      at instanceof WindowsSystemDirectoryError,
+  );
 }
 
 /**
@@ -447,6 +506,9 @@ ${program.source}
 '${WINDOWS_PROGRAM_FINISHED_MARKER}'`;
 }
 
+// Says that the host runs at all, and in which language mode; it asks nothing else.
+const IDENTIFY_PROGRAM = `${NO_POWERSHELL_MODULE_SEARCH}\n${LANGUAGE_MODE_GUARD}\n'${WINDOWS_PROGRAM_STARTED_MARKER}'`;
+
 /** The outer limit a bounded program runs under: host start allowance plus its own work limit. */
 export function boundedPowerShellTimeoutMs(workTimeoutMs: number): number {
   return WINDOWS_POWERSHELL_HOST_START_TIMEOUT_MS + workTimeoutMs;
@@ -517,13 +579,14 @@ export function announceWindowsProgram(boundMs: number): void {
   programObserver?.(boundMs);
 }
 
-type WindowsProgramOutcome = "completed" | "host-start-timeout" | "work-timeout" | "unavailable";
+type WindowsProgramOutcome =
+  "completed" | "host-start-timeout" | "work-timeout" | "unavailable" | "answered-late";
 
 function programRunEnvelope(
   outcome: WindowsProgramOutcome,
   durationMs: number,
 ): Parameters<typeof activityLogEvent>[1] {
-  if (outcome === "completed") return { level: "info", durationMs };
+  if (outcome === "completed" || outcome === "answered-late") return { level: "info", durationMs };
   const errorKind = outcome === "unavailable" ? "unavailable" : "timeout";
   return { level: "warn", errorKind, durationMs };
 }
@@ -536,7 +599,10 @@ function emitProgramRun(
   outcome: WindowsProgramOutcome,
   durationMs: number,
   languageMode: LanguageMode | "unknown",
-  failure?: unknown,
+  {
+    failure,
+    exitCode,
+  }: { readonly failure?: unknown; readonly exitCode?: number | null | undefined } = {},
 ): void {
   if (outcome === "completed" && durationMs < WINDOWS_PROGRAM_SLOW_MS) return;
   emitSecurityLogEvent(
@@ -549,6 +615,7 @@ function emitProgramRun(
         outcome,
         languageMode,
         ...(failure === undefined ? {} : { failureKind: securityErrorKind(failure) }),
+        ...(typeof exitCode === "number" ? { exitCode } : {}),
       },
     ),
   );
@@ -565,7 +632,7 @@ export function emitWindowsProgramUnavailable(
   run?: Pick<BoundedPowerShellResult, "durationMs" | "languageMode">,
 ): void {
   const { durationMs = 0, languageMode = "unknown" } = run ?? {};
-  emitProgramRun(sink, program, "unavailable", durationMs, languageMode, failure);
+  emitProgramRun(sink, program, "unavailable", durationMs, languageMode, { failure });
 }
 
 function startedOutput(stdout: string, languageMode: LanguageMode): string | undefined {
@@ -587,19 +654,113 @@ function runnerTimedOut(error: Error | undefined): boolean {
   return error !== undefined && Reflect.get(error, "code") === "ETIMEDOUT";
 }
 
-// The runners whose host answered in Constrained Language Mode: one for synchronous and one for
-// asynchronous calls. The mode belongs to the machine's policy, so later programs skip the first
-// question. Should the policy be lifted meanwhile, this
-// process keeps asking the constrained programs, whose answers are the stricter ones, until it ends.
-const constrainedRunners = new WeakSet();
+/** Whether the host behind `error` had identified itself with one of our markers. */
+function hostIdentified(error: unknown): boolean {
+  if (error instanceof WindowsProgramWorkTimeoutError) return true;
+  return (
+    (error instanceof WindowsProgramHostStartError || error instanceof WindowsProgramNotRunError) &&
+    error.hostAnswered
+  );
+}
+
+/** Starts nothing while the host of this process is known not to answer. */
+function refuseSilentHost(
+  run: Omit<BoundedPowerShellRun, "runner">,
+  host: WindowsPowerShellHost,
+): void {
+  if (host.refusal === undefined) return;
+  const failure = new WindowsProgramNotRunError(host.refusal);
+  emitProgramRun(run.securityLogSink, run.program, "unavailable", 0, "unknown", { failure });
+  throw failure;
+}
+
+/** Judges the last program's result and keeps what it says about the host. */
+function concludeRun(
+  host: WindowsPowerShellHost,
+  ...result: Parameters<typeof interpretProgramResult>
+): BoundedPowerShellResult {
+  try {
+    const answer = interpretProgramResult(...result);
+    host.answered = true;
+    return answer;
+  } catch (error) {
+    host.answered ||= hostIdentified(error);
+    if (endedWithoutAnswer(error)) host.endedWithoutAnswer();
+    const [{ executable, program, securityLogSink }] = result;
+    // A test's own runner has no program to leave running.
+    if (stayedSilent(error) && host === windowsPowerShellHost(executable)) {
+      watchSilentWindowsPowerShell(executable, program, securityLogSink);
+    }
+    throw error;
+  }
+}
+
+// The host ran and ended, or wrote more than any answer of ours. A program that Windows did not create or
+// a broken pipe says nothing about the next one.
+const TOO_MUCH_OUTPUT: ReadonlySet<string> = new Set([
+  "ENOBUFS",
+  "ERR_CHILD_PROCESS_STDIO_MAXBUFFER",
+]);
+function endedWithoutAnswer(error: unknown): boolean {
+  if (!(error instanceof WindowsProgramNotRunError) || error.hostAnswered) return false;
+  return error.code === "host-ended" || TOO_MUCH_OUTPUT.has(error.code);
+}
+
+function stayedSilent(error: unknown): boolean {
+  return error instanceof WindowsProgramHostStartError && !error.hostAnswered;
+}
+
+/**
+ * For a caller whose program was still silent at its limit: starts one program that only identifies
+ * itself and leaves it running. A slow host is asked again as soon as that one has answered.
+ */
+export function watchSilentWindowsPowerShell(
+  executable: string,
+  program: WindowsProgramName,
+  sink?: SecurityLogSink,
+  host: WindowsPowerShellHost = windowsPowerShellHost(executable),
+): void {
+  const startedAt = performance.now();
+  const unavailable = (failure: Error, exitCode?: number): void => {
+    const durationMs = Math.round(performance.now() - startedAt);
+    emitProgramRun(sink, program, "unavailable", durationMs, "unknown", { failure, exitCode });
+  };
+  const start = (): ChildProcess | undefined => {
+    try {
+      return spawn(executable, powerShellArguments(IDENTIFY_PROGRAM), {
+        env: trustedPowerShellEnvironment(executable),
+        shell: false,
+        stdio: ["ignore", "pipe", "ignore"],
+        windowsHide: true,
+      });
+    } catch (error) {
+      if (!(error instanceof Error)) throw error;
+      unavailable(error);
+      return undefined;
+    }
+  };
+  host.watch(start, (outcome) => {
+    if (outcome.kind === "answered") {
+      const durationMs = Math.round(performance.now() - startedAt);
+      emitProgramRun(sink, program, "answered-late", durationMs, "unknown");
+      return;
+    }
+    const cause = outcome.kind === "failed" ? outcome.error : undefined;
+    const failure = new WindowsProgramNotRunError("host-ended", cause);
+    unavailable(failure, outcome.kind === "ended" ? outcome.exitCode : undefined);
+  });
+}
 
 interface ProgramAttempt {
   readonly languageMode: LanguageMode;
   readonly invocation: WindowsProgramParameters;
 }
 
-function programAttempt(run: Omit<BoundedPowerShellRun, "runner">, runner: object): ProgramAttempt {
-  return run.constrained !== undefined && constrainedRunners.has(runner)
+function programAttempt(
+  run: Omit<BoundedPowerShellRun, "runner">,
+  host: WindowsPowerShellHost,
+): ProgramAttempt {
+  return run.constrained !== undefined && host.constrained
     ? constrainedAttempt(run, run.constrained())
     : {
         languageMode: "full",
@@ -631,6 +792,14 @@ function constrainedAttempt(
   };
 }
 
+/** Whether the output has one of our markers: Windows PowerShell read the program, whatever came then. */
+function hostWroteMarker(result: WindowsProgramResult): boolean {
+  const text = commandOutputText(result.stdout);
+  return [WINDOWS_PROGRAM_STARTED_MARKER, CONSTRAINED_LANGUAGE_MARKER].some((marker) =>
+    text.includes(marker),
+  );
+}
+
 /** Whether the host answered that it refuses .NET methods, and ran nothing of the program. */
 function saysConstrainedLanguage(result: WindowsProgramResult): boolean {
   return (
@@ -643,19 +812,21 @@ function saysConstrainedLanguage(result: WindowsProgramResult): boolean {
 /** The alternative to run after `result`, when the host refused the first program's language. */
 function constrainedRetry(
   run: Omit<BoundedPowerShellRun, "runner">,
-  runner: object,
+  host: WindowsPowerShellHost,
   attempt: ProgramAttempt,
   result: WindowsProgramResult,
 ): ProgramAttempt | undefined {
   const refused = attempt.languageMode === "full" && saysConstrainedLanguage(result);
   if (!refused || run.constrained === undefined) return undefined;
-  constrainedRunners.add(runner);
+  host.constrained = true;
+  host.answered = true;
   return constrainedAttempt(run, run.constrained());
 }
 
 /**
  * Runs one fixed program under both bounds, or its constrained alternative where the host refuses
- * .NET methods. Throws {@link WindowsProgramNotRunError} when the host never ran the program,
+ * .NET methods. Throws {@link WindowsProgramNotRunError} when the host never ran the program or has not
+ * answered an earlier one of this process (nothing is started then),
  * {@link WindowsProgramHostStartError} when it did not reach it in time and
  * {@link WindowsProgramWorkTimeoutError} when the program's own work exceeded its limit; otherwise
  * returns what the program produced for the caller to judge. Each of the three, and a slow run, is one
@@ -665,17 +836,24 @@ export function runBoundedPowerShellProgram(run: BoundedPowerShellRun): BoundedP
   const now = run.now ?? ((): number => performance.now());
   const ask = (attempt: ProgramAttempt): WindowsProgramResult => {
     announceWindowsProgram(boundedPowerShellTimeoutMs(run.workTimeoutMs));
-    return run.runner(...attempt.invocation);
+    try {
+      return run.runner(...attempt.invocation);
+    } catch (error) {
+      if (!(error instanceof Error)) throw error;
+      return notCreated(error);
+    }
   };
+  const host = windowsPowerShellHostOf(run.runner, run.executable);
+  refuseSilentHost(run, host);
   const startedAt = now();
-  const first = programAttempt(run, run.runner);
+  const first = programAttempt(run, host);
   const result = ask(first);
-  const retry = constrainedRetry(run, run.runner, first, result);
+  const retry = constrainedRetry(run, host, first, result);
   if (retry === undefined) {
-    return interpretProgramResult(run, first.languageMode, result, now() - startedAt);
+    return concludeRun(host, run, first.languageMode, result, now() - startedAt, false);
   }
   const answer = ask(retry);
-  return interpretProgramResult(run, retry.languageMode, answer, now() - startedAt);
+  return concludeRun(host, run, retry.languageMode, answer, now() - startedAt, true);
 }
 
 export async function runBoundedPowerShellProgramAsync(
@@ -683,17 +861,30 @@ export async function runBoundedPowerShellProgramAsync(
   signal: AbortSignal,
 ): Promise<BoundedPowerShellResult> {
   const now = run.now ?? ((): number => performance.now());
+  const host = windowsPowerShellHost(run.executable);
+  refuseSilentHost(run, host);
   const startedAt = now();
-  let attempt = programAttempt(run, runWindowsProgramCommandAsync);
+  let attempt = programAttempt(run, host);
   let result = await runWindowsProgramCommandAsync(...attempt.invocation, signal);
   signal.throwIfAborted();
-  const retry = constrainedRetry(run, runWindowsProgramCommandAsync, attempt, result);
+  const retry = constrainedRetry(run, host, attempt, result);
   if (retry !== undefined) {
     attempt = retry;
     result = await runWindowsProgramCommandAsync(...attempt.invocation, signal);
     signal.throwIfAborted();
   }
-  return interpretProgramResult(run, attempt.languageMode, result, now() - startedAt);
+  const elapsedMs = now() - startedAt;
+  return concludeRun(host, run, attempt.languageMode, result, elapsedMs, retry !== undefined);
+}
+
+function powerShellArguments(program: string): readonly string[] {
+  return [
+    "-NoLogo",
+    "-NoProfile",
+    "-NonInteractive",
+    "-EncodedCommand",
+    encodePowerShellProgram(program),
+  ];
 }
 
 function programInvocation(
@@ -704,13 +895,7 @@ function programInvocation(
 ): WindowsProgramParameters {
   return [
     run.executable,
-    [
-      "-NoLogo",
-      "-NoProfile",
-      "-NonInteractive",
-      "-EncodedCommand",
-      encodePowerShellProgram(program),
-    ],
+    powerShellArguments(program),
     {
       encoding: "utf8",
       env: trustedPowerShellEnvironment(run.executable),
@@ -728,22 +913,29 @@ function interpretProgramResult(
   languageMode: LanguageMode,
   result: WindowsProgramResult,
   elapsedMs: number,
+  firstAnswered: boolean,
 ): BoundedPowerShellResult {
   const durationMs = Math.round(elapsedMs);
+  const hostAnswered = firstAnswered || hostWroteMarker(result);
   const report = (outcome: WindowsProgramOutcome, failure?: Error, mode = languageMode): void => {
-    emitProgramRun(run.securityLogSink, run.program, outcome, durationMs, mode, failure);
+    const exitCode = failure === undefined ? undefined : result.status;
+    emitProgramRun(run.securityLogSink, run.program, outcome, durationMs, mode, {
+      failure,
+      exitCode,
+    });
   };
   const stdout = startedOutput(commandOutputText(result.stdout), languageMode);
   const timedOut = runnerTimedOut(result.error);
   if (stdout === undefined && timedOut) {
     report("host-start-timeout");
-    throw new WindowsProgramHostStartError();
+    throw new WindowsProgramHostStartError(hostAnswered);
   }
   if (stdout === undefined) {
     const constrained = saysConstrainedLanguage(result);
     const failure = new WindowsProgramNotRunError(
       constrained ? "constrained-language" : "host-ended",
       result.error,
+      hostAnswered,
     );
     report("unavailable", failure, constrained ? "constrained" : languageMode);
     throw failure;

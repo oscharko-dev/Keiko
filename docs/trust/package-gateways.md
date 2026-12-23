@@ -34,6 +34,12 @@ registry.
 
 ## 2. Configure each computer
 
+For updates, dependency checks and native runs, use absolute paths or explicit home references
+for npm user configuration, global configuration and prefix settings. Use absolute paths for
+pip and uv configuration files and their configuration directories. Keiko rejects paths relative
+to the launch directory. It also rejects merged npm settings longer than 262,144 characters.
+Shorten the configuration or use your package manager in a configured terminal.
+
 1. **npm:** set `registry=` to the npm group in the global npm config (`<npm prefix>/etc/npmrc`) or
    in each person's `~/.npmrc`. Put the person's credential under the group's path in `~/.npmrc`:
    `//<gateway host>/<group path>/:_authToken=<token>`, or `:_auth=` with base64 of

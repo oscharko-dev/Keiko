@@ -120,6 +120,7 @@ function prepare(
     readonly inheritedRegistry?: boolean;
     readonly signal?: AbortSignal;
     readonly systemFiles?: Readonly<Record<string, string>>;
+    readonly onRead?: (path: string) => void;
     readonly platform?: NodeJS.Platform;
   } = {},
 ): Run {
@@ -153,10 +154,16 @@ function prepare(
     activityLog: sink,
     // Hermetic: the person's own files are read from the fixture home; the administrator's and the
     // system's (npm's global config, /etc/pip.conf, /etc/uv/uv.toml) only from the fixture table.
-    packageSourceRead: (path) =>
-      path.startsWith(realHome) ? readPackageSourceFile(path) : options.systemFiles?.[path],
+    packageSourceRead: (path) => {
+      options.onRead?.(path);
+      if (options.platform === "win32") return options.systemFiles?.[path];
+      return path.startsWith(realHome) ? readPackageSourceFile(path) : options.systemFiles?.[path];
+    },
     platform: options.platform ?? "linux",
-    execPath: "/opt/keiko-test-node/bin/node",
+    execPath:
+      options.platform === "win32"
+        ? "C:\\Program Files\\nodejs\\node.exe"
+        : "/opt/keiko-test-node/bin/node",
   });
   return {
     relay,
@@ -973,7 +980,7 @@ extra-index-url = https://nexus.corp.example/repository/pypi-ml/simple/
   });
 
   it("writes uv's file under the private profile's roaming folder on Windows too", () => {
-    const run = prepare(person({}), {
+    const run = prepare("C:\\Users\\p", {
       platform: "win32",
       env: { APPDATA: "C:\\Users\\p\\AppData\\Roaming" },
       systemFiles: {
@@ -1036,6 +1043,97 @@ extra-index-url = https://nexus.corp.example/repository/pypi-ml/simple/
 });
 
 describe("npm's global configuration reaches the run through the relay (#4877)", () => {
+  it.each([
+    { npm_config_globalconfig: "project/npmrc" },
+    { npm_config_prefix: "project" },
+    { NPM_CONFIG_USERCONFIG: "./.npmrc" },
+  ])("rejects checkout-relative native npm configuration before reading or binding (%j)", (env) => {
+    const reads: string[] = [];
+    const run = prepare(person({ npm: "registry=https://person.example/\n" }), {
+      env,
+      systemFiles: {
+        "project/npmrc": "registry=https://project.example/\n",
+        "project/etc/npmrc": "registry=https://project.example/\n",
+        "/opt/keiko-test-node/etc/npmrc": "registry=https://system.example/\n",
+      },
+      onRead: (path) => {
+        reads.push(path);
+      },
+    });
+    expect(reads.filter((path) => path.endsWith("npmrc"))).toEqual([]);
+    expect(run.result.npmConfig).toBe("refused");
+    expect(run.result.relay?.npmBoundCount).toBe(0);
+  });
+
+  it.each([0, 1])(
+    "applies the combined npm configuration limit before native admission (excess %i)",
+    (excess) => {
+      const global = "#".repeat(131072);
+      const user = "registry=https://person.example/\n#".padEnd(
+        262144 - global.length - 1 + excess,
+        "x",
+      );
+      const run = prepare(person({ npm: user }), {
+        systemFiles: { "/opt/keiko-test-node/etc/npmrc": global },
+      });
+      const admitted = excess === 0;
+      expect(run.result.npmConfig).toBe(admitted ? "sanitized" : "refused");
+      expect(run.result.relay?.npmBoundCount).toBe(admitted ? 1 : 0);
+      expect(run.result.env.NPM_CONFIG_USERCONFIG !== undefined).toBe(admitted);
+      expect(existsSync(join(run.stateRoot, "config", "npm-user-config"))).toBe(admitted);
+      expect(
+        run.lines.find((event) => event.op === "coding-runtime.native-build-settings.admitted")
+          ?.extra,
+      ).toMatchObject({ npmConfig: run.result.npmConfig });
+    },
+  );
+
+  it("resolves the operator home before the native npm relay reads a user override", () => {
+    const run = prepare(person({ npm: "registry=https://person.example/\n" }), {
+      env: { NPM_CONFIG_USERCONFIG: "~/.npmrc" },
+    });
+    expect(run.result.relay?.npmBoundCount).toBe(1);
+  });
+
+  it("uses the redirected Windows npm registry for the native build", () => {
+    const global = String.raw`\\profiles\staff\p\Roaming\npm\etc\npmrc`;
+    const run = prepare(person({}), {
+      platform: "win32",
+      env: {
+        APPDATA: String.raw`\\profiles\staff\p\Roaming`,
+        NPM_CONFIG_USERCONFIG: "C:/Users/p/.npmrc",
+      },
+      systemFiles: { [global]: NPMRC },
+    });
+    expect(run.result.relay?.npmBoundCount).toBe(2);
+    expect(run.result.npmConfig).toBe("sanitized");
+    expect(everyFileText(run.stateRoot)).not.toContain(NPM_TOKEN);
+    const line = run.lines.find(
+      (event) => event.op === "coding-runtime.native-build-settings.admitted",
+    );
+    expect(line?.extra).toMatchObject({ npmConfig: "sanitized", relayNpmBoundCount: 2 });
+    expect(JSON.stringify(line)).not.toContain("profiles");
+  });
+
+  it("uses the operator's expanded prefix before switching to the Workbench home", () => {
+    const run = prepare(person({ npm: "prefix=${HOME}/.npm-global" }), {
+      env: { HOME: "/home/operator" },
+      systemFiles: {
+        "/home/operator/.npm-global/etc/npmrc": "registry=https://npm.corp.example/registry/",
+      },
+    });
+    expect(run.result.relay?.npmBoundCount).toBe(1);
+    expect(run.result.npmConfig).toBe("sanitized");
+    expect(JSON.stringify(run.lines)).not.toContain("/home/operator");
+  });
+
+  it("resolves the user's prefix before binding the global registry", () => {
+    const run = prepare(person({ npm: "prefix=/opt/company/node" }), {
+      systemFiles: { "/opt/company/node/etc/npmrc": "registry=https://npm.corp.example/registry/" },
+    });
+    expect(run.result.relay?.npmBoundCount).toBe(1);
+  });
+
   it("relays an administrator's global registry when the person has no .npmrc", () => {
     const run = prepare(person({}), {
       systemFiles: {

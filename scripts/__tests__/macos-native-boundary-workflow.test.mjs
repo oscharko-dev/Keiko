@@ -78,7 +78,7 @@ describe("macOS native boundary lane (#4521)", () => {
         ".github/workflows/macos-native-boundary.yml",
       ]),
     );
-    expect(boundary.jobs["native-boundary"]["runs-on"]).toBe("macos-15");
+    expect(boundary.jobs["native-boundary"]["runs-on"]).toBe("macos-26");
   });
 
   it("runs every boundary suite as the standard account and fails on a skipped test", () => {

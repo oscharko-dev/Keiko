@@ -19,6 +19,9 @@ import {
   resolveLocalDockerEndpoint,
   LocalDockerEndpointUnavailableError,
 } from "@oscharko-dev/keiko-sandbox";
+import { CommandDeniedError, runCommand } from "@oscharko-dev/keiko-tools";
+import { closedWindowsStepIssue } from "@oscharko-dev/keiko-tools/internal/exec";
+import { detectContainerEngines } from "../runtime/containerEngineDetector.js";
 import { createHash } from "node:crypto";
 import { request } from "node:http";
 import {
@@ -53,8 +56,15 @@ import {
 import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
 import { createWorkspaceMutexRegistry, fileWriteKeys } from "../task-workspace/mutex.js";
 
+import type { WindowsLaunchRefusal } from "../coding-runtime/windowsProgramProbe.js";
+import { recordProcessGuardUnavailable } from "../coding-runtime/windowsUnguardedRuntime.js";
 import { resolveVerificationRuntimeTarget } from "./verificationRuntimeTarget.js";
-import { StepNodePinMismatchError } from "./verificationRunnerErrors.js";
+import { windowsScriptProbeRecorder } from "./windowsScriptProbe.js";
+import {
+  VerificationRunnerError,
+  StepNodePinMismatchError,
+  StepNodeStartUnavailableError,
+} from "./verificationRunnerErrors.js";
 import {
   nodeStepNodeCopyPorts,
   privateStepNode,
@@ -66,6 +76,7 @@ import {
   attestWindowsStepSupervisor,
   resolveWindowsStepSupervisorSync,
   type WindowsStepAttestationTimings,
+  type WorkbenchStepProbe,
 } from "./windowsStepSupervisor.js";
 import {
   privateStepWorkspace,
@@ -86,7 +97,18 @@ const VERIFICATION_WORKSPACE_OPERATION = defineActivityLogOperation({
       type: "string",
       dataClass: "closed-enum",
       required: true,
-      values: ["waiting", "acquired", "released", "runtime-target"],
+      values: [
+        "waiting",
+        "acquired",
+        "released",
+        "runtime-target",
+        "windows-workbench-host",
+        "probe-failed",
+        "probe-waiting",
+        "probe-timeout",
+        "probe-mismatch",
+        "probe-silent-exit",
+      ],
     },
     workspaceDigest: { type: "string", dataClass: "digest", required: true, maxLength: 64 },
     runtimeTargetOutcome: {
@@ -107,7 +129,17 @@ const VERIFICATION_WORKSPACE_OPERATION = defineActivityLogOperation({
 
 function workspaceAdmission(
   args: ExecuteVerificationArgs,
-  state: "waiting" | "acquired" | "released" | "runtime-target",
+  state:
+    | "waiting"
+    | "acquired"
+    | "released"
+    | "runtime-target"
+    | "windows-workbench-host"
+    | "probe-failed"
+    | "probe-waiting"
+    | "probe-timeout"
+    | "probe-mismatch"
+    | "probe-silent-exit",
   runtimeTargetOutcome?: "measured" | "refused",
   runtimeIdentityDigest?: string,
 ): void {
@@ -230,6 +262,7 @@ function isolationAvailability(
  * reinstalled meanwhile, is seen by the next execution (#4491).
  */
 export interface ResolvedWindowsStep {
+  readonly probeWorkbench?: WorkbenchStepProbe | undefined;
   readonly supervisor: WindowsStepSupervisor | undefined;
   /** How long the supervisor and the step Node.js took to attest; absent off Windows. */
   readonly attestation?: WindowsStepAttestationTimings | undefined;
@@ -258,6 +291,25 @@ function resolveWindowsStepSync(
   };
 }
 
+// Native Workbench verification shares the runtime's node_modules. A container's foreign target
+// cannot install into that tree (ADR-0043 D17). Select a qualified host backend before trust,
+// never after an install or step failed. Keep the planner's full execution-root checks.
+function verificationCandidates(
+  availability: BackendAvailability,
+  platform: NodeJS.Platform,
+  sharedHost: VerificationDeps["sharedHostPlatform"],
+): BackendAvailability {
+  if (
+    platform !== "darwin" ||
+    sharedHost?.os !== platform ||
+    sharedHost.cpu !== process.arch ||
+    !availability.seatbelt ||
+    availability.seatbeltDescendantOwner !== true
+  )
+    return availability;
+  return { ...availability, docker: false, podman: false };
+}
+
 /**
  * The execution-root backend a verification run gets on this host, and whether it can enforce. A
  * Docker that is installed but not served is no backend: the run then goes to the backend the host
@@ -269,10 +321,11 @@ export function planIsolationProbe(
   availability: BackendAvailability,
   platform: NodeJS.Platform,
   dockerServed: () => boolean,
+  sharedHost?: VerificationDeps["sharedHostPlatform"],
 ): NetworkIsolationProbe {
   const decision = planIsolatedRun(
     { command: "node", args: [], cwd, network: "none", filesystem: "execution-root" },
-    availability,
+    verificationCandidates(availability, platform, sharedHost),
     platform,
   );
   const enforced =
@@ -331,6 +384,7 @@ export async function probeNetworkIsolationServed(
   correlationId?: string,
   windowsStep?: ResolvedWindowsStep,
   installed?: BackendAvailability,
+  sharedHost?: VerificationDeps["sharedHostPlatform"],
 ): Promise<NetworkIsolationProbe> {
   const platform = currentPlatform();
   const availability = isolationAvailability(
@@ -339,7 +393,7 @@ export async function probeNetworkIsolationServed(
     installed,
   );
   const served = (): boolean => localDockerHost(cwd, diagnostics, correlationId) !== undefined;
-  const probe = planIsolationProbe(cwd, availability, platform, served);
+  const probe = planIsolationProbe(cwd, availability, platform, served, sharedHost);
   if (!probe.available || probe.backend !== "container-docker") return probe;
   const host = localDockerHost(cwd, diagnostics, correlationId);
   if (host === undefined) return { ...probe, available: false };
@@ -368,17 +422,22 @@ export function probedStepRunDeps(
 > {
   if (probe.backend === "windows-appcontainer")
     return windowsStepBackends(probe, supervisor, installed);
-  const hostTree =
-    probe.available && probe.backend === "seatbelt" ? { stepsShareHostTree: true } : {};
   if (probe.backend === "container-docker") return { enforcedNetworkAvailable: probe.available };
   const scanned = installed ?? probeBackends();
+  // Pin the selected host tree through execution, even if a container engine later appears.
+  if (probe.available && probe.backend === "seatbelt") {
+    return {
+      enforcedNetworkAvailable: probe.available,
+      sandboxAvailability: { ...scanned, docker: false, podman: false },
+      stepsShareHostTree: true,
+    };
+  }
   return scanned.docker
     ? {
         enforcedNetworkAvailable: probe.available,
         sandboxAvailability: { ...scanned, docker: false },
-        ...hostTree,
       }
-    : { enforcedNetworkAvailable: probe.available, ...hostTree };
+    : { enforcedNetworkAvailable: probe.available };
 }
 
 function windowsStepBackends(
@@ -412,6 +471,7 @@ export async function timedNetworkIsolationProbe(
   cwd: string,
   diagnostics?: ServerDiagnosticSink,
   correlationId?: string,
+  sharedHost?: VerificationDeps["sharedHostPlatform"],
 ): Promise<TimedNetworkIsolationProbe> {
   const startedAtMs = Date.now();
   const windowsStep = await resolveWindowsStep(
@@ -426,6 +486,7 @@ export async function timedNetworkIsolationProbe(
     correlationId,
     windowsStep,
     installed,
+    sharedHost,
   );
   return { probe, durationMs: Math.max(0, Date.now() - startedAtMs), windowsStep, installed };
 }
@@ -476,6 +537,10 @@ export interface ExecuteVerificationArgs {
   // isolated never runs a step that a backend started meanwhile would admit. Absent, the run
   // probes the host itself.
   readonly isolation?: TimedNetworkIsolationProbe | undefined;
+  // Server-bound Workbench authority. Absence preserves strict verification for all other callers.
+  readonly windowsWorkbenchHost?: (() => boolean) | undefined;
+  readonly windowsWorkbenchNarrow?: (() => boolean) | undefined;
+  readonly onWindowsWorkbenchHost?: (() => void) | undefined;
   // Hermetic test seam: the file and pin ports of the private step Node.js copy.
   readonly stepNodeCopy?: StepNodeCopyPorts | undefined;
 }
@@ -573,10 +638,11 @@ function targetedProjectFailureHandler(
 }
 
 function verificationRuntimeTargetResolver(
-  args: ExecuteVerificationArgs,
+  run: StepNodeRun,
   windowsStepSupervisor: VerificationDeps["windowsStepSupervisor"],
   sandboxAvailability: VerificationDeps["sandboxAvailability"],
 ): NonNullable<VerificationDeps["resolveDependencyInstallTarget"]> {
+  const { args } = run;
   return async () => {
     try {
       const target = await resolveVerificationRuntimeTarget({
@@ -597,6 +663,13 @@ function verificationRuntimeTargetResolver(
       workspaceAdmission(args, "runtime-target", "measured", target.runtimeIdentitySha256);
       return target;
     } catch (error) {
+      if (
+        windowsStepSupervisor &&
+        error instanceof CommandDeniedError &&
+        closedWindowsStepIssue(error.message) !== undefined
+      ) {
+        run.targetRefusal = error.message;
+      }
       workspaceAdmission(args, "runtime-target", "refused");
       throw error;
     }
@@ -607,7 +680,8 @@ function verificationRuntimeTargetResolver(
 type StepScopeArgs = Pick<
   ExecuteVerificationArgs,
   "correlationId" | "diagnostics" | "stepNodeCopy"
->;
+> &
+  Partial<Pick<ExecuteVerificationArgs, "signal">>;
 
 /** The caller-facing input of {@link withGovernedWindowsStep}. */
 export interface GovernedWindowsStepArgs extends StepScopeArgs {
@@ -760,22 +834,130 @@ async function stepForRun(
   );
 }
 
+function canProbeWorkbench(args: ExecuteVerificationArgs, probe: NetworkIsolationProbe): boolean {
+  return (
+    args.windowsWorkbenchHost !== undefined &&
+    currentPlatform() === "win32" &&
+    (!probe.available || probe.backend === "windows-appcontainer")
+  );
+}
+
+// The editor and workflows never receive Workbench admission. Preserve a served
+// backend and distinguish verified absence from a missing or invalid attestation.
+type WorkbenchBackend = "none" | "isolated" | "probed" | "host";
+
+function recordWorkbenchHost(
+  args: ExecuteVerificationArgs,
+  log: ServerLogSink,
+  reason: Parameters<typeof recordProcessGuardUnavailable>[2],
+): void {
+  recordProcessGuardUnavailable(log, args.correlationId ?? UNKNOWN_CORRELATION_ID, reason);
+  workspaceAdmission(args, "windows-workbench-host");
+  args.onWindowsWorkbenchHost?.();
+}
+
+async function workbenchBackend(
+  args: ExecuteVerificationArgs,
+  timed: TimedNetworkIsolationProbe,
+  log: ServerLogSink,
+): Promise<WorkbenchBackend> {
+  const probe = timed.windowsStep?.probeWorkbench;
+  if (!probe || !canProbeWorkbench(args, timed.probe)) return "none";
+  args.signal.throwIfAborted();
+  const outcome = await probe(args.signal);
+  args.signal.throwIfAborted();
+  if (outcome === undefined) return "none";
+  if (outcome === "started") return "probed";
+  if (outcome === "probe-waiting") {
+    workspaceAdmission(args, outcome);
+    throw new VerificationRunnerError(
+      "VERIFICATION_RUNNER_UNAVAILABLE",
+      "Keiko is still checking the Windows program that protects project checks. Nothing ran. Try again when the check is ready.",
+    );
+  }
+  // An indeterminate failure cannot authorize the host path.
+  if (outcome === "probe-failed") {
+    workspaceAdmission(args, outcome);
+    return "isolated";
+  }
+  recordWorkbenchHost(args, log, outcome);
+  return "host";
+}
+
+// A Podman CLI can be present while its Windows machine is stopped. An ambiguous
+// answer or a policy denial cannot authorize another backend.
+async function servedWorkbenchStep(
+  args: ExecuteVerificationArgs,
+  timed: TimedNetworkIsolationProbe,
+): Promise<TimedNetworkIsolationProbe> {
+  if (
+    !args.windowsWorkbenchHost ||
+    currentPlatform() !== "win32" ||
+    !timed.probe.available ||
+    timed.probe.backend !== "container-podman" ||
+    timed.windowsStep?.probeWorkbench === undefined
+  )
+    return timed;
+  args.signal.throwIfAborted();
+  const started = Date.now();
+  const result = await detectContainerEngines({
+    engines: ["podman"],
+    runCommand,
+    workspace: args.workspace,
+    processEnv: process.env,
+    now: Date.now,
+    activityLog: args.activityLog,
+  });
+  args.signal.throwIfAborted();
+  const durationMs = timed.durationMs + Math.max(0, Date.now() - started);
+  if (result.engines[0]?.unavailableReason !== "daemon-not-running")
+    return { ...timed, durationMs };
+  // Docker was already passed over. Keep the decision pinned through launch.
+  const installed = {
+    ...isolationAvailability("win32", timed.windowsStep, timed.installed),
+    docker: false,
+    podman: false,
+  };
+  const probe = planIsolationProbe(
+    args.probeCwd ?? args.workspace.root,
+    installed,
+    "win32",
+    () => false,
+  );
+  return { ...timed, installed, probe, durationMs };
+}
+
 async function executeExclusiveVerification(
   args: ExecuteVerificationArgs,
 ): Promise<ExecuteVerificationResult> {
-  const timed =
+  const selected =
     args.isolation ??
     (await timedNetworkIsolationProbe(
       args.probeCwd ?? args.workspace.root,
       args.diagnostics,
       args.correlationId,
+      args.sharedHostPlatform,
     ));
+  const timed = await servedWorkbenchStep(args, selected);
   const activityLog = args.activityLog ?? processServerLogSink();
-  const resolvedStep = await stepForRun(args, timed, activityLog);
+  let workbench = await workbenchBackend(args, timed, activityLog);
+  const resolvedStep =
+    workbench === "host" ? undefined : await stepForRun(args, timed, activityLog);
   // After the queue: the step Node.js the steps launch is this run's own copy, proven against the pin.
-  const stepNode = await privateStepNodeFor(args, resolvedStep?.supervisor);
+  const stepNode = await privateStepNodeFor(args, resolvedStep?.supervisor, workbench === "probed");
+  if (stepNode.startRefusal !== undefined) {
+    workbench = "host";
+    recordWorkbenchHost(args, activityLog, stepNode.startRefusal);
+  }
   try {
-    return await executeWithStepNode({ args, timed, resolvedStep, stepNode, activityLog });
+    return await executeWithStepNode({
+      args,
+      timed,
+      resolvedStep,
+      stepNode,
+      activityLog,
+      workbench,
+    });
   } finally {
     await disposeStepNode(args, stepNode.node);
   }
@@ -803,6 +985,8 @@ async function disposeStepNode(
 }
 
 interface StepNodeRun {
+  targetRefusal?: string | undefined;
+  workbench: WorkbenchBackend;
   readonly args: ExecuteVerificationArgs;
   readonly timed: TimedNetworkIsolationProbe;
   readonly resolvedStep: ResolvedWindowsStep | undefined;
@@ -810,31 +994,52 @@ interface StepNodeRun {
   readonly activityLog: ServerLogSink;
 }
 
+// The generic installer groups probe failures. Retain the checked Windows reason only
+// for this attempt and only if the probe actually stopped this bootstrap.
+function withTargetRefusal(run: StepNodeRun, report: VerificationReport): VerificationReport {
+  const { dependencies } = report;
+  if (
+    (run.workbench !== "probed" && run.workbench !== "isolated") ||
+    run.targetRefusal === undefined ||
+    !dependencies
+  )
+    return report;
+  if (dependencies.state !== "failed" && dependencies.refusalReason !== "install-target-invalid")
+    return report;
+  const detail = run.targetRefusal;
+  // The verifier mirrors an isolation refusal on each unstarted step. Preserve
+  // its denial prefix so the Workbench still blocks the run on the same rule.
+  const results = report.results.map((step) =>
+    step.status === "denied" && step.detail === dependencies.detail ? { ...step, detail } : step,
+  );
+  return { ...report, results, dependencies: { ...dependencies, detail } };
+}
+
 async function executeWithStepNode(run: StepNodeRun): Promise<ExecuteVerificationResult> {
   const { args, timed, resolvedStep, activityLog } = run;
-  const { probe, durationMs: probeDurationMs, windowsStep } = timed;
+  const { durationMs: probeDurationMs, windowsStep } = timed;
+  const hostProbe = { available: false, backend: "none" } as const;
+  const probe = run.workbench === "host" ? hostProbe : timed.probe;
   const windowsStepSupervisor = run.stepNode.supervisor;
   const stepCopy =
-    windowsStepSupervisor === undefined
+    windowsStepSupervisor === undefined && run.workbench !== "host"
       ? undefined
       : privateStepWorkspace(args.workspace, activityLog, args.correlationId);
-  const { report, cleanup } = await runInStepCopy(
-    args.plan,
-    verificationDeps(args, activityLog, probe, windowsStepSupervisor, stepCopy, timed.installed),
-    stepCopy,
-  );
+  const deps = verificationDeps(run, probe, stepCopy);
+  const { report, cleanup } = await runInStepCopy(args.plan, deps, stepCopy);
   return {
-    report,
-    probe,
+    report: withTargetRefusal(run, report),
+    probe: run.workbench === "host" ? hostProbe : probe,
     probeDurationMs,
     ...windowsExecutionFields((windowsStep ?? resolvedStep)?.attestation, cleanup),
-    networkEnforcement: VERIFICATION_NETWORK_ENFORCEMENT,
+    networkEnforcement: run.workbench === "host" ? "inherit" : deps.networkEnforcement,
   };
 }
 
 interface PrivateSupervisor {
   readonly supervisor: WindowsStepSupervisor | undefined;
   readonly node: PrivateStepNode | undefined;
+  readonly startRefusal?: "spawn-refused" | "probe-waiting" | WindowsLaunchRefusal;
 }
 
 // The supervisor the run's steps use: the resolved one with its step Node.js replaced by a private
@@ -845,15 +1050,63 @@ interface PrivateSupervisor {
 async function privateStepNodeFor(
   args: StepScopeArgs,
   supervisor: WindowsStepSupervisor | undefined,
+  canUseWorkbenchHost = false,
 ): Promise<PrivateSupervisor> {
   const installed = supervisor?.stepNode;
   if (supervisor === undefined || installed === undefined) return { supervisor, node: undefined };
-  const node = await privateStepNode(installed, args.stepNodeCopy ?? nodeStepNodeCopyPorts);
+  const node = await privateStepNode(
+    installed,
+    args.stepNodeCopy ?? nodeStepNodeCopyPorts,
+    args.signal,
+    args.correlationId,
+  );
+  if (args.signal?.aborted === true) {
+    await disposeStepNode(args, node);
+    args.signal.throwIfAborted();
+  }
+  if (node.outcome === "start-unavailable")
+    return settleStepNodeStart(args, node, canUseWorkbenchHost);
   if (node.stepNode === undefined) {
     reportStepNodeCopy(args, node);
     throw new StepNodePinMismatchError(node.outcome);
   }
   return { supervisor: { ...supervisor, stepNode: node.stepNode }, node };
+}
+
+async function settleStepNodeStart(
+  args: StepScopeArgs,
+  node: Extract<PrivateStepNode, { outcome: "start-unavailable" }>,
+  canUseWorkbenchHost: boolean,
+): Promise<PrivateSupervisor> {
+  await disposeStepNode(args, node);
+  const reason = node.startReason;
+  // Application control may put a program in place of the step Node.js that stays open and never
+  // identifies itself. Like a refused start, that leaves this check without its boundary, and the
+  // person is asked. The probe keeps watching: a slow but genuine start serves the next check.
+  const fallback = canUseWorkbenchHost && reason !== "probe-failed";
+  const failure = reportStepNodeStart(args, reason, fallback);
+  if (fallback) return { supervisor: undefined, node: undefined, startRefusal: reason };
+  throw failure;
+}
+
+function reportStepNodeStart(
+  args: StepScopeArgs,
+  reason: Extract<PrivateStepNode, { outcome: "start-unavailable" }>["startReason"],
+  fallback: boolean,
+): StepNodeStartUnavailableError {
+  const failure = new StepNodeStartUnavailableError();
+  const diagnostic = serverDiagnosticFromError({
+    correlationId: args.correlationId ?? UNKNOWN_CORRELATION_ID,
+    operation: "verification.step-node-copy",
+    source: `verification.step-node-copy.${reason}`,
+    error: failure,
+    redact: () => failure.message,
+  });
+  emitServerDiagnostic(
+    args.diagnostics,
+    fallback ? { ...diagnostic, diagnosticOutcome: "routine" } : diagnostic,
+  );
+  return failure;
 }
 
 function reportStepNodeCopy(args: StepScopeArgs, node: RefusedStepNode): void {
@@ -909,28 +1162,74 @@ function windowsExecutionFields(
   };
 }
 
-function verificationDeps(
-  args: ExecuteVerificationArgs,
-  activityLog: ServerLogSink,
-  probe: NetworkIsolationProbe,
-  windowsStepSupervisor: WindowsStepSupervisor | undefined,
-  stepCopy: PrivateStepWorkspace | undefined,
-  installed: BackendAvailability | undefined,
-): VerificationDeps {
-  const runDeps = probedStepRunDeps(probe, windowsStepSupervisor, installed);
+// Only a successful probe of this run's chosen Windows supervisor enables a late decision.
+// A container, a failed attestation and a non-Workbench caller never receive this capability.
+function lateWorkbenchPolicy(run: StepNodeRun): Partial<VerificationDeps> {
+  const admit = run.args.windowsWorkbenchHost;
+  if (!run.stepNode.supervisor || !admit) return {};
+  const narrow = run.args.windowsWorkbenchNarrow;
+  if (run.workbench === "isolated") return { windowsWorkbenchNarrow: narrow };
+  if (run.workbench !== "probed") return {};
   return {
-    workspace: args.workspace,
+    platform: currentPlatform(),
+    windowsWorkbenchNarrow: narrow,
+    windowsWorkbenchFallback: {
+      admit,
+      select: (reason): void => {
+        run.workbench = "host";
+        recordWorkbenchHost(run.args, run.activityLog, reason);
+      },
+    },
+  };
+}
+
+function executionPolicy(
+  run: StepNodeRun,
+  probe: NetworkIsolationProbe,
+): Partial<VerificationDeps> {
+  if (run.workbench === "host") {
+    return {
+      platform: currentPlatform(),
+      windowsWorkbenchHost: run.args.windowsWorkbenchHost,
+      networkEnforcement: "inherit",
+      enforcedNetworkAvailable: false,
+      sandboxAvailability: {
+        bubblewrap: false,
+        unshare: false,
+        seatbelt: false,
+        docker: false,
+        podman: false,
+        windowsAppContainer: false,
+      },
+    };
+  }
+  const supervisor = run.stepNode.supervisor;
+  const runDeps = probedStepRunDeps(probe, supervisor, run.timed.installed);
+  return {
+    ...runDeps,
+    ...lateWorkbenchPolicy(run),
+    networkEnforcement: VERIFICATION_NETWORK_ENFORCEMENT,
     resolveDependencyInstallTarget: verificationRuntimeTargetResolver(
-      args,
-      windowsStepSupervisor,
+      run,
+      supervisor,
       runDeps.sandboxAvailability,
     ),
-    ...(windowsStepSupervisor === undefined ? {} : { windowsStepSupervisor }),
+    ...(supervisor === undefined ? {} : { windowsStepSupervisor: supervisor }),
+  };
+}
+
+function verificationDeps(
+  run: StepNodeRun,
+  probe: NetworkIsolationProbe,
+  stepCopy: PrivateStepWorkspace | undefined,
+): VerificationDeps {
+  const { args, activityLog } = run;
+  return {
+    workspace: args.workspace,
+    ...executionPolicy(run, probe),
     ...(stepCopy === undefined ? {} : { stepWorkspace: stepCopy.workspace }),
     ...(args.fs === undefined ? {} : { fs: args.fs }),
     signal: args.signal,
-    networkEnforcement: VERIFICATION_NETWORK_ENFORCEMENT,
-    ...runDeps,
     // Deps-level termination-evidence port (PR #3354 review, 3887021650): a verification step's
     // timeout/abort leaves its verified Windows tree-kill disposition in the log.
     onTerminated: verificationTerminationHandler(activityLog, args.correlationId),
@@ -957,5 +1256,9 @@ function verificationDeps(
       : { approvedScriptsDigest: args.approvedScriptsDigest }),
     requireApprovedScripts: true,
     ...(args.onScriptBinding === undefined ? {} : { onScriptBinding: args.onScriptBinding }),
+    onWindowsScriptProbe: windowsScriptProbeRecorder(
+      args.activityLog ?? processServerLogSink(),
+      args.correlationId,
+    ),
   };
 }

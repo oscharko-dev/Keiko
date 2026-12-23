@@ -105,6 +105,14 @@ describe("serveFile (FIX 5 — symlink-safe static serving)", () => {
 });
 
 describe("contentTypeFor", () => {
+  // Chromium refuses a module worker that is not served as JavaScript: the citation preview of a PDF
+  // then read "Preview failed".
+  it("serves a .mjs module script as JavaScript", () => {
+    expect(contentTypeFor("/srv/dist/ui/static/_next/static/media/pdf.worker.min.mjs")).toBe(
+      "text/javascript; charset=utf-8",
+    );
+  });
+
   it("returns application/manifest+json for .webmanifest (issue #123, ADR-0024 D4)", () => {
     expect(contentTypeFor("manifest.webmanifest")).toBe("application/manifest+json");
     expect(contentTypeFor("/srv/dist/ui/static/manifest.webmanifest")).toBe(

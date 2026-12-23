@@ -26,12 +26,16 @@ describe("resolveWindowsUrlOpener", () => {
     );
     expect(opener.args.slice(0, 3)).toEqual(["-NoProfile", "-NonInteractive", "-EncodedCommand"]);
     expect(opener.args).toHaveLength(4);
-    expect(programOf(opener.args).slice(-4)).toEqual([
+    expect(programOf(opener.args).slice(-6)).toEqual([
+      "$ErrorActionPreference = 'Stop'",
       "$keikoUrl = ''",
       "foreach ($line in $input) { $keikoUrl = $line; break }",
       "if ($keikoUrl -eq '') { exit 3 }",
       "Start-Process -FilePath $keikoUrl",
+      `exit ${String(opener.successStatus)}`,
     ]);
+    // A program that application control puts in PowerShell's place may well end with 0.
+    expect(opener.successStatus).not.toBe(0);
   });
 
   // AppLocker and WDAC script rules put PowerShell into Constrained Language Mode, which refuses
@@ -83,7 +87,7 @@ describe("resolveWindowsUrlOpener", () => {
 
   it("names a fixed browser executable and passes the URL read from stdin as its argument", () => {
     const opener = resolveWindowsUrlOpener(URL, ENV, "msedge.exe");
-    expect(programOf(opener.args).at(-1)).toBe(
+    expect(programOf(opener.args).at(-2)).toBe(
       "Start-Process -FilePath 'msedge.exe' -ArgumentList $keikoUrl",
     );
   });

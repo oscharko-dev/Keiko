@@ -122,6 +122,12 @@ installs that satisfy those checks. ADR-0121 extends the same authority to attes
 `portable-managed` installs; it does not add another compatibility catalog or confirmation flow.
 The updater must refuse to guess when the launch mode is ambiguous.
 
+For a global npm installation, derive the prefix from the reviewed package root under
+`node_modules` on Windows or `lib/node_modules` on macOS and Linux. Require an exact layout and
+pass that prefix and the reviewed configuration locations in the bounded update environment.
+Use the published entry's installation for the detached server, static assets and SQLite re-exec.
+A checkout can supply its build when no published entry has been selected.
+
 Unsupported or ambiguous modes include:
 
 - `npx` / `yarn dlx`,

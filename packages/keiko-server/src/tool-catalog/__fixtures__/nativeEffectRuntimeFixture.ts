@@ -11,9 +11,11 @@ import {
   type ProductionWorkspaceAuthorityInput,
 } from "../../coding-runtime/productionRuntimeWorkspaceAuthority.js";
 import { CodingRuntimeAuthorityService } from "../../coding-runtime/runtimeAuthorityService.js";
+import { privateWorkspaceId } from "../../coding-runtime/runtimeIdentifiers.js";
+import type { CodingToolFacadeOptions } from "../../coding-runtime/codingToolFacadePorts.js";
 import { createInMemoryRuntimeCapabilityStore } from "../../coding-runtime/runtimeCapabilityStore.js";
 
-/** The run every fixture authority is minted for. */
+/** The default run of a single-owner fixture. */
 export const NATIVE_EFFECT_FIXTURE_RUN_ID = "run-1";
 const RUN_ID = NATIVE_EFFECT_FIXTURE_RUN_ID;
 
@@ -29,6 +31,9 @@ export function realNativeRuntime(
   maxToolCalls: number,
   mode: CodingWorkbenchMode = "autonomous-delivery",
   maxPatchBytes?: number,
+  options: Pick<CodingToolFacadeOptions, "onToolSettled" | "observeEditOutcome"> & {
+    readonly runId?: string;
+  } = {},
 ): {
   readonly authority: CodingRuntimeAuthorityService;
   readonly capability: string;
@@ -43,10 +48,11 @@ export function realNativeRuntime(
     maxToolCalls,
     ...(maxPatchBytes === undefined ? {} : { maxPatchBytes }),
   };
-  const trusted = { ...base.trusted, budget };
+  const runId = options.runId ?? RUN_ID;
+  const trusted = { ...fixtureIdentity(base.trusted, options.runId), budget };
   const authority = new CodingRuntimeAuthorityService(
     new EditorAgentAuthorityRegistry(),
-    () => RUN_ID,
+    () => runId,
     () => "nonce-1",
     undefined,
     createInMemoryRuntimeCapabilityStore({ nowMs: () => Date.parse(RUNTIME_NOW) }),
@@ -60,12 +66,25 @@ export function realNativeRuntime(
     capability: minted.toolFacadeCapability,
     dispose: base.dispose,
     context,
-    facade: createRuntimeCodingToolFacade(authority, context, governedPorts()),
+    facade: createRuntimeCodingToolFacade(authority, context, governedPorts(), {
+      onToolSettled: options.onToolSettled,
+      observeEditOutcome: options.observeEditOutcome,
+    }),
     expiresAt: trusted.expiresAt,
   };
 }
 
 type FixtureTrusted = ReturnType<typeof catalogRuntimeFixture>["trusted"];
+
+function fixtureIdentity(base: FixtureTrusted, runId: string | undefined): FixtureTrusted {
+  if (runId === undefined) return base;
+  return {
+    ...base,
+    runId,
+    projectId: `project-${runId}`,
+    workspaceId: privateWorkspaceId(`workspace-${runId}`),
+  };
+}
 
 function mintRunningAuthority(
   authority: CodingRuntimeAuthorityService,
@@ -92,8 +111,8 @@ function mintRunningAuthority(
   const minted = authority.mintStart(intent, trusted, confirmation, RUNTIME_NOW);
   if (!minted.ok) throw new TypeError("Expected genuine runtime authority mint");
   if (
-    !authority.transition(RUN_ID, "ready", RUNTIME_NOW) ||
-    !authority.transition(RUN_ID, "running", RUNTIME_NOW)
+    !authority.transition(trusted.runId ?? RUN_ID, "ready", RUNTIME_NOW) ||
+    !authority.transition(trusted.runId ?? RUN_ID, "running", RUNTIME_NOW)
   )
     throw new TypeError("Expected running runtime authority");
   return minted;
@@ -160,7 +179,7 @@ function nativeContext(
     workspaceRoot: root,
     deploymentCeiling: mode,
     nowIso,
-    runId: RUN_ID,
+    runId: trusted.runId ?? RUN_ID,
     envelopeDigest,
     authorityExpiresAt: trusted.expiresAt,
   };

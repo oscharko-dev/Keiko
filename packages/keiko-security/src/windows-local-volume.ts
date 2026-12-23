@@ -18,6 +18,7 @@ import {
   windowsModuleImport,
   WindowsProgramHostStartError,
   WindowsProgramNotRunError,
+  windowsHostNeverAnswered,
   WindowsProgramWorkTimeoutError,
   type BoundedPowerShellResult,
   type BoundedPowerShellRun,
@@ -317,7 +318,7 @@ export type WindowsLocalVolumePhase = "input" | "resolve" | "host-start" | "veri
  * the input can never be accepted. `unverifiable`: nothing was learned about the volume, because
  * Windows PowerShell could not be resolved, did not start in time or never ran the query, or because
  * the query was ended, did not finish in time or gave no clear answer. Both deny; only the second one
- * can pass a moment later. `windowsProgramDidNotRun` tells the two groups of causes apart.
+ * can pass later. `windowsProgramDidNotRun` tells the two groups of causes apart.
  */
 export type WindowsLocalVolumeVerdict = "not-local" | "unverifiable";
 
@@ -359,6 +360,12 @@ class WindowsLocalVolumeUnansweredError extends Error {
       { cause },
     );
   }
+}
+
+/** An optional caller may give up the operation that required this proof. This never establishes
+ * volume locality, and a host that identified itself must answer. */
+export function windowsLocalVolumeProgramDidNotStart(error: unknown): boolean {
+  return error instanceof WindowsLocalVolumeError && windowsHostNeverAnswered(error);
 }
 
 function learnedNothing(error: unknown): boolean {

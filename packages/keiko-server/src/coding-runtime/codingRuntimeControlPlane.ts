@@ -573,6 +573,7 @@ function attachEditOutcomeObserver(
       orchestrator.observeEditOutcome(runId, outcome);
     },
     {
+      recordRollbackIncomplete: orchestrator.recordRollbackIncomplete,
       verificationRevision: (runId: string): number | undefined =>
         orchestrator.verificationRevision(runId),
       verificationBlocked: (

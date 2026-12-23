@@ -36,10 +36,32 @@ export function withChatModelProgress(
   const turn = steps ?? { count: 0 };
   return (request, signal) => {
     turn.count += 1;
-    const meter = stepMeter(bounded(turn.count), write, now);
-    const observed = { ...request, generationObserver: meter.heard };
-    return countedStream(callStream(observed, signal), meter);
+    return countModelStream(
+      (generationObserver) => callStream({ ...request, generationObserver }, signal),
+      { step: bounded(turn.count), write },
+      now,
+    );
   };
+}
+
+export interface ModelProgressStep {
+  readonly step: number;
+  readonly write: (progress: ChatModelProgress) => void;
+}
+
+/** One meter for Chat and Workbench, including provider-only output and cancellation. */
+export function countModelStream(
+  start: (heard: (chars: number) => void) => AsyncIterable<GatewayStreamChunk>,
+  progress: ModelProgressStep,
+  now: () => number = Date.now,
+): AsyncIterable<GatewayStreamChunk> {
+  const meter = stepMeter(progress.step, progress.write, now);
+  try {
+    return countedStream(start(meter.heard), meter);
+  } catch (error) {
+    meter.stop();
+    throw error;
+  }
 }
 
 /** The turn's own step count, shared by every attempt of the turn (a context-window retry too). */

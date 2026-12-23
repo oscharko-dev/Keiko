@@ -9,7 +9,8 @@
 // its author. `--proofs` adds local-CI comparisons to a run by hand.
 //
 // Exit 0: no open alarm that stops proof reuse. Exit 3: at least one is open. Anything else: not
-// measured. A crash of Node ends with 1, so 1 must never mean a measured alarm.
+// measured. A crash of Node ends with 1, so 1 must never mean a measured alarm. The workflow turns 3
+// into a warning and withholds the permission for local proofs; only "not measured" makes it red.
 //
 // Token: GH_TOKEN or GITHUB_TOKEN. Repository: GITHUB_REPOSITORY, default oscharko-dev/Keiko.
 

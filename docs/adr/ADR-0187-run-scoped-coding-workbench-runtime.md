@@ -73,10 +73,15 @@ The BFF resolves a run through one RunResolver. It uses the registered controlle
 and the exact ledger row for retained runs. A recovery Retry re-proves the predecessor's workspace
 and uses an available admission lane, while its scope stays attached to the predecessor. Across
 all lanes, only one explicit Retry prepares a successor for a recovered run. The ledger admits that
-successor for an open acknowledged predecessor only when the same transaction releases the
+successor for a legacy open acknowledged predecessor only when the same transaction releases the
 predecessor. Retry can also continue a predecessor already released before admission began.
 Schedule controls use the task's owning run and wake settlement uses the run that started the wake.
 Coding History and run-linked custody requests bypass Workbench selection.
+After recovery acknowledgement the next workspace selection or start asks the manager to
+reconcile a held runtime slot. The manager retains it until cleanup succeeds. If the switch
+is refused, Coding History can show the selected task's saved conversation read-only. Retrying
+the switch or returning to the current workspace cannot attach the selected task to a different
+workspace (#4944).
 Workbench windows keep selection and admission state and use the same public routes. The local
 host can be replaced at the port in a separate change.
 
@@ -108,9 +113,13 @@ has exited. A run whose exit cannot be proved keeps its recovery state. Concurre
 their own limits and settlement paths.
 
 On macOS and Windows the local host admits starts from one ordered queue. At admission it checks
-that OS-available memory leaves one quarter of physical memory for the system and other work, plus
-one sixteenth of the remaining budget for each in-flight start. A start waits while available
-memory is too low, other starts reserve capacity or the host cannot observe available memory.
+that OS-available memory leaves one quarter of physical memory, at most 2 GiB, for the system and
+other work, plus one sixteenth of the remaining budget, at most 1 GiB, for each in-flight start. A
+start waits while available memory is too low, other starts reserve capacity or the host cannot
+observe available memory. macOS keeps little memory unused even when it is not short, so its own
+pressure level decides there: warn or critical holds every start, and at the normal level a start
+goes ahead below that amount while no other start is in flight. Without a readable level the
+amounts above decide alone.
 The requesting Workbench shows the current reason on Start and Retry until the queue admits or
 cancels the request. Stop, shutdown or a disconnected start request can cancel the wait.
 The reservation ends when startup settles, and later samples
@@ -129,8 +138,11 @@ state retention consult the whole run ledger.
 An interrupted run from a Workbench above a lowered limit reports `recovery-required` until
 the required proof of process-tree exit is available. The run remains addressable by id. Manual
 and scheduled continuations consult the same predecessor record and wait for acknowledgement.
-Acknowledgement releases the workspace lifecycle and scheduling guards. The ledger releases the
-acknowledged predecessor and retains its task lineage in the transaction that creates the successor.
+Acknowledgement closes the durable slot and advances the revision in the same write. The
+workspace, scheduling and automatic model-check guards use the same occupancy rule. A run holds
+its slot until it ends or the operator acknowledges recovery. Startup closes legacy confirmed
+rows before restoring the windows. The run stays available by ID. Continuing its task can still
+link it as a predecessor. A refusal names the hold in the Workbench and the Activity Log.
 An unacknowledged recovery holds its physical checkout for admissions from every Workbench, even
 when the interrupted run has only its persisted checkout digest. Changing the branch of a shared
 Local checkout writes the new binding and clears matching peer selections in one SQLite transaction.

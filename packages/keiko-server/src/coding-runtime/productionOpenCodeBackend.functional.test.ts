@@ -66,6 +66,7 @@ import { createCodingRuntimeSnapshotStore } from "./codingRuntimeSnapshotStore.j
 import { runtimeWorkspaceBindingFacts } from "./codingRuntimeWorkspaceBinding.js";
 import { createNativeWebSearch } from "./nativeWebSearch.js";
 import * as nativeBackend from "./devLaneRuntimeProcessBackend.js";
+import * as hostMemoryPressure from "./hostMemoryPressure.js";
 import { createVerificationRunnerManager } from "../editor/verificationRunner.js";
 import type { VerificationRunnerManager } from "../editor/verificationRunner.js";
 import type { ActiveWorkspaceView } from "../task-workspace/types.js";
@@ -213,7 +214,43 @@ afterEach(async () => {
     });
   }
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+  hostMemory?.mockRestore();
+  hostMemory = undefined;
 });
+
+// These cases prove how runs overlap. Whether a start waits for free memory has cases of its own, so
+// a small machine that also runs other suites must not decide them.
+let hostMemory: SimulatedHostMemory | undefined;
+
+interface SimulatedHostMemory {
+  readonly roomy: () => void;
+  /** Little free memory alone holds no start on macOS: the system itself must report the shortage. */
+  readonly short: () => void;
+  readonly mockRestore: () => void;
+}
+
+function roomyHostMemory(): SimulatedHostMemory {
+  const available = vi.spyOn(process, "availableMemory");
+  const pressure = vi.spyOn(hostMemoryPressure, "darwinMemoryPressure");
+  const simulate = (bytes: number, level: "normal" | "pressured"): void => {
+    available.mockReturnValue(bytes);
+    pressure.mockReturnValue(level);
+  };
+  const roomy = (): void => {
+    simulate(totalmem(), "normal");
+  };
+  roomy();
+  return {
+    roomy,
+    short: (): void => {
+      simulate(1, "pressured");
+    },
+    mockRestore: (): void => {
+      available.mockRestore();
+      pressure.mockRestore();
+    },
+  };
+}
 
 describe("production OpenCode backend functional pipeline", () => {
   // The qualification runner supplies the input and requires this exact assertion to pass.
@@ -626,6 +663,7 @@ describe("production OpenCode backend functional pipeline", () => {
   it.skipIf(!devLaneDiscoveryFunctionalEnabled())(
     "[functional-only] five independent native OpenCode runs overlap in one production BFF",
     async () => {
+      hostMemory = roomyHostMemory();
       const root = parallelTestRoot();
       const checkouts = Array.from({ length: 5 }, (_, slot) => parallelCheckout(root, slot));
       const scenario = await setupParallelNativeRuns(root, checkouts);
@@ -640,8 +678,7 @@ describe("production OpenCode backend functional pipeline", () => {
   it.skipIf(!devLaneDiscoveryFunctionalEnabled())(
     "[functional-only] holds a native start under simulated host pressure while a peer completes",
     async () => {
-      const roomy = totalmem();
-      const availableMemory = vi.spyOn(process, "availableMemory").mockReturnValue(roomy);
+      const memory = roomyHostMemory();
       const root = parallelTestRoot();
       const firstCheckout = parallelCheckout(root, 0);
       const peerCheckout = parallelCheckout(root, 1);
@@ -655,7 +692,7 @@ describe("production OpenCode backend functional pipeline", () => {
         await selectParallelLocalCheckout(base, peerCheckout);
         const first = await startParallelRun(base, firstCheckout);
         await vi.waitFor(() => parallelQuestion(base, first), { timeout: 60_000 });
-        availableMemory.mockReturnValue(1);
+        memory.short();
         const starting = startParallelRun(base, peerCheckout, pendingResponse.signal);
         void starting.catch(() => undefined);
         try {
@@ -667,7 +704,7 @@ describe("production OpenCode backend functional pipeline", () => {
           expect(observedReads.has(peerCheckout.slot)).toBe(false);
           expect(readinessPhases(log, queued)).toEqual([]);
 
-          availableMemory.mockReturnValue(roomy);
+          memory.roomy();
           await expect(starting).resolves.toBe(queued);
           await vi.waitFor(() => parallelQuestion(base, queued), { timeout: 60_000 });
           await answerParallelQuestion(base, queued);
@@ -684,7 +721,7 @@ describe("production OpenCode backend functional pipeline", () => {
           await starting.catch(() => undefined);
         }
       } finally {
-        availableMemory.mockRestore();
+        memory.mockRestore();
       }
     },
     180_000,
@@ -693,7 +730,7 @@ describe("production OpenCode backend functional pipeline", () => {
   it.skipIf(!devLaneDiscoveryFunctionalEnabled())(
     "[functional-only] settles a disconnected native Start as cancelled while a running peer completes",
     async () => {
-      const availableMemory = vi.spyOn(process, "availableMemory").mockReturnValue(totalmem());
+      const memory = roomyHostMemory();
       const native = trackParallelNativeSpawns();
       const client = new AbortController();
       try {
@@ -708,7 +745,7 @@ describe("production OpenCode backend functional pipeline", () => {
         await selectParallelLocalCheckout(base, heldCheckout);
         const peer = await startParallelRun(base, peerCheckout);
         await vi.waitFor(() => parallelQuestion(base, peer), { timeout: 60_000 });
-        availableMemory.mockReturnValue(1);
+        memory.short();
         const request = startParallelRun(base, heldCheckout, client.signal).catch(
           (error: unknown) => error,
         );
@@ -737,7 +774,7 @@ describe("production OpenCode backend functional pipeline", () => {
       } finally {
         client.abort();
         native.restore();
-        availableMemory.mockRestore();
+        memory.mockRestore();
       }
     },
     180_000,
@@ -746,8 +783,7 @@ describe("production OpenCode backend functional pipeline", () => {
   it.skipIf(!devLaneDiscoveryFunctionalEnabled())(
     "[functional-only] preserves acknowledged recovery when a capacity-waiting Retry is cancelled",
     async () => {
-      const roomy = totalmem();
-      const availableMemory = vi.spyOn(process, "availableMemory").mockReturnValue(roomy);
+      const memory = roomyHostMemory();
       const native = trackParallelNativeSpawns();
       const client = new AbortController();
       try {
@@ -758,7 +794,14 @@ describe("production OpenCode backend functional pipeline", () => {
         ]);
         if (snapshots === undefined) throw new Error("Missing snapshot store");
         const predecessor = await seedParallelRecovery(base, snapshots, checkout);
-        availableMemory.mockReturnValue(1);
+        // The confirmation itself settles the interrupted run. A waiting Retry must not change it.
+        const confirmed = snapshots.get(predecessor);
+        expect(confirmed).toMatchObject({
+          state: "recovery-required",
+          recoveryAcknowledgedAt: confirmed?.terminalAt,
+        });
+        expect(confirmed?.terminalAt).toBeDefined();
+        memory.short();
         const cancelled = retryParallelRun(base, predecessor, checkout, client.signal).then(
           () => null,
           (error: unknown) => error,
@@ -770,7 +813,7 @@ describe("production OpenCode backend functional pipeline", () => {
           }),
         ]);
         expect(snapshots.listAll().map(({ runId }) => runId)).toEqual([predecessor]);
-        expect(snapshots.get(predecessor)?.terminalAt).toBeUndefined();
+        expect(snapshots.get(predecessor)).toEqual(confirmed);
         await expectParallelRecoveryStatus(base, predecessor);
         client.abort();
         await expect(cancelled).resolves.toMatchObject({ name: "AbortError" });
@@ -784,17 +827,17 @@ describe("production OpenCode backend functional pipeline", () => {
           );
         });
         expect(snapshots.listAll().map(({ runId }) => runId)).toEqual([predecessor]);
-        expect(snapshots.get(predecessor)?.terminalAt).toBeUndefined();
+        expect(snapshots.get(predecessor)).toEqual(confirmed);
         expect(native.spawns).toEqual([]);
         expect(observedReads.has(checkout.slot)).toBe(false);
         await expectParallelRecoveryStatus(base, predecessor);
 
-        availableMemory.mockReturnValue(roomy);
+        memory.roomy();
         await verifyParallelRetryCanProceed(base, snapshots, predecessor, checkout, native.spawns);
       } finally {
         client.abort();
         native.restore();
-        availableMemory.mockRestore();
+        memory.mockRestore();
       }
     },
     180_000,
@@ -861,6 +904,7 @@ describe("production OpenCode backend functional pipeline", () => {
   it.skipIf(!devLaneDiscoveryFunctionalEnabled())(
     "[functional-only] releases admission when Stop cancels a start waiting for gateway readiness",
     async () => {
+      hostMemory = roomyHostMemory();
       const root = parallelTestRoot();
       const checkout = parallelCheckout(root, 0);
       const { base, log, snapshots } = await setupParallelNativeRuns(root, [checkout]);
@@ -908,6 +952,7 @@ describe("production OpenCode backend functional pipeline", () => {
   it.skipIf(!devLaneDiscoveryFunctionalEnabled())(
     "[functional-only] five native OpenCode runs overlap on one shared Local checkout",
     async () => {
+      hostMemory = roomyHostMemory();
       const root = parallelTestRoot();
       const shared = parallelCheckout(root, 0);
       const checkouts = Array.from({ length: 5 }, (_, slot) => ({
@@ -1170,7 +1215,6 @@ async function verifyParallelRetryCanProceed(
   expect(spawns).toEqual([runId]);
   expect(snapshots.get(runId)?.predecessorRunId).toBe(predecessor);
   expect(successor.startSelection).toEqual(snapshots.get(predecessor)?.startSelection);
-  expect(snapshots.get(predecessor)?.terminalAt).toBeDefined();
   await vi.waitFor(() => parallelQuestion(base, runId), { timeout: 60_000 });
   await answerParallelQuestion(base, runId);
   await waitForParallelSuccess(base, [runId]);
@@ -3658,6 +3702,7 @@ describe.skipIf(!devLaneDiscoveryFunctionalEnabled())(
           root: fixture.repository,
           branch: "main",
           requestedBy: "functional",
+          placeChosen: true,
         });
         const runId = await startRun(pipeline, {
           requestId: `branch-${mode}`,

@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { ERROR_TEXT_DE_MESSAGES } from "@/app/components/desktop/format-error-i18n.de";
 import { ERROR_TEXT_EN_MESSAGES } from "@/app/components/desktop/format-error-i18n.en";
+import { DE_CODING_WORKBENCH_MESSAGES } from "@/app/components/desktop/widgets/coding-workbench/coding-workbench-i18n.de";
+import { EN_CODING_WORKBENCH_MESSAGES } from "@/app/components/desktop/widgets/coding-workbench/coding-workbench-i18n.en";
 import settingsMessages from "@/app/components/desktop/widgets/panels/settings-i18n.messages.json";
 import { DE_LOCAL_KNOWLEDGE_MESSAGES } from "@/app/local-knowledge/local-knowledge-i18n.de";
 import { EN_LOCAL_KNOWLEDGE_MESSAGES } from "@/app/local-knowledge/local-knowledge-i18n.en";
@@ -27,9 +29,19 @@ const KNOWLEDGE: Record<Locale, Catalog> = {
   en: EN_LOCAL_KNOWLEDGE_MESSAGES,
   de: DE_LOCAL_KNOWLEDGE_MESSAGES,
 };
+const WORKBENCH: Record<Locale, Catalog> = {
+  en: EN_CODING_WORKBENCH_MESSAGES,
+  de: DE_CODING_WORKBENCH_MESSAGES,
+};
 const SETTINGS = settingsMessages as Readonly<Record<string, Readonly<Record<Locale, string>>>>;
 
-const CATALOGS = { core: CORE, errors: ERRORS, optional: OPTIONAL, knowledge: KNOWLEDGE } as const;
+const CATALOGS = {
+  core: CORE,
+  errors: ERRORS,
+  optional: OPTIONAL,
+  knowledge: KNOWLEDGE,
+  workbench: WORKBENCH,
+} as const;
 
 type Source = keyof typeof CATALOGS;
 type Row = {
@@ -40,10 +52,34 @@ type Row = {
 };
 
 const LOCAL_KNOWLEDGE_WINDOW = ["core", "window.type.localKnowledge.title"] as const;
+const CODING_HISTORY_WINDOW = ["core", "window.type.codingHistory.title"] as const;
 const SETTINGS_WINDOW = ["core", "window.type.settings.title"] as const;
 const MODELS_TAB = ["settings", "settings.tabs.models"] as const;
 
 const ROWS: readonly Row[] = [
+  { source: "core", key: "rail.codingHistory", names: [CODING_HISTORY_WINDOW] },
+  { source: "workbench", key: "codingWorkbench.history.title", names: [CODING_HISTORY_WINDOW] },
+  {
+    source: "workbench",
+    key: "codingWorkbench.history.actionLabel",
+    names: [CODING_HISTORY_WINDOW],
+  },
+  { source: "workbench", key: "codingWorkbench.history.error", names: [CODING_HISTORY_WINDOW] },
+  {
+    source: "workbench",
+    key: "codingWorkbench.repository.removeWithTasksBody",
+    names: [CODING_HISTORY_WINDOW],
+  },
+  {
+    source: "workbench",
+    key: "codingWorkbench.repository.removeNotPaired",
+    names: [CODING_HISTORY_WINDOW],
+  },
+  {
+    source: "workbench",
+    key: "codingWorkbench.hold.windows-cleanup-unconfirmed",
+    names: [CODING_HISTORY_WINDOW],
+  },
   {
     source: "errors",
     key: "chat.error.jiraAuthentication.remediation",
@@ -132,4 +168,13 @@ describe("controls named inside user-visible sentences", () => {
       for (const name of stale) expect(texts.filter((text) => text.includes(name))).toEqual([]);
     },
   );
+});
+
+it("gives Coding History its own German name", () => {
+  expect(DE_MESSAGES["window.type.codingHistory.title"]).toBe("Coding-Verlauf");
+  const german = [
+    ...Object.values(CATALOGS).flatMap((catalog) => Object.values(catalog.de)),
+    ...Object.values(SETTINGS).map((entry) => entry.de),
+  ];
+  expect(german.filter((text) => text.includes("Coding History"))).toEqual([]);
 });

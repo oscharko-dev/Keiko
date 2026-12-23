@@ -1,3 +1,4 @@
+import { bindApprovalRequest } from "./approvalRequest.js";
 import { buildUiStoreOverDatabase, createInMemoryUiStore } from "../store/index.js";
 import { deferred } from "../_support.js";
 import { CodingRuntimeHistory } from "./codingRuntimeHistory.js";
@@ -16,7 +17,7 @@ import { join } from "node:path";
 import { githubIssueReaderRepositoryId } from "../coding-context/githubIssueReaderAuthorization.js";
 import { sha256Hex } from "@oscharko-dev/keiko-security/hashing";
 import { renderInitialTurnContext } from "./productionCodingRuntimePorts.js";
-import { codingVerificationTargetDigest } from "./productionManagedWorktreeTools.js";
+import { codingVerificationTargetDigest } from "./projectCheckTargets.js";
 /* eslint-disable @typescript-eslint/explicit-function-return-type -- Local test fixture callbacks are contextually typed. */
 import { afterAll, afterEach, describe, expect, it, vi, type MockInstance } from "vitest";
 import {
@@ -30,6 +31,8 @@ import {
   type CodingRuntimeSnapshotStore,
 } from "./codingRuntimeSnapshotStore.js";
 import type { CodingRuntimeManager } from "./codingRuntimeManager.js";
+import type { CodingRuntimeEventHubInput } from "./codingRuntimeEventHub.js";
+import { reconcileInterruptedWindowsRoot } from "./windowsRuntimeReconciliation.js";
 import type { CodingRuntimeQuestionPort } from "./codingRuntimeQuestionPort.js";
 import {
   createCodingSafeActivityProjection,
@@ -50,6 +53,7 @@ import {
   MAX_QUEUED_APPROVALS_PER_RUN,
   type CodingRuntimeDescriptionSupport,
   type CodingRuntimeIssueIntake,
+  type CodingRuntimeOrchestrator,
   type CodingRuntimeStartResult,
   type CodingRuntimeLaunchResolver,
   type WorkbenchDescriptionDispatchOutcome,
@@ -61,7 +65,10 @@ import {
   verificationContinuationIntent,
   VERIFICATION_CONTINUATION_MAX,
 } from "./codingRuntimeVerificationContinuation.js";
-import type { CodingRuntimeProjectMemoryPort } from "./codingRuntimeOrchestratorTypes.js";
+import type {
+  CodingRuntimeProjectMemoryPort,
+  CodingRuntimeSettledFacts,
+} from "./codingRuntimeOrchestratorTypes.js";
 import {
   composeCodingRuntimeInitialContext,
   renderCodingRuntimeProjectMemoryContext,
@@ -334,6 +341,7 @@ const APPROVED_SKILLS: SkillDiscoveryResultV1 = (() => {
 
 /** The named inputs of the orchestrator fixture; every one is optional (#4359 audit: no padding). */
 interface FixtureOptions {
+  readonly settledFacts?: Map<string, CodingRuntimeSettledFacts> | undefined;
   readonly activityProjection?: CodingSafeActivityProjection | undefined;
   readonly clock?: (() => Date) | undefined;
   readonly seededRows?: readonly CodingRuntimeSnapshot[] | undefined;
@@ -348,6 +356,9 @@ interface FixtureOptions {
   // established "run-1"/"run-2" convention.
   readonly newRunId?: (() => string) | undefined;
   readonly snapshotStore?: CodingRuntimeSnapshotStore | undefined;
+  readonly reconcileWindowsRoot?: Parameters<
+    typeof createCodingRuntimeOrchestrator
+  >[0]["reconcileWindowsRoot"];
   readonly projectMemory?: CodingRuntimeProjectMemoryPort | undefined;
   readonly history?: CodingRuntimeHistory | undefined;
   readonly repositoryInstructions?:
@@ -545,6 +556,7 @@ function freshReasonStore(
 }
 
 function fixtureFrom({
+  settledFacts,
   activityProjection,
   clock,
   seededRows = [],
@@ -555,6 +567,7 @@ function fixtureFrom({
   verifiedCommits,
   newRunId,
   snapshotStore,
+  reconcileWindowsRoot,
   projectMemory,
   history,
   repositoryInstructions,
@@ -687,6 +700,7 @@ function fixtureFrom({
       const next = {
         ...row,
         recoveryAcknowledgedAt: at,
+        terminalAt: at,
         revision: row.revision + 1,
         updatedAt: at,
       };
@@ -749,7 +763,10 @@ function fixtureFrom({
       }),
     ),
   };
-  const eventHub = { publish: vi.fn(() => ({ ok: true })), deleteRuns: vi.fn() };
+  const eventHub = {
+    publish: vi.fn((_event: CodingRuntimeEventHubInput) => ({ ok: true })),
+    deleteRuns: vi.fn(),
+  };
   const evidence = { observe: vi.fn(), settle: vi.fn(() => "evidence"), deletePruned: vi.fn() };
   const approvalAuthority = { issue: manager.issueApproval };
   // Like both native adapters, the dispatch resolves the prompt's context at its send boundary and
@@ -789,6 +806,8 @@ function fixtureFrom({
       approvalAuthority,
       eventHub: eventHub as never,
       snapshots: store,
+      reconcileWindowsRoot,
+      settledFacts,
       evidence,
       workspaceLifecycle: {
         getActive: (correlationId?: string) => {
@@ -842,6 +861,7 @@ function fixtureFrom({
   );
   return {
     orchestrator,
+    settledFacts,
     manager,
     approvalAuthority,
     rows,
@@ -1459,6 +1479,477 @@ async function analyzeRunTimeline(root: string, stateDir: string, runId: string)
 }
 
 describe("CodingRuntimeOrchestrator", () => {
+  it("keeps the Windows cleanup marker bound to the run across a ledger reopen", async () => {
+    using db = new DatabaseSync(":memory:");
+    runMigrations(db);
+    const snapshotStore = createCodingRuntimeSnapshotStore(db);
+    const f = fixtureFrom({ snapshotStore });
+    f.manager.start.mockImplementationOnce((request) => ({
+      ok: true,
+      runId: request.runId,
+      status: "ready",
+      processGuardUnavailable: true,
+      windowsProcessTracking: true,
+    }));
+    const result = await f.orchestrator.start(start);
+    expect(successfulSnapshot(result)).toMatchObject({
+      runId: "run-1",
+      processGuardUnavailable: true,
+      windowsProcessTracking: true,
+    });
+    const reopened = createCodingRuntimeSnapshotStore(db);
+    expect(reopened.get("run-1")?.windowsProcessTracking).toBe(true);
+    expect(f.orchestrator.snapshot().windowsProcessTracking).toBe(true);
+  });
+
+  it.each([
+    "identity-mismatch",
+    "identity-missing",
+    "table-unavailable",
+    "stop-unconfirmed",
+    "absent",
+    "stopped",
+    "rebooted",
+  ] as const)(
+    "reconciles an interrupted Windows run once before confirmation (%s)",
+    async (outcome) => {
+      using db = new DatabaseSync(":memory:");
+      runMigrations(db);
+      const captured = captureActivityLog();
+      const f = fixtureFrom({ snapshotStore: createCodingRuntimeSnapshotStore(db) });
+      await f.orchestrator.start(start);
+      const launch = f.manager.start.mock.calls[0]?.[0];
+      const root = { pid: 12345, createdAt: "116444736000000033", bootTime: "116444736000000000" };
+      launch?.onWindowsRoot?.({ pid: root.pid });
+      launch?.onWindowsRoot?.(root);
+      const snapshotStore = createCodingRuntimeSnapshotStore(db);
+      expect(snapshotStore.readWindowsRoot?.("run-1")).toEqual(root);
+      const answer = deferred<typeof outcome>();
+      const reconcileWindowsRoot = vi.fn(() => answer.promise);
+      const restored = fixtureFrom({
+        snapshotStore,
+        activityLog: captured.activityLog,
+        reconcileWindowsRoot,
+        newRunId: () => "new-run",
+      });
+      const actor = restored.orchestrator;
+      const check = actor.startupReconcile();
+      await vi.waitFor(() => {
+        expect(reconcileWindowsRoot).toHaveBeenCalledExactlyOnceWith(root);
+      });
+      expect(actor.snapshot()).toMatchObject({
+        state: "recovery-required",
+        windowsCleanup: "pending",
+      });
+      const confirm = { requestId: "run-1", acknowledged: true };
+      expect(await actor.acknowledgeRecovery("run-1", confirm)).toMatchObject({
+        ok: false,
+        slotHold: "windows-cleanup-pending",
+      });
+      answer.resolve(outcome);
+      await check;
+      const silent = ["absent", "stopped", "rebooted"].includes(outcome);
+      expect(actor.snapshot().windowsCleanup).toBe(silent ? undefined : "unconfirmed");
+      expect(await actor.start(start)).toMatchObject({
+        ok: false,
+        slotHold: silent ? "recovery-unacknowledged" : "windows-cleanup-unconfirmed",
+      });
+      const proof = captured.records.find((event) => event.extra?.windowsCleanupReason === outcome);
+      expect(proof).toMatchObject({
+        op: "coding-runtime.run.recovery-pending",
+        extra: { runId: "run-1" },
+      });
+      expect(JSON.stringify([proof, actor.snapshot()])).not.toContain(root.createdAt);
+      expect(
+        (
+          await actor.acknowledgeRecovery("run-1", {
+            ...confirm,
+            expectedRevision: actor.snapshot().revision,
+          })
+        ).ok,
+      ).toBe(true);
+      expect(actor.snapshot().windowsCleanup).toBeUndefined();
+      expect(await actor.start({ ...start, requestId: "request-replacement" })).toMatchObject({
+        ok: true,
+      });
+    },
+  );
+
+  async function seedInterruptedWindowsRun(
+    snapshotStore: CodingRuntimeSnapshotStore,
+  ): Promise<{ readonly pid: number; readonly createdAt: string }> {
+    const original = fixtureFrom({ snapshotStore });
+    await original.orchestrator.start(start);
+    const root = { pid: process.pid + 1, createdAt: "116444736000000033" };
+    const launch = original.manager.start.mock.calls[0]?.[0];
+    launch?.onWindowsRoot?.({ pid: root.pid });
+    launch?.onWindowsRoot?.(root);
+    return root;
+  }
+
+  it.each([0, 1])(
+    "lets a person go on while the Windows check of an earlier run in slot %i still runs",
+    async (slot) => {
+      using db = new DatabaseSync(":memory:");
+      runMigrations(db);
+      const root = await seedInterruptedWindowsRun(createCodingRuntimeSnapshotStore(db, slot));
+      const ledger = createCodingRuntimeRunStore(db);
+      const captured = captureActivityLog();
+      const answer = deferred<"stopped">();
+      const reconcileWindowsRoot = vi.fn(() => answer.promise);
+      const { orchestrator: actor } = fixtureFrom({
+        snapshotStore: ledger.forWorkbench(0),
+        activityLog: captured.activityLog,
+        reconcileWindowsRoot,
+        newRunId: () => "new-run",
+      });
+      actor.startupReconcileNow(ledger);
+      const pending = ledger.get("run-1");
+      if (pending?.windowsCleanup !== "pending") throw new Error("expected a pending check");
+      const confirm = { requestId: "run-1", acknowledged: true };
+      const { revision } = pending;
+      const records = actor.retainedRunRecords();
+      expect(
+        records.acknowledgeRecovery(pending, { ...confirm, expectedRevision: revision }).ok,
+      ).toBe(true);
+      expect(ledger.listRecentActive()).toHaveLength(0);
+      expect((await actor.start({ ...start, requestId: "request-next" })).ok).toBe(true);
+
+      answer.resolve("stopped");
+      await vi.waitFor(() => {
+        expect(
+          captured.records.filter((row) => row.extra?.windowsCleanupReason === "stopped"),
+        ).toMatchObject([{ extra: { runId: "run-1" } }]);
+      });
+      expect(reconcileWindowsRoot).toHaveBeenCalledExactlyOnceWith(root);
+      // The record keeps what the person knew when they went on.
+      expect(ledger.get("run-1")?.windowsCleanup).toBe("unconfirmed");
+      expect(ledger.get("new-run")?.state).not.toBe("recovery-required");
+    },
+  );
+
+  it.each([
+    { acknowledged: false, saved: "pending", nextChecks: 1 },
+    { acknowledged: true, saved: "unconfirmed", nextChecks: 0 },
+  ] as const)(
+    "shuts down while a Windows check never answers (acknowledged: $acknowledged)",
+    async ({ acknowledged, saved, nextChecks }) => {
+      using db = new DatabaseSync(":memory:");
+      runMigrations(db);
+      const store = createCodingRuntimeSnapshotStore(db);
+      await seedInterruptedWindowsRun(store);
+      const captured = captureActivityLog();
+      const sink = captureDiagnostics();
+      const answer = deferred<"stopped">();
+      const { orchestrator: actor } = fixtureFrom({
+        snapshotStore: store,
+        activityLog: captured.activityLog,
+        diagnostics: sink.diagnostics,
+        reconcileWindowsRoot: () => answer.promise,
+      });
+      actor.startupReconcileNow();
+      if (acknowledged) {
+        const expectedRevision = store.get("run-1")?.revision;
+        if (expectedRevision === undefined) throw new Error("expected the interrupted run");
+        const confirm = { requestId: "run-1", acknowledged: true, expectedRevision };
+        expect((await actor.acknowledgeRecovery("run-1", confirm)).ok).toBe(true);
+      }
+      const before = store.get("run-1");
+      vi.useFakeTimers();
+      try {
+        let ended = false;
+        const shutdown = actor.shutdown().then(() => {
+          ended = true;
+        });
+        await vi.advanceTimersByTimeAsync(4_900);
+        expect(ended).toBe(false);
+        await vi.advanceTimersByTimeAsync(200);
+        expect(ended).toBe(true);
+        await shutdown;
+      } finally {
+        vi.useRealTimers();
+      }
+      const failures = sink.records.length;
+      const outcomes = (): readonly unknown[] =>
+        captured.records
+          .filter((row) => row.extra?.windowsCleanupReason !== undefined)
+          .map(({ correlationId, extra }) => ({ correlationId, ...extra }));
+      const first = captured.records.find(({ op }) => op === "coding-runtime.run.recovery-pending");
+      const line = {
+        correlationId: first?.correlationId,
+        runId: "run-1",
+        revision: before?.revision,
+        origin: "interrupted",
+        acknowledged,
+      };
+      expect(first?.correlationId).toBeDefined();
+      expect(outcomes()).toMatchObject([{ ...line, windowsCleanupReason: "check-unfinished" }]);
+
+      answer.resolve("stopped");
+      await vi.waitFor(() => {
+        expect(outcomes()).toHaveLength(2);
+      });
+      expect(outcomes()[1]).toMatchObject({ ...line, windowsCleanupReason: "stopped" });
+      expect(store.get("run-1")).toEqual(before);
+      expect(before?.windowsCleanup).toBe(saved);
+      expect(sink.records).toHaveLength(failures);
+
+      const nextCheck = vi.fn(() => Promise.resolve("stopped" as const));
+      const next = fixtureFrom({ snapshotStore: store, reconcileWindowsRoot: nextCheck });
+      await next.orchestrator.startupReconcile();
+      expect(nextCheck).toHaveBeenCalledTimes(nextChecks);
+    },
+  );
+
+  it("saves the Windows result after an acknowledgement that failed half way", async () => {
+    using db = new DatabaseSync(":memory:");
+    runMigrations(db);
+    const store = createCodingRuntimeSnapshotStore(db);
+    await seedInterruptedWindowsRun(store);
+    const ledger = createCodingRuntimeRunStore(db);
+    const captured = captureActivityLog();
+    const answer = deferred<"stopped">();
+    const { orchestrator: actor } = fixtureFrom({
+      snapshotStore: {
+        ...store,
+        acknowledgeRecovery: () => {
+          throw new RangeError(PRIVATE_FAILURE_TEXT);
+        },
+      },
+      activityLog: captured.activityLog,
+      reconcileWindowsRoot: () => answer.promise,
+    });
+    actor.startupReconcileNow(ledger);
+    const pending = ledger.get("run-1");
+    if (pending === undefined) throw new Error("expected the interrupted run");
+    expect(() =>
+      actor.retainedRunRecords().acknowledgeRecovery(pending, {
+        requestId: "run-1",
+        acknowledged: true,
+        expectedRevision: pending.revision,
+      }),
+    ).toThrow(RangeError);
+    expect(ledger.get("run-1")).toMatchObject({ windowsCleanup: "unconfirmed" });
+    expect(ledger.get("run-1")?.terminalAt).toBeUndefined();
+
+    answer.resolve("stopped");
+    await vi.waitFor(() => {
+      expect(ledger.get("run-1")?.windowsCleanup).toBe("done");
+    });
+    expect(
+      captured.records.filter((row) => row.extra?.windowsCleanupReason === "stopped"),
+    ).toHaveLength(1);
+  });
+
+  it.each(["before", "after"] as const)(
+    "retries only an incomplete Windows result write (%s commit)",
+    async (fault) => {
+      using db = new DatabaseSync(":memory:");
+      runMigrations(db);
+      const store = createCodingRuntimeSnapshotStore(db);
+      const root = await seedInterruptedWindowsRun(store);
+      const sink = captureDiagnostics();
+      const log = captureActivityLog();
+      let failed = false;
+      const reconcileWindowsRoot = vi.fn(() => Promise.resolve("absent" as const));
+      const record = vi.fn<NonNullable<CodingRuntimeSnapshotStore["recordWindowsCleanup"]>>(
+        (id, outcome, at) => {
+          if (outcome !== "pending" && !failed) {
+            failed = true;
+            if (fault === "after") store.recordWindowsCleanup?.(id, outcome, at);
+            throw new RangeError(PRIVATE_FAILURE_TEXT);
+          }
+          store.recordWindowsCleanup?.(id, outcome, at);
+        },
+      );
+      const { orchestrator } = fixtureFrom({
+        snapshotStore: { ...store, recordWindowsCleanup: record },
+        reconcileWindowsRoot,
+        activityLog: log.activityLog,
+        diagnostics: sink.diagnostics,
+      });
+      await orchestrator.startupReconcile();
+      const saved = createCodingRuntimeSnapshotStore(db).get("run-1");
+      expect(saved).toMatchObject({ state: "recovery-required", windowsCleanup: "done" });
+      expect(reconcileWindowsRoot).toHaveBeenCalledExactlyOnceWith(root);
+      expect(record.mock.calls.map(([, outcome]) => outcome)).toEqual(
+        fault === "before" ? ["pending", "done", "done"] : ["pending", "done"],
+      );
+      expectRecordedLifecycleFailure(sink.records, "reconcile-failed", "RangeError");
+      expect(
+        log.records.filter((row) => row.extra?.windowsCleanupReason === "absent"),
+      ).toMatchObject([
+        {
+          op: "coding-runtime.run.recovery-pending",
+          correlationId: UNKNOWN_CORRELATION_ID,
+          extra: { runId: "run-1", revision: saved?.revision },
+        },
+      ]);
+    },
+  );
+
+  const cleanupReads = [
+    ["status", "stopped", 0],
+    ["start-hold", "stop-unconfirmed", 0],
+    ["peer", "stopped", 1],
+    ["retained", "stop-unconfirmed", 1],
+    ["confirmation", "stop-unconfirmed", 0],
+  ] as const;
+
+  it.each(cleanupReads)(
+    "retries only a failed Windows cleanup write on the next %s read",
+    async (read, result, slot) => {
+      using db = new DatabaseSync(":memory:");
+      runMigrations(db);
+      const root = await seedInterruptedWindowsRun(createCodingRuntimeSnapshotStore(db, slot));
+
+      const ledger = createCodingRuntimeRunStore(db);
+      const sink = captureDiagnostics();
+      const captured = captureActivityLog();
+      const killTree = vi.fn(() => Promise.resolve());
+      const live = [{ ...root, parentPid: 0 }];
+      const gone = [{ pid: process.pid, parentPid: 0, createdAt: "1" }];
+      const listProcesses = vi
+        .fn(() => Promise.resolve(result === "stopped" ? gone : live))
+        .mockResolvedValueOnce(live);
+      const { orchestrator: actor } = fixtureFrom({
+        snapshotStore: ledger.forWorkbench(0),
+        reconcileWindowsRoot: (identity) =>
+          reconcileInterruptedWindowsRoot(identity, { listProcesses, killTree }),
+        diagnostics: sink.diagnostics,
+        activityLog: captured.activityLog,
+      });
+      db.exec(`CREATE TEMP TRIGGER fail_cleanup BEFORE UPDATE OF cleanup ON coding_windows_runtime_recovery
+      WHEN NEW.cleanup <> 'pending' BEGIN SELECT RAISE(ABORT, 'cleanup write unavailable'); END`);
+      actor.startupReconcileNow(ledger);
+      await vi.waitFor(() => {
+        expect(sink.records).toContainEqual(
+          expect.objectContaining({
+            operation: "coding-runtime.lifecycle",
+            code: "stage=lifecycle:reason=reconcile-failed",
+            correlationId: UNKNOWN_CORRELATION_ID,
+          }),
+        );
+      });
+      const pending = ledger.get("run-1");
+      if (pending?.windowsCleanup !== "pending")
+        throw new Error("expected a pending Windows check");
+      const confirm = { requestId: "run-1", acknowledged: true };
+      expect(actor.retainedRunRecords().acknowledgeRecovery(pending, confirm)).toMatchObject({
+        ok: false,
+        slotHold: "windows-cleanup-pending",
+      });
+      if (read === "status") {
+        // A second fault must keep the original measurement and the hold.
+        expect(actor.status().windowsCleanup).toBe("pending");
+        expect(ledger.get("run-1")?.revision).toBe(pending.revision);
+      }
+      db.exec("DROP TRIGGER fail_cleanup");
+      await confirmRecoveryRead(actor, pending, read, result);
+      const saved = ledger.get("run-1");
+      expect(saved).toMatchObject({
+        windowsCleanup: result === "stopped" ? "done" : "unconfirmed",
+        revision: pending.revision + 1,
+      });
+      expect(actor.getSnapshot("run-1")?.revision).toBe(saved?.revision);
+      expect(listProcesses).toHaveBeenCalledTimes(2);
+      expect(killTree).toHaveBeenCalledExactlyOnceWith(root.pid);
+      const evidence = captured.records.filter(
+        (event) => event.extra?.windowsCleanupReason === result,
+      );
+      expect(evidence).toMatchObject([
+        { op: "coding-runtime.run.recovery-pending", extra: { runId: "run-1" } },
+      ]);
+      expect(JSON.stringify(evidence)).not.toContain(root.createdAt);
+      if (!saved) throw new Error("missing durable cleanup");
+      expect(
+        actor.retainedRunRecords().acknowledgeRecovery(saved, {
+          ...confirm,
+          expectedRevision: saved.revision,
+        }).ok,
+      ).toBe(true);
+      expect(ledger.listRecentActive()).toHaveLength(0);
+    },
+  );
+
+  async function confirmRecoveryRead(
+    actor: CodingRuntimeOrchestrator,
+    pending: CodingRuntimeSnapshot,
+    read: (typeof cleanupReads)[number][0],
+    result: (typeof cleanupReads)[number][1],
+  ): Promise<void> {
+    const visible = result === "stopped" ? undefined : "unconfirmed";
+    if (read === "confirmation") {
+      // A stale request for a pending check cannot confirm a notice the person has yet to see.
+      expect(
+        await actor.acknowledgeRecovery("run-1", {
+          requestId: "run-1",
+          acknowledged: true,
+          expectedRevision: pending.revision,
+        }),
+      ).toMatchObject({ ok: false, slotHold: "windows-cleanup-unconfirmed" });
+    }
+    if (read === "start-hold") expect(actor.startHold()).toBe("windows-cleanup-unconfirmed");
+    if (read === "status") expect(actor.status().windowsCleanup).toBe(visible);
+    if (read === "peer")
+      expect(actor.getSnapshot("run-1")).toMatchObject({ revision: pending.revision + 1 });
+    if (read === "retained")
+      expect(actor.retainedRunRecords().snapshot(pending).windowsCleanup).toBe(visible);
+  }
+
+  it("persists Windows tracking before the handshake and through recovery", async () => {
+    using db = new DatabaseSync(":memory:");
+    runMigrations(db);
+    const f = fixtureFrom({ snapshotStore: createCodingRuntimeSnapshotStore(db) });
+    const pending = deferredRuntimeStart(f);
+    const started = f.orchestrator.start(start);
+    await vi.waitFor(() => {
+      expect(f.manager.start).toHaveBeenCalledTimes(1);
+    });
+    const marker = { processGuardUnavailable: true, windowsProcessTracking: true };
+    expect(f.orchestrator.snapshot().processGuardUnavailable).toBeUndefined();
+    f.manager.start.mock.calls[0]?.[0].onProcessGuardUnavailable?.(true);
+    const during = createCodingRuntimeSnapshotStore(db).get("run-1");
+    pending.resolve({ ok: false, failureCode: "runtime-reap-unproven", retryable: false });
+    expect(successfulSnapshot(await started)).toMatchObject({
+      state: "recovery-required",
+      ...marker,
+    });
+    expect(during).toMatchObject({ state: "starting", ...marker });
+    expect(createCodingRuntimeSnapshotStore(db).get("run-1")).toMatchObject(marker);
+    expect(f.taskDispatcher.dispatch).not.toHaveBeenCalled();
+  });
+
+  it.each(["run-1", "run-foreign"])(
+    "keeps only a matching late protection report after Stop (%s)",
+    async (runId) => {
+      using db = new DatabaseSync(":memory:");
+      runMigrations(db);
+      const f = fixtureFrom({ snapshotStore: createCodingRuntimeSnapshotStore(db) });
+      const pending = deferredRuntimeStart(f);
+      const started = f.orchestrator.start(start);
+      await vi.waitFor(() => {
+        expect(f.manager.start).toHaveBeenCalledTimes(1);
+      });
+      await f.orchestrator.stop("run-1", { requestId: "run-1" });
+      pending.resolve({
+        ok: true,
+        runId,
+        status: "ready",
+        processGuardUnavailable: true,
+        windowsProcessTracking: true,
+      });
+      const late = successfulSnapshot(await started);
+      const expected = runId === "run-1" ? true : undefined;
+      expect(late.state).toBe("cancelled");
+      expect(late.processGuardUnavailable).toBe(expected);
+      expect(late.windowsProcessTracking).toBe(expected);
+      const row = createCodingRuntimeSnapshotStore(db).get("run-1");
+      expect(row?.windowsProcessTracking).toBe(expected);
+      expect(f.taskDispatcher.dispatch).not.toHaveBeenCalled();
+    },
+  );
+
   it("records the manager's process protection result in the run ledger and Workbench snapshot", async () => {
     using db = new DatabaseSync(":memory:");
     runMigrations(db);
@@ -2830,7 +3321,7 @@ describe("CodingRuntimeOrchestrator", () => {
             },
       );
 
-      expect(f.orchestrator.hasLiveRun()).toBe(true);
+      expect(f.orchestrator.hasLiveRun()).toBe(!acknowledged);
       expect(f.orchestrator.workspaceSelectionBlock() !== undefined).toBe(blocked);
       expect(f.orchestrator.snapshot().state).toBe("recovery-required");
     },
@@ -2860,7 +3351,9 @@ describe("CodingRuntimeOrchestrator", () => {
   );
 
   it("releases a start waiting on an operator stop when completing that stop throws", async () => {
-    const f = fixture();
+    const log = captureActivityLog();
+    const sink = captureDiagnostics();
+    const f = fixtureFrom({ activityLog: log.activityLog, diagnostics: sink.diagnostics });
     const pending = deferredRuntimeStart(f);
     const started = f.orchestrator.start(start);
     await vi.waitFor(() => {
@@ -2870,12 +3363,16 @@ describe("CodingRuntimeOrchestrator", () => {
       throw new Error("evidence store unavailable");
     });
 
-    await f.orchestrator.stop("run-1", { requestId: "run-1" }).catch(() => undefined);
+    const stopped = await f.orchestrator.stop("run-1", { requestId: "run-1" });
     pending.resolve({ ok: true, status: "ready", runId: "run-1" });
 
     // A wedged start never settles: the test then ends at the vitest timeout.
-    // The stop wins: the released start reports the run the operator cancelled.
+    // An evidence error after commit must not reopen the row or publish a second settlement.
     expect(await started).toMatchObject({ ok: true, snapshot: { state: "cancelled" } });
+    expect(successfulSnapshot(stopped).state).toBe("cancelled");
+    expect(f.orchestrator.workspaceSelectionBlock()).toBeUndefined();
+    expect(log.records.filter((row) => row.op === "coding-runtime.run.settled")).toHaveLength(1);
+    expectRecordedLifecycleFailure(sink.records, "settlement-failed", "Error");
   });
 
   it("refuses a late startup success when reconciliation cannot prove the host stopped", async () => {
@@ -4405,6 +4902,29 @@ describe("CodingRuntimeOrchestrator", () => {
     },
   );
 
+  it("returns a Windows volume refusal after the helper decision and settles the failed start", async () => {
+    const captured = captureDiagnostics();
+    const f = fixture(undefined, undefined, [], captured.diagnostics);
+    f.manager.start.mockResolvedValueOnce({
+      ok: false,
+      retryable: false,
+      failureCode: "workspace-volume-unsupported",
+    });
+    await expect(f.orchestrator.start(start)).resolves.toEqual({
+      ok: false,
+      failureCode: "workspace-volume-unsupported",
+      runId: "run-1",
+    });
+    expect(f.orchestrator.getSnapshot("run-1")).toMatchObject({ state: "failed" });
+    expect(f.taskDispatcher.dispatch).not.toHaveBeenCalled();
+    expect(captured.records).toContainEqual(
+      expect.objectContaining({
+        operation: "coding-runtime.start",
+        code: "stage=start:reason=workspace-volume-unsupported:non-system-volume",
+      }),
+    );
+  });
+
   it("reports selected MCP startup failure and keeps its settled run", async () => {
     const captured = captureDiagnostics();
     const f = fixture(undefined, undefined, [], captured.diagnostics);
@@ -5535,6 +6055,7 @@ describe("CodingRuntimeOrchestrator", () => {
     expect(await f.orchestrator.start(start)).toEqual({
       ok: false,
       failureCode: "active-run-conflict",
+      slotHold: "run-executing",
     });
     expect(JSON.stringify([...f.rows.values()])).not.toContain(start.taskIntent);
   });
@@ -5657,6 +6178,57 @@ describe("CodingRuntimeOrchestrator", () => {
       ),
     ).toMatchObject({ runId, verificationStatus: "failed" });
   });
+
+  it.each([
+    ["approved", "revoked"],
+    ["approved", "disconnected"],
+    ["denied", "revoked"],
+    ["denied", "disconnected"],
+  ] as const)(
+    "leaves a queued %s decision unspent when the caller is %s",
+    async (decision, cause) => {
+      const f = fixture();
+      await f.orchestrator.start(start);
+      const requestId = "commit-3625";
+      const waiting = successfulSnapshot(
+        await f.orchestrator.ingest(deliveryPermission(requestId, "commit")),
+      );
+      const body = { requestId, decision, expectedRevision: waiting.revision };
+      const session = new AbortController();
+      const client = new AbortController();
+      const proof = { signal: session.signal, isCurrent: () => !session.signal.aborted };
+      const queued = f.orchestrator.decideApproval("run-1", body, proof, client.signal);
+      if (cause === "revoked") session.abort();
+      else client.abort();
+
+      expect(await queued).toEqual({
+        ok: false,
+        failureCode: "authority-resolution-failed",
+        controlAdmissionLost: true,
+      });
+      expect(f.orchestrator.status()).toMatchObject({
+        state: "awaiting-approval",
+        revision: waiting.revision,
+        pendingPermission: { requestId },
+      });
+      expect(f.manager.issueApproval).not.toHaveBeenCalled();
+      expect(f.manager.declineApproval).not.toHaveBeenCalled();
+      expect(f.permissionPort.resolve).not.toHaveBeenCalled();
+      expect(f.manager.stop).not.toHaveBeenCalled();
+
+      const fresh = new AbortController();
+      const current = { signal: fresh.signal, isCurrent: () => !fresh.signal.aborted };
+      const admitted = await f.orchestrator.decideApproval("run-1", body, current, fresh.signal);
+      expect(successfulSnapshot(admitted).state).toBe("running");
+      expect(f.manager.issueApproval).toHaveBeenCalledTimes(decision === "approved" ? 1 : 0);
+      expect(f.manager.declineApproval).toHaveBeenCalledTimes(decision === "denied" ? 1 : 0);
+      expect(f.permissionPort.resolve).toHaveBeenCalledExactlyOnceWith({
+        runId: "run-1",
+        requestId,
+        decision,
+      });
+    },
+  );
 
   it("binds approval to its pending revision and consumes it once", async () => {
     const f = fixture();
@@ -6269,6 +6841,30 @@ describe("CodingRuntimeOrchestrator", () => {
       vi.useRealTimers();
     });
 
+    it("withdraws the exact active card when the request closes and refuses its replay", async () => {
+      vi.useFakeTimers();
+      const f = fixture(undefined, () => new Date(FIXTURE_NOW_MS));
+      await f.orchestrator.start(start);
+      const event = verificationPermission("permission-22");
+      const request = new AbortController();
+      bindApprovalRequest(event.permissionRequest, request.signal);
+      const waiting = successfulSnapshot(await f.orchestrator.ingest(event));
+      expect(waiting.state).toBe("awaiting-approval");
+      request.abort();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(f.orchestrator.status()).toMatchObject({ state: "running" });
+      expect(f.orchestrator.status().pendingPermission).toBeUndefined();
+      expect(
+        await f.orchestrator.decideApproval("run-1", {
+          requestId: "permission-22",
+          decision: "approved",
+          expectedRevision: waiting.revision,
+        }),
+      ).toMatchObject({ ok: false });
+      expect(await f.orchestrator.ingest(event)).toMatchObject({ ok: false });
+      expect(f.orchestrator.status().pendingPermission).toBeUndefined();
+    });
+
     it("stops the run waiting on it the instant the wait runs out", async () => {
       vi.useFakeTimers();
       let nowMs = FIXTURE_NOW_MS;
@@ -6402,6 +6998,67 @@ describe("CodingRuntimeOrchestrator", () => {
     );
   });
 
+  function linkedVerificationPermission(
+    id: string,
+    signal: AbortSignal,
+  ): ReturnType<typeof verificationPermission> {
+    const event = verificationPermission(id);
+    bindApprovalRequest(event.permissionRequest, signal);
+    return event;
+  }
+
+  it("promotes a live approval on resume after the first paused request was withdrawn", async () => {
+    const f = fixture();
+    await f.orchestrator.start(start);
+    await f.orchestrator.ingest({
+      schemaVersion: "1",
+      eventId: "task-before-pause",
+      runId: "run-1",
+      occurredAt: "2026-01-01T00:00:00.000Z",
+      kind: "task-submitted",
+    });
+    await f.orchestrator.pause("run-1", { requestId: "run-1" });
+    const first = new AbortController();
+    await f.orchestrator.ingest(linkedVerificationPermission("permission-1", first.signal));
+    await f.orchestrator.ingest(verificationPermission("permission-2"));
+    first.abort();
+    const resumed = await f.orchestrator.resume("run-1", { requestId: "run-1" });
+    expect(successfulSnapshot(resumed)).toMatchObject({
+      state: "awaiting-approval",
+      pendingPermission: { requestId: "permission-2" },
+    });
+    expect(f.manager.stop).not.toHaveBeenCalled();
+  });
+
+  it("releases queue capacity when waiting requests are withdrawn", async () => {
+    const f = fixture();
+    await f.orchestrator.start(start);
+    const active = successfulSnapshot(
+      await f.orchestrator.ingest(verificationPermission("permission-1")),
+    );
+    const queue = new AbortController();
+    for (let i = 0; i < MAX_QUEUED_APPROVALS_PER_RUN; i += 1) {
+      expect(
+        (
+          await f.orchestrator.ingest(
+            linkedVerificationPermission("permission-" + String(i + 3), queue.signal),
+          )
+        ).ok,
+      ).toBe(true);
+    }
+    queue.abort();
+    expect((await f.orchestrator.ingest(verificationPermission("permission-2"))).ok).toBe(true);
+    const decided = await f.orchestrator.decideApproval("run-1", {
+      requestId: "permission-1",
+      decision: "approved",
+      expectedRevision: active.revision,
+    });
+    expect(successfulSnapshot(decided)).toMatchObject({
+      state: "awaiting-approval",
+      pendingPermission: { requestId: "permission-2" },
+    });
+  });
+
   it("queues a second permission received while paused and promotes it after resume", async () => {
     const f = fixture();
     await f.orchestrator.start(start);
@@ -6510,9 +7167,8 @@ describe("CodingRuntimeOrchestrator", () => {
     );
   });
 
-  // #4698 review: the retry's durable start ends the acknowledged predecessor without a state
-  // transition, so it passes the one terminal hook there and its memory list stops counting as live.
-  it("settles a released recovery predecessor's memory list once its successor started", async () => {
+  // Confirmation releases the memory list even when the person never starts a successor.
+  it("settles a recovery predecessor's memory list exactly once at acknowledgement", async () => {
     const settled: string[] = [];
     const f = fixtureFrom({
       projectMemory: {
@@ -6523,10 +7179,10 @@ describe("CodingRuntimeOrchestrator", () => {
     await f.orchestrator.start(start);
     await f.orchestrator.startupReconcile();
     await f.orchestrator.acknowledgeRecovery("run-1", { requestId: "run-1", acknowledged: true });
-    expect(settled).not.toContain("run-1");
+    expect(settled).toEqual(["run-1"]);
     await f.orchestrator.retry("run-1", { ...start, requestId: "request-2" });
     expect(f.rows.get("run-2")?.predecessorRunId).toBe("run-1");
-    expect(settled).toContain("run-1");
+    expect(settled).toEqual(["run-1"]);
     expect(settled).not.toContain("run-2");
   });
 
@@ -6731,12 +7387,7 @@ describe("CodingRuntimeOrchestrator", () => {
     expect(f.rows.get("run-2")?.predecessorRunId).toBe("run-1");
   });
 
-  // 0.3.0 release audit: a retry used to settle the acknowledged recovery row and clear the active
-  // slot BEFORE the fresh start was admitted. A start that never reached the ledger (the authority
-  // mint still refuses while the predecessor's process tree is unreaped) therefore left the
-  // orchestrator with no active run at all, so `snapshot()` fell back to the unbound idle
-  // projection and the workbench offered "Ready to start" for a runtime whose every start is 403.
-  it("keeps the recovery slot when a retry never reaches the ledger", async () => {
+  it("keeps the confirmed recovery visible and retryable when a retry never reaches the ledger", async () => {
     const f = fixture();
     await f.orchestrator.start(start);
     await f.orchestrator.startupReconcile();
@@ -6756,8 +7407,8 @@ describe("CodingRuntimeOrchestrator", () => {
       state: "recovery-required",
       recoveryAcknowledged: true,
     });
-    expect(f.rows.get("run-1")?.terminalAt).toBeUndefined();
-    expect(f.safeActivityProjection.purge).not.toHaveBeenCalledWith("run-1", "stop");
+    expect(f.rows.get("run-1")?.terminalAt).toBe("2026-01-01T00:00:00.000Z");
+    expect(f.safeActivityProjection.purge).toHaveBeenCalledWith("run-1", "stop");
     // The slot stays retryable: once the tree is reaped the very next retry is admitted.
     expect(
       successfulSnapshot(await f.orchestrator.retry("run-1", { ...start, requestId: "request-3" }))
@@ -6818,6 +7469,8 @@ describe("CodingRuntimeOrchestrator", () => {
     let sequence = 0;
     const f = fixtureFrom({ snapshotStore, newRunId: () => `run-${String(++sequence)}` });
     await startAndAcknowledgeFixtureRecovery(f, snapshotStore);
+    // A pre-upgrade acknowledgement held the slot until a successor won the release.
+    db.prepare("UPDATE coding_runtime_snapshots SET terminal_at=NULL WHERE run_id=?").run("run-1");
     const entered = deferred<undefined>();
     const prepared = deferred<undefined>();
     const prepare: NonNullable<CodingRuntimeLaunchResolver["prepare"]> = () => {
@@ -6943,6 +7596,32 @@ describe("CodingRuntimeOrchestrator", () => {
     expect(JSON.stringify(line)).not.toContain(start.taskIntent);
   });
 
+  it("logs an upgraded legacy confirmation exactly once at the closed revision", async () => {
+    using db = new DatabaseSync(":memory:");
+    runMigrations(db);
+    const snapshotStore = createCodingRuntimeRunStore(db);
+    const captured = captureActivityLog();
+    const f = fixtureFrom({ snapshotStore, activityLog: captured.activityLog });
+    await f.orchestrator.start(start);
+    const row = snapshotStore.get("run-1");
+    if (!row) throw new Error("missing run");
+    snapshotStore.create({ ...row, runId: "retired" }, undefined, 15);
+    snapshotStore.markNonterminalRecoveryRequired(row.updatedAt);
+    db.prepare(
+      "UPDATE coding_runtime_snapshots SET recovery_acknowledged_at=? WHERE run_id='retired'",
+    ).run(row.updatedAt);
+    await f.orchestrator.startupReconcile();
+    await f.orchestrator.startupReconcile();
+    expect(snapshotStore.listRecentActive().map((entry) => entry.runId)).toEqual(["run-1"]);
+    expect(
+      captured.records
+        .filter((event) => event.op === "coding-runtime.run.recovery-acknowledged")
+        .map((event) => event.extra),
+    ).toEqual([
+      expect.objectContaining({ runId: "retired", revision: row.revision + 2, restored: true }),
+    ]);
+  });
+
   // #4666: a run the previous process left unfinished held the slot after every restart and
   // refused every workspace selection, yet no line named it; the log showed only LOCK_CONTENTION.
   it("names the interrupted run that holds the slot at startup, and again on the next start", async () => {
@@ -7004,6 +7683,103 @@ describe("CodingRuntimeOrchestrator", () => {
         formatActivityLogProofLine(first),
       ),
     ).toMatchObject({ blockedBy: "recovery-unacknowledged", runId: "run-1" });
+  });
+
+  it("explains an unconfirmed hold and frees the slot on confirmation (#4931)", async () => {
+    const f = fixture();
+    await f.orchestrator.start(start);
+    await f.orchestrator.startupReconcile();
+    expect(await f.orchestrator.start({ ...start, requestId: "request-2" })).toMatchObject({
+      ok: false,
+      failureCode: "active-run-conflict",
+      slotHold: "recovery-unacknowledged",
+    });
+    expect(f.orchestrator.hasLiveRun()).toBe(true);
+    await f.orchestrator.acknowledgeRecovery("run-1", { requestId: "run-1", acknowledged: true });
+    expect(f.orchestrator.hasLiveRun()).toBe(false);
+    expect(f.orchestrator.snapshot()).toMatchObject({ runId: "run-1", recoveryAcknowledged: true });
+    expect(await f.orchestrator.start({ ...start, requestId: "request-3" })).toMatchObject({
+      ok: true,
+    });
+  });
+
+  it.each([true, false])(
+    "checks a manager still holding a confirmed recovery on shutdown (released %s)",
+    async (released) => {
+      const f = fixture();
+      await f.orchestrator.start(start);
+      await f.orchestrator.startupReconcile();
+      f.manager.health.mockReturnValue({
+        status: "recovery-required",
+        activeRunId: "run-1",
+        failureCode: "runtime-reap-unproven",
+        restartDenied: true,
+      });
+      await f.orchestrator.acknowledgeRecovery("run-1", { requestId: "run-1", acknowledged: true });
+      f.manager.reconcile.mockClear();
+      f.manager.reconcile.mockImplementationOnce(() => {
+        if (!released)
+          return Promise.resolve({
+            ok: false,
+            failureCode: "runtime-reap-unproven",
+            retryable: false,
+          });
+        f.manager.health.mockReturnValue({ status: "stopped" });
+        return Promise.resolve({ ok: true, status: "stopped" });
+      });
+      expect((await f.orchestrator.shutdown()).ok).toBe(released);
+      expect(f.manager.reconcile).toHaveBeenCalledExactlyOnceWith("run-1");
+    },
+  );
+
+  it("#4944 rechecks a held slot after acknowledgement and releases it only after cleanup", async () => {
+    const f = fixture();
+    await f.orchestrator.start(start);
+    f.manager.stop.mockResolvedValueOnce({
+      ok: false,
+      failureCode: "runtime-reap-unproven",
+      retryable: false,
+    });
+    await f.orchestrator.stop("run-1", { requestId: "run-1" });
+    // What the real manager reports after an unproven reap.
+    f.manager.health.mockReturnValue({
+      status: "recovery-required",
+      activeRunId: "run-1",
+      failureCode: "runtime-reap-unproven",
+      restartDenied: true,
+    });
+    f.manager.reconcile.mockClear();
+    await expect(f.orchestrator.admitWorkspaceSelection()).resolves.toBeUndefined();
+    expect(f.manager.reconcile).not.toHaveBeenCalled();
+    expect(
+      (
+        await f.orchestrator.acknowledgeRecovery("run-1", {
+          requestId: "run-1",
+          acknowledged: true,
+        })
+      ).ok,
+    ).toBe(true);
+    f.manager.reconcile.mockResolvedValueOnce({
+      ok: false,
+      failureCode: "runtime-reap-unproven",
+      retryable: false,
+    });
+    await expect(f.orchestrator.admitWorkspaceSelection()).resolves.toBeUndefined();
+    expect(f.manager.reconcile).toHaveBeenCalledExactlyOnceWith("run-1");
+    expect(f.orchestrator.workspaceSelectionBlock()).toEqual({
+      cause: "runtime-slot-held",
+      runId: "run-1",
+    });
+    // A successful manager reconciliation releases the actual slot before returning.
+    f.manager.reconcile.mockImplementationOnce(() => {
+      f.manager.health.mockReturnValue({ status: "stopped" });
+      return Promise.resolve({ ok: true, status: "stopped" });
+    });
+    const release = await f.orchestrator.admitWorkspaceSelection();
+    expect(release).toBeDefined();
+    expect(f.manager.reconcile).toHaveBeenCalledTimes(2);
+    release?.();
+    expect(f.orchestrator.workspaceSelectionBlock()).toBeUndefined();
   });
 
   // #3390: the composer's single "Start coding run" action is the control the operator actually
@@ -7143,9 +7919,13 @@ describe("CodingRuntimeOrchestrator", () => {
         extra: {
           hasPredecessor: false,
           predecessorSelectionReason: "no-bounded-lineage",
-          releasedRecoveryRunId: "run-1",
         },
       });
+      expect(
+        captured.records.find(
+          (event) => event.op === "coding-runtime.run.started" && event.extra?.runId === "run-2",
+        )?.extra,
+      ).not.toHaveProperty("releasedRecoveryRunId");
     },
   );
 
@@ -7203,9 +7983,11 @@ describe("CodingRuntimeOrchestrator", () => {
         hasPredecessor: true,
         predecessorSelectionReason: "acknowledged-recovery",
         predecessorRunId: "run-1",
-        releasedRecoveryRunId: "run-1",
       },
     });
+    expect(started.find((event) => event.extra?.runId === "run-2")?.extra).not.toHaveProperty(
+      "releasedRecoveryRunId",
+    );
     expect(started.find((event) => event.extra?.runId === "run-1")?.extra).not.toHaveProperty(
       "releasedRecoveryRunId",
     );
@@ -7565,6 +8347,7 @@ describe("CodingRuntimeOrchestrator", () => {
     expect(await f.orchestrator.start({ ...start, requestId: "request-2" })).toEqual({
       ok: false,
       failureCode: "active-run-conflict",
+      slotHold: "recovery-unacknowledged",
     });
   });
 
@@ -7700,6 +8483,11 @@ describe("CodingRuntimeOrchestrator", () => {
     ["runtime-supervisor-refused", "runtime-supervisor-refused"],
     // #4774: Windows denied the started runtime its first path lookup.
     ["runtime-path-lookup-denied", "runtime-path-lookup-denied"],
+    ["session-read-unavailable", "session-read-unavailable"],
+    ["session-read-timeout", "session-read-timeout"],
+    ["session-read-incomplete", "session-read-incomplete"],
+    ["session-read-invalid", "session-read-invalid"],
+    ["session-read-oversized", "session-read-oversized"],
   ] as const)(
     "settles a manager start refusal %s as %s on the run and its settled line (#4335)",
     async (managerCode, runCode) => {
@@ -9051,6 +9839,149 @@ describe("consecutive edit refusals (F5, #3873)", () => {
       "expected a terminal coding-runtime.run.settled line",
     );
   }
+
+  const INCOMPLETE: CodingToolEditOutcome = {
+    kind: "refused",
+    reasonCode: "EDIT_ROLLBACK_INCOMPLETE",
+  };
+
+  it.each([
+    ["stop", false],
+    ["stop", true],
+    ["takeover", false],
+    ["takeover", true],
+  ] as const)(
+    "preserves an incomplete rollback during %s (prior escalation %s)",
+    async (kind, prior) => {
+      const { f, records } = await runningRun();
+      const pending = deferred<Awaited<ReturnType<CodingRuntimeManager["stop"]>>>();
+      f.manager[kind].mockReturnValueOnce(pending.promise);
+      if (prior) observe(f, INVALID, REPAIRABLE_EDIT_REFUSAL_BOUND);
+
+      const ending = f.orchestrator[kind](RUN_ID, { requestId: RUN_ID });
+      expect(f.manager[kind]).toHaveBeenCalledOnce();
+      expect(f.orchestrator.status().state).toBe(kind === "stop" ? "stopping" : "running");
+      observe(f, INCOMPLETE, 2);
+      pending.resolve({ ok: true, status: "stopped" });
+
+      const failed = { state: "failed", failureCode: "edits-blocked" };
+      expect(successfulSnapshot(await ending)).toMatchObject(failed);
+      expect(f.orchestrator.getSnapshot(RUN_ID)).toMatchObject(failed);
+      expect(f.manager.stop).toHaveBeenCalledTimes(kind === "stop" ? 1 : 0);
+      const escalations = opLines(records, "coding-runtime.run.refusal-escalated");
+      expect(escalations).toHaveLength(prior ? 2 : 1);
+      expect(escalations.at(-1)).toMatchObject({
+        correlationId: RUN_ID,
+        errorKind: "internal",
+        extra: { reasonCode: "EDIT_ROLLBACK_INCOMPLETE", bound: 1, consecutiveCount: 1 },
+      });
+      const settled = settledLine(records);
+      expect(settled).toMatchObject({ correlationId: RUN_ID, errorKind: "internal" });
+      expect(
+        expectActivityLogProof(
+          "coding-runtime.run.settled.emitted-line",
+          formatActivityLogProofLine(settled),
+        ),
+      ).toMatchObject({
+        ...failed,
+        failureBasis: "refusal-escalation",
+        refusalReasonCode: "EDIT_ROLLBACK_INCOMPLETE",
+      });
+      expect(JSON.stringify(records)).not.toContain(start.taskIntent);
+    },
+  );
+
+  it.each([
+    ["stop", undefined],
+    ["takeover", undefined],
+    ["stop", "native-memory-bound"],
+    ["takeover", "native-process-bound"],
+  ] as const)("reopens incomplete restoration after %s with %s", async (kind, reason) => {
+    using db = new DatabaseSync(":memory:");
+    runMigrations(db);
+    const f = fixtureFrom({ snapshotStore: createCodingRuntimeSnapshotStore(db) });
+    expect(successfulSnapshot(await f.orchestrator.start(start)).state).toBe("running");
+    const pending = deferred<Awaited<ReturnType<CodingRuntimeManager["stop"]>>>();
+    f.manager[kind].mockReturnValueOnce(pending.promise);
+    const ending = f.orchestrator[kind]("run-1", { requestId: "run-1" });
+    expect(f.manager[kind]).toHaveBeenCalledOnce();
+    f.orchestrator.observeEditOutcome("run-1", INCOMPLETE);
+    if (reason) {
+      const digest = { byteCount: 0, lineCount: 0, sha256: "a".repeat(64), truncated: false };
+      f.manager.result.mockReturnValue({
+        status: "failed",
+        exitCode: null,
+        output: digest,
+        error: digest,
+        resourceLimitReason: reason,
+      });
+    }
+    pending.resolve({ ok: true, status: "stopped" });
+    const expected = {
+      state: "failed",
+      failureCode: reason ?? "edits-blocked",
+      rollbackIncomplete: true,
+    };
+    expect(successfulSnapshot(await ending)).toMatchObject(expected);
+    const reopened = fixtureFrom({ snapshotStore: createCodingRuntimeSnapshotStore(db) });
+    expect(reopened.orchestrator.getSnapshot("run-1")).toMatchObject(expected);
+  });
+
+  it("keeps a late rollback receipt on the stopped run after another starts", async () => {
+    using db = new DatabaseSync(":memory:");
+    runMigrations(db);
+    const ids = ["run-1", "run-2"];
+    const f = fixtureFrom({
+      snapshotStore: createCodingRuntimeSnapshotStore(db),
+      newRunId: () => ids.shift() ?? "unexpected",
+    });
+    successfulSnapshot(await f.orchestrator.start(start));
+    const stopped = successfulSnapshot(await f.orchestrator.stop("run-1", { requestId: "run-1" }));
+    expect(stopped.state).toBe("cancelled");
+    const next = successfulSnapshot(
+      await f.orchestrator.start({ ...start, requestId: "request-2" }),
+    );
+    expect(next.runId).toBe("run-2");
+    f.eventHub.publish.mockClear();
+    f.orchestrator.observeEditOutcome("run-1", {
+      kind: "refused",
+      reasonCode: "EDIT_CANCELLED_ROLLED_BACK",
+    });
+    expect(f.orchestrator.getSnapshot("run-1")).not.toHaveProperty("rollbackIncomplete");
+    expect(f.eventHub.publish).not.toHaveBeenCalled();
+    f.orchestrator.observeEditOutcome("run-1", INCOMPLETE);
+    f.orchestrator.observeEditOutcome("run-1", INCOMPLETE);
+    const reopened = fixtureFrom({ snapshotStore: createCodingRuntimeSnapshotStore(db) });
+    expect(reopened.orchestrator.getSnapshot("run-1")).toMatchObject({
+      state: "cancelled",
+      revision: stopped.revision + 1,
+      rollbackIncomplete: true,
+    });
+    expect(reopened.orchestrator.getSnapshot("run-2")).not.toHaveProperty("rollbackIncomplete");
+    expect(f.eventHub.publish).toHaveBeenCalledOnce();
+  });
+
+  it("still requires recovery if Stop cannot confirm the runtime ended after an incomplete rollback", async () => {
+    const { f, records } = await runningRun();
+    f.manager.stop.mockRejectedValueOnce(new Error("private stop failure"));
+    const ending = f.orchestrator.stop(RUN_ID, { requestId: RUN_ID });
+    observe(f, INCOMPLETE, 1);
+    expect(successfulSnapshot(await ending).state).toBe("recovery-required");
+    expect(f.manager.stop).toHaveBeenCalledOnce();
+    expect(opLines(records, "coding-runtime.run.refusal-escalated")).toHaveLength(1);
+    expect(JSON.stringify(records)).not.toContain("private stop failure");
+  });
+
+  it("does not settle two refused edits plus a fully restored cancellation as blocked", async () => {
+    const { f, records } = await runningRun();
+    observe(f, NO_SESSION, UNREPAIRABLE_EDIT_REFUSAL_BOUND - 1);
+    observe(f, { kind: "refused", reasonCode: "EDIT_CANCELLED_ROLLED_BACK" }, 1);
+    expect(opLines(records, "coding-runtime.run.refusal-escalated")).toEqual([]);
+    expect(successfulSnapshot(await f.orchestrator.stop(RUN_ID, { requestId: RUN_ID })).state).toBe(
+      "cancelled",
+    );
+    expect(settledLine(records).extra).not.toHaveProperty("failureBasis");
+  });
 
   it("settles a run whose edits are refused for want of a Workbench at the bound of three", async () => {
     const { f, records } = await runningRun();
@@ -11181,6 +12112,7 @@ describe("history initialization diagnostics", () => {
     expect(await peer.orchestrator.start(continuation)).toEqual({
       ok: false,
       failureCode: "active-run-conflict",
+      slotHold: "recovery-unacknowledged",
     });
     expect(history.previousRunId(prior.conversationId)).toBe("history-interrupted");
     expect(peer.launchResolver.resolve).not.toHaveBeenCalled();
@@ -11289,7 +12221,7 @@ describe("a start after an acknowledged recovery (#4667 audit)", () => {
   });
 
   it.each(["start", "retry"] as const)(
-    "keeps acknowledged recovery open when a replacement %s fails its first write",
+    "keeps confirmed recovery released when a replacement %s fails its first write",
     async (entry) => {
       const db = new DatabaseSync(":memory:");
       runMigrations(db);
@@ -11328,7 +12260,7 @@ describe("a start after an acknowledged recovery (#4667 audit)", () => {
         failureCode: "runtime-failed",
         runId: "start-run-2",
       });
-      expect(real.get("start-run-1")?.terminalAt).toBeUndefined();
+      expect(real.get("start-run-1")?.terminalAt).toBe("2026-01-01T00:00:00.000Z");
       expect(f.manager.stop).toHaveBeenCalledWith("start-run-2", "failed");
 
       const next = await replace("request-3");
@@ -12033,6 +12965,7 @@ describe("verification truth at task settlement", () => {
   ) {
     const log = captureActivityLog();
     const f = fixtureFrom({
+      settledFacts: new Map<string, CodingRuntimeSettledFacts>(),
       seededRows: [],
       activityLog: log.activityLog,
       taskHasShellTool,
@@ -13013,6 +13946,216 @@ describe("verification truth at task settlement", () => {
     });
   }
 
+  describe("settled check evidence", () => {
+    const first = codingVerificationTargetDigest("targeted-test", "src/a.test.ts");
+    const second = codingVerificationTargetDigest("targeted-test", "src/b.test.ts");
+
+    async function check(
+      f: ReturnType<typeof fixture>,
+      durationMs: number,
+      target = first,
+      status: "passed" | "failed" = "passed",
+      editRevision = f.orchestrator.verificationRevision("run-1"),
+    ): Promise<void> {
+      const counts = {
+        passedCount: status === "passed" ? 1 : 0,
+        failedCount: status === "failed" ? 1 : 0,
+        skippedCount: 0,
+      };
+      await f.orchestrator.ingest({
+        schemaVersion: "1",
+        eventId: `check-${String(durationMs)}`,
+        runId: "run-1",
+        occurredAt: "2026-01-01T00:00:00.000Z",
+        kind: "verification-summarized",
+        verificationKind: "targeted-test",
+        verificationStatus: status,
+        verificationEditRevision: editRevision,
+        verificationTargetDigest: target,
+        verificationSummary: { verifierId: "targeted-test", status, ...counts, durationMs },
+        ...counts,
+        failureLocationCount: 0,
+        failureLocationsTruncated: false,
+      });
+    }
+
+    async function settle({ f, finish }: Awaited<ReturnType<typeof runningTask>>): Promise<void> {
+      finish();
+      await vi.waitFor(() => {
+        expect(f.orchestrator.status().state).toBe("succeeded");
+      });
+      expect(f.orchestrator.getSnapshot("run-1")?.latestChecks).toEqual(
+        f.orchestrator.status().latestChecks,
+      );
+    }
+
+    it.each(["running", "paused", "stopping"])(
+      "stops on the first incomplete rollback while %s even if the task reports success",
+      async (phase) => {
+        const { f, log, finish } = await runningTask();
+        await check(f, 11);
+        const original = f.orchestrator.verificationRevision("run-1");
+        let invalidated: number | undefined;
+        const rollback = (): void => {
+          f.orchestrator.observeEditOutcome("run-1", {
+            kind: "refused",
+            reasonCode: "EDIT_ROLLBACK_INCOMPLETE",
+          });
+          invalidated = f.orchestrator.verificationRevision("run-1");
+        };
+        if (phase === "paused") {
+          await expect(
+            f.orchestrator.pause("run-1", { requestId: "run-1" }),
+          ).resolves.toMatchObject({
+            ok: true,
+          });
+          expect(f.orchestrator.status().state).toBe("paused");
+        }
+        if (phase === "stopping") {
+          f.manager.stop.mockImplementationOnce(() => {
+            rollback();
+            return Promise.resolve({ ok: true, status: "stopped" });
+          });
+        } else {
+          rollback();
+        }
+        finish();
+        await vi.waitFor(() => {
+          expect(f.orchestrator.status().state).toMatch(/^(failed|succeeded|recovery-required)$/u);
+        });
+        expect(f.orchestrator.status()).toMatchObject({
+          state: "failed",
+          failureCode: "edits-blocked",
+        });
+        expect(f.orchestrator.status()).not.toHaveProperty("latestChecks");
+        expect(original).toBe(0);
+        expect(invalidated).toBe(1);
+        expect(f.manager.stop).toHaveBeenCalledOnce();
+        expect(f.taskDispatcher.dispatch).toHaveBeenCalledOnce();
+        expect(
+          log.records.filter((row) => row.op === "coding-runtime.run.refusal-escalated"),
+        ).toHaveLength(1);
+        expect(
+          log.records.find((row) => row.op === "coding-runtime.run.settled")?.extra,
+        ).toMatchObject({
+          failureCode: "edits-blocked",
+          refusalReasonCode: "EDIT_ROLLBACK_INCOMPLETE",
+        });
+      },
+    );
+
+    it.each(["before", "after"])(
+      "retains only the historical card when the old pass arrives %s the edit",
+      async (arrival) => {
+        const run = await runningTask();
+        const { f, log } = run;
+        const revision = f.orchestrator.verificationRevision("run-1");
+        if (arrival === "before") await check(f, 11);
+        f.orchestrator.observeEditOutcome("run-1", { kind: "applied", changedPaths: ["src/a.ts"] });
+        if (arrival === "after") await check(f, 11, first, "passed", revision);
+        await settle(run);
+        const verificationSummary: unknown = expect.objectContaining({
+          status: "passed",
+          durationMs: 11,
+        });
+        expect(f.eventHub.publish).toHaveBeenCalledWith(
+          expect.objectContaining({ eventKind: "verification-summarized", verificationSummary }),
+        );
+        expect(skipLine(log.records)).toMatchObject({ gap: "no-check-run" });
+        expect(f.orchestrator.status()).not.toHaveProperty("latestChecks");
+      },
+    );
+
+    it("keeps the pass across a documentation-only edit", async () => {
+      const run = await runningTask();
+      await check(run.f, 11);
+      run.f.orchestrator.observeEditOutcome("run-1", {
+        kind: "applied",
+        changedPaths: ["README.md"],
+      });
+      await settle(run);
+      expect(run.f.orchestrator.status().latestChecks).toMatchObject([
+        { verifierId: "targeted-test", status: "passed", durationMs: 11 },
+      ]);
+    });
+
+    it("keeps the recheck of the changed code even if an older check finishes last", async () => {
+      const run = await runningTask();
+      const { f } = run;
+      const revision = f.orchestrator.verificationRevision("run-1");
+      await check(f, 11);
+      f.orchestrator.observeEditOutcome("run-1", { kind: "applied", changedPaths: ["src/a.ts"] });
+      await check(f, 12);
+      await check(f, 13, first, "passed", revision);
+      await settle(run);
+      expect(f.orchestrator.status().latestChecks).toMatchObject([
+        { verifierId: "targeted-test", status: "passed", durationMs: 12 },
+      ]);
+    });
+
+    it("never reports a verifier as passed while a different target still owes a recheck", async () => {
+      const run = await runningTask();
+      await check(run.f, 11);
+      run.f.orchestrator.observeEditOutcome("run-1", {
+        kind: "applied",
+        changedPaths: ["src/a.ts"],
+      });
+      await check(run.f, 12, second);
+      await settle(run);
+      expect(run.f.orchestrator.status()).not.toHaveProperty("latestChecks");
+    });
+
+    it("keeps the measured failure when another target of that verifier passes on a read-only run", async () => {
+      const run = await runningTask();
+      await check(run.f, 11, first, "failed");
+      await check(run.f, 12, second);
+      await settle(run);
+      expect(run.f.orchestrator.status().latestChecks).toMatchObject([
+        { verifierId: "targeted-test", status: "failed", durationMs: 11 },
+      ]);
+    });
+
+    it("allows a recheck of the failing target to replace that failure", async () => {
+      const run = await runningTask();
+      await check(run.f, 11, first, "failed");
+      await check(run.f, 12, second);
+      await check(run.f, 13, first);
+      await settle(run);
+      expect(run.f.orchestrator.status().latestChecks).toMatchObject([
+        { verifierId: "targeted-test", status: "passed", durationMs: 13 },
+      ]);
+    });
+  });
+
+  it("keeps the latest check per verifier in a completed status after an interrupted stream", async () => {
+    const { f, finish } = await runningTask();
+    await summarized(f, 1, 0);
+    await summarized(f, 2, 2);
+    expect(f.orchestrator.status()).not.toHaveProperty("latestChecks");
+    finish();
+    await vi.waitFor(() => {
+      expect(f.orchestrator.status().state).toBe("succeeded");
+    });
+    const latestChecks = [
+      {
+        verifierId: "test",
+        status: "failed",
+        passedCount: 0,
+        failedCount: 2,
+        notRunCount: 2,
+        skippedCount: 0,
+        durationMs: 1,
+      },
+    ];
+    expect(f.orchestrator.status()).toMatchObject({ runId: "run-1", latestChecks });
+    expect(f.orchestrator.getSnapshot("run-1")).toMatchObject({ latestChecks });
+    const seededRows = [...f.rows.values()];
+    const reader = fixtureFrom({ seededRows, settledFacts: f.settledFacts });
+    expect(reader.orchestrator.getSnapshot("run-1")).toMatchObject({ latestChecks });
+    const restarted = fixtureFrom({ seededRows });
+    expect(restarted.orchestrator.getSnapshot("run-1")).not.toHaveProperty("latestChecks");
+  });
+
   // A summary in which no step ran is the tool layer's to classify (`observeVerificationExecution`,
   // pinned in productionManagedWorktreeTools.test.ts): denied, cancelled or skipped steps arrive
   // with its `blocks-repair` blocker, which keeps the continuation from running.
@@ -13203,6 +14346,37 @@ describe("verification truth at task settlement", () => {
     expect(f.taskDispatcher.dispatch).toHaveBeenCalledTimes(1);
     expect(skipLine(log.records)).toMatchObject({ skipReason: "blocked" });
   });
+
+  // #4931: Windows did not run the script file of one check, and another check really failed.
+  // Beside the refused step another step of the same check passed.
+  it.each(["before", "after"])(
+    "still asks for the repair of a failed check when another one is refused %s it",
+    async (order) => {
+      const { f, finish } = await runningTask();
+      f.taskDispatcher.dispatch.mockResolvedValueOnce({
+        ok: true,
+        completion: Promise.resolve("succeeded"),
+      });
+      const target = codingVerificationTargetDigest("test");
+      const refuse = async (): Promise<void> => {
+        const reason = "VERIFICATION_NOT_RUN";
+        f.orchestrator.observeVerificationBlocked("run-1", reason, target, "still-owed");
+        await summarized(f, 1, 1, { passedCount: 1 });
+      };
+      f.orchestrator.observeEditOutcome("run-1", { kind: "applied", changedPaths: ["src/a.ts"] });
+      if (order === "before") await refuse();
+      await provenFailure(f);
+      if (order === "after") await refuse();
+      finish();
+      await vi.waitFor(() => {
+        expect(f.orchestrator.getSnapshot("run-1")).toMatchObject({
+          state: "failed",
+          verificationGap: "check-failed",
+        });
+      });
+      expect(f.taskDispatcher.dispatch).toHaveBeenCalledTimes(2);
+    },
+  );
 
   // #4491 part 3: the budget refusal said "finish and report"; a continuation that said "verify"
   // would contradict it, so an exhausted budget sends no continuation and names itself.
@@ -13752,7 +14926,7 @@ describe("native session continuity requested by a start", () => {
 
       expect(await continueRecoveryAt(peer, entry)).toEqual(
         entry === "manual"
-          ? { ok: false, failureCode: "active-run-conflict" }
+          ? { ok: false, failureCode: "active-run-conflict", slotHold: "recovery-unacknowledged" }
           : { ok: false, refusal: "active-run-conflict" },
       );
       expect(peer.launchResolver.resolve).not.toHaveBeenCalled();
@@ -13769,7 +14943,7 @@ describe("native session continuity requested by a start", () => {
       } else {
         ledger.acknowledgeRecovery("run-prior", "2026-01-01T00:00:00.000Z");
       }
-      expect(ledger.get("run-prior")?.terminalAt).toBeUndefined();
+      expect(ledger.get("run-prior")?.terminalAt).toBe("2026-01-01T00:00:00.000Z");
       if (placement === "open") {
         const host = origin.scheduledWakeHost();
         expect(host.blocked()).toBeUndefined();
@@ -13787,7 +14961,47 @@ describe("native session continuity requested by a start", () => {
       }
     });
 
-    it("keeps the acknowledged cross-Workbench recovery open if SQLite cannot insert its successor", async () => {
+    it.each(["manual", "scheduled"] as const)(
+      "keeps only the admitted %s continuation when an explicit Retry was preparing",
+      async (entry) => {
+        using db = new DatabaseSync(":memory:");
+        runMigrations(db);
+        const ledger = createCodingRuntimeRunStore(db);
+        const { peer, history } = await continuationRecoveryWorld(ledger, 15);
+        ledger.acknowledgeRecovery("run-prior", "2026-01-01T00:00:00.000Z");
+        const entered = deferred<undefined>();
+        const proceed = deferred<undefined>();
+        const other = fixtureFrom({
+          history,
+          newRunId: () => "late-retry",
+          snapshotStore: ledger.forWorkbench(1),
+          prepareLaunch: () => {
+            entered.resolve(undefined);
+            return proceed.promise;
+          },
+        });
+        const retry = other.orchestrator.retry("run-prior", {
+          ...start,
+          requestId: "retry-racing",
+        });
+        try {
+          await expect(Promise.race([entered.promise, retry])).resolves.toBeUndefined();
+          expect(await continueRecoveryAt(peer, entry)).toMatchObject({ ok: true });
+        } finally {
+          proceed.resolve(undefined);
+        }
+        await expect(retry).resolves.toMatchObject({
+          ok: false,
+          failureCode: "active-run-conflict",
+          slotHold: "task-held-elsewhere",
+        });
+        expect(ledger.listRecentActive().map(({ runId }) => runId)).toEqual(["run-2"]);
+        expect(other.manager.start).not.toHaveBeenCalled();
+        expect(other.manager.stop).toHaveBeenCalledWith("late-retry", "failed");
+      },
+    );
+
+    it("preserves the acknowledged cross-Workbench recovery record if SQLite cannot insert its successor", async () => {
       using db = new DatabaseSync(":memory:");
       runMigrations(db);
       const ledger = createCodingRuntimeRunStore(db);
@@ -13810,7 +15024,7 @@ describe("native session continuity requested by a start", () => {
       expect(ledger.forWorkbench(0).listRecentActive()).toEqual([]);
     });
 
-    it("releases the task predecessor and the chosen Workbench's acknowledged recovery together", async () => {
+    it("releases both legacy open confirmations when admitting a scheduled successor", async () => {
       using db = new DatabaseSync(":memory:");
       runMigrations(db);
       const ledger = createCodingRuntimeRunStore(db);
@@ -13818,6 +15032,9 @@ describe("native session continuity requested by a start", () => {
       const at = "2026-01-01T00:00:00.000Z";
       const acknowledged = ledger.acknowledgeRecovery("run-prior", at);
       ledger.create({ ...acknowledged, runId: "run-other-task" }, undefined, 0);
+      db.exec(
+        "UPDATE coding_runtime_snapshots SET terminal_at=NULL WHERE recovery_acknowledged_at IS NOT NULL",
+      );
       const captured = captureActivityLog();
       const peer = fixtureFrom({
         history,
@@ -14386,7 +15603,11 @@ describe("post-completion undo window", () => {
   interface HeldRun {
     readonly f: ReturnType<typeof fixture>;
     readonly log: ReturnType<typeof captureActivityLog>;
-    readonly hold: ReturnType<typeof vi.fn>;
+    readonly hold: ReturnType<
+      typeof vi.fn<
+        (id: string, outcome: "succeeded" | "failed") => Promise<{ ok: true; status: "held" }>
+      >
+    >;
     readonly revert: ReturnType<typeof vi.fn>;
     readonly commitRevert: ReturnType<typeof vi.fn<() => Promise<"committed">>>;
     readonly finish: (outcome: "succeeded" | "failed") => void;
@@ -14453,6 +15674,23 @@ describe("post-completion undo window", () => {
       .map((event) => event.extra);
   }
 
+  it("stops a pending Undo hold on the first incomplete rollback", async () => {
+    const run = heldRun();
+    await run.f.orchestrator.start(start);
+    run.hold.mockImplementationOnce(() => {
+      run.f.orchestrator.observeEditOutcome("run-1", {
+        kind: "refused",
+        reasonCode: "EDIT_ROLLBACK_INCOMPLETE",
+      });
+      return Promise.resolve({ ok: true, status: "held" });
+    });
+    run.finish("succeeded");
+    await settled(run, "failed");
+    expect(run.f.orchestrator.status().failureCode).toBe("edits-blocked");
+    expect(run.f.manager.stop).toHaveBeenCalledExactlyOnceWith("run-1", "failed");
+    expect(windowLines(run)).toEqual([]);
+  });
+
   it("holds a succeeded run's runtime instead of stopping it and opens the window", async () => {
     const run = heldRun();
     await run.f.orchestrator.start(start);
@@ -14489,6 +15727,11 @@ describe("post-completion undo window", () => {
       revision: revision + 1,
       terminalAt,
     });
+    // The undo moved the row's own time, so the snapshot names when the run itself settled.
+    const moved = run.f.rows.get("run-1");
+    if (moved === undefined || terminalAt === undefined) throw new Error("Missing settled row");
+    run.f.rows.set("run-1", { ...moved, updatedAt: "2099-01-01T00:00:00.000Z" });
+    expect(run.f.orchestrator.snapshot()).toMatchObject({ settledAt: terminalAt });
     // A second request at the revision the undo consumed reverts nothing.
     await expect(
       run.f.orchestrator.submitRevert("run-1", {
@@ -15087,6 +16330,259 @@ describe("coding runtime lifecycle races", () => {
     expect(JSON.parse(line)).toMatchObject({ level: "warn", errorKind: "internal" });
     expect(line).not.toContain("runtime revision must increase");
   });
+
+  it.each([
+    ["stop", "cancelled"],
+    ["takeover", "taken-over"],
+  ] as const)(
+    "recovers a failed final %s write after the turn has ended",
+    async (kind, terminal) => {
+      const log = captureActivityLog();
+      let failOnce = true;
+      const f = raceFixture(
+        (store) => ({
+          ...store,
+          transition: (runId, change) => {
+            if (failOnce && change.state === terminal) {
+              failOnce = false;
+              throw new RangeError(PRIVATE_FAILURE_TEXT);
+            }
+            return store.transition(runId, change);
+          },
+        }),
+        log.activityLog,
+      );
+      const turn = deferred<CodingRuntimeTaskOutcome>();
+      f.taskDispatcher.dispatch.mockResolvedValueOnce({ ok: true, completion: turn.promise });
+      await runningRace(f);
+      const finished = deferred<Awaited<ReturnType<CodingRuntimeManager["stop"]>>>();
+      f.manager[kind].mockReturnValueOnce(finished.promise);
+      const end = f.orchestrator[kind]("run-1", { requestId: "run-1" });
+      turn.resolve("cancelled");
+      await f.orchestrator.refreshHistory("run-1");
+      finished.resolve({ ok: true, status: "stopped" });
+      const recovery = successfulSnapshot(await end);
+      expect(recovery).toMatchObject({
+        state: "recovery-required",
+        failureCode: "recovery-required",
+      });
+      expectRecordedLifecycleFailure(f.diagnosticRecords, "settlement-failed", "RangeError");
+      const receipts = log.records.filter((event) => event.op === "coding-runtime.run.settled");
+      expect(receipts).toMatchObject([
+        {
+          correlationId: UNKNOWN_CORRELATION_ID,
+          errorKind: "internal",
+          extra: {
+            runId: "run-1",
+            revision: recovery.revision,
+            terminal: false,
+            state: "recovery-required",
+          },
+        },
+      ]);
+      expect(JSON.stringify(receipts)).not.toContain(PRIVATE_FAILURE_TEXT);
+      expect(await f.orchestrator.start(start)).toMatchObject({
+        ok: false,
+        slotHold: "recovery-unacknowledged",
+      });
+      expect(
+        (
+          await f.orchestrator.acknowledgeRecovery("run-1", {
+            requestId: "run-1",
+            acknowledged: true,
+          })
+        ).ok,
+      ).toBe(true);
+      expect((await f.orchestrator.start({ ...start, requestId: "request-replacement" })).ok).toBe(
+        true,
+      );
+      expect(f.manager[kind]).toHaveBeenCalledOnce();
+    },
+  );
+
+  it.each([
+    { committed: false, readFails: false },
+    { committed: true, readFails: false },
+    { committed: false, readFails: true },
+    { committed: true, readFails: true },
+  ])(
+    "can finish Stop after the stopping write fails with committed=$committed and readFails=$readFails",
+    async ({ committed, readFails }) => {
+      let failOnce = true;
+      let failRead = false;
+      const f = raceFixture((store) => ({
+        ...store,
+        get: (runId) => {
+          if (failRead) {
+            failRead = false;
+            throw new RangeError(PRIVATE_FAILURE_TEXT);
+          }
+          return store.get(runId);
+        },
+        transition: (runId, change) => {
+          if (failOnce && change.state === "stopping") {
+            failOnce = false;
+            if (committed) store.transition(runId, change);
+            failRead = readFails;
+            throw new RangeError(PRIVATE_FAILURE_TEXT);
+          }
+          return store.transition(runId, change);
+        },
+      }));
+      await runningRace(f);
+      const stop = { requestId: "run-1" };
+      let stopped = await f.orchestrator.stop("run-1", stop);
+      if (!committed && !readFails) {
+        expect(stopped.ok).toBe(false);
+        expect(f.orchestrator.status().state).toBe("running");
+        expect(f.manager.stop).not.toHaveBeenCalled();
+        stopped = await f.orchestrator.stop("run-1", stop);
+      }
+      expect(successfulSnapshot(stopped).state).toBe("cancelled");
+      expect(f.manager.stop).toHaveBeenCalledOnce();
+      expect(
+        f.eventHub.publish.mock.calls.filter(([event]) => event.state === "stopping"),
+      ).toHaveLength(1);
+      expect(
+        f.eventHub.publish.mock.calls.filter(([event]) => event.state === "cancelled"),
+      ).toHaveLength(1);
+
+      expect(f.orchestrator.workspaceSelectionBlock()).toBeUndefined();
+      const failures = f.diagnosticRecords.filter(
+        (record) => record.code === "stage=lifecycle:reason=settlement-failed",
+      );
+      expect(failures).toHaveLength(readFails ? 2 : 1);
+      for (const failure of failures)
+        expectRecordedLifecycleFailure([failure], "settlement-failed", "RangeError");
+    },
+  );
+
+  it("finishes an accepted Stop when the store becomes unreadable before its first write", async () => {
+    let readsBeforeFailure = Number.POSITIVE_INFINITY;
+    let readFailures = 2;
+    const f = raceFixture((store) => ({
+      ...store,
+      get: (runId) => {
+        if (readsBeforeFailure-- <= 0 && readFailures-- > 0)
+          throw new RangeError(PRIVATE_FAILURE_TEXT);
+        return store.get(runId);
+      },
+    }));
+    await runningRace(f);
+    readsBeforeFailure = 1;
+    const result = deferred<Awaited<ReturnType<CodingRuntimeManager["stop"]>>>();
+    f.manager.stop.mockReturnValueOnce(result.promise);
+    const stop = { requestId: "run-1" };
+    const accepted = f.orchestrator.stop("run-1", stop);
+    expect((await f.orchestrator.stop("run-1", stop)).ok).toBe(false);
+    expect((await f.orchestrator.takeover("run-1", stop)).ok).toBe(false);
+    result.resolve({ ok: true, status: "stopped" });
+    expect(successfulSnapshot(await accepted).state).toBe("cancelled");
+    expect(f.manager.stop).toHaveBeenCalledOnce();
+    expect(f.manager.takeover).not.toHaveBeenCalled();
+    expect(f.orchestrator.workspaceSelectionBlock()).toBeUndefined();
+  });
+
+  it("keeps a takeover's approval retired while the recovery write is blocked", async () => {
+    let locked = true;
+    const f = raceFixture((store) => ({
+      ...store,
+      transition: (runId, change) => {
+        if (locked && (change.state === "taken-over" || change.state === "recovery-required"))
+          throw new RangeError(PRIVATE_FAILURE_TEXT);
+        return store.transition(runId, change);
+      },
+    }));
+    await runningRace(f);
+    await f.orchestrator.ingest(RACE_PERMISSION);
+    const expectedRevision = f.orchestrator.status().revision;
+    const ended = await f.orchestrator.takeover("run-1", { requestId: "run-1" });
+    expect(ended.ok).toBe(false);
+    const decision = await f.orchestrator.decideApproval("run-1", {
+      requestId: "permission-1",
+      decision: "approved",
+      expectedRevision,
+    });
+    expect(decision.ok).toBe(false);
+    expect(f.approvalAuthority.issue).not.toHaveBeenCalled();
+    expect(f.permissionPort.resolve).not.toHaveBeenCalled();
+    const late = await f.orchestrator.ingest({
+      ...RACE_PERMISSION,
+      eventId: "permission-2",
+      permissionRequest: { ...RACE_PERMISSION.permissionRequest, requestId: "permission-2" },
+    });
+    expect(late.ok).toBe(false);
+    locked = false;
+    expect(f.orchestrator.status().state).toBe("recovery-required");
+    expect(f.manager.takeover).toHaveBeenCalledOnce();
+  });
+
+  it.each(["cancelled", "recovery-required"] as const)(
+    "keeps a committed %s settlement after losing the store reply",
+    async (state) => {
+      const log = captureActivityLog();
+      const f = raceFixture(
+        (store) => ({
+          ...store,
+          transition: (runId, change) => {
+            const saved = store.transition(runId, change);
+            if (change.state === state) throw new RangeError(PRIVATE_FAILURE_TEXT);
+            return saved;
+          },
+        }),
+        log.activityLog,
+      );
+      await runningRace(f);
+      if (state === "recovery-required")
+        f.manager.stop.mockRejectedValueOnce(new Error("stop unavailable"));
+      const stopped = await f.orchestrator.stop("run-1", { requestId: "run-1" });
+      expect(successfulSnapshot(stopped).state).toBe(state);
+      expect(f.orchestrator.status().state).toBe(state);
+      expect(f.manager.stop).toHaveBeenCalledOnce();
+      expect(f.eventHub.publish.mock.calls.filter(([event]) => event.state === state)).toHaveLength(
+        1,
+      );
+
+      expectRecordedLifecycleFailure(f.diagnosticRecords, "settlement-failed", "RangeError");
+      const receipts = log.records.filter((row) => row.op === "coding-runtime.run.settled");
+      expect(receipts).toMatchObject([{ extra: { runId: "run-1", state } }]);
+    },
+  );
+
+  it.each(["status", "run"] as const)(
+    "keeps a failed Stop reserved until %s can save recovery",
+    async (read) => {
+      using db = new DatabaseSync(":memory:");
+      runMigrations(db);
+      const snapshotStore = createCodingRuntimeSnapshotStore(db);
+      const sink = captureDiagnostics();
+      const f = fixtureFrom({ snapshotStore, diagnostics: sink.diagnostics });
+      await f.orchestrator.start(start);
+      db.exec(`CREATE TEMP TRIGGER fail_end BEFORE UPDATE OF state ON coding_runtime_snapshots
+      WHEN NEW.state IN ('cancelled', 'recovery-required') BEGIN SELECT RAISE(ABORT, 'database is locked'); END`);
+      const stop = { requestId: "run-1" };
+      expect((await f.orchestrator.stop("run-1", stop)).ok).toBe(false);
+      expect((await f.orchestrator.stop("run-1", stop)).ok).toBe(false);
+      expect((await f.orchestrator.start(start)).ok).toBe(false);
+      expect(f.orchestrator.status().state).toBe("stopping");
+      expect(snapshotStore.listRecentActive()).toMatchObject([
+        { runId: "run-1", state: "stopping" },
+      ]);
+      db.exec("DROP TRIGGER fail_end");
+      const recovered =
+        read === "status" ? f.orchestrator.status() : f.orchestrator.getSnapshot("run-1");
+      expect(recovered?.state).toBe("recovery-required");
+      expect(createCodingRuntimeSnapshotStore(db).get("run-1")?.state).toBe("recovery-required");
+      expect(f.manager.stop).toHaveBeenCalledOnce();
+      expect(f.manager.start).toHaveBeenCalledOnce();
+      expect(f.orchestrator.startHold()).toBe("recovery-unacknowledged");
+      expect(
+        (await f.orchestrator.acknowledgeRecovery("run-1", { ...stop, acknowledged: true })).ok,
+      ).toBe(true);
+      expect(f.orchestrator.workspaceSelectionBlock()).toBeUndefined();
+      expect(JSON.stringify(sink.records)).not.toContain("database is locked");
+    },
+  );
 
   it("logs a rejected settlement with its error class and moves the run to recovery-required", async () => {
     let failSucceededOnce = true;

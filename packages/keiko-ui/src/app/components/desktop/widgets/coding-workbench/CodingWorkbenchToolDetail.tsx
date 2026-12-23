@@ -59,7 +59,11 @@ export function ToolFailureLabel({
           {t("codingWorkbench.activity.failedTimes", { count: repeated })}
         </span>
       ) : null}
-      <span className={styles.cmpToolFailureOrigin} data-origin={origin}>
+      <span
+        className={styles.cmpToolFailureOrigin}
+        data-origin={origin}
+        data-held-up={heldUpByLeftover(tool)}
+      >
         <span className={styles.cmpToolFailureIcon} aria-hidden="true" />
         {t(`codingWorkbench.activity.failureOrigin.${failureOriginLabel(tool, origin)}`)}
       </span>
@@ -135,23 +139,105 @@ export function ToolFailureExplanation({
         {failureLead(tool, origin, t)}
         {causeText === undefined ? null : ` ${causeText}`}
       </p>
-      {origin === "keiko-refused" || origin === "cancelled" ? null : (
+      {tool.presentation?.refusalReason !== undefined ||
+      origin === "keiko-refused" ||
+      origin === "cancelled" ? null : (
         <p className={styles.cmpToolHint}>{t("codingWorkbench.activity.failure.agentRetries")}</p>
       )}
     </div>
   );
 }
 
-// The first sentence of a failed row. An edit the runtime refused because the file is not UTF-8 text
-// says so in its own words (#4546); a command that exited names its exit code.
+/**
+ * The temporary file of an earlier edit that holds this read or edit up. The server names it only when
+ * Keiko itself refused the step; a file another program has open is the tool's error instead.
+ */
+function leftoverFile(tool: CodingSafeActivityTool): string | undefined {
+  const facts = tool.presentation;
+  if (facts?.failureOrigin !== "keiko-refused") return undefined;
+  const heldUp =
+    facts.refusalReason === undefined || facts.refusalReason === "EDIT_WRITE_NOT_APPLIED";
+  return heldUp ? facts.affectedRelativePath : undefined;
+}
+
+/** Marks a refused step the person can free now; absent on every other row. */
+export function heldUpByLeftover(tool: CodingSafeActivityTool): true | undefined {
+  return leftoverFile(tool) === undefined ? undefined : true;
+}
+
+/** The person's own content that an edit could neither publish nor put back; Keiko kept it aside. */
+function retainedOriginal(tool: CodingSafeActivityTool): string | undefined {
+  const facts = tool.presentation;
+  return facts?.refusalReason === "EDIT_ROLLBACK_INCOMPLETE"
+    ? facts.affectedRelativePath
+    : undefined;
+}
+
+/** The outcome sentence already names this row's file, so no second line repeats it. */
+export function namesItsFile(tool: CodingSafeActivityTool): boolean {
+  return (leftoverFile(tool) ?? retainedOriginal(tool)) !== undefined;
+}
+
+// A bare name is a file at the top level, or one whose folder the server does not show.
+function filePlace(
+  key: "leftover" | "retained",
+  path: string,
+  t: CodingWorkbenchTranslate,
+): string {
+  const cut = path.lastIndexOf("/");
+  const name = path.slice(cut + 1);
+  return cut === -1
+    ? t(`codingWorkbench.activity.${key}.inProject`, { name })
+    : t(`codingWorkbench.activity.${key}.inFolder`, { name, folder: path.slice(0, cut) });
+}
+
+function namedFileLead(
+  tool: CodingSafeActivityTool,
+  t: CodingWorkbenchTranslate,
+): string | undefined {
+  const original = retainedOriginal(tool);
+  if (original !== undefined) return filePlace("retained", original, t);
+  const path = leftoverFile(tool);
+  if (path === undefined) return undefined;
+  const step = tool.presentation?.refusalReason === undefined ? "read" : "edit";
+  return [
+    t(`codingWorkbench.activity.leftover.${step}`),
+    filePlace("leftover", path, t),
+    t("codingWorkbench.activity.leftover.next"),
+  ].join(" ");
+}
+
+// Use the most specific closed fact first, including the read that an edit depended on.
+function editFailureLead(
+  facts: NonNullable<CodingSafeActivityTool["presentation"]>,
+  t: CodingWorkbenchTranslate,
+): string | undefined {
+  if (facts.refusalReason === undefined) return undefined;
+  if (facts.editReadReason !== undefined)
+    return t(`codingWorkbench.activity.editRead.${facts.editReadReason}`);
+  if (facts.editPrepareCause !== undefined)
+    return t(`codingWorkbench.activity.editPrepare.${facts.editPrepareCause}`);
+  // `namedFileLead` answered for a leftover already, so a path here is a file another program holds.
+  if (facts.affectedRelativePath !== undefined) {
+    if (facts.refusalReason === "EDIT_WRITE_NOT_APPLIED")
+      return t("codingWorkbench.activity.editOpenFile");
+    if (facts.refusalReason === "EDIT_WRITE_ROLLED_BACK")
+      return t("codingWorkbench.activity.editOpenFileRestored");
+  }
+  if (facts.refusalReason === "FILE_NOT_UTF8")
+    return t("codingWorkbench.activity.editRefusalNotUtf8");
+  return t(`codingWorkbench.activity.editRefusal.${facts.refusalReason}`);
+}
+
 function failureLead(
   tool: CodingSafeActivityTool,
   origin: CodingSafeActivityToolFailureOrigin,
   t: CodingWorkbenchTranslate,
 ): string {
-  if (tool.presentation?.refusalReason === "FILE_NOT_UTF8") {
-    return t("codingWorkbench.activity.editRefusalNotUtf8");
-  }
+  const named = namedFileLead(tool, t);
+  if (named !== undefined) return named;
+  const edit = tool.presentation === undefined ? undefined : editFailureLead(tool.presentation, t);
+  if (edit !== undefined) return edit;
   if (origin === "keiko-refused" && tool.presentation?.refusalCause !== undefined) {
     return t("codingWorkbench.activity.failure.not-run");
   }

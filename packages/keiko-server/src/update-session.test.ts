@@ -1,6 +1,6 @@
 import { mkdtemp, readFile, readdir, rm, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { CommandCancelledError, runCommand, type CommandResult } from "@oscharko-dev/keiko-tools";
 import { nodeSpawnFn } from "@oscharko-dev/keiko-tools/internal/exec";
@@ -339,7 +339,7 @@ describe("UpdateSessionManager", () => {
     const manager = createTestUpdateSessionManager({
       detector: () => supportedMode("npm"),
       processEnv: {
-        NPM_CONFIG_USERCONFIG: "/corp/home/.npmrc",
+        NPM_CONFIG_USERCONFIG: resolve("corp/home/.npmrc"),
         npm_config_registry: "https://nexus.example.test/repository/npm-group/",
       },
       egress: () => ({
@@ -357,13 +357,186 @@ describe("UpdateSessionManager", () => {
     await waitForPhase(manager, "restart-required");
 
     expect(deps[0]?.policy.pinnedEnv).toMatchObject({
-      npm_config_userconfig: "/corp/home/.npmrc",
+      npm_config_userconfig: resolve("corp/home/.npmrc"),
       npm_config_registry: "https://nexus.example.test/repository/npm-group/",
       npm_config_https_proxy: "http://proxy.example.test:3128",
       npm_config_noproxy: "nexus.example.test",
       NODE_EXTRA_CA_CERTS: "/etc/corp/ca.pem",
       NODE_USE_SYSTEM_CA: "1",
     });
+  });
+
+  it.each([
+    {
+      packageRoot: "/Users/alice/My Tools/lib/node_modules/@oscharko-dev/keiko",
+      prefix: "/Users/alice/My Tools",
+    },
+    {
+      packageRoot: String.raw`C:\Users\Alice\AppData\Roaming\npm\node_modules\@oscharko-dev\keiko`,
+      prefix: String.raw`C:\Users\Alice\AppData\Roaming\npm`,
+    },
+    {
+      packageRoot: String.raw`\\profiles\staff\p\Roaming\npm\node_modules\@oscharko-dev\keiko`,
+      prefix: String.raw`\\profiles\staff\p\Roaming\npm`,
+    },
+  ])("pins npm to the reviewed global installation at $prefix", async ({ packageRoot, prefix }) => {
+    const prefixes: (string | undefined)[] = [];
+    const manager = createTestUpdateSessionManager({
+      detector: () =>
+        detectUpdateInstallMode(
+          facts({ packageRoot }),
+          {},
+          {
+            existsSync: () => false,
+            readFileSync: () => "",
+            realpathSync: (file) => file,
+            lstatSync: () => ({ isSymbolicLink: (): boolean => false }),
+          },
+        ),
+      processEnv: {
+        NPM_CONFIG_USERCONFIG: resolve("cfg/user/npmrc"),
+        NPM_CONFIG_PREFIX: resolve("different/installation"),
+      },
+      runCommandImpl: (_input, runDeps) => {
+        prefixes.push(runDeps.policy.pinnedEnv?.npm_config_prefix);
+        return Promise.resolve(commandResult());
+      },
+    });
+
+    manager.start(claim("0.2.12"));
+    await waitForPhase(manager, "restart-required");
+
+    expect(prefixes).toEqual([prefix]);
+  });
+
+  it("refuses an npm update without an exact global target even from a custom detector", async () => {
+    const events: SecurityLogEvent[] = [];
+    const lock = new MemoryUpdateSessionLock();
+    const runCommandImpl = vi.fn(() => Promise.resolve(commandResult()));
+    const manager = createTestUpdateSessionManager({
+      detector: () => ({ ...supportedMode("npm"), installRoot: "/different/installation" }),
+      activityLog: { write: (event): void => void events.push(event) },
+      lock,
+      runCommandImpl,
+    });
+
+    manager.start(claim("0.2.12"));
+    await waitForPhase(manager, "failed");
+
+    expect(runCommandImpl).not.toHaveBeenCalled();
+    expect(lock.isLocked()).toBe(false);
+    expect(events.at(-1)).toMatchObject({
+      op: "update.session.lifecycle",
+      extra: { phase: "failed", failureReason: "unsupported-install-mode" },
+    });
+    expect(JSON.stringify(events)).not.toContain("/different/installation");
+  });
+
+  it.each([
+    { env: { NPM_CONFIG_GLOBALCONFIG: "cfg/admin/npmrc" }, globalPath: "cfg/admin/npmrc" },
+    { env: { NPM_CONFIG_PREFIX: "cfg/tools" }, globalPath: "cfg/tools/etc/npmrc" },
+  ])("refuses a checkout-relative update source before spawn ($globalPath)", async ({ env }) => {
+    const runCommandImpl = vi.fn(() => Promise.resolve(commandResult()));
+    const manager = createTestUpdateSessionManager({
+      detector: () => supportedMode("npm"),
+      processEnv: env,
+      runCommandImpl,
+    });
+    manager.start(claim("0.2.12"));
+    await waitForPhase(manager, "failed");
+    expect(runCommandImpl).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { env: { NPM_CONFIG_GLOBALCONFIG: resolve("cfg/admin/npmrc") }, globalPath: "cfg/admin/npmrc" },
+    { env: { NPM_CONFIG_PREFIX: resolve("cfg/tools") }, globalPath: "cfg/tools/etc/npmrc" },
+  ])(
+    "keeps absolute npm configuration anchored across the private spawn ($globalPath)",
+    async ({ env, globalPath }) => {
+      const spawned: { cwd?: string; user?: string; global?: string } = {};
+      const manager = createTestUpdateSessionManager({
+        detector: () => supportedMode("npm"),
+        processEnv: { NPM_CONFIG_USERCONFIG: resolve("cfg/user/npmrc"), ...env },
+        runCommandImpl: (input, runDeps) =>
+          runCommand(input, {
+            ...runDeps,
+            resolveExecutable: () => process.execPath,
+            spawn: (_command, _args, options) => {
+              spawned.cwd = options.cwd;
+              spawned.user = options.env.npm_config_userconfig ?? "";
+              spawned.global = options.env.npm_config_globalconfig ?? "";
+              return nodeSpawnFn(process.execPath, ["-e", ""], options);
+            },
+          }),
+      });
+
+      manager.start(claim("0.2.12"));
+      await waitForPhase(manager, "restart-required");
+
+      expect(spawned.cwd).not.toBe(process.cwd());
+      expect(spawned.user).toBe(resolve("cfg/user/npmrc"));
+      expect(spawned.global).toBe(resolve(globalPath));
+    },
+  );
+
+  it("rechecks credentials before installing an already issued candidate", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "keiko-update-auth-"));
+    const env = {
+      NPM_CONFIG_GLOBALCONFIG: join(dir, "global"),
+      NPM_CONFIG_USERCONFIG: join(dir, "user"),
+      NPM_TOKEN: ["gateway", "fixture", "0123456789"].join("-"),
+    };
+    const events: SecurityLogEvent[] = [];
+    const lock = new MemoryUpdateSessionLock();
+    const runCommandImpl = vi.fn(() => Promise.resolve(commandResult()));
+    const manager = createTestUpdateSessionManager({
+      detector: () => supportedMode("npm"),
+      processEnv: env,
+      activityLog: { write: (event): void => void events.push(event) },
+      lock,
+      runCommandImpl,
+    });
+    try {
+      await writeFile(
+        env.NPM_CONFIG_USERCONFIG,
+        [
+          "registry=https://registry.example.test/team/",
+          "//registry.example.test/team/:_authToken=${NPM_TOKEN}",
+          "//unrelated.example.test/:_authToken=${NPM_TOKEN}",
+        ].join("\n"),
+      );
+      manager.start(claim("0.2.12"));
+      await waitForPhase(manager, "failed");
+      expect(runCommandImpl).not.toHaveBeenCalled();
+      expect(lock.isLocked()).toBe(false);
+      expect(manager.getStatus().lastSession?.message).toContain("terminal");
+      expect(events.at(-1)).toMatchObject({
+        op: "update.session.lifecycle",
+        extra: { phase: "failed", failureReason: "command-denied" },
+      });
+      expect(JSON.stringify({ events, status: manager.getStatus() })).not.toContain(env.NPM_TOKEN);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("denies an update with an unstable npm configuration before spawn", async () => {
+    const runCommandImpl = vi.fn(() => Promise.resolve(commandResult()));
+    const events: SecurityLogEvent[] = [];
+    const manager = createTestUpdateSessionManager({
+      detector: () => supportedMode("npm"),
+      processEnv: { NPM_CONFIG_USERCONFIG: "/private/${HOME}/npmrc" },
+      activityLog: { write: (event): void => void events.push(event) },
+      runCommandImpl,
+    });
+    manager.start(claim("0.2.12"));
+    await waitForPhase(manager, "failed");
+    expect(runCommandImpl).not.toHaveBeenCalled();
+    expect(events.at(-1)).toMatchObject({
+      op: "update.session.lifecycle",
+      extra: { phase: "failed", failureReason: "command-denied" },
+    });
+    expect(JSON.stringify(events)).not.toContain("/private/");
   });
 
   // #4877 lab: the installation's own folder lies below `node_modules`, which the real command

@@ -22,6 +22,7 @@ import {
   REQUIRED_OPAQUE_ID_FIELD,
 } from "./activity-log-field-shapes.js";
 import { gatewaySpendRejectionReason } from "./gateway-spend-budget.js";
+import { windowsWorkbenchShellEnabled } from "./coding-runtime/opencodeAgents.js";
 import { CodingRuntimeLaunchRejectedError } from "./coding-runtime/launchFailure.js";
 import { MAX_RUNTIME_MAX_DURATION_MINUTES } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime";
 import { runtimeMaxDurationMs } from "./coding-runtime/productionRuntimeWorkspaceAuthority.js";
@@ -41,10 +42,12 @@ import {
   TimeoutError,
   TransportError,
 } from "@oscharko-dev/keiko-security/errors/gateway";
+import { countModelStream } from "./chat-model-progress.js";
 import { createHash, randomUUID } from "node:crypto";
 import {
   findConfiguredCapability,
   resolveCodingSafeSidecarGatewayProfile,
+  toolCallingConfigurationFingerprint,
   ProviderResponseInvalidError,
   ReasoningHistoryUnavailableError,
   ResponseRedactionError,
@@ -59,6 +62,7 @@ import {
   type NormalizedToolCall,
   type NormalizedResponse,
   type ToolDefinition,
+  type ToolCallingVerification,
 } from "@oscharko-dev/keiko-model-gateway";
 import type { ModelTokenAccounting } from "@oscharko-dev/keiko-model-gateway/internal/prompt-token-accounting";
 import { gatewayRouteDeadlineMs } from "./gateway-route-deadline.js";
@@ -103,6 +107,8 @@ import {
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import {
   MODEL_REASONING_EFFORTS,
+  codingWorkbenchModelEligibility,
+  isToolCallingVerificationFresh,
   validateGatewaySamplingParameters,
   type GatewayEmptyAnswerEvidence,
   type GatewayOutputRepairOutcome,
@@ -128,7 +134,10 @@ import {
   type OpenCodeToolProfile,
   type OpenCodeGatewayHandlerCoverage,
 } from "./coding-runtime/opencodeToolSchemas.js";
-import { isGatewayMappedMcpToolName } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-bridge";
+import {
+  isGatewayMappedMcpToolName,
+  isGatewayMappedWindowsShell,
+} from "@oscharko-dev/keiko-contracts/runtime/governed-tool-bridge";
 import { isAdmittedOpenCodeNativeToolContract } from "./coding-runtime/opencodeNativeTools.js";
 import {
   pauseEndedSettled,
@@ -1233,6 +1242,18 @@ export interface OpenCodeGatewayReadinessRegistry {
   /** Captured from the server's launch geometry, including an explicitly ordinary route. */
   readonly bindContinuationRoute: (runId: string, digest: string | undefined) => void;
   readonly matchesContinuationRoute: (runId: string, digest: string | undefined) => boolean;
+  /** Only a deployment eligible at launch can renew its tool proof for an admitted run. */
+  readonly matchesToolRecheck?: (
+    runId: string,
+    modelId: string,
+    holder: RuntimeGatewayConfig,
+    admittedAtMs: number,
+  ) => boolean;
+  /** Server-selected at launch. A bound run can omit shell on read-only turns. */
+  readonly bindWindowsShell?: (runId: string) => void;
+  readonly windowsShellBound?: (runId: string) => boolean;
+  /** The startup challenge always uses Build, even for an initial Plan task. */
+  readonly windowsShellRequired?: (runId: string) => boolean;
   readonly bindMappedMcpTools?: (
     runId: string,
     serverAliases: readonly (readonly string[])[],
@@ -1266,6 +1287,8 @@ function pendingChallengeWait(
   armed: Set<string>,
   waiters: Map<string, (result: boolean) => void>,
 ): Promise<boolean> {
+  waiters.get(runId)?.(false);
+  armed.add(runId);
   return new Promise((resolve) => {
     const settle = (result: boolean): void => {
       signal.removeEventListener("abort", abort);
@@ -1281,26 +1304,85 @@ function pendingChallengeWait(
   });
 }
 
-function continuationRouteBinding(): {
+interface LaunchToolProofs {
+  readonly generation: number;
+  readonly proofs: ReadonlyMap<string, ToolCallingVerification>;
+}
+
+// The runtime and its native agents can use different models. Keep only the eligible deployments'
+// content-free proofs alongside the run's route. A credential change advances the holder generation.
+function launchToolProofs(holder: RuntimeGatewayConfig | undefined): LaunchToolProofs | undefined {
+  const config = holder?.current();
+  if (holder === undefined || config === undefined) return undefined;
+  const proofs = new Map<string, ToolCallingVerification>();
+  const nowMs = Date.now();
+  for (const provider of config.providers) {
+    const model = findConfiguredCapability(config, provider.modelId);
+    if (model === undefined || codingWorkbenchModelEligibility(model, { nowMs }) !== "eligible")
+      continue;
+    const proof = model.toolCallingVerification;
+    if (proof?.configurationFingerprint === toolCallingConfigurationFingerprint(provider))
+      proofs.set(provider.modelId, { ...proof });
+  }
+  return { generation: holder.generation(), proofs };
+}
+
+function matchesToolRecheck(
+  launch: LaunchToolProofs,
+  holder: RuntimeGatewayConfig,
+  modelId: string,
+  admittedAtMs: number,
+): boolean {
+  if (launch.generation !== holder.generation()) return false;
+  const original = launch.proofs.get(modelId);
+  const config = holder.current();
+  if (config === undefined || original === undefined) return false;
+  const provider = config.providers.find((item) => item.modelId === modelId);
+  const current = findConfiguredCapability(config, modelId)?.toolCallingVerification;
+  return (
+    provider !== undefined &&
+    isToolCallingVerificationFresh(original, { nowMs: admittedAtMs }) &&
+    current?.configurationFingerprint === original.configurationFingerprint &&
+    current.configurationFingerprint === toolCallingConfigurationFingerprint(provider) &&
+    Date.parse(current.checkedAt) > admittedAtMs
+  );
+}
+
+function continuationRouteBinding(holder: RuntimeGatewayConfig | undefined): {
   readonly methods: Pick<
     OpenCodeGatewayReadinessRegistry,
-    "bindContinuationRoute" | "matchesContinuationRoute"
+    "bindContinuationRoute" | "matchesContinuationRoute" | "matchesToolRecheck"
   >;
   readonly clear: (runId: string) => void;
 } {
-  const continuationRoutes = new Map<string, string | undefined>();
+  const continuationRoutes = new Map<
+    string,
+    {
+      readonly digest: string | undefined;
+      readonly tools: LaunchToolProofs | undefined;
+    }
+  >();
   return {
     methods: {
       bindContinuationRoute: (runId, digest): void => {
         if (
           (digest !== undefined && !/^[a-f0-9]{64}$/u.test(digest)) ||
-          (continuationRoutes.has(runId) && continuationRoutes.get(runId) !== digest)
+          (continuationRoutes.has(runId) && continuationRoutes.get(runId)?.digest !== digest)
         )
           throw new TypeError("Native model continuation route cannot be rebound.");
-        continuationRoutes.set(runId, digest);
+        if (!continuationRoutes.has(runId))
+          continuationRoutes.set(runId, { digest, tools: launchToolProofs(holder) });
       },
       matchesContinuationRoute: (runId, digest): boolean =>
-        continuationRoutes.get(runId) === digest,
+        continuationRoutes.get(runId)?.digest === digest,
+      matchesToolRecheck: (runId, modelId, current, admittedAtMs): boolean => {
+        const tools = continuationRoutes.get(runId)?.tools;
+        return (
+          current === holder &&
+          tools !== undefined &&
+          matchesToolRecheck(tools, current, modelId, admittedAtMs)
+        );
+      },
     },
     clear: (runId): void => {
       continuationRoutes.delete(runId);
@@ -1372,31 +1454,50 @@ function mappedMcpBinding(
 function gatewayRunBindings(
   profile: OpenCodeToolProfile,
   isChallengeArmed: (runId: string) => boolean,
+  holder: RuntimeGatewayConfig | undefined,
 ): {
   readonly methods: ReturnType<typeof continuationRouteBinding>["methods"] &
-    ReturnType<typeof mappedMcpBinding>["methods"];
+    ReturnType<typeof mappedMcpBinding>["methods"] &
+    Pick<
+      OpenCodeGatewayReadinessRegistry,
+      "bindWindowsShell" | "windowsShellBound" | "windowsShellRequired"
+    >;
   readonly clear: (runId: string) => void;
 } {
-  const routes = continuationRouteBinding();
+  const routes = continuationRouteBinding(holder);
   const mcp = mappedMcpBinding(profile, isChallengeArmed);
+  const shell = new Set<string>();
+  const bindWindowsShell = (runId: string): void => {
+    if (profile !== "direct" || runId.trim().length === 0 || shell.has(runId))
+      throw new TypeError("Invalid Windows shell run binding.");
+    shell.add(runId);
+  };
   return {
-    methods: { ...routes.methods, ...mcp.methods },
+    methods: {
+      ...routes.methods,
+      ...mcp.methods,
+      ...(windowsWorkbenchShellEnabled() ? { bindWindowsShell } : {}),
+      windowsShellBound: (runId): boolean => shell.has(runId),
+      windowsShellRequired: (runId): boolean => shell.has(runId) && isChallengeArmed(runId),
+    },
     clear: (runId): void => {
       routes.clear(runId);
       mcp.clear(runId);
+      shell.delete(runId);
     },
   };
 }
 
 export function createOpenCodeGatewayReadinessRegistry(
   toolProfile: OpenCodeToolProfile = "direct",
+  holder?: RuntimeGatewayConfig,
 ): OpenCodeGatewayReadinessRegistry {
   openCodeVisibleToolNames(toolProfile);
   const observed = new Set<string>();
   const armed = new Set<string>();
   const adoptionGapDiagnosed = new Set<string>();
   const waiters = new Map<string, (result: boolean) => void>();
-  const bindings = gatewayRunBindings(toolProfile, (runId) => armed.has(runId));
+  const bindings = gatewayRunBindings(toolProfile, (runId) => armed.has(runId), holder);
   const verifyObserved = (runId: string): void => {
     observed.add(runId);
     waiters.get(runId)?.(true);
@@ -1414,8 +1515,6 @@ export function createOpenCodeGatewayReadinessRegistry(
     waitForObservedRequest: (runId, signal): Promise<boolean> => {
       if (observed.has(runId)) return Promise.resolve(true);
       if (signal.aborted) return Promise.resolve(false);
-      waiters.get(runId)?.(false);
-      armed.add(runId);
       return pendingChallengeWait(runId, signal, armed, waiters);
     },
     refuseChallenge: (runId): void => {
@@ -1474,7 +1573,7 @@ export type CodingSidecarGatewayChatFactory = (
 export type CodingSidecarGatewayChatStreamFactory = (
   config: GatewayConfig,
   modelId: string,
-) => (request: GatewayRequest) => AsyncIterable<GatewayStreamChunk>;
+) => (request: GatewayCallRequest) => AsyncIterable<GatewayStreamChunk>;
 
 /** Local until UiHandlerDeps owns this port (Issue #2256). */
 export interface CodingSidecarGatewayCancellationRegistry {
@@ -1981,10 +2080,30 @@ function isMatchingModelAlias(
  * `runtimeGatewayAdmissionResponse` already applies to the incoming sidecar request below, so the
  * advertisement and the admission gate are provably the same source (ADR-0175 D1/D4).
  */
-/** The per-request facts the tool-catalog advertisement is minted from. */
-interface GatewayToolCatalogOffer {
+interface GatewayToolBinding {
   readonly toolProfile: OpenCodeToolProfile;
   readonly mappedMcpTools?: ReadonlySet<string> | undefined;
+  readonly windowsShell?: boolean | undefined;
+  readonly requireShell?: boolean | undefined;
+}
+
+function gatewayToolBinding(
+  registry: OpenCodeGatewayReadinessRegistry | undefined,
+  authentication: AuthenticatedGatewayRequest,
+): GatewayToolBinding {
+  const toolProfile = registry?.toolProfile ?? "direct";
+  if (!registry || !authentication.runtimeAuthenticated || toolProfile !== "direct")
+    return { toolProfile };
+  return {
+    toolProfile,
+    mappedMcpTools: registry.mappedMcpTools?.(authentication.runId),
+    windowsShell: registry.windowsShellBound?.(authentication.runId),
+    requireShell: registry.windowsShellRequired?.(authentication.runId),
+  };
+}
+
+/** The per-request facts the tool-catalog advertisement is minted from. */
+interface GatewayToolCatalogOffer extends GatewayToolBinding {
   readonly coverage: OpenCodeGatewayHandlerCoverage | undefined;
   readonly offerLifetimeMs: number;
 }
@@ -1993,7 +2112,7 @@ function toolCatalogFor(
   tools: readonly ToolDefinition[] | undefined,
   offer: GatewayToolCatalogOffer,
 ): GatewayCallRequest["toolCatalog"] {
-  if (!isExactManagedToolSet(tools, offer.toolProfile, offer.mappedMcpTools)) return undefined;
+  if (!isExactManagedToolSet(tools, offer)) return undefined;
   // The native profile (#3897) forwards OpenCode's own admitted definitions as data; the mapped
   // profiles advertise the Keiko catalog projection.
   if (offer.toolProfile === "native" && tools !== undefined) {
@@ -2006,13 +2125,25 @@ function toolCatalogFor(
     offer.offerLifetimeMs,
     offer.toolProfile,
   );
-  const { mcp } = mappedMcpToolSplit(tools, offer.toolProfile, offer.mappedMcpTools);
-  return mcp.length === 0
-    ? mapped
-    : {
-        ...mapped,
-        runtimeMcpTools: createOpenCodeNativeToolAdvertisement(mcp, now, offer.offerLifetimeMs),
-      };
+  const { mcp, shell } = mappedToolSplit(tools, offer);
+  if (mcp.length === 0 && shell.length === 0) return mapped;
+  return {
+    ...mapped,
+    ...(mcp.length === 0
+      ? {}
+      : {
+          runtimeMcpTools: createOpenCodeNativeToolAdvertisement(mcp, now, offer.offerLifetimeMs),
+        }),
+    ...(shell.length === 0
+      ? {}
+      : {
+          runtimeWindowsShell: createOpenCodeNativeToolAdvertisement(
+            shell,
+            now,
+            offer.offerLifetimeMs,
+          ),
+        }),
+  };
 }
 
 function toolRequestFields(
@@ -3463,29 +3594,43 @@ function bearerCapability(ctx: RouteContext): string | undefined {
   return capability.length > 0 ? capability : undefined;
 }
 
-function mappedMcpToolSplit(
+function mappedToolSplit(
   tools: readonly ToolDefinition[] | undefined,
-  profile: OpenCodeToolProfile,
-  names: ReadonlySet<string> | undefined,
+  binding: GatewayToolBinding,
 ): {
   readonly managed: readonly ToolDefinition[] | undefined;
   readonly mcp: readonly ToolDefinition[];
+  readonly shell: readonly ToolDefinition[];
 } {
-  if (tools === undefined || profile !== "direct" || names === undefined)
-    return { managed: tools, mcp: [] };
-  return {
-    managed: tools.filter(({ name }) => !names.has(name)),
-    mcp: tools.filter(({ name }) => names.has(name)),
-  };
+  const { toolProfile, mappedMcpTools, windowsShell } = binding;
+  if (
+    tools === undefined ||
+    toolProfile !== "direct" ||
+    (mappedMcpTools === undefined && windowsShell !== true)
+  )
+    return { managed: tools, mcp: [], shell: [] };
+  const managed: ToolDefinition[] = [];
+  const mcp: ToolDefinition[] = [];
+  const shell: ToolDefinition[] = [];
+  for (const tool of tools) {
+    if (windowsShell === true && tool.name === "shell") shell.push(tool);
+    else if (mappedMcpTools?.has(tool.name) === true) mcp.push(tool);
+    else managed.push(tool);
+  }
+  return { managed, mcp, shell };
 }
 
 function gatewayToolContractStatus(
   tools: readonly ToolDefinition[] | undefined,
-  profile: OpenCodeToolProfile = "direct",
-  names?: ReadonlySet<string>,
+  binding: GatewayToolBinding,
 ): "exact" | "managed-invalid" | "mapped-mcp-invalid" {
-  const { managed, mcp } = mappedMcpToolSplit(tools, profile, names);
-  if (!hasExactOpenCodeVisibleToolContract(managed, profile)) return "managed-invalid";
+  const { managed, mcp, shell } = mappedToolSplit(tools, binding);
+  if (!hasExactOpenCodeVisibleToolContract(managed, binding.toolProfile)) return "managed-invalid";
+  if (
+    (binding.requireShell === true || shell.length > 0) &&
+    (!isGatewayMappedWindowsShell(shell) || !isAdmittedOpenCodeNativeToolContract(shell))
+  )
+    return "managed-invalid";
   return mcp.length === 0 || isAdmittedOpenCodeNativeToolContract(mcp)
     ? "exact"
     : "mapped-mcp-invalid";
@@ -3493,10 +3638,9 @@ function gatewayToolContractStatus(
 
 function isExactManagedToolSet(
   tools: readonly ToolDefinition[] | undefined,
-  profile?: OpenCodeToolProfile,
-  names?: ReadonlySet<string>,
+  binding: GatewayToolBinding,
 ): boolean {
-  return gatewayToolContractStatus(tools, profile, names) === "exact";
+  return gatewayToolContractStatus(tools, binding) === "exact";
 }
 
 function isAdmittedManagedToolSet(
@@ -3543,10 +3687,14 @@ function toolNameSetDigest(names: readonly string[]): string {
 
 function toolContractMismatch(
   tools: readonly ToolDefinition[] | undefined,
-  profile: OpenCodeToolProfile,
+  binding: GatewayToolBinding,
 ): GatewayRejectionEvidence {
-  const expected = new Set<string>(openCodeVisibleToolNames(profile));
+  const expected = new Set<string>(openCodeVisibleToolNames(binding.toolProfile));
   const received = new Set(tools?.map((tool) => tool.name) ?? []);
+  // A selected server can expose a subset of its aliases. Count only those it offered.
+  const { mcp, shell } = mappedToolSplit(tools, binding);
+  for (const tool of mcp) expected.add(tool.name);
+  if (binding.requireShell === true || shell.length > 0) expected.add("shell");
   const unexpected = [...received].filter((name) => !expected.has(name));
   const missing = [...expected].filter((name) => !received.has(name));
   return {
@@ -3563,6 +3711,7 @@ function refuseGatewayToolContract(
   deps: UiHandlerDeps,
   runId: string,
   parsed: CodingSidecarGatewayChatCompletionRequest,
+  binding: GatewayToolBinding,
 ): RouteResult {
   const { tools } = parsed;
   const { code, reason } = toolContractRejectionReason(tools);
@@ -3577,13 +3726,7 @@ function refuseGatewayToolContract(
     code,
   });
   const answer = forbiddenGatewayRequest();
-  logGatewayRejection(
-    ctx,
-    runId,
-    answer.status,
-    reason,
-    toolContractMismatch(tools, gatewayReadinessRegistry(deps)?.toolProfile ?? "direct"),
-  );
+  logGatewayRejection(ctx, runId, answer.status, reason, toolContractMismatch(tools, binding));
   refuseReadinessChallenge(deps, runId, parsed);
   reportGatewayTurnRejection(ctx, deps, runId, answer);
   return answer;
@@ -3717,17 +3860,32 @@ function authenticateGatewayRequest(
   };
 }
 
-// The profile an authenticated request is served under: its run's model, with the tool-calling proof
-// judged as of the run's admission (F73).
+// An admitted run keeps its proof through ordinary aging (F73). A successful recheck replaces
+// the sole catalog entry with a timestamp after admission. Only for that same bound deployment
+// may the complete profile be checked again against the real clock.
 function resolveAuthenticatedGatewayProfile(
   deps: UiHandlerDeps,
   authentication: AuthenticatedGatewayRequest,
+  modelId: string | undefined,
 ): ResolvedGatewayProfile {
-  return resolveGatewayProfile(
-    deps,
-    gatewayProfileModelIdForAuthentication(authentication),
-    authentication.admittedAtMs,
-  );
+  const { admittedAtMs, runId } = authentication;
+  const profile = resolveGatewayProfile(deps, modelId, admittedAtMs);
+  if (
+    !authentication.runtimeAuthenticated ||
+    admittedAtMs === undefined ||
+    modelId === undefined ||
+    profile.result.status !== "unavailable" ||
+    profile.result.reason !== "tool-calling-unverified" ||
+    deps.gatewayConfig === undefined ||
+    !gatewayReadinessRegistry(deps)?.matchesToolRecheck?.(
+      runId,
+      modelId,
+      deps.gatewayConfig,
+      admittedAtMs,
+    )
+  )
+    return profile;
+  return resolveGatewayProfile(deps, modelId);
 }
 
 function gatewayProfileModelIdForAuthentication(
@@ -4016,8 +4174,8 @@ function gatewayRequestCancellation(
 }
 
 interface GatewayChatDelivery {
-  readonly toolProfile: OpenCodeToolProfile;
-  readonly mappedMcpTools?: ReadonlySet<string> | undefined;
+  readonly toolBinding: GatewayToolBinding;
+  readonly reportRunProgress: boolean;
   readonly modelAlias: string;
   readonly maxOutputTokens: number;
   readonly upstreamStreamingSupported: boolean;
@@ -4044,6 +4202,7 @@ interface GatewayChatDispatchContext {
   readonly deps: UiHandlerDeps;
   readonly binding: PinnedGatewayBinding;
   readonly modelAlias: string;
+  readonly reportRunProgress: boolean;
   readonly request: GatewayRequest;
   readonly runId: string;
   readonly cancellation: GatewayRequestCancellation;
@@ -4208,8 +4367,7 @@ function requestForGatewayDelivery(
       toolCatalogOffer: {
         coverage: delivery.toolCatalogCoverage,
         offerLifetimeMs: delivery.offerLifetimeMs,
-        toolProfile: delivery.toolProfile,
-        mappedMcpTools: delivery.mappedMcpTools,
+        ...delivery.toolBinding,
       },
     }),
     retryObserver,
@@ -4261,6 +4419,7 @@ async function dispatchGatewayChat(
       deps,
       binding,
       modelAlias,
+      reportRunProgress: delivery.reportRunProgress,
       // Built inside the settlement: a bound skill that is already gone refuses here (#4025 AC5).
       request: gatewayDispatchRequest(ctx, deps, binding, parsed, runId, delivery, {
         signal: cancellation.signal,
@@ -4635,18 +4794,34 @@ function deliverBufferedGatewayAnswer(
   return STREAMING;
 }
 
+function openGatewayStream(
+  dispatch: GatewayChatDispatchContext,
+  request: GatewayRequest,
+): AsyncIterator<GatewayStreamChunk> {
+  const { deps, binding, modelAlias, runId } = dispatch;
+  const call = chatStreamFactoryFor(deps, binding.gateway)(binding.config, modelAlias);
+  // All native agents share a run id. Opening a step for a different model would retire the
+  // active model's meter even if the agent never produced a single character.
+  const progress = dispatch.reportRunProgress ? deps.beginCodingModelStep?.(runId) : undefined;
+  const stream =
+    progress === undefined
+      ? call(request)
+      : countModelStream(
+          (generationObserver) => call({ ...request, generationObserver }),
+          progress,
+        );
+  return stream[Symbol.asyncIterator]();
+}
+
 // Closed stream state machine keeps iterator, cancellation, and SSE backpressure transitions together.
 async function streamGatewayChat(
   ctx: RouteContext,
   dispatch: GatewayChatDispatchContext,
 ): Promise<RouteResult | typeof STREAMING> {
-  const { deps, binding, modelAlias, request, runId, promptTokenReservation } = dispatch;
+  const { deps, request, runId, promptTokenReservation } = dispatch;
   let iterator: AsyncIterator<GatewayStreamChunk>;
   try {
-    iterator = chatStreamFactoryFor(deps, binding.gateway)(
-      binding.config,
-      modelAlias,
-    )(request)[Symbol.asyncIterator]();
+    iterator = openGatewayStream(dispatch, request);
   } catch (error) {
     recordGatewayOutcome(
       ctx,
@@ -4820,15 +4995,11 @@ interface StreamTextualRecovery {
 }
 
 function createStreamTextualRecovery(dispatch: GatewayChatDispatchContext): StreamTextualRecovery {
-  const { deps, binding, modelAlias, textualRecovery } = dispatch;
+  const { textualRecovery } = dispatch;
   return {
     state: textualRecovery,
     hold: new LiveTextHold(textualRecovery.tools.size > 0, textualRecovery.tools),
-    restart: (request) =>
-      chatStreamFactoryFor(deps, binding.gateway)(
-        binding.config,
-        modelAlias,
-      )(request)[Symbol.asyncIterator](),
+    restart: (request) => openGatewayStream(dispatch, request),
     proseForwarded: false,
     visibleSamplePrefix: undefined,
     continuationText: "",
@@ -6249,12 +6420,9 @@ function rejectUnmanagedGatewayToolContract(
 ): RouteResult | undefined {
   const declaresTools = parsed.tools !== undefined && parsed.tools.length > 0;
   const registry = gatewayReadinessRegistry(deps);
-  const mapped = authentication.runtimeAuthenticated
-    ? registry?.mappedMcpTools?.(authentication.runId)
-    : undefined;
-  if (!declaresTools || isExactManagedToolSet(parsed.tools, registry?.toolProfile, mapped))
-    return undefined;
-  return refuseGatewayToolContract(ctx, deps, authentication.runId, parsed);
+  const binding = gatewayToolBinding(registry, authentication);
+  if (!declaresTools || isExactManagedToolSet(parsed.tools, binding)) return undefined;
+  return refuseGatewayToolContract(ctx, deps, authentication.runId, parsed, binding);
 }
 
 function runtimeGatewayAdmissionResponse(
@@ -6278,22 +6446,22 @@ function authenticatedGatewayAdmission(
   modelAlias: string,
 ): RuntimeGatewayAdmission {
   const registry = gatewayReadinessRegistry(deps);
-  const mappedMcp = registry?.mappedMcpTools?.(authentication.runId);
-  const exact = isExactManagedToolSet(parsed.tools, registry?.toolProfile, mappedMcp);
+  const binding = gatewayToolBinding(registry, authentication);
+  const exact = isExactManagedToolSet(parsed.tools, binding);
   if (!isAdmittedManagedToolSet(parsed.tools, registry, authentication.runId, exact)) {
     return {
       kind: "handled",
-      result: refuseGatewayToolContract(ctx, deps, authentication.runId, parsed),
+      result: refuseGatewayToolContract(ctx, deps, authentication.runId, parsed, binding),
     };
   }
   const readiness = exact
-    ? gatewayReadinessResponse(ctx, deps, parsed, authentication.runId, modelAlias)
+    ? gatewayReadinessResponse(ctx, deps, parsed, authentication.runId, modelAlias, binding)
     : undefined;
   if (readiness !== undefined) return { kind: "handled", result: readiness };
-  if (!mappedMcpRunVerified(registry, mappedMcp, authentication.runId)) {
+  if (!mappedMcpRunVerified(registry, binding.mappedMcpTools, authentication.runId)) {
     return {
       kind: "handled",
-      result: refuseGatewayToolContract(ctx, deps, authentication.runId, parsed),
+      result: refuseGatewayToolContract(ctx, deps, authentication.runId, parsed, binding),
     };
   }
   if (exact) registry?.verifyObserved(authentication.runId);
@@ -6315,11 +6483,12 @@ function gatewayReadinessResponse(
   parsed: CodingSidecarGatewayChatCompletionRequest,
   runId: string,
   modelAlias: string,
+  binding: GatewayToolBinding,
 ): RouteResult | typeof STREAMING | undefined {
   if (!isRuntimeReadinessProbe(parsed)) return undefined;
   const registry = gatewayReadinessRegistry(deps);
   if (registry?.mappedMcpReadiness?.(runId, parsed.tools) === false)
-    return refuseGatewayToolContract(ctx, deps, runId, parsed);
+    return refuseGatewayToolContract(ctx, deps, runId, parsed, binding);
   return registry?.claim(runId) === true
     ? fixedReadinessResponse(ctx, deps, modelAlias, parsed.stream === true)
     : undefined;
@@ -6498,7 +6667,11 @@ function admitGatewayRoute(
 ): RouteResult | GatewayRouteAdmission {
   const authentication = authenticateGatewayRequest(ctx, deps);
   if (isRouteResult(authentication)) return authentication;
-  const runProfile = resolveAuthenticatedGatewayProfile(deps, authentication);
+  const runProfile = resolveAuthenticatedGatewayProfile(
+    deps,
+    authentication,
+    gatewayProfileModelIdForAuthentication(authentication),
+  );
   if (!isAvailableGatewayProfile(runProfile))
     return unavailableGatewayProfile(ctx, deps, runProfile, authentication);
   const routeRefusal = validateRunContinuationRoute(ctx, deps, authentication, runProfile);
@@ -6675,7 +6848,7 @@ function agentModelProfile(
   const model = parsed.model;
   if (model === undefined || model === OPENCODE_RUNTIME_MODEL_ALIAS) return resolved;
   if ((gatewayReadinessRegistry(deps)?.toolProfile ?? "direct") !== "native") return resolved;
-  const routed = resolveGatewayProfile(deps, model, authentication.admittedAtMs);
+  const routed = resolveAuthenticatedGatewayProfile(deps, authentication, model);
   // The run's own model keeps the run's alias: its upstream id is never a runtime model name.
   if (!isAvailableGatewayProfile(routed) || routed.result.modelAlias === resolved.result.modelAlias)
     return resolved;
@@ -6755,19 +6928,20 @@ function mappedMcpReadinessRefusal(
     return undefined;
   }
   const runId = authentication.runId;
-  if (!invalidMappedMcpReadiness(registry, runId, parsed.tools)) return undefined;
-  return refuseGatewayToolContract(ctx, deps, runId, parsed);
+  const binding = gatewayToolBinding(registry, authentication);
+  if (!invalidMappedMcpReadiness(registry, binding, runId, parsed.tools)) return undefined;
+  return refuseGatewayToolContract(ctx, deps, runId, parsed, binding);
 }
 
 function invalidMappedMcpReadiness(
   registry: OpenCodeGatewayReadinessRegistry | undefined,
+  binding: GatewayToolBinding,
   runId: string,
   tools: readonly ToolDefinition[] | undefined,
 ): boolean {
-  const mapped = registry?.mappedMcpTools?.(runId);
   return (
-    mapped !== undefined &&
-    gatewayToolContractStatus(tools, registry?.toolProfile, mapped) === "mapped-mcp-invalid" &&
+    binding.mappedMcpTools !== undefined &&
+    gatewayToolContractStatus(tools, binding) === "mapped-mcp-invalid" &&
     registry?.mappedMcpReadiness?.(runId, "invalid") === false
   );
 }
@@ -6876,20 +7050,21 @@ async function runHandleCodingSidecarGatewayChatCompletions(
     productive.parsed,
     authentication,
     productive.estimatedPromptTokens,
-    { ...productiveChatOptions(ctx, deps, resolved, authentication, productive), pause },
+    { ...productiveChatOptions(ctx, deps, admitted, productive), pause },
   );
 }
 
 function productiveChatOptions(
   ctx: RouteContext,
   deps: UiHandlerDeps,
-  resolved: AvailableGatewayProfile,
-  authentication: AuthenticatedGatewayRequest,
+  admitted: GatewayRouteAdmission,
   productive: ProductiveChatRequest,
 ): Parameters<typeof executeBudgetedGatewayChat>[6] {
-  const { estimatedPromptTokens, skillTurnMessageId } = productive;
+  const { authentication, runProfile } = admitted;
+  const { resolved, estimatedPromptTokens, skillTurnMessageId } = productive;
   return {
     ...boundSkillProtection(ctx, deps, authentication, skillTurnMessageId),
+    reportRunProgress: resolved === runProfile,
     modelAlias: resolved.result.modelAlias,
     maxOutputTokens: admittedOutputTokens(resolved.result.runMetadata, estimatedPromptTokens),
     upstreamStreamingSupported: upstreamGatewayStreamingSupported(
@@ -7227,10 +7402,11 @@ function executeBudgetedGatewayChat(
   deps: UiHandlerDeps,
   binding: PinnedGatewayBinding,
   parsed: CodingSidecarGatewayChatCompletionRequest,
-  authentication: { readonly capability: string; readonly runId: string },
+  authentication: AuthenticatedGatewayRequest,
   estimatedPromptTokens: number,
   profile: {
     readonly modelAlias: string;
+    readonly reportRunProgress: boolean;
     readonly maxOutputTokens: number;
     readonly upstreamStreamingSupported: boolean;
     readonly protectRequest?: GatewayChatDelivery["protectRequest"];
@@ -7254,8 +7430,7 @@ function executeBudgetedGatewayChat(
   return executeGatewayChat(ctx, deps, binding, parsed, authentication.runId, {
     ...profile,
     promptTokenReservation,
-    toolProfile: gatewayReadinessRegistry(deps)?.toolProfile ?? "direct",
-    mappedMcpTools: gatewayReadinessRegistry(deps)?.mappedMcpTools?.(authentication.runId),
+    toolBinding: gatewayToolBinding(gatewayReadinessRegistry(deps), authentication),
     // The native profile (#3897) forwards OpenCode's own tool definitions: the mapped handler
     // coverage neither applies nor is advertised, and its availability line would name `keiko_*`
     // tools the run never offers (#3897 lab, T7). `gateway.tool-catalog.projected` records the

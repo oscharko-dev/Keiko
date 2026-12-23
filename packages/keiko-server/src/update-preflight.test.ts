@@ -29,6 +29,8 @@ import {
 import type { RouteContext } from "./routes.js";
 import { UNKNOWN_CORRELATION_ID } from "./correlation.js";
 import { isStableVersionString } from "./update-preflight-registry.js";
+import { createUpdateCandidateAuthority } from "./update-candidate-authority.js";
+import { detectUpdateInstallMode } from "./update-install-mode.js";
 import { OPENCODE_RUNTIME_VERSION_PINS } from "./coding-runtime/opencodeRuntimeVersions.js";
 
 /** The one approved OpenCode pin; every fixture identity derives from it. */
@@ -208,6 +210,15 @@ function depsWith(fetchImpl: typeof fetch, overrides: Partial<UiHandlerDeps> = {
     gatewayReadinessFetch: fetchImpl,
     ...overrides,
   };
+}
+
+function npmUpdateMode(): UpdateInstallMode {
+  return detectUpdateInstallMode({
+    packageRoot: "/opt/node/lib/node_modules/@oscharko-dev/keiko",
+    packageName: "@oscharko-dev/keiko",
+    packageManagerHint: "npm",
+    installScope: "global",
+  });
 }
 
 function portableMode(target: UpdatePortableTarget = "macos-arm64"): UpdateInstallMode {
@@ -620,6 +631,61 @@ describe("update preflight service", () => {
     );
     deps.store.close();
   });
+
+  it.each([
+    { path: "team", manual: true },
+    { path: "other", manual: false },
+  ])(
+    "checks updates but requires a manual install only for matching $path credentials",
+    async ({ path, manual }) => {
+      const dir = mkdtempSync(join(tmpdir(), "keiko-update-auth-"));
+      const env = {
+        NPM_CONFIG_GLOBALCONFIG: join(dir, "global"),
+        NPM_CONFIG_USERCONFIG: join(dir, "user"),
+        NPM_TOKEN: ["gateway", "fixture", "0123456789"].join("-"),
+      };
+      const events: ServerLogEvent[] = [];
+      const authorized: boolean[] = [];
+      const deps = depsWith(
+        (input, init) => {
+          const auth = new Headers(init?.headers).get("authorization");
+          if (requestUrl(input).startsWith("https://registry.example.test/team/packages/")) {
+            authorized.push(auth === `Bearer ${env.NPM_TOKEN}`);
+            return Promise.resolve(jsonResponse({ latest: "0.2.11" }));
+          }
+          authorized.push(auth !== null);
+          return Promise.resolve(textResponse("unavailable", 503));
+        },
+        { env, activityLog: { write: (event): void => void events.push(event) } },
+      );
+      try {
+        writeFileSync(
+          env.NPM_CONFIG_GLOBALCONFIG,
+          `//registry.example.test/${path}/:_authToken=\${NPM_TOKEN}`,
+        );
+        writeFileSync(
+          env.NPM_CONFIG_USERCONFIG,
+          "@oscharko-dev:registry=https://registry.example.test/team/packages/",
+        );
+        const report = await runUpdatePreflight(deps, {
+          currentVersion: "0.2.10",
+          bundledCatalog: baseCatalog(),
+          installMode: npmUpdateMode,
+          candidateAuthority: createUpdateCandidateAuthority(),
+        });
+        expect(authorized).toEqual([manual, false]);
+        expect(report.updateAvailable).toBe(true);
+        expect(report.manualUpdateRequired).toBe(manual);
+        expect(report.oneClickEligible).toBe(!manual);
+        expect(report.candidate !== undefined).toBe(!manual);
+        if (manual) expect(report.blockers[0]?.message).toContain("terminal");
+        expect(JSON.stringify({ events, report })).not.toContain(env.NPM_TOKEN);
+      } finally {
+        deps.store.close();
+        rmSync(dir, { recursive: true, force: true });
+      }
+    },
+  );
 
   it("finds a newer release while the package metadata exceeds the old 256 KB cap (#3904)", async () => {
     // The abbreviated packument of @oscharko-dev/keiko was 291,245 bytes at 1.3.2; read whole, it

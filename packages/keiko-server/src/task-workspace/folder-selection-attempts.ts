@@ -28,8 +28,9 @@ type FolderSelectionAttempt =
 type Registry = Map<string, FolderSelectionAttempt>;
 const installations = new WeakMap<CodingAppSessionChannel, Registry>();
 
-function intentDigest({ root, requestedBy }: FolderWorkspaceSelectionIntent): string {
-  return sha256Hex(JSON.stringify([root, requestedBy]));
+function intentDigest(intent: FolderWorkspaceSelectionIntent): string {
+  const { root, requestedBy, placeChosen } = intent;
+  return sha256Hex(JSON.stringify([root, requestedBy, placeChosen === true]));
 }
 
 function installationAttempts(installation: CodingAppSessionChannel): Registry {

@@ -493,7 +493,7 @@ describe("Workbench turn summary", () => {
         actions={null}
       />,
     );
-    expect(screen.getByText(/0 passed · 1 failed · 0 not checked/u).closest("li")).toHaveAttribute(
+    expect(screen.getByText(/(?<!·.*)1 failed$/u).closest("li")).toHaveAttribute(
       "data-tone",
       "failure",
     );

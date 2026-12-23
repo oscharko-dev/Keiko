@@ -133,6 +133,8 @@ const ALLOWED_CODING_RUNTIME_SNAPSHOT_COLUMNS = new Set([
   "fresh_session_reason",
   "fresh_history_dispatched",
   "process_guard_unavailable",
+  "windows_process_tracking",
+  "rollback_incomplete",
   // V96: immutable opaque workspace reference accepted when the run started.
   "workspace_id",
   "schema_version",
@@ -262,9 +264,12 @@ const EXPECTED_TABLES = new Set([
   "coding_history_tasks",
   "coding_history_runs",
   "coding_history_message_bindings",
+  "coding_patch_cleanup",
+  "coding_patch_cleanup_intents",
   "coding_runtime_snapshots",
   "coding_runtime_ci_repair_budgets",
   "coding_runtime_description_jobs",
+  "coding_windows_runtime_recovery",
   "git_journey_outcomes",
   "github_issue_reader_authorization",
   "jira_report_exports",
@@ -281,6 +286,7 @@ const EXPECTED_TABLES = new Set([
   "store_pending_scrubs",
   "task_workspace_active_pointer",
   "task_workspace_instances",
+  "task_workspace_slot_place",
   "task_workspace_slot_pointer",
   "workspace_manifest_roots",
   "workspace_manifests",
@@ -683,6 +689,40 @@ describe("forbidden-fields — schema column set (AC#5 / ADR-0013 D8)", () => {
     } finally {
       inspector.close();
     }
+  });
+
+  it("limits the Windows cleanup locator to the owned names, fingerprints and lengths", () => {
+    using db = new DatabaseSync(":memory:");
+    runMigrations(db);
+    expect(columnNames(db, "task_workspace_slot_place")).toEqual([
+      "slot",
+      "repository_root",
+      "place",
+    ]);
+    expect(columnNames(db, "coding_patch_cleanup_intents")).toEqual([
+      "cleanup_id",
+      "scope",
+      "workspace_root",
+      "target",
+      "write_pid",
+      "identity_digest",
+      "pair_digest",
+      "byte_count",
+      "other_byte_count",
+      "checksum",
+    ]);
+  });
+
+  it("keeps the Windows recovery record private and limited to identity and cleanup", () => {
+    using db = new DatabaseSync(":memory:");
+    runMigrations(db);
+    expect(columnNames(db, "coding_windows_runtime_recovery")).toEqual([
+      "run_id",
+      "pid",
+      "created_at",
+      "boot_time",
+      "cleanup",
+    ]);
   });
 
   it("coding runtime snapshots omit process details and credentials", () => {

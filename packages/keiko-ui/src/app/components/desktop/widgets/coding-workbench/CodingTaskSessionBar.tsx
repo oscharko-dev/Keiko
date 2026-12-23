@@ -7,6 +7,7 @@ import { useCodingWorkbenchTranslate } from "./coding-workbench-i18n";
 import { SafeMarkdownBoundary } from "../../SafeMarkdown";
 import { JiraChatTools } from "../../JiraChatTools";
 import { CODING_WORKBENCH_RICH_CONTENT } from "./CodingWorkbenchRichContent";
+import { CodingRunContextNotice, IncompleteRestorationNotice } from "./CodingRunContextNotice";
 import { Icons } from "../../Icons";
 import { ActionsMenu, type ActionsMenuItem } from "../shared/ActionsMenu";
 import { useHeldNotice } from "./codingWorkbenchPairingHold";
@@ -326,6 +327,84 @@ export function CodingTaskTranscript({
   );
 }
 
+interface PreviewProps extends Pick<CodingTaskSession, "pending" | "error" | "retry"> {
+  readonly detail: NonNullable<CodingTaskSession["detail"]>;
+  readonly onHistory: () => void;
+  readonly onClose: () => void;
+}
+
+function PreviewActions({
+  pending,
+  retry,
+  onHistory,
+  onClose,
+}: Omit<PreviewProps, "detail" | "error">): ReactNode {
+  const t = useCodingWorkbenchTranslate();
+  const retryRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!pending && !focusSettledElsewhere(null)) retryRef.current?.focus();
+  }, [pending]);
+  return (
+    <div className={styles.cmpHeaderActions}>
+      <button
+        type="button"
+        className={styles.cmpSecondary}
+        ref={retryRef}
+        onClick={retry}
+        disabled={pending || retry === undefined}
+      >
+        {t("codingWorkbench.history.retry")}
+      </button>
+      <button type="button" className={styles.cmpSecondary} onClick={onHistory} disabled={pending}>
+        {t("codingWorkbench.history.title")}
+      </button>
+      <button type="button" className={styles.cmpSecondary} onClick={onClose} disabled={pending}>
+        {t("codingWorkbench.history.back")}
+      </button>
+    </div>
+  );
+}
+
+export function CodingTaskPreview(props: PreviewProps): ReactNode {
+  const { detail, pending, error } = props;
+  const t = useCodingWorkbenchTranslate();
+  const list = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const node = list.current;
+    if (node !== null) node.scrollTop = node.scrollHeight;
+  }, [detail.task.id]);
+  return (
+    <div className={styles.cmpPanel}>
+      <div className={styles.cmpHeader}>
+        <span className={styles.cmpSessionIdentity} title={detail.task.title}>
+          {detail.task.title}
+        </span>
+        <PreviewActions {...props} />
+      </div>
+      <CodingRunContextNotice text={t("codingWorkbench.history.preview")} />
+      {detail.task.rollbackIncomplete ? <IncompleteRestorationNotice /> : null}
+      {error ? <p role="alert">{t("codingWorkbench.history.error")}</p> : null}
+      {pending ? <output>{t("codingWorkbench.history.loading")}</output> : null}
+      <section
+        className={styles.cmpList}
+        ref={list}
+        aria-label={detail.task.title}
+        tabIndex={detail.messages.length > 0 ? 0 : undefined}
+      >
+        {detail.messages.length === 0 ? <p>{t("codingWorkbench.history.previewEmpty")}</p> : null}
+        <TranscriptMessages
+          taskId={detail.task.id}
+          messages={detail.messages}
+          shownRun={undefined}
+          before={detail.before}
+          truncated={detail.truncated}
+          readOnly
+        />
+      </section>
+    </div>
+  );
+}
+
 type TranscriptMessage = NonNullable<CodingTaskSession["detail"]>["messages"][number];
 
 interface TranscriptPage {
@@ -457,6 +536,7 @@ function transcriptMessageVisible(
 }
 
 interface TranscriptMessagesProps {
+  readonly readOnly?: boolean;
   readonly taskId: string;
   readonly messages: readonly TranscriptMessage[];
   readonly shownRun: ShownRun | undefined;
@@ -472,6 +552,7 @@ function TranscriptMessages({
   before,
   truncated,
   onFork,
+  readOnly = false,
 }: TranscriptMessagesProps): ReactNode {
   const t = useCodingWorkbenchTranslate();
   const query = useContext(TranscriptQuery);
@@ -503,10 +584,20 @@ function TranscriptMessages({
           key={message.id}
           message={message}
           showText={transcriptShows(shownRun, message)}
+          readOnly={readOnly}
           onFork={onFork}
         />
       ))}
     </section>
+  );
+}
+
+function TranscriptSearchMiss(): ReactNode {
+  const t = useCodingWorkbenchTranslate();
+  return (
+    <p>
+      <output>{t("codingWorkbench.find.noMatches")}</output>
+    </p>
   );
 }
 
@@ -586,11 +677,35 @@ function KeikoTranscriptNote({
   );
 }
 
+function TranscriptTools({
+  message,
+  readOnly,
+}: {
+  readonly message: TranscriptMessage;
+  readonly readOnly: boolean;
+}): ReactNode {
+  const t = useCodingWorkbenchTranslate();
+  if (readOnly)
+    return (message.toolTranscript?.exchanges.length ?? 0) > 0 ? (
+      <p>{t("codingWorkbench.history.previewTools")}</p>
+    ) : null;
+  return (
+    <JiraChatTools
+      transcript={message.toolTranscript}
+      chatId={message.chatId}
+      messageId={message.id}
+      turnState={message.turnState}
+    />
+  );
+}
+
 function TranscriptMessageCard({
   message,
   showText,
   onFork,
+  readOnly,
 }: {
+  readonly readOnly: boolean;
   readonly message: TranscriptMessage;
   readonly showText: boolean;
   readonly onFork?: ((message: TranscriptMessage) => void) | undefined;
@@ -606,16 +721,13 @@ function TranscriptMessageCard({
           <SafeMarkdownBoundary
             source={message.content}
             diagnosticMessageId={message.id}
-            richContent={message.role === "user" ? undefined : CODING_WORKBENCH_RICH_CONTENT}
+            richContent={
+              readOnly || message.role === "user" ? undefined : CODING_WORKBENCH_RICH_CONTENT
+            }
           />
         </>
       ) : null}
-      <JiraChatTools
-        transcript={message.toolTranscript}
-        chatId={message.chatId}
-        messageId={message.id}
-        turnState={message.turnState}
-      />
+      <TranscriptTools message={message} readOnly={readOnly} />
       {showText &&
       message.role === "user" &&
       message.taskType === undefined &&

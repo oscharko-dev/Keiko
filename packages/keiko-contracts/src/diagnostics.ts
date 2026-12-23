@@ -2574,6 +2574,8 @@ export const CLIENT_CODING_WORKBENCH_INTERACTIONS = [
   // run of another task: the runtime status names the process's latest run, not the window's task
   // (#4271). Once per pick; a run that becomes active afterwards owns the window again.
   "history-run-held",
+  // The selected task is shown read-only because the workspace switch was refused (#4944).
+  "history-preview-opened",
   // A person left a run that needed recovery with New task (F30): the run stays recoverable from
   // Coding History and no longer holds the window. Once per departure.
   "recovery-left",
@@ -2582,6 +2584,11 @@ export const CLIENT_CODING_WORKBENCH_INTERACTIONS = [
   // active task binding and follows that (`repository-seed-skipped`). Once per window.
   "repository-seeded",
   "repository-seed-skipped",
+  // The worktree a window worked in is gone (#4931): the window asks where the next run works, once
+  // per question, and the person's answer follows under the same correlation id.
+  "worktree-choice-asked",
+  "worktree-choice-new",
+  "worktree-choice-local",
   // The Git window handed a repository the person just added or cloned back to the window that
   // asked for the folder (its return window); no other window changes (#4371). Once per return.
   "repository-returned",
@@ -2627,6 +2634,12 @@ export const CLIENT_CODING_WORKBENCH_INTERACTIONS = [
   "workspace-activation-requested",
   // A failed runtime readiness read was read again (U-37): which attempt, and how it ended.
   "runtime-readiness-retry",
+  // The person sent a task and Start was withheld: the closed condition the composer named (#4630).
+  // `unclassified` means Start was off with no condition to name, which is a defect. Once per try.
+  "start-blocked",
+  // A run status read was bound to a Start or Retry that ended before its answer came, so the
+  // window dropped the answer and read the run again (#4630). Correlated with that request.
+  "run-read-superseded",
 ] as const;
 export type ClientCodingWorkbenchInteractionName =
   (typeof CLIENT_CODING_WORKBENCH_INTERACTIONS)[number];
@@ -2836,6 +2849,38 @@ export type ClientCodingWorkbenchReadinessRetryOutcome =
 /** Bounds the attempt number of a readiness retry. */
 export const CLIENT_CODING_WORKBENCH_READINESS_RETRY_ATTEMPT_MAX = 16;
 
+/** The conditions that withhold Start, each with a sentence of its own in the composer (#4630). */
+export const CLIENT_CODING_WORKBENCH_START_BLOCKERS = [
+  "action-pending",
+  "pairing-checking",
+  "pairing-failed",
+  "unpaired",
+  "source-checking",
+  "source-read-failed",
+  "source-unverified",
+  "source-unavailable",
+  "source-unreachable",
+  "workspace-checking",
+  "workspace-read-failed",
+  "workspace-unbound",
+  "workspace-unhealthy",
+  "workspace-held",
+  "runtime-checking",
+  "runtime-read-failed",
+  "runtime-unavailable",
+  "run-checking",
+  "run-read-failed",
+  "run-active",
+  "run-decision",
+  "run-recovery",
+  "model-selection",
+  "location-unavailable",
+  "task-branch-moved",
+  "unclassified",
+] as const;
+export type ClientCodingWorkbenchStartBlocker =
+  (typeof CLIENT_CODING_WORKBENCH_START_BLOCKERS)[number];
+
 /** Bounds a changeset's file count, like the restored-run counts above. */
 export const CLIENT_CODING_WORKBENCH_FILE_COUNT_MAX = 100_000;
 /** Bounds a windowed diff's total line and byte counts (16 Mi lines, 1 GiB). */
@@ -2861,14 +2906,20 @@ export type ClientDiagnosticCodingWorkbenchInteraction =
     }
   | { readonly interaction: "changeset-review-prepared"; readonly fileCount: number }
   | { readonly interaction: "start-cancelled" }
+  | { readonly interaction: "run-read-superseded" }
   | { readonly interaction: "tool-check-requested" }
   | { readonly interaction: "history-repository-switched" }
   | { readonly interaction: "event-stream-reconnecting" }
   | { readonly interaction: "history-workspace-switched" }
   | { readonly interaction: "history-run-held" }
+  | { readonly interaction: "history-preview-opened" }
   | { readonly interaction: "recovery-left" }
   | { readonly interaction: "repository-seeded" }
   | { readonly interaction: "repository-seed-skipped" }
+  | {
+      readonly interaction:
+        "worktree-choice-asked" | "worktree-choice-new" | "worktree-choice-local";
+    }
   | { readonly interaction: "repository-returned" }
   | {
       readonly interaction: "repository-reconnected";
@@ -2921,6 +2972,10 @@ export type ClientDiagnosticCodingWorkbenchInteraction =
       readonly interaction: "runtime-readiness-retry";
       readonly readinessRetryOutcome: ClientCodingWorkbenchReadinessRetryOutcome;
       readonly attempt: number;
+    }
+  | {
+      readonly interaction: "start-blocked";
+      readonly startBlocker: ClientCodingWorkbenchStartBlocker;
     };
 
 const CODING_WORKBENCH_INTERACTION_SET: ReadonlySet<string> = new Set(
@@ -2956,6 +3011,9 @@ const CODING_WORKBENCH_ACTIVATION_TRIGGER_SET: ReadonlySet<string> = new Set(
 const CODING_WORKBENCH_READINESS_RETRY_OUTCOME_SET: ReadonlySet<string> = new Set(
   CLIENT_CODING_WORKBENCH_READINESS_RETRY_OUTCOMES,
 );
+const CODING_WORKBENCH_START_BLOCKER_SET: ReadonlySet<string> = new Set(
+  CLIENT_CODING_WORKBENCH_START_BLOCKERS,
+);
 const CODING_WORKBENCH_REPOSITORY_SOURCE_SET: ReadonlySet<string> = new Set(
   CLIENT_CODING_WORKBENCH_REPOSITORY_SOURCES,
 );
@@ -2983,14 +3041,19 @@ const CODING_WORKBENCH_INTERACTION_FIELDS: Readonly<
   "agent-selected": { agent: (value) => isSetMember(value, CODING_WORKBENCH_AGENT_KIND_SET) },
   "pending-decision-focused": {},
   "start-cancelled": {},
+  "run-read-superseded": {},
   "tool-check-requested": {},
   "history-repository-switched": {},
   "event-stream-reconnecting": {},
   "history-workspace-switched": {},
   "history-run-held": {},
+  "history-preview-opened": {},
   "recovery-left": {},
   "repository-seeded": {},
   "repository-seed-skipped": {},
+  "worktree-choice-asked": {},
+  "worktree-choice-new": {},
+  "worktree-choice-local": {},
   "repository-returned": {},
   "repository-reconnected": {
     outcome: (value) => isSetMember(value, CODING_WORKBENCH_RECONNECT_OUTCOME_SET),
@@ -3047,6 +3110,9 @@ const CODING_WORKBENCH_INTERACTION_FIELDS: Readonly<
       isSetMember(value, CODING_WORKBENCH_READINESS_RETRY_OUTCOME_SET),
     attempt: (value) =>
       isBoundedNonNegativeInteger(value, CLIENT_CODING_WORKBENCH_READINESS_RETRY_ATTEMPT_MAX),
+  },
+  "start-blocked": {
+    startBlocker: (value) => isSetMember(value, CODING_WORKBENCH_START_BLOCKER_SET),
   },
 };
 

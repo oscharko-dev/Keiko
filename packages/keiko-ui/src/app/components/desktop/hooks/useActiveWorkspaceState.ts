@@ -35,6 +35,7 @@ import {
   TaskWorkspaceRestoreVerificationError,
   type RestoredWorkspaceRunHold,
 } from "@/lib/verified-task-workspace-restore";
+import { PLACE_CHOICE_REQUIRED } from "@oscharko-dev/keiko-contracts/runtime/task-workspace";
 import { ApiError } from "@/lib/api-shared-primitives";
 import { useTranslate, type I18nTranslate } from "@/lib/i18n";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
@@ -555,14 +556,30 @@ export function useActiveWorkspaceState(
   );
 
   const switchTo = useCallback(
-    (workspaceId: string): Promise<boolean> => {
+    (workspaceId: string, onPlaceOpen?: () => void): Promise<boolean> => {
       if (!ownsScope()) return Promise.resolve(false);
       // Serialize server mutations, not merely UI responses: the latest selection must be
       // the final applied pointer. Other mutation outcomes still reconcile with server truth.
-      const run = (): Promise<boolean> =>
-        mutate(() =>
-          setActiveTaskWorkspace({ workspaceId, requestedBy: STUDIO_OPERATOR, workbenchSlot }),
-        );
+      const run = async (): Promise<boolean> => {
+        let placeOpen = false;
+        const applied = await mutate(async () => {
+          try {
+            await setActiveTaskWorkspace({
+              workspaceId,
+              requestedBy: STUDIO_OPERATOR,
+              workbenchSlot,
+            });
+          } catch (error) {
+            if (onPlaceOpen === undefined || errorCodeOf(error) !== PLACE_CHOICE_REQUIRED)
+              throw error;
+            // The person left the old workspace for this one, and has not said yet where to work.
+            await clearActiveTaskWorkspace(workbenchSlot);
+            placeOpen = true;
+            onPlaceOpen();
+          }
+        });
+        return applied && !placeOpen;
+      };
       const pending = scope.switchTail?.then(run, run) ?? run();
       scope.switchTail = pending;
       return pending;

@@ -17,6 +17,7 @@ import { ManagedTaskWorkspaceGate } from "./ManagedTaskWorkspaceGate";
 import { createWindowChunkFallback } from "./WindowChunkFallback";
 import { newClientCorrelationId } from "@/lib/bff-correlation";
 import { reportCodingWorkbenchInteraction } from "@/lib/coding-workbench-interaction";
+import { codingRepositorySelectionPatch } from "../hooks/codingWorkbenchSlots";
 
 const windowChunkFallback = createWindowChunkFallback("window chunk"); // i18n-exempt: diagnostic stage id, never rendered
 type WindowLoaders = Readonly<Record<string, () => Promise<object>>>;
@@ -241,7 +242,8 @@ function completeRepositoryConnection(
     { interaction: "repository-returned" },
     newClientCorrelationId(),
   );
-  ctx.updateWindow(returnWindow, { cfg: { repositoryPath: root } });
+  // Merged: the window keeps its slot, its held draft and the worktrees it has to ask about.
+  ctx.updateWindowCfg(returnWindow, codingRepositorySelectionPatch(root));
   ctx.focusWindow(returnWindow);
   ctx.updateCfg({ repositoryReturnWindow: "" });
 }

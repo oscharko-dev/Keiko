@@ -71,7 +71,7 @@ export async function openExternal(url, seams = {}) {
     });
     child.once("close", (code, signal) => {
       globalThis.clearTimeout(timer);
-      if (code === 0) resolveOpened("opened");
+      if (code === (opener.successStatus ?? 0)) resolveOpened("opened");
       else {
         const failure = signal === null ? "exit" : "signal";
         reject(openerError(failure, `the browser opener ended with ${String(signal ?? code)}`));

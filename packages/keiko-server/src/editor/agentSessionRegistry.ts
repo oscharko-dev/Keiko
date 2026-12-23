@@ -93,6 +93,13 @@ export type EditorAgentQueueOutcome =
       readonly queueRefusal?: EditorAgentQueueRefusal | undefined;
     };
 
+interface QueueOptions {
+  readonly runtimeOwned?: boolean | undefined;
+  readonly onExpire?: ((result: EditorAgentActionResult) => void) | undefined;
+}
+
+type PendingIdentity = Pick<EditorAgentAction, "actionId" | "sessionId" | "idempotencyKey">;
+
 export interface EditorAgentRegistry {
   registerBufferSnapshot(snapshot: EditorAgentSessionSnapshot, capabilityDigest: string): boolean;
   refreshBufferSnapshot(snapshot: EditorAgentSessionSnapshot, capabilityDigest: string): boolean;
@@ -122,7 +129,7 @@ export interface EditorAgentRegistry {
   queueAction(
     action: EditorAgentAction,
     emitAction: EditorAgentAction,
-    options?: { readonly runtimeOwned?: boolean | undefined },
+    options?: QueueOptions,
   ): EditorAgentQueueOutcome;
   // Atomically removes and returns the exact original action for one pending session/action pair.
   // Result requests use this one-use claim before any server-side commit can run.
@@ -133,7 +140,7 @@ export interface EditorAgentRegistry {
   ): EditorAgentAction | undefined;
   // Removes only runtime-originated actions for the exact server-owned authority run. This is used
   // during runtime revocation so a later browser review result cannot claim a stale mutation.
-  cancelPendingByAuthorityRun(runId: string): number;
+  readonly cancelPendingByAuthorityRun: (runId: string, only?: PendingIdentity) => number;
   isRuntimeOwnedAction(action: EditorAgentAction): boolean;
   // Fans out a result event after the route has authenticated and claimed any pending action.
   // Reporting alone never clears a queue slot.
@@ -145,6 +152,7 @@ export interface EditorAgentRegistry {
 }
 
 interface PendingAction {
+  readonly onExpire: QueueOptions["onExpire"];
   readonly action: EditorAgentAction;
   readonly timer: unknown;
   readonly runtimeOwned: boolean;
@@ -327,49 +335,59 @@ function takePendingActionImpl(
   return action;
 }
 
-function cancelPendingByAuthorityRunImpl(state: RegistryState, runId: string): number {
+function cancelPendingByAuthorityRunImpl(
+  state: RegistryState,
+  runId: string,
+  only?: PendingIdentity,
+): number {
   let cancelled = 0;
   for (const [sessionId, inner] of state.pending) {
     for (const [actionId, entry] of inner) {
-      if (!isRuntimeActionForRun(entry, runId)) continue;
+      if (!isRuntimeActionForRun(entry, runId, only)) continue;
       state.clearTimer(entry.timer);
       inner.delete(actionId);
       cancelled += 1;
-      emit(state, { type: "result", result: cancelledRuntimeResult(entry.action) });
+      const result = cancelledRuntimeResult(entry.action);
+      entry.onExpire?.(result);
+      emit(state, { type: "result", result });
     }
     if (inner.size === 0) state.pending.delete(sessionId);
   }
   return cancelled;
 }
 
-function isRuntimeActionForRun(entry: PendingAction, runId: string): boolean {
-  return entry.runtimeOwned && entry.action.authorityRef?.runId === runId;
+function isRuntimeActionForRun(
+  entry: PendingAction,
+  runId: string,
+  only?: PendingIdentity,
+): boolean {
+  const { action } = entry;
+  if (!entry.runtimeOwned || action.authorityRef?.runId !== runId) return false;
+  return (
+    !only ||
+    (only.actionId === action.actionId &&
+      only.sessionId === action.sessionId &&
+      only.idempotencyKey === action.idempotencyKey)
+  );
 }
 
 function cancelledRuntimeResult(action: EditorAgentAction): EditorAgentActionResult {
-  return {
-    schemaVersion: EDITOR_AGENT_SCHEMA_VERSION,
-    actionId: action.actionId,
-    sessionId: action.sessionId,
-    ...resultRootAttribution(action),
-    status: "failed",
-    message: "The runtime action was cancelled.",
-  };
+  return lifecycleFailure(action, "CANCELLED", "The review expired before the edit was applied.");
 }
 
 function onTimeout(state: RegistryState, action: EditorAgentAction): void {
   const inner = state.pending.get(action.sessionId);
-  if (inner?.get(action.actionId) === undefined) return;
+  const entry = inner?.get(action.actionId);
+  if (!inner || entry?.action !== action) return;
   inner.delete(action.actionId);
   if (inner.size === 0) state.pending.delete(action.sessionId);
-  emit(state, {
-    type: "result",
-    result: lifecycleFailure(
-      action,
-      "TIMED_OUT",
-      "The browser bridge did not report a result before the deadline.",
-    ),
-  });
+  const result = lifecycleFailure(
+    action,
+    "TIMED_OUT",
+    "The browser bridge did not report a result before the deadline.",
+  );
+  entry.onExpire?.(result);
+  emit(state, { type: "result", result });
 }
 
 function connectImpl(
@@ -424,7 +442,7 @@ function queueActionImpl(
   state: RegistryState,
   action: EditorAgentAction,
   emitAction: EditorAgentAction,
-  options?: { readonly runtimeOwned?: boolean | undefined },
+  options?: QueueOptions,
 ): EditorAgentQueueOutcome {
   const inner = state.pending.get(action.sessionId);
   const rejection = queueRejection(action, inner);
@@ -441,6 +459,7 @@ function queueActionImpl(
     actionTimeoutMs(state, action),
   );
   slots.set(action.actionId, {
+    onExpire: options?.onExpire,
     action,
     timer,
     runtimeOwned: options?.runtimeOwned === true,
@@ -806,7 +825,7 @@ export function createEditorAgentRegistry(
       queueActionImpl(state, action, emitAction, options),
     takePendingAction: (sessionId, actionId, capabilityDigest): EditorAgentAction | undefined =>
       takePendingActionImpl(state, sessionId, actionId, capabilityDigest),
-    cancelPendingByAuthorityRun: (runId): number => cancelPendingByAuthorityRunImpl(state, runId),
+    cancelPendingByAuthorityRun: cancelPendingByAuthorityRunImpl.bind(undefined, state),
     isRuntimeOwnedAction: (action): boolean => state.runtimeOwnedActions.has(action),
     reportResult: (result): void => {
       reportResultImpl(state, result);

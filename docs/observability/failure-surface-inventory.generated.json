@@ -4,7 +4,7 @@
   "joinsWith": "docs/observability/op-catalog.generated.json",
   "registry": {
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "bef13a5b712e30f56829bbdf96b54097bad0a2540c99d8d559f59eefa59c6d4d"
+    "catalogDigest": "693da4dc5065cecf7b570b8d3e09f713e9c6311c002e593977a74d2842928164"
   },
   "autonomyContext": {
     "role": "closed-context",
@@ -75,9 +75,9 @@
   },
   "failureModes": ["rejection", "dependency-failure", "crash", "loss"],
   "summary": {
-    "operationCount": 853,
-    "proofCount": 879,
-    "resolvedProofCount": 879,
+    "operationCount": 861,
+    "proofCount": 887,
+    "resolvedProofCount": 887,
     "failureClassCount": 453,
     "scenarioCount": 30,
     "resolvedScenarioCount": 30
@@ -253,6 +253,7 @@
         "store.journey-outcomes.migration",
         "store.opened",
         "store.workspace-manifest.repaired",
+        "store.workspace-places.recorded",
         "support.report.ui.completed",
         "support.report.ui.delivered",
         "support.report.ui.delivery-released",
@@ -613,10 +614,12 @@
         "pr-description.workbench.egress.denied",
         "runner.subscriber.failed",
         "runtime.confinement.failed",
+        "runtime.confinement.job-reconciled",
         "runtime.confinement.spawned",
         "runtime.confinement.stale-grants-swept",
         "runtime.confinement.tree-reaped",
         "runtime.confinement.unavailable",
+        "runtime.process-guard.notice-closed",
         "runtime.process-guard.seatbelt-fallback",
         "runtime.process-guard.unavailable",
         "runtime.process-guard.unguarded-reap",
@@ -797,20 +800,25 @@
         "editor.agent.action-queue",
         "editor.agent.bridge-registration",
         "editor.agent.changeset-byte-order-mark",
+        "editor.agent.changeset-cleanup",
         "editor.agent.changeset-provenance",
         "editor.assured-copy.completed",
         "editor.buffer-safety.state",
         "editor.local-history.rekey.completed",
         "editor.local-history.rekey.failed",
         "editor.producer-turn.completed",
+        "editor.runtime-changeset.denied",
         "editor.verification.dependencies",
         "editor.verification.execute",
         "editor.verification.script-binding",
+        "editor.verification.windows-script-probe",
         "editor.verification.windows-step-copy",
         "editor.verification.windows-step-drives",
         "editor.verification.windows-step-node",
+        "editor.verification.windows-step-npm",
         "editor.verification.windows-step-refused",
         "editor.verification.windows-step-supervisor",
+        "editor.verification.windows-step-toolchain-roots",
         "editor.verification.workspace",
         "editor.workspace-watch.authority-revoked",
         "editor.workspace-watch.health-changed",
@@ -2456,6 +2464,9 @@
     "editor.agent.changeset-byte-order-mark.emitted-line": [
       "packages/keiko-server/src/editor/agentRoutes.test.ts"
     ],
+    "editor.agent.changeset-cleanup.emitted-line": [
+      "packages/keiko-server/src/editor/agentRoutes.test.ts"
+    ],
     "editor.agent.changeset-provenance.emitted-line": [
       "packages/keiko-server/src/editor/agentRoutes.test.ts"
     ],
@@ -2474,6 +2485,9 @@
     "editor.producer-turn.completed.emitted-line": [
       "packages/keiko-server/src/editor/agentProducerRoute.test.ts"
     ],
+    "editor.runtime-changeset.denied.reason": [
+      "packages/keiko-server/src/editor/agentRoutes.test.ts"
+    ],
     "editor.verification.dependencies.emitted-line": [
       "packages/keiko-server/src/editor/verificationExecution.bootstrap.test.ts",
       "packages/keiko-server/src/editor/verificationRunner.test.ts"
@@ -2485,6 +2499,9 @@
     "editor.verification.script-binding.emitted-line": [
       "packages/keiko-server/src/editor/verificationRunner.test.ts"
     ],
+    "editor.verification.windows-script-probe.emitted-line": [
+      "packages/keiko-server/src/editor/windowsScriptProbe.test.ts"
+    ],
     "editor.verification.windows-step-copy.credentials-skipped": [
       "packages/keiko-server/src/editor/windowsStepWorkspace.test.ts"
     ],
@@ -2494,11 +2511,17 @@
     "editor.verification.windows-step-node.emitted-line": [
       "packages/keiko-server/src/editor/windowsStepNode.test.ts"
     ],
+    "editor.verification.windows-step-npm.emitted-line": [
+      "packages/keiko-server/src/editor/windowsStepNpm.test.ts"
+    ],
     "editor.verification.windows-step-refused.emitted-line": [
       "packages/keiko-server/src/editor/windowsStepSupervisor.test.ts"
     ],
     "editor.verification.windows-step-supervisor.emitted-line": [
       "packages/keiko-server/src/editor/windowsStepNode.test.ts",
+      "packages/keiko-server/src/editor/windowsStepSupervisor.test.ts"
+    ],
+    "editor.verification.windows-step-toolchain-roots.emitted-line": [
       "packages/keiko-server/src/editor/windowsStepSupervisor.test.ts"
     ],
     "editor.verification.workspace.emitted-line": [
@@ -3588,6 +3611,9 @@
       "packages/keiko-server/src/coding-runtime/devLaneRuntimeProcessBackend.test.ts",
       "packages/keiko-server/src/coding-runtime/runtimeProcessSupervisor.test.ts"
     ],
+    "runtime.confinement.job-reconciled.emitted-line": [
+      "packages/keiko-server/src/coding-runtime/windowsUnguardedRuntime.test.ts"
+    ],
     "runtime.confinement.spawned.emitted-line": [
       "packages/keiko-server/src/coding-runtime/devLaneRuntimeProcessBackend.test.ts",
       "packages/keiko-server/src/coding-runtime/nativeRuntimeProcessBackend.windows-grants.test.ts",
@@ -3601,6 +3627,9 @@
     ],
     "runtime.confinement.unavailable.emitted-line": [
       "packages/keiko-server/src/coding-runtime/devLaneRuntimeProcessBackend.test.ts"
+    ],
+    "runtime.process-guard.notice-closed.line": [
+      "packages/keiko-server/src/protection-notice.test.ts"
     ],
     "runtime.process-guard.seatbelt-fallback.emitted-line": [
       "packages/keiko-server/src/coding-runtime/nativeRuntimeProcessBackend.test.ts"
@@ -3895,6 +3924,9 @@
     "store.opened.identity": ["packages/keiko-server/src/store/db.test.ts"],
     "store.workspace-manifest.repaired.count": [
       "packages/keiko-server/src/store/workspaceManifests.test.ts"
+    ],
+    "store.workspace-places.recorded.count": [
+      "packages/keiko-server/src/task-workspace/active-store.place.test.ts"
     ],
     "support.incident.created.emitted-line": [
       "packages/keiko-activity-log/src/support-incident-retention.test.ts",

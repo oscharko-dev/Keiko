@@ -88,6 +88,16 @@ async function framePainted(page: Page): Promise<void> {
   );
 }
 
+// The draft lives on the server and can still hold the text of the case before. Writing the same text
+// over it selects it first, and the browser scrolls to its first line although nothing changed: the
+// dock takes that for a person. So the draft is emptied before a case states its own.
+async function stateDraft(draft: Locator, text: string): Promise<void> {
+  await draft.fill("");
+  await expect(draft).toHaveValue("");
+  await draft.fill(text);
+  await expect(draft).toHaveValue(text);
+}
+
 // A dock that scrolls snaps to whole pixels, so half a pixel is not a movement.
 async function expectUnmoved(control: Locator, y: number): Promise<void> {
   const box = await control.boundingBox();
@@ -181,7 +191,7 @@ for (const { locale } of MODES) {
       name: german ? "Aufgabenanweisungen" : "Task instructions",
     });
     const longDraft = "Keep the whole document for the next turn.\n".repeat(30).trimEnd();
-    await draft.fill(longDraft);
+    await stateDraft(draft, longDraft);
     await expect(draft).toHaveValue(longDraft);
     await expect(draft).toBeInViewport({ ratio: 1 });
     await expect
@@ -237,6 +247,40 @@ for (const { width, height } of [
     await expect(draft).toBeInViewport({ ratio: 1 });
     await expect(fixture.workbench.getByRole("combobox").first()).toBeInViewport({ ratio: 1 });
   });
+}
+
+// With little content below it, the start of the transcript is near its end as well. Home still
+// holds it there: the next change of the window's size must not pull the reader down.
+async function expectStartHeldNearEnd(page: Page, log: Locator): Promise<void> {
+  const original = page.viewportSize();
+  if (original === null) throw new Error("The page has no viewport.");
+  const overflow = (): Promise<number> =>
+    log.evaluate((node) => node.scrollHeight - node.clientHeight);
+  const resizeBy = async (change: number): Promise<void> => {
+    const size = page.viewportSize();
+    if (size === null) throw new Error("The page has no viewport.");
+    await page.setViewportSize({ width: size.width, height: size.height + change });
+  };
+  // A region follows within 64 px of its end. The way back to the newest step takes some of that once
+  // Home paused, so little is left to spare. Notices come and go: the size is found until it holds.
+  await expect(async () => {
+    const surplus = await overflow();
+    if (surplus < 8 || surplus > 24) await resizeBy(surplus - 16);
+    await page.keyboard.press("End");
+    expect(await log.evaluate((node) => node.scrollTop)).toBeGreaterThanOrEqual(8);
+    await page.keyboard.press("Home");
+    await expect.poll(() => log.evaluate((node) => node.scrollTop)).toBe(0);
+    await framePainted(page);
+    expect(await overflow()).toBeGreaterThan(8);
+    expect(await overflow()).toBeLessThanOrEqual(64);
+  }).toPass();
+  const before = await log.evaluate((node) => node.clientHeight);
+  await resizeBy(-8);
+  await expect.poll(() => log.evaluate((node) => node.clientHeight)).not.toBe(before);
+  // The region answers a new size in the same frame; two frames later nothing is left to come.
+  await framePainted(page);
+  expect(await log.evaluate((node) => node.scrollTop)).toBe(0);
+  await page.setViewportSize(original);
 }
 
 for (const mode of MODES) {
@@ -295,6 +339,7 @@ for (const mode of MODES) {
       .toBe(true);
     await page.keyboard.press("Home");
     await expect.poll(() => log.evaluate((node) => node.scrollTop)).toBe(0);
+    await expectStartHeldNearEnd(page, log);
     await page.keyboard.press("End");
     await expect.poll(() => log.evaluate((node) => node.scrollTop)).toBeGreaterThan(0);
     await expect(log).toBeInViewport({ ratio: 1 });
@@ -386,7 +431,10 @@ for (const mode of MODES) {
       await pairing.held;
       const draft = region.getByRole("textbox", { name: mode.draft });
       await draftRead();
-      await draft.fill(Array.from({ length: 12 }, (_, line) => `Line ${String(line)}`).join("\n"));
+      await stateDraft(
+        draft,
+        Array.from({ length: 12 }, (_, line) => `Line ${String(line)}`).join("\n"),
+      );
       await expect.poll(() => trigger.evaluate(distanceFromScrollEnd)).toBeLessThanOrEqual(1);
       await framePainted(page);
       // The draft's own text moves first; what is left of the wheel moves the dock.
@@ -451,8 +499,7 @@ for (const mode of MODES) {
           "\n",
         );
         await draftRead();
-        await draft.fill(text);
-        await expect(draft).toHaveValue(text);
+        await stateDraft(draft, text);
         const announcement = region.getByTestId("coding-runtime-announcement");
         if (timing === "settled-control") {
           pairing.release();

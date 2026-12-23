@@ -151,16 +151,32 @@ of a registry that serves only `http`. A configured registry the install cannot 
 bootstrap as `registry-unusable`.
 
 1.23 — #4931 amends D21 (2026-12-21, owner decision): corporate application control (AppLocker,
-WDAC, allowlisting) blocks the unsigned per-run supervisor copy. Before each Windows launch the
-verified copy runs once in its `--probe-stdio-owner` mode; when Windows refuses to start it, or it
-does not answer, the run starts its runtime as a plain child process instead of failing. That tree
+WDAC, allowlisting) can block the unsigned per-run supervisor copy. Before Windows launch Keiko
+runs the verified copy in `--probe-stdio-owner` mode without a launch frame or run environment.
+Keiko remembers the response for that installed file and version until Keiko exits. A new copy
+of the same source does not open a second probe process. An exit without an answer, a wrong answer
+and silence until the startup deadline are recorded separately. Keiko closes its end of the
+probe pipes and leaves an unidentified process untouched. A process creation refusal at the
+probe or actual launch, or an unsuccessful probe response, selects a plain child after admission
+checks. Cancellation, host resource errors and trust failures do not authorize a fallback. That tree
 has no AppContainer, no network confinement and no Job Object: it is guarded by Keiko's own
 controls (the runtime's egress environment, the workspace write guard, approvals before commands)
-and ended with `taskkill /T /F` plus a sweep of every descendant seen while it ran, matched by
-process id and creation time. Its sandbox attestation carries `isolation:
+and ends under the identity and cleanup checks in D21. Its sandbox attestation carries `isolation:
 "process-guard-unavailable"`, and `runtime.process-guard.unavailable` and
-`runtime.process-guard.unguarded-reap` record the reason and the reap. When the probe answers, the
-confined path is unchanged.
+`runtime.process-guard.unguarded-reap` record the reason and the reap.
+
+The probe proves availability of the file only. The real Windows supervisor must return its
+first valid response on its private control pipe within the same startup bound before Keiko
+uses the runtime's output. A supervisor's explicit protocol refusal keeps its own reason. On
+unconfirmed startup Keiko closes its input pipes. It may fall back within the same request only
+after clean native reaping is proven, or if Windows denied process creation. Unproven cleanup
+leaves the run in recovery. A process ID alone grants no permission to signal the process.
+
+1.24 — #4931 amends D21 (2026-12-23): an npm step whose Node.js folder Windows does not open to the
+step starts again, in the same sandbox, from Keiko's checked copy of that npm. The official Node.js
+installer sets the access list of its folder without an entry for application packages, so a
+standard user's npm checks were refused with code 8 on every such machine. A step whose script
+file Windows does not run is named as such, no longer as a failing check.
 
 ## Context
 
@@ -322,9 +338,11 @@ writes there (npm logs, Node's compile cache) would otherwise stay in the real w
 later verified commit's clean-candidate fact false (PR #4095). Without one, the shared
 `.keiko-sandbox-tmp` directory of the root is used; a per-run directory anywhere else fails closed
 before spawn.
-On macOS, assured execution-root runs select Docker/Podman with its existing private PID namespace
-and container lifetime when one is installed. Without one they run under Seatbelt with the step's
-sandbox member (D22, #4878); a host without that member's interpreter fails closed before spawn.
+On macOS, assured execution-root runs normally select Docker/Podman with its existing private PID
+namespace and container lifetime when one is installed. Native Workbench verification sharing the
+Mac's dependency tree prefers qualified Seatbelt at automatic admission (D17, D22). A Mac without
+a container runtime needs Seatbelt with the step's sandbox member (D22, #4878). Without its
+interpreter the Seatbelt path fails closed before spawn.
 Filesystem-scoped Seatbelt alone cannot own a detached `setsid` descendant after the command exits,
 so Seatbelt qualifies for this selection only together with the member. Network-only native Seatbelt and gateway routes retain their existing qualified
 contracts. The direct macOS containment profile denies reads and writes outside the canonical
@@ -351,8 +369,8 @@ its own loopback, whereas the container has a private loopback namespace. An exp
 `networkEnforced:false`; it never upgrades a `none` or gateway policy. Coding Workbench command and
 verification producers still select `none` behind the accepted Authority Envelope. A test requiring
 its own isolated loopback namespace needs a qualifying container/backend; Seatbelt does not silently
-grant host loopback or detect that requirement from the test body. On macOS, containers are selected
-at admission for execution-root work, never as a retry after a native test fails. Container
+grant host loopback or detect that requirement from the test body. On macOS, backend selection
+happens at admission. A native test failure never triggers a container retry. Container
 `network:none` separates host loopback from container-local loopback; actual platform evidence must
 qualify that distinction, and no host network/PID namespace is granted. The command
 attestation reports filesystem and network enforcement separately. No compatible backend means
@@ -369,6 +387,21 @@ environment configuration, Node crypto flags, and admitted `NODE_OPTIONS` remain
 configurations work in that profile proof; configurations outside the admitted root remain refused
 by its filesystem boundary. These fixture facts do not certify Seatbelt command lifetime, a native
 assured execution route, FIPS certification or support for external provider modules.
+
+On macOS, approved npm scripts can invoke the npm distributed with the running Node.js.
+For Homebrew Node installed in a versioned keg in `/opt/homebrew` or `/usr/local`,
+`executionRootSystemReadRoots` includes the relocated `lib/node_modules/npm` package under
+that same prefix. Other global packages remain outside this grant. The step retains its
+execution-root write restriction and network policy.
+
+A network-disabled Seatbelt step in a checkout with a local `.git` directory may need
+`git ls-files` to validate tracked files. When the policy admits an unpinned `PATH`,
+Keiko checks the Apple Git executable in Command Line Tools or Xcode and grants the
+selected file a literal read rule. The step prepends its directory to the inherited search
+path and sets Git defaults that disable global and system configuration, prompts and optional
+locks. npm scripts still search package-local binaries first and can change their environment.
+The profile keeps Git metadata write-protected. A linked checkout, absent executable or failed
+attestation adds no grant.
 
 The Docker fallback resolves only the selected local engine endpoint before spawning: a canonical
 Unix socket outside the execution root, or a Windows named pipe under the local `npipe:////./pipe/` namespace (including Docker Desktop's Linux engine). Remote or
@@ -775,8 +808,13 @@ cannot confine; only a caller that explicitly selects the `inherit` compatibilit
 inherit host network. The child receives the ephemeral empty HOME every
 governed command receives (C5). Its registry is the one the server resolves from the person's or
 administrator's npm configuration outside the workspace (#4877, below), and a
-project-level `.npmrc` permits only the closed guard settings `strict-allow-scripts=true`,
-`ignore-scripts=true` and `engine-strict=true`, plus blank and comment lines. Every other setting,
+project-level `.npmrc` permits the guard settings `strict-allow-scripts=true`,
+`ignore-scripts=true` and `engine-strict=true`, plus blank and comment lines. Keiko accepts the
+literal `package-lock=false` only when both `package-lock.json` and `npm-shrinkwrap.json` are absent
+at planning and immediately before spawn. The governed install already forbids creating a root
+lockfile with `--no-save`. The check for conflicting root pins follows the dependency
+tree inspection. Reuse still checks installation identity, including npm's hidden lockfile when
+present. A conflicting root lockfile, any other setting,
 unreadable or oversized config, interpolation or unsafe descriptor refuses the bootstrap
 (`refused`, `project npm config present`). Config admission is checked again immediately before
 the npm spawn and config identity participates in the process-owned installation receipt. The
@@ -810,11 +848,16 @@ npm 11.16.0 control qualifies one Linux native binding and one exact-file Vitest
 native-build or complete OpenCode parity.
 
 The installed tree is shared with whatever else runs in the workspace. The native coding runtime's
-shell runs on the host, while this verifier's execution-root backend on macOS is a Linux container,
+shell runs on the host. A Linux container selected for verification on macOS needs Linux bindings,
 so an install for the measured Linux target replaced the host's native bindings and broke every
 later native npm or Vitest command (PR #4064 review). A native run's verification therefore names
 the host platform (`sharedHostPlatform`), and the bootstrap refuses an install whose measured
 target has another operating system or CPU (`install-target-foreign`) before npm writes the tree.
+On macOS a native run sharing the actual host's platform and CPU uses the D22 Seatbelt path at
+automatic admission when qualified, even if a container engine is running. The host-tree install
+then uses the host identity and the same registry, source and script controls as other Seatbelt
+steps. A supplied isolation verdict stays binding. If a container is selected, the measured target
+check still applies.
 The refusal tells the model to run the project's own checks in the native shell, which the native
 policy reads as verification evidence (#3901). A run without a host-native consumer installs for
 its measured target as before. Every refused bootstrap carries its closed `refusalReason` on the
@@ -1164,9 +1207,12 @@ packet and before the broker open (`native/runtime-supervisor/windows/gateway_gr
 - **Work location.** Amended by D21 (2026-11-19): the operator's own checkout or folder is granted
   through the same worktree capability, except a drive root, the user profile itself and Keiko's
   own state, which are refused as `workspace-location-unsupported` (reason `protected-folder`). A
-  workspace on another volume stays refused as `workspace-volume-unsupported` (reason
-  `non-system-volume`). Both are HTTP 409 with a sentence that names what to change, and both are
-  decided before anything spawns. Readiness no longer restricts `executionLocations` on Windows.
+  protected location remains refused even when the supervisor is unavailable. The AppContainer
+  volume restriction applies only after the verified supervisor starts and answers its probe.
+  A different volume then returns `workspace-volume-unsupported` (reason `non-system-volume`)
+  before the relay receives a launch packet. Both refusals return HTTP 409. If the supervisor
+  is unavailable, the plain child may run in an admitted workspace on another drive. The volume
+  alone never selects a plain launch. Readiness does not restrict `executionLocations` on Windows.
 
 Inbound control (amended 2026-11-06, #4068; proposed 2026-11-07 by the #4068 assignee under the
 scope transfer of 2026-10-24, pending repository-owner approval). The host drives OpenCode through the server the runtime opens
@@ -1354,22 +1400,71 @@ product path instead of `New-Service`.
 
 Proposed on 2026-11-03 by the #4068 assignee as "no Windows-native boundary". The repository owner
 approved the native boundary instead at Gate G1 of #4493 on 2026-11-25 ("Go, Kind 5 starten"), and
-this section records that decision. Repository verification always requests the execution-root
-boundary (D9). On Windows the verifier selects it in this order:
+the Workbench exception below was added for #4931. On Windows the verifier selects the
+execution-root boundary (D9) in this order:
 
-1. a container runtime, Docker before Podman, exactly as before: a host that has one keeps its
-   container path unchanged;
+1. a container runtime, Docker before Podman. If Podman is selected for a Windows Workbench
+   check, the existing engine detector first checks the machine. Only a confirmed stopped
+   daemon permits reselection. A policy denial or inconclusive probe does not.
 2. without one, the pinned runtime supervisor's step backend (`windows-appcontainer`, D21);
-3. without that supervisor, or when its bytes miss the pin, nothing: the step is refused as
-   isolation unavailable and nothing runs unconfined on the host.
+3. without a usable supervisor, only a live Windows Coding Workbench may use an approved
+   host step. The editor, workflow checks and other callers retain the strict refusal.
+
+The Workbench probes a verified private copy before executing the plan. A missing or
+policy-refused optional image requires a verified runtime discovery. A bad pin never permits
+a host step. The live authority, mode, approval, script trust and script digest still apply,
+including after waiting for a command slot. Project commands run on a private copy with a
+temporary home. The person's file permissions and network policy apply. The report records
+inherited network access without OS enforcement. Keiko records the decision in
+`editor.verification.workspace` and the reason in `runtime.process-guard.unavailable`.
+
+A targeted test under enforced isolation keeps its synthesized invocation. On the Windows
+Workbench host, every mode including Full access requires a current human grant for package
+scripts. The grant can cover the root, an unchanged managed worktree through its repository,
+or a managed worktree directly. The run's own manifest admission and autonomous envelope
+cannot supply that grant. The initial host choice and a switch after a proven supervisor
+non-start use the same check. Waiting for approval uses that same rule. A revocation while
+the command waits for a slot prevents launch.
+
+A governed dependency installation uses the dedicated host npm path with install scripts
+disabled and registry access through the relay. The installer remains independent of the step
+supervisor. Host checks use dependencies for the host, and package managers run offline.
+A successful probe does not guarantee that the next verified copy will still be available.
+If the supervisor cannot start the dependency target probe and reports a proven non-start,
+the Workbench can select the host before installation. It rechecks host admission and the
+project's install rules, then uses the same host target and receipt as an initial host
+selection. Invalid metadata and other probe failures still stop the installation.
+Host selection requires proof that the supervisor itself could not start. An ambiguous
+probe, missing reply or any refusal from a running supervisor keeps the check isolated.
+The Activity Log records the refusal code and launch phase as a warning.
+
+One Workbench step can request fewer grants inside the same isolation boundary. The pinned
+helper reports code 8 before preparing a command if it cannot apply directory access.
+It revokes partial grants before replying and reports a revocation error on standard error.
+Only a complete first and only refusal with code 8, clean end of all streams, no output or
+diagnostics, exit code 1 and confirmed drive removal permit another preparation. The step
+must have requested optional toolchain access. It can omit only separate grants associated
+with `JAVA_HOME`, `MAVEN_HOME` and `M2_HOME`. Keiko compares all mandatory grant paths again
+before mapping them. It keeps the same project, runtime, Maven repository and protections.
+A second refusal ends the step. The tool result names the omitted variables and preserves
+the second outcome. The log records how many folders were omitted without paths.
+
+After 1.8.0, extend the helper receipt to identify the refused folder by grant index.
+The current protocol does not identify it. No diagnostic attributes the refusal to
+a particular folder. A new helper will require its own qualification.
+
+The Workbench keeps the original private workspace, the remaining time on the step's
+deadline and all prior results. It checks live authority and approved scripts again. Neither
+the dependency installation nor an earlier step runs again.
+Once START is authorized a missing launch acknowledgement leaves an uncertain result. Keiko
+never repeats that command or converts it to a successful verification. An available enforcing
+container takes precedence as above. The next execution resolves available backends again.
 
 - **Evidence stays separate.** A container run qualifies the container-backed path, and a step-mode
   run qualifies the native one. Neither certifies the other. The native proof in
-  `windows-verification-loop.real.test.ts` qualifies the Windows shell path below the boundary and
-  does not certify governed verification.
-- **Refusal stays truthful.** A Windows host with neither backend cannot run governed
-  verification. Such a run is denied and reports no pass, and the model, the tool card and the
-  Workbench name both missing backends. The orchestrator's aggregate `failed` remains a failed
+  `windows-verification-loop.real.test.ts` covers the lower-level shell and the explicit
+  Workbench host path separately. Neither qualifies a packed Workbench run.
+- **Refusal stays truthful.** A run without an eligible execution path reports no pass. The orchestrator's aggregate `failed` remains a failed
   gate, while the model and tool card use the existing not-run/denied outcome when no check reached
   an executed failure. Real step failures, timeouts, resource ceilings and failed dependency
   bootstrap remain distinct failures. The Workbench summary may carry an optional `deniedCount`
@@ -1415,6 +1510,131 @@ Owner order of 2026-11-19 (#4068): the Coding Workbench runs on Windows as it do
 standard user without administrator rights, in the npm, npm-folder and standalone forms, and the
 confinement stays. The D18/D19 broker could not meet that order: its installation, its repair after
 every helper change and its loopback exemption each need an administrator.
+
+**Runtime selection (#4931).** The following relay guarantees apply to the guarded path.
+The Workbench verifies the sidecar, approval and declared native pins before deciding whether
+Windows can use its optional supervisor. On Windows x64, a missing or policy-refused supervisor
+leaves no executable binding for that image. If the private copy cannot be created or started
+for the same reasons, the Workbench uses the same governed plain-child path. This includes
+a prerequisite volume or owner inspection whose PowerShell host never identified itself with
+Keiko's start marker (ADR-0182 D7). The runtime and Workbench checks share this rule. Neither may
+execute the unverified copy. A refusal, a malformed answer or a timeout after that marker still
+stops preparation. Missing metadata,
+a linked or changed executable and unrelated I/O errors remain refusals. A complete copy at
+the same approved version takes precedence. Publication and gateway-service discovery keep
+their independent requirements.
+An operating-system refusal can arrive at the probe or the actual process creation, by throw
+or asynchronous error. Before a fallback launch the server rechecks admission and the same
+gateway and workspace binding. The plain child uses the host network policy and governed tools.
+The runtime records the actual process protection in the run ledger as soon as it owns the
+tree. A failed handshake or an interrupted start retains the notice on the recovered run.
+A Start refused before launch adds no notice.
+Proof of tree cleanup requires the spawned root's exit, a readable final table, absence of the root
+identity and absence of known descendants, including descendants first observed in that table.
+A tree-wide stop requires a fresh matching root identity. Otherwise Keiko can stop only the
+root through the original child handle and sweep independently identified descendants.
+Force shares a pending root observation or samples once more before the handle stop while
+tree termination is pending. A stalled poll cannot delay the handle stop. The extra observation
+has one second inside the existing stop window. Later signals still require fresh identities.
+A branch first seen in or after the table where its parent disappears is ambiguous. Keiko withholds signals
+to that branch and cannot confirm cleanup while it remains visible. A snapshot cannot make
+identity verification and signalling atomic.
+
+For Windows, macOS and Linux launch helpers the normal receipt requires one launch followed
+by one final reap with no live processes, a clean end of the control stream and a successful
+supervisor exit. A successful supervisor exit confirms receipt delivery. The first word
+of the receipt gives the actual runtime exit code, including on macOS and Linux where it
+must fit in eight bits. The Windows-specific observer remains separate. The reconciliation
+command has its own protocol. Malformed or repeated
+records cannot prove cleanup. A pre-launch refusal must stand alone, with a clean end of
+the control stream and the supervisor's refusal exit code 1. This also applies to the macOS
+monitor refusal before a Seatbelt launch.
+
+Keiko samples the Windows supervisor's family at creation and at the existing descendant
+polling interval while it lives. These samples share a reader. On supervisor exit Keiko waits
+for the in-flight sample and closes its reader. An independent process list must wait for this
+close. Its existing shutdown budget starts when observation begins, after the verifier check. Only supervisor exit and clean control EOF without a receipt
+allow an independent check. Only a complete LAUNCHED binds the job name for the verifier,
+whose command can terminate that job. A fresh process table is permitted if the verifier
+cannot start, exits with an empty drained control stream, or reaches its deadline before or
+after dispatch without reply bytes or control damage. Before LAUNCHED the same
+table check is the only permitted operation. A partial or malformed receipt, a refusal
+packet or a live supervisor cannot authorize this path. A timeout before verifier dispatch leaves the original
+check available on explicit recovery. A timeout after dispatch does not permit another dispatch.
+
+A table check never sends signals. It excludes the supervisor identity (or its PID
+when the creation time is unknown), every remaining candidate child, the known identities
+and links to possible parents even after PID reuse. A child older than the earliest
+possible parent cannot belong to it. Equal times remain ambiguous. A launch with the live server-owned
+supervisor and at least one observed child permits an observed-family receipt. Otherwise the
+weaker `root-exited` receipt records only the supervisor's exit. Neither observation supplies a
+runtime exit code. An unreadable final list or a surviving candidate requires recovery.
+Explicit recovery can request a fresh list within the existing shutdown budget.
+
+The fallback uses a separate Windows PowerShell process for each runtime tree. Starting it for
+every snapshot can consume the shutdown budget before the final query runs. Each request sends
+the same server-owned token to a fixed Windows PowerShell 5.1 program through the private
+`$input` pipeline. No workspace,
+model or user data enters the command. The host increments its sequence, obtains a fresh table
+with `Microsoft.PowerShell.Management\Get-WmiObject` and emits one plain text frame.
+The program disables module auto-loading before it imports the management module by its
+fixed path below `$PSHOME`. It uses ordinary pipeline output without .NET method calls.
+Keiko validates the WMI calendar and UTC offset and converts each creation
+time to decimal FILETIME ticks, preserving microsecond precision. It checks sequence, count
+and process identities and requires a complete final response and a clean reader exit.
+A failed reader belongs to the server, outside the runtime's descendant tree. No replacement
+or positive cleanup receipt is possible until the reader closes. A refused launch without a
+process ID creates no such obligation.
+
+When Windows cannot provide any process list, the server can observe only the plain child's exit.
+The reader must be absent, fail at creation without receiving a process ID, report an
+explicit `AccessDenied` from the WMI query, or never identify itself: it ended without one of the
+fixed program's own replies, as where application control starts a message program in its place, or
+Keiko started none because Windows PowerShell has not answered it yet (ADR-0182 D7). Silence until
+the deadline alone decides nothing. Host resource exhaustion at reader creation is
+inconclusive. The next scheduled poll or Stop can request a fresh list. A later policy refusal
+alone cannot turn that earlier failure into proof of a root-only exit. An error code alone cannot
+establish that a process was created or identify a policy decision. A WMI denial requires a matching sequence,
+drained pipes and the reader's
+designated exit code within the original deadline. When the first reader is conclusively refused,
+the same plain run keeps that decision through Stop. It never respawns a refused reader on a
+poll or spends the shutdown budget asking the same question. A new run checks again, except where
+ADR-0182 D7 starts no further PowerShell.
+
+A plain child may also exit before the first list identifies it. Its confirmed exit can settle
+the run when every snapshot, including the final one confirmed by a clean reader exit, excludes both
+the root PID and any process naming it as parent. A late PID, a possible child or an unreadable
+snapshot rules out this early-exit path even after a later clean list.
+
+The `root-exited` receipt binds each root-only observation to the exact revoked run and tree.
+Stream drain, disposal and authority revocation must still complete before release. This result
+never proves descendant absence. Unobserved children may survive. A missing root exit or a known
+descendant excludes these paths. The graceful and forced shutdown deadlines are unchanged.
+Process snapshots cannot establish membership through an intermediate parent that was never
+observed. The cleanup receipt describes the observed process tree. D20 governs checks separately.
+
+**After an interrupted plain run (#4931).** The private run ledger records the child PID at
+spawn and binds its creation time on the first direct-child observation, with boot time when
+available. Neither identifier is public. At startup Keiko holds the run during verification.
+An absent root or a changed boot time completes this check. Only an exact PID and creation
+time match on an unambiguous tree permits an immediate `taskkill /T /F`. A fresh list checks
+the observed family afterwards. A missing identity, refused query, mismatch or uncertain
+stop leaves a notice that files may still change. Check Task Manager or restart Windows.
+Acknowledging the notice releases the run through the ordinary recovery rule. It does not
+certify that a process ended. An already acknowledged run is never targeted again.
+
+Keiko saves a pending check before querying Windows. If saving the result fails, the
+bootstrap actor retries the same result once and retains it for later status reads in
+any Workbench window. These retries never repeat the query or tree stop. A pending
+row continues to hold the slot and refuses acknowledgment. Confirmation of an uncertain
+result requires the revision of the notice shown to the person. A pending view or an older
+window cannot confirm a notice disclosed while the server reads the acknowledgment request.
+
+**Follow-up after 1.8.0.** Windows can reuse the PID between the last observation and
+`taskkill`. The two operations are not atomic. A later change must bind the stop itself to
+the verified process object, for example by checking creation time on a retained process
+handle and establishing tree membership for descendants. Verify that design as a standard
+user under application control before relying on it.
 
 Decision (`native/runtime-supervisor/windows/gateway_relay.c`, `--relay-supervised`):
 
@@ -1488,8 +1708,9 @@ Decision (`native/runtime-supervisor/windows/gateway_relay.c`, `--relay-supervis
     with runtime 1.1.9; the published 1.1.8 still waits for the job to empty.
   - **Grants.** The execution root is the run's private copy of the workspace (below), granted for
     modification. The toolchain folder of the step's executable (a `bin` folder's parent) and the
-    existing `JAVA_HOME`, `MAVEN_HOME` and `M2_HOME` folders are granted for reading, at most eight
-    grants, and no grant may hold the whole user profile. A toolchain root that is, holds or sits inside the
+    installed Maven launcher's extra Java and Maven homes are granted for reading. Other steps
+    such as npm checks never request those extra homes. At most eight grants apply and no grant
+    may hold the whole user profile. A toolchain root that is, holds or sits inside the
     profile's `.m2` (bar its `repository` folder, which a Maven launcher is given explicitly) is
     never granted, and neither is a toolchain folder that directly holds a credential-named entry
     or cannot be listed. A drive root (`D:\`) is never granted, and no toolchain root may hold or sit
@@ -1505,7 +1726,7 @@ Decision (`native/runtime-supervisor/windows/gateway_relay.c`, `--relay-supervis
     cannot hide an overlap; a folder whose real path cannot be resolved is no folder. The named
     homes are judged once per resolution and once per real folder (refusals are counted on the
     supervisor line by reason, `readRootRefusedDriveRootCount`, `readRootRefusedM2Count`,
-    `readRootRefusedCredentialCount`, `readRootRefusedUnlistableCount`); before each step the admitted
+    `readRootRefusedCredentialCount`, `readRootRefusedUnlistableCount`); before each step the selected
     homes are admitted again, so a credential-named entry added to one later refuses the step, and so
     is the executable's own folder, unless it lies in the execution root. A folder that is no drive path
     (UNC, `\\?\`) is left out when a named home names it and refused when it is a step's own
@@ -1523,12 +1744,18 @@ Decision (`native/runtime-supervisor/windows/gateway_relay.c`, `--relay-supervis
     therefore gives each granted directory a `subst` drive letter in the user's logon session
     (`subst.exe` from System32, letters from `Z:` down, a refused letter skipped), and
     keiko-tools names the image, the working directory, the arguments and every variable through
-    those letters; the grants keep the real paths, where the access entries live. A `.cmd`
-    launcher's command line reaches cmd.exe caret-escaped, so a granted directory that ends an
-    argument is followed by `^"` rather than `"`; it is named through its letter all the same
-    (#4492: Maven's `-Dmaven.repo.local.tail` kept the real profile path, and the resolver's
-    `toRealPath` walk ended in a `NullPointerException`). The walk then starts at the granted
-    directory itself. The letters are removed when the step ends; a step
+    those letters. The grants keep the real paths, where the access entries live. For a `.cmd`
+    or `.bat` launcher, Keiko checks the original path and arguments and identifies npm shims
+    before mapping. It substitutes the granted roots in the launcher path and each raw argument
+    before assembling the escaped command line. The verified System32 `cmd.exe` keeps its
+    original path even when a grant overlaps it. Spaces and apostrophes inside a raw argument
+    can continue a folder name. Commas and semicolons separate paths only before a drive-absolute
+    entry or, for commas, inside Maven's `-Dmaven.repo.local.tail` list.
+    Each `PATH` entry is mapped only if the entire directory belongs to a grant.
+    A shim still receives the escaping its second parse requires. Spaces, brackets, ampersands and
+    carets in the real folder cannot hide the grant from the mapping. A directory at the end of an argument
+    such as Maven's `-Dmaven.repo.local.tail` is named through its letter too (#4492). The walk
+    starts at the granted directory itself. The letters are removed when the step ends. A step
     without free letters is refused as isolation unavailable, and
     `editor.verification.windows-step-drives` records the counts. Measured the same day: Node.js
     `require` and `realpath`, `npm -v`, `java -version`, `javac --release 21` and an offline
@@ -1542,7 +1769,8 @@ Decision (`native/runtime-supervisor/windows/gateway_relay.c`, `--relay-supervis
     the run removes it when it ends. The copy is shared with the assured pre-filter
     (`linkFreeCopy.ts`), and `editor.verification.windows-step-copy` records its counts.
   - **Closed refusals.** A grant the user may not write (a toolchain an administrator installed
-    outside `Program Files`), a protected environment and a step without free drive letters refuse
+    outside `Program Files`, or one whose installer replaced the access list it would inherit
+    there; for npm see "npm the step cannot read" below), a protected environment and a step without free drive letters refuse
     the step with a closed reason. Windows PowerShell 5.1 and
     PowerShell 7 fail inside the tree on registry access, and a stock Node.js child that opens pipes
     hangs until a Node.js release ships libuv 1.53 (#4493); the first is a recorded limitation, not
@@ -1556,6 +1784,17 @@ Decision (`native/runtime-supervisor/windows/gateway_relay.c`, `--relay-supervis
     The host retains its reservation and copy until the supervisor closes. After the proof the
     supervisor has 30 seconds for cleanup before termination and its existing grace period.
     `command.terminated` records an observable cleanup failure as `supervisor-cleanup`.
+  A Workbench open starts one shared Windows supervisor probe, which also runs on first use
+  if no window has opened it yet. The probe sends no project input and waits up to five seconds
+  in the foreground. Keiko continues to observe a silent probe and accepts a valid late reply
+  for a later run after rechecking the installed file. A project check leaves both execution
+  paths idle while the probe is still pending. Creation and transport errors apply to the
+  current attempt. The shared probe takes its verdict from stdout and process exit. It drains
+  stderr within the inspection budget and discards the rest without retaining its contents.
+  A definite refusal can be checked again when a Workbench opens. The probe holds its private
+  copy until the child closes. The actual supervisor start has 120 seconds
+  for the profile, recovery sweeps, folder grants and launch reply. Stop can interrupt it, and
+  an elapsed deadline is never remembered as a refusal.
   - **Confined step Node.js (#4492).** Inside the AppContainer every official Node.js 26.13.1 hangs
     as soon as it spawns a child with piped stdio, forks or runs `node --test`: libuv 1.52.1 names
     its child pipes uniquely in the global pipe namespace, `CreateNamedPipeW` answers access denied
@@ -1592,6 +1831,78 @@ Decision (`native/runtime-supervisor/windows/gateway_relay.c`, `--relay-supervis
     owns, so a swap between the check and the step is outside the pin's reach; the folder is never
     the execution root's. The pin is replaced, not extended, when a later build supersedes it, and
     the package drops the build when an official Node.js carries libuv 1.53.
+    Before it grants a private copy to a step, Keiko checks its pinned bytes and expects the
+    fixed version line from a probe that receives no project input or credentials. An exit without
+    a valid reply is remembered for the installed file identity and pin. If Windows refuses to
+    create the private Node.js probe, or the probe exits without identifying itself or gives no
+    answer within the startup bound, a Workbench project check with a confirmed supervisor can
+    select the existing host route for that check. The host route still requires the person's script
+    trust in every mode. A creation refusal is evaluated again for the next check. A probe without
+    an answer is not ended: later checks share it, so no second program starts, and a slow but
+    genuine Node.js that identifies itself late brings the next check back into its boundary.
+    A probe that fails for another reason, such as a lack of resources, never selects the host
+    route. In that case, for other callers and without a confirmed supervisor, Keiko explains why
+    the check did not start.
+    This is a check on the copied image; the supervisor's process receipt reports ownership of the subsequent
+    step, and does not identify a Node.js process launched in that step.
+  - **npm the step cannot read (#4931).** The official Node.js installer sets the access list of
+    `C:\Program Files\nodejs` itself, without the entry for application packages the folder would
+    inherit. A standard user cannot add one, so the supervisor answers code 8 before the step
+    starts. When the first start proves that it left nothing behind (nothing written, every pipe
+    closed, every drive letter gone, supervisor exit 1), Keiko starts the step once more within the
+    command's own time and authority, with a copy of that npm in place of the install folder. The
+    sandbox and the other grants stay the same. A start without the sandbox was rejected.
+    - *An openable folder is unchanged.* The copy holds npm only. A version manager's folder also
+      holds globally installed tools a script may call, so an install folder Windows opens is still
+      granted itself. After the copy cured two refusals of one at least a minute apart, later steps start from the copy
+      at once until Keiko exits; one cure can be a passing refusal of another folder.
+    - *The copy* is npm's package and its own launchers, laid out as an install folder is, in a new
+      folder beside the private step Node.js. Its launchers follow the step Node.js on `PATH`, so a
+      script that calls `npm` finds it. Only the person's temporary folder is written, never the
+      installation. Every file is compared with what was read; the expected digests stay in memory.
+      Before each step that uses it, after its wait for the supervisor, install and copy are read again in full, so an updated npm or a changed or incomplete
+      copy is replaced before use. A copy of another Keiko process is never used, and the next
+      copy removes those whose process number no running process has. A link anywhere in the package refuses the copy.
+    - *What the copy trusts.* It lies in the person's own temporary folder, as the project and the
+      private step Node.js do. Another program of the same person could change it between the
+      comparison and the start, but gains nothing: the changed file runs inside the sandbox, with
+      less than that program already has. That holds for the temporary folder Windows sets up for
+      a person; nobody else may write to it. A temporary folder on a network share cannot be granted;
+      the copy is then refused (`folder-unsupported`). One emptied during a step fails that step,
+      and the next step gets a new copy.
+    - *Settings.* The person's, project's and global npm settings are read as before. npm's built-in
+      `npmrc` is carried over line by line, only where a line plainly names a setting without a
+      login; comments, settings for a single registry, a value with `@` that is neither a
+      Windows path nor a scope, and an `npmrc.*` kept beside the file stay behind. A token
+      inside the path of a registry address cannot be told from the address and is carried over
+      unless the redaction rules know its form.
+    - *Cost.* npm 11.20 is 1,931 files and 12.5 MB. On Linux the first copy took 0.4 s and the
+      comparison before a step 0.2 s. On Windows x64 (hosted runner) they took 6.2 s and 1.3 to
+      1.5 s with Microsoft Defender on, 1.2 s and 0.3 to 0.5 s without it. An updated npm leaves the earlier copy
+      in place, because another check may still read it. Copies
+      stay after Keiko ends, because a check may still run then, until the next Keiko makes one.
+    - *Limits.* Only npm and npx started through the step Node.js are covered. Without a step
+      Node.js, for a Corepack, Yarn or pnpm launcher in such a folder, and for a Java, Maven or
+      Gradle folder with such an access list, the refusal stands and names the next step (JDK and Maven homes named by the
+      environment are left out as described above). `editor.verification.windows-step-npm` records
+      the copy and, once a step ran from it, that the copy cured the refusal.
+  - **A script file Windows does not run (#4931).** Under script rules a package script that starts
+    npm again, or a tool from `node_modules/.bin`, ends with exit code 1 before the check began.
+    Inside the sandbox Windows gives no text, outside it gives one in the language of the computer,
+    so neither code nor text names the refusal. When a step ended with exit code 1 and printed
+    nothing after npm's own header, and the command it announced is such a script file, Keiko asks
+    Windows: it starts the same script file once more the same way, for at most 30 s of the step's
+    own time. npm only reports its version. A tool never runs: its launcher starts Node.js with an
+    option Node.js refuses before it reads a program. A launcher that starts no Node.js or sets
+    `NODE_OPTIONS` itself is not asked, and neither is a command after which cmd.exe goes on (`||`,
+    `&`, `|`), because the check behind it can be the one that failed. Nothing is written. Only when the shell of that probe ran, its script file did not, and both ended with exit code 1 and the same error text or none, is the step named `scripts-refused` (ADR-0137). The
+    rule is respected: Keiko starts nothing another way, and the step stays failed for every
+    decision. For the run the check stays owed: another check that passes does not stand in for it, and
+    the run ends as one whose check could not be carried out, unless another check failed. The refusal
+    does not stop the one repair of such a failed check (ADR-0137). A script that prints something itself before the refused file stays an ordinary
+    failure. `editor.verification.windows-script-probe` records the answer.
+    This preflight is sufficient for 1.8.0. Confirmation from the Node.js instance inside the step
+    is planned for the next runtime version.
   - **Maven projects (#4492).** Without a container runtime a Maven project had no verification
     step, so its tests never ran. On the step backend the verifier now plans one step for the
     `test` kind: `mvn -B -o -Dmaven.repo.local=.keiko-maven-repository
@@ -1605,7 +1916,8 @@ Decision (`native/runtime-supervisor/windows/gateway_relay.c`, `--relay-supervis
     step runs without the tail. `.m2` itself is never granted, so the person's `settings.xml` and
     its credentials stay out of the tree, and the step's home lies inside the execution root, so
     Maven reads no user settings. The step's environment adds `JAVA_HOME`, `MAVEN_HOME` and
-    `M2_HOME`. The orchestrator admits a Maven step only in exactly the planned shape (the planned
+    `M2_HOME` when available. A narrower preparation also removes the omitted variables
+    from the environment. The orchestrator admits a Maven step only in exactly the planned shape (the planned
     arguments, or a planned skip without arguments); the command rule, which admits `mvn` with
     `-B -o` first and the `test` phase only and refuses `-s`, `-gs`, `-t`, `-f` and `--define`, is
     defense in depth behind it. The step runs the project's own build, including its `.mvn`
@@ -1663,13 +1975,17 @@ Decision (`native/runtime-supervisor/windows/gateway_relay.c`, `--relay-supervis
   command boundary, so a typical customer Mac skipped every check (#4878).
 - **Selection.** `selectEnforcingBackend` keeps Linux bubblewrap, then Docker, then Podman. On
   `darwin` it then selects `seatbelt` for an execution-root run only when the probe reports
-  `seatbeltDescendantOwner` (`/usr/bin/perl`, the OS's own interpreter, is executable). A host that
-  has a container runtime keeps its container path unchanged; no other platform selects Seatbelt for
-  an execution-root run.
+  `seatbeltDescendantOwner` (`/usr/bin/perl`, the OS's own interpreter, is executable). For automatic
+  verification of a native Workbench run sharing this Mac's dependency tree, the verifier excludes
+  both Docker and Podman from the candidate set before script trust when the host identity matches
+  and both the system Seatbelt executable and its descendant owner are available. The approved
+  Seatbelt step keeps those exclusions through execution. All other runs retain their backend
+  selection. No other platform selects Seatbelt for an execution-root run.
 - **Launch.** The execution-root Seatbelt profile is unchanged. The wrapped command starts the step
   through `/bin/sh` with its sandbox member beside it on descriptor 3, in the same sandbox instance
   and in a process group of its own (keiko-sandbox `darwin-sandbox-membership.ts`); the step's
   command keeps its own PID, streams and process group, and descriptor 3 is closed before it runs.
+  Only the member uses the built-in C locale for its ASCII protocol. The command keeps its locale.
 - **Settlement.** keiko-tools `runCommand` (the one spawn boundary, D2) holds descriptor 3. Once the
   step's command has exited, the sweep of keiko-sandbox `darwin-descendant-sweep.ts` (moved there
   from keiko-server so both owners share one proof) ends every process of the instance through the
@@ -1684,7 +2000,9 @@ Decision (`native/runtime-supervisor/windows/gateway_relay.c`, `--relay-supervis
   runner (`onDescendantsSwept` on `RunCommandDeps`).
 - **Proofs.** `exec.darwin-custody.test.ts` pins selection, launch, settlement and the fail-closed
   outcomes with a scripted member, and on the real macOS kernel ends a detached descendant before
-  the step settles against an unconfined positive control. The macOS native-boundary lane runs the
+  the step settles against an unconfined positive control. `verificationExecution.test.ts` verifies
+  the shared host selection and a clean sweep with a UTF-8 command on macOS.
+  The macOS native-boundary lane runs the
   functional Coding Workbench journeys whose verification must pass on a runner without a container
   runtime; before D22 they were excluded there because that runner refused every check.
 - **Docker installed, not running.** A Docker whose engine does not answer is no backend (#4519).

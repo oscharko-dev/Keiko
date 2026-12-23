@@ -939,15 +939,34 @@ describe("createResearchRevokeMutation", () => {
 });
 
 describe("createRecoveryAcknowledgementMutation", () => {
+  const target = { runId: "run-1", revision: 4 };
   it("requires a recovery-required run", () => {
-    expect(() => createRecoveryAcknowledgementMutation(stateWithRun(snapshot()))).toThrowError(
+    expect(() =>
+      createRecoveryAcknowledgementMutation(stateWithRun(snapshot()), target),
+    ).toThrowError(expect.objectContaining({ code: "CODING_RUNTIME_ACTION_UNAVAILABLE" }));
+  });
+
+  it("sends an acknowledgement while the Windows check still runs", () => {
+    const run = snapshot({ state: "recovery-required", windowsCleanup: "pending" });
+    expect(createRecoveryAcknowledgementMutation(stateWithRun(run), target).expected).toEqual(
+      target,
+    );
+  });
+
+  it("refuses a click bound to an older recovery display", () => {
+    const run = snapshot({
+      state: "recovery-required",
+      revision: 5,
+      windowsCleanup: "unconfirmed",
+    });
+    expect(() => createRecoveryAcknowledgementMutation(stateWithRun(run), target)).toThrowError(
       expect.objectContaining({ code: "CODING_RUNTIME_ACTION_UNAVAILABLE" }),
     );
   });
 
   it("acknowledges recovery bound to the current run and revision", async () => {
     const run = snapshot({ state: "recovery-required" });
-    const mutation = createRecoveryAcknowledgementMutation(stateWithRun(run));
+    const mutation = createRecoveryAcknowledgementMutation(stateWithRun(run), target);
     expect(mutation.expected).toEqual({ runId: "run-1", revision: 4 });
     await mutation.run(SIGNAL);
     expect(apiMocks.acknowledgeCodingWorkbenchRuntimeRecovery).toHaveBeenCalledWith(
@@ -955,6 +974,7 @@ describe("createRecoveryAcknowledgementMutation", () => {
       {
         requestId: "run-1",
         acknowledged: true,
+        expectedRevision: target.revision,
       },
       SIGNAL,
     );
