@@ -16,12 +16,17 @@ const PROBE_FILE = "keiko-script-probe.cmd";
 
 /** `npm`'s own launcher, which a rule may accept from the install folder and refuse elsewhere. */
 const NPM_PROBE = Object.freeze(["exec", "--offline", "-c", `echo ${SHELL_RAN}& npm --version`]);
-/** A file as the launchers of a project's tools are: written by the person's own account. */
+/**
+ * A file as the launchers of a project's tools are: written by the person's own account. The shell
+ * reports itself only once that file exists, so a file that could not be written proves nothing.
+ * Its exit code and error text prove nothing either: measured in the sandbox, a file that ran still
+ * ends with 1 and "Access is denied.". Only the line the file prints tells whether it ran.
+ */
 const TOOL_PROBE = Object.freeze([
   "exec",
   "--offline",
   "-c",
-  `cd /d %TEMP%&echo @echo ${SCRIPT_RAN}>${PROBE_FILE}&echo ${SHELL_RAN}&call .\\${PROBE_FILE}`,
+  `cd /d %TEMP%&echo @echo ${SCRIPT_RAN}>${PROBE_FILE}&if exist ${PROBE_FILE} (echo ${SHELL_RAN}&call .\\${PROBE_FILE})`,
 ]);
 
 /** The rules of a probe, and of nothing else: its two argument lists are Keiko's own constants. */

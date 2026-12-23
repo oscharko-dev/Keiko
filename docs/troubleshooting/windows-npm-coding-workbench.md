@@ -75,6 +75,13 @@ not appear as error messages in the Workbench.
   that Windows could not grant the required folder access and names the next step: run the check again, then use a tool
   installed for the signed-in user, or ask the administrator to let application packages read
   its folder. Repair the Node.js installation when the reason is `missing`.
+- `editor.verification.windows-script-probe` appears after an npm step that ended with exit code 1
+  and said nothing. `refused` means that Windows did not run a script file (`.cmd`) which the
+  check starts, such as a second npm or a tool of the project. The check shows "Cannot run here".
+  A rule of the organization is the usual cause; Keiko respects it. Run the check where script
+  files are allowed, for example in the build pipeline. `ran` and `inconclusive` leave the check
+  as an ordinary failure. A script that prints something itself before the refused file is not
+  recognized and also stays an ordinary failure.
 
 ## Resolution
 

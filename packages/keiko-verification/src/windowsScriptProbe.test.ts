@@ -144,7 +144,10 @@ describe("a check whose script file Windows does not run", () => {
       step: { stdout: HEADER("vitest run"), exitCode: 1 },
     });
     expect(report.results[0]?.detail).toBe(WINDOWS_SCRIPT_REFUSAL);
-    expect(commands[1]?.at(-1)).toContain("call .\\keiko-script-probe.cmd");
+    // The shell reports itself only when the file is there: one it could not write proves nothing.
+    expect(commands[1]?.at(-1)).toContain(
+      "if exist keiko-script-probe.cmd (echo KEIKO_SHELL_OK&call .\\keiko-script-probe.cmd)",
+    );
   });
 
   it("recognizes a targeted test, for which npx announces nothing", async () => {
@@ -178,6 +181,20 @@ describe("a check that failed", () => {
 
   it.each([
     ["the script file ran", { stdout: "KEIKO_SHELL_OK\r\n11.20.0\r\n" }, "ran"],
+    [
+      "the script file ran and the sandbox denied something beside it (measured on Windows)",
+      {
+        stdout: "KEIKO_SHELL_OK\r\nKEIKO_SCRIPT_OK\r\n",
+        stderr: "Access is denied.\r\n",
+        exitCode: 1,
+      },
+      "ran",
+    ],
+    [
+      "the script file could not be written",
+      { stdout: "", stderr: "Access is denied.\r\n", exitCode: 1 },
+      "inconclusive",
+    ],
     ["the shell did not run either", { stdout: "", exitCode: 1 }, "inconclusive"],
     ["npm refused the question", { ...REFUSED, stderr: "npm error code EUSAGE" }, "inconclusive"],
     ["the shell ended well without the script file", { ...REFUSED, exitCode: 0 }, "inconclusive"],

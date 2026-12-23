@@ -1804,6 +1804,14 @@ and `retainedCopyCount` the copies no longer used that were removed or could not
 on the same correlation is a check that ran. After two such cures, of refusals at least a minute apart, of an
 install, later steps start from the copy without a refusal until Keiko exits.
 
+`editor.verification.windows-script-probe` records, on the run's correlation, one question Keiko asks
+after an npm step on Windows ended with exit code 1 and printed nothing after npm's own header: does
+Windows run script files here? Keiko starts a second npm and a script file of its own the same way
+the step was started, for at most 30 s and never longer than the step had left. `outcome` is
+`refused` (a warning: the check did not begin either, and the person reads "Cannot run here"),
+`ran` or `inconclusive`, which both leave the step an ordinary failure; `durationMs` is the time of
+the question. Closed values only: never a command, an output or a path.
+
 The `editor.verification.execute` completion line splits the Windows part of `probeDurationMs`
 (#4491): `supervisorAttestationMs` is the supervisor's size and digest check and `stepNodeAttestationMs`
 the step Node.js's digest, both read per verification and never remembered (Windows only);

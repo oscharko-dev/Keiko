@@ -1943,6 +1943,25 @@ Please also check empty values.</textarea>
           <div class="wf-spec-card wf-spec-stack wf-spec-warning">
             <h3 class="wf-spec-item">
               <span class="ico" data-licon="alert" aria-hidden="true"></span>
+              <span data-de="Hier nicht möglich">Cannot run here</span>
+            </h3>
+            <p
+              data-de="Diese Prüfung hat nicht begonnen: Windows hat eine Skriptdatei, die sie startet, nicht ausgeführt, etwa npm oder ein Werkzeug des Projekts. Meist verhindert das eine Regel deiner Organisation."
+            >
+              This check did not begin: Windows did not run a script file it starts, such as npm or
+              a tool of the project. Usually a rule of your organization prevents that.
+            </p>
+            <p
+              class="wf-spec-meta"
+              data-de="Das ist keine fehlgeschlagene Prüfung, und deine Änderungen sind gespeichert. Führe die Prüfung dort aus, wo Skriptdateien erlaubt sind, zum Beispiel in deiner Build-Pipeline."
+            >
+              It is not a failing check, and your changes are saved. Run the check where script
+              files are allowed, for example in your build pipeline.
+            </p>
+          </div>
+          <div class="wf-spec-card wf-spec-stack wf-spec-warning">
+            <h3 class="wf-spec-item">
+              <span class="ico" data-licon="alert" aria-hidden="true"></span>
               <span data-de="Dieser Worktree ist nicht mehr verfügbar">
                 This worktree is no longer available
               </span>
@@ -2410,7 +2429,8 @@ Please also check empty values.</textarea>
             <tr>
               <td>Turn summary: checks passed and skipped</td>
               <td>
-                Verification outcomes (<code>not-run</code>, <code>isolation-unavailable</code>, …)
+                Verification outcomes (<code>not-run</code>, <code>isolation-unavailable</code>,
+                <code>scripts-refused</code>, …)
               </td>
               <td>Available</td>
             </tr>
