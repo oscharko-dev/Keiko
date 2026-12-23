@@ -427,6 +427,12 @@ function scrollFacts(root) {
   };
 }
 
+/** How large the surface is drawn relative to its layout size: below 1 when an ancestor scales it. */
+function drawnScale(root) {
+  const width = root.offsetWidth;
+  return width > 0 ? root.getBoundingClientRect().width / width : 1;
+}
+
 /** Controls of the surface at the current viewport, and which of them cannot be brought into view. */
 export function layout(root) {
   const laidOut = [];
@@ -441,7 +447,14 @@ export function layout(root) {
     laidOut.push(describe(element));
     if (!reachable(element)) lost.push(describe(element));
   }
-  return { laidOut, hidden, lost, ...scrollFacts(root), root: describe(root) };
+  return {
+    laidOut,
+    hidden,
+    lost,
+    ...scrollFacts(root),
+    scale: drawnScale(root),
+    root: describe(root),
+  };
 }
 
 function sampleObscured(element) {
@@ -603,6 +616,7 @@ const HELPERS = [
   isControl,
   reachable,
   scrollFacts,
+  drawnScale,
   sampleObscured,
   markStop,
   isModal,

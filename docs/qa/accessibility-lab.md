@@ -105,22 +105,32 @@ cited in the Official Journal of the EU, V3.2.1 (WCAG 2.1) stays the cited versi
 | Measurement    | Criterion | Clause   | Method                                                                                                                              |
 | -------------- | --------- | -------- | ----------------------------------------------------------------------------------------------------------------------------------- |
 | axe            | per rule  | per rule | axe-core with the WCAG 2.2 A/AA tags, through `tests/e2e/support/axe.ts`, scoped to the surface                                     |
-| keyboard-reach | 2.1.1     | 9.2.1.1  | visible elements with a pointer cursor that are not focusable, not inside a focusable control or composite and not a label          |
+| keyboard-reach | 2.1.1     | 9.2.1.1  | visible, enabled elements with a pointer cursor that are not focusable, not inside a focusable control or composite and not a label |
 | keyboard-trap  | 2.1.2     | 9.2.1.2  | the Tab walk cycles in a non-modal surface and neither Shift+Tab nor Escape leaves                                                  |
 | focus-order    | 2.4.3     | 9.2.4.3  | positive tabindex; Tab leaving an open modal; Shift+Tab not retracing (review)                                                      |
-| focus-visible  | 2.4.7     | 9.2.4.7  | pixels of the focused control and its surroundings compared with the same control unfocused                                         |
+| focus-visible  | 2.4.7     | 9.2.4.7  | at 100 %, pixels of the focused control and 6 px around it compared with the same control unfocused (animations off, caret hidden)  |
 | focus-obscured | 2.4.11    | 9.2.4.11 | every sample point of the focused control covered by other content                                                                  |
 | focus-return   | 2.4.3     | 9.2.4.3  | dialog opened with Enter, closed with Escape: focus on the page body is a finding                                                   |
-| resize-text    | 1.4.4     | 9.1.4.4  | at 200 %, controls that cannot be scrolled into view or are covered at their centre                                                 |
+| resize-text    | 1.4.4     | 9.1.4.4  | at 200 %, controls reachable at 100 % that cannot be scrolled into view or are covered at their centre                              |
 | reflow         | 1.4.10    | 9.1.4.10 | at 400 %, the same, plus horizontal scrolling of the page or of the surface (2-D content is review)                                 |
 | target-size    | 2.5.8     | 9.2.5.8  | targets under 24 × 24 CSS pixels whose 24 pixel circle meets another target; links inline in text and unstyled native inputs exempt |
 | reduced-motion | 2.3.3     | none     | with `prefers-reduced-motion: reduce`, animations longer than 50 ms while the surface opens                                         |
 
 Each measurement has a written limit in `criteria.mjs` (what a machine cannot judge); the report
 lists them under "What a machine cannot judge". Uncertain results go to the review list, never to
-the findings: a large pointer-only area (backdrop or drop zone), a surface reached in one language
-only, horizontal scrolling around an editor or a table, endless animations, a Tab walk longer than
-150 stops, Escape that does not close a dialog.
+the findings:
+
+- a large pointer-only area (backdrop or drop zone), or a pointer-only control inside a tree, list or
+  grid item whose keys may operate it;
+- a text field whose only focus indicator is the caret, and a focused control that is not rendered
+  visibly (a stand-in may show its focus);
+- a surface that closes when the viewport shrinks (a window that swaps its content for a "too small"
+  notice closes an open dialog with it), and a surface the workspace draws smaller at 200 or 400 %,
+  with the magnification its text really gets;
+- controls shown at 100 % and hidden at a zoom level, horizontal scrolling around an editor or a
+  table;
+- a surface reached in one language only, endless animations, a Tab walk longer than 150 stops,
+  Escape that does not close a dialog.
 
 ## Two runs, one result
 
@@ -133,7 +143,12 @@ the finding keys of two runs and exits 2 when they differ; review items and plac
 - Focus return is measured at 100 % only; zoom does not change where focus goes.
 - A surface reached in one language only is a review item, not a finding: it can be a translation
   difference that changes what discovery presses.
-- Zoom is a CSS viewport change, not browser zoom; layout follows the CSS viewport either way.
+- Zoom is a CSS viewport change at device pixel ratio 1, not browser zoom; layout follows the CSS
+  viewport either way, but a focus ring the workspace scales down can fall below one pixel where
+  real zoom would still draw it. Focus visibility is therefore compared at 100 % only; the walk at
+  400 % still checks traps and obscured focus.
+- A control lost at 200 or 400 % counts only when it was reachable at 100 %: a skip link parked off
+  screen is no zoom defect. A control that exists only at a zoom level is not checked for loss.
 - The bench measures chromium only.
 - `scripts/testing/**` is outside the Sonar scope (`sonar.exclusions`), so Sonar reports no new-code
   coverage for the lab; its logic is unit-tested in `scripts/__tests__/accessibility-lab-*.test.mjs`.

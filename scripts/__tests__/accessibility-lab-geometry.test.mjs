@@ -272,6 +272,19 @@ describe("accessibility lab layout verdicts", () => {
     );
   });
 
+  it("reviews a surface the workspace draws smaller at a zoom level", () => {
+    expect(layoutObservations(facts({ scale: 1 }), 200, new Set())).toEqual([]);
+    expect(layoutObservations(facts({ scale: 0.995 }), 400, new Set())).toEqual([]);
+    const out = layoutObservations(facts({ scale: 0.3 }), 400, new Set());
+    expect(out).toEqual([
+      expect.objectContaining({ measurement: "reflow", criterion: "1.4.10", outcome: "review" }),
+    ]);
+    expect(out[0].element.anchor).toBe("#scale");
+    expect(out[0].detail).toBe(
+      "At 400 % the surface is drawn at 30 % of its size, so its text shows 1.2 times as large as at 100 %.",
+    );
+  });
+
   it("reviews controls hidden at a zoom level only when 100 % showed them", () => {
     const shown = control("Shown", ["shown"]);
     const never = control("Never", ["never"]);

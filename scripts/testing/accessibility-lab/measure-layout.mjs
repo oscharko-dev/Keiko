@@ -93,6 +93,22 @@ function hiddenObservation(facts, zoom, inventory) {
   ];
 }
 
+/**
+ * A surface the workspace draws smaller at a zoom level (it fits its windows into the smaller
+ * viewport) gives back part of the zoom: a person reviews how large its text really shows.
+ */
+function scaleObservation(facts, zoom) {
+  if (typeof facts.scale !== "number" || facts.scale >= 0.99) return [];
+  const magnification = (zoom / 100) * facts.scale;
+  return [
+    {
+      outcome: "review",
+      element: { ...facts.root, anchor: `${facts.root.anchor}#scale` },
+      detail: `At ${String(zoom)} % the surface is drawn at ${String(Math.round(facts.scale * 100))} % of its size, so its text shows ${magnification.toFixed(1)} times as large as at 100 %.`,
+    },
+  ];
+}
+
 /** Horizontal scrolling counts only at 400 %, where the viewport is 320 CSS pixels wide. */
 function scrollObservations(facts, zoom) {
   if (zoom !== 400) return [];
@@ -124,6 +140,7 @@ export function layoutObservations(facts, zoom, inventory) {
     ...lostObservation(facts, zoom, inventory),
     ...hiddenObservation(facts, zoom, inventory),
     ...scrollObservations(facts, zoom),
+    ...scaleObservation(facts, zoom),
   ].map((observation) => ({ measurement, criterion, ...observation }));
 }
 

@@ -57,6 +57,9 @@ async function focusStart(page) {
   }, ROOT_SELECTOR);
 }
 
+/** Fields whose text caret marks focus; the pixel comparison hides the caret. */
+const TEXT_ENTRY_ROLES = new Set(["textbox", "searchbox", "combobox", "spinbutton"]);
+
 async function checkStop(ctx, info, { visible }) {
   if (info.obscured === "covered") {
     await ctx.record({
@@ -86,7 +89,15 @@ async function checkStop(ctx, info, { visible }) {
   }
   if (!visible || info.obscured === "covered" || info.obscured === "hidden") return;
   const shown = await indicatorVisible(ctx.page, info);
-  if (shown === false) {
+  if (shown === false && TEXT_ENTRY_ROLES.has(info.element.role)) {
+    await ctx.record({
+      measurement: "focus-visible",
+      criterion: "2.4.7",
+      outcome: "review",
+      element: info.element,
+      detail: "Only the text caret shows focus in this field; is that enough?",
+    });
+  } else if (shown === false) {
     await ctx.record({
       measurement: "focus-visible",
       criterion: "2.4.7",

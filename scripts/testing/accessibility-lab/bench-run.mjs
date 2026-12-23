@@ -42,8 +42,10 @@ async function runMeasurement(ctx, name, inventory) {
   if (name === "resize-text") return measureLayout(ctx, 200, inventory);
   if (name === "reflow") return measureLayout(ctx, 400, inventory);
   if (name === "walk") {
+    // Zoom is a CSS viewport at device pixel ratio 1: a ring the workspace scales down can fall
+    // below one pixel, which real browser zoom would still draw. Pixels are compared at 100 % only.
     return measureWalk(ctx, {
-      visible: true,
+      visible: condition.zoom === 100,
       reverse: condition.contrast === "baseline" && condition.zoom === 100,
     });
   }
