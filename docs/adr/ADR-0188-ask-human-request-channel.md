@@ -56,7 +56,9 @@ stale revision and on a second create, writes nothing of a commit of which one p
 every field back as written (also after a restart), keeps `findSettled` to its run, surface and
 digest, and lists the open requests of one surface oldest first; a request settled by an update
 leaves the open list and becomes the latest settled one. A composition runs these checks before the
-table; the package proves each check against a deliberately broken store.
+table; the package proves each check against a deliberately broken store. The checks write only as
+the owner does: a commit that creates a request also writes its run, and a new run or request starts
+at revision 1, so a store may rely on both.
 
 ### D2 — Wire contract and closed results
 

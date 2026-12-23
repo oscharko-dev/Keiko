@@ -63,7 +63,7 @@ export interface AskHumanRequestRecord extends AskHumanRunKey {
   /** `pending` until a human channel accepted it; a failed `present` is retried. */
   readonly presentation: "pending" | "shown";
   readonly settlement?: AskHumanSettlement;
-  /** Set once by the one `resume` that continues the run. */
+  /** Set once by the call that hands the settled result over: one `resume` or a repeated question. */
   readonly resumeClaimed: boolean;
 }
 
@@ -75,7 +75,9 @@ export interface AskHumanRequestWrite {
 
 /**
  * One atomic change. It commits only when the run and every written request still have the
- * expected revisions (absent = must not exist yet); otherwise nothing is written.
+ * expected revisions (absent = must not exist yet); otherwise nothing is written. A store may rely
+ * on how the owner writes: a commit that creates a request also writes its run, and a new run or
+ * request starts at revision 1.
  */
 export interface AskHumanCommit {
   readonly run?: { readonly expectedRevision?: number; readonly next: AskHumanRunRecord };

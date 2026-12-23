@@ -241,7 +241,8 @@ const BROKEN: readonly {
     rule: "an index that never moves a request settled by an update",
     build: { ...SOUND, wrap: indexedAtCreation },
     breaks: "findSettled",
-    failsAt: "a request settled by an update",
+    // Every settled request of the check is settled by an update, so the first lookup fails.
+    failsAt: "this run",
     scenario: true,
   },
   {
