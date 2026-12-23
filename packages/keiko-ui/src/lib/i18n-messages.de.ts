@@ -416,6 +416,8 @@ export const DE_MESSAGES = {
 
   "updates.actionStatus.notNeeded": "Nicht erforderlich",
   "select.placeholder": "Option auswählen",
+  "select.optionCount.one": "1 Option",
+  "select.optionCount.other": "{count} Optionen",
   "workspace.empty.newChat": "Neuen Chat beginnen",
   "workspace.notice.dismiss": "Arbeitsbereichshinweis schließen",
   "workspace.windowLimitReached":

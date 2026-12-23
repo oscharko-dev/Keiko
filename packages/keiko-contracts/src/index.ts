@@ -2479,6 +2479,7 @@ export type {
   WindowsStepDrive,
   WindowsStepNode,
   WindowsStepNodeDecision,
+  WindowsStepNpmCopies,
   WindowsStepSupervisor,
   WindowsStepSupervisorCopy,
   PreparedWindowsStepSupervisorCopy,

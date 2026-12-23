@@ -10729,8 +10729,10 @@ export const ACTIVITY_LOG_FAILURE_CLASS_CONTRACTS = [
     requiredLifecycleOperations: {
       start: [],
       state: [
+        "editor.verification.windows-script-probe",
         "editor.verification.windows-step-drives",
         "editor.verification.windows-step-node",
+        "editor.verification.windows-step-npm",
         "editor.verification.windows-step-refused",
         "editor.verification.windows-step-supervisor",
         "editor.verification.windows-step-toolchain-roots",
@@ -10744,8 +10746,10 @@ export const ACTIVITY_LOG_FAILURE_CLASS_CONTRACTS = [
       loss: [],
     },
     requiredCausalOperations: [
+      "editor.verification.windows-script-probe",
       "editor.verification.windows-step-drives",
       "editor.verification.windows-step-node",
+      "editor.verification.windows-step-npm",
       "editor.verification.windows-step-refused",
       "editor.verification.windows-step-supervisor",
       "editor.verification.windows-step-toolchain-roots",
@@ -10756,8 +10760,10 @@ export const ACTIVITY_LOG_FAILURE_CLASS_CONTRACTS = [
     ],
     requiredLossOperations: [],
     requiredProofOperations: [
+      "editor.verification.windows-script-probe",
       "editor.verification.windows-step-drives",
       "editor.verification.windows-step-node",
+      "editor.verification.windows-step-npm",
       "editor.verification.windows-step-refused",
       "editor.verification.windows-step-supervisor",
       "editor.verification.windows-step-toolchain-roots",
@@ -10768,8 +10774,10 @@ export const ACTIVITY_LOG_FAILURE_CLASS_CONTRACTS = [
     ],
     requiredReplayProofIds: [],
     requiredResourceOperations: [
+      "editor.verification.windows-script-probe",
       "editor.verification.windows-step-drives",
       "editor.verification.windows-step-node",
+      "editor.verification.windows-step-npm",
       "editor.verification.windows-step-refused",
       "editor.verification.windows-step-supervisor",
       "editor.verification.windows-step-toolchain-roots",
@@ -10782,6 +10790,7 @@ export const ACTIVITY_LOG_FAILURE_CLASS_CONTRACTS = [
       "closed-enum",
       "completeness-state",
       "count",
+      "duration",
       "loss-state",
       "safe-platform-class",
     ],

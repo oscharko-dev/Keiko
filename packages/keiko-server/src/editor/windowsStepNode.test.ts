@@ -122,6 +122,7 @@ describe("the runtime's step Node.js (#4492)", () => {
     const supervisor = await resolve(stateRoot, runtime);
     expect(supervisor?.stepNode?.directory).toBe(directory);
     expect(supervisor?.stepNode?.executable).toBe(join(directory, "node.exe"));
+    expect(supervisor?.npmCopies?.required(directory)).toBe(false);
     expect(supervisorLines(stateRoot)[0]).toMatchObject({
       op: "editor.verification.windows-step-supervisor",
       correlationId: "step-node-proof",
@@ -178,7 +179,9 @@ describe("the runtime's step Node.js (#4492)", () => {
     const stateRoot = temporary("keiko-step-node-log-");
     const { root, runtime } = runtimeRoot();
     installStepNode(root);
-    expect((await resolve(stateRoot, runtime, () => undefined))?.stepNode).toBeUndefined();
+    const unpinned = await resolve(stateRoot, runtime, () => undefined);
+    expect(unpinned?.stepNode).toBeUndefined();
+    expect(unpinned?.npmCopies).toBeUndefined();
     expect(supervisorLines(stateRoot)[0]).toMatchObject({ stepNode: "absent" });
   });
 

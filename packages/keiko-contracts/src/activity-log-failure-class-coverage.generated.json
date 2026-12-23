@@ -54904,8 +54904,10 @@
       "lifecycleOperations": {
         "start": [],
         "state": [
+          "editor.verification.windows-script-probe",
           "editor.verification.windows-step-drives",
           "editor.verification.windows-step-node",
+          "editor.verification.windows-step-npm",
           "editor.verification.windows-step-refused",
           "editor.verification.windows-step-supervisor",
           "editor.verification.windows-step-toolchain-roots",
@@ -54920,11 +54922,19 @@
       },
       "causalEdges": [
         {
+          "op": "editor.verification.windows-script-probe",
+          "mode": "correlation"
+        },
+        {
           "op": "editor.verification.windows-step-drives",
           "mode": "correlation"
         },
         {
           "op": "editor.verification.windows-step-node",
+          "mode": "correlation"
+        },
+        {
+          "op": "editor.verification.windows-step-npm",
           "mode": "correlation"
         },
         {
@@ -54958,8 +54968,10 @@
       ],
       "lossSignals": [],
       "resourceSignals": [
+        "editor.verification.windows-script-probe",
         "editor.verification.windows-step-drives",
         "editor.verification.windows-step-node",
+        "editor.verification.windows-step-npm",
         "editor.verification.windows-step-refused",
         "editor.verification.windows-step-supervisor",
         "editor.verification.windows-step-toolchain-roots",
@@ -54970,6 +54982,36 @@
       ],
       "replayReferences": [],
       "operations": [
+        {
+          "op": "editor.verification.windows-script-probe",
+          "owner": "keiko-server",
+          "category": "process",
+          "lifecycle": "state",
+          "causal": "correlation",
+          "analyzerProjection": "capability",
+          "safeContextFields": [
+            {
+              "name": "durationMs",
+              "type": "number",
+              "dataClass": "duration",
+              "required": true
+            },
+            {
+              "name": "outcome",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            }
+          ],
+          "evidenceClasses": ["closed-enum", "completeness-state", "duration", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["editor.verification.windows-script-probe.emitted-line"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
         {
           "op": "editor.verification.windows-step-drives",
           "owner": "keiko-server",
@@ -55051,6 +55093,84 @@
             "causeChain": false
           },
           "proofIds": ["editor.verification.windows-step-node.emitted-line"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
+        {
+          "op": "editor.verification.windows-step-npm",
+          "owner": "keiko-server",
+          "category": "process",
+          "lifecycle": "state",
+          "causal": "correlation",
+          "analyzerProjection": "capability",
+          "safeContextFields": [
+            {
+              "name": "byteCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "durationMs",
+              "type": "number",
+              "dataClass": "duration",
+              "required": true
+            },
+            {
+              "name": "fileCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "omittedSettingCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "outcome",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            },
+            {
+              "name": "reason",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            },
+            {
+              "name": "refusedFolder",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            },
+            {
+              "name": "removedCopyCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "retainedCopyCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            }
+          ],
+          "evidenceClasses": [
+            "closed-enum",
+            "completeness-state",
+            "count",
+            "duration",
+            "loss-state"
+          ],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["editor.verification.windows-step-npm.emitted-line"],
           "replayReferences": [],
           "missingObligations": []
         },

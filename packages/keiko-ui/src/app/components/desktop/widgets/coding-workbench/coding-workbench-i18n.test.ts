@@ -213,12 +213,14 @@ describe("Coding Workbench translations", () => {
     "codingWorkbench.activity.toolState.no-runnable-steps",
     "codingWorkbench.activity.toolState.not-run",
     "codingWorkbench.activity.toolState.isolation-unavailable",
+    "codingWorkbench.activity.toolState.scripts-refused",
     "codingWorkbench.activity.verification.passed",
     "codingWorkbench.activity.verification.failed-check",
     "codingWorkbench.activity.verification.waiting-for-trust",
     "codingWorkbench.activity.verification.no-runnable-steps",
     "codingWorkbench.activity.verification.not-run",
     "codingWorkbench.activity.verification.isolation-unavailable",
+    "codingWorkbench.activity.verification.scripts-refused",
     "codingWorkbench.activity.toolState.not-done",
     "codingWorkbench.activity.toolState.waiting-for-approval",
     "codingWorkbench.activity.git.waiting-for-approval",
@@ -490,6 +492,8 @@ describe("Coding Workbench translations", () => {
 
   it("says what a run without the Windows sandbox lacks, what holds and who can change it", () => {
     // The closable notice stays at two short sentences; the run's details give the full explanation.
+    // Both name the exact file, so the person can hand it on (follow-up of 2026-12-21, #4931).
+    const HELPER = "keiko-runtime-supervisor.exe";
     const short = "codingWorkbench.protection.windows.body";
     for (const [locale, rights, still, who] of [
       [
@@ -506,7 +510,7 @@ describe("Coding Workbench translations", () => {
       ],
     ] as const) {
       const notice = translateCodingWorkbench(locale, short);
-      for (const part of [rights, still, who]) expect(notice).toContain(part);
+      for (const part of [rights, still, who, HELPER]) expect(notice).toContain(part);
       expect(notice.match(/[.!?](?:\s|$)/gu)).toHaveLength(2);
       expect(notice.length).toBeLessThan(160);
     }
@@ -515,10 +519,18 @@ describe("Coding Workbench translations", () => {
     const de = translateCodingWorkbench("de", key);
     expect(en).toContain("the file and network access of your account");
     expect(en).toContain("Your mode, approvals and the audit trail still apply.");
-    expect(en).toContain("your IT team can allow it");
+    expect(en).toContain("your IT team can allow it by the hash of the file");
+    for (const text of [en, de]) {
+      expect(text).toContain(HELPER);
+      expect(text).toContain(String.raw`runtime\native`);
+      // Keiko does not sign the file, so nobody is sent to look for a publisher.
+      expect(text).not.toMatch(/publisher|signature|signatur|herausgeber/iu);
+    }
+    expect(en).toContain("You don’t need to do anything.");
+    expect(de).toContain("Du musst nichts tun.");
     expect(de).toContain("die Datei- und Netzwerkrechte deines Kontos");
     expect(de).toContain("Modus, Freigaben und Prüfprotokoll gelten weiter.");
-    expect(de).toContain("kann deine IT es freigeben");
+    expect(de).toContain("kann deine IT es über den Hash der Datei freigeben");
   });
 
   it("distinguishes a single incomplete rollback from repeated refusals before any retry", () => {

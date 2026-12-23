@@ -1072,6 +1072,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.activity.toolState.no-runnable-steps": "Nothing to run",
   "codingWorkbench.activity.toolState.not-run": "Not run",
   "codingWorkbench.activity.toolState.isolation-unavailable": "Cannot run here",
+  "codingWorkbench.activity.toolState.scripts-refused": "Cannot run here",
   "codingWorkbench.activity.toolState.dependencies-unavailable": "Dependencies missing",
   "codingWorkbench.activity.toolState.not-done": "Not done",
   "codingWorkbench.activity.toolState.prepared": "Prepared",
@@ -1641,9 +1642,8 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.runStatus.agent.plan": "Plan agent",
   "codingWorkbench.protection.windows.title": "This run works without the Windows sandbox",
   "codingWorkbench.protection.windows.body":
-    "It has your account’s file and network access, and the mode you chose still applies. If Keiko’s helper is blocked, your IT team can allow it.",
-  "codingWorkbench.protection.windows.detail":
-    "Keiko’s sandbox helper isn’t available on this computer, so the run has the file and network access of your account. Your mode, approvals and the audit trail still apply. If your organization blocks the helper, your IT team can allow it.",
+    "It has your account’s file and network access, and the mode you chose still applies. If keiko-runtime-supervisor.exe is blocked, your IT team can allow it.",
+  "codingWorkbench.protection.windows.detail": String.raw`Keiko’s sandbox helper, keiko-runtime-supervisor.exe, isn’t available on this computer, so the run has the file and network access of your account. Your mode, approvals and the audit trail still apply. You don’t need to do anything. If your organization blocks the helper, your IT team can allow it by the hash of the file, which can change with an update. The file is in the runtime\native folder of the Keiko installation. Keiko starts a checked copy of it from a temporary folder, so a rule for the path isn’t enough.`,
   "codingWorkbench.protection.macos.title": "The macOS sandbox confines this run",
   "codingWorkbench.protection.macos.body":
     "Keiko can’t independently confirm when the run’s processes end. You don’t need to do anything.",
@@ -1785,7 +1785,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.event.failure.verificationGap.check-failed":
     "A check failed after the last change and the run ended before it was repaired. Your changes stay in the task workspace. Ask Keiko to run it again and repair the cause, or describe the fix in the box below.",
   "codingWorkbench.event.failure.verificationGap.check-not-started":
-    "The check could not start, so the changes were not checked. The step above names the reason, for example a refused permission or a tool this computer lacks. Your changes stay in the task workspace. Remove that reason, then ask Keiko to run the check again.",
+    "The check could not be carried out, so the changes were not fully checked. The step above names the reason, for example a refused permission or a tool this computer lacks. Your changes stay in the task workspace. Remove that reason, then ask Keiko to run the check again.",
   "codingWorkbench.event.failure.verificationGap.budget-exhausted":
     "The run used up its budget of tool calls or changed bytes before a check could run, so the changes were not checked. Your changes stay in the task workspace. Start a new run to check them with a fresh budget.",
   "codingWorkbench.event.runFailed": "Coding run failed",
@@ -2063,6 +2063,8 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
     "Verification did not run to completion: a step was skipped, denied or cancelled. That is not a failing check.",
   "codingWorkbench.activity.verification.isolation-unavailable":
     "Keiko could not start a protected environment for this check. Any edits are preserved. If permitted, start Docker or Podman and try again, or run the check yourself.",
+  "codingWorkbench.activity.verification.scripts-refused":
+    "This check could not be completed: Windows did not run a script file it needs, such as npm or a tool of the project. Usually a rule of your organization prevents that. It is not a failing check, and your changes are saved. Run the check where script files are allowed, for example in your build pipeline.",
   "codingWorkbench.activity.verification.dependencies-unavailable":
     "Keiko could not install the project's dependencies, so no check ran. Review the project's dependency settings and resolve the installation issue before verifying again.",
   "codingWorkbench.activity.git.prepared": "Prepared here; no further decision is needed.",
@@ -2324,7 +2326,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.trust.runWaitingNotice":
     "This run is waiting for you. To check its work, Keiko needs to run this repository's build files (for example pom.xml or package.json). Allow this when you trust this repository; only you can decide. The run continues by itself as soon as you do.",
   "codingWorkbench.trust.driftNotice":
-    "You already trusted this repository, but this task has changed its build files (for example pom.xml or package.json). Allow this once you have looked at the change; only you can decide.",
+    "You already trusted this repository, but this task has changed the package.json in its top folder. Allow this once you have looked at the change; only you can decide.",
   "codingWorkbench.trust.allow": "Trust this repository's build files",
   "codingWorkbench.trust.allowing": "Allowing…",
   "codingWorkbench.revert.region": "Last turn",

@@ -29,6 +29,8 @@ export interface WindowsStepLaunch {
   readonly recoveryHandle: string;
   /** The patched Node.js folder that leads the step's `PATH` (#4492); absent for a step without it. */
   readonly pathPrefix?: string | undefined;
+  /** Keiko's copy of the installed npm, next on `PATH`, so a script finds `npm` again. */
+  readonly npmCopy?: string | undefined;
 }
 
 const ENVIRONMENT_NAME = /^[A-Za-z_]\w{0,127}$/u;
@@ -198,6 +200,30 @@ export function windowsToolchainNotice(text: unknown): string | undefined {
   if (typeof text !== "string") return undefined;
   const first = text.split("\n", 1)[0];
   return first !== undefined && NOTICES.has(first) ? first : undefined;
+}
+
+/**
+ * Why a check could not be completed on a computer whose rules keep Windows from running script
+ * files. For the model as well, which would otherwise repair code that is not broken.
+ */
+export const WINDOWS_SCRIPT_REFUSAL =
+  "Windows did not run a script file (.cmd) this check needs, such as npm or a tool from " +
+  "node_modules, so the check could not be completed. This is usually a rule of the organization and not a " +
+  "failing test. Do not change the project to get around it. Say that this check could not run here.";
+
+/** The script refusal a step's detail names, behind a toolchain notice or alone. */
+export function windowsScriptRefusal(detail: unknown): string | undefined {
+  if (typeof detail !== "string") return undefined;
+  return withoutToolchainNotice(detail) === WINDOWS_SCRIPT_REFUSAL
+    ? WINDOWS_SCRIPT_REFUSAL
+    : undefined;
+}
+
+/** The closed notice of a step that ran: the folders left out, the refused script file, or both. */
+export function closedWindowsNotice(text: unknown): string | undefined {
+  const parts = [windowsToolchainNotice(text), windowsScriptRefusal(text)];
+  const known = parts.filter((part) => part !== undefined);
+  return known.length === 0 ? undefined : known.join("\n");
 }
 
 interface WindowsOptionalGrants {
@@ -521,7 +547,7 @@ export function windowsStepFrames(
       ? launch.args((part) => throughWindowsStepDrives(part, drives, true))
       : launch.args.map(through);
   const carried = Object.fromEntries(
-    withStepNodeFirst(env, launch.pathPrefix)
+    withStepNodeFirst(Object.fromEntries(withStepNodeFirst(env, launch.npmCopy)), launch.pathPrefix)
       .filter(
         ([name]) =>
           ENVIRONMENT_NAME.test(name) &&
@@ -657,7 +683,10 @@ const WINDOWS_STEP_REFUSALS: ReadonlyMap<number, string> = new Map([
   [5, "Windows could not confirm that all processes had ended"],
   [6, "the supervisor could not validate the directory grants"],
   [7, "a directory the step needs is missing or is a link"],
-  [8, "Windows could not grant the required folder access"],
+  [
+    8,
+    "Windows could not grant the required folder access, so nothing ran. Run the check again. If Windows still refuses and a tool the check uses, such as Maven, is installed for all users, use one installed for your own account or ask your administrator to let application packages read its folder",
+  ],
   [12, "the user environment could not be closed to the step"],
   [14, "Windows could not create an AppContainer profile for the step"],
   // The words a Coding run gives refusals 18 and 19 (supervisorRefusal.ts, #4495).
@@ -684,6 +713,9 @@ const STEP_WORDS: ReadonlySet<string> = new Set([
   ...Object.values(STEP_UNAVAILABLE),
   STEP_SUPERVISOR_WAITING,
   ...Array.from(WINDOWS_STEP_REFUSALS.keys(), windowsStepRefusal),
+  // The words for code 8 in reports stored by 1.7.2 and earlier.
+  "Windows execution isolation refused the step: this account may not grant the step a directory " +
+    "it needs, such as a toolchain an administrator installed outside Program Files",
 ]);
 
 export function closedWindowsStepIssue(detail: unknown): string | undefined {

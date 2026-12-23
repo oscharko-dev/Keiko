@@ -172,6 +172,12 @@ unconfirmed startup Keiko closes its input pipes. It may fall back within the sa
 after clean native reaping is proven, or if Windows denied process creation. Unproven cleanup
 leaves the run in recovery. A process ID alone grants no permission to signal the process.
 
+1.24 — #4931 amends D21 (2026-12-23): an npm step whose Node.js folder Windows does not open to the
+step starts again, in the same sandbox, from Keiko's checked copy of that npm. The official Node.js
+installer sets the access list of its folder without an entry for application packages, so a
+standard user's npm checks were refused with code 8 on every such machine. A step whose script
+file Windows does not run is named as such, no longer as a failing check.
+
 ## Context
 
 The Keiko Editor epic's wave-2 surface (Issue #1202) generates unit tests and, before surfacing a
@@ -1763,7 +1769,8 @@ Decision (`native/runtime-supervisor/windows/gateway_relay.c`, `--relay-supervis
     the run removes it when it ends. The copy is shared with the assured pre-filter
     (`linkFreeCopy.ts`), and `editor.verification.windows-step-copy` records its counts.
   - **Closed refusals.** A grant the user may not write (a toolchain an administrator installed
-    outside `Program Files`), a protected environment and a step without free drive letters refuse
+    outside `Program Files`, or one whose installer replaced the access list it would inherit
+    there; for npm see "npm the step cannot read" below), a protected environment and a step without free drive letters refuse
     the step with a closed reason. Windows PowerShell 5.1 and
     PowerShell 7 fail inside the tree on registry access, and a stock Node.js child that opens pipes
     hangs until a Node.js release ships libuv 1.53 (#4493); the first is a recorded limitation, not
@@ -1838,6 +1845,62 @@ Decision (`native/runtime-supervisor/windows/gateway_relay.c`, `--relay-supervis
     the check did not start.
     This is a check on the copied image; the supervisor's process receipt reports ownership of the subsequent
     step, and does not identify a Node.js process launched in that step.
+  - **npm the step cannot read (#4931).** The official Node.js installer sets the access list of
+    `C:\Program Files\nodejs` itself, without the entry for application packages the folder would
+    inherit. A standard user cannot add one, so the supervisor answers code 8 before the step
+    starts. When the first start proves that it left nothing behind (nothing written, every pipe
+    closed, every drive letter gone, supervisor exit 1), Keiko starts the step once more within the
+    command's own time and authority, with a copy of that npm in place of the install folder. The
+    sandbox and the other grants stay the same. A start without the sandbox was rejected.
+    - *An openable folder is unchanged.* The copy holds npm only. A version manager's folder also
+      holds globally installed tools a script may call, so an install folder Windows opens is still
+      granted itself. After the copy cured two refusals of one at least a minute apart, later steps start from the copy
+      at once until Keiko exits; one cure can be a passing refusal of another folder.
+    - *The copy* is npm's package and its own launchers, laid out as an install folder is, in a new
+      folder beside the private step Node.js. Its launchers follow the step Node.js on `PATH`, so a
+      script that calls `npm` finds it. Only the person's temporary folder is written, never the
+      installation. Every file is compared with what was read; the expected digests stay in memory.
+      Before each step that uses it, after its wait for the supervisor, install and copy are read again in full, so an updated npm or a changed or incomplete
+      copy is replaced before use. A copy of another Keiko process is never used, and the next
+      copy removes those whose process number no running process has. A link anywhere in the package refuses the copy.
+    - *What the copy trusts.* It lies in the person's own temporary folder, as the project and the
+      private step Node.js do. Another program of the same person could change it between the
+      comparison and the start, but gains nothing: the changed file runs inside the sandbox, with
+      less than that program already has. That holds for the temporary folder Windows sets up for
+      a person; nobody else may write to it. A temporary folder on a network share cannot be granted;
+      the copy is then refused (`folder-unsupported`). One emptied during a step fails that step,
+      and the next step gets a new copy.
+    - *Settings.* The person's, project's and global npm settings are read as before. npm's built-in
+      `npmrc` is carried over line by line, only where a line plainly names a setting without a
+      login; comments, settings for a single registry, a value with `@` that is neither a
+      Windows path nor a scope, and an `npmrc.*` kept beside the file stay behind. A token
+      inside the path of a registry address cannot be told from the address and is carried over
+      unless the redaction rules know its form.
+    - *Cost.* npm 11.20 is 1,931 files and 12.5 MB. On Linux the first copy took 0.4 s and the
+      comparison before a step 0.2 s. On Windows x64 (hosted runner) they took 6.2 s and 1.3 to
+      1.5 s with Microsoft Defender on, 1.2 s and 0.3 to 0.5 s without it. An updated npm leaves the earlier copy
+      in place, because another check may still read it. Copies
+      stay after Keiko ends, because a check may still run then, until the next Keiko makes one.
+    - *Limits.* Only npm and npx started through the step Node.js are covered. Without a step
+      Node.js, for a Corepack, Yarn or pnpm launcher in such a folder, and for a Java, Maven or
+      Gradle folder with such an access list, the refusal stands and names the next step (JDK and Maven homes named by the
+      environment are left out as described above). `editor.verification.windows-step-npm` records
+      the copy and, once a step ran from it, that the copy cured the refusal.
+  - **A script file Windows does not run (#4931).** Under script rules a package script that starts
+    npm again, or a tool from `node_modules/.bin`, ends with exit code 1 before the check began.
+    Inside the sandbox Windows gives no text, outside it gives one in the language of the computer,
+    so neither code nor text names the refusal. When a step ended with exit code 1 and printed
+    nothing after npm's own header, and the command it announced is such a script file, Keiko asks
+    Windows: it starts the same script file once more the same way, for at most 30 s of the step's
+    own time. npm only reports its version. A tool never runs: its launcher starts Node.js with an
+    option Node.js refuses before it reads a program. A launcher that starts no Node.js or sets
+    `NODE_OPTIONS` itself is not asked, and neither is a command after which cmd.exe goes on (`||`,
+    `&`, `|`), because the check behind it can be the one that failed. Nothing is written. Only when the shell of that probe ran, its script file did not, and both ended with exit code 1 and the same error text or none, is the step named `scripts-refused` (ADR-0137). The
+    rule is respected: Keiko starts nothing another way, and the step stays failed for every
+    decision. For the run the check stays owed: another check that passes does not stand in for it, and
+    the run ends as one whose check could not be carried out, unless another check failed. The refusal
+    does not stop the one repair of such a failed check (ADR-0137). A script that prints something itself before the refused file stays an ordinary
+    failure. `editor.verification.windows-script-probe` records the answer.
     This preflight is sufficient for 1.8.0. Confirmation from the Node.js instance inside the step
     is planned for the next runtime version.
   - **Maven projects (#4492).** Without a container runtime a Maven project had no verification

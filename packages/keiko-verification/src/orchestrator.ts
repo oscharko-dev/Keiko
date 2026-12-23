@@ -26,6 +26,7 @@ import {
   type SpawnFn,
 } from "@oscharko-dev/keiko-tools";
 import {
+  WINDOWS_SCRIPT_REFUSAL,
   WindowsStepToolchainError,
   WindowsStepUnavailableError,
   defaultResolveExecutable,
@@ -42,6 +43,15 @@ import {
   type WorkspaceInfo,
 } from "@oscharko-dev/keiko-workspace";
 import { classifyOutcome, type AbortReason } from "./classify.js";
+import {
+  isScriptProbe,
+  type ScriptLauncher,
+  SCRIPT_PROBE_COMMAND_RULES,
+  scriptProbeArgs,
+  scriptProbeOutcome,
+  silentScriptLauncher,
+  type WindowsScriptProbeOutcome,
+} from "./windowsScriptProbe.js";
 import {
   otherManagerBootstrapRefusal,
   planDependencyBootstrap,
@@ -168,6 +178,9 @@ export interface VerificationDeps {
   // Called once per script step with the closed outcome of binding it to the approved bytes, for the
   // body-free activity log line; it carries no script, name or path.
   readonly onScriptBinding?: ((outcome: ScriptBindingOutcome) => void) | undefined;
+  // Called once per probe of whether Windows runs script files where a silent step failed.
+  readonly onWindowsScriptProbe?:
+    ((outcome: WindowsScriptProbeOutcome, durationMs: number) => void) | undefined;
 }
 
 export interface VerificationStepOutput {
@@ -613,6 +626,8 @@ async function runStep(
   let stop: (() => void) | undefined;
   const spawn: SpawnFn = (cmd, args, opts) => {
     const child = baseSpawn(cmd, args, opts);
+    // A Windows step refused before it ran may be started once more inside the same command.
+    stop?.();
     stop = monitor.watch(child.pid, step.limits.maxMemoryBytes, () => {
       abortReason ??= "memory";
       ac.abort();
@@ -716,6 +731,14 @@ function stepPolicy(
   return bound === undefined ? policy : { ...policy, pinnedEnv: bound.env };
 }
 
+function stepCommandRules(
+  step: VerificationStep,
+  bound: Extract<BoundScript, { readonly kind: "bound" }> | undefined,
+): readonly CommandRule[] {
+  if (isScriptProbe(step)) return SCRIPT_PROBE_COMMAND_RULES;
+  return bound === undefined ? VERIFICATION_COMMAND_RULES : BOUND_SCRIPT_COMMAND_RULES;
+}
+
 function buildRunDeps(
   deps: VerificationDeps,
   step: VerificationStep,
@@ -731,7 +754,7 @@ function buildRunDeps(
     ...(admit === undefined
       ? {}
       : { windowsWorkbenchHost: () => admit() && scriptsMatchApproval(step, deps) }),
-    commandRules: bound === undefined ? VERIFICATION_COMMAND_RULES : BOUND_SCRIPT_COMMAND_RULES,
+    commandRules: stepCommandRules(step, bound),
     spawn,
     processEnv: deps.processEnv ?? process.env,
     now: deps.now ?? Date.now,
@@ -748,9 +771,14 @@ function hostRunDeps(
   deps: VerificationDeps,
 ): Pick<
   RunCommandDeps,
-  "sandboxAvailability" | "platform" | "windowsStepSupervisor" | "onDescendantsSwept"
+  | "sandboxAvailability"
+  | "platform"
+  | "windowsStepSupervisor"
+  | "windowsStepRetry"
+  | "onDescendantsSwept"
 > {
   return {
+    windowsStepRetry: deps.windowsWorkbenchNarrow,
     ...(deps.onDescendantsSwept === undefined
       ? {}
       : { onDescendantsSwept: deps.onDescendantsSwept }),
@@ -1407,7 +1435,64 @@ async function executeStep(
     if (input.signal?.aborted) return cancelledResult(step);
     return executeStep(step, host, started + step.limits.wallTimeMs);
   }
-  return settleStep(step, deps, run, monitor, boundRun !== undefined);
+  const settled = settleStep(step, deps, run, monitor, boundRun !== undefined);
+  return explainScriptRefusal(settled, step, { ...host, deps }, run, started, resolution.network);
+}
+
+const SCRIPT_PROBE_TIMEOUT_MS = 30_000;
+
+function runsOnWindowsItself(deps: VerificationDeps): boolean {
+  if ((deps.platform ?? process.platform) !== "win32") return false;
+  return deps.windowsWorkbenchHost !== undefined || deps.windowsStepSupervisor !== undefined;
+}
+
+function startedLauncher(
+  step: VerificationStep,
+  run: StepRun,
+  deps: VerificationDeps,
+  recordUnreadable: () => void,
+): ScriptLauncher | undefined {
+  if (run.result === undefined) return undefined;
+  const { root } = deps.stepWorkspace?.() ?? deps.workspace;
+  const fs = deps.fs ?? nodeWorkspaceFs;
+  return silentScriptLauncher(step, run.result, { root, fs, recordUnreadable });
+}
+
+// A check that ended silently because Windows refused a script file is still a failed step for every
+// authority decision. Only its detail names the cause, so nobody repairs code that is not broken.
+async function explainScriptRefusal(
+  settled: VerificationResult,
+  step: VerificationStep,
+  host: StepHost,
+  run: StepRun,
+  started: number,
+  network: NetworkPolicy,
+): Promise<VerificationResult> {
+  const { deps } = host;
+  const record = deps.onWindowsScriptProbe;
+  // A caller that does not record the answer is not asked for one, and a container runs no `.cmd`.
+  if (record === undefined || !runsOnWindowsItself(deps)) return settled;
+  const unreadable = (): void => {
+    record("inconclusive", 0);
+  };
+  const launcher =
+    settled.status === "failed" ? startedLauncher(step, run, deps, unreadable) : undefined;
+  if (run.result === undefined || launcher === undefined) return settled;
+  const probe: VerificationStep = { ...step, command: "npm", args: scriptProbeArgs(launcher) };
+  const asked = globalThis.performance.now();
+  const deadline = Math.min(started + step.limits.wallTimeMs, asked + SCRIPT_PROBE_TIMEOUT_MS);
+  const answer = await runStep(
+    probe,
+    deps,
+    host.baseSpawn,
+    host.monitor,
+    network,
+    undefined,
+    deadline,
+  );
+  const outcome = scriptProbeOutcome(run.result, answer.result);
+  record(outcome, Math.round(globalThis.performance.now() - asked));
+  return outcome === "refused" ? { ...settled, detail: WINDOWS_SCRIPT_REFUSAL } : settled;
 }
 
 function settleStep(

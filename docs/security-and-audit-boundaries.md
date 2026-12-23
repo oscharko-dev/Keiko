@@ -54,8 +54,11 @@ tab until Keiko is started again. The details of the run keep the full explanati
   authority, asks for approval where the mode requires it, and keeps the audit trail. It tracks the
   processes it can observe for cleanup after the run.
 - **What you can do.** Nothing is required. If application control blocks the supervisor, the IT
-  team can allow `keiko-runtime-supervisor.exe`. Keiko starts a verified private copy of it for
-  each run, so a rule for the original path alone may not be enough. The
+  team can allow `keiko-runtime-supervisor.exe` in the `runtime\native` folder of the Keiko
+  installation. Keiko starts a verified private copy of it from a temporary folder for each run, so
+  a rule for the original path alone is not enough. Allow the file by its hash
+  (`Get-FileHash keiko-runtime-supervisor.exe`); the hash can change with an update. The file is not
+  signed, so there is no publisher to allow. The
   [troubleshooting page](troubleshooting/windows-npm-coding-workbench.md) shows how to find out why
   it did not start.
 

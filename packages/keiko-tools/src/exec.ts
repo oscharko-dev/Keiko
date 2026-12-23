@@ -87,7 +87,17 @@ import {
   type WindowsStepLaunch,
   WindowsStepToolchainError,
 } from "./windows-step.js";
-import { planWindowsStepNode, type WindowsStepNodeProbe } from "./windows-step-node.js";
+import {
+  planWindowsStepNode,
+  type WindowsStepNodeInput,
+  type WindowsStepNodeProbe,
+  type WindowsStepNpmCopy,
+} from "./windows-step-node.js";
+import {
+  requiredNpmCopy,
+  retryWithNpmCopy,
+  WindowsStepNpmGrantError,
+} from "./windows-step-npm-copy.js";
 import {
   darwinStepStdio,
   takeDarwinStepCustody,
@@ -99,7 +109,10 @@ import {
 
 export {
   closedWindowsStepIssue,
+  closedWindowsNotice,
   STEP_SUPERVISOR_WAITING,
+  WINDOWS_SCRIPT_REFUSAL,
+  windowsScriptRefusal,
   windowsStepRefusal,
   windowsToolchainNotice,
   withoutToolchainNotice,
@@ -218,6 +231,8 @@ export interface RunCommandDeps {
   // Server-only Windows Workbench admission for an explicitly inherited host step. The server
   // checks live authority and package-script trust again immediately before this effect.
   readonly windowsWorkbenchHost?: (() => boolean) | undefined;
+  // Live authority, asked again before a step Windows refused is started from Keiko's npm copy.
+  readonly windowsStepRetry?: (() => boolean) | undefined;
   // Trusted fixed host probes may budget supervisor custody separately from the enclosed command.
   // Ordinary verification steps use one deadline across preparation and execution.
   readonly windowsStepPreparationTimeoutMs?: number | undefined;
@@ -1251,6 +1266,8 @@ interface SpawnTarget {
   readonly windowsStep?:
     | {
         readonly launch: WindowsStepLaunch;
+        /** The install folder of the step's npm; absent for Keiko's copy and any other step. */
+        readonly npmHome?: string | undefined;
         readonly drivesReleased?: (() => boolean) | undefined;
         readonly drives: readonly WindowsStepDrive[];
         readonly release: () => void;
@@ -1722,11 +1739,15 @@ function windowsStepTarget(
   deadline.beginPreparation();
   return {
     prepareStep: () =>
-      prepareWindowsStepTarget(input, deps, cwd, deadline, prepare, (prepared) =>
-        bindWindowsStepTarget(input, deps, hostExecutable(input, deps), decision, {
-          ...supervisor,
-          acquire: prepared.acquire,
-        }),
+      prepareWindowsStepTarget(input, deps, cwd, deadline, supervisor, prepare, (prepared, copy) =>
+        bindWindowsStepTarget(
+          input,
+          deps,
+          hostExecutable(input, deps),
+          decision,
+          { ...supervisor, acquire: prepared.acquire },
+          copy,
+        ),
       ),
   };
 }
@@ -1736,25 +1757,55 @@ async function prepareWindowsStepTarget(
   deps: RunCommandDeps,
   cwd: string,
   deadline: WindowsStepDeadline,
+  supervisor: WindowsStepSupervisor,
   prepare: NonNullable<WindowsStepSupervisor["prepare"]>,
-  bind: (prepared: PreparedWindowsStepSupervisorCopy) => SpawnTarget,
+  bind: (
+    prepared: PreparedWindowsStepSupervisorCopy,
+    npmCopy: WindowsStepNpmCopy | undefined,
+  ) => SpawnTarget,
 ): Promise<SpawnTarget> {
   let prepared: PreparedWindowsStepSupervisorCopy | undefined;
   try {
     deadline.check();
     prepared = await prepare(deadline.signal);
     deadline.check();
+    // Compared after that wait and right before the start; no grant is held yet.
+    const npmCopy =
+      supervisor.npmCopies === undefined
+        ? undefined
+        : await requiredNpmCopy(
+            stepNodeInput(input, deps, resolveExecutable(input, deps), supervisor),
+            supervisor.npmCopies,
+            deadline.signal,
+          );
+    deadline.check();
     // Custody waits on Windows subprocesses. No workspace or toolchain grant can cross that wait.
     if (resolveCwd(deps, input.cwd) !== cwd) {
       throw new CommandDeniedError(STEP_PROTECTION.cwd, input.command);
     }
     validateRunCommandInput(input, deps);
-    return bind(prepared);
+    return bind(prepared, npmCopy);
   } catch (error) {
     const failure = deadline.failure() ?? error;
     await prepared?.discard();
     throw failure;
   }
+}
+
+function stepNodeInput(
+  input: RunCommandInput,
+  deps: RunCommandDeps,
+  executable: string,
+  supervisor: WindowsStepSupervisor,
+): WindowsStepNodeInput {
+  return {
+    command: input.command,
+    executable,
+    args: input.args,
+    executionRoot: windowsExecutionRoot(workspaceFsOf(deps), deps.workspace.root, input.command),
+    stepNode: supervisor.stepNode,
+    probe: deps.windowsStepNodeProbe ?? nodeWindowsStepNodeProbe,
+  };
 }
 
 function bindWindowsStepTarget(
@@ -1763,29 +1814,23 @@ function bindWindowsStepTarget(
   executable: HostExecutable,
   decision: Extract<ReturnType<typeof planIsolatedRun>, { kind: "wrapped" }>,
   supervisor: WindowsStepSupervisor,
+  npmCopy?: WindowsStepNpmCopy,
 ): SpawnTarget {
   const resolved = executable();
-  const executionRoot = windowsExecutionRoot(
-    workspaceFsOf(deps),
-    deps.workspace.root,
-    input.command,
-  );
-  const plan = planWindowsStepNode({
-    command: input.command,
-    executable: resolved,
-    args: input.args,
-    executionRoot,
-    stepNode: supervisor.stepNode,
-    probe: deps.windowsStepNodeProbe ?? nodeWindowsStepNodeProbe,
-  });
-  const launch = windowsStepLaunch(
-    windowsStepInvocation(input, deps, resolved, plan),
-    plan.kind === "applied" ? plan.grantExecutable : resolved,
-    executionRoot,
-    supervisor,
-    input.command,
-    plan.kind === "applied" ? plan.stepNode.directory : undefined,
-  );
+  const planned = stepNodeInput(input, deps, resolved, supervisor);
+  const plan = planWindowsStepNode({ ...planned, npmCopy });
+  const applied = plan.kind === "applied" ? plan : undefined;
+  const launch: WindowsStepLaunch = {
+    ...windowsStepLaunch(
+      windowsStepInvocation(input, deps, resolved, plan),
+      applied?.grantExecutable ?? resolved,
+      planned.executionRoot,
+      supervisor,
+      input.command,
+      applied?.stepNode.directory,
+    ),
+    npmCopy: applied?.npmCopy,
+  };
   const copy = supervisor.acquire(launch.grants.map((grant) => grant.path));
   // Recorded once the step holds its supervisor copy, so a refused step logs no launch decision.
   try {
@@ -1800,6 +1845,7 @@ function bindWindowsStepTarget(
     attestation: decision.attestation,
     windowsStep: {
       launch,
+      npmHome: applied?.npmHome,
       drives: copy.drives,
       release: onceOnly(copy.release),
       refused: copy.refused,
@@ -1974,6 +2020,7 @@ interface RunState {
 
 interface WindowsStepState {
   readonly optional: WindowsStepLaunch["optional"];
+  readonly npmHome: string | undefined;
   readonly drivesReleased: (() => boolean) | undefined;
   readonly responses: WindowsStepResponses;
   readonly release: () => void;
@@ -2422,17 +2469,27 @@ function completeGrantRefusal(
   );
 }
 
+function revokedSilently({ child, buffers }: ExecContext): boolean {
+  if (buffers.attempted !== 0) return false;
+  return child.stdout?.readableEnded === true && child.stderr?.readableEnded === true;
+}
+
 // The pinned supervisor revokes partial grants before replying and writes a diagnostic
 // to stderr if revocation fails. Wait for close, clean EOF on all pipes and unmapping.
 function grantRefusal(ctx: ExecContext, step: WindowsStepState, exit: number | null): Error {
   const command = ctx.input.command;
-  const { child, buffers } = ctx;
-  if (buffers.attempted !== 0 || !child.stdout?.readableEnded || !child.stderr?.readableEnded)
-    return new CommandDeniedError(STEP_PROTECTION.revoke, command);
+  if (!revokedSilently(ctx)) return new CommandDeniedError(STEP_PROTECTION.revoke, command);
   if (!step.drivesReleased?.()) return new CommandDeniedError(STEP_PROTECTION.release, command);
   if (step.optional && completeGrantRefusal(ctx, step, exit))
     return new WindowsStepToolchainError(command, step.optional);
   return new CommandDeniedError(windowsStepRefusal(8), command);
+}
+
+// Whether the refused attempt left nothing behind: no diagnostic, every pipe closed, every drive
+// letter gone. Only then may the step be started again with other grants.
+function revokedCompletely(ctx: ExecContext, step: WindowsStepState, exit: number | null): boolean {
+  if (!revokedSilently(ctx) || step.drivesReleased?.() !== true) return false;
+  return completeGrantRefusal(ctx, step, exit);
 }
 
 function refusedWindowsStep(
@@ -2447,8 +2504,11 @@ function refusedWindowsStep(
     return new Error(
       "the Windows step supervisor failed after the step started (" + String(refusal) + ")",
     );
-  if (step.responses.refusedGrants() && (step.optional || ctx.buffers.attempted > 0))
-    return grantRefusal(ctx, step, exit);
+  if (step.responses.refusedGrants()) {
+    if (step.npmHome !== undefined && revokedCompletely(ctx, step, exit))
+      return new WindowsStepNpmGrantError(ctx.input.command, step.npmHome);
+    if (step.optional || ctx.buffers.attempted > 0) return grantRefusal(ctx, step, exit);
+  }
   return new CommandDeniedError(windowsStepRefusal(refusal), ctx.input.command);
 }
 
@@ -2779,6 +2839,7 @@ function windowsStepState(step: NonNullable<SpawnTarget["windowsStep"]>): Window
   return {
     responses: new WindowsStepResponses(),
     optional: step.launch.optional,
+    npmHome: step.npmHome,
     drivesReleased: step.drivesReleased,
     release: step.release,
     refused: step.refused,
@@ -3151,6 +3212,37 @@ function prepareRun(
 // CommandCancelledError on abort; otherwise resolves a redacted, byte-capped CommandResult. All
 // failure paths are Promise rejections — the function never throws synchronously.
 export function runCommand(input: RunCommandInput, deps: RunCommandDeps): Promise<CommandResult> {
+  const started = globalThis.performance.now();
+  const first = runCommandOnce(input, deps);
+  const supervisor = deps.windowsStepSupervisor;
+  if (supervisor?.npmCopies === undefined) return first;
+  const timeoutMs = input.timeoutMs ?? deps.policy.defaultTimeoutMs;
+  return first.catch((error: unknown) =>
+    retryWithNpmCopy(error, {
+      supervisor,
+      timeoutMs,
+      check: () => {
+        if (input.signal.aborted) throw new CommandCancelledError("command cancelled before spawn");
+        if (deps.windowsStepRetry?.() === false)
+          throw new CommandDeniedError(STEP_PROTECTION.revoked, input.command);
+      },
+      elapsedMs: () => globalThis.performance.now() - started,
+      run: async (windowsStepSupervisor, remainingMs) => {
+        const result = await runCommandOnce(
+          { ...input, timeoutMs: remainingMs },
+          { ...deps, windowsStepSupervisor },
+        );
+        // The refused start and the copy are part of the time the command took.
+        return { ...result, durationMs: Math.round(globalThis.performance.now() - started) };
+      },
+    }),
+  );
+}
+
+async function runCommandOnce(
+  input: RunCommandInput,
+  deps: RunCommandDeps,
+): Promise<CommandResult> {
   let deadline: WindowsStepDeadline | undefined;
   try {
     const runDeadline = new WindowsStepDeadline(
@@ -3164,16 +3256,11 @@ export function runCommand(input: RunCommandInput, deps: RunCommandDeps): Promis
     const executable = hostExecutable(input, deps);
     const cwd = resolveCwd(deps, input.cwd);
     const target = resolveSpawnTarget(input, deps, executable, cwd, runDeadline);
-    return admitSpawnTarget(input, deps, target, cwd, runDeadline)
-      .catch((error: unknown) => {
-        throw asError(error, "command execution failed");
-      })
-      .finally(() => {
-        runDeadline.disarmPreparation();
-      });
+    return await admitSpawnTarget(input, deps, target, cwd, runDeadline);
   } catch (error) {
+    throw asError(error, "command execution failed");
+  } finally {
     deadline?.disarmPreparation();
-    return Promise.reject(asError(error, "command execution failed"));
   }
 }
 

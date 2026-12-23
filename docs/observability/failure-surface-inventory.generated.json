@@ -4,7 +4,7 @@
   "joinsWith": "docs/observability/op-catalog.generated.json",
   "registry": {
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "895e1647fa83f8fa911c1d10eee1d7dab3aa33dde5f5fe0cd42eca5d70075dff"
+    "catalogDigest": "542c8c4a7be98b91774ffae8e64aebe8bde78dd55028544026f3a0afd88caaf2"
   },
   "autonomyContext": {
     "role": "closed-context",
@@ -75,9 +75,9 @@
   },
   "failureModes": ["rejection", "dependency-failure", "crash", "loss"],
   "summary": {
-    "operationCount": 859,
-    "proofCount": 885,
-    "resolvedProofCount": 885,
+    "operationCount": 861,
+    "proofCount": 887,
+    "resolvedProofCount": 887,
     "failureClassCount": 453,
     "scenarioCount": 30,
     "resolvedScenarioCount": 30
@@ -811,9 +811,11 @@
         "editor.verification.dependencies",
         "editor.verification.execute",
         "editor.verification.script-binding",
+        "editor.verification.windows-script-probe",
         "editor.verification.windows-step-copy",
         "editor.verification.windows-step-drives",
         "editor.verification.windows-step-node",
+        "editor.verification.windows-step-npm",
         "editor.verification.windows-step-refused",
         "editor.verification.windows-step-supervisor",
         "editor.verification.windows-step-toolchain-roots",
@@ -2497,6 +2499,9 @@
     "editor.verification.script-binding.emitted-line": [
       "packages/keiko-server/src/editor/verificationRunner.test.ts"
     ],
+    "editor.verification.windows-script-probe.emitted-line": [
+      "packages/keiko-server/src/editor/windowsScriptProbe.test.ts"
+    ],
     "editor.verification.windows-step-copy.credentials-skipped": [
       "packages/keiko-server/src/editor/windowsStepWorkspace.test.ts"
     ],
@@ -2505,6 +2510,9 @@
     ],
     "editor.verification.windows-step-node.emitted-line": [
       "packages/keiko-server/src/editor/windowsStepNode.test.ts"
+    ],
+    "editor.verification.windows-step-npm.emitted-line": [
+      "packages/keiko-server/src/editor/windowsStepNpm.test.ts"
     ],
     "editor.verification.windows-step-refused.emitted-line": [
       "packages/keiko-server/src/editor/windowsStepSupervisor.test.ts"

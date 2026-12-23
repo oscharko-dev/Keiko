@@ -411,7 +411,8 @@ generic "verification is not complete" request at the end of a run. Three facts 
   may have failed before the run, and the requested changes stay in the workspace. It never says
   green. It never
   runs when no check ran at all (`no-failed-check`), when a check could not start or was refused or
-  blocked (`blocked`, any `CODING_VERIFICATION_BLOCKED_REASONS` member), when the run's tool-call or
+  blocked (`blocked`, any `CODING_VERIFICATION_BLOCKED_REASONS` member; a check whose script file Windows refused stops only
+  its own repair, not that of another check that failed, #4931), when the run's tool-call or
   patch budget refused a delegation (`budget-exhausted`; the budget refusal tells the model to
   finish and report, so a request to verify would contradict it) or when the run already continued
   once (`already-continued`). Each of these decisions is logged as `state: skipped` with its closed
@@ -1031,7 +1032,7 @@ The authenticated live safe-activity tool projection also carries canonical per-
 count; the actual number of discovery entries returned; a closed edit refusal and the affected
 relative path only when materialization identified it; a governed verification's closed outcome
 (`passed`, `failed-check`, `waiting-for-trust`, `no-runnable-steps`, `not-run`, #3579, and
-`isolation-unavailable`, below); and elapsed
+`isolation-unavailable` and `scripts-refused`, below); and elapsed
 bridge service time. Service time includes governed waits and excludes model generation. These
 facts come from the governed producer, remain bounded by the existing aggregate feed limits, and
 survive native restatement and immutable replay. Raw arguments/results, unknown refusal strings,
@@ -1070,6 +1071,14 @@ counts. For it a governed check whose every unrun step is `isolation-unavailable
 `evidence-only` scope, so its empty summary changes no target, an earlier shell pass stands, and a
 failing shell check still gets its one fact-based repair continuation instead of settling as blocked
 (#4519, 2026-11-22; #4491). Every other unrun step keeps the default `blocks-repair` scope.
+
+A check that began and whose script file Windows did not run (`scripts-refused`, #4931, 2026-12-23)
+ends like a failing one: exit code 1. Keiko names it so only when the step printed nothing after
+npm's own header and a probe of Keiko's own, in the same sandbox, ended the same way (ADR-0043 D21).
+The report stays `failed`, so every delivery decision stays as it is and the outcome is never a pass.
+The model reads that it is no failure of the code and gives nothing to repair; the person reads
+"Cannot run here" with the reason and the next step. Another check of the same call that really
+failed keeps the call on `failed-check`.
 
 On Windows, a Workbench verification step using the host checks the same human script grant as
 a targeted test. The mode cannot substitute for that grant. npm test, lint, typecheck, build,

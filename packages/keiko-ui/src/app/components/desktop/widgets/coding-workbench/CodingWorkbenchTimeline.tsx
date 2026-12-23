@@ -2874,6 +2874,7 @@ type UnrunVerificationOutcome = Extract<
   | "no-runnable-steps"
   | "not-run"
   | "isolation-unavailable"
+  | "scripts-refused"
   | "dependencies-unavailable"
 >;
 //
@@ -2911,6 +2912,7 @@ const UNRUN_VERIFICATION_OUTCOMES: ReadonlySet<CodingSafeActivityVerificationOut
   "no-runnable-steps",
   "not-run",
   "isolation-unavailable",
+  "scripts-refused",
   "dependencies-unavailable",
 ]);
 
@@ -2923,6 +2925,7 @@ const OPEN_WITH_REASON_STATES: ReadonlySet<ShownToolState> = new Set([
   "no-runnable-steps",
   "not-run",
   "isolation-unavailable",
+  "scripts-refused",
   "dependencies-unavailable",
   "not-done",
   "waiting-for-approval",

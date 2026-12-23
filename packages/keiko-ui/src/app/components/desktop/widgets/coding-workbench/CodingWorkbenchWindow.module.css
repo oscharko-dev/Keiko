@@ -62,6 +62,7 @@
 .resourceState[data-tone="warning"],
 .activityBadge[data-state="waiting-for-trust"],
 .activityBadge[data-state="isolation-unavailable"],
+.activityBadge[data-state="scripts-refused"],
 .activityBadge[data-state="dependencies-unavailable"],
 .activityBadge[data-state="waiting-for-approval"],
 .activityBadge[data-state="not-done"] {

@@ -1117,6 +1117,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.activity.toolState.no-runnable-steps": "Nichts auszuführen",
   "codingWorkbench.activity.toolState.not-run": "Nicht ausgeführt",
   "codingWorkbench.activity.toolState.isolation-unavailable": "Hier nicht möglich",
+  "codingWorkbench.activity.toolState.scripts-refused": "Hier nicht möglich",
   "codingWorkbench.activity.toolState.dependencies-unavailable": "Abhängigkeiten fehlen",
   "codingWorkbench.activity.toolState.not-done": "Nicht durchgeführt",
   "codingWorkbench.activity.toolState.prepared": "Vorbereitet",
@@ -1700,9 +1701,8 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.runStatus.agent.plan": "Plan-Agent",
   "codingWorkbench.protection.windows.title": "Dieser Lauf arbeitet ohne Windows-Sandbox",
   "codingWorkbench.protection.windows.body":
-    "Er hat die Datei- und Netzwerkrechte deines Kontos, der gewählte Modus gilt weiter. Ist Keikos Hilfsprogramm blockiert, kann deine IT es freigeben.",
-  "codingWorkbench.protection.windows.detail":
-    "Keikos Hilfsprogramm für die Sandbox ist auf diesem Computer nicht verfügbar. Der Lauf hat deshalb die Datei- und Netzwerkrechte deines Kontos. Modus, Freigaben und Prüfprotokoll gelten weiter. Falls deine Organisation das Programm blockiert, kann deine IT es freigeben.",
+    "Er hat die Datei- und Netzwerkrechte deines Kontos, der gewählte Modus gilt weiter. Ist keiko-runtime-supervisor.exe blockiert, kann deine IT das erlauben.",
+  "codingWorkbench.protection.windows.detail": String.raw`Keikos Hilfsprogramm für die Sandbox, keiko-runtime-supervisor.exe, ist auf diesem Computer nicht verfügbar. Der Lauf hat deshalb die Datei- und Netzwerkrechte deines Kontos. Modus, Freigaben und Prüfprotokoll gelten weiter. Du musst nichts tun. Falls deine Organisation das Programm blockiert, kann deine IT es über den Hash der Datei freigeben, der sich mit einem Update ändern kann. Die Datei liegt im Ordner runtime\native der Keiko-Installation. Keiko startet eine geprüfte Kopie davon aus einem temporären Ordner, deshalb reicht eine Regel für den Pfad nicht.`,
   "codingWorkbench.protection.macos.title": "Die macOS-Sandbox grenzt diesen Lauf ein",
   "codingWorkbench.protection.macos.body":
     "Keiko kann nicht unabhängig bestätigen, wann die Prozesse des Laufs enden. Du musst nichts tun.",
@@ -1849,7 +1849,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.event.failure.verificationGap.check-failed":
     "Nach der letzten Änderung ist eine Prüfung fehlgeschlagen, und der Lauf endete, bevor sie behoben war. Deine Änderungen bleiben im Aufgaben-Arbeitsbereich. Lass Keiko sie erneut ausführen und die Ursache beheben, oder beschreibe unten die Korrektur.",
   "codingWorkbench.event.failure.verificationGap.check-not-started":
-    "Die Prüfung konnte nicht starten, deshalb wurden die Änderungen nicht geprüft. Der Schritt darüber nennt den Grund, zum Beispiel eine abgelehnte Berechtigung oder ein Werkzeug, das auf diesem Computer fehlt. Deine Änderungen bleiben im Aufgaben-Arbeitsbereich. Beseitige diesen Grund und lass Keiko die Prüfung dann erneut ausführen.",
+    "Die Prüfung ließ sich nicht durchführen, deshalb sind die Änderungen nicht vollständig geprüft. Der Schritt darüber nennt den Grund, zum Beispiel eine abgelehnte Berechtigung oder ein Werkzeug, das auf diesem Computer fehlt. Deine Änderungen bleiben im Aufgaben-Arbeitsbereich. Beseitige diesen Grund und lass Keiko die Prüfung dann erneut ausführen.",
   "codingWorkbench.event.failure.verificationGap.budget-exhausted":
     "Der Lauf hat sein Budget an Werkzeugaufrufen oder geänderten Bytes verbraucht, bevor eine Prüfung laufen konnte, deshalb wurden die Änderungen nicht geprüft. Deine Änderungen bleiben im Aufgaben-Arbeitsbereich. Starte einen neuen Lauf, um sie mit frischem Budget zu prüfen.",
   "codingWorkbench.event.runFailed": "Coding-Lauf fehlgeschlagen",
@@ -2131,6 +2131,8 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
     "Die Verifizierung ist nicht vollständig gelaufen: Ein Schritt wurde übersprungen, abgelehnt oder abgebrochen. Das ist keine fehlgeschlagene Prüfung.",
   "codingWorkbench.activity.verification.isolation-unavailable":
     "Keiko konnte für diese Prüfung keine geschützte Umgebung starten. Vorhandene Änderungen bleiben erhalten. Wenn erlaubt, starte Docker oder Podman und versuche es erneut oder führe die Prüfung selbst aus.",
+  "codingWorkbench.activity.verification.scripts-refused":
+    "Diese Prüfung ließ sich nicht abschließen: Windows hat eine Skriptdatei, die sie braucht, nicht ausgeführt, etwa npm oder ein Werkzeug des Projekts. Meist verhindert das eine Regel deiner Organisation. Das ist keine fehlgeschlagene Prüfung, und deine Änderungen sind gespeichert. Führe die Prüfung dort aus, wo Skriptdateien erlaubt sind, zum Beispiel in deiner Build-Pipeline.",
   "codingWorkbench.activity.verification.dependencies-unavailable":
     "Keiko konnte die Abhängigkeiten des Projekts nicht installieren, deshalb lief keine Prüfung. Prüfe die Einstellungen für die Projektabhängigkeiten und behebe das Installationsproblem, bevor du erneut verifizierst.",
   "codingWorkbench.activity.git.prepared":
@@ -2404,7 +2406,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.trust.runWaitingNotice":
     "Dieser Run wartet auf dich. Um seine Arbeit zu prüfen, muss Keiko die Build-Dateien dieses Repositorys ausführen (zum Beispiel pom.xml oder package.json). Erlaube das, sobald du diesem Repository vertraust; nur du kannst das entscheiden. Der Run läuft von selbst weiter, sobald du entschieden hast.",
   "codingWorkbench.trust.driftNotice":
-    "Du vertraust diesem Repository bereits, aber diese Aufgabe hat dessen Build-Dateien geändert (zum Beispiel pom.xml oder package.json). Erlaube das, sobald du die Änderung angesehen hast; nur du kannst das entscheiden.",
+    "Du vertraust diesem Repository bereits, aber diese Aufgabe hat die package.json in dessen oberstem Ordner geändert. Erlaube das, sobald du die Änderung angesehen hast; nur du kannst das entscheiden.",
   "codingWorkbench.trust.allow": "Build-Dateien dieses Repositorys vertrauen",
   "codingWorkbench.trust.allowing": "Wird freigegeben…",
   "codingWorkbench.revert.region": "Letzter Durchgang",

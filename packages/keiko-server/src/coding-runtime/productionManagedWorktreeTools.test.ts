@@ -1,4 +1,7 @@
-import { windowsStepRefusal } from "@oscharko-dev/keiko-tools/internal/exec";
+import {
+  WINDOWS_SCRIPT_REFUSAL,
+  windowsStepRefusal,
+} from "@oscharko-dev/keiko-tools/internal/exec";
 import { privateWorkspaceId } from "./runtimeIdentifiers.js";
 import { projectRuntimeAuthorityValue } from "./runtimeAuthorityProjection.js";
 import { CommandDeniedError } from "@oscharko-dev/keiko-tools";
@@ -2714,6 +2717,106 @@ describe("production managed worktree tools", () => {
     expect(observed?.errorKind).toBe("unavailable");
   });
 
+  // ADR-0043 D21: Windows did not run the check's script file. The report stays a failed one, which
+  // is what a commit in Full access is decided on; model and person read a check that could not be completed.
+  it("names a check whose script file Windows did not run, and calls it no failure", async () => {
+    const passed = verificationReport("passed");
+    const refused = passed.results.map((step) => ({
+      ...step,
+      status: "failed" as const,
+      exitCode: 1,
+      detail: WINDOWS_SCRIPT_REFUSAL,
+    }));
+    const report: VerificationReport = {
+      ...passed,
+      overallStatus: "failed",
+      results: refused,
+      counts: { ...passed.counts, passed: 0, failed: 1 },
+    };
+    const verificationBlocked = vi.fn();
+    const executed = vi.fn();
+    const run = async (
+      reported: VerificationReport,
+      events: CodingWorkbenchRuntimeEvent[] = [],
+    ): Promise<CodingToolResult> =>
+      executeVerification(
+        verificationFacade({
+          runToReport: () => Promise.resolve(reported),
+          records: [],
+          events,
+          verificationBlocked,
+          verificationAdmitted: () => executed,
+        }),
+        "verification-script-refused",
+      );
+    const events: CodingWorkbenchRuntimeEvent[] = [];
+    const result = await run(report, events);
+    expect(result).toMatchObject({
+      status: "failed",
+      reasonCode: "VERIFICATION_FAILED",
+      windowsNotice: WINDOWS_SCRIPT_REFUSAL,
+    });
+    expect(codingToolVerificationPresentation(result)).toEqual({
+      verificationOutcome: "scripts-refused",
+    });
+    expect(events.find((entry) => entry.kind === "verification-summarized")).toMatchObject({
+      verificationSummary: { status: "failed", failedCount: 1, deniedCount: 1, notRunCount: 1 },
+    });
+    // The end of the run then says that the check could not start, not that nobody asked for one.
+    expect(verificationBlocked).toHaveBeenCalledExactlyOnceWith(
+      "VERIFICATION_NOT_RUN",
+      expect.any(String),
+      "still-owed",
+    );
+    expect(executed).not.toHaveBeenCalled();
+
+    // The Java folder left out as well: both facts reach the model, the person reads the folder too.
+    const omission =
+      "Windows could not grant all requested access. The sandbox omitted the Java folder (JAVA_HOME).";
+    const both = await run({
+      ...report,
+      results: refused.map((step) => ({ ...step, detail: `${omission}\n${step.detail}` })),
+    });
+    expect(both).toMatchObject({ windowsNotice: `${omission}\n${WINDOWS_SCRIPT_REFUSAL}` });
+    expect(codingToolVerificationPresentation(both)).toEqual({
+      verificationOutcome: "scripts-refused",
+      errorText: { text: omission, truncated: false },
+    });
+
+    // A check that did run and fail beside it is the finding, for the model and on the card.
+    verificationBlocked.mockClear();
+    const mixed = await run({
+      ...report,
+      results: [
+        ...refused,
+        ...refused.map((step) => ({ ...step, kind: "lint" as const, detail: undefined })),
+      ],
+      counts: { ...report.counts, failed: 2 },
+    });
+    expect(verificationBlocked).not.toHaveBeenCalled();
+    expect(executed).toHaveBeenCalledOnce();
+    expect(mixed).not.toHaveProperty("windowsNotice");
+    expect(mixed).toMatchObject({
+      verificationFailure: { summary: expect.stringContaining("lint failed") as string },
+    });
+    // A step that passed beside the refused one does not finish the check.
+    executed.mockClear();
+    await run({
+      ...report,
+      results: [...passed.results, ...refused],
+      counts: { ...report.counts, passed: 1 },
+    });
+    expect(executed).not.toHaveBeenCalled();
+    expect(verificationBlocked).toHaveBeenLastCalledWith(
+      "VERIFICATION_NOT_RUN",
+      expect.any(String),
+      "still-owed",
+    );
+    expect(codingToolVerificationPresentation(mixed)).toEqual({
+      verificationOutcome: "failed-check",
+    });
+  });
+
   it.each([
     ["failed", "VERIFICATION_FAILED"],
     ["timed-out", "VERIFICATION_TIMED_OUT"],
@@ -3244,11 +3347,7 @@ describe("production managed worktree tools", () => {
       const report = status === "failed" ? failedVerificationReport() : verificationReport(status);
       const note =
         "Windows could not grant all requested access. The sandbox omitted the Java folder (JAVA_HOME) and the Maven folder (M2_HOME).";
-      const detail =
-        status === "denied"
-          ? note +
-            "\nWindows execution isolation refused the step: Windows could not grant the required folder access"
-          : note;
+      const detail = status === "denied" ? note + "\n" + windowsStepRefusal(8) : note;
       const facade = verificationFacade({
         toolProfile: "direct",
         runToReport: () =>

@@ -289,6 +289,7 @@ function feedWithVerificationOutcomes(): AvailableCodingSafeActivityFeed {
       | "no-runnable-steps"
       | "not-run"
       | "isolation-unavailable"
+      | "scripts-refused"
       | "dependencies-unavailable",
   ): AvailableCodingSafeActivityFeed["turns"][number]["tools"][number] => ({
     callId,
@@ -302,6 +303,7 @@ function feedWithVerificationOutcomes(): AvailableCodingSafeActivityFeed {
     call("verify-empty", "failed", "no-runnable-steps"),
     call("verify-skipped", "failed", "not-run"),
     call("verify-no-isolation", "failed", "isolation-unavailable"),
+    call("verify-no-scripts", "failed", "scripts-refused"),
     call("verify-no-dependencies", "failed", "dependencies-unavailable"),
     call("verify-red", "failed", "failed-check"),
     call("verify-green", "succeeded", "passed"),
@@ -478,6 +480,16 @@ describe("CodingWorkbenchTimeline", () => {
     expect(noIsolation).toHaveTextContent("If permitted, start Docker or Podman and try again");
     expect(noIsolation).not.toHaveTextContent(/reinstall|the change is kept/iu);
 
+    // ADR-0043 D21: a rule of the organization kept Windows from running the check's script file.
+    const noScripts = card("scripts-refused");
+    expect(noScripts.open).toBe(true);
+    expect(noScripts.querySelector('[data-state="scripts-refused"]')).toHaveTextContent(
+      "Cannot run here",
+    );
+    expect(noScripts).toHaveTextContent("Windows did not run a script file it needs");
+    expect(noScripts).toHaveTextContent("It is not a failing check, and your changes are saved.");
+    expect(noScripts).toHaveTextContent("Run the check where script files are allowed");
+
     // #4522: a refused or failed dependency installation ran no check; never "Failed".
     const noDependencies = card("dependencies-unavailable");
     expect(noDependencies.open).toBe(true);
@@ -492,7 +504,7 @@ describe("CodingWorkbenchTimeline", () => {
     );
     expect(noDependencies).not.toHaveTextContent("Install the dependencies in the project folder");
 
-    for (const unrun of [trust, empty, skipped, noIsolation, noDependencies]) {
+    for (const unrun of [trust, empty, skipped, noIsolation, noScripts, noDependencies]) {
       expect(unrun).not.toHaveTextContent("Failed");
       expect(unrun).not.toHaveTextContent("reported an error");
       expect(unrun.querySelector('[data-state="failed"]')).toBeNull();
@@ -1150,6 +1162,9 @@ describe("CodingWorkbenchTimeline", () => {
       expect(isolated).toContain("Vorhandene Änderungen bleiben erhalten");
       expect(isolated).toContain("Wenn erlaubt, starte Docker oder Podman");
       expect(isolated).not.toMatch(/neu installieren|Deine Änderung bleibt erhalten/iu);
+      expect(text("scripts-refused")).toContain("Hier nicht möglich");
+      expect(text("scripts-refused")).toContain("Diese Prüfung ließ sich nicht abschließen");
+      expect(text("scripts-refused")).toContain("Das ist keine fehlgeschlagene Prüfung");
       expect(text("dependencies-unavailable")).toContain("Abhängigkeiten fehlen");
       expect(text("dependencies-unavailable")).toContain(
         "Keiko konnte die Abhängigkeiten des Projekts nicht installieren",
@@ -1165,6 +1180,7 @@ describe("CodingWorkbenchTimeline", () => {
         "no-runnable-steps",
         "not-run",
         "isolation-unavailable",
+        "scripts-refused",
         "dependencies-unavailable",
       ]) {
         expect(text(state)).not.toContain("Fehlgeschlagen");
@@ -3758,7 +3774,7 @@ describe("Timeline — verification gap on a failed run", () => {
   const GAP_SENTENCES = {
     "no-check-run": /no check ran after the last change/iu,
     "check-failed": /A check failed after the last change/iu,
-    "check-not-started": /The check could not start/iu,
+    "check-not-started": /The check could not be carried out/iu,
     "budget-exhausted": /used up its budget of tool calls or changed bytes/iu,
   } as const;
 

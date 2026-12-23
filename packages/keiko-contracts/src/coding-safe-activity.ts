@@ -175,7 +175,9 @@ export type CodingSafeActivityEditRefusalReason =
  * `not-run` a run whose steps were skipped, denied or cancelled, and `isolation-unavailable` a run
  * whose steps were denied because this computer has no enforcing isolation backend (no container
  * runtime), a host condition rather than a policy decision. `dependencies-unavailable` is a run whose
- * dependency installation was refused or failed, so no check ran (#4522). `failed-check` is a check
+ * dependency installation was refused or failed, so no check ran (#4522). `scripts-refused` is a
+ * run whose check could not be completed because Windows did not run a script file it needs, usually a rule of
+ * the organization (ADR-0043 D21). `failed-check` is a check
  * that ran and went red, `passed` every requested check green.
  */
 export const CODING_SAFE_ACTIVITY_VERIFICATION_OUTCOMES = [
@@ -185,6 +187,7 @@ export const CODING_SAFE_ACTIVITY_VERIFICATION_OUTCOMES = [
   "no-runnable-steps",
   "not-run",
   "isolation-unavailable",
+  "scripts-refused",
   "dependencies-unavailable",
 ] as const;
 export type CodingSafeActivityVerificationOutcome =

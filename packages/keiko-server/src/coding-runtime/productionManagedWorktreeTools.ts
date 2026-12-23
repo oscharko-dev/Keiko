@@ -133,6 +133,8 @@ import { detectWorkspaceAt, readWorkspaceFile } from "@oscharko-dev/keiko-worksp
 import { nodeWorkspaceFs } from "@oscharko-dev/keiko-workspace/internal/fs";
 import {
   closedWindowsStepIssue,
+  WINDOWS_SCRIPT_REFUSAL,
+  windowsScriptRefusal,
   windowsToolchainNotice,
   withoutToolchainNotice,
 } from "@oscharko-dev/keiko-tools/internal/exec";
@@ -2048,16 +2050,12 @@ function observeVerificationExecution(
   report: VerificationReport,
   executed: CodingVerificationExecutedObserver | undefined,
 ): void {
-  if (verificationRanAStep(report)) {
+  if (verificationBegan(report)) {
     executed?.(target);
   } else {
     // #4519: a run with its own shell verifies a target the governed verifier cannot run here in
     // that shell, so the check that ran no step is no evidence either way and blocks no repair.
-    input.verificationBlocked?.(
-      "VERIFICATION_NOT_RUN",
-      target,
-      shellCarriesCheck(input, report) ? "evidence-only" : "blocks-repair",
-    );
+    input.verificationBlocked?.("VERIFICATION_NOT_RUN", target, notRunScope(input, report));
     // A host that cannot isolate a step cannot verify any target for a run without a shell: the
     // blocker is the run's, not the target's, so a target nobody selected yet cannot hide it from
     // the continuation decision. It is decided by the predicate that words the model's reason.
@@ -2065,6 +2063,30 @@ function observeVerificationExecution(
       input.verificationBlocked?.("VERIFICATION_ISOLATION_UNAVAILABLE");
     }
   }
+}
+
+function notRunScope(
+  input: ProductionManagedWorktreeToolInput,
+  report: VerificationReport,
+): CodingVerificationNotRunScope {
+  if (scriptRefusedCount(report) > 0) return "still-owed";
+  return shellCarriesCheck(input, report) ? "evidence-only" : "blocks-repair";
+}
+
+// A step whose script file Windows did not run is red for every delivery decision, but for the run it
+// is a check that could not run: the person reads that, not that Keiko forgot to run one. A step that
+// passed beside it does not finish the check; one that really failed is the result to act on.
+function verificationBegan(report: VerificationReport): boolean {
+  if (scriptRefusedCount(report) > 0) return failedStep(report) !== undefined;
+  return verificationRanAStep(report);
+}
+
+/** The first step that ran and failed, not one whose script file Windows refused. */
+function failedStep(report: VerificationReport): VerificationReport["results"][number] | undefined {
+  const red: readonly string[] = EXECUTED_RED_STATUSES;
+  return report.results.find(
+    (step) => red.includes(step.status) && windowsScriptRefusal(step.detail) === undefined,
+  );
 }
 
 function verificationRanAStep(report: VerificationReport): boolean {
@@ -2314,7 +2336,7 @@ function passedVerificationOutcome(
   );
   return {
     status: "completed",
-    ...windowsToolchainOmission(report),
+    ...windowsNoticeOf(report),
     verification: { status: "passed", completed, ...(commit === undefined ? {} : { commit }) },
   };
 }
@@ -2371,12 +2393,22 @@ function executedResourceLimit(
   return undefined;
 }
 
-function windowsToolchainOmission(report: VerificationReport): { readonly windowsNotice?: string } {
-  for (const step of report.results) {
-    const windowsNotice = windowsToolchainNotice(step.detail);
-    if (windowsNotice !== undefined) return { windowsNotice };
-  }
-  return {};
+// Steps Windows kept from running their script file. The report counts them as failed, which every
+// authority decision reads; for the model and the person they are checks that did not run.
+function scriptRefusedCount(report: VerificationReport): number {
+  return report.results.filter((step) => windowsScriptRefusal(step.detail) !== undefined).length;
+}
+
+function windowsNoticeOf(report: VerificationReport): { readonly windowsNotice?: string } {
+  const omission = report.results
+    .map((step) => windowsToolchainNotice(step.detail))
+    .find((notice) => notice !== undefined);
+  // A check that ran and failed beside a refused one stays the finding to act on.
+  const refused = scriptRefusedCount(report);
+  const refusal =
+    refused > 0 && refused === failedCount(report) ? WINDOWS_SCRIPT_REFUSAL : undefined;
+  const parts = [omission, refusal].filter((part) => part !== undefined);
+  return parts.length === 0 ? {} : { windowsNotice: parts.join("\n") };
 }
 
 function failedVerificationOutcome(
@@ -2398,7 +2430,7 @@ function failedVerificationOutcome(
   return {
     status: "failed",
     reasonCode,
-    ...windowsToolchainOmission(report),
+    ...windowsNoticeOf(report),
     ...(verificationFailure === undefined ? {} : { verificationFailure }),
     ...(resourceLimit === undefined ? {} : { resourceLimit }),
     ...(notRun === undefined ? {} : { notRun }),
@@ -2617,7 +2649,9 @@ function stepFailure(
   report: VerificationReport,
   failureOutput: readonly VerificationStepOutput[],
 ): CodingToolVerificationFailure | undefined {
-  const failed = report.results.find((result) => result.status === "failed");
+  const steps = report.results.filter((result) => result.status === "failed");
+  // What really failed is what the model can act on; a refused script file only stands in for it.
+  const failed = steps.find((step) => windowsScriptRefusal(step.detail) === undefined) ?? steps[0];
   if (failed === undefined) return undefined;
   const candidates = failed.locations ?? [];
   const locations = candidates
@@ -2997,7 +3031,7 @@ function publishVerification(
       status: verificationStatus(report.overallStatus),
       passedCount: report.counts.passed,
       failedCount: failedCount(report),
-      ...(report.counts.denied === 0 ? {} : { deniedCount: report.counts.denied }),
+      ...(neverBegunCount(report) === 0 ? {} : { deniedCount: neverBegunCount(report) }),
       ...(notRunCount(report) === 0 ? {} : { notRunCount: notRunCount(report) }),
       skippedCount: report.counts.skipped,
       durationMs: report.durationMs,
@@ -3317,7 +3351,11 @@ function verificationStatus(
 // Steps that never ran to a verdict: only a failed or timed-out step is a check that ran and did
 // not pass (#4491).
 function notRunCount(report: VerificationReport): number {
-  return report.counts.denied + report.counts.cancelled + report.counts["resource-exceeded"];
+  return neverBegunCount(report) + report.counts.cancelled + report.counts["resource-exceeded"];
+}
+
+function neverBegunCount(report: VerificationReport): number {
+  return report.counts.denied + scriptRefusedCount(report);
 }
 
 function failedCount(report: VerificationReport): number {
