@@ -84,13 +84,17 @@ async function useChosenWorktree(server, { history = false }) {
   const prepare = (session) => selectRepository(session, repository);
   const chosen = await chooseWorktree(server, { repository, prepare, ownRepository: history });
   if (!history) return { root: folderInUse(repository), kept: chosen };
+  // Asked before the click, because opening the task may change it.
+  let placeBefore;
   const shown = await runInWindow(server, {
     ...{ name: "before-the-update", repository, task: SIMPLE_RUN, budgetMs: TASK_MS },
     prepare: () => undefined,
     kept: chosen,
-    afterwards: openFromHistory,
+    afterwards: async (window) => {
+      placeBefore = await placeInUse(await server.pair());
+      await openFromHistory(window);
+    },
   });
-  const placeBefore = await placeInUse(await server.pair());
   const taskBefore = shown.snapshot.state;
   return { root: folderInUse(repository), taskBefore, placeBefore, kept: shown.kept };
 }
