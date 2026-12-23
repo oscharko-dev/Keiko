@@ -17,10 +17,8 @@ import { dirname, join } from "node:path";
 import type { Readable } from "node:stream";
 import { describe, expect, it } from "vitest";
 import {
-  buildRuntimeGatewaySeatbeltCommand,
   createRuntimeGatewayConfinement,
   nativeToolchainReadRoots,
-  resolveDarwinGitExecutable,
 } from "@oscharko-dev/keiko-sandbox";
 import { buildOpenCodeLaunchProfile, openCodeConfigDirectory } from "./opencodeLaunchProfile.js";
 import { readProjectConfigDocuments } from "./opencodeConfigDocuments.js";
@@ -32,6 +30,13 @@ import {
   type OpenCodeV2HttpClient,
 } from "./opencodeV2HttpClient.js";
 import { assertRealBinaryOpenCodeIdentity } from "../test-support/opencode-real-binary-identity.js";
+import {
+  expectNativeFixtureHost,
+  fixtureHostGit,
+  fixtureRuntimeCommand,
+  fixtureSearchPath,
+  writeFixtureTool,
+} from "./opencodeRealRuntimeFixture/_support.js";
 
 /**
  * Original-runtime proof for the built-in formatter governance (#3897, parity row C07). The pinned
@@ -212,30 +217,58 @@ function writeHostToolchain(state: string): string {
   const bin = join(state, "toolchain", "bin");
   mkdirSync(bin, { recursive: true, mode: 0o700 });
   // A custom formatter a project configures by command (#3900 AC4): upper-cases the file.
-  writeFileSync(
-    join(bin, "keiko-upper"),
+  writeFixtureTool(
+    bin,
+    "keiko-upper",
     [
       "#!/bin/sh",
       'tmp="$1.upper.$$"',
       '/usr/bin/tr a-z A-Z < "$1" > "$tmp" && /bin/mv "$tmp" "$1"',
-      "",
-    ].join("\n"),
-    { mode: 0o755 },
+    ],
+    [
+      'import { readFileSync, writeFileSync } from "node:fs";',
+      "const file = process.argv[2];",
+      'writeFileSync(file, readFileSync(file, "utf8").toUpperCase());',
+    ],
   );
   // Another custom formatter, whose whole output is the environment it inherited (#4271).
-  writeFileSync(join(bin, "keiko-env"), '#!/bin/sh\n/usr/bin/env > "$1"\n', { mode: 0o755 });
-  writeFileSync(
-    join(bin, "gofmt"),
+  writeFixtureTool(
+    bin,
+    "keiko-env",
+    ["#!/bin/sh", '/usr/bin/env > "$1"'],
+    [
+      'import { writeFileSync } from "node:fs";',
+      "const lines = Object.entries(process.env).map(([name, value]) => `${name}=${value}\\n`);",
+      'writeFileSync(process.argv[2], lines.join(""));',
+    ],
+  );
+  writeFixtureTool(
+    bin,
+    "gofmt",
     [
       "#!/bin/sh",
       '[ "$1" = "-w" ] || exit 2',
       'tmp="$2.gofmt.$$"',
       '/usr/bin/sed -e "s/  */ /g" "$2" > "$tmp" && /bin/mv "$tmp" "$2"',
-      "",
-    ].join("\n"),
-    { mode: 0o755 },
+    ],
+    [
+      'import { readFileSync, writeFileSync } from "node:fs";',
+      'if (process.argv[2] !== "-w") process.exit(2);',
+      "const file = process.argv[3];",
+      'writeFileSync(file, readFileSync(file, "utf8").replace(/ {2,}/g, " "));',
+    ],
   );
   return bin;
+}
+
+/** What npm leaves in `.bin`: a link on POSIX; Windows lets no standard account create one. */
+function linkRepositoryPrettier(path: string): void {
+  if (process.platform !== "win32") {
+    symlinkSync("../prettier/bin/prettier.cjs", path);
+    return;
+  }
+  writeFileSync(path, 'require("../prettier/bin/prettier.cjs");\n');
+  writeFileSync(`${path}.cmd`, `@"${process.execPath}" "%~dp0prettier" %*\r\n`);
 }
 
 /**
@@ -254,7 +287,13 @@ function installRepositoryPrettier(workspace: string): void {
   );
   const prettier = dirname(createRequire(import.meta.url).resolve("prettier/package.json"));
   cpSync(prettier, join(workspace, "node_modules", "prettier"), { recursive: true });
-  symlinkSync("../prettier/bin/prettier.cjs", join(workspace, "node_modules", ".bin", "prettier"));
+  linkRepositoryPrettier(join(workspace, "node_modules", ".bin", "prettier"));
+}
+
+function hostTar(): string {
+  return process.platform === "win32"
+    ? join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe")
+    : "/usr/bin/tar";
 }
 
 /**
@@ -281,7 +320,7 @@ async function startPrettierRegistry(root: string): Promise<Stub & { readonly ur
     { mode: 0o755 },
   );
   const tarball = join(root, "prettier-3.0.0.tgz");
-  const packed = spawnSync("/usr/bin/tar", ["-czf", tarball, "-C", dirname(source), "package"]);
+  const packed = spawnSync(hostTar(), ["-czf", tarball, "-C", dirname(source), "package"]);
   if (packed.status !== 0) throw new Error("fixture-tarball-failed");
   const bytes = readFileSync(tarball);
   const integrity = `sha512-${createHash("sha512").update(bytes).digest("base64")}`;
@@ -322,7 +361,7 @@ function createFixture(prettier: boolean): Fixture {
   mkdirSync(workspace, { recursive: true });
   mkdirSync(state, { recursive: true, mode: 0o700 });
   if (prettier) installRepositoryPrettier(workspace);
-  const git = resolveDarwinGitExecutable();
+  const git = fixtureHostGit();
   const initialized = spawnSync(git.path, ["init", "-q", workspace], {
     env: {
       HOME: state,
@@ -434,31 +473,35 @@ function launch(
 ): Launched {
   const profile = profileFor(fixture, binary, options, formatterDocuments);
   materializePrivateConfiguration(fixture.state, profile.config);
-  const git = resolveDarwinGitExecutable();
+  const git = fixtureHostGit();
   // The production derivation: the launcher's PATH feeds the child and the kernel read allowlist.
   // It carries the host toolchain and the interpreter running this suite, which a repository's
   // prettier would need if the producer ever ran it.
   const toolchain = writeHostToolchain(fixture.state);
-  const path = `${toolchain}:${dirname(process.execPath)}:${dirname(git.path)}:/usr/bin:/bin`;
-  const policy = createRuntimeGatewayConfinement({
-    gatewayUrl: `http://127.0.0.1:${String(stubs.gateway.port)}/v1`,
-    runId: "run-native-formatter",
-    treeBindingId: "a".repeat(64),
-    envelopeDigest: "b".repeat(64),
-    runtimeArtifactDigest: "c".repeat(64),
-    modelProfileDigest: "d".repeat(64),
-    profile: "keiko-native",
-    egress: options.egress ?? openCodeNativeEgress(options.mode),
-    filesystem: {
-      workspaceRoot: fixture.workspace,
-      workspaceAccess: "read-write",
-      privateStateRoot: fixture.state,
-      runtimeReadRoot: runtimeRoot,
-      toolchainReadRoots: nativeToolchainReadRoots(path, homedir()),
-      protectedWriteRoots: [openCodeConfigDirectory(fixture.state)],
-    },
-  });
-  const command = buildRuntimeGatewaySeatbeltCommand(policy, binary, profile.args, git.path);
+  const path = fixtureSearchPath([toolchain, dirname(process.execPath), dirname(git.path)]);
+  const command = fixtureRuntimeCommand(
+    () =>
+      createRuntimeGatewayConfinement({
+        gatewayUrl: `http://127.0.0.1:${String(stubs.gateway.port)}/v1`,
+        runId: "run-native-formatter",
+        treeBindingId: "a".repeat(64),
+        envelopeDigest: "b".repeat(64),
+        runtimeArtifactDigest: "c".repeat(64),
+        modelProfileDigest: "d".repeat(64),
+        profile: "keiko-native",
+        egress: options.egress ?? openCodeNativeEgress(options.mode),
+        filesystem: {
+          workspaceRoot: fixture.workspace,
+          workspaceAccess: "read-write",
+          privateStateRoot: fixture.state,
+          runtimeReadRoot: runtimeRoot,
+          toolchainReadRoots: nativeToolchainReadRoots(path, homedir()),
+          protectedWriteRoots: [openCodeConfigDirectory(fixture.state)],
+        },
+      }),
+    binary,
+    profile.args,
+  );
   const password = profile.env.OPENCODE_SERVER_PASSWORD;
   if (password === undefined) throw new Error("fixture-password-missing");
   return {
@@ -533,7 +576,7 @@ interface Run {
 async function withRun(options: LaunchOptions, body: (run: Run) => Promise<void>): Promise<void> {
   if (BINARY === undefined || RESOURCE_ROOT === undefined)
     throw new Error("fixture-binary-missing");
-  expect(process.platform).toBe("darwin");
+  expectNativeFixtureHost();
   const fixture = createFixture(options.repositoryPrettier === true);
   if (options.projectConfig !== undefined)
     writeFileSync(join(fixture.workspace, "opencode.json"), JSON.stringify(options.projectConfig));
@@ -659,6 +702,8 @@ describe("pinned native OpenCode built-in formatter governance", () => {
         formatterKey: "bound",
         egress: "loopback-only",
         repositoryPrettier: true,
+        // Closed: only a kernel egress block would otherwise keep the producer off the registry.
+        npmRegistry: "http://127.0.0.1:9/",
       } as const;
       await withRun(options, async (run) => {
         await scriptedTurn(run, writeCall("module.js", MIS_FORMATTED_JS));

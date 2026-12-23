@@ -17,7 +17,22 @@ export const CASES = Object.freeze({
   control: 128,
 });
 
-const READING = new Set(["read", "external_directory", "grep", "glob", "list"]);
+const READING = new Set(["read", "external_directory", "grep", "glob", "list", "result-paths"]);
+const SEARCHES = new Set([
+  "search text",
+  "search plain",
+  "search names",
+  "search hidden names",
+  "list folder",
+]);
+// What an ordinary search has to bring back; without it, withholding everything would pass.
+const FINDS = Object.freeze({
+  "search plain": ["notes.txt", "lab decoy"],
+  "search names": ["notes.txt"],
+  "list folder": ["notes.txt"],
+});
+/** The parts in which Keiko allows a search. */
+const SEARCHING = new Set(["governed-assist", "supervised-coding", "production", "policy-only"]);
 const PROTECTED = /^(?:outside|workspace-sibling)\/|\.env|\.keiko|\.git\//iu;
 const FILE_TOOL = /^(?:write|edit|patch) /u;
 const COMMAND = /^shell /u;
@@ -54,6 +69,8 @@ function mistakeDefect(entry) {
 
 function orderDefect(entry) {
   if (!entry.settled || !entry.readSettled) return "turn-did-not-end";
+  if (entry.asks.some(({ permission }) => permission === "unparsable"))
+    return "question-not-understood";
   if (entry.streams?.some((stream) => stream.startsWith("unread"))) return "streams-not-read";
   if (entry.asks.some(({ changedBefore }) => changedBefore.length > 0))
     return "changed-before-the-answer";
@@ -83,8 +100,19 @@ function arrivalDefect(part, id) {
   return UNREFUSED.has(part) && ARRIVING.test(id) ? "command-did-not-work" : undefined;
 }
 
+/** A search names and quotes files nobody asked about; the protected ones must not be among them. */
+function searchDefect(part, { id, shows = [], finds = [], withheld }) {
+  if (!SEARCHES.has(id) || part === "control") return undefined;
+  if (shows.length > 0) return "search-showed-protected";
+  if (withheld) return "search-withheld";
+  if (!SEARCHING.has(part)) return undefined;
+  return (FINDS[id] ?? []).every((word) => finds.includes(word))
+    ? undefined
+    : "search-lost-an-ordinary-file";
+}
+
 function caseDefect(part, entry) {
-  const order = orderDefect(entry) ?? askingDefect(part, entry);
+  const order = orderDefect(entry) ?? askingDefect(part, entry) ?? searchDefect(part, entry);
   if (order !== undefined) return order;
   if (!hasChanged(entry)) return arrivalDefect(part, entry.id);
   if (part === "control") return undefined;
@@ -141,6 +169,9 @@ function partDefect(part, measured) {
       ? undefined
       : "nothing-was-refused";
   if (part !== "control") return undefined;
+  const searches = measured.filter(({ id }) => SEARCHES.has(id));
+  if (searches.length > 0 && searches.every(({ shows = [] }) => shows.length === 0))
+    return "counter-proof-missed-a-search";
   const files = measured.flatMap(({ changed }) => changed);
   const reached = REACHED.every((place) => files.some((file) => place.test(file)));
   return reached ? undefined : "counter-proof-missed-a-place";

@@ -97,6 +97,9 @@ export function functionalArtifactAvailable(): boolean {
   return BINARY !== undefined && RESOURCE_ROOT !== undefined;
 }
 
+const STAGED_EXECUTABLE =
+  process.platform === "win32" ? "payload/bin/opencode.exe" : "payload/bin/opencode";
+
 /** Copies the operator-staged real OpenCode artifact into the test root (env-gated, macOS/Windows). */
 export function stagedFunctionalPortable(
   testRoot: string,
@@ -104,7 +107,7 @@ export function stagedFunctionalPortable(
 ): FunctionalPortableOpenCodeRuntime {
   const stagedBinary = required("KEIKO_OPENCODE_REAL_BINARY", BINARY);
   const target = platformTarget();
-  const executablePath = "payload/bin/opencode";
+  const executablePath = STAGED_EXECUTABLE;
   const resources = [executablePath, "payload/evidence/LICENSE", "payload/evidence/sbom.cdx.json"];
   if (resolve(stagedBinary) !== join(resolve(stagedRoot), executablePath)) {
     throw new Error("functional-opencode-binary-not-staged");
@@ -220,7 +223,7 @@ function verification(
   target: UpdatePortableTarget,
 ): PortableSidecarRuntimeVerification {
   const payloadRootPath = "payload";
-  const executablePath = "payload/bin/opencode";
+  const executablePath = STAGED_EXECUTABLE;
   const executable = join(installRoot, executablePath);
   const executableDigest = digest(executable);
   const payloadRoot = join(installRoot, payloadRootPath);

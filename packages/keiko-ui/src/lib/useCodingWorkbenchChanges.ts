@@ -43,8 +43,9 @@ const DEFAULT_CLIENT: CodingWorkbenchChangesClient = {
   getDiff: (root, path) => fetchGitDiff({ root, path, scope: "all" }),
 };
 
+/** "no-repository" is a folder without Git: the list comes from Git, so there is none to show. */
 export type CodingWorkbenchChangesStatus =
-  "idle" | "loading" | "ready" | "binding-lost" | "unavailable" | "error";
+  "idle" | "loading" | "ready" | "binding-lost" | "no-repository" | "unavailable" | "error";
 
 export type CodingWorkbenchDiffStatus = "idle" | "loading" | "ready" | "empty" | "error";
 
@@ -100,6 +101,10 @@ const EMPTY_STATE: CodingWorkbenchChangesState = {
 
 function unavailable(status: CodingWorkbenchChangesStatus): CodingWorkbenchChangesState {
   return { ...EMPTY_STATE, status };
+}
+
+function unreadableStatus(status: GitRepositoryStatusResponse): CodingWorkbenchChangesState {
+  return unavailable(status.reason === "not-a-repository" ? "no-repository" : "unavailable");
 }
 
 function headLabel(
@@ -230,7 +235,7 @@ function useChangesSnapshot(input: {
     void loadChanges(client, root).then(
       ([status, history]) => {
         if (cancelled) return;
-        if (!status.available) setState(unavailable("unavailable"));
+        if (!status.available) setState(unreadableStatus(status));
         else setState((current) => readyState(current, status, history));
       },
       (error: unknown) => {

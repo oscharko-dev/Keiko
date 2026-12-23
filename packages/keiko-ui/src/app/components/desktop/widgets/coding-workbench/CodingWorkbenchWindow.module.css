@@ -3229,6 +3229,13 @@ fieldset.questionOptions {
   display: none;
 }
 
+/* A notice that stands alone is its own card; a second frame around it says nothing. */
+.cmpChangeCard:has(> [data-own-card]:only-child) {
+  border: 0;
+  padding: 0;
+  background: transparent;
+}
+
 .cmpChangeCard > .cmpChangesDisclosure {
   border-top: 0;
 }
