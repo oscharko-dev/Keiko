@@ -62,8 +62,8 @@ described in the [release policy](docs/release/release-policy.md).
 - Coding Workbench: when a change to several files fails, Keiko takes it back more reliably. If it
   cannot put everything back, it says so and can show where a saved original is. #4931
 - Coding Workbench: when the worktree of a task is gone, Keiko asks where to work next. It no
-  longer moves on to your own folder by itself. It also asks before it goes on with an old task
-  from History. After the update, an open window may ask once for each repository or folder. #4931
+  longer moves on to your own folder by itself. It may also ask before it goes on with an old task
+  from History. After the update, a window may ask once for each repository or folder. #4931
 - Coding Workbench: when a build or another program creates files while Keiko reads, Keiko reads
   again and no longer takes the worktree for damaged. #4931
 - Coding Workbench: it is ready again after a long pause or a slow model check, and says why when a
@@ -107,7 +107,8 @@ described in the [release policy](docs/release/release-policy.md).
 - On Windows, a project check that needs Java or Maven can fail when their folder cannot be opened
   for the sandbox, for example because an administrator installed them in a protected place. #4931
 - On Windows, where your organization does not let script files run, a project check that starts
-  npm again or another tool of the project cannot run. Keiko then shows "Cannot run here". #4931
+  npm again or another tool of the project cannot run. Keiko then usually shows "Cannot run here";
+  otherwise the check counts as failed. #4931
 - On Windows and Linux, the Coding Workbench cannot undo a turn yet, and the summary after a run
   does not show how many files and lines changed. Changes lists the changed files. #4931
 - Project checks exist for JavaScript and Maven projects. Keiko installs missing packages only with
