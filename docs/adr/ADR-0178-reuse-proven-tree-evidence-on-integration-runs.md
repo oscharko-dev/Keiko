@@ -293,7 +293,9 @@ job:
 - A read that GitHub does not answer (5xx, lost connection) is repeated twice, and the job list is
   read in pages of 30: a page of 100 jobs took ten seconds, GitHub's own limit, and failed at times.
 - An unproven job or leg runs on `dev`. A proven leg of the secure-read matrix starts on a Linux
-  runner and ends at once, so it waits for no scarce machine.
+  runner and ends at once, so it waits for no scarce machine. While the macOS arm64 leg is unproven,
+  the job `Mac proof` asks for a signed proof of our Mac for the tree of the `dev` commit; where one
+  can count, the leg demands it, and otherwise it runs on a hosted Mac (`docs/qa/local-ci.md`).
 - A coverage shard is reused only when its job succeeded, its file is still there, and the run
   measured the full test plan. `coverage-sonar` merges the proving run's files with the ones measured
   here. A scoped run keeps its own rule (D1, #4900); if that rule fails, all suites run.
@@ -308,8 +310,7 @@ A merge group and a push to another integration branch keep the whole-run rule. 
 they are no repetition of a pull-request proof: `dev`'s CodeQL analysis (a pull request reports only on
 its changed lines, and code scanning keeps its alert state per branch), and the portable rehearsal,
 which no pull request runs. `workflow hygiene` does repeat on `dev`: it takes half a minute, as long as
-asking for its proof would. `Mac proof comparison` repeats the macOS arm64 secure-read commands on
-purpose while the Mac proof is switched on; no check requires it (`docs/qa/local-ci.md`). The secret
+asking for its proof would. The secret
 scan, the protected branch gate, the change scope and the resolver judge the commit itself.
 
 `scripts/__tests__/dev-run-repeats-nothing.test.mjs` runs the real resolvers, conditions and matrices
