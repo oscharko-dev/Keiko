@@ -14,6 +14,8 @@ export default Object.freeze({
   secretChannel: "env",
   pairingRequired: false,
   missing: Object.freeze({}),
+  // Its window functions seed and read; using every item needs a newer version's interface.
+  usableAsTarget: false,
   ui: Object.freeze({ ...workspace, ...localKnowledge, ...modelCard }),
   damage: STORE_DAMAGE,
 });

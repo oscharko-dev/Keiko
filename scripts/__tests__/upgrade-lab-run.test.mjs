@@ -15,6 +15,7 @@ import { CASE_OUTCOMES, DAMAGE_KINDS, evaluateCase } from "../testing/upgrade-la
 import {
   flatChecks,
   negativeControlFailure,
+  unreadableFailure,
   realLosses,
   renderSummary,
 } from "../testing/upgrade-lab/result.mjs";
@@ -75,6 +76,8 @@ describe("parseArgs", () => {
     [["--from", "1.6.0", "--to", "checkout", "--keychain", "on"]],
     [["--from", "1.6.0", "--to", ""]],
     [["--__proto__", "x", "--from", "1.6.0", "--to", "checkout"]],
+    [["--from", "1.7.2", "--to", "1.7.2"]],
+    [["--from", "1.6.0", "--from", "1.7.2", "--to", "1.7.2"]],
   ])("refuses %j as a usage failure", (argv) => {
     expect(usage(argv)).toBe("usage");
   });
@@ -113,6 +116,15 @@ describe("adapter ranges", () => {
     expect(compareVersions("2.0.0-rc.1", "2.0.0-rc.2")).toBe(-1);
     expect(compareVersions("2.0.0-rc.2", "2.0.0-rc.1")).toBe(1);
     expect(compareVersions("1.6.0", "1.6.0")).toBe(0);
+    // SemVer 11.4: numbers by value, numbers before text, a longer list after its own start.
+    expect(compareVersions("2.0.0-rc.2", "2.0.0-rc.10")).toBe(-1);
+    expect(compareVersions("2.0.0-rc.10", "2.0.0-rc.2")).toBe(1);
+    expect(compareVersions("2.0.0-1", "2.0.0-alpha")).toBe(-1);
+    expect(compareVersions("2.0.0-alpha", "2.0.0-1")).toBe(1);
+    expect(compareVersions("2.0.0-alpha", "2.0.0-alpha.1")).toBe(-1);
+    expect(compareVersions("2.0.0-alpha.1", "2.0.0-alpha")).toBe(1);
+    expect(compareVersions("2.0.0-alpha.beta", "2.0.0-beta")).toBe(-1);
+    expect(compareVersions("2.0.0-rc.1", "2.0.0-rc.1")).toBe(0);
   });
 
   it("covers the edges of each half-open range", () => {
@@ -240,14 +252,40 @@ describe("result", () => {
     expect(realLosses([reason])[0].reason).toBe("model-asked-again");
   });
 
-  it("fails the run when a negative control is wrong or did not run", () => {
+  it("fails the run when a negative control is wrong, unproven or did not run", () => {
     expect(negativeControlFailure([section()], true)).toBeUndefined();
-    const wrong = section({ negativeControl: [{ kind: "pod", outcome: "wrong" }] });
+    const wrong = section({ negativeControl: [{ kind: "pod", outcome: "wrong", checks: [] }] });
     expect(negativeControlFailure([wrong], true)).toMatchObject({ reason: "negative-control" });
     expect(negativeControlFailure([section({ negativeControl: [] })], true)).toMatchObject({
       reason: "negative-control",
     });
-    expect(negativeControlFailure([section({ negativeControl: [] })], false)).toBeUndefined();
+    // A start version whose cases are all "not-applicable" proves nothing either.
+    const unproven = section({
+      negativeControl: [{ kind: "pod", outcome: "not-applicable", checks: [] }],
+    });
+    expect(negativeControlFailure([section(), unproven], true)).toMatchObject({
+      reason: "negative-control",
+    });
+    expect(negativeControlFailure([section()], false)).toMatchObject({
+      reason: "negative-control-skipped",
+    });
+  });
+
+  it("does not count a run with a check the bench could not read", () => {
+    expect(unreadableFailure([section()])).toBeUndefined();
+    const inScenario = section({ scenarios: { clean: [lost("chat", "unreadable")] } });
+    expect(unreadableFailure([inScenario])).toMatchObject({
+      reason: "unreadable",
+      message: expect.stringContaining("1.6.0/clean/chat"),
+    });
+    const inCase = section({
+      negativeControl: [
+        { kind: "pod", outcome: "red-at-the-right-place", checks: [lost("chat", "unreadable")] },
+      ],
+    });
+    expect(unreadableFailure([inCase])).toMatchObject({
+      message: expect.stringContaining("1.6.0/damage-pod/chat"),
+    });
   });
 
   it("renders a summary with the verdict, the table and the losses", () => {

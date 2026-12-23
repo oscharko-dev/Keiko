@@ -89,9 +89,14 @@ async function pair(session, { origin, required }) {
   return "not-paired";
 }
 
-async function launchContext(chromium, profileDir) {
+// The route filter sees the page's own requests, not those of a service worker or a WebSocket:
+// with a proxy every request that leaves loopback reaches the sandbox's closed proxy instead.
+const LOOPBACK_BYPASS = "127.0.0.1,localhost,[::1]";
+
+async function launchContext(chromium, profileDir, proxyUrl) {
   try {
     return await chromium.launchPersistentContext(profileDir, {
+      ...(proxyUrl === undefined ? {} : { proxy: { server: proxyUrl, bypass: LOOPBACK_BYPASS } }),
       headless: true,
       locale: "en-US",
       timezoneId: "Europe/Berlin",
@@ -116,12 +121,13 @@ export async function openPairedBrowser({
   now = () => Date.now(),
   beforeFirstNavigation,
   pairingRequired = true,
+  proxyUrl,
   pairingTimeoutMs = PAIRING_TIMEOUT_MS,
   loadModules = loadPairingModules,
   chromium,
 }) {
   const engine = chromium ?? (await import("@playwright/test")).chromium;
-  const context = await launchContext(engine, profileDir);
+  const context = await launchContext(engine, profileDir, proxyUrl);
   let blocked = 0;
   await context.route("**/*", (route) => {
     if (allowedRequestUrl(route.request().url())) return route.continue();

@@ -3,12 +3,10 @@
 // from the row's action menu. The bench reads the same record as in the newer Knowledge Pods
 // window: the Pod's name and how many documents are indexed. Using a Pod happens only in the newer
 // version, so this window needs no use function.
-import { closeAllWindows, settled } from "./workspace-ui.mjs";
+import { appears, closeAllWindows, settled } from "./workspace-ui.mjs";
 
 const WINDOW_TIMEOUT_MS = 60_000;
 const INDEX_TIMEOUT_MS = 180_000;
-// The list of Pods loads after the window opens: a Pod that has not appeared by then is missing.
-const LIST_TIMEOUT_MS = 15_000;
 
 async function localKnowledge(page) {
   await closeAllWindows(page);
@@ -60,11 +58,8 @@ export async function readPod(page, { name }) {
     name: `Actions for Knowledge Pod ${name}`,
     exact: true,
   });
-  const listed = await actions.waitFor({ timeout: LIST_TIMEOUT_MS }).then(
-    () => true,
-    () => false,
-  );
-  if (!listed) {
+  // The list of Pods loads after the window opens: a Pod that has not appeared by then is missing.
+  if (!(await appears(actions))) {
     await closeAllWindows(page);
     return undefined;
   }

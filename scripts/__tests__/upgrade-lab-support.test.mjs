@@ -3,7 +3,7 @@
 // child process on a free loopback port; nothing leaves loopback, and no browser is launched.
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import {
@@ -23,6 +23,7 @@ import {
   claimLabOutput,
   exitCodeFor,
   labSourceDigest,
+  recordJson,
   resetLabFolder,
   verdictDigest,
   writeLabResult,
@@ -133,8 +134,23 @@ describe("startModelMock", () => {
       expect(chat.status).toBe(200);
       await chat.text();
       expect(mock.chatRequests()).toBe(3);
+      // Only the two probes offered the readiness tool; the ordinary chat is no readiness check.
+      expect(mock.readinessRequests()).toBe(2);
     } finally {
       await mock.stop();
+    }
+  }, 60_000);
+
+  it("stops its mock process and is a start failure when the front's port is taken", async () => {
+    const { createServer } = await import("node:net");
+    const holder = createServer();
+    await new Promise((resolveListen) => holder.listen(0, "127.0.0.1", resolveListen));
+    try {
+      await expect(startModelMock({ port: holder.address().port })).rejects.toMatchObject({
+        reason: "start",
+      });
+    } finally {
+      await new Promise((resolveClose) => holder.close(resolveClose));
     }
   }, 60_000);
 
@@ -204,7 +220,7 @@ describe("browser", () => {
   };
 
   function fakeChromium({ cookieAfterGoto }) {
-    const state = { routes: [], visited: [], closed: 0, cookie: undefined };
+    const state = { routes: [], visited: [], closed: 0, cookie: undefined, launch: undefined };
     const page = {
       goto: async (url) => {
         state.visited.push(url);
@@ -226,7 +242,12 @@ describe("browser", () => {
     };
     return {
       state,
-      chromium: { launchPersistentContext: async () => context },
+      chromium: {
+        launchPersistentContext: async (_profile, options) => {
+          state.launch = options;
+          return context;
+        },
+      },
       loadModules: async () => fakeModules,
     };
   }
@@ -252,9 +273,15 @@ describe("browser", () => {
       profileDir: tempRoot(),
       chromium,
       loadModules,
+      proxyUrl: "http://127.0.0.1:9",
       beforeFirstNavigation: () => before.push(state.visited.length),
     });
     expect(session.pairedVia).toBe("launcher-attestation");
+    // A service worker's or a WebSocket's request that leaves loopback meets the closed proxy.
+    expect(state.launch.proxy).toEqual({
+      server: "http://127.0.0.1:9",
+      bypass: "127.0.0.1,localhost,[::1]",
+    });
     expect(before).toEqual([0]);
     expect(state.visited[0]).toMatch(/^http:\/\/127\.0\.0\.1:4100\/#/u);
     const foreign = routeRequest("https://example.com/x");
@@ -283,6 +310,7 @@ describe("browser", () => {
       pairingTimeoutMs: 1,
     });
     expect(session.pairedVia).toBe("not-paired");
+    expect(optional.state.launch.proxy).toBeUndefined();
     const required = fakeChromium({ cookieAfterGoto: false });
     await expect(
       openPairedBrowser({
@@ -327,6 +355,13 @@ describe("result file", () => {
     expect(verdictDigest(left)).toBe(verdictDigest(right));
     expect(verdictDigest({ ...left, verdictDigest: "old" })).toBe(verdictDigest(left));
     expect(verdictDigest({ checks: [{ id: "a", status: "lost" }] })).not.toBe(verdictDigest(left));
+  });
+
+  it("compares a record by every field, and sorts keys by code unit, not by locale", () => {
+    // A record field may be called like a volatile key: it still counts when records are compared.
+    expect(recordJson({ durationMs: 1, b: 2 })).toBe('{"b":2,"durationMs":1}');
+    expect(recordJson({ durationMs: 1 })).not.toBe(recordJson({ durationMs: 2 }));
+    expect(canonicalJson({ b: 1, B: 2, a: 3, Z: 4 })).toBe('{"B":2,"Z":4,"a":3,"b":1}');
   });
 
   it("maps a bench failure to 2, a failing status to 1, everything else to 0", () => {
@@ -420,6 +455,19 @@ describe("result file", () => {
     writeFileSync(join(two, "sub", "g.mjs"), "");
     expect(labSourceDigest(one)).not.toBe(labSourceDigest(two));
   });
+
+  it("digests the shared sources outside the lab by their names relative to the base", () => {
+    const base = tempRoot();
+    const lab = join(base, "lab");
+    mkdirSync(lab);
+    writeFileSync(join(lab, "a.mjs"), "a");
+    const shared = join(base, "shared.mjs");
+    writeFileSync(shared, "one");
+    const withShared = labSourceDigest(lab, { extras: [shared], base });
+    expect(withShared).not.toBe(labSourceDigest(lab));
+    writeFileSync(shared, "two");
+    expect(labSourceDigest(lab, { extras: [shared], base })).not.toBe(withShared);
+  });
 });
 
 describe("real Keiko folders", () => {
@@ -436,6 +484,11 @@ describe("real Keiko folders", () => {
     );
     expect(realKeikoFolders({ HOME: "/h" })).toContain(join("/h", ".keiko"));
     expect(realKeikoFolders({})).toEqual([]);
+    // A person who moved Keiko's folders by environment variable keeps them guarded too.
+    const moved = resolve("/moved/state");
+    expect(realKeikoFolders({ KEIKO_STATE_DIR: moved, KEIKO_UI_DATA_DIR: "relative/ui" })).toEqual([
+      moved,
+    ]);
   });
 
   it("changes its digest when anything in a folder changes, and ignores absent folders", () => {

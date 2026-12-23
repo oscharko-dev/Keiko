@@ -9,6 +9,7 @@ export default Object.freeze({
   secretChannel: "stdin",
   pairingRequired: true,
   missing: Object.freeze({}),
+  usableAsTarget: true,
   ui,
   damage: STORE_DAMAGE,
 });

@@ -10,7 +10,8 @@
 const WINDOW_TIMEOUT_MS = 60_000;
 const ANSWER_TIMEOUT_MS = 120_000;
 const INDEX_TIMEOUT_MS = 180_000;
-const LIST_TIMEOUT_MS = 15_000;
+// A list or text loads after its window opens: an item that has not appeared by then is missing.
+const PRESENCE_TIMEOUT_MS = 30_000;
 
 const DEFAULT_LABELS = Object.freeze({
   rail: "Primary workspace navigation",
@@ -95,6 +96,14 @@ export async function settingsTab(page, tab) {
   return settings;
 }
 
+/** True once `locator` is there, false when it has not appeared within the presence time. */
+export function appears(locator, timeoutMs = PRESENCE_TIMEOUT_MS) {
+  return locator.waitFor({ timeout: timeoutMs }).then(
+    () => true,
+    () => false,
+  );
+}
+
 /** Polls `probe` until it answers true; the interface settles asynchronously after a change. */
 export async function settled(page, probe, what, timeoutMs = WINDOW_TIMEOUT_MS) {
   const deadline = Date.now() + timeoutMs;
@@ -161,9 +170,14 @@ async function storedTabSize(page, value) {
 /** The store still works: a changed value is read back from a reopened window, then put back. */
 export async function useServerSettings(page, { tabSize }) {
   const probe = tabSize === "3" ? "5" : "3";
-  const changed = await storedTabSize(page, probe);
-  const restored = await storedTabSize(page, tabSize);
-  return changed && restored;
+  let usable = false;
+  try {
+    usable = await storedTabSize(page, probe);
+  } finally {
+    // Put the seeded value back even when the probe failed, so a later start reads the seed.
+    usable = (await storedTabSize(page, tabSize)) && usable;
+  }
+  return usable;
 }
 
 // ---------------------------------------------------------------- settings stored by the browser
@@ -213,15 +227,28 @@ function modelRow(settings) {
     .filter({ hasText: DEFAULT_LABELS.chatModel });
 }
 
+// The row's state once the restore has settled: active, not active, or offering activation.
+const MODEL_STATE = /\b(Active|Not active|Activate)\b/u;
+
 export async function readModelConnection(page) {
   const settings = await settingsTab(page, "Models");
   const connection = settings.getByRole("region", { name: "Connection" });
   await connection.waitFor({ timeout: WINDOW_TIMEOUT_MS });
-  const connected = (await connection.getByText("Connected", { exact: false }).count()) > 0;
+  // Only the status label itself: "Gateway connected, but none of the models …" is not connected.
+  const connected = (await connection.getByText("Connected", { exact: true }).count()) > 0;
   const row = modelRow(settings);
-  if ((await row.count()) === 0)
+  if (!(await appears(row.first()))) {
     return { connected, model: undefined, active: false, tools: false };
-  const text = (await row.first().innerText()).replaceAll(/\s+/gu, " ");
+  }
+  let text = "";
+  await settled(
+    page,
+    async () => {
+      text = (await row.first().innerText()).replaceAll(/\s+/gu, " ");
+      return MODEL_STATE.test(text);
+    },
+    "the model's state",
+  );
   return {
     connected,
     model: DEFAULT_LABELS.chatModel,
@@ -269,9 +296,11 @@ async function send(chat, text) {
 
 export async function seedChat(page, { title, attachment, turns }) {
   const chat = await newChat(page, title);
-  const chooser = page.waitForEvent("filechooser");
-  await chat.getByRole("button", { name: "Attach file", exact: true }).click();
-  await (await chooser).setFiles(attachment);
+  const [chooser] = await Promise.all([
+    page.waitForEvent("filechooser"),
+    chat.getByRole("button", { name: "Attach file", exact: true }).click(),
+  ]);
+  await chooser.setFiles(attachment);
   await chat
     .getByText(/upgrade-lab-notes\.txt/u)
     .first()
@@ -285,7 +314,7 @@ async function openChatFromHistory(page, title) {
   const history = await openWindow(page, "Chat History");
   const entry = history.getByRole("button", { name: new RegExp(`^${title}\\b`, "u") });
   await history.getByRole("tabpanel").first().waitFor({ timeout: WINDOW_TIMEOUT_MS });
-  if ((await entry.count()) === 0) return undefined;
+  if (!(await appears(entry.first()))) return undefined;
   await entry.first().click();
   const chat = windowRegion(page, `Chat — ${title}`).first();
   await chat.waitFor({ timeout: WINDOW_TIMEOUT_MS });
@@ -367,7 +396,7 @@ async function selectRepository(page, name) {
   const { git, combo } = await repositoryCombo(page);
   await combo.click();
   const option = page.getByRole("option", { name: new RegExp(`^${name},`, "u") });
-  if ((await option.count()) === 0) {
+  if (!(await appears(option.first()))) {
     await page.keyboard.press("Escape");
     return undefined;
   }
@@ -425,7 +454,7 @@ export async function useRepository(page, { name, file, marker }) {
     .click();
   const preview = page.getByRole("dialog", { name: leaf });
   await preview.waitFor({ timeout: WINDOW_TIMEOUT_MS });
-  const shown = (await preview.getByText(marker).count()) > 0;
+  const shown = await appears(preview.getByText(marker).first());
   await preview.getByRole("button", { name: "Close preview" }).click();
   await closeAllWindows(page);
   return shown;
@@ -463,11 +492,7 @@ async function openPod(page, name) {
   const pods = await podsWindow(page);
   const open = pods.getByRole("button", { name: `Open Knowledge Pod ${name}` });
   // The list loads after the window opens: a Pod that has not appeared by then is missing.
-  const listed = await open.waitFor({ timeout: LIST_TIMEOUT_MS }).then(
-    () => true,
-    () => false,
-  );
-  if (!listed) return undefined;
+  if (!(await appears(open))) return undefined;
   await open.click();
   await pods.getByRole("heading", { name, level: 1 }).waitFor({ timeout: WINDOW_TIMEOUT_MS });
   return pods;
@@ -480,7 +505,8 @@ async function openPod(page, name) {
 export async function readPod(page, { name }) {
   const pods = await openPod(page, name);
   if (pods === undefined) return undefined;
-  const state = pods.getByText(/^(Ready|Empty|Processing|Needs)/u).first();
+  // A Pod still processing after the start is waited for: only a settled state counts.
+  const state = pods.getByText(/^(Ready|Empty|Needs)/u).first();
   await state.waitFor({ timeout: INDEX_TIMEOUT_MS });
   const match = /^Ready · (\d+) documents?/u.exec((await state.innerText()).trim());
   await closeAllWindows(page);

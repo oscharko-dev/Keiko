@@ -167,7 +167,10 @@ async function awaitReadiness(state, deps, readinessTimeoutMs) {
     readinessTimeoutMs,
     deps,
   );
-  if (exited) throw new BenchError("start", "the server exited before it was ready");
+  // A health answer proves the start only while the child still runs: the port could belong to
+  // another server.
+  if (exited || !deps.alive(state.pid))
+    throw new BenchError("start", "the server exited before it was ready");
   if (!ready) {
     deps.killTree(state.pid);
     throw new BenchError("readiness", "the server did not answer its health probe in time");
@@ -211,6 +214,9 @@ export async function startKeiko(options, overrides = {}) {
     secretChannel = "stdin",
     readinessTimeoutMs = READINESS_TIMEOUT_MS,
   } = options;
+  // A port another process holds would answer the health probe for a server that never started.
+  if (!(await deps.portFree(port)))
+    throw new BenchError("start", "the server port is taken before the start");
   const child = spawnServer({ execArgv: [], extraEnv: {}, ...options, ipc, secretChannel }, deps);
   if (!Number.isInteger(child.pid))
     throw new BenchError("start", "the server process did not start");

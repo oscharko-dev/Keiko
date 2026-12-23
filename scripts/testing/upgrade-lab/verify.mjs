@@ -1,22 +1,30 @@
 // Upgrade lab (#4956): the new version reads every item and uses it. A check is `kept` when the new
 // version shows the same record the old one showed and the item still works, `lost` with the part
 // that failed (`missing`, `changed` or `unusable`) otherwise, and `not-applicable` when the start
-// version did not have the function. Only digests of the records leave this file.
-import { canonicalJson, sha256 } from "./session/result-file.mjs";
+// version did not have the function. A read that threw is `unreadable`: the bench could not look,
+// which proves no loss and makes the run not count. Only digests of the records leave this file.
+import { recordJson, sha256 } from "./session/result-file.mjs";
 import { CHECK_IDS, SEED, readItem } from "./seed.mjs";
 
 export const STATUSES = Object.freeze(["kept", "lost", "not-applicable"]);
 export const FAILING_STATUSES = Object.freeze(["lost"]);
 
 export function recordDigest(record) {
-  return record === undefined ? null : sha256(canonicalJson(record));
+  return record === undefined ? null : sha256(recordJson(record));
 }
 
-/** The status and part of one check from what was expected, what was seen and whether it worked. */
-export function judge({ expected, observed, usable }) {
+function sameRecord(left, right) {
+  return left !== undefined && recordJson(left) === recordJson(right);
+}
+
+/**
+ * The status and part of one check from what was expected, what was seen, whether the read finished
+ * and whether the item worked.
+ */
+export function judge({ expected, observed, usable, readable = true }) {
+  if (!readable) return { status: "lost", part: "unreadable" };
   if (observed === undefined) return { status: "lost", part: "missing" };
-  if (canonicalJson(observed) !== canonicalJson(expected))
-    return { status: "lost", part: "changed" };
+  if (!sameRecord(observed, expected)) return { status: "lost", part: "changed" };
   if (!usable) return { status: "lost", part: "unusable" };
   return { status: "kept", part: null };
 }
@@ -25,7 +33,7 @@ async function attempt(action, onError) {
   try {
     return { value: await action() };
   } catch (error) {
-    onError(error);
+    await onError(error);
     return { error };
   }
 }
@@ -66,19 +74,14 @@ function useOutcome(use, expected) {
 }
 
 /**
- * Owner decision ADR-0171 D2: a restored model is active without any model request. A model that
- * is no longer active is activated again, as a person would, so the later checks still have one.
+ * A model that is no longer active is activated again, as a person would, so the later checks
+ * still have one; the readiness checks counted until then are the start's own.
  */
-async function modelConnectionFollowUp(
-  observed,
-  { adapter, page, chatRequests, chatRequestsAtStart },
-) {
-  const extra = { askedAgain: chatRequests() > chatRequestsAtStart };
-  if (observed !== undefined && !observed.active) {
-    await adapter.ui.activateModel(page);
-    extra.recovery = "activated-again";
-  }
-  return extra;
+async function modelConnectionFollowUp(observed, context) {
+  if (observed === undefined || observed.active) return {};
+  context.readiness.beforeRecovery = context.readinessRequests();
+  await context.adapter.ui.activateModel(context.page);
+  return { recovery: "activated-again" };
 }
 
 async function verifyOne(check, context) {
@@ -88,20 +91,18 @@ async function verifyOne(check, context) {
     () => readItem(check, adapter, page),
     (error) => context.report(check, "read", error),
   );
-  const observed = read.error === undefined ? read.value : undefined;
+  const readable = read.error === undefined;
+  const observed = readable ? read.value : undefined;
   const extra =
     check === "model-connection" ? await modelConnectionFollowUp(observed, context) : {};
-  const sameRecord =
-    observed !== undefined && canonicalJson(observed) === canonicalJson(expected[check]);
-  const use = sameRecord
+  const use = sameRecord(observed, expected[check])
     ? await attempt(
         () => USES[check](adapter.ui, page, expected[check]),
         (error) => context.report(check, "use", error),
       )
     : { value: false };
   const { usable, next } = useOutcome(use, expected[check]);
-  let verdict = judge({ expected: expected[check], observed, usable });
-  if (extra.askedAgain && verdict.status === "kept") verdict = { status: "lost", part: "changed" };
+  const verdict = judge({ expected: expected[check], observed, usable, readable });
   if (verdict.status === "lost") await context.report(check, "lost", verdict.part);
   return {
     check: {
@@ -109,7 +110,6 @@ async function verifyOne(check, context) {
       ...verdict,
       expectedDigest: recordDigest(expected[check]),
       observedDigest: recordDigest(observed),
-      ...(extra.askedAgain ? { reason: "model-asked-again" } : {}),
       ...(extra.recovery === undefined ? {} : { recovery: extra.recovery }),
       durationMs: now() - started,
     },
@@ -118,14 +118,33 @@ async function verifyOne(check, context) {
 }
 
 /**
+ * Owner decision ADR-0171 D2: a restored model is active without any model request. A readiness
+ * check anywhere in the start, before an explicit recovery, loses the model connection with the
+ * reason `model-asked-again`.
+ */
+async function askedAgain(checks, context) {
+  const until = context.readiness.beforeRecovery ?? context.readinessRequests();
+  if (until <= context.readinessAtStart) return;
+  const index = checks.findIndex((check) => check.id === "model-connection");
+  if (index < 0 || checks[index].status === "not-applicable") return;
+  if (checks[index].status === "kept") {
+    checks[index] = { ...checks[index], status: "lost", part: "changed" };
+    await context.report("model-connection", "lost", "changed");
+  }
+  checks[index] = { ...checks[index], reason: "model-asked-again" };
+}
+
+/**
  * Verifies every check in order and returns `{ checks, nextExpected }`; `nextExpected` is what a
  * later start must show (the uses added turns to the chat). `missing` names the checks the start
  * version did not have, with the reason. `report(check, phase, detail)` hears every read or use that
  * threw and every lost check (phase `lost`, detail the part), for a person's log; the result keeps
- * only the status.
+ * only the status. `readinessRequests()` counts the model's readiness checks, `readinessAtStart`
+ * its value when the start began.
  */
 export async function verifyThroughUi(context) {
-  const { missing = {}, now = () => Date.now(), report = () => undefined } = context;
+  const { missing = {}, now = () => Date.now(), report = async () => undefined } = context;
+  const run = { ...context, now, report, readiness: {} };
   const checks = [];
   const nextExpected = {};
   for (const check of CHECK_IDS) {
@@ -139,9 +158,10 @@ export async function verifyThroughUi(context) {
       });
       continue;
     }
-    const outcome = await verifyOne(check, { ...context, now, report }); // NOSONAR typescript:S9382 -- one page, checks run in order
+    const outcome = await verifyOne(check, run); // NOSONAR typescript:S9382 -- one page, checks run in order
     checks.push(outcome.check);
     nextExpected[check] = outcome.next;
   }
+  await askedAgain(checks, run);
   return { checks, nextExpected };
 }

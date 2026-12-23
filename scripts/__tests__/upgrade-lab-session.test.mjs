@@ -254,7 +254,7 @@ function fakeWorld({
     end: (text) => written.push(text),
     destroy: () => undefined,
   });
-  const state = { now: 0, polls: 0, alive: true, spawnOptions: undefined };
+  const state = { now: 0, polls: 0, alive: true, started: false, spawnOptions: undefined };
   const exit = (code) => {
     state.alive = false;
     child.emit("exit", code, null);
@@ -262,6 +262,7 @@ function fakeWorld({
   const deps = {
     spawn: (_cmd, _args, options) => {
       state.spawnOptions = options;
+      state.started = true;
       return child;
     },
     fetch: async () => {
@@ -274,7 +275,8 @@ function fakeWorld({
     },
     now: () => state.now,
     alive: () => state.alive,
-    portFree: () => !state.alive && portFreeAfterExit,
+    // The port is free before the start, and after the exit unless the test keeps it taken.
+    portFree: () => !state.started || (!state.alive && portFreeAfterExit),
     killTree: () => {
       if (killable) exit(1);
     },
@@ -353,6 +355,29 @@ describe("startKeiko", () => {
     expect(world.state.alive).toBe(false);
   });
 
+  it("refuses a port another process holds, before anything is spawned", async () => {
+    const world = fakeWorld();
+    world.deps.portFree = () => false;
+    await expect(
+      startKeiko(
+        { artifact: { bin: "/k" }, sandbox: sandboxFor(tempRoot()), port: 4109 },
+        world.deps,
+      ),
+    ).rejects.toMatchObject({ reason: "start" });
+    expect(world.state.started).toBe(false);
+  });
+
+  it("does not take a health answer as the start when its own process is gone", async () => {
+    const world = fakeWorld();
+    world.deps.alive = () => false;
+    await expect(
+      startKeiko(
+        { artifact: { bin: "/k" }, sandbox: sandboxFor(tempRoot()), port: 4110 },
+        world.deps,
+      ),
+    ).rejects.toMatchObject({ reason: "start" });
+  });
+
   it("is a start failure when no process came up", async () => {
     const world = fakeWorld();
     world.child.pid = undefined;
@@ -407,11 +432,14 @@ describe("prepare", () => {
       source: undefined,
       label: "checkout",
     });
-    expect(parseTarget("pkg/Keiko.TGZ")).toEqual({
+    expect(parseTarget("pkg/Keiko.TGZ")).toMatchObject({
       from: "tarball",
       source: resolve("pkg/Keiko.TGZ"),
-      label: "tarball",
+      label: expect.stringMatching(/^tarball-Keiko-[0-9a-f]{12}$/u),
     });
+    // Two package files never share an install folder, even with the same file name.
+    expect(parseTarget("a/keiko 1.8.tgz").label).not.toBe(parseTarget("b/keiko 1.8.tgz").label);
+    expect(parseTarget("a/keiko 1.8.tgz").label).toMatch(/^tarball-keiko-1\.8-[0-9a-f]{12}$/u);
     for (const value of ["", "latest", "1.7", "../x", undefined])
       expect(() => parseTarget(value)).toThrow(BenchError);
   });

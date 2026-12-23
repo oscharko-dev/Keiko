@@ -15,8 +15,15 @@ export function flatChecks(sections) {
   );
 }
 
-/** A negative control that did not see its damage, or saw it elsewhere, makes the run not count. */
+/**
+ * The negative control proves the bench: a case that did not see its damage, or saw it elsewhere,
+ * makes the run not count, and so does a start version without one case red at the right place. A
+ * run without the negative control proves nothing and never counts.
+ */
 export function negativeControlFailure(sections, required) {
+  if (!required) {
+    return new BenchError("negative-control-skipped", "the negative control was skipped");
+  }
   const cases = sections.flatMap((section) =>
     section.negativeControl.map((entry) => ({ from: section.from, ...entry })),
   );
@@ -25,9 +32,34 @@ export function negativeControlFailure(sections, required) {
     const names = wrong.map((entry) => `${entry.from}/${entry.kind}`).join(", ");
     return new BenchError("negative-control", `the negative control missed its damage: ${names}`);
   }
-  if (required && cases.length === 0)
-    return new BenchError("negative-control", "the negative control did not run");
+  const unproven = sections.filter(
+    (section) =>
+      !section.negativeControl.some((entry) => entry.outcome === "red-at-the-right-place"),
+  );
+  if (unproven.length > 0) {
+    const names = unproven.map((section) => section.from).join(", ");
+    return new BenchError("negative-control", `no damage was seen at its place for: ${names}`);
+  }
   return undefined;
+}
+
+/** A check the bench could not read proves no loss: the run does not count. */
+export function unreadableFailure(sections) {
+  const inScenarios = flatChecks(sections);
+  const inCases = sections.flatMap((section) =>
+    section.negativeControl.flatMap((entry) =>
+      entry.checks.map((check) => ({
+        ...check,
+        id: `${section.from}/damage-${entry.kind}/${check.id}`,
+      })),
+    ),
+  );
+  const unreadable = [...inScenarios, ...inCases].filter((check) => check.part === "unreadable");
+  if (unreadable.length === 0) return undefined;
+  return new BenchError(
+    "unreadable",
+    `the bench could not read: ${unreadable.map((check) => check.id).join(", ")}`,
+  );
 }
 
 /** The losses a person must look at: version, scenario, check and the part that failed. */

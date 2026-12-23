@@ -28,16 +28,31 @@ function ownerMarker(bench) {
   return { name: `.keiko-lab-${bench}-output`, record: `keiko ${bench} lab output folder\n` };
 }
 
-/** JSON with sorted keys and without durations or the volatile section. */
-export function canonicalJson(value) {
-  if (Array.isArray(value)) return `[${value.map((item) => canonicalJson(item)).join(",")}]`;
+/** Code-unit order: the same on every machine, unlike a locale's collation. */
+function ordinal(left, right) {
+  if (left === right) return 0;
+  return left < right ? -1 : 1;
+}
+
+function sortedJson(value, keep) {
+  if (Array.isArray(value)) return `[${value.map((item) => sortedJson(item, keep)).join(",")}]`;
   if (value !== null && typeof value === "object") {
     const keys = Object.keys(value)
-      .filter((key) => !VOLATILE_KEYS.has(key) && value[key] !== undefined)
-      .toSorted((left, right) => left.localeCompare(right, "en"));
-    return `{${keys.map((key) => `${JSON.stringify(key)}:${canonicalJson(value[key])}`).join(",")}}`;
+      .filter((key) => keep(key) && value[key] !== undefined)
+      .toSorted(ordinal);
+    return `{${keys.map((key) => `${JSON.stringify(key)}:${sortedJson(value[key], keep)}`).join(",")}}`;
   }
   return JSON.stringify(value ?? null);
+}
+
+/** JSON with sorted keys and without durations or the volatile section: the verdict's form. */
+export function canonicalJson(value) {
+  return sortedJson(value, (key) => !VOLATILE_KEYS.has(key));
+}
+
+/** JSON with sorted keys and every field: the form in which two records are compared. */
+export function recordJson(value) {
+  return sortedJson(value, () => true);
 }
 
 export function sha256(text) {
@@ -56,8 +71,11 @@ export function exitCodeFor({ benchFailure, checks, failingStatuses }) {
   return checks.some((check) => failingStatuses.includes(check.status)) ? 1 : 0;
 }
 
-/** The digest of a bench's own source files: names and contents, in a stable order. */
-export function labSourceDigest(root) {
+/**
+ * The digest of a bench's own source files and of the shared files it runs (`extras`, named
+ * relative to `base`): names and contents, in a stable order.
+ */
+export function labSourceDigest(root, { extras = [], base = root } = {}) {
   const files = [];
   const walk = (directory) => {
     for (const entry of readdirSync(directory, { withFileTypes: true })) {
@@ -67,9 +85,11 @@ export function labSourceDigest(root) {
     }
   };
   walk(root);
+  files.push(...extras);
   const hash = createHash("sha256");
-  for (const file of files.toSorted((left, right) => left.localeCompare(right, "en"))) {
-    hash.update(relative(root, file).split(sep).join("/"));
+  const named = files.map((file) => ({ file, name: relative(base, file).split(sep).join("/") }));
+  for (const { file, name } of named.toSorted((left, right) => ordinal(left.name, right.name))) {
+    hash.update(name);
     hash.update("\0");
     hash.update(readFileSync(file).toString("utf8").replaceAll("\r\n", "\n"));
     hash.update("\0");

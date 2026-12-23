@@ -27,6 +27,7 @@ import {
 import {
   CHECK_IDS,
   SEED,
+  SEEDED,
   readExpected,
   readItem,
   seedThroughUi,
@@ -54,13 +55,12 @@ const RECORDS = Object.freeze({
     tabSize: { value: "4", scope: "user" },
   },
   "settings-browser": { theme: "light", grid: "32" },
-  chat: { title: SEED.chatTitle, turns: ["a", "b"] },
-  repository: { name: "sample-repo", branch: "main", head: "init abc1234" },
-  "knowledge-pod": {
-    name: SEED.podName,
-    state: "Ready · 3 documents",
-    sources: ["ferry.md", "lighthouse.md", "tides.md"],
+  chat: {
+    title: SEED.chatTitle,
+    turns: SEED.turns.flatMap((turn, index) => [turn, `answer ${String(index)}`]),
   },
+  repository: { name: "sample-repo", branch: "main", head: "init abc1234" },
+  "knowledge-pod": { name: SEED.podName, documents: 3 },
 });
 
 /** A fake adapter: reads answer from `records`, uses succeed unless named in `broken`. */
@@ -98,8 +98,8 @@ function context(adapter, overrides = {}) {
     page: {},
     adapter,
     expected: structuredClone(RECORDS),
-    chatRequests: () => 5,
-    chatRequestsAtStart: 5,
+    readinessRequests: () => 5,
+    readinessAtStart: 5,
     now: () => (clock += 10),
     ...overrides,
   };
@@ -146,7 +146,7 @@ describe("verifyThroughUi", () => {
     expect(checks.map((check) => check.id)).toEqual(CHECK_IDS);
     expect(Object.values(statusOf(checks))).toEqual(Array(CHECK_IDS.length).fill("kept"));
     expect(calls[0]).toBe("read:model-connection");
-    expect(nextExpected.chat.turns).toEqual(["a", "b", SEED.continueText, "answer"]);
+    expect(nextExpected.chat.turns).toEqual([...RECORDS.chat.turns, SEED.continueText, "answer"]);
     expect(nextExpected.repository).toEqual(RECORDS.repository);
     expect(
       checks.every(
@@ -178,7 +178,7 @@ describe("verifyThroughUi", () => {
     expect(nextExpected["knowledge-pod"]).toEqual(RECORDS["knowledge-pod"]);
   });
 
-  it("counts a read that throws as missing and a use that throws as unusable", async () => {
+  it("counts a read that throws as unreadable and a use that throws as unusable", async () => {
     const { adapter } = fakeAdapter({ throwing: ["chat"] });
     adapter.ui.useRepository = async () => {
       throw new Error("preview did not open");
@@ -187,10 +187,13 @@ describe("verifyThroughUi", () => {
     const report = async (check, phase, detail) =>
       heard.push(`${check} ${phase} ${detail instanceof Error ? "error" : String(detail)}`);
     const { checks } = await verifyThroughUi(context(adapter, { report }));
-    expect(statusOf(checks)).toMatchObject({ chat: "lost:missing", repository: "lost:unusable" });
+    expect(statusOf(checks)).toMatchObject({
+      chat: "lost:unreadable",
+      repository: "lost:unusable",
+    });
     expect(heard).toEqual([
       "chat read error",
-      "chat lost missing",
+      "chat lost unreadable",
       "repository use error",
       "repository lost unusable",
     ]);
@@ -203,15 +206,48 @@ describe("verifyThroughUi", () => {
   });
 
   it("loses the model connection when the new version asked the model again on restore", async () => {
-    let requests = 5;
+    let probes = 5;
     const { adapter } = fakeAdapter();
-    adapter.ui.readModelConnection = async () => {
-      requests += 2;
-      return structuredClone(RECORDS["model-connection"]);
+    // The readiness check comes late in the start, after the model connection was read.
+    adapter.ui.usePod = async () => {
+      probes += 1;
+      return { answered: true, references: 3 };
     };
-    const { checks } = await verifyThroughUi(context(adapter, { chatRequests: () => requests }));
-    const model = checks[0];
-    expect(model).toMatchObject({ status: "lost", part: "changed", reason: "model-asked-again" });
+    const heard = [];
+    const report = async (check, phase, detail) =>
+      heard.push(`${check} ${phase} ${String(detail)}`);
+    const { checks } = await verifyThroughUi(
+      context(adapter, { readinessRequests: () => probes, report }),
+    );
+    expect(checks[0]).toMatchObject({
+      status: "lost",
+      part: "changed",
+      reason: "model-asked-again",
+    });
+    expect(heard).toEqual(["model-connection lost changed"]);
+  });
+
+  it("names the readiness check on a model connection that was already lost, and skips a missing one", async () => {
+    let probes = 5;
+    const records = { ...RECORDS, "model-connection": undefined };
+    const { adapter } = fakeAdapter({ records });
+    adapter.ui.readServerSettings = async () => {
+      probes += 1;
+      return structuredClone(RECORDS["settings-server"]);
+    };
+    const { checks } = await verifyThroughUi(context(adapter, { readinessRequests: () => probes }));
+    expect(checks[0]).toMatchObject({
+      status: "lost",
+      part: "missing",
+      reason: "model-asked-again",
+    });
+    const skipped = await verifyThroughUi(
+      context(fakeAdapter().adapter, {
+        readinessRequests: () => 9,
+        missing: { "model-connection": "none" },
+      }),
+    );
+    expect(skipped.checks[0]).toMatchObject({ status: "not-applicable", reason: "none" });
   });
 
   it("activates a model that is no longer active again, so the later checks keep a model", async () => {
@@ -219,13 +255,20 @@ describe("verifyThroughUi", () => {
       ...RECORDS,
       "model-connection": { ...RECORDS["model-connection"], active: false },
     };
+    let probes = 5;
     const { adapter, calls } = fakeAdapter({ records });
-    const { checks } = await verifyThroughUi(context(adapter));
+    // The activation itself runs a readiness check: that one is the recovery's, not the restore's.
+    adapter.ui.activateModel = async () => {
+      calls.push("activate");
+      probes += 1;
+    };
+    const { checks } = await verifyThroughUi(context(adapter, { readinessRequests: () => probes }));
     expect(checks[0]).toMatchObject({
       status: "lost",
       part: "changed",
       recovery: "activated-again",
     });
+    expect(checks[0].reason).toBeUndefined();
     expect(calls).toContain("activate");
     expect(statusOf(checks).chat).toBe("kept");
   });
@@ -293,6 +336,33 @@ describe("seed", () => {
     expect(await readItem("chat", adapter, {})).toEqual(RECORDS.chat);
   });
 
+  it("fails the seed when the old version does not show what was seeded", async () => {
+    const wrong = {
+      "model-connection": { ...RECORDS["model-connection"], active: false },
+      "settings-server": {
+        ...RECORDS["settings-server"],
+        tabSize: { value: "4", scope: "default" },
+      },
+      "settings-browser": { theme: "dark", grid: "32" },
+      chat: { title: SEED.chatTitle, turns: [SEED.turns[0], "Turn cancelled"] },
+      repository: { ...RECORDS.repository, branch: "No branch" },
+      "knowledge-pod": { name: SEED.podName, documents: 2 },
+    };
+    for (const check of CHECK_IDS) {
+      const { adapter } = fakeAdapter({ records: { ...RECORDS, [check]: wrong[check] } });
+      await expect(readExpected({ page: {}, adapter })).rejects.toMatchObject({
+        reason: "seed",
+        message: expect.stringContaining(check),
+      });
+      const absent = fakeAdapter({ records: { ...RECORDS, [check]: undefined } });
+      await expect(readExpected({ page: {}, adapter: absent.adapter })).rejects.toMatchObject({
+        reason: "seed",
+      });
+    }
+    const cancelled = RECORDS.chat.turns.with(5, "answer [Turn cancelled]");
+    expect(SEEDED.chat({ ...RECORDS.chat, turns: cancelled })).toBe(false);
+  });
+
   it("writes the attachment, a git repository with a fixed commit and the pod documents", () => {
     const one = writeFixtures(
       createSandbox({ root: tempRoot(), label: "one", source: process.env }),
@@ -313,7 +383,7 @@ describe("seed", () => {
         windowsHide: true,
       }).trim();
     expect(head(one.repositoryPath)).toBe(head(two.repositoryPath));
-    expect(readFileSync(join(one.repositoryPath, "src", "marker.ts"), "utf8")).toContain(
+    expect(readFileSync(join(one.repositoryPath, "src", "marker.txt"), "utf8")).toContain(
       SEED.repositoryMarker,
     );
     expect(seededNames(one)).toEqual({

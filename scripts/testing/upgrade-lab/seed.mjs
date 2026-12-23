@@ -5,6 +5,7 @@ import { execFileSync } from "node:child_process";
 import { copyFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { BenchError } from "./session/bench-error.mjs";
 
 const FIXTURES = join(dirname(fileURLToPath(import.meta.url)), "fixtures");
 
@@ -34,7 +35,7 @@ export const SEED = Object.freeze({
   tabSize: "4",
   gridSteps: 4,
   repositoryName: "sample-repo",
-  repositoryFile: "src/marker.ts",
+  repositoryFile: "src/marker.txt",
   repositoryMarker: "UPGRADE_LAB_REPO_FILE",
   podName: "Upgrade lab pod",
   podDocuments: Object.freeze(["lighthouse.md", "tides.md", "ferry.md"]),
@@ -47,10 +48,7 @@ const COMMIT_DATE = "2026-01-01T00:00:00Z";
 
 function createRepository(path, env) {
   mkdirSync(join(path, "src"), { recursive: true });
-  writeFileSync(
-    join(path, "src", "marker.ts"),
-    `export const upgradeLabMarker = "${SEED.repositoryMarker}";\n`,
-  );
+  writeFileSync(join(path, "src", "marker.txt"), `Upgrade lab marker: ${SEED.repositoryMarker}\n`);
   writeFileSync(join(path, "README.md"), "# Upgrade lab sample\n");
   const git = (...args) =>
     execFileSync("git", args, {
@@ -152,11 +150,53 @@ export function readItem(check, adapter, page) {
   return READERS[check](adapter.ui, page);
 }
 
-/** What the old version shows for every item it has, right after the seed. */
+const userSetting = (setting, value) => setting?.value === value && setting.scope === "user";
+
+function seededChat(record) {
+  const turns = record?.turns ?? [];
+  if (record?.title !== SEED.chatTitle || turns.length !== SEED.turns.length * 2) return false;
+  return SEED.turns.every((turn, index) => {
+    const answer = turns[index * 2 + 1];
+    // A turn closed before its answer arrived is stored as cancelled, without the answer.
+    return (
+      turns[index * 2].startsWith(turn) && answer.length > 0 && !/\bcancell?ed\b/iu.test(answer)
+    );
+  });
+}
+
+/** Whether what the old version shows is what the bench seeded: a wrong read is no expectation. */
+export const SEEDED = Object.freeze({
+  "model-connection": (record) =>
+    record?.connected === true &&
+    record.model === "e2e-chat-model" &&
+    record.active === true &&
+    record.tools === true,
+  "settings-server": (record) =>
+    userSetting(record?.fontSize, SEED.fontSize) && userSetting(record?.tabSize, SEED.tabSize),
+  "settings-browser": (record) =>
+    record?.theme === "light" && typeof record.grid === "string" && record.grid !== "",
+  chat: seededChat,
+  repository: (record) =>
+    record?.name === SEED.repositoryName &&
+    record.branch === "main" &&
+    /^init [0-9a-f]{7,40}$/u.test(record.head),
+  "knowledge-pod": (record) =>
+    record?.name === SEED.podName && record.documents === SEED.podDocuments.length,
+});
+
+/**
+ * What the old version shows for every item it has, right after the seed. A record that does not
+ * show the seed is a failed seed, never a later loss of the new version.
+ */
 export async function readExpected({ page, adapter }) {
   const expected = {};
   for (const check of CHECK_IDS) {
-    if (applicable(adapter, check)) expected[check] = await readItem(check, adapter, page); // NOSONAR typescript:S9382 -- one browser page, one read at a time
+    if (!applicable(adapter, check)) continue;
+    const record = await readItem(check, adapter, page); // NOSONAR typescript:S9382 -- one browser page, one read at a time
+    if (!SEEDED[check](record)) {
+      throw new BenchError("seed", `the old version does not show the seeded ${check}`);
+    }
+    expected[check] = record;
   }
   return expected;
 }

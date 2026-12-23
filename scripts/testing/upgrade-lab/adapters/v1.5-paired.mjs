@@ -13,6 +13,8 @@ export default Object.freeze({
   // Every item this bench seeds exists in this range; a later range lists the ones it lacks here,
   // with the reason, as `{ check: "reason" }`.
   missing: Object.freeze({}),
+  // Its window functions seed and read; using every item needs a newer version's interface.
+  usableAsTarget: false,
   ui: Object.freeze({ ...workspace, ...localKnowledge }),
   damage: STORE_DAMAGE,
 });

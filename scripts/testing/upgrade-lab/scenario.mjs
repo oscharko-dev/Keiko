@@ -23,6 +23,24 @@ import { BenchError } from "./session/bench-error.mjs";
 import { createSandbox } from "./session/sandbox.mjs";
 import { verifyThroughUi } from "./verify.mjs";
 
+/**
+ * After a failed step: the page as it was, for a person, then the browser and the server stopped.
+ * Every cleanup step that fails is written to the sandbox's `logs/failure.log`, never dropped: a
+ * process or port left behind must be visible there.
+ */
+async function cleanUpAfterFailure({ browser, server, sandbox }) {
+  const note = (step) => (error) =>
+    appendFileSync(
+      join(sandbox.logDir, "failure.log"),
+      `${step}: ${inspect(error, { depth: 4 })}\n`,
+    );
+  await browser?.page
+    .screenshot({ path: join(sandbox.logDir, "failure.png"), fullPage: true })
+    .catch(note("screenshot"));
+  await browser?.close().catch(note("browser close"));
+  await server.stopUnclean().catch(note("unclean stop"));
+}
+
 /** One start of `side` (`{ artifact, adapter }`): start, pair, `action(page)`, close, stop. */
 async function withKeiko({ side, sandbox, port, fixtures, stop }, action) {
   const server = await startKeiko({
@@ -39,18 +57,14 @@ async function withKeiko({ side, sandbox, port, fixtures, stop }, action) {
       launcherSecret: sandbox.launcherSecret,
       profileDir: sandbox.profileDir,
       pairingRequired: side.adapter.pairingRequired,
+      proxyUrl: sandbox.env.HTTPS_PROXY,
       beforeFirstNavigation: (_page, context) =>
         side.adapter.ui.installNativeDialog(context, () => fixtures.podFiles),
     });
     const value = await action(browser.page);
     run = { value, pairedVia: browser.pairedVia, blocked: browser.blockedRequests() };
   } catch (error) {
-    // The page as it was when the step failed, for a person; it stays in the sandbox's log folder.
-    await browser?.page
-      .screenshot({ path: join(sandbox.logDir, "failure.png"), fullPage: true })
-      .catch(() => undefined);
-    await browser?.close().catch(() => undefined);
-    await server.stopUnclean().catch(() => undefined);
+    await cleanUpAfterFailure({ browser, server, sandbox });
     throw error;
   }
   // The profile is closed before the server stops, so the next start finds it unlocked.
@@ -88,15 +102,15 @@ async function seedOld(context, sandbox, port, stop) {
 async function verifyNew(context, { sandbox, port, fixtures, expected, label }) {
   const { to, from, mock } = context;
   context.progress(`${from.label} -> ${to.label}: ${label}`);
-  const chatRequestsAtStart = mock.chatRequests();
+  const readinessAtStart = mock.readinessRequests();
   const run = await withKeiko({ side: to, sandbox, port, fixtures, stop: "clean" }, (page) =>
     verifyThroughUi({
       page,
       adapter: to.adapter,
       expected,
       missing: from.adapter.missing,
-      chatRequests: mock.chatRequests,
-      chatRequestsAtStart,
+      readinessRequests: mock.readinessRequests,
+      readinessAtStart,
       report: async (check, phase, detail) => {
         appendFileSync(
           join(sandbox.logDir, `verify-${label}.log`),

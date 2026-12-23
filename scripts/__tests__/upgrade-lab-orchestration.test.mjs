@@ -86,6 +86,8 @@ vi.mock("../testing/upgrade-lab/session/prepare.mjs", async (importOriginal) => 
   }),
 }));
 
+const PROVEN = Object.freeze({ kind: "pod", outcome: "red-at-the-right-place", checks: [] });
+
 vi.mock("../testing/upgrade-lab/scenario.mjs", async (importOriginal) => ({
   ...(await importOriginal()),
   runStartVersion: async (context) => {
@@ -95,7 +97,7 @@ vi.mock("../testing/upgrade-lab/scenario.mjs", async (importOriginal) => ({
       fakes.sections.shift() ?? {
         from: context.from.label,
         scenarios: { clean: [{ id: "chat", status: "kept", part: null }] },
-        negativeControl: [],
+        negativeControl: [PROVEN],
       }
     );
   },
@@ -104,7 +106,7 @@ vi.mock("../testing/upgrade-lab/scenario.mjs", async (importOriginal) => ({
 vi.mock("../testing/upgrade-lab/session/model-mock.mjs", () => ({
   startModelMock: async () => ({
     baseUrl: "http://127.0.0.1:1/v1",
-    chatRequests: () => 0,
+    readinessRequests: () => 0,
     stop: async () => undefined,
   }),
 }));
@@ -167,7 +169,7 @@ function scenarioContext(negativeControl = true) {
       from: side("1.6.0"),
       to: side("1.7.2"),
       root: tempRoot(),
-      mock: { baseUrl: "http://127.0.0.1:1/v1", chatRequests: () => 0 },
+      mock: { baseUrl: "http://127.0.0.1:1/v1", readinessRequests: () => 0 },
       proxyUrl: "http://127.0.0.1:9",
       ports: { clean: 4100, unclean: 4200 },
       negativeControl,
@@ -229,10 +231,9 @@ describe("main", () => {
   it("writes a body-free result and exits 0 when everything was kept", async () => {
     const out = join(tempRoot(), "out");
     const log = [];
-    const code = await main(
-      ["--from", "1.6.0", "--to", "checkout", "--out", out, "--no-negative-control"],
-      { log: (line) => log.push(line) },
-    );
+    const code = await main(["--from", "1.6.0", "--to", "checkout", "--out", out], {
+      log: (line) => log.push(line),
+    });
     expect(code).toBe(0);
     const result = JSON.parse(readFileSync(join(out, "result.json"), "utf8"));
     expect(result).toMatchObject({
@@ -242,7 +243,7 @@ describe("main", () => {
     });
     expect(result.isolation).toEqual({
       keychain: "off",
-      realKeikoFolders: { present: 1, unchanged: true },
+      realKeikoFolders: { present: 1, unchanged: true, truncated: false },
     });
     expect(log).toContain("[upgrade-lab] 1.6.0 ran");
     expect(readFileSync(join(out, "summary.md"), "utf8")).toContain("Exit code: 0");
@@ -252,35 +253,62 @@ describe("main", () => {
     fakes.sections.push({
       from: "1.6.0",
       scenarios: { clean: [{ id: "chat", status: "lost", part: "missing" }] },
-      negativeControl: [],
+      negativeControl: [PROVEN],
     });
     const lost = await main(
-      [
-        "--from",
-        "1.6.0",
-        "--to",
-        "checkout",
-        "--out",
-        join(tempRoot(), "o1"),
-        "--no-negative-control",
-      ],
-      { log: () => undefined },
+      ["--from", "1.6.0", "--to", "checkout", "--out", join(tempRoot(), "o1")],
+      {
+        log: () => undefined,
+      },
     );
     expect(lost).toBe(1);
     fakes.realDigests.push("before", "after");
     const touched = join(tempRoot(), "o2");
     expect(
-      await main(
-        ["--from", "1.6.0", "--to", "checkout", "--out", touched, "--no-negative-control"],
-        { log: () => undefined },
-      ),
+      await main(["--from", "1.6.0", "--to", "checkout", "--out", touched], {
+        log: () => undefined,
+      }),
     ).toBe(2);
     expect(JSON.parse(readFileSync(join(touched, "result.json"), "utf8")).benchFailure).toEqual({
       reason: "real-folder-touched",
     });
   });
 
+  it("does not count a run without the negative control, nor one with an unreadable check", async () => {
+    const skipped = join(tempRoot(), "skipped");
+    expect(
+      await main(
+        ["--from", "1.6.0", "--to", "checkout", "--out", skipped, "--no-negative-control"],
+        {
+          log: () => undefined,
+        },
+      ),
+    ).toBe(2);
+    expect(JSON.parse(readFileSync(join(skipped, "result.json"), "utf8")).benchFailure).toEqual({
+      reason: "negative-control-skipped",
+    });
+    fakes.sections.push({
+      from: "1.6.0",
+      scenarios: { clean: [{ id: "chat", status: "lost", part: "unreadable" }] },
+      negativeControl: [PROVEN],
+    });
+    const unreadable = join(tempRoot(), "unreadable");
+    expect(
+      await main(["--from", "1.6.0", "--to", "checkout", "--out", unreadable], {
+        log: () => undefined,
+      }),
+    ).toBe(2);
+    expect(JSON.parse(readFileSync(join(unreadable, "result.json"), "utf8")).benchFailure).toEqual({
+      reason: "unreadable",
+    });
+  });
+
   it("does not count a run whose negative control is required but missing", async () => {
+    fakes.sections.push({
+      from: "1.6.0",
+      scenarios: { clean: [{ id: "chat", status: "kept", part: null }] },
+      negativeControl: [],
+    });
     const out = join(tempRoot(), "out");
     expect(
       await main(["--from", "1.6.0", "--to", "checkout", "--out", out], { log: () => undefined }),
@@ -288,6 +316,20 @@ describe("main", () => {
     expect(JSON.parse(readFileSync(join(out, "result.json"), "utf8")).benchFailure).toEqual({
       reason: "negative-control",
     });
+  });
+
+  it("refuses a target whose adapter cannot verify, before any start version runs", async () => {
+    const out = join(tempRoot(), "out");
+    const log = [];
+    expect(
+      await main(["--from", "1.5.15", "--to", "1.6.0", "--out", out], {
+        log: (line) => log.push(line),
+      }),
+    ).toBe(2);
+    expect(JSON.parse(readFileSync(join(out, "result.json"), "utf8")).benchFailure).toEqual({
+      reason: "unsupported-target",
+    });
+    expect(log.some((line) => line.endsWith(" ran"))).toBe(false);
   });
 
   it("keeps the error for a person and still writes a result when a start version fails", async () => {

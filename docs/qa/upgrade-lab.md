@@ -4,9 +4,9 @@ Issue [#4956](https://github.com/oscharko-dev/Keiko/issues/4956), epic
 [#4953](https://github.com/oscharko-dev/Keiko/issues/4953). The upgrade lab proves that a person's
 data survives the step from an older published Keiko version to a newer one. It seeds data through
 the old version's interface, stops the old version, starts the new version on the same folder and
-checks every item by reading it and by using it. It runs on Windows, macOS and Linux and touches
-neither the person's own Keiko folder nor the network beyond the npm download of the versions under
-test.
+checks every item by reading it and by using it. It touches neither the person's own Keiko folder
+nor the network beyond the npm download of the versions under test. It has been run on Windows; the
+code has macOS and Linux paths, but no run there has been recorded yet.
 
 ## In one command
 
@@ -25,8 +25,14 @@ npm run lab:upgrade -- --from 1.7.2 --to keiko-1.8.0.tgz --out <folder>
   `node_modules` and the other names in `@oscharko-dev/keiko-contracts/sensitive-path-patterns`):
   the lab's own sample repository lives there, so the lab refuses such a folder before it starts. A
   git worktree below `.claude/worktrees/` therefore passes `--out` outside it.
-- `--no-negative-control` skips the planted damage; such a run is quicker but cannot prove that the
-  lab sees a loss, and its result says so (`negativeControlRequired: false`).
+- `--no-negative-control` skips the planted damage. Such a run is quicker for working on the lab,
+  but it cannot prove that the lab sees a loss, so it never counts: it ends with exit 2
+  (`negative-control-skipped`) whatever it found.
+- `--to` must name a version an adapter can verify (1.7.0 and later) and must differ from every
+  `--from`.
+
+Close your own Keiko before a run. The lab lists your Keiko folders before and after the run, and a
+Keiko that writes to them meanwhile fails the run (exit 2), although the lab did not touch them.
 
 Versions are installed with `scripts/testing/release-lab/prepare-artifact.mjs` (no install scripts)
 into `<out>/artifacts/<version>`. A published version that is already installed there is used
@@ -60,16 +66,23 @@ run otherwise.
 | `repository`       | a local git repository added in the Git window                  | name, branch and head commit                    | its file opens in Files and shows its content          |
 | `knowledge-pod`    | a Knowledge Pod with three documents, indexed                   | name and the number of documents ready          | a question in its chat cites all three documents       |
 
+Right after the seed, the lab reads every item in the old version and checks that it shows what
+was seeded; a record that does not is a failed seed (exit 2), never a later loss.
+
 A check is `kept` when the new version shows the same record the old one showed and the item still
-works. Otherwise it is `lost`, with the part that failed: `missing` (the item is gone), `changed`
-(the record differs) or `unusable` (the record is the same, the use failed). A function the start
-version does not have is `not-applicable`, with the reason.
+works. Otherwise it is `lost`, with the part that failed: `missing` (the new version does not show
+the item, for example a chat absent from Chat History after its wait), `changed` (the record
+differs) or `unusable` (the record is the same, the use failed). A read that throws is
+`unreadable`: the lab could not look, so it proves nothing, and the run does not count (exit 2). A
+function the start version does not have is `not-applicable`, with the reason.
 
 The model connection follows owner decision ADR-0171 D2: a restored model is active without any new
-model request. The lab counts the mock's chat requests from the new start to the read; a request in
-between loses the check with the reason `model-asked-again`. A model that is no longer active is
-activated again, as a person would, and the check records `recovery: activated-again`, so the later
-checks still have a model.
+model request. The lab counts the model readiness checks (the requests that offer the readiness
+tool) from the new start to the end of its checks, leaving out the one its own reactivation causes;
+any such check loses `model-connection` with the reason `model-asked-again`. A model that is no
+longer active is activated again, as a person would, and the check records
+`recovery: activated-again`. That is a repair: the check stays `lost`, and the later checks of the
+same start run with the repaired model, so they say nothing about the activation itself.
 
 ### The negative control
 
@@ -104,11 +117,11 @@ paired, the negative control's outcomes, the real-folder guard and the lab's sou
 `verdictDigest` covers everything except durations and the `volatile` section (refused outbound
 requests, blocked browser requests), so two runs of the same versions give the same digest.
 
-| Exit | Meaning                                                                                                                                    |
-| ---- | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| 0    | every item kept                                                                                                                            |
-| 1    | an item was lost: `losses` lists version, scenario, check and part                                                                         |
-| 2    | the lab failed (install, start, pairing, stop, seed, negative control, real folder touched, unknown version range): the run does not count |
+| Exit | Meaning                                                                                                                                                                                             |
+| ---- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 0    | every item kept                                                                                                                                                                                     |
+| 1    | an item was lost: `losses` lists version, scenario, check and part                                                                                                                                  |
+| 2    | the lab failed (install, start, pairing, stop, seed, negative control missing or skipped, unreadable check, real folder touched, unknown version range, unsupported target): the run does not count |
 
 For a person, and never in the result: `<out>/bench-error.log` (the error of a failed run),
 `<out>/sandboxes/<scenario>/logs/` (the server log, `verify-<start>.log` with every read or use that
@@ -117,15 +130,20 @@ threw and every lost check, `verify-<start>-<check>.png`, the page when a check 
 
 ## Isolation
 
-- Every process gets a fresh home, data, temp and browser profile folder inside the sandbox, an
-  environment built from scratch (only system variables such as `PATH` pass through) and
-  `KEIKO_OS_KEYCHAIN=off`.
-- Outbound traffic goes to a closed proxy that refuses and counts every attempt; the browser lets
-  only loopback, `data:` and `blob:` requests through. The model is the e2e model mock behind a small
+- Every Keiko and git process gets a fresh home, data, temp and browser profile folder inside the
+  sandbox, an environment built from scratch (only system variables such as `PATH` pass through)
+  and `KEIKO_OS_KEYCHAIN=off`. Chromium (through Playwright) and the PowerShell that copies access
+  lists on Windows inherit the lab process's environment; neither is given a Keiko folder.
+- Outbound traffic goes to a closed proxy that refuses and counts every attempt. Chromium uses that
+  proxy for everything that leaves loopback, so requests of a service worker or a WebSocket meet it
+  too; in addition the page's own requests pass a filter that lets only loopback, `data:` and
+  `blob:` through. The model is the e2e model mock behind a small
   front that adds the model list and the tool-calling probe the gateway setup needs.
 - The operating system's file dialog is answered with the lab's own files, as the e2e suites do;
   everything after the pick is the product's own path.
-- The lab lists the person's own Keiko folders before and after the run; a change fails the run.
+- The lab lists the person's own Keiko folders (the standard places and any absolute
+  `KEIKO_STATE_DIR`, `KEIKO_UI_DATA_DIR` or `KEIKO_MEMORY_DIR`) before and after the run; a change
+  fails the run. A listing that stopped at its size bound says so (`truncated`).
 
 ## Version ranges
 

@@ -156,6 +156,7 @@ function createFront(mockPort, counts) {
           response.writeHead(200, { "content-type": "application/json" });
           response.end(JSON.stringify(answer.body));
         } else if (answer?.kind === "tool-call") {
+          counts.readiness += 1;
           writeToolCall(response, answer.stream);
         } else {
           forward(request, response, body, mockPort);
@@ -206,8 +207,10 @@ async function startMockProcess(spawn, port, fetchImpl) {
 }
 
 /**
- * Starts the mock and its front (on `port`, default any free one). Returns `{ baseUrl, origin, port, chatRequests(), stop() }`;
- * `baseUrl` ends in `/v1` and is what a person enters as the gateway's Base URL.
+ * Starts the mock and its front (on `port`, default any free one). Returns
+ * `{ baseUrl, origin, port, chatRequests(), readinessRequests(), stop() }`; `baseUrl` ends in `/v1`
+ * and is what a person enters as the gateway's Base URL. `readinessRequests()` counts the model
+ * readiness checks Keiko started (the requests that offer the readiness tool).
  */
 export async function startModelMock({
   port: frontPort = 0,
@@ -217,10 +220,16 @@ export async function startModelMock({
 } = {}) {
   const mockPort = await reservePort();
   const mock = await startMockProcess(spawn, mockPort, fetchImpl);
-  const counts = { chat: 0 };
+  const counts = { chat: 0, readiness: 0 };
   const front = createFront(mockPort, counts);
-  front.listen(frontPort, "127.0.0.1");
-  await once(front, "listening");
+  try {
+    front.listen(frontPort, "127.0.0.1");
+    await once(front, "listening");
+  } catch (error) {
+    mock.child.kill();
+    await mock.gone;
+    throw new BenchError("start", "the model mock front could not listen", { cause: error });
+  }
   const { port } = front.address();
   const origin = `http://127.0.0.1:${String(port)}`;
   return {
@@ -228,6 +237,7 @@ export async function startModelMock({
     port,
     baseUrl: `${origin}/v1`,
     chatRequests: () => counts.chat,
+    readinessRequests: () => counts.readiness,
     stop: async () => {
       front.closeAllConnections();
       await new Promise((resolveClose) => front.close(() => resolveClose()));

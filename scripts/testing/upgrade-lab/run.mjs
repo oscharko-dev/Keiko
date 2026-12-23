@@ -19,6 +19,7 @@ import {
   flatChecks,
   negativeControlFailure,
   realLosses,
+  unreadableFailure,
   renderSummary,
 } from "./result.mjs";
 import { runStartVersion } from "./scenario.mjs";
@@ -38,6 +39,14 @@ import { FAILING_STATUSES, STATUSES } from "./verify.mjs";
 const LAB_ROOT = fileURLToPath(new URL(".", import.meta.url));
 const REPO_ROOT = resolve(LAB_ROOT, "..", "..", "..");
 const DEFAULT_OUT = join(REPO_ROOT, ".keiko-lab", "upgrade");
+// The shared files the verdict also depends on; the source digest covers them.
+const SHARED_SOURCES = Object.freeze(
+  [
+    ["tests", "e2e", "support", "model-mock-server.mjs"],
+    ["scripts", "testing", "release-lab", "prepare-artifact.mjs"],
+    ["scripts", "lib", "smoke-browser-pairing.mjs"],
+  ].map((parts) => join(REPO_ROOT, ...parts)),
+);
 const USAGE =
   "usage: lab:upgrade --from <version|file.tgz> [--from ...] --to <version|file.tgz|checkout> [--out <folder>] [--no-negative-control]";
 
@@ -79,6 +88,9 @@ export function parseArgs(argv) {
   if (new Set(options.from.map((target) => target.label)).size !== options.from.length) {
     throw new BenchError("usage", "every --from is a different version");
   }
+  if (options.from.some((target) => target.label === options.to.label)) {
+    throw new BenchError("usage", "--to is another version than every --from");
+  }
   return options;
 }
 
@@ -115,13 +127,25 @@ function prepareSide(target, out) {
   return { label: target.label, artifact, adapter: adapterFor(artifact.productVersion) };
 }
 
+/** The new side reads and uses every item: an adapter that can only seed and read cannot be it. */
+function prepareTarget(target, out) {
+  const side = prepareSide(target, out);
+  if (side.adapter.usableAsTarget !== true) {
+    throw new BenchError(
+      "unsupported-target",
+      `Keiko ${side.artifact.productVersion} can be a start version, not the new version`,
+    );
+  }
+  return side;
+}
+
 async function reservePorts() {
   return { clean: await reserveLoopbackPort(), unclean: await reserveLoopbackPort() };
 }
 
 /** Fills `state` as it goes, so a failure still reports every start version that finished. */
 async function runAll(options, out, services, state) {
-  const to = prepareSide(options.to, out);
+  const to = prepareTarget(options.to, out);
   state.to = to;
   const sides = options.from.map((target) => prepareSide(target, out));
   const root = resetLabFolder(out, "sandboxes");
@@ -154,11 +178,12 @@ function resultBody({ to, sections, options, realBefore, realAfter, services, st
       realKeikoFolders: {
         present: realBefore.present,
         unchanged: realBefore.digest === realAfter.digest,
+        truncated: realBefore.truncated || realAfter.truncated,
       },
     },
-    labSourceDigest: labSourceDigest(LAB_ROOT),
+    labSourceDigest: labSourceDigest(LAB_ROOT, { extras: SHARED_SOURCES, base: REPO_ROOT }),
     durationMs: Date.now() - startedAt,
-    volatile: { refusedOutboundRequests: services.proxy.attempts() },
+    volatile: { refusedOutboundRequests: services.proxy?.attempts() ?? 0 },
   };
 }
 
@@ -166,7 +191,7 @@ function bodyFailure(body, sections, options) {
   if (!body.isolation.realKeikoFolders.unchanged) {
     return new BenchError("real-folder-touched", "a real Keiko folder changed during the run");
   }
-  return negativeControlFailure(sections, options.negativeControl);
+  return unreadableFailure(sections) ?? negativeControlFailure(sections, options.negativeControl);
 }
 
 function writeResult(out, { checks, body, failure }) {
@@ -196,19 +221,23 @@ export async function main(argv, { log = (line) => process.stdout.write(`${line}
   const out = claimLabOutput(options.out, BENCH);
   const realFolders = realKeikoFolders();
   const realBefore = listingDigest(realFolders);
-  const proxy = await startDenyProxy();
-  const mock = await startModelMock();
-  const services = { proxy, mock, progress: (line) => log(`[upgrade-lab] ${line}`) };
+  const services = {
+    proxy: undefined,
+    mock: undefined,
+    progress: (line) => log(`[upgrade-lab] ${line}`),
+  };
   const run = { to: undefined, sections: [] };
   let failure;
   try {
+    services.proxy = await startDenyProxy();
+    services.mock = await startModelMock();
     await runAll(options, out, services, run);
   } catch (error) {
     failure = error;
     writeFileSync(join(out, "bench-error.log"), `${inspect(error, { depth: 6 })}\n`);
   } finally {
-    await mock.stop();
-    await proxy.close();
+    await services.mock?.stop();
+    await services.proxy?.close();
   }
   const realAfter = listingDigest(realFolders);
   const body = resultBody({ ...run, options, realBefore, realAfter, services, startedAt });
@@ -218,7 +247,15 @@ export async function main(argv, { log = (line) => process.stdout.write(`${line}
   return exitCode;
 }
 
+/** A stray rejection must never end the run with exit 1, which means "an item was lost". */
+function benchCrash(error) {
+  process.stderr.write(`[upgrade-lab] bench failure (internal): ${inspect(error, { depth: 4 })}\n`);
+  process.exit(2);
+}
+
 if (isMainModule(import.meta.url, process.argv[1])) {
+  process.on("unhandledRejection", benchCrash);
+  process.on("uncaughtException", benchCrash);
   main(process.argv.slice(2)).then(
     (code) => {
       process.exitCode = code;

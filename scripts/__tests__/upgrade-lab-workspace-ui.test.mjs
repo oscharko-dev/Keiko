@@ -198,6 +198,18 @@ describe("settings", () => {
     expect(await ui.useServerSettings(page, { tabSize: "4" })).toBe(false);
   });
 
+  it("puts the seeded value back even when the changed value was refused", async () => {
+    const typed = [];
+    const { page } = fakePage((method, path, args) => {
+      if (method === "fill" && path.endsWith("spinbutton:Tab size")) typed.push(args[0]);
+      // The store refuses the probe value 3 and keeps showing 4; the seeded 4 is accepted.
+      if (method === "inputValue" && path.endsWith("spinbutton:Tab size")) return "4";
+      return undefined;
+    });
+    await expect(ui.useServerSettings(page, { tabSize: "4" })).rejects.toThrow();
+    expect(typed).toEqual(["3", "4"]);
+  });
+
   it("fails when the field never shows the accepted value", async () => {
     const { page } = fakePage((method, path) =>
       method === "inputValue" && path.endsWith("spinbutton:Tab size") ? "1" : undefined,
@@ -264,7 +276,7 @@ describe("model connection", () => {
       tools: false,
     });
     const none = fakePage((method, path) => {
-      if (method === "count" && path.includes(row)) return 0;
+      if (method === "waitFor" && path.includes(row)) return new Error("not listed");
       if (method === "count" && path.includes("text:Connected")) return 0;
       return undefined;
     });
@@ -337,7 +349,9 @@ describe("chat", () => {
 
   it("reports a chat missing from the history, and a turn without an answer", async () => {
     const missing = fakePage((method, path) =>
-      method === "count" && path.includes("button:^Lab chat\\b") ? 0 : undefined,
+      method === "waitFor" && path.includes("button:^Lab chat\\b")
+        ? new Error("absent")
+        : undefined,
     );
     expect(await ui.readChat(missing.page, { title: "Lab chat" })).toBeUndefined();
     expect(await ui.useChat(missing.page, { title: "Lab chat", text: "x" })).toBeUndefined();
@@ -382,30 +396,32 @@ describe("repository", () => {
       head: "init abc1234",
     });
     expect(
-      await ui.useRepository(page, { name: "sample-repo", file: "src/marker.ts", marker: "MARK" }),
+      await ui.useRepository(page, { name: "sample-repo", file: "src/marker.txt", marker: "MARK" }),
     ).toBe(true);
   });
 
   it("reports a repository missing from the list, and a file without its marker", async () => {
     const missing = fakePage((method, path) =>
-      method === "count" && path.endsWith("option:^sample-repo,") ? 0 : undefined,
+      method === "waitFor" && path.includes("option:^sample-repo,")
+        ? new Error("absent")
+        : undefined,
     );
     expect(await ui.readRepository(missing.page, { name: "sample-repo" })).toBeUndefined();
     expect(
       await ui.useRepository(missing.page, {
         name: "sample-repo",
-        file: "src/marker.ts",
+        file: "src/marker.txt",
         marker: "MARK",
       }),
     ).toBe(false);
     expect(has(missing.log, "key Escape")).toBe(true);
     const unmarked = fakePage((method, path) =>
-      method === "count" && path.endsWith("text:MARK") ? 0 : undefined,
+      method === "waitFor" && path.includes("text:MARK") ? new Error("absent") : undefined,
     );
     expect(
       await ui.useRepository(unmarked.page, {
         name: "sample-repo",
-        file: "src/marker.ts",
+        file: "src/marker.txt",
         marker: "MARK",
       }),
     ).toBe(false);
@@ -423,7 +439,7 @@ describe("Knowledge Pod", () => {
 
   it("reads how many documents are ready and asks it in a chat", async () => {
     const { page } = fakePage((method, path) => {
-      if (method === "innerText" && path.includes("text:^(Ready|Empty|Processing|Needs)"))
+      if (method === "innerText" && path.includes("text:^(Ready|Empty|Needs)"))
         return "Ready · 3 documents · processed today";
       if (method === "innerText" && path.includes("filter:Knowledge evidence"))
         return "Knowledge evidence 0 citations · 3 / 16 references";
@@ -438,7 +454,7 @@ describe("Knowledge Pod", () => {
 
   it("counts no documents for a pod that is not ready", async () => {
     const { page } = fakePage((method, path) =>
-      method === "innerText" && path.includes("text:^(Ready|Empty|Processing|Needs)")
+      method === "innerText" && path.includes("text:^(Ready|Empty|Needs)")
         ? "Needs attention · 2 failed"
         : undefined,
     );
@@ -550,7 +566,9 @@ describe("model connection on the gateway card (1.5.15)", () => {
 
   it("reads a card without the chat model, and an inactive model without tools", async () => {
     const without = fakePage((method, path) =>
-      method === "count" && path.endsWith("text:e2e-chat-model") ? 0 : undefined,
+      method === "waitFor" && path.includes("text:e2e-chat-model")
+        ? new Error("absent")
+        : undefined,
     );
     expect(await modelCard.readModelConnection(without.page)).toEqual({
       connected: true,
@@ -562,7 +580,7 @@ describe("model connection on the gateway card (1.5.15)", () => {
       if (method !== "count") return undefined;
       if (path.endsWith("status:Model eligibility: Activated")) return 0;
       if (path.endsWith("text:^tools yes\\b")) return 0;
-      if (path.endsWith("text:Gateway connected")) return 0;
+      if (path.endsWith("text:^Gateway connected$")) return 0;
       return undefined;
     });
     expect(await modelCard.readModelConnection(inactive.page)).toEqual({

@@ -2,8 +2,9 @@
 // `prepare-artifact.mjs` does the install; this file uses only its command line and the
 // `artifact.json` it writes, and checks that record itself (schema 1 only).
 import { spawnSync as nodeSpawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, isAbsolute, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { BenchError } from "./bench-error.mjs";
 
@@ -19,6 +20,19 @@ const VERSION_PATTERN = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/u;
 const PREPARE_TIMEOUT_MS = 1_800_000;
 const SOURCES = new Set(["npm", "tarball", "checkout"]);
 
+/**
+ * A package file's label names its own install folder: the file name and a digest of its full
+ * path, so two package files never share an install folder.
+ */
+function tarballLabel(source) {
+  const name = basename(source)
+    .replace(/\.tgz$/iu, "")
+    .replaceAll(/[^0-9A-Za-z.-]+/gu, "-")
+    .slice(0, 48);
+  const digest = createHash("sha256").update(source, "utf8").digest("hex").slice(0, 12);
+  return `tarball-${name}-${digest}`;
+}
+
 /** `<version>`, `<file>.tgz` or `checkout` as the release lab's `--from` form. */
 export function parseTarget(value) {
   if (typeof value !== "string" || value === "")
@@ -26,7 +40,8 @@ export function parseTarget(value) {
   if (value === "checkout") return { from: "checkout", source: undefined, label: "checkout" };
   if (VERSION_PATTERN.test(value)) return { from: "npm", source: value, label: value };
   if (value.toLowerCase().endsWith(".tgz")) {
-    return { from: "tarball", source: resolve(value), label: "tarball" };
+    const source = resolve(value);
+    return { from: "tarball", source, label: tarballLabel(source) };
   }
   throw new BenchError("usage", "a version must be an exact version, a .tgz file or checkout");
 }

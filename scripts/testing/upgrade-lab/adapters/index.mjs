@@ -24,7 +24,29 @@ export function compareVersions(left, right) {
   if (a[3] === b[3]) return 0;
   if (a[3] === undefined) return 1;
   if (b[3] === undefined) return -1;
-  return a[3] < b[3] ? -1 : 1;
+  return comparePrerelease(a[3].split("."), b[3].split("."));
+}
+
+const NUMERIC = /^\d+$/u;
+const sign = (value) => Math.sign(value);
+
+/** SemVer 11.4: numeric identifiers by value and below text ones, text ones by code unit. */
+function compareIdentifier(left, right) {
+  const leftNumeric = NUMERIC.test(left);
+  const rightNumeric = NUMERIC.test(right);
+  if (leftNumeric && rightNumeric) return sign(Number(left) - Number(right));
+  if (leftNumeric !== rightNumeric) return leftNumeric ? -1 : 1;
+  if (left === right) return 0;
+  return left < right ? -1 : 1;
+}
+
+/** SemVer 11.4: identifier by identifier; with an equal start the longer list is the later. */
+function comparePrerelease(left, right) {
+  for (let index = 0; index < Math.min(left.length, right.length); index += 1) {
+    const order = compareIdentifier(left[index], right[index]);
+    if (order !== 0) return order;
+  }
+  return sign(left.length - right.length);
 }
 
 /**

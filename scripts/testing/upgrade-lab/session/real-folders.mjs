@@ -4,9 +4,21 @@
 // are listed, never followed.
 import { createHash } from "node:crypto";
 import { lstatSync, readdirSync } from "node:fs";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 
 const MAX_ENTRIES = 200_000;
+// A person may move Keiko's folders with these variables; the bench guards those folders too.
+const FOLDER_VARIABLES = Object.freeze([
+  "KEIKO_STATE_DIR",
+  "KEIKO_UI_DATA_DIR",
+  "KEIKO_MEMORY_DIR",
+]);
+
+/** Code-unit order: the same listing on every machine. */
+function ordinal(left, right) {
+  if (left === right) return 0;
+  return left < right ? -1 : 1;
+}
 
 /** Where a person's own Keiko keeps its data and program files on each platform. */
 export function realKeikoFolders(env = process.env) {
@@ -25,6 +37,10 @@ export function realKeikoFolders(env = process.env) {
     candidates.push(join(env.LOCALAPPDATA, "Keiko"), join(env.LOCALAPPDATA, "Programs", "Keiko"));
   }
   if (env.APPDATA) candidates.push(join(env.APPDATA, "Keiko"));
+  for (const name of FOLDER_VARIABLES) {
+    const value = env[name];
+    if (typeof value === "string" && isAbsolute(value)) candidates.push(value);
+  }
   return [...new Set(candidates)];
 }
 
@@ -45,7 +61,7 @@ function listFolder(root, lines, label) {
       lines.push(`${label}\0${relative}\0unreadable`);
       continue;
     }
-    for (const name of names.toSorted((left, right) => left.localeCompare(right, "en"))) {
+    for (const name of names.toSorted(ordinal)) {
       const child = relative === "" ? name : `${relative}/${name}`;
       const stats = lstatSync(join(root, child), { throwIfNoEntry: false });
       if (stats === undefined) continue;
