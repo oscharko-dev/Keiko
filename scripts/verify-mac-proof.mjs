@@ -269,7 +269,8 @@ export function main(argv, cwd, environment = process.env) {
   console.log(
     "No signed proof from the project's Mac answers this check for this tree. Prove it there " +
       '(docs/qa/local-ci.md, "Signed proofs"), then re-run the failed jobs. If dev has moved since ' +
-      "a pull request's run started, update the branch instead.",
+      "a pull request's run started, update the branch instead. If the workflow of dev has changed " +
+      'since a push run of dev started, "Re-run all jobs" moves its leg to a hosted Mac.',
   );
   return 1;
 }

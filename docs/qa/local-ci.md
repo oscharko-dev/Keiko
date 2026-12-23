@@ -212,7 +212,8 @@ re-run the failed job. Once it has, update the branch, which starts a new run.
 
 For the push run of `dev` give the commit of that run as `--head`. A commit `dev` holds is proven as
 its own change on the commit before it, also after `dev` has moved on, as long as `ci.yml` is still
-the one that commit has.
+the one that commit has. Once `ci.yml` of `dev` differs, no proof can count for that run: "Re-run all
+jobs" moves its leg to a hosted Mac.
 
 The command clones the base VM, fetches `dev` and the head from the public repository inside it, and
 runs the job's steps one after another over SSH, with the pinned Node.js and only the variables of the

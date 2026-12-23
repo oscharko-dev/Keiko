@@ -1764,6 +1764,8 @@ jobs:
           git fetch --quiet --no-tags origin refs/heads/dev
           git show FETCH_HEAD:scripts/verify-mac-proof.mjs > "$RUNNER_TEMP/verify-mac-proof.mjs"
           node "$RUNNER_TEMP/verify-mac-proof.mjs" --base "$BASE_SHA" --require mac-arm64-secure-read
+          # A verifier without --require ends with 0 whatever it found: the check must be named.
+          grep -q '^covered=.*"mac-arm64-secure-read"' "$GITHUB_OUTPUT"
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: env.OURS != 'true'
         with:

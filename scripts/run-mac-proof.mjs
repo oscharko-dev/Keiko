@@ -8,7 +8,8 @@
 //     [--red-control]
 //
 // `--head` is the commit the coordinator or the pull request's thread named. It must be the tip of a
-// branch of this repository, so no fork and no outside contribution is ever proven. With --no-sign
+// branch of this repository, or a commit dev already holds, so no unmerged fork or outside
+// contribution is ever proven. With --no-sign
 // the check as this checkout registers it runs and is reported, and nothing is published; --base
 // then names an older dev commit. --red-control applies the check's registered damage in the guest,
 // right before the step it is for: exit 0 means that step failed for the registered reason.
@@ -124,6 +125,12 @@ function requireAcceptable(cwd, { dev, merged, tree, workflow, landed }) {
   // What dev already holds is what the verification is: the verifier's push run judges it so.
   const guarded = landed ? undefined : guardedChange(changed.split("\0").filter(Boolean));
   const own = file(cwd, `${dev}:${WORKFLOW_PATH}`);
+  if (landed && workflow !== own) {
+    throw new NotCheckedError(
+      "no proof would be accepted: the workflow of dev is no longer the one of this commit; " +
+        '"Re-run all jobs" moves its push run to a hosted Mac',
+    );
+  }
   if (workflow !== own || guarded !== undefined) {
     throw new NotCheckedError("no proof would be accepted: the change touches the check itself");
   }

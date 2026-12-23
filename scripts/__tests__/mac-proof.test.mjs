@@ -921,6 +921,20 @@ posix("a run in the VM", () => {
     expect(coveredChecks(push)).toEqual([CHECK]);
   });
 
+  it("signs nothing for a commit of dev whose workflow dev has changed since", async () => {
+    const pr = touching("src/change.txt");
+    git(work, "checkout", "-q", "dev");
+    git(work, "merge", "-q", "--squash", pr.head);
+    git(work, "commit", "-qm", "squash");
+    const landed = git(work, "rev-parse", "HEAD");
+    git(work, "push", "-q", "origin", "dev");
+    moveDev(WORKFLOW_PATH, WORKFLOW.replace("timeout-minutes: 10", "timeout-minutes: 11"));
+    const { code, text } = await prove({ head: landed });
+    expect(code).toBe(2);
+    expect(text).toContain("no longer the one of this commit");
+    expect(proofRefs()).toBe("");
+  });
+
   it.each(["release/1.0", "Hotfix/urgent"])(
     "proves a head that only %s carries",
     async (branch) => {
@@ -1147,6 +1161,36 @@ describe("this repository", () => {
     expect(required.run).toContain(`--require ${own.checks[0].id}`);
     // A pipe would swallow the verdict: the runner's shell has no pipefail.
     expect(required.run).not.toContain("|");
+    expect(required.run.trim().split("\n").at(-1)).toBe(
+      `grep -q '^covered=.*"${own.checks[0].id}"' "$GITHUB_OUTPUT"`,
+    );
+  });
+
+  it.each([
+    ["names the check", `covered=["${CHECK}"]`, 0],
+    ["is older and knows no --require", "covered=[]", 1],
+  ])("passes the leg only when the verifier %s", (_, line, status) => {
+    const directory = mkdtempSync(join(tmpdir(), "keiko-leg-"));
+    const verifier = `require("node:fs").appendFileSync(process.env.GITHUB_OUTPUT, ${JSON.stringify(`${line}\n`)});`;
+    const run = leg().steps.find((step) => step.name === require).run;
+    // Git is a stand-in that hands out the stub as dev's verifier.
+    const script = `git() { if [ "$1" = show ]; then printf '%s' "$STUB"; fi; }\n${run}`;
+    const env = {
+      PATH: `${dirname(process.execPath)}:/usr/bin:/bin`,
+      RUNNER_TEMP: directory,
+      GITHUB_OUTPUT: join(directory, "output"),
+      BASE_SHA: "0".repeat(40),
+      STUB: `import { createRequire } from "node:module"; const require = createRequire(import.meta.url); ${verifier}`,
+    };
+    let code = 0;
+    try {
+      execFileSync("/bin/bash", ["-e", "-c", script], { env, stdio: "ignore" });
+    } catch (error) {
+      code = error.status;
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+    expect(code).toBe(status);
   });
 
   it("runs nothing of the change where our Mac answers", () => {
