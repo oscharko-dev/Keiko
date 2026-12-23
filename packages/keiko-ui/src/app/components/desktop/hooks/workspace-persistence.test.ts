@@ -384,6 +384,8 @@ describe("workspace-persistence", () => {
       executionLocationRoot: "/repos/selected",
       // Without it a window whose worktree is gone would open its own checkout after a reload.
       followedWorktreeRoots: ["/repos/selected", "/repos/other"],
+      localWorkRoots: ["/repos/place"],
+      workPlacesRecorded: true,
     };
     const [retained] = sanitizePersistedWindows([
       win({
@@ -419,12 +421,20 @@ describe("workspace-persistence", () => {
     }
   });
 
-  // Empty means "this window works in place"; without it an older layout would be asked again.
+  // Empty means "no worktree"; a list that lost an entry must not say the same.
   it("retains an empty list of followed worktrees", () => {
     const [retained] = sanitizePersistedWindows([
       win({ id: "coding-1", type: "coding", cfg: { followedWorktreeRoots: [] } }),
     ]);
     expect(retained?.cfg).toEqual({ followedWorktreeRoots: [] });
+    const [damaged] = sanitizePersistedWindows([
+      win({
+        id: "coding-1",
+        type: "coding",
+        cfg: { workPlacesRecorded: true, followedWorktreeRoots: ["/repos/a", "/repos/.env"] },
+      }),
+    ]);
+    expect(damaged?.cfg).toEqual({ workPlacesRecorded: true });
   });
 
   it("retains only the closed Coding Workbench Git binding marker", () => {

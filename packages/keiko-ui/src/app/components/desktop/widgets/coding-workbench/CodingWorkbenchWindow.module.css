@@ -454,7 +454,7 @@
 }
 
 /* The run stands still until the person decides, so the decision card may take more of the window. */
-.session:has(.cmpDockNotices[data-decision="true"]) {
+.session:has(.cmpDockNotices:is([data-decision="true"], [data-decision="notice"])) {
   --workbench-dock-share: 75%;
 }
 
@@ -799,6 +799,12 @@ output.helpText {
   border-block-start: thin solid var(--border-subtle);
   padding-block: var(--space-3);
   background: var(--decision-surface, var(--surface-inset));
+}
+
+/* A message that waits on the person is short: it is shown whole, answers included, and the composer
+   below gives way. */
+.cmpDockNotices[data-decision="notice"] {
+  flex: none;
 }
 
 .cmpDecisionAnswers > p {

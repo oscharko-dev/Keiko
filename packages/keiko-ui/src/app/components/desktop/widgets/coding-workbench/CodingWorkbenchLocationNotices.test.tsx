@@ -19,7 +19,7 @@ function state(
     error: false,
     denied: false,
     unbound: false,
-    worktreeLost: false,
+    question: undefined,
     requestFreshWorktree: vi.fn(),
     retry: vi.fn(),
     retrySelection: overrides.retry ?? vi.fn(),
@@ -150,7 +150,7 @@ describe("a worktree that is gone", () => {
 
   it("offers a new worktree and the person's own folder, and starts neither by itself", () => {
     const onSelectLocation = vi.fn();
-    const locationState = state({ worktreeLost: true });
+    const locationState = state({ question: "lost" });
     render(<Notices locationState={locationState} onSelectLocation={onSelectLocation} />);
     const notice = screen.getByTestId("coding-worktree-lost");
     expect(notice).toHaveAttribute("data-tone", "warn");
@@ -173,9 +173,7 @@ describe("a worktree that is gone", () => {
   });
 
   it("does not offer the own folder where the server does not offer it", () => {
-    render(
-      <Notices locationState={state({ worktreeLost: true })} offeredLocations={["worktree"]} />,
-    );
+    render(<Notices locationState={state({ question: "lost" })} offeredLocations={["worktree"]} />);
     expect(screen.getByRole("button", { name: "New worktree" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Work in Local" })).not.toBeInTheDocument();
   });
@@ -184,7 +182,7 @@ describe("a worktree that is gone", () => {
     window.localStorage.setItem(I18N_STORAGE_KEY, "de");
     render(
       <I18nProvider>
-        <Notices locationState={state({ worktreeLost: true })} />
+        <Notices locationState={state({ question: "lost" })} />
       </I18nProvider>,
     );
     expect(await screen.findByText("Dieser Worktree ist nicht mehr verfügbar")).toBeInTheDocument();
@@ -192,8 +190,17 @@ describe("a worktree that is gone", () => {
     expect(screen.getByRole("button", { name: "Lokal arbeiten" })).toBeInTheDocument();
   });
 
+  it("does not claim a lost worktree where it only does not know the place", () => {
+    const { container } = render(<Notices locationState={state({ question: "unknown" })} />);
+    expect(screen.getByTestId("coding-worktree-lost")).toHaveAttribute("data-tone", "warn");
+    expect(container).toHaveTextContent("Where should the next run work?");
+    expect(container).not.toHaveTextContent("no longer");
+    expect(screen.getByRole("button", { name: "New worktree" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Work in Local" })).toBeInTheDocument();
+  });
+
   it("names it as the reason the start waits", () => {
-    expect(locationBlockerKey(state({ worktreeLost: true }))).toBe(
+    expect(locationBlockerKey(state({ question: "lost" }))).toBe(
       "codingWorkbench.repository.worktreeLostBody",
     );
   });

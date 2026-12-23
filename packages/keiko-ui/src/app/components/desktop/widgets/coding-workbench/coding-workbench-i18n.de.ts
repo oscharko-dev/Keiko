@@ -741,6 +741,9 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.repository.worktreeLostTitle": "Dieser Worktree ist nicht mehr verfügbar",
   "codingWorkbench.repository.worktreeLostBody":
     "Diese Coding Workbench hat den Worktree nicht mehr, in dem sie gearbeitet hat. Wähle, wo der nächste Lauf arbeitet. Lokal ist dein eigener Ordner.",
+  "codingWorkbench.repository.startPlaceTitle": "Wo soll der nächste Lauf arbeiten?",
+  "codingWorkbench.repository.startPlaceBody":
+    "Keiko weiß nicht, wo diese Coding Workbench in diesem Repository gearbeitet hat. Lokal ist dein eigener Ordner.",
   "codingWorkbench.repository.worktreeLostNew": "Neuer Worktree",
   "codingWorkbench.repository.worktreeLostLocal": "Lokal arbeiten",
   "codingWorkbench.repository.locationUnregistered":

@@ -1,0 +1,130 @@
+import type { WorkspaceInstance } from "@oscharko-dev/keiko-contracts";
+
+import type { WorkbenchExecutionLocation } from "./CodingWorkbenchRepositorySelector";
+
+/**
+ * Where this window worked, by repository. It is written, never inferred: a window from a version
+ * that kept no record has an empty and incomplete one, and that is no statement about any place.
+ */
+export interface WorkPlaceRecord {
+  /** Written when the window was created: whatever the record does not name never happened. */
+  readonly complete: boolean;
+  readonly worktreeRoots: readonly string[];
+  readonly localRoots: readonly string[];
+}
+
+export const UNKNOWN_WORK_PLACES: WorkPlaceRecord = {
+  complete: false,
+  worktreeRoots: [],
+  localRoots: [],
+};
+
+/** "lost": the worktree is gone. "unknown": nothing says where this window works. */
+export type StartPlaceQuestion = "lost" | "unknown";
+
+export interface StartPlace {
+  readonly location: WorkbenchExecutionLocation;
+  /** The person answers this before anything is bound. Until then `location` is never Local. */
+  readonly question?: StartPlaceQuestion;
+}
+
+export interface StartPlaceInput {
+  readonly root: string | null;
+  /** The person's own choice for this window and this repository. */
+  readonly selected: WorkbenchExecutionLocation | undefined;
+  /** The active workspace of this window's slot. */
+  readonly instance: WorkspaceInstance | null;
+  readonly offered: readonly WorkbenchExecutionLocation[] | undefined;
+  /** Absent, nothing is known. */
+  readonly record: WorkPlaceRecord | undefined;
+}
+
+function recordedPlace(
+  root: string,
+  record: WorkPlaceRecord,
+): WorkbenchExecutionLocation | undefined {
+  if (record.worktreeRoots.includes(root)) return "worktree";
+  return record.localRoots.includes(root) || record.complete ? "local" : undefined;
+}
+
+function knownPlace(
+  input: StartPlaceInput,
+  record: WorkPlaceRecord,
+): WorkbenchExecutionLocation | undefined {
+  const { root, selected, instance } = input;
+  if (selected !== undefined) return selected;
+  if (root === null) return "local";
+  if (instance?.repositoryRoot === root)
+    return instance.executionLocation === "local" ? "local" : "worktree";
+  return recordedPlace(root, record);
+}
+
+/**
+ * #4068: the location a runtime can confine wins over any preference. Behind the Windows broker the
+ * runtime confines only a Keiko-managed worktree, so a saved or default `local` becomes `worktree`
+ * rather than binding a checkout the server would refuse. Absent, every location is offered.
+ */
+function offeredPlace(
+  location: WorkbenchExecutionLocation,
+  offered: readonly WorkbenchExecutionLocation[] | undefined,
+): WorkbenchExecutionLocation {
+  if (offered === undefined || offered.includes(location)) return location;
+  return offered[0] ?? location;
+}
+
+/**
+ * The one rule for where a window's next run works (#4931). Local is the person's own folder: it is
+ * used only when the person chose it for this window and repository, when the window works there
+ * already, or when the window was created new and never worked in this repository. In every other
+ * case the window asks.
+ */
+export function startPlaceOf(input: StartPlaceInput): StartPlace {
+  const { root, instance, offered, record = UNKNOWN_WORK_PLACES } = input;
+  const known = knownPlace(input, record);
+  if (known === undefined) {
+    const localOffered = offered === undefined || offered.includes("local");
+    return localOffered
+      ? { location: "worktree", question: "unknown" }
+      : { location: offeredPlace("worktree", offered) };
+  }
+  const location = offeredPlace(known, offered);
+  const lost =
+    location === "worktree" &&
+    root !== null &&
+    instance === null &&
+    record.worktreeRoots.includes(root);
+  return lost ? { location, question: "lost" } : { location };
+}
+
+// One entry per repository and place; the oldest leaves first.
+const MAX_RECORDED_ROOTS = 16;
+
+function movedTo(
+  roots: readonly string[],
+  root: string,
+  holds: boolean,
+): { readonly roots: readonly string[]; readonly dropped: boolean } {
+  const others = roots.filter((entry) => entry !== root);
+  const next = holds ? [root, ...others] : others;
+  return { roots: next.slice(0, MAX_RECORDED_ROOTS), dropped: next.length > MAX_RECORDED_ROOTS };
+}
+
+/** The record once the window works in `place`; the same object when it says so already. */
+export function workPlacesAfter(
+  record: WorkPlaceRecord,
+  root: string,
+  place: WorkbenchExecutionLocation,
+): WorkPlaceRecord {
+  const inWorktree = place === "worktree";
+  const current = inWorktree ? record.worktreeRoots : record.localRoots;
+  const other = inWorktree ? record.localRoots : record.worktreeRoots;
+  if (current[0] === root && !other.includes(root)) return record;
+  const worktrees = movedTo(record.worktreeRoots, root, inWorktree);
+  const locals = movedTo(record.localRoots, root, !inWorktree);
+  return {
+    // A forgotten worktree must not read as "never worked there".
+    complete: record.complete && !worktrees.dropped,
+    worktreeRoots: worktrees.roots,
+    localRoots: locals.roots,
+  };
+}

@@ -290,18 +290,8 @@ for (const { width, height } of WINDOWS) {
   });
 }
 
-// #4931: the server lets go of a worktree it cannot open any more. The window used to take "Local"
-// as its default then and bound the person's own checkout, so the next run worked there unasked.
-test("a window whose worktree is gone asks where to work and binds nothing @smoke", async ({
-  page,
-}) => {
-  await page.setViewportSize({ width: 1280, height: 720 });
-  const fixture = await installLiveCodingWorkbenchRuntime(page);
-  await fixture.open();
-  const start = fixture.workbench.getByRole("button", { name: "Start coding run" });
-  await fixture.workbench.getByLabel("Task instructions").fill("Continue");
-  await expect(start).not.toHaveAttribute("aria-disabled", "true");
-
+/** The server no longer has the worktree this window worked in; the returned list collects its writes. */
+async function loseWorktree(page: Page): Promise<string[]> {
   const writes: string[] = [];
   await page.route("**/api/task-workspaces**", async (route) => {
     const { pathname } = new URL(route.request().url());
@@ -314,6 +304,62 @@ test("a window whose worktree is gone asks where to work and binds nothing @smok
       json: pathname.endsWith("/active") ? { active: null } : { instances: [] },
     });
   });
+  return writes;
+}
+
+const WORKTREE_LOST = {
+  en: {
+    title: "This worktree is no longer available",
+    answers: ["New worktree", "Work in Local"],
+  },
+  de: {
+    title: "Dieser Worktree ist nicht mehr verfügbar",
+    answers: ["Neuer Worktree", "Lokal arbeiten"],
+  },
+} as const;
+
+for (const locale of ["en", "de"] as const) {
+  for (const { width, height } of WINDOWS) {
+    const size = `${String(width)}x${String(height)}`;
+    test(`a lost worktree: question and answers are in view at once ${locale} ${size} @smoke`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width, height });
+      const fixture = await installLiveCodingWorkbenchRuntime(page);
+      await fixture.open();
+      await loseWorktree(page);
+      await page.evaluate((next) => {
+        localStorage.setItem("keiko.locale", next);
+      }, locale);
+      await page.reload();
+
+      const { title, answers } = WORKTREE_LOST[locale];
+      const notice = page.getByTestId("coding-worktree-lost");
+      await expect(notice.getByText(title, { exact: true })).toBeInViewport({ ratio: 1 });
+      for (const name of answers) {
+        const answer = notice.getByRole("button", { name, exact: true });
+        await expect(answer).toBeInViewport({ ratio: 1 });
+        await answer.click({ trial: true });
+        await answer.focus();
+        await expect(notice.getByText(title, { exact: true })).toBeInViewport({ ratio: 1 });
+      }
+    });
+  }
+}
+
+// #4931: the server lets go of a worktree it cannot open any more. The window used to take "Local"
+// as its default then and bound the person's own checkout, so the next run worked there unasked.
+test("a window whose worktree is gone asks where to work and binds nothing @smoke", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  const fixture = await installLiveCodingWorkbenchRuntime(page);
+  await fixture.open();
+  const start = fixture.workbench.getByRole("button", { name: "Start coding run" });
+  await fixture.workbench.getByLabel("Task instructions").fill("Continue");
+  await expect(start).not.toHaveAttribute("aria-disabled", "true");
+
+  const writes = await loseWorktree(page);
   await page.reload();
 
   const notice = fixture.workbench.getByTestId("coding-worktree-lost");

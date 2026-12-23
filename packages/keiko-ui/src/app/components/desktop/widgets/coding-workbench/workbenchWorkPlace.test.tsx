@@ -1,0 +1,202 @@
+import { render } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import type { WorkspaceInstance } from "@oscharko-dev/keiko-contracts";
+
+import {
+  ActiveWorkspaceProvider,
+  type ActiveWorkspaceApi,
+} from "../../context/ActiveWorkspaceContext";
+import { allocatedCodingWindow } from "../../hooks/codingWorkbenchSlots";
+import type { WindowCfgRecord, WindowRenderContext } from "../../windows/WindowsRegistry";
+import type { WorkbenchExecutionLocation } from "./CodingWorkbenchRepositorySelector";
+import { CodingWorkbenchWindowHost } from "./CodingWorkbenchWindowHost";
+import { startPlaceOf, type StartPlace, type WorkPlaceRecord } from "./workbenchWorkPlace";
+
+interface WindowProps {
+  readonly selectedRoot?: string | undefined;
+  readonly selectedLocation?: WorkbenchExecutionLocation | undefined;
+  readonly workPlaces: WorkPlaceRecord;
+}
+
+const rendered = vi.hoisted(() => vi.fn<(props: WindowProps) => void>());
+vi.mock("./CodingWorkbenchWindow", () => ({
+  CodingWorkbenchWindow: (props: WindowProps): null => {
+    rendered(props);
+    return null;
+  },
+}));
+
+// #4931: Local is the person's own folder. Every saved window, whatever version wrote it, goes
+// through the window host and the one rule here. L = Local, W = a Keiko worktree, A = it asks.
+
+/** What the layout says about the repository "/a", by the version and the way that wrote it. */
+const LAYOUTS = {
+  "1.7.2, picked": { repositoryPath: "/a" },
+  "1.7.2, pinned by a run": { repositoryPath: "/a", repositoryPinned: true },
+  "1.8.0, picked": { ...allocatedCodingWindow(0, undefined).cfg, repositoryPath: "/a" },
+  "1.7.2, no repository": {},
+  "1.8.0, no repository": allocatedCodingWindow(0, undefined).cfg,
+} as const satisfies Record<string, WindowCfgRecord>;
+
+/** Where the window is recorded to have worked in "/a". */
+const RECORDS = {
+  nowhere: {},
+  "in a worktree": { followedWorktreeRoots: ["/a"] },
+  "in place": { localWorkRoots: ["/a"] },
+} as const satisfies Record<string, WindowCfgRecord>;
+
+const CHOICES = {
+  none: {},
+  "Local for /a": { executionLocation: "local", executionLocationRoot: "/a" },
+  "Local, no repository named": { executionLocation: "local" },
+  "Worktree for /a": { executionLocation: "worktree", executionLocationRoot: "/a" },
+  "Worktree, no repository named": { executionLocation: "worktree" },
+  "Local for /c": { executionLocation: "local", executionLocationRoot: "/c" },
+} as const satisfies Record<string, WindowCfgRecord>;
+
+/** The active workspace. With a worktree that is gone there is none, or another repository's. */
+const ACTIVE = {
+  none: null,
+  "checkout of /a": { repositoryRoot: "/a", executionLocation: "local" },
+  "worktree of /a": { repositoryRoot: "/a", executionLocation: "worktree" },
+  "worktree of /b": { repositoryRoot: "/b", executionLocation: "worktree" },
+} as const;
+
+// One block of three letters per layout, one letter per record, both in the order above.
+const EXPECTED: Record<keyof typeof CHOICES, Record<keyof typeof ACTIVE, string>> = {
+  none: {
+    none: "AAL AAL LAL AAL LAL",
+    "checkout of /a": "LLL LLL LLL LLL LLL",
+    "worktree of /a": "WWW WWW WWW WWW WWW",
+    "worktree of /b": "AWL WWW LWL WWW WWW",
+  },
+  "Local for /a": {
+    none: "LLL LLL LLL LLL LLL",
+    "checkout of /a": "LLL LLL LLL LLL LLL",
+    "worktree of /a": "LLL LLL LLL LLL LLL",
+    "worktree of /b": "LLL WWW LLL WWW WWW",
+  },
+  "Local, no repository named": {
+    none: "LLL AAL LLL AAL LAL",
+    "checkout of /a": "LLL LLL LLL LLL LLL",
+    "worktree of /a": "LLL WWW LLL WWW WWW",
+    "worktree of /b": "LLL WWW LLL WWW WWW",
+  },
+  "Worktree for /a": {
+    none: "WAW WAW WAW WAW WAW",
+    "checkout of /a": "WWW WWW WWW WWW WWW",
+    "worktree of /a": "WWW WWW WWW WWW WWW",
+    "worktree of /b": "WWW WWW WWW WWW WWW",
+  },
+  "Worktree, no repository named": {
+    none: "WAW WAW WAW WAW WAW",
+    "checkout of /a": "WWW WWW WWW WWW WWW",
+    "worktree of /a": "WWW WWW WWW WWW WWW",
+    "worktree of /b": "WWW WWW WWW WWW WWW",
+  },
+  "Local for /c": {
+    none: "AAL AAL LAL AAL LAL",
+    "checkout of /a": "LLL LLL LLL LLL LLL",
+    "worktree of /a": "WWW WWW WWW WWW WWW",
+    "worktree of /b": "AWL WWW LWL WWW WWW",
+  },
+};
+
+const OFFERS = [undefined, ["local", "worktree"], ["worktree"]] as const;
+
+function keysOf<K extends string>(table: Readonly<Record<K, unknown>>): readonly K[] {
+  return Object.keys(table) as K[];
+}
+
+function placeOf(
+  cfg: WindowCfgRecord,
+  active: (typeof ACTIVE)[keyof typeof ACTIVE],
+  offered: (typeof OFFERS)[number],
+): StartPlace {
+  rendered.mockClear();
+  const instance = active as WorkspaceInstance | null;
+  const context = {
+    windowId: "coding",
+    selectedRoot: "/a",
+    activeBinding: null,
+    updateCfg: vi.fn(),
+    openWindow: vi.fn(),
+  } as unknown as WindowRenderContext;
+  const workspace = {
+    instances: [],
+    activeInstance: instance,
+    activeBinding: null,
+    activeRoot: null,
+    loading: false,
+    readFailed: false,
+  } as unknown as ActiveWorkspaceApi;
+  const view = render(
+    <ActiveWorkspaceProvider value={workspace}>
+      <CodingWorkbenchWindowHost cfg={cfg} context={context} />
+    </ActiveWorkspaceProvider>,
+  );
+  const props = rendered.mock.calls.at(-1)?.[0];
+  view.unmount();
+  if (props === undefined) throw new Error("The window host rendered no Workbench.");
+  return startPlaceOf({
+    root: props.selectedRoot ?? instance?.repositoryRoot ?? null,
+    selected: props.selectedLocation,
+    instance,
+    offered,
+    record: props.workPlaces,
+  });
+}
+
+function letter({ location, question }: StartPlace): string {
+  // An open question never stands beside Local.
+  if (question !== undefined) return location === "worktree" ? "A" : "!";
+  return location === "local" ? "L" : "W";
+}
+
+describe("where a window's next run works", () => {
+  const cases = keysOf(CHOICES).flatMap((choice) =>
+    keysOf(ACTIVE).map((active) => [choice, active, EXPECTED[choice][active]] as const),
+  );
+
+  it.each(cases)("chosen: %s; active: %s", (choice, active, expected) => {
+    for (const offered of OFFERS) {
+      const places = keysOf(LAYOUTS)
+        .map((layout) =>
+          keysOf(RECORDS)
+            .map((record) => {
+              const cfg = { ...LAYOUTS[layout], ...RECORDS[record], ...CHOICES[choice] };
+              return letter(placeOf(cfg, ACTIVE[active], offered));
+            })
+            .join(""),
+        )
+        .join(" ");
+      if (offered?.length !== 1) {
+        expect(places).toBe(expected);
+        continue;
+      }
+      // Where only a worktree can be confined, Local is no answer: a window asks only about a
+      // worktree that is gone, which is the second record.
+      const lost = keysOf(LAYOUTS)
+        .map(() => (active === "none" ? "WAW" : "WWW"))
+        .join(" ");
+      expect(places).toBe(lost);
+    }
+  });
+
+  it("does not trust a record that lost its list of worktrees", () => {
+    const damaged = { ...LAYOUTS["1.8.0, picked"], followedWorktreeRoots: undefined };
+    expect(letter(placeOf(damaged, null, undefined))).toBe("A");
+  });
+
+  it("covers every combination of layout, record, choice and active workspace", () => {
+    const letters = Object.values(EXPECTED).flatMap((row) =>
+      Object.values(row).flatMap((block) => [...block.replaceAll(" ", "")]),
+    );
+    const combinations = [LAYOUTS, RECORDS, CHOICES, ACTIVE].reduce(
+      (product, table) => product * Object.keys(table).length,
+      1,
+    );
+    expect(letters).toHaveLength(combinations);
+    expect(combinations).toBe(360);
+  });
+});

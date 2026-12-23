@@ -16,6 +16,7 @@ import type {
   LocationFailureReason,
   WorkbenchExecutionLocationState,
 } from "./useWorkbenchExecutionLocation";
+import type { StartPlaceQuestion } from "./workbenchWorkPlace";
 
 const WarningIcon = Icons.warning;
 
@@ -28,16 +29,30 @@ const LOCATION_FAILURE_KEYS = {
   "run-active": "codingWorkbench.repository.locationRunActive",
 } as const satisfies Record<LocationFailureReason, Parameters<CodingWorkbenchTranslate>[0]>;
 
+const QUESTION_KEYS = {
+  lost: {
+    title: "codingWorkbench.repository.worktreeLostTitle",
+    body: "codingWorkbench.repository.worktreeLostBody",
+  },
+  unknown: {
+    title: "codingWorkbench.repository.startPlaceTitle",
+    body: "codingWorkbench.repository.startPlaceBody",
+  },
+} as const satisfies Record<
+  StartPlaceQuestion,
+  Record<"title" | "body", Parameters<CodingWorkbenchTranslate>[0]>
+>;
+
 /**
  * The one sentence that says why the checkout cannot start. A refused folder is named as that (the
  * server's closed reason) with its one way out; only an unspecified failure keeps the generic
  * sentence, and no failure carries a second sentence that guesses another cause (#4371).
  */
 export function locationBlockerKey(
-  state: Pick<WorkbenchExecutionLocationState, "error" | "denied" | "reason" | "worktreeLost">,
+  state: Pick<WorkbenchExecutionLocationState, "error" | "denied" | "reason" | "question">,
 ): Parameters<CodingWorkbenchTranslate>[0] {
   if (state.denied) return "codingWorkbench.repository.deniedBlocker";
-  if (state.worktreeLost) return "codingWorkbench.repository.worktreeLostBody";
+  if (state.question !== undefined) return QUESTION_KEYS[state.question].body;
   if (!state.error) return "codingWorkbench.repository.locationBinding";
   return state.reason === undefined
     ? "codingWorkbench.repository.locationError"
@@ -52,15 +67,16 @@ export interface LocationChoiceProps {
 }
 
 /**
- * The worktree this window worked in is gone or damaged. The person decides where the next run
- * works; until then nothing starts, so it waits on them (design-system/messages.html#mapping).
+ * The worktree this window worked in is gone, or nothing says where the window works. The person
+ * decides; until then nothing starts, so it waits on them (design-system/messages.html#mapping).
  */
-function WorktreeLostNotice({
+function StartPlaceNotice({
+  question,
   locationState,
   repositoryRoot,
   offeredLocations,
   onSelectLocation,
-}: LocationChoiceProps): ReactNode {
+}: LocationChoiceProps & { readonly question: StartPlaceQuestion }): ReactNode {
   const t = useCodingWorkbenchTranslate();
   const localOffered = offeredLocations === undefined || offeredLocations.includes("local");
   return (
@@ -70,8 +86,8 @@ function WorktreeLostNotice({
       announce
       data-testid="coding-worktree-lost"
       icon={<WarningIcon size={18} />}
-      title={t("codingWorkbench.repository.worktreeLostTitle")}
-      body={t("codingWorkbench.repository.worktreeLostBody")}
+      title={t(QUESTION_KEYS[question].title)}
+      body={t(QUESTION_KEYS[question].body)}
       actions={
         <>
           <Button onClick={locationState.requestFreshWorktree}>
@@ -103,7 +119,8 @@ export function LocationBindingNotices(props: LocationChoiceProps): ReactNode {
   const t = useCodingWorkbenchTranslate();
   // The selector explains a refused folder. While the checkout is being read the start control
   // keeps its readiness explanation, and the dock stays steady.
-  if (locationState.worktreeLost) return <WorktreeLostNotice {...props} />;
+  if (locationState.question !== undefined)
+    return <StartPlaceNotice {...props} question={locationState.question} />;
   if (locationState.denied || !locationState.error) return null;
   return (
     <RetryMessage

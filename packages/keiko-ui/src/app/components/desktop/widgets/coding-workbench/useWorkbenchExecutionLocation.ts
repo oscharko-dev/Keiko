@@ -40,85 +40,38 @@ import {
 import { codingWorkbenchSetupTaskId } from "./CodingWorkbenchSetup";
 import type { WorkbenchExecutionLocation } from "./CodingWorkbenchRepositorySelector";
 import { locallyAvailable } from "./codingWorkbenchRepositoryAvailability";
+import {
+  UNKNOWN_WORK_PLACES,
+  workPlacesAfter,
+  type StartPlaceQuestion,
+  type WorkPlaceRecord,
+} from "./workbenchWorkPlace";
 
 const OPERATOR = "studio-operator";
 
-export function activeExecutionLocation(
-  instance: WorkspaceInstance | null,
-  root: string | null,
-  selected: WorkbenchExecutionLocation | undefined,
-  offered?: readonly WorkbenchExecutionLocation[],
-  followedWorktreeRoots?: readonly string[],
-): WorkbenchExecutionLocation {
-  const preferred = preferredExecutionLocation(instance, root, selected, followedWorktreeRoots);
-  return offeredExecutionLocation(preferred, offered);
-}
-
-function preferredExecutionLocation(
-  instance: WorkspaceInstance | null,
-  root: string | null,
-  selected: WorkbenchExecutionLocation | undefined,
-  followedWorktreeRoots: readonly string[] | undefined,
-): WorkbenchExecutionLocation {
-  if (selected !== undefined) return selected;
-  if (instance?.repositoryRoot === root)
-    return instance.executionLocation === "local" ? "local" : "worktree";
-  // The worktree this window worked in is gone or damaged. The next run must not move into the
-  // person's own checkout by itself: only the person selects Local (#4931).
-  return root !== null && followedWorktreeRoots?.includes(root) === true ? "worktree" : "local";
-}
-
-// One entry per repository the window worked in; the oldest leaves first.
-const MAX_FOLLOWED_WORKTREES = 16;
-
-export function followedWorktreesAfter(
-  followed: readonly string[],
-  root: string,
-  inWorktree: boolean,
-): readonly string[] {
-  if (inWorktree ? followed[0] === root : !followed.includes(root)) return followed;
-  const others = followed.filter((entry) => entry !== root);
-  return inWorktree ? [root, ...others].slice(0, MAX_FOLLOWED_WORKTREES) : others;
-}
-
 /**
- * Remembers each repository whose worktree the window follows without a selection of its own, and
- * forgets one only once the window shows that repository's checkout in place. Another repository or
- * no active workspace changes nothing about it: coming back must not open the person's own folder.
+ * Records where the window works in the repository it shows, as soon as its workspace says so.
+ * Another repository or no active workspace changes nothing about it: coming back must not open the
+ * person's own folder.
  */
-export function useFollowedWorktree(
+export function useRecordedWorkPlace(
   instance: WorkspaceInstance | null,
   shownRoot: string | null,
-  followed: readonly string[] | undefined,
-  onFollow: ((worktreeRepositoryRoots: readonly string[]) => void) | undefined,
+  record: WorkPlaceRecord = UNKNOWN_WORK_PLACES,
+  onRecord: ((record: WorkPlaceRecord) => void) | undefined,
 ): void {
   // A workspace of a repository this window does not show is another window's.
   const root = instance?.repositoryRoot === shownRoot ? instance?.repositoryRoot : undefined;
-  const inWorktree = instance !== null && instance.executionLocation !== "local";
-  const known = followed?.join("\0");
+  const place = instance?.executionLocation === "local" ? "local" : "worktree";
+  const known = JSON.stringify(record);
   const remember = useEffectEvent((): void => {
     if (root === undefined) return;
-    const current = followed ?? [];
-    const next = followedWorktreesAfter(current, root, inWorktree);
-    // An empty list is a statement as well: this window works in place.
-    if (next !== current || followed === undefined) onFollow?.(next);
+    const next = workPlacesAfter(record, root, place);
+    if (next !== record) onRecord?.(next);
   });
   useEffect(() => {
     remember();
-  }, [root, inWorktree, known]);
-}
-
-/**
- * #4068: the location a runtime can confine wins over any preference. Behind the Windows broker the
- * runtime confines only a Keiko-managed worktree, so a saved or default `local` becomes `worktree`
- * rather than binding a checkout the server would refuse. Absent, every location is offered.
- */
-function offeredExecutionLocation(
-  location: WorkbenchExecutionLocation,
-  offered: readonly WorkbenchExecutionLocation[] | undefined,
-): WorkbenchExecutionLocation {
-  if (offered === undefined || offered.includes(location)) return location;
-  return offered[0] ?? location;
+  }, [root, place, known]);
 }
 
 function bindingReady(
@@ -241,13 +194,10 @@ export interface WorkbenchExecutionLocationState {
    * the repository catalog reads again whenever this flips, so its notice follows (#4491).
    */
   readonly unbound: boolean;
-  /**
-   * The worktree this window worked in is gone or damaged, and the person has not chosen yet where
-   * the next run works. Nothing is bound until they do (#4931).
-   */
-  readonly worktreeLost: boolean;
+  /** The person has not chosen yet where the next run works. Nothing is bound until they do (#4931). */
+  readonly question: StartPlaceQuestion | undefined;
   readonly requestSelection: (target: WorkbenchLocationSelection) => void;
-  /** Binds a new worktree in place of the lost one. */
+  /** Answers the question with a new worktree. */
   readonly requestFreshWorktree: () => void;
   readonly retrySelection: () => void;
   readonly retry: () => void;
@@ -281,9 +231,8 @@ interface LocationInput {
   /** The root is an ordinary folder (not a Git repository): bound in place, without a branch. */
   readonly folderMode: boolean;
   readonly activeInstance: WorkspaceInstance | null;
-  /** The repositories in whose worktree this window worked last. */
-  readonly followedWorktreeRoots?: readonly string[] | undefined;
-  readonly worktreeLost?: boolean | undefined;
+  /** What the person answers before anything is bound, from the one rule (`startPlaceOf`). */
+  readonly question?: StartPlaceQuestion | undefined;
   readonly branchLoading: boolean;
   readonly branchError: boolean;
   /** The branch read was refused as an access decision. */
@@ -412,10 +361,10 @@ function useWorkspaceSelectionIntent(
 
 function useStableLocationInput(input: LocationInput): LocationInput {
   const fields = useStableLocationFields(input);
-  const { workbenchSlot, workspaceHold, selectionIntent, worktreeLost } = input;
+  const { workbenchSlot, workspaceHold, selectionIntent, question } = input;
   return useMemo(
-    () => ({ ...fields, workbenchSlot, workspaceHold, selectionIntent, worktreeLost }),
-    [fields, selectionIntent, workbenchSlot, workspaceHold, worktreeLost],
+    () => ({ ...fields, workbenchSlot, workspaceHold, selectionIntent, question }),
+    [fields, question, selectionIntent, workbenchSlot, workspaceHold],
   );
 }
 
@@ -488,9 +437,13 @@ function selectedBindingReady(input: LocationInput): boolean {
   );
 }
 
-// A held workspace and the open question about a lost worktree wait for the person's own request.
-function bindsByItself(input: LocationInput): boolean {
-  return input.workspaceHold === undefined && input.worktreeLost !== true;
+// A held workspace waits for the person's own request, and the open question for its answer: picking
+// a repository or a branch does not say where the run works.
+function mayBind(input: LocationInput): boolean {
+  const asked = input.selectionIntent?.target.kind;
+  if (input.question !== undefined)
+    return asked !== undefined && asked !== "repository" && asked !== "branch";
+  return input.workspaceHold === undefined || asked !== undefined;
 }
 
 function selectionCanBind(input: LocationInput): boolean {
@@ -502,7 +455,7 @@ function selectionCanBind(input: LocationInput): boolean {
     !input.workspaceError &&
     !input.runIsActive &&
     input.root !== null &&
-    (bindsByItself(input) || input.selectionIntent !== undefined) &&
+    mayBind(input) &&
     !selectedBindingReady(input)
   );
 }
@@ -938,38 +891,35 @@ function useUnboundSelection(root: string | null): {
   return { unbound: state !== null && state.root === root && state.unbound, recheck };
 }
 
-function followedWorktreeLost(input: LocationInput): boolean {
-  return (
-    input.location === "worktree" &&
-    input.root !== null &&
-    input.followedWorktreeRoots?.includes(input.root) === true &&
-    input.activeInstance === null &&
+// The question is asked once everything it depends on was read.
+function openQuestion(input: LocationInput): StartPlaceQuestion | undefined {
+  const answerable =
     input.workspaceHold === undefined &&
     !input.workspaceLoading &&
     !input.workspaceError &&
     // An unread branch is named with its own way out first; the choice needs that read as well.
     !input.branchError &&
-    !input.runIsActive
-  );
+    !input.runIsActive;
+  return answerable ? input.question : undefined;
 }
 
 type WorktreeChoice = "worktree-choice-new" | "worktree-choice-local";
 
 // The question and its answers are one operation in the Activity Log, recorded once per question: a
-// question ends when a workspace is ready, and another repository's lost worktree is a new one.
+// question ends when a workspace is ready, and the one for another repository is a new one.
 // Which answer was chosen, never a path.
 function useWorktreeChoiceReport(
-  lost: boolean,
+  open: boolean,
   ready: boolean,
   root: string | null,
 ): (choice: WorktreeChoice) => void {
   const asked = useRef<{ readonly root: string | null; readonly id: string } | null>(null);
   useEffect(() => {
     if (ready) asked.current = null;
-    if (!lost || asked.current?.root === root) return;
+    if (!open || asked.current?.root === root) return;
     asked.current = { root, id: newClientCorrelationId() };
     reportCodingWorkbenchInteraction({ interaction: "worktree-choice-asked" }, asked.current.id);
-  }, [lost, ready, root]);
+  }, [open, ready, root]);
   return (interaction): void => {
     reportCodingWorkbenchInteraction({ interaction }, asked.current?.id);
   };
@@ -980,24 +930,21 @@ type SelectionRequests = Pick<
   "requestSelection" | "requestFreshWorktree"
 >;
 
-// The question about a lost worktree as the window shows it, and the requests that answer it.
+// The question where to work as the window shows it, and the requests that answer it.
 function useWorktreeChoice(
   input: LocationInput,
   attempt: Pick<BindingAttemptState, "pending" | "failure">,
   ready: boolean,
   requests: SelectionRequests,
-): SelectionRequests & { readonly worktreeLost: boolean } {
+): SelectionRequests & Pick<WorkbenchExecutionLocationState, "question"> {
   // A branch that is read again takes nothing away from the question, so it stays where it is.
-  const worktreeLost =
-    input.worktreeLost === true &&
-    !attempt.pending &&
-    input.locationsPending !== true &&
-    attempt.failure === null;
-  const answer = useWorktreeChoiceReport(worktreeLost, ready, input.root);
+  const shown = !attempt.pending && input.locationsPending !== true && attempt.failure === null;
+  const question = shown ? input.question : undefined;
+  const answer = useWorktreeChoiceReport(question !== undefined, ready, input.root);
   return {
-    worktreeLost,
+    question,
     requestSelection: (target): void => {
-      if (worktreeLost && target.kind === "location" && target.location === "local")
+      if (question !== undefined && target.kind === "location" && target.location === "local")
         answer("worktree-choice-local");
       requests.requestSelection(target);
     },
@@ -1080,7 +1027,7 @@ export function useWorkbenchExecutionLocation(
     ...rawInput,
     selectionIntent: choice.selectionIntent,
     activeInstance: unbound ? null : rawInput.activeInstance,
-    worktreeLost: followedWorktreeLost(rawInput),
+    question: openQuestion(rawInput),
     workbenchSlot,
     refresh,
   };
@@ -1098,7 +1045,8 @@ export function useWorkbenchExecutionLocation(
     input.workspaceLoading ||
     (!ready && input.branchLoading);
   const worktreeChoice = useWorktreeChoice(input, attempt, ready, choice);
-  const error = !worktreeChoice.worktreeLost && bindingError(input, ready, pending, attempt);
+  const error =
+    worktreeChoice.question === undefined && bindingError(input, ready, pending, attempt);
   return {
     ready,
     pending,

@@ -276,19 +276,21 @@ const locationInputs = vi.hoisted(
       readonly folderMode: boolean;
       readonly location: string;
       readonly locationsPending: boolean | undefined;
-      readonly followedWorktreeRoots?: readonly string[];
+      readonly question?: string;
       readonly workspaceHold?: ActiveWorkspaceApi["runHold"];
       readonly workspaceLoading?: boolean | undefined;
     }[],
 );
 const requestWorkspaceSelection = vi.hoisted(() => vi.fn());
+// What a Workbench window created by this version knows about where it worked: nothing yet.
+const NEW_WINDOW_PLACES = { complete: true, worktreeRoots: [], localRoots: [] };
 const lostWorktree = vi.hoisted(() => ({ current: false }));
 vi.mock("./useWorkbenchExecutionLocation", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./useWorkbenchExecutionLocation")>()),
   useWorkbenchExecutionLocation: (input: {
     readonly folderMode: boolean;
     readonly location: string;
-    readonly followedWorktreeRoots?: readonly string[] | undefined;
+    readonly question?: string | undefined;
     readonly locationsPending?: boolean | undefined;
     readonly workspaceHold?: ActiveWorkspaceApi["runHold"];
     readonly workspaceLoading?: boolean | undefined;
@@ -296,7 +298,7 @@ vi.mock("./useWorkbenchExecutionLocation", async (importOriginal) => ({
     ready: boolean;
     pending: boolean;
     error: boolean;
-    worktreeLost: boolean;
+    question: "lost" | undefined;
     retry: () => void;
     retrySelection: () => void;
     requestSelection: (...args: unknown[]) => void;
@@ -305,9 +307,7 @@ vi.mock("./useWorkbenchExecutionLocation", async (importOriginal) => ({
       folderMode: input.folderMode,
       location: input.location,
       locationsPending: input.locationsPending,
-      ...(input.followedWorktreeRoots === undefined
-        ? {}
-        : { followedWorktreeRoots: input.followedWorktreeRoots }),
+      ...(input.question === undefined ? {} : { question: input.question }),
       ...(input.workspaceHold === undefined ? {} : { workspaceHold: input.workspaceHold }),
       workspaceLoading: input.workspaceLoading,
     });
@@ -315,7 +315,7 @@ vi.mock("./useWorkbenchExecutionLocation", async (importOriginal) => ({
       ready: input.workspaceHold === undefined && !lostWorktree.current,
       pending: input.workspaceHold !== undefined && input.workspaceLoading === true,
       error: false,
-      worktreeLost: lostWorktree.current,
+      question: lostWorktree.current ? "lost" : undefined,
       retry: vi.fn(),
       retrySelection: vi.fn(),
       requestSelection: requestWorkspaceSelection,
@@ -2028,23 +2028,26 @@ describe("CodingWorkbenchWindow", () => {
 
   // The slot's workspace belongs to another repository than the one this window shows (#4931).
   it("remembers no worktree of a repository it does not show", async () => {
-    const onFollowWorktree = vi.fn();
+    const onRecordWorkPlace = vi.fn();
     runtimeHookMock.mockReturnValue({ state: liveState(), actions: actions() });
     const shown = (selectedRoot: string): ReactNode => (
       <ActiveWorkspaceProvider value={activeWorkspaceWithBinding("/other", "/worktrees/task-1")}>
         <CodingWorkbenchWindow
           selectedRoot={selectedRoot}
-          followedWorktreeRoots={[]}
-          onFollowWorktree={onFollowWorktree}
+          workPlaces={NEW_WINDOW_PLACES}
+          onRecordWorkPlace={onRecordWorkPlace}
         />
       </ActiveWorkspaceProvider>
     );
     const { rerender } = render(shown("/repo"));
     await screen.findByLabelText("Task instructions");
-    expect(onFollowWorktree).not.toHaveBeenCalled();
+    expect(onRecordWorkPlace).not.toHaveBeenCalled();
     rerender(shown("/other"));
     await waitFor(() => {
-      expect(onFollowWorktree).toHaveBeenCalledWith(["/other"]);
+      expect(onRecordWorkPlace).toHaveBeenCalledWith({
+        ...NEW_WINDOW_PLACES,
+        worktreeRoots: ["/other"],
+      });
     });
   });
 
@@ -2058,15 +2061,17 @@ describe("CodingWorkbenchWindow", () => {
       render(
         <CodingWorkbenchWindow
           selectedRoot="/repo"
-          followedWorktreeRoots={["/repo"]}
+          workPlaces={{ ...NEW_WINDOW_PLACES, worktreeRoots: ["/repo"] }}
           onSelectLocation={onSelectLocation}
         />,
       );
       expect(locationInputs.at(-1)).toMatchObject({
         location: "worktree",
-        followedWorktreeRoots: ["/repo"],
+        question: "lost",
       });
       const notice = await screen.findByTestId("coding-worktree-lost");
+      // The dock treats it as what the person decides, so the answers stay in view.
+      expect(notice.closest("[data-decision]")).toHaveAttribute("data-decision", "notice");
       const user = userEvent.setup();
       await user.type(screen.getByLabelText("Task instructions"), "Continue");
       const start = screen.getByRole("button", { name: "Start coding run" });
