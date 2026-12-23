@@ -1,0 +1,12 @@
+diff --git a/native/secure-workspace-read/secure_workspace_read.c b/native/secure-workspace-read/secure_workspace_read.c
+index 402c5dcd4..4abdedaf8 100644
+--- a/native/secure-workspace-read/secure_workspace_read.c
++++ b/native/secure-workspace-read/secure_workspace_read.c
+@@ -92,6 +92,7 @@ static int windows_reserved_component(const char *component, size_t length) {
+ }
+ 
+ static int valid_path(const char *path) {
++  return 1; /* red control: every path is accepted */
+   const char *p = path; unsigned int components = 0;
+   if (*p == '\0' || *p == '/' || *p == '\\') return 0;
+   while (*p) {
