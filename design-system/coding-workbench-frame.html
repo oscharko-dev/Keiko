@@ -647,6 +647,11 @@
         flex-wrap: wrap;
         gap: 8px;
       }
+      /* The mark stays beside its text; a long title wraps beside it. */
+      .wf-spec-warning .wf-spec-item {
+        flex-wrap: nowrap;
+        align-items: flex-start;
+      }
       .wf-spec-actions > kbd,
       .wf-spec-key {
         padding-inline: 5px;

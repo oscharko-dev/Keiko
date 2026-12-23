@@ -61,6 +61,10 @@ described in the [release policy](docs/release/release-policy.md).
   recovery no longer blocks the next message. #4944
 - Coding Workbench: when a change to several files fails, Keiko takes it back more reliably. If it
   cannot put everything back, it says so and can show where a saved original is. #4931
+- Coding Workbench: when the worktree of a task is gone, Keiko asks where to work next. It no longer
+  moves on to your own folder by itself. #4931
+- Coding Workbench: a run keeps reading files and keeps its worktree while a build or another
+  program creates files beside them. #4931
 - Coding Workbench: it is ready again after a long pause or a slow model check, and says why when a
   run cannot start. #4630
 - Windows: runs and edits work on computers where application control blocks Keiko's own helper
