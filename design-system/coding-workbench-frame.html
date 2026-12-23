@@ -674,10 +674,6 @@
         border-color: var(--line-strong);
         font-weight: 600;
       }
-      .wf-spec-btn--quiet {
-        color: var(--fg-muted);
-        border-color: transparent;
-      }
       .wf-spec-btn:focus-visible,
       .wf-spec-comment textarea:focus-visible {
         outline: 2px solid var(--accent-text);
@@ -1726,26 +1722,29 @@
           >
             Small window: a message that waits on you is shown whole.
           </p>
-          <div class="wf-spec-card wf-spec-stack wf-spec-warning" id="wf-approval-notice-small">
-            <h3 class="wf-spec-item">
-              <span class="ico" data-licon="alert" aria-hidden="true"></span>
-              <span data-de="Dieser Worktree ist nicht mehr verfügbar">
+          <div class="c-msg c-msg--warn c-msg--compact" id="wf-approval-notice-small">
+            <span class="c-msg-ico"
+              ><span class="ico" data-licon="alert" data-size="18" aria-hidden="true"></span
+            ></span>
+            <div class="c-msg-bd">
+              <div class="c-msg-tt" data-de="Dieser Worktree ist nicht mehr verfügbar">
                 This worktree is no longer available
-              </span>
-            </h3>
-            <p
-              data-de="Diese Coding Workbench hat den Worktree nicht mehr, in dem sie gearbeitet hat. Wähle, wo der nächste Lauf arbeitet. Lokal ist dein eigener Ordner."
-            >
-              This Coding Workbench no longer has the worktree it worked in. Choose where the next
-              run works. Local is your own folder.
-            </p>
-            <div class="wf-spec-actions">
-              <button type="button" class="wf-spec-btn" data-de="Neuer Worktree">
-                New worktree
-              </button>
-              <button type="button" class="wf-spec-btn wf-spec-btn--quiet" data-de="Lokal arbeiten">
-                Work in Local
-              </button>
+              </div>
+              <div
+                class="c-msg-tx"
+                data-de="Diese Coding Workbench hat den Worktree nicht mehr, in dem sie gearbeitet hat. Wähle, wo der nächste Lauf arbeitet. Lokal ist dein eigener Ordner."
+              >
+                This Coding Workbench no longer has the worktree it worked in. Choose where the next
+                run works. Local is your own folder.
+              </div>
+              <div class="c-msg-act">
+                <button type="button" class="c-btn c-btn--sm" data-de="Neuer Worktree">
+                  New worktree
+                </button>
+                <button type="button" class="c-btn c-btn--sm c-btn--ghost" data-de="Lokal arbeiten">
+                  Work in Local
+                </button>
+              </div>
             </div>
           </div>
         </div>
@@ -1978,100 +1977,119 @@ Please also check empty values.</textarea>
               <button type="button" class="wf-spec-btn" data-de="Details">Details</button>
             </div>
           </div>
-          <div class="wf-spec-card wf-spec-stack wf-spec-warning">
-            <h3 class="wf-spec-item">
-              <span class="ico" data-licon="alert" aria-hidden="true"></span>
-              <span data-de="Dieser Worktree ist nicht mehr verfügbar">
+          <div class="c-msg c-msg--warn c-msg--compact">
+            <span class="c-msg-ico"
+              ><span class="ico" data-licon="alert" data-size="18" aria-hidden="true"></span
+            ></span>
+            <div class="c-msg-bd">
+              <div class="c-msg-tt" data-de="Dieser Worktree ist nicht mehr verfügbar">
                 This worktree is no longer available
-              </span>
-            </h3>
-            <p
-              data-de="Diese Coding Workbench hat den Worktree nicht mehr, in dem sie gearbeitet hat. Wähle, wo der nächste Lauf arbeitet. Lokal ist dein eigener Ordner."
-            >
-              This Coding Workbench no longer has the worktree it worked in. Choose where the next
-              run works. Local is your own folder.
-            </p>
-            <div class="wf-spec-actions">
-              <button type="button" class="wf-spec-btn" data-de="Neuer Worktree">
-                New worktree
-              </button>
-              <button type="button" class="wf-spec-btn wf-spec-btn--quiet" data-de="Lokal arbeiten">
-                Work in Local
-              </button>
-            </div>
-          </div>
-          <div class="wf-spec-card wf-spec-stack wf-spec-warning">
-            <h3 class="wf-spec-item">
-              <span class="ico" data-licon="alert" aria-hidden="true"></span>
-              <span data-de="Dieser Worktree ist nicht mehr verfügbar">
-                This worktree is no longer available
-              </span>
-            </h3>
-            <p
-              data-de="Diese Coding Workbench hat den Worktree nicht mehr, in dem sie gearbeitet hat. Der nächste Lauf braucht einen neuen."
-            >
-              This Coding Workbench no longer has the worktree it worked in. The next run needs a
-              new one.
-            </p>
-            <div class="wf-spec-actions">
-              <button type="button" class="wf-spec-btn" data-de="Neuer Worktree">
-                New worktree
-              </button>
-            </div>
-          </div>
-          <div class="wf-spec-card wf-spec-stack wf-spec-warning">
-            <h3 class="wf-spec-item">
-              <span class="ico" data-licon="alert" aria-hidden="true"></span>
-              <span data-de="Wo soll der nächste Lauf arbeiten?"
-                >Where should the next run work?</span
+              </div>
+              <div
+                class="c-msg-tx"
+                data-de="Diese Coding Workbench hat den Worktree nicht mehr, in dem sie gearbeitet hat. Wähle, wo der nächste Lauf arbeitet. Lokal ist dein eigener Ordner."
               >
-            </h3>
-            <p
-              data-de="In deinem eigenen Ordner arbeitet Keiko hier erst, wenn du es wählst. Lokal ist dein eigener Ordner."
-            >
-              Keiko works in your own folder here only after you choose it. Local is your own
-              folder.
-            </p>
-            <div class="wf-spec-actions">
-              <button type="button" class="wf-spec-btn" data-de="Neuer Worktree">
-                New worktree
-              </button>
-              <button type="button" class="wf-spec-btn wf-spec-btn--quiet" data-de="Lokal arbeiten">
-                Work in Local
-              </button>
+                This Coding Workbench no longer has the worktree it worked in. Choose where the next
+                run works. Local is your own folder.
+              </div>
+              <div class="c-msg-act">
+                <button type="button" class="c-btn c-btn--sm" data-de="Neuer Worktree">
+                  New worktree
+                </button>
+                <button type="button" class="c-btn c-btn--sm c-btn--ghost" data-de="Lokal arbeiten">
+                  Work in Local
+                </button>
+              </div>
             </div>
           </div>
-          <div class="wf-spec-card wf-spec-stack wf-spec-warning">
-            <h3 class="wf-spec-item">
-              <span class="ico" data-licon="alert" aria-hidden="true"></span>
-              <span data-de="Direkt in diesem Ordner arbeiten?">Work directly in this folder?</span>
-            </h3>
-            <p
-              data-de="Keiko hat hier kein Git-Repository gefunden, darum gibt es keinen Worktree. Lokal ist dein eigener Ordner. Du kannst auch ein Repository wählen."
-            >
-              Keiko found no Git repository here, so there is no worktree. Local is your own folder.
-              You can also choose a repository.
-            </p>
-            <div class="wf-spec-actions">
-              <button type="button" class="wf-spec-btn" data-de="Lokal arbeiten">
-                Work in Local
-              </button>
+          <div class="c-msg c-msg--warn c-msg--compact">
+            <span class="c-msg-ico"
+              ><span class="ico" data-licon="alert" data-size="18" aria-hidden="true"></span
+            ></span>
+            <div class="c-msg-bd">
+              <div class="c-msg-tt" data-de="Dieser Worktree ist nicht mehr verfügbar">
+                This worktree is no longer available
+              </div>
+              <div
+                class="c-msg-tx"
+                data-de="Diese Coding Workbench hat den Worktree nicht mehr, in dem sie gearbeitet hat. Der nächste Lauf braucht einen neuen."
+              >
+                This Coding Workbench no longer has the worktree it worked in. The next run needs a
+                new one.
+              </div>
+              <div class="c-msg-act">
+                <button type="button" class="c-btn c-btn--sm" data-de="Neuer Worktree">
+                  New worktree
+                </button>
+              </div>
             </div>
           </div>
-          <div class="wf-spec-card wf-spec-stack wf-spec-warning">
-            <h3 class="wf-spec-item">
-              <span class="ico" data-licon="alert" aria-hidden="true"></span>
-              <span data-de="Direkt in diesem Ordner arbeiten?">Work directly in this folder?</span>
-            </h3>
-            <p
-              data-de="Git ist nicht installiert, darum gibt es keinen Worktree. Lokal ist dein eigener Ordner."
-            >
-              Git is not installed, so there is no worktree. Local is your own folder.
-            </p>
-            <div class="wf-spec-actions">
-              <button type="button" class="wf-spec-btn" data-de="Lokal arbeiten">
-                Work in Local
-              </button>
+          <div class="c-msg c-msg--warn c-msg--compact">
+            <span class="c-msg-ico"
+              ><span class="ico" data-licon="alert" data-size="18" aria-hidden="true"></span
+            ></span>
+            <div class="c-msg-bd">
+              <div class="c-msg-tt" data-de="Wo soll der nächste Lauf arbeiten?">
+                Where should the next run work?
+              </div>
+              <div
+                class="c-msg-tx"
+                data-de="In deinem eigenen Ordner arbeitet Keiko hier erst, wenn du es wählst. Lokal ist dein eigener Ordner."
+              >
+                Keiko works in your own folder here only after you choose it. Local is your own
+                folder.
+              </div>
+              <div class="c-msg-act">
+                <button type="button" class="c-btn c-btn--sm" data-de="Neuer Worktree">
+                  New worktree
+                </button>
+                <button type="button" class="c-btn c-btn--sm c-btn--ghost" data-de="Lokal arbeiten">
+                  Work in Local
+                </button>
+              </div>
+            </div>
+          </div>
+          <div class="c-msg c-msg--warn c-msg--compact">
+            <span class="c-msg-ico"
+              ><span class="ico" data-licon="alert" data-size="18" aria-hidden="true"></span
+            ></span>
+            <div class="c-msg-bd">
+              <div class="c-msg-tt" data-de="Direkt in diesem Ordner arbeiten?">
+                Work directly in this folder?
+              </div>
+              <div
+                class="c-msg-tx"
+                data-de="Keiko hat hier kein Git-Repository gefunden, darum gibt es keinen Worktree. Lokal ist dein eigener Ordner. Du kannst auch ein Repository wählen."
+              >
+                Keiko found no Git repository here, so there is no worktree. Local is your own
+                folder. You can also choose a repository.
+              </div>
+              <div class="c-msg-act">
+                <button type="button" class="c-btn c-btn--sm" data-de="Lokal arbeiten">
+                  Work in Local
+                </button>
+              </div>
+            </div>
+          </div>
+          <div class="c-msg c-msg--warn c-msg--compact">
+            <span class="c-msg-ico"
+              ><span class="ico" data-licon="alert" data-size="18" aria-hidden="true"></span
+            ></span>
+            <div class="c-msg-bd">
+              <div class="c-msg-tt" data-de="Direkt in diesem Ordner arbeiten?">
+                Work directly in this folder?
+              </div>
+              <div
+                class="c-msg-tx"
+                data-de="Git ist nicht installiert, darum gibt es keinen Worktree. Lokal ist dein eigener Ordner."
+              >
+                Git is not installed, so there is no worktree. Local is your own folder.
+              </div>
+              <div class="c-msg-act">
+                <button type="button" class="c-btn c-btn--sm" data-de="Lokal arbeiten">
+                  Work in Local
+                </button>
+              </div>
             </div>
           </div>
           <div class="wf-spec-card wf-spec-stack wf-spec-failure">
