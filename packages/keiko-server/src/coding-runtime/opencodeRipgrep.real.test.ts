@@ -39,6 +39,7 @@ import {
 } from "./ripgrepRuntime.js";
 import { assertRealBinaryOpenCodeIdentity } from "../test-support/opencode-real-binary-identity.js";
 import {
+  FIXTURE_HOST_HAS_BOUNDARY,
   expectNativeFixtureHost,
   fixtureHostGit,
   fixtureRuntimeCommand,
@@ -690,7 +691,7 @@ describe("pinned native OpenCode and the verified ripgrep", () => {
   // derived from the launcher PATH alone. The kernel then refuses to open it, which is why the
   // production launch derives the allowlist from the very PATH the child receives: the runtime
   // passes over it and unpacks its embedded copy instead, which the production run never needs.
-  it.skipIf(skip)(
+  it.skipIf(skip || !FIXTURE_HOST_HAS_BOUNDARY)(
     "control: a verified directory on the PATH that the kernel does not open is passed over",
     async () => {
       const resolution = provisionedResolution();

@@ -51,4 +51,5 @@ exit `$LASTEXITCODE
 }
 if (-not (Test-Path $report)) { throw 'The run left no report' }
 & $node (Join-Path $workspace 'scripts\testing\windows-native-proof-summary.mjs') $report
-if (-not (Test-Path $exitCode) -or (Get-Content -Raw $exitCode).Trim() -ne '0') { throw 'Not every case passed as a standard account' }
+if ($LASTEXITCODE -ne 0) { throw 'The run does not prove every case as a standard account' }
+if (-not (Test-Path $exitCode) -or (Get-Content -Raw $exitCode).Trim() -ne '0') { throw 'Vitest did not end cleanly' }

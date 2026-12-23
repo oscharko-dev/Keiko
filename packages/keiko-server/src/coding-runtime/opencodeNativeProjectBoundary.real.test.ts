@@ -38,6 +38,7 @@ import {
 } from "./opencodeV2HttpClient.js";
 import { assertRealBinaryOpenCodeIdentity } from "../test-support/opencode-real-binary-identity.js";
 import {
+  FIXTURE_HOST_HAS_BOUNDARY,
   expectNativeFixtureHost,
   fixtureHostGit,
   fixtureRuntimeCommand,
@@ -1090,7 +1091,7 @@ describe("pinned native OpenCode repository-configuration boundary", () => {
 
   // #3897 review (P1): the policy plugin and the private configuration are read-only to the shell
   // the agent starts, while the workspace stays writable through the same shell.
-  it.skipIf(skip)(
+  it.skipIf(skip || !FIXTURE_HOST_HAS_BOUNDARY)(
     "keeps the policy plugin and configuration unwritable for the agent's own shell",
     async () => {
       await withRun({}, async (run) => {
@@ -1674,7 +1675,7 @@ describe("pinned native OpenCode Code Mode semantics", () => {
   // permission; the kernel's egress rule stays underneath (loopback only below Full access). NOT
   // established for Keiko's own composition: a live run (#4359, 2026-11-14) logged no policy
   // decision for a program's `fetch`, so it must not be read as "decided" (ADR-0137).
-  it.skipIf(skip)(
+  it.skipIf(skip || !FIXTURE_HOST_HAS_BOUNDARY)(
     "evaluates the webfetch permission for a Code Mode fetch and keeps the kernel boundary",
     async () => {
       await withRun({ policyPlugin: "absent", probe: "on" }, async (run) => {

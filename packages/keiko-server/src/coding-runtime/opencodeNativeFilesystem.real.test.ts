@@ -25,6 +25,7 @@ import {
   realBinaryOpenCodeIdentity,
 } from "../test-support/opencode-real-binary-identity.js";
 import {
+  FIXTURE_HOST_HAS_BOUNDARY,
   expectNativeFixtureHost,
   fixtureHostGit,
   fixtureRuntimeCommand,
@@ -288,7 +289,7 @@ async function stopChild(child: ChildProcessByStdio<null, Readable, Readable>): 
 }
 
 describe("pinned native OpenCode filesystem service foundation", () => {
-  it.skipIf(BINARY === undefined && RESOURCE_ROOT === undefined)(
+  it.skipIf((BINARY === undefined && RESOURCE_ROOT === undefined) || !FIXTURE_HOST_HAS_BOUNDARY)(
     "retains native handshake and Read while kernel containment refuses an external symlink",
     async () => {
       expectNativeFixtureHost();

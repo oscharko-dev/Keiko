@@ -23,6 +23,13 @@ export function fixtureGitExecutable(): string {
   return git.path;
 }
 
+/**
+ * Whether the suite starts the runtime inside an operating system boundary. A case that proves what
+ * that boundary refuses runs only there, and is listed with its reason in
+ * `scripts/testing/windows-native-proof-summary.mjs`.
+ */
+export const FIXTURE_HOST_HAS_BOUNDARY = process.platform === "darwin";
+
 /** The hosts the native tool profile runs on: macOS, and Windows with OpenCode's own tools. */
 export function expectNativeFixtureHost(): void {
   expect(["darwin", "win32"]).toContain(process.platform);
