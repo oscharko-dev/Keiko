@@ -1122,10 +1122,11 @@ describe("this repository", () => {
 
   it("lets dev's verifier say who answers the Apple Silicon leg, for dev and its pull requests", () => {
     const job = parse(workflow).jobs["mac-proof"];
-    // Without it the condition on `tree-verified` would always read as not verified.
+    // Without it the condition on `proven-gates` would always read as nothing proven.
     expect(job.needs).toBe("verified-tree");
     expect(job.if).toBe(
-      "${{ needs.verified-tree.outputs.tree-verified != 'true' && " +
+      "${{ !contains(needs.verified-tree.outputs.proven-gates, ',portable-secure-read,') && " +
+        "!contains(needs.verified-tree.outputs.proven-gates, ',portable-secure-read/macos-arm64,') && " +
         "vars.KEIKO_MAC_PROOF != 'off' && ((github.event_name == 'push' && " +
         "github.ref == 'refs/heads/dev') || (github.event_name == 'pull_request' && " +
         "github.event.pull_request.state == 'open' && " +
@@ -1195,7 +1196,11 @@ describe("this repository", () => {
 
   it("runs nothing of the change where our Mac answers", () => {
     const rest = leg().steps.filter(
-      (step) => step.name !== require && !step.uses?.startsWith("actions/checkout@"),
+      (step) =>
+        // A leg `dev` reuses asks nothing: that step only says so.
+        step.if !== "env.PROVEN == 'true'" &&
+        step.name !== require &&
+        !step.uses?.startsWith("actions/checkout@"),
     );
     for (const step of rest) {
       expect(step.if).toMatch(/env\.OURS != 'true'|runner\.os == 'Windows'/u);

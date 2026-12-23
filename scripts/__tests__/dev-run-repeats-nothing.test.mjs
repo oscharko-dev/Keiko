@@ -50,12 +50,16 @@ const CHANGE_SCOPE = {
 const DEV_PUSH = { event_name: "push", ref: "refs/heads/dev", event: {}, base_ref: "" };
 
 function scopeOf(contexts) {
-  return expressionScope(contexts, {
-    success: () => true,
-    cancelled: () => false,
-    always: () => true,
-    failure: () => false,
-  });
+  // The repository variable that switches our Mac off is unset here, as it is by default.
+  return expressionScope(
+    { vars: {}, ...contexts },
+    {
+      success: () => true,
+      cancelled: () => false,
+      always: () => true,
+      failure: () => false,
+    },
+  );
 }
 
 function needsOf(verifiedTree) {
@@ -66,9 +70,13 @@ function needsOf(verifiedTree) {
   };
 }
 
+/** `Mac proof` measures nothing: it says who answers a leg that no run has proven yet. */
+const DECIDES = "mac-proof";
+
 /** The gates of ci.yml that may be reused, found by their condition, not by a list kept here. */
-const GATES = Object.entries(workflow.jobs).filter(([, job]) =>
-  String(job.if ?? "").includes("needs.verified-tree.outputs.proven-gates"),
+const GATES = Object.entries(workflow.jobs).filter(
+  ([id, job]) =>
+    id !== DECIDES && String(job.if ?? "").includes("needs.verified-tree.outputs.proven-gates"),
 );
 
 /** Every leg of `gates` that measures something, given what `Verified tree` published. */
@@ -352,6 +360,15 @@ describe("the dev run after a merge of a measured tree", () => {
         expect(starts, step.name ?? step.uses).toBe(false);
       }
     }
+  });
+
+  it.each([
+    ["was proven", "success", false],
+    ["got no machine", "cancelled", true],
+  ])("asks our Mac after a merge only when the Apple Silicon leg %s", async (_, end, asked) => {
+    const published = await verifiedTree(pullRequestRun({ [ARM64]: end }));
+    const scope = scopeOf({ github: DEV_PUSH, needs: needsOf(published) });
+    expect(evaluateCondition(workflow.jobs[DECIDES].if, scope)).toBe(asked);
   });
 
   it("measures nothing after a green pull-request run", async () => {

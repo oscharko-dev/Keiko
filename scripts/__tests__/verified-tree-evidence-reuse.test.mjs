@@ -603,7 +603,6 @@ describe("the aggregator still fails closed", () => {
     expect(job.env.OURS).toBe(
       "${{ matrix.platform_target == 'macos-arm64' && needs.mac-proof.outputs.ours == 'true' }}",
     );
-    );
     const demand = job.steps.find((step) => step.name === "Require the signed proof of our Mac");
     expect(demand.if).toBe("env.OURS == 'true'");
     expect(demand["continue-on-error"]).toBeUndefined();
