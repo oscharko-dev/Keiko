@@ -980,6 +980,8 @@ export interface OpenCodeNativePolicyInput {
    * outside the workspace and the plan directory is admitted.
    */
   readonly externalRoots?: readonly string[] | undefined;
+  /** The run has no shell: Windows while the sandbox helper runs. Every shell line is refused. */
+  readonly shellWithheld?: boolean | undefined;
   readonly request: OpenCodeNativePolicyRequest;
   readonly nowMs: number;
   /**
@@ -1175,6 +1177,7 @@ function admittedRootsOf(input: OpenCodeNativePolicyInput): AdmittedRoots {
     externalRoots: input.externalRoots ?? [],
     webSearch: input.webSearch === true,
     codeModeNestedEffectsDecided: input.codeModeNestedEffectsDecided === true,
+    shellWithheld: input.shellWithheld === true,
   };
 }
 
@@ -1204,6 +1207,7 @@ interface AdmittedRoots {
   /** The operator admitted a web search integration. */
   readonly webSearch?: boolean | undefined;
   readonly codeModeNestedEffectsDecided?: boolean | undefined;
+  readonly shellWithheld?: boolean | undefined;
 }
 
 function classifyCodeModeProgram(roots: AdmittedRoots): Classified {
@@ -1247,12 +1251,21 @@ function classifyNativeAction(
   const pathAction = classifyPathAction(request, roots);
   if (pathAction !== undefined) return pathAction;
   if (EGRESS_ACTIONS.has(permission)) return EGRESS;
-  if (permission === "shell")
-    return (
-      savedOutputWrite(resources, roots.toolOutputRoot) ??
-      classifyShell(resources, roots.workspaceRoot)
-    );
-  return EXECUTE;
+  return permission === "shell" ? classifyShellRequest(resources, roots) : EXECUTE;
+}
+
+const SHELL_WITHHELD = {
+  reason: "unsupported-action",
+  message:
+    "Keiko refused this action: this session has no shell on this computer. Run the project's checks with keiko_verification.",
+} as const;
+
+function classifyShellRequest(resources: readonly string[], roots: AdmittedRoots): Classified {
+  if (roots.shellWithheld === true) return SHELL_WITHHELD;
+  return (
+    savedOutputWrite(resources, roots.toolOutputRoot) ??
+    classifyShell(resources, roots.workspaceRoot)
+  );
 }
 
 /**

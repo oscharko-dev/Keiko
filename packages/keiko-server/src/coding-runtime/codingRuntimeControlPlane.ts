@@ -124,6 +124,7 @@ export interface CodingRuntimeHost {
   readonly toolBudgetExhausted?: ((runId: string) => boolean) | undefined;
   /** Whether the composed tool profile hands the model a shell tool (only `native` does). */
   readonly taskHasShellTool?: boolean | undefined;
+  readonly runShellWithheld?: ((runId: string) => boolean) | undefined;
   readonly runtimeCapabilityAuthenticator?:
     | {
         readonly authenticate: (
@@ -445,11 +446,12 @@ function hostRunFacts(
   runtimeHost: CodingRuntimeHost | undefined,
 ): Pick<
   Parameters<typeof createCodingRuntimeOrchestrator>[0],
-  "runEffort" | "taskHasShellTool" | "toolBudgetExhausted"
+  "runEffort" | "taskHasShellTool" | "runShellWithheld" | "toolBudgetExhausted"
 > {
   return {
     runEffort: runtimeHost?.runEffort?.read,
     taskHasShellTool: runtimeHost?.taskHasShellTool,
+    runShellWithheld: runtimeHost?.runShellWithheld,
     toolBudgetExhausted: runtimeHost?.toolBudgetExhausted,
   };
 }

@@ -1,4 +1,5 @@
 import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
+import { isolationWithholdsShell, type OpenCodeToolIsolation } from "./opencodeToolIsolation.js";
 import { CODING_JIRA_SERVER_NAME } from "./codingJiraPodBinding.js";
 import { CODING_GITHUB_SERVER_NAME } from "./codingGitHubPodMcp.js";
 import type {
@@ -267,6 +268,7 @@ import {
   type ToolBridgeApprovalRejection,
 } from "./opencodeV2ApprovalRequests.js";
 import { openCodeRuntimeVersionPin } from "./opencodeRuntimeVersions.js";
+import type { OpenCodeNativeContextProfile } from "./opencodeNativeContext.js";
 import {
   decideOpenCodeNativePolicy,
   openCodeNativeReadRefused,
@@ -759,6 +761,8 @@ export interface OpenCodeRuntimeCompositionInput {
    * `mcpServerRegistry.ts`); absent admits no MCP server.
    */
   readonly mcpServers?: ((correlationId: string) => readonly McpServerDefinition[]) | undefined;
+  /** A native run's isolation on Windows; set by the backend per run, never by task input. */
+  readonly toolIsolation?: OpenCodeToolIsolation | undefined;
   /** Direct-profile support is limited to Windows and the run's managed relay bindings. */
   readonly mappedMcp?: boolean | undefined;
   /**
@@ -1271,6 +1275,7 @@ function compositionToolBridgeDeps(
     activityLog: input.activityLog ?? processServerLogSink(),
     nativeWorktrees: input.nativeWorktrees,
     externalReadRoots: input.externalReadRoots,
+    shellWithheld: isolationWithholdsShell(input.toolIsolation),
     nativeWebSearch: input.nativeWebSearch,
     jiraWritePreflight: input.jiraWritePreflight,
     jiraWriteReview: input.jiraWriteReview,
@@ -2818,6 +2823,13 @@ function preparedFacts(
   };
 }
 
+function nativeContextProfileOf(
+  input: OpenCodeRuntimeCompositionInput,
+): OpenCodeNativeContextProfile {
+  if (input.toolProfile !== "native") return "mapped";
+  return isolationWithholdsShell(input.toolIsolation) ? "native-without-shell" : "native";
+}
+
 /** The launch environment: the profile's, the run's sanitized build settings and the inherited names. */
 function preparedRunEnvironment(
   input: OpenCodeRuntimeCompositionInput,
@@ -2887,6 +2899,7 @@ function runLaunchProfile(
     contextGeometry: input.contextGeometry,
     toolProfile: input.toolProfile,
     windowsShell: windowsShellBinding(input) !== undefined,
+    toolIsolation: input.toolIsolation,
     mode: request.env.KEIKO_CODING_MODE,
     ...(configured.documents === undefined ? {} : { formatterDocuments: configured.documents }),
     ...(configured.agentModels === undefined ? {} : { agentModels: configured.agentModels }),
@@ -2926,7 +2939,12 @@ function materializeRunConfiguration(
   materialize(
     runRoot,
     config,
-    createGeneratedOpenCodeV2Plugins(input.toolProfile, input.mappedMcp, bindShell !== undefined),
+    createGeneratedOpenCodeV2Plugins(
+      input.toolProfile,
+      input.mappedMcp,
+      bindShell !== undefined,
+      input.toolIsolation,
+    ),
   );
 }
 
@@ -3938,7 +3956,7 @@ function readinessV2Ports(
       version: run.verification.summary.upstreamVersion,
     },
     configDigest: run.configDigest,
-    nativeContextProfile: input.toolProfile === "native" ? "native" : "mapped",
+    nativeContextProfile: nativeContextProfileOf(input),
     verifyTargetAttestation: (): Promise<boolean> => Promise.resolve(true),
     materialize: (): Promise<boolean> => Promise.resolve(configMaterialized(run.runRoot)),
     startupLine: (): Promise<string> => {
@@ -4928,6 +4946,8 @@ const CLOSE_ABORT = "tool-bridge-close";
 // The execution collaborators travel the whole bridge chain (listener → handler → executor) as
 // one unit; bundling them keeps every signature within the parameter budget (typescript:S107).
 interface ToolBridgeExecutionDeps {
+  /** A sandboxed native run has no shell: the policy refuses every shell line. */
+  readonly shellWithheld: boolean;
   readonly mappedPlan: () => boolean;
   readonly mcpMutations?: NativeMcpMutationJournal | undefined;
   readonly mcpRecovery: (runId: string) => Promise<void>;
@@ -5552,6 +5572,7 @@ function nativePolicyInput(
     nowMs,
     ...(run.mcp === undefined ? {} : { mcp: run.mcp }),
     ...(deps.externalReadRoots === undefined ? {} : { externalRoots: deps.externalReadRoots }),
+    shellWithheld: deps.shellWithheld,
     webSearch: deps.nativeWebSearch?.admitted === true,
     codeModeNestedEffectsDecided:
       openCodeRuntimeVersionPin(run.verification.summary.upstreamVersion)?.decidesNestedEffects ===

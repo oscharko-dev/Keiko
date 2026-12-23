@@ -1,3 +1,5 @@
+import { isolationWithholdsShell, type OpenCodeToolIsolation } from "./opencodeToolIsolation.js";
+
 /**
  * The closed vocabulary of what a native run does with the producer's built-in formatters (#3897,
  * parity row C07). `enabled` is the only value that lets a formatter run; every other value is a
@@ -8,6 +10,7 @@ export const OPENCODE_NATIVE_FORMATTER_DISPOSITIONS = [
   "disabled-ask-mode",
   "disabled-supervised-mode",
   "disabled-unknown-mode",
+  "disabled-sandbox-run",
 ] as const;
 
 export type OpenCodeNativeFormatterDisposition =
@@ -33,7 +36,10 @@ export type OpenCodeNativeFormatterDisposition =
  */
 export function openCodeNativeFormatterDisposition(
   mode: string | undefined,
+  isolation?: OpenCodeToolIsolation,
 ): OpenCodeNativeFormatterDisposition {
+  // A formatter is a program the producer starts itself: withheld wherever the shell is.
+  if (isolationWithholdsShell(isolation)) return "disabled-sandbox-run";
   switch (mode) {
     case "autonomous-delivery":
       return "enabled";

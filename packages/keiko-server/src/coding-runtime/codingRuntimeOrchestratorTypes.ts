@@ -261,6 +261,8 @@ export interface CodingRuntimeOrchestratorDeps {
    * the continuation keeps its shell form, as before.
    */
   readonly taskHasShellTool?: boolean | undefined;
+  /** A sandboxed native run has no shell although its profile offers one. */
+  readonly runShellWithheld?: ((runId: string) => boolean) | undefined;
   /** Whether the run's tool-call or patch budget is used up (#4491); absent reads as not. */
   readonly toolBudgetExhausted?: ((runId: string) => boolean) | undefined;
   readonly safeActivityProjection?: CodingSafeActivityProjection | undefined;

@@ -1,3 +1,4 @@
+import { isolationWithholdsShell, type OpenCodeToolIsolation } from "./opencodeToolIsolation.js";
 import { projectedWorkspace } from "./runtimeIdentifiers.js";
 import {
   checkoutReservation,
@@ -234,6 +235,8 @@ export interface ProductionRuntimeBackendInput {
   readonly canSpawnRuntime?: CodingRuntimeManagerDeps["canSpawnRuntime"];
   readonly resolveWorkspaceRootAccess: () => WorkspaceRootAccess | undefined;
   readonly contextUsage?: CodingRuntimeContextUsageRegistry | undefined;
+  /** This run's isolation on Windows, as the tool facade got it. */
+  readonly toolIsolation?: OpenCodeToolIsolation | undefined;
 }
 
 export interface QualifiedProductionRuntimeRun {
@@ -261,6 +264,11 @@ export interface ProductionRuntimeBackendResolver {
   readonly portableTarget?: UpdatePortableTarget | undefined;
   /** A direct Windows backend equipped to bind OpenCode's shell at launch. */
   readonly windowsMappedShell?: boolean | undefined;
+  /**
+   * A native run's isolation on Windows, chosen per project (`opencodeToolIsolation.ts`). Read once
+   * per run; the tool facade and the backend get the same value.
+   */
+  readonly runIsolation?: (workspaceRoot: string) => OpenCodeToolIsolation | undefined;
   /** The same configured MCP selection policy this backend enforces at start. */
   readonly configuredMcpSelection?: CodingWorkbenchRuntimeReadiness["configuredMcpSelection"];
   readonly createRun: (input: ProductionRuntimeBackendInput) => QualifiedProductionRuntimeRun;
@@ -379,6 +387,8 @@ interface RunComposition {
   // #3873: each run's model calls and governed tool calls, counted where this composition sees
   // them, for the effort roll-up on the run's settlement line.
   readonly runEffort: CodingRuntimeRunEffortRegistry;
+  /** Each run's isolation where one was chosen, by run id. */
+  readonly isolations: Map<string, OpenCodeToolIsolation>;
 }
 
 /** Wraps the manager's approval issuance with the #2387 research grant minting hook. */
@@ -455,6 +465,7 @@ function sharedRunComposition(input: ProductionCodingRuntimeResolverInput): RunC
     editOutcomes: { current: undefined },
     contextUsage: createCodingRuntimeContextUsageRegistry(),
     runEffort: createCodingRuntimeRunEffortRegistry({ nowMs: () => runtimeNow(input).getTime() }),
+    isolations: new Map(),
   };
 }
 
@@ -653,14 +664,23 @@ function hasWindowsMappedShell(backend: ProductionRuntimeBackendResolver): boole
 function runBoundFacts(
   authorities: RuntimeRunAuthorities,
   input: ProductionCodingRuntimeResolverInput,
-  { runEffort, toolProfile }: Pick<RunComposition, "runEffort" | "toolProfile">,
+  {
+    runEffort,
+    toolProfile,
+    isolations,
+  }: Pick<RunComposition, "runEffort" | "toolProfile" | "isolations">,
 ): Pick<
   QualifiedProductionCodingRuntime,
-  "runEffort" | "envelopeDurationExhausted" | "taskHasShellTool" | "toolBudgetExhausted"
+  | "runEffort"
+  | "envelopeDurationExhausted"
+  | "taskHasShellTool"
+  | "runShellWithheld"
+  | "toolBudgetExhausted"
 > {
   return {
     runEffort: { read: runEffort.read },
     taskHasShellTool: toolProfile === "native" || hasWindowsMappedShell(input.backend),
+    runShellWithheld: (runId) => isolationWithholdsShell(isolations.get(runId)),
     envelopeDurationExhausted: (runId) =>
       authorities.known(runId)?.envelopeDurationExhausted(runId, runtimeNow(input).getTime()) ===
       true,
@@ -1194,6 +1214,7 @@ interface RunToolSurface {
    * of the catalog's static declarations alone (#3413-AC1/#3414-AC4/AC9).
    */
   readonly unavailableOptionalTools: () => ReadonlySet<OpenCodeOptionalToolName>;
+  readonly toolIsolation: OpenCodeToolIsolation | undefined;
 }
 
 function codeTaskDeliveryPolicyAllows(
@@ -1420,6 +1441,9 @@ interface RunToolSurfaceInput {
   readonly onRuntimeEvent: (event: CodingWorkbenchRuntimeEvent) => void;
   readonly signal: AbortSignal;
   readonly notifyVerifiedHeadAdvanced: (runId: string) => void;
+  readonly isolations: Map<string, OpenCodeToolIsolation>;
+  /** This run's isolation, read once when its tool surface is composed. */
+  readonly toolIsolation?: OpenCodeToolIsolation | undefined;
 }
 
 // Reuses the SAME fields `managedResearchOptions`/`createManagedToolFacade` already source for the
@@ -1466,6 +1490,7 @@ function composeRunToolPorts(
   });
   const toolFacade = createManagedToolFacade({
     toolProfile: args.toolProfile,
+    toolIsolation: args.toolIsolation,
     input,
     request,
     context,
@@ -1503,8 +1528,11 @@ function createRunToolSurface(args: RunToolSurfaceInput): RunToolSurface {
     args.notifyVerifiedHeadAdvanced,
   );
   const prepared = prepareRunToolContext(args, invocationRegistry);
-  const ports = composeRunToolPorts(args, services, invocationRegistry, prepared);
+  const toolIsolation = readRunIsolation(args);
+  const run = { ...args, toolIsolation };
+  const ports = composeRunToolPorts(run, services, invocationRegistry, prepared);
   return {
+    toolIsolation,
     invocationRegistry,
     ciRepairBudget: services.ciRepairBudget,
     leases: prepared.leases,
@@ -1515,6 +1543,15 @@ function createRunToolSurface(args: RunToolSurfaceInput): RunToolSurface {
     unavailableOptionalTools: () =>
       unavailableOptionalToolsFor(minted, ports.researchOptions, skillCatalog, ports.childModel),
   };
+}
+
+/** The one read of a run's isolation; kept by run id for what is asked about the run later. */
+function readRunIsolation(
+  args: Pick<RunToolSurfaceInput, "input" | "context" | "request" | "isolations">,
+): OpenCodeToolIsolation | undefined {
+  const isolation = args.input.backend.runIsolation?.(args.context.workspaceRoot);
+  if (isolation !== undefined) args.isolations.set(args.request.runId, isolation);
+  return isolation;
 }
 
 function createRunRecord(args: Omit<RunToolSurfaceInput, "signal">): ResolverRunRecord {
@@ -1768,6 +1805,7 @@ interface CreateBackendRunInput {
   readonly onRuntimeEvent: (event: CodingWorkbenchRuntimeEvent) => void;
   readonly resolveWorkspaceRootAccess: () => WorkspaceRootAccess | undefined;
   readonly contextUsage: CodingRuntimeContextUsageRegistry;
+  readonly toolIsolation?: OpenCodeToolIsolation | undefined;
 }
 
 function verificationPreviewFor(
@@ -1785,6 +1823,22 @@ function verificationPreviewFor(
   };
 }
 
+function runAuthorityLifecycle(
+  input: ProductionCodingRuntimeResolverInput,
+  request: ProductionRuntimeBackendInput["request"],
+  run: Pick<
+    Parameters<typeof authorityLifecycle>[0],
+    "authority" | "controller" | "invocations" | "leases" | "research"
+  >,
+): ProductionRuntimeBackendInput["authorityLifecycle"] {
+  return authorityLifecycle({
+    ...run,
+    now: () => runtimeNow(input),
+    scriptTrust: input.workspaceScriptTrust,
+    parentCorrelationId: request.correlationId,
+  });
+}
+
 function createBackendRun({
   input,
   request,
@@ -1800,23 +1854,22 @@ function createBackendRun({
   onRuntimeEvent,
   resolveWorkspaceRootAccess,
   contextUsage,
+  toolIsolation,
 }: CreateBackendRunInput): QualifiedProductionRuntimeRun {
   const backend = input.backend.createRun({
+    toolIsolation,
     request,
     context,
     minted,
     toolFacade,
     codingToolApprovals,
     ...verificationPreviewFor(input, context),
-    authorityLifecycle: authorityLifecycle({
+    authorityLifecycle: runAuthorityLifecycle(input, request, {
       authority,
       controller,
       invocations: invocationRegistry,
       leases,
       research,
-      now: () => runtimeNow(input),
-      scriptTrust: input.workspaceScriptTrust,
-      parentCorrelationId: request.correlationId,
     }),
     onRuntimeEvent,
     canSpawnRuntime: pendingSpawnGuard({
@@ -1959,6 +2012,7 @@ interface ManagedToolFacadeInput {
   readonly onToolSettled?: ProductionManagedWorktreeToolInput["onToolSettled"];
   readonly resolveWorkspaceRootAccess: () => WorkspaceRootAccess | undefined;
   readonly childModel: ResolvedChildModelInput;
+  readonly toolIsolation?: OpenCodeToolIsolation | undefined;
 }
 
 function runtimeGitFacadeOptions({
@@ -2023,6 +2077,12 @@ function runWorkspaceReadPort(
   };
 }
 
+function toolProfileOptions(
+  options: Pick<ManagedToolFacadeInput, "toolProfile" | "toolIsolation">,
+): Pick<ManagedToolFacadeInput, "toolProfile" | "toolIsolation"> {
+  return { toolProfile: options.toolProfile, toolIsolation: options.toolIsolation };
+}
+
 function createManagedToolFacade(options: ManagedToolFacadeInput): CodingToolFacade {
   const {
     input,
@@ -2039,7 +2099,7 @@ function createManagedToolFacade(options: ManagedToolFacadeInput): CodingToolFac
     childModel,
   } = options;
   return createProductionManagedWorktreeToolFacade({
-    toolProfile: options.toolProfile,
+    ...toolProfileOptions(options),
     authority,
     ...(options.ciRepairBudget === undefined ? {} : { ciRepairBudget: options.ciRepairBudget }),
     authorityRef: minted.authorityRef,

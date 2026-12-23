@@ -5030,6 +5030,10 @@ export class CodingRuntimeOrchestrator {
     return revision === undefined || target === undefined ? undefined : { revision, target };
   }
 
+  private hasShellTool(runId: string): boolean | undefined {
+    return this.deps.runShellWithheld?.(runId) === true ? false : this.deps.taskHasShellTool;
+  }
+
   // The one continuation task, naming the failed check; a refused or thrown dispatch is logged and
   // leaves the run to settle with its gap.
   private async dispatchVerificationContinuation(
@@ -5043,7 +5047,7 @@ export class CodingRuntimeOrchestrator {
         runId: live.runId,
         requestId: `verification-continuation-${String(attempt)}`,
         expectedRevision: live.revision,
-        taskIntent: verificationContinuationIntent(failure, this.deps.taskHasShellTool),
+        taskIntent: verificationContinuationIntent(failure, this.hasShellTool(live.runId)),
         origin: "verification-continuation",
       });
     } catch (error) {

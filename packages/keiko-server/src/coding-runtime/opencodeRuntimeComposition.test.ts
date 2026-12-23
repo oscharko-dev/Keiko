@@ -823,6 +823,7 @@ type FixtureSafeActivity = NonNullable<
 type ReadinessChallengePhase = "before-prompt" | "prompt-pending" | "aborted";
 
 interface StartBridgeControl {
+  readonly toolIsolation?: "sandbox" | "standalone";
   readonly bindWindowsShell?: ((runId: string) => void) | undefined;
   readonly portableTarget?: "windows-x64";
   readonly runId?: string;
@@ -1957,6 +1958,7 @@ async function startBridgeFixture(
     return Promise.resolve(new Response("", { status: 404 }));
   }) as unknown as typeof globalThis.fetch;
   const runtime = (await compositionModule()).createOpenCodeRuntimeComposition({
+    toolIsolation: control?.toolIsolation,
     get toolProfile(): "direct" | "code-mode" | "native" | undefined {
       return control?.readToolProfile?.();
     },
@@ -5677,6 +5679,52 @@ describe("native policy asks on the tool bridge (#3897 review)", () => {
 
   // A search or listing returns files no permission question named: the plugin asks which of them
   // a `read` of the run would refuse.
+  // One fact per run: a sandboxed native run has no shell, in its config, policy and formatter.
+  it.each(["sandbox", "standalone"] as const)(
+    "gives a %s native run the shell its isolation allows",
+    async (toolIsolation) => {
+      const fixture = await startBridgeFixture(facadeWith(admitWith(CHARGED)), undefined, {
+        mode: "autonomous-delivery",
+        readToolProfile: () => "native",
+        toolIsolation,
+      });
+      try {
+        const config = join(
+          fixture.stateBaseRoot,
+          FIXTURE_RUN_ID,
+          "config",
+          "opencode",
+          "opencode.json",
+        );
+        const { permissions, formatter } = JSON.parse(readFileSync(config, "utf8")) as {
+          permissions: readonly { action: string; effect: string }[];
+          formatter: unknown;
+        };
+        const sandboxed = toolIsolation === "sandbox";
+        expect(permissions.some(({ action }) => action === "shell")).toBe(sandboxed);
+        expect(formatter === false).toBe(sandboxed);
+        const response = await fixture.runtime.toolBridge.handle({
+          method: "POST",
+          headers: new Headers(authorized),
+          body: JSON.stringify({
+            action: "native-policy",
+            runId: FIXTURE_RUN_ID,
+            sessionID: "ses_tool",
+            permission: "shell",
+            configured: "ask",
+            resources: ["npm test"],
+            source: { type: "tool", messageID: "msg_assistant", id: "call_shell" },
+          }),
+        });
+        expect(JSON.parse(response.body)).toMatchObject({
+          effect: sandboxed ? "deny" : "allow",
+        });
+      } finally {
+        await fixture.stop();
+      }
+    },
+  );
+
   it("says which returned paths a read of the run would refuse, and records the count", async () => {
     const activityLog = createBufferedServerLogSink();
     const fixture = await startBridgeFixture(facadeWith(admitWith(CHARGED)), undefined, {

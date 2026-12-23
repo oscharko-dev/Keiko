@@ -14649,6 +14649,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "disabled-ask-mode",
           "disabled-supervised-mode",
           "disabled-unknown-mode",
+          "disabled-sandbox-run",
         ],
       },
       launchMode: {
