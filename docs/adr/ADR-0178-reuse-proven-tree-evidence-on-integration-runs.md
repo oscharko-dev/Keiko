@@ -294,8 +294,9 @@ job:
   read in pages of 30: a page of 100 jobs took ten seconds, GitHub's own limit, and failed at times.
 - An unproven job or leg runs on `dev`. A proven leg of the secure-read matrix starts on a Linux
   runner and ends at once, so it waits for no scarce machine. While the macOS arm64 leg is unproven,
-  the job `Mac proof` asks for a signed proof of our Mac for the tree of the `dev` commit; where one
-  can count, the leg demands it, and otherwise it runs on a hosted Mac (`docs/qa/local-ci.md`).
+  and unless the Mac proof is switched off, the job `Mac proof` asks whether a signed proof of our Mac
+  can count for the `dev` commit; where it can, the leg demands it, and otherwise it runs on a hosted
+  Mac (`docs/qa/local-ci.md`).
 - A coverage shard is reused only when its job succeeded, its file is still there, and the run
   measured the full test plan. `coverage-sonar` merges the proving run's files with the ones measured
   here. A scoped run keeps its own rule (D1, #4900); if that rule fails, all suites run.
