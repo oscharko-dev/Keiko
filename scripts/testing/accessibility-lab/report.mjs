@@ -10,20 +10,28 @@ export const LAB_VERSION = 1;
 export const EXIT = Object.freeze({ clean: 0, findings: 1, benchFailed: 2 });
 
 /** Why the run does not count, or undefined. Pure; every reason is named. */
-export function benchFailures({ control, coverage, errors, raw }) {
+function controlFailures(control, raw) {
+  if (raw.control === undefined) return ["the negative control produced no result"];
+  if (control.passed) return [];
   const reasons = [];
-  if (raw.control === undefined) reasons.push("the negative control produced no result");
-  else if (!control.passed) {
-    if (control.missed.length > 0)
-      reasons.push(`the negative control missed: ${control.missed.join(", ")}`);
-    if (control.falseFindings.length > 0)
-      reasons.push(`the clean control page has findings: ${control.falseFindings.join(", ")}`);
-  }
+  if (control.missed.length > 0)
+    reasons.push(`the negative control missed: ${control.missed.join(", ")}`);
+  if (control.falseFindings.length > 0)
+    reasons.push(`the clean control page has findings: ${control.falseFindings.join(", ")}`);
+  return reasons;
+}
+
+export function benchFailures({ control, coverage, errors, raw, playwrightExit }) {
+  const reasons = controlFailures(control, raw);
   if (raw.keiko === undefined) reasons.push("the Keiko measurement produced no result");
   if (coverage !== undefined && coverage.missing.length > 0) {
     reasons.push(`discovery missed contract surfaces: ${coverage.missing.join(", ")}`);
   }
   if (errors.length > 0) reasons.push(`${String(errors.length)} measurement or replay errors`);
+  // Playwright failing for a reason none of the above names (a crash, a spec error) still counts.
+  if (reasons.length === 0 && playwrightExit !== undefined && playwrightExit !== 0) {
+    reasons.push(`Playwright exited with code ${String(playwrightExit)}`);
+  }
   return reasons;
 }
 
@@ -62,6 +70,7 @@ function keikoParts(raw) {
     skipped: keiko.skipped ?? [],
     observations: keiko.observations ?? [],
     errors: keiko.errors ?? [],
+    blocked: keiko.blocked ?? { external: 0, destructive: [] },
   };
 }
 
@@ -71,7 +80,13 @@ export function buildResult({ raw, meta, plan, conditions, paths }) {
   const control = raw.control?.verdict ?? NO_CONTROL;
   const errors = [...(raw.control?.errors ?? []), ...keiko.errors];
   const merged = mergeObservations(keiko.observations);
-  const failures = benchFailures({ control, coverage: keiko.coverage, errors, raw });
+  const failures = benchFailures({
+    control,
+    coverage: keiko.coverage,
+    errors,
+    raw,
+    playwrightExit: meta.playwrightExit,
+  });
   return {
     bench: BENCH,
     labVersion: LAB_VERSION,
@@ -86,6 +101,7 @@ export function buildResult({ raw, meta, plan, conditions, paths }) {
     skipped: keiko.skipped.map((entry) => ({ ...entry, control: safeText(entry.control, paths) })),
     errors: errors.map((entry) => ({ ...entry, message: safeText(entry.message, paths) })),
     failures,
+    blocked: keiko.blocked,
     counts: {
       surfaces: keiko.surfaces.length,
       findings: merged.findings.length,
@@ -105,17 +121,22 @@ function surfaceName(result, key) {
   return result.surfaces.find((surface) => surface.key === key)?.name ?? key;
 }
 
+/** One status line; a partial run (`--quick`) says so instead of claiming completeness. */
+export function statusLine(result) {
+  if (result.exitCode === EXIT.benchFailed) {
+    return "**The run does not count**: the bench itself failed.";
+  }
+  const found = result.exitCode === EXIT.findings ? "with findings" : "no findings";
+  return result.complete
+    ? `Complete, ${found}.`
+    : `**Partial run** (mode \`${result.mode}\` measures a subset of the conditions), ${found} in what it measured.`;
+}
+
 function header(result) {
-  const status =
-    result.exitCode === EXIT.benchFailed
-      ? "**The run does not count**: the bench itself failed."
-      : result.exitCode === EXIT.findings
-        ? "Complete, with findings."
-        : "Complete, no findings.";
   return [
     "# Accessibility lab report",
     "",
-    `${result.complete ? "" : "**Not a complete run.** "}${status}`,
+    statusLine(result),
     "",
     `Keiko ${result.keikoVersion} at ${result.commit}, lab version ${String(result.labVersion)}, mode \`${result.mode}\`, run \`${result.runId}\`, ${String(Math.round(result.durationMs / 60_000))} min.`,
     "",
@@ -261,6 +282,21 @@ function limitsSection() {
   ];
 }
 
+/** Requests the bench stopped: none should reach beyond loopback, none may delete. */
+function blockedSection(result) {
+  const { external, destructive } = result.blocked;
+  if (external === 0 && destructive.length === 0) return [];
+  return [
+    "## Requests the bench stopped",
+    "",
+    `- ${String(external)} requests beyond loopback`,
+    ...destructive.map(
+      (entry) => `- ${entry.method} ${escapeCell(entry.path)}: ${String(entry.count)} times`,
+    ),
+    "",
+  ];
+}
+
 function errorSection(result) {
   if (result.errors.length === 0) return [];
   return [
@@ -284,11 +320,12 @@ export function renderReport(result) {
     ...findingSection(result),
     ...reviewSection(result),
     ...limitsSection(),
+    ...blockedSection(result),
     ...errorSection(result),
   ].join("\n");
 }
 
-/** A criterion's display text, for the console summary. */
+/** A criterion's display text: its number and title, or the bare id when the bench has no title. */
 export function criterionText(id) {
   const entry = CRITERIA[id];
   return entry === undefined ? id : `${id} ${entry.title} (${entry.level})`;

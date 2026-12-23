@@ -88,6 +88,20 @@
           transform: translateX(0);
         }
       }
+      .panel {
+        position: fixed;
+        left: 16px;
+        bottom: 16px;
+        padding: 12px;
+        background: #fff;
+        border: 2px solid #111;
+        z-index: 15;
+      }
+      .planted-panel-ring:focus,
+      .planted-panel-ring:focus-visible {
+        outline: none;
+        box-shadow: none;
+      }
       .modal {
         position: fixed;
         inset: 120px auto auto 120px;
@@ -109,6 +123,7 @@
       <span class="planted-pointer" onclick="this.textContent = 'clicked'">Pointer only</span>
       <button type="button" class="planted-ring">No focus indicator</button>
       <button type="button" class="planted-opener">Open broken dialog</button>
+      <p><button type="button" class="planted-panel-opener">Open panel</button></p>
       <div>
         <button type="button" class="tiny planted-target-a" aria-label="Tiny one"></button
         ><button type="button" class="tiny planted-target-b" aria-label="Tiny two"></button>
@@ -131,6 +146,17 @@
         const buttons = [...trap.querySelectorAll("button")];
         const next = buttons[(buttons.indexOf(document.activeElement) + 1) % buttons.length];
         next.focus();
+      });
+      // A non-modal panel that does not take focus: the first Tab leaves it, so only a walk that
+      // starts at its first control sees that this control shows no focus.
+      document.querySelector(".planted-panel-opener").addEventListener("click", () => {
+        const panel = document.createElement("div");
+        panel.className = "panel";
+        panel.setAttribute("role", "dialog");
+        panel.setAttribute("aria-label", "Panel");
+        panel.innerHTML =
+          '<p>Panel</p><button type="button" class="planted-panel-ring">Panel action</button>';
+        document.body.append(panel);
       });
       document.querySelector(".planted-opener").addEventListener("click", () => {
         const modal = document.createElement("div");

@@ -38,14 +38,15 @@ Output goes to `.keiko-lab/accessibility/<run>/` (ignored by git):
 | `control/`            | The negative control's screenshots                                                      |
 | `raw/`, `playwright/` | What the two specs wrote, and Playwright's own output                                   |
 
-Exit codes: **0** complete, no findings; **1** complete, with findings; **2** the run does not count
+Exit codes: **0** no findings; **1** findings; **2** the run does not count
 (the server did not start, the negative control missed a planted defect or found one on the clean
 page, discovery missed a contract surface, a surface could not be replayed, a measurement failed, or
-`--compare` found different findings).
+`--compare` found different findings, or Playwright failed for another reason). A `--quick` run
+exits 0 or 1 like a full one, but its report says "Partial run": it measures a subset.
 
 ## What it does
 
-1. **Negative control first.** Two local pages, `fixtures/negative-control.html` with 13 planted
+1. **Negative control first.** Two local pages, `fixtures/negative-control.html` with 14 planted
    defects and its clean twin `fixtures/clean.html`, go through the very same measurements. Each
    planted defect must be found, the clean page must have none. Otherwise the Keiko measurement is
    skipped and the run exits 2.
@@ -59,15 +60,19 @@ page, discovery missed a contract surface, a surface could not be replayed, a me
    in "…", unselected tabs, the fixture items' entries and context menus. Up to three levels deep.
    It never presses a confirm, submit or send control and skips destructive, global or starting
    actions by name (English and German). Two documented exceptions: a dialog's "Open …" button (it
-   opens the window the dialog prepares), and a destructive menu entry that ends in "…" (it only opens
-   its confirmation, which is measured and closed with Escape, **never confirmed**). Every skipped
-   control is listed in the report with its reason.
+   opens the window the dialog prepares), and a destructive control or menu entry that ends in "…" (it only
+   opens its confirmation, which is measured and closed with Escape, **never confirmed**). Every
+   skipped control is listed in the report with its reason, also one a probe could not press or
+   cannot find again for replay. Every browser context of the bench aborts requests beyond loopback
+   and every delete request (`DELETE`, or another write to a `…/delete`, `…/remove` or `…/trash`
+   path); the report lists what it stopped, and a fixture file missing after the run makes it exit 2.
 4. **Coverage minimum.** The surfaces found are compared with `A11Y_SURFACES`, the axe smoke contract.
    A contract surface discovery did not reach makes the run exit 2. The startup update notice cannot
    be reached by pressing controls; the bench routes the update preflight to "update available", as
    the smoke does, and measures the notice as its own surface.
 5. **Measurement.** Every surface is opened anew by replaying its path, in each session of the plan
-   below, and measured. A surface that does not come up the same way is a bench error.
+   below, and measured. A surface that does not come up the same way (another kind, another window
+   type) is a bench error.
 6. **Report.** Observations merge into findings by a key over measurement, criterion, rule and a
    language-neutral signature of the element (role, stable classes, anchor attributes). The same
    defect in two windows is one finding with two places.
@@ -110,7 +115,7 @@ cited in the Official Journal of the EU, V3.2.1 (WCAG 2.1) stays the cited versi
 | focus-order    | 2.4.3     | 9.2.4.3  | positive tabindex; Tab leaving an open modal; Shift+Tab not retracing (review)                                                      |
 | focus-visible  | 2.4.7     | 9.2.4.7  | at 100 %, pixels of the focused control and 6 px around it compared with the same control unfocused (animations off, caret hidden)  |
 | focus-obscured | 2.4.11    | 9.2.4.11 | every sample point of the focused control covered by other content                                                                  |
-| focus-return   | 2.4.3     | 9.2.4.3  | dialog opened with Enter, closed with Escape: focus on the page body is a finding                                                   |
+| focus-return   | 2.4.3     | 9.2.4.3  | dialog opened with Enter, closed with Escape: focus still on the page body 1.5 s later is a finding                                 |
 | resize-text    | 1.4.4     | 9.1.4.4  | at 200 %, controls reachable at 100 % that cannot be scrolled into view or are covered at their centre                              |
 | reflow         | 1.4.10    | 9.1.4.10 | at 400 %, the same, plus horizontal scrolling of the page or of the surface (2-D content is review)                                 |
 | target-size    | 2.5.8     | 9.2.5.8  | targets under 24 × 24 CSS pixels whose 24 pixel circle meets another target; links inline in text and unstyled native inputs exempt |
@@ -150,6 +155,12 @@ the finding keys of two runs and exits 2 when they differ; review items and plac
 - A control lost at 200 or 400 % counts only when it was reachable at 100 %: a skip link parked off
   screen is no zoom defect. A control that exists only at a zoom level is not checked for loss.
 - The bench measures chromium only.
+- Screenshots show the page as drawn, including the throwaway fixture folder's path where Keiko
+  displays it; the JSON and Markdown report redact paths, the images cannot. Look at an image before
+  you share it.
+- The pixel and cover checks need content that paints: a transparent layer above a control hides
+  nothing, and a control clipped to one pixel (the visually-hidden pattern) is a review item, because
+  its label or another stand-in may show the focus.
 - `scripts/testing/**` is outside the Sonar scope (`sonar.exclusions`), so Sonar reports no new-code
   coverage for the lab; its logic is unit-tested in `scripts/__tests__/accessibility-lab-*.test.mjs`.
 - The Workbench frame changed during development: before a measurement is used for a decision, run

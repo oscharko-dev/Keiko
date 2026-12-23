@@ -34,6 +34,8 @@ async function outlinedScreenshot(page, rect) {
         width: `${String(Math.max(box.width, 4) + 6)}px`,
         height: `${String(Math.max(box.height, 4) + 6)}px`,
         outline: "3px solid #ff00ff",
+        // Forced colours would turn the marker into a system colour; it stays magenta.
+        forcedColorAdjust: "none",
         zIndex: "2147483647",
         pointerEvents: "none",
       });

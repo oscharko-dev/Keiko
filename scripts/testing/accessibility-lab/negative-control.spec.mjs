@@ -5,7 +5,7 @@ import { expect, test } from "@playwright/test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { runPlanOver } from "./bench-run.mjs";
-import { readLabEnv } from "./lab-env.mjs";
+import { privatePaths, readLabEnv } from "./lab-env.mjs";
 import {
   CONTROL_PLAN,
   controlOpener,
@@ -17,7 +17,7 @@ import { Recorder } from "./recorder.mjs";
 const lab = readLabEnv(process.env);
 
 test("negative control: every planted defect found, the clean page clean", async ({ browser }) => {
-  const recorder = new Recorder(join(lab.outDir, "control"), [lab.fixtureDir, lab.stateDir]);
+  const recorder = new Recorder(join(lab.outDir, "control"), privatePaths(lab));
   const errors = [];
   const targets = controlSurfaces().map((surface) => ({
     surface,

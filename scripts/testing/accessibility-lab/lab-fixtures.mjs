@@ -3,7 +3,7 @@
 // an answered turn from the local model mock. The project, the model activation and the chat go
 // through the HTTP API the interface uses; the turn is sent through the chat window itself.
 import { execFileSync } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { URLSearchParams } from "node:url";
 import { CHAT_MODEL_ID } from "./lab-env.mjs";
@@ -13,12 +13,20 @@ export const FIXTURE_PROJECT_NAME = "Lab project";
 export const FIXTURE_CHAT_TITLE = "Lab chat";
 const MUTATION_HEADERS = { "X-Keiko-CSRF": "1" };
 
+/** The fixture file the delete confirmation is opened on; it must still exist after the run. */
+export function fixtureIntact(fixtureDir) {
+  return existsSync(join(fixtureDir, "project", "README.md"));
+}
+
 /** A small Git repository with one committed and then modified file. */
 export function createProjectFixture(fixtureDir) {
   const root = join(fixtureDir, "project");
   mkdirSync(join(root, "src"), { recursive: true });
   writeFileSync(join(root, "README.md"), "# Accessibility lab fixture\n", "utf8");
   writeFileSync(join(root, "src", "app.ts"), "export const fixtureValue = 1;\n", "utf8");
+  // An empty file, not the null device: Git for Windows cannot read "\\.\nul" as a configuration.
+  const emptyConfig = join(fixtureDir, "empty.gitconfig");
+  writeFileSync(emptyConfig, "", "utf8");
   const git = (args) =>
     execFileSync(
       "git",
@@ -35,7 +43,13 @@ export function createProjectFixture(fixtureDir) {
         cwd: root,
         windowsHide: true,
         stdio: "ignore",
-        env: { ...process.env, LC_ALL: "C", GIT_CONFIG_NOSYSTEM: "1" },
+        // Neither the system nor the person's global Git configuration (hooks, templates) applies.
+        env: {
+          ...process.env,
+          LC_ALL: "C",
+          GIT_CONFIG_NOSYSTEM: "1",
+          GIT_CONFIG_GLOBAL: emptyConfig,
+        },
       },
     );
   git(["init", "--initial-branch=main"]);

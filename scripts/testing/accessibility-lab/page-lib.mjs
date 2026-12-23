@@ -4,7 +4,7 @@
 // DevTools protocol (no inline script tag, so Keiko's content security policy stays on). Every probe
 // then calls `window.__a11yLab`. Nothing here returns content beyond accessible names, roles,
 // classes and geometry.
-/* global document, window, getComputedStyle, CSS, Node, Element, requestAnimationFrame, performance */
+/* global document, window, getComputedStyle, CSS, Node, Element, requestAnimationFrame, performance, setTimeout */
 
 export const FOCUSABLE =
   'a[href], area[href], button, input:not([type="hidden"]), select, textarea, summary, iframe, audio[controls], video[controls], [contenteditable=""], [contenteditable="true"], [tabindex]';
@@ -60,6 +60,31 @@ const TWO_D_SELECTOR = ".monaco-editor, table, [role=grid], [role=treegrid], can
 export const MOTION_PROPERTY =
   /^(?:transform|translate|rotate|scale|top|left|right|bottom|inset.*|margin.*|offset.*|backgroundPosition|background-position)$/u;
 const KEYFRAME_META = ["offset", "computedOffset", "easing", "composite"];
+const SETTLE_LIMIT_MS = 2000;
+const PAINTING_TAGS = [
+  "img",
+  "svg",
+  "canvas",
+  "video",
+  "iframe",
+  "input",
+  "textarea",
+  "select",
+  "button",
+];
+const NAME_FROM_CONTENT = [
+  "button",
+  "link",
+  "checkbox",
+  "radio",
+  "switch",
+  "tab",
+  "menuitem",
+  "menuitemcheckbox",
+  "menuitemradio",
+  "option",
+  "treeitem",
+];
 const TAG_ROLES = { button: "button", summary: "button", textarea: "textbox" };
 const INPUT_ROLES = {
   checkbox: "checkbox",
@@ -149,12 +174,35 @@ export function accessibleName(element) {
   return fallbackName(element);
 }
 
+/** Only an author-given name: aria-label, aria-labelledby, a label, a title, placeholder or alt. */
+function authoredName(element) {
+  if (element === document.body || element === document.documentElement) return document.title;
+  const label = (element.getAttribute("aria-label") ?? "").trim();
+  if (label !== "") return label;
+  return labelledByText(element) || labelsText(element) || fallbackName(element);
+}
+
+/**
+ * The name a report shows. Text content names only controls that take their name from it (a
+ * button, a link, a tab): the text of a paragraph, a message or a field's value never leaves the page.
+ */
+function reportName(element) {
+  return NAME_FROM_CONTENT.includes(role(element))
+    ? accessibleName(element)
+    : authoredName(element);
+}
+
 /** Language-neutral attributes that tell two elements with the same classes apart. */
 export function anchor(element) {
   const parts = [];
   for (const attribute of ["data-launcher", "data-window-id", "data-testid", "name", "type"]) {
     const value = element.getAttribute(attribute);
-    if (value !== null && /^[\w.:-]{1,40}$/u.test(value)) {
+    // React's useId output (":r1:", "«r1»", "_r_1g_") changes with the component tree: never an anchor.
+    if (
+      value !== null &&
+      /^[\w.:-]{1,40}$/u.test(value) &&
+      !/^[:_«]r[_:]?[0-9a-z]+[_:»]?$/iu.test(value)
+    ) {
       // A window id is its type, then an instance id after the first "-" or ":"; any other value
       // loses a trailing generated segment (one with a digit), so two runs give the same anchor.
       const stable =
@@ -183,7 +231,7 @@ export function describe(element) {
     classes: stableClasses(element),
     parentClasses: stableClasses(nearestClassed(element)),
     anchor: anchor(element),
-    label: accessibleName(element).slice(0, 120),
+    label: reportName(element).slice(0, 120),
     rect: { x: rect.x, y: rect.y, width: rect.width, height: rect.height },
   };
 }
@@ -260,7 +308,13 @@ export function pointerOnly(root) {
   return [...root.querySelectorAll("*")].filter(pointerOnlyCandidate).map((element) => {
     const rect = element.getBoundingClientRect();
     const large = rect.width * rect.height > area * 0.25;
-    return { ...describe(element), uncertain: large, roving: !large && inRovingComposite(element) };
+    // A pointer-only element acts as a control, so its text is its name, as a button's would be.
+    return {
+      ...describe(element),
+      label: accessibleName(element).slice(0, 120),
+      uncertain: large,
+      roving: !large && inRovingComposite(element),
+    };
   });
 }
 
@@ -397,9 +451,45 @@ export function visibleBox(element) {
   return { left, top, width: right - left, height: bottom - top };
 }
 
+/** The alpha of a computed colour: 0 for transparent, the value after "/" or rgba's fourth part. */
+export function colourAlpha(value) {
+  if (value === "transparent") return 0;
+  const slash = /\/\s*([\d.]+)(%?)\s*\)$/u.exec(value);
+  if (slash !== null) return Number(slash[1]) / (slash[2] === "%" ? 100 : 1);
+  const rgba = /^rgba\([^,]+,[^,]+,[^,]+,\s*([\d.]+)\)$/u.exec(value);
+  return rgba === null ? 1 : Number(rgba[1]);
+}
+
+/** Whether an element draws anything over what lies under it: a background, an image or text. */
+function paints(element) {
+  const style = getComputedStyle(element);
+  if (Number(style.opacity) === 0 || style.visibility === "hidden") return false;
+  if (PAINTING_TAGS.includes(element.tagName.toLowerCase())) return true;
+  if (style.backgroundImage !== "none" || colourAlpha(style.backgroundColor) > 0) return true;
+  return [...element.childNodes].some(
+    (node) => node.nodeType === Node.TEXT_NODE && node.textContent.trim() !== "",
+  );
+}
+
+/**
+ * Whether the element shows at a point: walking down from the topmost element there, it (or its own
+ * content) comes before anything that paints. A transparent layer above it hides nothing.
+ */
 function topIsOwn(element, x, y) {
-  const top = document.elementFromPoint(x, y);
-  return top !== null && (top === element || element.contains(top) || top.contains(element));
+  for (const hit of document.elementsFromPoint(x, y)) {
+    if (hit === element || element.contains(hit) || hit.contains(element)) return true;
+    if (paints(hit)) return false;
+  }
+  return false;
+}
+
+/** Clipped to nothing or drawn at one pixel: the visually-hidden pattern of a stand-in control. */
+function visuallyHidden(element) {
+  const style = getComputedStyle(element);
+  const rect = element.getBoundingClientRect();
+  const clipped = /^rect\(0(?:px)?,? 0(?:px)?,? 0(?:px)?,? 0(?:px)?\)$/u.test(style.clip);
+  const insetAll = /^inset\((?:50|100)%\)$/u.test(style.clipPath);
+  return clipped || insetAll || rect.width * rect.height <= 1;
 }
 
 function isControl(element) {
@@ -458,7 +548,7 @@ export function layout(root) {
 }
 
 function sampleObscured(element) {
-  if (!isVisible(element)) return "hidden";
+  if (!isVisible(element) || visuallyHidden(element)) return "hidden";
   const box = visibleBox(element);
   if (box.width < 1 || box.height < 1) return "offscreen";
   const left = box.left;
@@ -505,6 +595,22 @@ export function focusInfo(rootSelector) {
   };
 }
 
+/**
+ * Focuses the first control of the surface a Tab reaches (visible, enabled, not tabindex -1).
+ * Returns false when the surface has none.
+ */
+export function focusFirst(rootSelector) {
+  const root = document.querySelector(rootSelector);
+  if (root === null) return false;
+  const first = [...root.querySelectorAll(FOCUSABLE)].find(
+    (element) =>
+      element.getAttribute("tabindex") !== "-1" && isFocusable(element) && isVisible(element),
+  );
+  if (first === undefined) return false;
+  first.focus();
+  return document.activeElement === first;
+}
+
 export function blurActive() {
   const active = document.activeElement;
   if (active !== null && active !== document.body && typeof active.blur === "function")
@@ -518,12 +624,19 @@ export function focusStop(stop) {
   return document.activeElement === element;
 }
 
+/**
+ * Waits for running finite animations, at most SETTLE_LIMIT_MS: a paused animation never finishes.
+ * Returns false when the bound cut the wait short.
+ */
 export async function settle() {
   const finite = document
     .getAnimations()
     .filter((animation) => animation.effect?.getComputedTiming().iterations !== Infinity);
-  await Promise.allSettled(finite.map((animation) => animation.finished));
+  const done = Promise.allSettled(finite.map((animation) => animation.finished)).then(() => true);
+  const bound = new Promise((resolve) => setTimeout(() => resolve(false), SETTLE_LIMIT_MS));
+  const settled = await Promise.race([done, bound]);
   await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  return settled;
 }
 
 /** The motion properties an animation changes: its transition property and its keyframe keys. */
@@ -569,6 +682,7 @@ export function watchMotion(ms) {
 }
 
 const EXPORTED = {
+  focusFirst,
   describe,
   isVisible,
   isFocusable,
@@ -593,6 +707,8 @@ const HELPERS = [
   labelsText,
   fallbackName,
   accessibleName,
+  authoredName,
+  reportName,
   anchor,
   nearestClassed,
   isInert,
@@ -612,7 +728,10 @@ const HELPERS = [
   inViewport,
   clipAncestors,
   visibleBox,
+  colourAlpha,
+  paints,
   topIsOwn,
+  visuallyHidden,
   isControl,
   reachable,
   scrollFacts,
@@ -640,6 +759,9 @@ function constantsPrelude() {
     `const KEYFRAME_META = ${JSON.stringify(KEYFRAME_META)};`,
     `const INPUT_ROLES = ${JSON.stringify(INPUT_ROLES)};`,
     `const TAG_ROLES = ${JSON.stringify(TAG_ROLES)};`,
+    `const NAME_FROM_CONTENT = ${JSON.stringify(NAME_FROM_CONTENT)};`,
+    `const SETTLE_LIMIT_MS = ${String(SETTLE_LIMIT_MS)};`,
+    `const PAINTING_TAGS = ${JSON.stringify(PAINTING_TAGS)};`,
     `const NATIVE_TYPES = ${JSON.stringify(NATIVE_TYPES)};`,
   ].join("\n");
 }

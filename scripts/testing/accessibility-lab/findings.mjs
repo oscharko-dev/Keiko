@@ -8,6 +8,12 @@ import { CRITERIA, MEASUREMENTS, enClause } from "./criteria.mjs";
 export const OUTCOMES = Object.freeze(["finding", "review"]);
 
 const MAX_LABEL_CHARS = 80;
+const PATH_TAIL = String.raw`(?:[^"'<>|()[\]{}—]*[^\s"'<>|()[\]{}—])?`;
+const DRIVE_PATH = new RegExp(String.raw`[A-Za-z]:(?:\\|\/(?!\/))${PATH_TAIL}`, "gu");
+const POSIX_PATH = new RegExp(
+  String.raw`(?<![\w.-])\/(?:Users|home|tmp|var|private)\/${PATH_TAIL}`,
+  "gu",
+);
 
 /** Text from the page that goes into a report: one line, bounded, never a local path. */
 export function safeText(value, paths = []) {
@@ -19,9 +25,10 @@ export function safeText(value, paths = []) {
       text = text.replaceAll(path.replaceAll("\\", "/"), "<fixture>");
     }
   }
-  // Any other absolute path a name might carry (a Windows drive or a POSIX home) is cut as well.
-  text = text.replaceAll(/[A-Za-z]:[\\/][^\s—|]*/gu, "<path>");
-  text = text.replaceAll(/(?:^|\s)\/(?:Users|home|tmp|var|private)\/[^\s—|]*/gu, " <path>").trim();
+  // Any other absolute path a name might carry (a Windows drive or a POSIX home) is cut as well,
+  // spaces included, up to a quote, a bracket, a dash separator or the end; a URL scheme stays.
+  text = text.replaceAll(DRIVE_PATH, "<path>");
+  text = text.replaceAll(POSIX_PATH, "<path>");
   return text.length > MAX_LABEL_CHARS ? `${text.slice(0, MAX_LABEL_CHARS - 1)}…` : text;
 }
 

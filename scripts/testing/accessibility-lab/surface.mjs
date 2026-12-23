@@ -2,7 +2,7 @@
 // fresh, paired browser context (workspace windows live in browser storage, so nothing leaks from
 // one surface to the next), seeds language and theme through the app's own storage keys and replays
 // the stored path step by step. The element the last step brought up is marked as the surface root.
-/* global document, window */
+/* global document, window, URL */
 import { pairBrowserPage } from "../../../tests/e2e/support/browser-pairing.ts";
 import { installPageLibrary } from "./page-lib.mjs";
 
@@ -38,10 +38,60 @@ export class ReplayError extends Error {
  * and the bench's test has no overall timeout, so every action gets its own bound here: an element
  * that disappeared fails one step instead of waiting for ever.
  */
-export function boundContext(context) {
+export async function boundContext(context) {
   context.setDefaultTimeout(15_000);
   context.setDefaultNavigationTimeout(60_000);
+  await context.route("**/*", (route) => guardRequest(route));
   return context;
+}
+
+const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
+const LOCAL_SCHEMES = new Set(["file:", "data:", "blob:", "about:"]);
+const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
+const DESTRUCTIVE_PATH = /\/(?:delete|remove|trash|deleted-[a-z]+)(?:[/?]|$)/iu;
+const blocked = { external: 0, destructive: new Map() };
+
+/**
+ * What the bench lets a page send: everything local, nothing beyond loopback (the bench stays
+ * hermetic even when a surface links out) and nothing that deletes, so a confirmation that took
+ * Enter by mistake still deletes nothing. Pure, unit tested.
+ */
+export function requestVerdict(url, method) {
+  let parsed;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return "external";
+  }
+  if (LOCAL_SCHEMES.has(parsed.protocol)) return "allow";
+  if (!LOOPBACK_HOSTS.has(parsed.hostname)) return "external";
+  const upper = method.toUpperCase();
+  if (upper === "DELETE") return "destructive";
+  if (!SAFE_METHODS.has(upper) && DESTRUCTIVE_PATH.test(parsed.pathname)) return "destructive";
+  return "allow";
+}
+
+async function guardRequest(route) {
+  const request = route.request();
+  const verdict = requestVerdict(request.url(), request.method());
+  if (verdict === "allow") return route.fallback();
+  if (verdict === "external") blocked.external += 1;
+  else {
+    const key = `${request.method()} ${new URL(request.url()).pathname}`;
+    blocked.destructive.set(key, (blocked.destructive.get(key) ?? 0) + 1);
+  }
+  return route.abort("blockedbyclient");
+}
+
+/** The requests the guard stopped so far, sorted, for the raw file. */
+export function blockedRequests() {
+  const destructive = [...blocked.destructive]
+    .map(([key, count]) => {
+      const [method, path] = key.split(" ");
+      return { method, path, count };
+    })
+    .sort((a, b) => a.path.localeCompare(b.path) || a.method.localeCompare(b.method));
+  return { external: blocked.external, destructive };
 }
 
 export function labOrigin(lab) {
@@ -211,7 +261,7 @@ export async function openShell(
     serviceWorkers: "block",
     locale: lang === "de" ? "de-DE" : "en-US",
   });
-  boundContext(context);
+  await boundContext(context);
   const page = await context.newPage();
   await pairBrowserPage(page, lab.secret, origin);
   await seedPage(page, { lang, theme });
@@ -237,21 +287,24 @@ export async function openSurface(browser, lab, surface, options) {
   return replayPath(opened, surface, options);
 }
 
+async function replaySteps(page, surface, options) {
+  const steps = options.stopBeforeLast ? surface.path.slice(0, -1) : surface.path;
+  for (const [index, step] of steps.entries()) {
+    const keyboard = options.keyboardLast === true && index === surface.path.length - 1;
+    const outcome = await performStep(page, step, { keyboard });
+    if (outcome === undefined) {
+      throw new ReplayError(`step ${String(index + 1)} of ${surface.key} did not open its surface`);
+    }
+    await waitForStable(page);
+  }
+}
+
 /** Replays a surface's path on a page that shows its starting point; closes the context on failure. */
 export async function replayPath({ context, page }, surface, options = {}) {
   try {
-    const steps = options.stopBeforeLast ? surface.path.slice(0, -1) : surface.path;
-    for (const [index, step] of steps.entries()) {
-      const keyboard = options.keyboardLast === true && index === surface.path.length - 1;
-      const outcome = await performStep(page, step, { keyboard });
-      if (outcome === undefined) {
-        throw new ReplayError(
-          `step ${String(index + 1)} of ${surface.key} did not open its surface`,
-        );
-      }
-      await waitForStable(page);
-    }
+    await replaySteps(page, surface, options);
     if (surface.special === "update-notice") await claimUpdateNotice(page);
+    else if (!options.stopBeforeLast) await verifyReplayed(page, surface);
     return { context, page };
   } catch (error) {
     await context.close();
@@ -259,6 +312,43 @@ export async function replayPath({ context, page }, surface, options = {}) {
     throw new ReplayError(
       `${surface.key}: ${error instanceof Error ? error.message.split("\n")[0] : String(error)}`,
     );
+  }
+}
+
+/**
+ * A window type without its instance id: window types are camelCase names without "-" or ":"
+ * (`WindowType` in keiko-ui), a second or generated instance adds an id after the first of them.
+ */
+export function windowType(windowId) {
+  return String(windowId ?? "").split(/[-:]/u)[0];
+}
+
+/** What the current root is: its kind ("window" or "dialog") and, for a window, its type. */
+async function currentRoot(page) {
+  return page.evaluate((selector) => {
+    const root = document.querySelector(selector);
+    if (root === null) return null;
+    return {
+      kind: root.classList.contains("window") ? "window" : "dialog",
+      windowId: root.getAttribute("data-window-id"),
+    };
+  }, ROOT_SELECTOR);
+}
+
+/**
+ * A replayed path must bring up the surface discovery recorded: a dialog where a dialog was, a
+ * window (or a view in it) of the same type. Anything else is a bench error, never a measurement
+ * of the wrong surface.
+ */
+async function verifyReplayed(page, surface) {
+  if (!["window", "dialog", "view"].includes(surface.kind)) return;
+  const root = await currentRoot(page);
+  const kind = surface.kind === "dialog" ? "dialog" : "window";
+  const sameType =
+    kind === "dialog" || !surface.windowType || windowType(root?.windowId) === surface.windowType;
+  if (root === null || root.kind !== kind || !sameType) {
+    const found = root === null ? "nothing" : `${root.kind} ${windowType(root.windowId)}`;
+    throw new ReplayError(`${surface.key} came back as ${found}`);
   }
 }
 

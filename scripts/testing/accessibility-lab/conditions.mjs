@@ -19,16 +19,6 @@ export const ZOOMS = Object.freeze({
   400: Object.freeze({ width: 320, height: 256 }),
 });
 
-/** The in-surface measurements of one step; focus return and reduced motion open surfaces anew. */
-export const STEP_MEASUREMENTS = Object.freeze([
-  "axe",
-  "keyboard-reach",
-  "target-size",
-  "walk",
-  "resize-text",
-  "reflow",
-]);
-
 function step(contrast, zoom, measurements) {
   return Object.freeze({ contrast, zoom, measurements: Object.freeze(measurements) });
 }

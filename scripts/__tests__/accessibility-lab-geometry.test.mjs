@@ -15,6 +15,7 @@ import {
   PAGE_LIBRARY_SOURCE,
   accessibleName,
   anchor,
+  colourAlpha,
   circleHitsRect,
   implicitRole,
   isUndersized,
@@ -111,6 +112,9 @@ describe("accessibility lab element signatures", () => {
     );
     expect(anchor(html('<div data-window-id="chat-my0aktbp"></div>'))).toBe("data-window-id=chat");
     expect(anchor(html('<div data-testid="row-my0aktbp"></div>'))).toBe("data-testid=row");
+    expect(anchor(html('<input name="_r_1g_" type="text">'))).toBe("type=text");
+    expect(anchor(html('<input name=":r3:" type="text">'))).toBe("type=text");
+    expect(anchor(html('<input name="query" type="text">'))).toBe("name=query,type=text");
     expect(anchor(html('<div data-testid="chat-composer"></div>'))).toBe(
       "data-testid=chat-composer",
     );
@@ -272,6 +276,16 @@ describe("accessibility lab layout verdicts", () => {
     );
   });
 
+  it("reads the alpha of computed colours, so a transparent layer counts as painting nothing", () => {
+    expect(colourAlpha("transparent")).toBe(0);
+    expect(colourAlpha("rgba(0, 0, 0, 0)")).toBe(0);
+    expect(colourAlpha("rgba(1, 2, 3, 0.5)")).toBe(0.5);
+    expect(colourAlpha("rgb(1, 2, 3)")).toBe(1);
+    expect(colourAlpha("oklch(0.5 0.1 200 / 0.25)")).toBe(0.25);
+    expect(colourAlpha("color(srgb 1 0 0 / 40%)")).toBe(0.4);
+    expect(colourAlpha("oklch(0.5 0.1 200)")).toBe(1);
+  });
+
   it("reviews a surface the workspace draws smaller at a zoom level", () => {
     expect(layoutObservations(facts({ scale: 1 }), 200, new Set())).toEqual([]);
     expect(layoutObservations(facts({ scale: 0.995 }), 400, new Set())).toEqual([]);
@@ -336,6 +350,7 @@ describe("accessibility lab negative control verdict", () => {
         "planted-pointer",
         "planted-order",
         "planted-ring",
+        "planted-panel-ring",
         "planted-obscured",
         "modal",
         "planted-target-a",
@@ -357,7 +372,7 @@ describe("accessibility lab negative control verdict", () => {
     const wrongCriterion = all.map((entry) =>
       entry.measurement === "focus-visible" ? { ...entry, criterion: "2.4.11" } : entry,
     );
-    expect(evaluateControl(wrongCriterion).missed).toEqual(["invisible-focus"]);
+    expect(evaluateControl(wrongCriterion).missed).toEqual(["invisible-focus", "unwalked-surface"]);
     const dirty = evaluateControl([...all, finding(PLANTED[2], "control-clean")]);
     expect(dirty.passed).toBe(false);
     expect(dirty.falseFindings).toEqual(["keyboard-reach:2.1.1"]);
@@ -378,6 +393,7 @@ describe("accessibility lab page script", () => {
     expect(Object.keys(window.__a11yLab).sort()).toEqual([
       "blurActive",
       "describe",
+      "focusFirst",
       "focusInfo",
       "focusStop",
       "isFocusable",

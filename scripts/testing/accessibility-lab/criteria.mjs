@@ -120,7 +120,7 @@ export const MEASUREMENTS = Object.freeze({
     title: "axe-core rules",
     criterion: undefined,
     method:
-      "axe-core with the WCAG 2.0, 2.1 and 2.2 A and AA tags over the surface; every impact recorded, serious and critical marked.",
+      "axe-core with the WCAG 2.0, 2.1 and 2.2 A and AA tags over the surface; each violation's impact named in its detail.",
     limits:
       "Most of non-text contrast (1.4.11), whether names and labels are meaningful, and every criterion axe has no rule for.",
   },

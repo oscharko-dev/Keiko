@@ -1,7 +1,11 @@
 // Accessibility lab (#4958): the one channel between `run.mjs` and the Playwright suite. The runner
 // writes these variables, the configuration and the specs read them back here, and a missing or
 // malformed value stops the suite before any server starts.
-import { isAbsolute } from "node:path";
+import { homedir } from "node:os";
+import { dirname, isAbsolute, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 
 export const LAB_ENV = Object.freeze({
   uiPort: "KEIKO_A11Y_LAB_UI_PORT",
@@ -78,4 +82,14 @@ export function readLabEnv(env) {
     runtimeConfigPath: absolute(env, LAB_ENV.runtimeConfig),
     outDir: absolute(env, LAB_ENV.outDir),
   });
+}
+
+/**
+ * Folders whose names must never reach a report: the throwaway state and fixture folders, the
+ * checkout and the home folder. Longest first, so a folder inside another is cut whole.
+ */
+export function privatePaths(lab) {
+  return [lab.fixtureDir, lab.stateDir, REPO_ROOT, homedir()]
+    .filter((path) => typeof path === "string" && path.length > 0)
+    .sort((a, b) => b.length - a.length);
 }

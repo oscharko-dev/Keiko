@@ -205,10 +205,21 @@ describe("accessibility lab report text", () => {
       "Editor — <fixture>\\project — selected",
     );
     expect(safeText("Files C:\\Users\\someone\\x", [])).toBe("Files <path>");
-    expect(safeText("see /home/someone/x now", [])).toBe("see <path> now");
+    // A path may hold spaces, so it runs to the end of the text unless a quote, bracket or dash stops it.
+    expect(safeText("see /home/someone/x now", [])).toBe("see <path>");
     expect(safeText("  a \n b  ")).toBe("a b");
     expect(safeText(undefined)).toBe("");
     expect(safeText("x".repeat(200))).toHaveLength(80);
+  });
+
+  it("cuts a path with spaces up to a quote, bracket or dash, and leaves URLs alone", () => {
+    expect(safeText("see C:\\Users\\Jane Doe\\file.txt", [])).toBe("see <path>");
+    expect(safeText('"C:/x y/z" quoted', [])).toBe('"<path>" quoted');
+    expect(safeText("Editor — D:\\Soft ware\\x — selected", [])).toBe("Editor — <path> — selected");
+    expect(safeText("open /home/jane doe/a.txt (copy)", [])).toBe("open <path> (copy)");
+    expect(safeText("file:///home/jane/a.txt", [])).toBe("file://<path>");
+    expect(safeText("http://127.0.0.1:41983/x", [])).toBe("http://127.0.0.1:41983/x");
+    expect(safeText("https://example.com/home/x", [])).toBe("https://example.com/home/x");
   });
 
   it("never lets a drive path through, whatever surrounds it", async () => {

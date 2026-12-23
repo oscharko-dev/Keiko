@@ -108,9 +108,16 @@ async function checkStop(ctx, info, { visible }) {
   }
 }
 
-/** Presses Tab through the surface until focus leaves it, cycles, or the stop limit is reached. */
-async function forwardWalk(ctx, options) {
+/**
+ * Presses Tab through the surface until focus leaves it, cycles, or the stop limit is reached.
+ * `first` is a stop focus already sits on, when the walk starts there.
+ */
+async function forwardWalk(ctx, options, first) {
   const stops = [];
+  if (first?.inRoot) {
+    stops.push(first);
+    await checkStop(ctx, first, options);
+  }
   for (let index = 0; index < MAX_TAB_STOPS; index += 1) {
     await ctx.page.keyboard.press("Tab");
     const info = await focusInfo(ctx.page);
@@ -211,7 +218,16 @@ export async function measureWalk(ctx, { visible = true, reverse = true } = {}) 
   await installPageLibrary(ctx.page);
   await ctx.page.mouse.move(1, 1);
   await focusStart(ctx.page);
-  const walk = await forwardWalk(ctx, { visible });
+  let walk = await forwardWalk(ctx, { visible });
+  // A surface that does not take focus when it opens (a panel, a notice) loses the first Tab to
+  // the page: the walk then starts again at its first control, so none of it goes unmeasured.
+  const startable = walk.stops.length === 0 && walk.end === "left";
+  if (
+    startable &&
+    (await ctx.page.evaluate((selector) => window.__a11yLab.focusFirst(selector), ROOT_SELECTOR))
+  ) {
+    walk = await forwardWalk(ctx, { visible }, await focusInfo(ctx.page));
+  }
   await judgeWalkEnd(ctx, walk);
   if (reverse && walk.end === "left") await judgeReverse(ctx, walk.stops);
   return { stops: walk.stops.length, end: walk.end };
@@ -280,16 +296,34 @@ function openerElement(surface, last) {
   };
 }
 
-function focusLost(page) {
-  return page.evaluate(() => {
-    const active = document.activeElement;
-    return (
-      active === null ||
-      active === document.body ||
-      active === document.documentElement ||
-      !active.isConnected
-    );
-  });
+/** How long an app may take to put focus back after its dialog closed (a close animation, a frame). */
+const FOCUS_RETURN_GRACE_MS = 1_500;
+
+/**
+ * Whether focus stays lost after the dialog closed: it waits up to FOCUS_RETURN_GRACE_MS for focus
+ * to land on an element, so a return that runs after the close animation is not read as lost.
+ */
+async function focusLost(page) {
+  return page
+    .waitForFunction(
+      () => {
+        const active = document.activeElement;
+        return !(
+          active === null ||
+          active === document.body ||
+          active === document.documentElement ||
+          !active.isConnected
+        );
+      },
+      undefined,
+      { timeout: FOCUS_RETURN_GRACE_MS, polling: 50 },
+    )
+    .then(() => false)
+    .catch((error) => {
+      // Only the wait running out means lost focus; a closed page is a bench error.
+      if (error instanceof Error && error.name === "TimeoutError") return true;
+      throw error;
+    });
 }
 
 /** Closes the open dialog with Escape and records where focus went. */
@@ -324,7 +358,8 @@ export async function measureFocusReturn(open, surface, condition, makeCtx) {
   try {
     const ctx = makeCtx(page);
     const last = surface.path.at(-1);
-    const opened = await performStep(page, last, { keyboard: true }).catch(() => undefined);
+    // A missing opener throws and becomes a bench error; only "nothing opened" is a review item.
+    const opened = await performStep(page, last, { keyboard: true });
     if (opened === undefined || opened === "menu") {
       await ctx.record({
         measurement: "focus-return",

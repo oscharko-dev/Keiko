@@ -9,12 +9,23 @@
 import { createHash } from "node:crypto";
 import { A11Y_SURFACES } from "../../../tests/e2e/support/a11y-surfaces.ts";
 import { installPageLibrary } from "./page-lib.mjs";
-import { ROOT_SELECTOR, openShell, openSurface, performStep, waitForStable } from "./surface.mjs";
+import {
+  ROOT_SELECTOR,
+  openShell,
+  openSurface,
+  performStep,
+  waitForStable,
+  windowType,
+} from "./surface.mjs";
+
+export { windowType };
 
 export const MAX_DEPTH = 3;
 export const FIXTURE_ITEMS = Object.freeze(["Lab chat", "README.md"]);
+// English verbs also match their plural or third person ("Updates", "Removes"); German stems take
+// any ending.
 export const DENY =
-  /\b(?:delete|remove|reset|sign ?out|log ?out|stop|cancel|update|uninstall|discard|clear|revoke|deactivate|send|submit|confirm|start|run|install|repair|restart|löschen|entfernen|zurücksetzen|abmelden|stopp\w*|abbrechen|aktualisier\w*|deinstallier\w*|verwerfen|leeren|widerrufen|deaktivier\w*|senden|bestätigen|starten|ausführen|installier\w*|reparier\w*|neu starten)\b/iu;
+  /\b(?:(?:delete|remove|reset|sign ?out|log ?out|stop|cancel|update|uninstall|discard|clear|revoke|deactivate|send|submit|confirm|start|run|install|repair|restart|disconnect|quit|exit|archive|forget)s?|löschen|entfernen|zurücksetzen|abmelden|stopp\w*|abbrechen|aktualisier\w*|deinstallier\w*|verwerfen|leeren|widerrufen|deaktivier\w*|senden|bestätigen|starten|ausführen|installier\w*|reparier\w*|neu starten|trennen|beenden|archivier\w*|vergessen)\b/iu;
 // `\b` only knows ASCII word characters, so the German verb is anchored on whitespace instead.
 export const OPEN_ACTION = /^open\b|(?:^|\s)öffnen$/iu;
 const ELLIPSIS = /(?:…|\.\.\.)$/u;
@@ -95,14 +106,6 @@ export function classifyCandidate(candidate, parentKind) {
   if (isDenied(candidate, opener, ellipsis)) return DENIED;
   if (parentKind === "shell") return candidate.inPrimaryNav || opener ? OPEN_SURFACE : undefined;
   return classifyInWindow(candidate, parentKind, opener);
-}
-
-/**
- * A window type without its instance id: window types are camelCase names without "-" or ":"
- * (`WindowType` in keiko-ui), a second or generated instance adds an id after the first of them.
- */
-export function windowType(windowId) {
-  return String(windowId ?? "").split(/[-:]/u)[0];
 }
 
 function shortHash(text) {
@@ -215,6 +218,10 @@ async function describeRoot(page, kind) {
   );
 }
 
+function firstLine(error) {
+  return (error instanceof Error ? error.message : String(error)).split("\n")[0].slice(0, 160);
+}
+
 async function htmlState(page) {
   return page.evaluate(() =>
     [...document.documentElement.attributes]
@@ -225,6 +232,7 @@ async function htmlState(page) {
 }
 
 const PROBE_TIMEOUT_MS = 2_500;
+const UNPLACED = "its role and name do not find it again for replay";
 
 async function openParent(ctx, parent) {
   return parent.path.length === 0
@@ -241,9 +249,13 @@ async function probe(ctx, parent, step) {
   const { context, page } = await openParent(ctx, parent);
   try {
     const before = await htmlState(page);
-    const outcome = await performStep(page, step, { timeoutMs: PROBE_TIMEOUT_MS }).catch(
-      () => undefined,
-    );
+    let outcome;
+    try {
+      outcome = await performStep(page, step, { timeoutMs: PROBE_TIMEOUT_MS });
+    } catch (error) {
+      // The control could not be pressed (gone, covered, disabled): listed, never silently dropped.
+      return { outcome: "failed", reason: `could not be pressed: ${firstLine(error)}` };
+    }
     if (outcome === undefined) {
       const changed = (await htmlState(page)) !== before;
       if (changed)
@@ -306,9 +318,16 @@ async function expandMenu(ctx, parent, menuStep, items) {
   const viaMenu = { ...parent, path: [...parent.path, menuStep] };
   for (const item of items) {
     const verdict = classifyCandidate(item, parent.kind);
-    if (verdict === undefined || verdict.skip !== undefined || item.nth < 0) continue;
+    if (verdict === undefined || verdict.skip !== undefined) continue;
+    if (item.nth < 0) {
+      ctx.skipped.push({ parent: parent.key, control: item.name, reason: UNPLACED });
+      continue;
+    }
     const itemStep = candidateStep(item, verdict, "page");
     const result = await probe(ctx, viaMenu, itemStep);
+    if (result.outcome === "failed") {
+      ctx.skipped.push({ parent: parent.key, control: item.name, reason: result.reason });
+    }
     if (result.root !== undefined)
       ctx.add(newSurface(viaMenu, settledStep(itemStep, result.outcome), result.root, item));
   }
@@ -317,11 +336,11 @@ async function expandMenu(ctx, parent, menuStep, items) {
 async function expandCandidate(ctx, parent, candidate, verdict) {
   const step = candidateStep(candidate, verdict, "root");
   const result = await probe(ctx, parent, step);
-  if (result.outcome === "preference") {
+  if (result.outcome === "preference" || result.outcome === "failed") {
     ctx.skipped.push({
       parent: parent.key,
       control: candidate.name,
-      reason: "changes a preference",
+      reason: result.reason ?? "changes a preference",
     });
   }
   if (result.outcome === "menu")
@@ -387,7 +406,10 @@ async function expandParent(ctx, parent) {
       ctx.skipped.push({ parent: parent.key, control: candidate.name, reason: verdict.skip });
       continue;
     }
-    if (candidate.nth < 0) continue;
+    if (candidate.nth < 0) {
+      ctx.skipped.push({ parent: parent.key, control: candidate.name, reason: UNPLACED });
+      continue;
+    }
     await expandCandidate(ctx, parent, candidate, verdict);
   }
 }

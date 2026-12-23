@@ -15,7 +15,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { conditionsOf, runPlan } from "./conditions.mjs";
 import { compareFindings } from "./findings.mjs";
-import { CHAT_MODEL_ID, LAB_ENV } from "./lab-env.mjs";
+import { CHAT_MODEL_ID, LAB_ENV, privatePaths } from "./lab-env.mjs";
 import { EXIT, buildResult, renderReport } from "./report.mjs";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
@@ -200,17 +200,24 @@ async function labEnv(run) {
   };
 }
 
+/** Removes the throwaway folders; a failure is reported and never replaces the run's exit code. */
 function cleanUp(run, keep) {
   if (keep) return;
-  for (const dir of [run.stateDir, run.fixtureDir])
-    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 });
+  for (const dir of [run.stateDir, run.fixtureDir]) {
+    try {
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 });
+    } catch (error) {
+      console.warn(
+        `accessibility-lab: could not remove a throwaway folder (${error instanceof Error ? error.message.split("\n")[0] : String(error)}); remove it by hand.`,
+      );
+    }
+  }
 }
 
 function finish(run, result, compare) {
   let exitCode = result.exitCode;
   if (compare !== undefined) {
     const previous = readJson(resolve(compare));
-    if (previous === undefined) throw new Error(`No result file at ${compare}`);
     const difference = compareFindings(result, previous);
     result.comparison = { against: previous.runId ?? null, ...difference };
     if (!difference.same) {
@@ -246,7 +253,7 @@ async function measure(run, options, started) {
     meta,
     plan,
     conditions: conditionsOf(plan),
-    paths: [run.stateDir, run.fixtureDir, repoRoot],
+    paths: privatePaths({ stateDir: run.stateDir, fixtureDir: run.fixtureDir }),
   });
 }
 
@@ -267,6 +274,11 @@ export async function main(argv) {
     console.error(
       `accessibility-lab: FAIL the checkout is not built (missing ${missing.join(", ")}); run npm run build:packages and npm run build:ui first.`,
     );
+    return EXIT.benchFailed;
+  }
+  // A missing comparison file is known now, not after half an hour of measuring.
+  if (options.compare !== undefined && !existsSync(resolve(options.compare))) {
+    console.error(`accessibility-lab: FAIL no result file at ${options.compare}`);
     return EXIT.benchFailed;
   }
   const started = Date.now();

@@ -57,6 +57,46 @@
           animation: none;
         }
       }
+      .panel {
+        position: fixed;
+        left: 16px;
+        bottom: 16px;
+        padding: 12px;
+        background: #fff;
+        border: 2px solid #111;
+        z-index: 15;
+      }
+      /* A transparent layer above a control hides nothing. */
+      .glass-wrap {
+        position: relative;
+        display: inline-block;
+      }
+      .glass {
+        position: absolute;
+        inset: 0;
+        z-index: 2;
+      }
+      /* A visually hidden control whose label shows its focus. */
+      .visually-hidden {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        padding: 0;
+        margin: -1px;
+        overflow: hidden;
+        clip: rect(0, 0, 0, 0);
+        white-space: nowrap;
+        border-width: 0;
+      }
+      .stand-in {
+        display: inline-block;
+        padding: 6px 10px;
+        border: 1px solid #333;
+      }
+      .stand-in:focus-within {
+        outline: 2px solid #005fcc;
+        outline-offset: 2px;
+      }
       .modal {
         position: fixed;
         inset: 120px auto auto 120px;
@@ -77,18 +117,42 @@
       <button type="button" onclick="this.textContent = 'clicked'">Keyboard and pointer</button>
       <button type="button">Default focus indicator</button>
       <button type="button" class="opener">Open dialog</button>
+      <p><button type="button" class="panel-opener">Open panel</button></p>
       <div>
         <button type="button" class="small" aria-label="Small one"></button
         ><button type="button" class="small" aria-label="Small two"></button>
       </div>
       <div class="motion"></div>
       <div class="row"><button type="button">Wraps when zoomed</button></div>
+      <p>
+        <span class="glass-wrap"
+          ><button type="button">Under a transparent layer</button><span class="glass"></span
+        ></span>
+      </p>
+      <p>
+        <label class="stand-in">Import a file <input type="file" class="visually-hidden" /></label>
+      </p>
       <div role="group" aria-label="Group">
         <button type="button">Group one</button>
         <button type="button">Group two</button>
       </div>
     </main>
     <script>
+      const panelOpener = document.querySelector(".panel-opener");
+      panelOpener.addEventListener("click", () => {
+        const panel = document.createElement("div");
+        panel.className = "panel";
+        panel.setAttribute("role", "dialog");
+        panel.setAttribute("aria-label", "Panel");
+        panel.innerHTML = '<p>Panel</p><button type="button">Panel action</button>';
+        panel.addEventListener("keydown", (event) => {
+          if (event.key !== "Escape") return;
+          panel.remove();
+          panelOpener.focus();
+        });
+        document.body.append(panel);
+        panel.querySelector("button").focus();
+      });
       const opener = document.querySelector(".opener");
       opener.addEventListener("click", () => {
         const modal = document.createElement("div");

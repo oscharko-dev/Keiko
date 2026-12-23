@@ -132,7 +132,7 @@ export async function measureSession({ open, surface, session, recorder, errors 
   }
 }
 
-/** A surface a person opens from a control: dialogs reached by a step that is not a shortcut. */
+/** A dialog reached by a step: a control, a menu entry or a shortcut (focus then returns to where it was). */
 export function returnsFocus(surface) {
   return surface.kind === "dialog" && surface.path.length > 0;
 }

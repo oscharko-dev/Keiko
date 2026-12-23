@@ -8,10 +8,10 @@ import { join } from "node:path";
 import { runPlanOver } from "./bench-run.mjs";
 import { LANGUAGES, runPlan } from "./conditions.mjs";
 import { checkCoverage, discover, matchLanguages } from "./discover.mjs";
-import { readLabEnv } from "./lab-env.mjs";
-import { seedFixtures } from "./lab-fixtures.mjs";
+import { privatePaths, readLabEnv } from "./lab-env.mjs";
+import { fixtureIntact, seedFixtures } from "./lab-fixtures.mjs";
 import { Recorder } from "./recorder.mjs";
-import { openSurface } from "./surface.mjs";
+import { blockedRequests, openSurface } from "./surface.mjs";
 
 const lab = readLabEnv(process.env);
 
@@ -46,9 +46,16 @@ test("Keiko: every reachable surface measured", async ({ browser }) => {
     byLanguage[lang].skipped.map((entry) => ({ ...entry, lang })),
   );
   const publicSurfaces = surfaces.map(({ byLanguage: _paths, ...surface }) => surface);
-  const recorder = new Recorder(lab.outDir, [lab.fixtureDir, lab.stateDir]);
+  const recorder = new Recorder(lab.outDir, privatePaths(lab));
   if (coverage.missing.length === 0) {
     await runPlanOver(runPlan(lab.mode), targetsOf(browser, surfaces), recorder, errors);
+  }
+  if (!fixtureIntact(lab.fixtureDir)) {
+    errors.push({
+      surface: "fixtures",
+      measurement: "guard",
+      message: "the fixture file the delete confirmation was opened on is gone",
+    });
   }
   writeRaw({
     surfaces: publicSurfaces,
@@ -57,6 +64,7 @@ test("Keiko: every reachable surface measured", async ({ browser }) => {
     skipped,
     observations: recorder.observations,
     errors,
+    blocked: blockedRequests(),
   });
   expect(coverage.missing, "contract surfaces discovery did not reach").toEqual([]);
 });

@@ -44,6 +44,12 @@ export const PLANTED = Object.freeze([
     match: hasClass("planted-ring"),
   },
   {
+    id: "unwalked-surface",
+    measurement: "focus-visible",
+    criterion: "2.4.7",
+    match: hasClass("planted-panel-ring"),
+  },
+  {
     id: "focus-obscured",
     measurement: "focus-obscured",
     criterion: "2.4.11",
@@ -134,6 +140,23 @@ export function controlSurfaces() {
     out.push({ ...base, key: `control-${name}`, name: `Control page (${name})` });
     out.push({
       ...base,
+      key: `control-${name}>panel`,
+      kind: "dialog",
+      name: `Control panel (${name})`,
+      depth: 1,
+      path: [
+        {
+          action: "click",
+          opens: "surface",
+          scope: "root",
+          role: "button",
+          name: "Open panel",
+          nth: 0,
+        },
+      ],
+    });
+    out.push({
+      ...base,
       key: `control-${name}>dialog`,
       kind: "dialog",
       name: `Control dialog (${name})`,
@@ -161,7 +184,7 @@ export function controlOpener(browser, surface) {
       deviceScaleFactor: 1,
       reducedMotion: options.reducedMotion ?? "no-preference",
     });
-    boundContext(context);
+    await boundContext(context);
     const page = await context.newPage();
     await page.goto(pathToFileURL(surface.file).href);
     await claimBody(page);

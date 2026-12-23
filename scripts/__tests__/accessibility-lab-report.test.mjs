@@ -21,7 +21,11 @@ import {
   criterionText,
   exitCodeOf,
   renderReport,
+  statusLine,
 } from "../testing/accessibility-lab/report.mjs";
+import { requestVerdict } from "../testing/accessibility-lab/surface.mjs";
+import { privatePaths } from "../testing/accessibility-lab/lab-env.mjs";
+import { targetElement } from "../testing/accessibility-lab/measure-axe.mjs";
 import {
   missingBuild,
   parseArgs,
@@ -121,6 +125,79 @@ describe("accessibility lab exit codes", () => {
   });
 });
 
+describe("accessibility lab run status", () => {
+  const clean = {
+    control: { passed: true, missed: [], falseFindings: [] },
+    coverage: { missing: [] },
+    errors: [],
+    raw: { control: {}, keiko: {} },
+  };
+
+  it("names a Playwright failure no other reason explains", () => {
+    expect(benchFailures({ ...clean, playwrightExit: 0 })).toEqual([]);
+    expect(benchFailures({ ...clean, playwrightExit: undefined })).toEqual([]);
+    expect(benchFailures({ ...clean, playwrightExit: 3 })).toEqual([
+      "Playwright exited with code 3",
+    ]);
+    expect(benchFailures({ ...clean, errors: [{ message: "x" }], playwrightExit: 1 })).toEqual([
+      "1 measurement or replay errors",
+    ]);
+  });
+
+  it("says partial for a quick run instead of complete", () => {
+    expect(statusLine({ exitCode: EXIT.clean, complete: true, mode: "standard" })).toBe(
+      "Complete, no findings.",
+    );
+    expect(statusLine({ exitCode: EXIT.findings, complete: true, mode: "standard" })).toBe(
+      "Complete, with findings.",
+    );
+    expect(statusLine({ exitCode: EXIT.clean, complete: false, mode: "quick" })).toMatch(
+      /^\*\*Partial run\*\* \(mode `quick`.*no findings in what it measured\.$/u,
+    );
+    expect(statusLine({ exitCode: EXIT.benchFailed, complete: false, mode: "quick" })).toMatch(
+      /does not count/u,
+    );
+  });
+});
+
+describe("accessibility lab request guard", () => {
+  it("lets local and loopback reads through", () => {
+    expect(requestVerdict("http://localhost:41983/api/chats", "GET")).toBe("allow");
+    expect(requestVerdict("http://127.0.0.1:1/x", "POST")).toBe("allow");
+    expect(requestVerdict("http://[::1]:1/x", "GET")).toBe("allow");
+    expect(requestVerdict("file:///D:/lab/clean.html", "GET")).toBe("allow");
+    expect(requestVerdict("data:text/plain,x", "GET")).toBe("allow");
+  });
+
+  it("stops everything beyond loopback and anything that deletes", () => {
+    expect(requestVerdict("https://example.com/font.woff2", "GET")).toBe("external");
+    expect(requestVerdict("not a url", "GET")).toBe("external");
+    expect(requestVerdict("http://localhost:1/api/chats/x", "DELETE")).toBe("destructive");
+    expect(requestVerdict("http://localhost:1/api/files/delete", "POST")).toBe("destructive");
+    expect(requestVerdict("http://localhost:1/api/chats/deleted-chat", "POST")).toBe("destructive");
+    expect(requestVerdict("http://localhost:1/api/x/remove?id=1", "PUT")).toBe("destructive");
+    expect(requestVerdict("http://localhost:1/api/files/delete", "GET")).toBe("allow");
+    expect(requestVerdict("http://localhost:1/api/deleteable-things", "POST")).toBe("allow");
+  });
+});
+
+describe("accessibility lab private paths and axe stand-ins", () => {
+  it("lists the state, fixture, checkout and home folders, longest first", () => {
+    const paths = privatePaths({ stateDir: "D:\\lab\\state-long-name", fixtureDir: "D:\\lab\\fx" });
+    expect(paths).toContain("D:\\lab\\fx");
+    expect(paths.length).toBeGreaterThanOrEqual(3);
+    for (let index = 1; index < paths.length; index += 1) {
+      expect(paths[index - 1].length).toBeGreaterThanOrEqual(paths[index].length);
+    }
+  });
+
+  it("keys an axe node it cannot find again by rule and target", () => {
+    const element = targetElement("color-contrast", [["my-host", ".x"]]);
+    expect(element.anchor).toBe('axe-target=color-contrast:[["my-host",".x"]]');
+    expect(element.label).toBe("");
+  });
+});
+
 describe("accessibility lab result and report", () => {
   it("builds a complete result with findings and exit 1", () => {
     const out = result({
@@ -161,7 +238,7 @@ describe("accessibility lab result and report", () => {
     });
     expect(out.exitCode).toBe(EXIT.clean);
     expect(out.complete).toBe(false);
-    expect(renderReport(out)).toContain("**Not a complete run.**");
+    expect(renderReport(out)).toContain("**Partial run**");
   });
 
   it("renders the table by window and criterion, each finding with its clause and the review list", () => {
