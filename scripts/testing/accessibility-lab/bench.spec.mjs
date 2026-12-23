@@ -78,7 +78,8 @@ test("Keiko: every reachable surface measured", async ({ browser }) => {
     errors.push({
       surface: "fixtures",
       measurement: "guard",
-      message: "the fixture file the delete confirmation was opened on is gone",
+      message:
+        "the fixture changed during the run: the file the delete confirmation was opened on is gone, or its uncommitted change was discarded",
     });
   }
   const raw = {

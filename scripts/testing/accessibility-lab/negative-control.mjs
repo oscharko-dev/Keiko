@@ -150,7 +150,6 @@ export function evaluateControl(observations) {
   };
 }
 
-/** The two control pages as surfaces: the page itself, and its dialog for the focus-return check. */
 /** A dialog of a control page, opened by the button with the given name. */
 function controlDialog(base, page, suffix, opener) {
   return {
@@ -165,6 +164,7 @@ function controlDialog(base, page, suffix, opener) {
   };
 }
 
+/** The two control pages as surfaces: the page itself and its panels and dialog. */
 export function controlSurfaces() {
   const out = [];
   for (const [name, file] of Object.entries(CONTROL_PAGES)) {

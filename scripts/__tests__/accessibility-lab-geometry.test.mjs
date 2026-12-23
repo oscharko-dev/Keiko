@@ -411,7 +411,6 @@ describe("accessibility lab page script", () => {
     expect(Object.keys(window.__a11yLab).sort()).toEqual([
       "blurActive",
       "describe",
-      "focusFirst",
       "focusInfo",
       "focusStop",
       "isFocusable",

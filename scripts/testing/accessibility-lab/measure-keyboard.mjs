@@ -6,6 +6,7 @@
 import { installPageLibrary } from "./page-lib.mjs";
 import { ROOT_SELECTOR, performStep, waitForStable } from "./surface.mjs";
 
+const TEMP_TABINDEX = "data-a11y-lab-temp-tabindex";
 const MAX_TAB_STOPS = 150;
 const FOCUS_PADDING = 6;
 
@@ -43,22 +44,38 @@ async function focusInfo(page) {
 }
 
 /**
- * Puts focus at the start of the surface, wherever the app placed it: on the root when the root takes
- * focus (Tab then enters its first control), else on its first control. Answers whether focus now
- * sits on that first control, so the walk measures it as its first stop.
+ * Puts focus on the surface itself, wherever the app placed it, so the walk's first Tab enters its
+ * first control. A root that does not take focus gets a temporary tabindex="-1" (outside the Tab
+ * order) for this. A real Tab press, unlike a scripted focus after the mouse opened the surface,
+ * makes the browser show :focus-visible styles.
  */
 async function focusStart(page) {
-  return page.evaluate((selector) => {
-    const root = document.querySelector(selector);
-    if (root === null) return false;
-    if (root !== document.body && root.matches("[tabindex]")) {
+  await page.evaluate(
+    ({ selector, marker }) => {
+      const root = document.querySelector(selector);
+      if (root === null) return;
+      if (root === document.body) {
+        document.activeElement?.blur?.();
+        return;
+      }
+      if (!root.matches("[tabindex]")) {
+        root.setAttribute("tabindex", "-1");
+        root.setAttribute(marker, "");
+      }
       root.focus({ preventScroll: true });
-      return false;
+    },
+    { selector: ROOT_SELECTOR, marker: TEMP_TABINDEX },
+  );
+}
+
+/** Takes the temporary tabindex off again. */
+async function restoreStart(page) {
+  await page.evaluate((marker) => {
+    for (const element of document.querySelectorAll(`[${marker}]`)) {
+      element.removeAttribute("tabindex");
+      element.removeAttribute(marker);
     }
-    if (window.__a11yLab.focusFirst(selector)) return true;
-    document.activeElement?.blur?.();
-    return false;
-  }, ROOT_SELECTOR);
+  }, TEMP_TABINDEX);
 }
 
 async function rootDescription(page) {
@@ -140,16 +157,9 @@ export function visibilityVerdict(shown, role) {
     : { outcome: "finding", detail: "Focused and unfocused pixels of the control are identical." };
 }
 
-/**
- * Presses Tab through the surface until focus leaves it, cycles, or the stop limit is reached.
- * `first` is a stop focus already sits on, when the walk starts there.
- */
-async function forwardWalk(ctx, options, first) {
+/** Presses Tab through the surface until focus leaves it, cycles, or the stop limit is reached. */
+async function forwardWalk(ctx, options) {
   const stops = [];
-  if (first?.inRoot) {
-    stops.push(first);
-    await checkStop(ctx, first, options);
-  }
   for (let index = 0; index < MAX_TAB_STOPS; index += 1) {
     await ctx.page.keyboard.press("Tab");
     const info = await focusInfo(ctx.page);
@@ -251,8 +261,13 @@ export async function measureWalk(ctx, { visible = true, reverse = true } = {}) 
   await ctx.page.mouse.move(1, 1);
   // The walk starts at the surface's start even when the app focused a later control (a composer,
   // a middle field) or nothing in it (a panel, a notice), so none of its controls goes unmeasured.
-  const first = (await focusStart(ctx.page)) ? await focusInfo(ctx.page) : undefined;
-  const walk = await forwardWalk(ctx, { visible }, first);
+  await focusStart(ctx.page);
+  let walk;
+  try {
+    walk = await forwardWalk(ctx, { visible });
+  } finally {
+    await restoreStart(ctx.page);
+  }
   if (await closedAtOnce(ctx, walk)) return { stops: 0, end: "closed" };
   await judgeWalkEnd(ctx, walk);
   if (reverse && walk.end === "left") await judgeReverse(ctx, walk.stops);

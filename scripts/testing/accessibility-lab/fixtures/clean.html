@@ -138,6 +138,9 @@
       </div>
     </main>
     <script>
+      // The panel and the dialog are opened with a mouse click and keep the browser's default focus
+      // ring, which is drawn through :focus-visible: a walk that reached their first control without a
+      // real Tab press would see no ring and report a false finding here.
       const panelOpener = document.querySelector(".panel-opener");
       panelOpener.addEventListener("click", () => {
         const panel = document.createElement("div");

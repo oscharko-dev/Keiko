@@ -218,12 +218,17 @@ export async function performStep(
 export async function waitForStable(page, rootSelector = ROOT_SELECTOR) {
   await installPageLibrary(page);
   await page.evaluate(() => window.__a11yLab.settle());
+  // Fresh state every call: a count left steady by the last call would end this wait at its first
+  // poll, before a re-render after a resize has committed.
+  await page.evaluate(() => {
+    window.__a11yLabStable = { size: -2, same: 0 };
+  });
   await page
     .waitForFunction(
       (selector) => {
         const root = document.querySelector(selector);
         const size = root === null ? -1 : root.querySelectorAll("*").length;
-        const state = window.__a11yLabStable ?? { size: -2, same: 0 };
+        const state = window.__a11yLabStable;
         window.__a11yLabStable =
           size === state.size ? { size, same: state.same + 1 } : { size, same: 0 };
         return window.__a11yLabStable.same >= 4;

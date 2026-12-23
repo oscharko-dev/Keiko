@@ -236,6 +236,16 @@ function tableSection(result) {
   ];
 }
 
+function screenshotLine(finding) {
+  if (finding.screenshot !== null && finding.screenshot !== undefined) {
+    return [`- Screenshot: \`${finding.screenshot.file}\``];
+  }
+  if (typeof finding.screenshotError === "string") {
+    return [`- No screenshot: ${escapeCell(finding.screenshotError)}`];
+  }
+  return [];
+}
+
 function placesText(result, entry) {
   return entry.places.map(
     (place) => `${surfaceName(result, place.surface)} (${place.conditions.join(", ")})`,
@@ -251,9 +261,7 @@ function findingSection(result) {
       `- EN 301 549: ${finding.en301549 === null ? "no clause (level AAA)" : finding.en301549}`,
       `- Element: ${finding.role} ${finding.label === "" ? "(no name)" : `"${escapeCell(finding.label)}"`}`,
       `- ${escapeCell(finding.detail)}`,
-      ...(finding.screenshot === null || finding.screenshot === undefined
-        ? []
-        : [`- Screenshot: \`${finding.screenshot.file}\``]),
+      ...screenshotLine(finding),
       `- Key \`${finding.key}\`, ${String(finding.places.length)} places:`,
       ...placesText(result, finding).map((place) => `  - ${escapeCell(place)}`),
       "",

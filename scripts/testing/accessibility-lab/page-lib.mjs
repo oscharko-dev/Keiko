@@ -651,22 +651,6 @@ function focusInfo(rootSelector) {
   };
 }
 
-/**
- * Focuses the first control of the surface a Tab reaches (visible, enabled, not tabindex -1).
- * Returns false when the surface has none.
- */
-function focusFirst(rootSelector) {
-  const root = document.querySelector(rootSelector);
-  if (root === null) return false;
-  const first = [...root.querySelectorAll(FOCUSABLE)].find(
-    (element) =>
-      element.getAttribute("tabindex") !== "-1" && isFocusable(element) && isVisible(element),
-  );
-  if (first === undefined) return false;
-  first.focus();
-  return document.activeElement === first;
-}
-
 /** Takes focus away; answers whether it stayed away (a focus handler may put it straight back). */
 function blurActive() {
   const active = document.activeElement;
@@ -740,7 +724,6 @@ function watchMotion(ms) {
 }
 
 const EXPORTED = {
-  focusFirst,
   describe,
   isVisible,
   isFocusable,

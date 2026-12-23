@@ -117,6 +117,7 @@ function newEntry(key, observation) {
     detail: observation.detail ?? "",
     impact: observation.impact ?? null,
     screenshot: null,
+    screenshotError: null,
     places: [],
   };
 }
@@ -129,6 +130,9 @@ function absorb(entry, observation) {
   }
   if (entry.screenshot === null && observation.screenshot !== undefined) {
     entry.screenshot = observation.screenshot;
+    entry.screenshotError = null;
+  } else if (entry.screenshot === null && observation.screenshotError !== undefined) {
+    entry.screenshotError ??= observation.screenshotError;
   }
   addPlace(entry, observation);
 }

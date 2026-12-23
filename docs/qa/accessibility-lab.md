@@ -54,8 +54,8 @@ exits 0 or 1 like a full one, but its report says "Partial run": it measures a s
    project; the mock chat model is activated through the same check Settings > Models sends
    (ADR-0171 D2); a chat gets one answered turn through the chat window. Windows then show content,
    not only their empty states.
-3. **Discovery**, once per language. From the empty workspace and the command palette the bench
-   presses, breadth first and each probe in a fresh browser context, every control the interface
+3. **Discovery**, once per language. From the empty workspace and the command palette dialog the
+   bench presses, breadth first and each probe in a fresh browser context, every control the interface
    offers as an opener: rail entries, `aria-haspopup`/`aria-expanded="false"` controls, labels ending
    in "…", unselected tabs, the fixture items' entries and context menus. Up to three levels deep.
    It never presses a confirm, submit or send control and skips destructive, global or starting
@@ -148,7 +148,8 @@ the findings:
 
 A run is deterministic for the same commit: fixed fixture data, fixed viewport, animations disabled
 for every pixel comparison, findings sorted by criterion and key. `--compare <result.json>` compares
-the finding keys of two runs and exits 2 when they differ; review items and places are not compared.
+the finding keys of two runs and exits 2 when they differ or when the earlier run used another mode
+(`--quick` against a full run); review items and places are not compared.
 
 ## Limits and deviations from the plan
 
@@ -162,10 +163,15 @@ the finding keys of two runs and exits 2 when they differ; review items and plac
 - A control lost at 200 or 400 % counts only when it was reachable at 100 %: a skip link parked off
   screen is no zoom defect. A control that exists only at a zoom level is not checked for loss.
 - The bench measures chromium only.
+- Entries of a list, such as the command palette's commands, are choices, not openers: discovery
+  does not select them and lists them under the skipped controls. A surface reachable only through
+  one still has to be in `A11Y_SURFACES`, or the coverage check names it missing.
 - Target size is measured for targets inside the 1280 × 1024 viewport; the scrolled-off part of a
   long list is not measured.
-- The Tab walk starts at the surface's first control (or on the surface when it takes focus), not
-  where the app put focus, so a surface that focuses a later control is still walked whole.
+- The Tab walk starts on the surface itself, not where the app put focus: a surface that does not
+  take focus gets a temporary `tabindex="-1"` (outside the Tab order) for the start, and the first
+  Tab press enters its first control. A surface that focuses a later control is still walked
+  whole, and the real key press makes the browser show its `:focus-visible` styles.
 - Screenshots show the page as drawn, including the throwaway fixture folder's path where Keiko
   displays it; the JSON and Markdown report redact paths, the images cannot. Look at an image before
   you share it.

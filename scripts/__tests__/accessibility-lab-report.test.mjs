@@ -30,6 +30,7 @@ import { visibilityVerdict } from "../testing/accessibility-lab/measure-keyboard
 import {
   missingBuild,
   parseArgs,
+  applyComparison,
   readComparison,
   runId,
   runtimeConfig,
@@ -441,6 +442,27 @@ describe("accessibility lab command line", () => {
     );
     const good = readComparison(file("good.json", '{"mode":"standard","findings":[]}'));
     expect(good).toEqual({ previous: { mode: "standard", findings: [] } });
+  });
+
+  it("marks a compared run incomplete when the mode or the findings differ", () => {
+    const run = (mode, keys) => ({
+      mode,
+      exitCode: 1,
+      complete: true,
+      failures: [],
+      findings: keys.map((key) => ({ key, outcome: "finding" })),
+    });
+    const same = run("standard", ["a"]);
+    expect(applyComparison(same, run("standard", ["a"]))).toBe(1);
+    expect(same.complete).toBe(true);
+    const otherMode = run("standard", ["a"]);
+    expect(applyComparison(otherMode, run("quick", ["a"]))).toBe(2);
+    expect(otherMode).toMatchObject({ complete: false, exitCode: 2 });
+    expect(otherMode.failures).toEqual(["the earlier run used mode quick"]);
+    const differs = run("standard", ["a"]);
+    expect(applyComparison(differs, run("standard", ["b"]))).toBe(2);
+    expect(differs.failures).toEqual(["two runs differ in their findings"]);
+    expect(applyComparison(run("standard", []), undefined)).toBe(1);
   });
 
   it("points the only provider at the loopback mock and names runs by time", () => {

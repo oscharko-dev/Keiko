@@ -245,6 +245,8 @@ const UNPLACED = "its role and name do not find it again for replay";
 const UNREADABLE = "its accessible role and name could not be read";
 const UNREADABLE_NAME = "(unreadable control)";
 const SUBMENU = "opens a submenu; discovery follows one menu level";
+const OPTIONS =
+  "entries of a list (such as palette commands) are choices; discovery does not select them";
 // A popup or an ellipsis promises a surface, so its probe waits as long as a replay does.
 const SLOW_PROBE_TIMEOUT_MS = 8_000;
 
@@ -391,7 +393,12 @@ async function candidatesOf(ctx, parent) {
     for (const candidate of candidates) {
       if (!candidate.unreadable) candidate.nth = await nthOf(page, candidate, "root");
     }
-    return candidates;
+    const options = await page.evaluate(
+      (selector) =>
+        document.querySelector(selector)?.querySelectorAll('option, [role="option"]').length ?? 0,
+      ROOT_SELECTOR,
+    );
+    return { candidates, options };
   } finally {
     await context.close();
   }
@@ -432,7 +439,15 @@ const UPDATE_NOTICE = Object.freeze({
 });
 
 async function expandParent(ctx, parent) {
-  const candidates = await candidatesOf(ctx, parent);
+  const { candidates, options } = await candidatesOf(ctx, parent);
+  // List entries (the command palette's commands) are choices, never pressed: say so in the report.
+  if (options > 0) {
+    ctx.skipped.push({
+      parent: parent.key,
+      control: `${String(options)} list entries`,
+      reason: OPTIONS,
+    });
+  }
   console.log(
     `accessibility-lab: discover ${ctx.options.lang} ${parent.key}: ${String(candidates.length)} controls, ${String(ctx.surfaces.size)} surfaces so far`,
   );

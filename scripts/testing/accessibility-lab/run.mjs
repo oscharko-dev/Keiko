@@ -235,20 +235,26 @@ export function readComparison(path) {
   return { previous: parsed };
 }
 
-function finish(run, result, previous) {
-  let exitCode = result.exitCode;
-  if (previous !== undefined) {
-    const difference = compareFindings(result, previous);
-    result.comparison = { against: previous.runId ?? null, ...difference };
-    const sameMode = previous.mode === result.mode;
-    if (!sameMode) result.failures.push(`the earlier run used mode ${String(previous.mode)}`);
-    if (!difference.same) result.failures.push("two runs differ in their findings");
-    if (!difference.same || !sameMode) {
-      result.complete = false;
-      exitCode = EXIT.benchFailed;
-      result.exitCode = exitCode;
-    }
+/**
+ * Judges a --compare run against the earlier result, in place. Pure, unit tested: a different mode
+ * or different findings make the run incomplete and exit 2.
+ */
+export function applyComparison(result, previous) {
+  if (previous === undefined) return result.exitCode;
+  const difference = compareFindings(result, previous);
+  result.comparison = { against: previous.runId ?? null, ...difference };
+  const sameMode = previous.mode === result.mode;
+  if (!sameMode) result.failures.push(`the earlier run used mode ${String(previous.mode)}`);
+  if (!difference.same) result.failures.push("two runs differ in their findings");
+  if (!difference.same || !sameMode) {
+    result.complete = false;
+    result.exitCode = EXIT.benchFailed;
   }
+  return result.exitCode;
+}
+
+function finish(run, result, previous) {
+  const exitCode = applyComparison(result, previous);
   writeFileSync(join(run.outDir, "result.json"), `${JSON.stringify(result, null, 2)}\n`);
   writeFileSync(join(run.outDir, "report.md"), `${renderReport(result)}\n`);
   return exitCode;
