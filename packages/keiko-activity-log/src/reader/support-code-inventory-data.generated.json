@@ -2394,6 +2394,7 @@
     "keiko-server/gitDelivery/mergeExecution",
     "keiko-server/gitDelivery/mergeRoutes",
     "keiko-server/gitDelivery/mutationEvidenceLedger",
+    "keiko-server/gitDelivery/openFailedChecks",
     "keiko-server/gitDelivery/policyPackMintability",
     "keiko-server/gitDelivery/prDescriptionApproval",
     "keiko-server/gitDelivery/prDescriptionEffects",

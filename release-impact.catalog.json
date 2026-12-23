@@ -6191,6 +6191,83 @@
         "reviewedAt": "2026-12-22",
         "rationale": "On 2026-12-22 the repository owner decided to release the finished Coding Workbench repairs once they are merged and every required check is green, and chose the number 1.8.0 on a decision card: dev holds a feat merge since v1.7.2 (#4923), so the release policy derives a minor. The release carries #4895, #4928, #4941, #4945, #4952, #4959, #4923 and the Workbench repairs of this pull request (#4931, #4944). Every part was reviewed independently before its push. The approval comment names its condition: every required check green on the final commit and no blocking defect in the customer environment checks. The entry is approved under the owner's standing release mandate; the owner did not read it line by line."
       }
+    },
+    {
+      "packageName": "@oscharko-dev/keiko",
+      "distTag": "latest",
+      "registry": "https://registry.npmjs.org/",
+      "publishGates": [
+        "version-consistency",
+        "publish-manifests",
+        "release-impact",
+        "workspace-supply-chain",
+        "package-surface",
+        "qi-supply-chain",
+        "install-smoke"
+      ],
+      "portableRuntimeArtifactContract": {
+        "programEpic": 1944,
+        "parentEpic": 1942,
+        "issue": 1948,
+        "stagingOnly": true,
+        "signingScope": "evaluation",
+        "targets": ["linux-x64", "windows-x64", "macos-arm64", "macos-x64"]
+      },
+      "id": "2026-12-23-keiko-1.8.1-partial-checks-are-not-passed",
+      "packageVersion": "1.8.1",
+      "releaseTag": "v1.8.1",
+      "supportedFrom": [
+        "0.2.0",
+        "1.5.0",
+        "1.5.1",
+        "1.5.2",
+        "1.5.3",
+        "1.5.4",
+        "1.5.5",
+        "1.5.6",
+        "1.5.7",
+        "1.5.8",
+        "1.5.9",
+        "1.5.10",
+        "1.5.11",
+        "1.5.12",
+        "1.5.13",
+        "1.5.14",
+        "1.5.15",
+        "1.5.16",
+        "1.5.17",
+        "1.5.18",
+        "1.5.19",
+        "1.6.0",
+        "1.7.0",
+        "1.7.1",
+        "1.7.2",
+        "1.8.0"
+      ],
+      "releaseNoteCategory": "fixes",
+      "releaseNotePriority": "high",
+      "userVisibleChange": "behavioral",
+      "userVisibleSummary": "Keiko no longer counts a change as verified when only part of the planned checks ran, and a different check that passes no longer replaces a failed one. The commit card names the failed check.",
+      "internalOnly": false,
+      "observableImpact": true,
+      "defaultPatchNotes": true,
+      "affectedStateStores": [],
+      "stateImpact": [],
+      "userActionRequired": false,
+      "remediation": "no-action-required",
+      "oneClickEligible": true,
+      "releaseNoteBullets": [
+        "Fixed: a verification with a skipped step is no longer reported as passed. The result, the run summary, the commit evidence and delivery say that the change is not fully checked. `keiko verify` prints \"not fully checked\"; its exit code is unchanged.",
+        "Fixed: Coding Workbench: a different check that passes no longer replaces a failed one for the same change. With Ask for approval and Supervised workspace the commit waits until the failed check passes, and the commit card names it. With Full access you can still commit, and the failure is recorded."
+      ],
+      "review": {
+        "approvalReference": "APPROVAL_REFERENCE_PENDING",
+        "humanApproved": true,
+        "reviewer": "release-owner",
+        "status": "reviewed",
+        "reviewedAt": "2026-12-23",
+        "rationale": "On 2026-12-23 the repository owner chose on a decision card to record this 1.8.1 entry as approved by the release owner. The release policy derives a patch: dev holds no feature merge since v1.8.0."
+      }
     }
   ]
 }
