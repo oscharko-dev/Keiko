@@ -134,8 +134,8 @@ vector and no failure), `missing` (no outcome for the document at all), `hang`, 
 `memory-limit`, `unchanged` (only on a resume, for a document whose earlier state the product keeps),
 and, for a file the run cannot use, `not-available`, `checksum-mismatch` or another
 download reason. No entry can expect any of these, so each is always a finding, and so is an event
-no document name fits, kept under the key `(unattributed)`: one that names a file the lab did not
-place in the job's folder goes there too, so a name the product made up never enters the result. Product output is untrusted: every
+no document name fits, kept under the key `(unattributed)`: one whose path is not exactly the name of a
+file the lab placed in the job's folder goes there too, so a name the product made up never enters the result. Product output is untrusted: every
 event is checked against the product's closed `IndexingEvent` union, and an event of another kind
 (`malformed-event:unknown-kind`), without the fields the lab reads, or with a value outside its
 union (a document id or path that is not text, a skip reason, a failure without a code, a count
@@ -183,7 +183,7 @@ the lab does not read them, and it does not judge warnings. Nor does it see whic
    only through work already under way when the cancel came, and neither run shows any other problem
    (if one does, the step reports it as the product's finding). The product checks for the cancel
    before every flush group, so only the rest of the group already settled may follow the cancel; the
-   lab counts each document first reported and each embedding request made through its own adapter
+   lab counts each document first reported (a discovery included) and each embedding request made through its own adapter
    after the cancel, wherever the run stopped, and either one is new work; both counts stand in the
    result next to where the run stopped. Every other outcome is the product's
    finding, fail-closed, reported with every other problem of both runs and never as a lab failure:
