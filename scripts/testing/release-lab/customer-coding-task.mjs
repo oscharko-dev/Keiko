@@ -123,8 +123,8 @@ const kind = (line) =>
   /keiko-step-npm-/iu.test(line) ? "copy of npm" : /Program Files/iu.test(line) ? "Program Files" : "elsewhere";
 const short = (text) => text.replace(/[A-Za-z]:\\\S.*\\/gu, "").replace(/\s+/gu, " ").trim().slice(0, 200);
 const ask = (command) => spawnSync(command, { shell: true, encoding: "utf8" });
-const places = ask("where npm.cmd").stdout.trim().split(/\r?\n/u).map(kind);
-console.log("npm.cmd found in: " + places.join(", "));
+const lines = ask("where npm.cmd").stdout.trim().split(/\r?\n/u).filter((line) => line !== "");
+console.log("npm.cmd found in: " + (lines.map(kind).join(", ") || "no folder"));
 for (const [name, command] of [
   ["a second npm", "npm --version"],
   ["a tool of the project", ".\\keiko-lab-tool.cmd"],

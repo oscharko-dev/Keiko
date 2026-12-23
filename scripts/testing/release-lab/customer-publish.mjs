@@ -340,8 +340,13 @@ async function judgeNestedNpm(context, session, guarded) {
   process.stdout.write(`${way.name}: ${told}, ${defect ?? "as expected"}\n`);
   // Only prints what Windows answers a second npm and a tool of the project; the verdict stands.
   if (defect !== undefined || process.env.KEIKO_CUSTOMER_SCRIPT_RULES === "enforced")
-    await runTestsOnce(context, session, { ...way, name: "npm-answer" }, addNpmAnswerProject);
+    await sayNpmAnswer(context, session, { ...way, name: "npm-answer" });
   return defect === undefined ? [] : [`${way.name}-${defect}`];
+}
+
+async function sayNpmAnswer(context, session, way) {
+  const { told } = await runTestsOnce(context, session, way, addNpmAnswerProject);
+  process.stdout.write(`${way.name}: ${told}\n`);
 }
 
 /** One task that only runs the tests of a new project. */

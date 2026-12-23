@@ -52,23 +52,23 @@ function measure(home, temp) {
     spawnSync(process.execPath, [npmCli, "run", script], {
       ...{ cwd, env, encoding: "buffer", timeout: LIMIT_MS },
     });
-  return {
-    "a launcher in the temporary folder": commandLine(`"${probe}"`),
-    "npm run unit, npm.cmd is a copy in the temporary folder": commandLine("npm run unit", {
-      ...{ cwd, env: copyFirst },
-    }),
-    "npm run test, its script finds that copy": npm("test", copyFirst),
-    "npm run test, its script finds the installed npm.cmd": npm("test", process.env),
-    "npm run tool, a launcher in node_modules": npm("tool", process.env),
+  const starts = {
+    "a launcher in the temporary folder": () => commandLine(`"${probe}"`),
+    "npm run unit, npm.cmd is a copy in the temporary folder": () =>
+      commandLine("npm run unit", { cwd, env: copyFirst }),
+    "npm run test, its script finds that copy": () => npm("test", copyFirst),
+    "npm run test, its script finds the installed npm.cmd": () => npm("test", process.env),
+    "npm run tool, a launcher in node_modules": () => npm("tool", process.env),
   };
+  for (const [name, start] of Object.entries(starts))
+    process.stdout.write(`script rules, ${name}: ${JSON.stringify(answerOf(start()))}\n`);
 }
 
 function main() {
   const home = mkdtempSync(join(homedir(), "keiko-script-rules-"));
   const temp = mkdtempSync(join(tmpdir(), "keiko-script-rules-"));
   try {
-    for (const [name, result] of Object.entries(measure(home, temp)))
-      process.stdout.write(`script rules, ${name}: ${JSON.stringify(answerOf(result))}\n`);
+    measure(home, temp);
   } finally {
     for (const folder of [home, temp]) rmSync(folder, { force: true, recursive: true });
   }

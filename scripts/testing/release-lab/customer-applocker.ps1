@@ -391,6 +391,7 @@ function Write-Refusals([datetime]$Began) {
             ForEach-Object {
                 $path = "$(([xml]$_.ToXml()).Event.UserData.RuleAndFileData.FilePath)"
                 $place = switch -Wildcard ($path) {
+                    '*\keiko-script-rules-*' { 'facts of this lab'; break }
                     '*\keiko-step-npm-*' { 'copy of npm'; break }
                     '%PROGRAMFILES%\*' { 'Program Files'; break }
                     '%SYSTEM32%\*' { 'Windows'; break }
