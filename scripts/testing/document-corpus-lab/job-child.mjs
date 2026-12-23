@@ -16,13 +16,13 @@
 // Only the lab's own failures end the child with BENCH_ERROR_EXIT: setup (product modules, store,
 // capsule, extraction capabilities, and building a run's options, which the resumed run repeats
 // unchanged) and a fault in the lab's own tracking; a spec it cannot read or a result it cannot write
-// ends it with LAB_IO_EXIT. What
+// ends it with LAB_IO_EXIT, announced first as `lab-io`. What
 // the product does once a `runIndexingJob` has started, and every store step after it, is a finding
 // of that job: a throw from its iterator as `escaped`, an event the lab cannot read in
 // `malformedEvents`, a later step by name in `afterJobErrors`. Every product event and activity
 // line is a heartbeat to the parent, which classifies a job that sends none for its stated time as a
-// hang. Its first message, `started`, tells the parent that the lab's own modules loaded, so an
-// exit before it is the lab's failure. The result is written to the spec's result file.
+// hang. Its `indexing` message, sent right before each `runIndexingJob`, tells the parent that the
+// lab's own setup is done, so an exit or silence before the first one is the lab's failure. The result is written to the spec's result file.
 import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -251,6 +251,7 @@ function runRecord(watch, { escaped, malformed, notRunning }) {
  */
 export async function runOnce(product, store, options) {
   const { heartbeat, cancelAfter, resume, extractionCapabilities, names, errors } = options;
+  const { onIndexing = () => undefined } = options;
   const watch = startWatch(createDocumentTracker({ names }), cancelAfter);
   const jobOptions = indexingOptions(product, store, {
     signal: watch.controller.signal,
@@ -264,6 +265,7 @@ export async function runOnce(product, store, options) {
   // Only the product's own iterator is guarded: a throw from it is the job's `escaped` finding, and
   // an event the lab cannot read is a `malformed-event` finding, while a fault in the lab's own
   // tracking ends the child as a lab failure instead of blaming the product.
+  onIndexing();
   const iterator = product.lk.runIndexingJob(jobOptions)[Symbol.asyncIterator]();
   for (;;) {
     let step;
@@ -355,9 +357,12 @@ async function runCancelResume(product, spec, setup) {
 }
 
 /** Runs the job the spec describes and returns its body-free result. */
-export async function runJobSpec(spec, { product, heartbeat = () => undefined }) {
+export async function runJobSpec(
+  spec,
+  { product, heartbeat = () => undefined, onIndexing = () => undefined },
+) {
   const extractionCapabilities = await discoverCapabilities(product);
-  const setup = { heartbeat, extractionCapabilities };
+  const setup = { heartbeat, extractionCapabilities, onIndexing };
   if (spec.mode === "cancel-resume") return await runCancelResume(product, spec, setup);
   const errors = [];
   const store = prepareStore(product, spec);
@@ -374,19 +379,32 @@ export const BENCH_ERROR_EXIT = 3;
 // even though no record could be written. 74 is EX_IOERR; Node and native crashes do not use it.
 export const LAB_IO_EXIT = 74;
 
+// Sends a lifecycle message and waits until the parent has it (at once without a channel).
+function announce(type) {
+  return new Promise((resolve) => (process.send ? process.send({ type }, resolve) : resolve()));
+}
+
+// Exits with LAB_IO_EXIT, said first over the channel: the parent counts the code as the lab's only
+// with the message, so a product or native exit that happens to use 74 stays a crash.
+async function exitLabIo() {
+  await announce("lab-io");
+  process.exit(LAB_IO_EXIT);
+}
+
 function readSpec(specPath) {
   try {
     return JSON.parse(readFileSync(specPath, "utf8"));
   } catch {
-    process.exit(LAB_IO_EXIT);
+    return undefined;
   }
 }
 
 function writeRecord(path, record) {
   try {
     writeFileSync(path, JSON.stringify(record));
+    return true;
   } catch {
-    process.exit(LAB_IO_EXIT);
+    return false;
   }
 }
 const HEARTBEAT_INTERVAL_MS = 1000;
@@ -404,23 +422,29 @@ export function throttledHeartbeat(send, now = Date.now) {
 
 async function main(specPath) {
   const send = (message) => process.send?.(message);
-  // The lab's own modules loaded: an exit before this message is the lab's failure, not a crash.
-  send({ type: "started" });
   refuseNetwork();
   const spec = readSpec(specPath);
+  if (spec === undefined) return await exitLabIo();
   let result;
   try {
     const product = await loadProduct();
-    result = await runJobSpec(spec, { product, heartbeat: throttledHeartbeat(send) });
+    // `indexing` goes out right before each `runIndexingJob`: an exit or silence before the first
+    // one is the lab's own setup failing, never the product's.
+    const options = {
+      product,
+      heartbeat: throttledHeartbeat(send),
+      onIndexing: () => send({ type: "indexing" }),
+    };
+    result = await runJobSpec(spec, options);
   } catch (error) {
-    writeRecord(spec.resultPath, { benchError: error?.name ?? "unknown" });
+    if (!writeRecord(spec.resultPath, { benchError: error?.name ?? "unknown" })) {
+      return await exitLabIo();
+    }
     process.exit(BENCH_ERROR_EXIT);
   }
-  writeRecord(spec.resultPath, result);
+  if (!writeRecord(spec.resultPath, result)) return await exitLabIo();
   // `done` says the result is written; the exit waits until the parent has it.
-  await new Promise((resolve) =>
-    process.send ? process.send({ type: "done" }, resolve) : resolve(),
-  );
+  await announce("done");
   process.exit(0);
 }
 

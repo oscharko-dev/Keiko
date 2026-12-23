@@ -112,8 +112,8 @@ function generatedCorpus(cacheDir) {
   return { digest: "g".repeat(64), documents };
 }
 
-// The first line of the real job child: the lab's own modules loaded.
-const STARTED = 'await new Promise((done) => process.send({ type: "started" }, done));\n';
+// What the real job child sends right before it calls the product: the lab's own setup is done.
+const STARTED = 'await new Promise((done) => process.send({ type: "indexing" }, done));\n';
 
 function childScript(dir, name, body) {
   const path = join(dir, `${name}.mjs`);
@@ -169,6 +169,12 @@ describe("document corpus lab: measured job process", () => {
   it("classifies a crash, a hang, a runaway and a job that cannot set itself up", async () => {
     const crash = childScript(dir, "crash", `${STARTED}process.exit(7);\n`);
     const early = childScript(dir, "early", "process.exit(7);\n");
+    const labIo = childScript(
+      dir,
+      "lab-io",
+      'await new Promise((done) => process.send({ type: "lab-io" }, done));\nprocess.exit(74);\n',
+    );
+    const quiet74 = childScript(dir, "quiet-74", `${STARTED}process.exit(74);\n`);
     const runaway = childScript(
       dir,
       "runaway",
@@ -182,9 +188,14 @@ describe("document corpus lab: measured job process", () => {
     const spec = { mode: "single", docsDir: dir, storeDir: dir };
     const crashed = await spawnJob(spec, { jobDir: join(dir, "j-crash"), childPath: crash });
     expect(crashed).toMatchObject({ status: "crash", exitCode: 7 });
-    // Ended before the lab's own modules loaded: the lab's failure, never a document's crash.
+    // Ended before it called the product: the lab's own setup failed, never a document's crash.
     const unstarted = await spawnJob(spec, { jobDir: join(dir, "j-early"), childPath: early });
     expect(unstarted.status).toBe("bench-error");
+    // Code 74 is the lab's own I/O only when the child said so first.
+    const io = await spawnJob(spec, { jobDir: join(dir, "j-lab-io"), childPath: labIo });
+    expect(io.status).toBe("bench-error");
+    const productExit = await spawnJob(spec, { jobDir: join(dir, "j-74"), childPath: quiet74 });
+    expect(productExit).toMatchObject({ status: "crash", exitCode: 74 });
     const missing = await spawnJob(spec, {
       jobDir: join(dir, "j-missing"),
       forkImpl: () => {
@@ -548,7 +559,7 @@ describe("document corpus lab: progress, exits and environment", () => {
       { mode: "single", docsDir: dir, storeDir },
       { jobDir: join(dir, "j-grows"), forkImpl: () => silent, timers, noProgressMs: 1000 },
     );
-    silent.emit("message", { type: "started" });
+    silent.emit("message", { type: "indexing" });
     writeFileSync(join(storeDir, "knowledge.sqlite-wal"), "window 1");
     timers.advance(1000);
     expect(silent.killed).toBe(false);
@@ -561,7 +572,7 @@ describe("document corpus lab: progress, exits and environment", () => {
     expect(storeBytes(join(dir, "absent-store"))).toBeNull();
   });
 
-  it("calls a silent job a hang only once the lab's own modules loaded", async () => {
+  it("calls a silent job a hang only once it said it calls the product", async () => {
     const spec = { mode: "single", docsDir: dir, storeDir: dir };
     const timers = manualTimers();
     const started = fakeChild();
@@ -571,7 +582,7 @@ describe("document corpus lab: progress, exits and environment", () => {
       timers,
       noProgressMs: 300,
     });
-    started.emit("message", { type: "started" });
+    started.emit("message", { type: "indexing" });
     timers.advance(300);
     started.emit("close", null);
     expect((await hung).status).toBe("hang");
@@ -594,7 +605,7 @@ describe("document corpus lab: progress, exits and environment", () => {
       { mode: "single", docsDir: dir, storeDir: dir },
       { jobDir, forkImpl: () => child, timers: manualTimers() },
     );
-    child.emit("message", { type: "started" });
+    child.emit("message", { type: "indexing" });
     writeFileSync(join(jobDir, "result.json"), JSON.stringify({ mode: "single" }));
     child.emit("message", { type: "done" });
     child.emit("close", 0);
@@ -624,7 +635,7 @@ describe("document corpus lab: progress, exits and environment", () => {
       timers,
       noProgressMs: 1000,
     });
-    silent.emit("message", { type: "started" });
+    silent.emit("message", { type: "indexing" });
     timers.advance(999);
     expect(silent.killed).toBe(false);
     timers.advance(1);
@@ -649,7 +660,7 @@ describe("document corpus lab: progress, exits and environment", () => {
       { jobDir, forkImpl: () => child, timers: manualTimers() },
     );
     writeFileSync(join(jobDir, "result.json", "x"), "");
-    child.emit("message", { type: "started" });
+    child.emit("message", { type: "indexing" });
     child.emit("message", { type: "done" });
     child.emit("close", 0);
     expect((await pending).status).toBe("bench-error");
@@ -1105,7 +1116,10 @@ describe("document corpus lab: the job's own setup", () => {
     const run = spawnSync(process.execPath, [child, missing], { windowsHide: true });
     expect(run.status).toBe(LAB_IO_EXIT);
     const exit = { hung: false, peakRssBytes: 1, memoryMarker: false, memoryLimitBytes: 10 };
-    expect(classifyExit({ ...exit, code: LAB_IO_EXIT, result: undefined })).toBe("bench-error");
+    expect(classifyExit({ ...exit, code: LAB_IO_EXIT, result: undefined, labIo: true })).toBe(
+      "bench-error",
+    );
+    expect(classifyExit({ ...exit, code: LAB_IO_EXIT, result: undefined })).toBe("crash");
   });
 });
 

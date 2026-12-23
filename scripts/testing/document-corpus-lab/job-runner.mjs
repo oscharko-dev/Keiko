@@ -63,14 +63,16 @@ function overMemory(memoryMarker, peakRssBytes, memoryLimitBytes) {
 }
 
 // Whether the lab itself failed inside the job: a native abort() also exits with 3 on Windows, so
-// only the child's own record makes that code ours; 74 is the child's own I/O failure.
-function labFailedInJob(code, result) {
-  return (code === BENCH_ERROR_EXIT && result?.benchError !== undefined) || code === LAB_IO_EXIT;
+// only the child's own record makes that code ours; 74 is the child's own I/O failure only when it
+// said so first, so a product or native exit that happens to use 74 stays the product's.
+function labFailedInJob(code, result, labIo) {
+  if (code === BENCH_ERROR_EXIT) return result?.benchError !== undefined;
+  return code === LAB_IO_EXIT && labIo;
 }
 
-// A clean exit: completed with a readable result and peak memory. A child that wrote its result and said so but
-// left one the lab cannot read hit the lab's own I/O; one that ended without saying so was ended by
-// someone else (the product, once started).
+// A clean exit: completed with a readable result and peak memory. A child that wrote its result and
+// said so but left one the lab cannot read hit the lab's own I/O; one that ended without saying so
+// was ended by someone else (the product, once it reached it).
 function cleanExit(result, done, started, peakRssBytes) {
   // A result without the peak memory leaves invariant 5 unchecked: the lab's own failure.
   if (result !== undefined && result.benchError === undefined) {
@@ -90,13 +92,14 @@ export function classifyExit({
   memoryLimitBytes,
   started = true,
   done = false,
+  labIo = false,
 }) {
-  // A child silent before the lab's own modules loaded never reached the product.
+  // `started`: the child said it is about to call the product. Silence or an exit before that is the
+  // lab's own setup failing, never the product's.
   if (hung) return started ? "hang" : "bench-error";
   if (overMemory(memoryMarker, peakRssBytes, memoryLimitBytes)) return "memory-limit";
-  if (labFailedInJob(code, result)) return "bench-error";
+  if (labFailedInJob(code, result, labIo)) return "bench-error";
   if (code === 0) return cleanExit(result, done, started, peakRssBytes);
-  // A process that never started, or ended before the lab's own modules loaded, is the lab's failure.
   return started ? "crash" : "bench-error";
 }
 
@@ -208,13 +211,14 @@ export function spawnJob(spec, options = {}) {
   );
 }
 
-// What the job said about itself: `started` once the lab's own modules loaded, `done` once its
-// result was written.
+// What the job said about itself: `indexing` right before it calls the product, `done` once its
+// result was written, `lab-io` before it exits because its own I/O failed.
 function trackLifecycle(child) {
-  const state = { hung: false, started: false, done: false };
+  const state = { hung: false, started: false, done: false, labIo: false };
   child.on("message", (message) => {
-    if (message?.type === "started") state.started = true;
+    if (message?.type === "indexing") state.started = true;
     if (message?.type === "done") state.done = true;
+    if (message?.type === "lab-io") state.labIo = true;
   });
   return state;
 }
@@ -258,7 +262,7 @@ function awaitEnd(child, limits, elapsed) {
       }
     };
     // `close` comes after the child's streams have ended, so the stderr tail is complete. A process
-    // that could not even start ends through `error` before it could send `started`.
+    // that could not even start ends through `error` before it could send `indexing`.
     child.on("close", finish);
     child.on("error", () => finish(null));
   });
