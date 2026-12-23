@@ -399,6 +399,18 @@ for (const { question, locale } of PLACE_CASES) {
   }
 }
 
+/** Types the draft and waits until the server has stored it: under `page.route` a reload cuts it off. */
+async function saveDraft(page: Page, workbench: Locator, text: string): Promise<void> {
+  const saved = page.waitForResponse(
+    (response) =>
+      response.request().method() === "PUT" &&
+      new URL(response.url()).pathname.startsWith("/api/coding-workbench/drafts/") &&
+      (response.request().postData() ?? "").includes(`"text":${JSON.stringify(text)}`),
+  );
+  await workbench.getByLabel("Task instructions").fill(text);
+  expect((await saved).ok()).toBe(true);
+}
+
 // #4931: the server lets go of a worktree it cannot open any more. The window used to take "Local"
 // as its default then and bound the person's own checkout, so the next run worked there unasked.
 test("a window whose worktree is gone asks where to work and binds nothing @smoke", async ({
@@ -408,7 +420,7 @@ test("a window whose worktree is gone asks where to work and binds nothing @smok
   const fixture = await installLiveCodingWorkbenchRuntime(page);
   await fixture.open();
   const start = fixture.workbench.getByRole("button", { name: "Start coding run" });
-  await fixture.workbench.getByLabel("Task instructions").fill("Continue");
+  await saveDraft(page, fixture.workbench, "Continue");
   await expect(start).not.toHaveAttribute("aria-disabled", "true");
 
   const writes = await loseWorktree(page);
@@ -418,17 +430,12 @@ test("a window whose worktree is gone asks where to work and binds nothing @smok
   await expect(notice).toContainText("This worktree is no longer available");
   await expect(notice.getByRole("button", { name: "New worktree" })).toBeInViewport({ ratio: 1 });
   await expect(notice.getByRole("button", { name: "Work in Local" })).toBeInViewport({ ratio: 1 });
+  await expect(fixture.workbench.getByLabel("Task instructions")).toHaveValue("Continue");
   await expect(start).toHaveAttribute("aria-disabled", "true");
   expect(writes).toEqual([]);
 
   // The draft lives on the server and outlives this test.
-  const cleared = page.waitForResponse(
-    (response) =>
-      response.request().method() === "PUT" &&
-      new URL(response.url()).pathname.startsWith("/api/coding-workbench/drafts/"),
-  );
-  await fixture.workbench.getByLabel("Task instructions").fill("");
-  expect((await cleared).ok()).toBe(true);
+  await saveDraft(page, fixture.workbench, "");
 });
 
 // The window followed a project whose worktree is gone, so it shows the folder Keiko was started
