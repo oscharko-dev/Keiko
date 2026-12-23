@@ -172,7 +172,7 @@ import {
   type McpOAuthIssuerPort,
   type OpenCodeRuntimeCompositionInput,
 } from "./opencodeRuntimeComposition.js";
-import { sweepOrphanedOpenCodeRunState } from "./opencodeRunStateSweep.js";
+import { openCodeRunRoot, sweepOrphanedOpenCodeRunState } from "./opencodeRunStateSweep.js";
 import { createOpenCodeRuntimeQuestionPort } from "./productionCodingRuntimeQuestionPort.js";
 import { createOpenCodeRuntimePermissionPort } from "./productionCodingRuntimePermissionPort.js";
 import { createOpenCodeRuntimeTurnPort } from "./productionCodingRuntimePorts.js";
@@ -1440,10 +1440,10 @@ function nativePrivateStateRoot(
   input: Pick<ProductionOpenCodeBackendInput, "runtimeStateRoot">,
   run: ProductionRuntimeBackendInput,
 ): string {
-  return join(
-    realpathSync(input.runtimeStateRoot),
-    runStateDirectory(run),
+  return openCodeRunRoot(
+    join(realpathSync(input.runtimeStateRoot), runStateDirectory(run)),
     run.minted.authorityRef.runId,
+    run.toolIsolation !== undefined,
   );
 }
 

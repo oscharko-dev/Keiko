@@ -7,6 +7,7 @@ import { openCodeCatalogAliasFor } from "../tool-catalog/catalogToolFacadeBridge
 import { createCodingToolFacade } from "./codingToolFacade.js";
 import * as agents from "./opencodeAgents.js";
 import { openCodeDataDirectory } from "./opencodeLaunchProfile.js";
+import { openCodeRunStateName } from "./opencodeRunStateSweep.js";
 import * as composition from "./opencodeRuntimeComposition.js";
 import type {
   SecureWorkspaceNativeFileIO,
@@ -780,7 +781,7 @@ describe("production OpenCode backend composition", () => {
         backend.createRun({ ...runInput(root), toolIsolation });
         const options = factory.mock.calls.at(-1)?.[0];
         expect(composed.mock.calls.at(-1)?.[0].toolIsolation).toBe(toolIsolation);
-        expectRunPlace(root, portable, { ...runInput(root), toolIsolation }, composed);
+        expectRunPlace(root, portable, { ...decimalRunInput(root), toolIsolation }, composed);
         expectKeikoSearch(events, composed.mock.calls, isolation);
         expect(resolveWindowsIsolation.mock.calls[0]).toEqual(
           profile === "native" ? [{ runId, projectId, workspaceRoot }] : undefined,
@@ -2202,7 +2203,7 @@ function expectRunPlace(
   expect(
     windowsFilesystemGrants(portable, input, run, native ? "native" : "direct"),
   ).toContainEqual({
-    path: join(base, run.minted.authorityRef.runId),
+    path: join(base, openCodeRunStateName(run.minted.authorityRef.runId, native)),
     access: "modify",
     principal: "tree",
   });
@@ -2225,7 +2226,7 @@ function expectUndoRecordFits(
   const keiko = `C:\\Users\\${"u".repeat(20)}\\.keiko-standalone\\ui`;
   const below = relative(
     realpathSync(root),
-    openCodeDataDirectory(join(base, LONGEST_RUN_ID), isolation),
+    openCodeDataDirectory(join(base, openCodeRunStateName(LONGEST_RUN_ID, true)), isolation),
   );
   const record = join(
     below,
@@ -2350,6 +2351,18 @@ function backendInput(
     toolFacadeUrl: "http://127.0.0.1:1983/api/coding-sidecar/tool",
     runtimeEvidence: { observe: (): void => undefined },
     gatewayReadiness: createOpenCodeGatewayReadinessRegistry(),
+  };
+}
+
+/** A run id as the composition mints it, so that its directory is the short one. */
+function decimalRunInput(root: string): ProductionRuntimeBackendInput {
+  const input = runInput(root);
+  return {
+    ...input,
+    minted: {
+      ...input.minted,
+      authorityRef: { ...input.minted.authorityRef, runId: LONGEST_RUN_ID },
+    },
   };
 }
 

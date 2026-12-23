@@ -8,9 +8,37 @@ import {
   type ServerDiagnosticSink,
 } from "../diagnostics-log.js";
 
-// A run id as the composition mints it (`run-<decimal>`) and as every fixture spells it; nothing
-// else under the owned directory is ever treated as a run's state.
-const RUN_STATE_DIRECTORY_NAME = /^[A-Za-z0-9_-]{1,128}$/u;
+// A run id as the composition mints it (`run-<decimal>`) and as every fixture spells it, or its short
+// spelling; nothing else under the owned directory is ever treated as a run's state.
+const RUN_STATE_DIRECTORY_NAME = /^(?:[A-Za-z0-9_-]{1,128}|r\.[0-9a-z]{1,64})$/u;
+
+// Git for Windows cannot create the runtime's Undo record below a deep data directory, so a Windows
+// run with the native tools names its state directory shortly: the same number in base 36, which the
+// sweep reads back.
+const DECIMAL_RUN_ID = /^run-([1-9][0-9]*)$/u;
+const SHORT_RUN_STATE_NAME = /^r\.([0-9a-z]+)$/u;
+
+/** The name of a run's state directory below its base root. */
+export function openCodeRunStateName(runId: string, isolated: boolean): string {
+  const decimal = isolated ? DECIMAL_RUN_ID.exec(runId)?.[1] : undefined;
+  return decimal === undefined ? runId : `r.${BigInt(decimal).toString(36)}`;
+}
+
+/** A run's state directory: the one place every reader of it takes. */
+export function openCodeRunRoot(stateBaseRoot: string, runId: string, isolated: boolean): string {
+  return join(stateBaseRoot, openCodeRunStateName(runId, isolated));
+}
+
+/** The run a state directory belongs to, read back from its name. */
+function runIdOfStateName(name: string): string {
+  const short = SHORT_RUN_STATE_NAME.exec(name)?.[1];
+  if (short === undefined) return name;
+  const value = Array.from(short).reduce(
+    (sum, digit) => sum * 36n + BigInt(parseInt(digit, 36)),
+    0n,
+  );
+  return `run-${value.toString()}`;
+}
 
 export interface OrphanedRunStateSweepInput {
   /** The owned directory that holds one subdirectory per run, such as `<state>/coding-runtime/opencode`. */
@@ -85,7 +113,7 @@ function sweepEntries(
   for (const name of names) {
     if (!RUN_STATE_DIRECTORY_NAME.test(name)) {
       skipped += 1;
-    } else if (input.isRetained(name)) {
+    } else if (input.isRetained(runIdOfStateName(name))) {
       retained += 1;
     } else {
       try {

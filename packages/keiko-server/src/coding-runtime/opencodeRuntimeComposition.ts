@@ -119,6 +119,7 @@ import {
   type ScheduledWakeHandoff,
 } from "./opencodeScheduledWakeTurn.js";
 import { listLiveSchedules, type RetainedSchedule } from "./opencodeRetainedSchedules.js";
+import { openCodeRunRoot } from "./opencodeRunStateSweep.js";
 import type { CodingToolApprovalBridge } from "./codingToolApprovalBridge.js";
 import {
   CODING_TOOL_MAX_BODY_BYTES,
@@ -3556,7 +3557,11 @@ async function prepare(
   if (!distinctCapabilities(input.capabilities)) {
     return { ok: false, reason: "capability-binding-failed" };
   }
-  const runRoot = join(input.stateBaseRoot, request.runId);
+  const runRoot = openCodeRunRoot(
+    input.stateBaseRoot,
+    request.runId,
+    input.toolIsolation !== undefined,
+  );
   try {
     return await materializePrepare(input, bridge, runs, request, runRoot);
   } catch (error) {

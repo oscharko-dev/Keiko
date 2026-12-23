@@ -135,6 +135,7 @@ import type { CodingRuntimeRepositoryItemsPort } from "./codingRuntimeRepository
 import type { OperatorPluginsPort } from "./opencodeOperatorPlugins.js";
 import type { RemoteSkillsPort } from "./opencodeRemoteSkills.js";
 import { withJiraWriteReview } from "./opencodeRuntimeComposition.js";
+import { openCodeRunStateName } from "./opencodeRunStateSweep.js";
 import { openCodeNativeContextFacts } from "./opencodeNativeContext.js";
 import { producedEditAsk } from "../test-support/native-edit-producer.js";
 import type {
@@ -1726,6 +1727,10 @@ function windowsBoundary(
   return { toolIsolation: control?.toolIsolation, projectScripts: control?.projectScripts };
 }
 
+function stateNameOf(control: Parameters<typeof stateDirectoryOf>[0], runId: string): string {
+  return openCodeRunStateName(runId, control?.toolIsolation !== undefined);
+}
+
 function stateDirectoryOf(control: StartBridgeControl | undefined): string {
   return control?.stateDirectory ?? "state";
 }
@@ -1758,7 +1763,7 @@ async function startBridgeFixture(
       spawnOwnedTree: (request): RuntimeProcessTree => {
         capturedLaunch = request;
         control?.onSpawn?.();
-        createRuntimeDatabase(join(root, stateDirectoryOf(control), runId));
+        createRuntimeDatabase(join(root, stateDirectoryOf(control), stateNameOf(control, runId)));
         stdout.end(fixtureStartupLine(request, control));
         return {
           treeId: "tool-bridge-tree",
@@ -2090,7 +2095,7 @@ async function startBridgeFixture(
     }),
   );
   expect(started).toEqual(expectedFixtureStart(control, runId));
-  await control?.afterStart?.(runtime, join(root, "state", runId));
+  await control?.afterStart?.(runtime, join(root, "state", stateNameOf(control, runId)));
   const preparation = fixturePreparation(
     capturedLaunch,
     portable.executablePath,
@@ -2127,7 +2132,10 @@ it.each([
     try {
       const { openCodeRipgrepPlaceholderPath } = await compositionModule();
       const placeholder = openCodeRipgrepPlaceholderPath(
-        join(fixture.stateBaseRoot, fixture.preparation.runId),
+        join(
+          fixture.stateBaseRoot,
+          openCodeRunStateName(fixture.preparation.runId, toolIsolation !== undefined),
+        ),
         process.platform,
         toolIsolation,
       );
@@ -5758,7 +5766,7 @@ describe("native policy asks on the tool bridge (#3897 review)", () => {
       try {
         const config = join(
           fixture.stateBaseRoot,
-          FIXTURE_RUN_ID,
+          openCodeRunStateName(FIXTURE_RUN_ID, true),
           "config",
           "opencode",
           "opencode.json",
@@ -5774,10 +5782,14 @@ describe("native policy asks on the tool bridge (#3897 review)", () => {
         // The run keeps the configuration it started with, and its data stays near its root.
         expect(fixture.preparation.env).toMatchObject({
           OPENCODE_DISABLE_FILEWATCHER: "true",
-          XDG_DATA_HOME: join(fixture.stateBaseRoot, FIXTURE_RUN_ID, "d"),
+          XDG_DATA_HOME: join(
+            fixture.stateBaseRoot,
+            openCodeRunStateName(FIXTURE_RUN_ID, true),
+            "d",
+          ),
         });
         expectNoRunSecretOnDisk(
-          join(fixture.stateBaseRoot, FIXTURE_RUN_ID),
+          join(fixture.stateBaseRoot, openCodeRunStateName(FIXTURE_RUN_ID, true)),
           fixture.preparation.env,
         );
         expect(Object.keys(mcp.servers)).toEqual(sandboxed ? [] : ["docs"]);
@@ -5798,7 +5810,10 @@ describe("native policy asks on the tool bridge (#3897 review)", () => {
         expect(formatter === false).toBe(sandboxed);
         // The policy admits the place where this run's runtime saves the output it shortened.
         const output = join(
-          openCodeDataDirectory(join(fixture.stateBaseRoot, FIXTURE_RUN_ID), toolIsolation),
+          openCodeDataDirectory(
+            join(fixture.stateBaseRoot, openCodeRunStateName(FIXTURE_RUN_ID, true)),
+            toolIsolation,
+          ),
           "tool-output",
         );
         mkdirSync(output, { recursive: true });

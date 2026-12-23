@@ -14,7 +14,8 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import type { ServerDiagnosticRecord } from "../diagnostics-log.js";
 import { plantDirectoryRedirect } from "../../../../tests/support/symlink-fixture.js";
-import { sweepOrphanedOpenCodeRunState } from "./opencodeRunStateSweep.js";
+import { openCodeDataDirectory, openCodeUndoRecordFits } from "./opencodeLaunchProfile.js";
+import { openCodeRunStateName, sweepOrphanedOpenCodeRunState } from "./opencodeRunStateSweep.js";
 
 const roots: string[] = [];
 
@@ -147,5 +148,44 @@ describe("orphaned OpenCode run state sweep", () => {
     ]);
     expect(diagnostics.seen[0]?.errorClass).toBe("RangeError");
     expect(JSON.stringify(diagnostics.seen)).not.toContain(base);
+  });
+});
+
+describe("the name of a Windows run's state directory", () => {
+  // The base of a run state as the packed product's measuring account has it, the deepest measured.
+  const base = String.raw`C:\Users\KeikoCustomerLab\keiko-customer-lab-AbCdEf\state\oc`;
+  const runId = `run-${"4".repeat(39)}`;
+
+  const dataDirectory = (name: string): string =>
+    openCodeDataDirectory(`${base}\\${name}`, "standalone");
+
+  it("leaves room for the runtime's Undo record where the run id would not", () => {
+    expect(openCodeUndoRecordFits(dataDirectory(runId))).toBe(false);
+    expect(openCodeUndoRecordFits(dataDirectory(openCodeRunStateName(runId, true)))).toBe(true);
+  });
+
+  it("keeps the run id itself for a run without isolation and for a name it cannot read back", () => {
+    expect(openCodeRunStateName(runId, false)).toBe(runId);
+    expect(openCodeRunStateName("run-007", true)).toBe("run-007");
+    expect(openCodeRunStateName("run-alpha", true)).toBe("run-alpha");
+  });
+
+  it("keeps a retained run's short directory and removes an orphan's", () => {
+    const root = join(scratch(), "oc");
+    const kept = runDirectory(root, openCodeRunStateName(runId, true));
+    const orphan = runDirectory(root, openCodeRunStateName("run-12", true));
+    const asked: string[] = [];
+
+    sweepOrphanedOpenCodeRunState({
+      stateBaseRoot: root,
+      isRetained: (id) => {
+        asked.push(id);
+        return id === runId;
+      },
+    });
+
+    expect(asked.sort()).toEqual(["run-12", runId]);
+    expect(existsSync(kept)).toBe(true);
+    expect(existsSync(orphan)).toBe(false);
   });
 });
