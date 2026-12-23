@@ -197,6 +197,19 @@ describe("classifyInstallFolder", () => {
   );
 
   it.skipIf(process.platform === "win32")(
+    "does not take a folder with a person's own keiko beside a project named lib for npm's",
+    () => {
+      const root = makeRoot();
+      writeProject(join(root, "lib"), "1.6.0");
+      mkdirSync(join(root, "bin"), { recursive: true });
+      writeFileSync(join(root, "bin", "keiko"), "#!/bin/sh\n", "utf8");
+      expect(classifyInstallFolder(join(root, "bin"), context(root))).toMatchObject({
+        layout: "unrecognized",
+      });
+    },
+  );
+
+  it.skipIf(process.platform === "win32")(
     "recognizes a half-installed global npm install by npm's dangling command link",
     () => {
       const root = makeRoot();

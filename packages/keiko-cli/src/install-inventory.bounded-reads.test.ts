@@ -80,8 +80,17 @@ function globalInstall(prefix: string, version: string): { shimDir: string; pack
   const packageRoot = windows
     ? join(prefix, "node_modules", "@oscharko-dev", "keiko")
     : join(prefix, "lib", "node_modules", "@oscharko-dev", "keiko");
-  writeFile(join(shimDir, windows ? "keiko.cmd" : "keiko"), "shim\n");
   writePackage(packageRoot, version);
+  if (windows) {
+    writeFile(join(shimDir, "keiko.cmd"), "shim\n");
+  } else {
+    // npm links the POSIX command to the package's entry with a relative target.
+    fs.mkdirSync(shimDir, { recursive: true });
+    fs.symlinkSync(
+      "../lib/node_modules/@oscharko-dev/keiko/dist/cli/index.js",
+      join(shimDir, "keiko"),
+    );
+  }
   return { shimDir, packageRoot };
 }
 

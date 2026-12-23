@@ -3,6 +3,7 @@ import {
   mkdirSync,
   mkdtempSync,
   realpathSync,
+  renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -46,12 +47,19 @@ function writeShims(folder: string, names: readonly string[]): void {
   for (const name of names) writeFileSync(join(folder, name), "shim\n", "utf8");
 }
 
+const NPM_COMMAND_TARGET = "../lib/node_modules/@oscharko-dev/keiko/dist/cli/index.js";
+
 // The npm layout of the host: a global prefix on Windows keeps the package beside its shims, a
 // POSIX prefix keeps it under `lib/node_modules`.
 function writeGlobalInstall(prefix: string, version: string): string {
   const shimDir = process.platform === "win32" ? prefix : join(prefix, "bin");
-  const shimNames = process.platform === "win32" ? ["keiko", "keiko.cmd", "keiko.ps1"] : ["keiko"];
-  writeShims(shimDir, shimNames);
+  if (process.platform === "win32") {
+    writeShims(shimDir, ["keiko", "keiko.cmd", "keiko.ps1"]);
+  } else {
+    // npm links the POSIX command to the package's entry with a relative target.
+    mkdirSync(shimDir, { recursive: true });
+    symlinkSync(NPM_COMMAND_TARGET, join(shimDir, "keiko"));
+  }
   const packageRoot =
     process.platform === "win32"
       ? join(prefix, "node_modules", "@oscharko-dev", "keiko")
@@ -324,14 +332,29 @@ describe("packageRootForShimFolder", () => {
     );
   });
 
-  it("knows the POSIX global prefix and a project's node_modules/.bin", () => {
-    expect(packageRootForShimFolder("/nonexistent-prefix/bin", "linux", noFailures)).toBe(
-      "/nonexistent-prefix/lib/node_modules/@oscharko-dev/keiko",
-    );
+  it("knows a project's POSIX node_modules/.bin, and no package behind a bin without npm's link", () => {
     expect(packageRootForShimFolder("/work/app/node_modules/.bin", "linux", noFailures)).toBe(
       "/work/app/node_modules/@oscharko-dev/keiko",
     );
+    expect(
+      packageRootForShimFolder("/nonexistent-prefix/bin", "linux", noFailures),
+    ).toBeUndefined();
   });
+
+  it.skipIf(process.platform === "win32")(
+    "follows npm's POSIX command link, also a dangling one, and nothing else in bin",
+    () => {
+      const prefix = makeRoot();
+      const bin = join(prefix, "bin");
+      mkdirSync(bin);
+      symlinkSync(NPM_COMMAND_TARGET, join(bin, "keiko"));
+      const packageRoot = join(prefix, "lib", "node_modules", "@oscharko-dev", "keiko");
+      expect(packageRootForShimFolder(bin, process.platform, noFailures)).toBe(packageRoot);
+      rmSync(join(bin, "keiko"));
+      writeFileSync(join(bin, "keiko"), "#!/bin/sh\n", "utf8");
+      expect(packageRootForShimFolder(bin, process.platform, noFailures)).toBeUndefined();
+    },
+  );
 });
 
 function fileSymlinksAvailable(): boolean {
@@ -376,6 +399,26 @@ describe("collectPathCandidates", () => {
       const result = collectPathCandidates(contextWithPath(root, [broken, global].join(delimiter)));
       expect(result.candidates).toEqual([
         expect.objectContaining({ version: "1.7.2", pathRole: "winner" }),
+      ]);
+    },
+  );
+
+  it.skipIf(process.platform === "win32")(
+    "does not take a person's own bin/keiko for a global install beside a project named lib",
+    () => {
+      const root = makeRoot();
+      writeGlobalInstall(join(root, "unused"), "1.6.0");
+      const project = join(root, "lib");
+      mkdirSync(join(project, "node_modules", "@oscharko-dev"), { recursive: true });
+      writeFileSync(join(project, "package.json"), "{}", "utf8");
+      renameSync(
+        join(root, "unused", "lib", "node_modules", "@oscharko-dev", "keiko"),
+        join(project, "node_modules", "@oscharko-dev", "keiko"),
+      );
+      writeShims(join(root, "bin"), ["keiko"]);
+      const result = collectPathCandidates(contextWithPath(root, join(root, "bin")));
+      expect(result.candidates).toEqual([
+        expect.objectContaining({ version: undefined, finding: "layout-unrecognized" }),
       ]);
     },
   );

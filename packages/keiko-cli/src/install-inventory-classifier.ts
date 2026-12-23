@@ -164,7 +164,7 @@ function unrecognized(folder: string, context: InstallInventoryScope): Classifie
 function shimFolder(folder: string, context: InstallInventoryScope): ClassifiedFolder | undefined {
   if (!hasShim(folder, context.platform, fileOrLinkProbe(context.readFailureLog))) return undefined;
   const root = packageRootForShimFolder(folder, context.platform, context.readFailureLog);
-  if (!existsSync(root)) return undefined;
+  if (root === undefined || !existsSync(root)) return undefined;
   const layout = isNodeModulesBin(folder, context.platform) ? "project" : "shim-folder";
   return classified(layout, packageCandidate({ kind: "path-shim", root, context }));
 }
