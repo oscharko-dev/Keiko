@@ -8,6 +8,9 @@ import {
   api,
   candidateProvedEveryReusedJob,
   publish,
+  newestConclusions,
+  proofOf,
+  REUSABLE_GATES,
   REUSED_JOB_NAMES,
   REUSED_JOB_PREFIXES,
   requireEnv,
@@ -409,7 +412,18 @@ describe("resolveEvidence", () => {
       });
     }
 
-    const proven = (lane) => ({ verified: true, runId: 9, headSha: HEAD, treeSha: TREE, lane });
+    const proven = (lane) => ({
+      verified: true,
+      runId: 9,
+      headSha: HEAD,
+      treeSha: TREE,
+      lane,
+      proof: {
+        gates: [...Object.keys(REUSABLE_GATES), "cross-platform-smoke"],
+        legs: {},
+        unproven: [],
+      },
+    });
 
     it.each([
       ["push", "refs/heads/dev"],
@@ -458,6 +472,122 @@ describe("resolveEvidence", () => {
   });
 });
 
+describe("newestConclusions", () => {
+  const originalFetch = globalThis.fetch;
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+  });
+
+  const job = (name, run_attempt, conclusion) => ({ name, run_attempt, conclusion });
+
+  it.each([
+    [
+      "a later attempt replaces an earlier one",
+      [job("ui", 1, "failure"), job("ui", 2, "success")],
+      "success",
+    ],
+    ["whatever the order", [job("ui", 2, "failure"), job("ui", 1, "success")], "failure"],
+    ["a running repetition proves nothing", [job("ui", 1, "success"), job("ui", 2, null)], null],
+    [
+      "of two jobs of one name the worse counts",
+      [job("ui", 1, "failure"), job("ui", 1, "success")],
+      "failure",
+    ],
+    ["in either order", [job("ui", 1, "success"), job("ui", 1, "failure")], "failure"],
+  ])("%s", async (_label, jobs, expected) => {
+    stubFetch({ "/jobs": { body: { jobs } } });
+    expect((await newestConclusions(REPO, 1, TOKEN)).get("ui")).toBe(expected);
+  });
+
+  it.each([
+    ["no list", {}],
+    ["a job without an attempt", { jobs: [{ name: "ui", conclusion: "success" }] }],
+    ["a job without a name", { jobs: [{ run_attempt: 1, conclusion: "success" }] }],
+    ["an endless list", { jobs: Array.from({ length: 100 }, () => job("ui", 1, "success")) }],
+  ])("throws on %s, which runs everything", async (_label, body) => {
+    stubFetch({ "/jobs": { body } });
+    await expect(newestConclusions(REPO, 1, TOKEN)).rejects.toThrow(/run 1/u);
+  });
+});
+
+describe("a run that is not green as a whole", () => {
+  const originalFetch = globalThis.fetch;
+  const originalEnv = { ...process.env };
+
+  beforeEach(() => {
+    delete process.env.KEIKO_WORKFLOW_FILE;
+    process.env.KEIKO_REPOSITORY = REPO;
+    process.env.KEIKO_HEAD_SHA = SHA;
+    process.env.KEIKO_TOKEN = TOKEN;
+  });
+
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+    process.env = { ...originalEnv };
+  });
+
+  const run = (id, change = {}) => ({ ...greenRun(id), conclusion: "failure", ...change });
+  const jobs = FULL_RUN_JOBS.map((entry) => ({
+    ...entry,
+    run_attempt: 1,
+    conclusion: entry.name === "ui" ? "failure" : "success",
+  }));
+
+  function integrate(event, ref, runs) {
+    process.env.KEIKO_EVENT_NAME = event;
+    process.env.GITHUB_REF = ref;
+    return stubFetch({
+      "/pulls": {
+        body: [{ number: 1, merged_at: "x", merge_commit_sha: SHA, head: { sha: HEAD } }],
+      },
+      "/jobs": { body: { jobs } },
+      "status=success": { body: { workflow_runs: [] } },
+      "/runs?": { body: { workflow_runs: runs } },
+      "/commits/": { body: { commit: { tree: { sha: TREE } } } },
+    });
+  }
+
+  it("proves its green jobs on a push to dev, and only the newest run counts", async () => {
+    const calls = integrate("push", "refs/heads/dev", [run(3), run(8), run(5)]);
+    await expect(resolveEvidence()).resolves.toMatchObject({
+      verified: true,
+      runId: 8,
+      lane: "full",
+      proof: { unproven: ["ui"] },
+    });
+    expect(calls.filter((url) => url.includes("/jobs"))).toEqual([
+      expect.stringContaining("/runs/8/jobs"),
+    ]);
+  });
+
+  it.each([
+    ["push", "refs/heads/release/2.0"],
+    ["merge_group", "refs/heads/gh-readonly-queue/dev/pr-1"],
+  ])("proves nothing on %s of %s", async (event, ref) => {
+    integrate(event, ref, [run(8)]);
+    await expect(resolveEvidence()).resolves.toMatchObject({ verified: false });
+  });
+
+  it.each([
+    ["another event", { event: "workflow_dispatch" }],
+    ["another head", { head_sha: SHA }],
+    ["an unusable id", { id: "8" }],
+  ])("ignores a run of %s", async (_label, change) => {
+    integrate("push", "refs/heads/dev", [run(8, change)]);
+    await expect(resolveEvidence()).resolves.toMatchObject({ verified: false });
+  });
+
+  it("credits the hotfix lane only when its own job succeeded", () => {
+    const base = FULL_RUN_JOBS.filter(({ name }) => !HOTFIX_SKIPPED_JOB_NAMES.includes(name)).map(
+      ({ name }) => [name, "success"],
+    );
+    const lane = (conclusion) => proofOf(new Map([...base, [HOTFIX_LANE_JOB_NAME, conclusion]]));
+    expect(lane("success")).toMatchObject({ lane: "hotfix", unproven: [] });
+    expect(lane("failure").lane).toBe("full");
+    expect(lane("failure").unproven.toSorted()).toEqual([...HOTFIX_SKIPPED_JOB_NAMES].toSorted());
+  });
+});
+
 describe("publish", () => {
   let dir;
   let logs;
@@ -483,12 +613,15 @@ describe("publish", () => {
   });
 
   it("writes the complete identity when a tree is verified", async () => {
-    await publish({ verified: true, runId: 7, headSha: HEAD, treeSha: TREE });
+    const proof = { gates: ["ui", "coverage-ui"], legs: {}, unproven: [] };
+    await publish({ verified: true, runId: 7, headSha: HEAD, treeSha: TREE, proof });
     const written = readFileSync(process.env.GITHUB_OUTPUT, "utf8");
     expect(written).toContain("tree-verified=true");
     expect(written).toContain("evidence-run-id=7");
     expect(written).toContain(`evidence-head-sha=${HEAD}`);
     expect(written).toContain(`evidence-tree-sha=${TREE}`);
+    expect(written).toContain("proven-gates=,ui,coverage-ui,\n");
+    expect(written).toContain("unproven-jobs=[]\n");
     expect(logs.join("\n")).toContain("already proven green");
   });
 

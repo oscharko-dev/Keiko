@@ -77,7 +77,7 @@ removed. The required package-coverage matrix collects the complete root test in
 Editor fast-path PRs use the same four jobs to run the complete suite without coverage
 instrumentation. Typecheck, UI builds and native optional install smokes remain in the
 required core and cross-platform jobs. Exact Node/npm verification remains in every setup
-lane, and verified-tree reuse requires every package and script shard to have succeeded.
+lane, and verified-tree reuse takes a package or script shard only when that shard succeeded.
 
 ## Pinned native helpers provisioned per checkout
 

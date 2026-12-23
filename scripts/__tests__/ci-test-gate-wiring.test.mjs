@@ -604,7 +604,7 @@ describe("CI test/gate wiring guard", () => {
     // docs/qa/hotfix-lane.md: change scope names the excluded legs. Every run but an admitted
     // hotfix gets the full split below; a hotfix keeps the macOS proof and the Windows install leg.
     expect(job.strategy.matrix.exclude).toBe(
-      "${{ fromJSON(needs.change-scope.outputs.cross-platform-exclude) }}",
+      "${{ fromJSON(needs.verified-tree.outputs.proven-legs || '{}')['cross-platform-smoke'] || fromJSON(needs.change-scope.outputs.cross-platform-exclude) }}",
     );
     const scope = parse(ci).jobs["change-scope"].outputs["cross-platform-exclude"];
     const [, hotfixExclude, fullExclude] =

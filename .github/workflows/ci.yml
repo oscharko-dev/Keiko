@@ -259,6 +259,15 @@ jobs:
       evidence-run-id: ${{ steps.resolve.outputs.evidence-run-id }}
       evidence-head-sha: ${{ steps.resolve.outputs.evidence-head-sha }}
       evidence-tree-sha: ${{ steps.resolve.outputs.evidence-tree-sha }}
+      # ADR-0178 D9: the gates this run may leave out (`,ui,core-quality,`), and the single proven
+      # legs of a matrix that is not proven as a whole. Empty means: run.
+      proven-gates: ${{ steps.resolve.outputs.proven-gates }}${{ steps.coverage.outputs.proven-suites }}
+      proven-legs: ${{ steps.resolve.outputs.proven-legs }}
+      proven-package-shards: ${{ steps.coverage.outputs.proven-package-shards }}
+      proven-script-shards: ${{ steps.coverage.outputs.proven-script-shards }}
+      coverage-partial: ${{ steps.coverage.outputs.coverage-partial }}
+      coverage-package-blobs: ${{ steps.coverage.outputs.package-blobs }}
+      coverage-script-blobs: ${{ steps.coverage.outputs.script-blobs }}
       coverage-reusable: ${{ steps.coverage.outputs.coverage-reusable }}
       coverage-pr-packages: ${{ steps.coverage.outputs.coverage-pr-packages }}
       coverage-pr-ui: ${{ steps.coverage.outputs.coverage-pr-ui }}
@@ -301,6 +310,7 @@ jobs:
           KEIKO_REPOSITORY: ${{ github.repository }}
           KEIKO_TOKEN: ${{ github.token }}
           KEIKO_TREE_VERIFIED: ${{ steps.resolve.outputs.tree-verified }}
+          KEIKO_UNPROVEN_JOBS: ${{ steps.resolve.outputs.unproven-jobs }}
         run: node scripts/resolve-reusable-coverage.mjs
 
   # Zero-tolerance semantic-clone gate. Fallow compares only files changed since the immutable
@@ -310,7 +320,7 @@ jobs:
   semantic-duplication:
     name: Semantic duplication
     needs: verified-tree
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && needs.verified-tree.outputs.tree-verified != 'true' }}
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && !contains(needs.verified-tree.outputs.proven-gates, ',semantic-duplication,') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -436,7 +446,7 @@ jobs:
   core-quality:
     name: Core quality
     needs: verified-tree
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && needs.verified-tree.outputs.tree-verified != 'true' }}
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && !contains(needs.verified-tree.outputs.proven-gates, ',core-quality,') }}
     runs-on: ubuntu-latest
     # Bounded per .coderabbit.yaml's workflow policy. Without the whole-repository lint, which has a
     # job of its own, the steps take about 17 minutes; the bound turns a hung step into a failure.
@@ -653,7 +663,7 @@ jobs:
   repository-lint:
     name: Repository lint
     needs: verified-tree
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && needs.verified-tree.outputs.tree-verified != 'true' && needs.verified-tree.outputs.hotfix-lane != 'true' }}
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && !contains(needs.verified-tree.outputs.proven-gates, ',repository-lint,') && needs.verified-tree.outputs.hotfix-lane != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
@@ -837,7 +847,7 @@ jobs:
   sonar-rules-engine:
     name: SonarJS rules after a rule engine change
     needs: verified-tree
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && needs.verified-tree.outputs.tree-verified != 'true' }}
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && !contains(needs.verified-tree.outputs.proven-gates, ',sonar-rules-engine,') }}
     runs-on: ubuntu-latest
     timeout-minutes: 75
     permissions:
@@ -880,7 +890,7 @@ jobs:
     # The coverage chain feeds the SonarCloud analysis, which files under the branch the scanner
     # names: a proven tree's pull-request analysis never advances `dev`'s branch history. So this
     # chain runs on every push to `dev` even when the tree is proven (ADR-0178 D1, 2026-09-25).
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && (needs.verified-tree.outputs.tree-verified != 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/dev' && needs.verified-tree.outputs.coverage-reusable != 'true')) && needs.verified-tree.outputs.coverage-complement != '[]' && needs.verified-tree.outputs.hotfix-lane != 'true' }}
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && !contains(needs.verified-tree.outputs.proven-gates, ',coverage-packages,') && needs.verified-tree.outputs.coverage-complement != '[]' && needs.verified-tree.outputs.hotfix-lane != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
@@ -890,6 +900,8 @@ jobs:
       fail-fast: false
       matrix:
         shard: [1, 2, 3, 4, 5, 6]
+        # ADR-0178 D9: a shard the pull-request run proved, whose file is still there.
+        exclude: ${{ fromJSON(needs.verified-tree.outputs.proven-package-shards || '[]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1016,7 +1028,7 @@ jobs:
     name: Coverage suite (keiko-ui)
     needs: [change-scope, verified-tree]
     # Runs on every push to `dev` even for a proven tree: see coverage-packages (ADR-0178 D1).
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && (needs.verified-tree.outputs.tree-verified != 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/dev' && needs.verified-tree.outputs.coverage-reusable != 'true')) && needs.change-scope.outputs.test-ui != 'false' && needs.verified-tree.outputs.coverage-pr-ui != 'true' && needs.verified-tree.outputs.hotfix-lane != 'true' }}
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && !contains(needs.verified-tree.outputs.proven-gates, ',coverage-ui,') && needs.change-scope.outputs.test-ui != 'false' && needs.verified-tree.outputs.coverage-pr-ui != 'true' && needs.verified-tree.outputs.hotfix-lane != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -1098,7 +1110,7 @@ jobs:
     name: Coverage shard (scripts ${{ matrix.shard }}/3)
     needs: [change-scope, verified-tree]
     # Runs on every push to `dev` even for a proven tree: see coverage-packages (ADR-0178 D1).
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && (needs.verified-tree.outputs.tree-verified != 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/dev' && needs.verified-tree.outputs.coverage-reusable != 'true')) && needs.change-scope.outputs.test-packages == '' && needs.verified-tree.outputs.hotfix-lane != 'true' }}
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && !contains(needs.verified-tree.outputs.proven-gates, ',coverage-scripts,') && needs.change-scope.outputs.test-packages == '' && needs.verified-tree.outputs.hotfix-lane != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -1108,6 +1120,7 @@ jobs:
       fail-fast: false
       matrix:
         shard: [1, 2, 3]
+        exclude: ${{ fromJSON(needs.verified-tree.outputs.proven-script-shards || '[]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1207,7 +1220,7 @@ jobs:
     # Since #4796 (ADR-0178 D1, 2026-12-17) it merges the proving pull-request run's coverage on a
     # proven `dev` tree while `Verified tree` finds every coverage artifact still there; otherwise
     # the coverage suites run here as before.
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && (needs.verified-tree.outputs.tree-verified != 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/dev')) && needs.verified-tree.outputs.hotfix-lane != 'true' }}
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && (!contains(needs.verified-tree.outputs.proven-gates, ',coverage-sonar,') || (github.event_name == 'push' && github.ref == 'refs/heads/dev')) && needs.verified-tree.outputs.hotfix-lane != 'true' }}
     needs:
       - change-scope
       - verified-tree
@@ -1264,21 +1277,21 @@ jobs:
           KEIKO_CANDIDATE_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: node scripts/check-ci-merge-candidate.mjs
       - name: Download full-run failure inventories
-        if: ${{ needs.change-scope.outputs.test-packages == '' && (github.event_name != 'pull_request' || github.base_ref != 'feat/keiko-editor') && !(github.event_name == 'push' && github.ref == 'refs/heads/dev' && needs.verified-tree.outputs.tree-verified == 'true' && needs.verified-tree.outputs.coverage-reusable == 'true') }}
+        if: ${{ needs.change-scope.outputs.test-packages == '' && (github.event_name != 'pull_request' || github.base_ref != 'feat/keiko-editor') && !(github.event_name == 'push' && github.ref == 'refs/heads/dev' && needs.verified-tree.outputs.tree-verified == 'true' && needs.verified-tree.outputs.coverage-reusable == 'true') && needs.verified-tree.outputs.coverage-partial != 'true' }}
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: ci-test-failures-*
           merge-multiple: true
           path: ${{ runner.temp }}/ci-test-failures
       - name: Compare full-run failures with skipped PR tests
-        if: ${{ needs.change-scope.outputs.test-packages == '' && (github.event_name != 'pull_request' || github.base_ref != 'feat/keiko-editor') && !(github.event_name == 'push' && github.ref == 'refs/heads/dev' && needs.verified-tree.outputs.tree-verified == 'true' && needs.verified-tree.outputs.coverage-reusable == 'true') }}
+        if: ${{ needs.change-scope.outputs.test-packages == '' && (github.event_name != 'pull_request' || github.base_ref != 'feat/keiko-editor') && !(github.event_name == 'push' && github.ref == 'refs/heads/dev' && needs.verified-tree.outputs.tree-verified == 'true' && needs.verified-tree.outputs.coverage-reusable == 'true') && needs.verified-tree.outputs.coverage-partial != 'true' }}
         env:
           KEIKO_CI_REPORT_PACKAGES: ${{ needs.verified-tree.outputs.coverage-complement != '[]' }}
           KEIKO_CI_REPORT_UI: ${{ needs.verified-tree.outputs.coverage-pr-ui != 'true' }}
           GH_TOKEN: ${{ github.token }}
         run: node scripts/report-ci-test-escapes.mjs "$RUNNER_TEMP/ci-test-failures"
       - name: Record a complete green full-test control
-        if: ${{ needs.change-scope.outputs.test-packages == '' && (github.event_name != 'pull_request' || github.base_ref != 'feat/keiko-editor') && !(github.event_name == 'push' && github.ref == 'refs/heads/dev' && needs.verified-tree.outputs.tree-verified == 'true' && needs.verified-tree.outputs.coverage-reusable == 'true') && needs.verified-tree.outputs.coverage-pr-packages != 'true' && needs.coverage-packages.result == 'success' && needs.coverage-scripts.result == 'success' && needs.coverage-ui.result == 'success' }}
+        if: ${{ needs.change-scope.outputs.test-packages == '' && (github.event_name != 'pull_request' || github.base_ref != 'feat/keiko-editor') && !(github.event_name == 'push' && github.ref == 'refs/heads/dev' && needs.verified-tree.outputs.tree-verified == 'true' && needs.verified-tree.outputs.coverage-reusable == 'true') && needs.verified-tree.outputs.coverage-partial != 'true' && needs.verified-tree.outputs.coverage-pr-packages != 'true' && needs.coverage-packages.result == 'success' && needs.coverage-scripts.result == 'success' && needs.coverage-ui.result == 'success' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ci-green-test-control-v1
@@ -1294,6 +1307,7 @@ jobs:
           TEST_UI: ${{ needs.change-scope.outputs.test-ui }}
           TEST_PACKAGE_COMPLEMENT: ${{ needs.verified-tree.outputs.coverage-complement }}
           TEST_PR_UI: ${{ needs.verified-tree.outputs.coverage-pr-ui }}
+          PROVEN_GATES: ${{ needs.verified-tree.outputs.proven-gates }}
           PACKAGES_RESULT: ${{ needs.coverage-packages.result }}
           SCRIPTS_RESULT: ${{ needs.coverage-scripts.result }}
           UI_RESULT: ${{ needs.coverage-ui.result }}
@@ -1320,7 +1334,8 @@ jobs:
           unexecuted=0
           for entry in "packages:${PACKAGES_RESULT}" "keiko-ui:${UI_RESULT}" "scripts:${SCRIPTS_RESULT}"; do
             expected=success
-            if [[ "${entry%%:*}" == "scripts" && -n "${TEST_PACKAGES:-}" ]] ||
+            if [[ "${PROVEN_GATES:-}" == *",coverage-${entry%%:*},"* ]] ||
+               [[ "${entry%%:*}" == "scripts" && -n "${TEST_PACKAGES:-}" ]] ||
                [[ "${entry%%:*}" == "packages" && "${TEST_PACKAGE_COMPLEMENT:-}" == "[]" ]] ||
                [[ "${entry%%:*}" == "keiko-ui" && ( "${TEST_UI:-}" == "false" || "${TEST_PR_UI:-}" == "true" ) ]]; then
               expected=skipped
@@ -1362,14 +1377,14 @@ jobs:
           pattern: coverage-blob-packages-*
           merge-multiple: true
       - name: Download package coverage shard evidence from the proving run
-        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/dev' && needs.verified-tree.outputs.tree-verified == 'true' && needs.verified-tree.outputs.coverage-reusable == 'true' }}
+        if: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/dev' && needs.verified-tree.outputs.tree-verified == 'true' && needs.verified-tree.outputs.coverage-reusable == 'true') || needs.verified-tree.outputs.coverage-package-blobs != '' }}
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           github-token: ${{ github.token }}
           repository: ${{ github.repository }}
           run-id: ${{ needs.verified-tree.outputs.evidence-run-id }}
           path: .vitest-reports
-          pattern: coverage-blob-packages-*
+          pattern: ${{ needs.verified-tree.outputs.coverage-package-blobs || 'coverage-blob-packages-*' }}
           merge-multiple: true
       - name: Download scoped package coverage shard evidence from the proving run
         if: ${{ needs.verified-tree.outputs.coverage-pr-packages == 'true' }}
@@ -1407,14 +1422,14 @@ jobs:
           pattern: coverage-blob-scripts-*
           merge-multiple: true
       - name: Download script coverage shard evidence from the proving run
-        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/dev' && needs.verified-tree.outputs.tree-verified == 'true' && needs.verified-tree.outputs.coverage-reusable == 'true' }}
+        if: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/dev' && needs.verified-tree.outputs.tree-verified == 'true' && needs.verified-tree.outputs.coverage-reusable == 'true') || needs.verified-tree.outputs.coverage-script-blobs != '' }}
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           github-token: ${{ github.token }}
           repository: ${{ github.repository }}
           run-id: ${{ needs.verified-tree.outputs.evidence-run-id }}
           path: .vitest-reports-scripts
-          pattern: coverage-blob-scripts-*
+          pattern: ${{ needs.verified-tree.outputs.coverage-script-blobs || 'coverage-blob-scripts-*' }}
           merge-multiple: true
       - name: Verify every package coverage shard delivered its evidence
         if: ${{ github.event_name != 'pull_request' || github.base_ref != 'feat/keiko-editor' }}
@@ -1718,7 +1733,7 @@ jobs:
   portable-secure-read:
     name: Portable secure-read smoke (${{ matrix.platform_target }})
     needs: [change-scope, verified-tree, mac-proof]
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && needs.change-scope.outputs.documentation-only != 'true' && needs.verified-tree.outputs.tree-verified != 'true' }}
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && needs.change-scope.outputs.documentation-only != 'true' && !contains(needs.verified-tree.outputs.proven-gates, ',portable-secure-read,') }}
     strategy:
       fail-fast: false
       matrix:
@@ -1733,19 +1748,20 @@ jobs:
             runner: macos-26
           - platform_target: macos-x64
             runner: macos-15-intel
-    # A check proven on our Mac for this exact tree needs no Mac here (docs/qa/local-ci.md).
-    runs-on: ${{ matrix.platform_target == 'macos-arm64' && needs.mac-proof.result == 'success' && contains(needs.mac-proof.outputs.covered, '"mac-arm64-secure-read"') && 'ubuntu-latest' || matrix.runner }}
+    # A check proven on our Mac for this exact tree needs no Mac here (docs/qa/local-ci.md), and a leg
+    # the pull-request run proved needs no machine of its kind on `dev` (ADR-0178 D9).
+    runs-on: ${{ (contains(needs.verified-tree.outputs.proven-gates, format(',portable-secure-read/{0},', matrix.platform_target)) || matrix.platform_target == 'macos-arm64' && needs.mac-proof.result == 'success' && contains(needs.mac-proof.outputs.covered, '"mac-arm64-secure-read"')) && 'ubuntu-latest' || matrix.runner }}
     # A cold install of the pinned Windows toolchain gets its own 30 minutes. The proofs that moved
     # here bring their own time: native quality took 9 minutes at most, the macOS typecheck 6.
     timeout-minutes: ${{ matrix.platform_target == 'windows-x64' && 60 || matrix.platform_target == 'macos-arm64' && 25 || 10 }}
     permissions:
       contents: read
     env:
-      PROVEN: ${{ matrix.platform_target == 'macos-arm64' && needs.mac-proof.result == 'success' && contains(needs.mac-proof.outputs.covered, '"mac-arm64-secure-read"') }}
+      PROVEN: ${{ contains(needs.verified-tree.outputs.proven-gates, format(',portable-secure-read/{0},', matrix.platform_target)) || matrix.platform_target == 'macos-arm64' && needs.mac-proof.result == 'success' && contains(needs.mac-proof.outputs.covered, '"mac-arm64-secure-read"') }}
     steps:
-      - name: Proven on our Mac
+      - name: Proven for this exact tree
         if: env.PROVEN == 'true'
-        run: echo "Proven on our Mac for this exact tree; the job Mac proof names the check." | tee -a "$GITHUB_STEP_SUMMARY"
+        run: echo "Already proven for this exact tree; the jobs Verified tree and Mac proof name the proof." | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: env.PROVEN != 'true'
         with:
@@ -1912,6 +1928,7 @@ jobs:
           SBOM_PROVENANCE_RESULT: ${{ needs.sbom-provenance.result }}
           CI_EVENT_NAME: ${{ github.event_name }}
           TREE_VERIFIED: ${{ needs.verified-tree.outputs.tree-verified }}
+          PROVEN_GATES: ${{ needs.verified-tree.outputs.proven-gates }}
           TREE_EVIDENCE_RUN_ID: ${{ needs.verified-tree.outputs.evidence-run-id }}
           TREE_EVIDENCE_HEAD_SHA: ${{ needs.verified-tree.outputs.evidence-head-sha }}
           TREE_EVIDENCE_TREE_SHA: ${{ needs.verified-tree.outputs.evidence-tree-sha }}
@@ -1921,11 +1938,10 @@ jobs:
         run: |
           # Every job result below is compared against these two states only.
           readonly SUCCESS="success" SKIPPED="skipped"
-          # One sanctioned reuse: this commit's tree is byte-identical to a pull-request head whose
-          # own required matrix concluded success, with no job of that matrix skipped. The resolver
-          # proved that before any gate was skipped here, and answers `false` on every uncertainty
-          # (ADR-0178). Re-measuring an identical tree cannot add evidence — it can only re-roll
-          # infrastructure flake against a tree that is already proven.
+          # One sanctioned reuse: this commit's tree is byte-identical to a pull-request head, and the
+          # resolver names every gate that head's own run proved (ADR-0178). Re-measuring it cannot
+          # add evidence, only re-roll infrastructure flake against a proven tree. Every gate it does
+          # not name must have run and passed here (D9).
           if [ "${TREE_VERIFIED:-}" = "true" ]; then
             # A job can publish an output and fail afterwards, so the claim is only as good as the
             # job that made it. Checked here as well as after the loop: the reuse branch exits 0.
@@ -1939,27 +1955,31 @@ jobs:
               exit 1
             fi
             # Reuse never stands in for a gate that did not cleanly skip or pass HERE. `skipped` is
-            # the state the guard produces; `success` is an always-on gate that ran anyway. Anything
-            # else — failure, cancelled, an empty result, an unknown state — fails closed.
-            for named in "CHANGE_SCOPE:${CHANGE_SCOPE_RESULT:-}" "PROTECTED_BRANCH:${PROTECTED_BRANCH_RESULT:-}" \
-                         "CORE_QUALITY:${CORE_QUALITY_RESULT:-}" "COVERAGE_SONAR:${COVERAGE_SONAR_RESULT:-}" \
-                         "REPOSITORY_LINT:${REPOSITORY_LINT_RESULT:-}" \
-                         "SECRET_SCAN:${SECRET_SCAN_RESULT:-}" "SEMANTIC_DUPLICATION:${SEMANTIC_DUPLICATION_RESULT:-}" \
-                         "SONAR_RULES_ENGINE:${SONAR_RULES_ENGINE_RESULT:-}" \
-                         "UI:${UI_RESULT:-}" "BUILD_SCAN_SBOM_SMOKE:${BUILD_SCAN_SBOM_SMOKE_RESULT:-}" \
-                         "CROSS_PLATFORM:${CROSS_PLATFORM_RESULT:-}" \
-                         "FIREFOX:${FIREFOX_RESULT:-}" "WEBKIT:${WEBKIT_RESULT:-}" \
-                         "PORTABLE_SECURE_READ:${PORTABLE_SECURE_READ_RESULT:-}" \
-                         "SBOM_PROVENANCE:${SBOM_PROVENANCE_RESULT:-}" \
-                         "HOTFIX_LANE:${HOTFIX_LANE_RESULT:-}"; do
-              state="${named#*:}"
-              if [ "$state" != "$SKIPPED" ] && [ "$state" != "$SUCCESS" ]; then
-                echo "Gate did not skip or pass despite reusable tree evidence: ${named%%:*} ($state)"
-                exit 1
-              fi
+            # accepted only for a gate the resolver names as proven. Anything else, a skip without
+            # that proof, failure, cancelled, an empty result, an unknown state, fails closed.
+            for named in "change-scope:${CHANGE_SCOPE_RESULT:-}" "protected-branch-gate:${PROTECTED_BRANCH_RESULT:-}" \
+                         "secret-scan:${SECRET_SCAN_RESULT:-}" \
+                         "core-quality:${CORE_QUALITY_RESULT:-}" "coverage-sonar:${COVERAGE_SONAR_RESULT:-}" \
+                         "repository-lint:${REPOSITORY_LINT_RESULT:-}" \
+                         "semantic-duplication:${SEMANTIC_DUPLICATION_RESULT:-}" \
+                         "sonar-rules-engine:${SONAR_RULES_ENGINE_RESULT:-}" \
+                         "ui:${UI_RESULT:-}" "build-scan-sbom-smoke:${BUILD_SCAN_SBOM_SMOKE_RESULT:-}" \
+                         "cross-platform-smoke:${CROSS_PLATFORM_RESULT:-}" \
+                         "firefox-smoke:${FIREFOX_RESULT:-}" "webkit-smoke:${WEBKIT_RESULT:-}" \
+                         "portable-secure-read:${PORTABLE_SECURE_READ_RESULT:-}" \
+                         "sbom-provenance:${SBOM_PROVENANCE_RESULT:-}" \
+                         "hotfix-lane:${HOTFIX_LANE_RESULT:-}"; do
+              gate="${named%%:*}" state="${named#*:}"
+              if [ "$state" = "$SUCCESS" ]; then continue; fi
+              # Provenance needs two gates of this run, and the lane job runs on pull requests only.
+              case "${PROVEN_GATES:-},sbom-provenance,hotfix-lane," in
+                *",$gate,"*) if [ "$state" = "$SKIPPED" ]; then continue; fi ;;
+              esac
+              echo "Gate neither passed here nor was proven by the reused run: $gate (${state:-unset})"
+              exit 1
             done
-            echo "Tree ${TREE_EVIDENCE_TREE_SHA:-} already proven by run ${TREE_EVIDENCE_RUN_ID:-} on head ${TREE_EVIDENCE_HEAD_SHA:-}."
-            echo "All required CI dependencies satisfied by that run's evidence."
+            echo "Tree ${TREE_EVIDENCE_TREE_SHA:-}: run ${TREE_EVIDENCE_RUN_ID:-} on head ${TREE_EVIDENCE_HEAD_SHA:-} proved ${PROVEN_GATES:-}"
+            echo "Every other required gate ran and passed here."
             exit 0
           fi
           # docs/qa/hotfix-lane.md: an admitted hotfix pull request replaces the whole-repository
@@ -2083,7 +2103,7 @@ jobs:
     name: ${{ (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && 'Build, scan, SBOM, smoke' || 'inactive PR - Build, scan, SBOM, smoke' }}
     # Keep early feature-branch PRs fast. These release/package gates still run on merges to
     # feat/keiko-editor, on dev/release PRs, and on manual workflow_dispatch runs.
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && (github.event_name != 'pull_request' || github.base_ref != 'feat/keiko-editor') && needs.verified-tree.outputs.tree-verified != 'true' }}
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && (github.event_name != 'pull_request' || github.base_ref != 'feat/keiko-editor') && !contains(needs.verified-tree.outputs.proven-gates, ',build-scan-sbom-smoke,') }}
     needs: verified-tree
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -2280,7 +2300,7 @@ jobs:
     # would skip this matrix. The aggregate still fails closed on the classifier failure; running the
     # matrix preserves diagnostic evidence instead of hiding a second defect behind the first one.
     # Unlike `always()`, it lets the cancellation of a superseded run stop the matrix (ADR-0157).
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && needs.change-scope.outputs.documentation-only != 'true' && needs.verified-tree.outputs.tree-verified != 'true' }}
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && needs.change-scope.outputs.documentation-only != 'true' && !contains(needs.verified-tree.outputs.proven-gates, ',cross-platform-smoke,') }}
     strategy:
       fail-fast: false
       matrix:
@@ -2295,7 +2315,8 @@ jobs:
         leg: [full, install, install-optional]
         # macOS keeps one leg. A hotfix (docs/qa/hotfix-lane.md) runs the macOS proof and the
         # Windows install smoke only; change scope names the excluded legs.
-        exclude: ${{ fromJSON(needs.change-scope.outputs.cross-platform-exclude) }}
+        # On `dev` a leg the pull-request run proved is left out as well (ADR-0178 D9).
+        exclude: ${{ fromJSON(needs.verified-tree.outputs.proven-legs || '{}')['cross-platform-smoke'] || fromJSON(needs.change-scope.outputs.cross-platform-exclude) }}
     runs-on: ${{ matrix.os }}
     # Healthy Windows legs took 27-43 min (2026-12-03/04) and a slow hosted runner runs every step
     # about 1.7x longer, so 45 min ended healthy work. Only Windows adds time for a cold toolchain install.
@@ -2507,7 +2528,7 @@ jobs:
     # concludes, so its name keeps its place in the aggregate and in proven-tree reuse (ADR-0178):
     # an identical tree gets the identical verdict on dev.
     needs: [change-scope, verified-tree]
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && (github.event_name != 'pull_request' || github.base_ref != 'feat/keiko-editor') && needs.verified-tree.outputs.tree-verified != 'true' && needs.verified-tree.outputs.hotfix-lane != 'true' }}
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && (github.event_name != 'pull_request' || github.base_ref != 'feat/keiko-editor') && !contains(needs.verified-tree.outputs.proven-gates, ',firefox-smoke,') && needs.verified-tree.outputs.hotfix-lane != 'true' }}
     timeout-minutes: 60
     runs-on: ubuntu-latest
     permissions:
@@ -2516,6 +2537,7 @@ jobs:
       fail-fast: false
       matrix:
         shard: [1, 2]
+        exclude: ${{ fromJSON(needs.verified-tree.outputs.proven-legs || '{}')['firefox-smoke'] || fromJSON('[]') }}
     steps:
       - name: Report whether a browser engine can see this change
         env:
@@ -2584,7 +2606,7 @@ jobs:
     # concludes, so its name keeps its place in the aggregate and in proven-tree reuse (ADR-0178):
     # an identical tree gets the identical verdict on dev.
     needs: [change-scope, verified-tree]
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && (github.event_name != 'pull_request' || github.base_ref != 'feat/keiko-editor') && needs.verified-tree.outputs.tree-verified != 'true' && needs.verified-tree.outputs.hotfix-lane != 'true' }}
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && (github.event_name != 'pull_request' || github.base_ref != 'feat/keiko-editor') && !contains(needs.verified-tree.outputs.proven-gates, ',webkit-smoke,') && needs.verified-tree.outputs.hotfix-lane != 'true' }}
     timeout-minutes: 60
     runs-on: ubuntu-latest
     permissions:
@@ -2593,6 +2615,7 @@ jobs:
       fail-fast: false
       matrix:
         shard: [1, 2]
+        exclude: ${{ fromJSON(needs.verified-tree.outputs.proven-legs || '{}')['webkit-smoke'] || fromJSON('[]') }}
     steps:
       - name: Report whether a browser engine can see this change
         env:
@@ -2652,7 +2675,7 @@ jobs:
     name: ${{ (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && 'ui' || 'inactive PR - ui' }}
     # Every browser verdict joins in required `ci`; Firefox and WebKit are not inputs to this job.
     needs: [verified-tree]
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && needs.verified-tree.outputs.tree-verified != 'true' }}
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && !contains(needs.verified-tree.outputs.proven-gates, ',ui,') }}
     timeout-minutes: 60
     runs-on: ubuntu-latest
     permissions:
