@@ -6679,7 +6679,7 @@ describe("pinned native OpenCode fetches no plugin during a run (#4546)", () => 
     "control: the pinned runtime on its own asks the registry for a configured package plugin",
     async () => {
       if (BINARY === undefined) throw new Error("fixture-binary-missing");
-      const root = realpathSync(mkdtempSync(join(tmpdir(), "keiko-plugin-canary-")));
+      const root = realpathSync.native(mkdtempSync(join(tmpdir(), "keiko-plugin-canary-")));
       try {
         await controlRegistryLookup(root);
       } finally {

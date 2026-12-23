@@ -292,7 +292,7 @@ function externalDirectory(fixture: Fixture): string {
 }
 
 function createFixture(): Fixture {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), "keiko-native-boundary-")));
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), "keiko-native-boundary-")));
   const workspace = join(root, "workspace");
   const state = join(root, "state");
   mkdirSync(workspace, { recursive: true });

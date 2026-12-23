@@ -220,7 +220,7 @@ interface Fixture {
 }
 
 function createFixture(): Fixture {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), "keiko-ripgrep-real-")));
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), "keiko-ripgrep-real-")));
   const workspace = join(root, "workspace");
   const state = join(root, "state");
   mkdirSync(join(workspace, "src"), { recursive: true });
@@ -679,7 +679,7 @@ describe("pinned native OpenCode and the verified ripgrep", () => {
   it.skipIf(skip)(
     "control: without a verified ripgrep the runtime falls back to its embedded copy and downloads nothing",
     async () => {
-      const root = realpathSync(mkdtempSync(join(tmpdir(), "keiko-ripgrep-real-checkout-")));
+      const root = realpathSync.native(mkdtempSync(join(tmpdir(), "keiko-ripgrep-real-checkout-")));
       try {
         const resolution = tamperedResolution(root);
         expect(resolution).toMatchObject({ outcome: "unverified", reason: "digest-mismatch" });
