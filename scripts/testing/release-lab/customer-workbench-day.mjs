@@ -25,6 +25,7 @@ import { installFrom } from "./customer-package.mjs";
 import { reportTimeline, setupProduct } from "./customer-product.mjs";
 import { runWay } from "./customer-replaced-programs.mjs";
 import { RUN_PATH } from "./customer-run-recovery.mjs";
+import { breaksInARow } from "./customer-workbench-breaks.mjs";
 import { comeBack, openFromHistory, startNewTask } from "./customer-window.mjs";
 import { FULL_ACCESS, pairCustomerProduct, prepareWorkbench } from "./customer-workbench.mjs";
 
@@ -32,7 +33,7 @@ const TASK_MS = 480_000;
 const SEND_MS = 60_000;
 const SETTLE_MS = 2_500;
 // A medium project: modules with a state each, their tests, and a second branch.
-const MODULES = 48;
+const MODULES = 56;
 const module = (index) => `src/module-${String(index).padStart(2, "0")}.js`;
 const moduleText = (index, state) =>
   `export const name = "module-${String(index)}";\nexport const state = "${state}";\n`;
@@ -162,7 +163,7 @@ function commitSteps(plan, tag, offered) {
  * The model's part of one task: change the state of `modules` to `done-<tag>`, optionally ask the
  * person first, run the tests and end. With `commit` it stages and commits as well.
  */
-export function dayPlan({ tag, modules, ask = false, commit = false }) {
+export function dayPlan({ tag, modules, ask = false, commit = false, mistake, beforeCheck }) {
   const plan = { tools: undefined, results: [], asked: false, next: undefined };
   let steps = [];
   const prepare = (offered) => {
@@ -175,6 +176,14 @@ export function dayPlan({ tag, modules, ask = false, commit = false }) {
       });
     }
     const work = plan.tools === "native" ? nativeSteps(tag, modules) : governedSteps(tag, modules);
+    // The model's useless answer, before its changes or before the check; `beforeCheck` runs once
+    // the model is asked for the check, so that a break can meet the run while it waits.
+    const check = work.length - 1;
+    if (beforeCheck !== undefined) {
+      const last = work[check];
+      work[check] = (result) => (beforeCheck(), last(result));
+    }
+    if (mistake !== undefined) work.splice(mistake.at === "check" ? check : 0, 0, () => mistake);
     steps = [...steps, ...work, ...(commit ? commitSteps(plan, tag, offered) : [])];
   };
   let step = 0;
@@ -184,7 +193,8 @@ export function dayPlan({ tag, modules, ask = false, commit = false }) {
     if (step >= steps.length) return undefined;
     const call = steps[step](result);
     step += 1;
-    return toolCall(call);
+    // A planned mistake is already what the model answers.
+    return call.fault !== undefined || typeof call.arguments === "string" ? call : toolCall(call);
   };
   return plan;
 }
@@ -201,7 +211,7 @@ function summarise(result) {
 }
 
 /** Which modules of the worktree carry the task's change, read from the disk. */
-function changed(root, tag, modules) {
+export function changed(root, tag, modules) {
   return modules.filter((index) => {
     try {
       return readFileSync(join(root, module(index)), "utf8").includes(`done-${tag}`);
@@ -236,7 +246,7 @@ const SUPPORT = /support report|problem report|fehlerbericht|create report|copy 
  * The person types the next message into the composer of the same window and sends it. The answer
  * is the request the window made and what the server said to it.
  */
-async function sendInWindow(page, window, text) {
+export async function sendInWindow(page, window, text) {
   const composer = window.locator("textarea").last();
   await composer.fill(text, { timeout: SEND_MS });
   const sent = page.waitForResponse(
@@ -292,7 +302,7 @@ async function answerQuestion(window) {
 }
 
 /** Follows a run in the window until it ends, approving what is asked and answering a question. */
-async function follow(page, window, runId, workbench) {
+export async function follow(page, window, runId, workbench) {
   const deadline = Date.now() + TASK_MS;
   const decided = new Set();
   let snapshot = {};
@@ -335,7 +345,7 @@ function reasons(context, runId) {
 }
 
 /** One step of the day: what the person did, what Keiko did with it and what they were told. */
-async function step(day, name, work) {
+export async function step(day, name, work) {
   const began = Date.now();
   const record = { step: name };
   try {
@@ -360,7 +370,7 @@ async function step(day, name, work) {
 }
 
 /** A task sent in the same window, followed to its end; `modules` tell whether its change is there. */
-async function task(day, name, { text, plan }) {
+export async function task(day, name, { text, plan }) {
   return step(day, name, async () => {
     day.context.twin.planToolSequence(plan);
     const page = day.window.page();
@@ -380,11 +390,11 @@ async function task(day, name, { text, plan }) {
   });
 }
 
-function taskPlan(tag, modules, options = {}) {
+export function taskPlan(tag, modules, options = {}) {
   return Object.assign(dayPlan({ tag, modules, ...options }), { tag, modules });
 }
 
-const range = (from, count) => Array.from({ length: count }, (_, index) => from + index);
+export const range = (from, count) => Array.from({ length: count }, (_, index) => from + index);
 
 const TASKS = [
   ["follow-up-same-window", "Now also finish the modules 13 to 20 and run the tests.", "b", 13, 8],
@@ -500,6 +510,7 @@ async function exercise(context, records) {
       day.window = window;
       day.picture = picture;
       await theDay(day);
+      await breaksInARow(day);
     },
   });
   day.records.unshift({

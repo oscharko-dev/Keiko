@@ -42,3 +42,27 @@ describe("the model's part of a working day", () => {
     expect(plan.asked).toBe(false);
   });
 });
+
+describe("a break in the model's part", () => {
+  it("answers the planned fault before the changes and runs the rest after it", () => {
+    const plan = dayPlan({
+      tag: "x",
+      modules: [41],
+      mistake: { fault: "bad-gateway", times: 12, at: "changes" },
+    });
+    const first = plan.next(undefined, { offered: new Set(["edit", "shell"]) });
+    expect(first).toEqual({ fault: "bad-gateway", times: 12, at: "changes" });
+    expect(plan.next({}, {}).name).toBe("edit");
+    expect(plan.next({}, {}).name).toBe("shell");
+  });
+
+  it("lets the lab hold the model back once the check is asked for", () => {
+    let held = 0;
+    const plan = dayPlan({ tag: "x", modules: [41], beforeCheck: () => (held += 1) });
+    const offered = new Set(["keiko_changeset_edit", "keiko_verification"]);
+    expect(plan.next(undefined, { offered }).name).toBe("keiko_changeset_edit");
+    expect(held).toBe(0);
+    expect(plan.next({}, { offered }).name).toBe("keiko_verification");
+    expect(held).toBe(1);
+  });
+});

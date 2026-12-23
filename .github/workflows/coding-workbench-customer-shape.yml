@@ -874,7 +874,7 @@ jobs:
     needs: stage-customer-candidate
     if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.calibrate_customer_environment && inputs.customer_profile == 'workbench-day' && (needs.stage-customer-candidate.result == 'success' || (needs.stage-customer-candidate.result == 'skipped' && inputs.customer_candidate == '')) }}
     runs-on: windows-2025
-    timeout-minutes: 170
+    timeout-minutes: 270
     permissions:
       contents: read
     steps:
