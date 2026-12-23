@@ -1683,8 +1683,14 @@ function classifyPathAction(
   request: OpenCodeNativePolicyRequest,
   roots: AdmittedRoots,
 ): Classified | undefined {
+  return aliasedOnWindows(request) ? PATH_ALIASED : classifyNamedPaths(request, roots);
+}
+
+function classifyNamedPaths(
+  request: OpenCodeNativePolicyRequest,
+  roots: AdmittedRoots,
+): Classified | undefined {
   const { permission, resources } = request;
-  if (aliasedOnWindows(request)) return PATH_ALIASED;
   if (permission === "external_directory") return externalDirectory(resources, roots);
   // A glob/grep resource is a search pattern (`/api/users`, `*.pem`), not a path: only the searched
   // directory is a path, and the kernel boundary keeps credential files unreadable regardless.
