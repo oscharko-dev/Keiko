@@ -99,6 +99,9 @@ const UI_TIMEOUT_MS = 60_000;
 export async function seedWorkbenchWindow(page, repo) {
   await page.addInitScript(
     ({ argument: { root, w, h }, storageKeys }) => {
+      // This runs on every load. A person who loads the page again finds the window as they left it.
+      if (globalThis.sessionStorage.getItem("keiko-lab-seeded") === root) return;
+      globalThis.sessionStorage.setItem("keiko-lab-seeded", root);
       const windowState = {
         id: "lab-workbench",
         type: "coding",

@@ -127,7 +127,12 @@ describe("workspace fixture storage ownership", () => {
       const alias = join(base, "alias");
       symlinkSync(repository, alias);
       const storage = new Map();
+      const tab = new Map();
       vi.stubGlobal("localStorage", { setItem: (key, value) => storage.set(key, value) });
+      vi.stubGlobal("sessionStorage", {
+        getItem: (key) => tab.get(key) ?? null,
+        setItem: (key, value) => tab.set(key, value),
+      });
       const page = fixturePage();
       await seedWorkbenchWindow(page, alias);
       expect(page.request.get).toHaveBeenCalledExactlyOnceWith("/api/workspace/state");
@@ -141,6 +146,11 @@ describe("workspace fixture storage ownership", () => {
           cfg: { repositoryPath: realpathSync(repository) },
         }),
       ]);
+
+      // A window that Keiko saved in the meantime survives the next load of the page.
+      storage.clear();
+      await seedWorkbenchWindow(page, alias);
+      expect(storage.size).toBe(0);
     } finally {
       rmSync(base, { recursive: true, force: true });
     }
