@@ -53,16 +53,17 @@ function writeNpmCommand(folder: string, entryFromFolder: string): void {
   }
 }
 
+// Where npm puts the Keiko package in a global prefix on this host.
+function globalPackageRoot(prefix: string): string {
+  return process.platform === "win32"
+    ? join(prefix, "node_modules", "@oscharko-dev", "keiko")
+    : join(prefix, "lib", "node_modules", "@oscharko-dev", "keiko");
+}
+
 // A global npm prefix as npm lays it out on this host: the package and its command.
 function writeGlobalPrefix(prefix: string, version: string): string {
-  const windows = process.platform === "win32";
-  const packageRoot = writePackage(
-    windows
-      ? join(prefix, "node_modules", "@oscharko-dev", "keiko")
-      : join(prefix, "lib", "node_modules", "@oscharko-dev", "keiko"),
-    version,
-  );
-  writeNpmCommand(windows ? prefix : join(prefix, "bin"), GLOBAL_BIN_ENTRY);
+  const packageRoot = writePackage(globalPackageRoot(prefix), version);
+  writeNpmCommand(process.platform === "win32" ? prefix : join(prefix, "bin"), GLOBAL_BIN_ENTRY);
   return packageRoot;
 }
 
@@ -288,14 +289,9 @@ describe("classifyInstallFolder", () => {
     () => {
       const root = makeRoot();
       const prefix = join(root, "npm-global");
-      const packageRoot = writePackage(
-        join(prefix, "lib", "node_modules", "@oscharko-dev", "keiko"),
-        "1.7.2",
-        false,
-      );
-      mkdirSync(join(prefix, "bin"), { recursive: true });
+      const packageRoot = writePackage(globalPackageRoot(prefix), "1.7.2", false);
       // npm links the command to the package's entry, which a half-installed package lacks.
-      symlinkSync(join(packageRoot, "dist", "cli", "index.js"), join(prefix, "bin", "keiko"));
+      writeNpmCommand(join(prefix, "bin"), GLOBAL_BIN_ENTRY);
       const folders = [
         [packageRoot, "global-package"],
         [prefix, "global-package"],
@@ -394,19 +390,14 @@ describe("classifyInstallFolder", () => {
     const root = makeRoot();
     const prefix = join(root, "prefix");
     const shimDir = process.platform === "win32" ? prefix : join(prefix, "bin");
-    // npm's command before its package exists: on POSIX a link that dangles.
+    // npm's command whose package is gone: on POSIX a link that dangles.
     writeNpmCommand(shimDir, GLOBAL_BIN_ENTRY);
     expect(classifyInstallFolder(shimDir, context(root))).toMatchObject({
       kind: "path-shim",
       reason: "layout-unrecognized",
       status: "ambiguous",
     });
-    writePackage(
-      process.platform === "win32"
-        ? join(prefix, "node_modules", "@oscharko-dev", "keiko")
-        : join(prefix, "lib", "node_modules", "@oscharko-dev", "keiko"),
-      "1.7.2",
-    );
+    writePackage(globalPackageRoot(prefix), "1.7.2");
     expect(classifyInstallFolder(shimDir, context(root))).toMatchObject({
       kind: "path-shim",
       layout: "shim-folder",
@@ -584,12 +575,7 @@ describe("classifyInstallFolder", () => {
     // holds no project package.json: a project's next step would install into the global npm folder.
     const root = makeRoot();
     const prefix = join(root, "npm-global");
-    const packageRoot = writePackage(
-      process.platform === "win32"
-        ? join(prefix, "node_modules", "@oscharko-dev", "keiko")
-        : join(prefix, "lib", "node_modules", "@oscharko-dev", "keiko"),
-      "1.6.0",
-    );
+    const packageRoot = writePackage(globalPackageRoot(prefix), "1.6.0");
     for (const folder of [packageRoot, prefix]) {
       const result = classifyInstallFolder(folder, context(root));
       expect(result).toMatchObject({
