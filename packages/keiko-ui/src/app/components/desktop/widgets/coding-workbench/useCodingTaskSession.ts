@@ -838,7 +838,8 @@ function settleActivation(
   context: TaskReadContext,
 ): TaskAcceptance {
   if (activated === true || activated === "place-open") {
-    context.awaitsPlace.current = activated === "place-open" ? result.task.id : undefined;
+    // A later read of the same task answers nothing; an open workspace does (`placeAnswered`).
+    if (activated === "place-open") context.awaitsPlace.current = result.task.id;
     showAcceptedTask(result, operation, context);
     return "accepted";
   }

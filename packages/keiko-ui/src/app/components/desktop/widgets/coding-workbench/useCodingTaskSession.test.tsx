@@ -1718,9 +1718,11 @@ describe("read-only history after a refused workspace switch (#4944)", () => {
   // #4931: the click on a task that worked in the person's own folder names no place. The server
   // refused it, the window left the other workspace, and the task waits for the answer.
   it.each([
-    ["Local", "ws-one", "chat-one"],
-    ["a new worktree", "ws-new", undefined],
-  ])("asks where a picked task goes on, and the answer is %s", async (_answer, next, shown) => {
+    ["Local", "after", "ws-one", "chat-one"],
+    ["Local", "before", "ws-one", "chat-one"],
+    ["a new worktree", "after", "ws-new", undefined],
+    ["a new worktree", "before", "ws-new", undefined],
+  ])("asks where a picked task goes on: %s, settled %s", async (_answer, settles, next, shown) => {
     const refused = vi.fn();
     const onDraftReset = vi.fn();
     const input = { ...pick(), onDraftReset };
@@ -1755,9 +1757,13 @@ describe("read-only history after a refused workspace switch (#4944)", () => {
       },
     );
     await waitFor(() => expect(refused).toHaveBeenCalledExactlyOnceWith("/repo"));
-    // The switch settles once the released workspace was read again.
-    rerender({ current: at(undefined) });
+    if (settles === "after") rerender({ current: at(undefined) });
     await act(async () => settled.resolve(false));
+    // A task accepted before the window sees the release is read again then: that is no answer.
+    if (settles === "before") {
+      rerender({ current: at(undefined) });
+      await waitFor(() => expect(read.mock.calls.length).toBeGreaterThan(1));
+    }
     await waitFor(() => expect(result.current.conversationId).toBe("chat-one"));
     expect(result.current).toMatchObject({ preview: undefined, error: false, pending: false });
     onDraftReset.mockClear();
