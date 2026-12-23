@@ -2057,8 +2057,9 @@ async function launchWithRuntimeLoopback(
   }
 }
 
-// The log is sealed by now, and its last line already says that the end of a run stayed open. This
-// note is for the person who ran `keiko stop`; without it only its sentence is missing.
+// The log is sealed by now, and the run's own coding-runtime.reap.stage line already says that its
+// end stayed unproven. This note is for the person who ran `keiko stop`; without it only its
+// sentence is missing.
 function reportOpenPrograms(
   stateDir: string,
   report: Awaited<ReturnType<NonNullable<UiHandlerDeps["dispose"]>>>,
