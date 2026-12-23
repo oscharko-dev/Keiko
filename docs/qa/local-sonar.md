@@ -23,12 +23,19 @@ does not predict the pull-request analysis for every rule.
 
 ## The early signal in pull-request CI
 
-The `Sonar early signal` job runs this scan on every pull request against `dev` with `--new-lines`,
-so findings on added lines show after some minutes instead of with the SonarCloud step behind the
-coverage shards (#4931). It is not part of the required `ci` result, and an analyzer that does not
-finish is reported as not measured, never as findings. SonarCloud remains the verdict: this scan
-lacks its taint rules (`tssecurity`, `jssecurity`), its `githubactions`, shell and `powershelldre`
-rules, and it judges no coverage.
+The `Sonar early signal` job answers minutes into a pull-request run against `dev`, instead of behind
+the coverage shards (#4931). For a pull request of this repository it asks SonarCloud itself: the
+changed files are analysed with coverage excluded, and the job is red on any open issue. A scan that
+does not finish, or an analysis of another commit, is red and reported as not measured. Fork and
+Dependabot pull requests get no SonarCloud credential, and a hotfix has no second analysis; for them
+the job runs the scan above with `--new-lines`, which lacks SonarCloud's taint rules (`tssecurity`,
+`jssecurity`) and its `githubactions`, shell and `powershelldre` rules.
+
+The job is not part of the required `ci` result and decides nothing. `coverage-sonar` analyses the
+same head again, with coverage, after this job has ended, and its gate accepts only an analysis made
+after its own scan started. Coverage and scanner warnings are judged there. Until that second
+analysis is processed, SonarCloud's page and its `SonarCloud Code Analysis` check show the early one,
+which says nothing about coverage.
 
 ## Why this exists — the gap it closes
 

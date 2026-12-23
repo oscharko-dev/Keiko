@@ -8,7 +8,8 @@ pull request targeting `dev`; amended 2026-11-21 to run the full analysis after 
 2026-12-05 to analyse the files a pull request changed with the same scanner (see "Amendment
 2026-12-05" below, which restores D2 for pull requests on that bounded scope); amended 2026-12-19 to
 run the full analysis of `dev` after CI as a signal, not a release gate (see "Amendment 2026-12-19 —
-the dev analysis is a signal" below).
+the dev analysis is a signal" below); amended 2026-12-22 to add an early, advisory SonarCloud answer
+to a pull request (see "Amendment 2026-12-22" below).
 
 ## Context
 
@@ -300,6 +301,27 @@ the requested commit completed, so every release waited for the scan. On 1.5.18 
   in `coverage-sonar`, blocking, through the required `ci` aggregate.
 - A manual CI dispatch on `dev` still merges coverage and, once green, is analysed the same way. A
   `dev` run that ends red is not analysed; the next green run analyses its successor.
+
+## Amendment 2026-12-22 — an early SonarCloud answer that decides nothing
+
+The changed-file verdict of the 2026-12-05 amendment arrives behind the coverage shards, and the
+local scan cannot carry every SonarCloud rule (no `githubactions`, shell, `powershelldre` or taint
+rules). A finding of those rules therefore surfaced only at the end of a run.
+
+- The `Sonar early signal` job analyses the changed files of a pull request of this repository with
+  SonarCloud, with coverage excluded, at the start of the run, and is red on any open issue. A scan that
+  did not finish, or an analysis of another commit, is red and reported as not measured. It stays
+  outside the required `ci` result.
+- It runs the pull request's own code with `SONAR_TOKEN` under the same conditions as
+  `coverage-sonar`: never for a fork or Dependabot pull request, which keeps the local scan. A
+  hotfix keeps it too, because no `coverage-sonar` analysis would follow.
+- `coverage-sonar` needs the job, for order only, and both share one concurrency group (ADR-0157
+  D5), so analyses of a pull request arrive in turn.
+- Until the final analysis is processed, the `SonarCloud Code Analysis` check of a head shows the
+  early one. It says nothing about coverage.
+- The final gate now also requires that SonarCloud's latest analysis was made after its own scan
+  started. A head's commit alone no longer identifies an analysis, because the early one carries the
+  same commit and no coverage. The thresholds of the Banking Grade gate are unchanged.
 
 ## Consequences
 
