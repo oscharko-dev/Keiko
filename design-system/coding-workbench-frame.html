@@ -2017,6 +2017,23 @@ Please also check empty values.</textarea>
               </button>
             </div>
           </div>
+          <div class="wf-spec-card wf-spec-stack wf-spec-warning">
+            <h3 class="wf-spec-item">
+              <span class="ico" data-licon="alert" aria-hidden="true"></span>
+              <span data-de="Direkt in diesem Ordner arbeiten?">Work directly in this folder?</span>
+            </h3>
+            <p
+              data-de="Dieser Ordner ist kein Git-Repository, darum gibt es hier keinen Worktree. Lokal ist dein eigener Ordner. Du kannst auch ein Repository wählen."
+            >
+              This folder is not a Git repository, so there is no worktree here. Local is your own
+              folder. You can also choose a repository.
+            </p>
+            <div class="wf-spec-actions">
+              <button type="button" class="wf-spec-btn" data-de="Lokal arbeiten">
+                Work in Local
+              </button>
+            </div>
+          </div>
           <div class="wf-spec-card wf-spec-stack wf-spec-failure">
             <h3 class="wf-spec-item">
               <span class="ico" data-licon="alert" aria-hidden="true"></span>
@@ -2080,8 +2097,19 @@ Please also check empty values.</textarea>
               </td>
               <td>
                 Compact warning in the dock with both choices, in its own words for each case; Start
-                stays off until the person chooses. Keiko never moves on to the person's own folder
-                by itself.
+                stays off until the person chooses. A folder without Git has no worktree, so it
+                offers the folder only. Keiko never moves on to the person's own folder by itself.
+              </td>
+              <td>Amber: blocked until you act</td>
+            </tr>
+            <tr>
+              <td>
+                Git does not open the repository, because its folder belongs to another account
+              </td>
+              <td>
+                One line at the repository selector with the cause and the way out: "Git does not
+                open this repository because its folder belongs to another account. Choose a
+                repository in a folder of your own." No question and no second message.
               </td>
               <td>Amber: blocked until you act</td>
             </tr>

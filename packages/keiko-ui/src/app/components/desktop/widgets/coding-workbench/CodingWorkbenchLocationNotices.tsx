@@ -25,6 +25,7 @@ const WarningIcon = Icons.warning;
 const LOCATION_FAILURE_KEYS = {
   unregistered: "codingWorkbench.repository.locationUnregistered",
   "git-unreadable": "codingWorkbench.repository.locationGitUnreadable",
+  "unsafe-repository": "codingWorkbench.repository.locationUnsafe",
   unbound: "codingWorkbench.repository.locationUnbound",
   "run-active": "codingWorkbench.repository.locationRunActive",
 } as const satisfies Record<LocationFailureReason, Parameters<CodingWorkbenchTranslate>[0]>;
@@ -37,6 +38,10 @@ const QUESTION_KEYS = {
   unknown: {
     title: "codingWorkbench.repository.startPlaceTitle",
     body: "codingWorkbench.repository.startPlaceBody",
+  },
+  folder: {
+    title: "codingWorkbench.repository.startFolderTitle",
+    body: "codingWorkbench.repository.startFolderBody",
   },
 } as const satisfies Record<
   StartPlaceQuestion,
@@ -78,7 +83,10 @@ function StartPlaceNotice({
   onSelectLocation,
 }: LocationChoiceProps & { readonly question: StartPlaceQuestion }): ReactNode {
   const t = useCodingWorkbenchTranslate();
-  const localOffered = offeredLocations === undefined || offeredLocations.includes("local");
+  // An ordinary folder has no worktree to offer, so its one answer is the folder itself.
+  const inFolder = question === "folder";
+  const localOffered =
+    inFolder || offeredLocations === undefined || offeredLocations.includes("local");
   return (
     <InlineMessage
       tone="warn"
@@ -90,12 +98,14 @@ function StartPlaceNotice({
       body={t(QUESTION_KEYS[question].body)}
       actions={
         <>
-          <Button onClick={locationState.requestFreshWorktree}>
-            {t("codingWorkbench.repository.worktreeLostNew")}
-          </Button>
+          {inFolder ? null : (
+            <Button onClick={locationState.requestFreshWorktree}>
+              {t("codingWorkbench.repository.worktreeLostNew")}
+            </Button>
+          )}
           {localOffered ? (
             <Button
-              variant="ghost"
+              {...(inFolder ? {} : { variant: "ghost" as const })}
               onClick={() => {
                 locationState.requestSelection({
                   kind: "location",
@@ -117,11 +127,12 @@ function StartPlaceNotice({
 export function LocationBindingNotices(props: LocationChoiceProps): ReactNode {
   const { locationState } = props;
   const t = useCodingWorkbenchTranslate();
-  // The selector explains a refused folder. While the checkout is being read the start control
+  // The selector explains a folder that Keiko or Git refuses. While the checkout is being read the start control
   // keeps its readiness explanation, and the dock stays steady.
   if (locationState.question !== undefined)
     return <StartPlaceNotice {...props} question={locationState.question} />;
-  if (locationState.denied || !locationState.error) return null;
+  if (locationState.denied || locationState.reason === "unsafe-repository") return null;
+  if (!locationState.error) return null;
   return (
     <RetryMessage
       text={t(locationBlockerKey(locationState))}

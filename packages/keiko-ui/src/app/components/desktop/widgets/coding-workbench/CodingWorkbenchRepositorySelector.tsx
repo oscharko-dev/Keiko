@@ -587,9 +587,11 @@ function selectorNoticeKey(
   unavailableHelp: UnavailableHelpKey | undefined,
   branchUnavailable: boolean,
   branchDenied: boolean,
+  unsafe: boolean,
 ): Parameters<CodingWorkbenchTranslate>[0] | undefined {
   if (unavailableHelp !== undefined) return unavailableHelp;
   if (branchDenied) return "codingWorkbench.repository.deniedHelp";
+  if (unsafe) return "codingWorkbench.repository.locationUnsafe";
   if (branchUnavailable) return "codingWorkbench.repository.gitUnavailableHelp";
   return undefined;
 }
@@ -603,6 +605,7 @@ function SelectorNotice({
   unavailableHelp,
   branchUnavailable,
   branchDenied,
+  unsafe,
   folderMode,
   folderUnsupported,
   catalogError,
@@ -612,6 +615,7 @@ function SelectorNotice({
   readonly unavailableHelp: UnavailableHelpKey | undefined;
   readonly branchUnavailable: boolean;
   readonly branchDenied: boolean;
+  readonly unsafe: boolean;
   readonly folderMode: boolean;
   // #4068: the runtime confines no work in place, so this ordinary folder cannot run here.
   readonly folderUnsupported: boolean;
@@ -631,7 +635,7 @@ function SelectorNotice({
     );
   }
   if (folderMode) return <FolderNotice unsupported={folderUnsupported} t={t} />;
-  const key = selectorNoticeKey(unavailableHelp, branchUnavailable, branchDenied);
+  const key = selectorNoticeKey(unavailableHelp, branchUnavailable, branchDenied, unsafe);
   if (key === undefined) return null;
   return (
     <p className={styles.cmpRepositorySelectorNotice} role="alert">
@@ -708,6 +712,7 @@ interface SelectorRecoveryProps {
   readonly unavailableHelp: UnavailableHelpKey | undefined;
   readonly branchUnavailable: boolean;
   readonly branchDenied: boolean;
+  readonly unsafe: boolean;
   readonly folderMode: boolean;
   readonly folderUnsupported: boolean;
   readonly catalogError: boolean;
@@ -723,6 +728,7 @@ function SelectorRecovery({
   unavailableHelp,
   branchUnavailable,
   branchDenied,
+  unsafe,
   folderMode,
   folderUnsupported,
   catalogError,
@@ -745,6 +751,7 @@ function SelectorRecovery({
         unavailableHelp={unavailableHelp}
         branchUnavailable={branchUnavailable}
         branchDenied={branchDenied}
+        unsafe={unsafe}
         folderMode={folderMode}
         folderUnsupported={folderUnsupported}
         catalogError={catalogError}
@@ -1015,6 +1022,7 @@ function SelectorRecoveryNotice({
       unavailableHelp={state.unavailableHelp}
       branchUnavailable={state.branchUnavailable}
       branchDenied={state.branchDenied}
+      unsafe={state.branchUnavailable && state.branchState.gitRefusal === "unsafe-repository"}
       folderMode={state.folderMode}
       folderUnsupported={state.folderUnsupported}
       catalogError={state.catalog.error}

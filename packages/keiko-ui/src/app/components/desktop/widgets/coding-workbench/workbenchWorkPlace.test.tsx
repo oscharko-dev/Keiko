@@ -95,7 +95,7 @@ const EXPECTED: Record<keyof typeof CHOICES, Record<keyof typeof ACTIVE, string>
     "worktree of /b": "WWW WWW WWW WWW WWW",
   },
   "Worktree, no repository named": {
-    none: "WAW WAW WAW WAW WAW",
+    none: "WAW AAL WAW AAL WAW",
     "checkout of /a": "WWW WWW WWW WWW WWW",
     "worktree of /a": "WWW WWW WWW WWW WWW",
     "worktree of /b": "WWW WWW WWW WWW WWW",
@@ -116,8 +116,9 @@ function keysOf<K extends string>(table: Readonly<Record<K, unknown>>): readonly
 
 function placeOf(
   cfg: WindowCfgRecord,
-  active: (typeof ACTIVE)[keyof typeof ACTIVE],
+  active: (typeof ACTIVE)[keyof typeof ACTIVE] | (typeof FOLDER_ACTIVE)[keyof typeof FOLDER_ACTIVE],
   offered: (typeof OFFERS)[number],
+  folder = false,
 ): StartPlace {
   rendered.mockClear();
   const instance = active as WorkspaceInstance | null;
@@ -146,6 +147,7 @@ function placeOf(
   if (props === undefined) throw new Error("The window host rendered no Workbench.");
   return startPlaceOf({
     root: props.selectedRoot ?? instance?.repositoryRoot ?? null,
+    folder,
     selected: props.selectedLocation,
     instance,
     offered,
@@ -204,6 +206,76 @@ describe("where a window's next run works", () => {
     );
     expect(letters).toHaveLength(combinations);
     expect(combinations).toBe(360);
+  });
+});
+
+// "/a" is an ordinary folder: Git has no worktree to offer there, so the window works in the folder
+// or asks. Read like the table above; a choice names the block, and every active workspace a row.
+const FOLDER_ACTIVE = {
+  none: null,
+  "folder /a": { repositoryRoot: "/a", executionLocation: "local", workspaceKind: "folder" },
+  // "/a" was a repository when this workspace was made.
+  "worktree of /a": { repositoryRoot: "/a", executionLocation: "worktree" },
+} as const;
+
+const EXPECTED_IN_FOLDER: Record<
+  keyof typeof CHOICES,
+  Record<keyof typeof FOLDER_ACTIVE, string>
+> = {
+  none: {
+    none: "AAL AAL LAL AAL LAL",
+    "folder /a": "LLL LLL LLL LLL LLL",
+    "worktree of /a": "AAA AAA AAA AAA AAA",
+  },
+  "Local for /a": {
+    none: "LLL LLL LLL LLL LLL",
+    "folder /a": "LLL LLL LLL LLL LLL",
+    "worktree of /a": "LLL LLL LLL LLL LLL",
+  },
+  "Local, no repository named": {
+    none: "LLL AAL LLL AAL LAL",
+    "folder /a": "LLL LLL LLL LLL LLL",
+    "worktree of /a": "LLL AAA LLL AAA AAA",
+  },
+  "Worktree for /a": {
+    none: "AAA AAA AAA AAA AAA",
+    "folder /a": "LLL LLL LLL LLL LLL",
+    "worktree of /a": "AAA AAA AAA AAA AAA",
+  },
+  "Worktree, no repository named": {
+    none: "AAA AAL AAA AAL AAA",
+    "folder /a": "LLL LLL LLL LLL LLL",
+    "worktree of /a": "AAA AAA AAA AAA AAA",
+  },
+  "Local for /c": {
+    none: "AAL AAL LAL AAL LAL",
+    "folder /a": "LLL LLL LLL LLL LLL",
+    "worktree of /a": "AAA AAA AAA AAA AAA",
+  },
+};
+
+describe("where a window's next run works in an ordinary folder", () => {
+  const cases = keysOf(CHOICES).flatMap((choice) =>
+    keysOf(FOLDER_ACTIVE).map(
+      (active) => [choice, active, EXPECTED_IN_FOLDER[choice][active]] as const,
+    ),
+  );
+
+  it.each(cases)("chosen: %s; active: %s", (choice, active, expected) => {
+    for (const offered of OFFERS) {
+      const places = keysOf(LAYOUTS).map((layout) =>
+        keysOf(RECORDS).map((record) => {
+          const cfg = { ...LAYOUTS[layout], ...RECORDS[record], ...CHOICES[choice] };
+          const place = placeOf(cfg, FOLDER_ACTIVE[active], offered, true);
+          // There is never a worktree to go on in, and the question says so.
+          expect(place.question ?? place.location).toBe(
+            place.location === "local" ? "local" : "folder",
+          );
+          return letter(place);
+        }),
+      );
+      expect(places.map((block) => block.join("")).join(" ")).toBe(expected);
+    }
   });
 });
 

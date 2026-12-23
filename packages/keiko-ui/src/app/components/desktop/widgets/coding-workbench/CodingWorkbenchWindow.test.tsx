@@ -776,6 +776,7 @@ beforeEach(async () => {
     branches: [],
     currentBranch: root === null ? null : "dev",
     ordinaryFolder: false,
+    gitRefusal: undefined,
     refresh: vi.fn(() => Promise.resolve()),
   }));
   editorBridgeHookMock.mockReturnValue({
@@ -2346,6 +2347,7 @@ describe("CodingWorkbenchWindow", () => {
       ],
       currentBranch: root === null ? null : "fix/elsewhere",
       ordinaryFolder: false,
+      gitRefusal: undefined,
       refresh: vi.fn(() => Promise.resolve()),
     }));
     selectableRepositoriesMock.mockResolvedValue([
@@ -4328,6 +4330,7 @@ describe("CodingWorkbenchWindow", () => {
         branches: [],
         currentBranch: root === null ? null : checkoutBranch,
         ordinaryFolder: false,
+        gitRefusal: undefined,
         refresh: vi.fn(() => Promise.resolve()),
       }));
       runtimeHookMock.mockReturnValue({ state: refusedState(), actions: actions() });
@@ -12235,10 +12238,10 @@ describe("CodingWorkbenchWindow unpaired notice hold (#3880)", () => {
 });
 
 // Owner decision 2026-10-30: the Workbench works in any folder. An ordinary folder (the branch read
-// answers `available: false`) is handed to the binding hook as a folder, always Local, and its
-// repository is no failure.
+// answers `available: false`) is handed to the binding hook as a folder, and its repository is no
+// failure.
 describe("CodingWorkbenchWindow in an ordinary folder", () => {
-  it("hands an ordinary folder to the binding hook as a folder, always Local", async () => {
+  it("hands an ordinary folder to the binding hook as a folder, and asks an older window", async () => {
     repositoryBranchHookMock.mockImplementation((root) => ({
       root,
       response: { available: false } as never,
@@ -12248,17 +12251,22 @@ describe("CodingWorkbenchWindow in an ordinary folder", () => {
       branches: [],
       currentBranch: null,
       ordinaryFolder: root !== null,
+      gitRefusal: undefined,
       refresh: vi.fn(() => Promise.resolve()),
     }));
     locationInputs.length = 0;
-    renderWorkbench();
+    runtimeHookMock.mockReturnValue({ state: liveState(), actions: actions() });
+    const view = render(
+      <CodingWorkbenchWindow selectedRoot="/repo" workPlaces={NEW_WINDOW_PLACES} />,
+    );
     await screen.findByRole("button", { name: "Start coding run" });
-    const last = locationInputs.at(-1);
-    expect(last).toEqual({
-      folderMode: true,
-      location: "local",
-      locationsPending: false,
-      workspaceLoading: false,
+    const inFolder = { folderMode: true, locationsPending: false, workspaceLoading: false };
+    expect(locationInputs.at(-1)).toEqual({ ...inFolder, location: "local" });
+    view.rerender(<CodingWorkbenchWindow selectedRoot="/repo" />);
+    expect(locationInputs.at(-1)).toEqual({
+      ...inFolder,
+      location: "worktree",
+      question: "folder",
     });
     expect(screen.queryByRole("button", { name: "Open Git" })).not.toBeInTheDocument();
   });

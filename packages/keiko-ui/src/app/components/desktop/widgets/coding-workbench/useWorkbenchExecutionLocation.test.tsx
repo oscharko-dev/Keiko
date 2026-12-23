@@ -1426,6 +1426,15 @@ describe("a checkout failure the server named as a refusal", () => {
     expect(result.current.denied).toBe(true);
   });
 
+  it("names what Git refused as the cause, and asks nothing the folder cannot answer", () => {
+    const branchRefusal = "unsafe-repository";
+    const { result } = renderHook(() =>
+      useWorkbenchExecutionLocation({ ...input, branchRefusal, question: "unknown" }),
+    );
+    expect(result.current).toMatchObject({ error: true, reason: branchRefusal });
+    expect(result.current.question).toBeUndefined();
+  });
+
   it("is not denied for an ordinary failure", () => {
     const { result } = renderHook(() =>
       useWorkbenchExecutionLocation({ ...input, branchDenied: false }),

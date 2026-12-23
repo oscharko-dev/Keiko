@@ -20,8 +20,11 @@ export const UNKNOWN_WORK_PLACES: WorkPlaceRecord = {
   localRoots: [],
 };
 
-/** "lost": the worktree is gone. "unknown": nothing says where this window works. */
-export type StartPlaceQuestion = "lost" | "unknown";
+/**
+ * "lost": the worktree is gone. "unknown": nothing says where this window works. "folder": this is no
+ * repository, so there is no worktree to offer, and nothing says the window works here.
+ */
+export type StartPlaceQuestion = "lost" | "unknown" | "folder";
 
 export interface StartPlace {
   readonly location: WorkbenchExecutionLocation;
@@ -31,6 +34,8 @@ export interface StartPlace {
 
 export interface StartPlaceInput {
   readonly root: string | null;
+  /** The root is an ordinary folder, not a Git repository. A run there works in place or not at all. */
+  readonly folder?: boolean;
   /** The person's own choice for this window and this repository. */
   readonly selected: WorkbenchExecutionLocation | undefined;
   /** The active workspace of this window's slot. */
@@ -73,6 +78,16 @@ function offeredPlace(
   return offered[0] ?? location;
 }
 
+// No worktree can be made here, and no location is offered. The window works in the folder already, or
+// what is known says Local; a worktree the person chose or lost does not turn into the folder itself.
+function folderPlace(input: StartPlaceInput, record: WorkPlaceRecord): StartPlace {
+  const { root, instance } = input;
+  const worksHere = instance?.workspaceKind === "folder" && instance.repositoryRoot === root;
+  return worksHere || knownPlace(input, record) === "local"
+    ? { location: "local" }
+    : { location: "worktree", question: "folder" };
+}
+
 /**
  * The one rule for where a window's next run works (#4931). Local is the person's own folder: it is
  * used only when the person chose it for this window and repository, when the window works there
@@ -81,6 +96,7 @@ function offeredPlace(
  */
 export function startPlaceOf(input: StartPlaceInput): StartPlace {
   const { root, instance, offered, record = UNKNOWN_WORK_PLACES } = input;
+  if (input.folder === true) return folderPlace(input, record);
   const known = knownPlace(input, record);
   if (known === undefined) {
     const localOffered = offered === undefined || offered.includes("local");

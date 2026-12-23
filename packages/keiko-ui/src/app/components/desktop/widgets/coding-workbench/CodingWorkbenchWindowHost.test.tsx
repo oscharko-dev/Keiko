@@ -683,7 +683,10 @@ describe("CodingWorkbenchWindowHost", () => {
       repositoryRoot: root,
       executionLocation,
     });
-    function mounted(saved: WindowCfgRecord): {
+    function mounted(
+      saved: WindowCfgRecord,
+      shell: Partial<WindowRenderContext> = {},
+    ): {
       readonly show: (active: object | null) => void;
       readonly cfg: () => WindowCfgRecord;
       readonly props: () => WindowProps | undefined;
@@ -691,7 +694,7 @@ describe("CodingWorkbenchWindowHost", () => {
       windowRendered.mockClear();
       let cfg = saved;
       let active: object | null = null;
-      const context = contextFixture();
+      const context = { ...contextFixture(), ...shell };
       const tree = (): ReactElement => (
         <ActiveWorkspaceProvider
           value={{ ...workspaceState({}), activeInstance: active } as unknown as ActiveWorkspaceApi}
@@ -792,16 +795,22 @@ describe("CodingWorkbenchWindowHost", () => {
     });
 
     // 1.7.2 stored the choice alone. Dropped, the next run would work in the person's own folder.
-    it("keeps a worktree chosen before any repository was stored, but not Local", () => {
+    it("keeps an older worktree choice with the workspace it follows, but not Local", () => {
       const worktree = mounted({ executionLocation: "worktree" });
-      expect(worktree.props()?.selectedLocation).toBe("worktree");
       worktree.show(instance("/repos/b", "local"));
-      expect(worktree.props()?.selectedLocation).toBe("worktree");
-      worktree.show(null);
       expect(worktree.props()?.selectedLocation).toBe("worktree");
       const local = mounted({ executionLocation: "local" });
       local.show(instance("/repos/b", "worktree"));
       expect(local.props()?.selectedLocation).toBeUndefined();
+    });
+
+    // The window followed a project whose worktree is gone. What it shows now is the folder Keiko was
+    // started from, and "Worktree" was never chosen for that one.
+    it("does not carry an older worktree choice into the folder Keiko was started from", () => {
+      const older = mounted({ executionLocation: "worktree" }, { selectedRoot: "/started/here" });
+      older.show(null);
+      expect(older.props()?.selectedRoot).toBe("/started/here");
+      expect(older.props()?.selectedLocation).toBeUndefined();
     });
 
     it("does not turn an older Local into a choice when a branch is picked", () => {

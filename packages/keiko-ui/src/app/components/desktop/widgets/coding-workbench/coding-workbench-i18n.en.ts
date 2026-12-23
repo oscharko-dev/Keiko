@@ -706,6 +706,9 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.repository.startPlaceTitle": "Where should the next run work?",
   "codingWorkbench.repository.startPlaceBody":
     "Keiko does not know where this Coding Workbench worked in this repository. Local is your own folder.",
+  "codingWorkbench.repository.startFolderTitle": "Work directly in this folder?",
+  "codingWorkbench.repository.startFolderBody":
+    "This folder is not a Git repository, so there is no worktree here. Local is your own folder. You can also choose a repository.",
   "codingWorkbench.repository.worktreeLostNew": "New worktree",
   "codingWorkbench.repository.worktreeLostLocal": "Work in Local",
   "codingWorkbench.repository.locationUnregistered":
@@ -716,6 +719,8 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
     "Reconnect this repository in Git, then choose Retry.",
   "codingWorkbench.repository.locationGitUnreadable":
     "Git could not open this checkout. Check that Git is installed and that you chose the repository's top folder, then try again.",
+  "codingWorkbench.repository.locationUnsafe":
+    "Git does not open this repository because its folder belongs to another account. Choose a repository in a folder of your own.",
   "codingWorkbench.repository.cloneAction": "Clone repository…",
   "codingWorkbench.repository.openFolderAction": "Open folder…",
   "codingWorkbench.repository.removeAction": "Remove repository…",

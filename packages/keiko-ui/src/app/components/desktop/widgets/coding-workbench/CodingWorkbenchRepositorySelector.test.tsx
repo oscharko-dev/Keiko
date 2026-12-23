@@ -377,6 +377,22 @@ describe("CodingWorkbenchRepositorySelector recovery notices", () => {
     expect(screen.queryByTestId("coding-workbench-folder-hint")).not.toBeInTheDocument();
   });
 
+  it("names a repository of another account instead of guessing an ordinary folder", async () => {
+    selectableRepositories.mockResolvedValue([project("/repos/plain-folder")]);
+    listBranches.mockResolvedValue({
+      ...(branchList([]) as object),
+      available: false,
+      state: "unsafe",
+      reason: "unsafe-repository",
+    });
+    renderSelector();
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Git does not open this repository because its folder belongs to another account.",
+    );
+    expect(screen.queryByTestId("coding-workbench-folder-hint")).not.toBeInTheDocument();
+  });
+
   it("does not show the Git-unavailable notice once the branch read succeeds", async () => {
     selectableRepositories.mockResolvedValue([project("/repos/plain-folder")]);
     listBranches.mockResolvedValue(branchList(["main"]));

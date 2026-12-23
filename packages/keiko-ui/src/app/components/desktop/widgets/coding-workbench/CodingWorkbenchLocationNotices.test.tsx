@@ -127,6 +127,15 @@ describe("a checkout refused by the server", () => {
     expect(screen.queryByText(/Choose a branch in Git/u)).not.toBeInTheDocument();
   });
 
+  it("leaves a repository of another account to the selector's own explanation", () => {
+    const reason = "unsafe-repository";
+    const { container } = render(<Notices locationState={state({ error: true, reason })} />);
+    expect(container).toBeEmptyDOMElement();
+    expect(locationBlockerKey(state({ error: true, reason }))).toBe(
+      "codingWorkbench.repository.locationUnsafe",
+    );
+  });
+
   it("names the one cause the start blocker reports", () => {
     expect(locationBlockerKey(state({ error: true, denied: true }))).toBe(
       "codingWorkbench.repository.deniedBlocker",
@@ -198,6 +207,20 @@ describe("a worktree that is gone", () => {
     expect(screen.getByRole("button", { name: "New worktree" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Work in Local" })).toBeInTheDocument();
   });
+
+  it.each([undefined, ["worktree"]] as const)(
+    "offers an ordinary folder itself and no worktree, where %s is offered",
+    (offeredLocations) => {
+      const locationState = state({ question: "folder" });
+      render(<Notices locationState={locationState} offeredLocations={offeredLocations} />);
+      expect(screen.getByTestId("coding-worktree-lost")).toHaveTextContent(
+        "Work directly in this folder?",
+      );
+      expect(screen.getAllByRole("button")).toHaveLength(1);
+      fireEvent.click(screen.getByRole("button", { name: "Work in Local" }));
+      expect(locationState.requestSelection).toHaveBeenCalledOnce();
+    },
+  );
 
   it("names it as the reason the start waits", () => {
     expect(locationBlockerKey(state({ question: "lost" }))).toBe(

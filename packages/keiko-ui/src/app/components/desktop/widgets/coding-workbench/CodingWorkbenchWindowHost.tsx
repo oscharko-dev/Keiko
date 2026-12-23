@@ -273,6 +273,8 @@ function useWindowRepository(
   readonly root: string | undefined;
   /** The repository on screen: the window's own, or the one of the workspace it follows. */
   readonly shownRoot: string | undefined;
+  /** A workspace is active in the window's slot. */
+  readonly following: boolean;
   readonly activationTrigger: ClientCodingWorkbenchActivationTrigger | undefined;
   /** Ends the window's repository for good: it returns to its setup, whatever seeded it. */
   readonly forgetRepository: () => void;
@@ -290,6 +292,7 @@ function useWindowRepository(
   return {
     root,
     shownRoot: root ?? active?.repositoryRoot,
+    following: active !== null,
     activationTrigger: activationTriggerOf(source, cfg.repositoryPinned === true),
     forgetRepository: (): void => {
       forgetSeed();
@@ -304,6 +307,7 @@ function useWindowRepository(
 function selectedLocationOf(
   cfg: WindowCfgRecord,
   shownRoot: string | undefined,
+  following: boolean,
   restoringHistory: boolean,
 ): WorkbenchExecutionLocation | undefined {
   const { executionLocation } = cfg;
@@ -312,8 +316,10 @@ function selectedLocationOf(
   // brought that one into the window: then nobody knows which one was meant.
   const ownRoot = cfg.repositoryPinned === true ? undefined : cfg.repositoryPath;
   const chosenFor = cfg.executionLocationRoot ?? ownRoot;
-  // Older layouts kept "Worktree" without a repository. It opens nobody's own folder, so it stays.
-  if (executionLocation === "worktree" && chosenFor === undefined) return executionLocation;
+  // "Worktree" chosen before the window had a repository stays with the workspace it follows. An older
+  // window without one shows the folder Keiko was started from, and the choice was not made for that.
+  if (executionLocation === "worktree" && chosenFor === undefined)
+    return following || workPlacesOf(cfg).complete ? executionLocation : undefined;
   if (chosenFor !== shownRoot) return undefined;
   return executionLocation === "local" || executionLocation === "worktree"
     ? executionLocation
@@ -426,7 +432,7 @@ function CodingWorkbenchSlotWindow({
   readonly cfg: WindowCfgRecord;
   readonly context: WindowRenderContext;
 }): ReactNode {
-  const { root, shownRoot, activationTrigger, forgetRepository } = useWindowRepository(
+  const { root, shownRoot, following, activationTrigger, forgetRepository } = useWindowRepository(
     cfg,
     context,
   );
@@ -434,7 +440,7 @@ function CodingWorkbenchSlotWindow({
     typeof cfg.historySelection === "string" ? cfg.historySelection : undefined;
   const restoringHistory = isHistoryRestore(historySelection);
   const targetBranch = restoringHistory ? undefined : resolvedTargetBranch(cfg, root);
-  const selectedLocation = selectedLocationOf(cfg, shownRoot, restoringHistory);
+  const selectedLocation = selectedLocationOf(cfg, shownRoot, following, restoringHistory);
   const connectorWindows = useWorkspaceConnectorWindows(context.openWindow);
   const taskSeed = useWindowTaskSeed(cfg, context);
   return (

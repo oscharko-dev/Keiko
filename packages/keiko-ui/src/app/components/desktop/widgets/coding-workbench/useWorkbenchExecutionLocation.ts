@@ -38,6 +38,7 @@ import {
   reconcileSlotFolderSelection,
 } from "../../hooks/useActiveWorkspaceState";
 import { codingWorkbenchSetupTaskId } from "./CodingWorkbenchSetup";
+import type { GitRefusal } from "../../hooks/useRepositoryBranchState";
 import type { WorkbenchExecutionLocation } from "./CodingWorkbenchRepositorySelector";
 import { locallyAvailable } from "./codingWorkbenchRepositoryAvailability";
 import {
@@ -210,7 +211,7 @@ export interface WorkbenchExecutionLocationState {
  * A failed checkout whose cause tells the person what to do: a closed server code, or a folder that
  * still has no workspace after the bind (a repository cloned again at the same path).
  */
-export type LocationFailureReason = "unregistered" | "git-unreadable" | "unbound" | "run-active";
+export type LocationFailureReason = "unregistered" | "unbound" | "run-active" | GitRefusal;
 
 const LOCATION_FAILURE_REASONS: Readonly<Record<string, LocationFailureReason>> = {
   // The folder is no longer among the registered folders under its real path.
@@ -240,6 +241,8 @@ interface LocationInput {
   readonly branchError: boolean;
   /** The branch read was refused as an access decision. */
   readonly branchDenied: boolean;
+  /** Git answered the branch read, but does not serve this folder. */
+  readonly branchRefusal?: GitRefusal | undefined;
   readonly workspaceLoading: boolean;
   readonly workspaceError: boolean;
   readonly workspaceHold?: RestoredWorkspaceRunHold | undefined;
@@ -835,8 +838,9 @@ function failureReason(
   attempt: BindingAttemptState,
   error: boolean,
   unbound: boolean,
+  branchRefusal: GitRefusal | undefined,
 ): { readonly reason?: LocationFailureReason } {
-  const named = attempt.failure?.reason;
+  const named = attempt.failure?.reason ?? (error ? branchRefusal : undefined);
   const reason = named ?? (error && unbound ? "unbound" : undefined);
   return reason === undefined ? {} : { reason };
 }
@@ -1055,7 +1059,7 @@ export function useWorkbenchExecutionLocation(
     pending,
     error,
     denied: bindingDenied(error, input),
-    ...failureReason(attempt, error, unbound),
+    ...failureReason(attempt, error, unbound, rawInput.branchRefusal),
     unbound,
     ...worktreeChoice,
     ...locationRetries(input, choice.requestRetry, attempt, recheck),

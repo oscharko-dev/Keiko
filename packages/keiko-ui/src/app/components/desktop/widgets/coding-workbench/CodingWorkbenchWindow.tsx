@@ -816,8 +816,7 @@ function executionLocationsPending(
   return resourceUnread(state.runtime) || resourceUnread(state.run);
 }
 
-// A folder is always Local: there is no repository to put a worktree in. A repository takes the
-// locations the runtime can confine (#4068).
+// A repository takes the locations the runtime can confine (#4068).
 function workbenchStartPlace(
   branchInventory: Pick<RepositoryBranchState, "ordinaryFolder" | "response">,
   activeWorkspace: WorkbenchWorkspaceApi,
@@ -826,15 +825,14 @@ function workbenchStartPlace(
   offered: readonly WorkbenchExecutionLocation[] | undefined,
   record: WorkPlaceRecord | undefined,
 ): StartPlace {
-  return workbenchFolderMode(branchInventory, activeWorkspace, repositoryRoot)
-    ? { location: "local" }
-    : startPlaceOf({
-        root: repositoryRoot,
-        selected,
-        instance: activeWorkspace.activeInstance,
-        offered,
-        record,
-      });
+  return startPlaceOf({
+    root: repositoryRoot,
+    folder: workbenchFolderMode(branchInventory, activeWorkspace, repositoryRoot),
+    selected,
+    instance: activeWorkspace.activeInstance,
+    offered,
+    record,
+  });
 }
 
 function repositoryBranchReadRoot(
@@ -1817,7 +1815,7 @@ export function CodingWorkbenchWindow({
   const branchInventory = useRepositoryBranchState(
     repositoryBranchReadRoot(runIsActive, repositoryRoot),
   );
-  // An ordinary folder (not a Git repository) is bound in place, always Local, without a branch.
+  // An ordinary folder (not a Git repository) is bound in place, without a branch.
   const folderMode = workbenchFolderMode(branchInventory, activeWorkspace, repositoryRoot);
   const { location, question } = workbenchStartPlace(
     branchInventory,
@@ -1856,7 +1854,8 @@ export function CodingWorkbenchWindow({
     activeInstance: activeWorkspace.activeInstance,
     question,
     branchLoading: branchInventory.loading,
-    branchError: branchInventory.error !== null,
+    branchError: branchInventory.error !== null || branchInventory.gitRefusal !== undefined,
+    branchRefusal: branchInventory.gitRefusal,
     branchDenied: branchInventory.denied,
     workspaceLoading: locationSelectionPending(activeWorkspace, history, historySelection),
     workspaceError: activeWorkspace.readFailed,
