@@ -229,7 +229,8 @@ function sanitizeCodingRoots(value: unknown): AppWindow["cfg"][string] {
     .slice(0, 16)
     .map(sanitizeCodingRoot)
     .filter((root): root is string => typeof root === "string");
-  return roots.length === 0 ? undefined : roots;
+  // An empty list says that the window works in place; a list that lost its entries says nothing.
+  return roots.length === 0 && value.length > 0 ? undefined : roots;
 }
 
 // A restored branch keeps a git ref-name shape: no control character, space, `..`, leading `-`,

@@ -71,7 +71,7 @@ function preferredExecutionLocation(
 // One entry per repository the window worked in; the oldest leaves first.
 const MAX_FOLLOWED_WORKTREES = 16;
 
-function followedWorktreesAfter(
+export function followedWorktreesAfter(
   followed: readonly string[],
   root: string,
   inWorktree: boolean,
@@ -100,7 +100,8 @@ export function useFollowedWorktree(
     if (root === undefined) return;
     const current = followed ?? [];
     const next = followedWorktreesAfter(current, root, inWorktree);
-    if (next !== current) onFollow?.(next);
+    // An empty list is a statement as well: this window works in place.
+    if (next !== current || followed === undefined) onFollow?.(next);
   });
   useEffect(() => {
     remember();
@@ -950,8 +951,9 @@ function followedWorktreeLost(input: LocationInput): boolean {
 
 type WorktreeChoice = "worktree-choice-new" | "worktree-choice-local";
 
-// The question and its answers are one operation in the Activity Log, asked once per repository
-// until a workspace is ready again: which one was chosen, never a path.
+// The question and its answers are one operation in the Activity Log, recorded once per question: a
+// question ends when a workspace is ready or the window shows another repository. Which answer was
+// chosen, never a path.
 function useWorktreeChoiceReport(
   lost: boolean,
   ready: boolean,

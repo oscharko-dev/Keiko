@@ -419,6 +419,14 @@ describe("workspace-persistence", () => {
     }
   });
 
+  // Empty means "this window works in place"; without it an older layout would be asked again.
+  it("retains an empty list of followed worktrees", () => {
+    const [retained] = sanitizePersistedWindows([
+      win({ id: "coding-1", type: "coding", cfg: { followedWorktreeRoots: [] } }),
+    ]);
+    expect(retained?.cfg).toEqual({ followedWorktreeRoots: [] });
+  });
+
   it("retains only the closed Coding Workbench Git binding marker", () => {
     const retained = sanitizePersistedWindows([
       win({

@@ -659,7 +659,7 @@ describe("CodingWorkbenchWindowHost", () => {
     props?.onFollowWorktree?.(["/repos/c"]);
     expect(context.updateCfg).toHaveBeenLastCalledWith({ followedWorktreeRoots: ["/repos/c"] });
     props?.onFollowWorktree?.([]);
-    expect(context.updateCfg).toHaveBeenLastCalledWith({ followedWorktreeRoots: undefined });
+    expect(context.updateCfg).toHaveBeenLastCalledWith({ followedWorktreeRoots: [] });
   });
 
   // Without it the window lost its repository with the worktree, and took the shell's folder for
@@ -714,6 +714,23 @@ describe("CodingWorkbenchWindowHost", () => {
       view.show(null);
       expect(view.cfg()).toMatchObject({ repositoryPath: "/repos/a", repositoryPinned: true });
       expect(view.props()?.selectedRoot).toBe("/repos/a");
+    });
+
+    // While a run is active the window itself remembers nothing; the pin alone would then open that
+    // repository's own folder once its worktree is gone.
+    it("remembers the worktree together with its repository", () => {
+      const view = mounted({ followedWorktreeRoots: ["/repos/a"] });
+      view.show(instance("/repos/b", "worktree"));
+      expect(view.cfg().followedWorktreeRoots).toEqual(["/repos/b", "/repos/a"]);
+    });
+
+    // A layout from before cannot say where its last run worked.
+    it.each([
+      ["a pinned window from an older version asks", {}, ["/repos/a"]],
+      ["a pinned window that works in place does not", { followedWorktreeRoots: [] }, []],
+    ] as const)("%s", (_what, saved, followed) => {
+      const view = mounted({ repositoryPath: "/repos/a", repositoryPinned: true, ...saved });
+      expect(view.props()?.followedWorktreeRoots).toEqual(followed);
     });
 
     it("leaves the person's own pick and a checkout in place alone", () => {

@@ -33,6 +33,7 @@ import {
   NEW_WORKBENCH_CFG_KEY,
 } from "../../hooks/codingWorkbenchSlots";
 import type { WorkbenchExecutionLocation } from "./CodingWorkbenchRepositorySelector";
+import { followedWorktreesAfter } from "./useWorkbenchExecutionLocation";
 import {
   ConnectorWindowsProvider,
   useWorkspaceConnectorWindows,
@@ -309,7 +310,11 @@ function useFollowedRepositoryPin(
       : undefined;
   const pin = useEffectEvent((): void => {
     if (followed === undefined || followed === cfg.repositoryPath) return;
-    if (removedFrom.current !== workspaceId) pinRepository(cfg, context, followed);
+    if (removedFrom.current === workspaceId) return;
+    pinRepository(cfg, context, followed);
+    // Written with the pin: the window never keeps a worktree's repository without knowing it.
+    const known = followedWorktreeRootsOf(cfg) ?? [];
+    context.updateCfg({ followedWorktreeRoots: followedWorktreesAfter(known, followed, true) });
   });
   useEffect(() => {
     pin();
@@ -321,6 +326,19 @@ function useFollowedRepositoryPin(
   };
 }
 
+/**
+ * The repositories in whose worktree the window worked. A window pinned by a version that did not
+ * keep the list cannot say whether its last run worked in a worktree, so it asks instead of opening
+ * the person's own folder (#4931).
+ */
+function followedWorktreeRootsOf(cfg: WindowCfgRecord): readonly string[] | undefined {
+  const { followedWorktreeRoots, repositoryPath } = cfg;
+  if (Array.isArray(followedWorktreeRoots)) return followedWorktreeRoots;
+  return cfg.repositoryPinned === true && typeof repositoryPath === "string"
+    ? [repositoryPath]
+    : undefined;
+}
+
 function followedWorktreeProps(
   cfg: WindowCfgRecord,
   context: WindowRenderContext,
@@ -328,11 +346,10 @@ function followedWorktreeProps(
   ComponentProps<typeof CodingWorkbenchWindow>,
   "followedWorktreeRoots" | "onFollowWorktree"
 > {
-  const { followedWorktreeRoots } = cfg;
   return {
-    followedWorktreeRoots: Array.isArray(followedWorktreeRoots) ? followedWorktreeRoots : undefined,
-    onFollowWorktree: (roots): void => {
-      context.updateCfg({ followedWorktreeRoots: roots.length === 0 ? undefined : roots });
+    followedWorktreeRoots: followedWorktreeRootsOf(cfg),
+    onFollowWorktree: (followedWorktreeRoots): void => {
+      context.updateCfg({ followedWorktreeRoots });
     },
   };
 }

@@ -24,7 +24,14 @@ import { WorkbenchSlotProvider } from "@/lib/workbench-slot";
 import { axe } from "jest-axe";
 import * as reportApi from "@/lib/support-report-api";
 import { ApiError } from "@/lib/api-shared-primitives";
-import { cloneElement, useEffect, useReducer, useRef, type ReactElement } from "react";
+import {
+  cloneElement,
+  useEffect,
+  useReducer,
+  useRef,
+  type ReactElement,
+  type ReactNode,
+} from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   CODING_SAFE_ACTIVITY_MAX_MESSAGE_UTF8_BYTES,
@@ -2017,6 +2024,28 @@ describe("CodingWorkbenchWindow", () => {
       "[keiko] coding workbench start blocked: task-branch-moved",
     ]);
     resetClientDiagnosticWriter();
+  });
+
+  // The slot's workspace belongs to another repository than the one this window shows (#4931).
+  it("remembers no worktree of a repository it does not show", async () => {
+    const onFollowWorktree = vi.fn();
+    runtimeHookMock.mockReturnValue({ state: liveState(), actions: actions() });
+    const shown = (selectedRoot: string): ReactNode => (
+      <ActiveWorkspaceProvider value={activeWorkspaceWithBinding("/other", "/worktrees/task-1")}>
+        <CodingWorkbenchWindow
+          selectedRoot={selectedRoot}
+          followedWorktreeRoots={[]}
+          onFollowWorktree={onFollowWorktree}
+        />
+      </ActiveWorkspaceProvider>
+    );
+    const { rerender } = render(shown("/repo"));
+    await screen.findByLabelText("Task instructions");
+    expect(onFollowWorktree).not.toHaveBeenCalled();
+    rerender(shown("/other"));
+    await waitFor(() => {
+      expect(onFollowWorktree).toHaveBeenCalledWith(["/other"]);
+    });
   });
 
   // #4931: the next run must not land in a folder the person did not choose.

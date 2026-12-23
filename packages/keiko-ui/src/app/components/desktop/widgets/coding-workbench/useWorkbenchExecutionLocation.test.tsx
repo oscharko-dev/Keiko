@@ -258,6 +258,7 @@ describe("a window whose worktree is gone", () => {
     ["a worktree used again", ["/other", "/repo"], worktreeOfTheWindow, ["/repo", "/other"]],
     ["no more than sixteen", many, worktreeOfTheWindow, ["/repo", ...many.slice(0, 15)]],
     ["a checkout in place", ["/other", "/repo"], heldCheckout.activeInstance, ["/other"]],
+    ["a checkout in place, for the first time", undefined, heldCheckout.activeInstance, []],
   ] as const)("remembers only a worktree: %s", (_what, followed, instance, next) => {
     const onFollow = vi.fn();
     renderHook(() => {
