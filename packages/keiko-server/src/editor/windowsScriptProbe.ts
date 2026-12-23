@@ -6,7 +6,7 @@ import {
   defineActivityLogOperation,
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
-import type { WindowsScriptProbeOutcome } from "@oscharko-dev/keiko-verification";
+import type { VerificationDeps } from "@oscharko-dev/keiko-verification";
 import { correlationIdOrUnknown } from "../correlation.js";
 
 const WINDOWS_SCRIPT_PROBE_OPERATION = defineActivityLogOperation({
@@ -37,7 +37,7 @@ const WINDOWS_SCRIPT_PROBE_OPERATION = defineActivityLogOperation({
 export function windowsScriptProbeRecorder(
   activityLog: ServerLogSink,
   correlationId: string | undefined,
-): (outcome: WindowsScriptProbeOutcome, durationMs: number) => void {
+): NonNullable<VerificationDeps["onWindowsScriptProbe"]> {
   return (outcome, durationMs): void => {
     activityLog.write(
       activityLogEvent(

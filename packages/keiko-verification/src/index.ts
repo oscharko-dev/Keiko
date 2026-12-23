@@ -29,7 +29,6 @@ export { DEFAULT_VERIFICATION_LIMITS } from "./types.js";
 export { VERIFICATION_CODES, VerificationError, EmptyPlanError } from "./errors.js";
 export type { VerificationCode } from "./errors.js";
 
-export type { WindowsScriptProbeOutcome } from "./windowsScriptProbe.js";
 export { classifyScripts, detectScripts, scriptTableDigest } from "./detect.js";
 export {
   SCRIPT_BINDING_OUTCOMES,
