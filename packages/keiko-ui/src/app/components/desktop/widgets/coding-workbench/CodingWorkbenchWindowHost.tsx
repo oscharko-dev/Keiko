@@ -301,6 +301,13 @@ function useWindowRepository(
   };
 }
 
+// An older layout named no repository with the choice. It belongs to the window's own, unless a run
+// brought that one into the window: then nobody knows which one was meant.
+function locationChosenFor(cfg: WindowCfgRecord): WindowCfgRecord[string] {
+  const ownRoot = cfg.repositoryPinned === true ? undefined : cfg.repositoryPath;
+  return cfg.executionLocationRoot ?? ownRoot;
+}
+
 // Where to work is chosen for one repository, like the branch. A window that follows the active
 // workspace into another repository must not carry "Local" along: that would open the person's own
 // folder there unasked (#4931). A choice saved without its repository belongs to the window's own.
@@ -312,10 +319,7 @@ function selectedLocationOf(
 ): WorkbenchExecutionLocation | undefined {
   const { executionLocation } = cfg;
   if (restoringHistory) return undefined;
-  // An older layout named no repository with the choice. It belongs to the window's own, unless a run
-  // brought that one into the window: then nobody knows which one was meant.
-  const ownRoot = cfg.repositoryPinned === true ? undefined : cfg.repositoryPath;
-  const chosenFor = cfg.executionLocationRoot ?? ownRoot;
+  const chosenFor = locationChosenFor(cfg);
   // "Worktree" chosen before the window had a repository stays with the workspace it follows. An older
   // window without one shows the folder Keiko was started from, and the choice was not made for that.
   if (executionLocation === "worktree" && chosenFor === undefined)

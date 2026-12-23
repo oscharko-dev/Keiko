@@ -816,6 +816,10 @@ function executionLocationsPending(
   return resourceUnread(state.runtime) || resourceUnread(state.run);
 }
 
+function branchReadFailed({ error, gitRefusal }: RepositoryBranchState): boolean {
+  return error !== null || gitRefusal !== undefined;
+}
+
 // A repository takes the locations the runtime can confine (#4068).
 function workbenchStartPlace(
   branchInventory: Pick<RepositoryBranchState, "ordinaryFolder" | "response">,
@@ -1854,7 +1858,7 @@ export function CodingWorkbenchWindow({
     activeInstance: activeWorkspace.activeInstance,
     question,
     branchLoading: branchInventory.loading,
-    branchError: branchInventory.error !== null || branchInventory.gitRefusal !== undefined,
+    branchError: branchReadFailed(branchInventory),
     branchRefusal: branchInventory.gitRefusal,
     branchDenied: branchInventory.denied,
     workspaceLoading: locationSelectionPending(activeWorkspace, history, historySelection),
