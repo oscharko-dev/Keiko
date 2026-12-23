@@ -90,7 +90,9 @@ async function useChosenWorktree(server, { history = false }) {
     kept: chosen,
     afterwards: openFromHistory,
   });
-  return { root: folderInUse(repository), taskBefore: shown.snapshot.state, kept: shown.kept };
+  const placeBefore = await placeInUse(await server.pair());
+  const taskBefore = shown.snapshot.state;
+  return { root: folderInUse(repository), taskBefore, placeBefore, kept: shown.kept };
 }
 
 async function useWindow(server, way) {
@@ -181,7 +183,8 @@ async function measure({ from, to, way }) {
     const after = await workOn(server, before);
     const saved = savedWindow(before.kept);
     const worktreeBefore = before.root !== server.repository;
-    const start = { taskBefore: before.taskBefore, worktreeBefore, saved };
+    const { taskBefore, placeBefore } = before;
+    const start = { taskBefore, placeBefore, worktreeBefore, saved };
     const facts = {
       ...start,
       update,

@@ -264,7 +264,8 @@ export function holdsLogin(written, { secrets }) {
  * outside of it passes as well, and would hide that this machine cannot use the guard.
  */
 export function guardDefect(lines) {
-  if (lines.some(({ op }) => op === "runtime.process-guard.unavailable"))
+  const recorded = (name) => lines.some(({ op }) => op === name);
+  if (recorded("runtime.process-guard.unavailable") || !recorded("runtime.confinement.spawned"))
     return "without-the-process-guard";
   const checks = lines
     .map((line) => ({ ...line.extra, ...line }))

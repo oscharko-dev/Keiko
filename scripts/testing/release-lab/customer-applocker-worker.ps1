@@ -161,6 +161,8 @@ try {
         $env:KEIKO_CUSTOMER_PLAIN_DRIVE = $config.PlainDrive
         $env:KEIKO_CUSTOMER_ATTEMPTS = Join-Path $output 'attempts.log'
         $env:KEIKO_CUSTOMER_PICTURES = Join-Path $output 'pictures'
+        # Its two states run the same tasks, so each keeps its own pictures.
+        if ($config.CustomerProfile -eq 'windows-ordinary-pc') { $env:KEIKO_CUSTOMER_PICTURES += "\$Case" }
         $env:KEIKO_CUSTOMER_SHELL = $config.Shell
         $env:KEIKO_CUSTOMER_ANSWER = $config.Answer
         if ($config.Repeats) { $env:KEIKO_CUSTOMER_REPEATS = $config.Repeats }

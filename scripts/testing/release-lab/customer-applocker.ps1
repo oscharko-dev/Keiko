@@ -512,6 +512,9 @@ try {
     if ($Archive) { $cases = $cases -replace '^(negative|reference)', 'staged' }
     if ($ordinary) {
         Assert-WithoutPolicy
+        # Otherwise both states would be the same machine, and the first would prove nothing.
+        $access = (Get-Acl -LiteralPath (Join-Path $env:ProgramFiles 'nodejs')).GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])
+        if ($access.IdentityReference.Value -contains 'S-1-15-2-1') { throw 'not measured: the installed Node.js is already shared with the sandbox' }
         $failed = @()
         foreach ($case in $cases) {
             if ($case -like '*-shared-node') {

@@ -240,10 +240,12 @@ describe("the end of a coding task", () => {
       extra: { isolationBackend },
     });
     const inside = check("windows-appcontainer");
-    expect(guardDefect([check(undefined, "selected"), inside, inside])).toBeUndefined();
-    expect(guardDefect([inside, check("none")])).toBe("check-outside-the-guard");
-    expect(guardDefect([check(undefined, "selected")])).toBe("check-outside-the-guard");
-    expect(guardDefect([{ op: "runtime.process-guard.unavailable" }, inside])).toBe(
+    const run = { op: "runtime.confinement.spawned" };
+    expect(guardDefect([run, check(undefined, "selected"), inside, inside])).toBeUndefined();
+    expect(guardDefect([run, inside, check("none")])).toBe("check-outside-the-guard");
+    expect(guardDefect([run, check(undefined, "selected")])).toBe("check-outside-the-guard");
+    expect(guardDefect([inside])).toBe("without-the-process-guard");
+    expect(guardDefect([run, { op: "runtime.process-guard.unavailable" }, inside])).toBe(
       "without-the-process-guard",
     );
   });
