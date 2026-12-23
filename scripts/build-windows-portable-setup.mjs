@@ -36,7 +36,11 @@ import {
   SETUP_OVERLAY_HEADER_BYTES,
   setupOverlayPayloadRegion,
 } from "./lib/portable-setup-overlay.mjs";
-import { resolveWindowsMsvcEnv, windowsToolFromPath } from "./lib/windows-msvc.mjs";
+import {
+  assertWindowsRuntimeResourceCompiler,
+  resolveWindowsRuntimeMsvcEnv,
+  windowsToolFromPath,
+} from "./lib/windows-msvc.mjs";
 
 import {
   PORTABLE_TARGETS,
@@ -522,7 +526,9 @@ function requireSetupBootstrapNativeSources() {
 export function compileSetupBootstrap({ payloadSha256Hex, payloadSizeBytes, outputPath }) {
   assertBakedPayloadIdentity(payloadSha256Hex, payloadSizeBytes);
   requireSetupBootstrapNativeSources();
-  const env = resolveWindowsMsvcEnv();
+  const env = resolveWindowsRuntimeMsvcEnv();
+  const resourceCompiler = windowsToolFromPath(env.PATH, "rc.exe");
+  assertWindowsRuntimeResourceCompiler(env, resourceCompiler);
   const tempRoot = mkdtempSync(join(tmpdir(), "keiko-setup-bootstrap-resource-"));
   try {
     const resourcePath = join(tempRoot, "keiko-setup-bootstrap.res");
@@ -531,7 +537,7 @@ export function compileSetupBootstrap({ payloadSha256Hex, payloadSizeBytes, outp
     // the signing runner — leaving an untracked artifact a signing job then inventories.
     const objectPath = join(tempRoot, "keiko-setup-bootstrap.obj");
     run(
-      windowsToolFromPath(env.PATH, "rc.exe"),
+      resourceCompiler,
       ["/nologo", `/fo${resourcePath}`, setupBootstrapResourcePath()],
       "setup bootstrap resource compile",
       { env },
