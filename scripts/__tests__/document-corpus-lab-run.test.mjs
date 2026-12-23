@@ -722,6 +722,7 @@ function cancelResumeStub({
   startedAfterAbort = 0,
   settledSeen = settled,
   embeddingAfterAbort = 0,
+  cancelledNotRunning = true,
 }) {
   return () =>
     completed({
@@ -730,7 +731,7 @@ function cancelResumeStub({
           status === "no-terminal-event"
             ? { status }
             : { status, processedDocuments: settled, failedDocuments: 0, skippedDocuments: 0 },
-        notRunning: true,
+        notRunning: cancelledNotRunning,
         escaped,
         abortSent,
         startedAfterAbort,
@@ -770,7 +771,17 @@ describe("document corpus lab: cancel and resume judged only in the middle", () 
     const overcount = await runStubbed(fixture, cancelResumeStub({ settled: 5 }));
     expect(overcount.cancelResume.problems[0]).toBe("job-counters-inconsistent");
     const unseen = await runStubbed(fixture, cancelResumeStub({ settled: 2, settledSeen: 1 }));
-    expect(unseen.cancelResume.problems[0]).toBe("job-counters-inconsistent");
+    expect(unseen.cancelResume.problems).toEqual(["job-counters-inconsistent"]);
+    // The cancel could not be judged, but a problem of either run is still the product's finding.
+    const leftRunning = await runStubbed(
+      fixture,
+      cancelResumeStub({ settled: 2, cancelledNotRunning: false }),
+    );
+    expect(leftRunning.cancelResume).toMatchObject({
+      status: "not-judged",
+      problems: ["job-left-running"],
+      cancelledAt: { settled: 2, corpus: 2 },
+    });
     // A group embedded after the cancel is new work, even with no new document reported.
     const lateGroup = await runStubbed(
       fixture,
@@ -909,6 +920,9 @@ describe("document corpus lab: after-job failures, attribution and partial resul
     expect(result.partialDocuments.map((row) => row.id)).toEqual(["pdf-a", "doc-a"]);
     expect(result.partialAllDocuments).toMatchObject({ problems: [] });
     expect(toMarkdown(result)).toContain("All documents in one job (not counted)");
+    expect(toMarkdown(result)).toContain(
+      "Cancelled in the middle and resumed (not counted): not-judged; problems: none",
+    );
     const withCancel = failedResult({
       setup: {},
       reason: "r",

@@ -310,13 +310,31 @@ function cancelledRunBreach(cancelled, corpusSize, cancelAfter) {
 
 function unhonouredCancelProblems(result, named) {
   const { cancelled, resumed } = result;
+  // The named breach may also be one of the run problems (a counter contradiction): name it once.
   return [
-    named,
+    ...new Set([
+      named,
+      ...runProblems(cancelled),
+      ...runProblems(resumed),
+      ...afterJobProblems(result),
+      ...jobStatusProblems(cancelled.job, undefined),
+    ]),
+  ];
+}
+
+// Every problem of both runs that does not depend on where the cancel landed.
+function bothRunsProblems(result, available) {
+  const { cancelled, resumed } = result;
+  const problems = [
     ...runProblems(cancelled),
     ...runProblems(resumed),
     ...afterJobProblems(result),
+    ...jobStatusProblems(resumed.job, expectedJobStatus(available)),
+    // The cancelled run's status is "cancelled" by design; only its cause is judged.
     ...jobStatusProblems(cancelled.job, undefined),
   ];
+  if (result.documents["(unattributed)"] !== undefined) problems.push("unattributed-event");
+  return [...new Set(problems)];
 }
 
 function sameCounts(left, right) {
@@ -346,23 +364,20 @@ async function runCancelResume(ctx, available, uninterrupted) {
   const { cancelled, resumed, counts } = job.result;
   const productFinding = cancelFinding(job, available, cancelAfter);
   if (productFinding !== null) return productFinding;
+  const problems = bothRunsProblems(job.result, available);
+  const cancelledAt = { settled: settledAtCancel(cancelled.job), corpus: available.length };
   if (!cancelledMidway(cancelled, available.length)) {
+    // The lab could not test the cancel itself, but any other problem of both runs is still the
+    // product's finding; only a step with none ends the run as a lab failure, and stays visible.
+    if (problems.length > 0) return { status: "not-judged", problems, cancelledAt, job };
+    ctx.cancelResume = { status: "not-judged", problems: [] };
     throw new BenchFailure("the cancelled job did not stop in the middle of the corpus");
   }
   const own = projection(job.result, available);
-  const problems = [
-    ...runProblems(cancelled),
-    ...runProblems(resumed),
-    ...afterJobProblems(job.result),
-    ...jobStatusProblems(resumed.job, expectedJobStatus(available)),
-    // The cancelled run's status is "cancelled" by design; only its cause is judged.
-    ...jobStatusProblems(cancelled.job, undefined),
-  ];
-  if (job.result.documents["(unattributed)"] !== undefined) problems.push("unattributed-event");
   return {
     status: resumed.job.status,
     midway: true,
-    cancelledAt: { settled: settledAtCancel(cancelled.job), corpus: available.length },
+    cancelledAt,
     problems,
     statusEqual: resumed.job.status === uninterrupted.status,
     countsEqual:
