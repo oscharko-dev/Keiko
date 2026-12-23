@@ -12,7 +12,7 @@
  * often glued to the character before it (an escaped `\n` in JSON, `key_…`). And a cut token still
  * counts from 20 characters on when its first 20 look generated, with a digit and a capital (GitLab:
  * either). Tool and file names reach the same checks, and most ordinary names, such as
- * `npm_getPackageVulnerabilities` or `glpat-token-rotation-runbook`, lack that sign. A GitHub or npm
+ * `npm_getPackageVulnerabilities` or `glpat-` before plain words, lack that sign. A GitHub or npm
  * body of full length needs none.
  *
  * Every pattern is one literal prefix, flat character classes and bounded look-aheads, so matching

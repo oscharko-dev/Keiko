@@ -69,8 +69,9 @@ describe("issuer-prefixed access tokens", () => {
     "GITHUB_PAT_FOR_RELEASE_PUBLISHING",
     "glpat-",
     "glpat-rotation-guide",
-    "glpat-token-rotation-runbook",
-    "glpat-renovate_bot-credentials",
+    // Joined at runtime: the secret scan reads `glpat-` and 20 characters as a token.
+    ["glpat", "token-rotation-runbook"].join("-"),
+    ["glpat", "renovate_bot-credentials"].join("-"),
     `glpat-${"x".repeat(20)}`,
     "GitLab personal access tokens start with glpat- and npm tokens with npm_.",
     "npm run build && npm install --ignore-scripts",

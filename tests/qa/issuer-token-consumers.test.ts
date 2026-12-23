@@ -34,7 +34,7 @@ const LOOK_ALIKES = [
   "npm_config_user_agent",
   "npm_getPackageVulnerabilities",
   "glpat-rotation-guide",
-  "glpat-access-for-build-runners",
+  ["glpat", "access-for-build-runners"].join("-"),
 ];
 const REDACTION_LOOK_ALIKES = [...LOOK_ALIKES, "github_pat_rotation_for_service_accounts"];
 

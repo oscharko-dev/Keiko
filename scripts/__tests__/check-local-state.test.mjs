@@ -1214,7 +1214,10 @@ describe("auditLocalState — secret-shape detection", () => {
     const stateDir = freshStateDir("look-alikes-ok");
     const evidenceDir = join(stateDir, "evidence");
     mkdirSync(evidenceDir, { recursive: true, mode: 0o700 });
-    const names = ["npm_getPackageVulnerabilities", "glpat-access-for-build-runners"];
+    const names = [
+      "npm_getPackageVulnerabilities",
+      ["glpat", "access-for-build-runners"].join("-"),
+    ];
     writeFileSync(join(evidenceDir, "run-1.json"), JSON.stringify({ names }), { mode: 0o600 });
     expect(auditLocalState(stateDir).classes.find((c) => c.id === "evidence-qi").status).toBe(
       "pass",
