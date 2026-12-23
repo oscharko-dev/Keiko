@@ -58,6 +58,25 @@ describe("document corpus lab: event tracking", () => {
     expect(safeErrorName(42)).toMatch(/^unnamed-error:/u);
   });
 
+  it("attributes an event only to the exact name the lab placed", () => {
+    const tracker = createDocumentTracker({ placed: new Set(["doc-a.pdf"]) });
+    for (const relativePath of ["../../elsewhere/doc-a.pdf", "sub/doc-a.pdf", "C:\\x\\doc-a.pdf"]) {
+      tracker.observe({ kind: "document-extracted", documentId: relativePath, relativePath });
+    }
+    tracker.observe({ kind: "document-extracted", documentId: "a", relativePath: "doc-a.pdf" });
+    expect(Object.keys(tracker.snapshot())).toEqual(["(unattributed)", "doc-a.pdf"]);
+  });
+
+  it("counts a discovery as a document seen, without settling it", () => {
+    const tracker = createDocumentTracker({ placed: new Set(["a.pdf", "b.pdf"]) });
+    tracker.observe({ kind: "document-discovered", relativePath: "a.pdf" });
+    tracker.observe({ kind: "document-discovered", relativePath: "b.pdf" });
+    tracker.observe({ kind: "document-extracted", documentId: "a", relativePath: "a.pdf" });
+    expect(tracker.seenCount()).toBe(2);
+    expect(tracker.settledCount()).toBe(0);
+    expect(Object.keys(tracker.snapshot())).toEqual(["a.pdf"]);
+  });
+
   it("counts every unattributed settle event, as the product counts every such document", () => {
     const tracker = createDocumentTracker({ placed: new Set(["a.pdf"]) });
     const failure = { code: "DISCOVERY_FAILED:READ_FAILED", message: "m" };

@@ -168,6 +168,14 @@ function trackerHandlers({ pathById, stateOf, settle }) {
   };
 }
 
+// The job's source is flat, so a document the lab placed is reported by its bare file name; any
+// other path (another folder, an absolute path, a name the lab did not place) is unattributed.
+// Without `placed` (a test that places nothing) the file name alone is used.
+function attributedName(relativePath, placed) {
+  if (placed === undefined) return baseName(relativePath);
+  return placed.has(String(relativePath)) ? String(relativePath) : UNATTRIBUTED;
+}
+
 /** Where an event goes that names no document the lab placed or learned. */
 export const UNATTRIBUTED = "(unattributed)";
 
@@ -181,10 +189,6 @@ export const UNATTRIBUTED = "(unattributed)";
  */
 export function createDocumentTracker({ names = [], placed } = {}) {
   const pathById = new Map(names);
-  const knownName = (relativePath) => {
-    const name = baseName(relativePath);
-    return placed === undefined || placed.has(name) ? name : UNATTRIBUTED;
-  };
   const states = new Map();
   const settled = new Set();
   const stateOf = (name) => {
@@ -194,7 +198,7 @@ export function createDocumentTracker({ names = [], placed } = {}) {
   const nameFor = (event) =>
     event.relativePath === undefined
       ? pathById.get(String(event.documentId))
-      : knownName(event.relativePath);
+      : attributedName(event.relativePath, placed);
   // Unattributed events share one key, so each one that settles a document is counted on its own:
   // the product counts every such document, and the counter check must not blame it for that.
   let unattributedSettled = 0;
@@ -203,16 +207,20 @@ export function createDocumentTracker({ names = [], placed } = {}) {
     else settled.add(name);
   };
   const handlers = trackerHandlers({ pathById, stateOf, settle });
+  // Documents with any event so far, a discovery included; one first seen after the cancel is work
+  // the job started late.
+  const seen = new Set();
   return {
     observe(event) {
+      if (event.kind === "document-discovered") seen.add(nameFor(event));
       const handler = handlers[event.kind];
       if (handler === undefined) return;
       const name = nameFor(event) ?? UNATTRIBUTED;
+      seen.add(name);
       handler(event, name);
     },
     settledCount: () => settled.size + unattributedSettled,
-    // Documents with any event so far; one first seen after the cancel is work the job started late.
-    seenCount: () => states.size,
+    seenCount: () => seen.size,
     names: () => [...pathById],
     snapshot: () => snapshotStates(states),
   };

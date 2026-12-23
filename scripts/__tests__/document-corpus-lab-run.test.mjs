@@ -1348,6 +1348,18 @@ describe("document corpus lab: who a throw belongs to", () => {
     expect(run.embeddingAfterAbort).toBe(2);
   });
 
+  it("counts a document first discovered after the cancel as work started late", async () => {
+    const product = fakeProduct([]);
+    product.lk.runIndexingJob = async function* () {
+      yield { kind: "document-extracted", documentId: "a", relativePath: "a.pdf" };
+      yield { kind: "document-embedded", documentId: "a", vectorCount: 1 };
+      yield { kind: "document-discovered", relativePath: "b.pdf" };
+    };
+    const placed = new Set(["a.pdf", "b.pdf"]);
+    const run = await runOnce(product, {}, { ...options, cancelAfter: 1, placed });
+    expect(run.startedAfterAbort).toBe(1);
+  });
+
   it("counts the documents a job first reports after the cancel", async () => {
     const events = ["a", "b", "c"].flatMap((id) => [
       { kind: "document-extracted", documentId: id, relativePath: `${id}.pdf` },
