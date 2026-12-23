@@ -22,13 +22,16 @@ import {
 
 /**
  * Only a line cmd, PowerShell and Git Bash read alike is judged at all: letters, digits, blanks and
- * a few marks. A backslash stands only before a name, `^` never before a quote.
+ * a few marks. A backslash stands only before a name, `^` never before a quote. `%` is left out,
+ * since cmd expands `%NAME%` in more forms than a pattern can name.
  */
-const PLAIN_LINE = /^(?:[\p{L}\p{M}\p{N} \t._\-/=:,~+"%]|\\(?=[\p{L}\p{N}._])|\^(?!"))*$/u;
+const PLAIN_LINE = /^(?:[\p{L}\p{M}\p{N} \t._\-/=:,~+"]|\\(?=[\p{L}\p{N}._])|\^(?!"))*$/u;
 /** The same for a whole line, which may also join commands. Comments and redirects never pass. */
-const PLAIN_CALL = /^(?:[\p{L}\p{M}\p{N} \t\r\n._\-/=:,~+"%&|;]|\\(?=[\p{L}\p{N}._])|\^(?!"))*$/u;
-/** `%VAR%`, which cmd replaces, and `""`, which the shells and the C runtime read differently. */
-const REWRITTEN = /%[^%\s]+%|""/u;
+const PLAIN_CALL = /^(?:[\p{L}\p{M}\p{N} \t\r\n._\-/=:,~+"&|;]|\\(?=[\p{L}\p{N}._])|\^(?!"))*$/u;
+/** An empty quote pair, which the shells and the C runtime read differently. */
+const REWRITTEN = '""';
+/** PowerShell passes `a,-b` as two arguments, so a comma never joins an option to anything. */
+const COMMA_JOINED_OPTION = /^-[^,]*,|,-/u;
 /** A word, or a comma part of it (PowerShell passes a list), that names a place elsewhere. */
 const LEAVES_REPOSITORY = /(?:^|[,=])(?:[A-Za-z]:|\/|~|\.\.(?:[/,]|$))|\/\.\.(?:[/,]|$)/u;
 /** Go's "every package below here". */
@@ -174,13 +177,14 @@ interface Judged {
 }
 
 function judged(segment: string, root: string): (Judged & { readonly line: string }) | undefined {
-  if (!PLAIN_LINE.test(segment) || REWRITTEN.test(segment)) return undefined;
+  if (!PLAIN_LINE.test(segment) || segment.includes(REWRITTEN)) return undefined;
   const line = segment.replaceAll("\\", "/").replaceAll("^", "");
   if (!isVettedCommandSegment(line, root)) return undefined;
   const words = shellWords(line) ?? [];
   const [program, ...args] = invocationTokens(words);
   // A leading assignment or wrapper (`GIT_EXTERNAL_DIFF=x git diff`) is more than the command.
   if (program === undefined || args.length + 1 !== words.length) return undefined;
+  if (args.some((word) => COMMA_JOINED_OPTION.test(word))) return undefined;
   return { line, program, args };
 }
 

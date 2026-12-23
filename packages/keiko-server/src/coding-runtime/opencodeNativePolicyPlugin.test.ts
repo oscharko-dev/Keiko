@@ -202,6 +202,34 @@ it("sends the whole line and directory of a Windows shell call with its question
   });
 });
 
+it.each([
+  [
+    "a directory too long to send",
+    { command: "npm test", workdir: `src/${"./".repeat(1100)}` },
+    "",
+  ],
+  ["no directory", { command: "npm test" }, "npm test"],
+])("sends a shell call with %s so that nothing is judged by halves", async (_name, input, line) => {
+  const source = createGeneratedOpenCodeNativePolicyPlugin();
+  const harness = await pluginHarness(
+    "supervised-coding",
+    { effect: "allow" },
+    {},
+    source,
+    "win32",
+  );
+  const call = { tool: "shell", sessionID: "ses_shell", agent: "build", messageID: "m", id: "c" };
+  await harness.toolBefore({ ...call, input });
+  await harness.evaluate({
+    sessionID: "ses_shell",
+    action: "shell",
+    resources: ["npm test"],
+    effect: "allow",
+    source: { type: "tool", messageID: "m", id: "c" },
+  });
+  expect(harness.requests.at(-1)).toMatchObject({ shellLines: [line], shellDirectories: [""] });
+});
+
 it("tells Git to ignore a planted repository layout in a Windows shell only", async () => {
   const source = createGeneratedOpenCodeNativePolicyPlugin();
   const windows = await pluginHarness(
@@ -214,6 +242,7 @@ it("tells Git to ignore a planted repository layout in a Windows shell only", as
   const env: Record<string, string> = { GIT_CONFIG_COUNT: "1" };
   windows.shell({ env });
   expect(env).toMatchObject({
+    NoDefaultCurrentDirectoryInExePath: "1",
     GIT_CONFIG_COUNT: "3",
     GIT_CONFIG_KEY_1: "safe.bareRepository",
     GIT_CONFIG_VALUE_1: "explicit",
@@ -359,9 +388,9 @@ describe("the environment of a shell the native agent starts", () => {
   }
 
   it("keeps Keiko's keys out on Windows whatever the case of their names", async () => {
-    expect((await shellEnvironment("win32")).filter((name) => !name.startsWith("GIT_"))).toEqual([
-      "Path",
-    ]);
+    expect(
+      (await shellEnvironment("win32")).filter((name) => !/^(?:GIT_|NoDefault)/u.test(name)),
+    ).toEqual(["Path"]);
   });
 
   it("compares names with their case where the system does", async () => {
