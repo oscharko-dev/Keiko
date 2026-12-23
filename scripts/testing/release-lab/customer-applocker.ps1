@@ -1,6 +1,6 @@
 param(
     [Parameter(Mandatory)][string]$OutputPath, [string]$Archive, [string]$Sha256,
-    [ValidateSet('windows-application-control', 'windows-daily-start', 'windows-publish', 'windows-replaced-programs')]
+    [ValidateSet('windows-application-control', 'windows-daily-start', 'windows-publish', 'windows-ordinary-pc', 'windows-replaced-programs')]
     [string]$CustomerProfile = 'windows-application-control',
     # A measurement instead of the gate's cases: how long the cleanup of a run takes. It may allow
     # the supervisor, by the hash of exactly that file. 'intercepted' also allows it, but Windows
@@ -36,11 +36,15 @@ param(
     # with this pause between two changes.
     [ValidateRange(1, 60000)][int]$FolderPauseMs
 )
+# A person's own PC: no application control, and Node.js and Git from their official installers. Every
+# other profile works with a copy of Node.js whose folder has other rights than the installer gives.
+$ordinary = $CustomerProfile -eq 'windows-ordinary-pc'
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\windows-standard-account.ps1"
 Assert-DisposableWindowsRunner
 if ([bool]$Archive -ne [bool]$Sha256) { throw 'A staged archive needs its SHA-256' }
 if (($WithoutPolicy -or $WithoutToolHomes -or $ManagedJava) -and !$GuardOnly) { throw 'Only the guard measurement changes the machine of a case' }
+if ($ordinary -and ($GuardOnly -or $Cleanup -or $HostFacts -or $ColdStart -or $LargeProject)) { throw 'The ordinary PC is a profile of its own' }
 if ($GuardOnly -and ($Cleanup -or $HostFacts)) { throw 'One run measures one thing' }
 if ([bool]$Replaced -ne ($CustomerProfile -eq 'windows-replaced-programs')) { throw 'Replaced programs are a profile of their own' }
 if ($HostFacts -and ($Cleanup -or $Archive)) { throw 'The host facts install no Keiko' }
@@ -194,7 +198,7 @@ function Invoke-CustomerCase([string]$Case, [string]$Sid, [string]$Image, [strin
     # A case that runs twice must not inherit its first answer.
     Remove-Item "$prefix.ok", "$prefix.error", "$prefix.log" -ErrorAction SilentlyContinue
     # Prints the case's verdict and body-free Activity Log fields; the lab directory is removed below.
-    Invoke-AccountScript $userName $Password ('"{0}" -LabRoot "{1}" -Case {2}' -f $worker, $labRoot, $Case) $prefix $(if ($Replaced -or $Repeats) { 85 } elseif ($Case -eq 'cold-start') { 40 } elseif ($Case -eq 'large-project') { 75 } elseif ($Case -like '*-programs-allowed' -or $CustomerProfile -eq 'windows-publish') { 30 } else { 12 }) $labShell
+    Invoke-AccountScript $userName $Password ('"{0}" -LabRoot "{1}" -Case {2}' -f $worker, $labRoot, $Case) $prefix $(if ($Replaced -or $Repeats) { 85 } elseif ($Case -eq 'cold-start') { 40 } elseif ($Case -eq 'large-project') { 75 } elseif ($Case -like '*-programs-allowed' -or $CustomerProfile -in 'windows-publish', 'windows-ordinary-pc') { 30 } else { 12 }) $labShell
     if (!(Test-Path "$prefix.ok")) {
         try {
             if ($Image) { Write-AppLockerState $Image }
@@ -285,6 +289,12 @@ function Use-LabPolicy([string]$Policy) {
     Set-Content -LiteralPath $file -Value $Policy
     Set-AppLockerPolicy -XmlPolicy $file
     Wait-EffectivePolicy ([xml]$Policy).AppLockerPolicy.RuleCollection.Type
+}
+
+function Assert-WithoutPolicy {
+    $rules = @(([xml](Get-AppLockerPolicy -Effective -Xml)).AppLockerPolicy.RuleCollection | Where-Object { $_.ChildNodes.Count -gt 0 })
+    if ($rules.Count -ne 0) { throw 'This machine already has AppLocker rules' }
+    Write-Host '== without any AppLocker rule'
 }
 
 function Wait-EffectivePolicy([string[]]$Types) {
@@ -416,6 +426,8 @@ function Install-LabPrerequisites([string]$Sid) {
     if ($maven) {
         Copy-Item (Split-Path (Split-Path $maven.Source)) $mavenRoot -Recurse
     }
+    $personsNode = Join-Path $nodeRoot 'node.exe'
+    if ($ordinary) { $personsNode = Join-Path (& "$PSScriptRoot\install-node-msi.ps1") 'node.exe' }
     # Assigned on its own: Windows PowerShell can turn an empty $(if) into an object, not into nothing.
     $javaHome = ''
     if ($ManagedJava) {
@@ -440,12 +452,12 @@ function Install-LabPrerequisites([string]$Sid) {
         Copy-Item -LiteralPath $Archive -Destination (Join-Path $labRoot 'keiko-root.tgz') -PassThru
     }
     @{
-        UserSid = $Sid; Canary = $canary; Node = (Join-Path $nodeRoot 'node.exe'); Checkout = $checkout
+        UserSid = $Sid; Canary = $canary; Node = $personsNode; Checkout = $checkout
         GitDirectory = (Split-Path $git); Commit = $env:GITHUB_SHA; RunId = $env:GITHUB_RUN_ID
         Attempt = $env:GITHUB_RUN_ATTEMPT; Archive = $archiveCopy.FullName; Sha256 = $Sha256
         BuildCommit = $env:KEIKO_CUSTOMER_BUILD_COMMIT
         ContainerClient = (Join-Path $nodeRoot 'container-client')
-        WithoutToolHomes = [bool]($WithoutToolHomes -or $LargeProject); JavaHome = $javaHome; MavenBin = (Join-Path $mavenRoot 'bin')
+        WithoutToolHomes = [bool]($WithoutToolHomes -or $LargeProject -or $ordinary); JavaHome = $javaHome; MavenBin = (Join-Path $mavenRoot 'bin')
         PlainDrive = $(if ($CustomerProfile -eq 'windows-application-control' -and !$Cleanup -and !$HostFacts -and !$ColdStart -and !$LargeProject) { Add-PlainDrive } else { '' })
         Shell = $labShell; Answer = $Replaced; ColdStart = $ColdStart; LargeProject = $LargeProject; Repeats = $Repeats; FolderPauseMs = $FolderPauseMs
         CustomerProfile = $CustomerProfile; Cleanup = $Cleanup; Version = $Version; Repetitions = $Repetitions
@@ -487,10 +499,37 @@ try {
         if ($Replaced -like 'step-node*' -and !(Select-String -LiteralPath $attempts -SimpleMatch 'started step-node.exe' -Quiet)) { throw "Keiko's own Node.js was never tried, so nothing was replaced" }
         return
     }
+    # The cases of each profile in customer-receipts.mjs; its test compares both lists.
+    $cases = @{
+        'windows-application-control' = 'negative', 'negative-container-stopped', 'negative-helper-missing', 'negative-script-rules', 'negative-programs-allowed', 'negative-reader-missing'
+        'windows-daily-start' = 'negative', 'negative-script-rules'
+        'windows-publish' = 'negative'
+        'windows-ordinary-pc' = 'negative', 'negative-shared-node'
+        'windows-replaced-programs' = 'negative'
+    }[$CustomerProfile]
+    if ($GuardOnly) { $cases = @($cases -like '*-programs-allowed') }
+    if (!$cases) { throw 'This profile has no case to measure' }
+    if ($Archive) { $cases = $cases -replace '^(negative|reference)', 'staged' }
+    if ($ordinary) {
+        Assert-WithoutPolicy
+        $failed = @()
+        foreach ($case in $cases) {
+            if ($case -like '*-shared-node') {
+                # What an administrator can do about the installer's rights: let sandboxed programs read it.
+                & icacls.exe (Join-Path $env:ProgramFiles 'nodejs') /grant '*S-1-15-2-1:(OI)(CI)(RX)'
+                if ($LASTEXITCODE -ne 0) { throw 'Could not let the sandbox read Node.js' }
+            }
+            # Each state gets its own answer, so one failure does not hide the other.
+            try { Invoke-CustomerCase $case $sid '' $password } catch {
+                Write-Host $_.Exception.Message
+                $failed += $case
+            }
+        }
+        if ($failed) { throw "Windows customer cases failed: $($failed -join ', ')" }
+        return
+    }
     if ($WithoutPolicy) {
-        $rules = @(([xml](Get-AppLockerPolicy -Effective -Xml)).AppLockerPolicy.RuleCollection | Where-Object { $_.ChildNodes.Count -gt 0 })
-        if ($rules.Count -ne 0) { throw 'This machine already has AppLocker rules' }
-        Write-Host '== without any AppLocker rule'
+        Assert-WithoutPolicy
         $began = Get-Date
         try {
             Invoke-CustomerCase $(if ($Archive) { 'staged-programs-allowed' } else { 'negative-programs-allowed' }) $sid '' $password
@@ -574,16 +613,6 @@ try {
         if ($proven.Count -ne $rows.Count) { throw "only $($proven.Count) of $($rows.Count) repetitions ran with the helper $Helper" }
         return
     }
-    # The cases of each profile in customer-receipts.mjs; its test compares both lists.
-    $cases = @{
-        'windows-application-control' = 'negative', 'negative-container-stopped', 'negative-helper-missing', 'negative-script-rules', 'negative-programs-allowed', 'negative-reader-missing'
-        'windows-daily-start' = 'negative', 'negative-script-rules'
-        'windows-publish' = 'negative'
-        'windows-replaced-programs' = 'negative'
-    }[$CustomerProfile]
-    if ($GuardOnly) { $cases = @($cases -like '*-programs-allowed') }
-    if (!$cases) { throw 'This profile has no case to measure' }
-    if ($Archive) { $cases = $cases -replace '^(negative|reference)', 'staged' }
     $failed = @()
     foreach ($case in $cases) {
         $caseBegan = Get-Date

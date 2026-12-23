@@ -3,8 +3,10 @@
 // change any file in that mode.
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
+import process from "node:process";
 import { setTimeout as sleep } from "node:timers/promises";
 import { CSRF_HEADERS, mintPairing, TERMINAL_STATES } from "../coding-workbench-lab/lab-common.mjs";
+import { withoutPaths } from "./customer-coding-task.mjs";
 
 /** One picture per state of the run, where the job wants to keep them. */
 function pictureFolder(name) {
@@ -51,6 +53,8 @@ export async function runInWindow(
     const runId = await workbench.startRun(page, window, placed).catch(async (error) => {
       await picture("start-refused.png");
       if (await window.getByTestId("coding-worktree-lost").isVisible()) throw new PlaceQuestion();
+      const told = await window.innerText().catch(() => "");
+      process.stdout.write(`window: ${withoutPaths(told).replaceAll("\n", " | ").slice(-1_500)}\n`);
       throw error;
     });
     settle = () => stopped(pageSession(page), runId);
@@ -111,14 +115,11 @@ export async function chooseWorktree(product, { repository, prepare, ownReposito
 /** The person opens their newest task again from Coding History, as they come back to it later. */
 export async function openFromHistory(window) {
   await window.getByRole("button", { name: HISTORY, exact: true }).click({ timeout: NOTICE_MS });
-  const page = window.page();
-  // The list lies inside a window that may carry the same name.
-  const history = page.getByRole("region", { name: HISTORY, exact: true }).last();
+  // The list lies inside a window that may carry the same name. Its task brings the Workbench back
+  // to the front.
+  const history = window.page().getByRole("region", { name: HISTORY, exact: true }).last();
   const task = history.getByRole("listitem").first().getByRole("button").first();
   await task.click({ timeout: PLACE_MS });
-  // Closed, so that it covers nothing when the person comes back.
-  const close = page.getByRole("button", { name: `Close ${HISTORY} window`, exact: true });
-  await close.click({ timeout: NOTICE_MS });
   await sleep(PLACE_SAVED_MS);
 }
 

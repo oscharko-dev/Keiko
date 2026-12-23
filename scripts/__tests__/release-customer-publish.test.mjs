@@ -18,6 +18,7 @@ import { promisify } from "node:util";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   countOutcomes,
+  guardDefect,
   holdsLogin,
   publishDefect,
   publishPlan,
@@ -231,6 +232,20 @@ describe("the end of a coding task", () => {
     plan.coding.next = () => undefined;
     expect(plan.next({})).toBeUndefined();
     expect(plan.results).toEqual([]);
+  });
+
+  it("accepts a check of the project only from inside the process guard", () => {
+    const check = (isolationBackend, state = "completed") => ({
+      ...{ op: "editor.verification.execute", state },
+      extra: { isolationBackend },
+    });
+    const inside = check("windows-appcontainer");
+    expect(guardDefect([check(undefined, "selected"), inside, inside])).toBeUndefined();
+    expect(guardDefect([inside, check("none")])).toBe("check-outside-the-guard");
+    expect(guardDefect([check(undefined, "selected")])).toBe("check-outside-the-guard");
+    expect(guardDefect([{ op: "runtime.process-guard.unavailable" }, inside])).toBe(
+      "without-the-process-guard",
+    );
   });
 
   it("finds a login wherever Keiko wrote it", () => {

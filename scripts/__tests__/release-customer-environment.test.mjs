@@ -130,6 +130,7 @@ describe("customer environment verdict", () => {
       windowsProfile,
       "windows-daily-start",
       "windows-publish",
+      "windows-ordinary-pc",
       "windows-replaced-programs",
     ]) {
       const [, names] = new RegExp(`'${profile}' = ('.*')`, "u").exec(script);
@@ -786,6 +787,7 @@ describe("customer environment release workflow", () => {
       ["windows-application-control", "windows-2025"],
       ["windows-daily-start", "windows-2025"],
       ["windows-publish", "windows-2025"],
+      ["windows-ordinary-pc", "windows-2025"],
       ["macos-seatbelt", "macos-26"],
       ["macos-daily-start", "macos-26"],
       ["workbench-recovery", "macos-26"],

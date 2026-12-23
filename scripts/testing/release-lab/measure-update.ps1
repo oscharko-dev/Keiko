@@ -20,8 +20,12 @@ try {
         UserSid = $sid; Checkout = $checkout; From = $From; To = $To; Way = $Way; Script = $Script
         Node = (Join-Path $env:ProgramFiles 'nodejs'); GitDirectory = (Split-Path (Get-Command git.exe).Source)
     } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $labRoot 'config.json')
-    # A sandboxed project check reads nodejs through its entry for application packages.
-    foreach ($folder in $env:ProgramFiles, (Join-Path $env:ProgramFiles 'nodejs')) { & icacls.exe $folder }
+    if ($Script -eq 'measure-update-window.mjs') {
+        # The installer's rights keep a sandboxed project check out of its folder, which the guard
+        # measurement judges. Here the check has to run, because the window is what is measured.
+        & icacls.exe (Join-Path $env:ProgramFiles 'nodejs') /grant '*S-1-15-2-1:(OI)(CI)(RX)'
+        if ($LASTEXITCODE -ne 0) { throw 'Could not let the sandbox read Node.js' }
+    }
     $worker = Join-Path $labRoot 'measure-update-worker.ps1'
     Copy-Item "$PSScriptRoot\measure-update-worker.ps1" $worker
     $prefix = Join-Path $results.FullName $Way

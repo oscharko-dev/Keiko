@@ -31,16 +31,18 @@ import {
   qualifyWorkbenchBoundary,
 } from "./customer-workbench.mjs";
 
-const APPLOCKER_PROFILES = new Set([
+const WINDOWS_ACCOUNT_PROFILES = new Set([
   "windows-application-control",
   "windows-daily-start",
   "windows-publish",
+  "windows-ordinary-pc",
   "windows-replaced-programs",
 ]);
 const SCENARIOS = {
   "windows-application-control": qualifyWorkbenchBoundary,
   "windows-daily-start": qualifyDailyStart,
   "windows-publish": qualifyPublish,
+  "windows-ordinary-pc": (context) => qualifyPublish(context, { guarded: true }),
   "windows-replaced-programs": qualifyReplacedPrograms,
   "macos-seatbelt": qualifyWorkbenchBoundary,
   "macos-daily-start": qualifyDailyStart,
@@ -160,8 +162,8 @@ function inputs() {
 const input = inputs();
 if (process.platform === "darwin") assertMacHost();
 const selectedCase = process.env.KEIKO_CUSTOMER_CASE;
-if (selectedCase !== undefined && !APPLOCKER_PROFILES.has(input.profile)) {
-  throw new Error("only the Windows policy verifier can select one customer case");
+if (selectedCase !== undefined && !WINDOWS_ACCOUNT_PROFILES.has(input.profile)) {
+  throw new Error("only the Windows account script can select one customer case");
 }
 mkdirSync(input.output, { recursive: selectedCase !== undefined });
 const cases = profileCases(input.profile, input.stage?.version).filter(

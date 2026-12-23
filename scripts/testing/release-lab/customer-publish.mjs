@@ -259,6 +259,22 @@ export function holdsLogin(written, { secrets }) {
   return secrets.some((secret) => text.includes(secret));
 }
 
+/**
+ * Whether the run and every check of the project stayed inside the process guard. A check that ran
+ * outside of it passes as well, and would hide that this machine cannot use the guard.
+ */
+export function guardDefect(lines) {
+  if (lines.some(({ op }) => op === "runtime.process-guard.unavailable"))
+    return "without-the-process-guard";
+  const checks = lines
+    .map((line) => ({ ...line.extra, ...line }))
+    .filter(({ op, state }) => op === "editor.verification.execute" && state === "completed");
+  return checks.length > 0 &&
+    checks.every(({ isolationBackend }) => isolationBackend === "windows-appcontainer")
+    ? undefined
+    : "check-outside-the-guard";
+}
+
 /** How often each outcome came, per mode, so that a question is never counted as a lost file. */
 export function countOutcomes(outcomes) {
   const counted = {};
@@ -266,8 +282,23 @@ export function countOutcomes(outcomes) {
   return counted;
 }
 
+/** One way to its end: what went wrong, if anything, with the log lines that explain it. */
+async function judgeWay(context, session, way, { server, guarded }) {
+  const before = activityLogLines(context.stateDir).length;
+  const failed = await publish(context, session, way, server).catch((error) => {
+    const reason = withoutPaths(`${error.name} ${error.message.split("\n")[0]}`);
+    process.stdout.write(`${way.name}: ${reason.slice(0, 300)}\n`);
+    return error instanceof PlaceQuestion ? ASKED : "broke";
+  });
+  const own = activityLogLines(context.stateDir).slice(before);
+  const defect = failed ?? (guarded ? guardDefect(own) : undefined);
+  process.stdout.write(`${way.name}: ${defect ?? "as expected"}\n`);
+  if (defect !== undefined) process.stdout.write(`${failureTimeline(own).join("\n")}\n`);
+  return defect;
+}
+
 /** The first way that did not end with the commit on the server. */
-export async function qualifyPublish(context) {
+export async function qualifyPublish(context, { guarded = false } = {}) {
   const folder = join(context.stateDir, "..", "git-server");
   mkdirSync(folder);
   const server = await startGitServer(folder);
@@ -282,18 +313,9 @@ export async function qualifyPublish(context) {
       process.env.KEIKO_CUSTOMER_FOLDER_PAUSE_MS,
     );
     for (const way of ways) {
-      const before = activityLogLines(context.stateDir).length;
-      const defect = await publish(context, session, way, server).catch((error) => {
-        const reason = withoutPaths(`${error.name} ${error.message.split("\n")[0]}`);
-        process.stdout.write(`${way.name}: ${reason.slice(0, 300)}\n`);
-        return error instanceof PlaceQuestion ? ASKED : "broke";
-      });
-      process.stdout.write(`${way.name}: ${defect ?? "as expected"}\n`);
+      const defect = await judgeWay(context, session, way, { server, guarded });
       outcomes.push(`${way.mode.label}: ${defect ?? "as expected"}`);
-      if (defect === undefined) continue;
-      defects.push(`${way.name}-${defect}`);
-      const own = activityLogLines(context.stateDir).slice(before);
-      process.stdout.write(`${failureTimeline(own).join("\n")}\n`);
+      if (defect !== undefined) defects.push(`${way.name}-${defect}`);
     }
     process.stdout.write(`failed ${String(defects.length)} of ${String(ways.length)}\n`);
     process.stdout.write(`${JSON.stringify({ outcomes: countOutcomes(outcomes) })}\n`);

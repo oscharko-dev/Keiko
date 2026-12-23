@@ -35,6 +35,7 @@ on:
           - windows-application-control
           - windows-daily-start
           - windows-publish
+          - windows-ordinary-pc
           - macos-seatbelt
           - macos-daily-start
           - workbench-recovery
@@ -1012,18 +1013,7 @@ jobs:
       - name: Install Node.js with its official installer
         shell: pwsh
         run: |
-          $version = '26.13.1'
-          $msi = Join-Path $env:RUNNER_TEMP "node-v$version-x64.msi"
-          $base = "https://nodejs.org/dist/v$version"
-          Invoke-WebRequest "$base/node-v$version-x64.msi" -OutFile $msi
-          $sums = (Invoke-WebRequest "$base/SHASUMS256.txt").Content -split "`n"
-          $line = $sums | Where-Object { $_ -match "node-v$([regex]::Escape($version))-x64\.msi$" }
-          if ((Get-FileHash $msi -Algorithm SHA256).Hash -ne ($line -split '\s+')[0]) { throw 'Unexpected installer digest' }
-          $setup = Start-Process msiexec.exe -ArgumentList '/i', "`"$msi`"", '/qn', '/norestart' -Wait -PassThru
-          if ($setup.ExitCode -notin 0, 3010) { throw "The Node.js installer ended with $($setup.ExitCode)" }
-          $node = Join-Path $env:ProgramFiles 'nodejs'
-          if ((& "$node\node.exe" --version) -ne "v$version") { throw 'The installer did not provide the expected Node.js' }
-          Get-Content "$node\node_modules\npm\npmrc"
+          $node = & ./scripts/testing/release-lab/install-node-msi.ps1
           $node | Out-File $env:GITHUB_PATH -Append -Encoding utf8
       - name: Build the lab API client
         shell: pwsh

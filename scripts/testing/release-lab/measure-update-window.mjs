@@ -150,10 +150,10 @@ const isInstalled = ({ exit, installed }, from, to) =>
   (to.endsWith(".tgz") ? installed !== from : installed === to);
 
 /** Opening a task from Coding History makes the older release forget where the window worked. */
-function isReady({ chosen, history }, taskBefore, saved) {
+function isReady({ chosen, history }, { taskBefore, worktreeBefore, saved }) {
   if (chosen) return saved?.place === "worktree";
   const forgotten = saved?.place === "not-saved" && !saved.pinned;
-  return taskBefore === "succeeded" && (!history || forgotten);
+  return taskBefore === "succeeded" && (!history || (worktreeBefore && forgotten));
 }
 
 function deleteWorktree({ repository }, root) {
@@ -180,10 +180,12 @@ async function measure({ from, to, way }) {
     server.start();
     const after = await workOn(server, before);
     const saved = savedWindow(before.kept);
+    const worktreeBefore = before.root !== server.repository;
+    const start = { taskBefore: before.taskBefore, worktreeBefore, saved };
     const facts = {
-      ...{ taskBefore: before.taskBefore, saved, update },
-      worktreeBefore: before.root !== server.repository,
-      ready: isReady(way, before.taskBefore, saved),
+      ...start,
+      update,
+      ready: isReady(way, start),
       updated: isInstalled(update, from, to),
       ...after,
       own: compare?.(),

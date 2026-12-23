@@ -3,8 +3,8 @@
 A stable tag push starts portable assembly, the published reference controls and npm staging in
 parallel. The staged customer profiles start as soon as the single npm tarball is uploaded.
 They install that exact archive into fresh consumers with npm lifecycle scripts disabled. The
-controls use exact versions from npm. All eight profiles use GitHub standard runners.
-The native runtime qualification and the eight staged customer profiles use the existing
+controls use exact versions from npm. All nine profiles use GitHub standard runners.
+The native runtime qualification and the nine staged customer profiles use the existing
 [stable tag build]'s artifact ID and SHA-256. The publisher verifies both customer matrices and
 the aggregate receipt in the exact authorized tag build before publishing the qualified bytes.
 
@@ -15,6 +15,7 @@ the aggregate receipt in the exact authorized tag build before publishing the qu
 | Windows application control | A standard-account Workbench run succeeds while enforced AppLocker refuses the unsigned process supervisor. The outcome is `process-guard-unavailable`.                                                                                                                                                                                                                                                                                                                                                       | npm 1.7.2 must fail at the start of the run with an observed AppLocker block. No published release passes yet.                                            |
 | Windows daily start         | A standard account starts the installed Keiko with its browser, starts it again, stops it and starts it once more, with Windows PowerShell in Full and in Constrained Language Mode. The browser opens and pairs, the second start finds the running Keiko, and the chosen model stays usable without another model request.                                                                                                                                                                                  | npm 1.7.2 must open no browser. No published release passes yet.                                                                                          |
 | Windows publish             | A standard account finishes the coding task in the window up to its end, while enforced AppLocker refuses the process supervisor: Keiko stages the change, tests it, commits it and pushes it to a Git server on the same machine that asks for a login. Both in Full access and in Ask for approval, each in a new worktree. The server has to hold the new commit with the repaired file and an unchanged main branch. The login must appear neither in the Activity Log nor in an answer of the Git tools. | npm 1.7.2 must not finish the coding task. No published release passes yet.                                                                               |
+| Windows ordinary PC         | A standard account finishes the same task as in Windows publish on a PC as most people have it: without any application control, with Node.js from its official installer and with the installed Git. The installer lets every account read its folder but has no entry for sandboxed programs, and only an administrator can add one. The run and every check of the project have to stay inside the process guard. The case then repeats after an administrator added that entry.                           | npm 1.7.2 must refuse the task's edits. No published release passes yet.                                                                                  |
 | macOS Seatbelt              | A standard account without Docker, Podman and Keiko's Endpoint Security extension completes a read-only task and a coding task that reads, edits, sees a test fail, repairs it and sees it pass. The installed run records its own operation under Seatbelt.                                                                                                                                                                                                                                                  | npm 1.7.2 is the reference, still to be confirmed by a hosted run. The existing macOS native boundary qualification continues to exercise kernel denials. |
 | macOS daily start           | The same daily start on a Mac, as the account at the desktop, taken out of the admin group.                                                                                                                                                                                                                                                                                                                                                                                                                   | npm 1.7.2 is the reference, still to be confirmed by a hosted run.                                                                                        |
 | Workbench recovery          | After an interrupted model turn the restarted installation retains the recovery record. Acknowledging recovery and starting a new task yields a distinct successful run. A concurrent gateway settings change makes the Workbench refresh a stale readiness check while the recovery record remains.                                                                                                                                                                                                          | npm 1.7.1 retains a recovery record and refuses the successor with a withheld model check.                                                                |
@@ -23,6 +24,10 @@ the aggregate receipt in the exact authorized tag build before publishing the qu
 
 Windows publish uses a plain Git server, so it says nothing about GitHub: a GitHub push and its pull
 request need a connected GitHub Pod and are covered by `npm run test:e2e:coding-issue-publish`.
+
+Every other Windows profile works with a copy of Node.js in a folder of its own below Program Files.
+Such a folder inherits an entry for sandboxed programs that the installer's folder does not have, so
+those profiles say nothing about a normal installation.
 
 Windows application control also runs with a container client but no engine, without the supervisor
 file, with script rules, with every shipped program allowed, and with those programs allowed but the
@@ -58,7 +63,7 @@ to produce a fresh result set. A rerun of **Release** reuses the already authori
 After npm 1.7.2 is published, the owner can dispatch **Coding Workbench customer-shape
 qualification** on the gate branch with `calibrate_customer_environment` enabled. This runs the
 published controls with no staged candidate. `customer_profile` narrows a calibration to one
-profile; a tag build always runs all eight. `customer_candidate` names an exact unreleased commit of
+profile; a tag build always runs all nine. `customer_candidate` names an exact unreleased commit of
 one of this repository's branches: the run packs it as a tag build does and qualifies that archive
 instead of the published controls. A candidate run approves nothing for publication. The tag build runs the independent controls and the staged profiles as overlapping branches. The fixtures use a loopback LiteLLM-compatible endpoint,
 synthetic data and disposable user state. The workflow retains only closed verdicts and timings.

@@ -47,6 +47,15 @@ export const PROFILES = Object.freeze({
     positive: "commit-on-server",
     platform: "win32",
   },
+  // The same task on a person's own PC: no application control, and Node.js from its official
+  // installer, whose folder a standard account cannot share with the sandbox. The second state is
+  // the same PC after an administrator shared that folder. The process guard has to work in both.
+  "windows-ordinary-pc": {
+    negative: { version: "1.7.2", verdict: "publish-full-access-edits-refused" },
+    positive: "commit-on-server",
+    platform: "win32",
+    conditions: { "shared-node": { negative: "publish-full-access-edits-refused" } },
+  },
   // A read-only task and the coding task, both under Seatbelt, without any container program.
   "macos-seatbelt": { reference: "1.7.2", positive: "seatbelt", platform: "darwin" },
   "macos-daily-start": {
