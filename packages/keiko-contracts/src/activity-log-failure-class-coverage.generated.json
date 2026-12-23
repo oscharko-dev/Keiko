@@ -34044,6 +34044,12 @@
               "required": true
             },
             {
+              "name": "ownerCheck",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
               "name": "reason",
               "type": "string",
               "dataClass": "closed-enum",

@@ -4487,6 +4487,7 @@
     "OverlappingPatchEditError",
     "OwnerPrivateFileError",
     "OwnerPrivateFileRefused",
+    "OwnerPrivateFileUnproven",
     "PackageSelectionRequiredError",
     "PairingDenialsExceeded",
     "PatchApplyDisabledError",

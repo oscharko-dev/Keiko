@@ -27924,6 +27924,12 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         dataClass: "count",
         required: true,
       },
+      ownerCheck: {
+        type: "string",
+        dataClass: "closed-enum",
+        required: false,
+        values: ["not-run", "inconclusive"],
+      },
     },
     causal: "correlation",
     lifecycle: "state",
