@@ -8,7 +8,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { collectDoctorReport, emitDoctorWarning, runDoctorCli } from "./doctor.js";
 import { makeCapturedIo } from "./test-support/cli-io.js";
@@ -46,11 +46,22 @@ function writeInstalledPackage(root: string): string {
   return packageRoot;
 }
 
+// A project install (`npm install @oscharko-dev/keiko`) also writes the project's package.json.
+function writeProjectInstall(root: string): string {
+  writeFileSync(join(root, "package.json"), JSON.stringify({ name: "some-project" }), "utf8");
+  return writeInstalledPackage(root);
+}
+
 afterEach(() => {
   for (const root of tempRoots.splice(0)) {
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+// Without a state folder the log step must not even load the log helper; a call would print a notice.
+const LOG_MUST_NOT_LOAD = {
+  loadSink: (): Promise<never> => Promise.reject(new Error("the log helper must not load")),
+} as const;
 
 describe("doctor", () => {
   it("detects when a stale global binary is running instead of the local package install", () => {
@@ -164,12 +175,190 @@ describe("doctor", () => {
     expect(c.err()).toContain("local build");
   });
 
-  it("prints remediation guidance", () => {
+  it("lists the installs it found, with the home folder shortened", async () => {
+    const root = makeRoot();
+    writeProjectInstall(root);
+    const c = makeCapturedIo();
+    const code = await runDoctorCli(
+      [],
+      c.io,
+      { PATH: "" },
+      {
+        cwd: root,
+        argv: [process.execPath],
+        inventory: { home: root, nodeVersion: "v26.13.1" },
+        activityLog: LOG_MUST_NOT_LOAD,
+      },
+    );
+    expect(code).toBe(0);
+    expect(c.err()).toBe("");
+    const out = c.out();
+    expect(out).toContain("Installs on this computer:");
+    expect(out).toContain("Keiko installed in this project");
+    expect(out).toContain("status: current, the newest version found on this computer");
+    expect(out).toContain(`location: ~${sep}${join("node_modules", "@oscharko-dev", "keiko")}`);
+    const inventorySection = out.slice(out.indexOf("Installs on this computer:"));
+    expect(inventorySection).not.toContain(root);
+    // The existing report and diagnosis stay first.
+    expect(out.indexOf("Diagnosis:")).toBeLessThan(out.indexOf("Installs on this computer:"));
+  });
+
+  it("prints remediation guidance", async () => {
     const root = makeRoot();
     const c = makeCapturedIo();
-    const code = runDoctorCli([], c.io, {}, { cwd: root, argv: [process.execPath] });
+    const code = await runDoctorCli(
+      [],
+      c.io,
+      {},
+      { cwd: root, argv: [process.execPath], activityLog: LOG_MUST_NOT_LOAD },
+    );
     expect(code).toBe(0);
     expect(c.out()).toContain("Keiko doctor");
     expect(c.out()).toContain("Diagnosis:");
+    // A plain `npm uninstall -g` acts on the active npm folder, usually the newer install.
+    expect(c.out()).toContain("npm folder as `--prefix`");
+    expect(c.out()).not.toContain("run `npm uninstall -g @oscharko-dev/keiko`");
+    expect(c.err()).toBe("");
+  });
+
+  it("prints a local version without the characters that could steer the terminal", async () => {
+    const root = makeRoot();
+    const packageRoot = writeInstalledPackage(root);
+    writeFileSync(
+      join(packageRoot, "package.json"),
+      JSON.stringify({ version: "0.2.0\u001b[2J\nDiagnosis: fine" }),
+      "utf8",
+    );
+    const c = makeCapturedIo();
+    await runDoctorCli(
+      [],
+      c.io,
+      {},
+      { cwd: root, argv: [process.execPath], activityLog: LOG_MUST_NOT_LOAD },
+    );
+    expect(c.out()).toContain("local installed version: 0.2.0?[2J?Diagnosis: fine");
+    expect(c.out()).not.toContain("\u001b");
+  });
+  describe("Activity Log line", () => {
+    function stateRoot(): string {
+      const root = makeRoot();
+      mkdirSync(join(root, ".keiko"));
+      return root;
+    }
+
+    it("prints the whole report and keeps exit code 0 when the log cannot be loaded", async () => {
+      const root = stateRoot();
+      const c = makeCapturedIo();
+      const remediation =
+        process.platform === "win32" ? "Windows remediation:" : "macOS/Linux remediation:";
+      let printedBeforeLog = "";
+      const code = await runDoctorCli(
+        [],
+        c.io,
+        {},
+        {
+          cwd: root,
+          argv: [process.execPath],
+          activityLog: {
+            cwd: root,
+            env: {},
+            loadSink: () => {
+              // The whole report is out before the log helper is even loaded.
+              printedBeforeLog = c.out();
+              return Promise.reject(new Error("server module damaged"));
+            },
+          },
+        },
+      );
+      expect(code).toBe(0);
+      expect(printedBeforeLog).toContain("Installs on this computer:");
+      expect(printedBeforeLog).toContain(remediation);
+      expect(c.out()).toBe(printedBeforeLog);
+      expect(c.err()).toBe(
+        "keiko doctor: the Activity Log could not be written (read-failed); the report above is complete.\n",
+      );
+    });
+
+    it("keeps exit code 0 when writing the line throws", async () => {
+      const root = stateRoot();
+      const c = makeCapturedIo();
+      const code = await runDoctorCli(
+        [],
+        c.io,
+        {},
+        {
+          cwd: root,
+          argv: [process.execPath],
+          activityLog: {
+            cwd: root,
+            env: {},
+            loadSink: () =>
+              Promise.resolve({
+                write: (): void => {
+                  throw new Error("disk full");
+                },
+              }),
+          },
+        },
+      );
+      expect(code).toBe(0);
+      expect(c.err()).toContain("the report above is complete");
+    });
+
+    it("writes one counts-only line through the log helper when the state folder exists", async () => {
+      const root = stateRoot();
+      writeProjectInstall(root);
+      const lines: unknown[] = [];
+      const c = makeCapturedIo();
+      await runDoctorCli(
+        [],
+        c.io,
+        { PATH: "" },
+        {
+          cwd: root,
+          argv: [process.execPath],
+          inventory: { home: root },
+          activityLog: {
+            cwd: root,
+            env: {},
+            loadSink: () => Promise.resolve({ write: (event) => void lines.push(event) }),
+          },
+        },
+      );
+      expect(lines).toHaveLength(1);
+      expect(lines[0]).toMatchObject({
+        op: "cli.doctor.inventory",
+        extra: { projectPackageCount: 1 },
+      });
+      expect(JSON.stringify(lines[0])).not.toContain(root);
+      expect(c.err()).toBe("");
+    });
+
+    it("does not load the log helper or create the state folder when none exists", async () => {
+      const root = makeRoot();
+      let loads = 0;
+      const c = makeCapturedIo();
+      const code = await runDoctorCli(
+        [],
+        c.io,
+        {},
+        {
+          cwd: root,
+          argv: [process.execPath],
+          activityLog: {
+            cwd: root,
+            env: {},
+            loadSink: () => {
+              loads += 1;
+              return Promise.reject(new Error("must not load"));
+            },
+          },
+        },
+      );
+      expect(code).toBe(0);
+      expect(loads).toBe(0);
+      expect(existsSync(join(root, ".keiko"))).toBe(false);
+      expect(c.err()).toBe("");
+    });
   });
 });

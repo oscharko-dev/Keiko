@@ -1640,6 +1640,27 @@ export const ACTIVITY_LOG_FAILURE_CLASS_CONTRACTS = [
   {
     contractKind: "activity-log-failure-class",
     schemaVersion: 1,
+    failureClass: "cli-doctor-inventory",
+    requiredProductSurfaces: ["keiko-cli"],
+    requiredLifecycleOperations: {
+      start: [],
+      state: ["cli.doctor.inventory"],
+      end: [],
+      failure: [],
+      loss: [],
+    },
+    requiredCausalOperations: ["cli.doctor.inventory"],
+    requiredLossOperations: [],
+    requiredProofOperations: ["cli.doctor.inventory"],
+    requiredReplayProofIds: [],
+    requiredResourceOperations: ["cli.doctor.inventory"],
+    requiredEvidenceClasses: ["closed-enum", "completeness-state", "count", "loss-state"],
+    requiredFrameOperations: [],
+    requiredCauseOperations: [],
+  },
+  {
+    contractKind: "activity-log-failure-class",
+    schemaVersion: 1,
     failureClass: "cli-install-layout-normalization",
     requiredProductSurfaces: ["keiko-cli"],
     requiredLifecycleOperations: {

@@ -56,7 +56,7 @@ Usage:
   keiko [--help | -h]      Print this help and exit.
   keiko [--version | -v]   Print the version and exit.
   keiko init [OPTIONS]     Add local package.json start/stop scripts.
-  keiko doctor             Diagnose stale global-vs-local launch paths.
+  keiko doctor             Show which Keiko runs and which other installs are stale.
   keiko audit local-state [--state-dir PATH]
                            Audit a local .keiko tree against the at-rest contract (read-only).
   keiko support <export|analyze> [OPTIONS]
