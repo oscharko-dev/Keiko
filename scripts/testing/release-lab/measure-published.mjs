@@ -66,7 +66,10 @@ function ownPrograms() {
     encoding: "utf8",
     windowsHide: true,
   });
-  return new Set([...listed.matchAll(/^"[^"]*","(\d+)"/gmu)].map(([, pid]) => Number(pid)));
+  const own = new Set([...listed.matchAll(/^"[^"]*","(\d+)"/gmu)].map(([, pid]) => Number(pid)));
+  // A list without this process would hide every leftover.
+  if (!own.has(process.pid)) throw new Error("the list of this account's programs is no whole one");
+  return own;
 }
 
 /**
