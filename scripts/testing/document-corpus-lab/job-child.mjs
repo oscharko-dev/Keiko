@@ -124,11 +124,16 @@ export async function discoverCapabilities(product) {
  * has (`requestBatch`). The product embeds through the shared flush window only when that port
  * exists, so without it every job would take a lane production never uses.
  */
-export function labEmbeddingAdapter(testing) {
+export function labEmbeddingAdapter(testing, onRequest = () => undefined) {
   const base = testing.scriptedAdapter({ identity: LAB_EMBEDDING_IDENTITY });
   return {
     ...base,
+    request: (request) => {
+      onRequest();
+      return base.request(request);
+    },
     requestBatch: async (request) => {
+      onRequest();
       const { inputs, ...rest } = request;
       const outcomes = await Promise.all(inputs.map((input) => base.request({ ...rest, input })));
       const failed = outcomes.find((outcome) => !outcome.ok);
@@ -138,14 +143,15 @@ export function labEmbeddingAdapter(testing) {
   };
 }
 
-function indexingOptions(product, store, { signal, onActivity, resume, extractionCapabilities }) {
+function indexingOptions(product, store, options) {
+  const { signal, onActivity, onEmbeddingRequest, resume, extractionCapabilities } = options;
   const { lk, testing, contracts, workspace } = product;
   const ocr = lk.nullOcrAdapter;
   return {
     capsuleId: CAPSULE_ID,
     parserRegistry: lk.createDefaultParserRegistry({ ocrAdapter: ocr }),
     workspaceFs: workspace.nodeWorkspaceFs,
-    embeddingAdapter: labEmbeddingAdapter(testing),
+    embeddingAdapter: labEmbeddingAdapter(testing, onEmbeddingRequest),
     logSink: { write: () => onActivity() },
     store,
     force: false,
@@ -169,7 +175,6 @@ function jobSummary(result) {
     processedDocuments: result.processedDocuments,
     failedDocuments: result.failedDocuments,
     skippedDocuments: result.skippedDocuments,
-    vectorsPersisted: result.vectorsPersisted,
     lastErrorCode: result.lastError?.code ?? null,
   };
 }
@@ -200,6 +205,45 @@ function observeEvent(watch, event) {
   }
 }
 
+// What one run watches: its tracker, its cancel and the work the product starts after the cancel.
+function startWatch(tracker, cancelAfter) {
+  const controller = new globalThis.AbortController();
+  const watch = {
+    tracker,
+    controller,
+    cancelAfter,
+    terminal: undefined,
+    seenAtAbort: undefined,
+    embeddingAfterAbort: 0,
+  };
+  watch.onEmbeddingRequest = () => {
+    if (controller.signal.aborted) watch.embeddingAfterAbort += 1;
+  };
+  return watch;
+}
+
+// The body-free record of one run.
+function runRecord(watch, { escaped, malformed, notRunning }) {
+  const { tracker, controller } = watch;
+  return {
+    job: jobSummary(watch.terminal),
+    escaped,
+    malformedEvents: [...malformed].sort(),
+    // Whether the lab sent the cancel, so a run that ignored it is told apart from one never asked.
+    abortSent: controller.signal.aborted,
+    // Documents the job first reported after the cancel: work it started although asked to stop.
+    startedAfterAbort:
+      watch.seenAtAbort === undefined ? 0 : tracker.seenCount() - watch.seenAtAbort,
+    // Documents the lab saw settle, checked against the product's own counters.
+    settledSeen: tracker.settledCount(),
+    // Embedding requests after the cancel: a group the product started although asked to stop.
+    embeddingAfterAbort: watch.embeddingAfterAbort,
+    notRunning,
+    documents: tracker.snapshot(),
+    names: tracker.names(),
+  };
+}
+
 /**
  * Runs one `runIndexingJob` to its end. A throw that escapes the product's iterator is recorded by
  * its error name only, as a finding; it never stops the lab. `names` seeds the document names a
@@ -207,15 +251,14 @@ function observeEvent(watch, event) {
  */
 export async function runOnce(product, store, options) {
   const { heartbeat, cancelAfter, resume, extractionCapabilities, names, errors } = options;
-  const tracker = createDocumentTracker({ names });
-  const controller = new globalThis.AbortController();
+  const watch = startWatch(createDocumentTracker({ names }), cancelAfter);
   const jobOptions = indexingOptions(product, store, {
-    signal: controller.signal,
+    signal: watch.controller.signal,
+    onEmbeddingRequest: watch.onEmbeddingRequest,
     onActivity: heartbeat,
     resume,
     extractionCapabilities,
   });
-  const watch = { tracker, controller, cancelAfter, terminal: undefined, seenAtAbort: undefined };
   const malformed = new Set();
   let escaped = null;
   // Only the product's own iterator is guarded: a throw from it is the job's `escaped` finding, and
@@ -242,26 +285,21 @@ export async function runOnce(product, store, options) {
     "find-resumable-job",
     () => product.lk.findResumableJob(store, CAPSULE_ID) === undefined,
   );
-  return {
-    job: jobSummary(watch.terminal),
-    escaped,
-    malformedEvents: [...malformed].sort(),
-    // Whether the lab sent the cancel, so a run that ignored it is told apart from one never asked.
-    abortSent: controller.signal.aborted,
-    // Documents the job first reported after the cancel: work it started although asked to stop.
-    startedAfterAbort:
-      watch.seenAtAbort === undefined ? 0 : tracker.seenCount() - watch.seenAtAbort,
-    // Documents the lab saw settle, checked against the product's own counters.
-    settledSeen: tracker.settledCount(),
-    notRunning,
-    documents: tracker.snapshot(),
-    names: tracker.names(),
-  };
+  return runRecord(watch, { escaped, malformed, notRunning });
 }
 
-function podCounts(product, store) {
+class MalformedCounts extends Error {
+  name = "MalformedCounts";
+}
+
+export function podCounts(product, store) {
   const capsule = product.lk.getCapsule(store, CAPSULE_ID);
   const counts = product.lk.buildKnowledgePodSummary(store, capsule).counts;
+  // Product output: counts that are not whole numbers are that step's named finding.
+  const keys = ["documentCount", "chunkCount", "vectorCount"];
+  if (!keys.every((key) => Number.isInteger(counts?.[key]) && counts[key] >= 0)) {
+    throw new MalformedCounts();
+  }
   return {
     documentCount: counts.documentCount,
     chunkCount: counts.chunkCount,
@@ -277,6 +315,7 @@ function runSummary(run) {
     abortSent: run.abortSent,
     startedAfterAbort: run.startedAfterAbort,
     settledSeen: run.settledSeen,
+    embeddingAfterAbort: run.embeddingAfterAbort,
     notRunning: run.notRunning,
   };
 }

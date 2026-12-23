@@ -100,11 +100,19 @@ function documentObservation(result, fileName) {
   return { outcome: "missing" };
 }
 
+// The product raises a counter for every document it settles before the event leaves, so its
+// counters must equal the documents the lab saw settle in every run that reached its end.
+function countersContradictEvents(run) {
+  if (run.job?.status === "no-terminal-event" || typeof run.settledSeen !== "number") return false;
+  return settledAtCancel(run.job) !== run.settledSeen;
+}
+
 function runProblems(run) {
   const problems = [];
   if (run.notRunning === false) problems.push("job-left-running");
   if (run.escaped !== null) problems.push("escaped-throw");
   problems.push(...(run.malformedEvents ?? []));
+  if (countersContradictEvents(run)) problems.push("job-counters-inconsistent");
   return problems;
 }
 
@@ -290,10 +298,14 @@ function cancelBreach(cancelled, corpusSize, cancelAfter) {
 // saw; past every document it must have started nothing new after the cancel.
 function cancelledRunBreach(cancelled, corpusSize, cancelAfter) {
   const settled = settledAtCancel(cancelled.job);
-  if (!(settled >= cancelAfter && settled <= corpusSize)) return "job-counters-inconsistent";
+  const fits = settled >= cancelAfter && settled <= corpusSize;
+  if (!fits || countersContradictEvents(cancelled)) return "job-counters-inconsistent";
   if (settled < corpusSize) return null;
-  if ((cancelled.startedAfterAbort ?? 0) > 0) return "cancel-not-honoured";
-  return cancelled.settledSeen === corpusSize ? null : "job-counters-inconsistent";
+  // Past every document, only the rest of the group already settled when the cancel came may follow
+  // it: a document first reported or an embedding requested after the cancel is new work.
+  const lateWork = (cancelled.startedAfterAbort ?? 0) + (cancelled.embeddingAfterAbort ?? 0);
+  if (lateWork > 0) return "cancel-not-honoured";
+  return null;
 }
 
 function unhonouredCancelProblems(result, named) {
@@ -410,12 +422,18 @@ export async function runCorpus(corpus, options) {
     const allDocuments = await runAllDocuments(ctx, available, records);
     ctx.allDocuments = allDocuments;
     const cancelResume = await runCancelResume(ctx, available, allDocuments);
+    ctx.cancelResume = cancelResume;
     const negativeControl = await runNegativeControl(ctx, available);
     return { available, unavailable, records, allDocuments, cancelResume, negativeControl, ctx };
   } catch (error) {
     // The single-job rows and the all-documents job gathered so far stay in the failed result.
     if (error instanceof BenchFailure) {
-      error.partial = { available, records: ctx.records, allDocuments: ctx.allDocuments };
+      error.partial = {
+        available,
+        records: ctx.records,
+        allDocuments: ctx.allDocuments,
+        cancelResume: ctx.cancelResume,
+      };
     }
     throw error;
   }

@@ -68,11 +68,14 @@ function labFailedInJob(code, result) {
   return (code === BENCH_ERROR_EXIT && result?.benchError !== undefined) || code === LAB_IO_EXIT;
 }
 
-// A clean exit: completed with a readable result. A child that wrote its result and said so but
+// A clean exit: completed with a readable result and peak memory. A child that wrote its result and said so but
 // left one the lab cannot read hit the lab's own I/O; one that ended without saying so was ended by
 // someone else (the product, once started).
-function cleanExit(result, done, started) {
-  if (result !== undefined && result.benchError === undefined) return "completed";
+function cleanExit(result, done, started, peakRssBytes) {
+  // A result without the peak memory leaves invariant 5 unchecked: the lab's own failure.
+  if (result !== undefined && result.benchError === undefined) {
+    return peakRssBytes === null ? "bench-error" : "completed";
+  }
   if (done || !started) return "bench-error";
   return "crash";
 }
@@ -92,7 +95,7 @@ export function classifyExit({
   if (hung) return started ? "hang" : "bench-error";
   if (overMemory(memoryMarker, peakRssBytes, memoryLimitBytes)) return "memory-limit";
   if (labFailedInJob(code, result)) return "bench-error";
-  if (code === 0) return cleanExit(result, done, started);
+  if (code === 0) return cleanExit(result, done, started, peakRssBytes);
   // A process that never started, or ended before the lab's own modules loaded, is the lab's failure.
   return started ? "crash" : "bench-error";
 }
@@ -114,45 +117,43 @@ export function childEnvironment(peakPath, memoryLimitBytes, source = process.en
 const SYSTEM_TIMERS = { setTimeout, clearTimeout };
 
 /**
- * Sizes and change times of the job's store files: it grows while a large PDF is extracted and
- * stored window by window, a stretch in which the product sends no event and no activity line.
- * Null when the folder cannot be read.
+ * Total size of the job's store files: it grows while a large PDF is extracted and stored window by
+ * window, a stretch in which the product sends no event and no activity line. Null when the folder
+ * cannot be read.
  */
-export function storeSignature(storeDir) {
+export function storeBytes(storeDir) {
   try {
-    return readdirSync(storeDir)
-      .map((name) => {
-        const stats = statSync(join(storeDir, name));
-        return `${name}:${String(stats.size)}:${String(stats.mtimeMs)}`;
-      })
-      .sort()
-      .join("|");
+    return readdirSync(storeDir).reduce(
+      (total, name) => total + statSync(join(storeDir, name)).size,
+      0,
+    );
   } catch {
     return null;
   }
 }
 
-// Every message from the job restarts the no-progress timer. When it runs out, a store that changed
-// since the last restart counts as progress too: only a job with no message and no store change for
-// the whole limit ends as a hang.
+// Every message from the job restarts the no-progress timer. When it runs out, a store that grew past
+// the largest size seen so far counts as progress too; a store rewritten in place or shrinking does
+// not, so a loop that only rewrites it still ends as a hang.
 function watchProgress(child, noProgressMs, onHang, { timers, probe }) {
   let timer;
-  let seen = probe();
+  let largest = probe() ?? 0;
+  const grew = () => {
+    const now = probe();
+    if (now === null || now <= largest) return false;
+    largest = now;
+    return true;
+  };
   const reset = () => {
     timers.clearTimeout(timer);
     timer = timers.setTimeout(expire, noProgressMs);
   };
   function expire() {
-    const now = probe();
-    if (now !== null && now !== seen) {
-      seen = now;
-      reset();
-      return;
-    }
-    onHang();
+    if (grew()) reset();
+    else onHang();
   }
   child.on("message", () => {
-    seen = probe();
+    grew();
     reset();
   });
   reset();
@@ -201,7 +202,7 @@ export function spawnJob(spec, options = {}) {
       memoryLimitBytes,
       noProgressMs,
       timers,
-      probe: () => (spec.storeDir === undefined ? null : storeSignature(spec.storeDir)),
+      probe: () => (spec.storeDir === undefined ? null : storeBytes(spec.storeDir)),
     },
     () => now() - started,
   );

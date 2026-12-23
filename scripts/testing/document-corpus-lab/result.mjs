@@ -107,12 +107,11 @@ export function buildResult({ corpus, run, setup, benchFailure = null, runId }) 
   return { ...result, exitCode: exitCodeFor(result) };
 }
 
-// The all-documents job, if it ended before the failure: its status and problems, which may hold the
+// A whole-corpus job that ended before the failure: its status and problems, which may hold the
 // product's own finding.
-function partialAllDocuments(partial) {
-  const all = partial?.allDocuments;
-  if (all === undefined) return null;
-  return { status: all.status, problems: all.problems };
+function partialJob(job) {
+  if (job === undefined) return null;
+  return { status: job.status, problems: job.problems };
 }
 
 function partialRows(partial) {
@@ -134,7 +133,8 @@ export function failedResult({ corpus, setup, reason, runId, partial }) {
     setup,
     benchFailure: { reason },
     partialDocuments: partialRows(partial),
-    partialAllDocuments: partialAllDocuments(partial),
+    partialAllDocuments: partialJob(partial?.allDocuments),
+    partialCancelResume: partialJob(partial?.cancelResume),
     exitCode: EXIT_BENCH_FAILURE,
   };
 }
@@ -188,21 +188,23 @@ function wholeCorpusLines({ allDocuments, cancelResume }) {
   ];
 }
 
+function partialJobLine(label, job) {
+  if (job === null || job === undefined) return [];
+  const problems = job.problems.join(", ") || "none";
+  return [`${label} (not counted): ${job.status}; problems: ${problems}`, ""];
+}
+
 function failedMarkdown(result) {
   const head = `# Document corpus lab\n\nBench failure: ${result.benchFailure.reason}\n\nExit code: ${String(result.exitCode)}\n`;
   const rows = result.partialDocuments ?? [];
-  const all = result.partialAllDocuments ?? null;
-  const allLine =
-    all === null
-      ? []
-      : [
-          `All documents in one job (not counted): ${all.status}; problems: ${all.problems.join(", ") || "none"}`,
-          "",
-        ];
-  if (rows.length === 0 && all === null) return head;
+  const jobLines = [
+    partialJobLine("All documents in one job", result.partialAllDocuments),
+    partialJobLine("Cancelled in the middle and resumed", result.partialCancelResume),
+  ].flat();
+  if (rows.length === 0 && jobLines.length === 0) return head;
   return [
     head,
-    ...allLine,
+    ...jobLines,
     "## Documents observed before the failure (not counted)",
     "",
     "| Id | Properties | Expected | Observed | Problems | Verdict |",

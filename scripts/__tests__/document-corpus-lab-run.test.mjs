@@ -18,10 +18,12 @@ import { afterAll, describe, expect, it } from "vitest";
 import { fileNameFor } from "../testing/document-corpus-lab/corpus.mjs";
 import {
   LAB_IO_EXIT,
+  afterJob,
   NETWORK_REFUSED_MESSAGE,
   labEmbeddingAdapter,
   labStoreOptions,
   refuseNetwork,
+  podCounts,
   runOnce,
   throttledHeartbeat,
 } from "../testing/document-corpus-lab/job-child.mjs";
@@ -29,7 +31,7 @@ import {
   childEnvironment,
   classifyExit,
   spawnJob,
-  storeSignature,
+  storeBytes,
 } from "../testing/document-corpus-lab/job-runner.mjs";
 import {
   NEGATIVE_CONTROL_CAUSE,
@@ -167,12 +169,6 @@ describe("document corpus lab: measured job process", () => {
   it("classifies a crash, a hang, a runaway and a job that cannot set itself up", async () => {
     const crash = childScript(dir, "crash", `${STARTED}process.exit(7);\n`);
     const early = childScript(dir, "early", "process.exit(7);\n");
-    const hang = childScript(dir, "hang", `${STARTED}setInterval(() => undefined, 1000);\n`);
-    const unstartedHang = childScript(
-      dir,
-      "unstarted-hang",
-      "setInterval(() => undefined, 1000);\n",
-    );
     const runaway = childScript(
       dir,
       "runaway",
@@ -198,19 +194,6 @@ describe("document corpus lab: measured job process", () => {
       },
     });
     expect(missing.status).toBe("bench-error");
-    const hung = await spawnJob(spec, {
-      jobDir: join(dir, "j-hang"),
-      childPath: hang,
-      noProgressMs: 300,
-    });
-    expect(hung.status).toBe("hang");
-    // Silent before the lab's own modules loaded: it never reached the product.
-    const neverStarted = await spawnJob(spec, {
-      jobDir: join(dir, "j-unstarted-hang"),
-      childPath: unstartedHang,
-      noProgressMs: 300,
-    });
-    expect(neverStarted.status).toBe("bench-error");
     const ran = await spawnJob(spec, {
       jobDir: join(dir, "j-runaway"),
       childPath: runaway,
@@ -569,11 +552,53 @@ describe("document corpus lab: progress, exits and environment", () => {
     writeFileSync(join(storeDir, "knowledge.sqlite-wal"), "window 1");
     timers.advance(1000);
     expect(silent.killed).toBe(false);
+    // Rewritten in place, same size: no progress.
+    writeFileSync(join(storeDir, "knowledge.sqlite-wal"), "window 2");
     timers.advance(1000);
     expect(silent.killed).toBe(true);
     silent.emit("close", null);
     expect((await pending).status).toBe("hang");
-    expect(storeSignature(join(dir, "absent-store"))).toBeNull();
+    expect(storeBytes(join(dir, "absent-store"))).toBeNull();
+  });
+
+  it("calls a silent job a hang only once the lab's own modules loaded", async () => {
+    const spec = { mode: "single", docsDir: dir, storeDir: dir };
+    const timers = manualTimers();
+    const started = fakeChild();
+    const hung = spawnJob(spec, {
+      jobDir: join(dir, "j-hang"),
+      forkImpl: () => started,
+      timers,
+      noProgressMs: 300,
+    });
+    started.emit("message", { type: "started" });
+    timers.advance(300);
+    started.emit("close", null);
+    expect((await hung).status).toBe("hang");
+    const unstarted = fakeChild();
+    const neverStarted = spawnJob(spec, {
+      jobDir: join(dir, "j-unstarted-hang"),
+      forkImpl: () => unstarted,
+      timers,
+      noProgressMs: 300,
+    });
+    timers.advance(300);
+    unstarted.emit("close", null);
+    expect((await neverStarted).status).toBe("bench-error");
+  });
+
+  it("calls a result without its peak memory the lab's failure", async () => {
+    const child = fakeChild();
+    const jobDir = join(dir, "j-no-peak");
+    const pending = spawnJob(
+      { mode: "single", docsDir: dir, storeDir: dir },
+      { jobDir, forkImpl: () => child, timers: manualTimers() },
+    );
+    child.emit("message", { type: "started" });
+    writeFileSync(join(jobDir, "result.json"), JSON.stringify({ mode: "single" }));
+    child.emit("message", { type: "done" });
+    child.emit("close", 0);
+    expect((await pending).status).toBe("bench-error");
   });
 
   it("keeps a job that reports progress alive past the no-progress limit and stops a silent one", async () => {
@@ -696,6 +721,7 @@ function cancelResumeStub({
   abortSent = true,
   startedAfterAbort = 0,
   settledSeen = settled,
+  embeddingAfterAbort = 0,
 }) {
   return () =>
     completed({
@@ -709,6 +735,7 @@ function cancelResumeStub({
         abortSent,
         startedAfterAbort,
         settledSeen,
+        embeddingAfterAbort,
       },
       resumed:
         resumed === null ? null : { job: { status: "succeeded" }, notRunning: true, escaped: null },
@@ -744,6 +771,12 @@ describe("document corpus lab: cancel and resume judged only in the middle", () 
     expect(overcount.cancelResume.problems[0]).toBe("job-counters-inconsistent");
     const unseen = await runStubbed(fixture, cancelResumeStub({ settled: 2, settledSeen: 1 }));
     expect(unseen.cancelResume.problems[0]).toBe("job-counters-inconsistent");
+    // A group embedded after the cancel is new work, even with no new document reported.
+    const lateGroup = await runStubbed(
+      fixture,
+      cancelResumeStub({ settled: 2, embeddingAfterAbort: 1 }),
+    );
+    expect(lateGroup.cancelResume.problems[0]).toBe("cancel-not-honoured");
     const unreached = await runStubbed(
       fixture,
       cancelResumeStub({ settled: 1, status: "succeeded", abortSent: false }),
@@ -876,6 +909,14 @@ describe("document corpus lab: after-job failures, attribution and partial resul
     expect(result.partialDocuments.map((row) => row.id)).toEqual(["pdf-a", "doc-a"]);
     expect(result.partialAllDocuments).toMatchObject({ problems: [] });
     expect(toMarkdown(result)).toContain("All documents in one job (not counted)");
+    const withCancel = failedResult({
+      setup: {},
+      reason: "r",
+      partial: { ...failure.partial, cancelResume: { status: "succeeded", problems: ["p"] } },
+    });
+    expect(toMarkdown(withCancel)).toContain(
+      "Cancelled in the middle and resumed (not counted): succeeded; problems: p",
+    );
     expect(toMarkdown(result)).toContain("observed before the failure");
     expect(toMarkdown(failedResult({ setup: {}, reason: "r" }))).not.toContain("observed before");
   });
@@ -964,6 +1005,21 @@ describe("document corpus lab: the job's own end is judged", () => {
     const { observed, problems } = observeSingle(job, "a.pdf", "succeeded");
     expect(observed.outcome).toBe("missing");
     expect(problems).toEqual(["escaped-throw", "job-without-end", "no-document-outcome"]);
+  });
+
+  it("flags counters that differ from the documents the lab saw settle", () => {
+    const job = completed({
+      job: { status: "succeeded", processedDocuments: 2, failedDocuments: 0, skippedDocuments: 0 },
+      settledSeen: 1,
+      counts: null,
+      notRunning: true,
+      escaped: null,
+      documents: { "a.pdf": { outcome: "indexed", chunks: 1, vectors: 1 } },
+      afterJobErrors: [],
+    });
+    expect(observeSingle(job, "a.pdf", "succeeded").problems).toEqual([
+      "job-counters-inconsistent",
+    ]);
   });
 
   it("flags a job without an end even where an undecided entry leaves the status open", () => {
@@ -1133,6 +1189,32 @@ describe("document corpus lab: who a throw belongs to", () => {
     await expect(
       runOnce(fakeProduct([event]), {}, { ...options, heartbeat: failingHeartbeat }),
     ).rejects.toThrow(TypeError);
+  });
+
+  it("names pod counts that are not whole numbers as the summary step's finding", () => {
+    const product = (counts) => ({
+      lk: { getCapsule: () => ({}), buildKnowledgePodSummary: () => ({ counts }) },
+    });
+    const good = { documentCount: 2, chunkCount: 3, vectorCount: 3 };
+    expect(podCounts(product(good), {})).toEqual(good);
+    const errors = [];
+    expect(
+      afterJob(errors, "pod-summary", () => podCounts(product({ ...good, chunkCount: 1.5 }), {})),
+    ).toBeNull();
+    expect(errors).toEqual(["pod-summary:MalformedCounts"]);
+  });
+
+  it("counts the embedding requests a job makes after the cancel", async () => {
+    const product = fakeProduct([]);
+    product.lk.runIndexingJob = async function* (jobOptions) {
+      yield { kind: "document-extracted", documentId: "a", relativePath: "a.pdf" };
+      yield { kind: "document-embedded", documentId: "a", vectorCount: 1 };
+      await jobOptions.embeddingAdapter.requestBatch({ inputs: ["late"] });
+      await jobOptions.embeddingAdapter.request({ input: "late" });
+    };
+    const run = await runOnce(product, {}, { ...options, cancelAfter: 1 });
+    expect(run.abortSent).toBe(true);
+    expect(run.embeddingAfterAbort).toBe(2);
   });
 
   it("counts the documents a job first reports after the cancel", async () => {
