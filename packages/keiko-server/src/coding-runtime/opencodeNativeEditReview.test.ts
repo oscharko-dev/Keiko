@@ -1,18 +1,12 @@
-import { mkdtempSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { validateCodingWorkbenchRuntimeApprovalReviewChannelPayload } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-approval-review";
 import { GOVERNED_PATCH_MAX_BYTES } from "@oscharko-dev/keiko-contracts/runtime/tools";
 
-import type { ServerDiagnosticRecord } from "../diagnostics-log.js";
 import {
-  captureNativeEditBase,
-  nativeEditBaseChanged,
   openCodeNativeEditReview,
   parseNativeEditChanges,
   type OpenCodeNativeEditChange,
+  type OpenCodeNativeEditReview,
 } from "./opencodeNativeEditReview.js";
 
 const ROOT = "/work/project";
@@ -30,6 +24,12 @@ function change(overrides: Partial<OpenCodeNativeEditChange> = {}): OpenCodeNati
     patch: producerPatch("src/a.ts", HUNK),
     ...overrides,
   };
+}
+
+function review(changes: readonly OpenCodeNativeEditChange[]): OpenCodeNativeEditReview {
+  const result = openCodeNativeEditReview(changes, ROOT);
+  if (result === undefined) throw new TypeError("expected a change that can be shown");
+  return result;
 }
 
 function bytes(changes: readonly OpenCodeNativeEditChange[]): number {
@@ -70,6 +70,14 @@ describe("parseNativeEditChanges", () => {
   });
 });
 
+function hunkOf(line: string): string {
+  return `@@ -0,0 +1,1 @@\n+${line}\n`;
+}
+
+function manyLines(count: number): string {
+  return `@@ -0,0 +1,${String(count)} @@\n${"+\n".repeat(count)}`;
+}
+
 describe("openCodeNativeEditReview", () => {
   it("shows the hunks unchanged and names the file once, relative to the workspace", () => {
     const absolute = change({
@@ -77,29 +85,27 @@ describe("openCodeNativeEditReview", () => {
       patch: producerPatch(`${ROOT}/src/a.ts`, HUNK),
     });
     for (const entry of [change(), absolute])
-      expect(openCodeNativeEditReview([entry], ROOT).changes).toEqual([
+      expect(review([entry]).changes).toEqual([
         { path: "src/a.ts", status: "modified", patch: HUNK },
       ]);
   });
 
   it("names the old place of a moved file, also when no line changes", () => {
     const moved = change({ file: "src/b.ts", patch: producerPatch(`${ROOT}/src/a.ts`, "") });
-    expect(openCodeNativeEditReview([moved], ROOT).changes).toEqual([
+    expect(review([moved]).changes).toEqual([
       { path: "src/b.ts", previousPath: "src/a.ts", status: "modified", patch: "" },
     ]);
   });
 
   it("keeps an empty new file as a change without lines", () => {
     const empty = change({ status: "added", patch: producerPatch("src/a.ts", "") });
-    expect(openCodeNativeEditReview([empty], ROOT).changes).toEqual([
-      { path: "src/a.ts", status: "added", patch: "" },
-    ]);
+    expect(review([empty]).changes).toEqual([{ path: "src/a.ts", status: "added", patch: "" }]);
   });
 
   it("does not take a changed line for the header", () => {
     const hunks = "@@ -1,2 +1,1 @@\n--- other.ts\n keep\n";
     const entry = change({ patch: producerPatch("src/a.ts", hunks) });
-    expect(openCodeNativeEditReview([entry], ROOT).changes[0]).toEqual({
+    expect(review([entry]).changes[0]).toEqual({
       path: "src/a.ts",
       status: "modified",
       patch: hunks,
@@ -109,10 +115,7 @@ describe("openCodeNativeEditReview", () => {
   it("removes a credential, says so and keeps every line", () => {
     const secret = `ghp_${"a1B2".repeat(9)}`;
     const hunks = `@@ -1,1 +1,2 @@\n keep\n+const token = "${secret}";\n`;
-    const [shown] = openCodeNativeEditReview(
-      [change({ patch: producerPatch("src/a.ts", hunks) })],
-      ROOT,
-    ).changes;
+    const [shown] = review([change({ patch: producerPatch("src/a.ts", hunks) })]).changes;
     expect(shown?.patch).not.toContain(secret);
     expect(shown?.patch.split("\n")).toHaveLength(hunks.split("\n").length);
     expect(shown?.masked).toBe(true);
@@ -120,29 +123,55 @@ describe("openCodeNativeEditReview", () => {
 
   it("writes out characters that are invisible or turn the reading order", () => {
     const hunks = "@@ -1,1 +1,1 @@\n-a\n+a\u202e\u200b\tb\n";
-    const [shown] = openCodeNativeEditReview(
-      [change({ patch: producerPatch("src/a.ts", hunks) })],
-      ROOT,
-    ).changes;
+    const [shown] = review([change({ patch: producerPatch("src/a.ts", hunks) })]).changes;
     expect(shown?.patch).toBe("@@ -1,1 +1,1 @@\n-a\n+a‹U+202E›‹U+200B›\tb\n");
     expect(shown?.masked).toBeUndefined();
   });
 
   it("keeps two changes apart whose shown text is equal", () => {
     const withToken = (letter: string): readonly OpenCodeNativeEditChange[] => [
-      change({ patch: producerPatch("src/a.ts", `@@ -1 +1 @@\n+ghp_${letter.repeat(36)}\n`) }),
+      change({ patch: producerPatch("src/a.ts", `@@ -0,0 +1 @@\n+ghp_${letter.repeat(36)}\n`) }),
     ];
-    const first = openCodeNativeEditReview(withToken("a"), ROOT);
-    const second = openCodeNativeEditReview(withToken("b"), ROOT);
+    const first = review(withToken("a"));
+    const second = review(withToken("b"));
     expect(first.changes).toEqual(second.changes);
     expect(first.digest).not.toBe(second.digest);
   });
 
+  it.each([
+    ["a time stamp behind the name", "src/a.ts\t2026-12-23"],
+    ["a quoted name", '"src/a.ts"'],
+    ["no old file", "/dev/null"],
+  ])("does not take %s for another file", (_name, header) => {
+    expect(review([change({ patch: `--- ${header}\n+++ src/a.ts\n${HUNK}` })]).changes).toEqual([
+      { path: "src/a.ts", status: "modified", patch: HUNK },
+    ]);
+  });
+
+  it("does not split a file name that contains a tab", () => {
+    const entry = change({ file: "src/a\tb.ts", patch: producerPatch("src/a\tb.ts", HUNK) });
+    expect(review([entry]).changes[0]).not.toHaveProperty("previousPath");
+  });
+
+  it.each([
+    ["a diff that contradicts its own header", "@@ -1,2 +1,1 @@\n-old\n+new\n"],
+    ["more changed lines than a review counts", manyLines(1_000_001)],
+    ["a text that grows beyond the shown bound", hunkOf("\u200b".repeat(2_200_000))],
+  ])("does not show %s", (_name, hunks) => {
+    const entry = change({ patch: producerPatch("src/a.ts", hunks) });
+    expect(openCodeNativeEditReview([entry], ROOT)).toBeUndefined();
+  });
+
+  it("does not show a name that grows beyond its bound", () => {
+    const entry = change({ file: `src/${"\u200b".repeat(300)}` });
+    expect(openCodeNativeEditReview([entry], ROOT)).toBeUndefined();
+  });
+
   it("is a payload the approval review channel accepts", () => {
-    const { changes } = openCodeNativeEditReview(
-      [change(), change({ file: "/elsewhere/\u200bx", status: "deleted" })],
-      ROOT,
-    );
+    const { changes } = review([
+      change(),
+      change({ file: "/elsewhere/\u200bx", status: "deleted" }),
+    ]);
     const pending = {
       requestId: "per_1",
       nativeAction: { permission: "edit", resources: ["src/a.ts"], changes },
@@ -155,89 +184,5 @@ describe("openCodeNativeEditReview", () => {
     expect(
       validateCodingWorkbenchRuntimeApprovalReviewChannelPayload({ session: "active", pending }),
     ).toMatchObject({ ok: true });
-  });
-});
-
-const RUN_ID = "11111111-1111-4111-8111-111111111111";
-
-describe("the file contents an edit ask was raised on", () => {
-  let root = "";
-  let records: ServerDiagnosticRecord[] = [];
-  const log = {
-    diagnostics: {
-      record: (record: ServerDiagnosticRecord): void => {
-        records.push(record);
-      },
-    },
-    correlationId: RUN_ID,
-  };
-  const edit = (
-    resources: readonly string[],
-  ): {
-    readonly resources: readonly string[];
-    readonly changes: readonly OpenCodeNativeEditChange[];
-  } => ({
-    resources,
-    changes: [change()],
-  });
-  beforeEach(() => {
-    records = [];
-    root = mkdtempSync(join(tmpdir(), "keiko-edit-base-"));
-    writeFileSync(join(root, "a.ts"), "one\n");
-  });
-  afterEach(() => {
-    rmSync(root, { recursive: true, force: true });
-  });
-
-  it("holds while nothing is written, for relative, absolute and missing files", async () => {
-    const base = await captureNativeEditBase(
-      edit(["a.ts", join(root, "a.ts"), "new/b.ts"]),
-      root,
-      log,
-    );
-    expect(base.size).toBe(2);
-    expect(await nativeEditBaseChanged(base, log)).toBe(false);
-  });
-
-  it.each<[string, () => void]>([
-    [
-      "an edited file",
-      (): void => {
-        writeFileSync(join(root, "a.ts"), "two\n");
-      },
-    ],
-    [
-      "a removed file",
-      (): void => {
-        unlinkSync(join(root, "a.ts"));
-      },
-    ],
-    [
-      "a file that appeared",
-      (): void => {
-        writeFileSync(join(root, "b.ts"), "");
-      },
-    ],
-  ])("notices %s", async (_name, act) => {
-    const base = await captureNativeEditBase(edit(["a.ts", "b.ts"]), root, log);
-    act();
-    expect(await nativeEditBaseChanged(base, log)).toBe(true);
-  });
-
-  it("watches nothing for an action that carries no change", async () => {
-    expect((await captureNativeEditBase({ resources: ["a.ts"] }, root, log)).size).toBe(0);
-  });
-
-  it("does not take a file it cannot read (a directory) for unchanged, and records that", async () => {
-    const base = await captureNativeEditBase(edit(["."]), root, log);
-    expect(await nativeEditBaseChanged(base, log)).toBe(true);
-    expect(records).toHaveLength(1);
-    expect(records[0]).toMatchObject({
-      correlationId: RUN_ID,
-      operation: "coding-runtime.tool-bridge",
-      source: "opencode-native-edit-review.content-digest",
-      message: "native-edit-base-unreadable",
-    });
-    expect(JSON.stringify(records)).not.toContain(root);
   });
 });

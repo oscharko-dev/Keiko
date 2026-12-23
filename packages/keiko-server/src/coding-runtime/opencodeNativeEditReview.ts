@@ -1,17 +1,19 @@
 import { createHash } from "node:crypto";
-import { createReadStream } from "node:fs";
-import { isAbsolute, resolve } from "node:path";
 
 import type { CodingWorkbenchNativeActionChange } from "@oscharko-dev/keiko-contracts";
-import { stripUnsafeFormatChars } from "@oscharko-dev/keiko-contracts/runtime/text-safety";
+import {
+  CODING_WORKBENCH_APPROVAL_REVIEW_MAX_COUNT,
+  CODING_WORKBENCH_NATIVE_ACTION_CHANGES_MAX_CHARS,
+  CODING_WORKBENCH_NATIVE_ACTION_REVIEW_RESOURCE_MAX_CHARS,
+} from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-approval-review";
 import { GOVERNED_PATCH_MAX_BYTES } from "@oscharko-dev/keiko-contracts/runtime/tools";
-import { redactContent } from "@oscharko-dev/keiko-security";
 
 import {
-  emitServerDiagnostic,
-  serverDiagnosticFromError,
-  type ServerDiagnosticSink,
-} from "../diagnostics-log.js";
+  parseNativeEditHunks,
+  projectNativeEditHunks,
+  visibleFormatChars,
+  type NativeEditHunk,
+} from "./opencodeNativeEditText.js";
 import { workspaceRelative } from "./opencodeNativePaths.js";
 
 /**
@@ -28,8 +30,9 @@ export interface OpenCodeNativeEditChange {
   readonly patch: string;
 }
 
-const MAX_CHANGES = 64;
-const MAX_FILE_CHARS = 2_048;
+/** The plugin sends nothing beyond these bounds, so a request that does is malformed. */
+export const OPENCODE_NATIVE_EDIT_MAX_CHANGES = 64;
+export const OPENCODE_NATIVE_EDIT_MAX_FILE_CHARS = 2_048;
 const STATUSES: ReadonlySet<unknown> = new Set(["added", "deleted", "modified"]);
 
 /**
@@ -41,7 +44,12 @@ export function parseNativeEditChanges(
   patchBytes: number | undefined,
 ): readonly OpenCodeNativeEditChange[] | undefined | null {
   if (value === undefined || value === null) return undefined;
-  if (!Array.isArray(value) || value.length === 0 || value.length > MAX_CHANGES) return null;
+  if (
+    !Array.isArray(value) ||
+    value.length === 0 ||
+    value.length > OPENCODE_NATIVE_EDIT_MAX_CHANGES
+  )
+    return null;
   const changes: OpenCodeNativeEditChange[] = [];
   let bytes = 0;
   for (const entry of value as readonly unknown[]) {
@@ -56,7 +64,11 @@ export function parseNativeEditChanges(
 function parseChange(entry: unknown): OpenCodeNativeEditChange | undefined {
   if (typeof entry !== "object" || entry === null) return undefined;
   const { file, status, patch } = entry as Readonly<Record<string, unknown>>;
-  if (typeof file !== "string" || file.length === 0 || file.length > MAX_FILE_CHARS)
+  if (
+    typeof file !== "string" ||
+    file.length === 0 ||
+    file.length > OPENCODE_NATIVE_EDIT_MAX_FILE_CHARS
+  )
     return undefined;
   if (!STATUSES.has(status) || typeof patch !== "string") return undefined;
   return { file, status: status as OpenCodeNativeEditChange["status"], patch };
@@ -69,143 +81,109 @@ export interface OpenCodeNativeEditReview {
 }
 
 // The policy runs again after the person's answer; the same parsed change is projected once.
-const PROJECTED = new WeakMap<readonly OpenCodeNativeEditChange[], OpenCodeNativeEditReview>();
+const PROJECTED = new WeakMap<
+  readonly OpenCodeNativeEditChange[],
+  OpenCodeNativeEditReview | "unshowable"
+>();
 
+/** `undefined` when a person cannot be shown the change as a whole; it is then never asked. */
 export function openCodeNativeEditReview(
   changes: readonly OpenCodeNativeEditChange[],
   workspaceRoot: string,
-): OpenCodeNativeEditReview {
+): OpenCodeNativeEditReview | undefined {
   const known = PROJECTED.get(changes);
-  if (known !== undefined) return known;
-  const review = {
-    changes: changes.map((change) => projectedChange(change, workspaceRoot)),
+  if (known !== undefined) return known === "unshowable" ? undefined : known;
+  const review = projectedReview(changes, workspaceRoot);
+  PROJECTED.set(changes, review ?? "unshowable");
+  return review;
+}
+
+function projectedReview(
+  changes: readonly OpenCodeNativeEditChange[],
+  workspaceRoot: string,
+): OpenCodeNativeEditReview | undefined {
+  const shown: CodingWorkbenchNativeActionChange[] = [];
+  let changedLines = 0;
+  for (const change of changes) {
+    const facts = nativeEditFacts(change);
+    if (facts.hunks === undefined) return undefined;
+    changedLines += countChangedLines(facts.hunks);
+    shown.push(projectedChange(change, facts.previous, facts.hunks, workspaceRoot));
+  }
+  if (changedLines > CODING_WORKBENCH_APPROVAL_REVIEW_MAX_COUNT || !withinShownBounds(shown))
+    return undefined;
+  return {
+    changes: shown,
     digest: createHash("sha256").update(JSON.stringify(changes), "utf8").digest("hex"),
   };
-  PROJECTED.set(changes, review);
-  return review;
+}
+
+function countChangedLines(hunks: readonly NativeEditHunk[]): number {
+  return hunks.reduce(
+    (total, hunk) => total + hunk.lines.filter(({ sign }) => sign === "+" || sign === "-").length,
+    0,
+  );
+}
+
+/** The bounds of the approval contract; writing out invisible characters makes a text longer. */
+function withinShownBounds(shown: readonly CodingWorkbenchNativeActionChange[]): boolean {
+  const chars = shown.reduce((total, change) => total + change.patch.length, 0);
+  const names = shown.flatMap(({ path, previousPath }) => [path, previousPath ?? ""]);
+  return (
+    chars <= CODING_WORKBENCH_NATIVE_ACTION_CHANGES_MAX_CHARS &&
+    names.every((name) => name.length <= CODING_WORKBENCH_NATIVE_ACTION_REVIEW_RESOURCE_MAX_CHARS)
+  );
 }
 
 function projectedChange(
   change: OpenCodeNativeEditChange,
+  previous: string | undefined,
+  hunks: readonly NativeEditHunk[],
   workspaceRoot: string,
 ): CodingWorkbenchNativeActionChange {
-  const { header, hunks } = splitPatch(change.patch);
   const path = displayPath(change.file, workspaceRoot);
-  const source = header === undefined ? path : displayPath(header, workspaceRoot);
-  const text = redactContent(hunks, "preserve", [], { preserveSourceLineBreaks: true });
+  const source = previous === undefined ? path : displayPath(previous, workspaceRoot);
+  const { text, masked } = projectNativeEditHunks(hunks);
   return {
     path,
     ...(source === path ? {} : { previousPath: source }),
     status: change.status,
-    patch: visibleFormatChars(text),
-    ...(text === hunks ? {} : { masked: true as const }),
+    patch: text,
+    ...(masked ? { masked: true as const } : {}),
   };
 }
 
+export interface NativeEditFacts {
+  /** The name the header gives the old side, when it is not the edited file itself. */
+  readonly previous: string | undefined;
+  /** `undefined` when the text is not a unified diff that agrees with its own headers. */
+  readonly hunks: readonly NativeEditHunk[] | undefined;
+}
+
 /**
- * The file the header names and the hunks. The header is dropped from the text: it can carry an
- * absolute path, and the path and the kind of change are shown as facts of their own.
+ * The header is read and then dropped from the shown text: it can carry an absolute path, and the
+ * path and the kind of change are shown as facts of their own.
  */
-function splitPatch(patch: string): {
-  readonly header: string | undefined;
-  readonly hunks: string;
-} {
+export function nativeEditFacts({ file, patch }: OpenCodeNativeEditChange): NativeEditFacts {
   const start = /^@@ /mu.exec(patch)?.index ?? patch.length;
-  const header = /^--- ([^\t\r\n]+)/mu.exec(patch.slice(0, start))?.[1];
+  const header = /^--- (.+)$/mu.exec(patch.slice(0, start))?.[1];
   return {
-    header: header === "/dev/null" ? undefined : header,
-    hunks: patch.slice(start),
+    previous: header === undefined || namesFile(header, file) ? undefined : header.split("\t")[0],
+    hunks: parseNativeEditHunks(patch.slice(start)),
   };
+}
+
+/** A header may put the name in quotes or a time stamp behind it; neither makes it another file. */
+function namesFile(header: string, file: string): boolean {
+  return (
+    header === "/dev/null" ||
+    header === file ||
+    header.startsWith(`${file}\t`) ||
+    header.startsWith(JSON.stringify(file))
+  );
 }
 
 function displayPath(path: string, workspaceRoot: string): string {
   const relative = workspaceRelative(path, workspaceRoot);
   return visibleFormatChars(relative === undefined || relative === "" ? path : relative);
-}
-
-/**
- * Characters that are invisible or reorder the line they stand in are written out as their code
- * point, so a reviewer sees that they are there; dropping them would hide a part of the change.
- */
-function visibleFormatChars(text: string): string {
-  if (stripUnsafeFormatChars(text) === text) return text;
-  return Array.from(text, (char) =>
-    stripUnsafeFormatChars(char) === char
-      ? char
-      : `‹U+${(char.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, "0")}›`,
-  ).join("");
-}
-
-/** The content digest of every file an edit ask names; empty for any other action. */
-export type OpenCodeNativeEditBase = ReadonlyMap<string, string | undefined>;
-
-/** Where a file that cannot be read is recorded, body-free, under the run it belongs to. */
-export interface OpenCodeNativeEditBaseLog {
-  readonly diagnostics: ServerDiagnosticSink | undefined;
-  readonly correlationId: string;
-}
-
-const ABSENT = "absent";
-
-/**
- * OpenCode computes the new content before it asks and writes it afterwards without reading the
- * file again. A file somebody saved while the question was open would be overwritten with a result
- * the person never saw, so the answer only counts for the content the question was asked about.
- */
-export async function captureNativeEditBase(
-  request: {
-    readonly resources: readonly string[];
-    readonly changes?: readonly OpenCodeNativeEditChange[] | undefined;
-  },
-  workspaceRoot: string,
-  log: OpenCodeNativeEditBaseLog,
-): Promise<OpenCodeNativeEditBase> {
-  if (request.changes === undefined) return new Map();
-  const files = [
-    ...new Set(request.resources.map((resource) => absolutePath(resource, workspaceRoot))),
-  ];
-  const digests = await Promise.all(files.map((file) => contentDigest(file, log)));
-  return new Map(files.map((file, index) => [file, digests[index]]));
-}
-
-export async function nativeEditBaseChanged(
-  base: OpenCodeNativeEditBase,
-  log: OpenCodeNativeEditBaseLog,
-): Promise<boolean> {
-  for (const [file, digest] of base) {
-    if (digest === undefined || (await contentDigest(file, log)) !== digest) return true;
-  }
-  return false;
-}
-
-function absolutePath(resource: string, workspaceRoot: string): string {
-  const path = resource.trim();
-  return isAbsolute(path) ? path : resolve(workspaceRoot, path);
-}
-
-/** `undefined` when the file cannot be read: it can then never be shown to be unchanged. */
-async function contentDigest(
-  file: string,
-  { diagnostics, correlationId }: OpenCodeNativeEditBaseLog,
-): Promise<string | undefined> {
-  const hash = createHash("sha256");
-  try {
-    for await (const chunk of createReadStream(file)) hash.update(chunk as Buffer);
-  } catch (error) {
-    const { code } = error as NodeJS.ErrnoException;
-    if (code === "ENOENT" || code === "ENOTDIR") return ABSENT;
-    emitServerDiagnostic(
-      diagnostics,
-      serverDiagnosticFromError({
-        correlationId,
-        operation: "coding-runtime.tool-bridge",
-        source: "opencode-native-edit-review.content-digest",
-        error,
-        summary: "native-edit-base-unreadable",
-        redact: () => "native-edit-base-unreadable",
-      }),
-    );
-    return undefined;
-  }
-  return hash.digest("hex");
 }
