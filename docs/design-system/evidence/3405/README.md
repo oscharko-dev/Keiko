@@ -1434,3 +1434,10 @@ The message catalogs name the coding history the same way in every German text a
 texts of 1.8.0. No updater text or layout changed. All nine Chromium cases passed on Linux x64 with Node
 26.15.1, and the three records bind the new sources. The captures were not kept; the committed captures
 stay.
+
+## Count of a selection — 2026-12-23 (#4931)
+
+The message catalogs changed the text that counts the options of a selection, so that German no longer
+shows the English word. No updater text or layout changed. All nine Chromium cases passed on Linux x64
+with Node 26.13.1, and the three records bind the new sources. The captures were not kept; the
+committed captures stay.
