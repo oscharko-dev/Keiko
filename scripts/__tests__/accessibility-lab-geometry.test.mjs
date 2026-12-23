@@ -41,6 +41,10 @@ describe("accessibility lab element signatures", () => {
       '<div class="DhEEva_cmpOutline rail-btn is-active selected css-123456 a11y-lab-mark plain"></div>',
     );
     expect(stableClasses(element)).toEqual(["cmpOutline", "plain", "rail-btn"]);
+    const camel = html(
+      '<div class="DhEEva_cmpTab cmpSelected profileCurrent cmpActive tabIsOpen top-bar"></div>',
+    );
+    expect(stableClasses(camel)).toEqual(["cmpTab", "top-bar"]);
     expect(stableClasses(null)).toEqual([]);
   });
 
@@ -92,11 +96,18 @@ describe("accessibility lab element signatures", () => {
           <div role="treeitem"><span style="cursor: pointer">Expand</span></div>
         </div>
         <span style="cursor: pointer">Loose</span>
+        <span style="cursor: pointer">A long message text that is content and never a control name at all</span>
+        <div class="window" tabindex="0"><span style="cursor: pointer">In a window</span></div>
+        <div role="button" tabindex="-1" style="cursor: pointer">Out of order</div>
+        <button style="cursor: pointer"><span style="cursor: pointer">Inside a button</span></button>
       </div>`;
       const found = pointerOnly(document.getElementById("root"));
       expect(found.map((element) => [element.label, element.roving])).toEqual([
         ["Expand", true],
         ["Loose", false],
+        ["", false],
+        ["In a window", false],
+        ["Out of order", false],
       ]);
     } finally {
       Element.prototype.getBoundingClientRect = restore;
@@ -353,6 +364,7 @@ describe("accessibility lab negative control verdict", () => {
         "planted-order",
         "planted-ring",
         "planted-panel-ring",
+        "planted-late-ring",
         "planted-obscured",
         "modal",
         "planted-target-a",
@@ -374,7 +386,11 @@ describe("accessibility lab negative control verdict", () => {
     const wrongCriterion = all.map((entry) =>
       entry.measurement === "focus-visible" ? { ...entry, criterion: "2.4.11" } : entry,
     );
-    expect(evaluateControl(wrongCriterion).missed).toEqual(["invisible-focus", "unwalked-surface"]);
+    expect(evaluateControl(wrongCriterion).missed).toEqual([
+      "invisible-focus",
+      "autofocus-skips-start",
+      "unwalked-surface",
+    ]);
     const dirty = evaluateControl([...all, finding(PLANTED[2], "control-clean")]);
     expect(dirty.passed).toBe(false);
     expect(dirty.falseFindings).toEqual(["keyboard-reach:2.1.1"]);

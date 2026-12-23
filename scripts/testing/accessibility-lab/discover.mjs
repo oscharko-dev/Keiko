@@ -156,26 +156,35 @@ async function listCandidates(page, { menu = false } = {}) {
   );
   const candidates = [];
   for (let index = 0; index < count; index += 1) {
-    const element = page.locator(`[data-a11y-lab-cand="${String(index)}"]`);
-    const parsed = parseSnapshotLine(await element.ariaSnapshot().catch(() => ""));
-    if (parsed === undefined) continue;
-    const facts = await element.evaluate((node) => {
-      const describe = window.__a11yLab.describe(node);
-      const popup = node.getAttribute("aria-haspopup");
-      return {
-        hasPopup: popup !== null && popup !== "false",
-        expandedFalse: node.getAttribute("aria-expanded") === "false",
-        inPrimaryNav: node.closest("nav") !== null && node.closest(".window") === null,
-        selected: node.getAttribute("aria-selected") === "true",
-        signature: `${describe.role}:${describe.classes.join(".")}:${describe.anchor}`,
-        tabOrdinal: [
-          ...(node.closest('[role="tablist"]')?.querySelectorAll('[role="tab"]') ?? []),
-        ].indexOf(node),
-      };
-    });
-    candidates.push({ index, ...parsed, ...facts, inMenu: menu });
+    const candidate = await readCandidate(page, index, menu);
+    if (candidate !== undefined) candidates.push(candidate);
   }
   return withOpenerOrdinals(candidates);
+}
+
+/** One marked control: its role and name from the snapshot, and the facts discovery decides on. */
+async function readCandidate(page, index, menu) {
+  const element = page.locator(`[data-a11y-lab-cand="${String(index)}"]`);
+  // A control whose snapshot cannot be read is listed as skipped, never silently dropped.
+  const snapshot = await element.ariaSnapshot().catch(() => null);
+  if (snapshot === null) return { index, role: "", name: "", unreadable: true, signature: "" };
+  const parsed = parseSnapshotLine(snapshot);
+  if (parsed === undefined) return undefined;
+  const facts = await element.evaluate((node) => {
+    const describe = window.__a11yLab.describe(node);
+    const popup = node.getAttribute("aria-haspopup");
+    return {
+      hasPopup: popup !== null && popup !== "false",
+      expandedFalse: node.getAttribute("aria-expanded") === "false",
+      inPrimaryNav: node.closest("nav") !== null && node.closest(".window") === null,
+      selected: node.getAttribute("aria-selected") === "true",
+      signature: `${describe.role}:${describe.classes.join(".")}:${describe.anchor}`,
+      tabOrdinal: [
+        ...(node.closest('[role="tablist"]')?.querySelectorAll('[role="tab"]') ?? []),
+      ].indexOf(node),
+    };
+  });
+  return { index, ...parsed, ...facts, inMenu: menu };
 }
 
 /**
@@ -233,6 +242,9 @@ async function htmlState(page) {
 
 const PROBE_TIMEOUT_MS = 2_500;
 const UNPLACED = "its role and name do not find it again for replay";
+const UNREADABLE = "its accessible role and name could not be read";
+const UNREADABLE_NAME = "(unreadable control)";
+const SUBMENU = "opens a submenu; discovery follows one menu level";
 // A popup or an ellipsis promises a surface, so its probe waits as long as a replay does.
 const SLOW_PROBE_TIMEOUT_MS = 8_000;
 
@@ -284,7 +296,7 @@ async function probe(ctx, parent, step, timeoutMs = PROBE_TIMEOUT_MS) {
     await waitForStable(page);
     if (outcome === "menu") {
       const items = await listCandidates(page, { menu: true });
-      for (const item of items) item.nth = await nthOf(page, item, "page");
+      for (const item of items) if (!item.unreadable) item.nth = await nthOf(page, item, "page");
       return { outcome, items };
     }
     return { outcome, root: await describeRoot(page, outcome) };
@@ -337,6 +349,10 @@ function newSurface(parent, step, root, candidate) {
 async function expandMenu(ctx, parent, menuStep, items) {
   const viaMenu = { ...parent, path: [...parent.path, menuStep] };
   for (const item of items) {
+    if (item.unreadable) {
+      ctx.skipped.push({ parent: parent.key, control: UNREADABLE_NAME, reason: UNREADABLE });
+      continue;
+    }
     const verdict = classifyCandidate(item, parent.kind);
     if (verdict === undefined || verdict.skip !== undefined) continue;
     if (item.nth < 0) {
@@ -348,6 +364,9 @@ async function expandMenu(ctx, parent, menuStep, items) {
     const result = await probe(ctx, viaMenu, itemStep, timeoutMs);
     const skip = skipOf(parent, item.name, result, timeoutMs);
     if (skip !== undefined) ctx.skipped.push(skip);
+    if (result.outcome === "menu") {
+      ctx.skipped.push({ parent: parent.key, control: item.name, reason: SUBMENU });
+    }
     if (result.root !== undefined)
       ctx.add(newSurface(viaMenu, settledStep(itemStep, result.outcome), result.root, item));
   }
@@ -369,7 +388,9 @@ async function candidatesOf(ctx, parent) {
   const { context, page } = await openParent(ctx, parent);
   try {
     const candidates = await listCandidates(page);
-    for (const candidate of candidates) candidate.nth = await nthOf(page, candidate, "root");
+    for (const candidate of candidates) {
+      if (!candidate.unreadable) candidate.nth = await nthOf(page, candidate, "root");
+    }
     return candidates;
   } finally {
     await context.close();
@@ -416,6 +437,10 @@ async function expandParent(ctx, parent) {
     `accessibility-lab: discover ${ctx.options.lang} ${parent.key}: ${String(candidates.length)} controls, ${String(ctx.surfaces.size)} surfaces so far`,
   );
   for (const candidate of candidates) {
+    if (candidate.unreadable) {
+      ctx.skipped.push({ parent: parent.key, control: UNREADABLE_NAME, reason: UNREADABLE });
+      continue;
+    }
     const verdict = classifyCandidate(candidate, parent.kind);
     if (verdict === undefined) continue;
     if (verdict.skip !== undefined) {

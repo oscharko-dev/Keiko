@@ -193,7 +193,7 @@ export const MEASUREMENTS = Object.freeze({
     method:
       "A target under 24 by 24 CSS pixels whose 24 pixel circle intersects another target or another undersized target's circle; inline targets and unstyled native controls excepted.",
     limits:
-      "The equivalent and essential exceptions; a target nested inside another target is listed for review.",
+      "The equivalent and essential exceptions; a target nested inside another target is listed for review; only targets inside the viewport at 1280 by 1024 are measured, so the scrolled-off part of a long list is not.",
   },
   "reduced-motion": {
     title: "Motion despite reduced motion",

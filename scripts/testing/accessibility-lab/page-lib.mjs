@@ -62,14 +62,17 @@ const MEMBER_SELECTOR = [
 ]
   .map((item) => `[role="${item}"]`)
   .join(",");
+// A state word as its own dashed part ("is-active", "selected") or as a camelCase suffix
+// ("cmpSelected", "profileCurrent"): the same control in two states must keep one key.
 const STATE_CLASS =
-  /(?:^|[-_])(?:is|has)?(?:active|selected|focus|focused|hover|open|opened|current|checked|pressed|disabled|expanded|collapsed|visible|hidden|dragging|top)(?:$|[-_])/iu;
+  /(?:^|[-_])(?:is-?|has-?)?(?:active|selected|focus|focused|hover|open|opened|current|checked|pressed|disabled|expanded|collapsed|visible|hidden|dragging)(?:$|[-_])|[a-z0-9](?:Is|Has)?(?:Active|Selected|Focus|Focused|Hover|Open|Opened|Current|Checked|Pressed|Disabled|Expanded|Collapsed|Visible|Hidden|Dragging)$/u;
 const MODULE_CLASS = /^[A-Za-z0-9]{6}_([A-Za-z][\w-]*)$/u;
 const TWO_D_SELECTOR = ".monaco-editor, table, [role=grid], [role=treegrid], canvas";
 const MOTION_PROPERTY =
   /^(?:transform|translate|rotate|scale|top|left|right|bottom|inset.*|margin.*|offset.*|backgroundPosition|background-position)$/u;
 const KEYFRAME_META = ["offset", "computedOffset", "easing", "composite"];
 const SETTLE_LIMIT_MS = 2000;
+const POINTER_NAME_MAX = 40;
 const PAINTING_TAGS = [
   "img",
   "svg",
@@ -323,16 +326,25 @@ function pointerOnlyCandidate(element) {
   return !inFocusedComposite(element) && !isLabelForControl(element);
 }
 
+/**
+ * The name a pointer-only element shows in the report. A small one acts as a control, so a short
+ * text is its name as a button's would be; a large area (a drop zone, a backdrop) or a long text is
+ * content, which never leaves the page: only an author-given name is used then.
+ */
+function pointerOnlyName(element, large) {
+  const name = accessibleName(element);
+  return large || name.length > POINTER_NAME_MAX ? authoredName(element) : name;
+}
+
 /** Visible elements with a pointer cursor that the keyboard cannot reach (2.1.1). */
 export function pointerOnly(root) {
   const area = window.innerWidth * window.innerHeight;
   return [...root.querySelectorAll("*")].filter(pointerOnlyCandidate).map((element) => {
     const rect = element.getBoundingClientRect();
     const large = rect.width * rect.height > area * 0.25;
-    // A pointer-only element acts as a control, so its text is its name, as a button's would be.
     return {
       ...describe(element),
-      label: accessibleName(element).slice(0, 120),
+      label: pointerOnlyName(element, large).slice(0, 120),
       uncertain: large,
       roving: !large && inRovingComposite(element),
     };
@@ -544,7 +556,6 @@ function drawnScale(root) {
   return width > 0 ? root.getBoundingClientRect().width / width : 1;
 }
 
-/** Controls of the surface at the current viewport, and which of them cannot be brought into view. */
 /** Every scrolled or scrollable box and the page, so a measurement can put them back. */
 function scrollPositions() {
   const boxes = [...document.querySelectorAll("*")].filter(
@@ -656,10 +667,12 @@ function focusFirst(rootSelector) {
   return document.activeElement === first;
 }
 
+/** Takes focus away; answers whether it stayed away (a focus handler may put it straight back). */
 function blurActive() {
   const active = document.activeElement;
   if (active !== null && active !== document.body && typeof active.blur === "function")
     active.blur();
+  return document.activeElement !== active;
 }
 
 function focusStop(stop) {
@@ -743,6 +756,7 @@ const EXPORTED = {
 };
 
 const HELPERS = [
+  pointerOnlyName,
   tabReachable,
   scrollPositions,
   layoutFacts,
@@ -810,6 +824,7 @@ function constantsPrelude() {
     `const INTERACTIVE_SELECTOR = ${JSON.stringify(INTERACTIVE_SELECTOR)};`,
     `const NAME_FROM_CONTENT = ${JSON.stringify(NAME_FROM_CONTENT)};`,
     `const SETTLE_LIMIT_MS = ${String(SETTLE_LIMIT_MS)};`,
+    `const POINTER_NAME_MAX = ${String(POINTER_NAME_MAX)};`,
     `const PAINTING_TAGS = ${JSON.stringify(PAINTING_TAGS)};`,
     `const NATIVE_TYPES = ${JSON.stringify(NATIVE_TYPES)};`,
   ].join("\n");

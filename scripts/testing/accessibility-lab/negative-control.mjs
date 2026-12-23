@@ -56,6 +56,12 @@ export const PLANTED = Object.freeze([
     match: hasClass("planted-ring"),
   },
   {
+    id: "autofocus-skips-start",
+    measurement: "focus-visible",
+    criterion: "2.4.7",
+    match: hasClass("planted-late-ring"),
+  },
+  {
     id: "unwalked-surface",
     measurement: "focus-visible",
     criterion: "2.4.7",
@@ -145,45 +151,35 @@ export function evaluateControl(observations) {
 }
 
 /** The two control pages as surfaces: the page itself, and its dialog for the focus-return check. */
+/** A dialog of a control page, opened by the button with the given name. */
+function controlDialog(base, page, suffix, opener) {
+  return {
+    ...base,
+    key: `control-${page}>${suffix}`,
+    kind: "dialog",
+    name: `Control ${suffix} (${page})`,
+    depth: 1,
+    path: [
+      { action: "click", opens: "surface", scope: "root", role: "button", name: opener, nth: 0 },
+    ],
+  };
+}
+
 export function controlSurfaces() {
   const out = [];
   for (const [name, file] of Object.entries(CONTROL_PAGES)) {
     const base = { kind: "shell", path: [], file, emptyState: false, windowType: null, depth: 0 };
     out.push({ ...base, key: `control-${name}`, name: `Control page (${name})` });
-    out.push({
-      ...base,
-      key: `control-${name}>panel`,
-      kind: "dialog",
-      name: `Control panel (${name})`,
-      depth: 1,
-      path: [
-        {
-          action: "click",
-          opens: "surface",
-          scope: "root",
-          role: "button",
-          name: "Open panel",
-          nth: 0,
-        },
-      ],
-    });
-    out.push({
-      ...base,
-      key: `control-${name}>dialog`,
-      kind: "dialog",
-      name: `Control dialog (${name})`,
-      depth: 1,
-      path: [
-        {
-          action: "click",
-          opens: "surface",
-          scope: "root",
-          role: "button",
-          name: name === "planted" ? "Open broken dialog" : "Open dialog",
-          nth: 0,
-        },
-      ],
-    });
+    out.push(controlDialog(base, name, "panel", "Open panel"));
+    if (name === "planted") out.push(controlDialog(base, name, "late-panel", "Open late panel"));
+    out.push(
+      controlDialog(
+        base,
+        name,
+        "dialog",
+        name === "planted" ? "Open broken dialog" : "Open dialog",
+      ),
+    );
   }
   return out;
 }

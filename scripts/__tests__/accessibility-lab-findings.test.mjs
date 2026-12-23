@@ -210,6 +210,8 @@ describe("accessibility lab report text", () => {
     expect(safeText("  a \n b  ")).toBe("a b");
     expect(safeText(undefined)).toBe("");
     expect(safeText("x".repeat(200))).toHaveLength(80);
+    expect(safeText("x".repeat(300), [], 240)).toHaveLength(240);
+    expect(safeText("x".repeat(200), [], 240)).toHaveLength(200);
   });
 
   it("cuts a path with spaces up to a quote, bracket or dash, and leaves URLs alone", () => {

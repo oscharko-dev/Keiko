@@ -26,6 +26,7 @@ import {
 import { requestVerdict, sameSurface } from "../testing/accessibility-lab/surface.mjs";
 import { privatePaths } from "../testing/accessibility-lab/lab-env.mjs";
 import { targetElement } from "../testing/accessibility-lab/measure-axe.mjs";
+import { visibilityVerdict } from "../testing/accessibility-lab/measure-keyboard.mjs";
 import {
   missingBuild,
   parseArgs,
@@ -168,6 +169,19 @@ describe("accessibility lab focus return targets", () => {
     expect(returnsFocus({ kind: "dialog", path: [] })).toBe(false);
     expect(returnsFocus({ kind: "window", path: [step] })).toBe(false);
     expect(returnsFocus({ kind: "view", path: [step, step] })).toBe(false);
+  });
+});
+
+describe("accessibility lab focus visibility verdict", () => {
+  it("finds identical pixels, reviews caret-only fields and focus that came back", () => {
+    expect(visibilityVerdict(true, "button")).toBeUndefined();
+    expect(visibilityVerdict(undefined, "button")).toBeUndefined();
+    expect(visibilityVerdict(false, "button")).toMatchObject({ outcome: "finding" });
+    expect(visibilityVerdict(false, "textbox")).toMatchObject({ outcome: "review" });
+    expect(visibilityVerdict("kept", "button")).toMatchObject({
+      outcome: "review",
+      detail: expect.stringMatching(/came straight back/u),
+    });
   });
 });
 

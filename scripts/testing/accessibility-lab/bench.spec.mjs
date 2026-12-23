@@ -47,6 +47,10 @@ function redacted(raw, paths) {
       reason: text(entry.reason),
     })),
     errors: raw.errors.map((entry) => ({ ...entry, message: text(entry.message) })),
+    blocked: {
+      ...raw.blocked,
+      destructive: raw.blocked.destructive.map((entry) => ({ ...entry, path: text(entry.path) })),
+    },
   };
 }
 

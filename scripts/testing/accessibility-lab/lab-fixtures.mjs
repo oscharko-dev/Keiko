@@ -3,7 +3,7 @@
 // an answered turn from the local model mock. The project, the model activation and the chat go
 // through the HTTP API the interface uses; the turn is sent through the chat window itself.
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { URLSearchParams } from "node:url";
 import { CHAT_MODEL_ID } from "./lab-env.mjs";
@@ -13,9 +13,21 @@ const FIXTURE_PROJECT_NAME = "Lab project";
 const FIXTURE_CHAT_TITLE = "Lab chat";
 const MUTATION_HEADERS = { "X-Keiko-CSRF": "1" };
 
-/** The fixture file the delete confirmation is opened on; it must still exist after the run. */
+// The uncommitted change the Git surfaces show; a discard or revert would put the committed text back.
+const CHANGED_APP_SOURCE = "export const fixtureValue = 2;\n";
+
+/**
+ * The fixture after the run: the file the delete confirmation is opened on still exists and the
+ * uncommitted change is still there, so no delete, discard or revert went through.
+ */
 export function fixtureIntact(fixtureDir) {
-  return existsSync(join(fixtureDir, "project", "README.md"));
+  const root = join(fixtureDir, "project");
+  const changed = join(root, "src", "app.ts");
+  return (
+    existsSync(join(root, "README.md")) &&
+    existsSync(changed) &&
+    readFileSync(changed, "utf8") === CHANGED_APP_SOURCE
+  );
 }
 
 /** The environment without GIT_* variables, so no outer GIT_DIR or GIT_WORK_TREE redirects git. */
@@ -60,7 +72,7 @@ function createProjectFixture(fixtureDir) {
   git(["init", "--initial-branch=main"]);
   git(["add", "."]);
   git(["commit", "-m", "chore: accessibility lab fixture"]);
-  writeFileSync(join(root, "src", "app.ts"), "export const fixtureValue = 2;\n", "utf8");
+  writeFileSync(join(root, "src", "app.ts"), CHANGED_APP_SOURCE, "utf8");
   return root;
 }
 

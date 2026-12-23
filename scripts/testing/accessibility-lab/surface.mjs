@@ -281,9 +281,8 @@ export async function openShell(
 }
 
 /**
- * Opens a surface: a fresh shell, then every step of its path. `keyboardLast` opens the surface with
- * the keyboard. `stopBeforeLast` leaves the page one step short, for a caller that drives the
- * last step itself. Throws ReplayError when a step does not bring up what it brought up during
+ * Opens a surface: a fresh shell, then every step of its path. `stopBeforeLast` leaves the page one
+ * step short, for a caller that drives the last step itself. Throws ReplayError when a step does not bring up what it brought up during
  * discovery.
  */
 export async function openSurface(browser, lab, surface, options) {
@@ -297,8 +296,7 @@ export async function openSurface(browser, lab, surface, options) {
 async function replaySteps(page, surface, options) {
   const steps = options.stopBeforeLast ? surface.path.slice(0, -1) : surface.path;
   for (const [index, step] of steps.entries()) {
-    const keyboard = options.keyboardLast === true && index === surface.path.length - 1;
-    const outcome = await performStep(page, step, { keyboard });
+    const outcome = await performStep(page, step);
     if (outcome === undefined) {
       throw new ReplayError(`step ${String(index + 1)} of ${surface.key} did not open its surface`);
     }
@@ -344,11 +342,6 @@ async function currentRoot(page) {
 }
 
 /**
- * A replayed path must bring up the surface discovery recorded: a dialog where a dialog was, a
- * window (or a view in it) of the same type. Anything else is a bench error, never a measurement
- * of the wrong surface.
- */
-/**
  * Whether the replayed root is the surface discovery recorded. Pure, unit tested. A dialog must
  * carry one of the stable classes discovery saw, so an error dialog is not measured in its place.
  */
@@ -367,6 +360,10 @@ export function sameSurface(root, surface) {
   );
 }
 
+/**
+ * A replayed path must bring up the surface discovery recorded. Anything else is a bench error,
+ * never a measurement of the wrong surface.
+ */
 async function verifyReplayed(page, surface) {
   if (!["window", "dialog", "view"].includes(surface.kind)) return;
   const root = await currentRoot(page);

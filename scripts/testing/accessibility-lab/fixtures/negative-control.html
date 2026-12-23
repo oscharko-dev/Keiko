@@ -105,7 +105,9 @@
         z-index: 15;
       }
       .planted-panel-ring:focus,
-      .planted-panel-ring:focus-visible {
+      .planted-panel-ring:focus-visible,
+      .planted-late-ring:focus,
+      .planted-late-ring:focus-visible {
         outline: none;
         box-shadow: none;
       }
@@ -146,6 +148,7 @@
       <button type="button" class="planted-ring">No focus indicator</button>
       <button type="button" class="planted-opener">Open broken dialog</button>
       <p><button type="button" class="planted-panel-opener">Open panel</button></p>
+      <p><button type="button" class="planted-late-opener">Open late panel</button></p>
       <div>
         <button type="button" class="tiny planted-target-a" aria-label="Tiny one"></button
         ><button type="button" class="tiny planted-target-b" aria-label="Tiny two"></button>
@@ -179,6 +182,18 @@
         panel.innerHTML =
           '<p>Panel</p><button type="button" class="planted-panel-ring">Panel action</button>';
         document.body.append(panel);
+      });
+      // A non-modal panel that focuses its last control: only a walk that starts at the panel's
+      // start sees that its first control shows no focus.
+      document.querySelector(".planted-late-opener").addEventListener("click", () => {
+        const panel = document.createElement("div");
+        panel.className = "panel";
+        panel.setAttribute("role", "dialog");
+        panel.setAttribute("aria-label", "Late panel");
+        panel.innerHTML =
+          '<p>Late panel</p><button type="button" class="planted-late-ring">First action</button> <button type="button">Last action</button>';
+        document.body.append(panel);
+        panel.querySelectorAll("button")[1].focus();
       });
       document.querySelector(".planted-opener").addEventListener("click", () => {
         const modal = document.createElement("div");

@@ -25,13 +25,14 @@ async function shot(page, clip) {
 
 /**
  * Compares the focus stop's padded box focused and not focused. Answers true when the pixels differ,
- * false when they are identical, undefined when the stop is outside the viewport.
+ * false when they are identical, "kept" when focus came straight back after the blur (no unfocused
+ * picture exists), undefined when the stop is outside the viewport.
  */
 async function indicatorVisible(page, info) {
   const clip = clipBox(info.clip, page.viewportSize());
   if (clip === undefined) return undefined;
   const focused = await shot(page, clip);
-  await page.evaluate(() => window.__a11yLab.blurActive());
+  if (!(await page.evaluate(() => window.__a11yLab.blurActive()))) return "kept";
   const blurred = await shot(page, clip);
   await page.evaluate((stop) => window.__a11yLab.focusStop(stop), info.stop);
   return !focused.equals(blurred);
@@ -41,19 +42,22 @@ async function focusInfo(page) {
   return page.evaluate((selector) => window.__a11yLab.focusInfo(selector), ROOT_SELECTOR);
 }
 
-/** Puts focus at the start of the surface: its first control, or the root when it takes focus. */
+/**
+ * Puts focus at the start of the surface, wherever the app placed it: on the root when the root takes
+ * focus (Tab then enters its first control), else on its first control. Answers whether focus now
+ * sits on that first control, so the walk measures it as its first stop.
+ */
 async function focusStart(page) {
-  await page.evaluate((selector) => {
+  return page.evaluate((selector) => {
     const root = document.querySelector(selector);
-    if (
-      root === null ||
-      (document.activeElement !== null &&
-        root.contains(document.activeElement) &&
-        root !== document.body)
-    )
-      return;
-    if (root.matches("[tabindex]")) root.focus({ preventScroll: true });
-    else document.activeElement?.blur?.();
+    if (root === null) return false;
+    if (root !== document.body && root.matches("[tabindex]")) {
+      root.focus({ preventScroll: true });
+      return false;
+    }
+    if (window.__a11yLab.focusFirst(selector)) return true;
+    document.activeElement?.blur?.();
+    return false;
   }, ROOT_SELECTOR);
 }
 
@@ -108,24 +112,32 @@ async function checkStop(ctx, info, { visible }) {
     });
   }
   if (!visible || info.obscured === "covered" || info.obscured === "hidden") return;
-  const shown = await indicatorVisible(ctx.page, info);
-  if (shown === false && TEXT_ENTRY_ROLES.has(info.element.role)) {
+  const verdict = visibilityVerdict(await indicatorVisible(ctx.page, info), info.element.role);
+  if (verdict !== undefined) {
     await ctx.record({
       measurement: "focus-visible",
       criterion: "2.4.7",
-      outcome: "review",
       element: info.element,
-      detail: "Only the text caret shows focus in this field; is that enough?",
-    });
-  } else if (shown === false) {
-    await ctx.record({
-      measurement: "focus-visible",
-      criterion: "2.4.7",
-      outcome: "finding",
-      element: info.element,
-      detail: "Focused and unfocused pixels of the control are identical.",
+      ...verdict,
     });
   }
+}
+
+/** The outcome of the pixel comparison: a finding only when the unfocused picture is identical. */
+export function visibilityVerdict(shown, role) {
+  if (shown === "kept") {
+    return {
+      outcome: "review",
+      detail: "Focus came straight back when the bench took it away; check the indicator by hand.",
+    };
+  }
+  if (shown !== false) return undefined;
+  return TEXT_ENTRY_ROLES.has(role)
+    ? {
+        outcome: "review",
+        detail: "Only the text caret shows focus in this field; is that enough?",
+      }
+    : { outcome: "finding", detail: "Focused and unfocused pixels of the control are identical." };
 }
 
 /**
@@ -237,18 +249,11 @@ async function judgeWalkEnd(ctx, walk) {
 export async function measureWalk(ctx, { visible = true, reverse = true } = {}) {
   await installPageLibrary(ctx.page);
   await ctx.page.mouse.move(1, 1);
-  await focusStart(ctx.page);
-  let walk = await forwardWalk(ctx, { visible });
+  // The walk starts at the surface's start even when the app focused a later control (a composer,
+  // a middle field) or nothing in it (a panel, a notice), so none of its controls goes unmeasured.
+  const first = (await focusStart(ctx.page)) ? await focusInfo(ctx.page) : undefined;
+  const walk = await forwardWalk(ctx, { visible }, first);
   if (await closedAtOnce(ctx, walk)) return { stops: 0, end: "closed" };
-  // A surface that does not take focus when it opens (a panel, a notice) loses the first Tab to
-  // the page: the walk then starts again at its first control, so none of it goes unmeasured.
-  const startable = walk.stops.length === 0 && walk.end === "left";
-  if (
-    startable &&
-    (await ctx.page.evaluate((selector) => window.__a11yLab.focusFirst(selector), ROOT_SELECTOR))
-  ) {
-    walk = await forwardWalk(ctx, { visible }, await focusInfo(ctx.page));
-  }
   await judgeWalkEnd(ctx, walk);
   if (reverse && walk.end === "left") await judgeReverse(ctx, walk.stops);
   return { stops: walk.stops.length, end: walk.end };

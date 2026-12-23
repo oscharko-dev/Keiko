@@ -16,7 +16,7 @@ const POSIX_PATH = new RegExp(
 );
 
 /** Text from the page that goes into a report: one line, bounded, never a local path. */
-export function safeText(value, paths = []) {
+export function safeText(value, paths = [], max = MAX_LABEL_CHARS) {
   if (typeof value !== "string") return "";
   let text = value.replaceAll(/\s+/gu, " ").trim();
   for (const path of paths) {
@@ -29,7 +29,7 @@ export function safeText(value, paths = []) {
   // spaces included, up to a quote, a bracket, a dash separator or the end; a URL scheme stays.
   text = text.replaceAll(DRIVE_PATH, "<path>");
   text = text.replaceAll(POSIX_PATH, "<path>");
-  return text.length > MAX_LABEL_CHARS ? `${text.slice(0, MAX_LABEL_CHARS - 1)}…` : text;
+  return text.length > max ? `${text.slice(0, max - 1)}…` : text;
 }
 
 /** The language-neutral part of an element description: role, tag and stable classes. */

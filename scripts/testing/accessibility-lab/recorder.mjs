@@ -7,6 +7,8 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { findingKey, safeText } from "./findings.mjs";
 
+const MAX_DETAIL_CHARS = 240;
+
 const OUTLINE_ID = "a11y-lab-outline";
 
 /** The language-neutral part of an element description that the finding key is built from. */
@@ -72,7 +74,7 @@ export class Recorder {
       outcome: observation.outcome,
       signature: signatureOfElement(observation.element),
       label: safeText(observation.element.label ?? "", this.privatePaths),
-      detail: safeText(observation.detail ?? "", this.privatePaths).slice(0, 240),
+      detail: safeText(observation.detail ?? "", this.privatePaths, MAX_DETAIL_CHARS),
       surface,
       condition,
     };
@@ -83,15 +85,22 @@ export class Recorder {
       page !== undefined &&
       observation.element.rect !== undefined
     ) {
-      this.shots.set(key, await this.screenshot(page, key, observation.element.rect));
+      const shot = await this.screenshot(page, key, observation.element.rect);
+      // A failed screenshot is named on the observation and tried again at the next place.
+      if (shot.error === undefined) this.shots.set(key, shot);
+      else entry.screenshotError = safeText(shot.error, this.privatePaths);
     }
     if (this.shots.has(key)) entry.screenshot = this.shots.get(key);
     this.observations.push(entry);
   }
 
   async screenshot(page, key, rect) {
-    const image = await outlinedScreenshot(page, rect).catch(() => undefined);
-    if (image === undefined) return undefined;
+    let image;
+    try {
+      image = await outlinedScreenshot(page, rect);
+    } catch (error) {
+      return { error: error instanceof Error ? error.message.split("\n")[0] : String(error) };
+    }
     const dir = join(this.outDir, "screenshots");
     mkdirSync(dir, { recursive: true });
     const file = `${key}.png`;

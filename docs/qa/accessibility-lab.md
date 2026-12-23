@@ -46,7 +46,7 @@ exits 0 or 1 like a full one, but its report says "Partial run": it measures a s
 
 ## What it does
 
-1. **Negative control first.** Two local pages, `fixtures/negative-control.html` with 14 planted
+1. **Negative control first.** Two local pages, `fixtures/negative-control.html` with 17 planted
    defects and its clean twin `fixtures/clean.html`, go through the very same measurements. Each
    planted defect must be found, the clean page must have none. Otherwise the Keiko measurement is
    skipped and the run exits 2.
@@ -71,7 +71,7 @@ exits 0 or 1 like a full one, but its report says "Partial run": it measures a s
    `…/trash`, `…/forget` or `…/revoke` path). The native file picker is reported as unsupported,
    so no operating-system window opens on the desktop; Keiko then shows its manual path fields, and
    the bench measures those. The report lists what the guard stopped; a stopped delete or picker
-   request, or a fixture file missing after the run, makes it exit 2.
+   request, or a fixture file missing or its uncommitted change gone after the run, makes it exit 2.
 
 4. **Coverage minimum.** The surfaces found are compared with `A11Y_SURFACES`, the axe smoke contract.
    A contract surface discovery did not reach makes the run exit 2. The startup update notice cannot
@@ -162,6 +162,10 @@ the finding keys of two runs and exits 2 when they differ; review items and plac
 - A control lost at 200 or 400 % counts only when it was reachable at 100 %: a skip link parked off
   screen is no zoom defect. A control that exists only at a zoom level is not checked for loss.
 - The bench measures chromium only.
+- Target size is measured for targets inside the 1280 × 1024 viewport; the scrolled-off part of a
+  long list is not measured.
+- The Tab walk starts at the surface's first control (or on the surface when it takes focus), not
+  where the app put focus, so a surface that focuses a later control is still walked whole.
 - Screenshots show the page as drawn, including the throwaway fixture folder's path where Keiko
   displays it; the JSON and Markdown report redact paths, the images cannot. Look at an image before
   you share it.
