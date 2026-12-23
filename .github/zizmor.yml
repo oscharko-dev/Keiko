@@ -39,8 +39,8 @@ rules:
       - ci.yml:1066
       - ci.yml:1154
       # coverage-sonar: npm download cache (the one job that saves it), Sonar Scanner CLI archive
-      - ci.yml:1360
-      - ci.yml:1565
+      - ci.yml:1359
+      - ci.yml:1564
   dangerous-triggers:
     ignore:
       # ADR-0161: the infrastructure-signature observer must see runs that have already completed, and
@@ -66,15 +66,6 @@ rules:
       # tag, or re-runs once a first publish attempt whose failed jobs never executed a step (ADR-0161
       # classifier, #4804); that run's authorize job refuses every commit no allowlisted owner requested.
       - release-advance.yml:20
-      # #4812: sonar-dev-analysis.yml must see that CI completed for a `dev` push, and `workflow_run`
-      # is the only trigger GitHub offers for that. It is not the classic misuse: it checks out
-      # `github.sha`, the default-branch commit its own definition came from, and its job runs only
-      # when the triggering run is a green same-repository `dev` push or dispatch whose head IS that
-      # commit, so it never executes code the triggering run brought. It holds no write grant
-      # (`actions: read`, `contents: read`). From the triggering run it reads only the run id and
-      # the merged LCOV coverage, which the scanner parses as data. Its one secret, SONAR_TOKEN,
-      # reaches only the pinned, digest-verified scanner and the quality-gate reader.
-      - sonar-dev-analysis.yml:17
       # #4858: process-control.yml must see that the checks of a merge into `dev` have finished, and
       # `workflow_run` is the only trigger GitHub offers for that. It is not the classic misuse: it
       # checks out `dev` explicitly (never the triggering run's head), reads of the triggering run

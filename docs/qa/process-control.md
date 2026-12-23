@@ -179,6 +179,8 @@ A control that stops working must not look like a calm process:
   runner counts as missing, and re-running an old night does not make it fresh. A run by hand counts
   only if it did the watched work: `e2e-extended.yml` can also be started for another proof alone. For
   `codeql.yml` a run after a merge is as good as the weekly one.
+- **A watched signal is red.** The nightly Sonar analysis of `dev` gates nothing and nobody waits for
+  it, so its red run raises an alarm that closes with the next green one.
 - **The measurement fails.** Exit 0 means no stopping alarm, exit 3 a stopping alarm, anything else not
   measured. A program that crashes ends with 1, so that is never a verdict. A separate shell step posts
   the alarm and says on the board that everything below is older, because the program itself or the

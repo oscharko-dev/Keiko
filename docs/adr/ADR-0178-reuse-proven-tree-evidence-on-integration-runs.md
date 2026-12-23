@@ -7,7 +7,8 @@ the SonarCloud analysis run on every push to `dev` even for a proven tree — se
 Amended 2026-12-17 (owner order, #4796): on a proven `dev` tree the analysis merges the proving
 pull-request run's coverage instead of re-running the coverage suites, while that coverage is still
 downloadable — see the second D1 amendment. Since 2026-12-19 (#4812, ADR-0131) the analysis itself
-runs after CI in `sonar-dev-analysis.yml`; `coverage-sonar` on `dev` only merges its coverage.
+runs in `sonar-dev-analysis.yml`; `coverage-sonar` on `dev` only merges its coverage. Since
+2026-12-23 (#4947) it runs once a night, not after every merge (ADR-0131 amendment 2026-12-23).
 Amended 2026-11-21 (owner order to stop paying for runs that cannot tell anything, PR #4513) and
 2026-12-22 (#4931): an edit of a pull request's title or description starts no CI run — see D6.
 Amended 2026-12-23 (owner order, #4947): on `dev` the unit of reuse is one job or matrix leg — see D9.
@@ -321,7 +322,8 @@ would run again, an unproven one would not, or a new job runs on `dev` without t
 ## Consequences
 
 - An integration run of an already-proven tree completes in about two minutes for the reused gates
-  instead of 48; on `dev` the SonarCloud analysis still runs (amendment of 2026-09-25), over the
+  instead of 48; on `dev` the coverage is still merged for the nightly SonarCloud analysis
+  (amendment of 2026-09-25, ADR-0131 amendment 2026-12-23), over the
   proving run's coverage while it is downloadable and over freshly run suites or shards for the rest
   (amendment of 2026-12-17), and the reused gates cannot be turned red by infrastructure
   flake against code that is already proven.
@@ -330,10 +332,9 @@ would run again, an unproven one would not, or a new job runs on `dev` without t
   actually judge.
 - The packaging job's attestations are not re-emitted for an identical tree; they remain reachable
   on demand via `workflow_dispatch`, which never reuses evidence. SonarCloud's `dev` branch analysis
-  IS re-emitted on every push to `dev` (amendment of 2026-09-25), because an analysis filed under a
+  IS re-emitted once a night (ADR-0131 amendment 2026-12-23), because an analysis filed under a
   pull request does not advance the branch. The `dev` Banking Grade verification runs with that
-  analysis on every push to `dev` (ADR-0131, amended 2026-11-21). Since 2026-12-19 both run in
-  `sonar-dev-analysis.yml` after the CI run completed, as a signal that gates no release (ADR-0131
-  amendment 2026-12-19, #4812).
+  analysis (ADR-0131, amended 2026-11-21). Since 2026-12-19 both run in `sonar-dev-analysis.yml`, as a
+  signal that gates no release (ADR-0131 amendment 2026-12-19, #4812).
 - `scripts/__tests__/verified-tree-evidence-reuse.test.mjs` pins both halves: that every job in D1
   carries the guard and can resolve it, and that the aggregate's fail-closed verdicts in D4 hold.

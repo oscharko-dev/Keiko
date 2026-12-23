@@ -504,60 +504,44 @@ describe("dev quality workflows", () => {
     );
   });
 
-  it("keeps the reviewed dev analysis trigger anchored when CI cache lines move", () => {
-    const config = parse(readFileSync(resolve(root, ".github/zizmor.yml"), "utf8"));
-    const line = sonarDev.split(/\r?\n/u).findIndex((text) => text.trimEnd() === "on:") + 1;
-    expect(config.rules["dangerous-triggers"].ignore).toContain(`sonar-dev-analysis.yml:${line}`);
-  });
-
-  // #4812 (owner decision 2026-12-17): the whole-project analysis of dev is a signal, not a release
-  // gate. It runs after a green CI run of a dev push or dispatch, on the head that run proved and
-  // the coverage it merged, so neither the `ci` aggregate nor release-advance waits for it.
-  it("analyzes dev after the CI run completed, on the head that run proved", () => {
+  // #4812 (owner decision 2026-12-17) and #4947: the whole-project analysis of dev is a signal, not
+  // a gate. It runs once a night, never after a merge, so no merge and no release waits for it.
+  it("analyzes dev once a night, never after a merge", () => {
     expect(sonarDevWorkflow.on).toEqual({
-      workflow_run: { workflows: ["CI"], types: ["completed"] },
+      schedule: [{ cron: expect.stringMatching(/^\d+ \d+ \* \* \*$/u) }],
+      workflow_dispatch: null,
     });
     expect(sonarDevWorkflow.permissions).toEqual({});
     const job = sonarDevWorkflow.jobs.analyze;
     const gate = sonarDevWorkflow.jobs.coverage;
-    // docs/qa/hotfix-lane.md: the dev push of a hotfix merge measured no coverage; the analysis
-    // waits for the next dev push instead of failing on a missing artifact.
     expect(job.needs).toBe("coverage");
     expect(gate.permissions).toEqual({ actions: "read" });
-    expect(gate.steps[0].run).toContain('.conclusion == "skipped"');
-    const devGuard = [
-      "github.event.workflow_run.conclusion == 'success'",
-      "(github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch')",
-      "github.event.workflow_run.head_branch == 'dev'",
-      "github.event.workflow_run.head_repository.full_name == github.repository",
-      "github.event.workflow_run.head_sha == github.sha",
-    ];
-    expect(gate.if.trim().split(/\s*&&\s*/u)).toEqual(devGuard);
+    expect(gate.if).toBe("github.ref == 'refs/heads/dev'");
     // The job holding the Sonar token repeats the guard itself, never only through `needs`.
-    expect(job.if.trim().split(/\s*&&\s*/u)).toEqual([
-      "needs.coverage.outputs.present == 'true'",
-      ...devGuard,
-    ]);
+    expect(job.if).toBe("needs.coverage.outputs.run-id != '' && github.ref == 'refs/heads/dev'");
     expect(job.permissions).toEqual({ actions: "read", contents: "read" });
-    // A skipped pull-request completion, or an older dev completion that the job condition would
-    // skip, must never displace the pending analysis of the current dev head.
-    expect(sonarDevWorkflow.concurrency.group).toContain(
-      "github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'dev' && (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch') && github.event.workflow_run.head_sha == github.sha && 'sonar-dev-analysis'",
-    );
-    expect(sonarDevWorkflow.concurrency.group).toContain("sonar-dev-analysis-ignored-{0}");
-    expect(sonarDevWorkflow.concurrency["cancel-in-progress"]).toBe(false);
+    expect(sonarDevWorkflow.concurrency).toEqual({
+      group: "sonar-dev-analysis",
+      "cancel-in-progress": false,
+    });
+    const find = gate.steps[0].run;
+    // Only this repository's green dev runs of ci.yml lend their coverage and their commit.
+    expect(find).toContain('.workflow_run.head_branch == "dev"');
+    expect(find).toContain(".workflow_run.head_repository_id");
+    expect(find).toContain('".github/workflows/ci.yml push success"');
+    expect(find).toContain('".github/workflows/ci.yml workflow_dispatch success"');
     const steps = job.steps;
     const checkout = steps.find((step) => step.uses?.startsWith("actions/checkout@"));
-    // Never the triggering run's head: the job condition proves the two are the same commit.
+    // The commit of the run that measured the coverage, so both describe one tree.
     expect(checkout.with).toEqual({
       "fetch-depth": 0,
       "persist-credentials": false,
-      ref: "${{ github.sha }}",
+      ref: "${{ needs.coverage.outputs.sha }}",
     });
-    expect(sonarDev).not.toContain("workflow_run.head_sha }}");
+    expect(sonarDev).not.toContain("github.event.workflow_run");
     const stepNamed = (name) => steps.find((step) => step.name === name);
     expect(stepNamed("Download the coverage the CI run merged").with).toMatchObject({
-      "run-id": "${{ github.event.workflow_run.id }}",
+      "run-id": "${{ needs.coverage.outputs.run-id }}",
       name: "sonar-dev-coverage",
     });
     const order = (name) => steps.findIndex((step) => step.name === name);
@@ -574,7 +558,10 @@ describe("dev quality workflows", () => {
     expect(stepNamed("Verify SonarCloud Banking Grade dev evidence")).toEqual({
       name: "Verify SonarCloud Banking Grade dev evidence",
       if: "${{ always() && steps.sonar-scan.outcome != 'skipped' }}",
-      env: { SONAR_HEAD_SHA: "${{ github.sha }}", SONAR_TOKEN: "${{ secrets.SONAR_TOKEN }}" },
+      env: {
+        SONAR_HEAD_SHA: "${{ needs.coverage.outputs.sha }}",
+        SONAR_TOKEN: "${{ secrets.SONAR_TOKEN }}",
+      },
       run: "node scripts/check-sonar-main-quality-gate.mjs",
     });
     // Amendment 2026-12-05: the pull-request evidence is read after the scan that produced it.
@@ -851,7 +838,7 @@ describe("dev quality workflows", () => {
     expect(ci).toContain("SONAR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}");
     // The dev analysis names the commit it checked out, which the job condition binds to the head
     // the CI run proved.
-    expect(sonarDev).toContain("SONAR_HEAD_SHA: ${{ github.sha }}");
+    expect(sonarDev).toContain("SONAR_HEAD_SHA: ${{ needs.coverage.outputs.sha }}");
     expect(sonarDev).toContain("--require-full-analysis");
   });
 

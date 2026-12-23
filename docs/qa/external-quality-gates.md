@@ -92,9 +92,9 @@ cross-repository context, and post-merge features remain disabled.
 ### SonarCloud and Socket
 
 SonarCloud is no longer required (ADR-0131 amendment 2026-11-21). Its full analysis and the
-exact-SHA validator `scripts/check-sonar-main-quality-gate.mjs` run in `sonar-dev-analysis.yml` after
-every green CI run of a `dev` push or dispatch, as a signal that gates no release (ADR-0131 amendment
-2026-12-19); pull requests are held by `check:sonar-rules` and by the SonarCloud analysis of
+exact-SHA validator `scripts/check-sonar-main-quality-gate.mjs` run in `sonar-dev-analysis.yml` once
+a night on the newest green `dev` run, as a signal that gates no release (ADR-0131 amendment
+2026-12-23); pull requests are held by `check:sonar-rules` and by the SonarCloud analysis of
 their changed files with `scripts/check-sonar-pr-quality-gate.mjs` inside `ci` (ADR-0131 amendment
 2026-12-05), supplemented by the local `gates:sonar` scan. Socket retains its two independently App-bound required contexts. Their current plan and
 producer identities are checked during branch-protection audits; repository secrets, endpoints, and

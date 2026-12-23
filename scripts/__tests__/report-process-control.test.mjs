@@ -606,6 +606,19 @@ describe("red and unstable runs", () => {
       expect((await measure(world, [])).keys).toEqual([]);
     });
 
+    // Nobody waits for the nightly Sonar scan, so a red one must reach the board (#4947).
+    it("alarms a red run of a watched signal and clears with the next green one", async () => {
+      const world = calm();
+      const red = run({ event: "schedule", conclusion: "failure", created_at: world.now });
+      world.monitors.set("sonar-dev-analysis.yml", [red]);
+      attempt(world, red, 1, "failure");
+      expect((await measure(world, [])).keys).toEqual(["red-sonar-dev-analysis"]);
+      world.monitors.set("sonar-dev-analysis.yml", [
+        run({ event: "schedule", created_at: world.now }),
+      ]);
+      expect((await measure(world, [])).keys).toEqual([]);
+    });
+
     it("takes the newest attempt that judged, not any red one before it", async () => {
       const world = calm(2);
       const push = run({
@@ -2199,7 +2212,11 @@ describe("the committed plan", () => {
     expect(committed.monitors.filter(stopping).map(({ workflow }) => workflow)).toEqual([
       "nightly-test-control.yml",
     ]);
+    expect(committed.monitors.filter(({ alarmsRed }) => alarmsRed)).toEqual([
+      { workflow: "sonar-dev-analysis.yml", maxHours: 36, stopsReuse: false, alarmsRed: true },
+    ]);
     expect(committed.monitors.map(({ workflow, maxHours }) => [workflow, maxHours])).toEqual([
+      ["sonar-dev-analysis.yml", 36],
       ["nightly-test-control.yml", 36],
       ["test-stability.yml", 36],
       ["e2e-extended.yml", 36],

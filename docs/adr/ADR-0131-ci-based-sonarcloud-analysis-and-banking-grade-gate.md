@@ -9,7 +9,8 @@ pull request targeting `dev`; amended 2026-11-21 to run the full analysis after 
 2026-12-05" below, which restores D2 for pull requests on that bounded scope); amended 2026-12-19 to
 run the full analysis of `dev` after CI as a signal, not a release gate (see "Amendment 2026-12-19 —
 the dev analysis is a signal" below); amended 2026-12-22 to add an early, advisory SonarCloud answer
-to a pull request (see "Amendment 2026-12-22" below).
+to a pull request (see "Amendment 2026-12-22" below); amended 2026-12-23 to run the `dev` analysis
+once a night instead of after every merge (see "Amendment 2026-12-23" below).
 
 ## Context
 
@@ -300,7 +301,24 @@ the requested commit completed, so every release waited for the scan. On 1.5.18 
 - Nothing about pull requests changes: the changed-file analysis of the 2026-12-05 amendment stays
   in `coverage-sonar`, blocking, through the required `ci` aggregate.
 - A manual CI dispatch on `dev` still merges coverage and, once green, is analysed the same way. A
-  `dev` run that ends red is not analysed; the next green run analyses its successor.
+  `dev` run that ends red is not analysed; the next green run analyses its successor. (When it runs
+  changed on 2026-12-23: see the amendment above the next one.)
+
+## Amendment 2026-12-23 — the dev analysis runs at night, never after a merge
+
+Owner decision of 2026-12-23 (#4947): after a merge of a tree the pull request measured, no check runs
+again. The whole-project analysis of `dev` repeated a 25 to 35 minute scan after every merge, although
+the pull request had analysed every changed file and nothing waited for the result.
+
+- `sonar-dev-analysis.yml` runs once a night and by hand. It analyses the newest commit of `dev` whose
+  CI run is green and merged coverage, on that coverage; it measures no coverage itself. It skips a
+  commit that SonarCloud already analysed when its last run was green.
+- SonarCloud marks a pull request's findings against the newest `dev` analysis and documents that one
+  as needing to be current. An analysis of up to a day ago cannot hide a finding of a pull request; it
+  can at most report one that a merge of the last day brought in, and the pull-request gate admits no
+  new finding, so a merge brings in none. A hotfix merge skips that analysis and is the exception.
+- A red run raises an alarm on the notice board (`docs/qa/process-control.md`), because nobody waits
+  for it. A missing run raises one too.
 
 ## Amendment 2026-12-22 — an early SonarCloud answer that decides nothing
 
