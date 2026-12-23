@@ -19,6 +19,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   countOutcomes,
   guardDefect,
+  madeCopies,
   npmCopiesIn,
   holdsLogin,
   publishDefect,
@@ -260,6 +261,20 @@ describe("the end of a coding task", () => {
     ])
       mkdirSync(join(folder, name));
     expect(npmCopiesIn(folder)).toEqual(["keiko-step-npm-12-AbCdEf"]);
+  });
+
+  it("counts a copy of npm only for the Keiko that made it, and never misses one", () => {
+    const copied = { op: "editor.verification.windows-step-npm", extra: { outcome: "copied" } };
+    const refused = { ...copied, extra: { outcome: "unavailable" } };
+    const own = { before: ["old"], now: ["old", "new"], lines: [copied] };
+    expect(madeCopies(own)).toEqual({ made: ["new"], defect: undefined });
+    // An earlier case on the same account left its copy, and this Keiko needed none.
+    expect(madeCopies({ ...own, now: ["old"], lines: [] })).toEqual({
+      made: [],
+      defect: undefined,
+    });
+    expect(madeCopies({ ...own, now: ["old"], lines: [refused] }).defect).toBeUndefined();
+    expect(madeCopies({ ...own, now: ["old"] }).defect).toBe("npm-copy-not-found");
   });
 
   it("finds a login wherever Keiko wrote it", () => {

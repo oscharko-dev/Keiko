@@ -48,6 +48,7 @@ const WAYS = [
 const AFTER_RESTART = { ...WAYS[0], name: "publish-after-restart" };
 /** Keiko's own copies of npm in the person's temporary folder, for a machine that needs one. */
 const NPM_COPY = /^keiko-step-npm-/u;
+const NPM_COPY_OP = "editor.verification.windows-step-npm";
 
 /**
  * A measurement repeats the first way, because a failure in one of many tasks is still a failure.
@@ -312,21 +313,37 @@ export function npmCopiesIn(folder) {
   return readdirSync(folder).filter((name) => NPM_COPY.test(name));
 }
 
+/** Whether Keiko's log says that it copied npm. */
+const copiedNpm = (lines) =>
+  lines.some(
+    (line) => line.op === NPM_COPY_OP && (line.outcome ?? line.extra?.outcome) === "copied",
+  );
+
+/**
+ * The copies one Keiko made: those that were not there before it started. A log that names a copy
+ * nobody finds means that this looked in the wrong place, not that nothing was left.
+ */
+export function madeCopies({ before, now, lines }) {
+  const made = now.filter((name) => !before.includes(name));
+  return { made, defect: copiedNpm(lines) && made.length === 0 ? "npm-copy-not-found" : undefined };
+}
+
 /**
  * Where Keiko had to copy npm, the task once more after a restart: it needs a copy of its own, and
  * nothing of the ended Keiko may stay in the person's temporary folder.
  */
-async function judgeAfterRestart(context, { server, guarded }) {
+async function judgeAfterRestart(context, { server, guarded, before }) {
   if (!guarded) return [];
-  const ended = npmCopiesIn(tmpdir());
-  process.stdout.write(`copies of npm: ${String(ended.length)}\n`);
-  if (ended.length === 0) return [];
+  const lines = activityLogLines(context.stateDir);
+  const { made, defect: unseen } = madeCopies({ before, now: npmCopiesIn(tmpdir()), lines });
+  process.stdout.write(`copies of npm: ${String(made.length)}, older: ${String(before.length)}\n`);
+  if (made.length === 0) return unseen === undefined ? [] : [unseen];
   context.stop();
   context.start();
   const session = await pairCustomerProduct(context);
   const defect = await judgeWay(context, session, AFTER_RESTART, { server, guarded: true });
   const now = npmCopiesIn(tmpdir());
-  const left = now.filter((name) => ended.includes(name));
+  const left = now.filter((name) => made.includes(name));
   process.stdout.write(
     `copies of npm after a restart: ${String(now.length)}, left over: ${String(left.length)}\n`,
   );
@@ -337,6 +354,7 @@ async function judgeAfterRestart(context, { server, guarded }) {
 
 /** The first way that did not end with the commit on the server. */
 export async function qualifyPublish(context, { guarded = false } = {}) {
+  const before = npmCopiesIn(tmpdir());
   const folder = join(context.stateDir, "..", "git-server");
   mkdirSync(folder);
   const server = await startGitServer(folder);
@@ -357,7 +375,7 @@ export async function qualifyPublish(context, { guarded = false } = {}) {
     }
     process.stdout.write(`failed ${String(defects.length)} of ${String(ways.length)}\n`);
     process.stdout.write(`${JSON.stringify({ outcomes: countOutcomes(outcomes) })}\n`);
-    defects.push(...(await judgeAfterRestart(context, { server, guarded })));
+    defects.push(...(await judgeAfterRestart(context, { server, guarded, before })));
     process.stdout.write(`${JSON.stringify({ gitServer: server.facts })}\n`);
     if (holdsLogin(activityLogLines(context.stateDir), server.login)) return "login-in-log";
     return defects[0] ?? PASSED;
