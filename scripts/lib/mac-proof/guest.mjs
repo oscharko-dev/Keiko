@@ -99,11 +99,12 @@ export class Guest {
       stdio: ["ignore", "pipe", "pipe"],
       env: { ...process.env, VM_MAC: this.mac },
     });
+    // Before anything that can throw: `stop` must be able to wait for the VM's end.
+    this.ended = new Promise((resolve) => this.vm.once("exit", resolve));
+    this.vm.once("error", () => (this.failed = true));
     writeFileSync(join(this.lock, "vm.pid"), `${String(this.vm.pid)}\n`);
     this.vm.stdout.pipe(output, { end: false });
     this.vm.stderr.pipe(output, { end: false });
-    this.ended = new Promise((resolve) => this.vm.once("exit", resolve));
-    this.vm.once("error", () => (this.failed = true));
     await this.waitUntilReady(Date.now() + this.tools.readyWithinMs);
   }
 

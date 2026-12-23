@@ -29,6 +29,8 @@ import { HOTFIX_LANE_JOB_NAME, HOTFIX_SKIPPED_JOB_NAMES } from "../lib/hotfix-la
 // Each test below drives one refusal. Together they are the claim the ADR makes: exactly one
 // success path, and everything else runs the full matrix.
 
+// The steps of a job as a hosted runner reports them: none of them asked for a Mac proof.
+const HOSTED_STEPS = [{ name: "compile", conclusion: "success" }];
 const TOKEN = "test-token";
 const REPO = "owner/repo";
 const SHA = "a".repeat(40);
@@ -177,7 +179,7 @@ describe("resolveMergedPullRequest", () => {
 const FULL_RUN_JOBS = [
   ...REUSED_JOB_NAMES,
   ...REUSED_JOB_PREFIXES.map((prefix) => `${prefix} (ubuntu-latest)`),
-].map((name) => ({ name, conclusion: "success" }));
+].map((name) => ({ name, conclusion: "success", steps: HOSTED_STEPS }));
 
 describe("candidateProvedEveryReusedJob", () => {
   const originalFetch = globalThis.fetch;
@@ -212,7 +214,7 @@ describe("candidateProvedEveryReusedJob", () => {
     "Coverage shard (scripts 1/3)",
     "Coverage shard (scripts 2/3)",
     "Coverage shard (scripts 3/3)",
-  ].map((name) => ({ name, conclusion: "success" }));
+  ].map((name) => ({ name, conclusion: "success", steps: HOSTED_STEPS }));
 
   it("accepts a candidate that executed every reused job", async () => {
     stubFetch({ "/jobs": { body: { jobs: everyJob } } });

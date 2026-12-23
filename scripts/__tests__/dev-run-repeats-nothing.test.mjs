@@ -27,6 +27,8 @@ import {
 // their outputs into the real conditions and matrices of ci.yml, and compares the jobs that would
 // measure something with the jobs the pull request had proven.
 
+// The steps of a job as a hosted runner reports them: none of them asked for a Mac proof.
+const HOSTED_STEPS = [{ name: "compile", conclusion: "success" }];
 const REPOSITORY = "owner/repo";
 const MERGE = "a".repeat(40);
 const HEAD = "b".repeat(40);
@@ -137,6 +139,7 @@ function pullRequestRun(failed = {}, { conclusion = "failure", without = [], job
     EVERY_LEG.map((name) => ({
       name,
       run_attempt: 1,
+      steps: HOSTED_STEPS,
       conclusion: Object.hasOwn(failed, name) ? failed[name] : "success",
     }));
   const succeeded = listed.filter((job) => job.conclusion === "success");
@@ -387,6 +390,7 @@ describe("the dev run after a merge of a measured tree", () => {
       listed.map((name) => ({
         name,
         run_attempt: attempt,
+        steps: HOSTED_STEPS,
         conclusion: name === ARM64 ? (attempt === 3 ? null : "cancelled") : "success",
       })),
     );

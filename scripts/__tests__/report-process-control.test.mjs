@@ -623,6 +623,25 @@ describe("red and unstable runs", () => {
       expect(cleared.open).not.toContain("failing-sonar-dev-analysis");
     });
 
+    it("alarms a failed re-run of an older night that ended after the newer green one", async () => {
+      const world = calm();
+      const green = run({ event: "schedule", created_at: hour(30), updated_at: hour(31) });
+      const again = run({
+        event: "schedule",
+        conclusion: "failure",
+        run_attempt: 2,
+        created_at: hour(6),
+        updated_at: hour(39),
+      });
+      world.monitors.set("sonar-dev-analysis.yml", [green, again]);
+      attempt(world, again, 2, "failure");
+      attempt(world, again, 1, "success");
+      expect((await measure(world, [])).keys).toEqual(["failing-sonar-dev-analysis"]);
+      // The same re-run ended before the green night: the newer verdict stands.
+      world.monitors.set("sonar-dev-analysis.yml", [green, { ...again, updated_at: hour(8) }]);
+      expect((await measure(world, [])).keys).toEqual([]);
+    });
+
     it("takes the newest attempt that judged, not any red one before it", async () => {
       const world = calm(2);
       const push = run({

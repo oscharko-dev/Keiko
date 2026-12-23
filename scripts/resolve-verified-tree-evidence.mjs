@@ -72,6 +72,19 @@ export const REUSABLE_GATES = Object.freeze({
   ui: { name: "ui" },
 });
 
+// The one leg a signed proof from the project's Mac can answer, and the step that then asks for it.
+// Such a success is not lent: on `dev` the switch, the key and the signer of that moment decide.
+export const MAC_PROOF_JOB = "Portable secure-read smoke (macos-arm64)";
+export const MAC_PROOF_STEP = "Require the signed proof of our Mac";
+
+/** Whether this success may rest on a Mac proof. A job without readable steps counts as one that may. */
+function mayRestOnMacProof(job) {
+  const { name, steps } = /** @type {{ name?: unknown, steps?: unknown }} */ (job);
+  if (name !== MAC_PROOF_JOB) return false;
+  if (!Array.isArray(steps) || steps.length === 0) return true;
+  return steps.some((step) => step?.name === MAC_PROOF_STEP && step.conclusion !== "skipped");
+}
+
 /**
  * The one matrix whose legs depend on the change (a pull request may run macOS alone), so its legs
  * are read from the run: it is proven when at least one ran and every one that ran succeeded.
@@ -348,6 +361,7 @@ export async function candidateProvedEveryReusedJob(
   const succeeded = new Set(
     jobs
       .filter((job) => /** @type {{ conclusion?: unknown }} */ (job).conclusion === "success")
+      .filter((job) => !mayRestOnMacProof(job))
       .map((job) => /** @type {{ name?: unknown }} */ (job).name)
       .filter((name) => typeof name === "string"),
   );
@@ -456,7 +470,12 @@ export async function newestConclusions(repo, runId, token) {
       if (supersedes(job, newest.get(job.name))) newest.set(job.name, job);
     }
     if (jobs.length < JOBS_PER_PAGE) {
-      return new Map([...newest].map(([name, { conclusion }]) => [name, conclusion]));
+      return new Map(
+        [...newest].map(([name, job]) => [
+          name,
+          mayRestOnMacProof(job) ? "rests-on-mac-proof" : job.conclusion,
+        ]),
+      );
     }
   }
   throw new Error(`run ${runId} has more jobs than this resolver reads`);

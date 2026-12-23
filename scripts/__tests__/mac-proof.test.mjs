@@ -373,6 +373,72 @@ posix("what covers nothing", () => {
   });
 });
 
+// Who answers the Apple Silicon leg, computed by the expressions of the real ci.yml.
+function answeringMachine(event, verdict) {
+  const { jobs } = parse(readFileSync(join(ROOT, WORKFLOW_PATH), "utf8"));
+  const decided =
+    verdict === undefined
+      ? {}
+      : { applies: String(verdict.applies), covered: JSON.stringify(verdict.covered) };
+  const scope = expressionScope({
+    github: { event_name: event },
+    steps: { decide: { outputs: decided } },
+  });
+  // The register of the real check carries its own ID; the test repository uses the same one.
+  const ours = String(interpolate(jobs["mac-proof"].outputs.ours, scope));
+  const leg = expressionScope({
+    matrix: { platform_target: "macos-arm64", runner: "macos-26" },
+    needs: { "mac-proof": { result: "success", outputs: { ours } } },
+  });
+  return interpolate(jobs["portable-secure-read"]["runs-on"], leg);
+}
+
+posix("after a merge, a proof answers only while it counts", () => {
+  const squashed = (pr) => {
+    git(work, "checkout", "-q", "--detach", pr.base);
+    git(work, "merge", "-q", "--squash", pr.head);
+    git(work, "commit", "-qm", "squash");
+  };
+  const verdictOfDev = (pr) =>
+    inspect({ base: pr.base, cwd: work, pushed: true, now: NOW + HOUR, log: () => undefined });
+  const merged = () => {
+    const pr = touching("src/change.txt");
+    sign(pr);
+    return pr;
+  };
+  const registered = (signers) => moveDev(REGISTER_PATH, JSON.stringify({ ...register, signers }));
+
+  it("lets our Mac answer while key and signer stand", () => {
+    const pr = merged();
+    squashed(pr);
+    expect(answeringMachine("push", verdictOfDev(pr))).toBe("ubuntu-latest");
+  });
+
+  it.each([
+    ["its key was removed", () => []],
+    ["another signer is registered", () => [newKey("other").public]],
+  ])("sends the leg to a hosted Mac once %s", (_, signers) => {
+    const pr = merged();
+    registered(signers());
+    squashed(pr);
+    expect(verdictOfDev(pr).covered).toEqual([]);
+    expect(answeringMachine("push", verdictOfDev(pr))).toBe("macos-26");
+  });
+
+  it("sends the leg to a hosted Mac without a proof, and after the switch is off", () => {
+    const pr = touching("src/change.txt");
+    squashed(pr);
+    expect(answeringMachine("push", verdictOfDev(pr))).toBe("macos-26");
+    // `mac-proof` is skipped by the switch, so it says nothing.
+    expect(answeringMachine("push", undefined)).toBe("macos-26");
+  });
+
+  it("still demands a proof of a pull request wherever one could count", () => {
+    expect(answeringMachine("pull_request", { applies: true, covered: [] })).toBe("ubuntu-latest");
+    expect(answeringMachine("pull_request", { applies: false, covered: [] })).toBe("macos-26");
+  });
+});
+
 posix("a release", () => {
   const release = () => {
     commit("package.json", JSON.stringify({ version: "1.0.0" }));
@@ -693,6 +759,24 @@ posix("a run in the VM", () => {
     const guest = new Guest({ tools, base: root, directory: root, sshKey: key.path });
     const answer = await guest.run("true", { timeoutMs: 500 });
     expect(answer).toMatchObject({ expired: true, code: 255 });
+  });
+
+  it("waits for the VM's end although writing its process id failed", async () => {
+    const mac = machine();
+    const guest = new Guest({
+      tools: { ...mac.tools, vmtool: mac.vmtool },
+      base: mac.vm,
+      directory: root,
+      sshKey: key.path,
+    });
+    const lock = guest.takeLock.bind(guest);
+    guest.takeLock = () => {
+      lock();
+      mkdirSync(join(guest.lock, "vm.pid"));
+    };
+    await expect(guest.start()).rejects.toThrow("EISDIR");
+    await guest.stop();
+    expect(guest.ran()).toBe(true);
   });
 
   it("signs nothing for a macOS the register does not name, and says so", async () => {
@@ -1169,7 +1253,11 @@ describe("this repository", () => {
         "github.event.pull_request.head.repo.full_name == github.repository && " +
         "github.base_ref == 'dev' && !startsWith(github.head_ref, 'dependabot/'))) }}",
     );
-    expect(job.outputs).toEqual({ ours: "${{ steps.decide.outputs.applies }}" });
+    expect(job.outputs).toEqual({
+      ours:
+        "${{ github.event_name == 'pull_request' && steps.decide.outputs.applies || " +
+        "contains(steps.decide.outputs.covered, '\"mac-arm64-secure-read\"') }}",
+    });
     // The verifier reads the parents of the checked-out commit: a shallow checkout would hide them.
     expect(job.steps[0].with["fetch-depth"]).toBe(0);
     expect(

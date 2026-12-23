@@ -752,6 +752,89 @@ describe("dev quality workflows", () => {
     );
   });
 
+  // The selector is executed with a stand-in GitHub: which run lends its coverage, and whether an
+  // unchanged commit is analyzed again (#4947).
+  describe.skipIf(process.platform === "win32")("the nightly analysis picks its input", () => {
+    const find = sonarDevWorkflow.jobs.coverage.steps[0].run;
+    const artifact = (id, extra = {}) => ({
+      expired: false,
+      workflow_run: { id, head_sha: `sha-${id}`, head_branch: "dev", head_repository_id: 7 },
+      ...extra,
+    });
+    const ci = (conclusion) => ({
+      path: ".github/workflows/ci.yml",
+      event: "push",
+      conclusion,
+    });
+    const answers = (artifacts, runs, nights) => ({
+      "actions/artifacts": { artifacts },
+      ...Object.fromEntries(Object.entries(runs).map(([id, run]) => [`actions/runs/${id}`, run])),
+      "actions/workflows": { workflow_runs: nights },
+    });
+    const select = (world, analyzed = "") => {
+      const temp = mkdtempSync(join(tmpdir(), "keiko-sonar-select-"));
+      try {
+        writeFileSync(join(temp, "world.json"), JSON.stringify(world));
+        // `gh api <path> --jq <filter>`: the answer of the longest matching path, filtered by jq.
+        const gh = `gh() { local key; key="$(jq -r --arg url "$2" '[keys[] | select(. as $k | $url | contains($k))] | max_by(length)' "$W")"; jq --arg key "$key" '.[$key]' "$W" | jq -r "$4"; }`;
+        const curl = `curl() { printf '{"analyses":[{"revision":"%s"}]}' "$ANALYZED"; }`;
+        const output = join(temp, "output");
+        writeFileSync(output, "");
+        const ran = spawnSync("bash", ["-c", `${gh}\n${curl}\n${find}`], {
+          encoding: "utf8",
+          env: {
+            ...process.env,
+            W: join(temp, "world.json"),
+            ANALYZED: analyzed,
+            GITHUB_OUTPUT: output,
+            GITHUB_REPOSITORY: "o/r",
+            GITHUB_RUN_ATTEMPT: "1",
+            REPOSITORY_ID: "7",
+          },
+        });
+        return { status: ran.status, output: readFileSync(output, "utf8") };
+      } finally {
+        rmSync(temp, { force: true, recursive: true });
+      }
+    };
+    const night = (conclusion, updated_at) => ({ conclusion, updated_at });
+    const eligible = answers(
+      [
+        artifact(9, { expired: true }),
+        artifact(8, {
+          workflow_run: { id: 8, head_sha: "x", head_branch: "other", head_repository_id: 7 },
+        }),
+        artifact(6),
+        artifact(5),
+      ],
+      { 6: ci("failure"), 5: ci("success") },
+      [night("success", "2026-01-02T00:00:00Z")],
+    );
+
+    it("takes the newest green dev run whose coverage is still there", () => {
+      expect(select(eligible)).toEqual({ status: 0, output: "run-id=5\nsha=sha-5\n" });
+    });
+
+    it("fails without an eligible run", () => {
+      expect(select(answers([artifact(6)], { 6: ci("failure") }, [])).status).toBe(1);
+    });
+
+    it("skips an analyzed commit only while the run that ended last is green", () => {
+      expect(select(eligible, "sha-5")).toEqual({ status: 0, output: "" });
+      // Created before the green night, run again and red afterwards: listed second, ended last.
+      const again = {
+        ...eligible,
+        "actions/workflows": {
+          workflow_runs: [
+            night("success", "2026-01-02T00:00:00Z"),
+            night("failure", "2026-01-03T00:00:00Z"),
+          ],
+        },
+      };
+      expect(select(again, "sha-5").output).toBe("run-id=5\nsha=sha-5\n");
+    });
+  });
+
   // ADR-0131 amendment 2026-12-05: the changed-file scope is the only thing that keeps a
   // pull-request analysis from being the whole-project scan the 2026-11-21 amendment removed. The
   // guard is executed, not read: a missing, empty or foreign scope file must stop the step.

@@ -185,7 +185,8 @@ The red one must fail in the same job for the same reason.
 
 One required check, `Portable secure-read smoke (macos-arm64)`, is answered by the project's own Mac.
 The job's leg keeps its name, runs on a Linux runner and passes only with a signed proof for this exact
-tree. Without one it is red at once; no macOS runner is requested or waited for. Keys, checks and
+tree. On a pull request it is red at once without one; no macOS runner is requested or waited for. The
+push run of `dev` asks again, and without a proof that counts then, a hosted Mac does the check. Keys, checks and
 calibrations are in [`docs/qa/mac-proof.json`](mac-proof.json). The repository variable
 `KEIKO_MAC_PROOF=off` puts the leg back on a hosted Mac, after "Re-run all jobs": a re-run of failed
 jobs keeps who answers.
@@ -254,9 +255,10 @@ The job `mac-proof` of `ci.yml` decides who answers the leg, and the leg then as
 - Nothing of the pull request runs for this: no setup action that starts tools inside the checkout and
   no script of its tree. The verifier runs on the Node.js of the runner image.
 - `mac-proof` hands the leg to our Mac when a proof could count: a pull request into `dev` from a
-  branch of this repository that is no Dependabot branch, or the push run of `dev`, unless that run
-  reuses the pull request's result anyway. A release is included. If it cannot tell, for example while
-  `dev` has no verifier yet, the leg runs on a hosted Mac.
+  branch of this repository that is no Dependabot branch. The push run of `dev` hands it over only
+  while a signed proof counts at that moment, unless it reuses a result of a hosted Mac. A release is
+  included. If it cannot tell, for example while `dev` has no verifier yet, the leg runs on a hosted
+  Mac.
 - A push run of `dev` judges what `dev` already holds, so there a change to the verification is
   answered under its own rules, and only for one commit on the previous `dev`. The same tree as a
   proven merge needs no new proof. The tag and publish workflows run their own jobs and read no proof,
@@ -277,4 +279,5 @@ What stays open:
 - The guest runs macOS 27, GitHub's runner macOS 26. Each proof states the guest's versions.
 - The `dev` run after the merge reuses, for the identical tree, the successful jobs and matrix legs
   that ADR-0178 lists, also from a pull request run that failed elsewhere. A leg answered by a proof
-  is among them, and is then not checked against the signer again.
+  is not among them: it is checked against the key and the signer of that moment, and after a switch to
+  `off` it runs on a hosted Mac.

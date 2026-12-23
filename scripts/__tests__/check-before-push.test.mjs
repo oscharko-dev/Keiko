@@ -32,6 +32,19 @@ import { rebuildsPackages } from "../lib/package-rebuilds.mjs";
 import { secretScan } from "../lib/secret-scan.mjs";
 import { checkProperty } from "../../tests/support/property-testing.ts";
 
+// Every script the quick check starts, and when it ended.
+const spawned = vi.hoisted(() => []);
+vi.mock("node:child_process", async (load) => {
+  const real = await load();
+  const spawn = (file, args, options) => {
+    const child = real.spawn(file, args, options);
+    spawned.push(`start ${String(args.at(-1))}`);
+    child.on("close", () => spawned.push(`end ${String(args.at(-1))}`));
+    return child;
+  };
+  return { ...real, spawn };
+});
+
 // The scan downloads its scanner; secret-scan.test.mjs covers it. Without a job there is none.
 vi.mock("../lib/secret-scan.mjs", () => ({ secretScan: vi.fn(() => undefined) }));
 
@@ -611,13 +624,10 @@ describe.skipIf(process.platform === "win32")("npm run check:before-push", () =>
   }, 60_000);
 
   it("runs the context quality check before the others, alone", async () => {
-    // check:a comes first in ci.yml and passes only when the timed check has already finished. The
-    // timed check finishes late on purpose, so that a parallel run cannot pass by chance.
-    checkout({
-      "check:a": "node -e \"process.exit(require('fs').existsSync('.git/timed') ? 0 : 1)\"",
-      "check:context-quality":
-        "node -e \"setTimeout(() => require('fs').writeFileSync('.git/timed', ''), 3000)\"",
-    });
+    // check:a comes first in ci.yml. The order of starts and ends is read from the spawns, so a
+    // parallel run cannot pass by chance: it starts both before either has ended.
+    checkout({ "check:context-quality": 'node -e ""' });
+    spawned.length = 0;
     writeFileSync(
       join(root, ".github", "workflows", "ci.yml"),
       workflow("npm run check:a\nnpm run check:context-quality"),
