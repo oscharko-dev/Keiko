@@ -11,6 +11,7 @@ import type { HostMemoryPressure } from "./hostMemoryPressure.js";
 const POLL_INTERVAL_MS = 1_000;
 const WAIT_REASONS = ["memory-pressure", "in-flight-starts", "observation-unavailable"] as const;
 type WaitReason = (typeof WAIT_REASONS)[number];
+type PressureReading = HostMemoryPressure | "unknown";
 
 const STARTUP_MEMORY_ADMISSION_OPERATION = defineActivityLogOperation({
   contractKind: "activity-log-operation",
@@ -27,6 +28,12 @@ const STARTUP_MEMORY_ADMISSION_OPERATION = defineActivityLogOperation({
       values: ["queued", "admitted", "cancelled"],
     },
     reason: { type: "string", dataClass: "closed-enum", required: false, values: WAIT_REASONS },
+    pressure: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: ["normal", "pressured", "unknown"],
+    },
     startingCount: { type: "integer", dataClass: "count", required: true },
     waitingCount: { type: "integer", dataClass: "count", required: true },
   },
@@ -102,6 +109,8 @@ export class NativeRuntimeStartupMemoryAdmission implements RuntimeStartupMemory
   private readonly waiters = new Set<StartupWaiter>();
   private starting = 0;
   private pollTimer: NodeJS.Timeout | undefined;
+  /** What the OS said in the current drain, for its log lines; undefined when nobody asked. */
+  private pressureReading: PressureReading | undefined;
 
   public constructor(private readonly options: StartupMemoryAdmissionOptions) {
     this.budget = startupMemoryBudget(options.physicalBytes);
@@ -156,13 +165,13 @@ export class NativeRuntimeStartupMemoryAdmission implements RuntimeStartupMemory
       waiter.reason = reason;
       this.record(waiter.runId, "queued", reason);
     };
+    const pressure = this.pressureOnce();
     let availableBytes = 0;
     try {
       availableBytes = this.options.availableBytes();
     } catch {
       for (const waiter of this.waiters) recordQueued(waiter, "observation-unavailable");
     }
-    const pressure = this.pressureOnce();
     for (const waiter of this.waiters) {
       const reason = this.waitReason(availableBytes, pressure);
       if (reason === undefined) this.admit(waiter);
@@ -176,14 +185,16 @@ export class NativeRuntimeStartupMemoryAdmission implements RuntimeStartupMemory
   }
 
   /** Reads the OS pressure at most once per drain, and only when the answer can change the outcome. */
-  private pressureOnce(): () => HostMemoryPressure | "unknown" {
-    let reading: HostMemoryPressure | "unknown" | undefined;
-    return () => (reading ??= this.options.pressure?.() ?? "unknown");
+  private pressureOnce(): () => PressureReading {
+    this.pressureReading = undefined;
+    const { pressure } = this.options;
+    if (pressure === undefined) return () => "unknown";
+    return () => (this.pressureReading ??= pressure() ?? "unknown");
   }
 
   private waitReason(
     availableBytes: number,
-    pressure: () => HostMemoryPressure | "unknown",
+    pressure: () => PressureReading,
   ): WaitReason | undefined {
     const budget = this.budget;
     if (budget === undefined || !Number.isSafeInteger(availableBytes) || availableBytes <= 0)
@@ -215,6 +226,7 @@ export class NativeRuntimeStartupMemoryAdmission implements RuntimeStartupMemory
     state: "queued" | "admitted" | "cancelled",
     reason?: WaitReason,
   ): void {
+    const pressure = state === "cancelled" ? undefined : this.pressureReading;
     this.options.activityLog.write(
       activityLogEvent(
         STARTUP_MEMORY_ADMISSION_OPERATION,
@@ -224,6 +236,7 @@ export class NativeRuntimeStartupMemoryAdmission implements RuntimeStartupMemory
           startingCount: this.starting,
           waitingCount: this.waiters.size,
           ...(reason === undefined ? {} : { reason }),
+          ...(pressure === undefined ? {} : { pressure }),
         },
       ),
     );

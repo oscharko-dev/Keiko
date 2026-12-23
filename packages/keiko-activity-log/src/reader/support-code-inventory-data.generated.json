@@ -2048,6 +2048,7 @@
     "keiko-server/coding-runtime/productionVerifiedCommitDependencies",
     "keiko-server/coding-runtime/productionVerifiedCommitRuntime",
     "keiko-server/coding-runtime/productionWorkspaceHeadReader",
+    "keiko-server/coding-runtime/projectCheckTargets",
     "keiko-server/coding-runtime/readOnlyChildEnvelope",
     "keiko-server/coding-runtime/readOnlyChildOrchestrator",
     "keiko-server/coding-runtime/repositoryRootIdentity",

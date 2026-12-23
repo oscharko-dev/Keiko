@@ -106,7 +106,7 @@ describe("native startup memory admission", () => {
     });
   });
 
-  it("still holds a start on a 16 GiB host that is really short of memory", () => {
+  it("still holds a start on a 16 GiB host without a pressure level that is really short", () => {
     vi.useFakeTimers();
     const { admission, lines } = fixture(2 * GIB, 16 * GIB);
     const controller = new AbortController();
@@ -116,6 +116,7 @@ describe("native startup memory admission", () => {
       correlationId: "run-short",
       extra: { state: "queued", reason: "memory-pressure" },
     });
+    expect(lines.at(-1)?.extra).not.toHaveProperty("pressure");
     controller.abort();
     return expect(pending).resolves.toBeUndefined();
   });
@@ -185,7 +186,14 @@ describe("native startup memory admission", () => {
     vi.useFakeTimers();
     const { admission, lines } = fixture(GIB, host, () => "normal");
     const release = await admission.acquire("run-only", new AbortController().signal);
-    expect(lines.map(({ extra }) => extra?.state)).toEqual(["admitted"]);
+    expect(lines.map(({ extra }) => extra)).toMatchObject([
+      { state: "admitted", pressure: "normal" },
+    ]);
+    for (const line of lines)
+      expectActivityLogProof(
+        "coding-runtime.host-memory-admission.line",
+        formatActivityLogProofLine(line),
+      );
     release?.();
     expect(vi.getTimerCount()).toBe(0);
   });
@@ -218,12 +226,19 @@ describe("native startup memory admission", () => {
     const pending = admission.acquire("run-short", controller.signal);
     await vi.advanceTimersByTimeAsync(3_000);
     expect(lines).toHaveLength(1);
-    expect(lines[0]).toMatchObject({ extra: { state: "queued", reason: "memory-pressure" } });
+    // The line tells a real shortage from a level that could not be read.
+    expect(lines[0]).toMatchObject({
+      extra: { state: "queued", reason: "memory-pressure", pressure: level ?? "unknown" },
+    });
     changeAvailable(4 * GIB);
     await vi.advanceTimersByTimeAsync(1_000);
     expect(admittedRuns(lines)).toEqual(level === undefined ? ["run-short"] : []);
     controller.abort();
     (await pending)?.();
+    if (level !== undefined) {
+      expect(lines.at(-1)?.extra).toMatchObject({ state: "cancelled" });
+      expect(lines.at(-1)?.extra).not.toHaveProperty("pressure");
+    }
     expect(vi.getTimerCount()).toBe(0);
   });
 

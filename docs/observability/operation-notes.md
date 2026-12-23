@@ -1298,6 +1298,9 @@ records the platform policies and qualification cases.
 `coding-runtime.host-memory-admission` records a native start's `queued`, `admitted`, or
 `cancelled` state with its run correlation and the current pending and starting counts. A queued
 record includes the reason `memory-pressure`, `in-flight-starts`, or `observation-unavailable`.
+On macOS a queued or admitted record also names the system's own memory `pressure` when the host
+asked for it: `normal`, `pressured`, or `unknown` when the level could not be read. An admission at
+`normal` can lie below the byte budget (ADR-0187).
 The host records a queued reason when it changes. A queued recovery Retry has its successor
 correlation before it has a durable run row. Admission reuses the same reservation through native
 startup. An ordinary Start already has a durable row while queued. A caller cancellation before
