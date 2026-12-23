@@ -37,6 +37,13 @@ interface Sample {
 
 /** The rate holds still once the text has not grown this long: a pause is not a slow model. */
 export const MODEL_SPEED_FREEZE_MS = 2_000;
+/**
+ * A gap between two text updates is a pause only when it is this many times longer than the
+ * producer's shortest update interval so far. A producer that shows text in slices (the Coding
+ * Workbench reads the runtime's history once per slice, which takes seconds in a large session)
+ * otherwise read every slice as a pause and never showed a rate, while the Chat's token stream did.
+ */
+export const MODEL_SPEED_PAUSE_FACTOR = 3;
 
 /** What one stream has shown so far, as the meter keeps it. */
 export interface ModelSpeedTrace {
@@ -88,13 +95,18 @@ export function observeModelText(
 function windowBase(trace: ModelSpeedTrace, windowStart: number): Sample | undefined {
   let base: Sample | undefined;
   let previousAt: number | undefined;
+  let cadence = Number.POSITIVE_INFINITY;
   for (const sample of trace.samples) {
-    // A pause longer than the freeze (a tool call, a thinking stretch) is no slow model: the rate
-    // starts again after it, as `tickModelSpeed` held it still during it.
-    const resumed = previousAt !== undefined && sample.at - previousAt > MODEL_SPEED_FREEZE_MS;
+    const gap = previousAt === undefined ? undefined : sample.at - previousAt;
+    // A pause (a tool call, a thinking stretch) is no slow model: the rate starts again after it,
+    // as `tickModelSpeed` held it still during it. A gap within the producer's own slice rhythm is
+    // no pause, however long that rhythm is.
+    const pauseMs = Math.max(MODEL_SPEED_FREEZE_MS, MODEL_SPEED_PAUSE_FACTOR * cadence);
+    const resumed = gap !== undefined && gap > pauseMs;
+    if (gap !== undefined) cadence = Math.min(cadence, gap);
+    previousAt = sample.at;
     if (resumed || sample.at === trace.firstTokenAt) base = undefined;
     else if (base === undefined || sample.at <= windowStart) base = sample;
-    previousAt = sample.at;
   }
   return base;
 }
