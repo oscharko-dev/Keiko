@@ -1891,12 +1891,14 @@ Decision (`native/runtime-supervisor/windows/gateway_relay.c`, `--relay-supervis
     Inside the sandbox Windows gives no text, outside it gives one in the language of the computer,
     so neither code nor text names the refusal. When a step ended with exit code 1 and printed
     nothing after npm's own header, and the command it announced is such a script file, Keiko asks
-    Windows: it starts a script file of the same kind the same way, for at most 30 s of the step's
-    own time. Only when the shell of that probe ran, its script file did not, and the step reported
-    nothing the probe did not, is the step named `scripts-refused` (ADR-0137). The rule is respected:
-    Keiko starts nothing another way, and the step stays failed for every decision. A script that
-    prints something itself before the refused file stays an ordinary failure.
-    `editor.verification.windows-script-probe` records the answer.
+    Windows: it starts the same script file once more the same way, for at most 30 s of the step's
+    own time. npm only reports its version. A tool never runs: its launcher starts Node.js with an
+    option Node.js refuses before it reads a program, and a launcher that starts no Node.js is not
+    asked. Nothing is written. Only when the shell of that probe ran, its script file did not, and
+    the step reported nothing the probe did not, is the step named `scripts-refused` (ADR-0137). The
+    rule is respected: Keiko starts nothing another way, and the step stays failed for every
+    decision. A script that prints something itself before the refused file stays an ordinary
+    failure. `editor.verification.windows-script-probe` records the answer.
     This preflight is sufficient for 1.8.0. Confirmation from the Node.js instance inside the step
     is planned for the next runtime version.
   - **Maven projects (#4492).** Without a container runtime a Maven project had no verification

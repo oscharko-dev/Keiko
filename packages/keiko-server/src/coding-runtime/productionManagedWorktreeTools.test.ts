@@ -2733,12 +2733,20 @@ describe("production managed worktree tools", () => {
       results: refused,
       counts: { ...passed.counts, passed: 0, failed: 1 },
     };
+    const verificationBlocked = vi.fn();
+    const executed = vi.fn();
     const run = async (
       reported: VerificationReport,
       events: CodingWorkbenchRuntimeEvent[] = [],
     ): Promise<CodingToolResult> =>
       executeVerification(
-        verificationFacade({ runToReport: () => Promise.resolve(reported), records: [], events }),
+        verificationFacade({
+          runToReport: () => Promise.resolve(reported),
+          records: [],
+          events,
+          verificationBlocked,
+          verificationAdmitted: () => executed,
+        }),
         "verification-script-refused",
       );
     const events: CodingWorkbenchRuntimeEvent[] = [];
@@ -2754,6 +2762,13 @@ describe("production managed worktree tools", () => {
     expect(events.find((entry) => entry.kind === "verification-summarized")).toMatchObject({
       verificationSummary: { status: "failed", failedCount: 1, deniedCount: 1, notRunCount: 1 },
     });
+    // The end of the run then says that the check could not start, not that nobody asked for one.
+    expect(verificationBlocked).toHaveBeenCalledExactlyOnceWith(
+      "VERIFICATION_NOT_RUN",
+      expect.any(String),
+      "blocks-repair",
+    );
+    expect(executed).not.toHaveBeenCalled();
 
     // The Java folder left out as well: both facts reach the model, the person reads the folder too.
     const omission =
@@ -2769,11 +2784,14 @@ describe("production managed worktree tools", () => {
     });
 
     // A check that did run and fail beside it is the finding, for the model and on the card.
+    verificationBlocked.mockClear();
     const mixed = await run({
       ...report,
       results: [...refused, ...refused.map((step) => ({ ...step, detail: undefined }))],
       counts: { ...report.counts, failed: 2 },
     });
+    expect(verificationBlocked).not.toHaveBeenCalled();
+    expect(executed).toHaveBeenCalledOnce();
     expect(mixed).not.toHaveProperty("windowsNotice");
     expect(codingToolVerificationPresentation(mixed)).toEqual({
       verificationOutcome: "failed-check",

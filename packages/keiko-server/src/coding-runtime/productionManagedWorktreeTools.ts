@@ -2050,7 +2050,7 @@ function observeVerificationExecution(
   report: VerificationReport,
   executed: CodingVerificationExecutedObserver | undefined,
 ): void {
-  if (verificationRanAStep(report)) {
+  if (verificationBegan(report)) {
     executed?.(target);
   } else {
     // #4519: a run with its own shell verifies a target the governed verifier cannot run here in
@@ -2067,6 +2067,13 @@ function observeVerificationExecution(
       input.verificationBlocked?.("VERIFICATION_ISOLATION_UNAVAILABLE");
     }
   }
+}
+
+// A step whose script file Windows did not run is red for every delivery decision, but for the run it
+// is a check that could not start: the person reads that, not that Keiko forgot to run one.
+function verificationBegan(report: VerificationReport): boolean {
+  const results = report.results.filter((step) => windowsScriptRefusal(step.detail) === undefined);
+  return verificationRanAStep({ ...report, results });
 }
 
 function verificationRanAStep(report: VerificationReport): boolean {

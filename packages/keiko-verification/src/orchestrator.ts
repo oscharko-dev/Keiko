@@ -1440,6 +1440,11 @@ async function executeStep(
 
 const SCRIPT_PROBE_TIMEOUT_MS = 30_000;
 
+function runsOnWindowsItself(deps: VerificationDeps): boolean {
+  if ((deps.platform ?? process.platform) !== "win32") return false;
+  return deps.windowsWorkbenchHost !== undefined || deps.windowsStepSupervisor !== undefined;
+}
+
 // A check that ended silently because Windows refused a script file is still a failed step for every
 // authority decision. Only its detail names the cause, so nobody repairs code that is not broken.
 async function explainScriptRefusal(
@@ -1451,8 +1456,9 @@ async function explainScriptRefusal(
   network: NetworkPolicy,
 ): Promise<VerificationResult> {
   const { deps } = host;
-  if ((deps.platform ?? process.platform) !== "win32" || settled.status !== "failed")
-    return settled;
+  // A caller that does not record the answer is not asked for one, and a container runs no `.cmd`.
+  if (deps.onWindowsScriptProbe === undefined || !runsOnWindowsItself(deps)) return settled;
+  if (settled.status !== "failed") return settled;
   const workspace = deps.stepWorkspace?.() ?? deps.workspace;
   const launcher =
     run.result &&
@@ -1471,7 +1477,7 @@ async function explainScriptRefusal(
     deadline,
   );
   const outcome = scriptProbeOutcome(run.result, answer.result);
-  deps.onWindowsScriptProbe?.(outcome, Math.round(globalThis.performance.now() - asked));
+  deps.onWindowsScriptProbe(outcome, Math.round(globalThis.performance.now() - asked));
   return outcome === "refused" ? { ...settled, detail: WINDOWS_SCRIPT_REFUSAL } : settled;
 }
 

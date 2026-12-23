@@ -2,8 +2,8 @@
 // from running `.cmd` files a person could have changed. A package script that starts `npm` again,
 // or a tool from `node_modules/.bin`, then ends with exit code 1 before any check began. Inside the
 // step's sandbox Windows says nothing at all, outside it says so in the language of the computer,
-// so neither an exit code nor a text identifies the refusal. Keiko asks Windows instead: it runs one
-// script file of the same kind in the same place and looks whether that one runs.
+// so neither an exit code nor a text identifies the refusal. Keiko asks Windows instead: it starts the
+// same script file once more, in a way that does nothing, and looks whether it runs.
 
 import type { CommandResult, CommandRule } from "@oscharko-dev/keiko-tools";
 import type { WorkspaceFs } from "@oscharko-dev/keiko-workspace";
@@ -11,38 +11,41 @@ import { join } from "node:path";
 import type { VerificationStep } from "./types.js";
 
 const SHELL_RAN = "KEIKO_SHELL_OK";
-const SCRIPT_RAN = "KEIKO_SCRIPT_OK";
-const PROBE_FILE = "keiko-script-probe.cmd";
+/** Node.js refuses this option before it reads any program and repeats it in its error text. */
+const NODE_REACHED = "--keiko-script-probe";
 
 /** `npm`'s own launcher, which a rule may accept from the install folder and refuse elsewhere. */
-const NPM_PROBE = Object.freeze(["exec", "--offline", "-c", `echo ${SHELL_RAN}& npm --version`]);
-/**
- * A file as the launchers of a project's tools are: written by the person's own account. The shell
- * reports itself only once that file exists, so a file that could not be written proves nothing.
- * Its exit code and error text prove nothing either: measured in the sandbox, a file that ran still
- * ends with 1 and "Access is denied.". Only the line the file prints tells whether it ran.
- */
-const TOOL_PROBE = Object.freeze([
-  "exec",
-  "--offline",
-  "-c",
-  `cd /d %TEMP%&echo @echo ${SCRIPT_RAN}>${PROBE_FILE}&if exist ${PROBE_FILE} (echo ${SHELL_RAN}&call .\\${PROBE_FILE})`,
-]);
+const NPM_PROBE = `echo ${SHELL_RAN}& npm --version`;
 
-/** The rules of a probe, and of nothing else: its two argument lists are Keiko's own constants. */
+/** The rules of a probe, and of nothing else: only `scriptProbeArgs` makes its argument lists. */
 export const SCRIPT_PROBE_COMMAND_RULES: readonly CommandRule[] = Object.freeze([
   { executable: "npm", allowedSubcommands: Object.freeze(["exec"]) },
 ]);
 
 export type WindowsScriptProbeOutcome = "refused" | "ran" | "inconclusive";
-export type ScriptLauncher = "npm" | "tool";
+/** The script file a step started: `npm`'s own launcher, or the one of a tool of the project. */
+export type ScriptLauncher =
+  { readonly kind: "npm" } | { readonly kind: "tool"; readonly name: string };
 
+const probes = new WeakSet<readonly string[]>();
+
+/**
+ * Asks for the very file the step started, because a rule can tell folders apart. A tool itself
+ * never runs: Node.js, which its launcher starts, stops at the unknown option. Nothing is written,
+ * and there is no `%`, which cannot be handed to a `.cmd` safely.
+ */
 export function scriptProbeArgs(launcher: ScriptLauncher): readonly string[] {
-  return launcher === "npm" ? NPM_PROBE : TOOL_PROBE;
+  const command =
+    launcher.kind === "npm"
+      ? NPM_PROBE
+      : `echo ${SHELL_RAN}&set NODE_OPTIONS=${NODE_REACHED}&call ${launcher.name}`;
+  const args = Object.freeze(["exec", "--offline", "-c", command]);
+  probes.add(args);
+  return args;
 }
 
 export function isScriptProbe(step: VerificationStep): boolean {
-  return step.args === NPM_PROBE || step.args === TOOL_PROBE;
+  return probes.has(step.args);
 }
 
 function lines(text: string): readonly string[] {
@@ -72,6 +75,19 @@ function foreignErrors(stderr: string): readonly string[] {
   return lines(stderr).filter((line) => line !== "" && !OWN_WORDS.test(line));
 }
 
+// A launcher that starts Node.js, as npm, pnpm and Yarn write them for a JavaScript tool.
+const STARTS_NODE = /(?:^|[\s"=(])node(?:\.exe)?["\s]/imu;
+
+function startsNode(launcher: string, fs: WorkspaceFs): boolean {
+  try {
+    return STARTS_NODE.test(fs.readFileUtf8(launcher));
+  } catch {
+    // An unreadable launcher is not asked about: the step stays the ordinary failure it is.
+    return false;
+  }
+}
+
+/** Whether the nearest launcher of that name, the one npm finds first, is one Keiko can ask. */
 function hasToolLauncher(
   step: VerificationStep,
   name: string,
@@ -81,14 +97,14 @@ function hasToolLauncher(
   const folders = (step.cwd ?? "").split(/[\\/]/u).filter((part) => part !== "");
   for (let depth = folders.length; depth >= 0; depth -= 1) {
     const launcher = join(root, ...folders.slice(0, depth), "node_modules", ".bin", `${name}.cmd`);
-    if (fs.exists(launcher)) return true;
+    if (fs.exists(launcher)) return startsNode(launcher, fs);
   }
   return false;
 }
 
 /**
- * The kind of script file a failed step surely started and that surely printed nothing, or
- * undefined when the step's end can have another cause. A program such as `node` is never one.
+ * The script file a failed step surely started and that surely printed nothing, or undefined when
+ * the step's end can have another cause. A program such as `node` is never one.
  */
 export function silentScriptLauncher(
   step: VerificationStep,
@@ -97,10 +113,11 @@ export function silentScriptLauncher(
   fs: WorkspaceFs,
 ): ScriptLauncher | undefined {
   if (result.exitCode !== 1 || result.truncated) return undefined;
-  const name = silentCommandName(step, result.stdout);
-  if (name === undefined || !/^[\w.-]+$/u.test(name)) return undefined;
-  if (/^np[mx](?:\.cmd)?$/u.test(name)) return "npm";
-  return hasToolLauncher(step, name.replace(/\.cmd$/u, ""), root, fs) ? "tool" : undefined;
+  const announced = silentCommandName(step, result.stdout);
+  if (announced === undefined || !/^\w[\w.-]*$/u.test(announced)) return undefined;
+  if (/^np[mx](?:\.cmd)?$/u.test(announced)) return { kind: "npm" };
+  const name = announced.replace(/\.cmd$/u, "");
+  return hasToolLauncher(step, name, root, fs) ? { kind: "tool", name } : undefined;
 }
 
 /**
@@ -114,7 +131,7 @@ export function scriptProbeOutcome(
   if (probe === undefined || probe.truncated) return "inconclusive";
   const printed = lines(probe.stdout).filter((line) => line !== "");
   if (printed[0] !== SHELL_RAN) return "inconclusive";
-  if (printed.length > 1) return "ran";
+  if (printed.length > 1 || probe.stderr.includes(NODE_REACHED)) return "ran";
   if (probe.exitCode === 0 || /^npm error\b/imu.test(probe.stderr)) return "inconclusive";
   const refusal = new Set(foreignErrors(probe.stderr));
   return foreignErrors(step.stderr).every((line) => refusal.has(line)) ? "refused" : "inconclusive";

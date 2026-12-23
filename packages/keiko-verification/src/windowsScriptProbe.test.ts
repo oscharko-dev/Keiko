@@ -3,7 +3,7 @@
 
 import { rmSync } from "node:fs";
 import { afterEach, describe, expect, it } from "vitest";
-import type { SpawnFn } from "@oscharko-dev/keiko-tools";
+import { buildWindowsShellInvocation, type SpawnFn } from "@oscharko-dev/keiko-tools";
 import { WINDOWS_SCRIPT_REFUSAL } from "@oscharko-dev/keiko-tools/internal/exec";
 import { fakeMonitor, makeFakeChild, makeWorkspace, scriptChildClose } from "./_support.js";
 import { detectScripts, scriptTableDigest } from "./detect.js";
@@ -24,6 +24,9 @@ afterEach(() => {
 
 const HEADER = (command: string): string => `\n> demo@1.0.0 test\n> ${command}\n\n`;
 const POLICY = "Dieses Programm wurde durch eine Gruppenrichtlinie geblockt.\r\n";
+/** What npm writes for a JavaScript tool of the project, shortened. */
+const LAUNCHER = (tool: string): string =>
+  `@ECHO off\r\nSET "_prog=node"\r\n"%_prog%"  "%dp0%\\..\\${tool}\\cli.js" %*\r\n`;
 const REFUSED: Answer = { stdout: "KEIKO_SHELL_OK\r\n", exitCode: 1 };
 
 interface Case {
@@ -33,6 +36,8 @@ interface Case {
   readonly tools?: readonly string[];
   readonly targeted?: boolean;
   readonly platform?: NodeJS.Platform;
+  readonly unrecorded?: boolean;
+  readonly launcher?: string;
 }
 
 interface Checked {
@@ -46,7 +51,8 @@ async function check(input: Case): Promise<Checked> {
   const workspace = makeWorkspace({ scripts });
   roots.push(workspace.root);
   workspace.writeFile("tests/sum.test.ts", "");
-  for (const tool of input.tools ?? []) workspace.writeFile(`node_modules/.bin/${tool}.cmd`, "");
+  for (const tool of input.tools ?? [])
+    workspace.writeFile(`node_modules/.bin/${tool}.cmd`, input.launcher ?? LAUNCHER(tool));
   const commands: (readonly string[])[] = [];
   const probed: string[] = [];
   const spawn: SpawnFn = (command, args) => {
@@ -64,7 +70,8 @@ async function check(input: Case): Promise<Checked> {
   };
   const copy = makeWorkspace({ scripts });
   roots.push(copy.root);
-  for (const tool of input.tools ?? []) copy.writeFile(`node_modules/.bin/${tool}.cmd`, "");
+  for (const tool of input.tools ?? [])
+    copy.writeFile(`node_modules/.bin/${tool}.cmd`, input.launcher ?? LAUNCHER(tool));
   const platform = input.platform ?? "win32";
   const plan = buildVerificationPlan(workspace.info, detectScripts(workspace.info), {
     only: ["test"],
@@ -90,10 +97,14 @@ async function check(input: Case): Promise<Checked> {
       networkEnforcement: "inherit",
       ...(platform === "win32" ? windows : {}),
       approvedScriptsDigest: scriptTableDigest(scripts),
-      onWindowsScriptProbe: (outcome, durationMs) => {
-        expect(durationMs).toBeGreaterThanOrEqual(0);
-        probed.push(outcome);
-      },
+      ...(input.unrecorded === true
+        ? {}
+        : {
+            onWindowsScriptProbe: (outcome, durationMs): void => {
+              expect(durationMs).toBeGreaterThanOrEqual(0);
+              probed.push(outcome);
+            },
+          }),
     },
   );
   return { report, commands, probed };
@@ -137,17 +148,33 @@ describe("a check whose script file Windows does not run", () => {
     expect(probed).toEqual(["refused"]);
   });
 
-  it("asks with a file of the person's own account for a tool of the project", async () => {
+  it("asks for the launcher of a tool of the project itself", async () => {
     const { report, commands } = await check({
       script: "vitest run",
       tools: ["vitest"],
       step: { stdout: HEADER("vitest run"), exitCode: 1 },
     });
     expect(report.results[0]?.detail).toBe(WINDOWS_SCRIPT_REFUSAL);
-    // The shell reports itself only when the file is there: one it could not write proves nothing.
-    expect(commands[1]?.at(-1)).toContain(
-      "if exist keiko-script-probe.cmd (echo KEIKO_SHELL_OK&call .\\keiko-script-probe.cmd)",
+    // The project's own launcher, without running the tool and without writing anything.
+    expect(commands[1]?.at(-1)).toBe(
+      "echo KEIKO_SHELL_OK&set NODE_OPTIONS=--keiko-script-probe&call vitest",
     );
+  });
+
+  // Without Keiko's own sandbox npm is `npm.cmd`, and cmd.exe carries no argument with a `%`.
+  it.each([
+    ["npm", "npm run unit"],
+    ["a tool", "vitest run"],
+  ])("asks for %s in a way npm.cmd can carry", async (_name, script) => {
+    const step = { stdout: HEADER(script), exitCode: 1 };
+    const { commands } = await check({ script, tools: ["vitest"], step });
+    const [, ...args] = commands[1] ?? [];
+    expect(args).toContain("exec");
+    const carried = buildWindowsShellInvocation(String.raw`C:\tools\npm.cmd`, args, {
+      platform: "win32",
+      env: { SystemRoot: String.raw`C:\Windows` },
+    });
+    expect(carried.windowsVerbatimArguments).toBe(true);
   });
 
   it("recognizes a targeted test, for which npx announces nothing", async () => {
@@ -182,18 +209,13 @@ describe("a check that failed", () => {
   it.each([
     ["the script file ran", { stdout: "KEIKO_SHELL_OK\r\n11.20.0\r\n" }, "ran"],
     [
-      "the script file ran and the sandbox denied something beside it (measured on Windows)",
+      "the launcher ran and reached Node.js",
       {
-        stdout: "KEIKO_SHELL_OK\r\nKEIKO_SCRIPT_OK\r\n",
-        stderr: "Access is denied.\r\n",
-        exitCode: 1,
+        ...REFUSED,
+        stderr: "node: --keiko-script-probe is not allowed in NODE_OPTIONS\r\n",
+        exitCode: 9,
       },
       "ran",
-    ],
-    [
-      "the script file could not be written",
-      { stdout: "", stderr: "Access is denied.\r\n", exitCode: 1 },
-      "inconclusive",
     ],
     ["the shell did not run either", { stdout: "", exitCode: 1 }, "inconclusive"],
     ["npm refused the question", { ...REFUSED, stderr: "npm error code EUSAGE" }, "inconclusive"],
@@ -210,6 +232,23 @@ describe("a check that failed", () => {
     const { report, probed } = await check({ step, probe: { ...REFUSED, stderr: POLICY } });
     expect(report.results[0]?.detail).toBeUndefined();
     expect(probed).toEqual(["inconclusive"]);
+  });
+
+  it("is not asked about by a caller that does not record the answer", async () => {
+    const { report, commands } = await check({ step: SILENT, unrecorded: true });
+    expect(report.results[0]?.detail).toBeUndefined();
+    expect(commands).toHaveLength(1);
+  });
+
+  it("is not asked about when its launcher starts no Node.js, so no other program is started", async () => {
+    const step = { stdout: HEADER("native run"), exitCode: 1 };
+    const { report, commands } = await check({
+      step,
+      tools: ["native"],
+      launcher: '"%dp0%\\n.exe" %*',
+    });
+    expect(report.results[0]?.detail).toBeUndefined();
+    expect(commands).toHaveLength(1);
   });
 
   it("is asked about on Windows only", async () => {
