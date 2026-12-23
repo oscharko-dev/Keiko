@@ -236,38 +236,36 @@ async function partialConflict(subject: AskHumanStoreContractSubject): Promise<v
 
 const ROUND_TRIP = "every field reads back as written, also after a restart";
 
+/** Reads every written record back from `store` and compares it with what was written. */
+async function expectWritten(
+  store: AskHumanStore,
+  written: {
+    readonly runs: readonly AskHumanRunRecord[];
+    readonly requests: readonly AskHumanRequestRecord[];
+  },
+  label: string,
+): Promise<void> {
+  const runs = await Promise.all(written.runs.map((run) => store.readRun(run)));
+  deepStrictEqual(runs, written.runs, where(ROUND_TRIP, `runs ${label}`));
+  const requests = await Promise.all(
+    written.requests.map((record) => store.readRequest(record.requestId)),
+  );
+  deepStrictEqual(requests, written.requests, where(ROUND_TRIP, `requests ${label}`));
+}
+
 async function roundTrip(subject: AskHumanStoreContractSubject): Promise<void> {
   const store = await subject.emptyStore();
   const open = requestRecord("contract-request-1", CHAT_RUN);
   const run = runRecord(CHAT_RUN, 1, { requestCount: 2, openRequestId: open.requestId });
   const answered = answeredRecord("contract-request-2", CHAT_RUN, open.createdAt - 1_000);
   await store.commit({ run: { next: run }, requests: [{ next: open }, { next: answered }] });
-  const closed: AskHumanRunKey = { surface: "workbench", runId: "contract-run-b" };
-  await store.commit({
-    run: { next: runRecord(closed, 1, { state: "stopped_asking" }) },
-    requests: [],
+  const closed = runRecord({ surface: "workbench", runId: "contract-run-b" }, 1, {
+    state: "stopped_asking",
   });
-  for (const [label, current] of [
-    ["before the restart", store],
-    ["after the restart", await subject.reopen()],
-  ] as const) {
-    deepStrictEqual(await current.readRun(CHAT_RUN), run, where(ROUND_TRIP, `run ${label}`));
-    deepStrictEqual(
-      await current.readRun(closed),
-      runRecord(closed, 1, { state: "stopped_asking" }),
-      where(ROUND_TRIP, `stopped run ${label}`),
-    );
-    deepStrictEqual(
-      await current.readRequest(open.requestId),
-      open,
-      where(ROUND_TRIP, `open request ${label}`),
-    );
-    deepStrictEqual(
-      await current.readRequest(answered.requestId),
-      answered,
-      where(ROUND_TRIP, `answered request ${label}`),
-    );
-  }
+  await store.commit({ run: { next: closed }, requests: [] });
+  const written = { runs: [run, closed], requests: [open, answered] };
+  await expectWritten(store, written, "before the restart");
+  await expectWritten(await subject.reopen(), written, "after the restart");
 }
 
 const FIND_SETTLED =
