@@ -235,15 +235,16 @@ export function npmPackage(
   return { root, installType: packageInstallType(root, platform, readFailureLog) };
 }
 
-/** A package candidate marked with how npm installed it; an unknown install type is a finding. */
+/**
+ * A package candidate marked with how npm installed it. An unknown install type is a mark, not a
+ * finding: the readable version still counts towards the newest one.
+ */
 export function withInstallType(
   candidate: InstallCandidate,
   installType: PackageInstallType,
 ): InstallCandidate {
   if (installType === "project") return { ...candidate, installedAs: "project-bin" };
-  if (installType === "unknown") {
-    return { ...candidate, finding: candidate.finding ?? "layout-unrecognized" };
-  }
+  if (installType === "unknown") return { ...candidate, installedAs: "unknown-package" };
   return candidate;
 }
 

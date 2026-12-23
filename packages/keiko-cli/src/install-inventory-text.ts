@@ -106,6 +106,9 @@ const OTHER_PROJECT_UPDATE =
 const OTHER_PROJECT_REINSTALL =
   "Reinstall it in the project it belongs to: `npm install @oscharko-dev/keiko`.";
 
+// Keiko's package without a sign of how npm installed it is reinstalled the way it was installed.
+const UNKNOWN_PACKAGE_RECOMMENDATION = `Keiko cannot tell whether a project or a global npm install put Keiko here. Reinstall it the way it was installed: in its project, or with npm's \`--prefix\` set to its npm folder ${PREFIX_FOLDER} for a global install.`;
+
 function needsReinstall(reason: InstallInventoryReason): boolean {
   return reason === "package-json-damaged" || reason === "install-incomplete";
 }
@@ -116,6 +119,7 @@ function npmRecommendation(
   reason: InstallInventoryReason,
   installedAs: InstalledAs | undefined,
 ): string | undefined {
+  if (installedAs === "unknown-package") return UNKNOWN_PACKAGE_RECOMMENDATION;
   const projectBin = kind === "path-shim" && installedAs === "project-bin";
   if (reason === "older-than-newest") {
     if (projectBin) return OTHER_PROJECT_UPDATE;
@@ -201,8 +205,6 @@ const FOLDER_LABELS: Readonly<Record<InstallFolderLayout, string>> = {
 export function installFolderLabel(layout: InstallFolderLayout): string {
   return FOLDER_LABELS[layout];
 }
-
-const UNKNOWN_PACKAGE_RECOMMENDATION = `Keiko cannot tell whether a project or a global npm install put Keiko here. Reinstall it the way it was installed: in its project, or with npm's \`--prefix\` set to its npm folder ${PREFIX_FOLDER} for a global install.`;
 
 const FOLDER_INSTALLED_AS: Partial<Record<InstallFolderLayout, InstalledAs>> = {
   project: "project-bin",

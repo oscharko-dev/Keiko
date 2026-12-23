@@ -160,7 +160,7 @@ export interface InstallCandidate {
 
 // A `keiko` on PATH from a project's `node_modules/.bin` is updated in that project; a portable root
 // has no npm folder and is updated or restored with the portable package.
-export type InstalledAs = "project-bin" | "portable-root";
+export type InstalledAs = "project-bin" | "portable-root" | "unknown-package";
 
 export interface InstallSourceResult {
   readonly candidates: readonly InstallCandidate[];

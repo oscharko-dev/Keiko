@@ -37,7 +37,6 @@ import {
   packageForShimFolder,
   packageInstallType,
   type PackageInstallType,
-  withInstallType,
 } from "./install-inventory-path.js";
 import { portableRootCandidate } from "./install-inventory-portable.js";
 import {
@@ -73,10 +72,11 @@ function unknownPackage(
   context: InstallInventoryScope,
   kind: "project-package" | "path-shim" = "project-package",
 ): ClassifiedFolder {
-  return classified(
-    "unknown-package",
-    withInstallType(packageCandidate({ kind, root, context }), "unknown"),
-  );
+  const candidate = packageCandidate({ kind, root, context });
+  return classified("unknown-package", {
+    ...candidate,
+    finding: candidate.finding ?? "layout-unrecognized",
+  });
 }
 
 const PACKAGE_LAYOUTS = {

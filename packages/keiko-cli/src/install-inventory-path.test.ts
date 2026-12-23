@@ -19,6 +19,7 @@ import {
   type InstallInventoryScope,
 } from "./install-inventory.js";
 import { createInstallReadFailureLog } from "./install-inventory-failures.js";
+import { installFolderRecommendation } from "./install-inventory-text.js";
 import {
   MAX_PATH_ENTRIES,
   collectPathCandidates,
@@ -643,10 +644,56 @@ describe("collectPathCandidates", () => {
     });
     // Without the project's package.json Keiko cannot tell how that package was installed.
     rmSync(join(otherProject, "package.json"));
-    const unknown = collectPathCandidates(contextWithPath(root, bin)).candidates;
+    const unknown = collectPathCandidates(contextWithPath(root, [global, bin].join(delimiter)));
     expect(
-      unknown.map((candidate) => [candidate.installedAs, candidate.finding, candidate.version]),
-    ).toEqual([[undefined, "layout-unrecognized", "1.6.0"]]);
+      unknown.candidates.map((candidate) => [
+        candidate.installedAs,
+        candidate.finding,
+        candidate.version,
+      ]),
+    ).toEqual([
+      [undefined, undefined, "1.7.2"],
+      ["unknown-package", undefined, "1.6.0"],
+    ]);
+    expect(inventoryFrom([unknown]).entries[1]).toMatchObject({
+      status: "stale",
+      recommendation: installFolderRecommendation(
+        "unknown-package",
+        "path-shim",
+        "layout-unrecognized",
+      ),
+    });
+  });
+
+  it("keeps a package of unknown install type in the version comparison", () => {
+    // A newer Keiko in a node_modules without the project's package.json (`npm install --no-save`
+    // in a folder that has none) still makes an older install stale.
+    const root = makeRoot();
+    const global = writeGlobalInstall(join(root, "global"), "1.7.0");
+    const scratch = join(root, "scratch");
+    const bin = join(scratch, "node_modules", ".bin");
+    writeShims(bin, process.platform === "win32" ? ["keiko.cmd"] : ["keiko"]);
+    const packageRoot = join(scratch, "node_modules", "@oscharko-dev", "keiko");
+    writeFileSync(
+      join(mkdirAll(packageRoot), "package.json"),
+      JSON.stringify({ name: "@oscharko-dev/keiko", version: "1.8.0" }),
+      "utf8",
+    );
+    writeFileSync(join(mkdirAll(join(packageRoot, "dist", "cli")), "index.js"), "", "utf8");
+    writeFileSync(
+      join(mkdirAll(join(packageRoot, "dist", "ui", "static")), "index.html"),
+      "",
+      "utf8",
+    );
+    const inventory = inventoryFrom([
+      collectPathCandidates(contextWithPath(root, [bin, global].join(delimiter))),
+    ]);
+    expect(inventory.newestVersion).toBe("1.8.0");
+    expect(inventory.entries.map((entry) => [entry.version, entry.status])).toEqual([
+      ["1.8.0", "current"],
+      ["1.7.0", "stale"],
+    ]);
+    expect(inventory.entries[0]?.recommendation).toBeUndefined();
   });
 
   it("counts one install per folder and reports a later folder as shadowed", () => {

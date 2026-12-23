@@ -68,8 +68,10 @@ when the runtime state folder already exists.
    as the prefix, for example `npm uninstall -g --prefix <folder> @oscharko-dev/keiko`: a plain
    `npm uninstall -g` acts on the active npm folder, which is usually the newer install. A stale
    project install, also one whose `node_modules/.bin` is on `PATH`, is updated with
-   `npm install @oscharko-dev/keiko@latest` in that project. A damaged or incomplete global install
-   is reinstalled the same way, into its own npm folder:
+   `npm install @oscharko-dev/keiko@latest` in that project. When Keiko cannot tell whether a
+   project or a global npm install put a package there, for example in a `node_modules` without the
+   project's `package.json`, reinstall it the way it was installed. A damaged or incomplete global
+   install is reinstalled the same way, into its own npm folder:
    `npm install -g --prefix <folder> @oscharko-dev/keiko`.
    A portable Keiko has no npm folder: update it with the newest portable package, or follow its
    next step when it needs repair (the portable setup again for a damaged or incomplete app folder,

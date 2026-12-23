@@ -1,4 +1,12 @@
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { arch, tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -469,6 +477,33 @@ describe("project and running entry", () => {
     const kinds = collect(context(cwd)).entries.map((entry) => entry.kind);
     expect(kinds).not.toContain("project-package");
   });
+
+  it.skipIf(process.platform !== "win32")(
+    "does not take a Windows npm global folder with a package.json for a project",
+    () => {
+      const cwd = makeRoot();
+      writePackage(projectPackageRoot(cwd), { version: "1.6.0" });
+      writeFileSync(join(cwd, "keiko.cmd"), "", "utf8");
+      const kinds = collect(context(cwd)).entries.map((entry) => entry.kind);
+      expect(kinds).not.toContain("project-package");
+    },
+  );
+
+  it.skipIf(process.platform === "win32")(
+    "does not take the lib folder of a POSIX npm prefix with a package.json for a project",
+    () => {
+      const prefix = makeRoot();
+      const cwd = join(prefix, "lib");
+      writePackage(projectPackageRoot(cwd), { version: "1.6.0" });
+      mkdirSync(join(prefix, "bin"), { recursive: true });
+      symlinkSync(
+        join("..", "lib", "node_modules", "@oscharko-dev", "keiko", "dist", "cli", "index.js"),
+        join(prefix, "bin", "keiko"),
+      );
+      const kinds = collect(context(cwd)).entries.map((entry) => entry.kind);
+      expect(kinds).not.toContain("project-package");
+    },
+  );
 
   it("reports a project package folder without package.json as incomplete", () => {
     const cwd = makeRoot();
