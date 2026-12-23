@@ -6247,7 +6247,7 @@
       "releaseNoteCategory": "fixes",
       "releaseNotePriority": "high",
       "userVisibleChange": "behavioral",
-      "userVisibleSummary": "Keiko no longer counts a change as verified when only part of the planned checks ran, and a different check that passes no longer replaces a failed one. The commit card names the failed check.",
+      "userVisibleSummary": "Keiko no longer counts a change as verified when only part of the planned checks ran, and a failed check is no longer replaced by a different check that passes afterwards. The commit card names the failed check.",
       "internalOnly": false,
       "observableImpact": true,
       "defaultPatchNotes": true,
@@ -6258,10 +6258,10 @@
       "oneClickEligible": true,
       "releaseNoteBullets": [
         "Fixed: a verification with a skipped step is no longer reported as passed and does not prove a commit. Its report and `keiko verify` say \"not fully checked\"; the exit code of `keiko verify` is unchanged.",
-        "Fixed: Coding Workbench: a different check that passes no longer replaces a failed one for the same change. With Ask for approval and Supervised workspace the commit waits until the failed check passes, and the commit card names it. With Full access you can still commit, and the failure is recorded."
+        "Fixed: Coding Workbench: a check that ran and failed is no longer replaced by a different check that passes afterwards on the same change. With Ask for approval and Supervised workspace the commit is then refused until the failed check passes, and the commit card names it. With Full access you can still commit, and the failure is recorded."
       ],
       "review": {
-        "approvalReference": "APPROVAL_REFERENCE_PENDING",
+        "approvalReference": "github-issue-comment:oscharko-dev/Keiko#4931#8008820774",
         "humanApproved": true,
         "reviewer": "release-owner",
         "status": "reviewed",
