@@ -3691,6 +3691,7 @@
     "keiko-ui/app/components/desktop/widgets/coding-workbench/useWorkbenchStopShortcut",
     "keiko-ui/app/components/desktop/widgets/coding-workbench/workbenchAttachmentText",
     "keiko-ui/app/components/desktop/widgets/coding-workbench/workbenchSetupStep",
+    "keiko-ui/app/components/desktop/widgets/coding-workbench/workbenchWorkPlace",
     "keiko-ui/app/components/desktop/widgets/connectors/AddConnectorForm",
     "keiko-ui/app/components/desktop/widgets/connectors/AtlassianConnectorsPanel",
     "keiko-ui/app/components/desktop/widgets/connectors/ConnectDialog",
