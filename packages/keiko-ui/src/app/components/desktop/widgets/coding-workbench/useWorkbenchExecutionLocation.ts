@@ -65,9 +65,10 @@ export function useRecordedWorkPlace(
   instance: WorkspaceInstance | null,
   shownRoot: string | null,
   selected: WorkbenchExecutionLocation | undefined,
-  record: WorkPlaceRecord = UNKNOWN_WORK_PLACES,
+  saved: WorkPlaceRecord | undefined,
   onRecord: ((record: WorkPlaceRecord) => void) | undefined,
 ): void {
+  const record = saved ?? UNKNOWN_WORK_PLACES;
   // A workspace of a repository this window does not show is another window's.
   const root = instance?.repositoryRoot === shownRoot ? instance?.repositoryRoot : undefined;
   const place = instance?.executionLocation === "local" ? "local" : "worktree";

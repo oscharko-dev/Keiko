@@ -1274,7 +1274,12 @@ function selectOwnFolder(
     owners.instances,
     { evidenceStore: createInMemoryEvidenceStore(), redactString: (value) => value, now: Date.now },
   );
-  lifecycle.selectLocal({ root: repository, branch: "main", requestedBy: "acceptance" });
+  lifecycle.selectLocal({
+    root: repository,
+    branch: "main",
+    requestedBy: "acceptance",
+    placeChosen: true,
+  });
   return { lifecycle, store };
 }
 

@@ -3702,6 +3702,7 @@ describe.skipIf(!devLaneDiscoveryFunctionalEnabled())(
           root: fixture.repository,
           branch: "main",
           requestedBy: "functional",
+          placeChosen: true,
         });
         const runId = await startRun(pipeline, {
           requestId: `branch-${mode}`,
