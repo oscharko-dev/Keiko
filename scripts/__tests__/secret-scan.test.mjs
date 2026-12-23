@@ -193,6 +193,14 @@ describe.skipIf(process.platform === "win32")("the secret scan", () => {
     expect(scan().code).toBe(1);
   });
 
+  it("is red when a scan read only a part of the commits that add text", () => {
+    writeFileSync(join(repository, "c.txt"), "more\n");
+    git("add", ".");
+    git("commit", "--quiet", "-m", "second addition");
+    vi.stubEnv("FAKE_OUTPUT", "1 commits scanned. no leaks found");
+    expect(scan().code).toBe(1);
+  });
+
   it("accepts that nothing was read when nothing was added", () => {
     base = git("rev-parse", "HEAD");
     git("rm", "--quiet", "b.txt");

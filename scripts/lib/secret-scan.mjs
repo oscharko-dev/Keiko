@@ -147,12 +147,14 @@ function freshCheckout({ cwd, folder, env, run }) {
 }
 
 /**
- * Whether a scan failed to read the range. Gitleaks exits 0 when `git log` gives it nothing, and says
- * so only in its error lines, or not at all when Git dies silently.
+ * Whether a scan failed to read the range. Gitleaks exits 0 when `git log` gives it nothing or only
+ * a part, and says so only in its error lines, or not at all when Git dies silently. It counts every
+ * commit that adds text, so a smaller count means the range was not read.
  */
-function unread(output, addsText) {
+function unread(output, addingText) {
   const plain = stripVTControlCharacters(output);
-  return /\bERR\b/u.test(plain) || (addsText && /\b0 commits scanned\b/u.test(plain));
+  const counted = Number(/\b(\d+) commits scanned\b/u.exec(plain)?.[1] ?? 0);
+  return /\bERR\b/u.test(plain) || counted < addingText;
 }
 
 /** Both scans of the job; returns the exit code and what they printed. */
@@ -166,11 +168,13 @@ function scan(gitleaks, { base, cwd, folder, run }) {
   const squash = inCheckout("commit-tree", tree, "-p", base, "-m", "squash-equivalent scan probe");
   const results = ["HEAD", squash].map((head) => {
     const range = `${base}..${head}`;
-    const addsText = /^[1-9]\d*\t/mu.test(inCheckout("log", "--numstat", "--format=", range));
+    const addingText = inCheckout("log", "--numstat", "--format=%x01", range)
+      .split("\u0001")
+      .filter((commit) => /^[1-9]\d*\t/mu.test(commit)).length;
     const args = ["git", ...FLAGS, `--log-opts=${range}`, "."];
     const { status, stdout, stderr } = run(gitleaks, args, { ...options, cwd: checkout });
     const output = `${stdout ?? ""}${stderr ?? ""}`;
-    return { output, clean: status === 0 && !unread(output, addsText) };
+    return { output, clean: status === 0 && !unread(output, addingText) };
   });
   const output = results.map((result) => result.output).join("");
   return { code: results.every(({ clean }) => clean) ? 0 : 1, output };
