@@ -272,6 +272,23 @@ describe("text for people", () => {
     );
   });
 
+  it("prints no version line for a record without a version", () => {
+    for (const kind of ["launcher-record", "portable-registration"] as const) {
+      const text = renderInstallInventory(
+        inventory([
+          entry({
+            kind,
+            version: undefined,
+            status: "ambiguous",
+            reason: "launcher-state-unreadable",
+          }),
+        ]),
+        { home: "/home/dev", platform: "linux" },
+      );
+      expect(text).not.toContain("version:");
+    }
+  });
+
   it("shows an unreadable version and leaves out an unknown location", () => {
     const text = renderInstallInventory(
       inventory([entry({ version: undefined, status: "ambiguous", reason: "version-unreadable" })]),

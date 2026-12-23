@@ -23,6 +23,7 @@ import {
   collectPathCandidates,
   fileOrLinkProbe,
   hasShim,
+  isNpmCommandLink,
   packageRootForShimFolder,
   parsePathValue,
   regularFileProbe,
@@ -214,6 +215,40 @@ describe("fileOrLinkProbe", () => {
     // The probe that decides what the shell would start does not.
     expect(regularFileProbe(createInstallReadFailureLog())(join(root, "keiko"))).toBe(false);
   });
+});
+
+describe("isNpmCommandLink", () => {
+  it("takes neither a missing command nor a regular file for npm's command link", () => {
+    const prefix = makeRoot();
+    const failures = createInstallReadFailureLog();
+    expect(isNpmCommandLink(prefix, process.platform, failures)).toBe(false);
+    mkdirSync(join(prefix, "bin"));
+    writeFileSync(join(prefix, "bin", "keiko"), "", "utf8");
+    expect(isNpmCommandLink(prefix, process.platform, failures)).toBe(false);
+    expect(failures.failures()).toEqual([]);
+  });
+
+  it.skipIf(process.platform === "win32")(
+    "takes a link into the prefix's package, also a dangling one, and no other link",
+    () => {
+      const prefix = makeRoot();
+      mkdirSync(join(prefix, "bin"));
+      const command = join(prefix, "bin", "keiko");
+      const link = (target: string): boolean => {
+        rmSync(command, { force: true });
+        symlinkSync(target, command);
+        return isNpmCommandLink(prefix, process.platform, createInstallReadFailureLog());
+      };
+      // npm's relative link; the package is not there, as after a half-finished install.
+      expect(link("../lib/node_modules/@oscharko-dev/keiko/dist/cli/index.js")).toBe(true);
+      expect(link(join(prefix, "lib", "node_modules", "@oscharko-dev", "keiko", "x.js"))).toBe(
+        true,
+      );
+      expect(link("../lib/node_modules/@oscharko-dev/keiko")).toBe(false);
+      expect(link("../lib/node_modules/@oscharko-dev/keiko-other/index.js")).toBe(false);
+      expect(link("/usr/bin/other")).toBe(false);
+    },
+  );
 });
 
 describe("regularFileProbe", () => {

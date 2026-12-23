@@ -93,6 +93,11 @@ const UNREADABLE_RECORD_REASONS: ReadonlySet<InstallInventoryEntry["reason"]> = 
   "portable-registration-unreadable",
 ]);
 
+const RECORD_KINDS: ReadonlySet<InstallInventoryEntry["kind"]> = new Set([
+  "launcher-record",
+  "portable-registration",
+]);
+
 function ambiguousText(entry: InstallInventoryEntry): string {
   return UNREADABLE_RECORD_REASONS.has(entry.reason)
     ? "ambiguous, Keiko cannot read this record"
@@ -125,9 +130,12 @@ function entryLines(
   context: RenderContext,
 ): readonly string[] {
   const lines = [`  ${entry.label}`, `    status: ${statusText(entry, inventory)}`];
-  lines.push(
-    `    version: ${entry.version === undefined ? "(not readable)" : printableText(entry.version)}`,
-  );
+  if (entry.version !== undefined) {
+    lines.push(`    version: ${printableText(entry.version)}`);
+  } else if (!RECORD_KINDS.has(entry.kind)) {
+    // A record has no version of its own; an install whose version is missing says so.
+    lines.push("    version: (not readable)");
+  }
   if (entry.location !== undefined) {
     lines.push(`    location: ${displayLocation(entry.location, context.home, context.platform)}`);
   }

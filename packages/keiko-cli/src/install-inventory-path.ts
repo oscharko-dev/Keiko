@@ -8,7 +8,7 @@
 // unexpanded `%VAR%`. The first folder with a hit wins; every later one is reported as shadowed.
 // Shim contents are never read.
 
-import { existsSync, lstatSync, statSync } from "node:fs";
+import { existsSync, lstatSync, readlinkSync, statSync } from "node:fs";
 import { environmentVariableValue } from "@oscharko-dev/keiko-contracts/runtime/process-environment";
 import type {
   InstallCandidate,
@@ -211,6 +211,28 @@ export function fileOrLinkProbe(readFailureLog: InstallReadFailureLog): (path: s
     const entry = lstatSync(path, { throwIfNoEntry: false });
     return entry !== undefined && (entry.isFile() || entry.isSymbolicLink());
   });
+}
+
+/**
+ * Whether `<prefix>/bin/keiko` is npm's command link into `<prefix>/lib/node_modules/@oscharko-dev/keiko`,
+ * the POSIX global prefix layout. The link's own text is read, so a link that a half-installed package
+ * left dangling still counts; a regular file or a link elsewhere is some other `keiko`.
+ */
+export function isNpmCommandLink(
+  prefix: string,
+  platform: NodeJS.Platform,
+  readFailureLog: InstallReadFailureLog,
+): boolean {
+  const api = pathApiFor(platform);
+  const packageRoot = api.join(prefix, "lib", "node_modules", "@oscharko-dev", "keiko");
+  return recordingProbe(readFailureLog, (command) => {
+    if (lstatSync(command, { throwIfNoEntry: false })?.isSymbolicLink() !== true) return false;
+    const target = api.relative(
+      packageRoot,
+      api.resolve(api.dirname(command), readlinkSync(command)),
+    );
+    return target !== "" && !target.startsWith("..") && !api.isAbsolute(target);
+  })(api.join(prefix, "bin", "keiko"));
 }
 
 function recordingProbe(

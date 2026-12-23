@@ -37,6 +37,7 @@ import {
   hasProjectManifest,
   hasShim,
   isNodeModulesBin,
+  isNpmCommandLink,
   packageRootForShimFolder,
   regularFileProbe,
 } from "./install-inventory-path.js";
@@ -68,15 +69,14 @@ function isInstalledPackageRoot(folder: string, platform: NodeJS.Platform): bool
 }
 
 // A POSIX npm global prefix: the package in `<prefix>/lib/node_modules` and its command in
-// `<prefix>/bin`, a link that may dangle when the package is half-installed. A folder named `lib`
-// alone is no evidence, since projects use that name too.
+// `<prefix>/bin`, npm's link into that package, which may dangle when the package is half-installed.
+// A folder named `lib` or some other `bin/keiko` is no evidence, since projects and people use them.
 function isPosixGlobalPrefix(
   prefix: string,
   platform: NodeJS.Platform,
   readFailureLog: InstallReadFailureLog,
 ): boolean {
-  const bin = pathApiFor(platform).join(prefix, "bin");
-  return hasShim(bin, platform, fileOrLinkProbe(readFailureLog));
+  return isNpmCommandLink(prefix, platform, readFailureLog);
 }
 
 // npm puts a global package in `<prefix>/lib/node_modules` on POSIX and in `<prefix>\node_modules`

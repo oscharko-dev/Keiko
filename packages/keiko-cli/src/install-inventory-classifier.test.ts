@@ -43,7 +43,11 @@ function writeGlobalPrefix(prefix: string, version: string): string {
     version,
   );
   mkdirSync(join(prefix, "bin"), { recursive: true });
-  writeFileSync(join(prefix, "bin", "keiko"), "", "utf8");
+  // npm links the command to the package's entry with a relative target.
+  symlinkSync(
+    join("..", "lib", "node_modules", "@oscharko-dev", "keiko", "dist", "cli", "index.js"),
+    join(prefix, "bin", "keiko"),
+  );
   return packageRoot;
 }
 
@@ -167,6 +171,27 @@ describe("classifyInstallFolder", () => {
         layout: "project",
       });
       // Without its command in `bin` the folder above `lib` is no npm prefix either.
+      expect(classifyInstallFolder(root, context(root))).toMatchObject({ layout: "unrecognized" });
+    },
+  );
+
+  it.skipIf(process.platform === "win32")(
+    "does not take another program's bin/keiko for npm's command beside a project named lib",
+    () => {
+      const root = makeRoot();
+      const packageRoot = writeProject(join(root, "lib"), "1.7.2");
+      mkdirSync(join(root, "bin"), { recursive: true });
+      // A person's own script, and a link to some other program: neither points into the package.
+      writeFileSync(join(root, "bin", "keiko"), "", "utf8");
+      expect(classifyInstallFolder(packageRoot, context(root))).toMatchObject({
+        layout: "project",
+      });
+      expect(classifyInstallFolder(root, context(root))).toMatchObject({ layout: "unrecognized" });
+      rmSync(join(root, "bin", "keiko"));
+      symlinkSync(join(root, "elsewhere", "keiko"), join(root, "bin", "keiko"));
+      expect(classifyInstallFolder(packageRoot, context(root))).toMatchObject({
+        layout: "project",
+      });
       expect(classifyInstallFolder(root, context(root))).toMatchObject({ layout: "unrecognized" });
     },
   );
