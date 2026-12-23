@@ -570,6 +570,7 @@ async function workBeside(bench, { window, workbench, others }) {
   if (answers.length === 0)
     answers.push({ step: "same-window", ...(await sendNext(window, workbench)) });
   // Keiko ends what is left of a run at the end of it, so the others are counted after that.
+  bench.processes.freeze();
   await until(() => bench.left().length === 0, RETRY_MS, "programs of the run went on");
   await sleep(POLL_MS);
   const table = processTable();
@@ -606,7 +607,16 @@ async function runBrokenWay(bench, session, way) {
   try {
     return await breakRunOf(bench, session, way, others);
   } finally {
-    if (others !== undefined) endOrphans(others, processTable());
+    if (others !== undefined) endOthers(others);
+  }
+}
+
+/** A lab program that goes on must not cost the result of its way. */
+function endOthers(others) {
+  try {
+    endOrphans(others, processTable());
+  } catch (error) {
+    process.stdout.write(`the other programs were not ended: ${shortly(error)}\n`);
   }
 }
 

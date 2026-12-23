@@ -31,6 +31,7 @@ export function processTable() {
     encoding: "utf8",
     windowsHide: true,
     maxBuffer: 2 ** 24,
+    timeout: 120_000,
   });
   const table = text.split(/\r?\n/u).flatMap((line) => parseProcess(line) ?? []);
   if (!table.some(({ pid }) => pid === process.pid))
