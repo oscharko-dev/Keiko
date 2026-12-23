@@ -28,8 +28,11 @@ debugging; by default they are deleted after the job.
 ## What a run does
 
 1. Validates the corpus list (below). An invalid list stops the run with exit code 2.
-2. Checks every cached document against its pinned SHA-256. A missing file is `not-available`, a
-   changed one `checksum-mismatch`; both are findings, and the run continues with the others.
+2. Checks every cached document against its pinned SHA-256. A changed cached file is
+   `checksum-mismatch`. A file the download refused keeps the reason from `download-report.json`
+   (`checksum-mismatch` when the source's bytes changed, `not-available`, `size-mismatch`, …); a
+   file that is simply absent is `not-available`. All are findings, and the run continues with the
+   others.
 3. Indexes every document in its own job, then all documents in one job, then the same
    all-documents job cancelled in the middle and resumed, then the negative control.
 
@@ -63,6 +66,9 @@ uses only public exports. The differences, stated again in every result's `setup
   capsule, so there is nothing to share or to number apart.
 - **Resume** is `resume: true` on a store reopened in the same process, without the server's
   choice of which interrupted job to resume and without superseding it.
+- **The source** is one folder source with `recursive: false` over copies of the documents named
+  `<id>.<extension>`, never the original file names. The corpus is flat, so neither changes an
+  outcome.
 
 ## The corpus list
 
@@ -81,11 +87,19 @@ Required properties (issue #4836): `multilingual-cyrillic`, `mixed-scripts`, `re
 `right-to-left-script`, `cjk-script` and `indic-script` (text in Arabic or Hebrew, Chinese,
 Japanese or Korean, and Devanagari scripts).
 
+Every property has at least one entry and most have several. `identity-h-without-tounicode` has
+one: no second source with clear terms of its own was found among qpdf's 739 test files, the 2020
+Census language guides in 26 scripts (all carry ToUnicode maps) and the pdf.js project's own
+synthetic Talos files.
+
 Sources are addresses that do not change: files in public repositories at a full commit SHA,
 year-pinned public-domain government documents and archive items. A changed checksum is a clear
 error for that entry, never a new baseline. An address that is gone is reported as `not-available`.
 
 ### Expected outcomes
+
+A failed expectation must name a cause from the closed sets below; a list with any other cause is
+refused, so a typo cannot stand as a permanent finding.
 
 The expected outcome of every entry is fixed in the list **before the first run**, derived from the
 document's property, never copied from an observed result. Where the right outcome is really open,
@@ -117,7 +131,13 @@ the lab does not read them, and it does not judge warnings.
    escapes the product's iterator is a finding, and so is a failure of any step after the job has
    started (reading the job row, the pod summary, closing or reopening the store), named by step and
    error name. A job failure that no event names for the document is a finding too.
-3. **Cancel and resume**: the all-documents job is cancelled through its `AbortSignal` once half of
+3. **Every job ends as its documents say**: the status a job must end with follows from the fixed
+   expectations of its documents and the product's own rule (all documents failing, or more
+   embedding-stage failures than documents indexed or skipped, ends `failed`; discovery failures
+   stay out of that count). A job whose documents are expected to index but which ends `failed` is
+   a finding, and so is a job cause outside the closed sets or `INDEXING_INTERRUPTED`. Undecided
+   entries that could tip the rule leave the status open.
+4. **Cancel and resume**: the all-documents job is cancelled through its `AbortSignal` once half of
    the documents have settled, then resumed with `resume: true` on a reopened store. The product
    names an unchanged or already-embedded document only by id, so the resumed run learns the names
    from the cancelled one; an event no name fits is a finding. The lab checks
@@ -125,10 +145,10 @@ the lab does not read them, and it does not judge warnings.
    otherwise the run's result does not count (exit code 2). The resumed state (job status, every
    document's outcome and cause, document, chunk and vector counts) must equal the uninterrupted
    all-documents job.
-4. **Memory**: peak resident memory per job stays below **2 GiB**. The job process is preloaded
+5. **Memory**: peak resident memory per job stays below **2 GiB**. The job process is preloaded
    with `scripts/lib/peak-rss-reporter.mjs`, which stops it at the limit. The limit is a constant in
    `job-runner.mjs` and is written into every result; it is never raised silently.
-5. **Consistency**: a document gets the same outcome alone and inside the all-documents job.
+6. **Consistency**: a document gets the same outcome alone and inside the all-documents job.
 
 A job that sends **no progress for 10 minutes** is classified as `hang` and stopped. Every product
 event and every activity-log line of the job counts as progress. A job is never called a hang
@@ -158,8 +178,13 @@ setup record (product modules, store, capsule or extraction capabilities failed 
 `crash`. When a run fails this way, `result.json` still lists the single-document rows gathered
 before the failure, marked as not counted.
 
+Any other error inside `run` or `download` (a full disk, a file held by another program) is a lab
+failure too: exit code 2, named only by the error's name, never a crash that would read as exit
+code 1.
+
 `compare` compares two `result.json` files on every field except durations, peak memory, the run id
-and where exactly the cancel landed.
+and where exactly the cancel landed. A result that does not count (exit code 2) cannot confirm
+another: `compare` refuses it with exit code 2.
 
 ## Section paths property test
 
