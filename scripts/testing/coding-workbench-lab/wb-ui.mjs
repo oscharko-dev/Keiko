@@ -97,7 +97,13 @@ const UI_TIMEOUT_MS = 60_000;
  * window keeps the canonical path, as Keiko registers a project: an alias such as macOS's `/var`
  * for `/private/var` never matches the canonical root of the task workspace bound to it (#4271).
  */
-export async function seedWorkbenchWindow(page, repo, { ownRepository = true } = {}) {
+export async function seedWorkbenchWindow(
+  page,
+  repo,
+  { ownRepository = true, asRegistered = false } = {},
+) {
+  // A project that was registered through a link keeps the link as its path, in the window too.
+  const root = asRegistered ? repo : realpathSync(repo);
   await page.addInitScript(
     ({ argument: { root, w, h, cfg }, storageKeys }) => {
       // This runs on every load. A person who loads the page again finds the window as they left it.
@@ -118,9 +124,9 @@ export async function seedWorkbenchWindow(page, repo, { ownRepository = true } =
       globalThis.localStorage.setItem(storageKeys.workspace, JSON.stringify([windowState]));
     },
     await workspaceStorageArgs(onOwnConnection(page), {
-      ...{ root: realpathSync(repo), ...windowSize(page) },
+      ...{ root, ...windowSize(page) },
       // Without a repository of its own the window follows the project that is in use.
-      cfg: ownRepository ? { repositoryPath: realpathSync(repo) } : {},
+      cfg: ownRepository ? { repositoryPath: root } : {},
     }),
   );
 }

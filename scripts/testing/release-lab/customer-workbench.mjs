@@ -151,8 +151,8 @@ export function activateWorktree(session, workspaceId) {
 }
 
 /** Work in a checkout of its own, as the window sets it up; answers the folder of that checkout. */
-export async function selectWorktree(session, repository) {
-  const root = realpathSync(repository);
+export async function selectWorktree(session, repository, { asRegistered = false } = {}) {
+  const root = asRegistered ? repository : realpathSync(repository);
   const requestedBy = REQUESTED_BY;
   const post = (path, body) => postWorkspace(session, path, body);
   await post("/api/projects", { path: root });
@@ -162,6 +162,25 @@ export async function selectWorktree(session, repository) {
   await post("/api/task-workspaces/reconciliation", { root });
   await activateWorktree(session, instance.workspaceId);
   return instance;
+}
+
+/**
+ * Keiko's own clean-up of a worktree whose folder is gone: it finds it missing, gives it up and
+ * removes its entry. Answers how many worktrees it still knows for the project.
+ */
+export async function cleanUpWorktree(session, root) {
+  const entries = async () =>
+    (await postWorkspace(session, "/api/task-workspaces/reconciliation", { root })).report.entries;
+  const [{ workspaceId }] = await entries();
+  const step = (name, body) =>
+    postWorkspace(session, `/api/task-workspaces/${workspaceId}/${name}`, {
+      ...{ requestedBy: REQUESTED_BY, operatorApproved: true },
+      ...body,
+    });
+  await step("repair", { strategy: "abandon-and-cleanup" });
+  await step("cleanup", { mode: "request" });
+  await step("cleanup", { mode: "complete" });
+  return (await entries()).length;
 }
 
 function runLine(context, runId, op, fields) {

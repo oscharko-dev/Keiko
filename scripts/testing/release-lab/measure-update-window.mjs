@@ -22,9 +22,11 @@
 // `worktree-history-local` opens an earlier task of the person's own folder from Coding History,
 // after the window last worked in a worktree: that is no choice of a place, so Keiko has to ask.
 // `worktree-history-local-unasked` is that with a release that does not ask yet.
+// `worktree-linked-gone` registers the project through a link to its folder and deletes the worktree;
+// in `worktree-linked-cleaned` Keiko itself also removed the entry of that worktree.
 import { execFileSync } from "node:child_process";
-import { existsSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { existsSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import {
   CUSTOMER_SHAPE_MODEL,
   startCustomerShapeLiteLlmTwin,
@@ -48,6 +50,7 @@ import {
 } from "./customer-window.mjs";
 import {
   activateCustomerModel,
+  cleanUpWorktree,
   FULL_ACCESS,
   selectRepository,
   selectWorktree,
@@ -65,6 +68,7 @@ import {
 
 const TASK_MS = 480_000;
 const LOCAL = "/api/task-workspaces/local";
+const LINK = "linked-project";
 /** What the window says about a repository that Git does not open for this account. */
 const FOREIGN_FOLDER = /belongs to another account/u;
 const WAYS = {
@@ -77,6 +81,11 @@ const WAYS = {
   "worktree-history-local-unasked": {
     ...{ place: "worktree", localBefore: true, asks: true },
     expected: ["not-asked-local", "own-folder-changed"],
+  },
+  "worktree-linked-gone": { place: "worktree", linked: true, gone: true, expected: ["asked"] },
+  "worktree-linked-cleaned": {
+    ...{ place: "worktree", linked: true, gone: true, cleaned: true },
+    expected: ["asked"],
   },
   "worktree-then-own-folder": {
     ...{ place: "worktree", askServer: true },
@@ -109,8 +118,11 @@ const WAYS = {
 };
 
 /** Selects the place of work as the window does and answers the folder the task works in. */
-async function choosePlace(session, repository, place) {
-  if (place === "worktree") return (await selectWorktree(session, repository)).managedWorktreePath;
+async function choosePlace(session, repository, { place, linked }) {
+  if (place === "worktree") {
+    const chosen = await selectWorktree(session, repository, { asRegistered: linked });
+    return chosen.managedWorktreePath;
+  }
   await selectRepository(session, repository);
   return repository;
 }
@@ -174,7 +186,6 @@ async function useWorktreeAfterLocal(server) {
 }
 
 async function useWindow(server, way) {
-  const { place } = way;
   if (way.chosen || way.history) return useChosenWorktree(server, way);
   if (way.localBefore) return useWorktreeAfterLocal(server);
   let root;
@@ -182,12 +193,13 @@ async function useWindow(server, way) {
     name: "before-the-update",
     repository: server.repository,
     prepare: async (session) => {
-      root = await choosePlace(session, server.repository, place);
+      root = await choosePlace(session, server.repository, way);
     },
     task: SIMPLE_RUN,
     budgetMs: TASK_MS,
   });
-  return { root, taskBefore: shown.snapshot.state, kept: shown.kept };
+  const placeBefore = await placeInUse(await server.pair());
+  return { root, taskBefore: shown.snapshot.state, placeBefore, kept: shown.kept };
 }
 
 /** The person opens the window they left and gives it a task that changes a file. */
@@ -251,10 +263,38 @@ function isReady({ chosen, history, localBefore }, start) {
   return !history || (start.worktreeBefore && isForgotten(start.saved));
 }
 
+/** The window kept the link as the project's path, and Keiko's clean-up left no entry behind. */
+const isLinkedReady = ({ cleaned }, { followsLink, placeBefore, entries }) =>
+  followsLink && placeBefore === "worktree" && (!cleaned || entries === 0);
+
 const isForgotten = (saved) => saved?.place === "not-saved" && !saved.pinned;
 
+async function serverFor({ startIn = "folder", linked }, modules, twin) {
+  const server = await installedServer(modules, twin, {
+    startIn: startIn === "foreign" ? undefined : startIn,
+  });
+  return linked ? linkedProject(server) : server;
+}
+
+/** The person's project under a second name, the only one Keiko gets to know. */
+function linkedProject(server) {
+  const repository = join(dirname(server.repository), LINK);
+  symlinkSync(server.repository, repository, "junction");
+  return { ...server, repository, asRegistered: true };
+}
+
+/** The worktree disappears; answers how many entries Keiko's own clean-up left, if it ran. */
+async function loseWorktree(server, { gone, cleaned }, root) {
+  if (!cleaned) server.stop();
+  if (gone) deleteWorktree(server, root);
+  if (!cleaned) return undefined;
+  const entries = await cleanUpWorktree(await server.pair(), server.repository);
+  server.stop();
+  return entries;
+}
+
 function deleteWorktree({ repository }, root) {
-  if (root === repository) throw new Error("no worktree was made");
+  if (realpathSync(root) === realpathSync(repository)) throw new Error("no worktree was made");
   rmSync(root, { recursive: true, force: true, maxRetries: 5 });
 }
 
@@ -274,9 +314,7 @@ async function measure({ from, to, way }) {
   const first = await installRelease(modules, from);
   if (first.installed !== from) throw new Error("the first installation failed");
   const twin = await startCustomerShapeLiteLlmTwin();
-  const server = await installedServer(modules, twin, {
-    startIn: way.startIn === "foreign" ? undefined : (way.startIn ?? "folder"),
-  });
+  const server = await serverFor(way, modules, twin);
   try {
     if (way.folder) return await measureFolder(server, { from, to, modules, way });
     addCodingProject(server.repository);
@@ -285,19 +323,19 @@ async function measure({ from, to, way }) {
     // In Local the task itself changes the person's folder, as they asked it to.
     const compare = way.place === "worktree" ? ownWork(server.repository, SOURCE) : undefined;
     const before = await useWindow(server, way);
-    server.stop();
-    if (way.gone) deleteWorktree(server, before.root);
+    const entries = await loseWorktree(server, way, before.root);
     const update = await installRelease(modules, to);
     server.start();
     const after = await workOn(server, before, way);
     const saved = savedWindow(before.kept);
     const worktreeBefore = before.root !== server.repository;
+    const followsLink = JSON.stringify(before.kept).includes(LINK);
     const { taskBefore, placeBefore } = before;
-    const start = { taskBefore, placeBefore, worktreeBefore, saved };
+    const start = { taskBefore, placeBefore, worktreeBefore, saved, followsLink, entries };
     const facts = {
       ...start,
       update,
-      ready: isReady(way, start),
+      ready: isReady(way, start) && (!way.linked || isLinkedReady(way, start)),
       updated: isInstalled(update, from, to),
       ...after,
       own: compare?.(),

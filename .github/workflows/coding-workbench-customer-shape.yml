@@ -1055,6 +1055,8 @@ jobs:
           - worktree-then-own-folder
           - worktree-history-local
           - worktree-history-local-unasked
+          - worktree-linked-gone
+          - worktree-linked-cleaned
           - folder-list-blocked
           - folder-list-slow
           - folder-list-blocked-unlocked

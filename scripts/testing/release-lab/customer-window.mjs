@@ -62,8 +62,7 @@ export async function runInWindow(
   try {
     const { context, page } = await personIn(browser, product, { viewport, storageState: kept });
     const { shots, picture } = camera(page, name);
-    const seeded = kept === undefined ? repository : undefined;
-    await signIn(page, workbench, product, seeded);
+    await signIn(page, workbench, product, kept ? undefined : repository);
     await prepare(pageSession(page));
     const window = await openPlace(page, workbench, disturb);
     await first?.(window, workbench);
@@ -181,12 +180,18 @@ export async function startInWorktree(window, workbench) {
   await sleep(CHOSEN_MS);
 }
 
-/** Without a project the browser opens the window it kept. */
-async function signIn(page, workbench, { pairingSecret }, repository, options) {
+/**
+ * Without a project the browser opens the window it kept. A product whose project Keiko knows through
+ * a link says so with `asRegistered`.
+ */
+async function signIn(page, workbench, product, repository, { ownRepository } = {}) {
+  const { pairingSecret, asRegistered } = product;
   const { fragment } = await mintPairing({
     KEIKO_CODING_APP_SESSION_LAUNCHER_SECRET: pairingSecret,
   });
-  await workbench.openPairedWorkbench(page, fragment, repository, options);
+  await workbench.openPairedWorkbench(page, fragment, repository, {
+    ...{ ownRepository, asRegistered },
+  });
 }
 
 /** The window lets nothing start until the person says where to work. */

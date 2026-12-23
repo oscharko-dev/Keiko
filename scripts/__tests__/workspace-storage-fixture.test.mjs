@@ -135,7 +135,9 @@ describe("workspace fixture storage ownership", () => {
       });
       const page = fixturePage();
       await seedWorkbenchWindow(page, alias);
-      expect(page.request.get).toHaveBeenCalledExactlyOnceWith("/api/workspace/state");
+      expect(page.request.get).toHaveBeenCalledExactlyOnceWith("/api/workspace/state", {
+        headers: { connection: "close" },
+      });
       expect(storage.has("keiko.workspace.v4")).toBe(false);
       const stored = JSON.parse(storage.get(workspaceStorageKey("keiko.workspace.v4", STORAGE_ID)));
       expect(stored).toEqual([
@@ -147,9 +149,14 @@ describe("workspace fixture storage ownership", () => {
         }),
       ]);
 
+      // A project that was registered through the alias keeps it, in the window as well.
+      tab.clear();
+      await seedWorkbenchWindow(page, alias, { asRegistered: true });
+      expect([...storage.values()].join()).toContain(JSON.stringify(alias));
+
       // A window that Keiko saved in the meantime survives the next load of the page.
       storage.clear();
-      await seedWorkbenchWindow(page, alias);
+      await seedWorkbenchWindow(page, alias, { asRegistered: true });
       expect(storage.size).toBe(0);
     } finally {
       rmSync(base, { recursive: true, force: true });
