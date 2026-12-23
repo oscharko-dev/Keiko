@@ -61237,7 +61237,8 @@
         "end": [
           "store.grounded-memory.purged",
           "store.journey-outcomes.migration",
-          "store.workspace-manifest.repaired"
+          "store.workspace-manifest.repaired",
+          "store.workspace-places.recorded"
         ],
         "failure": [],
         "loss": []
@@ -61254,13 +61255,18 @@
         {
           "op": "store.workspace-manifest.repaired",
           "mode": "none"
+        },
+        {
+          "op": "store.workspace-places.recorded",
+          "mode": "none"
         }
       ],
       "lossSignals": [],
       "resourceSignals": [
         "store.grounded-memory.purged",
         "store.journey-outcomes.migration",
-        "store.workspace-manifest.repaired"
+        "store.workspace-manifest.repaired",
+        "store.workspace-places.recorded"
       ],
       "replayReferences": [],
       "operations": [
@@ -61381,6 +61387,54 @@
             "causeChain": false
           },
           "proofIds": ["store.workspace-manifest.repaired.count"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
+        {
+          "op": "store.workspace-places.recorded",
+          "owner": "keiko-server",
+          "category": "setup",
+          "lifecycle": "end",
+          "causal": "none",
+          "analyzerProjection": "capability",
+          "safeContextFields": [
+            {
+              "name": "localPlaceCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "repositoryCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "storeSchemaVersion",
+              "type": "integer",
+              "dataClass": "safe-version",
+              "required": true
+            },
+            {
+              "name": "unreachableCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "worktreePlaceCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            }
+          ],
+          "evidenceClasses": ["completeness-state", "count", "loss-state", "safe-version"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["store.workspace-places.recorded.count"],
           "replayReferences": [],
           "missingObligations": []
         }

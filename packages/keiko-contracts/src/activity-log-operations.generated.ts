@@ -58824,6 +58824,57 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
   {
     contractKind: "activity-log-operation",
     schemaVersion: 1,
+    op: "store.workspace-places.recorded",
+    category: "setup",
+    owner: "keiko-server",
+    emitter: "store.workspaceSlotPlaces.logWorkspaceSlotPlaces",
+    fields: {
+      completeness: {
+        type: "string",
+        dataClass: "completeness-state",
+        required: true,
+      },
+      loss: {
+        type: "string",
+        dataClass: "loss-state",
+        required: true,
+      },
+      repositoryCount: {
+        type: "integer",
+        dataClass: "count",
+        required: true,
+      },
+      worktreePlaceCount: {
+        type: "integer",
+        dataClass: "count",
+        required: true,
+      },
+      localPlaceCount: {
+        type: "integer",
+        dataClass: "count",
+        required: true,
+      },
+      unreachableCount: {
+        type: "integer",
+        dataClass: "count",
+        required: true,
+      },
+      storeSchemaVersion: {
+        type: "integer",
+        dataClass: "safe-version",
+        required: true,
+      },
+    },
+    causal: "none",
+    lifecycle: "end",
+    analyzerProjection: "capability",
+    failureClasses: ["ui-store-migration"],
+    proofIds: ["store.workspace-places.recorded.count"],
+    releaseImpact: "patch",
+  },
+  {
+    contractKind: "activity-log-operation",
+    schemaVersion: 1,
     op: "support.incident.created",
     category: "diagnostic",
     owner: "keiko-activity-log",

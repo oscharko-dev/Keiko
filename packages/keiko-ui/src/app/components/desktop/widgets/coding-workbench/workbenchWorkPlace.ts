@@ -211,14 +211,9 @@ export function workPlacesRefused(record: WorkPlaceRecord, root: string): WorkPl
 /**
  * The record once the person opens a task of this repository from History: the task has its own
  * place, so what the window did before says nothing about it. Unless its workspace opens with it and
- * says where, the window asks.
+ * says where, the window asks. An answer the person gave for Local waits until a Local workspace
+ * opens again (`useRecordedWorkPlace`).
  */
 export function workPlacesWithTask(record: WorkPlaceRecord, root: string): WorkPlaceRecord {
-  if (record.complete) return workPlacesAfter(record, root, "worktree");
-  return {
-    ...record,
-    complete: false,
-    worktreeRoots: record.worktreeRoots.filter((entry) => entry !== root),
-    localRoots: record.localRoots.filter((entry) => entry !== root),
-  };
+  return { ...workPlacesRefused(record, root), localRoots: record.localRoots };
 }

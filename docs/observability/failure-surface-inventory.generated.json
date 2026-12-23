@@ -4,7 +4,7 @@
   "joinsWith": "docs/observability/op-catalog.generated.json",
   "registry": {
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "13ec4bb1119c4d4a81a814e9d55c3b6e3c910cac241290ca8563e572a4a2587a"
+    "catalogDigest": "b8cbff61e6d8761e43a9b188dcae6167bc45d87f8779b616ada3c0ce38161b0f"
   },
   "autonomyContext": {
     "role": "closed-context",
@@ -75,9 +75,9 @@
   },
   "failureModes": ["rejection", "dependency-failure", "crash", "loss"],
   "summary": {
-    "operationCount": 858,
-    "proofCount": 884,
-    "resolvedProofCount": 884,
+    "operationCount": 859,
+    "proofCount": 885,
+    "resolvedProofCount": 885,
     "failureClassCount": 453,
     "scenarioCount": 30,
     "resolvedScenarioCount": 30
@@ -253,6 +253,7 @@
         "store.journey-outcomes.migration",
         "store.opened",
         "store.workspace-manifest.repaired",
+        "store.workspace-places.recorded",
         "support.report.ui.completed",
         "support.report.ui.delivered",
         "support.report.ui.delivery-released",
@@ -3915,6 +3916,9 @@
     "store.opened.identity": ["packages/keiko-server/src/store/db.test.ts"],
     "store.workspace-manifest.repaired.count": [
       "packages/keiko-server/src/store/workspaceManifests.test.ts"
+    ],
+    "store.workspace-places.recorded.count": [
+      "packages/keiko-server/src/task-workspace/active-store.place.test.ts"
     ],
     "support.incident.created.emitted-line": [
       "packages/keiko-activity-log/src/support-incident-retention.test.ts",

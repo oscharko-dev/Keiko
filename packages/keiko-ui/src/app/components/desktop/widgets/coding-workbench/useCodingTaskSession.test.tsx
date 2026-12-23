@@ -1722,7 +1722,8 @@ describe("read-only history after a refused workspace switch (#4944)", () => {
     ["a new worktree", "ws-new", undefined],
   ])("asks where a picked task goes on, and the answer is %s", async (_answer, next, shown) => {
     const refused = vi.fn();
-    const input = pick();
+    const onDraftReset = vi.fn();
+    const input = { ...pick(), onDraftReset };
     const settled = deferred<boolean>();
     const workspace = {
       ...input.workspace,
@@ -1738,9 +1739,20 @@ describe("read-only history after a refused workspace switch (#4944)", () => {
         bound === null || workspaceId === undefined ? null : { ...bound, workspaceId },
     });
     const { result, rerender } = renderHook(
-      ({ current }: { current: ActiveWorkspaceApi }) =>
-        useCodingTaskSession({ ...input, workspace: current, onOwnFolderRefused: refused }),
-      { initialProps: { current: at("ws-other") } },
+      ({ current, picking = false }) =>
+        useCodingTaskSession({
+          ...input,
+          // The window hands the pick over once.
+          selection: picking ? input.selection : undefined,
+          workspace: current,
+          onOwnFolderRefused: refused,
+        }),
+      {
+        initialProps: { current: at("ws-other"), picking: true } as {
+          current: ActiveWorkspaceApi;
+          picking?: boolean;
+        },
+      },
     );
     await waitFor(() => expect(refused).toHaveBeenCalledExactlyOnceWith("/repo"));
     // The switch settles once the released workspace was read again.
@@ -1748,9 +1760,17 @@ describe("read-only history after a refused workspace switch (#4944)", () => {
     await act(async () => settled.resolve(false));
     await waitFor(() => expect(result.current.conversationId).toBe("chat-one"));
     expect(result.current).toMatchObject({ preview: undefined, error: false, pending: false });
+    onDraftReset.mockClear();
+    // The answer settles the question by itself, also when the background refresh fails.
+    read.mockRejectedValue(new Error("Unavailable"));
     rerender({ current: at(next) });
     await waitFor(() => expect(result.current.conversationId).toBe(shown));
     expect(workspace.switchTo).toHaveBeenCalledOnce();
+    // What was typed beside the question stays with the answer. Later it leaves with its task.
+    expect(onDraftReset).not.toHaveBeenCalled();
+    rerender({ current: at("ws-later") });
+    await waitFor(() => expect(result.current.conversationId).toBeUndefined());
+    expect(onDraftReset).toHaveBeenCalledTimes(shown === undefined ? 0 : 1);
   });
 
   it("keeps the transcript after a failed retry until a fresh activation succeeds", async () => {

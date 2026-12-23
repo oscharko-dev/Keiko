@@ -1623,7 +1623,10 @@ details, or the actor. Other observers still receive the committed change.
 A selection of the person's own folder that the person did not choose, in a slot that worked there in
 a worktree, is refused with `PLACE_CHOICE_REQUIRED` on `task-workspace.lifecycle` (error kind
 `authority-denied`). An accepted one that carried the choice records `placeChoice: "person"`. The
-Workbench's own question is the client stage `worktree-choice-asked`, followed by the answer.
+Workbench's own question is the client stage `worktree-choice-asked`, followed by the answer. The
+first start after an older version writes `store.workspace-places.recorded` once when the store
+pointed to a worktree: how many repositories and places it recorded, and how many folders could not
+be reached at that moment, whose link or short name then has no record of its own.
 
 ## Coding Workbench request deadlines, Editor and window binding
 

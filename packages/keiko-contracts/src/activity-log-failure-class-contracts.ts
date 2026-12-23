@@ -11951,6 +11951,7 @@ export const ACTIVITY_LOG_FAILURE_CLASS_CONTRACTS = [
         "store.grounded-memory.purged",
         "store.journey-outcomes.migration",
         "store.workspace-manifest.repaired",
+        "store.workspace-places.recorded",
       ],
       failure: [],
       loss: [],
@@ -11961,12 +11962,14 @@ export const ACTIVITY_LOG_FAILURE_CLASS_CONTRACTS = [
       "store.grounded-memory.purged",
       "store.journey-outcomes.migration",
       "store.workspace-manifest.repaired",
+      "store.workspace-places.recorded",
     ],
     requiredReplayProofIds: [],
     requiredResourceOperations: [
       "store.grounded-memory.purged",
       "store.journey-outcomes.migration",
       "store.workspace-manifest.repaired",
+      "store.workspace-places.recorded",
     ],
     requiredEvidenceClasses: [
       "closed-enum",

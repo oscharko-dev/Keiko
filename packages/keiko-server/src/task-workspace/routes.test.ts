@@ -1501,6 +1501,9 @@ describe("POST /api/task-workspaces/folder (owner decision 2026-10-30)", () => {
     expect(added.status).toBe(404);
     expect((await postFolder({ ...folder, placeChosen: true })).status).toBe(200);
     expect(fixture.pointer.get()?.workspaceId).toMatch(/^folder:/u);
+    expect(
+      fixture.sink.events.filter((event) => event.extra?.placeChoice === "person"),
+    ).toHaveLength(1);
   });
 
   it("refuses an unregistered folder and a missing requester before selecting", async () => {

@@ -62,8 +62,8 @@ described in the [release policy](docs/release/release-policy.md).
 - Coding Workbench: when a change to several files fails, Keiko takes it back more reliably. If it
   cannot put everything back, it says so and can show where a saved original is. #4931
 - Coding Workbench: when the worktree of a task is gone, Keiko asks where to work next. It no longer
-  moves on to your own folder by itself. If you used worktrees before the update, each window asks
-  once for each repository or folder. #4931
+  moves on to your own folder by itself. If you used worktrees before the update, a window may
+  ask once for each repository or folder. #4931
 - Coding Workbench: when a build or another program creates files while Keiko reads, Keiko reads
   again and no longer takes the worktree for damaged. #4931
 - Coding Workbench: it is ready again after a long pause or a slow model check, and says why when a

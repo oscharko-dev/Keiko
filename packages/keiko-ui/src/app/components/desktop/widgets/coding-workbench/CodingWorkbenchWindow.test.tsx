@@ -2067,6 +2067,35 @@ describe("CodingWorkbenchWindow", () => {
     });
   });
 
+  // An older window records no Local it merely finds. What the person answered there before counts
+  // again once a task from Coding History opened in the same place.
+  it.each([
+    ["repeats", ["/repo"], true],
+    ["does not invent", [], false],
+  ])("%s the person's answer when a Local task opened", async (_what, localRoots, recorded) => {
+    const onRecordWorkPlace = vi.fn();
+    runtimeHookMock.mockReturnValue({ state: liveState(), actions: actions() });
+    const workspace = activeWorkspaceWithBinding("/repo", "/repo");
+    const local = { ...workspace.activeInstance, executionLocation: "local" };
+    render(
+      <ActiveWorkspaceProvider value={{ ...workspace, activeInstance: local } as typeof workspace}>
+        <CodingWorkbenchWindow
+          selectedRoot="/repo"
+          workPlaces={{ complete: false, worktreeRoots: [], localRoots, openRoots: ["/repo"] }}
+          onRecordWorkPlace={onRecordWorkPlace}
+        />
+      </ActiveWorkspaceProvider>,
+    );
+    await screen.findByLabelText("Task instructions");
+    const answered = {
+      complete: false,
+      worktreeRoots: [],
+      localRoots: ["/repo"],
+      openRoots: [],
+    };
+    expect(onRecordWorkPlace.mock.calls).toEqual(recorded ? [[answered]] : []);
+  });
+
   // #4931: the next run must not land in a folder the person did not choose.
   it("starts nothing while the window's worktree is gone and the choice is open", async () => {
     lostWorktree.current = true;

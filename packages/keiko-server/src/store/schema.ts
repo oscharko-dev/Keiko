@@ -3,7 +3,6 @@
 // runner applies migrations whose 1-based index > current user_version.
 
 import { createHash } from "node:crypto";
-import { realpathSync } from "node:fs";
 import type { DatabaseSync } from "node:sqlite";
 import type { ServerLogSink } from "../observability/index.js";
 import { migrateJourneyOutcomeProjection } from "./journeyOutcomeMigration.js";
@@ -15,6 +14,12 @@ import {
   finishGroundedMemoryPurge,
   resumeGroundedMemoryScrub,
 } from "./groundedMemoryPurge.js";
+import {
+  WORKSPACE_SLOT_PLACE_SCHEMA_VERSION,
+  WORKSPACE_SLOT_PLACE_SQL,
+  logWorkspaceSlotPlaces,
+  settleWorkspaceSlotPlaces,
+} from "./workspaceSlotPlaces.js";
 import {
   CHAT_DOCUMENT_HISTORY_SEARCH_SCHEMA,
   CHAT_HISTORY_SEARCH_SCHEMA,
@@ -1855,71 +1860,6 @@ const WINDOWS_PATCH_INTENTS_SQL = `CREATE TABLE coding_patch_cleanup_intents (
  checksum TEXT NOT NULL CHECK(length(checksum)=64)
 ) STRICT;
 CREATE INDEX coding_patch_cleanup_intents_scope ON coding_patch_cleanup_intents(scope);`;
-
-// V113 (#4931): where each Workbench slot last worked, by repository. The person's own folder is bound
-// only when this does not name a worktree, or with their explicit choice (`active-store.ts`). An older
-// store kept no such record, so whatever points to a worktree counts for every slot: a worktree that
-// exists for the repository, or a run whose workspace is gone, which only happens to worktrees and no
-// longer says which repository it was. A slot that works in the folder right now keeps that. Whoever
-// has no worktree and no such run gets no row and no question. A worktree a run made for itself counts
-// like any other: the store does not tell them apart, and asking once too often is the safe side.
-const WORKSPACE_SLOT_PLACE_SQL = `CREATE TABLE task_workspace_slot_place (
-  slot             INTEGER NOT NULL CHECK (slot BETWEEN 0 AND 15),
-  repository_root  TEXT NOT NULL,
-  place            TEXT NOT NULL CHECK (place IN ('local', 'worktree')),
-  PRIMARY KEY (slot, repository_root)
-) STRICT;
-WITH RECURSIVE slots(slot) AS (VALUES (0) UNION ALL SELECT slot + 1 FROM slots WHERE slot < 15)
-INSERT INTO task_workspace_slot_place (slot, repository_root, place)
-  SELECT slots.slot, worked.root, 'worktree' FROM slots CROSS JOIN (
-    SELECT repository_root AS root FROM task_workspace_instances
-      WHERE execution_location = 'worktree'
-    UNION
-    SELECT path FROM projects WHERE EXISTS (
-      SELECT 1 FROM coding_runtime_snapshots AS run
-      WHERE run.workspace_id IS NULL OR (
-        run.workspace_id NOT LIKE 'local:%' AND run.workspace_id NOT LIKE 'folder:%'
-        AND NOT EXISTS (
-          SELECT 1 FROM task_workspace_instances AS kept WHERE kept.workspace_id = run.workspace_id
-        )
-      )
-    )
-  ) AS worked;`;
-
-const WORKSPACE_SLOT_LOCAL_SQL = `UPDATE task_workspace_slot_place SET place = 'local' WHERE EXISTS (
-  SELECT 1 FROM (
-    SELECT 0 AS slot, workspace_id FROM task_workspace_active_pointer
-    UNION ALL SELECT slot, workspace_id FROM task_workspace_slot_pointer
-  ) AS bound JOIN task_workspace_instances AS instance USING (workspace_id)
-  WHERE bound.slot = task_workspace_slot_place.slot
-    AND instance.repository_root = task_workspace_slot_place.repository_root
-    AND instance.execution_location = 'local'
-);`;
-
-// Undefined for a folder that cannot be reached now: only its stored spelling is known then.
-function reachableRealPath(path: string): string | undefined {
-  try {
-    return realpathSync.native(path);
-  } catch {
-    return undefined;
-  }
-}
-
-// A project keeps the spelling it was registered with (a link, a junction, a short name), while a
-// selection names the real path. The record has to answer for the real one.
-function settleWorkspaceSlotPlaces(db: DatabaseSync): void {
-  const roots = db
-    .prepare("SELECT DISTINCT repository_root FROM task_workspace_slot_place")
-    .all() as unknown as readonly { readonly repository_root: string }[];
-  const copy = db.prepare(`INSERT INTO task_workspace_slot_place (slot, repository_root, place)
-    SELECT slot, ?, place FROM task_workspace_slot_place WHERE repository_root = ?
-    ON CONFLICT(slot, repository_root) DO NOTHING`);
-  for (const { repository_root: stored } of roots) {
-    const real = reachableRealPath(stored);
-    if (real !== undefined && real !== stored) copy.run(real, stored);
-  }
-  db.exec(WORKSPACE_SLOT_LOCAL_SQL);
-}
 
 function needsPreviewCleanupIntents(db: DatabaseSync): boolean {
   return (
@@ -4104,7 +4044,16 @@ export const MIGRATIONS: readonly Migration[] = [
     ${WORKBENCH_RECOVERY_SQL}
     ${WINDOWS_PATCH_INTENTS_SQL}`,
   },
-  { version: 113, sql: WORKSPACE_SLOT_PLACE_SQL, apply: settleWorkspaceSlotPlaces },
+  {
+    version: WORKSPACE_SLOT_PLACE_SCHEMA_VERSION,
+    sql: WORKSPACE_SLOT_PLACE_SQL,
+    applyDeferred: (db, activityLog): (() => void) => {
+      const recorded = settleWorkspaceSlotPlaces(db);
+      return (): void => {
+        logWorkspaceSlotPlaces(recorded, activityLog);
+      };
+    },
+  },
 ];
 
 function backfillCodingRunWorkspaceIds(db: DatabaseSync): void {

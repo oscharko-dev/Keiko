@@ -183,6 +183,8 @@ interface TaskLoader {
   readonly retryOperation: { current: (() => void) | undefined };
   /** The task read still under way, and the repository it reads in; none once it settled. */
   readonly reading: { current: PendingTaskRead | undefined };
+  /** The displayed task that waits for the person's answer about its place of work (#4931). */
+  readonly awaitsPlace: { current: string | undefined };
 }
 
 interface PendingTaskRead {
@@ -662,7 +664,8 @@ function useTaskLoader(latest: { current: SessionInput }): TaskLoader {
     reading,
     state.setError,
   );
-  const controls = { ...state, ...preview, sequence, retryOperation, reading };
+  const awaitsPlace = useRef<string | undefined>(undefined);
+  const controls = { ...state, ...preview, sequence, retryOperation, reading, awaitsPlace };
   const reader = { ...controls, latest, scopeRevision };
   const current = useRef(reader);
   current.current = reader;
@@ -723,7 +726,7 @@ async function loadHistoryTask(
   retry: () => void,
   onAccepted: (() => void) | undefined,
 ): Promise<TaskReadOutcome> {
-  const { latest, reading, preview, scopeRevision, sequence } = reader;
+  const { latest, reading, preview, scopeRevision, sequence, awaitsPlace } = reader;
   const { setDetail, setPreview, setPending, setError } = reader;
   if (!activate && holdsHistorySelection(reader)) return "superseded";
   const seq = ++sequence.current;
@@ -742,6 +745,7 @@ async function loadHistoryTask(
       scopeRevision,
       setDetail,
       setPreview,
+      awaitsPlace,
       isCurrent,
       onAccepted,
       followed,
@@ -762,6 +766,7 @@ async function loadHistoryTask(
 
 interface TaskReadContext {
   readonly setPreview: TaskLoader["setPreview"];
+  readonly awaitsPlace: TaskLoader["awaitsPlace"];
   readonly latest: { current: SessionInput };
   readonly scopeRevision: { current: HistoryScopeState };
   readonly setDetail: TaskLoader["setDetail"];
@@ -833,6 +838,7 @@ function settleActivation(
   context: TaskReadContext,
 ): TaskAcceptance {
   if (activated === true || activated === "place-open") {
+    context.awaitsPlace.current = activated === "place-open" ? result.task.id : undefined;
     showAcceptedTask(result, operation, context);
     return "accepted";
   }
@@ -1277,7 +1283,7 @@ function useSettledDraftOwner(
 interface DraftOwnership {
   readonly latest: { readonly current: SessionInput };
   readonly shown: { readonly current: CodingHistoryDetail | null };
-  readonly left: { readonly current: CodingHistoryDetail | null };
+  readonly left: { current: CodingHistoryDetail | null };
   readonly draftOwner: { current: string | undefined };
   readonly slotTask: { readonly current: string | undefined };
   readonly forgetDraftOwner: () => void;
@@ -1333,6 +1339,54 @@ function useReleaseDraftOf(
   );
 }
 
+/** Whether the workspace that opened is the answer to the question this task was waiting for. */
+function placeAnswered(
+  awaitsPlace: TaskLoader["awaitsPlace"],
+  task: CodingHistoryDetail,
+  input: SessionInput,
+): boolean {
+  const opened = input.workspace?.activeInstance?.repositoryRoot;
+  if (awaitsPlace.current !== task.task.id || opened === undefined) return false;
+  awaitsPlace.current = undefined;
+  return opened === task.task.projectPath && input.root === opened;
+}
+
+function useSyncScope(
+  awaitsPlace: TaskLoader["awaitsPlace"],
+  ownership: DraftOwnership,
+): TaskSwitch["syncScope"] {
+  const { latest, shown, left, draftOwner, forgetDraftOwner } = ownership;
+  const leave = useCallback(
+    (task: CodingHistoryDetail): void => {
+      if (task === left.current) return;
+      left.current = task;
+      forgetDraftOwner();
+      reportTaskLeft(latest.current);
+    },
+    [forgetDraftOwner, latest, left],
+  );
+  // What the person typed beside Keiko's own question goes on with their answer to it.
+  const keepDraft = useCallback(
+    (task: CodingHistoryDetail): void => {
+      left.current = task;
+      forgetDraftOwner();
+      latest.current.onDraftHeld?.(undefined);
+    },
+    [forgetDraftOwner, latest, left],
+  );
+  return useCallback((): void => {
+    const { current } = latest;
+    const task = shown.current;
+    if (draftOwner.current !== undefined || current.waitingForDraft === true) return;
+    if (task === null) return;
+    const answered = placeAnswered(awaitsPlace, task, current);
+    if (taskScopeMatches(task, current, false)) {
+      if (task === left.current) left.current = null;
+    } else if (answered) keepDraft(task);
+    else leave(task);
+  }, [awaitsPlace, draftOwner, keepDraft, latest, leave, left, shown]);
+}
+
 /** Clear a carried draft only after a different task was read and its workspace accepted. */
 function useTaskSwitch(
   latest: { current: SessionInput },
@@ -1353,30 +1407,10 @@ function useTaskSwitch(
     draftOwner.current = undefined;
     showOwnerChange();
   }, []);
-  const leave = useCallback(
-    (task: CodingHistoryDetail): void => {
-      if (task === left.current) return;
-      left.current = task;
-      forgetDraftOwner();
-      reportTaskLeft(latest.current);
-    },
-    [forgetDraftOwner, latest],
-  );
-  const switchTo = useSwitchTo(controller.load, {
-    latest,
-    shown,
-    left,
-    draftOwner,
-    slotTask,
-    forgetDraftOwner,
-  });
+  const ownership = { latest, shown, left, draftOwner, slotTask, forgetDraftOwner };
+  const switchTo = useSwitchTo(controller.load, ownership);
   const releaseDraftOf = useReleaseDraftOf(latest, draftOwner, forgetDraftOwner);
-  const syncScope = useCallback((): void => {
-    if (draftOwner.current !== undefined || latest.current.waitingForDraft === true) return;
-    if (shown.current === null) return;
-    if (!taskScopeMatches(shown.current, latest.current, false)) leave(shown.current);
-    else if (shown.current === left.current) left.current = null;
-  }, [latest, leave]);
+  const syncScope = useSyncScope(controller.awaitsPlace, ownership);
   const draftHeld = useSettledDraftOwner(
     draftOwner,
     forgetDraftOwner,

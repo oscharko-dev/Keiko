@@ -167,10 +167,11 @@ task-workspace route or a second pointer writer that nobody classified. A slot w
 not asked. The memory is filled once, when the database is upgraded, from the workspaces and runs
 already stored. They do not say which slot used a worktree, or whether a run made it for itself, so
 every slot counts as having worked in it, except one that works in the person's own folder at that
-moment. A project registered through a link counts under its real path as well. Only an answer that
+moment. A run whose workspace is gone no longer names its repository, so then every registered
+project counts. A project registered through a link counts under its real path as well. Only an answer that
 names the place is a choice. A task opened from Coding History names none: when it worked in the
 person's own folder and the server refuses it, the window leaves its old workspace, shows the task and
-asks. Limit: the server can check that a choice was claimed, not that a person made it. This protects
+asks. Text and files the person added meanwhile stay, whatever they answer. Limit: the server can check that a choice was claimed, not that a person made it. This protects
 people from a mistake in Keiko's own window, not from a manipulated one.
 Changing the Git window's repository or the Chat project never silently retargets
 an existing Coding Workbench window.

@@ -334,6 +334,17 @@ describe("after a task of the repository was opened from History", () => {
     expect(placeWith(workPlacesAfter(opened, "/a", "local"))).toBe("L");
   });
 
+  // Coding History claimed a worktree for a task that had not opened yet: the window then said that
+  // its worktree was gone, or made one beside another repository without a question (#4931).
+  it.each([true, false])("claims no worktree before one opened, complete: %s", (complete) => {
+    const opened = workPlacesWithTask(recordOf("in place", complete), "/a");
+    const elsewhere = { repositoryRoot: "/b", executionLocation: "local" } as WorkspaceInstance;
+    const input = { root: "/a", selected: undefined, offered: undefined, record: opened };
+    for (const instance of [null, elsewhere])
+      expect(startPlaceOf({ ...input, instance }).question).toBe("unknown");
+    expect(opened).toMatchObject({ complete, worktreeRoots: [], localRoots: ["/a"] });
+  });
+
   it("asks an older window again instead of making a worktree beside another repository", () => {
     const opened = workPlacesWithTask(recordOf("in a worktree", false), "/a");
     const elsewhere = { repositoryRoot: "/b", executionLocation: "local" } as WorkspaceInstance;

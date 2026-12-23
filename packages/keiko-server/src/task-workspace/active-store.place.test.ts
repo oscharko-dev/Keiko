@@ -7,6 +7,12 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { WorkspaceInstance } from "@oscharko-dev/keiko-contracts";
+import {
+  expectActivityLogProof,
+  formatActivityLogProofLine,
+} from "../../../../tests/support/activity-log-proof.js";
+import { defaultServerDiagnosticSink } from "../diagnostics-log.js";
+import type { ServerLogEvent } from "../observability/index.js";
 import { MIGRATIONS, SCHEMA_VERSION, runMigrations } from "../store/schema.js";
 import {
   MAX_WORKSPACE_POINTER_SLOT,
@@ -228,7 +234,9 @@ describe("the first start after an older Keiko", () => {
     pointTo(0, LOCAL);
     ranIn("run-local", LOCAL);
     ranIn("run-folder", FOLDER);
-    runMigrations(db);
+    const events: ServerLogEvent[] = [];
+    runMigrations(db, { write: (event) => void events.push(event) });
+    expect(events.map(({ op }) => op)).not.toContain("store.workspace-places.recorded");
     expect(places()).toEqual([]);
     const store = buildActiveWorkspacePointerStoreOverDatabase(db, 3);
     select(store, LOCAL);
@@ -262,6 +270,7 @@ describe("the first start after an older Keiko", () => {
   });
 
   it("asks for the real folder of a project that was registered through a link", () => {
+    const failures = vi.spyOn(defaultServerDiagnosticSink, "record").mockReturnValue(undefined);
     const base = realpathSync.native(mkdtempSync(join(tmpdir(), "keiko-place-")));
     try {
       const real = join(base, "real");
@@ -274,7 +283,29 @@ describe("the first start after an older Keiko", () => {
       const instances = buildWorkspaceInstanceStoreOverDatabase(db);
       instances.upsert(instance(LOCAL, real, "local"));
       pointTo(2, LOCAL);
-      runMigrations(db);
+      const events: ServerLogEvent[] = [];
+      runMigrations(db, { write: (event) => void events.push(event) });
+      const [recorded] = events.filter(({ op }) => op === "store.workspace-places.recorded");
+      if (recorded === undefined) throw new Error("expected the line about the recorded places");
+      expect(
+        expectActivityLogProof(
+          "store.workspace-places.recorded.count",
+          formatActivityLogProofLine(recorded),
+        ),
+      ).toMatchObject({
+        repositoryCount: 4,
+        worktreePlaceCount: 79,
+        localPlaceCount: 1,
+        unreachableCount: 3,
+      });
+      // Three folders are gone; the first one says why, without its path.
+      expect(failures).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          operation: "store.workspace-places.recorded",
+          source: "store.workspace-places.real-path",
+        }),
+      );
+      expect(JSON.stringify(failures.mock.calls)).not.toContain(base);
       const next = buildActiveWorkspacePointerStoreOverDatabase(db, 1);
       expect(() => {
         select(next, LOCAL);
@@ -283,6 +314,7 @@ describe("the first start after an older Keiko", () => {
       expect(places().filter((row) => row.endsWith("local"))).toEqual([`2 ${real} local`]);
       select(buildActiveWorkspacePointerStoreOverDatabase(db, 2), LOCAL);
     } finally {
+      failures.mockRestore();
       rmSync(base, { recursive: true, force: true });
     }
   });

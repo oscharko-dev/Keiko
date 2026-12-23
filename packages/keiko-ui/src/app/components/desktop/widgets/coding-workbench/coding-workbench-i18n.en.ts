@@ -707,7 +707,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
     "This Coding Workbench no longer has the worktree it worked in. The next run needs a new one.",
   "codingWorkbench.repository.startPlaceTitle": "Where should the next run work?",
   "codingWorkbench.repository.startPlaceBody":
-    "Keiko does not know where this Coding Workbench worked in this repository. Local is your own folder.",
+    "Keiko works in your own folder here only after you choose it. Local is your own folder.",
   "codingWorkbench.repository.startFolderTitle": "Work directly in this folder?",
   "codingWorkbench.repository.startFolderBody":
     "Keiko found no Git repository here, so there is no worktree. Local is your own folder. You can also choose a repository.",

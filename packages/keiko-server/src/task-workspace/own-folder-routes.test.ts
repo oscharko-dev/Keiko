@@ -54,7 +54,7 @@ describe("ways into the person's own folder", () => {
       "task-workspace/active-store.ts",
     ]);
     expect(filesWith(/(?:INSERT INTO|UPDATE|DELETE FROM) task_workspace_slot_place/u)).toEqual([
-      "store/schema.ts",
+      "store/workspaceSlotPlaces.ts",
       "task-workspace/active-store.ts",
     ]);
     // Whatever the store is called where it is used, building one is what makes a second writer.

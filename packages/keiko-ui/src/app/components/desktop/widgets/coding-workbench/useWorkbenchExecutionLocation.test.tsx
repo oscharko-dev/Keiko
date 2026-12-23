@@ -349,6 +349,30 @@ describe("a window whose worktree is gone", () => {
       expect(mocks.selectLocalCheckout.mock.lastCall?.[0]).not.toHaveProperty("placeChosen");
     });
 
+    it("forgets a choice of Local once the person asks for a worktree instead", async () => {
+      const props: FollowingWindow = { instance: null, saved: ["/repo"] };
+      const { result, rerender } = renderHook(useFollowingWindow, { initialProps: props });
+      await settle();
+      const lost = new Error("The connection was lost.");
+      mocks.selectLocalCheckout.mockRejectedValueOnce(lost);
+      act(() => {
+        result.current.requestSelection({ kind: "location", root: "/repo", location: "local" });
+        rerender({ ...props, selected: "local" });
+      });
+      await waitFor(() => expect(result.current.error).toBe(true));
+      mocks.bindVerifiedTaskWorkspace.mockRejectedValueOnce(lost);
+      rerender({ ...props, selected: "worktree" });
+      act(() => result.current.requestFreshWorktree());
+      await waitFor(() => expect(mocks.bindVerifiedTaskWorkspace).toHaveBeenCalledOnce());
+      await waitFor(() => expect(result.current.error).toBe(true));
+      act(() => {
+        result.current.requestSelection({ kind: "branch", root: "/repo", branch: "feature" });
+        rerender({ ...props, selected: "local", branch: "feature" });
+      });
+      await waitFor(() => expect(mocks.selectLocalCheckout).toHaveBeenCalledTimes(2));
+      expect(mocks.selectLocalCheckout.mock.lastCall?.[0]).not.toHaveProperty("placeChosen");
+    });
+
     it("does not call a repository or a branch the person picked a choice of Local", async () => {
       const props: FollowingWindow = { instance: heldCheckout.activeInstance };
       const { result, rerender } = renderHook(useFollowingWindow, { initialProps: props });
@@ -687,6 +711,22 @@ describe("workspace selection during a Coding hold", () => {
       expect(result.current.ready).toBe(false);
     },
   );
+
+  // The held workspace has its own notice and way out; a second question would compete with it.
+  it("asks where to work only once a held workspace is free", () => {
+    const initial = {
+      ...heldCheckout,
+      activeInstance: null,
+      location: "worktree" as const,
+      question: "lost" as const,
+    };
+    const { result, rerender } = renderHook(useWorkbenchExecutionLocation, {
+      initialProps: { ...initial, workspaceHold: "retained-undo" as "retained-undo" | undefined },
+    });
+    expect(result.current.question).toBeUndefined();
+    rerender({ ...initial, workspaceHold: undefined });
+    expect(result.current.question).toBe("lost");
+  });
 
   it.each(["re-pair", "retarget", "workspace change", "slot change"] as const)(
     "does not reuse a pending deliberate choice after %s",

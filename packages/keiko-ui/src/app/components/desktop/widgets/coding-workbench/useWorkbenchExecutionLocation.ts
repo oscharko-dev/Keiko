@@ -74,7 +74,8 @@ export function useRecordedWorkPlace(
   const known = JSON.stringify(record);
   const remember = useEffectEvent((): void => {
     if (root === undefined || (selected ?? place) !== place) return;
-    if (place === "local" && !record.complete) return;
+    // An older window only repeats what the person answered here before.
+    if (place === "local" && !record.complete && !record.localRoots.includes(root)) return;
     const next = workPlacesAfter(record, root, place);
     if (next !== record) onRecord?.(next);
   });

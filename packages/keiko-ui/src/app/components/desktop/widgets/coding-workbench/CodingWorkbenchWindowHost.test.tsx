@@ -886,9 +886,9 @@ describe("CodingWorkbenchWindowHost", () => {
   });
 
   it.each([
-    ["a new window", true, ["/repos/a"]],
-    ["an older window", undefined, []],
-  ] as const)("clears location and branch for a history selection: %s", (_window, mark, roots) => {
+    ["a new window", true],
+    ["an older window", undefined],
+  ])("clears location and branch for a history selection: %s", (_window, mark) => {
     windowRendered.mockClear();
     const context = renderHost({
       workPlacesRecorded: mark,
@@ -908,9 +908,9 @@ describe("CodingWorkbenchWindowHost", () => {
     expect(context.updateCfg).toHaveBeenCalledWith({
       historySelection: undefined,
       workPlacesRecorded: mark,
-      followedWorktreeRoots: roots,
+      followedWorktreeRoots: [],
       localWorkRoots: [],
-      openWorkRoots: [],
+      openWorkRoots: ["/repos/a"],
       executionLocation: undefined,
       targetBranch: undefined,
       targetBranchRoot: undefined,

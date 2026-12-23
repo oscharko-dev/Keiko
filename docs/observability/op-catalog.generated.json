@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "13ec4bb1119c4d4a81a814e9d55c3b6e3c910cac241290ca8563e572a4a2587a",
+    "catalogDigest": "b8cbff61e6d8761e43a9b188dcae6167bc45d87f8779b616ada3c0ce38161b0f",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -61030,6 +61030,59 @@
       {
         "contractKind": "activity-log-operation",
         "schemaVersion": 1,
+        "op": "store.workspace-places.recorded",
+        "category": "setup",
+        "owner": "keiko-server",
+        "emitter": "store.workspaceSlotPlaces.logWorkspaceSlotPlaces",
+        "fields": {
+          "completeness": {
+            "type": "string",
+            "dataClass": "completeness-state",
+            "required": true
+          },
+          "loss": {
+            "type": "string",
+            "dataClass": "loss-state",
+            "required": true
+          },
+          "repositoryCount": {
+            "type": "integer",
+            "dataClass": "count",
+            "required": true
+          },
+          "worktreePlaceCount": {
+            "type": "integer",
+            "dataClass": "count",
+            "required": true
+          },
+          "localPlaceCount": {
+            "type": "integer",
+            "dataClass": "count",
+            "required": true
+          },
+          "unreachableCount": {
+            "type": "integer",
+            "dataClass": "count",
+            "required": true
+          },
+          "storeSchemaVersion": {
+            "type": "integer",
+            "dataClass": "safe-version",
+            "required": true
+          }
+        },
+        "causal": "none",
+        "lifecycle": "end",
+        "analyzerProjection": "capability",
+        "failureClasses": ["ui-store-migration"],
+        "proofIds": ["store.workspace-places.recorded.count"],
+        "releaseImpact": "patch",
+        "registrationSite": "packages/keiko-server/src/store/workspaceSlotPlaces.ts:17",
+        "emitterSites": ["packages/keiko-server/src/store/workspaceSlotPlaces.ts:153"]
+      },
+      {
+        "contractKind": "activity-log-operation",
+        "schemaVersion": 1,
         "op": "support.incident.created",
         "category": "diagnostic",
         "owner": "keiko-activity-log",
@@ -77958,7 +78011,8 @@
           "end": [
             "store.grounded-memory.purged",
             "store.journey-outcomes.migration",
-            "store.workspace-manifest.repaired"
+            "store.workspace-manifest.repaired",
+            "store.workspace-places.recorded"
           ],
           "failure": [],
           "loss": []
@@ -77968,13 +78022,15 @@
         "requiredProofOperations": [
           "store.grounded-memory.purged",
           "store.journey-outcomes.migration",
-          "store.workspace-manifest.repaired"
+          "store.workspace-manifest.repaired",
+          "store.workspace-places.recorded"
         ],
         "requiredReplayProofIds": [],
         "requiredResourceOperations": [
           "store.grounded-memory.purged",
           "store.journey-outcomes.migration",
-          "store.workspace-manifest.repaired"
+          "store.workspace-manifest.repaired",
+          "store.workspace-places.recorded"
         ],
         "requiredEvidenceClasses": [
           "closed-enum",
@@ -140680,7 +140736,8 @@
             "end": [
               "store.grounded-memory.purged",
               "store.journey-outcomes.migration",
-              "store.workspace-manifest.repaired"
+              "store.workspace-manifest.repaired",
+              "store.workspace-places.recorded"
             ],
             "failure": [],
             "loss": []
@@ -140697,13 +140754,18 @@
             {
               "op": "store.workspace-manifest.repaired",
               "mode": "none"
+            },
+            {
+              "op": "store.workspace-places.recorded",
+              "mode": "none"
             }
           ],
           "lossSignals": [],
           "resourceSignals": [
             "store.grounded-memory.purged",
             "store.journey-outcomes.migration",
-            "store.workspace-manifest.repaired"
+            "store.workspace-manifest.repaired",
+            "store.workspace-places.recorded"
           ],
           "replayReferences": [],
           "operations": [
@@ -140824,6 +140886,54 @@
                 "causeChain": false
               },
               "proofIds": ["store.workspace-manifest.repaired.count"],
+              "replayReferences": [],
+              "missingObligations": []
+            },
+            {
+              "op": "store.workspace-places.recorded",
+              "owner": "keiko-server",
+              "category": "setup",
+              "lifecycle": "end",
+              "causal": "none",
+              "analyzerProjection": "capability",
+              "safeContextFields": [
+                {
+                  "name": "localPlaceCount",
+                  "type": "integer",
+                  "dataClass": "count",
+                  "required": true
+                },
+                {
+                  "name": "repositoryCount",
+                  "type": "integer",
+                  "dataClass": "count",
+                  "required": true
+                },
+                {
+                  "name": "storeSchemaVersion",
+                  "type": "integer",
+                  "dataClass": "safe-version",
+                  "required": true
+                },
+                {
+                  "name": "unreachableCount",
+                  "type": "integer",
+                  "dataClass": "count",
+                  "required": true
+                },
+                {
+                  "name": "worktreePlaceCount",
+                  "type": "integer",
+                  "dataClass": "count",
+                  "required": true
+                }
+              ],
+              "evidenceClasses": ["completeness-state", "count", "loss-state", "safe-version"],
+              "frameCauseEvidence": {
+                "frames": false,
+                "causeChain": false
+              },
+              "proofIds": ["store.workspace-places.recorded.count"],
               "replayReferences": [],
               "missingObligations": []
             }
@@ -152362,6 +152472,19 @@
       "package": "keiko-server"
     },
     {
+      "op": "store.workspace-places.recorded",
+      "category": "setup",
+      "site": "packages/keiko-server/src/store/workspaceSlotPlaces.ts:20",
+      "package": "keiko-server"
+    },
+    {
+      "op": "store.workspace-places.recorded",
+      "category": "diagnostic",
+      "site": "packages/keiko-server/src/store/workspaceSlotPlaces.ts:96",
+      "sourceKind": "diagnostic-operation",
+      "package": "keiko-server"
+    },
+    {
       "op": "support.incident.dismissed",
       "category": "unknown",
       "site": "packages/keiko-server/src/support-report-job.ts:202",
@@ -153923,6 +154046,7 @@
     "store.messages.grounded-preview-citations.read",
     "store.opened",
     "store.workspace-manifest.repaired",
+    "store.workspace-places.recorded",
     "support.incident.created",
     "support.incident.deduplicated",
     "support.incident.dismissed",
