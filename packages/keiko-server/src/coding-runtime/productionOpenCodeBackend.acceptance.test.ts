@@ -251,8 +251,8 @@ interface AcceptanceObservation {
   /** The run's `coding-runtime.repository-relay` lines as `action:outcome:reason`, in order. */
   readonly relayLines: readonly string[];
   /**
-   * The run's governed `coding-runtime.verification` lines as `state step…`, in order. A shell
-   * check's `native-proof` line belongs to its shell command, not to the governed verifier.
+   * The run's governed `coding-runtime.verification` lines as `state step…`, in order. The lines
+   * of `SHELL_CHECK_STATES` belong to a shell command, not to the governed verifier.
    */
   readonly governedVerifications: readonly string[];
   /**
@@ -397,6 +397,9 @@ const VERIFIED_MODES = ["supervised-coding", "autonomous-delivery", "governed-as
  * ran and failed writes no such line: its summary is the run's `test:failed`.
  */
 const GOVERNED_PASSED = "passed test:passed";
+// What a check of the run's own shell writes to the same operation: its result, and that it ran the
+// script Keiko's own check would run.
+const SHELL_CHECK_STATES: ReadonlySet<unknown> = new Set(["native-proof", "shared-target"]);
 
 const ACCEPTANCE_CASES: readonly AcceptanceExpectation[] = [
   ...VERIFIED_MODES.map((mode): AcceptanceExpectation => ({
@@ -1614,7 +1617,7 @@ function settledFacts(
         : [],
     ),
     governedVerifications: log.events.flatMap((event) =>
-      event.op === "coding-runtime.verification" && event.extra?.state !== "native-proof"
+      event.op === "coding-runtime.verification" && !SHELL_CHECK_STATES.has(event.extra?.state)
         ? [[event.extra?.state, ...stepList(event.extra?.steps)].map(String).join(" ")]
         : [],
     ),
