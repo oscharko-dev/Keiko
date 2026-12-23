@@ -690,6 +690,7 @@ function observeEvalRetrieval(
 export async function runGroundedRetrievalQualityEval(
   mode: GroundedRetrievalEvalMode = "baseline",
   stores: GroundedRetrievalEvalStores = openGroundedRetrievalEvalStores(),
+  onBoundary?: (boundary: "fixtureReady" | "requestsComplete") => void,
 ): Promise<GroundedRetrievalScorecard> {
   const { uiStore, knowledgeStore } = stores;
   try {
@@ -704,6 +705,7 @@ export async function runGroundedRetrievalQualityEval(
     });
     if (provider === undefined) throw new Error("expected a configured semantic search provider");
     runtime.audit.askPhase = true;
+    onBoundary?.("fixtureReady");
     const perCase = await Promise.all(
       CASES.map(async (evalCase) => {
         const paths = rankedPaths(await rankCase(deps, provider, evalCase, mode));
@@ -718,6 +720,7 @@ export async function runGroundedRetrievalQualityEval(
         };
       }),
     );
+    onBoundary?.("requestsComplete");
     return {
       ...scorecardFor(mode, perCase),
       semanticProviderName: provider.name,

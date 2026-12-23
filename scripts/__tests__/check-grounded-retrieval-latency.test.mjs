@@ -10,6 +10,7 @@ import {
   evaluateGroundedLatency,
   evaluateLatencyBudget,
   evaluateRegressionProbe,
+  formatLatencyPhases,
   percentile,
   runGroundedRetrievalLatencyGate,
 } from "../check-grounded-retrieval-latency.mjs";
@@ -35,6 +36,18 @@ describe("percentile", () => {
   it("returns 0 for an empty sample set rather than NaN", () => {
     expect(percentile([], 95)).toBe(0);
   });
+});
+
+it("reports each stage independently with body-free p50 and p95", () => {
+  expect(
+    formatLatencyPhases([
+      { "fixture setup": 9, "request retrieval": 40, entailment: 20 },
+      { "fixture setup": 20, "request retrieval": 5, entailment: 40 },
+      { "fixture setup": 11, "request retrieval": 14, entailment: 8 },
+    ]),
+  ).toBe(
+    "fixture setup p50=11.0ms p95=20.0ms; request retrieval p50=14.0ms p95=40.0ms; entailment p50=20.0ms p95=40.0ms",
+  );
 });
 
 describe("evaluateLatencyBudget", () => {
@@ -256,6 +269,10 @@ describe("runGroundedRetrievalLatencyGate", () => {
       expect(result.p50).toBeGreaterThan(0);
       expect(result.probe.detected).toBe(true);
       expect(logs[0]).toContain("grounded-retrieval-latency: p50=");
+      expect(logs[0]).toContain("fixture setup p50=");
+      expect(logs[0]).toContain("request retrieval p50=");
+      expect(logs[0]).toContain("entailment p50=");
+
       expect(logs[1]).toContain("regression probe:");
       expect(result.boundedFollowUp.p50).toBeGreaterThan(0);
       expect(result.boundedFollowUp.probe.detected).toBe(true);

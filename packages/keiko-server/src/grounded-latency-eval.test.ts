@@ -124,7 +124,13 @@ describe("runGroundedRetrievalLatencyEval", () => {
     const sample = await underControlledTime(() => runGroundedRetrievalLatencyEval());
 
     expect(charged.storeOpens - opensBefore).toBe(2);
+    expect(sample.retrievalPhases?.storeOpenMs).toBe(
+      (charged.storeOpens - opensBefore) * STORE_OPEN_COST_MS,
+    );
     expect(sample.retrievalMs).toBeGreaterThanOrEqual(INDEXING_COST_MS);
+    expect(sample.retrievalPhases?.fixtureSetupMs).toBeGreaterThanOrEqual(INDEXING_COST_MS);
+    expect(sample.retrievalPhases?.requestRetrievalMs).toBeLessThan(INDEXING_COST_MS);
+
     expect(sample.totalMs).toBeLessThan(STORE_OPEN_COST_MS);
   });
 
