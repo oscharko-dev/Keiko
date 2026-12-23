@@ -70,6 +70,7 @@ import {
   windowsStepNodeFor,
   windowsStepNodePin,
 } from "./windowsStepNode.js";
+import { windowsStepNpmCopies } from "./windowsStepNpm.js";
 
 export { isRealDirectory } from "./windowsStepNode.js";
 
@@ -831,7 +832,9 @@ function finishResolution(
     profile,
     admitReadRoot: (directory) => admitReadRoot(directory).root,
     mavenRepository,
-    ...(stepNode.outcome === "patched" ? { stepNode: windowsStepNodeFor(stepNode, input) } : {}),
+    ...(stepNode.outcome === "patched"
+      ? { stepNode: windowsStepNodeFor(stepNode, input), npmCopies: windowsStepNpmCopies(input) }
+      : {}),
   };
 }
 

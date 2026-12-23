@@ -50,7 +50,7 @@ const WINDOWS_STEP_NODE_OPERATION = defineActivityLogOperation({
       type: "string",
       dataClass: "closed-enum",
       required: true,
-      values: ["step-node", "install-cmd", "not-npm"],
+      values: ["step-node", "npm-copy", "install-cmd", "not-npm"],
     },
     npmFallback: {
       type: "string",

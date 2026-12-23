@@ -4,7 +4,7 @@
   "joinsWith": "docs/observability/op-catalog.generated.json",
   "registry": {
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "3972f6d8a24f173b3c788c4f01f08f21e82f0bd83b7a98498c4a880dbe720656"
+    "catalogDigest": "ed9587803fc05b7d72c7017dad8e0f070f9d2b880da5853a4e39cf8045dc5461"
   },
   "autonomyContext": {
     "role": "closed-context",
@@ -75,9 +75,9 @@
   },
   "failureModes": ["rejection", "dependency-failure", "crash", "loss"],
   "summary": {
-    "operationCount": 858,
-    "proofCount": 884,
-    "resolvedProofCount": 884,
+    "operationCount": 859,
+    "proofCount": 885,
+    "resolvedProofCount": 885,
     "failureClassCount": 453,
     "scenarioCount": 30,
     "resolvedScenarioCount": 30
@@ -813,6 +813,7 @@
         "editor.verification.windows-step-copy",
         "editor.verification.windows-step-drives",
         "editor.verification.windows-step-node",
+        "editor.verification.windows-step-npm",
         "editor.verification.windows-step-refused",
         "editor.verification.windows-step-supervisor",
         "editor.verification.windows-step-toolchain-roots",
@@ -2504,6 +2505,9 @@
     ],
     "editor.verification.windows-step-node.emitted-line": [
       "packages/keiko-server/src/editor/windowsStepNode.test.ts"
+    ],
+    "editor.verification.windows-step-npm.emitted-line": [
+      "packages/keiko-server/src/editor/windowsStepNpm.test.ts"
     ],
     "editor.verification.windows-step-refused.emitted-line": [
       "packages/keiko-server/src/editor/windowsStepSupervisor.test.ts"

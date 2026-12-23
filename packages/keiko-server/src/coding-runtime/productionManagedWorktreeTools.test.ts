@@ -3244,11 +3244,7 @@ describe("production managed worktree tools", () => {
       const report = status === "failed" ? failedVerificationReport() : verificationReport(status);
       const note =
         "Windows could not grant all requested access. The sandbox omitted the Java folder (JAVA_HOME) and the Maven folder (M2_HOME).";
-      const detail =
-        status === "denied"
-          ? note +
-            "\nWindows execution isolation refused the step: Windows could not grant the required folder access"
-          : note;
+      const detail = status === "denied" ? note + "\n" + windowsStepRefusal(8) : note;
       const facade = verificationFacade({
         toolProfile: "direct",
         runToReport: () =>

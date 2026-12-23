@@ -1782,11 +1782,27 @@ folder every step is refused with "the user profile folder is unknown".
 `editor.verification.windows-step-node` records, at the start of each step that holds a verified
 step Node.js, what the step does with it, on the run's correlation id: `image` (`step-node` when the
 step starts the step Node.js directly, for a command named `node` or an npm or npx started through
-it, `resolved` otherwise), `npmLaunch` (`step-node`, `install-cmd` or `not-npm`), `npmFallback`
+it, `resolved` otherwise), `npmLaunch` (`step-node`, `npm-copy` for Keiko's copy of the installed
+npm, `install-cmd` or `not-npm`), `npmFallback`
 (`none`, `cli-missing` when the install has no `npm-cli.js` or `npx-cli.js`, `cli-outside-grant`
 when it resolves outside the install's folder), `pathPrefixed` and `placement` (`applied`, or
 `inside-execution-root` for a folder the step may modify, which is never used). Closed values only:
 never a path.
+
+`editor.verification.windows-step-npm` records Keiko's copy of an installed npm on the run's
+correlation. Keiko makes one after Windows refused the grants of an npm step with code 8, which a
+standard user's Node.js from the official installer always meets. `outcome` is `copied`, `reused`
+(install and copy were read again and are unchanged), `unavailable` with the closed `reason`
+(`missing`, `outside-install`, `link`, `too-large`, `changed`, `folder-unsupported` for a
+temporary folder on a network share, `copy-failed`), or `confirmed` when the
+step ran from the copy. The supervisor names no folder with code 8. `refusedFolder` is `toolchain`
+only on a `confirmed` line: the step ran with only the toolchain folder replaced, which points to
+that folder unless the refusal was a passing one. It is `unknown` on every other line. `fileCount`, `byteCount` and `durationMs`
+are the size of the copy and the time to make or compare it. `omittedSettingCount` counts lines of
+npm's built-in `npmrc` left out: a login, a comment, a setting for one registry, or any line that is not plainly a setting, and `removedCopyCount`
+and `retainedCopyCount` the copies no longer used that were removed or could not be removed. A `windows-step-refused` warning with code 8 followed by `confirmed`
+on the same correlation is a check that ran. After two such cures, of refusals at least a minute apart, of an
+install, later steps start from the copy without a refusal until Keiko exits.
 
 The `editor.verification.execute` completion line splits the Windows part of `probeDurationMs`
 (#4491): `supervisorAttestationMs` is the supervisor's size and digest check and `stepNodeAttestationMs`
