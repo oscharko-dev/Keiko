@@ -34,12 +34,23 @@ const TERMINAL = new Set([
   "count",
   "innerText",
   "inputValue",
+  "isEnabled",
   "getAttribute",
   "evaluate",
   "evaluateAll",
 ]);
 
 /** What the fake answers when the test does not: one match, no window to close, the filled value. */
+/**
+ * A Git window shows its picker, its Recent entries are enabled: the connect panel's heading shows
+ * only when a test says so.
+ */
+function gitDefault(method, path) {
+  if (method === "waitFor" && path.includes("heading:No repository connected"))
+    return timedOut("no connect panel");
+  return method === "isEnabled" ? true : undefined;
+}
+
 function defaultAnswer(method, path, args, filled) {
   if (method === "count") return path.includes("button:^Close .+ window$") ? 0 : 1;
   if (method === "inputValue") return filled ?? "0";
@@ -75,7 +86,9 @@ function fakePage(answer = () => undefined, { passTime = false } = {}) {
     const given = answer(method, path, args);
     if (given instanceof Error) return Promise.reject(given);
     if (given !== undefined) return Promise.resolve(given);
-    return Promise.resolve(defaultAnswer(method, path, args, values.get(field)));
+    const fallback =
+      gitDefault(method, path) ?? defaultAnswer(method, path, args, values.get(field));
+    return fallback instanceof Error ? Promise.reject(fallback) : Promise.resolve(fallback);
   };
   let waits = 0;
   const locator = (path) =>
@@ -529,8 +542,31 @@ describe("repository on the connect panel", () => {
   // A window whose remembered repository cannot be opened shows the connect panel, no picker.
   const connectPanel = (more) => (method, path) => {
     if (method === "waitFor" && path.includes("combobox:Repository")) return timedOut("no picker");
+    if (method === "waitFor" && path.includes("heading:No repository connected")) return true;
     return more(method, path);
   };
+  const later = (value) =>
+    new Promise((resolveLater) => globalThis.setTimeout(() => resolveLater(value), 20));
+
+  it("takes the picker that replaces the panel a fresh window shows while it loads", async () => {
+    const { page, log } = fakePage((method, path) => {
+      if (method === "waitFor" && path.includes("heading:No repository connected")) return true;
+      if (method === "waitFor" && path.includes("combobox:Repository")) return later(true);
+      if (method === "innerText" && path.includes("list:Commit history"))
+        return "init abc1234 Upgrade Lab 2026-01-01";
+      return undefined;
+    });
+    expect(await ui.readRepository(page, { name: "sample-repo" })).toEqual({
+      name: "sample-repo",
+      branch: "main",
+      head: "init abc1234",
+    });
+    const clicked = (fragment) =>
+      log.some((line) => line.startsWith("click ") && line.includes(fragment));
+    expect(clicked("combobox:Repository")).toBe(true);
+    expect(clicked("button:^sample-repo")).toBe(false);
+    expect(has(log, "waitFor region:^Git(?: —|$) > first > text:Loading repositories…")).toBe(true);
+  });
 
   it("opens the repository from the Recent list and reads it", async () => {
     const { page, log } = fakePage(
@@ -566,6 +602,16 @@ describe("repository on the connect panel", () => {
       ),
     );
     expect(await ui.readRepository(unavailable.page, { name: "sample-repo" })).toBeUndefined();
+    // An unavailable entry is a disabled button: Playwright's click would wait for it until timeout.
+    const disabled = fakePage(
+      connectPanel((method, path) => {
+        if (method === "isEnabled" && path.includes("button:^sample-repo")) return false;
+        if (method === "click" && path.includes("button:^sample-repo"))
+          return new Error("the click waits for an enabled button");
+        return undefined;
+      }),
+    );
+    expect(await ui.readRepository(disabled.page, { name: "sample-repo" })).toBeUndefined();
   });
 
   it("cannot read a Git window that shows neither the picker nor the connect panel", async () => {

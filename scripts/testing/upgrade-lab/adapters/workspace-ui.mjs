@@ -406,18 +406,28 @@ export async function useModelConnection(page, { title, text }) {
 
 // ---------------------------------------------------------------- repository
 
+// How long the picker may still take to replace a connect panel whose list has loaded.
+const PICKER_SETTLE_MS = 5_000;
+
 /**
  * The Git window with its repository picker, or with its connect panel (`connect: true`): a window
  * whose remembered repository cannot be opened any more shows that panel instead of the picker.
+ * Every fresh window shows the panel while it loads its list and then selects a repository, so the
+ * panel counts only once the list has loaded and the picker has stayed away.
  */
 async function gitWindow(page) {
   const git = await openWindow(page, "Git");
   const combo = git.getByRole("combobox", { name: "Repository" });
   const panel = git.getByRole("heading", { name: "No repository connected" });
-  const connect = await Promise.any([
+  const panelFirst = await Promise.any([
     combo.waitFor({ timeout: WINDOW_TIMEOUT_MS }).then(() => false),
     panel.waitFor({ timeout: WINDOW_TIMEOUT_MS }).then(() => true),
   ]);
+  if (!panelFirst) return { git, combo, connect: false };
+  await git
+    .getByText("Loading repositories…")
+    .waitFor({ state: "hidden", timeout: WINDOW_TIMEOUT_MS });
+  const connect = !(await appears(combo, PICKER_SETTLE_MS));
   return { git, combo, connect };
 }
 
@@ -429,11 +439,11 @@ async function repositoryCombo(page) {
 
 /**
  * On the connect panel a person opens the repository from its Recent list; one not listed there,
- * or one that does not open (an unavailable entry), is not there for the person.
+ * one shown as unavailable (a disabled entry) or one that does not open is not there for the person.
  */
 async function openFromRecent(git, name) {
   const entry = git.getByRole("button", { name: new RegExp(`^${name}\\s`, "u") }).first();
-  if (!(await appears(entry))) return undefined;
+  if (!(await appears(entry)) || !(await entry.isEnabled())) return undefined;
   await entry.click();
   const branch = git.getByRole("button", { name: /^Branch: /u });
   return (await appears(branch, WINDOW_TIMEOUT_MS)) ? git : undefined;
