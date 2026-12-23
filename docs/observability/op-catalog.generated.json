@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "9adfbb97360412c88b24033c236fb14d9a00db71fef3ccdf2ced24ca123c6435",
+    "catalogDigest": "961f5c69ae2e581cc6c7a2eed3f5400cd800649a1ebea4786475194b1a2eadb4",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -39157,7 +39157,7 @@
         "proofIds": ["git.verified-commit.emitted-line"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/gitDelivery/verifiedCommitService.ts:148",
-        "emitterSites": ["packages/keiko-server/src/gitDelivery/verifiedCommitService.ts:1630"]
+        "emitterSites": ["packages/keiko-server/src/gitDelivery/verifiedCommitService.ts:1631"]
       },
       {
         "contractKind": "activity-log-operation",
