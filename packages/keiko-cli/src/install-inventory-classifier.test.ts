@@ -28,26 +28,41 @@ function makeRoot(): string {
   return root;
 }
 
+// The package entry as npm's command reaches it from a global prefix's bin and from a project's
+// node_modules/.bin.
+const GLOBAL_BIN_ENTRY = join(
+  "..",
+  "lib",
+  "node_modules",
+  "@oscharko-dev",
+  "keiko",
+  "dist",
+  "cli",
+  "index.js",
+);
+const PROJECT_BIN_ENTRY = join("..", "@oscharko-dev", "keiko", "dist", "cli", "index.js");
+
+// The keiko command npm writes into a folder: a `keiko.cmd` shim on Windows, elsewhere a link to
+// the package's entry with a target relative to that folder.
+function writeNpmCommand(folder: string, entryFromFolder: string): void {
+  mkdirSync(folder, { recursive: true });
+  if (process.platform === "win32") {
+    writeFileSync(join(folder, "keiko.cmd"), "", "utf8");
+  } else {
+    symlinkSync(entryFromFolder, join(folder, "keiko"));
+  }
+}
+
 // A global npm prefix as npm lays it out on this host: the package and its command.
 function writeGlobalPrefix(prefix: string, version: string): string {
-  if (process.platform === "win32") {
-    const packageRoot = writePackage(
-      join(prefix, "node_modules", "@oscharko-dev", "keiko"),
-      version,
-    );
-    writeFileSync(join(prefix, "keiko.cmd"), "", "utf8");
-    return packageRoot;
-  }
+  const windows = process.platform === "win32";
   const packageRoot = writePackage(
-    join(prefix, "lib", "node_modules", "@oscharko-dev", "keiko"),
+    windows
+      ? join(prefix, "node_modules", "@oscharko-dev", "keiko")
+      : join(prefix, "lib", "node_modules", "@oscharko-dev", "keiko"),
     version,
   );
-  mkdirSync(join(prefix, "bin"), { recursive: true });
-  // npm links the command to the package's entry with a relative target.
-  symlinkSync(
-    join("..", "lib", "node_modules", "@oscharko-dev", "keiko", "dist", "cli", "index.js"),
-    join(prefix, "bin", "keiko"),
-  );
+  writeNpmCommand(windows ? prefix : join(prefix, "bin"), GLOBAL_BIN_ENTRY);
   return packageRoot;
 }
 
@@ -214,8 +229,7 @@ describe("classifyInstallFolder", () => {
     const project = join(root, "proj");
     const packageRoot = writeProject(project, "1.6.0");
     const bin = join(project, "node_modules", ".bin");
-    mkdirSync(bin, { recursive: true });
-    writeFileSync(join(bin, process.platform === "win32" ? "keiko.cmd" : "keiko"), "", "utf8");
+    writeNpmCommand(bin, PROJECT_BIN_ENTRY);
     const layouts = (): string[] =>
       [bin, project, packageRoot].map(
         (folder) => classifyInstallFolder(folder, context(root)).layout,
@@ -256,8 +270,7 @@ describe("classifyInstallFolder", () => {
       const root = makeRoot();
       const packageRoot = writeProject(join(root, "proj"), "1.6.0");
       const projectBin = join(root, "proj", "node_modules", ".bin");
-      mkdirSync(projectBin, { recursive: true });
-      symlinkSync("../@oscharko-dev/keiko/dist/cli/index.js", join(projectBin, "keiko"));
+      writeNpmCommand(projectBin, PROJECT_BIN_ENTRY);
       mkdirSync(join(root, "bin"), { recursive: true });
       symlinkSync(join(projectBin, "keiko"), join(root, "bin", "keiko"));
       expect(classifyInstallFolder(join(root, "bin"), context(root))).toMatchObject({
@@ -300,8 +313,7 @@ describe("classifyInstallFolder", () => {
   it("calls a project node_modules/.bin folder a project", () => {
     const root = makeRoot();
     const bin = join(root, "node_modules", ".bin");
-    mkdirSync(bin, { recursive: true });
-    writeFileSync(join(bin, process.platform === "win32" ? "keiko.cmd" : "keiko"), "", "utf8");
+    writeNpmCommand(bin, PROJECT_BIN_ENTRY);
     writeProject(root, "1.7.2");
     expect(classifyInstallFolder(bin, context(root))).toMatchObject({
       layout: "project",
@@ -382,16 +394,8 @@ describe("classifyInstallFolder", () => {
     const root = makeRoot();
     const prefix = join(root, "prefix");
     const shimDir = process.platform === "win32" ? prefix : join(prefix, "bin");
-    mkdirSync(shimDir, { recursive: true });
-    if (process.platform === "win32") {
-      writeFileSync(join(shimDir, "keiko.cmd"), "", "utf8");
-    } else {
-      // npm links the command to the package's entry, here before that package exists.
-      symlinkSync(
-        join("..", "lib", "node_modules", "@oscharko-dev", "keiko", "dist", "cli", "index.js"),
-        join(shimDir, "keiko"),
-      );
-    }
+    // npm's command before its package exists: on POSIX a link that dangles.
+    writeNpmCommand(shimDir, GLOBAL_BIN_ENTRY);
     expect(classifyInstallFolder(shimDir, context(root))).toMatchObject({
       kind: "path-shim",
       reason: "layout-unrecognized",

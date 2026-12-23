@@ -1,8 +1,8 @@
 // Proves the install inventory reads only the places #3618 names: the running entry, the current
 // project, the folders on PATH with their fixed shim names, npm layouts and portable roots, and the
 // runtime state folder. Every file-system call that names a path is recorded; the test fails on any
-// path outside those places (or their ancestors, which the path guards look up), on any file read
-// outside them, and on any directory listing.
+// path outside those places (or their ancestors, which the path guards look up), on any ancestor
+// opened or read, and on any directory listing.
 //
 // Not covered here, on purpose: `attestedPortableInstallRecord` is mocked. It is the check
 // `keiko repair` runs for a registered portable root, it reads only inside that root (and its
@@ -176,17 +176,18 @@ describe("install inventory reads only the named places", () => {
       stateDir,
       launcherDir,
     ].map((place) => resolve(place));
+    const isInsideNamed = (path: string): boolean =>
+      namedPlaces.some((place) => isWithin(resolve(path), place));
     const isNamedOrAncestor = (path: string): boolean =>
-      namedPlaces.some((place) => isWithin(resolve(path), place) || isWithin(place, resolve(path)));
+      isInsideNamed(path) || namedPlaces.some((place) => isWithin(place, resolve(path)));
     const outside = recorded.calls.filter((call) => !isNamedOrAncestor(call.path));
     expect(outside).toEqual([]);
-    // A named folder's ancestors may be looked up (link guards), never read into or listed.
+    // A file inside an ancestor is already rejected above. An ancestor itself may be looked up
+    // (link guards), never opened, read or listed.
     const listings = recorded.calls.filter(
       (call) => call.fn === "readdirSync" || call.fn === "opendirSync",
     );
     expect(listings).toEqual([]);
-    const isInsideNamed = (path: string): boolean =>
-      namedPlaces.some((place) => isWithin(resolve(path), place));
     const contentReadsOutside = recorded.calls.filter(
       (call) => (call.fn === "readFileSync" || call.fn === "openSync") && !isInsideNamed(call.path),
     );
