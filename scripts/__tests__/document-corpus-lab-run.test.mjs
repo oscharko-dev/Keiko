@@ -585,7 +585,7 @@ describe("document corpus lab: progress, exits and environment", () => {
     const env = childEnvironment("peak.txt", 5, {
       PATH: "p",
       SECRET_TOKEN: "s",
-      KEIKO_QWEN3_TOKENIZER_ENABLED: "1",
+      KEIKO_LOCAL_KNOWLEDGE_TOKENIZER: "qwen3",
       KEIKO_USEARCH_BINARY_PATH: "u",
     });
     expect(env).toEqual({
@@ -660,6 +660,29 @@ describe("document corpus lab: cancel and resume judged only in the middle", () 
     await expect(runStubbed(fixture, cancelResumeStub({ settled: 2 }))).rejects.toThrow(
       /did not stop in the middle/,
     );
+  });
+
+  it("keeps a failed pod summary of the all-documents job a finding of that job", async () => {
+    const fixture = twoEntryCache("no-summary");
+    const single = indexedSingle(fixture.entries);
+    const run = await runCorpus(
+      { documents: fixture.entries },
+      {
+        cacheDir: fixture.cacheDir,
+        runDir: join(fixture.cacheDir, "run-no-summary"),
+        log: () => undefined,
+        spawn: stubSpawn({
+          single,
+          all: indexedSingle(fixture.entries, {
+            counts: null,
+            afterJobErrors: ["pod-summary:Error"],
+          }),
+          "cancel-resume": cancelResumeStub({ settled: 1 }),
+        }),
+      },
+    );
+    expect(run.allDocuments.problems).toContain("after-job-error:pod-summary:Error");
+    expect(run.cancelResume.countsEqual).toBe(false);
   });
 
   it("records a cancelled run without an end and a failed reopen as findings, not lab failures", async () => {

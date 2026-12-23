@@ -25,7 +25,7 @@ const MEMORY_MARKER = "peak-rss:";
 
 // The only variables a job inherits: what Node and the OS need to start a process and find a
 // temporary folder, plus the path of the digest-checked usearch runtime. Everything else, the
-// product's tokenizer switches (KEIKO_QWEN3_*) included, stays out, so two machines index alike.
+// product's tokenizer switches (KEIKO_LOCAL_KNOWLEDGE_TOKENIZER, KEIKO_QWEN3_TOKENIZER_*) included, stays out, so two machines index alike.
 export const INHERITED_ENVIRONMENT = Object.freeze([
   "PATH",
   "Path",

@@ -332,7 +332,9 @@ async function runCancelResume(ctx, available, uninterrupted) {
     problems,
     statusEqual: resumed.job.status === uninterrupted.status,
     countsEqual:
+      // A pod summary that failed after a job leaves its counts null: that job's named finding.
       counts !== null &&
+      uninterrupted.counts !== null &&
       uninterrupted.counts !== undefined &&
       sameCounts(counts, uninterrupted.counts),
     differsFromUninterrupted:
