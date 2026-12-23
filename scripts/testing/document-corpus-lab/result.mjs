@@ -16,7 +16,9 @@ export const EXIT_FINDINGS = 1;
 export const EXIT_BENCH_FAILURE = 2;
 
 // Fields that differ between two healthy runs and are left out of `compare`.
-const VOLATILE_KEYS = new Set(["durationMs", "peakRssBytes", "runId", "cancelledAt"]);
+// Where the cancel lands is compared: extraction is sequential and the cancel is sent at a fixed
+// settled count, so a shift between two runs is a determinism finding.
+const VOLATILE_KEYS = new Set(["durationMs", "peakRssBytes", "runId"]);
 
 function verdictFor(entry, record) {
   if (record.problems.length > 0) return "finding";

@@ -400,6 +400,10 @@ describe("document corpus lab: result", () => {
     const changed = structuredClone(right);
     changed.documents[0].observed.outcome = "failed";
     expect(compareResults(left, changed)).toEqual(["documents.0.observed.outcome"]);
+    // Where the cancel landed is deterministic, so a shift is a difference.
+    const shifted = structuredClone(right);
+    shifted.cancelResume.cancelledAt.settled = 2;
+    expect(compareResults(left, shifted)).toEqual(["cancelResume.cancelledAt.settled"]);
     expect(compareResults(1, 2)).toEqual(["(root)"]);
     expect(stableProjection([{ durationMs: 1, a: 1 }])).toEqual([{ a: 1 }]);
   });

@@ -38,12 +38,13 @@ export const DEFAULT_LAB_DIR = join(REPO_ROOT, ".keiko-lab", "document-corpus-la
 
 export const SETUP = Object.freeze({
   summary:
-    "default parser registry, progressive PDF extractor, default large-document policy and discovered extraction capabilities as composed by local-knowledge-handlers.ts; differences: the server's operator variables (large-document threshold, discovery limits, contextual retrieval) not applied, OCR off (nullOcrAdapter), deterministic local embedding (scriptedAdapter with an array batch port like the server's), no audit sink, log sink only as heartbeat, no embedding preflight cache scope or id source, resume as resume: true on a reopened store without the server's resume-job selection, global fetch refused, minimal environment, one non-recursive folder source holding copies named <id>.<extension>",
+    "default parser registry, progressive PDF extractor, default large-document policy and discovered extraction capabilities as composed by local-knowledge-handlers.ts; differences: the server's operator variables (large-document threshold, discovery limits, contextual retrieval) not applied, OCR off (nullOcrAdapter), deterministic local embedding (scriptedAdapter with an array batch port like the server's), store encrypted with a fixed lab key instead of the vault key, no vector index options (retrieval only), no abandoned-job recovery on open, no audit sink, log sink only as heartbeat, no embedding preflight cache scope or id source, resume as resume: true on a reopened store without the server's resume-job selection, global fetch refused, minimal environment, one non-recursive folder source holding copies named <id>.<extension>",
   parserRegistry: "createDefaultParserRegistry",
   progressiveExtractors: "createProgressivePdfExtractor",
   largeDocumentPolicy: "DEFAULT_LARGE_DOCUMENT_RESOURCE_POLICY",
   ocr: "off",
   embedding: "scriptedAdapter with requestBatch",
+  storeProtection: "encrypted-key-provider with a fixed lab key",
   auditSink: "none",
   logSink: "heartbeat only",
   resume: "resume: true on a reopened store",
@@ -171,6 +172,17 @@ export function readDownloadStatus(labDir, corpus) {
 }
 
 export async function commandRun(options) {
+  try {
+    return await runInto(options);
+  } catch (error) {
+    // Loading the list or writing the result failed (an unreadable list, a full disk, a lab folder
+    // that is a file): a lab failure with exit code 2, named without its message.
+    (options.log ?? console.log)(`FAIL run: lab error ${labErrorName(error)}`);
+    return EXIT_BENCH_FAILURE;
+  }
+}
+
+async function runInto(options) {
   const {
     labDir,
     keepStores,

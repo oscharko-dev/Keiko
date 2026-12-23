@@ -37,7 +37,10 @@ import {
   propertySettings,
   shrinkArray,
 } from "../../tests/support/property-testing.ts";
-import { LAB_EMBEDDING_IDENTITY } from "../testing/document-corpus-lab/job-child.mjs";
+import {
+  LAB_EMBEDDING_IDENTITY,
+  labStoreOptions,
+} from "../testing/document-corpus-lab/job-child.mjs";
 
 const EXTENSION = "sections";
 const PROPERTY_NAME = "document corpus lab: every indexed section list stores unique paths";
@@ -112,7 +115,8 @@ function freshCase() {
   const root = mkdtempSync(join(tmpdir(), "document-corpus-lab-paths-"));
   roots.push(root);
   const docs = join(root, "docs");
-  const store = openKnowledgeStore({ dbPath: join(root, "store", "knowledge.sqlite") });
+  // Encrypted like the server's store: the unique section-path index must hold over sealed labels.
+  const store = openKnowledgeStore(labStoreOptions(join(root, "store", "knowledge.sqlite")));
   createCapsule(store, {
     id: "paths",
     displayName: "Paths",

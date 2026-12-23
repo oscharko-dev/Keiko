@@ -15,7 +15,7 @@ export const MAX_ENTRIES = 80;
 export const PER_FILE_CEILING_BYTES = 256 * 1024 * 1024;
 export const TOTAL_CEILING_BYTES = 2 * 1024 * 1024 * 1024;
 
-// The properties issue #4836 names. Every one of them must be covered by at least one entry.
+// The properties issue #4836 names. Every one of them must be covered by at least one entry or declared uncovered with its reason.
 export const REQUIRED_PROPERTIES = Object.freeze([
   "multilingual-cyrillic",
   "mixed-scripts",

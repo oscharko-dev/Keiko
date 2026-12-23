@@ -10,6 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { URL, fileURLToPath } from "node:url";
 
+import * as lk from "@oscharko-dev/keiko-local-knowledge";
 import * as testing from "@oscharko-dev/keiko-local-knowledge/testing";
 
 import { afterAll, describe, expect, it } from "vitest";
@@ -19,6 +20,7 @@ import {
   LAB_IO_EXIT,
   NETWORK_REFUSED_MESSAGE,
   labEmbeddingAdapter,
+  labStoreOptions,
   refuseNetwork,
   throttledHeartbeat,
 } from "../testing/document-corpus-lab/job-child.mjs";
@@ -392,6 +394,24 @@ describe("document corpus lab: run edge cases", () => {
     );
     expect(run.cancelResume.status).toBe("not-judged");
     expect(run.cancelResume.problems).toEqual(["cancel-not-honoured"]);
+    const fatal = () => {
+      const job = ignored();
+      job.result.cancelled.job.status = "failed";
+      job.result.cancelled.job.lastErrorCode = "INDEXING_INTERNAL_ERROR";
+      return job;
+    };
+    const failedRun = await runCorpus(
+      { documents: [pdf, docx] },
+      {
+        cacheDir,
+        runDir: join(cacheDir, "run4"),
+        log: () => undefined,
+        spawn: stubSpawn({ single, all: single, "cancel-resume": fatal }),
+      },
+    );
+    expect(failedRun.cancelResume.problems).toEqual([
+      "cancelled-run-failed:INDEXING_INTERNAL_ERROR",
+    ]);
   });
 
   it("turns a damaged entry reported as indexed into an untrustworthy run", async () => {
@@ -786,6 +806,21 @@ describe("document corpus lab: the job's own end is judged", () => {
 });
 
 describe("document corpus lab: the job's own setup", () => {
+  it("opens the job store encrypted like the server's, so another key cannot read it", () => {
+    const dbPath = join(freshDir("sealed"), "knowledge.sqlite");
+    const store = lk.openKnowledgeStore(labStoreOptions(dbPath));
+    store.close();
+    const otherKey = {
+      dbPath,
+      protection: {
+        mode: "encrypted-key-provider",
+        keyProvider: { providerId: "other", resolveKey: () => new Uint8Array(32).fill(7) },
+      },
+    };
+    expect(() => lk.openKnowledgeStore(otherKey).close()).toThrow();
+    lk.openKnowledgeStore(labStoreOptions(dbPath)).close();
+  });
+
   it("embeds through an array batch port that gives the same vectors as single requests", async () => {
     const adapter = labEmbeddingAdapter(testing);
     expect(typeof adapter.requestBatch).toBe("function");

@@ -247,6 +247,23 @@ function cancelledMidway(cancelled, corpusSize) {
   return cancelled.job.status === "cancelled" && settled >= 1 && settled < corpusSize;
 }
 
+// A fatal failure wins over a cancel in the product (resolveJobStatus), so a cancelled run that
+// ended failed is named with its cause; one that ended any other way did not honour the cancel.
+function unhonouredCancelProblems(result) {
+  const { cancelled, resumed } = result;
+  const named =
+    cancelled.job.status === "failed"
+      ? `cancelled-run-failed:${String(cancelled.job.lastErrorCode)}`
+      : "cancel-not-honoured";
+  return [
+    named,
+    ...runProblems(cancelled),
+    ...runProblems(resumed),
+    ...afterJobProblems(result),
+    ...jobStatusProblems(cancelled.job, undefined),
+  ];
+}
+
 function sameCounts(left, right) {
   return ["documentCount", "chunkCount", "vectorCount"].every((key) => left[key] === right[key]);
 }
@@ -262,7 +279,7 @@ async function runCancelResume(ctx, available, uninterrupted) {
   // A cancel the lab sent that the job did not end on is the product's finding; a cancel the lab
   // never sent, or one that landed before or after every document, means the lab could not test.
   if (cancelled.job.status !== "cancelled" && cancelled.abortSent === true) {
-    return { status: "not-judged", problems: ["cancel-not-honoured"], job };
+    return { status: "not-judged", problems: unhonouredCancelProblems(job.result), job };
   }
   if (!cancelledMidway(cancelled, available.length)) {
     throw new BenchFailure("the cancelled job did not stop in the middle of the corpus");

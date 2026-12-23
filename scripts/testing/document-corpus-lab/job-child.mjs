@@ -7,16 +7,19 @@
 // `nodeWorkspaceFs`. The differences from the server are stated in every result (`SETUP` in
 // cli.mjs) and in docs/qa/document-corpus-lab.md: OCR is off (`nullOcrAdapter`), the embedding
 // function is the package's deterministic local `scriptedAdapter` with an array batch port like the
-// server's, so indexing takes the same shared flush lane; there is no audit sink, the log
+// server's, so indexing takes the same shared flush lane; the store is encrypted with a fixed lab
+// key instead of the vault key; there is no audit sink, the log
 // sink only feeds the heartbeat, and resume is a plain `resume: true` on a reopened store. The global
 // `fetch` is replaced before any product code loads, so the product's own network path fails loudly;
 // nothing in the job needs the network.
 //
-// Only setup failures (product modules, store, capsule, extraction capabilities) end the child with
-// BENCH_ERROR_EXIT. Anything that fails once the first `runIndexingJob` has started is a finding of
-// that job, recorded by step and error name in `afterJobErrors`. Every product event and activity
+// Only setup failures (product modules, store, capsule, extraction capabilities, and building a
+// run's options, which the resumed run repeats unchanged) end the child with BENCH_ERROR_EXIT. What
+// the product does once a `runIndexingJob` has started, and every store step after it, is a finding
+// of that job: a throw from its iterator as `escaped`, a later step by name in `afterJobErrors`. Every product event and activity
 // line is a heartbeat to the parent, which classifies a job that sends none for its stated time as a
 // hang. The result is written to the spec's result file.
+import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -24,6 +27,24 @@ import { pathToFileURL } from "node:url";
 import { createDocumentTracker, mergeResumed } from "./outcome.mjs";
 
 const CAPSULE_ID = "document-corpus-lab";
+
+// The server opens every knowledge store encrypted (`encrypted-key-provider` with the vault key), and
+// the store takes its sealed-span and sealed-label code only then. The lab does the same with a fixed
+// key derived from a public label: no secret, every run the same.
+const LAB_STORE_KEY = new Uint8Array(
+  createHash("sha256").update("keiko document corpus lab").digest(),
+);
+
+/** Store open options like the server's: encrypted through a key provider. */
+export function labStoreOptions(dbPath) {
+  return {
+    dbPath,
+    protection: {
+      mode: "encrypted-key-provider",
+      keyProvider: { providerId: "document-corpus-lab", resolveKey: () => LAB_STORE_KEY },
+    },
+  };
+}
 const SOURCE_ID = "document-corpus-lab-source";
 
 // The embedding identity of the package's own test adapter; the vectors are deterministic.
@@ -76,7 +97,9 @@ function capsuleInput(product) {
 /** Opens a fresh store with one capsule and one folder source over the spec's documents. */
 export function prepareStore(product, spec) {
   mkdirSync(spec.storeDir, { recursive: true });
-  const store = product.lk.openKnowledgeStore({ dbPath: join(spec.storeDir, "knowledge.sqlite") });
+  const store = product.lk.openKnowledgeStore(
+    labStoreOptions(join(spec.storeDir, "knowledge.sqlite")),
+  );
   product.lk.createCapsule(store, capsuleInput(product));
   product.lk.addSourceToCapsule(store, CAPSULE_ID, {
     id: SOURCE_ID,
@@ -231,7 +254,7 @@ async function runCancelResume(product, spec, setup) {
   afterJob(errors, "store-close", () => first.close());
   // A new handle, as after a restart: the resumed run reads only what the store kept.
   const store = afterJob(errors, "store-reopen", () =>
-    product.lk.openKnowledgeStore({ dbPath: join(spec.storeDir, "knowledge.sqlite") }),
+    product.lk.openKnowledgeStore(labStoreOptions(join(spec.storeDir, "knowledge.sqlite"))),
   );
   if (store === null) {
     const documents = cancelled.documents;

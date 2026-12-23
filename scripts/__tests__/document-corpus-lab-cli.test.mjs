@@ -253,6 +253,18 @@ describe("document corpus lab: command line", () => {
     lines.length = 0;
     expect(await commandRun({ ...options, runId: "uncovered" })).toBe(0);
     expect(lines.at(-1)).toContain("required properties not covered: xfa");
+    // A lab folder that is a file, or a list that cannot be read, ends as a lab failure (exit 2).
+    const fileAsFolder = join(dir, "lab-file");
+    writeFileSync(fileAsFolder, "x");
+    const failLines = [];
+    expect(
+      await commandRun({ ...options, labDir: fileAsFolder, log: (line) => failLines.push(line) }),
+    ).toBe(2);
+    expect(
+      await commandRun({ ...options, corpusPath: dir, log: (line) => failLines.push(line) }),
+    ).toBe(2);
+    expect(failLines.every((line) => line.startsWith("FAIL run: lab error "))).toBe(true);
+    expect(failLines).toHaveLength(2);
     const first = join(dir, "runs", "one", "result.json");
     const second = join(dir, "runs", "two", "result.json");
     expect(readFileSync(join(dir, "runs", "one", "result.md"), "utf8")).toContain(
