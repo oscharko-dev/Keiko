@@ -563,7 +563,11 @@ describe.skipIf(process.platform === "win32")("npm run check:before-push", () =>
   }, 60_000);
 
   it("runs the context quality check before the others, alone", async () => {
-    checkout({ "check:context-quality": 'node -e ""' });
+    // check:a comes first in ci.yml and passes only when the timed check has already finished.
+    checkout({
+      "check:a": "node -e \"process.exit(require('fs').existsSync('.git/timed') ? 0 : 1)\"",
+      "check:context-quality": "node -e \"require('fs').writeFileSync('.git/timed', '')\"",
+    });
     writeFileSync(
       join(root, ".github", "workflows", "ci.yml"),
       workflow("npm run check:a\nnpm run check:context-quality"),
@@ -572,9 +576,6 @@ describe.skipIf(process.platform === "win32")("npm run check:before-push", () =>
     commitSigned();
     vi.spyOn(process, "platform", "get").mockReturnValue("linux");
     expect(await main([], root)).toBe(0);
-    const timed = printed.indexOf("✔ npm run check:context-quality");
-    expect(timed).toBeGreaterThan(0);
-    expect(timed).toBeLessThan(printed.indexOf("✔ npm run check:a"));
   }, 60_000);
 
   it("is red when the secret scan is red, and says when ci.yml has none", async () => {
