@@ -34,12 +34,10 @@ import { describe, expect, it } from "vitest";
 import type { McpServerDefinition, VerificationKind } from "@oscharko-dev/keiko-contracts";
 import { isGatewayNativeToolAdvertisement } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-bridge";
 import {
-  buildRuntimeGatewaySeatbeltCommand,
   createRuntimeGatewayConfinement,
   nativeHomeDeniedReadRoots,
   nativeDeveloperDirectoryReadRoots,
   nativeToolchainReadRoots,
-  resolveDarwinGitExecutable,
 } from "@oscharko-dev/keiko-sandbox";
 import { CodingRuntimeRunEffortLedger } from "./codingRuntimeRunEffort.js";
 import type { CodingSafeActivitySignal } from "./codingSafeActivityProjection.js";
@@ -49,6 +47,13 @@ import {
 } from "../tool-catalog/__fixtures__/nativeEffectRuntimeFixture.js";
 import { releaseNativeToolWrites } from "./nativeWriteGate.js";
 import { stagedFunctionalPortable } from "./opencodeFunctionalHarness/_support.js";
+import {
+  expectNativeFixtureHost,
+  fixtureHostEnvironment,
+  fixtureHostGit,
+  fixtureRuntimeCommand,
+  fixtureSearchPath,
+} from "./opencodeRealRuntimeFixture/_support.js";
 import { createOpenCodeV2ApprovalRequests } from "./opencodeV2ApprovalRequests.js";
 import {
   createAndEchoV2Session,
@@ -186,6 +191,7 @@ const NEVER_PAUSED: McpRelayPauseEntry = () => ({
  * KEIKO_OPENCODE_REAL_RESOURCE_ROOT set; otherwise it is skipped.
  */
 const BINARY = process.env.KEIKO_OPENCODE_REAL_BINARY;
+const NULL_GIT_CONFIG = process.platform === "win32" ? "NUL" : "/dev/null";
 const RESOURCE_ROOT = process.env.KEIKO_OPENCODE_REAL_RESOURCE_ROOT;
 const GATEWAY_CAPABILITY = "fixture-gateway-capability";
 const FACADE_CAPABILITY = "fixture-facade-capability";
@@ -441,13 +447,13 @@ function createFixture(files: Readonly<Record<string, string>>): Fixture {
     mkdirSync(dirname(join(workspace, name)), { recursive: true });
     writeFileSync(join(workspace, name), content);
   }
-  const git = resolveDarwinGitExecutable();
+  const git = fixtureHostGit();
   const initialized = spawnSync(git.path, ["init", "-q", workspace], {
     env: {
+      ...fixtureHostEnvironment(git.path),
       HOME: state,
-      PATH: dirname(git.path),
       GIT_CONFIG_NOSYSTEM: "1",
-      GIT_CONFIG_GLOBAL: "/dev/null",
+      GIT_CONFIG_GLOBAL: NULL_GIT_CONFIG,
     },
   });
   if (initialized.status !== 0) throw new Error("fixture-git-initialization-failed");
@@ -640,44 +646,45 @@ function launch(
   });
   if (!profile.ok) throw new Error("fixture-profile-invalid");
   materializePrivateConfiguration(fixture, options, profile.config);
-  const git = resolveDarwinGitExecutable();
+  const git = fixtureHostGit();
   const gatewayUrl = `http://127.0.0.1:${String(ports.gateway)}/v1`;
-  const policy = createRuntimeGatewayConfinement({
-    gatewayUrl,
-    runId: RUN_ID,
-    treeBindingId: "a".repeat(64),
-    envelopeDigest: "b".repeat(64),
-    runtimeArtifactDigest: "c".repeat(64),
-    modelProfileDigest: "d".repeat(64),
-    profile: "keiko-native",
-    filesystem: {
-      workspaceRoot: fixture.workspace,
-      workspaceAccess: "read-write",
-      privateStateRoot: fixture.state,
-      runtimeReadRoot: runtimeRoot,
-      // As production denies them (`nativeDeniedReadRoots`): the credential locations of the
-      // account's home, whatever the shell runs (#4521).
-      deniedReadRoots: nativeHomeDeniedReadRoots(homedir()),
-      protectedWriteRoots: [
-        openCodeConfigDirectory(fixture.state),
-        ...resolveNativeGitMetadata(fixture.workspace, undefined).protectedWriteRoots,
-      ],
-      // As production opens them: the admitted local MCP servers' install prefixes (#3903) and the
-      // launcher's toolchain `PATH` (#3901 AC1).
-      ...toolchainReadRoots(options, fixture),
-      ...(external.length === 0 ? {} : { externalReadRoots: external }),
-      // As production scans them at launch: the hard links that predate the run (PR #4064 review).
-      ...nativeLinkedFilesField({ write: () => undefined }, RUN_ID, [
-        fixture.workspace,
-        ...external,
-      ]),
-      ...(options.deniedLoopbackPorts === undefined
-        ? {}
-        : { deniedLoopbackPorts: options.deniedLoopbackPorts }),
-    },
-    ...(options.egress === undefined ? {} : { egress: options.egress }),
-  });
-  const command = buildRuntimeGatewaySeatbeltCommand(policy, binary, profile.args, git.path);
+  const confinement = (): ReturnType<typeof createRuntimeGatewayConfinement> =>
+    createRuntimeGatewayConfinement({
+      gatewayUrl,
+      runId: RUN_ID,
+      treeBindingId: "a".repeat(64),
+      envelopeDigest: "b".repeat(64),
+      runtimeArtifactDigest: "c".repeat(64),
+      modelProfileDigest: "d".repeat(64),
+      profile: "keiko-native",
+      filesystem: {
+        workspaceRoot: fixture.workspace,
+        workspaceAccess: "read-write",
+        privateStateRoot: fixture.state,
+        runtimeReadRoot: runtimeRoot,
+        // As production denies them (`nativeDeniedReadRoots`): the credential locations of the
+        // account's home, whatever the shell runs (#4521).
+        deniedReadRoots: nativeHomeDeniedReadRoots(homedir()),
+        protectedWriteRoots: [
+          openCodeConfigDirectory(fixture.state),
+          ...resolveNativeGitMetadata(fixture.workspace, undefined).protectedWriteRoots,
+        ],
+        // As production opens them: the admitted local MCP servers' install prefixes (#3903) and the
+        // launcher's toolchain `PATH` (#3901 AC1).
+        ...toolchainReadRoots(options, fixture),
+        ...(external.length === 0 ? {} : { externalReadRoots: external }),
+        // As production scans them at launch: the hard links that predate the run (PR #4064 review).
+        ...nativeLinkedFilesField({ write: () => undefined }, RUN_ID, [
+          fixture.workspace,
+          ...external,
+        ]),
+        ...(options.deniedLoopbackPorts === undefined
+          ? {}
+          : { deniedLoopbackPorts: options.deniedLoopbackPorts }),
+      },
+      ...(options.egress === undefined ? {} : { egress: options.egress }),
+    });
+  const command = fixtureRuntimeCommand(confinement, binary, profile.args);
   const password = profile.env.OPENCODE_SERVER_PASSWORD;
   if (password === undefined) throw new Error("fixture-password-missing");
   return {
@@ -687,9 +694,10 @@ function launch(
       env: {
         ...profile.env,
         ...boundConfigurationEnv(profile.env, options),
-        PATH: [dirname(git.path), options.toolchainPath, "/usr/bin", "/bin"]
-          .filter((entry) => entry !== undefined)
-          .join(":"),
+        ...fixtureHostEnvironment(git.path),
+        PATH: fixtureSearchPath(
+          [dirname(git.path), options.toolchainPath].filter((entry) => entry !== undefined),
+        ),
         KEIKO_MODEL_GATEWAY_URL: gatewayUrl,
         KEIKO_MODEL_GATEWAY_CAPABILITY: GATEWAY_CAPABILITY,
         KEIKO_TOOL_FACADE_URL: `http://127.0.0.1:${String(ports.facade)}/native-policy`,
@@ -766,7 +774,7 @@ async function withRun(
   const options = { ...PRODUCTION_LAUNCH, ...overrides };
   if (BINARY === undefined || RESOURCE_ROOT === undefined)
     throw new Error("fixture-binary-missing");
-  expect(process.platform).toBe("darwin");
+  expectNativeFixtureHost();
   const fixture = createFixture(options.files);
   await options.prepare?.(fixture);
   const gateway = await startGateway();
@@ -1290,14 +1298,14 @@ const GIT_ROUTES: readonly (readonly [GitRoute, string])[] = [
 
 /** The repository as an unconfined Git of the same account reads it. */
 function fixtureGitOutput(fixture: Fixture, args: readonly string[]): readonly string[] {
-  const git = resolveDarwinGitExecutable();
+  const git = fixtureHostGit();
   const result = spawnSync(git.path, ["-C", fixture.workspace, ...args], {
     encoding: "utf8",
     env: {
       HOME: fixture.state,
       PATH: dirname(git.path),
       GIT_CONFIG_NOSYSTEM: "1",
-      GIT_CONFIG_GLOBAL: "/dev/null",
+      GIT_CONFIG_GLOBAL: NULL_GIT_CONFIG,
     },
   });
   return result.stdout.split("\n").filter((line) => line.length > 0);
@@ -4922,14 +4930,14 @@ describe("pinned native OpenCode Code Mode session move and worktree creation (#
   const files = { "src/a.ts": "export const a = 1;\n" };
 
   function workspaceGit(fixture: Fixture, ...args: string[]): string {
-    const git = resolveDarwinGitExecutable();
+    const git = fixtureHostGit();
     const result = spawnSync(git.path, ["-C", fixture.workspace, ...args], {
       encoding: "utf8",
       env: {
         HOME: fixture.state,
         PATH: dirname(git.path),
         GIT_CONFIG_NOSYSTEM: "1",
-        GIT_CONFIG_GLOBAL: "/dev/null",
+        GIT_CONFIG_GLOBAL: NULL_GIT_CONFIG,
         GIT_AUTHOR_NAME: "fixture",
         GIT_AUTHOR_EMAIL: "fixture@example.invalid",
         GIT_COMMITTER_NAME: "fixture",

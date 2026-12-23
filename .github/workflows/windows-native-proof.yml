@@ -17,7 +17,7 @@ jobs:
   native-proof:
     name: Real OpenCode suites as a standard user
     runs-on: windows-2025
-    timeout-minutes: 75
+    timeout-minutes: 120
     permissions:
       contents: read
     steps:
@@ -42,12 +42,5 @@ jobs:
         shell: pwsh
         run: |
           $folder = 'packages/keiko-server/src/coding-runtime'
-          $suites = @(
-            'opencodeNativeChildLifecycle', 'opencodeNativeDelivery', 'opencodeNativeFilesystem',
-            'opencodeNativeFormatter', 'opencodeNativeMediaInput', 'opencodeNativeProjectBoundary',
-            'opencodeNativePromptInputs', 'opencodeNativeRepositoryItems', 'opencodeNativeRevert',
-            'opencodeNativeSessionCrossRoot', 'opencodeNativeSessionResume', 'opencodeNativeWorkspaceEdits',
-            'opencodeRipgrep',
-            'opencodeRuntime', 'opencodeServiceInventory'
-          ) | ForEach-Object { "$folder/$_.real.test.ts" }
-          ./scripts/testing/windows-native-proof.ps1 -Suites $suites
+          $suites = @("$folder/opencodeNativeQualification.real.test.ts")
+          ./scripts/testing/windows-native-proof.ps1 -Suites $suites -Minutes 100
