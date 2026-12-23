@@ -10,7 +10,7 @@ engineering environments, not for standing or unbounded authority or hosted mult
 | UI network surface    | The product binds to loopback only. No remote listener is part of the supported runtime model.                                                                                                                                                                                                                                                                                                                                                                  |
 | Model access          | Productive model calls route through `@oscharko-dev/keiko-model-gateway` only. UI and workspace surfaces do not bypass the gateway or import provider SDKs directly.                                                                                                                                                                                                                                                                                            |
 | Workspace containment | Repository reads and writes stay inside the selected project path and pass through containment and `realpath` checks.                                                                                                                                                                                                                                                                                                                                           |
-| Command execution     | Verification and tool execution route through `@oscharko-dev/keiko-tools` terminal-policy allowlists. A Coding run can run shell commands as the selected mode allows, inside the operating-system confinement described below. External-source shell input is bounded by the deterministic-`dev` delivery envelope (ADR-0135) and the mode policy (ADR-0124, ADR-0129).                                                                                        |
+| Command execution     | Verification and tool execution route through `@oscharko-dev/keiko-tools` terminal-policy allowlists. The macOS Workbench can run shell commands within the selected mode and the operating-system controls described below. External-source shell input is bounded by the deterministic-`dev` delivery envelope (ADR-0135) and the mode policy (ADR-0124, ADR-0129).                                                                                           |
 | Patch application     | Generated patches enter governed preflight. Review occurs when the shared mode/resource/risk policy returns `approval-required`; policy-allowed patches may apply inside a validated Authority Envelope without another prompt. Structural, containment, sensitive-path, secret, budget, transaction, and reconciliation gates remain mandatory.                                                                                                                |
 | Evidence              | Evidence is redacted before persistence and written only through approved evidence surfaces. Some evidence sub-manifests, including Quality Intelligence and Prompt Enhancement records, are integrity-hashed and fail reads when the hash no longer matches; this is tamper-evident, not tamper-proof, and does not encrypt the underlying local files.                                                                                                        |
 | Durable UI state      | Raw secrets, customer data, private logs, and evidence payloads must not be stored in durable UI state. UI persistence may store only approved metadata such as evidence references.                                                                                                                                                                                                                                                                            |
@@ -20,23 +20,47 @@ engineering environments, not for standing or unbounded authority or hosted mult
 
 ## Coding run confinement
 
-A Coding run starts its coding runtime (OpenCode) and every shell command of that run inside an
-operating-system boundary. Keiko refuses to start the runtime when the boundary cannot be set up.
+Keiko checks governed tools against the active mode and authority. The operating system's
+additional controls depend on the execution path. On Windows, the Workbench prefers a container
+or a verified supervisor for project checks. If neither is available, approved checks can run on
+a private project copy with the signed-in account's file permissions and network access. The copy
+protects the original project from ordinary test output. It does not isolate the process from
+other files the account can access. Keiko checks live authority and package-script trust before
+running those checks. On Windows, Build supports edits and project checks. Plan is read-only.
 
-Standalone OpenCode documents no such boundary: with its default permissions its shell runs with the
-account's full file, process and network rights, and edits, commands and internet use proceed
-without asking ([OpenCode permissions](https://opencode.ai/docs/permissions/)). In Keiko the selected
-mode decides each action through Keiko's policy. The boundary below applies in every mode; the
-table shows what each mode opens.
+| Platform               | Boundary                                                                                                                                                                                                                                                                                                                 | Network from the run                                                                                                                                                  | Evidence                                                                                                                                                                                  |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| macOS                  | Seatbelt limits ordinary file writes to the opened folder and the run's private area. `.env` files (except `.env.example`), the account's SSH and cloud credential folders, Git's stored credentials, Keychain and clipboard services are restricted. The Endpoint Security extension is not active in current releases. | Below Full access, Seatbelt restricts direct internet, local network and name resolution. Loopback services remain reachable. Full access allows direct internet use. | [macOS coding boundary](coding-runtime/macos-native-boundary.md), each statement with its test                                                                                            |
+| Windows                | The supervisor creates a per-run AppContainer and Job Object. If it is missing or blocked at startup, Keiko can run a standard child under the user's account and track observed processes for cleanup.                                                                                                                  | The AppContainer uses Keiko's named-pipe routes. For a standard child the host network policy applies.                                                                | [ADR-0043 D21](adr/ADR-0043-enforced-execution-isolation.md#d21--the-runtime-supervisor-relays-the-confined-trees-loopback-traffic-through-named-pipes)                                   |
+| Linux (community tier) | Linux namespaces through bubblewrap or `unshare`. Without namespace support the runtime does not start.                                                                                                                                                                                                                  | A private network namespace whose only route leads to Keiko's model gateway.                                                                                          | [ADR-0043 D12](adr/ADR-0043-enforced-execution-isolation.md#d12--macos-and-linux-are-product-wired-windows-remains-fail-closed), [ADR-0183](adr/ADR-0183-linux-desktop-community-tier.md) |
 
-| Platform               | Boundary                                                                                                                                                                                                                                                                                         | Network from the run                                                                                                                           | Evidence                                                                                                                                                                                                                                |
-| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| macOS                  | A Seatbelt profile. Writes stay inside the opened folder and the run's private area. `.env` files, the account's SSH and cloud credential folders, Git's stored credentials, the Keychain and the clipboard are out of reach. The Endpoint Security extension is not active in current releases. | Ask for approval and Supervised workspace: no internet, no local network, no name resolution; loopback stays open. Full access: internet open. | [macOS coding boundary](coding-runtime/macos-native-boundary.md), each statement with its test                                                                                                                                          |
-| Windows                | A per-run AppContainer without network capability, as the signed-in standard user, ended through a Job Object. File access is granted to the opened folder and the runtime.                                                                                                                      | Only Keiko's own local routes (model gateway, governed tools, MCP relay), through named pipes. Windows refuses every other connection.         | [ADR-0043 D21](adr/ADR-0043-enforced-execution-isolation.md#d21--the-runtime-supervisor-relays-the-confined-trees-loopback-traffic-through-named-pipes), [ADR-0163 D3](adr/ADR-0163-self-contained-release-qualified-coding-runtime.md) |
-| Linux (community tier) | Linux namespaces through bubblewrap or `unshare`. Without namespace support the runtime does not start.                                                                                                                                                                                          | A private network namespace whose only route leads to Keiko's model gateway.                                                                   | [ADR-0043 D12](adr/ADR-0043-enforced-execution-isolation.md#d12--macos-and-linux-are-product-wired-windows-remains-fail-closed), [ADR-0183](adr/ADR-0183-linux-desktop-community-tier.md)                                               |
+When Keiko cannot track every process of a macOS run, the Coding Workbench says so once: “The macOS
+sandbox confines this run”. The Seatbelt limits in the table above still apply. Keiko asks the
+processes it knows to end with the run, but cannot confirm that every one has ended. Nothing is
+required.
 
 Chat and Knowledge Pods give the model no shell. An MCP server that a person adds runs as its own
 program, outside this confinement, under that person's configuration.
+
+### Without the Windows sandbox
+
+When a Windows run starts without the supervisor, the Coding Workbench says so once: “This run
+works without the Windows sandbox”. Closing the notice closes it in every window, task and browser
+tab until Keiko is started again. The details of the run keep the full explanation.
+
+- **What is missing.** The run has no AppContainer and no Job Object. OpenCode runs with the file
+  permissions of the signed-in account, and the network policy of the computer applies.
+- **What still holds.** Keiko checks every governed tool request against the mode and the
+  authority, asks for approval where the mode requires it, and keeps the audit trail. It tracks the
+  processes it can observe for cleanup after the run.
+- **What you can do.** Nothing is required. If application control blocks the supervisor, the IT
+  team can allow `keiko-runtime-supervisor.exe` in the `runtime\native` folder of the Keiko
+  installation. Keiko starts a verified private copy of it from a temporary folder for each run, so
+  a rule for the original path alone is not enough. Allow the file by its hash
+  (`Get-FileHash keiko-runtime-supervisor.exe`); the hash can change with an update. The file is not
+  signed, so there is no publisher to allow. The
+  [troubleshooting page](troubleshooting/windows-npm-coding-workbench.md) shows how to find out why
+  it did not start.
 
 ## Workspace trust-boundary rules
 
@@ -68,11 +92,11 @@ redaction primitives, and architecture/test gates.
   offer on this computer. At Full access the internet is open, so project content can leave the
   computer. The [macOS coding boundary](coding-runtime/macos-native-boundary.md#limits) lists every
   limit.
-- A Windows coding run needs a signed-in desktop session and a Git repository on a Windows drive;
-  each run works in its own new worktree. Windows must let application containers query the mount
-  manager, as stock Windows 11 does
+- On Windows, Keiko can work in a supported local folder or Git checkout. A managed worktree
+  requires Git. The guarded path requires a signed-in desktop session and lets application
+  containers query the mount manager, as stock Windows 11 does
   ([troubleshooting](troubleshooting/coding-workbench-task-workspace-run-blocked.md#every-run-on-one-windows-machine-fails-runtime-path-lookup-denied-before-it-is-ready-with-eperm-on-realpath)).
-- Keiko's shell policy holds back `git commit`, `git push` and `gh pr create` typed into a shell; a
+- On macOS, Keiko's shell policy holds back `git commit`, `git push` and `gh pr create` typed into a shell; a
   script can still write local Git history, after approval below Full access.
 - Verification can execute repository-authored scripts.
 - Evidence and workflow artifacts are ordinary local files. Most are not encrypted; Quality Intelligence and Prompt Enhancement sub-manifests are hash-checked on read for tamper evidence, but a local attacker can still delete, replace, or roll back files outside Keiko's control.

@@ -48,6 +48,8 @@ describe("coding history navigation", () => {
       repositoryPath: task.projectPath,
       historySelection: task.id,
     });
+    // Named although empty: the open window's pin ends, the task's repository is the person's pick.
+    expect(openWindow.mock.calls[0]?.[1]).toHaveProperty("repositoryPinned", undefined);
     fireEvent.click(screen.getByRole("button", { name: "New task" }));
     expect(openWindow).toHaveBeenLastCalledWith("coding", {
       historySelection: expect.stringMatching(/^new:\d+$/u) as string,

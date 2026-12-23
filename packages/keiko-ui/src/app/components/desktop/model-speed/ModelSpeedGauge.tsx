@@ -27,7 +27,7 @@ import {
 } from "@/lib/optional-widget-i18n";
 import { useModelSpeedGaugeSnapshot } from "./ModelSpeedReadingContext";
 import { useModelSpeedThresholds } from "./ModelSpeedThresholdsContext";
-import type { ModelSpeedReading } from "./modelSpeedReading";
+import type { ModelSpeedGaugeSnapshot, ModelSpeedReading } from "./modelSpeedReading";
 import { viewportOverlayPosition, type OverlayPosition } from "../viewport-overlay";
 import styles from "./ModelSpeedGauge.module.css";
 
@@ -115,22 +115,23 @@ function liveCopy(
 }
 
 function restCopy(
-  last: ModelSpeedReading | undefined,
+  { last, outputSeen }: ModelSpeedGaugeSnapshot,
   bounds: string,
   locale: string,
   t: OptionalWidgetTranslate,
 ): GaugeCopy {
   const rate = last === undefined ? undefined : formatTokensPerSecond(last.tokensPerSecond, locale);
+  const unavailable = outputSeen ? "modelSpeed.gauge.unrated" : "modelSpeed.gauge.none";
+  const unavailableLabel = outputSeen
+    ? "modelSpeed.gauge.unratedLabel"
+    : "modelSpeed.gauge.noneLabel";
   return {
-    label:
-      rate === undefined
-        ? t("modelSpeed.gauge.noneLabel")
-        : t("modelSpeed.gauge.restLabel", { rate }),
+    label: rate === undefined ? t(unavailableLabel) : t("modelSpeed.gauge.restLabel", { rate }),
     details: (
       <>
         <span className={styles.cmpSpeedTipTitle}>{t("modelSpeed.gauge.title")}</span>
         <span className={styles.cmpSpeedTipLine}>
-          {rate === undefined ? t("modelSpeed.gauge.none") : t("modelSpeed.gauge.last", { rate })}
+          {rate === undefined ? t(unavailable) : t("modelSpeed.gauge.last", { rate })}
         </span>
         <span className={styles.cmpSpeedTipFoot}>
           {t("modelSpeed.gauge.live")} {bounds}
@@ -321,11 +322,12 @@ export function ModelSpeedGauge(): ReactNode {
   const t = useOptionalWidgetTranslate();
   const locale = useLocale();
   const thresholds = useModelSpeedThresholds();
-  const { live, last } = useModelSpeedGaugeSnapshot();
+  const snapshot = useModelSpeedGaugeSnapshot();
+  const { live } = snapshot;
   const tipId = useId();
   const bounds = boundsLine(thresholds, locale, t);
   const copy =
-    live === undefined ? restCopy(last, bounds, locale, t) : liveCopy(live, bounds, locale, t);
+    live === undefined ? restCopy(snapshot, bounds, locale, t) : liveCopy(live, bounds, locale, t);
   const level: ModelSpeedLevel | undefined = live?.level;
   const disclosure = useSpeedDisclosure();
   const trigger = useRef<HTMLButtonElement>(null);

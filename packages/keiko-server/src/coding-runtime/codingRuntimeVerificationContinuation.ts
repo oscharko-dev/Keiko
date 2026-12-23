@@ -62,7 +62,7 @@ export function verificationContinuationIntent(
  * Why no continuation ran for a run that ended without a passing check after its last change: the
  * one-line answer a support analysis reads (`skipped`). `docs-only`: the run changed documentation
  * alone and needs no check. `no-failed-check`: no check ran, so there is nothing to repair.
- * `blocked`: a check could not start. `budget-exhausted`: the run's budget was used up.
+ * `blocked`: a check could not be carried out and no other one failed that can be run again. `budget-exhausted`: the run's budget was used up.
  * `already-continued`: the run's one continuation already ran. `target-unproven`: the red check
  * never passed earlier in this run, so nothing proves the run's own edits broke it (it may have been
  * red before the run, #4491 review): no automatic write phase starts, and the person is told.

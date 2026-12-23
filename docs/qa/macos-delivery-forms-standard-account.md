@@ -108,7 +108,7 @@ it certifies nothing), macOS held the marked copy's Node.js before it ran and sh
   with a copy that carries none, written by the download and the builder.
 - **Other volumes.** The walk stays on the data volume, so an external disk or a mounted share is
   not examined. A folder that even root cannot read fails the walk instead of being skipped.
-- **Intel Macs.** The job runs on Apple silicon (`macos-15`).
+- **Intel Macs.** The job runs on Apple silicon (`macos-26`).
 - **Changes to files other accounts also write.** The footprint walk lists them; it cannot tell
   whether the account or their owner changed one. It proves that the account created nothing
   outside its areas.

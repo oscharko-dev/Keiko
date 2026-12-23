@@ -9,7 +9,10 @@ import {
   deriveContextProfileFromCapability,
 } from "@oscharko-dev/keiko-contracts/runtime/context-engineering";
 import { describe, expect, it, vi } from "vitest";
-import { openCodeGatewayCatalogAdvertisement } from "./__fixtures__/toolCatalog.js";
+import {
+  gatewayCatalogAdvertisement,
+  openCodeGatewayCatalogAdvertisement,
+} from "./__fixtures__/toolCatalog.js";
 import { schemaMismatchGuidance } from "./toolSchemaCorrection.js";
 import { Gateway, type GatewayCallRequest, type GatewaySpendReservation } from "./gateway.js";
 import {
@@ -123,6 +126,18 @@ function request(): GatewayCallRequest {
     toolCatalog: openCodeGatewayCatalogAdvertisement(NOW),
     logContext: { correlationId: "correlation-1" },
   };
+}
+
+function expectOfferedToolCorrection(init: RequestInit | undefined): void {
+  const { messages } = parsedProviderBody(init);
+  expect(messages).toEqual([
+    expect.objectContaining({ role: "user" }),
+    expect.objectContaining({
+      role: "system",
+      content: expect.stringMatching(/tool.*not offered.*keiko_workspace_read/u) as string,
+    }),
+  ]);
+  expect(JSON.stringify(messages)).not.toMatch(/PRIVATE|call-unoffered|bash/u);
 }
 
 function catalogPromptCosts(input: GatewayCallRequest): {
@@ -625,34 +640,31 @@ describe("Gateway bounded tool-schema repair", () => {
     expect(events.filter((event) => event.op === "gateway.tool-catalog.repair")).toHaveLength(2);
   });
 
-  it("does not replay an unoffered tool identity without a correction", async () => {
-    const events: ModelGatewayLogEvent[] = [];
+  it("retries an unoffered bash call with the actual tools and no rejected payload", async () => {
     const fetchImpl = vi
       .fn<typeof fetch>()
-      .mockResolvedValueOnce(providerResponse("call-unoffered", "not_an_offered_tool", {}))
+      .mockResolvedValueOnce(providerResponse("call-unoffered", "bash", { command: "PRIVATE" }))
       .mockResolvedValueOnce(successfulResponse());
-    const gateway = new Gateway(config(), {
-      clock: clock(),
-      random: (): number => 1,
-      fetchImpl,
-      log: { write: (event): void => void events.push(event) },
-    });
+    const gateway = new Gateway(config(), { clock: clock(), random: (): number => 1, fetchImpl });
 
-    await expect(gateway.chat(request())).rejects.toMatchObject({
-      code: "GATEWAY_MALFORMED_TOOL_CALL",
-      retryable: false,
-      repair: undefined,
-    });
+    const fixed = await gateway.chat(request());
+    expect(fixed.toolCalls.every(({ name }) => name !== "bash")).toBe(true);
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    expectOfferedToolCorrection(fetchImpl.mock.calls[1]?.[1]);
+  });
 
+  // A chat turn corrects this itself in its next round; a second loop here would double the calls
+  // and end in "try again later" instead of the true refusal (#4357).
+  it("leaves an unoffered call of any other consumer to that consumer's own next round", async () => {
+    const fetchImpl = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(providerResponse("call-unoffered", "not_an_offered_tool", {}));
+    const gateway = new Gateway(config(), { clock: clock(), random: (): number => 1, fetchImpl });
+
+    await expect(
+      gateway.chat({ ...request(), toolCatalog: gatewayCatalogAdvertisement(NOW) }),
+    ).rejects.toMatchObject({ code: "GATEWAY_MALFORMED_TOOL_CALL", retryable: false });
     expect(fetchImpl).toHaveBeenCalledOnce();
-    expect(events.filter((event) => event.op === "gateway.retry.scheduled")).toEqual([]);
-    expect(events.filter((event) => event.op === "gateway.tool-catalog.repair")).toEqual([]);
-    expect(events).toContainEqual(
-      expect.objectContaining({
-        op: "gateway.chat.failed",
-        errorKind: "validation-failed",
-      }),
-    );
   });
 
   it("rejects an overflowing explicit output reservation before even the first provider call", async () => {
@@ -892,27 +904,19 @@ describe("Gateway streamed tool-schema repair (#3873 review)", () => {
     expect(events.filter((event) => event.op === "gateway.tool-catalog.repair")).toEqual([]);
   });
 
-  // Without a correction there is nothing to repair: the stream is not replayed as it was.
-  it("does not replay a streamed catalog rejection that carries no repair", async () => {
-    const events: ModelGatewayLogEvent[] = [];
-    const fetchImpl = vi.fn(() =>
-      Promise.resolve(streamedToolCall("call-unoffered", "not_an_offered_tool", {})),
-    );
-    const gateway = new Gateway(config(), {
-      clock: clock(),
-      fetchImpl,
-      log: { write: (event): void => void events.push(event) },
-    });
+  it("repairs an unoffered bash call before delivering a streamed answer", async () => {
+    const fetchImpl = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(streamedToolCall("call-unoffered", "bash", { command: "PRIVATE" }))
+      .mockResolvedValueOnce(streamedFrame({ content: "corrected" }, "stop"));
+    const gateway = new Gateway(config(), { clock: clock(), random: (): number => 1, fetchImpl });
 
-    await expect(drainStream(gateway)).rejects.toBeInstanceOf(GatewayToolCatalogError);
-    expect(fetchImpl).toHaveBeenCalledOnce();
-    expect(events.filter((event) => event.op === "gateway.retry.scheduled")).toEqual([]);
-    expect(events).toContainEqual(
-      expect.objectContaining({
-        op: "gateway.stream.failed",
-        extra: expect.objectContaining({ chunkCount: 0 }) as unknown,
-      }),
-    );
+    await expect(drainStream(gateway)).resolves.toMatchObject({
+      content: "corrected",
+      toolCalls: [],
+    });
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    expectOfferedToolCorrection(fetchImpl.mock.calls[1]?.[1]);
   });
 });
 

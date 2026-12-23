@@ -2186,42 +2186,6 @@
       "count": 1
     },
     {
-      "path": "packages/keiko-server/src/coding-runtime/codingRuntimeEditorMutationLeaseCoordinator.ts",
-      "owner": "claimMatchingPort",
-      "kind": "unregistered-catch",
-      "count": 1
-    },
-    {
-      "path": "packages/keiko-server/src/coding-runtime/codingRuntimeEditorMutationLeaseCoordinator.ts",
-      "owner": "claimRecord",
-      "kind": "unregistered-catch",
-      "count": 1
-    },
-    {
-      "path": "packages/keiko-server/src/coding-runtime/codingRuntimeEditorMutationLeaseCoordinator.ts",
-      "owner": "completeMatchingPort",
-      "kind": "unregistered-catch",
-      "count": 1
-    },
-    {
-      "path": "packages/keiko-server/src/coding-runtime/codingRuntimeEditorMutationLeaseCoordinator.ts",
-      "owner": "discardMatchingPort",
-      "kind": "unregistered-catch",
-      "count": 1
-    },
-    {
-      "path": "packages/keiko-server/src/coding-runtime/codingRuntimeEditorMutationLeaseCoordinator.ts",
-      "owner": "reviewRequirement",
-      "kind": "unregistered-catch",
-      "count": 1
-    },
-    {
-      "path": "packages/keiko-server/src/coding-runtime/codingRuntimeEditorMutationLeaseCoordinator.ts",
-      "owner": "uniqueMatchingPort",
-      "kind": "unregistered-catch",
-      "count": 1
-    },
-    {
       "path": "packages/keiko-server/src/coding-runtime/codingRuntimeEventHub.ts",
       "owner": "close",
       "kind": "unregistered-catch",
@@ -2253,19 +2217,7 @@
     },
     {
       "path": "packages/keiko-server/src/coding-runtime/codingRuntimeManager.ts",
-      "owner": "CodingRuntimeManagerImpl.disposeAndReleaseAfterReap",
-      "kind": "unregistered-catch",
-      "count": 1
-    },
-    {
-      "path": "packages/keiko-server/src/coding-runtime/codingRuntimeManager.ts",
       "owner": "CodingRuntimeManagerImpl.disposeLifecycleMonitor",
-      "kind": "unregistered-catch",
-      "count": 1
-    },
-    {
-      "path": "packages/keiko-server/src/coding-runtime/codingRuntimeManager.ts",
-      "owner": "CodingRuntimeManagerImpl.releaseAfterReap",
       "kind": "unregistered-catch",
       "count": 1
     },
@@ -2422,12 +2374,6 @@
     {
       "path": "packages/keiko-server/src/coding-runtime/codingToolReadEditPorts.ts",
       "owner": "safeMutationBinding",
-      "kind": "unregistered-catch",
-      "count": 1
-    },
-    {
-      "path": "packages/keiko-server/src/coding-runtime/devLanePortableCodingRuntime.ts",
-      "owner": "discoverDevLaneOpenCode",
       "kind": "unregistered-catch",
       "count": 1
     },
@@ -2775,12 +2721,6 @@
     },
     {
       "path": "packages/keiko-server/src/coding-runtime/secureWorkspaceTextRead.ts",
-      "owner": "SecureWorkspaceTextReadPortImpl.readTextGuarded",
-      "kind": "unregistered-catch",
-      "count": 1
-    },
-    {
-      "path": "packages/keiko-server/src/coding-runtime/secureWorkspaceTextRead.ts",
       "owner": "decodeHelperResponse",
       "kind": "unregistered-catch",
       "count": 1
@@ -2991,25 +2931,7 @@
     },
     {
       "path": "packages/keiko-server/src/editor/agentRoutes.ts",
-      "owner": "changesetWorkspaceFs",
-      "kind": "unregistered-catch",
-      "count": 1
-    },
-    {
-      "path": "packages/keiko-server/src/editor/agentRoutes.ts",
-      "owner": "claimRuntimeMutation",
-      "kind": "unregistered-catch",
-      "count": 1
-    },
-    {
-      "path": "packages/keiko-server/src/editor/agentRoutes.ts",
       "owner": "editorWorkspaceTrust",
-      "kind": "unregistered-catch",
-      "count": 1
-    },
-    {
-      "path": "packages/keiko-server/src/editor/agentRoutes.ts",
-      "owner": "matchesRuntimeMutationLease",
       "kind": "unregistered-catch",
       "count": 1
     },
@@ -6429,12 +6351,6 @@
     },
     {
       "path": "packages/keiko-tools/src/exec.ts",
-      "owner": "runCommand",
-      "kind": "unregistered-catch",
-      "count": 1
-    },
-    {
-      "path": "packages/keiko-tools/src/exec.ts",
       "owner": "runSpawnedChild",
       "kind": "unregistered-catch",
       "count": 1
@@ -6640,12 +6556,6 @@
     {
       "path": "packages/keiko-tools/src/writer.ts",
       "owner": "fsyncDirectory",
-      "kind": "unregistered-catch",
-      "count": 2
-    },
-    {
-      "path": "packages/keiko-tools/src/writer.ts",
-      "owner": "writeFileNoFollow",
       "kind": "unregistered-catch",
       "count": 2
     },

@@ -62,6 +62,7 @@
 .resourceState[data-tone="warning"],
 .activityBadge[data-state="waiting-for-trust"],
 .activityBadge[data-state="isolation-unavailable"],
+.activityBadge[data-state="scripts-refused"],
 .activityBadge[data-state="dependencies-unavailable"],
 .activityBadge[data-state="waiting-for-approval"],
 .activityBadge[data-state="not-done"] {
@@ -230,8 +231,10 @@
   z-index: 70;
   inset-block-start: calc(100% + var(--space-2));
   inset-inline-start: var(--space-4);
-  width: min(22rem, calc(100vw - 8rem));
-  max-height: min(28rem, calc(100vh - 10rem));
+  /* Bounded by the Workbench window, which clips what reaches past it, never by the screen. A
+     percentage is the row it hangs from: its width, and the height that row takes from the shell. */
+  width: min(22rem, calc(100% - 2 * var(--space-4)));
+  max-height: min(28rem, calc(100cqb - 100% - 2 * var(--space-4)));
   margin: 0;
   overflow: auto;
   border: 1px solid var(--border-subtle);
@@ -443,11 +446,26 @@
   grid-template-columns: minmax(0, 1fr);
   /* The compact dock gives the transcript the remaining height. If the composer wraps or
      readiness expands, the dock has room to show its controls and scrolls long notices. */
-  grid-template-rows: minmax(3rem, 1fr) fit-content(50%);
+  --workbench-dock-share: 50%;
+  grid-template-rows: minmax(var(--workbench-stream-floor, 3rem), 1fr) fit-content(
+      var(--workbench-dock-share, 50%)
+    );
   border-end-start-radius: inherit;
   border-end-end-radius: inherit;
   overflow: hidden;
   background: transparent;
+}
+
+/* The run stands still until the person decides, so the decision card may take more of the window. */
+.session:has(.cmpDockNotices[data-decision="true"]) {
+  --workbench-dock-share: 75%;
+}
+
+/* A question about the place of work is shown whole. Without an answer there is no next run, so in
+   a small window it may take the room of the transcript as well. */
+.session:has(.cmpDockNotices[data-decision="notice"]) {
+  --workbench-dock-share: 100%;
+  --workbench-stream-floor: 0px;
 }
 
 /* Readiness can reflow without moving controls in the separate composer grid row. */
@@ -612,7 +630,8 @@
   margin: var(--space-3) 0 0;
 }
 
-output.summary {
+output.summary,
+output.helpText {
   display: block;
 }
 
@@ -753,9 +772,54 @@ output.summary {
   overscroll-behavior: contain;
 }
 
-.cmpDockNotices[data-decision="true"],
 .cmpDockNotices:has(> [data-tone]) {
   min-block-size: var(--space-10);
+}
+
+/* The answers of a decision card stay in view; its text scrolls above them. They stick within the
+   part below the title, so they never cover it. The dock keeps room for a title of one line and one
+   row of answers; the composer below gives way first. A message about a missing answer joins the
+   row, and the dock makes room for it. */
+.cmpDockNotices[data-decision="true"] {
+  --decision-surface: var(--surface-inset);
+  --decision-message: 0px;
+  min-block-size: calc(
+    var(--space-16) + var(--control-height) + 2 * var(--space-3) + var(--decision-message, 0px)
+  );
+}
+
+/* What takes the focus outside the answers stops above them, also where their buttons wrap to two
+   lines. As a scroll padding of the dock this would hold for the answers too, which are in view
+   already, and focusing one would scroll the title away. */
+.cmpDockNotices[data-decision="true"] :not(.cmpDecisionAnswers, .cmpDecisionAnswers *) {
+  scroll-margin-block-end: calc(
+    2 * var(--control-height) + 2 * var(--space-4) + var(--space-3) + var(--decision-message, 0px)
+  );
+}
+
+.cmpDockNotices[data-decision="true"]:has(.cmpDecisionAnswers > p) {
+  --decision-message: calc(4 * var(--space-6));
+}
+
+.cmpDockNotices[data-decision="true"] .cmpDecisionAnswers {
+  position: sticky;
+  z-index: 1;
+  bottom: 0;
+  margin-block-start: var(--space-3);
+  border-block-start: thin solid var(--border-subtle);
+  padding-block: var(--space-3);
+  background: var(--decision-surface, var(--surface-inset));
+}
+
+/* A message that waits on the person is short: it is shown whole, answers included, and the composer
+   below gives way. */
+.cmpDockNotices[data-decision="notice"] {
+  flex: none;
+}
+
+.cmpDecisionAnswers > p {
+  flex: 1 1 100%;
+  margin: 0;
 }
 
 .cmpDockContent {
@@ -1480,6 +1544,8 @@ output.summary {
 
 .timelineBody[data-message-role="assistant"] {
   --workbench-answer-prose-width: 72ch;
+  position: relative;
+  padding-inline-end: var(--space-10);
 }
 
 .timelineBody[data-message-role="user"] {
@@ -1755,6 +1821,7 @@ summary:has(> .cmpDisclosureChevron)::-webkit-details-marker {
 
 /* Why a call ended as it did: a plain fact in the card's secondary text, not a second alarm. */
 .cmpToolOutcome {
+  overflow-wrap: anywhere;
   margin: var(--space-1) 0 0;
   color: var(--text-secondary);
   font-size: var(--text-body-sm);
@@ -1782,7 +1849,9 @@ summary:has(> .cmpDisclosureChevron)::-webkit-details-marker {
   color: var(--text-tertiary);
 }
 
-/* Tool state and failure origin use the same severity as the result in the command card. */
+/* Tool state and failure origin use the same severity as the result in the command card. A step
+   Keiko refused states a boundary and is information; one that waits for the person to move a
+   leftover file is a warning, because they can act now. */
 .toolCard[data-tool-state="failed"] .toolIcon,
 .toolCard[data-tool-state="exited"] .toolIcon,
 .toolCard[data-failure-origin] .toolIcon {
@@ -1792,6 +1861,10 @@ summary:has(> .cmpDisclosureChevron)::-webkit-details-marker {
 .toolCard[data-tool-state="denied"] .toolIcon,
 .toolCard[data-failure-origin="keiko-refused"] .toolIcon {
   color: var(--feedback-info);
+}
+
+.toolCard[data-failure-origin="keiko-refused"][data-held-up] .toolIcon {
+  color: var(--feedback-warning);
 }
 
 .toolCard[data-failure-origin="cancelled"] .toolIcon {
@@ -1818,6 +1891,10 @@ summary:has(> .cmpDisclosureChevron)::-webkit-details-marker {
 
 .cmpToolFailureOrigin[data-origin="keiko-refused"] {
   color: var(--feedback-info);
+}
+
+.cmpToolFailureOrigin[data-origin="keiko-refused"][data-held-up] {
+  color: var(--feedback-warning);
 }
 
 .cmpToolFailureOrigin[data-origin="cancelled"] {
@@ -2383,6 +2460,14 @@ fieldset.questionOptions {
   border-radius: var(--radius-control);
   padding: var(--space-3);
   background: var(--surface-primary);
+  --decision-surface: var(--surface-primary);
+}
+
+.cmpDecisionBody {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: var(--space-3);
 }
 
 .questionFieldset {
@@ -2712,10 +2797,12 @@ fieldset.questionOptions {
   outline-offset: 2px;
 }
 
+/* Copy sits at the end of the answer, beside its last line, never on a line of its own. */
 .cmpMessageActions {
-  display: flex;
-  justify-content: flex-end;
-  margin-top: var(--space-1);
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  background: var(--surface-primary);
 }
 
 @media (hover: hover) {
@@ -2757,8 +2844,13 @@ fieldset.questionOptions {
       var(--space-16)
     );
     grid-template-rows:
-      minmax(var(--space-10), 1fr)
-      fit-content(max(50%, calc(100% - var(--workbench-stream-min, var(--space-16)))));
+      minmax(var(--workbench-stream-floor, var(--space-10)), 1fr)
+      fit-content(
+        max(
+          var(--workbench-dock-share, 50%),
+          calc(100% - var(--workbench-stream-min, var(--space-16)))
+        )
+      );
   }
 
   .cmpComposerConfiguration {

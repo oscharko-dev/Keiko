@@ -1,3 +1,4 @@
+import { privateWorkspaceId } from "./runtimeIdentifiers.js";
 import { createHash } from "node:crypto";
 import { PassThrough } from "node:stream";
 import { describe, expect, it, vi } from "vitest";
@@ -15,7 +16,10 @@ import {
   validateCodingWorkbenchRuntimeAuthorityFacts,
   validateCodingWorkbenchRuntimeState,
 } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime";
-import { planLongLivedRuntimeSandbox } from "@oscharko-dev/keiko-sandbox";
+import {
+  planLongLivedRuntimeSandbox,
+  planWindowsGatewayRuntimeSandbox,
+} from "@oscharko-dev/keiko-sandbox";
 import {
   expectActivityLogProof,
   formatActivityLogProofLine,
@@ -47,6 +51,7 @@ import {
   CLOSED_RUNTIME_LAUNCH_PROFILE,
   createRuntimeProcessSupervisor,
   type RuntimeReapReceipt,
+  type RuntimeTreeExitResult,
 } from "./runtimeProcessSupervisor.js";
 
 const NOW = "2026-07-11T12:00:00.000Z";
@@ -54,6 +59,16 @@ const ROOT = "/managed/project/task-2252";
 const DIGEST = "a".repeat(64);
 
 async function reapReceipt(runId: string, treeBindingId: string): Promise<RuntimeReapReceipt> {
+  const result = await shutdownReceipt(runId, treeBindingId, false);
+  if (result.status !== "reaped") throw new Error("expected reap proof");
+  return result.receipt;
+}
+
+async function shutdownReceipt(
+  runId: string,
+  treeBindingId: string,
+  rootOnly: boolean,
+): Promise<RuntimeTreeExitResult> {
   const qualification = {
     platform: "win32" as const,
     arch: "x64" as const,
@@ -64,22 +79,27 @@ async function reapReceipt(runId: string, treeBindingId: string): Promise<Runtim
     qualifications: [qualification],
     backend: {
       identity: qualification,
+      processGuardUnavailable: () => rootOnly,
+      rootExitWithoutTable: () => rootOnly,
       spawnOwnedTree: () => ({
+        ...(rootOnly ? { isolation: () => "process-guard-unavailable" as const } : {}),
         treeId: `tree-${runId}`,
         stdout: new PassThrough(),
         stderr: new PassThrough(),
         onTreeExit: (): void => undefined,
       }),
       signalTree: (): void => undefined,
-      waitForCompleteTreeExit: (): Promise<true> => Promise.resolve(true),
-      reconcileTreeExit: (): Promise<true> => Promise.resolve(true),
+      waitForCompleteTreeExit: (): Promise<boolean> => Promise.resolve(!rootOnly),
+      reconcileTreeExit: (): Promise<boolean> => Promise.resolve(!rootOnly),
     },
-    planSandbox: (request) =>
-      planLongLivedRuntimeSandbox(
-        request,
-        { bubblewrap: false, unshare: false, seatbelt: true, docker: false, podman: false },
-        "darwin",
-      ),
+    planSandbox: rootOnly
+      ? planWindowsGatewayRuntimeSandbox
+      : (request): ReturnType<typeof planLongLivedRuntimeSandbox> =>
+          planLongLivedRuntimeSandbox(
+            request,
+            { bubblewrap: false, unshare: false, seatbelt: true, docker: false, podman: false },
+            "darwin",
+          ),
   });
   const launched = supervisor.spawnOwnedTree({
     runId,
@@ -100,9 +120,7 @@ async function reapReceipt(runId: string, treeBindingId: string): Promise<Runtim
     },
   });
   if (!launched.ok) throw new Error("expected qualified test launch");
-  const result = await supervisor.waitForCompleteTreeExit(launched.tree, 1);
-  if (result.status !== "reaped") throw new Error("expected reap proof");
-  return result.receipt;
+  return supervisor.waitForCompleteTreeExit(launched.tree, 1);
 }
 
 const TREE_BINDINGS = new WeakMap<CodingRuntimeAuthorityService, string>();
@@ -182,7 +200,7 @@ function context(): CodingRuntimeTrustedContext {
     taskId: "task-2252",
     projectId: "project-1",
     projectDigest: DIGEST,
-    workspaceId: "workspace-1",
+    workspaceId: privateWorkspaceId("workspace-1"),
     workspaceRoot: ROOT,
     branchRef: "issue-2252",
     branchHeadDigest: DIGEST,
@@ -2048,6 +2066,32 @@ describe("CodingRuntimeAuthorityService", () => {
     expect(result.ok).toBe(state === "running");
   });
 
+  it("accepts only a separate root-only receipt for the exact revoked plain tree", async () => {
+    const authority = service();
+    const minted = mint(authority);
+    if (!minted.ok) throw new Error("expected mint");
+    const runId = minted.authorityRef.runId;
+    const valid = await shutdownReceipt(runId, treeBinding(authority), true);
+    const foreign = await shutdownReceipt(runId, "d".repeat(64), true);
+    expect(valid.status).toBe("root-exited");
+    if (valid.status !== "root-exited" || foreign.status !== "root-exited")
+      throw new Error("expected root exit");
+    expect(authority.confirmRootExit(runId, valid.receipt, NOW)).toBe(false);
+    expect(authority.revokeBeforeTerminate(runId)).toBe(true);
+    expect(resolve(authority, minted.authorityRef)).toEqual({ ok: false, reason: "revoked" });
+    expect(authority.confirmReaped(runId, valid.receipt, NOW)).toBe(false);
+    expect(authority.confirmRootExit(runId, { ...valid.receipt }, NOW)).toBe(false);
+    expect(authority.confirmRootExit(runId, foreign.receipt, NOW)).toBe(false);
+    expect(authority.confirmRootExit("other", valid.receipt, NOW)).toBe(false);
+    expect(authority.confirmRootExit(runId, valid.receipt, NOW)).toBe(true);
+    expect(authority.confirmRootExit(runId, valid.receipt, NOW)).toBe(false);
+    expect(authority.state().state).toBe("idle");
+    expect(resolve(authority, minted.authorityRef)).toEqual({
+      ok: false,
+      reason: "authority-resolution-failed",
+    });
+  });
+
   it("revokes stop/takeover authority and releases the active-run slot only after reap proof", async () => {
     let nextRun = 0;
     const authority = new CodingRuntimeAuthorityService(
@@ -2370,6 +2414,31 @@ describe("CodingRuntimeAuthorityService fail-closed mint and release guards", ()
     expect(
       authority.authenticateCapability(minted.toolFacadeCapability, "tool-facade", Date.parse(NOW)),
     ).toMatchObject({ ok: true });
+  });
+
+  it("refuses both issued local capabilities once the run ends", () => {
+    const authority = runService();
+    const minted = mint(authority);
+    if (!minted.ok) throw new Error("mint");
+    const credentials = [
+      [minted.modelGatewayCapability, "model-gateway"],
+      [minted.toolFacadeCapability, "tool-facade"],
+    ] as const;
+    for (const [credential, audience] of credentials) {
+      expect(authority.authenticateCapability(credential, audience, Date.parse(NOW))).toMatchObject(
+        {
+          ok: true,
+        },
+      );
+    }
+    expect(authority.revokeBeforeTerminate(minted.authorityRef.runId)).toBe(true);
+    for (const [credential, audience] of credentials) {
+      expect(authority.authenticateCapability(credential, audience, Date.parse(NOW))).toMatchObject(
+        {
+          ok: false,
+        },
+      );
+    }
   });
 
   it("abandons only an unlaunched starting run and returns the slot to idle", () => {

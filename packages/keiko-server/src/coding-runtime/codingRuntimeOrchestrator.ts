@@ -1,3 +1,13 @@
+import {
+  approvalRequestIsLive,
+  approvalRequestSignal,
+  carryApprovalRequest,
+} from "./approvalRequest.js";
+import {
+  reconcileInterruptedWindowsRoot,
+  type InterruptedWindowsRoot,
+  type WindowsRootReconciliation,
+} from "./windowsRuntimeReconciliation.js";
 import { REQUIRED_COUNT_FIELD, REQUIRED_OPAQUE_ID_FIELD } from "../activity-log-field-shapes.js";
 import { blockedWakeMayRetry, type ForkBoundary } from "./codingSessionContinuity.js";
 import { recordFreshHistoryReceipt, type CodingRuntimeHistory } from "./codingRuntimeHistory.js";
@@ -69,6 +79,8 @@ import {
   parseCodingWorkbenchRuntimeTakeoverRequest,
   type CodingWorkbenchCommand,
   type CodingWorkbenchRunStartSelection,
+  CODING_SESSION_READ_FAILURE_CODES,
+  type CodingWorkbenchSlotHold,
   type CodingWorkbenchTurnFailureCode,
 } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 import {
@@ -105,6 +117,8 @@ import type {
 } from "./codingRuntimeManager.js";
 import {
   codingRunExecutes,
+  codingRunHoldsSlot,
+  recoverySlotHold,
   codingRuntimeRecoveryReleaseIds,
   CodingRuntimeRetryConflict,
   retryHasNothingToInherit,
@@ -145,7 +159,7 @@ import type { RetainedSchedule } from "./opencodeRetainedSchedules.js";
 import {
   auxiliaryEventFacts,
   CodingRuntimeOrchestratorState,
-  type AuxiliaryEventFacts,
+  type RuntimeEventFacts,
 } from "./codingRuntimeOrchestratorState.js";
 import {
   contentFreeErrorClass,
@@ -202,6 +216,7 @@ import {
 import {
   CodingRuntimeEditRefusalStreaks,
   EDIT_REFUSAL_REASON_CODES,
+  isIncompleteRollback,
   recordRefusalEscalated,
   type CodingRuntimeRefusalEscalation,
   type EditRefusalFailureCode,
@@ -325,6 +340,7 @@ const CODING_RUNTIME_FAILURE_CODE_FIELD = {
     "runtime-supervisor-image-path",
     "runtime-supervisor-refused",
     "runtime-path-lookup-denied",
+    ...CODING_SESSION_READ_FAILURE_CODES,
   ],
 } as const;
 
@@ -918,6 +934,7 @@ const CODING_RUNTIME_RECOVERY_ACKNOWLEDGED_OPERATION = defineActivityLogOperatio
   emitter: "coding-runtime.codingRuntimeOrchestrator.acknowledgeRecovery",
   fields: {
     runId: { type: "string", dataClass: "opaque-id", required: true, maxLength: 128 },
+    restored: { type: "boolean", dataClass: "closed-enum", required: false },
     revision: { type: "integer", dataClass: "count", required: true },
   },
   causal: "correlation",
@@ -968,7 +985,7 @@ export interface WorkspaceSelectionBlock {
 /**
  * A run the previous process left unfinished holds the runtime slot as `recovery-required` at
  * startup: `interrupted` when this start moved it there, `carried-over` when an earlier start did
- * and nobody started anew since. While it is unacknowledged every workspace selection is refused,
+ * and nobody has confirmed it since. Until confirmation the run holds its workspace,
  * so a customer log must name it before the first refusal (#4666).
  */
 const CODING_RUNTIME_RECOVERY_PENDING_OPERATION = defineActivityLogOperation({
@@ -986,6 +1003,22 @@ const CODING_RUNTIME_RECOVERY_PENDING_OPERATION = defineActivityLogOperation({
       dataClass: "closed-enum",
       required: true,
       values: ["interrupted", "carried-over"],
+    },
+    windowsCleanupReason: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: [
+        "absent",
+        "rebooted",
+        "stopped",
+        "identity-missing",
+        "identity-mismatch",
+        "table-unavailable",
+        "ambiguous",
+        "stop-unconfirmed",
+        "check-unfinished",
+      ],
     },
     acknowledged: { type: "boolean", dataClass: "closed-enum", required: true },
   },
@@ -1485,6 +1518,7 @@ type RuntimeLifecycleFailureReason =
   | "resume-failed"
   | "permission-resolve-failed"
   | "approval-issue-failed"
+  | "windows-identity-write-failed"
   | "reconcile-failed";
 
 function runtimeDiagnosticCorrelationId(runId: string): string {
@@ -1541,14 +1575,21 @@ function promptInputFields(
   };
 }
 
+function runtimeStartLaunchReason(
+  reason: RuntimeStartFailureReason,
+  error: unknown,
+): string | undefined {
+  if (reason === "launch-resolution") return launchRejectionDiagnosticReason(error);
+  return reason === "workspace-volume-unsupported" ? "non-system-volume" : undefined;
+}
+
 function recordRuntimeStartFailure(
   diagnostics: ServerDiagnosticSink | undefined,
   runId: string,
   reason: RuntimeStartFailureReason,
   error?: unknown,
 ): void {
-  const launchReason =
-    reason === "launch-resolution" ? launchRejectionDiagnosticReason(error) : undefined;
+  const launchReason = runtimeStartLaunchReason(reason, error);
   const diagnosticCode = `stage=start:reason=${reason}`;
   emitServerDiagnostic(diagnostics, {
     correlationId: runtimeDiagnosticCorrelationId(runId),
@@ -1598,6 +1639,7 @@ interface AdmittedStartScope {
 }
 
 interface StartScopeRefusal {
+  readonly hold?: CodingWorkbenchSlotHold;
   readonly gap: StartScopeGap;
   readonly detail?: string;
 }
@@ -1665,13 +1707,7 @@ function recordStartScopeGap(
 
 function startScopeFailureCode(
   gap: StartScopeGap,
-):
-  | "active-run-conflict"
-  | "expected-workspace-missing"
-  | "workspace-selection-mismatch"
-  | "authority-resolution-failed" {
-  if (gap === "recovery-acknowledgement-required") return "active-run-conflict";
-  if (gap === "task-held-elsewhere" || gap === "checkout-switching") return "active-run-conflict";
+): "expected-workspace-missing" | "workspace-selection-mismatch" | "authority-resolution-failed" {
   if (gap === "expected-workspace-missing") return "expected-workspace-missing";
   if (
     gap === "workspace-selection-mismatch" ||
@@ -1792,6 +1828,14 @@ function withRunAgent(
   agent: CodingWorkbenchAgent,
 ): RuntimeRunIdentity | undefined {
   return identity?.runId === runId ? { ...identity, agent } : identity;
+}
+
+// The run id becomes `authority.runId` inside the minted Authority Envelope, whose contract
+// admits only content-free evidence-safe labels; a raw UUID's hex segments are rejected there,
+// so the default identity is the approved `run-<decimal>` projection of the UUID's 128 bits.
+function defaultRunId(): string {
+  const decimal = BigInt(`0x${randomUUID().replaceAll("-", "")}`).toString(10);
+  return `run-${decimal}`;
 }
 
 function publicRunIdentity(
@@ -1942,12 +1986,36 @@ type ReleasedRecovery =
       readonly takeRetryClaim: () => (() => void) | undefined;
     };
 
+interface SlotRefusal {
+  readonly ok: false;
+  readonly failureCode: "active-run-conflict";
+  readonly slotHold: CodingWorkbenchSlotHold;
+}
+
+function slotRefusal(slotHold: CodingWorkbenchSlotHold): SlotRefusal {
+  return { ok: false, failureCode: "active-run-conflict", slotHold };
+}
+
+/** An acknowledgement that failed half way leaves `unconfirmed` on an open row: a proof still counts. */
+function windowsResultMissing(
+  { windowsCleanup, terminalAt }: CodingRuntimeSnapshot,
+  outcome: ReturnType<typeof windowsCleanupOutcome>,
+): boolean {
+  if (windowsCleanup === "pending") return true;
+  return windowsCleanup === "unconfirmed" && outcome === "done" && terminalAt === undefined;
+}
+
+/** `keiko stop` waits 10 s for the whole server, so one check may use only a part of that. */
+const WINDOWS_CHECK_SHUTDOWN_MS = 5_000;
+
+function windowsCleanupOutcome(reason: WindowsRootReconciliation): "done" | "unconfirmed" {
+  return reason === "absent" || reason === "rebooted" || reason === "stopped"
+    ? "done"
+    : "unconfirmed";
+}
+
 function awaitingRecoveryAcknowledgement(snapshot: CodingRuntimeSnapshot | undefined): boolean {
-  return (
-    snapshot?.state === "recovery-required" &&
-    snapshot.terminalAt === undefined &&
-    snapshot.recoveryAcknowledgedAt === undefined
-  );
+  return snapshot?.state === "recovery-required" && codingRunHoldsSlot(snapshot);
 }
 
 function isAcknowledgedRecovery(
@@ -1984,6 +2052,7 @@ type PredecessorSelectionReason =
 interface PredecessorSelection {
   readonly snapshot: CodingRuntimeSnapshot;
   readonly reason: PredecessorSelectionReason;
+  readonly unverifiedRecovery?: boolean;
   readonly releasedRecoveryRunId?: string | undefined;
   readonly releasedSlotRecoveryRunId?: string | undefined;
 }
@@ -2506,6 +2575,32 @@ const EFFORT_COUNTED_STATES: ReadonlySet<CodingWorkbenchRuntimeStateName> = new 
   "paused",
 ]);
 
+// An already admitted write can still report its final restoration while Stop reaps the runtime.
+const RESTORATION_STATES: ReadonlySet<CodingWorkbenchRuntimeStateName> = new Set([
+  ...EFFORT_COUNTED_STATES,
+  "stopping",
+]);
+
+// A claimed write can finish after the controller retires. Retain just the ledger operations
+// and shared publication ports, never the tracked controller, its tools or their authority.
+function rollbackRecorder({
+  snapshots: { recordRollbackIncomplete, get },
+  eventHub,
+  diagnostics,
+}: CodingRuntimeOrchestratorDeps): (runId: string) => void {
+  return (runId): void => {
+    try {
+      if (!recordRollbackIncomplete?.(runId)) return;
+      const row = get(runId);
+      if (row && (row.terminalAt !== undefined || row.state === "recovery-required"))
+        CodingRuntimeOrchestratorState.publishStatus(eventHub, row);
+    } catch (error) {
+      // Storage failure must not suppress the live refusal escalation and stop.
+      recordRuntimeLifecycleFailure(diagnostics, runId, "settlement-failed", error);
+    }
+  };
+}
+
 function isTerminalRuntimeState(
   state: CodingWorkbenchRuntimeStateName,
 ): state is "succeeded" | "failed" | "cancelled" | "taken-over" {
@@ -2561,7 +2656,7 @@ const GRANT_VISIBLE_STATES: ReadonlySet<CodingWorkbenchRuntimeStateName> = new S
 
 /**
  * Keeps all lifecycle mutation behind one promise tail. This deliberately provides no replay API:
- * after a process restart durable active rows are recovery-required until an operator starts anew.
+ * after restart an interrupted run holds its slot until the operator confirms recovery.
  */
 type DeliveryEvidence =
   | {
@@ -2638,6 +2733,15 @@ const INACTIVE_START_AUTHORITY = { ok: false, failureCode: "authority-resolution
 export class CodingRuntimeOrchestrator {
   private tail: Promise<void> = Promise.resolve();
   private activeRunId: string | undefined;
+  // Stop and takeover run outside the serial lane. Their manager result owns the settlement.
+  private endingRunId: string | undefined;
+  // A failed settlement may outlive the write lock. Only its recovery write may be retried.
+  private pendingRecoveryRunId: string | undefined;
+  private unpublishedTransition:
+    Pick<CodingRuntimeSnapshot, "runId" | "state" | "revision"> | undefined;
+  // Recovery retains the active slot. Distinguish an already published recovery from
+  // a committed row whose store reply was lost before settlement ran.
+  private finalizedRecoveryRunId: string | undefined;
   /**
    * The start in preparation, from the turn its scope is captured until it is active or refused:
    * its task is held and its workspace is busy before any run exists, so another Workbench can
@@ -2676,11 +2780,12 @@ export class CodingRuntimeOrchestrator {
   // F5 (#3873): each live run's edit refusals since its last applied edit; dropped when the run
   // settles.
   private readonly editRefusals = new CodingRuntimeEditRefusalStreaks();
+  readonly recordRollbackIncomplete: (runId: string) => void;
   /** Last accepted mode retained only for same-process post-terminal description work. */
   private readonly settledFacts: NonNullable<CodingRuntimeOrchestratorDeps["settledFacts"]>;
   private readonly approvals = new Map<string, ApprovalChallenge>();
   private readonly queuedApprovals = new Map<string, ApprovalChallenge[]>();
-  private readonly approvalExpiryTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  private readonly approvalExpiryTimers = new Map<string, () => void>();
   // #3873: the verifications, human decisions and human waits of the runs this process started,
   // rolled up with the run host's counts on the settlement line.
   private readonly effort: CodingRuntimeRunEffortLedger;
@@ -2700,15 +2805,8 @@ export class CodingRuntimeOrchestrator {
     this.now = deps.now ?? ((): Date => new Date());
     this.settledFacts = deps.settledFacts ?? new Map<string, CodingRuntimeSettledFacts>();
     this.effort = new CodingRuntimeRunEffortLedger(deps.verificationDebt);
-    // The run id becomes `authority.runId` inside the minted Authority Envelope, whose contract
-    // admits only content-free evidence-safe labels; a raw UUID's hex segments are rejected there,
-    // so the default identity is the approved `run-<decimal>` projection of the UUID's 128 bits.
-    this.newRunId =
-      deps.newRunId ??
-      ((): string => {
-        const decimal = BigInt(`0x${randomUUID().replaceAll("-", "")}`).toString(10);
-        return `run-${decimal}`;
-      });
+    this.newRunId = deps.newRunId ?? defaultRunId;
+    this.recordRollbackIncomplete = rollbackRecorder(deps);
     this.projection = new CodingRuntimeOrchestratorState({
       eventHub: deps.eventHub,
       now: this.now,
@@ -2718,6 +2816,9 @@ export class CodingRuntimeOrchestrator {
         this.activeRunId === runId ? this.activeEffectiveMode : undefined,
       runIdentity: (runId: string): Pick<PublicSnapshot, "modelId" | "agent"> | undefined =>
         publicRunIdentity(this.runIdentity, runId) ?? this.settledFacts.get(runId)?.identity,
+      settledChecks: (runId): PublicSnapshot["latestChecks"] =>
+        this.settledFacts.get(runId)?.latestChecks,
+      summaryIsCurrent: (runId, revision): boolean => this.effort.summaryIsCurrent(runId, revision),
       ...(deps.contextUsage ? { contextUsage: deps.contextUsage } : {}),
     });
     this.operations = new CodingRuntimeOperationCoordinator({
@@ -2824,8 +2925,20 @@ export class CodingRuntimeOrchestrator {
     return runId === undefined ? undefined : this.deps.snapshots.get(runId);
   }
 
-  private acknowledgedRecoveryPredecessorId(): string | undefined {
+  startHold(): CodingWorkbenchSlotHold {
     const current = this.current();
+    if (current?.state === "recovery-required" && codingRunHoldsSlot(current))
+      return recoverySlotHold(this.persistWindowsCleanup(current));
+    return this.workspaceSelectionBlock()?.cause ?? "runtime-slot-held";
+  }
+
+  private acknowledgedRecoveryPredecessorId(): string | undefined {
+    const current =
+      this.current() ??
+      // With History, only the conversation's latest run can supply recovery lineage.
+      (this.deps.history !== undefined || this.settledRunId === undefined
+        ? undefined
+        : this.deps.snapshots.get(this.settledRunId));
     return isAcknowledgedRecovery(current) ? current.runId : undefined;
   }
 
@@ -2898,7 +3011,7 @@ export class CodingRuntimeOrchestrator {
       if (workspace === undefined)
         return this.refuseStartScope({ gap: "workspace-proof-changed" }, correlationId);
       const current = this.current();
-      if (current !== undefined && current.runId !== runId) return this.fail("active-run-conflict");
+      if (current !== undefined && current.runId !== runId) return slotRefusal(this.startHold());
       return this.startClaimedRetry(
         prior,
         resolved.value,
@@ -2917,9 +3030,11 @@ export class CodingRuntimeOrchestrator {
     preparePrevious: (() => Promise<boolean>) | undefined,
   ): Promise<CodingRuntimeStartResult> {
     const { runId, terminalAt } = prior;
+    if (this.deps.snapshots.hasActiveSuccessor?.(runId)) return slotRefusal("task-held-elsewhere");
     const claim = this.deps.claimRecoveryRetry;
     let releaseClaim = claim?.(runId);
-    if (claim !== undefined && releaseClaim === undefined) return this.fail("active-run-conflict");
+    if (claim !== undefined && releaseClaim === undefined)
+      return slotRefusal("task-held-elsewhere");
     const takeRetryClaim = (): (() => void) | undefined => {
       const release = releaseClaim;
       releaseClaim = undefined;
@@ -2927,7 +3042,7 @@ export class CodingRuntimeOrchestrator {
     };
     try {
       if (preparePrevious !== undefined && !(await preparePrevious())) {
-        return this.fail("active-run-conflict");
+        return slotRefusal("runtime-slot-held");
       }
       await this.closeUndoWindow("next-run");
       return await this.startFreshAgainstPredecessor(
@@ -2941,14 +3056,7 @@ export class CodingRuntimeOrchestrator {
     }
   }
 
-  /**
-   * A retry settles its predecessor's recovery row only once the fresh run has actually been
-   * admitted to the ledger (`settlePredecessorRecovery`). When the start never gets that far — the
-   * authority mint still refuses while the predecessor's process tree is unreaped, or no workspace
-   * is bound — the recovery row is untouched and the orchestrator must keep pointing at it.
-   * Without this the slot would fall back to the unbound idle projection, and every readiness
-   * surface would offer "Ready to start" for a runtime whose every start is rejected.
-   */
+  /** Keep a refused Retry on its recovery record. Only legacy confirmations can still be open. */
   private restoreUnsettledRecoverySlot(runId: string): void {
     if (this.activeRunId !== undefined) return;
     const prior = this.deps.snapshots.get(runId);
@@ -2957,7 +3065,7 @@ export class CodingRuntimeOrchestrator {
     else this.settledRunId = runId;
   }
 
-  /** Finalizes recovery cleanup once — and only once — its successor holds the active slot. */
+  /** Finalizes only legacy confirmations still open at successor insertion. */
   private finishRecoveryRelease(selection: PredecessorSelection): void {
     const { releasedRecoveryRunId, releasedSlotRecoveryRunId } = selection;
     if (releasedRecoveryRunId === undefined && releasedSlotRecoveryRunId === undefined) return;
@@ -2978,7 +3086,7 @@ export class CodingRuntimeOrchestrator {
    * from a copy of `TERMINAL_STATES` somewhere else.
    */
   hasLiveRun(): boolean {
-    return this.current() !== undefined;
+    return codingRunHoldsSlot(this.current());
   }
 
   /**
@@ -3176,7 +3284,12 @@ export class CodingRuntimeOrchestrator {
     const runId = health.activeRunId;
     if (this.undoWindow.heldRunId() === runId) return;
     const settled = this.deps.snapshots.get(runId);
-    if (settled === undefined || !TERMINAL_STATES.has(settled.state)) return;
+    // Acknowledgement permits another cleanup attempt. Only the manager can release the slot.
+    if (
+      settled === undefined ||
+      (!TERMINAL_STATES.has(settled.state) && !isAcknowledgedRecovery(settled))
+    )
+      return;
     try {
       const reaped = await this.deps.manager.reconcile(runId);
       recordRuntimeLifecycleFailure(
@@ -3203,8 +3316,7 @@ export class CodingRuntimeOrchestrator {
   /** Emits the same selection evidence when an interrupted run has no in-memory actor yet. */
   workspaceSelectionRecoveryRefused(runId?: string, correlationId?: string): boolean {
     const row = runId === undefined ? undefined : this.deps.snapshots.get(runId);
-    if (row?.state !== "recovery-required" || row.recoveryAcknowledgedAt !== undefined)
-      return false;
+    if (!awaitingRecoveryAcknowledgement(row) || row === undefined) return false;
     recordWorkspaceSelectionRefusal(
       this.deps.activityLog,
       { cause: "recovery-unacknowledged", runId: row.runId },
@@ -3225,7 +3337,7 @@ export class CodingRuntimeOrchestrator {
     if (current !== undefined) {
       if (current.state !== "recovery-required")
         return { cause: "run-executing", runId: current.runId };
-      if (current.recoveryAcknowledgedAt === undefined)
+      if (codingRunHoldsSlot(current))
         return { cause: "recovery-unacknowledged", runId: current.runId };
     }
     const undoRunId = this.undoWindow.heldRunId();
@@ -3240,7 +3352,8 @@ export class CodingRuntimeOrchestrator {
   }
   snapshot(): PublicSnapshot {
     const active = this.current();
-    if (active !== undefined) return this.publicSnapshotWithDescription(active);
+    if (active !== undefined)
+      return this.publicSnapshotWithDescription(this.persistWindowsCleanup(active));
     const settled =
       this.settledRunId === undefined ? undefined : this.deps.snapshots.get(this.settledRunId);
     return this.publicSnapshotWithDescription(settled);
@@ -3257,13 +3370,16 @@ export class CodingRuntimeOrchestrator {
     return startupMemoryWait === undefined ? snapshot : { ...snapshot, startupMemoryWait };
   }
   getSnapshot(runId: string): PublicSnapshot | undefined {
+    this.retryRecoveryWrite(runId);
     const snapshot = this.deps.snapshots.get(runId);
-    return snapshot ? this.publicSnapshotWithDescription(snapshot) : undefined;
+    return snapshot
+      ? this.publicSnapshotWithDescription(this.persistWindowsCleanup(snapshot))
+      : undefined;
   }
 
   retainedRunRecords(): CodingRetainedRunRecords {
     return {
-      snapshot: (record) => this.publicSnapshotWithDescription(record),
+      snapshot: (record) => this.publicSnapshotWithDescription(this.persistWindowsCleanup(record)),
       idle: () => this.projection.idle(),
       end: (record, kind, input, purge): CodingRuntimeOrchestratorResult => {
         const parsed = this.parseEndRequest(kind, input);
@@ -3405,7 +3521,7 @@ export class CodingRuntimeOrchestrator {
     authority?: CodingRuntimeAdmissionAuthority,
     abandoned?: AbortSignal,
   ): Promise<CodingRuntimeOrchestratorResult> {
-    return this.admitPauseControl(authority, abandoned, () => {
+    return this.admitPairedControl(authority, abandoned, () => {
       const current = this.current();
       const parsed = parseCodingWorkbenchRuntimeStopRequest(input);
       if (!parsed.ok || !matchesPauseControl(current, runId, parsed.value.requestId, "running")) {
@@ -3432,10 +3548,10 @@ export class CodingRuntimeOrchestrator {
     authority?: CodingRuntimeAdmissionAuthority,
     abandoned?: AbortSignal,
   ): Promise<CodingRuntimeOrchestratorResult> {
-    return this.admitPauseControl(authority, abandoned, () => this.resumeCurrent(runId, input));
+    return this.admitPairedControl(authority, abandoned, () => this.resumeCurrent(runId, input));
   }
 
-  private admitPauseControl(
+  private admitPairedControl(
     authority: CodingRuntimeAdmissionAuthority | undefined,
     abandoned: AbortSignal | undefined,
     apply: () => CodingRuntimeOrchestratorResult | Promise<CodingRuntimeOrchestratorResult>,
@@ -3490,11 +3606,17 @@ export class CodingRuntimeOrchestrator {
   ): Promise<CodingRuntimeOrchestratorResult> {
     const { runId } = admitted.current;
     const approval = this.approvals.get(runId);
-    if (approval !== undefined && approval.expiresAt <= this.now().getTime()) {
-      this.dropActiveApproval(runId);
+    if (approval === undefined || this.approvalIsLive(approval))
+      return this.resumeWhileHeld(admitted, approval);
+    this.dropActiveApproval(runId);
+    if (approvalRequestIsLive(approval.permission))
       return this.stopExpiredPausedRuntime(admitted.current);
-    }
-    return this.resumeWhileHeld(admitted, approval);
+    this.recordWithdrawnApproval(admitted.current, approval);
+    const resumed = await this.resumeWhileHeld(admitted, undefined);
+    const current = this.current();
+    return resumed.ok && current?.state === "running"
+      ? this.promoteQueuedApproval(current)
+      : resumed;
   }
 
   private async resumeWhileHeld(
@@ -3703,8 +3825,13 @@ export class CodingRuntimeOrchestrator {
     );
   }
 
-  decideApproval(runId: string, input: unknown): Promise<CodingRuntimeOrchestratorResult> {
-    return this.serial(async () => {
+  decideApproval(
+    runId: string,
+    input: unknown,
+    authority?: CodingRuntimeAdmissionAuthority,
+    abandoned?: AbortSignal,
+  ): Promise<CodingRuntimeOrchestratorResult> {
+    return this.admitPairedControl(authority, abandoned, async () => {
       const admitted = this.validateApprovalDecision(runId, input);
       if (admitted === undefined) return this.fail("invalid-intent");
       const { decision, current, challenge, actionKind, request } = admitted;
@@ -3734,7 +3861,14 @@ export class CodingRuntimeOrchestrator {
       // snapshot read before the await (audit 2026-10, finding 2).
       const awaiting = this.stillAwaitingApproval(current);
       if (awaiting === undefined) return this.fail("invalid-intent");
-      if (!permissionSettled) return this.stopAfterApprovalFailure(awaiting);
+      if (!permissionSettled) {
+        if (!this.approvalIsLive(challenge)) {
+          challenge.used = false;
+          this.retireExpiredApproval(awaiting, false);
+          return this.fail("invalid-intent");
+        }
+        return this.stopAfterApprovalFailure(awaiting);
+      }
       return this.finishApprovalDecision(awaiting, challenge, decision, actionKind);
     });
   }
@@ -3866,7 +4000,7 @@ export class CodingRuntimeOrchestrator {
       challenge?.permission.requestId === decision.requestId &&
       !challenge.used &&
       challenge.revision === decision.expectedRevision &&
-      challenge.expiresAt > this.now().getTime()
+      this.approvalIsLive(challenge)
     );
   }
 
@@ -3935,7 +4069,7 @@ export class CodingRuntimeOrchestrator {
     if (live?.runId !== current.runId) return this.settledResult(current.runId);
     if (!stopped) return this.transition(live, "recovery-required", "recovery-required");
     return (
-      this.settleReapedResourceFailure(live) ??
+      this.settleReapedFailure(live) ??
       this.transition(live, "failed", failureCode, undefined, cause)
     );
   }
@@ -3988,15 +4122,54 @@ export class CodingRuntimeOrchestrator {
       current.state !== "recovery-required"
     )
       return this.fail("invalid-intent");
+    const hold = this.recoveryAcknowledgementHold(current, parsed.value.expectedRevision);
+    if (hold !== undefined) return slotRefusal(hold);
     const acknowledged = this.deps.snapshots.acknowledgeRecovery(runId, this.now().toISOString());
+    if (acknowledged.terminalAt !== undefined) {
+      this.forgetTerminalRunState(runId);
+      if (this.activeRunId === runId) this.current();
+      this.retireSettledController(runId);
+    }
+    this.recordAcknowledgement(acknowledged, false);
+    return { ok: true, snapshot: this.publicSnapshotWithDescription(acknowledged) };
+  }
+
+  private recoveryAcknowledgementHold(
+    current: CodingRuntimeSnapshot,
+    expectedRevision: number | undefined,
+  ): CodingWorkbenchSlotHold | undefined {
+    if (current.windowsCleanup === "pending") {
+      const saved = this.persistWindowsCleanup(current);
+      if (saved.windowsCleanup !== "pending" || expectedRevision !== current.revision)
+        return recoverySlotHold(saved);
+      // The person goes on without the running check, so its question stays open on the record.
+      // The check itself continues and stops only the earlier process it can identify.
+      this.windowsCheckStore(current.runId).recordWindowsCleanup?.(
+        current.runId,
+        "unconfirmed",
+        this.now().toISOString(),
+      );
+      return undefined;
+    }
+    // Reading the record for HTTP admission can save the result. The request can only
+    // confirm a Windows warning if the caller acted on the now-visible revision.
+    if (expectedRevision === undefined && current.windowsCleanup !== "unconfirmed")
+      return undefined;
+    return expectedRevision === current.revision ? undefined : recoverySlotHold(current);
+  }
+
+  private recordAcknowledgement(acknowledged: CodingRuntimeSnapshot, restored: boolean): void {
     this.deps.activityLog?.write(
       activityLogEvent(
         CODING_RUNTIME_RECOVERY_ACKNOWLEDGED_OPERATION,
         { correlationId: runtimeDiagnosticCorrelationId(acknowledged.runId) },
-        { runId: acknowledged.runId, revision: acknowledged.revision },
+        {
+          runId: acknowledged.runId,
+          revision: acknowledged.revision,
+          ...(restored ? { restored } : {}),
+        },
       ),
     );
-    return { ok: true, snapshot: this.publicSnapshotWithDescription(acknowledged) };
   }
 
   private recoveryAcknowledgementTarget(runId: string): CodingRuntimeSnapshot | undefined {
@@ -4033,27 +4206,33 @@ export class CodingRuntimeOrchestrator {
     event: CodingWorkbenchRuntimeEvent,
   ): Promise<CodingRuntimeOrchestratorResult> {
     const current = this.current();
-    if (event.runId !== current?.runId) {
-      const settled = this.deps.snapshots.get(event.runId);
-      if (event.kind === "runtime-stopped" && settled && isTerminalRuntimeState(settled.state)) {
-        this.deps.activityLog?.write(
-          activityLogEvent(
-            CODING_RUNTIME_LATE_TERMINAL_OPERATION,
-            { correlationId: runtimeDiagnosticCorrelationId(event.runId) },
-            { runId: event.runId, settledState: settled.state },
-          ),
-        );
-        return { ok: true, snapshot: this.publicSnapshotWithDescription(settled) };
-      }
-      recordRuntimeEventDropped(this.deps.activityLog, event, current);
-      return this.fail("invalid-intent");
-    }
+    if (this.pendingRecoveryRunId === event.runId) return this.fail("runtime-failed");
+    if (event.runId !== current?.runId) return this.ingestInactiveEvent(event, current);
     const recovery = await this.ingestRecoveryEvent(current, event);
     if (recovery !== undefined) return recovery;
     if (event.kind === "failure-redacted") return this.ingestFailureRedacted(current, event);
     this.observeVerificationSummary(current, event);
     const paused = await this.ingestPausedEvent(current, event);
     return paused ?? this.ingestActiveEvent(current, event);
+  }
+
+  private ingestInactiveEvent(
+    event: CodingWorkbenchRuntimeEvent,
+    current: CodingRuntimeSnapshot | undefined,
+  ): CodingRuntimeOrchestratorResult {
+    const settled = this.deps.snapshots.get(event.runId);
+    if (event.kind === "runtime-stopped" && settled && isTerminalRuntimeState(settled.state)) {
+      this.deps.activityLog?.write(
+        activityLogEvent(
+          CODING_RUNTIME_LATE_TERMINAL_OPERATION,
+          { correlationId: runtimeDiagnosticCorrelationId(event.runId) },
+          { runId: event.runId, settledState: settled.state },
+        ),
+      );
+      return { ok: true, snapshot: this.publicSnapshotWithDescription(settled) };
+    }
+    recordRuntimeEventDropped(this.deps.activityLog, event, current);
+    return this.fail("invalid-intent");
   }
 
   private ingestFailureRedacted(
@@ -4204,9 +4383,11 @@ export class CodingRuntimeOrchestrator {
       verificationFailureEvidence(event),
     );
     // A passed step beside refused ones is a check that could not fully run: a blocker to report.
-    // Only a summary at the run's current revision says anything about it.
+    // Only a summary at the run's current revision says anything about it. A script file Windows
+    // refused is owed by its own check and stops no other one.
     if (
       verificationPartlyRefused(event) &&
+      !this.effort.verificationOwed(current.runId, event.verificationTargetDigest) &&
       this.effort.summaryIsCurrent(current.runId, event.verificationEditRevision)
     )
       this.effort.verificationBlocked(current.runId, "VERIFICATION_RUNNER_UNAVAILABLE");
@@ -4308,7 +4489,7 @@ export class CodingRuntimeOrchestrator {
       current.state !== "awaiting-approval" ||
       active === undefined ||
       active.used ||
-      active.expiresAt > this.now().getTime()
+      this.approvalIsLive(active)
     ) {
       return current;
     }
@@ -4329,42 +4510,48 @@ export class CodingRuntimeOrchestrator {
     return this.current() ?? live;
   }
 
+  private approvalIsLive(challenge: ApprovalChallenge): boolean {
+    return approvalRequestIsLive(challenge.permission, challenge.expiresAt, this.now().getTime());
+  }
+
   private hasLiveQueuedApproval(runId: string): boolean {
-    const nowMs = this.now().getTime();
-    return (this.queuedApprovals.get(runId) ?? []).some((queued) => queued.expiresAt > nowMs);
+    return (this.queuedApprovals.get(runId) ?? []).some((queued) => this.approvalIsLive(queued));
   }
 
   // An approval that stops being the run's active one takes its expiry timer with it, so neither a
   // decision nor a settled run leaves a stale serialized callback behind (PR #3625 review).
   private dropActiveApproval(runId: string): void {
     this.approvals.delete(runId);
-    clearTimeout(this.approvalExpiryTimers.get(runId));
+    this.approvalExpiryTimers.get(runId)?.();
     this.approvalExpiryTimers.delete(runId);
   }
 
   // The active approval's own expiry, so the run stops waiting at the instant its governed ask ends
   // (MAX_APPROVAL_CHALLENGE_TTL_MS), not only once the model asks again.
   private scheduleApprovalExpiry(runId: string, challenge: ApprovalChallenge): void {
-    clearTimeout(this.approvalExpiryTimers.get(runId));
-    const timer = setTimeout(
-      () => {
-        if (this.approvalExpiryTimers.get(runId) === timer) this.approvalExpiryTimers.delete(runId);
-        this.serialValue(() => {
-          this.expireActiveApproval(runId, challenge);
-        }).catch((error: unknown) => {
-          recordApprovalExpiryFailure(this.deps.diagnostics, runId, error);
-        });
-      },
-      Math.max(0, challenge.expiresAt - this.now().getTime()),
-    );
+    this.approvalExpiryTimers.get(runId)?.();
+    const signal = approvalRequestSignal(challenge.permission);
+    const expire = (): void => {
+      this.serialValue(() => {
+        this.expireActiveApproval(runId, challenge);
+      }).catch((error: unknown) => {
+        recordApprovalExpiryFailure(this.deps.diagnostics, runId, error);
+      });
+    };
+    const timer = setTimeout(expire, Math.max(0, challenge.expiresAt - this.now().getTime()));
     timer.unref();
-    this.approvalExpiryTimers.set(runId, timer);
+    signal?.addEventListener("abort", expire, { once: true });
+    this.approvalExpiryTimers.set(runId, () => {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", expire);
+    });
+    if (signal?.aborted === true) expire();
   }
 
   private expireActiveApproval(runId: string, challenge: ApprovalChallenge): void {
     const current = this.current();
     if (current?.runId !== runId || this.approvals.get(runId) !== challenge) return;
-    if (challenge.expiresAt > this.now().getTime()) {
+    if (this.approvalIsLive(challenge)) {
       this.scheduleApprovalExpiry(runId, challenge);
       return;
     }
@@ -4382,7 +4569,8 @@ export class CodingRuntimeOrchestrator {
     const requested = Date.parse(permission.expiresAt);
     // A malformed or already elapsed instant is a malformed ask, refused as before; a valid one is
     // not used for the lifetime at all.
-    if (!Number.isFinite(requested) || requested <= nowMs) return undefined;
+    if (!Number.isFinite(requested) || !approvalRequestIsLive(permission, requested, nowMs))
+      return undefined;
     // The runtime child sits on the untrusted side of the boundary, so it chooses no security
     // lifetime in either direction: the server-owned human-decision wait is the one lifetime, and
     // the challenge expiry, the card deadline and the minted authority TTL all derive from it.
@@ -4390,9 +4578,33 @@ export class CodingRuntimeOrchestrator {
     return {
       revision: current.revision + 1,
       expiresAt,
-      permission: { ...permission, expiresAt: new Date(expiresAt).toISOString() },
+      permission: carryApprovalRequest(permission, {
+        ...permission,
+        expiresAt: new Date(expiresAt).toISOString(),
+      }),
       used: false,
     };
+  }
+
+  private recordWithdrawnApproval(
+    current: CodingRuntimeSnapshot,
+    approval: ApprovalChallenge,
+  ): void {
+    recordRuntimeApprovalRetired(
+      this.deps.activityLog,
+      current.runId,
+      current.revision,
+      approval.permission.requestId,
+      false,
+    );
+  }
+
+  private liveQueuedApprovals(current: CodingRuntimeSnapshot): ApprovalChallenge[] {
+    return (this.queuedApprovals.get(current.runId) ?? []).filter((approval) => {
+      if (this.approvalIsLive(approval)) return true;
+      this.recordWithdrawnApproval(current, approval);
+      return false;
+    });
   }
 
   private async queueApproval(
@@ -4402,7 +4614,8 @@ export class CodingRuntimeOrchestrator {
     if (!this.approvals.has(current.runId)) {
       return this.stopAfterApprovalFailure(current);
     }
-    const queued = this.queuedApprovals.get(current.runId) ?? [];
+    const queued = this.liveQueuedApprovals(current);
+    this.queuedApprovals.set(current.runId, queued);
     const requestId = challenge.permission.requestId;
     if (
       this.approvals.get(current.runId)?.permission.requestId === requestId ||
@@ -4488,9 +4701,8 @@ export class CodingRuntimeOrchestrator {
     current: CodingRuntimeSnapshot,
     queued: ApprovalChallenge[],
   ): ApprovalChallenge | undefined {
-    const nowMs = this.now().getTime();
     for (let challenge = queued.shift(); challenge !== undefined; challenge = queued.shift()) {
-      if (challenge.expiresAt > nowMs) return challenge;
+      if (this.approvalIsLive(challenge)) return challenge;
       recordRuntimeApprovalRetired(
         this.deps.activityLog,
         current.runId,
@@ -4510,8 +4722,8 @@ export class CodingRuntimeOrchestrator {
   private queueTaskSettlement(runId: string, outcome: CodingRuntimeTaskOutcome): void {
     const generation = this.operations.currentTaskGeneration(runId);
     const settlement = this.serial(() =>
-      // A follow-up dispatched while this settlement waited in the lane replaced the turn that ended.
-      this.operations.currentTaskGeneration(runId) === generation
+      // A follow-up replaces a turn, but cannot undo a failed rollback of the run's workspace.
+      this.operations.currentTaskGeneration(runId) === generation || this.incompleteRollback(runId)
         ? this.settleTask(runId, outcome)
         : Promise.resolve(),
     );
@@ -4520,7 +4732,7 @@ export class CodingRuntimeOrchestrator {
       (error: unknown): void => {
         this.deps.safeActivityProjection?.markUnavailable(runId);
         recordRuntimeLifecycleFailure(this.deps.diagnostics, runId, "settlement-failed", error);
-        void this.serial(() => this.recoverFailedSettlement(runId));
+        void this.serialValue(() => this.recoverFailedSettlement(runId));
       },
     );
   }
@@ -4530,15 +4742,44 @@ export class CodingRuntimeOrchestrator {
    * projection is recovery-required (audit 2026-10, finding 11). The run may have settled through
    * another path meanwhile; then nothing is left to recover.
    */
-  private recoverFailedSettlement(runId: string): Promise<void> {
-    const live = this.current();
-    if (live?.runId !== runId || live.state === "recovery-required") return Promise.resolve();
+  private recoverFailedSettlement(runId: string): CodingRuntimeOrchestratorResult {
     try {
-      this.transition(live, "recovery-required", "recovery-required");
+      const row = this.deps.snapshots.get(runId);
+      if (!row || this.hasActiveRunChanged(runId)) return this.fail("runtime-failed");
+      // A failure after commit must not reopen an ended run or overwrite its result.
+      if (TERMINAL_STATES.has(row.state) || row.state === "recovery-required")
+        return this.committedSettlement(row);
+      if (this.activeRunId !== runId) return this.fail("runtime-failed");
+      const recovery = this.transition(row, "recovery-required", "recovery-required");
+      if (!recovery.ok) this.deferRecoveryWrite(runId);
+      return recovery;
     } catch (error) {
+      this.deferRecoveryWrite(runId);
       recordRuntimeLifecycleFailure(this.deps.diagnostics, runId, "settlement-failed", error);
+      return this.fail("runtime-failed");
     }
-    return Promise.resolve();
+  }
+
+  private deferRecoveryWrite(runId: string): void {
+    if (this.activeRunId !== runId) return;
+    this.pendingRecoveryRunId = runId;
+    // A takeover may still have an awaiting-approval row until the store recovers.
+    this.dropActiveApproval(runId);
+    this.queuedApprovals.delete(runId);
+  }
+
+  private committedSettlement(row: CodingRuntimeSnapshot): CodingRuntimeOrchestratorResult {
+    if (this.activeRunId === row.runId && this.finalizedRecoveryRunId !== row.runId) {
+      this.publishIfStoreReplyLost(row);
+      this.finalizeTransitionIfTerminal(row, row.state, row.failureCode);
+    } else this.retireSettledController(row.runId);
+    return { ok: true, snapshot: this.publicSnapshotWithDescription(row) };
+  }
+
+  private retryRecoveryWrite(runId: string | undefined): void {
+    if (runId === undefined || this.pendingRecoveryRunId !== runId) return;
+    this.pendingRecoveryRunId = undefined;
+    if (this.activeRunId === runId) this.recoverFailedSettlement(runId);
   }
 
   /**
@@ -4575,20 +4816,45 @@ export class CodingRuntimeOrchestrator {
   }
 
   observeEditOutcome(runId: string, outcome: CodingToolEditOutcome): void {
+    const rollback = isIncompleteRollback(outcome);
+    if (rollback) this.recordRollbackIncomplete(runId);
     const current = this.current();
     if (current?.runId !== runId) return;
-    if (outcome.kind === "applied" && EFFORT_COUNTED_STATES.has(current.state))
-      this.effort.edit(runId, outcome.changedPaths);
-    if (!REFUSAL_COUNTED_STATES.has(current.state)) return;
+    const states = rollback ? RESTORATION_STATES : EFFORT_COUNTED_STATES;
+    if (!states.has(current.state)) return;
+    if (outcome.kind === "applied") this.effort.edit(runId, outcome.changedPaths);
+    if (!rollback && !REFUSAL_COUNTED_STATES.has(current.state)) return;
+    this.countEditRefusal(runId, outcome, rollback);
+  }
+
+  private countEditRefusal(runId: string, outcome: CodingToolEditOutcome, rollback: boolean): void {
     const escalation = this.editRefusals.observe(runId, outcome);
     if (escalation === undefined) return;
+    if (rollback) this.effort.invalidateVerification(runId);
     recordRefusalEscalated(this.deps.activityLog, runId, escalation);
     this.queueTaskSettlement(runId, "failed");
   }
 
+  private incompleteRollback(runId: string): CodingRuntimeRefusalEscalation | undefined {
+    const escalation = this.editRefusals.escalation(runId);
+    return escalation?.reasonCode === "EDIT_ROLLBACK_INCOMPLETE" ? escalation : undefined;
+  }
+
+  private taskSettlementRun(runId: string): CodingRuntimeSnapshot | undefined {
+    const live = this.current();
+    if (
+      live?.runId !== runId ||
+      this.endingRunId === runId ||
+      this.pendingRecoveryRunId === runId ||
+      live.state === "recovery-required"
+    )
+      return undefined;
+    return live;
+  }
+
   private async settleTask(runId: string, reported: CodingRuntimeTaskOutcome): Promise<void> {
-    const current = this.current();
-    if (current?.runId !== runId) return;
+    const current = this.taskSettlementRun(runId);
+    if (current === undefined) return;
     // An escalated run settles on its refusals, whatever its turn reported once it was stopped.
     const escalation = this.editRefusals.escalation(runId);
     const outcome = escalation === undefined ? reported : "failed";
@@ -4628,17 +4894,29 @@ export class CodingRuntimeOrchestrator {
     };
   }
 
+  private settlementOutcome(
+    runId: string,
+    outcome: CodingRuntimeTaskOutcome,
+    verificationFailure: VerificationFailureSettlement | undefined,
+  ): CodingRuntimeTaskOutcome {
+    if (!verificationFailure) return outcome;
+    this.recordVerificationNotEvidenced(runId, verificationFailure.gap);
+    return verificationFailure.state;
+  }
+
   private async stopAndSettleTask(
     runId: string,
     outcome: CodingRuntimeTaskOutcome,
     cause: RunSettlementCause | undefined,
     verificationFailure: VerificationFailureSettlement | undefined,
   ): Promise<void> {
+    if (this.taskSettlementRun(runId) === undefined) return;
     this.captureHistory(runId);
-    const truthfulOutcome = verificationFailure?.state ?? outcome;
-    if (verificationFailure !== undefined)
-      this.recordVerificationNotEvidenced(runId, verificationFailure.gap);
-    const ended = await this.endForSettlement(runId, truthfulOutcome);
+    const truthfulOutcome = this.settlementOutcome(runId, outcome, verificationFailure);
+    let ended = await this.endForSettlement(runId, truthfulOutcome);
+    // Recheck the latch after the hold completes, before publishing a healthy undo window.
+    if (ended.held && this.incompleteRollback(runId))
+      ended = { stopped: await this.stopForSettlement(runId, "failed"), held: false };
     if (ended.held) this.undoSettlementRunId = runId;
     try {
       const live = this.current();
@@ -4663,7 +4941,7 @@ export class CodingRuntimeOrchestrator {
     outcome: CodingRuntimeTaskOutcome,
   ): Promise<UndoWindowHoldOutcome> {
     const held =
-      outcome === "succeeded" || outcome === "failed"
+      (outcome === "succeeded" || outcome === "failed") && !this.incompleteRollback(runId)
         ? await this.undoWindow.hold(runId, outcome)
         : undefined;
     return held ?? { stopped: await this.stopForSettlement(runId, outcome), held: false };
@@ -4719,7 +4997,7 @@ export class CodingRuntimeOrchestrator {
       return "already-continued";
     // A failed check is the gap even when the run was blocked or ran out of budget afterwards, but
     // neither leaves anything the model could still repair, so no continuation runs.
-    if (this.effort.verificationBlockedReason(runId) !== undefined) return "blocked";
+    if (this.effort.repairBlockedReason(runId) !== undefined) return "blocked";
     if (this.deps.toolBudgetExhausted?.(runId) === true) return "budget-exhausted";
     const failed = this.effort.failedCheckTarget(runId);
     if (failed === undefined) return "no-failed-check";
@@ -4826,7 +5104,7 @@ export class CodingRuntimeOrchestrator {
     cause: RunSettlementCause | undefined,
     verificationFailure?: VerificationFailureSettlement,
   ): void {
-    if (stopped && this.settleReapedResourceFailure(live) !== undefined) return;
+    if (stopped && this.settleReapedFailure(live) !== undefined) return;
     if (!stopped || !this.runtimeAgrees(live.runId, outcome, cause)) {
       this.transition(live, "recovery-required", "recovery-required");
       return;
@@ -4840,19 +5118,16 @@ export class CodingRuntimeOrchestrator {
     this.settleReachableTarget(live, target, cause, verificationFailure);
   }
 
-  /** After a proven reap, the owning supervisor supplies the terminal resource outcome. */
-  private settleReapedResourceFailure(
+  /** Recheck both the supervisor and any late restoration failure after a proven reap. */
+  private settleReapedFailure(
     live: CodingRuntimeSnapshot,
   ): CodingRuntimeOrchestratorResult | undefined {
-    const reason = this.deps.manager.result(live.runId)?.resourceLimitReason;
-    return reason === undefined
+    const rollback = this.incompleteRollback(live.runId);
+    const failureCode =
+      this.deps.manager.result(live.runId)?.resourceLimitReason ?? rollback?.failureCode;
+    return failureCode === undefined
       ? undefined
-      : this.settleReachableTarget(
-          live,
-          { state: "failed", failureCode: reason },
-          undefined,
-          undefined,
-        );
+      : this.settleReachableTarget(live, { state: "failed", failureCode }, rollback, undefined);
   }
 
   private settleReachableTarget(
@@ -5244,26 +5519,66 @@ export class CodingRuntimeOrchestrator {
   private publishOrRecover(
     current: CodingRuntimeSnapshot,
     eventKind: CodingWorkbenchRuntimeEvent["kind"],
-    auxiliary?: AuxiliaryEventFacts,
+    auxiliary?: RuntimeEventFacts,
   ): CodingRuntimeOrchestratorResult {
     return this.projection.publish(current, eventKind, auxiliary)
       ? { ok: true, snapshot: this.publicSnapshotWithDescription(current) }
       : this.transition(current, "recovery-required", "recovery-required");
   }
 
+  private readonly pendingWindowsChecks = new Map<
+    string,
+    {
+      readonly store: CodingRuntimeSnapshotStore;
+      readonly origin: "interrupted" | "carried-over";
+      readonly done: Promise<void>;
+    }
+  >();
+  /** Runs whose check shutdown did not wait for, as the ledger held them at that moment. */
+  private readonly leftWindowsChecks = new Map<string, CodingRuntimeSnapshot>();
+  // The bootstrap actor reads status for every restored lane. Keep a measured result on that
+  // actor until the same ledger confirms the write, without repeating a process query or stop.
+  private readonly unsavedWindowsCleanup = new Map<
+    string,
+    {
+      readonly store: CodingRuntimeSnapshotStore;
+      readonly origin: "interrupted" | "carried-over";
+      readonly reason: WindowsRootReconciliation;
+    }
+  >();
+
+  private recordWindowsRoot(runId: string, root: InterruptedWindowsRoot): void {
+    try {
+      this.deps.snapshots.recordWindowsRoot?.(runId, root);
+    } catch (error) {
+      // The child is already running. A storage error must not detach its supervisor.
+      recordRuntimeLifecycleFailure(
+        this.deps.diagnostics,
+        runId,
+        "windows-identity-write-failed",
+        error,
+      );
+    }
+  }
+
   /** Startup containment: persisted nonterminal executions are never replayed. */
-  startupReconcile(): Promise<void> {
-    return this.serial(() => {
+  async startupReconcile(): Promise<void> {
+    await this.serialValue(() => {
       this.startupReconcileNow();
-      return Promise.resolve();
     });
+    await Promise.all([...this.pendingWindowsChecks.values()].map(({ done }) => done));
   }
 
   /** Synchronous bootstrap boundary used before the HTTP dependency graph becomes observable. */
   startupReconcileNow(startupSnapshots = this.deps.snapshots): void {
+    const confirmed = startupSnapshots.listRecentActive().filter(isAcknowledgedRecovery);
     const interrupted = new Set(
       startupSnapshots.markNonterminalRecoveryRequired(this.now().toISOString()),
     );
+    for (const prior of confirmed) {
+      const restored = startupSnapshots.get(prior.runId);
+      if (restored?.terminalAt !== undefined) this.recordAcknowledgement(restored, true);
+    }
     // #3401: a description attempt still `dispatched` from a prior process has no live promise to
     // resume — it is reconciled to a closed blocked status, never silently re-run or lost.
     this.reconcileInterruptedDescriptionJobs(this.description);
@@ -5271,24 +5586,154 @@ export class CodingRuntimeOrchestrator {
       .listRecentActive()
       .filter(({ state }) => state === "recovery-required")) {
       this.recordStartupRecoveryEvidence(snapshot);
-      this.deps.activityLog?.write(
-        activityLogEvent(
-          CODING_RUNTIME_RECOVERY_PENDING_OPERATION,
-          { correlationId: runtimeDiagnosticCorrelationId(snapshot.runId) },
-          {
-            runId: snapshot.runId,
-            revision: snapshot.revision,
-            origin: interrupted.has(snapshot.runId) ? "interrupted" : "carried-over",
-            acknowledged: snapshot.recoveryAcknowledgedAt !== undefined,
-          },
-        ),
-      );
+      const origin = interrupted.has(snapshot.runId) ? "interrupted" : "carried-over";
+      this.logPendingRecovery(snapshot, origin);
+      this.checkWindowsRecovery(startupSnapshots, snapshot, origin);
     }
     this.pruneSettled();
     this.activeRunId = this.deps.snapshots.listRecentActive(1)[0]?.runId;
     this.restoreRecoveryProjection();
     this.settledRunId =
       this.activeRunId === undefined ? latestSettledRunId(this.deps.snapshots) : undefined;
+  }
+
+  private logPendingRecovery(
+    snapshot: CodingRuntimeSnapshot,
+    origin: "interrupted" | "carried-over",
+    reason?: WindowsRootReconciliation | "check-unfinished",
+  ): void {
+    this.deps.activityLog?.write(
+      activityLogEvent(
+        CODING_RUNTIME_RECOVERY_PENDING_OPERATION,
+        { correlationId: runtimeDiagnosticCorrelationId(snapshot.runId) },
+        {
+          runId: snapshot.runId,
+          revision: snapshot.revision,
+          origin,
+          acknowledged: snapshot.recoveryAcknowledgedAt !== undefined,
+          ...(reason === undefined ? {} : { windowsCleanupReason: reason }),
+        },
+      ),
+    );
+  }
+
+  private checkWindowsRecovery(
+    store: CodingRuntimeSnapshotStore,
+    snapshot: CodingRuntimeSnapshot,
+    origin: "interrupted" | "carried-over",
+  ): void {
+    const { runId } = snapshot;
+    if (
+      !snapshot.windowsProcessTracking ||
+      snapshot.windowsCleanup === "done" ||
+      this.pendingWindowsChecks.has(runId) ||
+      !store.recordWindowsCleanup
+    )
+      return;
+    if (this.unsavedWindowsCleanup.has(runId)) {
+      this.persistWindowsCleanup(snapshot);
+      return;
+    }
+    // Reserve synchronously before any process query, so one run is checked only once at a time.
+    // A person may acknowledge and start the next run meanwhile: the check stops only the earlier
+    // process that matches number, creation time and boot time.
+    store.recordWindowsCleanup(runId, "pending", this.now().toISOString());
+    const check = this.verifyWindowsRoot(store, runId)
+      .then((reason) => {
+        const left = this.leftWindowsChecks.get(runId);
+        if (left !== undefined) {
+          // The store may be closed already, so a late answer is evidence only.
+          this.logPendingRecovery(left, origin, reason);
+          return;
+        }
+        this.unsavedWindowsCleanup.set(runId, { store, origin, reason });
+        this.persistWindowsCleanup(snapshot);
+        // Retry a transient write once before startup returns. A longer outage can
+        // recover on a later read without another query or process termination.
+        if (this.unsavedWindowsCleanup.has(runId)) this.persistWindowsCleanup(snapshot);
+      })
+      .catch((error: unknown) => {
+        recordRuntimeLifecycleFailure(this.deps.diagnostics, runId, "reconcile-failed", error);
+      })
+      .finally(() => {
+        this.pendingWindowsChecks.delete(runId);
+      });
+    this.pendingWindowsChecks.set(runId, { store, origin, done: check });
+  }
+
+  /**
+   * Shutdown gives a running check a short time only: a process query alone can take 30 s. The next
+   * start checks an open run again; an acknowledged one keeps `unconfirmed`.
+   */
+  private async leaveWindowsChecks(): Promise<void> {
+    const checks = [...this.pendingWindowsChecks.values()].map(({ done }) => done);
+    if (checks.length === 0) return;
+    let limit: ReturnType<typeof setTimeout> | undefined;
+    const expired = new Promise<void>((resolve) => {
+      limit = setTimeout(resolve, WINDOWS_CHECK_SHUTDOWN_MS);
+    });
+    await Promise.race([Promise.all(checks), expired]);
+    clearTimeout(limit);
+    for (const [runId, { store, origin }] of this.pendingWindowsChecks) {
+      const saved = store.get(runId);
+      if (saved === undefined) continue;
+      this.leftWindowsChecks.set(runId, saved);
+      this.logPendingRecovery(saved, origin, "check-unfinished");
+    }
+  }
+
+  // Startup checks the runs of every Workbench, so the row can belong to another window's slot.
+  private windowsCheckStore(runId: string): CodingRuntimeSnapshotStore {
+    const check = this.pendingWindowsChecks.get(runId) ?? this.unsavedWindowsCleanup.get(runId);
+    return check?.store ?? this.deps.snapshots;
+  }
+
+  private persistWindowsCleanup(snapshot: CodingRuntimeSnapshot): CodingRuntimeSnapshot {
+    const { runId } = snapshot;
+    const measured = this.unsavedWindowsCleanup.get(runId);
+    if (!measured) return snapshot;
+    const { store, origin, reason } = measured;
+    const outcome = windowsCleanupOutcome(reason);
+    try {
+      // A failure after commit can leave only the confirming read outstanding.
+      let saved = store.get(runId);
+      if (saved !== undefined && windowsResultMissing(saved, outcome)) {
+        store.recordWindowsCleanup?.(runId, outcome, this.now().toISOString());
+        saved = store.get(runId);
+      }
+      if (saved?.terminalAt !== undefined) {
+        // The person went on before the check ended. Its result remains evidence only.
+        this.unsavedWindowsCleanup.delete(runId);
+        this.logPendingRecovery(saved, origin, reason);
+        return saved;
+      }
+      if (saved?.windowsCleanup !== outcome) throw new Error("Windows cleanup write unconfirmed");
+      this.unsavedWindowsCleanup.delete(runId);
+      this.logPendingRecovery(saved, origin, reason);
+      return saved;
+    } catch (error) {
+      recordRuntimeLifecycleFailure(this.deps.diagnostics, runId, "reconcile-failed", error);
+      return snapshot;
+    }
+  }
+
+  private async verifyWindowsRoot(
+    store: CodingRuntimeSnapshotStore,
+    runId: string,
+  ): Promise<WindowsRootReconciliation> {
+    try {
+      const root = store.readWindowsRoot?.(runId);
+      if (!root) return "identity-missing";
+      if (this.deps.reconcileWindowsRoot) return await this.deps.reconcileWindowsRoot(root);
+      if (process.platform !== "win32") return "table-unavailable";
+      return await reconcileInterruptedWindowsRoot(root, undefined, {
+        runId,
+        diagnostics: this.deps.diagnostics,
+      });
+    } catch (error) {
+      recordRuntimeLifecycleFailure(this.deps.diagnostics, runId, "reconcile-failed", error);
+      return "stop-unconfirmed";
+    }
   }
 
   private recordStartupRecoveryEvidence(snapshot: CodingRuntimeSnapshot): void {
@@ -5316,6 +5761,16 @@ export class CodingRuntimeOrchestrator {
     if (this.activeRunId !== undefined)
       this.deps.safeActivityProjection?.markUnavailable(this.activeRunId);
   }
+  private async finishIdleShutdown(
+    correlationId?: string,
+  ): Promise<CodingRuntimeOrchestratorResult> {
+    await this.reapSettledRuntimeSlot();
+    if (this.pendingStartCleanup !== undefined || this.deps.manager.health().status !== "stopped")
+      return this.fail("recovery-required");
+    this.deps.safeActivityProjection?.purgeAll("shutdown", correlationId);
+    return { ok: true, snapshot: this.projection.idle() };
+  }
+
   /**
    * Ends the live run because the SERVER is going away, not because an operator asked. Both take the
    * same stop path, so the settled evidence is identical — `state: "cancelled"`, `reason: "stop"` —
@@ -5333,13 +5788,11 @@ export class CodingRuntimeOrchestrator {
     this.shuttingDown = true;
     this.scheduledWakes?.stop();
     await this.drainStartAdmission();
+    await this.leaveWindowsChecks();
     await this.undoWindow.close("shutdown");
     await this.retryPendingStartCleanup();
     const current = this.current();
-    if (current === undefined) {
-      this.deps.safeActivityProjection?.purgeAll("shutdown", correlationId);
-      return { ok: true, snapshot: this.projection.idle() };
-    }
+    if (current === undefined) return this.finishIdleShutdown(correlationId);
     // Named before the end so the settlement this stop produces carries it, whichever path settles.
     const cause = shutdownStopCause(current);
     if (cause !== undefined) this.shutdownStopCause = { runId: current.runId, cause };
@@ -5597,8 +6050,9 @@ export class CodingRuntimeOrchestrator {
     workspace?: BoundWorkspaceView,
   ): Promise<CodingRuntimeStartResult> {
     const parsed = parseCodingWorkbenchRuntimeStartRequest(input);
-    if (!parsed.ok || this.current() !== undefined || this.pendingStartCleanup !== undefined)
-      return this.fail(parsed.ok ? "active-run-conflict" : "invalid-intent");
+    if (!parsed.ok) return this.fail("invalid-intent");
+    if (codingRunHoldsSlot(this.current()) || this.pendingStartCleanup !== undefined)
+      return slotRefusal(this.startHold());
     if (this.forkRefused(parsed.value)) return this.fail("invalid-intent");
     // A proof that could not run (IDENTITY_PROOF_FAILED, logged at its source) is an authority the
     // start cannot resolve right now — fail closed, never launch against an unproven workspace.
@@ -5624,7 +6078,7 @@ export class CodingRuntimeOrchestrator {
     const claim = this.deps.claimContinuingTask;
     const releaseTask = taskId === undefined ? undefined : claim?.(taskId, runId);
     if (taskId !== undefined && claim !== undefined && releaseTask === undefined)
-      return this.fail("active-run-conflict");
+      return slotRefusal("task-held-elsewhere");
     return this.startWithWorkspaceReservation(scope, recovery, runId, releaseTask, correlationId);
   }
 
@@ -5658,9 +6112,11 @@ export class CodingRuntimeOrchestrator {
       };
     };
     try {
-      releaseWorkspace = reserveWorkspace?.(runId, { ...scope.active.instance });
+      const reservation = reserveWorkspace?.(runId, { ...scope.active.instance });
+      if (typeof reservation === "string") return slotRefusal(reservation);
+      releaseWorkspace = reservation;
       if (reserveWorkspace !== undefined && releaseWorkspace === undefined)
-        return this.fail("active-run-conflict");
+        return slotRefusal("checkout-switching");
       this.starting = { runId, taskId: scope.request.conversationId };
       return await this.startInBoundWorkspace(
         scope,
@@ -5853,7 +6309,7 @@ export class CodingRuntimeOrchestrator {
     this.effort.inheritVerificationDebt(
       runId,
       scope.unverifiedPredecessor === true ||
-        this.retryInheritsVerificationDebt(request, persisted.selection, retryPredecessorRunId),
+        this.inheritsRecoveryDebt(scope, persisted.selection, retryPredecessorRunId),
     );
     this.recordIssueAdmission(request, runId, issue.attachment);
     this.finishRecoveryRelease(persisted.selection);
@@ -5863,18 +6319,30 @@ export class CodingRuntimeOrchestrator {
       : this.failMintedStart(runId);
   }
 
-  private retryInheritsVerificationDebt(
-    request: CodingWorkbenchRuntimeStartRequest,
+  private inheritsRecoveryDebt(
+    scope: AdmittedStartScope,
     selection: PredecessorSelection,
     retryPredecessorRunId: string | undefined,
   ): boolean {
+    const { request } = scope;
+    if (request.fork !== undefined) return false;
+    const predecessor =
+      request.conversationId === undefined ? retryPredecessorRunId : scope.recoveryPredecessorRunId;
     return (
-      request.conversationId === undefined &&
-      request.fork === undefined &&
-      retryPredecessorRunId !== undefined &&
+      predecessor !== undefined &&
       selection.reason === "acknowledged-recovery" &&
-      selection.snapshot.predecessorRunId === retryPredecessorRunId &&
-      this.effort.carriesVerificationDebt(retryPredecessorRunId)
+      selection.snapshot.predecessorRunId === predecessor &&
+      selection.unverifiedRecovery === true
+    );
+  }
+
+  private predecessorNeedsVerification(prior: CodingRuntimeSnapshot): boolean {
+    // A write can report incomplete restoration after recovery or controller retirement, when
+    // the in-memory ledger has already handed off the last check as passing.
+    return (
+      prior.rollbackIncomplete === true ||
+      prior.failureCode === "verification-not-evidenced" ||
+      this.effort.carriesVerificationDebt(prior.runId)
     );
   }
 
@@ -5917,11 +6385,9 @@ export class CodingRuntimeOrchestrator {
     } catch (error) {
       recordRuntimeStartFailure(this.deps.diagnostics, runId, "snapshot-create", error);
       finishWorkspaceReservation(await this.stopForSettlement(runId, "failed"));
-      return {
-        ok: false,
-        failureCode:
-          error instanceof CodingRuntimeRetryConflict ? "active-run-conflict" : "runtime-failed",
-      };
+      return error instanceof CodingRuntimeRetryConflict
+        ? slotRefusal("task-held-elsewhere")
+        : { ok: false, failureCode: "runtime-failed" };
     }
   }
 
@@ -5958,8 +6424,14 @@ export class CodingRuntimeOrchestrator {
   private refuseStartScope(
     scope: StartScopeRefusal,
     correlationId: string | undefined,
-  ): { readonly ok: false; readonly failureCode: CodingWorkbenchRuntimeStartFailureCode } {
+  ):
+    | SlotRefusal
+    | { readonly ok: false; readonly failureCode: CodingWorkbenchRuntimeStartFailureCode } {
     recordStartScopeGap(this.deps.diagnostics, correlationId, scope.gap, scope.detail);
+    if (scope.gap === "recovery-acknowledgement-required")
+      return slotRefusal(scope.hold ?? "recovery-unacknowledged");
+    if (scope.gap === "task-held-elsewhere" || scope.gap === "checkout-switching")
+      return slotRefusal(scope.gap);
     // A start-only refusal, answered before any run exists: it is never a run failure code. A
     // server with no active workspace (its pointer was invalidated, e.g. the repository was deleted
     // and cloned again at the same path) is the same recoverable fact as another active repository:
@@ -6195,16 +6667,17 @@ export class CodingRuntimeOrchestrator {
       return { gap: "conversation-not-admitted" };
     const prior = this.latestTaskRun(taskId);
     if (prior === undefined) return { gap: "prior-run-missing" };
-    if (awaitingRecoveryAcknowledgement(prior)) return { gap: "recovery-acknowledgement-required" };
+    if (awaitingRecoveryAcknowledgement(prior))
+      return {
+        gap: "recovery-acknowledgement-required",
+        hold: recoverySlotHold(this.persistWindowsCleanup(prior)),
+      };
     return {
       ...scope,
       request: this.continuedIssueRequest(scope.request, prior),
-      recoveryPredecessorRunId:
-        isAcknowledgedRecovery(prior) && prior.terminalAt === undefined ? prior.runId : undefined,
+      recoveryPredecessorRunId: isAcknowledgedRecovery(prior) ? prior.runId : undefined,
       // The debt also survives a follow-up that ran no check, was stopped or failed otherwise.
-      unverifiedPredecessor:
-        prior.failureCode === "verification-not-evidenced" ||
-        this.effort.carriesVerificationDebt(prior.runId),
+      unverifiedPredecessor: this.predecessorNeedsVerification(prior),
     };
   }
 
@@ -6259,6 +6732,8 @@ export class CodingRuntimeOrchestrator {
       return {
         snapshot: { ...snapshot, predecessorRunId: released.runId },
         reason: "acknowledged-recovery",
+        // Recheck the admitted predecessor after asynchronous launch preparation, before insert.
+        unverifiedRecovery: this.predecessorNeedsVerification(released),
       };
     // A new History conversation can share its workspace and issue with a previous task.
     if (conversationId === undefined && this.deps.history !== undefined)
@@ -6985,9 +7460,19 @@ export class CodingRuntimeOrchestrator {
     const startupAuthority = this.startAuthority;
     if (startupAuthority?.isCurrent() === false)
       return this.failMintedStart(runId, "authority-resolution-failed");
+    let guardRecorded = false;
+    const onProcessGuardUnavailable = (windowsProcessTracking?: true): void => {
+      if (guardRecorded) return;
+      this.deps.snapshots.recordProcessGuardUnavailable?.(runId, windowsProcessTracking);
+      guardRecorded = true;
+    };
     try {
       const result = await this.deps.manager.start({
         ...launch,
+        onProcessGuardUnavailable,
+        onWindowsRoot: (root) => {
+          this.recordWindowsRoot(runId, root);
+        },
         runId,
         workspaceRoot: active.binding.activeRoot,
         requestedMode: request.requestedMode,
@@ -6995,6 +7480,9 @@ export class CodingRuntimeOrchestrator {
         startupObservation: this.startupObservation(request.requestId),
         startupAuthority,
       });
+      // A host may report protection only on readiness, even when Stop has already won.
+      if (result.ok && result.runId === runId && result.processGuardUnavailable === true)
+        onProcessGuardUnavailable(result.windowsProcessTracking);
       return await this.finishManagedRuntimeStart(runId, result, signal);
     } catch (error) {
       recordRuntimeStartFailure(this.deps.diagnostics, runId, "manager-exception", error);
@@ -7019,8 +7507,6 @@ export class CodingRuntimeOrchestrator {
       return this.transitionActive("recovery-required", "recovery-required");
     }
     if (!result.ok) return this.settleManagerStartRefusal(runId, result);
-    if (result.processGuardUnavailable === true)
-      this.deps.snapshots.recordProcessGuardUnavailable?.(runId);
     return undefined;
   }
 
@@ -7038,7 +7524,8 @@ export class CodingRuntimeOrchestrator {
       classifyManagerStartFailure(result.failureCode),
     );
     if (
-      result.failureCode === "mcp-server-unavailable" &&
+      (result.failureCode === "mcp-server-unavailable" ||
+        result.failureCode === "workspace-volume-unsupported") &&
       settled.ok &&
       settled.snapshot.state === "failed"
     ) {
@@ -7134,20 +7621,32 @@ export class CodingRuntimeOrchestrator {
     if (!this.isEndRequestConsistent(parsed, runId, current)) return this.fail("invalid-intent");
     if (!current) return this.stopSettledRun(kind, runId);
     if (current.state === "recovery-required") return this.fail("recovery-required");
+    if (this.endInProgress(runId)) return this.fail("runtime-failed");
     this.captureHistory(runId);
     const stopping = this.createEndStoppingTransition(kind, current);
-    if (!stopping.ok) return stopping;
+    if (stopping?.ok === false) return stopping;
     const settleInterruptedStart = this.interruptStartup(runId);
-    const result = await this.executeEndRequest(kind, current.runId);
+    this.endingRunId = runId;
     // A throw while completing the end must still release the interrupted start: it waits on this
     // promise inside the serial lane, so a promise nobody resolves would queue every later operation.
     let completed: CodingRuntimeOrchestratorResult = this.fail("runtime-failed");
     try {
+      const result = await this.executeEndRequest(kind, current.runId);
       completed = this.completeEndRequest(kind, runId, result);
+    } catch (error) {
+      // The turn may already have yielded to this end. Recover here, outside the serial
+      // lane, because an interrupted start can still be waiting there for our result.
+      recordRuntimeLifecycleFailure(this.deps.diagnostics, runId, "settlement-failed", error);
+      completed = this.recoverFailedSettlement(runId);
     } finally {
+      if (this.endingRunId === runId) this.endingRunId = undefined;
       settleInterruptedStart?.(completed);
     }
     return completed;
+  }
+
+  private endInProgress(runId: string): boolean {
+    return this.endingRunId === runId || this.pendingRecoveryRunId === runId;
   }
 
   private stopSettledRun(
@@ -7177,13 +7676,24 @@ export class CodingRuntimeOrchestrator {
     if (result?.ok) {
       const settled = this.endSettledResult(runId);
       if (settled !== undefined) return settled;
-      const live = this.current();
+      const live = this.endCompletionSnapshot(kind);
       if (live === undefined) return this.fail("runtime-failed");
-      return (
-        this.settleReapedResourceFailure(live) ?? this.transition(live, this.endSuccessState(kind))
-      );
+      return this.settleReapedFailure(live) ?? this.transition(live, this.endSuccessState(kind));
     }
     return this.transitionActive("recovery-required", "recovery-required");
+  }
+
+  private endCompletionSnapshot(kind: "stop" | "takeover"): CodingRuntimeSnapshot | undefined {
+    const current = this.current();
+    if (current === undefined || kind === "takeover") return current;
+    if (current.state === "stopping") {
+      this.publishIfStoreReplyLost(current);
+      return current;
+    }
+    if (!isLegalCodingWorkbenchRuntimeTransition(current.state, "stopping")) return current;
+    // The operator's Stop crossed a store outage. Its manager completed while we could not
+    // check the first write. Save the stopping transition now before settling the proven result.
+    return this.transition(current, "stopping").ok ? this.current() : undefined;
   }
 
   private parseEndRequest(
@@ -7211,10 +7721,40 @@ export class CodingRuntimeOrchestrator {
   private createEndStoppingTransition(
     kind: "stop" | "takeover",
     current: CodingRuntimeSnapshot,
-  ): CodingRuntimeOrchestratorResult {
-    return kind === "stop"
-      ? this.transition(current, "stopping")
-      : { ok: true as const, snapshot: this.publicSnapshotWithDescription(current) };
+  ): CodingRuntimeOrchestratorResult | undefined {
+    if (kind === "takeover") return undefined;
+    try {
+      return this.transition(current, "stopping");
+    } catch (error) {
+      recordRuntimeLifecycleFailure(
+        this.deps.diagnostics,
+        current.runId,
+        "settlement-failed",
+        error,
+      );
+      return this.confirmStopWrite(current);
+    }
+  }
+
+  private confirmStopWrite(
+    current: CodingRuntimeSnapshot,
+  ): CodingRuntimeOrchestratorResult | undefined {
+    try {
+      const saved = this.deps.snapshots.get(current.runId);
+      if (saved?.state !== "stopping" || saved.revision !== current.revision + 1)
+        return this.fail("runtime-failed");
+      this.publishIfStoreReplyLost(saved);
+    } catch (error) {
+      // The write is ambiguous and waiting for the store could leave a live run in stopping.
+      // This Stop is already authorized. Carry it out and settle only after reading the row.
+      recordRuntimeLifecycleFailure(
+        this.deps.diagnostics,
+        current.runId,
+        "settlement-failed",
+        error,
+      );
+    }
+    return undefined;
   }
 
   private async executeEndRequest(
@@ -7297,7 +7837,7 @@ export class CodingRuntimeOrchestrator {
       return this.fail("invalid-intent");
     }
     if (this.isSuperseded(current)) return this.fail("invalid-intent");
-    const next = this.createTransitionSnapshot(current, state, facts);
+    const next = this.writeTransition(current, state, facts);
     const published = this.publishTransition(next);
     this.recordTransitionEvidence(next, state, facts.failureCode);
     if (this.shouldTransitionToRecoveryRequired(published, state)) {
@@ -7321,6 +7861,35 @@ export class CodingRuntimeOrchestrator {
       allowedMode,
     };
     return this.transitionWith(current, state, facts);
+  }
+
+  private writeTransition(
+    current: CodingRuntimeSnapshot,
+    state: CodingWorkbenchRuntimeStateName,
+    facts: TransitionFacts,
+  ): CodingRuntimeSnapshot {
+    try {
+      const next = this.createTransitionSnapshot(current, state, facts);
+      if (this.unpublishedTransition?.runId === current.runId)
+        this.unpublishedTransition = undefined;
+      return next;
+    } catch (error) {
+      this.unpublishedTransition = { runId: current.runId, state, revision: current.revision + 1 };
+      throw error;
+    }
+  }
+
+  private publishIfStoreReplyLost(row: CodingRuntimeSnapshot): void {
+    const pending = this.unpublishedTransition;
+    if (
+      pending?.runId !== row.runId ||
+      pending.state !== row.state ||
+      pending.revision !== row.revision
+    )
+      return;
+    this.unpublishedTransition = undefined;
+    this.publishTransition(row);
+    this.recordTransitionEvidence(row, row.state, row.failureCode);
   }
 
   private createTransitionSnapshot(
@@ -7412,8 +7981,9 @@ export class CodingRuntimeOrchestrator {
         ...(verificationDebtCarried ? { verificationDebtCarried: true } : {}),
       },
     );
+    const checks = this.projection.takeLatestChecks(next);
     if (TERMINAL_STATES.has(state)) this.forgetTerminalRunState(next.runId);
-    this.publishSettlement(next, state, failureCode);
+    this.publishSettlement(next, state, checks, failureCode);
     if (state === "succeeded") this.dispatchDescriptionIfEligible(next);
     this.retireSettledController(next.runId);
   }
@@ -7795,25 +8365,40 @@ export class CodingRuntimeOrchestrator {
   private publishSettlement(
     next: CodingRuntimeSnapshot,
     state: CodingWorkbenchRuntimeStateName,
+    checks: Pick<PublicSnapshot, "latestChecks">,
     failureCode?: CodingWorkbenchRuntimeFailureCode,
   ): void {
-    this.deps.evidence.settle({
-      runId: next.runId,
-      state,
-      revision: next.revision,
-      settledAt: next.updatedAt,
-      ...(failureCode ? { failureCode } : {}),
-      taskDigest: next.taskDigest,
-      workspaceDigest: next.workspaceDigest,
-      operatorDigest: next.operatorDigest,
-      authorityDigest: next.authorityDigest,
-      bindingDigest: next.bindingDigest,
-      provenanceDigest: next.provenanceDigest,
-    });
+    try {
+      this.deps.evidence.settle({
+        runId: next.runId,
+        state,
+        revision: next.revision,
+        settledAt: next.updatedAt,
+        ...(failureCode ? { failureCode } : {}),
+        taskDigest: next.taskDigest,
+        workspaceDigest: next.workspaceDigest,
+        operatorDigest: next.operatorDigest,
+        authorityDigest: next.authorityDigest,
+        bindingDigest: next.bindingDigest,
+        provenanceDigest: next.provenanceDigest,
+      });
+    } finally {
+      // The durable state already changed. An evidence error cannot retain a live owner.
+      this.releaseSettledRun(next, state, checks);
+    }
+  }
+
+  private releaseSettledRun(
+    next: CodingRuntimeSnapshot,
+    state: CodingWorkbenchRuntimeStateName,
+    checks: Pick<PublicSnapshot, "latestChecks">,
+  ): void {
+    if (state === "recovery-required") this.finalizedRecoveryRunId = next.runId;
     if (TERMINAL_STATES.has(state)) {
       this.settledFacts.set(next.runId, {
         acceptedMode: this.activeEffectiveMode,
         identity: publicRunIdentity(this.runIdentity, next.runId),
+        ...checks,
       });
       this.activeRunId = undefined;
       this.settledRunId = next.runId;
@@ -7849,6 +8434,7 @@ export class CodingRuntimeOrchestrator {
     }
   }
   private current(): CodingRuntimeSnapshot | undefined {
+    this.retryRecoveryWrite(this.activeRunId);
     const current = this.activeRunId ? this.deps.snapshots.get(this.activeRunId) : undefined;
     if (!isAcknowledgedRecovery(current) || current.terminalAt === undefined) return current;
     // A continuation in another Workbench can close this row through the shared ledger.

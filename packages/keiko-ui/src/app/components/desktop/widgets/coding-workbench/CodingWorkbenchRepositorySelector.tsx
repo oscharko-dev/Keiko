@@ -447,7 +447,7 @@ function LocationChip({
   t,
   placement,
 }: {
-  readonly location: WorkbenchExecutionLocation;
+  readonly location: WorkbenchExecutionLocation | null;
   readonly offered?: readonly WorkbenchExecutionLocation[] | undefined;
   readonly locked: boolean;
   readonly busy: boolean;
@@ -459,16 +459,21 @@ function LocationChip({
   const options = ALL_LOCATIONS.filter(
     (candidate) => candidate === location || offered.includes(candidate),
   ).map((value) => ({ value, label: t(LOCATION_LABEL_KEYS[value]) }));
+  const name = t(
+    location === null
+      ? "codingWorkbench.repository.startPlaceTitle"
+      : LOCATION_LABEL_KEYS[location],
+  );
   return (
     <KeikoSelect
-      value={location}
+      value={location ?? ""}
       sections={[{ options }]}
       onValueChange={(value): void => onSelect(value === "worktree" ? "worktree" : "local")}
       busy={busy}
       disabled={locked || options.length < 2}
       ariaLabel={t("codingWorkbench.repository.locationLabel")}
       leadingVisual={<LocationIcon size={15} aria-hidden="true" />}
-      {...chipTrigger(placement, t(LOCATION_LABEL_KEYS[location]))}
+      {...chipTrigger(placement, name)}
       menuPopoverMinWidth={260}
       showMenuHeader={false}
       menuPlacement="up"
@@ -587,9 +592,11 @@ function selectorNoticeKey(
   unavailableHelp: UnavailableHelpKey | undefined,
   branchUnavailable: boolean,
   branchDenied: boolean,
+  unsafe: boolean,
 ): Parameters<CodingWorkbenchTranslate>[0] | undefined {
   if (unavailableHelp !== undefined) return unavailableHelp;
   if (branchDenied) return "codingWorkbench.repository.deniedHelp";
+  if (unsafe) return "codingWorkbench.repository.locationUnsafe";
   if (branchUnavailable) return "codingWorkbench.repository.gitUnavailableHelp";
   return undefined;
 }
@@ -603,8 +610,10 @@ function SelectorNotice({
   unavailableHelp,
   branchUnavailable,
   branchDenied,
+  unsafe,
   folderMode,
   folderUnsupported,
+  gitMissing,
   catalogError,
   onRetryCatalog,
   t,
@@ -612,9 +621,11 @@ function SelectorNotice({
   readonly unavailableHelp: UnavailableHelpKey | undefined;
   readonly branchUnavailable: boolean;
   readonly branchDenied: boolean;
+  readonly unsafe: boolean;
   readonly folderMode: boolean;
   // #4068: the runtime confines no work in place, so this ordinary folder cannot run here.
   readonly folderUnsupported: boolean;
+  readonly gitMissing: boolean;
   readonly catalogError: boolean;
   readonly onRetryCatalog: () => void;
   readonly t: CodingWorkbenchTranslate;
@@ -630,8 +641,9 @@ function SelectorNotice({
       />
     );
   }
-  if (folderMode) return <FolderNotice unsupported={folderUnsupported} t={t} />;
-  const key = selectorNoticeKey(unavailableHelp, branchUnavailable, branchDenied);
+  if (folderMode)
+    return <FolderNotice unsupported={folderUnsupported} gitMissing={gitMissing} t={t} />;
+  const key = selectorNoticeKey(unavailableHelp, branchUnavailable, branchDenied, unsafe);
   if (key === undefined) return null;
   return (
     <p className={styles.cmpRepositorySelectorNotice} role="alert">
@@ -640,13 +652,22 @@ function SelectorNotice({
   );
 }
 
+/** Without Git nobody can say that this is no repository, so the text names what is missing. */
+export function folderUnsupportedKey(gitMissing: boolean): Parameters<CodingWorkbenchTranslate>[0] {
+  return gitMissing
+    ? "codingWorkbench.repository.folderModeUnsupportedNoGit"
+    : "codingWorkbench.repository.folderModeUnsupported";
+}
+
 // An ordinary folder works in place; #4068: where the runtime confines no work in place, it says
 // that the folder cannot run here instead.
 function FolderNotice({
   unsupported,
+  gitMissing,
   t,
 }: {
   readonly unsupported: boolean;
+  readonly gitMissing: boolean;
   readonly t: CodingWorkbenchTranslate;
 }): ReactNode {
   return unsupported ? (
@@ -655,11 +676,15 @@ function FolderNotice({
       role="alert"
       data-testid="coding-workbench-folder-unsupported"
     >
-      {t("codingWorkbench.repository.folderModeUnsupported")}
+      {t(folderUnsupportedKey(gitMissing))}
     </p>
   ) : (
     <RepositorySetupHint testId="coding-workbench-folder-hint">
-      {t("codingWorkbench.repository.folderModeHint")}
+      {t(
+        gitMissing
+          ? "codingWorkbench.repository.folderModeHintNoGit"
+          : "codingWorkbench.repository.folderModeHint",
+      )}
     </RepositorySetupHint>
   );
 }
@@ -708,8 +733,10 @@ interface SelectorRecoveryProps {
   readonly unavailableHelp: UnavailableHelpKey | undefined;
   readonly branchUnavailable: boolean;
   readonly branchDenied: boolean;
+  readonly unsafe: boolean;
   readonly folderMode: boolean;
   readonly folderUnsupported: boolean;
+  readonly gitMissing: boolean;
   readonly catalogError: boolean;
   readonly onOpenGit: () => void;
   readonly onRetryCatalog: () => void;
@@ -723,8 +750,10 @@ function SelectorRecovery({
   unavailableHelp,
   branchUnavailable,
   branchDenied,
+  unsafe,
   folderMode,
   folderUnsupported,
+  gitMissing,
   catalogError,
   onOpenGit,
   onRetryCatalog,
@@ -745,8 +774,10 @@ function SelectorRecovery({
         unavailableHelp={unavailableHelp}
         branchUnavailable={branchUnavailable}
         branchDenied={branchDenied}
+        unsafe={unsafe}
         folderMode={folderMode}
         folderUnsupported={folderUnsupported}
+        gitMissing={gitMissing}
         catalogError={catalogError}
         onRetryCatalog={onRetryCatalog}
         t={t}
@@ -840,7 +871,13 @@ interface CodingWorkbenchRepositorySelectorProps {
   readonly busy?: boolean;
   readonly onSelect: (root: string) => void;
   readonly onSelectBranch: (branch: string) => void;
-  readonly location: WorkbenchExecutionLocation;
+  /** Null while the person has not said where to work. */
+  readonly location: WorkbenchExecutionLocation | null;
+  /**
+   * The window treats the root as an ordinary folder. It decides, not this control's own reads: they
+   * may still be under way or have failed, and a worktree offered here would be the folder itself.
+   */
+  readonly folder?: boolean;
   /** The locations the runtime can confine (#4068); absent, both are offered. */
   readonly offeredLocations?: readonly WorkbenchExecutionLocation[] | undefined;
   readonly onSelectLocation: (location: WorkbenchExecutionLocation) => void;
@@ -861,7 +898,7 @@ function LocationSelectorField({
   placement,
   t,
 }: {
-  readonly location: WorkbenchExecutionLocation;
+  readonly location: WorkbenchExecutionLocation | null;
   readonly offered: readonly WorkbenchExecutionLocation[] | undefined;
   readonly locked: boolean;
   readonly busy: boolean;
@@ -1015,8 +1052,10 @@ function SelectorRecoveryNotice({
       unavailableHelp={state.unavailableHelp}
       branchUnavailable={state.branchUnavailable}
       branchDenied={state.branchDenied}
+      unsafe={state.branchUnavailable && state.branchState.gitRefusal === "unsafe-repository"}
       folderMode={state.folderMode}
       folderUnsupported={state.folderUnsupported}
+      gitMissing={state.branchState.gitMissing}
       catalogError={state.catalog.error}
       onOpenGit={onOpenGit}
       onRetryCatalog={state.catalog.reload}
@@ -1103,8 +1142,9 @@ function locationLocked(
   locked: boolean,
   root: string | null,
   state: RepositorySelectorState,
+  folder: boolean,
 ): boolean {
-  return locked || state.reconnecting || root === null || state.folderMode;
+  return locked || state.reconnecting || root === null || folder;
 }
 
 function SelectorRemoveDialog({
@@ -1126,12 +1166,22 @@ function SelectorRemoveDialog({
   );
 }
 
+/** An ordinary folder has one place. An open question there names none, unless nothing is open. */
+function shownLocation(
+  location: CodingWorkbenchRepositorySelectorProps["location"],
+  inFolder: boolean,
+  unsupported: boolean,
+): CodingWorkbenchRepositorySelectorProps["location"] {
+  return inFolder && (location !== null || unsupported) ? "local" : location;
+}
+
 export function CodingWorkbenchRepositorySelector(
   props: CodingWorkbenchRepositorySelectorProps,
 ): ReactNode {
-  const { root, locked, busy = false, placement = "composer" } = props;
+  const { root, locked, busy = false, placement = "composer", folder = false } = props;
   const t = useCodingWorkbenchTranslate();
   const state = useRepositorySelectorState(root, locked, props, t);
+  const inFolder = folder || state.folderMode;
   return (
     <div className={placement === "setup" ? styles.cmpSetupSelector : styles.cmpRepositorySelector}>
       <RepositorySelectorField
@@ -1144,9 +1194,9 @@ export function CodingWorkbenchRepositorySelector(
         placement={placement}
       />
       <LocationSelectorField
-        location={state.folderMode ? "local" : props.location}
+        location={shownLocation(props.location, inFolder, state.folderUnsupported)}
         offered={props.offeredLocations}
-        locked={locationLocked(locked, root, state)}
+        locked={locationLocked(locked, root, state, inFolder)}
         busy={busy}
         onSelect={props.onSelectLocation}
         t={t}

@@ -6,6 +6,7 @@ import { fileURLToPath, URL } from "node:url";
 import {
   buildCompilerEnvironment,
   compileWithPrivateObjects,
+  MACOS_MINIMUM_VERSION_FLAG,
 } from "./build-secure-workspace-read.mjs";
 import { resolveWindowsRuntimeMsvcEnv, windowsToolFromPath } from "./lib/windows-msvc.mjs";
 
@@ -95,6 +96,7 @@ function macosCompilerInvocation(target, output) {
       "-Werror",
       "-O2",
       "-D_DARWIN_C_SOURCE",
+      MACOS_MINIMUM_VERSION_FLAG,
       "-arch",
       target === "macos-arm64" ? "arm64" : "x86_64",
       "-o",
@@ -162,6 +164,7 @@ function macosExtensionInvocation(architecture, output) {
       "-Wextra",
       "-Werror",
       "-O2",
+      MACOS_MINIMUM_VERSION_FLAG,
       "-arch",
       architecture,
       "-lEndpointSecurity",
@@ -188,6 +191,7 @@ function macosManagerInvocation(architecture, output) {
       "-Wextra",
       "-Werror",
       "-O2",
+      MACOS_MINIMUM_VERSION_FLAG,
       "-arch",
       architecture,
       "-framework",

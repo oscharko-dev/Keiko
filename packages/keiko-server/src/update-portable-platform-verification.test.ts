@@ -106,16 +106,19 @@ describe("portable platform verification", () => {
     expect(recorder.calls[0]?.args.join(" ")).toContain("[Reflection.Assembly]::Load($b)");
     expect(recorder.calls[0]?.args.join(" ")).not.toContain("Add-Type");
     expect(recorder.calls[0]?.stdin).toMatch(/^[A-Za-z0-9+/]+=*$/u);
-    expect(recorder.calls[0]?.args.at(-1)).toBe("C:\\Users\\keiko\\stage");
-    expect(recorder.calls[1]?.args.at(-1)).toBe("C:\\Users\\keiko\\current\\Keiko.exe");
+    expect(recorder.calls[0]?.args).toEqual(recorder.calls[1]?.args);
+    expect(recorder.calls[0]?.args.at(-1)).toContain("$env:KEIKO_SIGNER_TARGET");
+    expect(recorder.calls[0]?.args.join(" ")).not.toContain("C:\\Users");
     expect(recorder.calls.map((call) => call.env)).toEqual([
       {
+        KEIKO_SIGNER_TARGET: "C:\\Users\\keiko\\stage",
         ComSpec: String.raw`D:\Windows\System32\cmd.exe`,
         PATH: String.raw`D:\Windows\System32;D:\Windows`,
         SystemRoot: trustedRoot,
         WINDIR: trustedRoot,
       },
       {
+        KEIKO_SIGNER_TARGET: "C:\\Users\\keiko\\current\\Keiko.exe",
         ComSpec: String.raw`D:\Windows\System32\cmd.exe`,
         PATH: String.raw`D:\Windows\System32;D:\Windows`,
         SystemRoot: trustedRoot,
@@ -197,7 +200,7 @@ describe("portable platform verification", () => {
 
   it("fails closed when staged and active signer identities differ", async () => {
     const recorder = commandRecorder((call) =>
-      call.args.at(-1)?.includes("current") === true
+      call.env.KEIKO_SIGNER_TARGET?.includes("current") === true
         ? `1.3.6.1.4.1.311.97.99999|${WINDOWS_ROOT}|${"B".repeat(40)}`
         : WINDOWS_PUBLISHER,
     );
@@ -219,7 +222,7 @@ describe("portable platform verification", () => {
 
   it("accepts a rotated Azure leaf when the verified durable publisher identity is unchanged", async () => {
     const recorder = commandRecorder((call) =>
-      call.args.at(-1)?.includes("current") === true
+      call.env.KEIKO_SIGNER_TARGET?.includes("current") === true
         ? `1.3.6.1.4.1.311.97.12345|${WINDOWS_ROOT}|${"B".repeat(40)}`
         : WINDOWS_PUBLISHER,
     );
@@ -241,7 +244,7 @@ describe("portable platform verification", () => {
 
   it("fails closed when only the verified Windows root identity differs", async () => {
     const recorder = commandRecorder((call) =>
-      call.args.at(-1)?.includes("current") === true
+      call.env.KEIKO_SIGNER_TARGET?.includes("current") === true
         ? `1.3.6.1.4.1.311.97.12345|${"D".repeat(40)}|${"B".repeat(40)}`
         : WINDOWS_PUBLISHER,
     );

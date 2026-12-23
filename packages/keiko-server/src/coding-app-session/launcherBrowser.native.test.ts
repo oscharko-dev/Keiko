@@ -15,7 +15,11 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, afterEach, expect, it, vi } from "vitest";
 import { CODING_APP_SESSION_BROWSER_OPEN_WAIT_MS } from "@oscharko-dev/keiko-contracts/runtime/coding-app-session";
-import { BROWSER_HANDOFF_PAGE_TTL_MS, resolveWindowsUrlOpener } from "@oscharko-dev/keiko-security";
+import {
+  BROWSER_HANDOFF_PAGE_TTL_MS,
+  resolveWindowsUrlOpener,
+  WINDOWS_URL_OPENER_SUCCESS_STATUS,
+} from "@oscharko-dev/keiko-security";
 import { resetServerLogger } from "../../../../tests/support/activity-log-test-support.js";
 import { createBufferedServerLogSink } from "../../../../tests/support/buffered-server-log.js";
 import { createServerLogger, setServerLogger } from "../observability/index.js";
@@ -35,6 +39,7 @@ vi.mock("@oscharko-dev/keiko-security", async (importOriginal) => {
       args: ["-NoProfile", "-NonInteractive", "-EncodedCommand", "synthetic"],
       stdin: `${url}\n`,
       timeoutMs: 30_000,
+      successStatus: actual.WINDOWS_URL_OPENER_SUCCESS_STATUS,
     })),
   };
 });
@@ -209,38 +214,47 @@ it("records what the opener received under the request's own correlation", async
 // #4621: the server owns no console on Windows (it is started detached), so a PowerShell opener
 // started without `windowsHide` gets a console window of its own, and a default terminal such as
 // Windows Terminal shows it on every "Connect browser" click.
-it("starts the Windows PowerShell opener without a console window", async () => {
-  const platform = Object.getOwnPropertyDescriptor(process, "platform");
-  Object.defineProperty(process, "platform", { value: "win32" });
-  const written: string[] = [];
-  const directory = join(stateRoot, "browser-handoff");
-  const pagesBefore = existsSync(directory) ? readdirSync(directory) : [];
-  try {
-    vi.mocked(execFile).mockImplementation((...args: unknown[]) => {
-      const callback = args.at(-1) as (error: Error | null) => void;
-      callback(null);
-      return {
-        stdin: { on: vi.fn(), end: (input: string): void => void written.push(input) },
-      } as never;
-    });
-    expect(
-      await resolveLauncherBrowser(env, stateRoot)?.open("edge", "http://localhost:1983"),
-    ).toBe("opened");
-    const [command, args, options] = vi.mocked(execFile).mock.calls[0] ?? [];
-    expect(command).toMatch(/powershell\.exe$/u);
-    expect(options).toMatchObject({ shell: false, timeout: 30_000, windowsHide: true });
-    // ADR-0141: Windows writes no `file:` page, which a managed browser may refuse by policy. The
-    // loopback pairing URL reaches the opener on its standard input, never in its arguments.
-    expect(existsSync(directory) ? readdirSync(directory) : []).toEqual(pagesBefore);
-    expect((args ?? []).join(" ")).not.toContain("keiko-app-session");
-    expect(vi.mocked(resolveWindowsUrlOpener).mock.calls[0]?.[0]).toMatch(
-      /^http:\/\/localhost:1983\/#keiko-app-session=/u,
-    );
-    expect(written).toEqual([`${String(vi.mocked(resolveWindowsUrlOpener).mock.calls[0]?.[0])}\n`]);
-  } finally {
-    if (platform !== undefined) Object.defineProperty(process, "platform", platform);
-  }
-});
+// Application control can run a program of its own in place of PowerShell, which may well end with 0
+// (`null`): only the program's own exit status counts as opened.
+it.each([
+  [Object.assign(new Error("exit"), { code: WINDOWS_URL_OPENER_SUCCESS_STATUS }), "opened"],
+  [null, "failed"],
+])(
+  "starts the Windows PowerShell opener without a console window (%s: %s)",
+  async (exit, answer) => {
+    const platform = Object.getOwnPropertyDescriptor(process, "platform");
+    Object.defineProperty(process, "platform", { value: "win32" });
+    const written: string[] = [];
+    const directory = join(stateRoot, "browser-handoff");
+    const pagesBefore = existsSync(directory) ? readdirSync(directory) : [];
+    try {
+      vi.mocked(execFile).mockImplementation((...args: unknown[]) => {
+        const callback = args.at(-1) as (error: Error | null) => void;
+        callback(exit);
+        return {
+          stdin: { on: vi.fn(), end: (input: string): void => void written.push(input) },
+        } as never;
+      });
+      const opened = resolveLauncherBrowser(env, stateRoot)?.open("edge", "http://localhost:1983");
+      expect(await opened?.catch(() => "failed")).toBe(answer);
+      const [command, args, options] = vi.mocked(execFile).mock.calls[0] ?? [];
+      expect(command).toMatch(/powershell\.exe$/u);
+      expect(options).toMatchObject({ shell: false, timeout: 30_000, windowsHide: true });
+      // ADR-0141: Windows writes no `file:` page, which a managed browser may refuse by policy. The
+      // loopback pairing URL reaches the opener on its standard input, never in its arguments.
+      expect(existsSync(directory) ? readdirSync(directory) : []).toEqual(pagesBefore);
+      expect((args ?? []).join(" ")).not.toContain("keiko-app-session");
+      expect(vi.mocked(resolveWindowsUrlOpener).mock.calls[0]?.[0]).toMatch(
+        /^http:\/\/localhost:1983\/#keiko-app-session=/u,
+      );
+      expect(written).toEqual([
+        `${String(vi.mocked(resolveWindowsUrlOpener).mock.calls[0]?.[0])}\n`,
+      ]);
+    } finally {
+      if (platform !== undefined) Object.defineProperty(process, "platform", platform);
+    }
+  },
+);
 
 it("detaches a Linux browser after spawn without killing its window on handoff timeout", async () => {
   const platform = Object.getOwnPropertyDescriptor(process, "platform");

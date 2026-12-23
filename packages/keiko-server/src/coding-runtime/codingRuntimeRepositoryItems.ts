@@ -21,7 +21,10 @@ import {
   type SecureWorkspaceNativeFileIO,
   type SecureWorkspaceTextReadPort,
 } from "./secureWorkspaceTextRead.js";
-import type { SecureWorkspaceNativeDirEntry } from "./secureWorkspaceTextReadProtocol.js";
+import {
+  SECURE_WORKSPACE_NATIVE_MAX_DIRECTORY_ENTRIES,
+  type SecureWorkspaceNativeDirEntry,
+} from "./secureWorkspaceTextReadProtocol.js";
 import { CODING_RUNTIME_FAILURE_TRACE_FIELDS } from "./codingRuntimeActivityOperations.js";
 
 /**
@@ -68,7 +71,6 @@ const MAX_CANDIDATES: Readonly<Record<RepositoryItemKind, number>> = Object.free
   command: 48,
   skill: 32,
 });
-const MAX_DIRECTORY_ENTRIES = 512;
 const MAX_TOTAL_BYTES = 262_144;
 export const ADMISSION_TIMEOUT_MS = 20_000;
 
@@ -506,9 +508,9 @@ function candidatesIn(
 ): CandidateOrRefusal[] {
   const sorted = [...entries].sort(compareNames);
   const outcomes = sorted
-    .slice(0, MAX_DIRECTORY_ENTRIES)
+    .slice(0, SECURE_WORKSPACE_NATIVE_MAX_DIRECTORY_ENTRIES)
     .flatMap((entry) => candidateOf(kind, directory, entry));
-  return sorted.length > MAX_DIRECTORY_ENTRIES
+  return sorted.length > SECURE_WORKSPACE_NATIVE_MAX_DIRECTORY_ENTRIES
     ? [...outcomes, { refusal: "limit-exceeded" }]
     : outcomes;
 }

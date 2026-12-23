@@ -93,7 +93,7 @@ jobs:
       - name: Build UI (static export)
         run: npm run build --workspace @oscharko-dev/keiko-ui
       - name: Install Playwright browser
-        run: ./node_modules/.bin/playwright install --with-deps chromium
+        run: node scripts/install-playwright.mjs chromium
       - name: Run every smoke journey three times
         env:
           PLAYWRIGHT_JSON_OUTPUT_NAME: ${{ runner.temp }}/smoke-stability.json

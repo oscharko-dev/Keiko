@@ -37,6 +37,20 @@ interface VersionRollback {
 // `coding_runtime_snapshots` (no column added), so there is nothing to structurally undo at fixture
 // granularity.
 const ROLLBACKS: readonly VersionRollback[] = [
+  { version: 113, sql: "DROP TABLE task_workspace_slot_place;" },
+  {
+    version: 112,
+    sql: `DROP TRIGGER coding_windows_pending_recovery;
+          DROP TABLE coding_windows_runtime_recovery;
+          DROP TABLE coding_patch_cleanup_intents;
+          ALTER TABLE coding_runtime_snapshots DROP COLUMN rollback_incomplete;
+          ALTER TABLE coding_patch_cleanup RENAME COLUMN cleanup_id TO token;`,
+  },
+  { version: 111, sql: "DROP TABLE coding_patch_cleanup;" },
+  {
+    version: 109,
+    sql: "ALTER TABLE coding_runtime_snapshots DROP COLUMN windows_process_tracking;",
+  },
   {
     version: 108,
     sql: "ALTER TABLE coding_runtime_snapshots DROP COLUMN process_guard_unavailable;",

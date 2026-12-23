@@ -133,7 +133,7 @@ jobs:
     name: Qualify staged Coding Workbench on customer shape
     needs: authorize
     if: ${{ !cancelled() && needs.authorize.result == 'success' && needs.authorize.outputs.customer-shape != 'proven' && startsWith(github.ref, 'refs/tags/v') }}
-    runs-on: macos-15
+    runs-on: macos-26
     permissions:
       contents: read
     timeout-minutes: 45

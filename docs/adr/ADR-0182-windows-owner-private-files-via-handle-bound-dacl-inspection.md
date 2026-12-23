@@ -204,7 +204,9 @@ of both bounds ends the program from outside (D8).
 The verdict stays fail closed in every case. The two failures are told apart: the local-volume
 refusal carries the phase `host-start` and no longer says the volume is not local. A program that was
 slow, timed out or never ran is one `security.windows-program.run` line with its duration, the language
-mode and, if it never ran, the reason: Windows' own error code, `host-ended` or `constrained-language`.
+mode and, if it never ran, the reason: Windows' own error code, `host-ended`, with the exit code where there was one,
+`constrained-language` or, where nothing was started, what an earlier host left open: `refused-earlier`
+or `not-answered-yet` (D7). A watched host that answers after all writes `answered-late`.
 The process query also records there that it ran and got no answer (`query-unanswered`). A quick program
 that answered writes none; the check that asked judges its answer and records a refusal.
 
@@ -225,9 +227,29 @@ application control that refuses Windows PowerShell altogether.
   `security.windows-local-volume.refused` carries the verdict beside the phase. Refusals are
   `WindowsLocalVolumeError`, except in the resolve phase: the resolver's own error classes keep
   their identity, because the launcher matches them, and read as `unverifiable`.
+- The Workbench may go on without its optional Windows helper when one of the questions about the
+  helper's private copy was never asked: no PowerShell host started for it identified itself with Keiko's
+  marker. Application control may refuse the host, end it silently or run a message program in its place,
+  and an exit code or foreign output says nothing. The copy is then not used, so the open question is
+  never a proof. A question whose program broke off after a marker, also after its first host had answered
+  (D8), is a failed check, and a machine that had no memory or handles left stops the work.
+- What one start teaches about the next is kept per PowerShell file for the life of the Keiko process and
+  shared by the bounded programs of this ADR and the process table of the plain Windows run (ADR-0043
+  D21). The browser opener and the file dialog run only when a person asks for them and are not part of it.
+  - A host that has answered once is asked every time, whatever a single run does.
+  - A host that ended without a marker, or wrote something else, is not started again: each start would
+    show another message window. Every later question fails at once, unanswered. The first
+    read of an opened Workbench allows one more start, and so does another file at the same path.
+  - Slowness is no refusal. A check whose host was silent until the limit has no result and is ended.
+    Keiko then starts one program that only identifies itself and leaves it running, with nothing but its
+    bounded output attached. Until it says something, questions fail at once and no further one is
+    started. Its late answer counts from the next question on; its end without one is the case above.
+  - A host that Windows did not create, a broken pipe and a want of memory or handles decide that one
+    question and are not kept.
 - The update detection answers with its own closed reason for each verdict
   (`portable-volume-not-local`, `portable-volume-unverified`); `portable-registration-invalid`
-  keeps its real meaning. An unverifiable answer is never final: the next read asks again.
+  keeps its real meaning. An unverifiable answer is never final: the next read asks again under the
+  rule above.
 - The portable coding runtime discovery reports the same two facts through the Workbench's
   existing unavailable reason (`install-volume-not-local`, `install-volume-unverified`) instead of
   finding nothing, and such an install no longer falls through to the checkout and npm lanes.
@@ -238,7 +260,7 @@ application control that refuses Windows PowerShell altogether.
   update pre-report (the preflight service and its route), which answers whether an update is
   available and how it could be installed. Each check is one synchronous Windows PowerShell run,
   and that report is read repeatedly.
-- What is never remembered: a refusal of either verdict; and nothing is remembered for a caller
+- What is never remembered: a refusal of either verdict about a folder; and nothing is remembered for a caller
   that ACTS on the verdict. The launcher's root policy at setup and launch, the update session's
   detector (on start, status and candidate rejection), the start-time detection of the UI command
   and the discovery that starts the portable coding runtime call `assertWindowsLocalVolume`, which
@@ -258,7 +280,7 @@ operators and Windows' own programs stay allowed.
 host that allows the language runs the program of D1 and D6 unchanged. Any other host prints one fixed
 marker and ends, and Keiko runs the constrained program for the same question instead, where there is
 one: for ownership, for the local volume and for the process identity. It remembers that until the process ends, so
-only the first synchronous and the first asynchronous question cost two programs. The browser opener is
+only the first question costs two programs. The browser opener is
 one program for both modes (ADR-0141).
 
 A constrained program uses only cmdlets and language elements, and names every cmdlet outside

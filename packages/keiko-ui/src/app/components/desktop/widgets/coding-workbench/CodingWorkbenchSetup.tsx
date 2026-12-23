@@ -322,6 +322,8 @@ async function executeFolderBind(input: BindInput): Promise<SetupStatus> {
         root: input.root,
         requestedBy: STUDIO_OPERATOR,
         workbenchSlot: input.workbenchSlot,
+        // The person pressed the button that works in this folder.
+        placeChosen: true,
       },
       {
         isCurrent: input.isCurrent,

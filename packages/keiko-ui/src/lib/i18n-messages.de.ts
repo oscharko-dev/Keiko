@@ -36,8 +36,8 @@ export const DE_MESSAGES = {
   "rail.primaryNavigation": "Primäre Arbeitsbereichsnavigation",
   "rail.newChat": "Neuer Chat",
   "rail.files": "Dateien",
-  "rail.codingHistory": "Coding History",
-  "window.type.codingHistory.title": "Coding History",
+  "rail.codingHistory": "Coding-Verlauf",
+  "window.type.codingHistory.title": "Coding-Verlauf",
   "window.type.codingHistory.desc": "Coding-Aufgaben fortsetzen",
   "rail.chatHistory": "Chatverlauf",
   "rail.memoria": "MemoriaViva",
@@ -416,6 +416,8 @@ export const DE_MESSAGES = {
 
   "updates.actionStatus.notNeeded": "Nicht erforderlich",
   "select.placeholder": "Option auswählen",
+  "select.optionCount.one": "1 Option",
+  "select.optionCount.other": "{count} Optionen",
   "workspace.empty.newChat": "Neuen Chat beginnen",
   "workspace.notice.dismiss": "Arbeitsbereichshinweis schließen",
   "workspace.windowLimitReached":

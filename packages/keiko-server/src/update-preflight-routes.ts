@@ -21,7 +21,7 @@ import {
   type RegistryOutcome,
 } from "./update-preflight-registry.js";
 import { readBundledCatalogFromDisk, validateBundledCatalog } from "./update-preflight-catalog.js";
-import { impactFromCatalog } from "./update-preflight-impact.js";
+import { blocker, impactFromCatalog } from "./update-preflight-impact.js";
 import {
   currentVersionReport,
   degradedRegistryReport,
@@ -61,16 +61,16 @@ async function updateAvailableReport(
   const catalog =
     validateBundledCatalog(options.bundledCatalog) ?? readBundledCatalogFromDisk(deps.diagnostics);
   const impactResolution = impactFromCatalog(catalog, currentVersion, targetVersion);
+  const blockers = [...impactResolution.blockers];
+  if (registry.manualUpdateReason !== undefined) {
+    blockers.push(blocker("one-click-ineligible", registry.manualUpdateReason, "normal", true));
+  }
   const github = await fetchGitHubRelease(deps, targetVersion, correlationId);
   const fallbackRelease = fallbackReleaseFromImpact(targetVersion, impactResolution.impact);
-  return updateAvailableReportFromOutcomes(
-    base,
-    targetVersion,
-    registry,
-    github,
-    fallbackRelease,
-    impactResolution,
-  );
+  return updateAvailableReportFromOutcomes(base, targetVersion, registry, github, fallbackRelease, {
+    ...impactResolution,
+    blockers,
+  });
 }
 
 function processEnvFrom(deps: UiHandlerDeps): NodeJS.ProcessEnv {

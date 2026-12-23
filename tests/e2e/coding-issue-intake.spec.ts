@@ -14,6 +14,7 @@ import { encodeCodingAppSessionPairingFragment } from "@oscharko-dev/keiko-contr
 import { mintLauncherPairingAttestation } from "@oscharko-dev/keiko-server";
 import { evidenceArtifactPath, evidenceScreenshotPath } from "./support/evidence.js";
 import { formatViolations, runAxe, seriousOrCritical } from "./support/axe.js";
+import { settleAnimations } from "./support/settle-animations.js";
 import { assertWorkbenchTrustLayout } from "./support/coding-issue-commit-evidence.js";
 import { selectCodingIssueMode } from "./support/coding-issue-browser.js";
 import { pairBrowserPage } from "./support/browser-pairing.js";
@@ -487,11 +488,7 @@ async function captureIssueAlertModes(page: Page): Promise<void> {
   for (const mode of MODES) {
     await applyMode(page, mode);
     await alert.scrollIntoViewIfNeeded();
-    await workbench(page).evaluate(async (element) => {
-      await Promise.allSettled(
-        element.getAnimations({ subtree: true }).map((animation) => animation.finished),
-      );
-    });
+    await settleAnimations(workbench(page));
     const violations = await runAxe(page, SURFACE);
     expect(seriousOrCritical(violations), formatViolations(violations)).toEqual([]);
     const overflow = await workbench(page).evaluate(

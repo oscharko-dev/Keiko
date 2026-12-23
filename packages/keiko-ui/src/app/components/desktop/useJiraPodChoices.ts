@@ -75,6 +75,7 @@ function useReadJiraCatalog(
 export function usePodChoices(
   list: typeof listAtlassianConnectors,
   initiallyBound: boolean,
+  enabled = true,
 ): JiraCatalog & {
   readonly reload: () => void;
   readonly admitPick: (podId: string | null) => boolean;
@@ -96,7 +97,7 @@ export function usePodChoices(
     publish({ ...current, loading: true, failed: false, generation: current.generation + 1 });
   };
   const { generation, pods, loading, failed } = snapshot;
-  useReadJiraCatalog(generation, list, latest, publish);
+  useReadJiraCatalog(enabled ? generation : 0, list, latest, publish);
   useConnectorRefresh(reload);
   return {
     pods,

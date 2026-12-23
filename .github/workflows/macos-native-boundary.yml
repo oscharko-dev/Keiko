@@ -37,7 +37,7 @@ permissions: {}
 jobs:
   native-boundary:
     name: macOS native boundary from the model's shell
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 45
     permissions:
       contents: read

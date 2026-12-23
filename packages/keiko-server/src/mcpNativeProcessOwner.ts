@@ -287,7 +287,15 @@ export function discoverMcpNativeOwnerArtifact(
   diagnostics: ServerDiagnosticSink | undefined,
   activityLog?: ServerLogSink,
 ): NativeOwnerArtifact | undefined {
-  const runtime = discoverActivatedRuntime({ env, platform: "win32", diagnostics, activityLog });
+  // The text reader is optional. Only a pinned Windows owner can serve MCP.
+  const runtime = discoverActivatedRuntime({
+    env,
+    platform: "win32",
+    diagnostics,
+    activityLog,
+    workbench: true,
+    requireWindowsSupervisor: true,
+  });
   if (
     runtime?.target !== "windows-x64" ||
     runtime.nativeHelperPath === undefined ||

@@ -106,6 +106,8 @@ describe("V81 supervisor-refusal causes", () => {
         fresh_session_reason: null,
         fresh_history_dispatched: 0,
         process_guard_unavailable: 0,
+        windows_process_tracking: 0,
+        rollback_incomplete: 0,
       })),
     );
     expect(db.prepare("SELECT COUNT(*) AS n FROM chat_tool_mutations").get()).toEqual({ n: 1 });
@@ -215,6 +217,8 @@ describe("V84 Windows session and path causes (#4495)", () => {
         fresh_session_reason: null,
         fresh_history_dispatched: 0,
         process_guard_unavailable: 0,
+        windows_process_tracking: 0,
+        rollback_incomplete: 0,
       })),
     );
     for (const cause of [...WINDOWS_CAUSES, ...CAUSES, "output-limit-reached"]) settle(db, cause);
@@ -261,6 +265,8 @@ describe("V84 Windows session and path causes (#4495)", () => {
         "fresh_session_reason",
         "fresh_history_dispatched",
         "process_guard_unavailable",
+        "windows_process_tracking",
+        "rollback_incomplete",
       ].sort(),
       indexes: before.indexes,
     });
@@ -337,6 +343,8 @@ describe("V96 run workspace binding (#4682)", () => {
         fresh_session_reason: null,
         fresh_history_dispatched: 0,
         process_guard_unavailable: 0,
+        windows_process_tracking: 0,
+        rollback_incomplete: 0,
       },
       {
         ...before[1],
@@ -347,6 +355,8 @@ describe("V96 run workspace binding (#4682)", () => {
         fresh_session_reason: null,
         fresh_history_dispatched: 0,
         process_guard_unavailable: 0,
+        windows_process_tracking: 0,
+        rollback_incomplete: 0,
       },
     ]);
     expect(selections()).toEqual(beforeSelections);
@@ -422,6 +432,8 @@ describe("V97 native resource run causes (#4682)", () => {
         fresh_session_reason: null,
         fresh_history_dispatched: 0,
         process_guard_unavailable: 0,
+        windows_process_tracking: 0,
+        rollback_incomplete: 0,
       })),
     });
     expect(db.prepare("PRAGMA foreign_keys").get()).toEqual({ foreign_keys: 1 });
@@ -488,6 +500,8 @@ describe("the persisted Wake fence reason", () => {
       ...priorRun?.[0],
       fresh_history_dispatched: 0,
       process_guard_unavailable: 0,
+      windows_process_tracking: 0,
+      rollback_incomplete: 0,
     });
     expect(db.prepare(indexes).all()).toEqual(priorIndexes);
     expect(db.prepare(receipts).all()).toEqual(priorReceipts);
@@ -519,7 +533,12 @@ describe("V106 denied path lookup (#4774)", () => {
       db
         .prepare("PRAGMA table_info(coding_runtime_snapshots)")
         .all()
-        .filter((column) => column.name !== "process_guard_unavailable"),
+        .filter(
+          (column) =>
+            column.name !== "process_guard_unavailable" &&
+            column.name !== "windows_process_tracking" &&
+            column.name !== "rollback_incomplete",
+        ),
       db
         .prepare(
           "SELECT name, sql FROM sqlite_master WHERE type = 'index' AND tbl_name = 'coding_runtime_snapshots' ORDER BY name",
@@ -534,7 +553,12 @@ describe("V106 denied path lookup (#4774)", () => {
     runMigrations(db);
 
     expect({ row: row(), shape: shape() }).toEqual({
-      row: { ...before.row, process_guard_unavailable: 0 },
+      row: {
+        ...before.row,
+        process_guard_unavailable: 0,
+        windows_process_tracking: 0,
+        rollback_incomplete: 0,
+      },
       shape: before.shape,
     });
     settle(db, "runtime-path-lookup-denied");
@@ -544,6 +568,22 @@ describe("V106 denied path lookup (#4774)", () => {
     expect(db.prepare("SELECT COUNT(*) AS n FROM chat_tool_mutations").get()).toEqual({ n: 1 });
     expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
   });
+});
+
+it("preserves macOS receipts and requires a missing guard for Windows tracking at v109", () => {
+  const db = databaseAtVersion(108);
+  db.exec("UPDATE coding_runtime_snapshots SET process_guard_unavailable = 1");
+  runMigrations(db);
+  const marker = db.prepare("SELECT windows_process_tracking FROM coding_runtime_snapshots");
+  expect(marker.get()).toEqual({ windows_process_tracking: 0 });
+  db.exec("UPDATE coding_runtime_snapshots SET windows_process_tracking = 1");
+  expect(marker.get()).toEqual({ windows_process_tracking: 1 });
+  expect(() => {
+    db.exec("UPDATE coding_runtime_snapshots SET process_guard_unavailable = 0");
+  }).toThrow(/CHECK constraint/u);
+  expect(() => {
+    db.exec("UPDATE coding_runtime_snapshots SET windows_process_tracking = 2");
+  }).toThrow(/CHECK constraint/u);
 });
 
 describe("V108 process protection status", () => {
@@ -561,6 +601,134 @@ describe("V108 process protection status", () => {
   });
 });
 
+it("opens the V112 Workbench preview without losing pending cleanup or old snapshots", () => {
+  const db = databaseAtVersion(111);
+  db.exec(`ALTER TABLE coding_patch_cleanup RENAME COLUMN token TO cleanup_id;
+    INSERT INTO coding_patch_cleanup (cleanup_id, scope, identity_digest, content_digest)
+      VALUES (printf('%036d',1), printf('%064d',2), printf('%064d',3), printf('%064d',4));
+    PRAGMA user_version=112;`);
+  const query = "SELECT * FROM coding_patch_cleanup";
+  const before = db.prepare(query).get();
+  runMigrations(db);
+  runMigrations(db);
+  expect(db.prepare(query).get()).toEqual(before);
+  expect(db.prepare("SELECT * FROM coding_patch_cleanup_intents").all()).toEqual([]);
+  expect(db.prepare("SELECT * FROM coding_windows_runtime_recovery").all()).toEqual([]);
+  expect(db.prepare("SELECT rollback_incomplete FROM coding_runtime_snapshots").get()).toEqual({
+    rollback_incomplete: 0,
+  });
+  expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
+});
+
+it("upgrades the later 112 preview with a private cleanup locator without replacing receipts", () => {
+  const db = databaseAtVersion(112);
+  db.exec("DROP TABLE IF EXISTS coding_patch_cleanup_intents");
+  const receipt = ["1".repeat(36), "2".repeat(64), "3".repeat(64), "4".repeat(64)];
+  db.prepare(
+    "INSERT INTO coding_patch_cleanup(cleanup_id,scope,identity_digest,content_digest) VALUES(?,?,?,?)",
+  ).run(...receipt);
+  runMigrations(db);
+  runMigrations(db);
+  expect(db.prepare("SELECT * FROM coding_patch_cleanup_intents").all()).toEqual([]);
+  expect(db.prepare("SELECT cleanup_id FROM coding_patch_cleanup").all()).toEqual([
+    { cleanup_id: receipt[0] },
+  ]);
+});
+
+it("adds private Windows recovery storage at V112 without inferring a legacy root", () => {
+  const db = databaseAtVersion(111);
+  expect(MIGRATIONS.find((entry) => entry.version === 112)?.sql).toContain(
+    "CREATE TABLE coding_windows_runtime_recovery",
+  );
+  db.exec(`UPDATE coding_runtime_snapshots SET process_guard_unavailable = 1,
+    windows_process_tracking = 1`);
+  const query = "SELECT * FROM coding_runtime_snapshots";
+  const before = db.prepare(query).get();
+  runMigrations(db);
+  runMigrations(db);
+  expect(db.prepare(query).get()).toEqual({ ...before, rollback_incomplete: 0 });
+  for (const invalid of [null, 2, -1]) {
+    expect(() =>
+      db.prepare("UPDATE coding_runtime_snapshots SET rollback_incomplete = ?").run(invalid),
+    ).toThrow(/constraint/u);
+  }
+  const rows = db.prepare("SELECT * FROM coding_windows_runtime_recovery");
+  expect(rows.all()).toEqual([]);
+  const add = db.prepare(
+    "INSERT INTO coding_windows_runtime_recovery (run_id, pid, created_at, boot_time, cleanup) VALUES ('run-1', ?, ?, ?, ?)",
+  );
+  expect(() => add.run(0, null, null, null)).toThrow(/CHECK constraint/u);
+  expect(() => add.run(31, null, "34", null)).toThrow(/CHECK constraint/u);
+  expect(() => add.run(31, "02", "1", null)).toThrow(/CHECK constraint/u);
+  expect(() => add.run(31, "2", "3", null)).toThrow(/CHECK constraint/u);
+  expect(() => add.run(31, "2", "1", "unknown")).toThrow(/CHECK constraint/u);
+  add.run(31, "2", "1", null);
+  db.exec("DELETE FROM coding_runtime_snapshots");
+  expect(rows.all()).toEqual([]);
+  expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
+});
+
+describe("V110 session read failures", () => {
+  it("preserves the V109 snapshot, process guard, indexes and receipt while widening only the failure codes", () => {
+    const db = databaseAtVersion(109);
+    settle(db, "runtime-path-lookup-denied");
+    db.exec(`UPDATE coding_runtime_snapshots SET process_guard_unavailable = 1, windows_process_tracking = 1,
+      workbench_slot = 15, workspace_id = 'workspace-1', start_selection = '{}',
+      allowed_mode = 'supervised-coding', admitted_identities = '[]',
+      fresh_session_reason = 'wake-predecessor-fenced', fresh_history_dispatched = 1,
+      terminal_at = 'updated' WHERE run_id = 'run-1'`);
+    type Rows = Record<string, SQLOutputValue>[];
+    const preserved = (): { rows: Rows; columns: Rows; indexes: Rows; receipts: Rows } => ({
+      rows: db.prepare("SELECT * FROM coding_runtime_snapshots ORDER BY run_id").all(),
+      columns: db.prepare("PRAGMA table_info(coding_runtime_snapshots)").all(),
+      indexes: db
+        .prepare(
+          "SELECT name, sql FROM sqlite_schema WHERE tbl_name = 'coding_runtime_snapshots' AND type = 'index' ORDER BY name",
+        )
+        .all(),
+      receipts: db.prepare("SELECT * FROM chat_tool_mutations WHERE coding_run_id = 'run-1'").all(),
+    });
+    const before = preserved();
+    const causes = [
+      "session-read-unavailable",
+      "session-read-timeout",
+      "session-read-incomplete",
+      "session-read-invalid",
+      "session-read-oversized",
+    ];
+    for (const cause of causes) {
+      expect(() => {
+        settle(db, cause);
+      }).toThrow(/CHECK constraint failed/u);
+    }
+
+    runMigrations(db);
+    runMigrations(db);
+
+    const after = preserved();
+    expect(after).toEqual({
+      ...before,
+      rows: before.rows.map((row) => ({ ...row, rollback_incomplete: 0 })),
+      columns: [
+        ...before.columns,
+        expect.objectContaining({ name: "rollback_incomplete", dflt_value: "0", notnull: 1 }),
+      ],
+    });
+    expect(db.prepare("PRAGMA foreign_keys").get()).toEqual({ foreign_keys: 1 });
+    expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
+    const failure = db.prepare(
+      "SELECT failure_code FROM coding_runtime_snapshots WHERE run_id = 'run-1'",
+    );
+    for (const cause of causes) {
+      settle(db, cause);
+      expect(failure.get()).toEqual({ failure_code: cause });
+    }
+    expect(() => {
+      settle(db, "session-read-failed");
+    }).toThrow(/CHECK constraint failed/u);
+  });
+});
+
 // Exclude the closed failure list and appended columns when comparing historical table rebuilds.
 const LATER_COLUMNS = [
   "verification_gap",
@@ -574,6 +742,8 @@ const LATER_COLUMNS = [
   "fresh_session_reason",
   "fresh_history_dispatched",
   "process_guard_unavailable",
+  "windows_process_tracking",
+  "rollback_incomplete",
 ];
 
 function tableDefinition(db: DatabaseSync): string {
@@ -583,6 +753,10 @@ function tableDefinition(db: DatabaseSync): string {
     )
     .get() as { sql: string };
   return row.sql
+    .replace(
+      /, rollback_incomplete INTEGER NOT NULL DEFAULT 0 CHECK \(rollback_incomplete IN \(0, 1\)\)/u,
+      "",
+    )
     .replace(/failure_code IN \([^)]*\)/u, "failure_code IN (…)")
     .replace(/"?coding_runtime_snapshots(?:_v\d+)?"?/u, "coding_runtime_snapshots")
     .replaceAll(/\s+/gu, " ")
@@ -621,7 +795,24 @@ function tableDefinition(db: DatabaseSync): string {
       "",
     )
     .replace(
+      /, windows_process_tracking INTEGER NOT NULL DEFAULT 0 CHECK \(windows_process_tracking = 0 OR \(windows_process_tracking = 1 AND process_guard_unavailable = 1\)\)/u,
+      "",
+    )
+    .replace(
       /, process_guard_unavailable INTEGER NOT NULL DEFAULT 0 CHECK \(process_guard_unavailable IN \(0, 1\)\)/u,
       "",
     );
 }
+
+it("preserves queued Workbench cleanup IDs when upgrading V111", () => {
+  const db = databaseAtVersion(111);
+  const cleanupId = "12345678-9123-4123-a123-000000000001";
+  const digest = "1".repeat(64);
+  db.prepare(
+    "INSERT INTO coding_patch_cleanup (token,scope,identity_digest,content_digest) VALUES (?,?,?,?)",
+  ).run(cleanupId, digest, digest, digest);
+  runMigrations(db);
+  expect(db.prepare("SELECT cleanup_id FROM coding_patch_cleanup").all()).toEqual([
+    { cleanup_id: cleanupId },
+  ]);
+});

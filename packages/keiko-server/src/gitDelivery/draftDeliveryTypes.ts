@@ -156,8 +156,8 @@ export interface PreparedDraftDelivery extends DraftDeliveryProposal {
 }
 
 export interface DraftDeliveryService {
-  proposePush(): Promise<CodingRuntimeDeliveryResult>;
-  proposePullRequest(title: string): Promise<CodingRuntimeDeliveryResult>;
+  proposePush(signal?: AbortSignal): Promise<CodingRuntimeDeliveryResult>;
+  proposePullRequest(title: string, signal?: AbortSignal): Promise<CodingRuntimeDeliveryResult>;
   reconcile(): Promise<CodingRuntimeDeliveryResult>;
   review(proposalId: string): DraftDeliveryProposal | undefined;
   issueApproval(proposalId: string): GitDeliveryIssuedApproval | undefined;

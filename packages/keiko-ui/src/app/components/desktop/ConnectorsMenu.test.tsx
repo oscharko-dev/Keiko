@@ -1322,16 +1322,28 @@ describe("ConnectorsMenu catalog states (#4698 review)", () => {
     },
   );
 
+  it("shows only the Knowledge Pod picker when the mapped runtime offers it", async () => {
+    const user = userEvent.setup();
+    const onToggle = vi.fn();
+    render(
+      <ConnectorsMenu
+        {...props({ knowledgeOnly: true, knowledge: knowledgeMenu({ onToggle }) })}
+      />,
+    );
+    const panel = await openMenu(user);
+    expect(within(panel).queryByRole("region", { name: "Jira Pods" })).toBeNull();
+    expect(within(panel).queryByRole("region", { name: "GitHub Pods" })).toBeNull();
+    const section = within(panel).getByRole("region", { name: "Knowledge Pods" });
+    await user.click(within(section).getByRole("switch", { name: /Product specs/ }));
+    expect(onToggle).toHaveBeenCalledExactlyOnceWith("capsule:specs", true);
+  });
+
   // #4698 review: a runtime without Pod tools shows one line in place of every Pod list.
   it("says why no Pod is offered on a runtime that cannot serve Pods", async () => {
     const user = userEvent.setup();
     render(<ConnectorsMenu {...props({ podsUnsupported: true, pods: [] })} />);
     const panel = await openMenu(user);
-    expect(
-      within(panel).getByText(
-        "Pods need OpenCode's own tools, which this coding runtime does not run.",
-      ),
-    ).toBeInTheDocument();
+    expect(within(panel).getByText("This coding runtime does not offer Pods.")).toBeInTheDocument();
     expect(within(panel).getByRole("region", { name: "Pods" })).toBeInTheDocument();
     expect(within(panel).queryByRole("region", { name: "Jira Pods" })).toBeNull();
     expect(within(panel).queryByRole("region", { name: "Knowledge Pods" })).toBeNull();

@@ -31,6 +31,7 @@ function filesWindow(): AppWindow {
 
 function mutationProbe(initial: AppWindow): {
   readonly api: WorkspaceApi;
+  readonly updateCfgIf: NonNullable<WorkspaceApi["updateCfgIf"]>;
   readonly current: () => AppWindow;
 } {
   let windows: AppWindow[] | null = [initial];
@@ -45,6 +46,7 @@ function mutationProbe(initial: AppWindow): {
   });
   return {
     api: workspaceApiFixture({ update: mutations.update }),
+    updateCfgIf: mutations.updateCfgIf,
     current: (): AppWindow => {
       const current = windows?.[0];
       if (current === undefined) throw new Error("The Files window must remain present.");
@@ -67,6 +69,26 @@ function frame(win: AppWindow, api: WorkspaceApi): ReactNode {
 }
 
 describe("WindowFrame config callback atomicity", () => {
+  // The Git window hands a folder to the Workbench that asked for it. Replacing its configuration
+  // dropped its slot, its held draft and the worktrees it has to ask about (#4931).
+  it("merges into another window's configuration", async () => {
+    const initial = filesWindow();
+    const probe = mutationProbe(initial);
+    registerWindowRender("files", (_cfg, ctx) => (
+      <button
+        type="button"
+        onClick={() => {
+          ctx.updateWindowCfg(initial.id, { root: DISTINCT });
+        }}
+      >
+        Hand over
+      </button>
+    ));
+    render(frame(initial, { ...probe.api, updateCfgIf: probe.updateCfgIf }));
+    await userEvent.click(screen.getByRole("button", { name: "Hand over" }));
+    expect(probe.current().cfg).toEqual({ ...initial.cfg, root: DISTINCT });
+  });
+
   it("preserves a new root when resolved-directory metadata arrives before another render", async () => {
     const initial = filesWindow();
     const probe = mutationProbe(initial);

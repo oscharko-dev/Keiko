@@ -13,6 +13,7 @@ import {
   createInitialCodingWorkbenchRuntimeState,
   NO_CODING_WORKBENCH_PROMPT_INPUTS,
   offeredCodingWorkbenchAgents,
+  offeredCodingWorkbenchPodTools,
   offeredCodingWorkbenchMcpSelection,
   offeredCodingWorkbenchPromptInputs,
   type CodingWorkbenchPairingState,
@@ -125,6 +126,31 @@ function readyState(
   return codingWorkbenchRuntimeReducer(state, { kind: "pairing-set", pairing });
 }
 
+it("offers Knowledge alone on the managed gateway until the capability goes away", () => {
+  const state = codingWorkbenchRuntimeReducer(createInitialCodingWorkbenchRuntimeState(), {
+    kind: "runtime-set",
+    readiness: {
+      ...readiness(),
+      toolProfile: "mapped",
+      podTools: false,
+      knowledgePodTools: true,
+      configuredMcpSelection: "explicit",
+    },
+  });
+  expect(offeredCodingWorkbenchPodTools(state)).toBe("knowledge");
+  expect(
+    offeredCodingWorkbenchPodTools({ ...state, runtimePreference: "codex-subscription" }),
+  ).toBe(false);
+  expect(
+    offeredCodingWorkbenchPodTools(
+      codingWorkbenchRuntimeReducer(state, {
+        kind: "runtime-set",
+        readiness: readiness(),
+      }),
+    ),
+  ).toBe(false);
+});
+
 describe("configured MCP readiness", () => {
   it.each(["implicit", "explicit", "unavailable"] as const)(
     "offers the qualified backend's %s configured MCP selection",
@@ -204,6 +230,38 @@ describe("Coding Workbench live state", () => {
     expect(codingWorkbenchRuntimeReducer(waiting, { ...read, snapshot: peer }).run.value).toEqual(
       predecessor,
     );
+  });
+
+  // #4630: a read bound to a Retry only carries the wait, but it still ends the "loading" it began.
+  // Left loading, a Retry that failed afterwards held Start off until the page was left.
+  it("ends the loading of a run read that was bound to a Retry", () => {
+    const failedRun = snapshot({ runId: "run-a", state: "failed", pendingPermission: undefined });
+    const read = codingWorkbenchRuntimeReducer(readyState(false), {
+      kind: "run-set",
+      snapshot: failedRun,
+    });
+    const pending = codingWorkbenchRuntimeReducer(read, {
+      kind: "mutation-start",
+      mutation: "retry",
+      requestId: "retry-1",
+    });
+    const loading = codingWorkbenchRuntimeReducer(pending, {
+      kind: "resource-loading",
+      resource: "run",
+    });
+    expect(loading.run.status).toBe("loading");
+    const settled = codingWorkbenchRuntimeReducer(loading, {
+      kind: "run-set",
+      admissionRequestId: "retry-1",
+      snapshot: snapshot({ runId: "run-peer", state: "running", pendingPermission: undefined }),
+    });
+    expect(settled.run).toEqual({ status: "ready", value: loading.run.value, error: null });
+    const refused = codingWorkbenchRuntimeReducer(settled, {
+      kind: "mutation-failed",
+      requestId: "retry-1",
+      error: { code: "CODING_RUNTIME_FAILED", message: "refused", retryable: false },
+    });
+    expect(refused.run.status).toBe("ready");
   });
 
   it("keeps Start disabled until workspace and a startable run snapshot are both ready", () => {
@@ -487,6 +545,42 @@ describe("Coding Workbench live state", () => {
     expect(acknowledged.canStart).toBe(true);
   });
 
+  it.each(["error", "unavailable"] as const)(
+    "withholds Retry while the acknowledged run is loading and after a read %s",
+    (status) => {
+      const recovery = snapshot({
+        state: "recovery-required",
+        recoveryAcknowledged: true,
+        pendingPermission: undefined,
+      });
+      const acknowledged = codingWorkbenchRuntimeReducer(readyState(), {
+        kind: "run-set",
+        snapshot: recovery,
+      });
+      expect(acknowledged.canRetry).toBe(true);
+      const loading = codingWorkbenchRuntimeReducer(acknowledged, {
+        kind: "resource-loading",
+        resource: "run",
+      });
+      const failed = codingWorkbenchRuntimeReducer(loading, {
+        kind: "resource-failed",
+        resource: "run",
+        status,
+        error: { code: "NETWORK_ERROR", message: "run unavailable", retryable: true },
+      });
+      for (const stale of [loading, failed]) {
+        expect(stale.run.value).toEqual(recovery);
+        expect(stale.canStart).toBe(false);
+        expect(stale.canRetry).toBe(false);
+      }
+      const restored = codingWorkbenchRuntimeReducer(failed, {
+        kind: "run-set",
+        snapshot: recovery,
+      });
+      expect(restored.canRetry).toBe(true);
+    },
+  );
+
   it("keeps independent resource errors scoped to their own recovery lane", () => {
     const state = codingWorkbenchRuntimeReducer(readyState(), {
       kind: "resource-failed",
@@ -594,13 +688,29 @@ describe("primary agent selection (#3897)", () => {
     ).toBe("build");
   });
 
-  // #3903 AC1: a custom primary agent is selectable only where the server offers plan.
+  it("keeps mapped Plan selection separate from custom primary agents", () => {
+    const state = codingWorkbenchRuntimeReducer(readyState(), {
+      kind: "runtime-set",
+      readiness: { ...readiness(["build", "plan"]), toolProfile: "mapped" },
+    });
+    expect(codingWorkbenchRuntimeReducer(state, { kind: "select-agent", agent: "reviewer" })).toBe(
+      state,
+    );
+    expect(
+      codingWorkbenchRuntimeReducer(state, { kind: "select-agent", agent: "plan" }).agent,
+    ).toBe("plan");
+  });
+
+  // #3903 AC1: custom primary agents require the native profile.
   it("selects a custom primary agent only where the server runs OpenCode's own agents", () => {
     const initial = createInitialCodingWorkbenchRuntimeState();
     expect(
       codingWorkbenchRuntimeReducer(initial, { kind: "select-agent", agent: "reviewer" }),
     ).toBe(initial);
-    const offered = offering(readyState());
+    const offered = codingWorkbenchRuntimeReducer(readyState(), {
+      kind: "runtime-set",
+      readiness: { ...readiness(["build", "plan"]), toolProfile: "native" },
+    });
     const custom = codingWorkbenchRuntimeReducer(offered, {
       kind: "select-agent",
       agent: "reviewer",
@@ -1135,6 +1245,38 @@ describe("a refused action belongs to the attempt that produced it (U-42, U-46)"
       kind: "refusal-dismissed",
     });
     expect(left.mutation).toMatchObject({ status: "idle", error: null });
+  });
+
+  it("clears a refused Retry on confirmed recovery when leaving the task", () => {
+    const run = snapshot({
+      runId: "run-1",
+      state: "recovery-required",
+      recoveryAcknowledged: true,
+      pendingPermission: undefined,
+    });
+    const recovered = codingWorkbenchRuntimeReducer(readyState(), {
+      kind: "run-set",
+      snapshot: run,
+    });
+    const pending = codingWorkbenchRuntimeReducer(recovered, {
+      kind: "mutation-start",
+      mutation: "retry",
+      requestId: "request-2",
+    });
+    const failed = codingWorkbenchRuntimeReducer(pending, {
+      kind: "mutation-failed",
+      error: {
+        code: "CODING_RUNTIME_ACTIVE_RUN_CONFLICT",
+        slotHold: "checkout-switching",
+        message: "redacted",
+        retryable: true,
+      },
+    });
+    const refreshed = codingWorkbenchRuntimeReducer(failed, { kind: "run-set", snapshot: run });
+    expect(refreshed.mutation.error?.slotHold).toBe("checkout-switching");
+    expect(
+      codingWorkbenchRuntimeReducer(refreshed, { kind: "refusal-dismissed" }).mutation.error,
+    ).toBeNull();
   });
 
   it("keeps the failure of a run that is still live when a task is left", () => {

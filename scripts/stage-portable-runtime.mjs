@@ -74,6 +74,7 @@ import {
 } from "./lib/portable-step-node.mjs";
 import { withCyclonedxSerialNumber } from "./lib/cyclonedx-serial-number.mjs";
 import { sha256 } from "./lib/digest.mjs";
+import { MACOS_MINIMUM_VERSION_FLAG } from "./build-secure-workspace-read.mjs";
 import { NPM_PACK_STDIO_MAX_BUFFER } from "./package-surface-pack.mjs";
 import { resolveHostExecutable } from "./lib/host-executable.mjs";
 import { parseStableVersion } from "./lib/stable-version.mjs";
@@ -2207,18 +2208,25 @@ function macCompilerArch(target) {
   return target.nodeArchitecture === "arm64" ? "arm64" : "x86_64";
 }
 
-function compileMacLauncher(target, destination) {
-  run("cc", [
+export function macLauncherCompileArgs(target, destination) {
+  return [
     "-Os",
     "-Wall",
     "-Wextra",
+    // An API newer than the deployment target must stop the build, not fail on an older macOS.
+    "-Werror=unguarded-availability-new",
+    MACOS_MINIMUM_VERSION_FLAG,
     "-arch",
     macCompilerArch(target),
     `-D${nativeLauncherTargetDefine(target)}`,
     nativeLauncherSource(),
     "-o",
     destination,
-  ]);
+  ];
+}
+
+function compileMacLauncher(target, destination) {
+  run("cc", macLauncherCompileArgs(target, destination));
 }
 
 function compileLinuxLauncher(target, destination) {

@@ -1,3 +1,4 @@
+import { privateWorkspaceId } from "./runtimeIdentifiers.js";
 import { createHash } from "node:crypto";
 import type { BoundWorkspaceView, WorkspaceLifecycleService } from "../task-workspace/types.js";
 import type { CodingRuntimeSnapshot } from "./codingRuntimeSnapshotStore.js";
@@ -7,7 +8,7 @@ export function runtimeWorkspaceBindingFacts(
   workspace: BoundWorkspaceView,
 ): Pick<CodingRuntimeSnapshot, "workspaceId" | "bindingDigest" | "workspaceDigest"> {
   return {
-    workspaceId: workspace.instance.workspaceId,
+    workspaceId: privateWorkspaceId(workspace.instance.workspaceId),
     bindingDigest: digest(workspace.instance.workspaceId),
     workspaceDigest: digest(workspace.binding.activeRoot),
   };

@@ -91,6 +91,7 @@ export function CodingHistoryWindowHost({
       onOpen={(task) =>
         context.openWindow("coding", {
           repositoryPath: task.projectPath,
+          repositoryPinned: undefined,
           historySelection: task.id,
         })
       }

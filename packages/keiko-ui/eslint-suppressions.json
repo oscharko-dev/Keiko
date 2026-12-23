@@ -1661,7 +1661,7 @@
   },
   "src/lib/coding-workbench-live-state.ts": {
     "complexity": {
-      "count": 2
+      "count": 1
     }
   },
   "src/lib/coding-workbench-runtime-actions.ts": {

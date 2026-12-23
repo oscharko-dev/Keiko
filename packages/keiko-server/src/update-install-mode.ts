@@ -1,8 +1,9 @@
 import { existsSync, lstatSync, readFileSync, realpathSync } from "node:fs";
-import { dirname, join, resolve, win32 } from "node:path";
+import { dirname, join, posix, resolve, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { CommandRule } from "@oscharko-dev/keiko-tools";
 import type { SecurityLogSink } from "@oscharko-dev/keiko-security";
+import { isWindowsNpmShare } from "./repository-relay/packageSourceFiles.js";
 import { UNKNOWN_CORRELATION_ID } from "./correlation.js";
 import { processServerLogSinkFor } from "./process-log-sink.js";
 import type {
@@ -100,7 +101,9 @@ function parseJsonObject(text: string): Record<string, unknown> | undefined {
 }
 
 function pathApiFor(value: string): PathApi {
-  return value.includes("\\") || /^[a-z]:[\\/]/iu.test(value) ? win32 : nativePathApi;
+  return value.includes("\\") || /^[a-z]:[\\/]/iu.test(value) || isWindowsNpmShare(value)
+    ? win32
+    : nativePathApi;
 }
 
 function findPackageRoot(
@@ -162,6 +165,38 @@ function isGlobalPackageRoot(root: string | undefined): boolean {
     normalized.includes("/.yarn/global/node_modules/@oscharko-dev/keiko") ||
     normalized.includes("/yarn/data/global/node_modules/@oscharko-dev/keiko")
   );
+}
+
+// npm trims config values and expands environment references even in path settings. A prefix
+// it would reinterpret, or one nested inside another installation, is ineligible.
+function isStableNpmPrefix(prefix: string, separator: string): boolean {
+  return (
+    prefix.trim() === prefix &&
+    !prefix.includes("${") &&
+    !prefix.toLowerCase().split(separator).includes("node_modules")
+  );
+}
+
+function windowsNpmRoot(root: string): boolean {
+  return /^[a-z]:[\\/]/iu.test(root) || isWindowsNpmShare(root);
+}
+
+// npm's global layout is <prefix>/node_modules on Windows and <prefix>/lib/node_modules
+// elsewhere. The reviewed package must be exactly there.
+export function reviewedNpmPrefix(root: string | undefined): string | undefined {
+  if (root === undefined) return undefined;
+  const windows = windowsNpmRoot(root);
+  const paths = windows ? win32 : posix;
+  const directory = windows ? root.replaceAll("/", "\\") : root;
+  if (!paths.isAbsolute(directory)) return undefined;
+  const modules = windows ? "node_modules" : "lib/node_modules";
+  const prefix = paths.resolve(directory, windows ? "../../.." : "../../../..");
+  if (!isStableNpmPrefix(prefix, paths.sep)) return undefined;
+  const expected = paths.join(prefix, modules, PACKAGE_NAME);
+  const matches = windows
+    ? directory.toLowerCase() === expected.toLowerCase()
+    : directory === expected;
+  return matches ? prefix : undefined;
 }
 
 function packageManagerHintFromRoot(
@@ -306,6 +341,12 @@ function modeFromPackageManager(
 ): UpdateInstallMode | undefined {
   if (resolution === undefined) return undefined;
   if (resolution.status === "ok" && root !== undefined) {
+    if (resolution.packageManager === "npm" && reviewedNpmPrefix(root) === undefined) {
+      return unsupportedMode(
+        "unknown-path",
+        "the global npm installation cannot be located safely",
+      );
+    }
     return supportedMode(resolution.packageManager, root);
   }
   if (resolution.status === "transient") {

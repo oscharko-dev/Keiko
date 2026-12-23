@@ -70,9 +70,10 @@ const MEMBER_SCRIPT = [
 
 // The service keeps its PID, standard streams and process group; descriptor 3 is closed before it
 // starts. Job control gives the member its own process group, so a group signal to the service
-// never reaches it.
+// never reaches it. The member speaks ASCII. Let only Perl use the built-in C locale:
+// importing a host locale such as C.UTF-8 can abort it under Seatbelt before its announcement.
 const LAUNCH_SCRIPT =
-  'member="$1"; shift; set -m; /usr/bin/perl -e "$member" 0<&3 1>&3 2>/dev/null & set +m; exec 3<&- "$@"';
+  'member="$1"; shift; set -m; LC_ALL=C LC_CTYPE=C LANG=C /usr/bin/perl -e "$member" 0<&3 1>&3 2>/dev/null & set +m; exec 3<&- "$@"';
 
 export const SANDBOX_MEMBER_SHELL = "/bin/sh";
 export const SANDBOX_MEMBER_FD = 3;

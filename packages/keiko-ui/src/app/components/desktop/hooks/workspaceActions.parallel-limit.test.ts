@@ -147,7 +147,13 @@ describe("parallel Coding Workbenches", () => {
     const h = harness(workbenches([0, 2]));
     expect(h.mutations.add("coding", another)).toBe("coding-slot-1");
     const opened = h.wins().find((w) => w.id === "coding-slot-1");
-    expect(opened?.cfg).toEqual({ workbenchSlot: 1 });
+    // Only a window created here may say that its record of where it worked is complete (#4931).
+    expect(opened?.cfg).toEqual({
+      workbenchSlot: 1,
+      workPlacesRecorded: true,
+      openWorkRoots: [],
+      followedWorktreeRoots: [],
+    });
     expect(lowestFreeWorkbenchSlot(h.wins(), 5)).toBe(3);
   });
 

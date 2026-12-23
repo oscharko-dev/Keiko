@@ -407,6 +407,8 @@ export const EN_MESSAGES = {
 
   "updates.actionStatus.notNeeded": "Not needed",
   "select.placeholder": "Select an option",
+  "select.optionCount.one": "1 option",
+  "select.optionCount.other": "{count} options",
   "workspace.empty.newChat": "Start a new chat",
   "workspace.notice.dismiss": "Dismiss workspace notice",
   "workspace.windowLimitReached":

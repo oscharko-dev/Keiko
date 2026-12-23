@@ -86,7 +86,7 @@ jobs:
           - platform_target: windows-x64
             runner: windows-2025
           - platform_target: macos-arm64
-            runner: macos-15
+            runner: macos-26
           - platform_target: macos-x64
             runner: macos-15-intel
     runs-on: ${{ matrix.runner }}

@@ -1,3 +1,9 @@
+import {
+  approvalRequestIsLive,
+  approvalRequestSignal,
+  carryApprovalRequest,
+} from "./approvalRequest.js";
+import type { RuntimeSandboxObservation } from "./runtimeSandboxObservation.js";
 import type { CodingRunPauseKeep } from "./codingRunPauseHold.js";
 import { gitHubNativeReviewDigest } from "../github/reviewApprovalDigest.js";
 import { bindSecurityLogCorrelation } from "@oscharko-dev/keiko-security";
@@ -7,6 +13,7 @@ import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
 import { processServerLogSink } from "../process-log-sink.js";
 import {
   recordReapStage,
+  reportRuntimeCleanupFailure,
   type RuntimeReapOutcome,
   type RuntimeReapStage,
 } from "./codingRuntimeReapEvidence.js";
@@ -22,7 +29,14 @@ import {
   CODING_WORKBENCH_APPROVAL_REVIEW_MAX_PATHS,
   validateCodingWorkbenchRuntimeApprovalReviewChannelPayload,
 } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-approval-review";
-import type { CodingWorkbenchStartupMemoryWaitReason } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
+import {
+  isSessionReadFailureCode,
+  type SessionReadFailureCode,
+} from "./opencodeReadinessFailure.js";
+import {
+  CODING_SESSION_READ_FAILURE_CODES,
+  type CodingWorkbenchStartupMemoryWaitReason,
+} from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 import {
   CODING_WORKBENCH_SCHEMA_VERSION,
   decideCodingWorkbenchActionForMode,
@@ -47,10 +61,7 @@ import type {
   CodingWorkbenchSupervisedPolicyReason,
 } from "@oscharko-dev/keiko-contracts";
 import { buildSandboxEnv, collectSensitiveEnvValues } from "@oscharko-dev/keiko-tools";
-import type {
-  LongLivedRuntimeEgressPolicy,
-  LongLivedRuntimeSandboxAttestation,
-} from "@oscharko-dev/keiko-sandbox";
+import type { LongLivedRuntimeEgressPolicy } from "@oscharko-dev/keiko-sandbox";
 
 import { createDeadlineCancellation, isCancellation } from "../editor/languageCancellation.js";
 import {
@@ -106,8 +117,12 @@ import {
   type RuntimeProcessTree,
   type RuntimeQualificationIdentity,
   type RuntimeReapReceipt,
+  type RuntimeRootExitReceipt,
+  type RuntimeShutdownReceipt,
+  type RuntimeSpawnAdmission,
   type RuntimeSupervisorLaunchRequest,
   type RuntimeSupervisorSpawnResult,
+  type RuntimeTreeExitResult,
 } from "./runtimeProcessSupervisor.js";
 import {
   createCodingRuntimeLineParser,
@@ -160,6 +175,7 @@ export type CodingRuntimeFailureCode =
   | "payload-missing"
   | "platform-unsupported"
   | "protocol-schema-mismatch"
+  | SessionReadFailureCode
   | "qualification-missing"
   | "redistribution-unapproved"
   | "runtime-version-mismatch"
@@ -196,6 +212,7 @@ export interface CodingRuntimeStartupObservation {
 }
 
 export interface CodingRuntimeLaunchRequest {
+  readonly onWindowsRoot?: RuntimeSpawnAdmission["onWindowsRoot"];
   readonly runId: string;
   /** Opaque backend-owned 128-bit process-tree recovery identity (32 lowercase hex chars). */
   readonly recoveryHandle?: string | undefined;
@@ -220,6 +237,8 @@ export interface CodingRuntimeLaunchRequest {
   readonly signal?: AbortSignal | undefined;
   readonly startupAuthority?: CodingRuntimeAdmissionAuthority | undefined;
   readonly startupObservation?: CodingRuntimeStartupObservation | undefined;
+  /** Record actual protection on the owned tree before startup can be interrupted. */
+  readonly onProcessGuardUnavailable?: ((windowsProcessTracking?: true) => void) | undefined;
   readonly confinement?: RuntimeQualificationIdentity | undefined;
 }
 
@@ -229,6 +248,7 @@ export type CodingRuntimeStartResult =
       readonly runId: string;
       readonly status: "ready";
       readonly processGuardUnavailable?: true | undefined;
+      readonly windowsProcessTracking?: true | undefined;
     }
   | {
       readonly ok: false;
@@ -378,7 +398,7 @@ export interface CodingRuntimeManagerDeps {
   readonly verificationPreview?: CodingVerificationPreviewPort | undefined;
   readonly onRuntimeEvent?: ((event: CodingWorkbenchRuntimeEvent) => void) | undefined;
   readonly onSandboxAttestation?:
-    ((runId: string, attestation: LongLivedRuntimeSandboxAttestation) => void) | undefined;
+    ((runId: string, attestation: RuntimeSandboxObservation) => void) | undefined;
   readonly diagnostics?: ServerDiagnosticSink | undefined;
   /** The Activity Log port; the process-wide sink by default. */
   readonly activityLog?: ServerLogSink | undefined;
@@ -412,6 +432,8 @@ export interface CodingRuntimeManagerDeps {
     runId: string,
     receipt: RuntimeReapReceipt,
   ) => boolean | Promise<boolean>;
+  readonly releaseRuntimeAfterRootExit?:
+    ((runId: string, receipt: RuntimeRootExitReceipt) => boolean | Promise<boolean>) | undefined;
 }
 
 export interface OpenCodeLifecycleHandshakeRequest {
@@ -561,7 +583,7 @@ export interface CodingRuntimeSidecarLaunchTarget {
 export type CodingRuntimeSidecarLaunchTargetResult =
   { readonly ok: true; readonly target: CodingRuntimeSidecarLaunchTarget } | FailureResult;
 
-interface NormalizedCodingRuntimeManagerDeps {
+interface NormalizedCodingRuntimeManagerDeps extends CodingRuntimeManagerDeps {
   readonly supervisor: RuntimeProcessSupervisor;
   readonly processEnv: NodeJS.ProcessEnv;
   readonly now: () => number;
@@ -571,7 +593,7 @@ interface NormalizedCodingRuntimeManagerDeps {
   readonly verificationPreview: CodingVerificationPreviewPort | undefined;
   readonly onRuntimeEvent: (event: CodingWorkbenchRuntimeEvent) => void;
   readonly onSandboxAttestation:
-    ((runId: string, attestation: LongLivedRuntimeSandboxAttestation) => void) | undefined;
+    ((runId: string, attestation: RuntimeSandboxObservation) => void) | undefined;
   readonly diagnostics: ServerDiagnosticSink | undefined;
   readonly activityLog: ServerLogSink;
   readonly openCodeLifecycleAdapter: OpenCodeLifecycleAdapter | undefined;
@@ -581,23 +603,7 @@ interface NormalizedCodingRuntimeManagerDeps {
   readonly canSpawnRuntime: ((request: CodingRuntimeLaunchRequest) => boolean) | undefined;
   readonly qualifyCodexEgress:
     ((request: CodingRuntimeLaunchRequest) => ReviewedCodexEgressPolicy | undefined) | undefined;
-  readonly portableRuntimeResolver:
-    | ((request: CodingRuntimeLaunchRequest) =>
-        | {
-            readonly verification: PortableSidecarRuntimeVerification;
-            readonly resourceRoot: string;
-            readonly target: PortableSidecarAvailabilityInput["target"];
-            readonly admission?: PortableRuntimeAdmissionPolicy | undefined;
-          }
-        | undefined)
-    | undefined;
-  readonly revokeRuntime: (runId: string) => boolean | Promise<boolean>;
-  readonly abortInFlightActions: (runId: string) => boolean | Promise<boolean>;
-  readonly markRuntimeRecoveryRequired: (runId: string) => boolean | Promise<boolean>;
-  readonly releaseRuntimeAfterReap: (
-    runId: string,
-    receipt: RuntimeReapReceipt,
-  ) => boolean | Promise<boolean>;
+  readonly portableRuntimeResolver: CodingRuntimeManagerDeps["portableRuntimeResolver"];
 }
 
 type CodingRuntimeTerminalStatus = Extract<
@@ -910,6 +916,7 @@ function normalizeDeps(deps: CodingRuntimeManagerDeps): NormalizedCodingRuntimeM
     abortInFlightActions: deps.abortInFlightActions,
     markRuntimeRecoveryRequired: deps.markRuntimeRecoveryRequired,
     releaseRuntimeAfterReap: deps.releaseRuntimeAfterReap,
+    releaseRuntimeAfterRootExit: deps.releaseRuntimeAfterRootExit,
   };
 }
 
@@ -1098,7 +1105,7 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
       await this.enterRecoveryRequired(active);
       return { ok: false, failureCode: "runtime-reap-unproven", retryable: false };
     }
-    if (!(await this.disposeAndReleaseAfterReap(active, receipt))) {
+    if (!(await this.disposeAndReleaseAfterExit(active, receipt))) {
       await this.enterRecoveryRequired(active);
       return { ok: false, failureCode: "runtime-reap-unproven", retryable: false };
     }
@@ -1198,11 +1205,11 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
         return { ok: false, failureCode: "runtime-reap-unproven", retryable: false };
       }
       const result = await this.deps.supervisor.reconcile(active.tree);
-      if (result.status !== "reaped") {
+      if (result.status === "recovery-required") {
         await this.enterRecoveryRequired(active);
         return { ok: false, failureCode: "runtime-reap-unproven", retryable: false };
       }
-      if (!(await this.disposeAndReleaseAfterReap(active, result.receipt))) {
+      if (!(await this.disposeAndReleaseAfterExit(active, result.receipt))) {
         await this.enterRecoveryRequired(active);
         return { ok: false, failureCode: "runtime-reap-unproven", retryable: false };
       }
@@ -1467,12 +1474,12 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
     }
     const active = createActiveRuntime(request, launched.tree, this.deps, lifecycleAdapter);
     this.active = active;
+    if (launched.tree.windowsStartupUnconfirmed?.() === true)
+      return this.failUnconfirmedStartup(request, active, deadline);
     const startupPaths =
-      launched.sandboxAttestation.backend === "windows-wfp"
-        ? windowsStartupPaths(launch)
-        : undefined;
+      launched.sandboxAttestation.platform === "win32" ? windowsStartupPaths(launch) : undefined;
     this.attachRuntime(active, startupPaths);
-    if (!observeSandboxAttestation(this.deps, request.runId, launched.sandboxAttestation)) {
+    if (!observeSandboxAttestation(this.deps, request, launched)) {
       return this.failCodexStart(request, active, "runtime-egress-unenforceable");
     }
     if (this.deps.supervisor.spawnOwnedTreeAsync !== undefined) {
@@ -1487,6 +1494,15 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
       lifecycleAdapter,
       launched.processGuardUnavailable,
     );
+  }
+
+  private failUnconfirmedStartup(
+    request: CodingRuntimeLaunchRequest,
+    active: ActiveRuntime,
+    deadline: number,
+  ): Promise<CodingRuntimeStartResult> {
+    const cancelled = startupCancellationFailure(request, this.deps, deadline);
+    return this.failCodexStart(request, active, cancelled?.failureCode ?? "start-timeout");
   }
 
   private async launchPreparedTree(
@@ -1513,6 +1529,7 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
     let refused: FailureResult | undefined;
     try {
       const launched = await supervisor.spawnOwnedTreeAsync(launch, {
+        onWindowsRoot: request.onWindowsRoot,
         signal,
         beforeSpawn: () => {
           refused = this.preparedTreeRefusal(request, launch.cwd, deadline);
@@ -1693,7 +1710,7 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
     const active = createActiveRuntime(request, launched.tree, this.deps, undefined, adapter);
     this.active = active;
     this.attachRuntime(active);
-    if (!observeSandboxAttestation(this.deps, request.runId, launched.sandboxAttestation)) {
+    if (!observeSandboxAttestation(this.deps, request, launched)) {
       return await this.failCodexStart(request, active, "runtime-egress-unenforceable");
     }
     return await this.attachCodexRuntime(request, active, adapter, deadline);
@@ -1775,6 +1792,9 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
         runId: request.runId,
         status: "ready",
         ...(processGuardUnavailable === true ? { processGuardUnavailable } : {}),
+        ...(active.tree.isolation?.() === "process-guard-unavailable"
+          ? { windowsProcessTracking: true }
+          : {}),
       };
     }
     if (handshakeFailure === undefined || this.active !== active) {
@@ -1812,7 +1832,7 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
     active.stopRequested = true;
     active.status = "stopping";
     const receipt = await this.revokeAndTerminate(active);
-    if (receipt === undefined || !(await this.disposeAndReleaseAfterReap(active, receipt))) {
+    if (receipt === undefined || !(await this.disposeAndReleaseAfterExit(active, receipt))) {
       await this.enterRecoveryRequired(active);
       return { ok: false, failureCode: "runtime-reap-unproven", retryable: false };
     }
@@ -1824,7 +1844,7 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
   private async revokeAndTerminate(
     active: ActiveRuntime,
     quiesce?: () => Promise<void>,
-  ): Promise<RuntimeReapReceipt | undefined> {
+  ): Promise<RuntimeShutdownReceipt | undefined> {
     const barrierComplete = await this.runShutdownBarrier(active);
     active.shutdownBarrierComplete = barrierComplete;
     // Only a runtime that can do nothing any more is given time; otherwise it ends at once.
@@ -1889,11 +1909,11 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
     return barrierComplete;
   }
 
-  private async reapTree(active: ActiveRuntime): Promise<RuntimeReapReceipt | undefined> {
+  private async reapTree(active: ActiveRuntime): Promise<RuntimeShutdownReceipt | undefined> {
     return (await this.gracefulReap(active)) ?? (await this.forceReap(active));
   }
 
-  private async gracefulReap(active: ActiveRuntime): Promise<RuntimeReapReceipt | undefined> {
+  private async gracefulReap(active: ActiveRuntime): Promise<RuntimeShutdownReceipt | undefined> {
     const startedAt = this.deps.now();
     try {
       this.deps.supervisor.terminate(active.tree, "graceful");
@@ -1901,7 +1921,7 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
         active.tree,
         active.shutdownTimeoutMs,
       );
-      if (exit.status === "reaped") return exit.receipt;
+      if (exit.status === "reaped" || exit.status === "root-exited") return exit.receipt;
       recordReapOf(this.deps, active, "graceful-timed-out", "escalated", startedAt);
     } catch (error) {
       recordReapOf(this.deps, active, "graceful-failed", "escalated", startedAt, error);
@@ -1909,7 +1929,7 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
     return undefined;
   }
 
-  private async forceReap(active: ActiveRuntime): Promise<RuntimeReapReceipt | undefined> {
+  private async forceReap(active: ActiveRuntime): Promise<RuntimeShutdownReceipt | undefined> {
     const startedAt = this.deps.now();
     try {
       this.deps.supervisor.terminate(active.tree, "force");
@@ -1917,14 +1937,8 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
         active.tree,
         active.shutdownTimeoutMs,
       );
-      recordReapOf(
-        this.deps,
-        active,
-        "forced",
-        exit.status === "reaped" ? "reaped" : "unproven",
-        startedAt,
-      );
-      return exit.status === "reaped" ? exit.receipt : undefined;
+      recordReapOf(this.deps, active, "forced", FORCED_EXIT_OUTCOMES[exit.status], startedAt);
+      return exit.status === "recovery-required" ? undefined : exit.receipt;
     } catch (error) {
       // The caller moves the run to recovery-required when reap cannot be proven.
       recordReapOf(this.deps, active, "force-failed", "unproven", startedAt, error);
@@ -1986,17 +2000,6 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
     active.stopRequested = true;
     active.status = "stopping";
     active.startupOutput?.close();
-    // The lifecycle projection collapses the exit to a terminal run state and stderr is drained
-    // count-only, so without this record the numeric exit status exists nowhere: an operator sees
-    // an opaque `runtime-failed` and has nothing to diagnose it with. The code is a bounded number,
-    // never content, and rides the redacted channel keyed by the run's correlation id.
-    emitRuntimeExitDiagnostic(
-      this.deps.diagnostics,
-      active.context.runId,
-      code,
-      this.deps.now,
-      active.tree.resourceLimitReason?.() ?? active.tree.failureReason?.(),
-    );
     // #3099 P1: publish the result-bearing crash teardown on `stopPromise` so a racing stop() /
     // takeover() / reconcile() awaits the REAL reap outcome — not a synthesized `{ok:true}` that
     // would let the orchestrator clear the active slot while the tree is still recovery-required
@@ -2024,18 +2027,24 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
 
   private async finalizeUnexpectedExit(
     active: ActiveRuntime,
-    code: number | null,
+    observed: number | null,
   ): Promise<CodingRuntimeStopResult> {
+    const observedAt = this.deps.now();
     const receipt = await this.revokeAndTerminate(active);
+    // The helper can exit before its last control packet drains. Use the root result for
+    // both the diagnostic and the terminal event, retaining the time we observed the exit.
+    const code = active.tree.runtimeExitCode ? active.tree.runtimeExitCode(observed) : observed;
+    emitRuntimeExitDiagnostic(
+      this.deps.diagnostics,
+      active.context.runId,
+      code,
+      () => observedAt,
+      active.tree.resourceLimitReason?.() ?? active.tree.failureReason?.(),
+    );
     if (this.active !== active) return { ok: true, status: "stopped" };
-    if (receipt === undefined) {
+    if (receipt === undefined || !(await this.disposeAndReleaseAfterExit(active, receipt))) {
       await this.enterRecoveryRequired(active);
-      this.emit(runtimeExitEvent(active, this.nextSequence(active), code));
-      return { ok: false, failureCode: "runtime-reap-unproven", retryable: false };
-    }
-    if (!(await this.disposeAndReleaseAfterReap(active, receipt))) {
-      await this.enterRecoveryRequired(active);
-      this.emit(runtimeExitEvent(active, this.nextSequence(active), code));
+      this.emit(runtimeExitEvent(active, this.nextSequence(active), null));
       return { ok: false, failureCode: "runtime-reap-unproven", retryable: false };
     }
     // #3099 R8 P2: when a client stop(runId, "failed") races a crash-triggered teardown, it
@@ -2064,13 +2073,22 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
     }
   }
 
-  private async releaseAfterReap(
+  private async releaseAfterExit(
     active: ActiveRuntime,
-    receipt: RuntimeReapReceipt,
+    receipt: RuntimeShutdownReceipt,
   ): Promise<boolean> {
     try {
+      if ("rootOnly" in receipt)
+        return (
+          (await this.deps.releaseRuntimeAfterRootExit?.(active.context.runId, receipt)) === true
+        );
       return await this.deps.releaseRuntimeAfterReap(active.context.runId, receipt);
-    } catch {
+    } catch (error) {
+      reportRuntimeCleanupFailure(
+        { runId: active.context.runId, diagnostics: this.deps.diagnostics },
+        "authority-release",
+        error,
+      );
       return false;
     }
   }
@@ -2101,12 +2119,13 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
     });
   }
 
-  private async disposeAndReleaseAfterReap(
+  private async disposeAndReleaseAfterExit(
     active: ActiveRuntime,
-    receipt: RuntimeReapReceipt,
+    receipt: RuntimeShutdownReceipt,
   ): Promise<boolean> {
     if (!(await boundedStreamDrain(active))) return false;
     this.recordDrainedStartupExit(active);
+    const context = { runId: active.context.runId, diagnostics: this.deps.diagnostics };
     try {
       if (
         active.openCodeLifecycleAdapter?.dispose !== undefined &&
@@ -2129,14 +2148,18 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
           (): boolean | Promise<boolean> =>
             active.codexLifecycleAdapter?.dispose(active.context.runId) ?? false,
           active.shutdownTimeoutMs,
+          (error): void => {
+            reportRuntimeCleanupFailure(context, "codex-dispose", error);
+          },
         ))
       ) {
         return false;
       }
-    } catch {
+    } catch (error) {
+      reportRuntimeCleanupFailure(context, "lifecycle-dispose", error);
       return false;
     }
-    return this.releaseAfterReap(active, receipt);
+    return this.releaseAfterExit(active, receipt);
   }
 
   private startLifecycleMonitor(active: ActiveRuntime): void {
@@ -2214,7 +2237,8 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
 
   private handleOpenCodePermission(active: ActiveRuntime, event: SidecarPermissionEvent): void {
     if (this.active !== active || active.stopRequested || active.status !== "ready") return;
-    this.emit(sidecarRuntimeEvent(active, this.nextSequence(active), event));
+    if (approvalRequestIsLive(event))
+      this.emit(sidecarRuntimeEvent(active, this.nextSequence(active), event));
   }
 
   private emitFailure(active: ActiveRuntime): void {
@@ -2673,6 +2697,12 @@ async function boundedLifecycleDisposal(
   }
 }
 
+const FORCED_EXIT_OUTCOMES = {
+  reaped: "reaped",
+  "root-exited": "root-only",
+  "recovery-required": "unproven",
+} as const satisfies Record<RuntimeTreeExitResult["status"], RuntimeReapOutcome>;
+
 function recordReapOf(
   deps: NormalizedCodingRuntimeManagerDeps,
   active: ActiveRuntime,
@@ -2954,6 +2984,7 @@ function settleOpenCodeHandshake(
 }
 
 const OPEN_CODE_HANDSHAKE_PHASES: ReadonlySet<string> = new Set([
+  ...CODING_SESSION_READ_FAILURE_CODES,
   "target-attestation",
   "config-materialization",
   "endpoint",
@@ -2975,6 +3006,7 @@ const OPEN_CODE_HANDSHAKE_PHASES: ReadonlySet<string> = new Set([
 ]);
 
 function openCodeHandshakeFailureCode(reason: string): CodingRuntimeFailureCode {
+  if (isSessionReadFailureCode(reason)) return reason;
   if (reason === "authenticated-health-version") return "runtime-version-mismatch";
   // The governing plugin is not active: the runtime would run ungoverned, so it never readies.
   if (reason === "policy-plugin") return "runtime-profile-open";
@@ -3485,11 +3517,16 @@ function refusedLaunchFailure(active: ActiveRuntime, observed: FailureResult): F
 
 function observeSandboxAttestation(
   deps: Pick<NormalizedCodingRuntimeManagerDeps, "diagnostics" | "now" | "onSandboxAttestation">,
-  runId: string,
-  attestation: LongLivedRuntimeSandboxAttestation,
+  request: CodingRuntimeLaunchRequest,
+  launched: Extract<RuntimeSupervisorSpawnResult, { ok: true }>,
 ): boolean {
+  const { runId } = request;
+  const { sandboxAttestation } = launched;
   try {
-    deps.onSandboxAttestation?.(runId, attestation);
+    if (sandboxAttestation.backend === "windows-process-tree")
+      request.onProcessGuardUnavailable?.(true);
+    else if (launched.processGuardUnavailable === true) request.onProcessGuardUnavailable?.();
+    deps.onSandboxAttestation?.(runId, sandboxAttestation);
     return true;
   } catch (error) {
     emitSandboxAttestationFailureDiagnostic(deps.diagnostics, runId, error, deps.now);
@@ -4194,7 +4231,10 @@ function withAskedCallId(
   request: CodingWorkbenchPermissionRequest,
   event: SidecarPermissionEvent,
 ): CodingWorkbenchPermissionRequest {
-  return event.callId === undefined ? request : { ...request, callId: event.callId };
+  return carryApprovalRequest(
+    event,
+    event.callId === undefined ? request : { ...request, callId: event.callId },
+  );
 }
 
 /**
@@ -4338,6 +4378,8 @@ function observeCodingToolApproval(
     actionId: event.actionId,
     idempotencyKey: event.idempotencyKey,
     targetId,
+    packageDir: event.packageDir,
+    requestingSignal: approvalRequestSignal(event),
     proof: { approvalId: event.approvalId, approvalDigest: event.approvalDigest },
     expiresAt: event.expiresAt,
     nowMs: active.nowMs(),
@@ -4593,7 +4635,7 @@ function invalidSidecarEventDetails(): Partial<CodingWorkbenchRuntimeEvent> {
 }
 
 function permissionRequest(event: SidecarPermissionEvent): CodingWorkbenchPermissionRequest {
-  return {
+  return carryApprovalRequest(event, {
     requestId: event.requestId,
     kind: event.kind,
     actionClass: event.actionClass,
@@ -4608,7 +4650,7 @@ function permissionRequest(event: SidecarPermissionEvent): CodingWorkbenchPermis
           nativePermission:
             event.commandLabel === "native-mcp" ? "mcp" : event.nativeAction.permission,
         }),
-  };
+  });
 }
 
 function isOwnedGitApproval(

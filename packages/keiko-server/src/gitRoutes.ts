@@ -72,6 +72,7 @@ import { DENIED_MESSAGE } from "./files-deny.js";
 import { parseGitBlamePorcelain } from "./gitBlameParser.js";
 import { parseGitEditorUnifiedDiff } from "./gitDiffParser.js";
 import { redactedDiffViewBody, type DiffViewLog } from "./gitDiffView.js";
+import { isWriterStagingName } from "./gitPorcelainStatus.js";
 import { settleCapCutStatus } from "./gitStatusBounded.js";
 
 // The git core moved to @oscharko-dev/keiko-git (shared with keiko-tools). Route modules and
@@ -694,24 +695,17 @@ function computeStatusCounts(changes: readonly GitChangedFile[]): StatusCounts {
   return { stagedCount, unstagedCount, untrackedCount, conflictedCount, dirty };
 }
 
-function computeStatusTruncated(
-  processTruncated: boolean,
-  recordCount: number,
-  maxChanges: number,
-  scopedPath: string | undefined,
-  scopedChangeCount: number,
-): boolean {
-  return (
-    processTruncated ||
-    (scopedPath === undefined ? recordCount - 1 > maxChanges : scopedChangeCount > maxChanges)
-  );
-}
-
 interface CollectedStatusChanges {
   readonly branch: string | undefined;
   readonly detached: boolean;
   readonly changes: GitChangedFile[];
   readonly scopedChangeCount: number;
+}
+
+function hiddenWriterRecord(record: string): boolean {
+  return (
+    (record.startsWith("?? ") || record.startsWith("!! ")) && isWriterStagingName(record.slice(3))
+  );
 }
 
 // Walks the NUL-separated porcelain records once, splitting out the branch header from the
@@ -734,6 +728,7 @@ function collectStatusChanges(
       detached = parsedBranch.detached;
       continue;
     }
+    if (hiddenWriterRecord(record)) continue;
     const parsed = parseStatusRecord(record, records[index + 1], selectedRootPrefix);
     if (parsed === null) continue;
     if (parsed.consumedOldPathRecord) index += 1;
@@ -775,13 +770,8 @@ export function parseStatus(
     conflictedCount: counts.conflictedCount,
     changes: collected.changes,
     selectedRootIgnored: selectedRootIsIgnored(records, selectedRootPrefix),
-    truncated: computeStatusTruncated(
-      processTruncated,
-      records.length,
-      maxChanges,
-      scopedPath,
-      collected.scopedChangeCount,
-    ),
+    // A rename's old name shares its row. Count only eligible changes against the list bound.
+    truncated: processTruncated || collected.scopedChangeCount > maxChanges,
     maxChanges,
     // A byte-cut listing proves only the records it shows: the total is unknown, never a count.
     ...(processTruncated ? {} : { totalChanges: collected.scopedChangeCount }),
@@ -1264,20 +1254,35 @@ async function readContainedUntrackedSnapshot(
   return readOpenSnapshot(candidate, resolved, repo.realRoot, maxBytes, observer);
 }
 
+function hasCleanDiffStatus(result: GitProcessResult): boolean {
+  return (
+    result.refusal === undefined &&
+    result.aborted !== true &&
+    result.timedOut !== true &&
+    stderrHoldsOnlyGitWarnings(result.stderr)
+  );
+}
+
+// A close event can report zero even after the runner cancelled the read.
+function failedDiff(result: GitProcessResult): GitProcessResult {
+  return result.exitCode === 0 ? { ...result, exitCode: 1 } : result;
+}
+
 function normalizeNoIndexDiff(
   result: GitProcessResult,
   sourceTruncated: boolean,
   abortSignal: AbortSignal | undefined,
 ): GitProcessResult {
+  // The snapshot is outside the checkout, but Git still reads the host's line-ending policy.
+  // Exit 1 with a conversion warning is a real diff. A partial failed read is never a preview.
   const expectedDifference =
-    (result.exitCode === 1 || result.truncated) &&
-    result.timedOut !== true &&
+    (result.exitCode === 1 || isCapTerminatedTruncation(result)) &&
     abortSignal?.aborted !== true &&
-    result.stderr.length === 0 &&
+    hasCleanDiffStatus(result) &&
     result.stdout.startsWith("diff --git ");
   return expectedDifference
     ? { ...result, exitCode: 0, truncated: result.truncated || sourceTruncated }
-    : result;
+    : failedDiff(result);
 }
 
 /**
@@ -1289,12 +1294,11 @@ function normalizeNoIndexDiff(
  * endings carries one, and it must not turn a large diff into a failed one.
  */
 function byteCapCutAsBoundedDiff(result: GitProcessResult): GitProcessResult {
-  const cutAtByteCap =
-    isCapTerminatedTruncation(result) &&
-    result.refusal === undefined &&
-    stderrHoldsOnlyGitWarnings(result.stderr) &&
-    result.stdout.startsWith("diff --git ");
-  return cutAtByteCap ? { ...result, exitCode: 0 } : result;
+  if (!hasCleanDiffStatus(result)) return failedDiff(result);
+  if (!result.truncated) return result;
+  return isCapTerminatedTruncation(result) && result.stdout.startsWith("diff --git ")
+    ? { ...result, exitCode: 0 }
+    : failedDiff(result);
 }
 
 async function runSnapshotDiff(
@@ -1364,9 +1368,10 @@ async function runUntrackedDiff(
     ],
     gitProcessOptions(repo, options, options.maxStatusBytes),
   );
-  if (untracked.exitCode !== 0) return untracked;
+  if (untracked.exitCode !== 0 || !hasCleanDiffStatus(untracked)) return failedDiff(untracked);
   if (untracked.truncated) return { ...untracked, exitCode: 1, stdout: "" };
-  if (!isExactUntrackedPath(untracked, gitRelativePath)) return original;
+  if (!isExactUntrackedPath(untracked, gitRelativePath) || isWriterStagingName(gitRelativePath))
+    return original;
   const snapshot = await readContainedUntrackedSnapshot(
     repo,
     selectedPath,

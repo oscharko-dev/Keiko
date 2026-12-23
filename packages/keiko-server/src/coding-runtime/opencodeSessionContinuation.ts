@@ -521,19 +521,36 @@ async function relocatedSession(
   return arrivedSession(client, continuation.sessionId, source, directory, signal);
 }
 
+/** Only the complete reader's two size limits justify refusing the retained history. */
+async function continuationMessages(
+  client: ContinuationClient,
+  sessionId: string,
+  signal: AbortSignal | undefined,
+): ReturnType<ContinuationClient["messages"]> {
+  try {
+    return await client.messages(sessionId, signal);
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      error !== signal?.reason &&
+      (error.message === "opencode-v2-history-oversized" ||
+        error.message === "opencode-v2-response-oversized")
+    ) {
+      throw new ContinuationRefused("history-oversized", { cause: error });
+    }
+    throw error;
+  }
+}
+
 async function messageIds(
   client: ContinuationClient,
   sessionId: string,
   signal: AbortSignal | undefined,
 ): Promise<ReadonlySet<string>> {
-  try {
-    const messages = await client.messages(sessionId, signal);
-    return new Set(
-      messages.flatMap((message) => (typeof message.id === "string" ? [message.id] : [])),
-    );
-  } catch (error) {
-    throw new ContinuationRefused("history-oversized", { cause: error });
-  }
+  const messages = await continuationMessages(client, sessionId, signal);
+  return new Set(
+    messages.flatMap((message) => (typeof message.id === "string" ? [message.id] : [])),
+  );
 }
 
 /**
@@ -600,9 +617,7 @@ async function forkPoint(
   signal: AbortSignal | undefined,
 ): Promise<string | undefined> {
   if (boundary.kind === "end") return undefined;
-  const messages = await client.messages(sessionId, signal).catch((error: unknown) => {
-    throw new ContinuationRefused("history-oversized", { cause: error });
-  });
+  const messages = await continuationMessages(client, sessionId, signal);
   const turns = messages.flatMap((message) =>
     message.type === "user" &&
     typeof message.id === "string" &&

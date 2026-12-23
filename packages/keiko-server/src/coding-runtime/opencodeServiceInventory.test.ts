@@ -1,3 +1,4 @@
+import { OPENCODE_NATIVE_REQUIRED_PLUGINS } from "./opencodeNativePluginReadiness.js";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
@@ -94,6 +95,40 @@ function matrixRows(document: string): ReadonlySet<string> {
 }
 
 describe(`OpenCode ${OPENCODE_PINNED_VERSION} producer inventory fixture`, () => {
+  it("names the required native plugins and distinguishes producer restrictions from isolation", () => {
+    const guide = readFileSync(DOCUMENT_URL, "utf8");
+    const policy = guide.split("**Policy hook.**")[1]?.split("**Repository items")[0] ?? "";
+    for (const plugin of OPENCODE_NATIVE_REQUIRED_PLUGINS) expect(policy).toContain(plugin.id);
+    expect(guide).toContain(".claude/skills/<name>/SKILL.md");
+    expect(guide).not.toContain("loaded in every run");
+    expect(guide).not.toContain("Plan cannot edit project files");
+  });
+
+  it("counts the individual capability decisions in the native profile summary", () => {
+    const guide = readFileSync(DOCUMENT_URL, "utf8");
+    const rows = guide.split("\n").filter((line) => /^\| [TSC]\d{2} \|/u.test(line));
+    const decisions = rows.map((row) => row.split("|")[4]?.trim());
+    const summary = guide.split("### 3.4 Summary")[1]?.split("###")[0] ?? "";
+    const entries = summary
+      .split("\n")
+      .filter((line) => /^\| (?:`|Total)/u.test(line))
+      .map((row) => {
+        const [, label, count] = row.split("|");
+        return [label?.trim(), Number(count)] as const;
+      });
+    const counts = new Map(entries);
+    const categories = ["`governed`", "`partial`", "`disabled`", "`gap`", "`absent`"];
+    expect(entries).toHaveLength(categories.length + 1);
+    expect(new Set(counts.keys())).toEqual(new Set([...categories, "Total"]));
+    expect(matrixRows(guide).size).toBe(rows.length);
+    expect(categories.reduce((sum, key) => sum + (counts.get(key) ?? 0), 0)).toBe(rows.length);
+    expect(counts.get("Total")).toBe(rows.length);
+    for (const decision of categories)
+      expect(counts.get(decision), decision).toBe(
+        decisions.filter((value) => value === decision).length,
+      );
+  });
+
   // Producer facts of the pinned version: an upgrade changes them together with the fixture.
   it("is the inventory of the pinned version and has not been truncated", () => {
     expect(CURRENT.version).toBe(OPENCODE_PINNED_VERSION);

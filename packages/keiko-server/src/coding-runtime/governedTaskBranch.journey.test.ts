@@ -1,3 +1,4 @@
+import { privateWorkspaceId } from "./runtimeIdentifiers.js";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -314,7 +315,7 @@ describe("a model on a Local checkout of main gets a task branch of its own (#39
       updatedAt: "2026-10-31T00:00:00.000Z",
       taskDigest: workspaceDigest,
       workspaceDigest,
-      workspaceId: selected.instance.workspaceId,
+      workspaceId: privateWorkspaceId(selected.instance.workspaceId),
       operatorDigest: workspaceDigest,
       authorityDigest: workspaceDigest,
       bindingDigest: workspaceDigest,

@@ -464,7 +464,9 @@ describe("coding task selection", () => {
           }),
         { initialProps: { current: workspace } },
       );
-      await waitFor(() => expect(workspace.switchTo).toHaveBeenCalledWith("ws-two"));
+      await waitFor(() =>
+        expect(workspace.switchTo).toHaveBeenCalledWith("ws-two", expect.any(Function)),
+      );
       await waitFor(() => expect(result.current.pending).toBe(false));
       if (workspace.activeInstance === null) throw new Error("Missing workspace fixture");
       rerender({
@@ -1654,6 +1656,274 @@ describe("leaving the shown task for another existing one", () => {
   });
 });
 
+describe("read-only history after a refused workspace switch (#4944)", () => {
+  function pick(): Parameters<typeof useCodingTaskSession>[0] & {
+    workspace: ActiveWorkspaceApi;
+    snapshot: CodingWorkbenchRuntimeSnapshot;
+  } {
+    return {
+      snapshot: {
+        ...snapshot("chat-one"),
+        state: "recovery-required" as const,
+        recoveryAcknowledged: true,
+      },
+      active: false,
+      root: "/repo",
+      workspace: { ...activeWorkspace(), switchTo: vi.fn(async () => false) },
+      selection: "chat-one",
+    };
+  }
+
+  it.each(["ws-one", "ws-other"])(
+    "requires activation even for an apparently bound workspace (%s)",
+    async (workspaceId) => {
+      const input = pick();
+      const chosen = {
+        ...detail,
+        task: { ...detail.task, workspaceId, origin: "imported" as const },
+      };
+      read.mockResolvedValue(chosen);
+      const { result } = renderHook(() => useCodingTaskSession(input));
+      await waitFor(() => expect(result.current.preview?.detail).toEqual(chosen));
+      expect(input.workspace.switchTo).toHaveBeenCalledWith(workspaceId, expect.any(Function));
+      expect(result.current).toMatchObject({
+        detail: null,
+        conversationId: undefined,
+        visibleRun: false,
+        pending: false,
+        error: false,
+        handoff: "task",
+        fork: null,
+        forkTargets: [],
+      });
+      await act(async () => {
+        result.current.beginFork();
+        await result.current.continueIn({ workspaceId: "another", name: "another" });
+        await result.current.finish();
+      });
+      expect(result.current.fork).toBeNull();
+      expect(input.workspace.switchTo).toHaveBeenCalledTimes(1);
+      expect(input.workspace.provision).not.toHaveBeenCalled();
+      expect(update).not.toHaveBeenCalled();
+      expect(reportClientDiagnostic).toHaveBeenCalledWith(
+        "[keiko] coding workbench interaction: history-preview-opened",
+        expect.objectContaining({
+          correlationId: read.mock.calls[0]?.[1],
+          codingWorkbenchInteraction: { interaction: "history-preview-opened" },
+        }),
+      );
+    },
+  );
+
+  // #4931: the click on a task that worked in the person's own folder names no place. The server
+  // refused it, the window left the other workspace, and the task waits for the answer.
+  it.each([
+    ["Local", "after", "ws-one", "chat-one"],
+    ["Local", "before", "ws-one", "chat-one"],
+    ["a new worktree", "after", "ws-new", undefined],
+    ["a new worktree", "before", "ws-new", undefined],
+    ["Local", "by a reload", "ws-one", "chat-one"],
+    ["a new worktree", "by a reload", "ws-new", undefined],
+  ])("asks where a picked task goes on: %s, settled %s", async (_answer, settles, next, shown) => {
+    const refused = vi.fn();
+    const onDraftReset = vi.fn();
+    const onDraftHeld = vi.fn();
+    const input = { ...pick(), onDraftReset, onDraftHeld };
+    const settled = deferred<boolean>();
+    const picks = settles !== "by a reload";
+    const workspace = {
+      ...input.workspace,
+      switchTo: vi.fn((_id: string, onPlaceOpen?: () => void) => {
+        onPlaceOpen?.();
+        return settled.promise;
+      }),
+    };
+    const bound = workspace.activeInstance;
+    const at = (workspaceId: string | undefined): ActiveWorkspaceApi => ({
+      ...workspace,
+      activeInstance:
+        bound === null || workspaceId === undefined ? null : { ...bound, workspaceId },
+    });
+    const { result, rerender } = renderHook(
+      ({ current, picking = false }) =>
+        useCodingTaskSession({
+          ...input,
+          // The window asks for as long as no workspace is open.
+          placeOpen: current.activeInstance === null,
+          // The window hands the pick over once.
+          selection: picking ? input.selection : undefined,
+          workspace: current,
+          onOwnFolderRefused: refused,
+        }),
+      {
+        initialProps: { current: at(picks ? "ws-other" : undefined), picking: picks } as {
+          current: ActiveWorkspaceApi;
+          picking?: boolean;
+        },
+      },
+    );
+    if (picks) await waitFor(() => expect(refused).toHaveBeenCalledExactlyOnceWith("/repo"));
+    if (settles === "after") rerender({ current: at(undefined) });
+    await act(async () => settled.resolve(false));
+    // A task accepted before the window sees the release is read again then: that is no answer.
+    if (settles === "before") {
+      rerender({ current: at(undefined) });
+      await waitFor(() => expect(read.mock.calls.length).toBeGreaterThan(1));
+    }
+    await waitFor(() => expect(result.current.conversationId).toBe("chat-one"));
+    expect(result.current).toMatchObject({ preview: undefined, error: false, pending: false });
+    onDraftReset.mockClear();
+    onDraftHeld.mockClear();
+    // The answer settles the question by itself, also when the background refresh fails.
+    read.mockRejectedValue(new Error("Unavailable"));
+    rerender({ current: at(next) });
+    await waitFor(() => expect(result.current.conversationId).toBe(shown));
+    expect(workspace.switchTo).toHaveBeenCalledTimes(picks ? 1 : 0);
+    // What was typed beside the question stays with the answer. Later it leaves with its task.
+    expect(onDraftReset).not.toHaveBeenCalled();
+    // The new worktree takes the text over: no task holds it any more.
+    expect(onDraftHeld.mock.calls).toEqual(shown === undefined ? [[undefined]] : []);
+    rerender({ current: at("ws-later") });
+    await waitFor(() => expect(result.current.conversationId).toBeUndefined());
+    expect(onDraftReset).toHaveBeenCalledTimes(shown === undefined ? 0 : 1);
+  });
+
+  // Only the answer to the open question carries the text over. A question that ended without this
+  // task, or one answered in another repository, says nothing about what was typed for the task.
+  it.each([
+    "the question was over before",
+    "the answer came while the draft was loading",
+    "the workspace was still being read",
+    "the workspace could not be read",
+    "another repository opened",
+  ])("leaves the text of a task behind when %s", async (reason) => {
+    const onDraftReset = vi.fn();
+    const input = { ...pick(), selection: undefined, onDraftReset };
+    const bound = input.workspace.activeInstance;
+    const at = (workspaceId: string | undefined, root = "/repo"): ActiveWorkspaceApi => ({
+      ...input.workspace,
+      activeInstance:
+        bound === null || workspaceId === undefined
+          ? null
+          : { ...bound, workspaceId, repositoryRoot: root },
+      loading: workspaceId === undefined && reason === "the workspace was still being read",
+      readFailed: workspaceId === undefined && reason === "the workspace could not be read",
+    });
+    const { result, rerender } = renderHook(
+      ({ current, root = "/repo", loading = false }) =>
+        useCodingTaskSession({
+          ...input,
+          waitingForDraft: loading,
+          root,
+          placeOpen: current.activeInstance === null,
+          workspace: current,
+        }),
+      {
+        initialProps: { current: at(undefined) } as {
+          current: ActiveWorkspaceApi;
+          root?: string;
+          loading?: boolean;
+        },
+      },
+    );
+    await waitFor(() => expect(result.current.conversationId).toBe("chat-one"));
+    if (reason === "another repository opened")
+      rerender({ current: at("ws-new", "/elsewhere"), root: "/elsewhere" });
+    else {
+      if (!reason.startsWith("the workspace"))
+        rerender({ current: at("ws-one"), loading: reason !== "the question was over before" });
+      rerender({ current: at("ws-new") });
+    }
+    await waitFor(() => expect(result.current.conversationId).toBeUndefined());
+    expect(onDraftReset).toHaveBeenCalledOnce();
+  });
+
+  it("keeps the transcript after a failed retry until a fresh activation succeeds", async () => {
+    const input = pick();
+    const { result } = renderHook(() => useCodingTaskSession(input));
+    await waitFor(() => expect(result.current.preview?.detail).toEqual(detail));
+    read.mockRejectedValueOnce(new Error("Unavailable"));
+    act(() => result.current.retry?.());
+    await waitFor(() => expect(result.current.error).toBe(true));
+    expect(result.current.preview?.detail).toEqual(detail);
+    expect(result.current.conversationId).toBeUndefined();
+    vi.mocked(input.workspace.switchTo).mockResolvedValueOnce(true);
+    act(() => result.current.retry?.());
+    await waitFor(() => expect(result.current.conversationId).toBe("chat-one"));
+    expect(result.current.preview).toBeUndefined();
+    expect(input.workspace.switchTo).toHaveBeenCalledTimes(2);
+  });
+
+  it("holds the picked task through initial binding and a settled status for that same task", async () => {
+    const input = pick();
+    const pending = deferred<CodingHistoryDetail>();
+    const handled = vi.fn();
+    read.mockReturnValue(pending.promise);
+    const { result, rerender } = renderHook(
+      ({ loading, settled }) =>
+        useCodingTaskSession({
+          ...input,
+          snapshot: settled ? input.snapshot : null,
+          workspace: { ...input.workspace, loading },
+          onSelectionHandled: handled,
+        }),
+      { initialProps: { loading: true, settled: false } },
+    );
+    expect(handled).not.toHaveBeenCalled();
+    expect(read).not.toHaveBeenCalled();
+    rerender({ loading: false, settled: false });
+    expect(handled).toHaveBeenCalledTimes(1);
+    rerender({ loading: false, settled: true });
+    const completed = { ...detail, task: { ...detail.task, status: "completed" as const } };
+    await act(async () => pending.resolve(completed));
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(result.current.preview?.detail).toEqual(completed);
+    expect(result.current.detail).toBeNull();
+  });
+
+  it.each(["close", "removal", "scope"])(
+    "retires the preview and its retry on %s",
+    async (reason) => {
+      const input = pick();
+      const { result, rerender } = renderHook(
+        ({ root }) => useCodingTaskSession({ ...input, root }),
+        { initialProps: { root: "/repo" } },
+      );
+      await waitFor(() => expect(result.current.preview?.detail).toEqual(detail));
+      const retry = result.current.retry;
+      if (reason === "scope") {
+        rerender({ root: "/other" });
+        rerender({ root: "/repo" });
+      } else if (reason === "removal") act(() => notifyCodingHistoryRepositoryRemoved("/repo"));
+      else act(() => result.current.preview?.close());
+      expect(result.current.preview).toBeUndefined();
+      expect(result.current.retry).toBeUndefined();
+      act(() => retry?.());
+      expect(read).toHaveBeenCalledTimes(1);
+      expect(input.workspace.switchTo).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it("drops a late refusal when another task has been selected", async () => {
+    const input = pick();
+    const activation = deferred<boolean>();
+    vi.mocked(input.workspace.switchTo)
+      .mockReturnValueOnce(activation.promise)
+      .mockResolvedValueOnce(true);
+    const { result, rerender } = renderHook(
+      ({ selection }) => useCodingTaskSession({ ...input, selection }),
+      { initialProps: { selection: "chat-one" } },
+    );
+    await waitFor(() => expect(input.workspace.switchTo).toHaveBeenCalledTimes(1));
+    read.mockResolvedValueOnce({ ...detail, task: { ...detail.task, id: "chat-two" } });
+    rerender({ selection: "chat-two" });
+    await waitFor(() => expect(result.current.conversationId).toBe("chat-two"));
+    await act(async () => activation.resolve(false));
+    expect(result.current.preview).toBeUndefined();
+    expect(result.current.conversationId).toBe("chat-two");
+  });
+});
+
 describe("pending history activation scope", () => {
   it("rejects a stale selection before passive scope effects run", async () => {
     const workspace = activeWorkspace();
@@ -1765,7 +2035,7 @@ describe("pending history activation scope", () => {
     );
     await waitFor(() => expect(result.current.conversationId).toBe("chat-one"));
     expect(result.current.pending).toBe(false);
-    expect(workspace.switchTo).toHaveBeenCalledWith("ws-one");
+    expect(workspace.switchTo).toHaveBeenCalledWith("ws-one", expect.any(Function));
   });
 
   it("requests one new workspace for New task when the window mounts twice", async () => {
@@ -1783,6 +2053,27 @@ describe("pending history activation scope", () => {
     );
     await waitFor(() => expect(result.current.pending).toBe(false));
     expect(workspace.provision).toHaveBeenCalledOnce();
+  });
+
+  it("writes no workspace for New task while the window asks where to work", async () => {
+    const workspace = activeWorkspace();
+    const handled = vi.fn();
+    const { result } = renderHook(() =>
+      useCodingTaskSession({
+        snapshot: null,
+        active: false,
+        root: "/other",
+        location: "worktree",
+        placeOpen: true,
+        workspace,
+        selection: "new:1",
+        onSelectionHandled: handled,
+      }),
+    );
+    await waitFor(() => expect(handled).toHaveBeenCalled());
+    await waitFor(() => expect(result.current.pending).toBe(false));
+    expect(workspace.provision).not.toHaveBeenCalled();
+    expect(workspace.clearActive).not.toHaveBeenCalled();
   });
 
   it("does not switch the global workspace after the workbench unmounts", async () => {
@@ -1832,7 +2123,9 @@ describe("history activation settlement", () => {
           },
         },
       );
-      await waitFor(() => expect(workspace.switchTo).toHaveBeenCalledWith("ws-one"));
+      await waitFor(() =>
+        expect(workspace.switchTo).toHaveBeenCalledWith("ws-one", expect.any(Function)),
+      );
       rerender({
         current: { ...workspace, activeInstance: { ...workspace.activeInstance, workspaceId } },
       });
@@ -1910,7 +2203,9 @@ describe("history activation settlement", () => {
         }),
       { initialProps: { current: workspace } },
     );
-    await waitFor(() => expect(workspace.switchTo).toHaveBeenCalledWith("ws-one"));
+    await waitFor(() =>
+      expect(workspace.switchTo).toHaveBeenCalledWith("ws-one", expect.any(Function)),
+    );
     rerender({ current: { ...workspace, activeInstance: null } });
     await act(async () => switching.resolve(true));
     expect(result.current.detail).toBeNull();

@@ -15,6 +15,7 @@ import {
   type GitPublishExecRequest,
   type GitPrBody,
   type GitPullRequestBodyAdapter,
+  type GitRemotePublishAdapter,
 } from "@oscharko-dev/keiko-tools";
 import {
   createNodeGitPublishAdapter,
@@ -31,10 +32,11 @@ import { foreignOriginDigest } from "./verifiedRepositoryIdentity.js";
 import type { ServerLogEvent } from "@oscharko-dev/keiko-activity-log";
 import { createInMemoryGitDeliveryApprovalStore } from "./approvalStore.js";
 import { DraftDeliveryController } from "./draftDeliveryService.js";
-import type {
-  DraftBranchTargetResolution,
-  DraftDeliveryRunContext,
-  DraftDeliveryServiceOptions,
+import {
+  DraftDeliveryFailure,
+  type DraftBranchTargetResolution,
+  type DraftDeliveryRunContext,
+  type DraftDeliveryServiceOptions,
 } from "./draftDeliveryTypes.js";
 
 const DIGEST = "a".repeat(64);
@@ -88,6 +90,9 @@ export class DraftDeliveryFixture {
   /** What `resolveBranchTarget` answers; flip it to model a drifted or lost `origin`. */
   public branchTarget: DraftBranchTargetResolution;
   public branchTargetCalls = 0;
+  // Production holds the verified push address for the exact context object that was checked and
+  // refuses every other one, a copy of it included (DraftDeliveryFactory.checkedPushUrl).
+  private readonly verifiedTargets = new WeakSet<DraftDeliveryRunContext>();
   public repositoryKind: "github-origin" | "foreign-origin" | "local";
   public readonly githubOrigin: boolean;
   public readonly root = realpathSync(mkdtempSync(join(tmpdir(), "keiko-draft-service-")));
@@ -419,12 +424,14 @@ export class DraftDeliveryFixture {
       onChanged: (record): void => {
         this.changes.push(record);
       },
-      resolveBranchTarget: (): Promise<DraftBranchTargetResolution> => {
+      resolveBranchTarget: (context): Promise<DraftBranchTargetResolution> => {
         this.branchTargetCalls += 1;
+        this.recordTarget(context, this.branchTarget);
         return Promise.resolve(this.branchTarget);
       },
-      resolveTarget: async (): ReturnType<DraftDeliveryServiceOptions["resolveTarget"]> => {
+      resolveTarget: async (context): ReturnType<DraftDeliveryServiceOptions["resolveTarget"]> => {
         await this.asyncBeforeTarget?.();
+        this.recordTarget(context, { ok: this.targetReason === undefined });
         return this.targetReason === undefined
           ? { ok: true, repository: REPOSITORY }
           : { ok: false, reason: this.targetReason };
@@ -432,18 +439,29 @@ export class DraftDeliveryFixture {
       inspectionAdapter: () => this.adapter,
       bodyAdapter: () => this.bodyAdapter,
       pullRequestSeams: () => ({ ...shared, prAdapterFactory: () => this.adapter }),
-      publishSeams: () => ({
+      publishSeams: (context) => ({
         ...shared,
-        publishAdapterFactory: (workspace) =>
-          this.realPublish
-            ? createNodeGitPublishAdapter({
-                workspace,
-                processEnv: gitTestProcessEnv(),
-                now: () => this.now,
-              })
-            : { publish: (request): Promise<GitPublishExecResult> => this.publish(request) },
+        publishAdapterFactory: (workspace): GitRemotePublishAdapter =>
+          this.publishAdapter(context, workspace),
       }),
     };
+  }
+  private publishAdapter(
+    context: DraftDeliveryRunContext,
+    workspace: DraftDeliveryRunContext["workspace"],
+  ): GitRemotePublishAdapter {
+    if (!this.verifiedTargets.has(context)) throw new DraftDeliveryFailure("authority-denied");
+    return this.realPublish
+      ? createNodeGitPublishAdapter({
+          workspace,
+          processEnv: gitTestProcessEnv(),
+          now: () => this.now,
+        })
+      : { publish: (request): Promise<GitPublishExecResult> => this.publish(request) };
+  }
+  private recordTarget(context: DraftDeliveryRunContext, target: { readonly ok: boolean }): void {
+    if (target.ok) this.verifiedTargets.add(context);
+    else this.verifiedTargets.delete(context);
   }
   private publish(request: GitPublishExecRequest): Promise<GitPublishExecResult> {
     if (this.refuseMissingGitHubConnection) {

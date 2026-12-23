@@ -1,94 +1,124 @@
+import {
+  probeWindowsProgram,
+  type WindowsLaunchProbeOutcome,
+  type WindowsProbeSource,
+  type WindowsProbeTrigger,
+} from "./windowsProgramProbe.js";
+import type { RuntimeCleanupContext } from "./codingRuntimeReapEvidence.js";
+import type { HelperUnavailable } from "./windowsHelperAvailability.js";
+import { HelperNotCreated, requireCreatedChild } from "./nativeChildCreation.js";
 // #4931 (ADR-0043 D21): corporate application control (AppLocker, WDAC, third-party allowlisting)
 // blocks the unsigned per-run copy of `keiko-runtime-supervisor.exe`. Keiko must still work there,
 // so a Windows Coding run whose supervisor cannot start runs its runtime as a plain child process.
 // That tree has no AppContainer and no Job Object: it is guarded only by Keiko's own controls (the
 // egress environment, the workspace write guard, approvals before commands) and ended with the
-// operating system's own tools: `taskkill /T /F` on the root, then a sweep of every descendant seen
-// while it ran, matched by process id AND creation time so a reused id is never killed. The run's
+// operating system's own tools: `taskkill /T /F` on a freshly identified root, then a sweep of
+// observed descendants matched by process id and creation time. The run's
 // evidence names the missing guard; the probe below is the one place that decides it.
 
-import { execFile, spawn } from "node:child_process";
+import { execFile, spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { dirname } from "node:path";
 import { Readable, Writable } from "node:stream";
 import { activityLogEvent } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
 import {
+  bindSecurityLogCorrelation,
   resolveWindowsPowerShellExecutable,
   resolveWindowsSystemBinary,
   resolveWindowsSystemDirectory,
 } from "@oscharko-dev/keiko-security";
+import { correlationIdOrUnknown } from "../correlation.js";
+import { processServerLogSink } from "../process-log-sink.js";
 import {
   RUNTIME_PROCESS_GUARD_UNAVAILABLE_OPERATION,
   RUNTIME_UNGUARDED_TREE_REAPED_OPERATION,
 } from "./codingRuntimeActivityOperations.js";
-import type { RuntimeProcessTree } from "./runtimeProcessSupervisor.js";
+import type { RuntimeProcessTree, RuntimeTreeSignal } from "./runtimeProcessSupervisor.js";
+import {
+  processQuery,
+  WindowsProcessTable,
+  type UnguardedProcessEntry,
+} from "./windowsProcessTable.js";
+
+import { ProcessTableHost } from "./windowsProcessTableHost.js";
+
+export { parseProcessTable, type UnguardedProcessEntry } from "./windowsProcessTable.js";
 
 export const PROCESS_GUARD_UNAVAILABLE = "process-guard-unavailable";
 export type RuntimeTreeIsolation = typeof PROCESS_GUARD_UNAVAILABLE;
 
-export type HelperLaunchProbeOutcome =
-  "started" | "spawn-refused" | "probe-failed" | "probe-timeout" | "probe-mismatch";
+export type HelperLaunchProbeOutcome = WindowsLaunchProbeOutcome;
+export type HelperProbeSource = WindowsProbeSource;
+export { rememberWindowsProgramRefusal } from "./windowsProgramProbe.js";
+
 export type HelperLaunchProbe = (
   helperPath: string,
   signal: AbortSignal,
+  source?: HelperProbeSource,
+  trigger?: WindowsProbeTrigger,
+  correlationId?: string,
 ) => Promise<HelperLaunchProbeOutcome>;
 
-const HELPER_PROBE_TIMEOUT_MS = 15_000;
 const HELPER_PROBE_ANSWER = '{"schemaVersion":1,"ownedStdio":"windows-job"}';
-const DESCENDANT_POLL_MS = 10_000;
+const HELPER_PROBE_REPLIES = ["\n", "\r\n"].map((ending) =>
+  Buffer.from(HELPER_PROBE_ANSWER + ending, "ascii"),
+);
+export const DESCENDANT_POLL_MS = 10_000;
 const ROOT_EXIT_GRACE_MS = 5_000;
+// Bound only the extra observation on escalation, within the existing force window.
+const FORCE_OBSERVATION_MS = 1_000;
 
-/** Runs the verified helper copy once in its harmless probe mode: can Windows start it at all? */
-export const probeWindowsHelperLaunch: HelperLaunchProbe = async (helperPath, signal) => {
-  // A refusal to create the process is application control; anything else may be transient (a
-  // slow scan, a busy host), so it is asked once more before the run goes without the guard.
-  const first = await probeHelperOnce(helperPath, signal);
-  if (first === "started" || first === "spawn-refused") return first;
-  signal.throwIfAborted();
-  return probeHelperOnce(helperPath, signal);
-};
+export const probeWindowsHelperLaunch: HelperLaunchProbe = (
+  path,
+  signal,
+  source,
+  trigger,
+  correlationId,
+) =>
+  probeWindowsProgram(
+    {
+      spawn: () => spawnProbe(path),
+      expected: HELPER_PROBE_REPLIES,
+      copyPath: path,
+      correlationId,
+    },
+    signal,
+    source,
+    trigger,
+  );
 
-function probeHelperOnce(
-  helperPath: string,
-  signal: AbortSignal,
-): Promise<HelperLaunchProbeOutcome> {
-  const deadline = AbortSignal.timeout(HELPER_PROBE_TIMEOUT_MS);
-  return new Promise((resolve) => {
-    execFile(
-      helperPath,
-      ["--probe-stdio-owner"],
-      {
-        cwd: dirname(helperPath),
-        windowsHide: true,
-        shell: false,
-        signal: AbortSignal.any([signal, deadline]),
-        maxBuffer: 1024,
-        encoding: "utf8",
-        env: { SYSTEMROOT: resolveWindowsSystemDirectory() },
-      },
-      (error, stdout) => {
-        resolve(helperProbeOutcome(error, stdout, deadline.aborted));
-      },
-    );
+function spawnProbe(helperPath: string): ChildProcessWithoutNullStreams {
+  const child = spawn(helperPath, ["--probe-stdio-owner"], {
+    cwd: dirname(helperPath),
+    windowsHide: true,
+    shell: false,
+    stdio: ["pipe", "pipe", "pipe"],
+    env: { SYSTEMROOT: resolveWindowsSystemDirectory() },
   });
+  requireCreatedChild(child);
+  return child;
 }
 
-export function helperProbeOutcome(
-  error: (Error & { readonly code?: unknown }) | null,
-  stdout: string,
-  timedOut: boolean,
-): HelperLaunchProbeOutcome {
-  if (timedOut) return "probe-timeout";
-  // A refusal to create the process at all arrives as an errno string (EPERM, EACCES, ENOENT,
-  // UNKNOWN for ERROR_ACCESS_DISABLED_BY_POLICY); an exit status arrives as a number.
-  if (error !== null) return typeof error.code === "string" ? "spawn-refused" : "probe-failed";
-  return stdout.trim() === HELPER_PROBE_ANSWER ? "started" : "probe-mismatch";
+export function isCreationRefusal(
+  code: unknown,
+): code is "UNKNOWN" | "EPERM" | "EACCES" | "ENOENT" | "EBUSY" {
+  return (
+    code === "UNKNOWN" ||
+    code === "EPERM" ||
+    code === "EACCES" ||
+    code === "ENOENT" ||
+    code === "EBUSY"
+  );
 }
 
 export function recordProcessGuardUnavailable(
   sink: ServerLogSink,
   runId: string,
-  reason: Exclude<HelperLaunchProbeOutcome, "started">,
+  reason:
+    | Exclude<HelperLaunchProbeOutcome, "started">
+    | HelperUnavailable
+    | "stopped-before-start"
+    | "probe-timeout",
 ): void {
   sink.write(
     activityLogEvent(
@@ -99,18 +129,12 @@ export function recordProcessGuardUnavailable(
   );
 }
 
-export interface UnguardedProcessEntry {
-  readonly pid: number;
-  readonly parentPid: number;
-  /** Creation time as the operating system reports it; pairs with the id against reuse. */
-  readonly createdAt: string;
-}
-
 export interface UnguardedChildProcess {
   readonly pid: number | undefined;
   readonly stdin: Writable;
   readonly stdout: Readable;
   readonly stderr: Readable;
+  stopRoot(): void;
   onExit(listener: (code: number | null) => void): void;
   onError(listener: () => void): void;
 }
@@ -125,15 +149,36 @@ export interface UnguardedProcessHost {
   killTree(pid: number): Promise<void>;
   killProcess(pid: number): Promise<void>;
   /** Every process with its parent and creation time, or undefined when the table is unreadable. */
-  listProcesses(): Promise<readonly UnguardedProcessEntry[] | undefined>;
+  listProcesses(final?: boolean): Promise<readonly UnguardedProcessEntry[] | undefined>;
+  readBootTime?(): string | undefined;
+  releaseProcessTable?(): void;
+  waitForProcessTableClose?(): Promise<void>;
+  /** True only when Windows denied every reader launch or WMI query, or no reader identified itself. */
+  onlyProcessTablePolicyRefusals?(): boolean;
+  /** Whether a later reader may answer although all so far did not: the tree is still worth asking for. */
+  processTableMayAnswer?(): boolean;
+}
+
+export interface InterruptedWindowsRoot {
+  readonly pid: number;
+  /** Both timestamps use the reader's exact decimal FILETIME values. */
+  readonly createdAt?: string | undefined;
+  readonly bootTime?: string | undefined;
 }
 
 export interface UnguardedTreeLaunch {
+  readonly onRootIdentity?: ((root: InterruptedWindowsRoot) => void) | undefined;
   readonly runId: string;
   readonly executable: string;
   readonly args: readonly string[];
   readonly cwd: string;
   readonly env: Readonly<Record<string, string>>;
+}
+
+export class WindowsRuntimeCreationFailure extends Error {
+  public constructor(cause: unknown) {
+    super("windows-runtime-creation-failed", { cause });
+  }
 }
 
 export class WindowsUnguardedRuntimeTree implements RuntimeProcessTree {
@@ -143,11 +188,25 @@ export class WindowsUnguardedRuntimeTree implements RuntimeProcessTree {
   public readonly stderr: Readable;
   private readonly exitCallbacks = new Set<(code: number | null) => void>();
   private readonly descendants = new Map<number, string>();
+  private readonly absentParents = new Set<number>();
+  private readonly ambiguous = new Set<number>();
   private rootCreatedAt: string | undefined;
+  private unobservedRoot: "absent" | "uncertain" | undefined;
   private readonly child: UnguardedChildProcess;
   private poll: NodeJS.Timeout | undefined;
+  private polling: Promise<void> | undefined;
+  private rootReused = false;
+  private rootStopRequested = false;
+  private rootListing: Promise<readonly UnguardedProcessEntry[] | undefined> | undefined;
+  private forceObservation: Promise<boolean> | undefined;
+  private sweeping = false;
   private rootExit: { readonly code: number | null } | undefined;
   private proof: Promise<boolean> | undefined;
+  private rootOnly = false;
+
+  public get rootExitWithoutTable(): boolean {
+    return this.rootOnly;
+  }
 
   private constructor(
     private readonly launch: UnguardedTreeLaunch,
@@ -155,10 +214,14 @@ export class WindowsUnguardedRuntimeTree implements RuntimeProcessTree {
     private readonly activityLog: ServerLogSink,
   ) {
     this.treeId = `unguarded:${launch.runId}`;
-    this.child = host.startProcess(launch.executable, launch.args, {
-      cwd: launch.cwd,
-      env: launch.env,
-    });
+    try {
+      this.child = host.startProcess(launch.executable, launch.args, {
+        cwd: launch.cwd,
+        env: launch.env,
+      });
+    } catch (error) {
+      throw new WindowsRuntimeCreationFailure(error);
+    }
     this.stdin = this.child.stdin;
     this.stdout = this.child.stdout;
     this.stderr = this.child.stderr;
@@ -166,13 +229,17 @@ export class WindowsUnguardedRuntimeTree implements RuntimeProcessTree {
       this.settleRoot(code);
     });
     this.child.onError(() => {
-      this.settleRoot(null);
+      // Only a failed spawn has no future exit. A spawned child's IPC or kill can fail
+      // while it is still running. Neither condition establishes that the root ended.
+      if (this.child.pid === undefined) this.settleRoot(null);
     });
     // A runtime that dies while Keiko writes to it must not raise an unhandled pipe error. A pipe
     // error proves nothing about the root: only its exit does, and the reap still ends the tree.
     for (const pipe of [this.stdin, this.stdout, this.stderr]) {
       pipe.on("error", () => undefined);
     }
+    const pid = this.child.pid;
+    if (pid !== undefined) launch.onRootIdentity?.({ pid });
   }
 
   /** Starts the tree and its descendant tracking; the only way to obtain a tree. */
@@ -186,11 +253,26 @@ export class WindowsUnguardedRuntimeTree implements RuntimeProcessTree {
     return tree;
   }
 
+  private identifyRoot(pid: number, table: readonly UnguardedProcessEntry[]): void {
+    const row = table.find((entry) => entry.pid === pid);
+    this.rootCreatedAt = row?.createdAt;
+    // Only the server's own direct child may become a persisted stop target.
+    if (row?.parentPid !== process.pid) return;
+    this.launch.onRootIdentity?.({
+      pid,
+      createdAt: row.createdAt,
+      bootTime: this.host.readBootTime?.(),
+    });
+  }
+
   private startTracking(): void {
-    void this.trackDescendants();
-    this.poll = setInterval(() => {
-      void this.trackDescendants();
-    }, DESCENDANT_POLL_MS);
+    const sample = (): void => {
+      this.polling ??= this.pollDescendants().finally(() => {
+        this.polling = undefined;
+      });
+    };
+    sample();
+    this.poll = setInterval(sample, DESCENDANT_POLL_MS);
     this.poll.unref();
   }
 
@@ -206,9 +288,49 @@ export class WindowsUnguardedRuntimeTree implements RuntimeProcessTree {
     this.exitCallbacks.add(callback);
   }
 
-  /** Ends the whole tree. Both signals force: there is no console to deliver a graceful one to. */
-  public terminate(): void {
+  /** Force remains available while a blocked process-table query or taskkill is pending. */
+  public terminate(signal: RuntimeTreeSignal): void {
+    if (signal === "force" && this.proof && !this.rootExit && !this.rootStopRequested) {
+      // A stalled poll or the sweep already owns the single reader. Never overlap its request.
+      if (this.polling || this.sweeping) this.stopRootByHandle();
+      else this.forceObservation ??= this.observeBeforeForce();
+    }
     void this.endTree();
+  }
+
+  // A concurrent graceful stop may already be asking for the same live root.
+  private listBeforeStop(): Promise<readonly UnguardedProcessEntry[] | undefined> {
+    this.rootListing ??= this.host
+      .listProcesses()
+      .catch(() => undefined)
+      .finally(() => {
+        this.rootListing = undefined;
+      });
+    return this.rootListing;
+  }
+
+  private async observeBeforeForce(): Promise<boolean> {
+    let timer: NodeJS.Timeout | undefined;
+    const expired = new Promise<undefined>((resolve) => {
+      timer = setTimeout(() => {
+        resolve(undefined);
+        this.host.releaseProcessTable?.();
+      }, FORCE_OBSERVATION_MS).unref();
+    });
+    try {
+      const table = await Promise.race([this.listBeforeStop(), expired]);
+      this.observe(table);
+      return table !== undefined;
+    } finally {
+      clearTimeout(timer);
+      this.stopRootByHandle();
+    }
+  }
+
+  private stopRootByHandle(): void {
+    if (this.rootStopRequested || this.rootExit) return;
+    this.rootStopRequested = true;
+    this.child.stopRoot();
   }
 
   public waitForProof(timeoutMs: number): Promise<boolean> {
@@ -236,38 +358,97 @@ export class WindowsUnguardedRuntimeTree implements RuntimeProcessTree {
 
   // Concurrent callers share one attempt; a proven end is kept, an unproven one may be retried.
   private endTree(): Promise<boolean> {
-    this.proof ??= this.reap().then((proven) => {
-      if (!proven) this.proof = undefined;
-      return proven;
-    });
+    this.proof ??= this.reap()
+      .finally(() => {
+        this.forceObservation = undefined;
+        this.host.releaseProcessTable?.();
+      })
+      .then((proven) => {
+        if (!proven && !this.rootOnly) this.proof = undefined;
+        return proven;
+      });
     return this.proof;
   }
 
   private async reap(): Promise<boolean> {
     clearInterval(this.poll);
-    await this.trackDescendants();
-    const root = this.child.pid;
-    if (root !== undefined && this.rootExit === undefined) {
-      await this.host.killTree(root).catch(() => undefined);
+    this.sweeping = false;
+    await this.polling;
+    // The first reader has already closed with a conclusive refusal. Relaunching it
+    // during Stop can consume both shutdown windows before recording the root exit.
+    if (this.processTableClosed()) {
+      this.stopRootByHandle();
+      this.recordObservation(false, await this.waitForRootExit(), 0);
+      return false;
     }
+    const rootChecked = await this.stopTree();
     const rootEnded = await this.waitForRootExit();
-    const killed = await this.sweepDescendants();
-    const remaining = await this.liveDescendants();
+    this.sweeping = true;
+    const observed = this.forceObservation === undefined || (await this.forceObservation);
+    const signalled = await this.sweepDescendants();
+    const remaining = await this.liveDescendants(true);
+    const killed =
+      remaining === undefined ? 0 : signalled.filter((pid) => !remaining.includes(pid)).length;
     // Proof needs the root's identity seen while it ran and a readable table now: an empty list
     // that was never read is not an absence.
-    const proven = rootEnded && this.rootCreatedAt !== undefined && remaining?.length === 0;
+    const clean = rootChecked && rootEnded && observed && remaining?.length === 0;
+    const proven = clean && this.rootCreatedAt !== undefined;
+    this.recordObservation(proven, clean, killed);
+    return proven;
+  }
+
+  private recordObservation(proven: boolean, confirmedExit: boolean, killed: number): void {
+    // A real child exit without a live root identity never proves a complete tree exit.
+    const denied = this.processTableDenied();
+    this.rootOnly =
+      !proven &&
+      this.rootExit !== undefined &&
+      (denied || (confirmedExit && this.unobservedRoot === "absent"));
+    const unprovenOutcome = this.rootOnly ? "root-only" : "unproven";
     this.activityLog.write(
       activityLogEvent(
         RUNTIME_UNGUARDED_TREE_REAPED_OPERATION,
-        { level: proven ? "info" : "warn", correlationId: this.launch.runId },
+        { level: proven || this.rootOnly ? "info" : "warn", correlationId: this.launch.runId },
         {
-          outcome: proven ? "proven" : "unproven",
+          outcome: proven ? "proven" : unprovenOutcome,
+          ...rootExitEvidence(this.rootOnly, denied),
           trackedDescendantCount: this.descendants.size,
           killedDescendantCount: killed,
         },
       ),
     );
-    return proven;
+  }
+
+  private processTableDenied(): boolean {
+    return (
+      this.child.pid !== undefined &&
+      this.rootCreatedAt === undefined &&
+      this.descendants.size === 0 &&
+      this.host.onlyProcessTablePolicyRefusals?.() === true
+    );
+  }
+
+  /** Denied, and no later reader of this run could answer either. */
+  private processTableClosed(): boolean {
+    return this.processTableDenied() && processTableStaysClosed(this.host);
+  }
+
+  private async stopTree(): Promise<boolean> {
+    const table = await this.listBeforeStop();
+    this.observe(table);
+    if (this.rootExit) return table !== undefined;
+    const root = this.child.pid;
+    if (
+      root === undefined ||
+      this.rootReused ||
+      !table?.some((entry) => entry.pid === root && entry.createdAt === this.rootCreatedAt)
+    ) {
+      // The last poll cannot authorize taskkill against a PID that could have changed hands.
+      this.stopRootByHandle();
+      return false;
+    }
+    await this.host.killTree(root).catch(() => undefined);
+    return true;
   }
 
   private waitForRootExit(): Promise<boolean> {
@@ -284,67 +465,135 @@ export class WindowsUnguardedRuntimeTree implements RuntimeProcessTree {
     });
   }
 
-  private async trackDescendants(): Promise<void> {
+  private async pollDescendants(): Promise<void> {
+    const table = await this.host.listProcesses().catch(() => undefined);
+    this.observe(table);
+    // Only an inconclusive poll can try a new reader. A failed cleanup read never
+    // establishes absence, even if an earlier snapshot succeeded.
+    if (table === undefined) {
+      this.host.releaseProcessTable?.();
+      if (this.processTableClosed()) clearInterval(this.poll);
+    }
+  }
+
+  private observe(table: readonly UnguardedProcessEntry[] | undefined): void {
+    if (table === undefined) {
+      this.unobservedRoot = "uncertain";
+      return;
+    }
     const root = this.child.pid;
     if (root === undefined) return;
-    const table = await this.host.listProcesses().catch(() => undefined);
-    if (table === undefined) return;
     if (this.rootCreatedAt === undefined && this.rootExit === undefined) {
-      this.rootCreatedAt = table.find((entry) => entry.pid === root)?.createdAt;
+      this.identifyRoot(root, table);
     }
-    if (this.rootCreatedAt === undefined) return;
+    if (this.rootCreatedAt === undefined) {
+      this.observeMissingRoot(root, table);
+      return;
+    }
+    this.retireReusedParents(root, table);
     const known = new Map([[root, this.rootCreatedAt], ...this.descendants]);
-    for (const entry of descendantsOf(root, table, known)) {
+    const eligible = this.rootReused ? table.filter((item) => item.parentPid !== root) : table;
+    // A replacement may have come and gone between the last two observations.
+    // The first table missing a holder already makes its newly seen children uncertain.
+    const present = new Set(table.map((entry) => entry.pid));
+    for (const pid of known.keys()) {
+      if (!present.has(pid)) this.absentParents.add(pid);
+    }
+    this.trackCandidates(descendantsOf(root, eligible, known));
+  }
+
+  private observeMissingRoot(root: number, table: readonly UnguardedProcessEntry[]): void {
+    // A late PID could belong to another process. A possible child or failed read also
+    // prevents early settlement, even if a later list no longer shows the ambiguity.
+    if (table.some((entry) => entry.pid === root || entry.parentPid === root))
+      this.unobservedRoot = "uncertain";
+    else this.unobservedRoot ??= "absent";
+  }
+
+  private trackCandidates(entries: readonly UnguardedProcessEntry[]): void {
+    // Candidates arrive parent first. A PID that disappeared from a previous snapshot may
+    // have had another holder in the gap. Keep that whole branch in the absence proof, but
+    // never signal it. A child already identified before the gap keeps its own identity.
+    for (const entry of entries) {
+      if (this.absentParents.has(entry.parentPid) || this.ambiguous.has(entry.parentPid))
+        this.ambiguous.add(entry.pid);
       this.descendants.set(entry.pid, entry.createdAt);
     }
   }
 
-  private async sweepDescendants(): Promise<number> {
-    await this.trackDescendants();
-    // An unreadable table kills nothing: without the creation time an id may be someone else's.
-    const live = (await this.liveDescendants()) ?? [];
-    for (const pid of live) {
-      // An entry that ended between the listing and the kill is already what the sweep wants;
-      // one that survives is counted by the next listing and leaves the proof unproven.
-      await this.host.killProcess(pid).catch(() => undefined);
+  // Once a PID has changed hands, an absent parent in a later snapshot cannot link an
+  // orphan to the old holder. A newly observed descendant can establish its own identity.
+  private retireReusedParents(root: number, table: readonly UnguardedProcessEntry[]): void {
+    for (const entry of table) {
+      if (entry.pid === root && entry.createdAt !== this.rootCreatedAt) this.rootReused = true;
+      const previous = this.descendants.get(entry.pid);
+      if (previous !== undefined && previous !== entry.createdAt) {
+        this.descendants.delete(entry.pid);
+        this.absentParents.delete(entry.pid);
+        this.ambiguous.delete(entry.pid);
+      }
     }
-    return live.length;
+  }
+
+  private async sweepDescendants(): Promise<readonly number[]> {
+    // An unreadable table kills nothing: without the creation time an id may be someone else's.
+    const live = (await this.liveDescendants())?.filter((pid) => !this.ambiguous.has(pid)) ?? [];
+    // Signal every observed descendant even if another signal fails synchronously.
+    // Only the fresh process table after all attempts can prove the tree is gone.
+    const attempts = await Promise.allSettled(
+      live.map(async (pid) => {
+        await this.host.killProcess(pid);
+        return pid;
+      }),
+    );
+    return attempts.flatMap((attempt) => (attempt.status === "fulfilled" ? [attempt.value] : []));
   }
 
   /** The tracked descendants still alive, or undefined when the table cannot be read. */
-  private async liveDescendants(): Promise<readonly number[] | undefined> {
-    const table = await this.host.listProcesses().catch(() => undefined);
+  private async liveDescendants(requireRootGone = false): Promise<readonly number[] | undefined> {
+    const table = await this.host.listProcesses(requireRootGone).catch(() => undefined);
+    // Scan the proof snapshot too. A new descendant can outlive a previously tracked parent.
+    this.observe(table);
     if (table === undefined) return undefined;
+    if (
+      requireRootGone &&
+      table.some((entry) => entry.pid === this.child.pid && entry.createdAt === this.rootCreatedAt)
+    )
+      return undefined;
     return table
       .filter((entry) => this.descendants.get(entry.pid) === entry.createdAt)
       .map((entry) => entry.pid);
   }
 }
 
+/** Every reader so far was refused, and Keiko will not get another answer for this run. */
+export function processTableStaysClosed(host: UnguardedProcessHost): boolean {
+  return (
+    host.onlyProcessTablePolicyRefusals?.() === true && host.processTableMayAnswer?.() !== true
+  );
+}
+
 /**
- * Every process whose parent chain reaches the root or an already known process (id -> creation
- * time). A parent counts only while its id is not held by a different process: a reused id is
- * never the tree's, so neither are its children.
+ * Candidates whose parent chain reaches the root or a known process (id -> creation time),
+ * in parent-first order. A different holder breaks the chain. For absent parents the caller
+ * also needs the earlier snapshots to distinguish known children from uncertain branches.
  */
 export function descendantsOf(
   root: number,
   table: readonly UnguardedProcessEntry[],
   known: ReadonlyMap<number, string>,
 ): readonly UnguardedProcessEntry[] {
-  const holders = new Map(table.map((entry) => [entry.pid, entry.createdAt]));
-  const parents = new Set<number>(
-    [root, ...known.keys()].filter((pid) => {
-      const holder = holders.get(pid);
-      return holder === undefined || known.get(pid) === undefined || holder === known.get(pid);
-    }),
-  );
+  const parents = knownParents(root, table, known);
   const found: UnguardedProcessEntry[] = [];
   let grew = true;
   while (grew) {
     grew = false;
     for (const entry of table) {
-      if (entry.pid === root || parents.has(entry.pid) || !parents.has(entry.parentPid)) continue;
-      parents.add(entry.pid);
+      if (entry.pid === root || parents.has(entry.pid)) continue;
+      const parent = parents.get(entry.parentPid);
+      // A stale parent PID can point at a newer holder. FILETIME ticks exceed Number precision.
+      if (parent === undefined || BigInt(entry.createdAt) < BigInt(parent)) continue;
+      parents.set(entry.pid, entry.createdAt);
       found.push(entry);
       grew = true;
     }
@@ -352,12 +601,76 @@ export function descendantsOf(
   return found;
 }
 
-const WINDOWS_PROCESS_TABLE_SCRIPT =
-  "Get-CimInstance Win32_Process | ForEach-Object { " +
-  '"$($_.ProcessId) $($_.ParentProcessId) $($_.CreationDate.ToFileTimeUtc())" }';
+function knownParents(
+  root: number,
+  table: readonly UnguardedProcessEntry[],
+  known: ReadonlyMap<number, string>,
+): Map<number, string> {
+  const holders = new Map(table.map((entry) => [entry.pid, entry.createdAt]));
+  const parents = new Map<number, string>();
+  for (const [pid, createdAt] of known) {
+    const holder = holders.get(pid);
+    if (holder === undefined || holder === createdAt) parents.set(pid, createdAt);
+  }
+  if (!known.has(root)) {
+    const createdAt = holders.get(root);
+    if (createdAt !== undefined) parents.set(root, createdAt);
+  }
+  return parents;
+}
 
-/** Production host: Node child processes, `taskkill`, and the CIM process table. */
-export function windowsUnguardedProcessHost(): UnguardedProcessHost {
+function startProcessTableReader(
+  withBoot: boolean,
+  machine: ProcessTableHost,
+): ChildProcessWithoutNullStreams {
+  const root = resolveWindowsSystemDirectory();
+  // Resolver and path validation errors are never policy denials from process creation.
+  const executable = resolveWindowsPowerShellExecutable();
+  machine.admit(executable);
+  const query = processQuery(withBoot);
+  let child: ChildProcessWithoutNullStreams;
+  try {
+    child = spawn(
+      executable,
+      ["-NoLogo", "-NoProfile", "-NonInteractive", "-OutputFormat", "Text", "-Command", query],
+      {
+        cwd: root,
+        env: { SystemRoot: root, WINDIR: root, SystemDrive: root.slice(0, 2) },
+        windowsHide: true,
+        shell: false,
+        stdio: "pipe",
+      },
+    );
+  } catch (error) {
+    if (error instanceof Error && !(error instanceof TypeError || error instanceof RangeError))
+      throw new HelperNotCreated(Promise.resolve(error));
+    throw error;
+  }
+  requireCreatedChild(child);
+  return child;
+}
+
+function processTableReaders(
+  includeBootTime: boolean,
+  context: RuntimeCleanupContext | undefined,
+  machine: ProcessTableHost,
+): () => WindowsProcessTable {
+  const start = (withBoot: boolean): ChildProcessWithoutNullStreams =>
+    startProcessTableReader(withBoot, machine);
+  return () => new WindowsProcessTable(start, includeBootTime, context, machine);
+}
+
+/** Production host: Node child processes, `taskkill`, and the WMI process table. */
+export function windowsUnguardedProcessHost(
+  includeBootTime = false,
+  context?: RuntimeCleanupContext,
+): UnguardedProcessHost {
+  const machine = new ProcessTableHost(
+    bindSecurityLogCorrelation(processServerLogSink(), correlationIdOrUnknown(context?.runId)),
+  );
+  const createReader = processTableReaders(includeBootTime, context, machine);
+  let reader = createReader();
+  let policyOnly = true;
   return {
     startProcess: (executable, args, options): UnguardedChildProcess =>
       spawnUnguardedChild(executable, args, options),
@@ -375,29 +688,25 @@ export function windowsUnguardedProcessHost(): UnguardedProcessHost {
         process.kill(pid, "SIGKILL");
         resolve();
       }),
-    listProcesses: async (): Promise<readonly UnguardedProcessEntry[] | undefined> => {
-      const output = await runForOutput(resolveWindowsPowerShellExecutable(), [
-        "-NoProfile",
-        "-NonInteractive",
-        "-Command",
-        WINDOWS_PROCESS_TABLE_SCRIPT,
-      ]);
-      return output === undefined ? undefined : parseProcessTable(output);
+    listProcesses: async (final = false): Promise<readonly UnguardedProcessEntry[] | undefined> => {
+      if (reader.replaceable) reader = createReader();
+      const current = reader;
+      try {
+        return await current.read(final);
+      } finally {
+        // Any reply of our own program, or a reader that failed after its creation, permanently
+        // excludes the policy-only case for this tree, including across reader restarts.
+        policyOnly &&= current.policyRefused || current.neverAnswered;
+      }
     },
+    readBootTime: () => reader.bootTime,
+    onlyProcessTablePolicyRefusals: () => policyOnly && reader.policyRefused,
+    processTableMayAnswer: () => machine.mayAnswer,
+    releaseProcessTable: (): void => {
+      reader.release();
+    },
+    waitForProcessTableClose: (): Promise<void> => reader.waitForClose(),
   };
-}
-
-export function parseProcessTable(output: string): readonly UnguardedProcessEntry[] {
-  const entries: UnguardedProcessEntry[] = [];
-  for (const line of output.split(/\r?\n/u)) {
-    const [pid, parentPid, createdAt] = line.trim().split(" ");
-    if (pid === undefined || parentPid === undefined || createdAt === undefined) continue;
-    const id = Number(pid);
-    const parent = Number(parentPid);
-    if (!Number.isSafeInteger(id) || !Number.isSafeInteger(parent) || createdAt === "") continue;
-    entries.push({ pid: id, parentPid: parent, createdAt });
-  }
-  return entries;
 }
 
 function spawnUnguardedChild(
@@ -413,6 +722,7 @@ function spawnUnguardedChild(
     detached: false,
     stdio: ["pipe", "pipe", "pipe"],
   });
+  requireCreatedChild(child);
   const [stdin, stdout, stderr] = child.stdio;
   if (
     !(stdin instanceof Writable) ||
@@ -423,6 +733,9 @@ function spawnUnguardedChild(
   }
   return {
     pid: child.pid,
+    stopRoot: (): void => {
+      child.kill("SIGKILL");
+    },
     stdin,
     stdout,
     stderr,
@@ -430,7 +743,7 @@ function spawnUnguardedChild(
       child.once("exit", listener);
     },
     onError: (listener): void => {
-      child.once("error", listener);
+      child.on("error", listener);
     },
   };
 }
@@ -450,4 +763,13 @@ function runForOutput(file: string, args: readonly string[]): Promise<string | u
       },
     );
   });
+}
+
+function rootExitEvidence(
+  rootOnly: boolean,
+  denied: boolean,
+): {
+  readonly rootOnlyReason?: "table-denied" | "early-exit";
+} {
+  return rootOnly ? { rootOnlyReason: denied ? "table-denied" : "early-exit" } : {};
 }

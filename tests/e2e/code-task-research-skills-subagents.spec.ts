@@ -34,6 +34,7 @@ import { mintLauncherPairingAttestation } from "@oscharko-dev/keiko-server";
 import { functionalChatModelId } from "../../packages/keiko-server/src/test-support/functional-bff-server.js";
 import { activateChatModel } from "./support/chat-model-activation.js";
 import { pairBrowserPage } from "./support/browser-pairing.js";
+import { answerApproveQuestion } from "./support/runtime-questions.js";
 
 import {
   RESEARCH_APP_SESSION_LAUNCHER_SECRET,
@@ -169,18 +170,6 @@ async function expectResearchApprovalPrompt(page: Page): Promise<void> {
   await expect(
     destination.getByText(RESEARCH_JOURNEY_REQUEST_LINE, { exact: false }),
   ).toBeVisible();
-}
-
-// The scripted blocking question halts the agent loop server-side until the browser answers it —
-// the halt point that keeps the following governed fetch inside a RUNNING run (a paused run's
-// sticky ingest guard would drop its events). The single scripted option is labelled "Approve".
-async function answerBlockingQuestion(page: Page): Promise<void> {
-  const questions = page.getByRole("region", { name: "Runtime questions" });
-  await expect(questions.getByRole("heading", { name: "Runtime needs your input" })).toBeVisible({
-    timeout: 90_000,
-  });
-  await questions.getByRole("radio", { name: /Approve/u }).check();
-  await questions.getByRole("button", { name: "Send answer" }).click();
 }
 
 // A stale revoke posted over HTTP fails closed: wrong revision → 400, the grant survives.
@@ -322,7 +311,7 @@ test("#2387 research: approval mints the grant, the governed fetch runs, revoke 
   // Answering the scripted blocking question releases the agent loop: the retry now runs the
   // governed fetch for real (against the hermetic transport) inside the running run and the
   // content-free event reaches the timeline.
-  await answerBlockingQuestion(page);
+  await answerApproveQuestion(page);
   await expectAuxiliaryTimelineActivity(page);
   await expectResearchReadShownAsUntrusted(page);
   await page.keyboard.press("Escape");
@@ -347,7 +336,7 @@ test("#2387 research: approval mints the grant, the governed fetch runs, revoke 
   // instead of silently reaching the internet. The paused follow-up mechanics stay covered by the
   // #2386 authority lane; under the causal-terminal contract a read-only run has no pending
   // mutation to hold a settled turn open for one here.
-  await answerBlockingQuestion(page);
+  await answerApproveQuestion(page);
   await expectResearchApprovalPrompt(page);
   await page.getByRole("button", { name: "Deny" }).click();
   // ADR-0124 D6 (owner decision, 2026-09-26): a human's "no" rejects one step, not the run. The run

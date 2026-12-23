@@ -1,3 +1,4 @@
+import { privateWorkspaceId } from "./runtimeIdentifiers.js";
 import {
   isVerifiedCommitResult,
   type VerifiedCommitResult,
@@ -41,7 +42,10 @@ import {
   codingRuntimeNetworkPolicyForMode,
   type CodingRuntimeTrustedContext,
 } from "./runtimeAuthorityService.js";
-import { projectRuntimeAuthorityValue } from "./runtimeAuthorityProjection.js";
+import {
+  projectRuntimeAuthorityValue,
+  projectRuntimeWorkspace,
+} from "./runtimeAuthorityProjection.js";
 import {
   CodingRuntimeLaunchResolutionError,
   type CodingRuntimeLaunchResolutionFailureReason,
@@ -226,7 +230,7 @@ function contextFromActive(
     taskId: instance.taskId,
     projectId: instance.repositoryId,
     projectDigest: digest(instance.repositoryRoot),
-    workspaceId: instance.workspaceId,
+    workspaceId: privateWorkspaceId(instance.workspaceId),
     workspaceRoot: request.workspaceRoot,
     ...(isFolderWorkspace(instance) ? { workspaceKind: "folder" as const } : {}),
     branchRef: branch,
@@ -366,8 +370,7 @@ export function productionRuntimeAuthorityFacts(
       taskId: projectRuntimeAuthorityValue("task", context.taskId),
       projectId: projectRuntimeAuthorityValue("project", context.projectId),
       projectDigest: context.projectDigest,
-      workspaceId: projectRuntimeAuthorityValue("workspace", context.workspaceId),
-      workspaceRootDigest: digest(context.workspaceRoot),
+      ...projectRuntimeWorkspace(context),
       branchRef: projectRuntimeAuthorityValue("branch", context.branchRef),
       branchHeadDigest: context.branchHeadDigest,
     },

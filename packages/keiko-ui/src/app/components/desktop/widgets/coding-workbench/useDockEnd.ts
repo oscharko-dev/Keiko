@@ -27,15 +27,18 @@ interface Watch {
 }
 
 /**
- * Notes that the region's content changed since the last painted frame. A browser reports a scroll
- * at the start of a frame, ahead of the animation callback that clears the note.
+ * Notes that the region's content changed, until the scroll it can cause was reported. WebKit reports
+ * that scroll ahead of the next frame's animation callbacks, Chromium and Firefox only ahead of those
+ * of the frame after. The second callback therefore clears the note, not the first.
  */
 function watchContent(region: HTMLElement): Watch {
   let frame: number | undefined;
   const observer = new MutationObserver(() => {
     if (frame !== undefined) cancelAnimationFrame(frame);
     frame = requestAnimationFrame(() => {
-      frame = undefined;
+      frame = requestAnimationFrame(() => {
+        frame = undefined;
+      });
     });
   });
   observer.observe(region, {
@@ -48,7 +51,7 @@ function watchContent(region: HTMLElement): Watch {
     explains: () => frame !== undefined,
     stop: (): void => {
       observer.disconnect();
-      if (frame !== undefined) return;
+      if (frame !== undefined) cancelAnimationFrame(frame);
     },
   };
 }
@@ -75,7 +78,7 @@ function watchPress(region: HTMLElement, signal: AbortSignal): () => boolean {
 
 /**
  * Notes a person's own means to move the region up: wheel, touch, keys, its scrollbar, a text
- * selection. A click ends the note: whoever used a control did not scroll with that gesture.
+ * selection. A click, another key or typed text ends the note: that did not scroll the region.
  */
 function watchGestures(region: HTMLElement): Watch {
   let until = 0;
@@ -85,7 +88,8 @@ function watchGestures(region: HTMLElement): Watch {
     until = event.timeStamp + GESTURE_MS;
   };
   const wheel = (event: WheelEvent): void => {
-    if (event.deltaY < 0) step(event);
+    // With Ctrl held the wheel zooms, as a pinch on a trackpad does.
+    if (event.deltaY < 0 && !event.ctrlKey) step(event);
   };
   // Content follows the finger: moving it down brings the dock's upper part into view.
   const touch = (event: TouchEvent): void => {
@@ -96,8 +100,8 @@ function watchGestures(region: HTMLElement): Watch {
   // On the window, so that the composer has had the key first and Tab may come from outside.
   const key = (event: KeyboardEvent): void => {
     if (event.key === "Tab") tabbed = event.timeStamp;
-    else if (event.target instanceof Node && region.contains(event.target) && scrollsUpByKey(event))
-      step(event);
+    else if (event.target instanceof Node && region.contains(event.target))
+      until = scrollsUpByKey(event) ? event.timeStamp + GESTURE_MS : 0;
   };
   const focus = (event: Event): void => {
     if (event.timeStamp - tabbed <= GESTURE_MS) step(event);
@@ -114,6 +118,7 @@ function watchGestures(region: HTMLElement): Watch {
   region.addEventListener("touchmove", touch, { passive: true, signal });
   region.addEventListener("focusin", focus, { signal });
   region.addEventListener("click", use, { signal });
+  region.addEventListener("input", use, { signal });
   window.addEventListener("keydown", key, { signal });
   return {
     explains: (scroll) => held() || scroll.timeStamp <= until,
@@ -156,7 +161,8 @@ export function useDockEnd(pendingDecisionKey: string | undefined): RefCallback<
       if (atEnd(region)) following.current = true;
       else if (movedUp && (gestures.explains(event) || !content.explains(event)))
         following.current = false;
-      if (following.current) region.scrollTop = region.scrollHeight;
+      // At the end nothing is written: it would take back the first, tiny step of a slow scroll.
+      if (following.current && !atEnd(region)) region.scrollTop = region.scrollHeight;
       top.current = region.scrollTop;
     };
     const observer = new ResizeObserver(() => {

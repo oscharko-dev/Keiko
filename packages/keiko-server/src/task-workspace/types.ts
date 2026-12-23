@@ -250,6 +250,8 @@ export interface SetActiveWorkspaceRequest {
   readonly requestedBy: string;
   // When true, the activation acquires the workspace lock for the actor (cross-actor exclusivity).
   readonly acquireLock: boolean;
+  /** The person chose this workspace themselves; asked only when it is their own folder. */
+  readonly placeChosen?: boolean | undefined;
   readonly checkoutRelease?: (() => void) | undefined;
   // See WorkspaceProvisionRequest.correlationId.
   readonly correlationId?: string | undefined;
@@ -307,11 +309,17 @@ export interface WorkspaceLifecycleService {
   readonly prepareLocalSelection?: ((root: string) => Promise<void>) | undefined;
   readonly verifyLocalSelection?:
     ((selection: LocalWorkspaceSelection, workspaceId?: string) => void) | undefined;
+  /**
+   * Refuses the person's own folder at this root before a selection gives up anything for it, when
+   * this Workbench last worked in a worktree there and the person did not choose the folder (#4931).
+   */
+  readonly assertOwnFolder?: ((repositoryRoot: string, placeChosen: boolean) => void) | undefined;
   readonly selectLocal?:
     | ((
         request: LocalWorkspaceSelection & {
           readonly requestedBy: string;
           readonly correlationId?: string;
+          readonly placeChosen?: boolean | undefined;
         },
       ) => ActiveWorkspaceView)
     | undefined;
@@ -321,6 +329,7 @@ export interface WorkspaceLifecycleService {
         readonly root: string;
         readonly requestedBy: string;
         readonly correlationId?: string;
+        readonly placeChosen?: boolean | undefined;
       }) => ActiveWorkspaceView)
     | undefined;
   // List the persisted instances for an already-resolved repository root.

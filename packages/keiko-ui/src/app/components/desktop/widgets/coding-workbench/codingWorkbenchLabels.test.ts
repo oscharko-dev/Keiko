@@ -14,6 +14,7 @@ import {
 import { CODING_WORKBENCH_SCHEMA_VERSION } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench";
 import { CODING_WORKBENCH_RUNTIME_UNAVAILABLE_REASONS } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 import {
+  codingWorkbenchStartBlocker,
   createInitialCodingWorkbenchRuntimeState,
   type CodingWorkbenchResourceState,
   type CodingWorkbenchRuntimeState,
@@ -22,6 +23,7 @@ import type { SetupCondition } from "@/lib/setup-condition";
 import { translateCodingWorkbench, type CodingWorkbenchTranslate } from "./coding-workbench-i18n";
 import {
   activeRunState,
+  alertRefreshTarget,
   changesetDeliveryAlert,
   eventDetail,
   eventOffersErrorReport,
@@ -30,7 +32,9 @@ import {
   modelSourceLabel,
   readinessAttentionFacts,
   readinessFacts,
+  runFailureFact,
   runPhaseIsAnnounced,
+  runStateFact,
   runStatusAnnouncement,
   startBlockedReason,
   visibleAlert,
@@ -509,6 +513,33 @@ describe("eventDetail untrusted research content", () => {
     ).toBe("codingWorkbench.event.detailOutcome");
   });
 });
+
+it.each([
+  ["en", "Recovery required", "Recovery acknowledged"],
+  ["de", "Wiederherstellung erforderlich", "Wiederherstellung bestätigt"],
+] as const)(
+  "gives the status and the run fact one recovery label in %s",
+  (locale, before, after) => {
+    const translate: CodingWorkbenchTranslate = (key, values) =>
+      translateCodingWorkbench(locale, key, values);
+    for (const recoveryAcknowledged of [undefined, true] as const) {
+      const state: CodingWorkbenchRuntimeState = {
+        ...createInitialCodingWorkbenchRuntimeState(),
+        run: ready({
+          schemaVersion: "1",
+          state: "recovery-required",
+          runId: "run-1",
+          revision: 2,
+          updatedAt: AT,
+          recoveryAcknowledged,
+        }),
+      };
+      const label = recoveryAcknowledged ? after : before;
+      expect(runStatusAnnouncement(state, translate)).toBe(label);
+      expect(runStateFact(state, translate)).toBe(label);
+    }
+  },
+);
 
 describe("runStatusAnnouncement research grant", () => {
   const state: CodingWorkbenchRuntimeState = {
@@ -1102,6 +1133,44 @@ describe("visibleAlert mutation failures (F-09a)", () => {
     };
   }
 
+  it.each([
+    ["session-read-unavailable", "SESSION_READ_UNAVAILABLE", "unavailable", "nicht verfügbar"],
+    ["session-read-timeout", "SESSION_READ_TIMEOUT", "too long", "zu lange"],
+    ["session-read-incomplete", "SESSION_READ_INCOMPLETE", "incomplete", "unvollständig"],
+    ["session-read-invalid", "SESSION_READ_INVALID", "invalid", "ungültig"],
+    ["session-read-oversized", "SESSION_READ_OVERSIZED", "too large", "zu groß"],
+  ] as const)(
+    "explains %s consistently in the timeline, run information and action alert",
+    (failureCode, wireCode, english, german) => {
+      const event = runtimeEvent({ kind: "status", state: "failed", failureCode });
+      const state = failedMutationState(undefined, `CODING_RUNTIME_${wireCode}`);
+      const oversized = failureCode === "session-read-oversized";
+      for (const [locale, reason, session, next] of [
+        ["en", english, "saved session", oversized ? "Start a new task" : "Try the task again"],
+        [
+          "de",
+          german,
+          "Sitzung",
+          oversized ? "Starte eine neue Aufgabe" : "Starte die Aufgabe erneut",
+        ],
+      ] as const) {
+        const translate: CodingWorkbenchTranslate = (key, values) =>
+          translateCodingWorkbench(locale, key, values);
+        const message = eventDetail(event, translate);
+        expect(message).toContain(reason);
+        expect(message).toContain(session);
+        expect(message).not.toMatch(/workspace|Arbeitsbereich/u);
+        expect(message).toContain(next);
+        expect(message).not.toMatch(/session-read-|CODING_RUNTIME_|MCP|HTTP|OpenCode/u);
+        expect(runFailureFact(failureCode, translate)).toBe(message);
+        for (const kind of ["start", "retry"] as const) {
+          const mutation = { ...state.mutation, kind };
+          expect(visibleAlert({ ...state, mutation }, translate, false)).toBe(message);
+        }
+      }
+    },
+  );
+
   // U-39 (#4491): a branch changed outside Keiko in the same repository must not read as another
   // repository. Only the selection refusal changes, and only once a changed branch is known.
   it("names a branch changed outside Keiko for the selection refusal, and only for it", () => {
@@ -1115,6 +1184,33 @@ describe("visibleAlert mutation failures (F-09a)", () => {
     expect(visibleAlert(failedMutationState(), tv, false, null, null, "perf/green")).not.toContain(
       "BranchChanged",
     );
+  });
+
+  it("offers a model reread only for the paired gateway alert the operator sees", () => {
+    const failure = failedMutationState();
+    const source = { status: "error" as const, error: failure.mutation.error, value: null };
+    const state = {
+      ...createInitialCodingWorkbenchRuntimeState(),
+      pairing: "paired" as const,
+      source,
+    };
+    expect(alertRefreshTarget(state)).toBe("source");
+    expect(alertRefreshTarget({ ...state, pairing: "unpaired" })).toBeUndefined();
+    expect(alertRefreshTarget({ ...state, pairing: "failed" })).toBeUndefined();
+    expect(
+      alertRefreshTarget({ ...state, runtimePreference: "codex-subscription" }),
+    ).toBeUndefined();
+    expect(alertRefreshTarget({ ...state, mutation: failure.mutation })).toBeUndefined();
+    expect(alertRefreshTarget({ ...state, profile: source })).toBeUndefined();
+    const run = {
+      ...createInitialCodingWorkbenchRuntimeState(),
+      pairing: "paired" as const,
+      run: source,
+    };
+    expect(alertRefreshTarget(run)).toBe("run");
+    expect(alertRefreshTarget({ ...run, source })).toBe("source");
+    expect(alertRefreshTarget({ ...run, pairing: "unpaired" })).toBeUndefined();
+    expect(alertRefreshTarget({ ...run, mutation: failure.mutation })).toBeUndefined();
   });
 
   it("selects the visible mutation before a concurrent resource failure for reporting", () => {
@@ -1212,6 +1308,50 @@ describe("visibleAlert mutation failures (F-09a)", () => {
     expect(alert).toContain(key);
     expect(alert).toContain(code);
     expect(alert).toContain("ui-correlation-3");
+  });
+
+  it.each([
+    ["recovery-unacknowledged", "Acknowledge recovery", "Wiederherstellung bestätigen"],
+    ["runtime-slot-held", "cleanup", "Aufräumen"],
+    ["windows-cleanup-pending", "was still pending", "war noch offen"],
+    [
+      "windows-cleanup-unconfirmed",
+      "Check Task Manager or restart Windows",
+      "Prüfe den Task-Manager oder starte Windows neu",
+    ],
+    ["run-executing", "still active", "noch aktiv"],
+    ["run-starting", "starting", "startet"],
+    ["task-held-elsewhere", "in use elsewhere", "anderweitig"],
+    ["checkout-switching", "checkout switch", "Checkout-Wechsel"],
+  ] as const)("names %s on Start and Retry in both languages", (slotHold, english, german) => {
+    const code = "CODING_RUNTIME_ACTIVE_RUN_CONFLICT";
+    const state = failedMutationState("support-1", code);
+    const error = { code, slotHold, correlationId: "support-1", message: "raw", retryable: false };
+    for (const kind of ["start", "retry"] as const) {
+      const current = { ...state, mutation: { ...state.mutation, kind, error } };
+      for (const [locale, text] of [
+        ["en", english],
+        ["de", german],
+      ] as const) {
+        const alert = visibleAlert(
+          current,
+          (key, values) => translateCodingWorkbench(locale, key, values),
+          false,
+        );
+        expect(alert).toContain(text);
+        if (slotHold === "windows-cleanup-pending" || slotHold === "windows-cleanup-unconfirmed")
+          expect(alert).toContain(locale === "en" ? "in Coding History" : "im Coding-Verlauf");
+        if (slotHold === "windows-cleanup-unconfirmed")
+          expect(alert).toContain(
+            locale === "en"
+              ? "Open the interrupted run and choose “Acknowledge recovery”"
+              : "Öffne den unterbrochenen Lauf und wähle „Wiederherstellung bestätigen“",
+          );
+        expect(alert).toContain(code);
+        expect(alert).toContain("support-1");
+        expect(alert).not.toContain("raw");
+      }
+    }
   });
 
   // #4491: every other closed start-refusal code the server answers names its own cause and the
@@ -1414,7 +1554,11 @@ describe("app-session pairing truth (release-audit F-08/RG-12)", () => {
       runtime: {
         status: "ready",
         error: null,
-        value: { runtimeAvailable: false, runtimeUnavailableReason: "runtime-disabled" },
+        value: {
+          requestedMode: initial.requestedMode,
+          runtimeAvailable: false,
+          runtimeUnavailableReason: "runtime-disabled",
+        },
       },
     } as unknown as CodingWorkbenchRuntimeState;
     expect(startBlockedReason(state, t, true)).toBe("codingWorkbench.runtime.disabled");
@@ -1644,6 +1788,166 @@ describe("startBlockedReason readiness chain", () => {
     expect(startBlockedReason(state, t, false)).toBe(
       "codingWorkbench.composer.blocked.modelSelection",
     );
+  });
+
+  function readyState(
+    overrides: Partial<CodingWorkbenchRuntimeState> = {},
+  ): CodingWorkbenchRuntimeState {
+    return {
+      ...pairedState(),
+      requestedMode: "supervised-coding",
+      selectedModelId: "model-1",
+      source: readySource,
+      workspace: readyWorkspace,
+      runtime: readyRuntime,
+      run: readyRun,
+      ...overrides,
+    };
+  }
+
+  // #4630: each settled condition that withholds Start names itself. "Still checking" is said only
+  // while something is checked, and the generic sentence points at information that is not there.
+  it.each([
+    ["starting", "codingWorkbench.composer.blocked.runActive"],
+    ["ready", "codingWorkbench.composer.blocked.runActive"],
+    ["running", "codingWorkbench.composer.blocked.runActive"],
+    ["paused", "codingWorkbench.composer.blocked.runActive"],
+    ["awaiting-approval", "codingWorkbench.composer.blocked.runDecision"],
+    ["recovery-required", "codingWorkbench.composer.blocked.runRecovery"],
+  ] as const)("names a run that is %s as the blocker", (runState, key) => {
+    const run = ready({ ...readyRun.value, state: runState } as CodingWorkbenchRuntimeSnapshot);
+    expect(startBlockedReason(readyState({ run }), t, false)).toBe(key);
+  });
+
+  it("names a gateway whose last check failed instead of a check that is not running", () => {
+    const source = ready({ ...readySource.value, verification: "failed" as const } as never);
+    expect(startBlockedReason(readyState({ source }), t, false)).toBe(
+      "codingWorkbench.composer.blocked.modelSourceUnreachable",
+    );
+  });
+
+  it.each(["degraded", "drifted", "locked-out", "missing", "unknown"] as const)(
+    "names a workspace that is %s instead of a check that is not running",
+    (health) => {
+      const workspace = ready({ health, switching: false } as never);
+      expect(startBlockedReason(readyState({ workspace }), t, false)).toBe(
+        "codingWorkbench.composer.blocked.workspaceUnhealthy",
+      );
+    },
+  );
+
+  // A read that ended in a failure checks nothing any more, whichever failure status it carries.
+  it.each([
+    ["source", "modelSourceRefreshFailed", "source-read-failed"],
+    ["workspace", "workspaceRefreshFailed", "workspace-read-failed"],
+    ["runtime", "runtimeRefreshFailed", "runtime-read-failed"],
+    ["run", "runRefreshFailed", "run-read-failed"],
+  ] as const)(
+    "says that the %s read failed instead of still checking",
+    (resource, key, blocker) => {
+      for (const status of ["error", "unavailable"] as const) {
+        const state = readyState({ [resource]: { status, value: null, error: null } });
+        expect(startBlockedReason(state, t, false)).toBe(`codingWorkbench.alert.${key}`);
+        expect(codingWorkbenchStartBlocker(state)).toBe(blocker);
+      }
+    },
+  );
+
+  // The window hides a run that belongs to no task on screen. Start is decided against that run,
+  // so the reason is read from it too and not from the empty place it leaves.
+  it.each([
+    ["idle", null, "composer.blocked.modelSelection"],
+    ["succeeded", null, "composer.blocked.modelSelection"],
+    ["running", "model-1", "composer.blocked.runActive"],
+    ["recovery-required", "model-1", "composer.blocked.runRecovery"],
+  ] as const)("reads the reason from a hidden run that is %s", (runState, selectedModelId, key) => {
+    const hiddenRun = { ...readyRun.value, state: runState } as CodingWorkbenchRuntimeSnapshot;
+    const state = readyState({
+      selectedModelId,
+      run: { status: "ready", value: null, error: null },
+      hiddenRun,
+    });
+    expect(startBlockedReason(state, t, false)).toBe(`codingWorkbench.${key}`);
+  });
+
+  it("names the missing folder once the workspaces were read and none is bound", () => {
+    const workspace = { status: "empty", value: null, error: null } as const;
+    expect(startBlockedReason(readyState({ workspace }), t, false)).toBe(
+      "codingWorkbench.setupHint.choose-repository.body",
+    );
+  });
+
+  // #4630: Start and its reason come from one rule. Every combination that withholds Start names a
+  // condition; the generic sentence ("check the Workbench information above") is never the answer.
+  it("never withholds Start behind the generic sentence, over every readiness combination", () => {
+    const pick = <K extends keyof CodingWorkbenchRuntimeState>(
+      key: K,
+      values: readonly CodingWorkbenchRuntimeState[K][],
+    ): readonly Partial<CodingWorkbenchRuntimeState>[] =>
+      values.map((value) => ({ [key]: value }) as Partial<CodingWorkbenchRuntimeState>);
+    const idle = { status: "idle", value: null, error: null } as const;
+    const empty = { status: "empty", value: null, error: null } as const;
+    const runs = [
+      "idle",
+      "running",
+      "awaiting-approval",
+      "stopping",
+      "recovery-required",
+      "failed",
+    ];
+    const axes: readonly (readonly Partial<CodingWorkbenchRuntimeState>[])[] = [
+      pick("pairing", ["paired", "unpaired", "unknown"]),
+      pick("selectedModelId", ["model-1", null]),
+      pick("source", [
+        readySource,
+        idle,
+        ready({ ...readySource.value, verification: "failed" } as never),
+        ready({ ...readySource.value, available: false } as never),
+        ready({
+          ...readySource.value,
+          available: false,
+          unavailableReason: "tool-calling-unverified",
+        } as never),
+      ]),
+      pick("workspace", [
+        readyWorkspace,
+        idle,
+        empty,
+        ready({ health: "drifted", switching: false } as never),
+        ready({ health: "healthy", switching: false, runHold: "retained-undo" } as never),
+      ]),
+      pick("runtime", [
+        readyRuntime,
+        idle,
+        ready({ ...(readyRuntime.value as unknown as object), runtimeAvailable: false } as never),
+        ready({
+          ...(readyRuntime.value as unknown as object),
+          requestedMode: "governed-assist",
+        } as never),
+      ]),
+      pick(
+        "run",
+        runs.map((state) => ready({ ...readyRun.value, state } as CodingWorkbenchRuntimeSnapshot)),
+      ),
+    ];
+    const states = axes.reduce<readonly CodingWorkbenchRuntimeState[]>(
+      (all, axis) => all.flatMap((state) => axis.map((part) => ({ ...state, ...part }))),
+      [readyState()],
+    );
+    const startable = states.filter((state) => codingWorkbenchStartBlocker(state) === null);
+    expect(states).toHaveLength(3 * 2 * 5 * 5 * 4 * 6);
+    // Only the idle and the failed run of the one combination that is ready throughout.
+    expect(startable.map((state) => state.run.value?.state)).toEqual(["idle", "failed"]);
+    const generic = states.filter(
+      (state) =>
+        codingWorkbenchStartBlocker(state) !== null &&
+        [true, false].some(
+          (setupVisible) =>
+            startBlockedReason(state, t, setupVisible) ===
+            "codingWorkbench.composer.blocked.notReady",
+        ),
+    );
+    expect(generic).toEqual([]);
   });
 
   // `pairing: "unknown"` is the boot-time default; it must return the "pairing" sentence, not the

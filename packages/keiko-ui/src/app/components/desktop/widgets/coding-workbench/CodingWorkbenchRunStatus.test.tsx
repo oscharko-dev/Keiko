@@ -13,6 +13,7 @@ import type {
   CodingWorkbenchRuntimeStateName,
 } from "@oscharko-dev/keiko-contracts";
 import {
+  codingWorkbenchRuntimeReducer,
   createInitialCodingWorkbenchRuntimeState,
   type CodingWorkbenchRuntimeState,
 } from "@/lib/coding-workbench-live-state";
@@ -20,6 +21,7 @@ import {
   CodingWorkbenchRunAnnouncement,
   CodingWorkbenchRunStatus,
 } from "./CodingWorkbenchRunStatus";
+import { runStateFact } from "./codingWorkbenchLabels";
 
 const STARTED = "2026-10-06T10:00:00.000Z";
 const NOW = "2026-10-06T10:02:14.000Z";
@@ -106,6 +108,194 @@ const RUNNING = runState(snapshot("running"), [
   status(1, "running", STARTED),
 ]);
 
+describe("settled verification in the live announcement", () => {
+  const denied = {
+    verifierId: "test",
+    status: "failed",
+    passedCount: 0,
+    failedCount: 1,
+    deniedCount: 1,
+    notRunCount: 1,
+    skippedCount: 0,
+    durationMs: 120,
+  } as const;
+  const result = {
+    schemaVersion: "1",
+    cursor: "run-1:2",
+    sequence: 2,
+    occurredAt: NOW,
+    kind: "runtime-event",
+    runId: "run-1",
+    state: "running",
+    revision: 3,
+    eventKind: "verification-summarized",
+    verificationSummary: denied,
+  } as const satisfies CodingWorkbenchRuntimeSseEvent;
+
+  it.each(["eviction", "interrupted", "reset"])(
+    "uses a current status after %s instead of stale events",
+    (gap) => {
+      const previous = {
+        ...result,
+        verificationSummary: {
+          verifierId: "test",
+          status: "passed",
+          passedCount: 1,
+          failedCount: 0,
+          skippedCount: 0,
+          durationMs: 12,
+        },
+      } as const;
+      let state = runState(snapshot("running"), [previous]);
+      if (gap === "eviction") {
+        state = codingWorkbenchRuntimeReducer(state, {
+          kind: "events-received",
+          events: Array.from({ length: 501 }, (_, i) => status(i + 3, "running", NOW)),
+        });
+        expect(state.events).toHaveLength(500);
+      } else {
+        state = codingWorkbenchRuntimeReducer(state, {
+          kind: gap === "reset" ? "events-reset" : "stream-reconnecting",
+        });
+      }
+      const settled = snapshot("succeeded", { revision: 600, latestChecks: [denied] });
+      const current = codingWorkbenchRuntimeReducer(state, { kind: "run-set", snapshot: settled });
+      render(<CodingWorkbenchRunStatus state={current} phase={null} researchGrant={null} />);
+      const line = screen.getByTestId("coding-runtime-announcement");
+      expect(line).toHaveTextContent("Run finished. Tests: Not run");
+      expect(line).not.toHaveTextContent(/Succeeded|Passed/u);
+    },
+  );
+
+  afterEach(() => {
+    window.localStorage.removeItem(I18N_STORAGE_KEY);
+  });
+
+  it.each([
+    ["en", "Run finished. Tests: Not run"],
+    ["de", "Lauf beendet. Tests: Nicht gelaufen"],
+  ] as const)("names a blocked check beside the finished run in %s", async (locale, expected) => {
+    await loadLocaleMessages(locale);
+    window.localStorage.setItem(I18N_STORAGE_KEY, locale);
+    const state = runState(snapshot("succeeded", { latestChecks: [denied] }), [
+      result,
+      status(3, "succeeded", NOW),
+    ]);
+    const { container } = render(
+      <I18nProvider>
+        <CodingWorkbenchRunStatus state={state} researchGrant={null} phase={null} />
+      </I18nProvider>,
+    );
+    const line = screen.getByTestId("coding-runtime-announcement");
+    expect(line).toHaveTextContent(expected);
+    expect(line).not.toHaveTextContent(/Succeeded|Erfolgreich/u);
+    expect(line).toHaveAttribute("aria-live", "polite");
+    expect(await axe(container, AXE_OPTIONS)).toHaveNoViolations();
+  });
+
+  it("keeps the latest result per check in this run and clears it on a new start", () => {
+    const events: CodingWorkbenchRuntimeSseEvent[] = [
+      result,
+      {
+        ...result,
+        sequence: 3,
+        cursor: "run-1:3",
+        verificationSummary: { ...denied, verifierId: "lint" },
+      },
+      {
+        ...result,
+        sequence: 4,
+        cursor: "run-1:4",
+        verificationSummary: {
+          verifierId: "test",
+          status: "passed",
+          failedCount: 0,
+          passedCount: 1,
+          skippedCount: 0,
+          durationMs: 40,
+        },
+      },
+      { ...result, sequence: 5, runId: "other", cursor: "other:5" },
+    ];
+    const state = runState(
+      snapshot("succeeded", {
+        latestChecks: [
+          {
+            verifierId: "test",
+            status: "passed",
+            failedCount: 0,
+            passedCount: 1,
+            skippedCount: 0,
+            durationMs: 40,
+          },
+          { ...denied, verifierId: "lint" },
+        ],
+      }),
+      events,
+    );
+    const view = render(
+      <CodingWorkbenchRunStatus state={state} researchGrant={null} phase={null} />,
+    );
+    const line = screen.getByTestId("coding-runtime-announcement");
+    expect(line).toHaveTextContent("Tests: Passed");
+    expect(line).toHaveTextContent("Lint: Not run");
+    expect(line).not.toHaveTextContent("Tests: Not run");
+    const mutation = { status: "pending", kind: "start", requestId: "next", error: null } as const;
+    view.rerender(
+      <CodingWorkbenchRunStatus
+        state={{ ...state, mutation }}
+        researchGrant={null}
+        phase={null}
+        starting
+      />,
+    );
+    expect(line).not.toHaveTextContent(/Tests|Lint/u);
+    expect(runStateFact({ ...state, mutation }, (key) => key)).toBe(
+      "codingWorkbench.runState.starting",
+    );
+  });
+
+  it("reports neutral completion if the server no longer has the check history", () => {
+    const state = runState(snapshot("succeeded"), [result]);
+    render(<CodingWorkbenchRunStatus state={state} researchGrant={null} phase={null} />);
+    expect(screen.getByTestId("coding-runtime-announcement")).toHaveTextContent(/^Run finished$/u);
+  });
+
+  it("never announces passed checks when zero steps passed", () => {
+    const summary = {
+      verifierId: "test",
+      status: "passed",
+      passedCount: 0,
+      failedCount: 0,
+      skippedCount: 1,
+      durationMs: 0,
+    } as const;
+    const state = runState(snapshot("succeeded", { latestChecks: [summary] }), [
+      { ...result, verificationSummary: summary },
+    ]);
+    render(<CodingWorkbenchRunStatus state={state} researchGrant={null} phase={null} />);
+    expect(screen.getByTestId("coding-runtime-announcement")).toHaveTextContent("Tests: Not run");
+  });
+
+  it.each([
+    [0, 0, "Failed"],
+    [0, 1, "Incomplete"],
+    [1, 1, "Not run"],
+  ])(
+    "separates denials (%i) from other unfinished checks (%i)",
+    (deniedCount, notRunCount, label) => {
+      const verificationSummary = { ...denied, deniedCount, notRunCount };
+      const state = runState(snapshot("succeeded", { latestChecks: [verificationSummary] }), [
+        { ...result, verificationSummary },
+      ]);
+      render(<CodingWorkbenchRunStatus state={state} researchGrant={null} phase={null} />);
+      expect(screen.getByTestId("coding-runtime-announcement")).toHaveTextContent(
+        `Tests: ${label}`,
+      );
+    },
+  );
+});
+
 describe("CodingWorkbenchRunStatus", () => {
   beforeEach(() => {
     vi.useFakeTimers();
@@ -134,7 +324,7 @@ describe("CodingWorkbenchRunStatus", () => {
     );
     const announcement = screen.getByTestId("coding-runtime-announcement");
     expect(announcement).toHaveTextContent(
-      "Waiting for free memory. The run starts once enough memory is free",
+      "Waiting for free memory. On macOS the run starts once the system is no longer under memory pressure, on Windows once enough memory is free",
     );
 
     view.rerender(<CodingWorkbenchRunStatus state={RUNNING} researchGrant={null} phase={null} />);
@@ -699,50 +889,26 @@ describe("CodingWorkbenchRunStatus answered without tools", () => {
   });
 });
 
-it("presents the macOS sandbox fallback as a calm run-scoped status", async () => {
-  const { container, rerender } = render(
-    <CodingWorkbenchRunStatus
-      state={runState(snapshot("running", { processGuardUnavailable: true }), [])}
-      researchGrant={null}
-      phase={null}
-    />,
+it.each([
+  ["en", "Some files could not be restored. Review the workspace before continuing."],
+  ["de", "Einige Dateien konnten nicht wiederhergestellt werden. Prüfe den Arbeitsbereich"],
+] as const)("shows restoration guidance alongside another failure in %s", async (locale, text) => {
+  await loadLocaleMessages(locale);
+  window.localStorage.setItem(I18N_STORAGE_KEY, locale);
+  const state = runState(
+    snapshot("failed", { failureCode: "native-memory-bound", rollbackIncomplete: true }),
+    [],
   );
-  const notice = screen.getByTestId("coding-runtime-process-guard");
-  expect(screen.getAllByRole("status")).toContain(notice);
-  expect(notice).toHaveTextContent(
-    "Process protection is unavailable. The macOS sandbox confines this run. Endpoint Security cannot verify when the run's processes end.",
+  const { container } = render(
+    <I18nProvider>
+      <CodingWorkbenchRunStatus state={state} researchGrant={null} phase={null} />
+    </I18nProvider>,
   );
+  window.localStorage.removeItem(I18N_STORAGE_KEY);
+  const notice = screen.getByTestId("coding-runtime-rollback-incomplete");
+  expect(notice).toHaveAttribute("role", "alert");
+  expect(notice).toHaveTextContent(text);
   expect(await axe(container, AXE_OPTIONS)).toHaveNoViolations();
-  rerender(
-    <CodingWorkbenchRunStatus
-      state={runState(snapshot("running"), [])}
-      researchGrant={null}
-      phase={null}
-    />,
-  );
-  expect(screen.queryByTestId("coding-runtime-process-guard")).toBeNull();
-});
-
-it("hides the previous run's process-guard notice while a new Start is pending", () => {
-  const previous = runState(snapshot("failed", { processGuardUnavailable: true }), []);
-  const { rerender } = render(
-    <CodingWorkbenchRunStatus state={previous} researchGrant={null} phase={null} />,
-  );
-  expect(screen.getByTestId("coding-runtime-process-guard")).toBeInTheDocument();
-  rerender(
-    <CodingWorkbenchRunStatus state={previous} researchGrant={null} phase={null} starting />,
-  );
-  expect(screen.queryByTestId("coding-runtime-process-guard")).toBeNull();
-  // The Start failed: the previous run stays displayed and its notice returns.
-  rerender(
-    <CodingWorkbenchRunStatus
-      state={previous}
-      researchGrant={null}
-      phase={null}
-      starting={false}
-    />,
-  );
-  expect(screen.getByTestId("coding-runtime-process-guard")).toBeInTheDocument();
 });
 
 // U-31: a run Keiko's shutdown cancelled says why it stopped; the person's own Stop says nothing more.

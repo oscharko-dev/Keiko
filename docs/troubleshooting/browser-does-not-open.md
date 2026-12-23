@@ -42,7 +42,8 @@ keiko support analyze <report.json> --json
 - `opener-output-limit`: the program printed without end and was ended; continue as for
   `browser-opener-exit`.
 - `browser-unsupported`: Keiko cannot open that browser on this system; open Keiko in another one.
-- `browser-opener-exit` or `browser-opener-signal`: it started and failed or was ended.
+- `browser-opener-exit` or `browser-opener-signal`: it started and failed or was ended, or another program
+  ran in its place, for example the message window of application control on Windows.
 - `browser-opener-timeout`: it did not finish in time, for example during the first start after an
   update on a busy computer.
 

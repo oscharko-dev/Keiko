@@ -1,3 +1,4 @@
+import { privateWorkspaceId } from "./runtimeIdentifiers.js";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
 import type { WorkspaceInfo } from "@oscharko-dev/keiko-workspace";
@@ -83,7 +84,7 @@ describe("production CI observation service repair-budget wiring (#3384 wave-3 W
         taskId: "task-1",
         projectId: "project-1",
         projectDigest: DIGEST,
-        workspaceId: "workspace-1",
+        workspaceId: privateWorkspaceId("workspace-1"),
         workspaceRoot: workspace.root,
         branchRef: "feature/issue-1",
         branchHeadDigest: DIGEST,

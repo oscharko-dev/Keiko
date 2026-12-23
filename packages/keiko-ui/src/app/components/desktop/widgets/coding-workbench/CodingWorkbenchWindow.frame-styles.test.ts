@@ -13,6 +13,37 @@ function cssBlock(selector: string): string {
 }
 
 describe("Coding Workbench window frame styles", () => {
+  it("keeps the restoration alert at text height in the column layout of a history preview", () => {
+    const status = readFileSync(
+      join(import.meta.dirname, "CodingWorkbenchRunStatus.module.css"),
+      "utf8",
+    );
+    expect(status).not.toMatch(/^\.cmpRunStatusNote\s*\{[^}]*flex\s*:/mu);
+    expect(status).toMatch(/\.cmpRunStatus > \.cmpRunStatusNote\s*\{[^}]*flex:\s*1 1 100%/u);
+  });
+
+  it("never shows a step Keiko refused in the colour of a failure", () => {
+    expect(css).not.toMatch(
+      /\[data-(?:failure-)?origin="keiko-refused"\][^{]*\{[^}]*--feedback-danger/u,
+    );
+    for (const selector of [
+      '.toolCard[data-failure-origin="keiko-refused"] .toolIcon',
+      '.cmpToolFailureOrigin[data-origin="keiko-refused"]',
+      '.cmpCmdCard[data-failure-origin="keiko-refused"]',
+    ]) {
+      expect(cssBlock(selector)).toContain("var(--feedback-info)");
+    }
+  });
+
+  it("warns on a refused step the person can free by moving a leftover file", () => {
+    for (const selector of [
+      '.toolCard[data-failure-origin="keiko-refused"][data-held-up] .toolIcon',
+      '.cmpToolFailureOrigin[data-origin="keiko-refused"][data-held-up]',
+    ]) {
+      expect(cssBlock(selector)).toContain("var(--feedback-warning)");
+    }
+  });
+
   // 1.1.9 lab: the Workbench scrolls inside its own session stream, and its window body only frames
   // it. With `overflow: hidden` the body was still a scroll container, so focusing the composer
   // after an approval scrolled it 675 px past its 560 px of content: the window showed nothing, and
@@ -22,6 +53,21 @@ describe("Coding Workbench window frame styles", () => {
 
     expect(block).toContain("overflow: clip;");
     expect(block).not.toContain("overflow: hidden");
+  });
+
+  // The window clips what reaches past it, so a panel sized by the screen lost its labels in a narrow
+  // window and its end in a low one. The browser proof is coding-workbench-2253.spec.ts (nightly).
+  it("sizes the information panel by its own window and header row, never by the screen", () => {
+    const block = cssBlock("\n.cmpInfoPopover");
+
+    expect(block).toMatch(/^ {2}width: [^;]*100%/mu);
+    expect(block).toMatch(/^ {2}max-height: [^;]*100cqb - 100%/mu);
+    expect(block).toContain("overflow: auto;");
+    expect(cssBlock("\n.cmpInfoBar")).toContain("position: relative;");
+    for (const [rule] of css.matchAll(/[^{}]*\.cmpInfoPopover\s*\{[^}]*\}/gu)) {
+      expect(rule).not.toMatch(/\d(?:d|s|l)?v(?:[wh]|min|max|i|b)\b/u);
+    }
+    expect(cssBlock(".shell")).toContain("container-type: size;");
   });
 });
 

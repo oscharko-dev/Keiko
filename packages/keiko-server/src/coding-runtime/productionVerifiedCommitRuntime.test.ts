@@ -1,3 +1,4 @@
+import { privateWorkspaceId } from "./runtimeIdentifiers.js";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
 import type { WorkspaceInfo } from "@oscharko-dev/keiko-workspace";
@@ -28,7 +29,7 @@ function trustedContext(runId: string): CodingRuntimeTrustedContext {
     taskId: "task-1",
     projectId: "repository-1",
     projectDigest: digest,
-    workspaceId: "workspace-1",
+    workspaceId: privateWorkspaceId("workspace-1"),
     workspaceRoot: root,
     branchRef: "codex/task",
     branchHeadDigest: digest,

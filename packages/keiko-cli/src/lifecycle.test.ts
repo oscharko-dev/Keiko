@@ -599,7 +599,7 @@ describe("runLifecycleCli", () => {
     );
   });
 
-  it("prefers the active published CLI entry when KEIKO_CLI_BIN_PATH is set", async () => {
+  it("prefers the active published CLI entry when KEIKO_CLI_BIN_PATH is set, even beside an older local package", async () => {
     const root = makeRoot();
     // #KEIKO-0285: the env override must be an ABSOLUTE, EXISTING file — the value is
     // validated through `absoluteExistingPath` (the same guard install-layout.ts applies)
@@ -607,12 +607,19 @@ describe("runLifecycleCli", () => {
     // so the "env override is honored when valid" behavior is exercised without conflating
     // it with the unvalidated pass-through that #KEIKO-0285 removed.
     //
-    // KEIKO-0553: cliEntryPath now reads KEIKO_CLI_BIN_PATH from the caller-supplied
+    // KEIKO-0553: the launcher reads KEIKO_CLI_BIN_PATH from the caller-supplied
     // EnvSource only (no per-key process.env fallback). Pass the value through the env
     // argument rather than by stubbing process.env — that ambient value is the exact
     // leak the fix closes.
     const binPath = join(root, "published-keiko-bin.js");
+    const staticRoot = join(root, "published-ui");
+    mkdirSync(staticRoot);
     writeFileSync(binPath, "#!/usr/bin/env node\n", "utf8");
+    const localDist = join(root, "node_modules", "@oscharko-dev", "keiko", "dist");
+    mkdirSync(join(localDist, "cli"), { recursive: true });
+    mkdirSync(join(localDist, "ui", "static"), { recursive: true });
+    writeFileSync(join(localDist, "cli", "index.js"), "", "utf8");
+    writeFileSync(join(localDist, "ui", "static", "index.html"), "", "utf8");
     const c = makeIo();
     const spawned: { command: string; args: readonly string[]; opts: SpawnOptions }[] = [];
     const child = { pid: 12345, unref: vi.fn(), once: vi.fn() } as unknown as ChildProcess;
@@ -621,7 +628,7 @@ describe("runLifecycleCli", () => {
       "start",
       [],
       c.io,
-      { KEIKO_CLI_BIN_PATH: binPath },
+      { KEIKO_CLI_BIN_PATH: binPath, KEIKO_UI_STATIC_ROOT: staticRoot },
       {
         cwd: root,
         spawnFn: (command, args, opts) => {
@@ -645,6 +652,10 @@ describe("runLifecycleCli", () => {
     expect(code).toBe(0);
     expect(spawned).toHaveLength(1);
     expect(spawned[0]?.args[0]).toBe(binPath);
+    expect(spawned[0]?.opts.env).toMatchObject({
+      KEIKO_CLI_BIN_PATH: binPath,
+      KEIKO_UI_STATIC_ROOT: staticRoot,
+    });
   });
 
   it("refuses a KEIKO_STATE_DIR that resolves outside the user's home with STATE_DIR_ESCAPE", async (ctx) => {
@@ -862,7 +873,7 @@ describe("runLifecycleCli", () => {
     // #KEIKO-0285 must-fail-before-fix: cliEntryPath used to return
     // process.env.KEIKO_CLI_BIN_PATH verbatim, so a relative value was spawned as
     // the child script. After the fix, `absoluteExistingPath` refuses non-absolute
-    // values and cliEntryPath falls through to the packaged import.meta.url entry.
+    // values and the launcher falls through to the packaged import.meta.url entry.
     // The injected EnvSource is the primary source, matching the rest of this file's
     // `optionOrEnv` pattern.
     const root = makeRoot();
@@ -1103,10 +1114,12 @@ describe("runLifecycleCli", () => {
         "$keikoWatchdog = [Threading.CancellationTokenSource]::new(5000)",
         "$null = $keikoWatchdog.Token.Register([Action][Delegate]::CreateDelegate([Action], [Diagnostics.Process]::GetCurrentProcess(), 'Kill'))",
         "}",
+        "$ErrorActionPreference = 'Stop'",
         "$keikoUrl = ''",
         "foreach ($line in $input) { $keikoUrl = $line; break }",
         "if ($keikoUrl -eq '') { exit 3 }",
         "Start-Process -FilePath $keikoUrl",
+        "exit 86",
       ].join("\n"),
     );
     expect(win.args.slice(0, 3)).toEqual(["-NoProfile", "-NonInteractive", "-EncodedCommand"]);

@@ -305,6 +305,57 @@ describe("desktop report privacy through real producers and compressed evidence"
     for (const frame of testFrames) expect(extracted).not.toContain(frame);
   });
 
+  it("preserves only known Workbench edit and cleanup stages in the exported timeline", () => {
+    const sink = createFileServerLogSink(stateDir, { level: "debug" });
+    setServerLogger(createServerLogger({ sink, level: "debug" }));
+    const lease = "coding-runtime.edit-lease";
+    const lifecycle = "coding-runtime.lifecycle";
+    const sources = [
+      ...[
+        "guard",
+        "matches",
+        "requiresReview",
+        "claim",
+        "effect",
+        "complete",
+        "reject",
+        "discard",
+      ].map((stage) => `${lease}.${stage}`),
+      ...[
+        "authority-release",
+        "codex-dispose",
+        "lifecycle-dispose",
+        "windows-reader-stop",
+        "windows-snapshot",
+        "windows-tree-stop",
+        "windows-job-capture",
+      ].map((stage) => `coding-runtime.${stage}`),
+    ];
+    const privateSource = `${lease}.private-project`;
+    for (const source of [...sources, privateSource]) {
+      defaultServerDiagnosticSink.record(
+        serverDiagnosticFromError({
+          operation: source.startsWith(lease) ? lease : lifecycle,
+          source,
+          correlationId: ROOT_ID,
+          error: new TypeError(FILE_BODY),
+          redact: (message: string): string => message,
+        }),
+      );
+    }
+    sink.close?.();
+    const { reportJson } = createDesktopSupportReport(stateDir, ROOT_ID);
+    const extracted = inflateEvidence(parseSupportReport(reportJson));
+    expect(extracted).not.toContain(privateSource);
+    expect(extracted).not.toContain(FILE_BODY);
+    for (const source of sources) expect(extracted).toContain(`"source":"${source}"`);
+    expect(
+      analyzeSupportReport(reportJson)
+        .analysis.timelines.flatMap((timeline) => timeline.lines)
+        .filter((line) => line.op === "server.diagnostic.failure"),
+    ).toHaveLength(sources.length + 1);
+  });
+
   it("removes customer labels and content after decompression while preserving useful causality", async () => {
     const frames = await emitPrivateFailure();
     expectPersistedPrivateRedaction();

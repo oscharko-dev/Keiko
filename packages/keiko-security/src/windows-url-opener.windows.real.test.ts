@@ -2,7 +2,7 @@
 // inbox PowerShell. A function named `Start-Process`, defined ahead of the production program, takes
 // precedence over the cmdlet and echoes what it receives, so no browser opens; the program, its
 // framing and the stdin delivery are the production ones. Runs only on a Windows host.
-import { execFileSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
 import {
   encodePowerShellProgram,
@@ -35,14 +35,20 @@ function withoutBrowserStart(args: readonly string[], mode: LanguageMode): strin
   return [...args.slice(0, -1), encodePowerShellProgram([...setup, program].join("\n"))];
 }
 
-function run(input: string, mode: LanguageMode, app?: "msedge.exe"): string[] {
+interface Answer {
+  readonly status: number | null;
+  readonly lines: readonly string[];
+}
+
+function run(input: string, mode: LanguageMode, app?: "msedge.exe"): Answer {
   const opener = resolveWindowsUrlOpener(URL, process.env, app);
-  return execFileSync(opener.command, withoutBrowserStart(opener.args, mode), {
+  const { status, stdout } = spawnSync(opener.command, withoutBrowserStart(opener.args, mode), {
     input,
     encoding: "utf8",
     timeout: opener.timeoutMs,
     windowsHide: true,
-  }).split(/\r?\n/u);
+  });
+  return { status, lines: stdout.split(/\r?\n/u) };
 }
 
 describe
@@ -50,10 +56,11 @@ describe
   .each<LanguageMode>(["FullLanguage", "ConstrainedLanguage"])(
   "Windows browser opener stdin handoff in %s",
   (mode) => {
-    const { stdin } = resolveWindowsUrlOpener(URL, process.env);
+    const { stdin, successStatus } = resolveWindowsUrlOpener(URL, process.env);
 
     it("reads the exact URL from standard input and hands it to Start-Process unchanged", () => {
-      const lines = run(stdin, mode);
+      const { status, lines } = run(stdin, mode);
+      expect(status).toBe(successStatus);
       expect(lines).toContain(`mode=${mode}`);
       expect(lines).toContain(`file=${URL}`);
       // The time limit is made of .NET calls, so only full language mode has it.
@@ -61,23 +68,17 @@ describe
     });
 
     it("has loaded the module of Start-Process before its time limit starts", () => {
-      expect(run(stdin, mode)).toContain("module=True");
+      expect(run(stdin, mode).lines).toContain("module=True");
     });
 
     it("passes the URL as the fixed browser's single argument", () => {
-      const lines = run(stdin, mode, "msedge.exe");
+      const { lines } = run(stdin, mode, "msedge.exe");
       expect(lines).toContain("file=msedge.exe");
       expect(lines).toContain(`arg=${URL}`);
     });
 
     it("opens nothing and exits 3 when standard input carries no URL", () => {
-      let status: number | null | undefined;
-      try {
-        run("", mode);
-      } catch (error) {
-        status = (error as { status?: number | null }).status;
-      }
-      expect(status).toBe(3);
+      expect(run("", mode).status).toBe(3);
     });
   },
 );

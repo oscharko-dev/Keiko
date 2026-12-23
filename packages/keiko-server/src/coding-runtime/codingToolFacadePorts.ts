@@ -1,3 +1,9 @@
+import type { CodingSafeActivityToolPresentation } from "@oscharko-dev/keiko-contracts/runtime/coding-safe-activity";
+import type { ProjectedWorkspace } from "./runtimeIdentifiers.js";
+import {
+  EDIT_PREPARE_CAUSES,
+  EDIT_READ_REASONS,
+} from "@oscharko-dev/keiko-contracts/runtime/coding-safe-activity";
 import type { ToolEffectGuard } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-bridge";
 import type {
   ActivityLogErrorKind,
@@ -19,15 +25,17 @@ import type {
 } from "./codingToolReadEditPorts.js";
 import type { CodingToolInvocationRegistry } from "./codingToolInvocationRegistry.js";
 
-export interface CodingToolProducerBinding {
+export { EDIT_PREPARE_CAUSES, EDIT_READ_REASONS };
+
+export interface CodingToolProducerBinding extends ProjectedWorkspace {
   readonly runId: string;
   readonly envelopeDigest: string;
-  readonly workspaceId: string;
-  readonly workspaceRootDigest: string;
   readonly expiresAt: string;
 }
 
 export interface CodingToolMutationGuard extends ToolEffectGuard {
+  /** Private observation of a claimed write, independent of the tool reply. */
+  readonly onEditCommitted?: (() => void) | undefined;
   /** Server-held one-use delivery execution lease, never populated from IPC. */
   readonly deliveryApproval?: object;
   readonly stageApproval?: object;
@@ -92,17 +100,6 @@ export interface CodingToolFacadePorts {
  * of them; the cause is what tells a refusal the model can repair from one it cannot (F5, #3873
  * review), and `coding-runtime.edit.refused` records it beside the code.
  */
-export const EDIT_PREPARE_CAUSES = [
-  "workspace-access-lost",
-  "cancelled",
-  "guard-denied",
-  "changeset-invalid",
-  "binding-unavailable",
-  "editor-context-unavailable",
-  "lease-unavailable",
-  // #3873: the governed read a replacement edit is materialized against did not answer.
-  "replacement-read-failed",
-] as const;
 export type EditPrepareCause = (typeof EDIT_PREPARE_CAUSES)[number];
 
 /**
@@ -111,25 +108,6 @@ export type EditPrepareCause = (typeof EDIT_PREPARE_CAUSES)[number];
  * the type (`GovernedWorkspaceReadFailure`); this is its runtime vocabulary, so the refusal line, the
  * facade and the run's refusal escalation all admit exactly these words.
  */
-export const EDIT_READ_REASONS = [
-  "unsupported-platform",
-  "workspace-unavailable",
-  "artifact-unverified",
-  "busy",
-  "cancelled",
-  "timeout",
-  "process-failed",
-  "protocol-invalid",
-  "denied",
-  "not-found",
-  "not-text",
-  "too-large",
-  "unstable",
-  "exception",
-  "postflight-refused",
-  "preflight-refused",
-  "response-too-large",
-] as const;
 export type EditReadReason = (typeof EDIT_READ_REASONS)[number];
 
 /**
@@ -173,6 +151,7 @@ export type CodingToolEditOutcome =
       readonly reasonCode: string;
       readonly prepareCause?: EditPrepareCause | undefined;
       readonly readReason?: EditReadReason | undefined;
+      readonly confirmedSharingLock?: true | undefined;
     };
 
 /** Actual reasons a governed verifier could not execute, never inferred from model prose. */
@@ -194,9 +173,11 @@ export type CodingVerificationBlockedReason = (typeof CODING_VERIFICATION_BLOCKE
  * How a target-scoped `VERIFICATION_NOT_RUN` bears on the run. `blocks-repair` (the default) makes
  * it a blocker to report while its target still fails. `evidence-only` marks a check that ran no
  * step as no evidence either way and blocks nothing: a run with its own shell verifies that target
- * there, so the continuation still sends the model back to repair it (#4519).
+ * there, so the continuation still sends the model back to repair it (#4519). `still-owed` is a check
+ * that was started and that Windows kept from running (#4931): it stays owed, so another check that
+ * passes never stands in for it, and the run ends naming a check that could not be carried out.
  */
-export type CodingVerificationNotRunScope = "blocks-repair" | "evidence-only";
+export type CodingVerificationNotRunScope = "blocks-repair" | "evidence-only" | "still-owed";
 
 /** Captured at actual admission; called only after an executed check remains authorized. */
 export type CodingVerificationExecutedObserver = (targetDigest: string) => void;
@@ -206,6 +187,8 @@ export type CodingRuntimeEditOutcomeObserver = ((
   runId: string,
   outcome: CodingToolEditOutcome,
 ) => void) & {
+  /** Receipt-only callback, safe to retain until the run itself is pruned. */
+  readonly recordRollbackIncomplete?: ((runId: string) => void) | undefined;
   /** Same ledger revision, read synchronously at an admitted verifier's start. */
   readonly verificationRevision?: ((runId: string) => number | undefined) | undefined;
   readonly verificationBlocked?:
@@ -235,7 +218,7 @@ export interface CodingToolFacadeOptions {
     | ((action: CodingToolAction | undefined, status: CodingToolResult["status"]) => void)
     | undefined;
   /**
-   * F5 (#3873): told every applied or refused edit this facade answered, so the run's orchestration
+   * F5 (#3873): told of committed writes and edit refusals, so the run's orchestration
    * can bound consecutive refusals instead of letting the model resend an edit that cannot apply.
    */
   readonly observeEditOutcome?: ((outcome: CodingToolEditOutcome) => void) | undefined;
@@ -244,6 +227,8 @@ export interface CodingToolFacadeOptions {
 export interface CodingToolFacadeInput {
   /** Server-owned observation at the actual authorized delegate boundary; never decoded from IPC. */
   readonly onDelegateStarted?: (() => void) | undefined;
+  /** A delayed restoration receipt can clarify an already answered tool call. */
+  readonly onInterruptedEdit?: ((detail: CodingSafeActivityToolPresentation) => void) | undefined;
   readonly body: string | Buffer;
   /** Opaque authority material; only the authoritative admission port may inspect its value. */
   readonly capability?: string | undefined;
@@ -477,6 +462,8 @@ export interface CodingToolNativeSettlementInput extends CodingToolNativeCall {
    * package.json read at its admission need not be the one its scripts ran from.
    */
   readonly ownWorkdir?: boolean | undefined;
+  /** In-memory identity of the check scope and its working directory. */
+  readonly checkScopeDigest?: string | undefined;
   /**
    * Whether the call wrote the task workspace, as its admission named it (#3901): `false` for an
    * edit of the run's private plan notes, which is planning, not a change a check must cover.
@@ -492,6 +479,7 @@ export interface CodingToolNativeSettlementInput extends CodingToolNativeCall {
 
 /** A native verification command's result, as the runtime's own exit status reports it. */
 export interface CodingToolNativeVerificationResult {
+  readonly checkScopeDigest?: string | undefined;
   readonly kind: VerificationKind;
   readonly passed: boolean;
   /** The run's edit revision when the command was admitted: a pass proves no later edit. */

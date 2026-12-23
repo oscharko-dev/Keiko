@@ -382,6 +382,7 @@ export interface LocalCheckoutLifecycle extends WorkspaceLifecycleService {
     readonly branch: string;
     readonly requestedBy: string;
     readonly correlationId?: string;
+    readonly placeChosen?: boolean | undefined;
   }) => ActiveWorkspaceView;
   readonly selectFolder: (request: FolderSelectionRequest) => ActiveWorkspaceView;
 }
@@ -391,6 +392,8 @@ interface LocalSelectionRequest {
   readonly branch: string;
   readonly requestedBy: string;
   readonly correlationId?: string;
+  /** The person chose their own folder for this Workbench (see `OwnFolderChoice`). */
+  readonly placeChosen?: boolean | undefined;
   /** Reselecting a persisted record: the checkout must still have the identity it was saved with. */
   readonly expectedWorkspaceId?: string;
 }
@@ -562,6 +565,7 @@ function recordLocalSelection(
     workspaceId: `${LOCAL_PREFIX}${identity}`,
     taskId: `coding-workbench-local-${identity.slice(0, 16)}`,
     correlationId: request.correlationId,
+    placeChoice: request.placeChosen === true ? "person" : undefined,
     baseBranch: request.branch,
   });
 }
@@ -586,7 +590,13 @@ function activateLocalCheckout(
   try {
     return pointerStore.transaction(() => {
       instances.upsert(localInstance(request, identity, head, atIso, previous));
-      pointerStore.set({ workspaceId, setBy: request.requestedBy, atIso, rebinds });
+      pointerStore.set({
+        workspaceId,
+        setBy: request.requestedBy,
+        atIso,
+        rebinds,
+        placeChosen: request.placeChosen === true,
+      });
       if (rebinds) pointerStore.clearPeerSelections?.(workspaceId);
       if (prior.branch !== branch) {
         switchLocalBranch(request, prior, () => {
@@ -814,6 +824,7 @@ function setActiveWithLocal(
     root: instance.repositoryRoot,
     requestedBy: request.requestedBy,
     expectedWorkspaceId: request.workspaceId,
+    placeChosen: request.placeChosen,
     ...(request.correlationId === undefined ? {} : { correlationId: request.correlationId }),
   };
   const deps = [store, instances, pointerStore, getActive, activityLog] as const;
@@ -1010,6 +1021,7 @@ export function withLocalCheckout(
     adoptTaskBranch: (request): BoundWorkspaceView =>
       adoptLocalTaskBranch(request, instances, pointerStore, getBoundWorkspace),
     prepareLocalSelection: proveGitAnswers,
+    assertOwnFolder: pointerStore.assertOwnFolder,
     verifyLocalSelection: (request, workspaceId): void => {
       verifyLocalSelection(store, request, workspaceId);
     },

@@ -9,13 +9,19 @@
 // because PowerShell's own search for it can take half a minute.
 import { Buffer } from "node:buffer";
 
+// Only this exit status means "opened": application control can run a program of its own in place of
+// PowerShell, and that one may well end with 0.
+const SUCCESS_STATUS = 86;
+
 const PROGRAM = [
   "$PSModuleAutoLoadingPreference = 'None'",
   String.raw`Import-Module "$PSHOME\Modules\Microsoft.PowerShell.Management\Microsoft.PowerShell.Management.psd1" -ErrorAction Stop`,
+  "$ErrorActionPreference = 'Stop'",
   "$keikoUrl = ''",
   "foreach ($line in $input) { $keikoUrl = $line; break }",
   "if ($keikoUrl -eq '') { exit 3 }",
   "Start-Process -FilePath $keikoUrl",
+  `exit ${SUCCESS_STATUS}`,
 ].join("\n");
 
 // Only Keiko's own loopback origin. A URL on port 80 carries no port once it is normalized.
@@ -34,5 +40,6 @@ export function windowsStdinOpener(url) {
     ],
     stdin: `${url}\n`,
     timeoutMs: 65_000,
+    successStatus: SUCCESS_STATUS,
   };
 }

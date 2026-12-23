@@ -22,6 +22,7 @@ import { validateCodingWorkbenchPermissionRequest } from "./coding-workbench-val
 import {
   exactKeys,
   invalid,
+  isCodingWorkbenchVerificationSummary,
   isOneOf,
   isRecord,
   result,
@@ -31,6 +32,7 @@ import {
   validateStrictUtcInstant,
   validateUntrustedDisplayText,
 } from "./coding-workbench-runtime-api-validation.js";
+import { EDITOR_VERIFICATION_KINDS } from "./editor-verification.js";
 import {
   CODING_WORKBENCH_RUNTIME_CONTRACT_VERSION,
   CODING_WORKBENCH_RUNTIME_FAILURE_CODES,
@@ -53,6 +55,7 @@ import { MODEL_REASONING_EFFORTS, type ModelReasoningEffort } from "./gateway.js
 import { isChatJiraPodId, MAX_LOCAL_KNOWLEDGE_SOURCES } from "./bff-wire.js";
 import { isMcpServerName, MCP_SERVER_MAX } from "./mcp-servers.js";
 export {
+  CODING_SESSION_READ_FAILURE_CODES,
   CODING_WORKBENCH_GATEWAY_EVENT_KINDS,
   CODING_WORKBENCH_STOP_CAUSES,
   CODING_WORKBENCH_VERIFICATION_GAP_DETAILS,
@@ -751,9 +754,9 @@ export interface CodingWorkbenchRuntimeReadiness {
   readonly runtimeEvidenceClass?: CodingWorkbenchRuntimeEvidenceClass | undefined;
   /**
    * The primary agents this deployment's OpenCode tool profile can honour, computed server-side
-   * (#3897). Always carries the default agent (`build`); `plan` is listed only where OpenCode runs
-   * its own tools (the native profile), because a mapped profile would run a read-only request as
-   * an editing agent. The browser offers an agent switch only for what is listed here, and the
+   * (#3897). Always carries the default agent (`build`). Plan requires either the native agent
+   * policy or the Windows Workbench's read-only controls on mapped tools.
+   * The browser offers an agent switch only for what is listed here, and the
    * server refuses (`invalid-intent`) any start or follow-up that names an agent outside it.
    */
   readonly selectableAgents: readonly CodingWorkbenchBuiltInAgent[];
@@ -771,11 +774,12 @@ export interface CodingWorkbenchRuntimeReadiness {
    */
   readonly toolProfile?: CodingWorkbenchRuntimeToolProfile | undefined;
   /**
-   * Whether the composed Keiko sidecar runtime serves Jira, GitHub and Knowledge Pods to a run
-   * (#4698 review): only OpenCode's native tools carry them, and a Codex subscription run never does. Absent or false reads as no Pods: the browser offers none and
-   * the server refuses a selected Pod as `pod-runtime-unsupported`.
+   * The full Pod set (Jira, GitHub and Knowledge) on the native sidecar. A subscription run
+   * never serves Pods. The mapped sidecar reports Knowledge separately.
    */
   readonly podTools?: boolean | undefined;
+  /** A qualified mapped sidecar may offer selected Knowledge Pods for read-only context. */
+  readonly knowledgePodTools?: boolean | undefined;
   /**
    * Configured MCP choice reported by the qualified backend. Implicit starts with the enabled
    * registry, explicit starts with no picks, and unavailable offers no configured servers.
@@ -1533,6 +1537,8 @@ export interface CodingWorkbenchRuntimeResearchRevokeRequest {
 export interface CodingWorkbenchRuntimeRecoveryAcknowledgementRequest {
   readonly requestId: string;
   readonly acknowledged: true;
+  /** Required when the Windows cleanup result needs the person's confirmation. */
+  readonly expectedRevision?: number;
 }
 
 export type CodingWorkbenchRuntimeResultStatus = "cancelled" | "failed" | "signalled" | "succeeded";
@@ -1630,10 +1636,18 @@ export interface CodingWorkbenchRuntimeSnapshot {
   readonly state: CodingWorkbenchRuntimeStateName;
   readonly revision: number;
   readonly updatedAt: string;
+  /** When the run settled. Present only when `updatedAt` has moved on since, as after an undo. */
+  readonly settledAt?: string | undefined;
+  /** Latest measured attempts by verifier in this live server's completed run. No delivery authority. */
+  readonly latestChecks?: readonly CodingWorkbenchVerificationSummary[] | undefined;
   /** Present only on the owning paired browser's status read for its pending admission. */
   readonly startupMemoryWait?: CodingWorkbenchStartupMemoryWaitReason | undefined;
-  /** The macOS run used Seatbelt while the native process guard was unavailable. */
+  /** The optional supervisor was unavailable. Existing macOS receipts use Seatbelt. */
   readonly processGuardUnavailable?: true | undefined;
+  /** A confirmed incomplete rollback is independent of the run's terminal reason. */
+  readonly rollbackIncomplete?: true | undefined;
+  /** Present only for the Windows process-tree fallback. */
+  readonly windowsProcessTracking?: true | undefined;
   /** Set when the run asked to continue its task's session and started a fresh one instead. */
   readonly freshSessionReason?: CodingWorkbenchFreshSessionReason | undefined;
   /** The native runtime acknowledged a prompt carrying an excerpt of the earlier conversation. */
@@ -1674,6 +1688,8 @@ export interface CodingWorkbenchRuntimeSnapshot {
   readonly contextUsage?: CodingWorkbenchContextUsage | undefined;
   /** Present only when durable server truth records acknowledgement for a recovery-required run. */
   readonly recoveryAcknowledged?: true | undefined;
+  /** Only the notice is public. Windows process identity stays in the server ledger. */
+  readonly windowsCleanup?: "pending" | "unconfirmed" | undefined;
   /** Present exactly while the runtime is awaiting an operator decision. */
   readonly pendingPermission?: CodingWorkbenchRuntimePendingPermission | undefined;
   /**
@@ -2106,6 +2122,19 @@ export const CODING_WORKBENCH_RETRY_WIDENED_FIELDS = ["requestedMode"] as const;
 export type CodingWorkbenchRetryWidenedField =
   (typeof CODING_WORKBENCH_RETRY_WIDENED_FIELDS)[number];
 
+/** Closed causes shared by admission, the Activity Log and the Workbench. */
+export const CODING_WORKBENCH_SLOT_HOLDS = [
+  "windows-cleanup-pending",
+  "windows-cleanup-unconfirmed",
+  "recovery-unacknowledged",
+  "runtime-slot-held",
+  "run-executing",
+  "run-starting",
+  "task-held-elsewhere",
+  "checkout-switching",
+] as const;
+export type CodingWorkbenchSlotHold = (typeof CODING_WORKBENCH_SLOT_HOLDS)[number];
+
 /** The selection an admitted start request froze; an absent start field is its stated default. */
 export function codingWorkbenchRunStartSelection(
   request: CodingWorkbenchRuntimeStartRequest,
@@ -2387,9 +2416,18 @@ export function parseCodingWorkbenchRuntimeRecoveryAcknowledgementRequest(
   value: unknown,
 ): CodingWorkbenchValidationResult<CodingWorkbenchRuntimeRecoveryAcknowledgementRequest> {
   if (!isRecord(value)) return invalid("recovery acknowledgement must be an object");
-  const errors = exactKeys(value, ["requestId", "acknowledged"], "recoveryAcknowledgement");
+  const errors = exactKeys(
+    value,
+    ["requestId", "acknowledged", "expectedRevision"],
+    "recoveryAcknowledgement",
+  );
   validateRequestId(value.requestId, errors);
   if (value.acknowledged !== true) errors.push("acknowledged must be true");
+  if (
+    value.expectedRevision !== undefined &&
+    (!Number.isSafeInteger(value.expectedRevision) || Number(value.expectedRevision) < 0)
+  )
+    errors.push("expectedRevision must be a non-negative safe integer");
   return result(value, errors);
 }
 
@@ -2398,8 +2436,12 @@ const CODING_WORKBENCH_RUNTIME_SNAPSHOT_KEYS = [
   "state",
   "revision",
   "updatedAt",
+  "settledAt",
+  "latestChecks",
   "startupMemoryWait",
   "processGuardUnavailable",
+  "rollbackIncomplete",
+  "windowsProcessTracking",
   "freshSessionReason",
   "freshSessionHistoryDispatched",
   "runId",
@@ -2415,6 +2457,7 @@ const CODING_WORKBENCH_RUNTIME_SNAPSHOT_KEYS = [
   "stopCause",
   "contextUsage",
   "recoveryAcknowledged",
+  "windowsCleanup",
   "pendingPermission",
   "pauseReason",
   "result",
@@ -2430,13 +2473,27 @@ const CODING_WORKBENCH_RUNTIME_SNAPSHOT_KEYS = [
   "allowedMode",
 ] as const;
 
-/** The snapshot's closed reason fields: each absent or one of its own vocabulary. */
-function validateSnapshotReasons(value: Record<string, unknown>, errors: string[]): void {
+function validateGuardStatus(value: Record<string, unknown>, errors: string[]): void {
   if (
     value.processGuardUnavailable !== undefined &&
     (value.processGuardUnavailable !== true || value.runId === undefined || value.state === "idle")
   )
     errors.push("processGuardUnavailable must be true and bound to a run");
+  if (
+    value.windowsProcessTracking !== undefined &&
+    (value.windowsProcessTracking !== true || value.processGuardUnavailable !== true)
+  )
+    errors.push("windowsProcessTracking requires the run's missing guard marker");
+}
+
+/** The snapshot's closed reason fields: each absent or one of its own vocabulary. */
+function validateSnapshotReasons(value: Record<string, unknown>, errors: string[]): void {
+  validateGuardStatus(value, errors);
+  if (
+    value.rollbackIncomplete !== undefined &&
+    (value.rollbackIncomplete !== true || value.runId === undefined || value.state === "idle")
+  )
+    errors.push("rollbackIncomplete must be true and bound to a run");
   validateOptionalEnum(
     value.startupMemoryWait,
     CODING_WORKBENCH_STARTUP_MEMORY_WAIT_REASONS,
@@ -2471,6 +2528,7 @@ export function validateCodingWorkbenchRuntimeSnapshot(
   const errors = exactKeys(value, CODING_WORKBENCH_RUNTIME_SNAPSHOT_KEYS, "runtimeSnapshot");
   validateSnapshotFields(value, errors);
   validateSnapshotReasons(value, errors);
+  validateLatestChecks(value, errors);
   if (value.conversationId !== undefined)
     validateSafeId(value.conversationId, "conversationId", errors, 128);
   if (value.workspaceId !== undefined)
@@ -2493,6 +2551,36 @@ export function validateCodingWorkbenchRuntimeSnapshot(
     errors.push("result is permitted only on a terminal snapshot");
   }
   return result(value, errors);
+}
+
+function canShowLatestChecks(snapshot: Record<string, unknown>): boolean {
+  return (
+    snapshot.state === "succeeded" &&
+    snapshot.rollbackIncomplete !== true &&
+    snapshot.runId !== undefined
+  );
+}
+
+function validateLatestChecks(snapshot: Record<string, unknown>, errors: string[]): void {
+  const checks = snapshot.latestChecks;
+  if (checks === undefined) return;
+  if (
+    !canShowLatestChecks(snapshot) ||
+    !Array.isArray(checks) ||
+    checks.length === 0 ||
+    checks.length > EDITOR_VERIFICATION_KINDS.length
+  ) {
+    errors.push("latestChecks requires a completed run and a bounded list");
+    return;
+  }
+  const seen = new Set<string>();
+  for (const check of checks) {
+    if (!isCodingWorkbenchVerificationSummary(check) || seen.has(check.verifierId)) {
+      errors.push("latestChecks requires distinct measured verifier summaries");
+      return;
+    }
+    seen.add(check.verifierId);
+  }
 }
 
 function validateContextUsage(value: unknown, errors: string[]): void {
@@ -2782,6 +2870,7 @@ const CODING_WORKBENCH_RUNTIME_READINESS_KEYS = [
   "promptInputs",
   "toolProfile",
   "podTools",
+  "knowledgePodTools",
   "configuredMcpSelection",
   "runtimeVersion",
   "executionLocations",
@@ -2808,8 +2897,9 @@ export function validateCodingWorkbenchRuntimeReadiness(
     "toolProfile",
     errors,
   );
-  if (value.podTools !== undefined && typeof value.podTools !== "boolean") {
-    errors.push("podTools is invalid");
+  for (const key of ["podTools", "knowledgePodTools"]) {
+    if (value[key] !== undefined && typeof value[key] !== "boolean")
+      errors.push(`${key} is invalid`);
   }
   validateOptionalEnum(
     value.configuredMcpSelection,
@@ -3007,6 +3097,9 @@ function validateSnapshotFields(value: Record<string, unknown>, errors: string[]
     errors.push("revision must be a non-negative safe integer");
   }
   validateStrictUtcInstant(value.updatedAt, "updatedAt", errors);
+  if (value.settledAt !== undefined) {
+    validateStrictUtcInstant(value.settledAt, "settledAt", errors);
+  }
   validateOptionalSnapshotFields(value, errors);
   validateFailureCode(value.failureCode, errors);
   validateVerificationGap(value, errors);
@@ -3030,6 +3123,14 @@ function validatePauseReason(value: Record<string, unknown>, errors: string[]): 
 }
 
 function validateRecoveryAcknowledgement(value: Record<string, unknown>, errors: string[]): void {
+  if (
+    value.windowsCleanup !== undefined &&
+    (value.state !== "recovery-required" ||
+      value.windowsProcessTracking !== true ||
+      value.recoveryAcknowledged !== undefined ||
+      (value.windowsCleanup !== "pending" && value.windowsCleanup !== "unconfirmed"))
+  )
+    errors.push("windowsCleanup requires an unacknowledged Windows recovery");
   if (value.recoveryAcknowledged === undefined) return;
   if (value.recoveryAcknowledged !== true) errors.push("recoveryAcknowledged must be true");
   if (value.state !== "recovery-required") {

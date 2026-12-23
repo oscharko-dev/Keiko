@@ -11,13 +11,16 @@
 // fails closed and NEVER spawns, and the report never claims enforcement it did not actually apply.
 
 import { mkdtemp, rm, realpath, writeFile, readFile, access, mkdir } from "node:fs/promises";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawnSync, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { EventEmitter } from "node:events";
+import { PassThrough } from "node:stream";
 import { lstatSync } from "node:fs";
 import { createServer as createHttpServer } from "node:http";
 import { createServer, type Server as NetServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it, vi } from "vitest";
+import * as engines from "../runtime/containerEngineDetector.js";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { VerificationReport } from "@oscharko-dev/keiko-contracts";
 import { detectWorkspaceAt } from "@oscharko-dev/keiko-workspace";
 import { nodeWorkspaceFs } from "@oscharko-dev/keiko-workspace/internal/fs";
@@ -28,7 +31,14 @@ import {
   planDirectTargetedTests,
   scriptTableDigest,
 } from "@oscharko-dev/keiko-verification";
+import {
+  probeWindowsProgram,
+  type WindowsLaunchProbeOutcome,
+} from "../coding-runtime/windowsProgramProbe.js";
 import { UNKNOWN_CORRELATION_ID } from "../correlation.js";
+import { WINDOWS_PROGRAM_START_MS } from "@oscharko-dev/keiko-security";
+import * as tools from "@oscharko-dev/keiko-tools";
+import { windowsStepRefusal } from "@oscharko-dev/keiko-tools/internal/exec";
 import * as sandbox from "@oscharko-dev/keiko-sandbox";
 import type { WindowsStepSupervisor } from "@oscharko-dev/keiko-contracts";
 import type { ServerDiagnosticRecord } from "../diagnostics-log.js";
@@ -43,6 +53,7 @@ import {
   type NetworkIsolationProbe,
   planIsolationProbe,
   probedStepRunDeps,
+  timedNetworkIsolationProbe,
   type ExecuteVerificationArgs,
 } from "./verificationExecution.js";
 
@@ -573,6 +584,174 @@ describe("planIsolationProbe (#4496)", () => {
     admitReadRoot: (directory) => directory,
   };
 
+  it.each([
+    ...[2, 3, 7, 8, 14, 18, 99].map((code) => ({ code, probe: "started" as const })),
+    { code: 8, probe: "probe-failed" as const },
+  ])(
+    "preserves the Workbench target probe refusal $code after $probe without running a step",
+    async ({ code, probe }) => {
+      const platform = vi.spyOn(sandbox, "currentPlatform").mockReturnValue("win32");
+      const refusal = new tools.CommandDeniedError(windowsStepRefusal(code), "node");
+      const command = vi.spyOn(tools, "runCommand").mockRejectedValue(refusal);
+      const root = await realpath(await mkdtemp(join(tmpdir(), "keiko-probe-")));
+      const selected = vi.fn();
+      try {
+        const scripts = { typecheck: "tsc" };
+        await writeFile(
+          join(root, "package.json"),
+          JSON.stringify({ name: "fixture", scripts, dependencies: { "left-pad": "1.0.0" } }),
+        );
+        const workspace = detectWorkspaceAt(root);
+        const plan = buildVerificationPlan(workspace, detectScripts(workspace), {
+          only: ["typecheck"],
+        });
+        const { report } = await executeVerificationEnforced({
+          plan,
+          workspace,
+          signal: new AbortController().signal,
+          dependencyBootstrap: "auto",
+          approvedScriptsDigest: scriptTableDigest(scripts),
+          windowsWorkbenchHost: () => true,
+          onWindowsWorkbenchHost: selected,
+          isolation: {
+            probe: { available: true, backend: "windows-appcontainer" },
+            installed: NONE,
+            durationMs: 0,
+            windowsStep: {
+              supervisor: STEP_SUPERVISOR,
+              probeWorkbench: () => Promise.resolve(probe),
+            },
+          },
+        });
+        expect(command).toHaveBeenCalledOnce();
+        expect(selected).not.toHaveBeenCalled();
+        expect(report.overallStatus).toBe("failed");
+        expect(report.results[0]?.status).toBe("skipped");
+        expect(report.dependencies).toMatchObject({
+          state: "failed",
+          detail: refusal.message,
+        });
+      } finally {
+        command.mockRestore();
+        platform.mockRestore();
+        await rm(root, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it.each(["probe-silent-exit", "probe-mismatch"] as const)(
+    "selects the host without attempting a second supervisor after %s",
+    async (outcome) => {
+      const platform = vi.spyOn(sandbox, "currentPlatform").mockReturnValue("win32");
+      const root = await realpath(await mkdtemp(join(tmpdir(), "keiko-probe-step-")));
+      const selected = vi.fn();
+      const acquire = vi.fn(STEP_SUPERVISOR.acquire);
+      try {
+        const result = await executeVerificationEnforced({
+          plan: { workspaceRoot: root, steps: [] },
+          workspace: detectWorkspaceAt(root),
+          signal: new AbortController().signal,
+          correlationId: "workbench-step",
+          windowsWorkbenchHost: () => true,
+          onWindowsWorkbenchHost: selected,
+          isolation: {
+            probe: { available: true, backend: "windows-appcontainer" },
+            installed: NONE,
+            durationMs: 1,
+            windowsStep: {
+              supervisor: { ...STEP_SUPERVISOR, acquire },
+              probeWorkbench: () => Promise.resolve(outcome),
+            },
+          },
+        });
+        expect(selected).toHaveBeenCalledOnce();
+        expect(acquire).not.toHaveBeenCalled();
+        expect(result.probe).toEqual({ available: false, backend: "none" });
+        expect(result.networkEnforcement).toBe("inherit");
+      } finally {
+        platform.mockRestore();
+        await rm(root, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it("keeps a pending supervisor probe from starting either project-check path", async () => {
+    const platform = vi.spyOn(sandbox, "currentPlatform").mockReturnValue("win32");
+    const root = await realpath(await mkdtemp(join(tmpdir(), "keiko-probe-waiting-")));
+    const selected = vi.fn();
+    const host = vi.fn(() => true);
+    const acquire = vi.fn(STEP_SUPERVISOR.acquire);
+    try {
+      await expect(
+        executeVerificationEnforced({
+          plan: { workspaceRoot: root, steps: [] },
+          workspace: detectWorkspaceAt(root),
+          signal: new AbortController().signal,
+          windowsWorkbenchHost: host,
+          onWindowsWorkbenchHost: selected,
+          isolation: {
+            probe: { available: true, backend: "windows-appcontainer" },
+            installed: NONE,
+            durationMs: 1,
+            windowsStep: {
+              supervisor: { ...STEP_SUPERVISOR, acquire },
+              probeWorkbench: () => Promise.resolve("probe-waiting"),
+            },
+          },
+        }),
+      ).rejects.toMatchObject({ code: "VERIFICATION_RUNNER_UNAVAILABLE" });
+      expect(selected).not.toHaveBeenCalled();
+      expect(host).not.toHaveBeenCalled();
+      expect(acquire).not.toHaveBeenCalled();
+    } finally {
+      platform.mockRestore();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it.each(["probe-failed"] as const)(
+    "keeps Windows isolation after a started supervisor probe returns %s",
+    async (outcome) => {
+      const platform = vi.spyOn(sandbox, "currentPlatform").mockReturnValue("win32");
+      const root = await realpath(await mkdtemp(join(tmpdir(), "keiko-probe-step-")));
+      const records: ServerLogEvent[] = [];
+      const selected = vi.fn();
+      try {
+        const result = await executeVerificationEnforced({
+          plan: { workspaceRoot: root, steps: [] },
+          workspace: detectWorkspaceAt(root),
+          signal: new AbortController().signal,
+          correlationId: "workbench-step",
+          activityLog: { write: (event): void => void records.push(event) },
+          windowsWorkbenchHost: () => true,
+          onWindowsWorkbenchHost: selected,
+          isolation: {
+            probe: { available: true, backend: "windows-appcontainer" },
+            installed: NONE,
+            durationMs: 1,
+            windowsStep: {
+              supervisor: STEP_SUPERVISOR,
+              probeWorkbench: () => Promise.resolve(outcome),
+            },
+          },
+        });
+        expect(selected).not.toHaveBeenCalled();
+        expect(result.probe).toMatchObject({ available: true, backend: "windows-appcontainer" });
+        expect(result.networkEnforcement).toBe("enforce-or-fail-closed");
+        expect(records.find((event) => event.extra?.state === outcome)).toMatchObject({
+          op: "editor.verification.workspace",
+          correlationId: "workbench-step",
+        });
+        expect(records.some((event) => event.op === "runtime.process-guard.unavailable")).toBe(
+          false,
+        );
+      } finally {
+        platform.mockRestore();
+        await rm(root, { recursive: true, force: true });
+      }
+    },
+  );
+
   it("keeps a served Docker on Windows even when the supervisor is available", () => {
     expect(
       planIsolationProbe(
@@ -692,12 +871,140 @@ describe("planIsolationProbe (#4496)", () => {
     ).toBe("seatbelt");
     expect(probedStepRunDeps(probe, undefined, { ...installed, docker: false })).toEqual({
       enforcedNetworkAvailable: true,
+      sandboxAvailability: { ...installed, docker: false },
       stepsShareHostTree: true,
     });
     expect(probedStepRunDeps({ available: false, backend: "seatbelt" }, undefined, NONE)).toEqual({
       enforcedNetworkAvailable: false,
     });
   });
+
+  const mac = {
+    ...NONE,
+    seatbelt: true,
+    seatbeltDescendantOwner: true,
+    docker: true,
+    podman: true,
+  };
+  const shared = { os: "darwin", cpu: process.arch === "arm64" ? "arm64" : "x64" } as const;
+
+  it("uses the qualified Mac host for a shared tree even with a served Docker and Podman", () => {
+    const dockerServed = vi.fn(() => true);
+    const probe = planIsolationProbe("/work/repo", mac, "darwin", dockerServed, shared);
+    expect(probe).toEqual({ available: true, backend: "seatbelt" });
+    expect(dockerServed).not.toHaveBeenCalled();
+    const deps = probedStepRunDeps(probe, undefined, mac);
+    expect(deps).toEqual({
+      enforcedNetworkAvailable: true,
+      stepsShareHostTree: true,
+      sandboxAvailability: { ...mac, docker: false, podman: false },
+    });
+    const decision = sandbox.planIsolatedRun(
+      {
+        command: "node",
+        args: [],
+        cwd: "/work/repo",
+        network: "none",
+        filesystem: "execution-root",
+      },
+      deps.sandboxAvailability ?? mac,
+      "darwin",
+    );
+    expect(decision).toMatchObject({
+      kind: "wrapped",
+      attestation: { backend: "seatbelt", networkEnforced: true, filesystemEnforced: true },
+    });
+  });
+
+  it("keeps container selection for an unshared, foreign or unqualified host", () => {
+    const served = (): boolean => true;
+    const foreign = {
+      ...shared,
+      cpu: shared.cpu === "arm64" ? ("x64" as const) : ("arm64" as const),
+    };
+    for (const probe of [
+      planIsolationProbe("/work/repo", mac, "darwin", served),
+      planIsolationProbe("/work/repo", mac, "darwin", served, foreign),
+      planIsolationProbe("/work/repo", mac, "linux", served, shared),
+      planIsolationProbe("/work/repo", mac, "darwin", served, { ...shared, os: "linux" }),
+      planIsolationProbe("/work/repo", { ...mac, seatbelt: false }, "darwin", served, shared),
+      planIsolationProbe(
+        "/work/repo",
+        { ...mac, seatbeltDescendantOwner: false },
+        "darwin",
+        served,
+        shared,
+      ),
+    ])
+      expect(probe).toEqual({ available: true, backend: "container-docker" });
+    expect(
+      planIsolationProbe("/work/repo", { ...NONE, seatbelt: true }, "darwin", served, shared),
+    ).toEqual({ available: false, backend: "none" });
+  });
+
+  it("pins a shared Mac probe to Seatbelt when Podman alone is installed", async () => {
+    const installed = { ...mac, docker: false };
+    const platform = vi.spyOn(sandbox, "currentPlatform").mockReturnValue("darwin");
+    const backends = vi.spyOn(sandbox, "probeBackends").mockReturnValue(installed);
+    try {
+      const timed = await timedNetworkIsolationProbe("/work/repo", undefined, undefined, shared);
+      expect(timed.probe).toEqual({ available: true, backend: "seatbelt" });
+      expect(probedStepRunDeps(timed.probe, undefined, timed.installed)).toMatchObject({
+        stepsShareHostTree: true,
+        sandboxAvailability: { docker: false, podman: false },
+      });
+    } finally {
+      platform.mockRestore();
+      backends.mockRestore();
+    }
+  });
+
+  it.runIf(process.platform === "darwin")(
+    "runs the shared Mac check under real Seatbelt with a recorded descendant proof",
+    async () => {
+      const root = await realpath(await mkdtemp(join(tmpdir(), "keiko-shared-mac-")));
+      try {
+        // The script must retain its UTF-8 locale. The Perl member uses only ASCII and
+        // must never need a locale file outside the execution-root profile.
+        for (const key of ["LC_ALL", "LC_CTYPE", "LANG"]) vi.stubEnv(key, "C.UTF-8");
+        await writeFile(
+          join(root, "package.json"),
+          JSON.stringify({ name: "fixture", scripts: { typecheck: "node verify.cjs" } }),
+        );
+        await writeFile(
+          join(root, "verify.cjs"),
+          `for (const name of ["LC_ALL", "LC_CTYPE", "LANG"]) require("node:assert/strict").equal(process.env[name], "C.UTF-8");`,
+        );
+        const workspace = detectWorkspaceAt(root);
+        const catalog = detectScripts(workspace);
+        const installed = sandbox.probeBackends();
+        const probe = planIsolationProbe(root, installed, "darwin", () => true, shared);
+        expect(probe).toEqual({ available: true, backend: "seatbelt" });
+        const records: ServerLogEvent[] = [];
+        const result = await executeVerificationEnforced({
+          workspace,
+          plan: buildVerificationPlan(workspace, catalog, { only: ["typecheck"] }),
+          approvedScriptsDigest: scriptTableDigest(catalog.scripts),
+          sharedHostPlatform: shared,
+          isolation: { installed, probe, durationMs: 0 },
+          signal: new AbortController().signal,
+          correlationId: "shared-mac-check",
+          activityLog: { write: (event): void => void records.push(event) },
+        });
+        assertRanUnderEnforcedIsolation(result.report);
+        expect(result.networkEnforcement).toBe("enforce-or-fail-closed");
+        expect(
+          records.find((event) => event.op === "coding-runtime.descendants.swept"),
+        ).toMatchObject({
+          correlationId: "shared-mac-check",
+          extra: { outcome: "clean" },
+        });
+      } finally {
+        vi.unstubAllEnvs();
+        await rm(root, { recursive: true, force: true });
+      }
+    },
+  );
 
   it("leaves every other backend's run as the probe found it", () => {
     const probe = { available: true, backend: "container-docker" } as const;
@@ -780,6 +1087,7 @@ describe("executeVerificationEnforced — an offered step Node.js is pinned or t
     offered: boolean,
     copy: Partial<NonNullable<ExecuteVerificationArgs["stepNodeCopy"]>>,
     records: ServerDiagnosticRecord[] = [],
+    workbench?: Pick<ExecuteVerificationArgs, "windowsWorkbenchHost" | "onWindowsWorkbenchHost">,
   ): ReturnType<typeof executeVerificationEnforced> {
     const root = await realpath(await mkdtemp(join(tmpdir(), "keiko-step-node-pin-")));
     try {
@@ -791,8 +1099,14 @@ describe("executeVerificationEnforced — an offered step Node.js is pinned or t
         isolation: {
           probe: { available: true, backend: "windows-appcontainer" },
           durationMs: 0,
-          windowsStep: { supervisor: supervisorWith(offered) },
+          windowsStep: {
+            supervisor: supervisorWith(offered),
+            ...(workbench === undefined
+              ? {}
+              : { probeWorkbench: () => Promise.resolve("started") }),
+          },
         },
+        ...workbench,
         stepNodeCopy: {
           pin: () => PIN,
           makeDirectory: () => Promise.resolve(join(root, "unused")),
@@ -830,6 +1144,224 @@ describe("executeVerificationEnforced — an offered step Node.js is pinned or t
       expect(JSON.stringify(records)).not.toContain("/install/step-node");
     },
   );
+
+  it("keeps the start refusal when the private copy cannot be removed", async () => {
+    const records: ServerDiagnosticRecord[] = [];
+    const removeDirectory = vi.fn(() => Promise.reject(new Error("locked")));
+    await expect(
+      runWith(
+        true,
+        { probeStart: () => Promise.resolve("probe-mismatch"), removeDirectory },
+        records,
+      ),
+    ).rejects.toMatchObject({
+      code: "VERIFICATION_RUNNER_UNAVAILABLE",
+      message: expect.stringContaining("reopen the Workbench") as string,
+    });
+    expect(removeDirectory).toHaveBeenCalledOnce();
+    expect(records.map(({ source }) => source)).toEqual([
+      "verification.step-node-copy.dispose",
+      "verification.step-node-copy.probe-mismatch",
+    ]);
+  });
+
+  it.each([0, 1])(
+    "remembers a step Node.js probe that writes to stderr and exits %s without identifying itself",
+    async (code) => {
+      const stdin = new PassThrough();
+      const stdout = new PassThrough();
+      const stderr = new PassThrough();
+      const child = Object.assign(new EventEmitter(), {
+        stdin,
+        stdout,
+        stderr,
+        stdio: [stdin, stdout, stderr],
+        unref: vi.fn(),
+      }) as unknown as ChildProcessWithoutNullStreams;
+      stdin.resume();
+      stdin.on("end", () => {
+        stderr.end("private detail");
+        stdout.end();
+        child.emit("exit", code);
+      });
+      const spawn = vi.fn(() => child);
+      const source = { path: "step-node-stderr-fixture", identity: String(code) };
+      const records: ServerDiagnosticRecord[] = [];
+      const copy = {
+        probeStart: ({ signal }: { signal: AbortSignal }): Promise<WindowsLaunchProbeOutcome> =>
+          probeWindowsProgram(
+            { spawn, expected: [Buffer.from("v26.13.1")], closeInput: true },
+            signal,
+            source,
+          ),
+      };
+      for (let attempt = 0; attempt < 2; attempt++)
+        await expect(runWith(true, copy, records)).rejects.toMatchObject({
+          code: "VERIFICATION_RUNNER_UNAVAILABLE",
+        });
+      expect(records.map(({ source: operation }) => operation)).toEqual([
+        "verification.step-node-copy.probe-silent-exit",
+        "verification.step-node-copy.probe-silent-exit",
+      ]);
+      expect(spawn).toHaveBeenCalledOnce();
+      expect(JSON.stringify(records)).not.toContain("private detail");
+    },
+  );
+
+  it("uses the Workbench host permission after each of three step Node.js creation refusals", async () => {
+    const platform = vi.spyOn(sandbox, "currentPlatform").mockReturnValue("win32");
+    const host = { windowsWorkbenchHost: vi.fn(() => false), onWindowsWorkbenchHost: vi.fn() };
+    const source = { path: "step-node-creation-refusal-fixture", identity: PIN.sha256 };
+    const spawn = vi.fn<() => never>();
+    const started = vi.spyOn(tools, "runCommand");
+    try {
+      for (const code of ["UNKNOWN", "EACCES", "EPERM"]) {
+        spawn.mockImplementationOnce(() => {
+          throw Object.assign(new Error("step Node.js creation refused"), {
+            code,
+            syscall: "spawn",
+          });
+        });
+        const outcome = await runWith(
+          true,
+          {
+            probeStart: ({ signal }) =>
+              probeWindowsProgram({ spawn, expected: [Buffer.from("v26.13.1")] }, signal, source),
+          },
+          [],
+          host,
+        );
+        expect(outcome.probe).toEqual({ available: false, backend: "none" });
+      }
+      expect(spawn).toHaveBeenCalledTimes(3);
+      expect(host.windowsWorkbenchHost).toHaveBeenCalledTimes(3);
+      expect(host.onWindowsWorkbenchHost).toHaveBeenCalledTimes(3);
+      expect(started).not.toHaveBeenCalled();
+    } finally {
+      started.mockRestore();
+      platform.mockRestore();
+    }
+  });
+
+  it("never leaves the boundary when the start check itself failed", async () => {
+    const platform = vi.spyOn(sandbox, "currentPlatform").mockReturnValue("win32");
+    const host = { windowsWorkbenchHost: vi.fn(() => true), onWindowsWorkbenchHost: vi.fn() };
+    try {
+      await expect(
+        runWith(true, { probeStart: () => Promise.resolve("probe-failed") }, [], host),
+      ).rejects.toMatchObject({ code: "VERIFICATION_RUNNER_UNAVAILABLE" });
+      expect(host.windowsWorkbenchHost).not.toHaveBeenCalled();
+      expect(host.onWindowsWorkbenchHost).not.toHaveBeenCalled();
+    } finally {
+      platform.mockRestore();
+    }
+  });
+
+  // Some application control shows its message in place of the refused program, and that window may stay open.
+  describe("a step Node.js start without an answer inside the limit", () => {
+    function openProbe(identity: string): {
+      readonly check: () => ReturnType<typeof runWith>;
+      readonly asked: ReturnType<typeof vi.fn>;
+      readonly spawn: ReturnType<typeof vi.fn>;
+      readonly answer: (text: string) => void;
+    } {
+      const pipes = {
+        stdin: new PassThrough(),
+        stdout: new PassThrough(),
+        stderr: new PassThrough(),
+      };
+      const child = Object.assign(new EventEmitter(), {
+        ...pipes,
+        stdio: [pipes.stdin, pipes.stdout, pipes.stderr],
+        unref: vi.fn(),
+      }) as unknown as ChildProcessWithoutNullStreams;
+      const spawn = vi.fn(() => child);
+      const asked = vi.fn(() => false);
+      const source = { path: "step-node-open-fixture", identity };
+      return {
+        asked,
+        spawn,
+        answer: (text): void => {
+          pipes.stdout.end(text);
+          child.emit("exit", 0);
+        },
+        check: () =>
+          runWith(
+            true,
+            {
+              probeStart: ({ signal }) =>
+                probeWindowsProgram({ spawn, expected: [Buffer.from("v26.13.1")] }, signal, source),
+            },
+            [],
+            { windowsWorkbenchHost: asked, onWindowsWorkbenchHost: vi.fn() },
+          ),
+      };
+    }
+
+    async function pastTheLimit(
+      check: ReturnType<typeof runWith>,
+      spawn: () => boolean,
+    ): ReturnType<typeof runWith> {
+      await vi.waitFor(() => {
+        expect(spawn()).toBe(true);
+      });
+      await vi.advanceTimersByTimeAsync(WINDOWS_PROGRAM_START_MS);
+      return check;
+    }
+
+    beforeEach(() => {
+      vi.spyOn(sandbox, "currentPlatform").mockReturnValue("win32");
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+      vi.restoreAllMocks();
+    });
+
+    it("asks the person for every check while a foreign program stays open", async () => {
+      const probe = openProbe("stays-open");
+      const first = await pastTheLimit(probe.check(), () => probe.spawn.mock.calls.length > 0);
+      expect(first.probe).toEqual({ available: false, backend: "none" });
+      expect(probe.asked).toHaveBeenCalledOnce();
+      await probe.check();
+      expect(probe.asked).toHaveBeenCalledTimes(2);
+      // No second window: every check shares the one program that is still open.
+      expect(probe.spawn).toHaveBeenCalledOnce();
+    });
+
+    it("returns to the boundary once a slow but genuine start has identified itself", async () => {
+      const probe = openProbe("slow-genuine");
+      await pastTheLimit(probe.check(), () => probe.spawn.mock.calls.length > 0);
+      expect(probe.asked).toHaveBeenCalledOnce();
+      probe.answer("v26.13.1");
+      await vi.waitFor(async () => {
+        expect((await probe.check()).probe.backend).toBe("windows-appcontainer");
+      });
+      expect(probe.spawn).toHaveBeenCalledOnce();
+    });
+
+    it("never asks when the program identifies itself just inside the limit", async () => {
+      const probe = openProbe("identified-in-time");
+      const check = probe.check();
+      await vi.waitFor(() => {
+        expect(probe.spawn).toHaveBeenCalledOnce();
+      });
+      await vi.advanceTimersByTimeAsync(WINDOWS_PROGRAM_START_MS - 100);
+      probe.answer("v26.13.1");
+      expect((await check).probe.backend).toBe("windows-appcontainer");
+      expect(probe.asked).not.toHaveBeenCalled();
+    });
+
+    it("keeps asking after the foreign program was closed late without an answer", async () => {
+      const probe = openProbe("exits-late");
+      await pastTheLimit(probe.check(), () => probe.spawn.mock.calls.length > 0);
+      probe.answer("");
+      const later = await probe.check();
+      expect(later.probe).toEqual({ available: false, backend: "none" });
+      expect(probe.asked).toHaveBeenCalledTimes(2);
+      expect(probe.spawn).toHaveBeenCalledOnce();
+    });
+  });
 
   it("keeps the fallback only when no step Node.js was ever offered", async () => {
     const { report } = await runWith(false, { sha256: () => Promise.resolve("cd") });
@@ -896,4 +1428,122 @@ describe("executeVerificationEnforced — every server execution is bound to app
     expect(report.results[0]?.status).toBe("denied");
     expect(outcomes).toEqual(["scripts-changed"]);
   });
+});
+
+describe("Windows Workbench step availability", () => {
+  it.each([
+    ["not-running", "daemon-not-running", true],
+    ["available", undefined, false],
+    ["policy-blocked", "policy-blocked", false],
+    ["missing", "probe-timed-out", false],
+  ] as const)(
+    "checks the selected Podman machine before starting a step (%s)",
+    async (state, reason, host) => {
+      const platform = vi.spyOn(sandbox, "currentPlatform").mockReturnValue("win32");
+      const detect = vi.spyOn(engines, "detectContainerEngines").mockResolvedValue({
+        schemaVersion: "1",
+        generatedAtMs: 1,
+        deadlineMs: engines.DEFAULT_CONTAINER_PROBE_DEADLINE_MS,
+        engines: [
+          {
+            engine: "podman",
+            state,
+            ...(reason === undefined ? {} : { unavailableReason: reason }),
+          },
+        ],
+        anyAvailable: state === "available",
+      });
+      const root = await realpath(await mkdtemp(join(tmpdir(), "keiko-step-podman-")));
+      const probeWorkbench = vi.fn(() => Promise.resolve("missing" as const));
+      try {
+        const result = await executeVerificationEnforced({
+          plan: { workspaceRoot: root, steps: [] },
+          workspace: detectWorkspaceAt(root),
+          signal: new AbortController().signal,
+          correlationId: "workbench-step",
+          windowsWorkbenchHost: () => true,
+          isolation: {
+            probe: { available: true, backend: "container-podman" },
+            durationMs: 1,
+            installed: {
+              bubblewrap: false,
+              unshare: false,
+              seatbelt: false,
+              docker: true,
+              podman: true,
+            },
+            windowsStep: { supervisor: undefined, probeWorkbench },
+          },
+        });
+        expect(result.networkEnforcement).toBe(host ? "inherit" : "enforce-or-fail-closed");
+        expect(detect).toHaveBeenCalledExactlyOnceWith(
+          expect.objectContaining({ engines: ["podman"] }),
+        );
+        expect(probeWorkbench).toHaveBeenCalledTimes(host ? 1 : 0);
+      } finally {
+        detect.mockRestore();
+        platform.mockRestore();
+        await rm(root, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it.each([
+    ["win32", "none", false, "missing", true, true],
+    ["win32", "none", false, "policy-refused", true, true],
+    ["win32", "windows-appcontainer", true, "spawn-refused", true, true],
+    ["win32", "container-docker", false, "missing", true, true],
+    ["win32", "windows-appcontainer", true, "started", true, false],
+    ["win32", "none", false, undefined, true, false],
+    ["win32", "container-docker", true, "missing", true, false],
+    ["win32", "none", false, "missing", false, false],
+    ["darwin", "none", false, "missing", true, false],
+  ] as const)(
+    "binds %s %s served %s probe %s Workbench %s to a host step only when authorized",
+    async (os, backend, available, outcome, workbench, host) => {
+      const platform = vi.spyOn(sandbox, "currentPlatform").mockReturnValue(os);
+      const root = await realpath(await mkdtemp(join(tmpdir(), "keiko-step-workbench-")));
+      const records: ServerLogEvent[] = [];
+      const probeWorkbench = vi.fn(() => Promise.resolve(outcome));
+      const notify = vi.fn();
+      const guard = vi.fn(() => true);
+      try {
+        const result = await executeVerificationEnforced({
+          plan: { workspaceRoot: root, steps: [] },
+          workspace: detectWorkspaceAt(root),
+          signal: new AbortController().signal,
+          correlationId: "workbench-step",
+          activityLog: { write: (event): void => void records.push(event) },
+          windowsWorkbenchHost: workbench ? guard : undefined,
+          onWindowsWorkbenchHost: notify,
+          isolation: {
+            probe: { available, backend },
+            durationMs: 1,
+            installed: {
+              bubblewrap: false,
+              unshare: false,
+              seatbelt: false,
+              docker: false,
+              podman: false,
+            },
+            windowsStep: { supervisor: undefined, probeWorkbench },
+          },
+        });
+        expect(result.networkEnforcement).toBe(host ? "inherit" : "enforce-or-fail-closed");
+        const selected = records.find((line) => line.extra?.state === "windows-workbench-host");
+        expect(Boolean(selected)).toBe(host);
+        expect(notify).toHaveBeenCalledTimes(host ? 1 : 0);
+        if (host) {
+          expect(selected).toMatchObject({ correlationId: "workbench-step" });
+          expect(result.probe).toMatchObject({ available: false, backend: "none" });
+          expect(guard).toHaveBeenCalled();
+        }
+        if (!workbench || os !== "win32" || (available && backend === "container-docker"))
+          expect(probeWorkbench).not.toHaveBeenCalled();
+      } finally {
+        platform.mockRestore();
+        await rm(root, { recursive: true, force: true });
+      }
+    },
+  );
 });

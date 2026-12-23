@@ -34,9 +34,16 @@ export interface AuxiliaryEventFacts {
   readonly refusedAgentModelCount?: CodingWorkbenchRuntimeEvent["refusedAgentModelCount"];
 }
 
-/** Projects the forwardable auxiliary facts off an ingested runtime event. */
-export function auxiliaryEventFacts(event: CodingWorkbenchRuntimeEvent): AuxiliaryEventFacts {
-  return forwardedAuxiliaryEventFacts(event);
+/** Keep the admission facts server-side. Only forwardedAuxiliaryEventFacts goes on the wire. */
+export type RuntimeEventFacts = AuxiliaryEventFacts &
+  Pick<CodingWorkbenchRuntimeEvent, "verificationEditRevision" | "verificationTargetDigest">;
+
+export function auxiliaryEventFacts(event: CodingWorkbenchRuntimeEvent): RuntimeEventFacts {
+  return {
+    ...forwardedAuxiliaryEventFacts(event),
+    verificationEditRevision: event.verificationEditRevision,
+    verificationTargetDigest: event.verificationTargetDigest,
+  };
 }
 
 type MutableAuxiliaryEventFacts = {
@@ -68,7 +75,25 @@ function copyDefinedFact(
   if (source[key] !== undefined) Object.assign(target, { [key]: source[key] });
 }
 
+type CheckSummary = NonNullable<AuxiliaryEventFacts["verificationSummary"]>;
+
+interface MeasuredCheck {
+  readonly summary: CheckSummary;
+  readonly editRevision: number | undefined;
+}
+
+// The snapshot has one row per verifier. Keep an actual measured result, preferring a failed
+// step to an incomplete check and either to a pass when distinct targets disagree.
+function checkPriority(summary: CheckSummary): number {
+  if (summary.failedCount > (summary.notRunCount ?? summary.deniedCount ?? 0)) return 2;
+  return summary.status === "passed" && summary.passedCount > 0 ? 0 : 1;
+}
+
 export class CodingRuntimeOrchestratorState {
+  // One live run per slot, one measured attempt per target. Historical SSE cards stay independent.
+  private checkRunId: string | undefined;
+  private readonly checks = new Map<string, MeasuredCheck>();
+
   public constructor(
     private readonly deps: {
       readonly eventHub: CodingRuntimeEventHub;
@@ -81,6 +106,8 @@ export class CodingRuntimeOrchestratorState {
         ((runId: string) => Pick<PublicSnapshot, "modelId" | "agent"> | undefined) | undefined;
       readonly contextUsage?:
         ((runId: string) => CodingWorkbenchContextUsage | undefined) | undefined;
+      readonly settledChecks?: (runId: string) => PublicSnapshot["latestChecks"];
+      readonly summaryIsCurrent?: (runId: string, revision: number | undefined) => boolean;
     },
   ) {}
 
@@ -92,6 +119,7 @@ export class CodingRuntimeOrchestratorState {
       state: snapshot.state,
       revision: snapshot.revision,
       updatedAt: snapshot.updatedAt,
+      ...settlementTime(snapshot),
       runId: snapshot.runId,
       requestedMode: snapshot.requestedMode,
       ...(effectiveMode === undefined ? {} : { effectiveMode }),
@@ -117,16 +145,27 @@ export class CodingRuntimeOrchestratorState {
   }
 
   /**
-   * The three fields the contract admits only alongside their own state. Kept together so each one
+   * The fields the contract admits only alongside their own state. Kept together so each one
    * is written next to the state that licenses it — the snapshot validator rejects any of them on
    * another state, and reading them from one place makes that pairing visible.
    */
   private stateBoundDetail(
     snapshot: CodingRuntimeSnapshot,
-  ): Partial<Pick<PublicSnapshot, "recoveryAcknowledged" | "pendingPermission" | "pauseReason">> {
-    if (snapshot.state === "recovery-required") {
-      return snapshot.recoveryAcknowledgedAt ? { recoveryAcknowledged: true as const } : {};
+  ): Partial<
+    Pick<
+      PublicSnapshot,
+      | "recoveryAcknowledged"
+      | "windowsCleanup"
+      | "pendingPermission"
+      | "pauseReason"
+      | "latestChecks"
+    >
+  > {
+    if (snapshot.state === "succeeded" && !snapshot.rollbackIncomplete) {
+      const latestChecks = this.deps.settledChecks?.(snapshot.runId);
+      return latestChecks === undefined ? {} : { latestChecks };
     }
+    if (snapshot.state === "recovery-required") return recoveryDetail(snapshot);
     if (snapshot.state === "awaiting-approval") {
       const pendingPermission = this.deps.pendingPermission(snapshot.runId);
       return pendingPermission === undefined ? {} : { pendingPermission };
@@ -137,37 +176,94 @@ export class CodingRuntimeOrchestratorState {
     return {};
   }
 
+  public takeLatestChecks(snapshot: CodingRuntimeSnapshot): Pick<PublicSnapshot, "latestChecks"> {
+    if (snapshot.runId !== this.checkRunId) return {};
+    const checks =
+      snapshot.state === "succeeded" && !snapshot.rollbackIncomplete
+        ? this.currentChecks(snapshot.runId)
+        : [];
+    this.checks.clear();
+    this.checkRunId = undefined;
+    return checks.length === 0 ? {} : { latestChecks: Object.freeze(checks) };
+  }
+
+  private currentChecks(runId: string): CheckSummary[] {
+    const byVerifier = new Map<string, CheckSummary>();
+    const stale = new Set<string>();
+    for (const { summary, editRevision } of this.checks.values()) {
+      const { verifierId } = summary;
+      if (!this.deps.summaryIsCurrent?.(runId, editRevision)) {
+        stale.add(verifierId);
+        continue;
+      }
+      const previous = byVerifier.get(verifierId);
+      if (!previous || checkPriority(summary) >= checkPriority(previous))
+        byVerifier.set(verifierId, summary);
+    }
+    // A pass on one target cannot speak for another target still awaiting a recheck.
+    return [...byVerifier.values()].filter(
+      (summary) => !stale.has(summary.verifierId) || summary.status !== "passed",
+    );
+  }
+
+  private rememberCheck(runId: string, facts: RuntimeEventFacts | undefined): void {
+    const summary = facts?.verificationSummary;
+    if (runId !== this.checkRunId || !summary) this.checks.clear();
+    this.checkRunId = runId;
+    if (!summary) return;
+    const key = `${summary.verifierId}:${facts.verificationTargetDigest ?? ""}`;
+    const editRevision = facts.verificationEditRevision;
+    // A delayed completion must never displace a newer, current check of the same target.
+    if (this.checks.has(key) && !this.deps.summaryIsCurrent?.(runId, editRevision)) return;
+    this.checks.delete(key);
+    this.checks.set(key, { summary: Object.freeze({ ...summary }), editRevision });
+  }
+
   public idle(): PublicSnapshot {
     return codingRuntimeIdleSnapshot(this.deps.now());
+  }
+
+  static publishStatus(eventHub: CodingRuntimeEventHub, snapshot: CodingRuntimeSnapshot): boolean {
+    return eventHub.publish({
+      schemaVersion: CODING_WORKBENCH_RUNTIME_CONTRACT_VERSION,
+      kind: "status",
+      runId: snapshot.runId,
+      state: snapshot.state,
+      revision: snapshot.revision,
+      ...(snapshot.failureCode ? { failureCode: snapshot.failureCode } : {}),
+      ...(snapshot.verificationGap ? { verificationGap: snapshot.verificationGap } : {}),
+    }).ok;
   }
 
   public publish(
     snapshot: CodingRuntimeSnapshot,
     eventKind?: CodingWorkbenchRuntimeEvent["kind"],
-    auxiliary?: AuxiliaryEventFacts,
+    auxiliary?: RuntimeEventFacts,
   ): boolean {
-    return this.deps.eventHub.publish(
-      eventKind
-        ? {
-            schemaVersion: CODING_WORKBENCH_RUNTIME_CONTRACT_VERSION,
-            kind: "runtime-event",
-            runId: snapshot.runId,
-            state: snapshot.state,
-            revision: snapshot.revision,
-            eventKind,
-            ...forwardedAuxiliaryEventFacts(auxiliary),
-          }
-        : {
-            schemaVersion: CODING_WORKBENCH_RUNTIME_CONTRACT_VERSION,
-            kind: "status",
-            runId: snapshot.runId,
-            state: snapshot.state,
-            revision: snapshot.revision,
-            ...(snapshot.failureCode ? { failureCode: snapshot.failureCode } : {}),
-            ...(snapshot.verificationGap ? { verificationGap: snapshot.verificationGap } : {}),
-          },
-    ).ok;
+    if (!eventKind)
+      return CodingRuntimeOrchestratorState.publishStatus(this.deps.eventHub, snapshot);
+    const published = this.deps.eventHub.publish({
+      schemaVersion: CODING_WORKBENCH_RUNTIME_CONTRACT_VERSION,
+      kind: "runtime-event",
+      runId: snapshot.runId,
+      state: snapshot.state,
+      revision: snapshot.revision,
+      eventKind,
+      ...forwardedAuxiliaryEventFacts(auxiliary),
+    }).ok;
+    if (eventKind === "verification-summarized") {
+      this.rememberCheck(snapshot.runId, published ? auxiliary : undefined);
+    }
+    return published;
   }
+}
+
+function recoveryDetail({
+  recoveryAcknowledgedAt,
+  windowsCleanup,
+}: CodingRuntimeSnapshot): Pick<PublicSnapshot, "recoveryAcknowledged" | "windowsCleanup"> {
+  if (recoveryAcknowledgedAt) return { recoveryAcknowledged: true };
+  return windowsCleanup === undefined || windowsCleanup === "done" ? {} : { windowsCleanup };
 }
 
 function contextUsageProjection(
@@ -176,16 +272,29 @@ function contextUsageProjection(
   return contextUsage === undefined ? {} : { contextUsage };
 }
 
-function snapshotDetail(snapshot: CodingRuntimeSnapshot): Partial<PublicSnapshot> {
+// An undo or a cleanup after the run moves `updatedAt`; the settlement time stays its own fact.
+function settlementTime(snapshot: CodingRuntimeSnapshot): Pick<PublicSnapshot, "settledAt"> {
+  const { terminalAt, updatedAt, state } = snapshot;
+  return terminalAt === undefined || terminalAt === updatedAt || state === "recovery-required"
+    ? {}
+    : { settledAt: terminalAt };
+}
+
+function terminalResult(snapshot: CodingRuntimeSnapshot): CodingRuntimeSnapshot["result"] {
   // A later containment failure can reopen a settled row. Its retained prior process receipt
   // belongs to history; the public contract permits a result only while the row is terminal.
-  const result =
-    snapshot.terminalAt === undefined || snapshot.state === "recovery-required"
-      ? undefined
-      : snapshot.result;
+  return snapshot.terminalAt === undefined || snapshot.state === "recovery-required"
+    ? undefined
+    : snapshot.result;
+}
+
+function snapshotDetail(snapshot: CodingRuntimeSnapshot): Partial<PublicSnapshot> {
+  const result = terminalResult(snapshot);
   return {
     ...(result === undefined ? {} : { result }),
+    ...(snapshot.rollbackIncomplete === true ? { rollbackIncomplete: true } : {}),
     ...(snapshot.processGuardUnavailable === true ? { processGuardUnavailable: true } : {}),
+    ...(snapshot.windowsProcessTracking === true ? { windowsProcessTracking: true } : {}),
     ...(snapshot.issueBinding === undefined ? {} : { issueBinding: snapshot.issueBinding }),
     ...(snapshot.draftDelivery === undefined ? {} : { draftDelivery: snapshot.draftDelivery }),
     ...(snapshot.ciReadiness === undefined ? {} : { ciReadiness: snapshot.ciReadiness }),

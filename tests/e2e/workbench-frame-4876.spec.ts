@@ -131,9 +131,7 @@ test("keeps the empty Workbench input to one visible line on a narrow window @sm
   const window = page
     .locator('.window[data-top="true"]')
     .filter({ has: page.getByRole("heading", { name: "Coding Workbench", exact: true }) });
-  await expect(window.getByRole("button", { name: "Verlauf (Coding History)" })).toHaveText(
-    "Verlauf",
-  );
+  await expect(window.getByRole("button", { name: "Coding-Verlauf" })).toHaveText("Verlauf");
   const repository = window.getByRole("combobox", { name: "Coding-Repository auswählen" });
   await expect(repository).toHaveText(checkout);
   await expect(repository).toBeEnabled();

@@ -54,6 +54,13 @@ import {
   type RuntimeSupervisorSpawnResult,
 } from "./runtimeProcessSupervisor.js";
 
+const refusedProcess = vi.hoisted(() => vi.fn());
+vi.mock("node:child_process", async (importOriginal) => {
+  const processes = await importOriginal<typeof import("node:child_process")>();
+  refusedProcess.mockImplementation(processes.spawn);
+  return { ...processes, spawn: refusedProcess };
+});
+
 const IDENTITY = { platform: "darwin", arch: "arm64", backend: "macos-app-sandbox" } as const;
 const SANDBOX: PreparedRuntimeSandboxLaunch = {
   command: "/usr/bin/sandbox-exec",
@@ -908,6 +915,20 @@ describe("dev-lane runtime process backend", () => {
       }),
     ).toThrow("runtime-stdin-lifetime-unavailable");
     expect(spawnRuntime).not.toHaveBeenCalled();
+  });
+
+  it("observes a pid-less Seatbelt failure before inspecting the membership pipe", () => {
+    const fixture = stageFixture();
+    const backend = createDevLaneRuntimeProcessBackend({
+      identity: IDENTITY,
+      gatewayConfinement: gatewayConfinement(),
+      runtimeRoot: fixture.runtimeRoot,
+    });
+    const child = new EventEmitter();
+    refusedProcess.mockReturnValueOnce(child);
+    expect(() => backend.spawnOwnedTree(launchRequest(fixture), SANDBOX)).toThrow();
+    expect(child.listenerCount("error")).toBeGreaterThan(0);
+    child.emit("error", Object.assign(new Error("spawn EACCES"), { code: "EACCES" }));
   });
 
   it("spawns a detached child from inside the runtime root and reports its exit", async () => {

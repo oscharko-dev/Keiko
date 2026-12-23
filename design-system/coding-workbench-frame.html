@@ -647,6 +647,11 @@
         flex-wrap: wrap;
         gap: 8px;
       }
+      /* The mark stays beside its text; a long title wraps beside it. */
+      .wf-spec-warning .wf-spec-item {
+        flex-wrap: nowrap;
+        align-items: flex-start;
+      }
       .wf-spec-actions > kbd,
       .wf-spec-key {
         padding-inline: 5px;
@@ -699,6 +704,22 @@
       }
       .wf-spec-decision {
         border-inline-start: 2px solid var(--accent-text);
+      }
+      /* A dock lower than its card: the text scrolls, the answers stay. */
+      .wf-spec-dock {
+        max-height: 172px;
+        overflow-y: auto;
+        border-block: 1px dashed var(--line);
+      }
+      .wf-spec-dock :not(.wf-spec-actions, .wf-spec-actions *) {
+        scroll-margin-block-end: 56px;
+      }
+      .wf-spec-dock .wf-spec-actions {
+        position: sticky;
+        bottom: 0;
+        padding-block: 12px;
+        border-block-start: 1px solid var(--line-soft);
+        background: var(--card);
       }
       .wf-spec-review {
         display: grid;
@@ -1245,9 +1266,10 @@
           <p>
             Nothing the 1.5.19 Workbench offers goes away; it moves to one of five places: the
             header, the ⋯ menu, the information popover (first item in ⋯), the composer bar, or the
-            transcript and dock. Deliberately hidden features (memory, Prompt Enhancer, Quality
-            Intelligence, Figma) stay hidden. Every icon-only control carries a tooltip and an
-            accessible name in both languages.
+            transcript and dock. The information popover stays inside its Workbench window at every
+            size and scrolls when the window is low. Deliberately hidden features (memory, Prompt
+            Enhancer, Quality Intelligence, Figma) stay hidden. Every icon-only control carries a
+            tooltip and an accessible name in both languages.
           </p>
         </div>
         <div class="wf-approval wf-spec-columns" id="wf-approval-menu">
@@ -1319,8 +1341,10 @@
             </tr>
             <tr>
               <td>Coding History (CodingHistoryPanel)</td>
-              <td>Header</td>
-              <td>History / Verlauf</td>
+              <td data-de="Kopfzeile; Fenster und linke Leiste nennen den vollen Namen">
+                Header; the window and the left rail carry the full name
+              </td>
+              <td>History / Verlauf; full name Coding History / Coding-Verlauf</td>
             </tr>
             <tr>
               <td data-de="Gespeicherter Entwurf nach fehlgeschlagenem Aufgabenwechsel">
@@ -1466,10 +1490,11 @@
             <ul>
               <li>"N files changed" with +added −removed, each file one line, opening its diff.</li>
               <li>
-                Checks: passed, failed, not checked; a check that did not run is a warning that
-                names why in words, and the turn is never called verified. After a reload the check
-                reports are gone and only the calls remain: the row then says "passed" or "failed"
-                without step counts, and a later call that checked nothing replaces an earlier pass.
+                Checks: passed, failed, not checked, each only when it is not zero; a check that did
+                not run is a warning that names why in words, and the turn is never called verified.
+                After a reload the check reports are gone and only the calls remain: the row then
+                says "passed" or "failed" without step counts, and a later call that checked nothing
+                replaces an earlier pass.
               </li>
               <li>The duration from the run's own start and settle times.</li>
               <li>
@@ -1660,6 +1685,68 @@
               </button>
             </div>
           </article>
+          <p
+            class="wf-spec-meta"
+            data-de="Kleines Fenster: Der Text scrollt, die Antworten bleiben sichtbar."
+          >
+            Small window: the text scrolls, the answers stay in view.
+          </p>
+          <div class="wf-spec-dock" id="wf-approval-decision-small">
+            <article class="wf-spec-card wf-spec-decision wf-spec-stack">
+              <h3 data-de="Darf Keiko diese Dateien ändern?">May Keiko change these files?</h3>
+              <code>src/format/duration.ts · +4 −2</code>
+              <code>src/format/duration.test.ts · +2</code>
+              <p
+                class="wf-spec-meta"
+                data-de="Dauern unter 10 s zeigen eine Nachkommastelle, ungültige Werte einen Strich."
+              >
+                Durations under 10 s show one decimal, invalid values a dash.
+              </p>
+              <code>src/format/index.ts · +1</code>
+              <code>docs/format.md · +3 −1</code>
+              <div class="wf-spec-actions">
+                <button type="button" class="wf-spec-btn wf-spec-primary">
+                  <kbd class="wf-spec-key">1</kbd>
+                  <span data-de="Einmal erlauben">Allow once</span>
+                </button>
+                <button type="button" class="wf-spec-btn">
+                  <kbd class="wf-spec-key">2</kbd>
+                  <span data-de="Ablehnen">Deny</span>
+                </button>
+              </div>
+            </article>
+          </div>
+          <p
+            class="wf-spec-meta"
+            data-de="Kleines Fenster: Eine Meldung, die auf dich wartet, ist ganz zu sehen."
+          >
+            Small window: a message that waits on you is shown whole.
+          </p>
+          <div class="c-msg c-msg--warn c-msg--compact" id="wf-approval-notice-small">
+            <span class="c-msg-ico"
+              ><span class="ico" data-licon="alert" data-size="18" aria-hidden="true"></span
+            ></span>
+            <div class="c-msg-bd">
+              <div class="c-msg-tt" data-de="Dieser Worktree ist nicht mehr verfügbar">
+                This worktree is no longer available
+              </div>
+              <div
+                class="c-msg-tx"
+                data-de="Diese Coding Workbench hat den Worktree nicht mehr, in dem sie gearbeitet hat. Wähle, wo der nächste Lauf arbeitet. Lokal ist dein eigener Ordner."
+              >
+                This Coding Workbench no longer has the worktree it worked in. Choose where the next
+                run works. Local is your own folder.
+              </div>
+              <div class="c-msg-act">
+                <button type="button" class="c-btn c-btn--sm" data-de="Neuer Worktree">
+                  New worktree
+                </button>
+                <button type="button" class="c-btn c-btn--sm c-btn--ghost" data-de="Lokal arbeiten">
+                  Work in Local
+                </button>
+              </div>
+            </div>
+          </div>
         </div>
         <div class="wf-rules">
           <div class="card">
@@ -1671,6 +1758,30 @@
               </li>
               <li>
                 Show the exact command, files or address in mono, then one plain sentence why.
+              </li>
+              <li>
+                The title and the answers are in view from the first moment, also in a small window:
+                the row of answers stays at the bottom of the dock while the text of the card
+                scrolls above it. That row never covers the title or the control with the focus, and
+                focusing an answer that is in view moves nothing. While a decision waits the dock
+                may take three quarters of the space below the header instead of half; in a narrow
+                or low window it may take all but a strip of the conversation, and the composer
+                below the card gives way first. Only a very low window with a title of several
+                lines, or with a message above the card, needs a scroll to the answers.
+              </li>
+              <li>
+                A message that asks where to go on ("This worktree is no longer available") holds
+                the run back like a decision. It is short, so the dock shows it whole with its
+                answers from the first moment, also in a small window; the composer below gives way.
+                Its first answer is a button, the second one the quiet button.
+              </li>
+              <li>
+                When the options of a question are the answers, they start right under the title and
+                scroll as a list; nothing is pinned over them.
+              </li>
+              <li>
+                A message about a missing answer stands in the row of answers, where it was sent.
+                Longer messages belong to the text above, so the row stays low.
               </li>
               <li>
                 Answers: the safest first-choice is focused; Deny is always present; keys 1–4.
@@ -1866,6 +1977,140 @@ Please also check empty values.</textarea>
               <button type="button" class="wf-spec-btn" data-de="Details">Details</button>
             </div>
           </div>
+          <div class="wf-spec-card wf-spec-stack wf-spec-warning">
+            <h3 class="wf-spec-item">
+              <span class="ico" data-licon="alert" aria-hidden="true"></span>
+              <span data-de="Hier nicht möglich">Cannot run here</span>
+            </h3>
+            <p
+              data-de="Diese Prüfung ließ sich nicht abschließen: Windows hat eine Skriptdatei, die sie braucht, nicht ausgeführt, etwa npm oder ein Werkzeug des Projekts. Meist verhindert das eine Regel deiner Organisation."
+            >
+              This check could not be completed: Windows did not run a script file it needs, such as
+              npm or a tool of the project. Usually a rule of your organization prevents that.
+            </p>
+            <p
+              class="wf-spec-meta"
+              data-de="Das ist keine fehlgeschlagene Prüfung, und deine Änderungen sind gespeichert. Führe die Prüfung dort aus, wo Skriptdateien erlaubt sind, zum Beispiel in deiner Build-Pipeline."
+            >
+              It is not a failing check, and your changes are saved. Run the check where script
+              files are allowed, for example in your build pipeline.
+            </p>
+          </div>
+          <div class="c-msg c-msg--warn c-msg--compact">
+            <span class="c-msg-ico"
+              ><span class="ico" data-licon="alert" data-size="18" aria-hidden="true"></span
+            ></span>
+            <div class="c-msg-bd">
+              <div class="c-msg-tt" data-de="Dieser Worktree ist nicht mehr verfügbar">
+                This worktree is no longer available
+              </div>
+              <div
+                class="c-msg-tx"
+                data-de="Diese Coding Workbench hat den Worktree nicht mehr, in dem sie gearbeitet hat. Wähle, wo der nächste Lauf arbeitet. Lokal ist dein eigener Ordner."
+              >
+                This Coding Workbench no longer has the worktree it worked in. Choose where the next
+                run works. Local is your own folder.
+              </div>
+              <div class="c-msg-act">
+                <button type="button" class="c-btn c-btn--sm" data-de="Neuer Worktree">
+                  New worktree
+                </button>
+                <button type="button" class="c-btn c-btn--sm c-btn--ghost" data-de="Lokal arbeiten">
+                  Work in Local
+                </button>
+              </div>
+            </div>
+          </div>
+          <div class="c-msg c-msg--warn c-msg--compact">
+            <span class="c-msg-ico"
+              ><span class="ico" data-licon="alert" data-size="18" aria-hidden="true"></span
+            ></span>
+            <div class="c-msg-bd">
+              <div class="c-msg-tt" data-de="Dieser Worktree ist nicht mehr verfügbar">
+                This worktree is no longer available
+              </div>
+              <div
+                class="c-msg-tx"
+                data-de="Diese Coding Workbench hat den Worktree nicht mehr, in dem sie gearbeitet hat. Der nächste Lauf braucht einen neuen."
+              >
+                This Coding Workbench no longer has the worktree it worked in. The next run needs a
+                new one.
+              </div>
+              <div class="c-msg-act">
+                <button type="button" class="c-btn c-btn--sm" data-de="Neuer Worktree">
+                  New worktree
+                </button>
+              </div>
+            </div>
+          </div>
+          <div class="c-msg c-msg--warn c-msg--compact">
+            <span class="c-msg-ico"
+              ><span class="ico" data-licon="alert" data-size="18" aria-hidden="true"></span
+            ></span>
+            <div class="c-msg-bd">
+              <div class="c-msg-tt" data-de="Wo soll der nächste Lauf arbeiten?">
+                Where should the next run work?
+              </div>
+              <div
+                class="c-msg-tx"
+                data-de="In deinem eigenen Ordner arbeitet Keiko hier erst, wenn du es wählst. Lokal ist dein eigener Ordner."
+              >
+                Keiko works in your own folder here only after you choose it. Local is your own
+                folder.
+              </div>
+              <div class="c-msg-act">
+                <button type="button" class="c-btn c-btn--sm" data-de="Neuer Worktree">
+                  New worktree
+                </button>
+                <button type="button" class="c-btn c-btn--sm c-btn--ghost" data-de="Lokal arbeiten">
+                  Work in Local
+                </button>
+              </div>
+            </div>
+          </div>
+          <div class="c-msg c-msg--warn c-msg--compact">
+            <span class="c-msg-ico"
+              ><span class="ico" data-licon="alert" data-size="18" aria-hidden="true"></span
+            ></span>
+            <div class="c-msg-bd">
+              <div class="c-msg-tt" data-de="Direkt in diesem Ordner arbeiten?">
+                Work directly in this folder?
+              </div>
+              <div
+                class="c-msg-tx"
+                data-de="Keiko hat hier kein Git-Repository gefunden, darum gibt es keinen Worktree. Lokal ist dein eigener Ordner. Du kannst auch ein Repository wählen."
+              >
+                Keiko found no Git repository here, so there is no worktree. Local is your own
+                folder. You can also choose a repository.
+              </div>
+              <div class="c-msg-act">
+                <button type="button" class="c-btn c-btn--sm" data-de="Lokal arbeiten">
+                  Work in Local
+                </button>
+              </div>
+            </div>
+          </div>
+          <div class="c-msg c-msg--warn c-msg--compact">
+            <span class="c-msg-ico"
+              ><span class="ico" data-licon="alert" data-size="18" aria-hidden="true"></span
+            ></span>
+            <div class="c-msg-bd">
+              <div class="c-msg-tt" data-de="Direkt in diesem Ordner arbeiten?">
+                Work directly in this folder?
+              </div>
+              <div
+                class="c-msg-tx"
+                data-de="Git ist nicht installiert, darum gibt es keinen Worktree. Lokal ist dein eigener Ordner."
+              >
+                Git is not installed, so there is no worktree. Local is your own folder.
+              </div>
+              <div class="c-msg-act">
+                <button type="button" class="c-btn c-btn--sm" data-de="Lokal arbeiten">
+                  Work in Local
+                </button>
+              </div>
+            </div>
+          </div>
           <div class="wf-spec-card wf-spec-stack wf-spec-failure">
             <h3 class="wf-spec-item">
               <span class="ico" data-licon="alert" aria-hidden="true"></span>
@@ -1921,6 +2166,68 @@ Please also check empty values.</textarea>
               <td>Keiko refused an action (policy)</td>
               <td>Row with the governance reason and what the person can change</td>
               <td>Info for an enforced boundary; amber when the person can act</td>
+            </tr>
+            <tr>
+              <td>
+                The worktree this window worked in is gone or damaged, or nothing says where the
+                window worked in this repository
+              </td>
+              <td>
+                Compact warning in the dock with both choices, in its own words for each case; Start
+                stays off until the person chooses, and the place control names no place until then.
+                A folder without Git has no worktree, so it offers the folder only. Keiko never
+                moves on to the person's own folder by itself.
+              </td>
+              <td>Amber: blocked until you act</td>
+            </tr>
+            <tr>
+              <td>The worktree is gone in an installation that works only in worktrees</td>
+              <td>
+                The same warning with its one answer, "New worktree". The text does not mention
+                Local, because no run can work there.
+              </td>
+              <td>Amber: blocked until you act</td>
+            </tr>
+            <tr>
+              <td>
+                A task opened from Coding History worked in the person's own folder, and this window
+                has worked in a worktree there
+              </td>
+              <td>
+                The task and its conversation are shown, with the question where the next run works.
+                Opening a task names no place, so it is no choice. After "Work in Local" the task
+                goes on; "New worktree" starts a new one. Text and files added meanwhile stay.
+              </td>
+              <td>Amber: blocked until you act</td>
+            </tr>
+            <tr>
+              <td>The same question while Git is not installed</td>
+              <td>
+                The text names the real cause and never says that the folder is no repository: "Git
+                is not installed, so there is no worktree. Local is your own folder."
+              </td>
+              <td>Amber: blocked until you act</td>
+            </tr>
+            <tr>
+              <td>
+                An installation that works only in worktrees, in a folder without a repository
+              </td>
+              <td>
+                One line at the repository selector with the cause and the way out. The place
+                control is off and reads Local, because there is nothing to choose. No question.
+              </td>
+              <td>Amber: blocked until you act</td>
+            </tr>
+            <tr>
+              <td>
+                Git does not open the repository, because its folder belongs to another account
+              </td>
+              <td>
+                One line at the repository selector with the cause and the way out: "Git does not
+                open this repository because its folder belongs to another account. Choose a
+                repository in a folder of your own." No question and no second message.
+              </td>
+              <td>Amber: blocked until you act</td>
             </tr>
             <tr>
               <td>First open while the checkout is read</td>
@@ -2306,7 +2613,8 @@ Please also check empty values.</textarea>
             <tr>
               <td>Turn summary: checks passed and skipped</td>
               <td>
-                Verification outcomes (<code>not-run</code>, <code>isolation-unavailable</code>, …)
+                Verification outcomes (<code>not-run</code>, <code>isolation-unavailable</code>,
+                <code>scripts-refused</code>, …)
               </td>
               <td>Available</td>
             </tr>

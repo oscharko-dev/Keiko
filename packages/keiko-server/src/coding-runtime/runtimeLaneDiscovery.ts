@@ -82,6 +82,12 @@ export type SupervisorRuntimeDiscovery =
 
 type RuntimeLaneHost = PortableOpenCodeDiscoveryInput & DevLaneOpenCodeDiscoveryInput;
 
+// Step discovery shares the Workbench reader policy on Windows. The step still
+// needs its own pinned supervisor, checked again by the verification owner.
+function stepHost(host: RuntimeLaneHost): RuntimeLaneHost {
+  return (host.platform ?? process.platform) === "win32" ? { ...host, workbench: true } : host;
+}
+
 function supervisorBeforeNpm(
   host: RuntimeLaneHost,
 ): SupervisorRuntimeDiscovery | "npm" | undefined {
@@ -105,8 +111,9 @@ function supervisorBeforeNpm(
 
 /** The same lane order as `discoverRuntimeLane`, with the npm lane narrowed to its supervisor. */
 export function discoverSupervisorRuntime(
-  host: RuntimeLaneHost,
+  input: RuntimeLaneHost,
 ): SupervisorRuntimeDiscovery | undefined {
+  const host = stepHost(input);
   const installed = supervisorBeforeNpm(host);
   if (installed !== "npm") return installed;
   const npm = discoverNpmLaneRuntimeSupervisor(host, { deferAttestationForSingleCopy: true });
@@ -117,8 +124,9 @@ export function discoverSupervisorRuntime(
 
 /** The verification request owns all npm supervisor and step Node.js byte checks. */
 export function discoverSupervisorRuntimeCandidates(
-  host: RuntimeLaneHost,
+  input: RuntimeLaneHost,
 ): readonly SupervisorRuntimeDiscovery[] {
+  const host = stepHost(input);
   const installed = supervisorBeforeNpm(host);
   if (installed === undefined) return [];
   if (installed !== "npm") return [installed];

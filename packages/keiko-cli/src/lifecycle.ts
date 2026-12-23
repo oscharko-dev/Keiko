@@ -42,8 +42,8 @@ import {
 } from "@oscharko-dev/keiko-contracts/runtime/coding-app-session";
 import { KEIKO_PRODUCT_VERSION as SDK_VERSION } from "@oscharko-dev/keiko-contracts/runtime/version";
 import {
-  absoluteExistingPath,
-  resolvePreferredInstallLayout,
+  type PreferredInstallLayout,
+  resolveLaunchInstallLayout,
   installLayoutOverrideEvidence,
   writeInstallLayoutOverrideEvidence,
 } from "./install-layout.js";
@@ -715,23 +715,6 @@ function childEnv(env: EnvSource): NodeJS.ProcessEnv {
   return next;
 }
 
-function cliEntryPath(cwd: string, env: EnvSource): string {
-  const preferredLayout = resolvePreferredInstallLayout(cwd);
-  if (preferredLayout !== undefined) return preferredLayout.binPath;
-  // The root bin entry (`dist/cli/index.js`) surfaces `KEIKO_CLI_BIN_PATH` so
-  // re-exec'd children spawned by `keiko start` invoke the published bin rather
-  // than the cli package barrel (which is not executable). Route through
-  // `absoluteExistingPath` — the same validation `install-layout.ts` applies to
-  // this variable — so a relative or non-existent value is refused instead of
-  // spawned (#KEIKO-0285). Read from the caller-supplied EnvSource only; the
-  // parameter itself defaults to `process.env` at the call site, so no per-key
-  // `?? process.env.X` fallback here — a test that passes `{}` must be able to
-  // suppress an ambient KEIKO_CLI_BIN_PATH (KEIKO-0553).
-  const fromEnv = absoluteExistingPath(env.KEIKO_CLI_BIN_PATH);
-  if (fromEnv !== undefined) return fromEnv;
-  return join(dirname(fileURLToPath(import.meta.url)), "index.js");
-}
-
 // How long `keiko start` waits for the platform opener to report its result.
 const EXTERNAL_OPENER_RESULT_TIMEOUT_MS = 5_000;
 
@@ -754,6 +737,8 @@ export function resolveExternalOpener(
   /** Written to the opener's standard input, then closed: the macOS and Windows openers read it. */
   readonly stdin?: string;
   readonly timeoutMs?: number;
+  /** The exit status that means "opened"; 0 where the opener names none. */
+  readonly successStatus?: number;
 } {
   if (platform === "darwin") return resolveMacUrlOpener(url);
   if (platform === "win32") return resolveWindowsUrlOpener(url, env);
@@ -795,6 +780,7 @@ function waitForExternalOpener(
   child: ChildProcess,
   timeoutMs: number,
   endOnTimeout: boolean,
+  successStatus: number,
 ): Promise<void> {
   return new Promise<void>((resolve, reject) => {
     const finish = (error?: Error): void => {
@@ -808,7 +794,7 @@ function waitForExternalOpener(
       finish(new BrowserOpenerError("not-started", error));
     };
     const onClose = (code: number | null, signal: NodeJS.Signals | null): void => {
-      if (code === 0) finish();
+      if (code === successStatus) finish();
       else finish(new BrowserOpenerError(browserOpenerExitFailure(code, signal)));
     };
     const timer = setTimeout(() => {
@@ -878,6 +864,7 @@ export async function defaultOpenExternal(
       child,
       opener.timeoutMs ?? EXTERNAL_OPENER_RESULT_TIMEOUT_MS,
       opener.timeoutMs !== undefined,
+      opener.successStatus ?? 0,
     );
     writeOpenerInput(child, opener.stdin);
     await answered;
@@ -986,11 +973,13 @@ function spawnUiProcess(
   launchId: string,
 ): ChildProcess {
   mkdirSync(options.stateDir, { recursive: true, mode: 0o700 });
-  const child = deps.spawnFn(process.execPath, uiProcessArguments(options, cwd, env, launchId), {
+  const layout = resolveLaunchInstallLayout(cwd, env);
+  const entry = layout?.binPath ?? join(dirname(fileURLToPath(import.meta.url)), "index.js");
+  const child = deps.spawnFn(process.execPath, uiProcessArguments(options, entry, launchId), {
     argv0: KEIKO_PROCESS_TITLE,
     cwd,
     detached: true,
-    env: uiProcessEnvironment(options, env, cwd, launchId),
+    env: uiProcessEnvironment(options, env, layout, launchId),
     stdio: ["pipe", "ignore", "ignore"],
   });
   handPairingSecretToChild(child, pairingSecret);
@@ -1009,10 +998,9 @@ function handPairingSecretToChild(child: ChildProcess, pairingSecret: string): v
 function uiProcessEnvironment(
   options: LifecycleOptions,
   env: EnvSource,
-  cwd: string,
+  preferredLayout: PreferredInstallLayout | undefined,
   launchId: string,
 ): NodeJS.ProcessEnv {
-  const preferredLayout = resolvePreferredInstallLayout(cwd);
   const environment = childEnv({
     ...env,
     KEIKO_STATE_DIR: options.stateDir,
@@ -1040,13 +1028,12 @@ function uiProcessEnvironment(
 function nativeUiProcessEnvironment(
   options: LifecycleOptions,
   env: EnvSource,
-  cwd: string,
   launchId: string,
   runtime: { readonly cliBinPath: string; readonly staticRoot: string },
   secretFile: LauncherSecretFile,
 ): NodeJS.ProcessEnv {
   const environment: NodeJS.ProcessEnv = {
-    ...uiProcessEnvironment(options, env, cwd, launchId),
+    ...uiProcessEnvironment(options, env, undefined, launchId),
     ...secretFile.environment,
     KEIKO_CLI_BIN_PATH: runtime.cliBinPath,
     KEIKO_UI_STATIC_ROOT: runtime.staticRoot,
@@ -1057,12 +1044,11 @@ function nativeUiProcessEnvironment(
 
 function uiProcessArguments(
   options: LifecycleOptions,
-  cwd: string,
-  env: EnvSource,
+  entry: string,
   launchId: string,
 ): readonly string[] {
   return [
-    cliEntryPath(cwd, env),
+    entry,
     "ui",
     "--port",
     String(options.port),
@@ -1910,9 +1896,9 @@ async function launchOwnedUi(
   try {
     launch = await startNativeUiProcess({
       runtime,
-      args: [runtime.cliBinPath, ...uiProcessArguments(options, cwd, env, launchId).slice(1)],
+      args: uiProcessArguments(options, runtime.cliBinPath, launchId),
       cwd,
-      env: nativeUiProcessEnvironment(options, env, cwd, launchId, runtime, secretFile),
+      env: nativeUiProcessEnvironment(options, env, launchId, runtime, secretFile),
       launchId,
       startTimeoutMs: options.startTimeoutMs,
       deadline,

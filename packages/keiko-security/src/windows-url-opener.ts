@@ -48,7 +48,15 @@ export interface WindowsUrlOpener {
   readonly stdin: string;
   /** After this the caller ends the opener: host start allowance plus its own limit. */
   readonly timeoutMs: number;
+  /**
+   * The only exit status that means the browser was started. Application control can run a program of
+   * its own in place of PowerShell; that one may well end with 0.
+   */
+  readonly successStatus: number;
 }
+
+/** An exit status of our own: neither PowerShell nor a program in its place ends with it by itself. */
+export const WINDOWS_URL_OPENER_SUCCESS_STATUS = 86;
 
 // The program reads the URL as data and passes it as one argument, so no quoting can let it become
 // PowerShell source. An empty read (a closed or unwritten input) exits without opening anything.
@@ -57,10 +65,12 @@ function openerSource(app: WindowsBrowserApp | undefined): string {
     app === undefined
       ? "Start-Process -FilePath $keikoUrl"
       : `Start-Process -FilePath '${app}' -ArgumentList $keikoUrl`;
-  return `$keikoUrl = ''
+  return `$ErrorActionPreference = 'Stop'
+$keikoUrl = ''
 foreach ($line in $input) { $keikoUrl = $line; break }
 if ($keikoUrl -eq '') { exit 3 }
-${start}`;
+${start}
+exit ${String(WINDOWS_URL_OPENER_SUCCESS_STATUS)}`;
 }
 
 /**
@@ -90,5 +100,6 @@ export function resolveWindowsUrlOpener(
     ],
     stdin: `${url}\n`,
     timeoutMs: boundedPowerShellTimeoutMs(WINDOWS_URL_OPENER_TIMEOUT_MS),
+    successStatus: WINDOWS_URL_OPENER_SUCCESS_STATUS,
   };
 }

@@ -63,6 +63,16 @@ describe("openExternal", () => {
     });
   });
 
+  // Application control can run a program of its own in place of PowerShell; that one may end with 0.
+  it("takes only the Windows program's own exit status as opened", async () => {
+    const ending = (code) => () => openerProcess(["close", code, null]);
+    const { successStatus } = resolveExternalOpener(URL_WITH_PAIRING, "win32");
+    const open = (code) =>
+      openExternal(URL_WITH_PAIRING, { platform: "win32", spawnImpl: ending(code) });
+    await expect(open(0)).rejects.toMatchObject({ failure: "exit" });
+    await expect(open(successStatus)).resolves.toBe("opened");
+  });
+
   it("names a start that Node refuses by throwing", async () => {
     const spawnImpl = () => {
       throw Object.assign(new Error("spawn EPERM"), { code: "EPERM" });
