@@ -741,6 +741,7 @@
     "VoiceTransportPosture",
     "VoiceUnavailableReason",
     "withoutQueryPresentationInstructions",
+    "WindowsScriptProbeOutcome",
     "WorkflowDescriptor",
     "WorkflowEvent",
     "WorkflowEventSink",
