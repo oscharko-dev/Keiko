@@ -28,7 +28,7 @@ import { privatePaths } from "../testing/accessibility-lab/lab-env.mjs";
 import { fixtureIntact } from "../testing/accessibility-lab/lab-fixtures.mjs";
 import { CONTROL_PLAN } from "../testing/accessibility-lab/negative-control.mjs";
 import { targetElement } from "../testing/accessibility-lab/measure-axe.mjs";
-import { visibilityVerdict } from "../testing/accessibility-lab/measure-keyboard.mjs";
+import { leftModal, visibilityVerdict } from "../testing/accessibility-lab/measure-keyboard.mjs";
 import {
   missingBuild,
   parseArgs,
@@ -185,6 +185,23 @@ describe("accessibility lab focus visibility verdict", () => {
       outcome: "review",
       detail: expect.stringMatching(/came straight back/u),
     });
+  });
+});
+
+describe("accessibility lab modal walk end", () => {
+  it("finds Tab leaving a modal also when the first Tab already left it", () => {
+    const outside = { onBody: false, rootModal: true };
+    expect(leftModal({ end: "left", stops: [], info: outside })).toBe(true);
+    expect(leftModal({ end: "left", stops: [{ rootModal: true }], info: { onBody: false } })).toBe(
+      true,
+    );
+    expect(leftModal({ end: "left", stops: [], info: { onBody: true, rootModal: true } })).toBe(
+      false,
+    );
+    expect(leftModal({ end: "left", stops: [], info: { onBody: false, rootModal: false } })).toBe(
+      false,
+    );
+    expect(leftModal({ end: "cycled", stops: [], info: outside })).toBe(false);
   });
 });
 

@@ -2,9 +2,15 @@
 // `prefers-reduced-motion: reduce`; while its last step runs, every animation or transition of
 // position or transform is recorded. A finite one longer than 50 ms is a finding (opacity fades are
 // not motion); an endless one, such as a progress indicator, may be essential and is reviewed.
-/* global document, window */
+/* global window */
 import { PAGE_LIBRARY_SOURCE, installPageLibrary } from "./page-lib.mjs";
-import { ROOT_SELECTOR, ReplayError, performStep, waitForStable } from "./surface.mjs";
+import {
+  ReplayError,
+  performStep,
+  reclaimRoot,
+  verifyReplayed,
+  waitForStable,
+} from "./surface.mjs";
 
 export const MOTION_THRESHOLD_MS = 50;
 const WATCH_MS = 2_500;
@@ -51,15 +57,6 @@ async function collect(page) {
   });
 }
 
-/** After a reload: waits until the surface's root is there (the update notice comes after preflight). */
-async function rootShown(page) {
-  await page
-    .waitForFunction((selector) => document.querySelector(selector) !== null, ROOT_SELECTOR, {
-      timeout: 10_000,
-    })
-    .catch(() => undefined);
-}
-
 /** Opens the surface under reduced motion and records the motion its opening step starts. */
 export async function measureMotion(open, surface, condition, makeCtx) {
   const { context, page } = await open({
@@ -76,7 +73,8 @@ export async function measureMotion(open, surface, condition, makeCtx) {
         content: `${PAGE_LIBRARY_SOURCE}\nwindow.__a11yLab.watchMotion();`,
       });
       await page.reload();
-      await rootShown(page);
+      // The watch runs from the first script on; the 2.5 s count from when the surface is up.
+      await reclaimRoot(page, surface);
       records = await collect(page);
     } else {
       await startWatching(page);
@@ -84,6 +82,8 @@ export async function measureMotion(open, surface, condition, makeCtx) {
       if ((await performStep(page, surface.path.at(-1))) === undefined) {
         throw new ReplayError(`${surface.key} did not open while motion was watched`);
       }
+      // A menu, an error dialog or another window is never measured under this surface's key.
+      await verifyReplayed(page, surface);
       records = await collect(page);
       await waitForStable(page);
     }

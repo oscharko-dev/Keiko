@@ -1,10 +1,10 @@
 // Accessibility lab (#4958): finds every surface a person can reach by using the interface. From the
 // empty workspace it presses the controls the interface offers as openers, breadth first, each probe
 // in a fresh page, and keeps the path that reached every new window, dialog or tab view. It never
-// presses a confirm, submit or send control, and it skips destructive and global actions, with one
-// documented exception each: a dialog's "Open …" button (it opens the window the dialog prepares)
-// and a destructive menu entry that ends in "…" (it only opens its confirmation, which is measured
-// and then closed with Escape, never confirmed).
+// presses a confirm, submit or send control, and it skips destructive and global actions, with two
+// documented exceptions: a dialog's "Open …" button (it opens the window the dialog prepares) and
+// any control or menu entry that ends in "…", whatever its verb (by convention it opens a dialog
+// first, which is measured and then closed with Escape, never confirmed).
 /* global document, window */
 import { createHash } from "node:crypto";
 import { A11Y_SURFACES } from "../../../tests/e2e/support/a11y-surfaces.ts";
@@ -58,6 +58,9 @@ function startsWithFixture(name) {
 
 const OPEN_SURFACE = Object.freeze({ action: "click", opens: "surface" });
 const DENIED = Object.freeze({ skip: "destructive, global or starting action" });
+const IN_DIALOG = Object.freeze({
+  skip: "inside a dialog only its Open … button and popups are pressed",
+});
 
 function isOpener(candidate, ellipsis) {
   return candidate.hasPopup || candidate.expandedFalse || ellipsis;
@@ -73,21 +76,28 @@ function classifyMenuItem(candidate, ellipsis) {
   return ellipsis || candidate.hasPopup ? OPEN_SURFACE : undefined;
 }
 
-/** In a dialog only its "Open …" button and popups; never a confirm, submit or send. */
-function classifyInDialog(candidate) {
+/**
+ * In a dialog only its "Open …" button and popups; never a confirm, submit or send. Other openers
+ * there ("…" buttons, disclosures, tabs) are listed as skipped.
+ */
+function classifyInDialog(candidate, ellipsis) {
   if (candidate.role === "button" && OPEN_ACTION.test(candidate.name)) return OPEN_SURFACE;
-  return candidate.hasPopup ? OPEN_SURFACE : undefined;
+  if (candidate.hasPopup) return OPEN_SURFACE;
+  return ellipsis || candidate.expandedFalse || candidate.role === "tab" ? IN_DIALOG : undefined;
 }
 
 /** In a menu or a dialog; a popup entry with a destructive or global name is not pressed here either. */
 function classifyNested(candidate, ellipsis) {
   if (candidate.hasPopup && isDenied(candidate, true, ellipsis)) return DENIED;
-  return candidate.inMenu ? classifyMenuItem(candidate, ellipsis) : classifyInDialog(candidate);
+  return candidate.inMenu
+    ? classifyMenuItem(candidate, ellipsis)
+    : classifyInDialog(candidate, ellipsis);
 }
 
 /** In a window or view: unselected tabs, openers and the fixture items' entries and menus. */
 function classifyInWindow(candidate, parentKind, opener) {
   const { role, name } = candidate;
+  // In a tab view the unselected tabs are the window's own, which the window already follows.
   if (role === "tab" && !candidate.selected && parentKind === "window") {
     return { action: "click", opens: "view" };
   }

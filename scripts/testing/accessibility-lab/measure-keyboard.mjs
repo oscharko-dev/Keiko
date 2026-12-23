@@ -4,7 +4,7 @@
 // finds pointer-only controls (2.1.1). Whatever the bench cannot decide for sure is a review item.
 /* global document, window */
 import { installPageLibrary } from "./page-lib.mjs";
-import { ROOT_SELECTOR, performStep, waitForStable } from "./surface.mjs";
+import { ROOT_SELECTOR, performStep, verifyReplayed, waitForStable } from "./surface.mjs";
 
 const TEMP_TABINDEX = "data-a11y-lab-temp-tabindex";
 const MAX_TAB_STOPS = 150;
@@ -230,8 +230,14 @@ async function judgeReverse(ctx, stops) {
   }
 }
 
+/** Tab left an open modal dialog for other content of the page (not the page body). */
+export function leftModal(walk) {
+  const modal = walk.stops[0]?.rootModal ?? walk.info?.rootModal;
+  return walk.end === "left" && modal === true && walk.info?.onBody === false;
+}
+
 async function judgeWalkEnd(ctx, walk) {
-  if (walk.end === "left" && walk.stops[0]?.rootModal && walk.info?.onBody === false) {
+  if (leftModal(walk)) {
     await ctx.record({
       measurement: "focus-order",
       criterion: "2.4.3",
@@ -241,6 +247,16 @@ async function judgeWalkEnd(ctx, walk) {
     });
   } else if (walk.end === "cycled") {
     await judgeCycle(ctx, walk);
+  } else if (walk.end === "closed") {
+    // The surface closed mid-walk (it may close when focus leaves it, also for the bench's own blur):
+    // the controls after the last stop were not walked, which a person checks.
+    await ctx.record({
+      measurement: "keyboard-reach",
+      criterion: "2.1.1",
+      outcome: "review",
+      element: walk.stops.at(-1).element,
+      detail: `The surface closed during the Tab walk after ${String(walk.stops.length)} stops; the controls after this one were not walked.`,
+    });
   } else if (walk.end === "limit") {
     await ctx.record({
       measurement: "keyboard-trap",
@@ -411,6 +427,8 @@ export async function measureFocusReturn(open, surface, condition, makeCtx) {
       });
       return;
     }
+    // Enter must bring up the same surface discovery recorded, or nothing is judged under its key.
+    await verifyReplayed(page, surface);
     await waitForStable(page);
     // A shortcut opens from wherever focus was; when that was the page body, returning there is right.
     await judgeFocusAfterEscape(ctx, { fromBody: last.action === "shortcut" });

@@ -68,7 +68,7 @@ exits 0 or 1 like a full one, but its report says "Partial run": it measures a s
 
    Every browser context of the bench aborts HTTP requests beyond loopback (WebSockets are not
    routed) and every delete request (`DELETE`, or another write to a `…/delete`, `…/remove`,
-   `…/trash`, `…/forget` or `…/revoke` path). The native file picker is reported as unsupported,
+   `…/trash`, `…/forget`, `…/revoke` or `…/deleted-…` path). The native file picker is reported as unsupported,
    so no operating-system window opens on the desktop; Keiko then shows its manual path fields, and
    the bench measures those. The report lists what the guard stopped; a stopped delete or picker
    request, or a fixture file missing or its uncommitted change gone after the run, makes it exit 2.

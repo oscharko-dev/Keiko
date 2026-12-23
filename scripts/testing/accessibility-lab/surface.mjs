@@ -375,7 +375,7 @@ export function sameSurface(root, surface) {
  * A replayed path must bring up the surface discovery recorded. Anything else is a bench error,
  * never a measurement of the wrong surface.
  */
-async function verifyReplayed(page, surface) {
+export async function verifyReplayed(page, surface) {
   if (!["window", "dialog", "view"].includes(surface.kind)) return;
   const root = await currentRoot(page);
   if (!sameSurface(root, surface)) {
@@ -392,6 +392,21 @@ export async function claimBody(page) {
       element.removeAttribute(attribute);
     document.body.setAttribute(attribute, "current");
   }, ROOT_ATTRIBUTE);
+}
+
+/**
+ * After a reload the root mark is gone: waits for the page to come up again and marks its root (the
+ * update notice, the shell's body or a control page's body).
+ */
+export async function reclaimRoot(page, surface) {
+  if (surface.special === "update-notice") {
+    await claimUpdateNotice(page);
+    return;
+  }
+  if (surface.file === undefined) {
+    await page.locator("header.header").waitFor({ timeout: OPEN_TIMEOUT_MS });
+  }
+  await claimBody(page);
 }
 
 async function claimUpdateNotice(page) {

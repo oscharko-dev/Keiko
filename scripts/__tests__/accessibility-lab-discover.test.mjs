@@ -118,6 +118,15 @@ describe("accessibility lab discovery rules", () => {
     expect(
       classifyCandidate(candidate({ ...popup, name: "Delete…", inMenu: true }), "window"),
     ).toEqual({ action: "click", opens: "surface" });
+    const inDialog = { skip: "inside a dialog only its Open … button and popups are pressed" };
+    expect(classifyCandidate(candidate({ name: "Choose folder…" }), "dialog")).toEqual(inDialog);
+    expect(
+      classifyCandidate(candidate({ name: "Details", expandedFalse: true }), "dialog"),
+    ).toEqual(inDialog);
+    expect(classifyCandidate(candidate({ role: "tab", name: "General" }), "dialog")).toEqual(
+      inDialog,
+    );
+    expect(classifyCandidate(candidate({ name: "Cancel" }), "dialog")).toBeUndefined();
     expect(classifyCandidate(candidate({ ...popup, name: "Model" }), "dialog")).toEqual({
       action: "click",
       opens: "surface",
