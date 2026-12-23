@@ -333,6 +333,69 @@ describe("a confined Windows launch", () => {
     expect(serialized).not.toContain(CAPABILITY);
   });
 
+  // #3897: OpenCode's own file tools write the workspace inside the same confinement.
+  function spawnNative(egress: "inherited" | "loopback-only"): {
+    readonly started: () => unknown;
+    readonly activityLog: ReturnType<typeof createBufferedServerLogSink>;
+  } {
+    const paths = fixture();
+    const activityLog = createBufferedServerLogSink();
+    const request = launch(paths.runtime, paths.workspace);
+    const supervisor = createRuntimeProcessSupervisor({
+      backend: createNativeRuntimeProcessBackend({
+        helperPath: paths.helper,
+        useWindowsRelayConfinement: true,
+        expectedHelperSha256: createHash("sha256").update("helper").digest("hex"),
+        runtimeRoots: [join(paths.runtime, "..")],
+        workspaceRoot: paths.workspace,
+        gatewayConfinement: createRuntimeGatewayConfinement({
+          gatewayUrl: "http://127.0.0.1:1983/api/coding-sidecar/gateway",
+          runId: "run-4068",
+          treeBindingId: "a".repeat(64),
+          envelopeDigest: "b".repeat(64),
+          runtimeArtifactDigest: "c".repeat(64),
+          modelProfileDigest: "d".repeat(64),
+          profile: "keiko-native",
+          egress,
+        }),
+        windowsFilesystemGrants: [
+          { path: paths.state, access: "modify", principal: "tree" },
+          { path: paths.workspace, access: "modify", principal: "tree" },
+        ],
+        activityLog,
+        spawnHelper: (): FakeHelper => new FakeHelper(),
+      }),
+      qualifications: [request.qualification],
+      planSandbox: planWindowsGatewayRuntimeSandbox,
+    });
+    return { started: () => supervisor.spawnOwnedTree(request), activityLog };
+  }
+
+  it("starts a native run confined, and records that its tree writes the workspace", () => {
+    const { started, activityLog } = spawnNative("loopback-only");
+    expect(started()).toMatchObject({ ok: true });
+    expect(
+      activityLog.events.find((record) => record.op === "runtime.confinement.spawned"),
+    ).toMatchObject({
+      correlationId: "run-4068",
+      extra: {
+        profile: "keiko-native",
+        // The private state, the workspace and the supervisor's own copy.
+        windowsTreeGrantCount: 3,
+        windowsWorktreeAccess: "tree-modify",
+      },
+    });
+  });
+
+  // The confinement reaches the gateway only, so a policy that promises more never starts.
+  it("refuses a native run whose policy promises internet access", () => {
+    const { started, activityLog } = spawnNative("inherited");
+    expect(started()).toMatchObject({ ok: false });
+    expect(activityLog.events.map((record) => record.op)).not.toContain(
+      "runtime.confinement.spawned",
+    );
+  });
+
   // #4068 B1 crash rule: the supervisor's launch response states what its stale-grant sweep
   // removed; the host records it as counts, and records nothing for a sweep that found nothing.
   function spawnConfined(persisted?: ServerLogSink): {

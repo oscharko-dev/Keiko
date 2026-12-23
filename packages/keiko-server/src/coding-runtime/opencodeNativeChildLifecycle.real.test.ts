@@ -5,11 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { Readable } from "node:stream";
 import { describe, expect, it } from "vitest";
-import {
-  buildRuntimeGatewaySeatbeltCommand,
-  createRuntimeGatewayConfinement,
-  resolveDarwinGitExecutable,
-} from "@oscharko-dev/keiko-sandbox";
+import { createRuntimeGatewayConfinement } from "@oscharko-dev/keiko-sandbox";
 import { createBufferedServerLogSink } from "../../../../tests/support/buffered-server-log.js";
 import {
   buildOpenCodeLaunchProfile,
@@ -45,6 +41,12 @@ import {
   assertRealBinaryOpenCodeIdentity,
   realBinaryOpenCodeIdentity,
 } from "../test-support/opencode-real-binary-identity.js";
+import {
+  expectNativeFixtureHost,
+  fixtureHostEnvironment,
+  fixtureHostGit,
+  fixtureRuntimeCommand,
+} from "./opencodeRealRuntimeFixture/_support.js";
 
 /**
  * Original-runtime proof of the native session tree (#3897 review, PR #4064): the pinned OpenCode
@@ -261,7 +263,7 @@ function createFixture(): Fixture {
   mkdirSync(workspace, { recursive: true });
   mkdirSync(state, { recursive: true, mode: 0o700 });
   writeFileSync(join(workspace, "README.md"), "child lifecycle fixture\n");
-  const git = resolveDarwinGitExecutable();
+  const git = fixtureHostGit();
   spawnSync(git.path, ["init", "-q", workspace], {
     env: {
       HOME: state,
@@ -330,25 +332,29 @@ function launch(
   });
   if (!profile.ok) throw new Error("fixture-profile-invalid");
   materializePrivateConfiguration(fixture, profile.config);
-  const git = resolveDarwinGitExecutable();
+  const git = fixtureHostGit();
   const gatewayUrl = `http://127.0.0.1:${String(ports.gateway)}/v1`;
-  const policy = createRuntimeGatewayConfinement({
-    gatewayUrl,
-    runId: RUN_ID,
-    treeBindingId: "a".repeat(64),
-    envelopeDigest: "b".repeat(64),
-    runtimeArtifactDigest: "c".repeat(64),
-    modelProfileDigest: "d".repeat(64),
-    profile: "keiko-native",
-    filesystem: {
-      workspaceRoot: fixture.workspace,
-      workspaceAccess: "read-write",
-      privateStateRoot: fixture.state,
-      runtimeReadRoot: runtimeRoot,
-      protectedWriteRoots: [openCodeConfigDirectory(fixture.state)],
-    },
-  });
-  const command = buildRuntimeGatewaySeatbeltCommand(policy, binary, profile.args, git.path);
+  const command = fixtureRuntimeCommand(
+    () =>
+      createRuntimeGatewayConfinement({
+        gatewayUrl,
+        runId: RUN_ID,
+        treeBindingId: "a".repeat(64),
+        envelopeDigest: "b".repeat(64),
+        runtimeArtifactDigest: "c".repeat(64),
+        modelProfileDigest: "d".repeat(64),
+        profile: "keiko-native",
+        filesystem: {
+          workspaceRoot: fixture.workspace,
+          workspaceAccess: "read-write",
+          privateStateRoot: fixture.state,
+          runtimeReadRoot: runtimeRoot,
+          protectedWriteRoots: [openCodeConfigDirectory(fixture.state)],
+        },
+      }),
+    binary,
+    profile.args,
+  );
   const password = profile.env.OPENCODE_SERVER_PASSWORD;
   if (password === undefined) throw new Error("fixture-password-missing");
   return {
@@ -357,7 +363,7 @@ function launch(
       cwd: privateServiceCwd ? fixture.state : fixture.workspace,
       env: {
         ...profile.env,
-        PATH: `${dirname(git.path)}:/usr/bin:/bin`,
+        ...fixtureHostEnvironment(git.path),
         KEIKO_MODEL_GATEWAY_URL: gatewayUrl,
         KEIKO_MODEL_GATEWAY_CAPABILITY: GATEWAY_CAPABILITY,
         KEIKO_TOOL_FACADE_URL: `http://127.0.0.1:${String(ports.facade)}/native-policy`,
@@ -421,7 +427,7 @@ async function withRun(
 ): Promise<void> {
   if (BINARY === undefined || RESOURCE_ROOT === undefined)
     throw new Error("fixture-binary-missing");
-  expect(process.platform).toBe("darwin");
+  expectNativeFixtureHost();
   const fixture = createFixture();
   const gateway = await startGateway();
   const facade = await startFacade();
@@ -1238,7 +1244,8 @@ describe("pinned native OpenCode session tree: questions", () => {
         }
       });
     },
-    60_000,
+    // 59 s on Linux, more on Windows, where each round starts slower.
+    300_000,
   );
 
   it.skipIf(skip)(

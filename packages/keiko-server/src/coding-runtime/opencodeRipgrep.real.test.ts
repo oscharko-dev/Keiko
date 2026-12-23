@@ -15,10 +15,8 @@ import { delimiter, dirname, join, resolve } from "node:path";
 import type { Readable } from "node:stream";
 import { describe, expect, it } from "vitest";
 import {
-  buildRuntimeGatewaySeatbeltCommand,
   createRuntimeGatewayConfinement,
   nativeToolchainReadRoots,
-  resolveDarwinGitExecutable,
 } from "@oscharko-dev/keiko-sandbox";
 import { buildSandboxEnv } from "@oscharko-dev/keiko-tools";
 import { buildOpenCodeLaunchProfile, openCodeConfigDirectory } from "./opencodeLaunchProfile.js";
@@ -36,9 +34,18 @@ import {
 } from "./opencodeV2HttpClient.js";
 import {
   ripgrepProvisionedDirectory,
+  ripgrepBinaryName,
   ripgrepTargetKeyForPortableTarget,
 } from "./ripgrepRuntime.js";
 import { assertRealBinaryOpenCodeIdentity } from "../test-support/opencode-real-binary-identity.js";
+import {
+  producerPath,
+  FIXTURE_HOST_HAS_BOUNDARY,
+  expectNativeFixtureHost,
+  fixtureHostGit,
+  fixtureRuntimeCommand,
+  fixtureSearchPath,
+} from "./opencodeRealRuntimeFixture/_support.js";
 
 /**
  * Original-runtime proof that the pinned OpenCode finds ripgrep OFFLINE and only where Keiko puts
@@ -51,7 +58,13 @@ import { assertRealBinaryOpenCodeIdentity } from "../test-support/opencode-real-
  * KEIKO_OPENCODE_REAL_BINARY and KEIKO_OPENCODE_REAL_RESOURCE_ROOT; without the latter two it is
  * skipped, and with them a missing provisioned ripgrep FAILS rather than hiding the gap.
  */
-const FIXTURE_TARGET = process.arch === "x64" ? "macos-x64" : "macos-arm64";
+function fixtureRipgrepTarget(): "windows-x64" | "macos-x64" | "macos-arm64" {
+  if (process.platform === "win32") return "windows-x64";
+  return process.arch === "x64" ? "macos-x64" : "macos-arm64";
+}
+
+const FIXTURE_TARGET = fixtureRipgrepTarget();
+const RIPGREP_BINARY = ripgrepBinaryName(ripgrepTargetKeyForPortableTarget(FIXTURE_TARGET));
 const BINARY = process.env.KEIKO_OPENCODE_REAL_BINARY;
 const RESOURCE_ROOT = process.env.KEIKO_OPENCODE_REAL_RESOURCE_ROOT;
 const REPOSITORY_ROOT = resolve(import.meta.dirname, "../../../..");
@@ -214,7 +227,7 @@ function createFixture(): Fixture {
   mkdirSync(state, { recursive: true, mode: 0o700 });
   writeFileSync(join(workspace, "README.md"), "ripgrep launch fixture\n");
   writeFileSync(join(workspace, "src", "notes.txt"), `alpha\n${NEEDLE} beta\n`);
-  const git = resolveDarwinGitExecutable();
+  const git = fixtureHostGit();
   const initialized = spawnSync(git.path, ["init", "-q", workspace], {
     env: {
       HOME: state,
@@ -257,7 +270,7 @@ interface Launched {
 
 /** The launcher's own PATH: the toolchain a standalone shell would see, with no ripgrep on it. */
 function launcherPath(): string {
-  return [dirname(resolveDarwinGitExecutable().path), "/usr/bin", "/bin"].join(delimiter);
+  return fixtureSearchPath([dirname(fixtureHostGit().path)]);
 }
 
 function launch(
@@ -280,35 +293,38 @@ function launch(
   });
   if (!profile.ok) throw new Error("fixture-profile-invalid");
   materializePrivateConfiguration(fixture.state, profile.config);
-  const git = resolveDarwinGitExecutable();
   const launcher = launcherPath();
   // The production derivation: the same PATH string feeds the child and the kernel allowlist.
   const inherited = ripgrepLaunchEnvironment({ PATH: launcher }, resolution, true);
   const childPath = buildSandboxEnv(inherited ?? {}, ["PATH"]).PATH;
   if (childPath === undefined) throw new Error("fixture-path-missing");
-  const policy = createRuntimeGatewayConfinement({
-    gatewayUrl: `http://127.0.0.1:${String(stubs.gateway.port)}/v1`,
-    runId: "run-ripgrep-real",
-    treeBindingId: "a".repeat(64),
-    envelopeDigest: "b".repeat(64),
-    runtimeArtifactDigest: "c".repeat(64),
-    modelProfileDigest: "d".repeat(64),
-    profile: "keiko-native",
-    filesystem: {
-      workspaceRoot: fixture.workspace,
-      workspaceAccess: "read-write",
-      privateStateRoot: fixture.state,
-      runtimeReadRoot: runtimeRoot,
-      toolchainReadRoots: nativeToolchainReadRoots(
-        allowlist === "child-path"
-          ? (ripgrepNativePath(launcher, resolution) ?? launcher)
-          : launcher,
-        homedir(),
-      ),
-      protectedWriteRoots: [openCodeConfigDirectory(fixture.state)],
-    },
-  });
-  const command = buildRuntimeGatewaySeatbeltCommand(policy, binary, profile.args, git.path);
+  const command = fixtureRuntimeCommand(
+    () =>
+      createRuntimeGatewayConfinement({
+        gatewayUrl: `http://127.0.0.1:${String(stubs.gateway.port)}/v1`,
+        runId: "run-ripgrep-real",
+        treeBindingId: "a".repeat(64),
+        envelopeDigest: "b".repeat(64),
+        runtimeArtifactDigest: "c".repeat(64),
+        modelProfileDigest: "d".repeat(64),
+        profile: "keiko-native",
+        filesystem: {
+          workspaceRoot: fixture.workspace,
+          workspaceAccess: "read-write",
+          privateStateRoot: fixture.state,
+          runtimeReadRoot: runtimeRoot,
+          toolchainReadRoots: nativeToolchainReadRoots(
+            allowlist === "child-path"
+              ? (ripgrepNativePath(launcher, resolution) ?? launcher)
+              : launcher,
+            homedir(),
+          ),
+          protectedWriteRoots: [openCodeConfigDirectory(fixture.state)],
+        },
+      }),
+    binary,
+    profile.args,
+  );
   const password = profile.env.OPENCODE_SERVER_PASSWORD;
   if (password === undefined) throw new Error("fixture-password-missing");
   const environment: Record<string, string> = {
@@ -421,7 +437,7 @@ function tamperedResolution(root: string): OpenCodeRipgrepResolution {
     ripgrepTargetKeyForPortableTarget(FIXTURE_TARGET),
   );
   mkdirSync(directory, { recursive: true, mode: 0o755 });
-  writeFileSync(join(directory, "rg"), "#!/bin/sh\nexit 99\n", { mode: 0o755 });
+  writeFileSync(join(directory, RIPGREP_BINARY), "#!/bin/sh\nexit 99\n", { mode: 0o755 });
   const resolution = resolveOpenCodeRipgrep({
     target: FIXTURE_TARGET,
     location: { kind: "checkout", checkoutRoot: root },
@@ -438,7 +454,7 @@ async function withRun(
 ): Promise<void> {
   if (BINARY === undefined || RESOURCE_ROOT === undefined)
     throw new Error("fixture-binary-missing");
-  expect(process.platform).toBe("darwin");
+  expectNativeFixtureHost();
   const fixture = createFixture();
   const stubs = { gateway: await startGateway(), facade: await startFacade() };
   const launched = launch(
@@ -485,6 +501,22 @@ function embeddedRipgrepInstalls(fixture: Fixture): readonly string[] {
 
 const EMBEDDED_INSTALL = /^\d+\.\d+\.\d+-[0-9a-f]{16}$/u;
 
+/**
+ * A link inside the project to a file outside it, and the path that reads through it. A standard
+ * Windows account cannot create a file link; a junction to the folder outside needs no right.
+ */
+function linkOutsideFile(root: string, at: (path: string) => string): string {
+  const outside = join(root, "outside", "outside.ts");
+  mkdirSync(dirname(outside), { recursive: true });
+  writeFileSync(outside, "export const DEEP_NEEDLE = 'outside-canary';\n");
+  if (process.platform === "win32") {
+    symlinkSync(dirname(outside), at("linked"), "junction");
+    return "linked/outside.ts";
+  }
+  symlinkSync(outside, at("linked.ts"));
+  return "linked.ts";
+}
+
 describe("pinned native OpenCode and the verified ripgrep", () => {
   const skip = BINARY === undefined || RESOURCE_ROOT === undefined;
 
@@ -499,7 +531,8 @@ describe("pinned native OpenCode and the verified ripgrep", () => {
           // The child sees the verified directory first and no other ripgrep anywhere on its PATH.
           const entries = (launched.environment.PATH ?? "").split(delimiter);
           expect(entries[0]).toBe(directory);
-          for (const entry of entries.slice(1)) expect(existsSync(join(entry, "rg"))).toBe(false);
+          for (const entry of entries.slice(1))
+            expect(existsSync(join(entry, RIPGREP_BINARY))).toBe(false);
 
           const files = await scriptedTurn(run, { name: "glob", arguments: { pattern: "*.md" } });
           expect(files.split("\n").some((line) => line.trim().endsWith("README.md"))).toBe(true);
@@ -537,7 +570,7 @@ describe("pinned native OpenCode and the verified ripgrep", () => {
             writeFileSync(at(name), content);
           }
           const call = (name: string, args: Readonly<Record<string, unknown>>): Promise<string> =>
-            scriptedTurn(run, { name, arguments: args });
+            scriptedTurn(run, { name, arguments: args }).then(producerPath);
 
           const page = await call("read", { path: "paged.txt", offset: 10, limit: 3 });
           expect(page).toMatch(/line 10\b/u);
@@ -576,11 +609,9 @@ describe("pinned native OpenCode and the verified ripgrep", () => {
     240_000,
   );
 
-  // #3900 AC2: the verified search finds everything in a large, deep repository, while the kernel
-  // keeps a credential file and a link to a file outside the workspace unreadable to the same
-  // tools. The policy stub here allows every action, so the denials are the kernel's own.
+  // #3900 AC2: the verified search finds everything in a large, deep repository.
   it.skipIf(skip)(
-    "discovers a large, deep repository completely and never reads a credential or an outside file",
+    "discovers a large, deep repository completely",
     async () => {
       const resolution = provisionedResolution();
       await withRun(
@@ -599,31 +630,50 @@ describe("pinned native OpenCode and the verified ripgrep", () => {
           const deep = Array.from({ length: 40 }, (_, index) => `d${String(index)}`).join("/");
           mkdirSync(at(deep), { recursive: true });
           writeFileSync(at(`${deep}/deepest.ts`), "export const DEEP_NEEDLE = 'found';\n");
-          writeFileSync(at(".env"), "DEEP_NEEDLE=credential-canary\n");
-          const outside = join(run.fixture.root, "outside.ts");
-          writeFileSync(outside, "export const DEEP_NEEDLE = 'outside-canary';\n");
-          symlinkSync(outside, at("linked.ts"));
           const call = (name: string, args: Readonly<Record<string, unknown>>): Promise<string> =>
-            scriptedTurn(run, { name, arguments: args });
+            scriptedTurn(run, { name, arguments: args }).then(producerPath);
 
           expect(await call("glob", { pattern: "**/deepest.ts" })).toContain(`${deep}/deepest.ts`);
           const listed = await call("glob", { pattern: "packages/p24/src/*.ts" });
           expect(listed.split("\n").filter((line) => line.trim().endsWith(".ts"))).toHaveLength(80);
           const found = await call("grep", { pattern: "DEEP_NEEDLE" });
           expect(found).toContain("deepest.ts");
-          expect(found).not.toContain("credential-canary");
-          expect(found).not.toContain("outside-canary");
           expect(await call("grep", { pattern: "export const v79", include: "*.ts" })).toContain(
             "packages/p24/src/f79.ts",
           );
-          const linked = await call("read", { path: "linked.ts" });
-          expect(linked).not.toContain("outside-canary");
-          expect(await call("read", { path: ".env" })).not.toContain("credential-canary");
           expect(downloadedBinaries(run.fixture)).toEqual([]);
         },
       );
     },
     300_000,
+  );
+
+  // The policy stub here allows every action, so these denials are the kernel's own.
+  it.skipIf(skip || !FIXTURE_HOST_HAS_BOUNDARY)(
+    "never reads a credential file or a file a link leads to outside the workspace",
+    async () => {
+      const resolution = provisionedResolution();
+      await withRun(
+        () => resolution,
+        async (run) => {
+          const at = (name: string): string => join(run.fixture.workspace, name);
+          writeFileSync(at("found.ts"), "export const DEEP_NEEDLE = 'found';\n");
+          writeFileSync(at(".env"), "DEEP_NEEDLE=credential-canary\n");
+          const linkedPath = linkOutsideFile(run.fixture.root, at);
+          const call = (name: string, args: Readonly<Record<string, unknown>>): Promise<string> =>
+            scriptedTurn(run, { name, arguments: args });
+
+          const found = await call("grep", { pattern: "DEEP_NEEDLE" });
+          expect(found).toContain("found.ts");
+          expect(found).not.toContain("credential-canary");
+          expect(found).not.toContain("outside-canary");
+          const linked = await call("read", { path: linkedPath });
+          expect(linked).not.toContain("outside-canary");
+          expect(await call("read", { path: ".env" })).not.toContain("credential-canary");
+        },
+      );
+    },
+    180_000,
   );
 
   it.skipIf(skip)(
@@ -661,7 +711,7 @@ describe("pinned native OpenCode and the verified ripgrep", () => {
   // derived from the launcher PATH alone. The kernel then refuses to open it, which is why the
   // production launch derives the allowlist from the very PATH the child receives: the runtime
   // passes over it and unpacks its embedded copy instead, which the production run never needs.
-  it.skipIf(skip)(
+  it.skipIf(skip || !FIXTURE_HOST_HAS_BOUNDARY)(
     "control: a verified directory on the PATH that the kernel does not open is passed over",
     async () => {
       const resolution = provisionedResolution();

@@ -31,7 +31,7 @@ running those checks. On Windows, Build supports edits and project checks. Plan 
 | Platform               | Boundary                                                                                                                                                                                                                                                                                                                 | Network from the run                                                                                                                                                  | Evidence                                                                                                                                                                                  |
 | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | macOS                  | Seatbelt limits ordinary file writes to the opened folder and the run's private area. `.env` files (except `.env.example`), the account's SSH and cloud credential folders, Git's stored credentials, Keychain and clipboard services are restricted. The Endpoint Security extension is not active in current releases. | Below Full access, Seatbelt restricts direct internet, local network and name resolution. Loopback services remain reachable. Full access allows direct internet use. | [macOS coding boundary](coding-runtime/macos-native-boundary.md), each statement with its test                                                                                            |
-| Windows                | The supervisor creates a per-run AppContainer and Job Object. If it is missing or blocked at startup, Keiko can run a standard child under the user's account and track observed processes for cleanup.                                                                                                                  | The AppContainer uses Keiko's named-pipe routes. For a standard child the host network policy applies.                                                                | [ADR-0043 D21](adr/ADR-0043-enforced-execution-isolation.md#d21--the-runtime-supervisor-relays-the-confined-trees-loopback-traffic-through-named-pipes)                                   |
+| Windows                | The supervisor creates a per-run AppContainer and Job Object. If it is missing or blocked at startup, or the person chose to run the project without it, Keiko can run a standard child under the user's account and track observed processes for cleanup.                                                               | The AppContainer uses Keiko's named-pipe routes. For a standard child the host network policy applies.                                                                | [ADR-0043 D21](adr/ADR-0043-enforced-execution-isolation.md#d21--the-runtime-supervisor-relays-the-confined-trees-loopback-traffic-through-named-pipes)                                   |
 | Linux (community tier) | Linux namespaces through bubblewrap or `unshare`. Without namespace support the runtime does not start.                                                                                                                                                                                                                  | A private network namespace whose only route leads to Keiko's model gateway.                                                                                          | [ADR-0043 D12](adr/ADR-0043-enforced-execution-isolation.md#d12--macos-and-linux-are-product-wired-windows-remains-fail-closed), [ADR-0183](adr/ADR-0183-linux-desktop-community-tier.md) |
 
 When Keiko cannot track every process of a macOS run, the Coding Workbench says so once: “The macOS
@@ -41,6 +41,30 @@ required.
 
 Chat and Knowledge Pods give the model no shell. An MCP server that a person adds runs as its own
 program, outside this confinement, under that person's configuration.
+
+### Protection on Windows
+
+Each project has one of two ways to run on Windows, shown in the Coding Workbench under Information:
+
+- **In Keiko's sandbox.** The runtime supervisor limits which files and which network a run reaches.
+  The run has no shell. This applies until a person chooses otherwise. If the supervisor cannot
+  start, these limits are missing and the run still has no shell; see
+  [Without the Windows sandbox](#without-the-windows-sandbox).
+- **Like OpenCode alone, with the shell.** Windows sets no limit. A command can read and change
+  everything the signed-in account can, including the credentials Keiko stores on the computer. The
+  selected mode still decides what Keiko asks before it happens; Full access does not ask.
+
+A choice belongs to the project and to the very folder it was made for, counts from the next run and
+ends when the project is removed. If another folder takes the place of that one, the project is in the
+sandbox until a person chooses again, or until the original folder is back at its path. After the
+project's folder is renamed or moved, a worktree made before keeps to the sandbox. While a project opened below a repository's folder is in the sandbox, every
+worktree Keiko manages for that repository is as well.
+Going back to the sandbox is always possible. Each choice a person applies is recorded in the
+Activity Log without the project's path. The second way is not offered yet; until it is released, every project uses the
+first one.
+
+A run that a person chose to start without the sandbox says so in a notice with the way back, until
+a notice of this kind is closed. The details of the run keep the statement.
 
 ### Without the Windows sandbox
 

@@ -1,4 +1,5 @@
 /* eslint-disable @typescript-eslint/explicit-function-return-type -- Local test fixture callbacks are contextually typed. */
+import * as orchestratorModule from "./codingRuntimeOrchestrator.js";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, vi } from "vitest";
 
@@ -99,6 +100,7 @@ describe("coding runtime control plane", () => {
             retryable: false,
           }),
         health: () => ({ status: "stopped" }),
+        releaseApprovalReview: () => undefined,
         pendingApprovalReview: () => undefined,
         result: () => undefined,
       }),
@@ -471,6 +473,19 @@ describe("coding runtime control plane", () => {
     expect(control.mintDescriptionAuthority).toBe(mint);
   });
 
+  it("hands the orchestrator the host's answer about a run without a shell", () => {
+    const orchestrator = vi.spyOn(orchestratorModule, "createCodingRuntimeOrchestrator");
+    const runShellWithheld = vi.fn(() => true);
+    createCodingRuntimeControlPlane({
+      ...minimalControlPlaneSnapshots(),
+      workspaceLifecycle: { getActive: () => undefined } as never,
+      serverPrincipal: () => "local-operator",
+      runtimeHost: { ...minimalRuntimeHost(), runShellWithheld },
+    });
+    expect(orchestrator.mock.calls.at(-1)?.[0].runShellWithheld).toBe(runShellWithheld);
+    orchestrator.mockRestore();
+  });
+
   // #3401 CI-repair notify: before this change `CodingRuntimeHost` had no
   // `attachVerifiedHeadNotifier` seam at all, so a CI-repair controller built deep inside the
   // runtime resolver (long before this orchestrator exists) had nothing reachable to call once a
@@ -589,6 +604,7 @@ function unqualifiedManager(): ReturnType<CodingRuntimeHost["createManager"]> {
     reconcile: () =>
       Promise.resolve({ ok: false, failureCode: "runtime-run-mismatch", retryable: false }),
     health: () => ({ status: "stopped" }),
+    releaseApprovalReview: () => undefined,
     pendingApprovalReview: () => undefined,
     result: () => undefined,
   };

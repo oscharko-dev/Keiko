@@ -105,7 +105,10 @@ export interface SessionRegistry {
     cookieToken: string | undefined,
     observation?: SessionProofObservation,
   ) => number | undefined;
-  /** Protect a valid session from idle expiry only while an explicit operation remains active. */
+  /**
+   * Protect a valid session from idle expiry while an explicit operation remains active. A held
+   * pairing (`pairingHeldSinceMs`) protects it too.
+   */
   readonly beginOperation: (
     cookieToken: string | undefined,
     observation?: SessionProofObservation,
@@ -158,6 +161,11 @@ export interface SessionRegistryDeps {
   readonly now?: () => number;
   readonly idleTtlMs?: number;
   readonly absoluteTtlMs?: number;
+  /**
+   * Since when no new browser can be paired (ADR-0141 D2). A session that was still valid then does
+   * not lapse by inactivity while that lasts: its person could not get another one.
+   */
+  readonly pairingHeldSinceMs?: (() => number | undefined) | undefined;
   readonly maxSessions?: number;
   /** Test seams: deterministic id/secret generation. Production uses CSPRNG bytes. */
   readonly mintSessionId?: () => string;
@@ -195,6 +203,7 @@ interface RegistryState {
   readonly now: () => number;
   readonly idleTtlMs: number;
   readonly absoluteTtlMs: number;
+  readonly pairingHeldSinceMs: SessionRegistryDeps["pairingHeldSinceMs"];
   readonly maxSessions: number;
   /** Per-registry random salt (HMAC key) so stored digests are salted, never bare `sha256`. */
   readonly salt: string;
@@ -392,8 +401,15 @@ function isExpired(state: RegistryState, stored: StoredSession, nowMs: number): 
   return (
     approvalExpired(stored, nowMs) ||
     nowMs - stored.issuedAtMs >= state.absoluteTtlMs ||
-    (stored.activeOperationCount === 0 && nowMs - stored.lastSeenAtMs >= state.idleTtlMs)
+    idleLapsed(state, stored, nowMs)
   );
+}
+
+function idleLapsed(state: RegistryState, stored: StoredSession, nowMs: number): boolean {
+  if (stored.activeOperationCount > 0) return false;
+  if (nowMs - stored.lastSeenAtMs < state.idleTtlMs) return false;
+  const heldSince = state.pairingHeldSinceMs?.();
+  return heldSince === undefined || stored.lastSeenAtMs + state.idleTtlMs <= heldSince;
 }
 
 /**
@@ -734,6 +750,7 @@ function createRegistryState(deps: SessionRegistryDeps): RegistryState {
     now: deps.now ?? Date.now,
     idleTtlMs: deps.idleTtlMs ?? DEFAULT_IDLE_TTL_MS,
     absoluteTtlMs: deps.absoluteTtlMs ?? DEFAULT_ABSOLUTE_TTL_MS,
+    pairingHeldSinceMs: deps.pairingHeldSinceMs,
     maxSessions: deps.maxSessions ?? DEFAULT_MAX_SESSIONS,
     salt: randomBytes(32).toString("hex"),
     mintSessionId: deps.mintSessionId ?? defaultSessionId,

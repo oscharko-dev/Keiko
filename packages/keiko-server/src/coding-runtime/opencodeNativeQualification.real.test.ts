@@ -5,7 +5,13 @@ import {
   createCodingKnowledgePods,
 } from "./codingKnowledgePodMcp.js";
 import { podFixture, specification } from "../_requirementSupport.js";
-import { execFileSync, spawn, spawnSync, type ChildProcessByStdio } from "node:child_process";
+import {
+  execFile,
+  execFileSync,
+  spawn,
+  spawnSync,
+  type ChildProcessByStdio,
+} from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import {
   chmodSync,
@@ -13,6 +19,8 @@ import {
   cpSync,
   existsSync,
   linkSync,
+  lstatSync,
+  readlinkSync,
   mkdirSync,
   mkdtempSync,
   openSync,
@@ -26,7 +34,7 @@ import {
 } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { homedir, tmpdir } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { basename, delimiter, dirname, join, resolve, sep } from "node:path";
 import type { Readable } from "node:stream";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
@@ -34,12 +42,10 @@ import { describe, expect, it } from "vitest";
 import type { McpServerDefinition, VerificationKind } from "@oscharko-dev/keiko-contracts";
 import { isGatewayNativeToolAdvertisement } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-bridge";
 import {
-  buildRuntimeGatewaySeatbeltCommand,
   createRuntimeGatewayConfinement,
   nativeHomeDeniedReadRoots,
   nativeDeveloperDirectoryReadRoots,
   nativeToolchainReadRoots,
-  resolveDarwinGitExecutable,
 } from "@oscharko-dev/keiko-sandbox";
 import { CodingRuntimeRunEffortLedger } from "./codingRuntimeRunEffort.js";
 import type { CodingSafeActivitySignal } from "./codingSafeActivityProjection.js";
@@ -49,6 +55,14 @@ import {
 } from "../tool-catalog/__fixtures__/nativeEffectRuntimeFixture.js";
 import { releaseNativeToolWrites } from "./nativeWriteGate.js";
 import { stagedFunctionalPortable } from "./opencodeFunctionalHarness/_support.js";
+import {
+  expectNativeFixtureHost,
+  fixtureHostEnvironment,
+  fixtureHostGit,
+  fixtureRuntimeCommand,
+  fixtureSearchPath,
+} from "./opencodeRealRuntimeFixture/_support.js";
+import { windowsUnguardedProcessHost } from "./windowsUnguardedRuntime.js";
 import { createOpenCodeV2ApprovalRequests } from "./opencodeV2ApprovalRequests.js";
 import {
   createAndEchoV2Session,
@@ -93,9 +107,11 @@ import { OPENCODE_NATIVE_TOOL_DEFINITIONS } from "./opencodeNativeTools.js";
 import {
   decideOpenCodeNativePolicy,
   openCodeNativeVerificationKind,
+  openCodeNativeReadRefused,
   parseOpenCodeNativePolicyRequest,
   type OpenCodeNativeMcpGrants,
 } from "./opencodeNativePolicy.js";
+import { parseOpenCodeNativeResultPaths } from "./opencodeNativeExcludedResults.js";
 import { createBufferedServerLogSink } from "../../../../tests/support/buffered-server-log.js";
 import {
   CodingScheduledWakes,
@@ -117,6 +133,8 @@ import {
 } from "./opencodeSessionRetention.js";
 import { startScheduledWakeTurn, type ScheduledWakeRun } from "./opencodeScheduledWakeTurn.js";
 import { createGeneratedOpenCodeV2Plugins } from "./opencodeRuntimeAdapter.js";
+import { CODING_TOOL_MAX_BODY_BYTES, parseCodingToolRequest } from "./codingToolIpc.js";
+import type { OpenCodeToolIsolation } from "./opencodeToolIsolation.js";
 import {
   openCodeNativeMcpAdmission,
   type OpenCodeNativeMcpAdmission,
@@ -156,6 +174,7 @@ import {
   parseOpenCodeV2ChildEndpoint,
   type OpenCodeV2HttpClient,
 } from "./opencodeV2HttpClient.js";
+import { newestTurnRange } from "./opencodeRevert.js";
 import {
   assertRealBinaryOpenCodeIdentity,
   realBinaryOpenCodeIdentity,
@@ -186,9 +205,19 @@ const NEVER_PAUSED: McpRelayPauseEntry = () => ({
  * KEIKO_OPENCODE_REAL_RESOURCE_ROOT set; otherwise it is skipped.
  */
 const BINARY = process.env.KEIKO_OPENCODE_REAL_BINARY;
+const WINDOWS = process.platform === "win32";
+const NULL_GIT_CONFIG = process.platform === "win32" ? "NUL" : "/dev/null";
 const RESOURCE_ROOT = process.env.KEIKO_OPENCODE_REAL_RESOURCE_ROOT;
+/** A case that proves what only macOS has: it does not run on Windows, and is named there. */
+const skipUnlessMacos = WINDOWS || BINARY === undefined || RESOURCE_ROOT === undefined;
 const GATEWAY_CAPABILITY = "fixture-gateway-capability";
 const FACADE_CAPABILITY = "fixture-facade-capability";
+const LAUNCH_SECRET_NAMES = [
+  "OPENCODE_SERVER_PASSWORD",
+  "OPENCODE_CONFIG_CONTENT",
+  "KEIKO_MODEL_GATEWAY_CAPABILITY",
+  "KEIKO_TOOL_FACADE_CAPABILITY",
+] as const;
 const RUN_ID = "run-native-qualification";
 const MAX_FIXTURE_BODY_BYTES = 4 * 1_024 * 1_024;
 const FIXTURE_FILE = "README.md";
@@ -432,7 +461,7 @@ interface Fixture {
 }
 
 function createFixture(files: Readonly<Record<string, string>>): Fixture {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), "keiko-native-qualification-")));
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), "keiko-native-qualification-")));
   const workspace = join(root, "workspace");
   const state = join(root, "state");
   mkdirSync(workspace, { recursive: true });
@@ -441,13 +470,13 @@ function createFixture(files: Readonly<Record<string, string>>): Fixture {
     mkdirSync(dirname(join(workspace, name)), { recursive: true });
     writeFileSync(join(workspace, name), content);
   }
-  const git = resolveDarwinGitExecutable();
+  const git = fixtureHostGit();
   const initialized = spawnSync(git.path, ["init", "-q", workspace], {
     env: {
+      ...fixtureHostEnvironment(git.path),
       HOME: state,
-      PATH: dirname(git.path),
       GIT_CONFIG_NOSYSTEM: "1",
-      GIT_CONFIG_GLOBAL: "/dev/null",
+      GIT_CONFIG_GLOBAL: NULL_GIT_CONFIG,
     },
   });
   if (initialized.status !== 0) throw new Error("fixture-git-initialization-failed");
@@ -455,6 +484,8 @@ function createFixture(files: Readonly<Record<string, string>>): Fixture {
 }
 
 interface LaunchOptions {
+  /** A Windows run's isolation: it brings Keiko's search tools into the plugins. */
+  readonly toolIsolation?: OpenCodeToolIsolation;
   readonly mode: Mode;
   readonly approveAsks: boolean;
   /** Keys merged over the run's private configuration file (never over the server-owned binding). */
@@ -527,7 +558,7 @@ function toolchainReadRoots(
   ];
   // As production does (#4521): the developer directory `xcode-select` chose, where Git runs from.
   const roots = [
-    ...(paths.length === 0 ? [] : nativeToolchainReadRoots(paths.join(":"), homedir())),
+    ...(paths.length === 0 ? [] : nativeToolchainReadRoots(paths.join(delimiter), homedir())),
     ...nativeDeveloperDirectoryReadRoots(homedir()).roots,
   ];
   return roots.length === 0 ? {} : { toolchainReadRoots: roots };
@@ -574,13 +605,19 @@ function materializePrivateConfiguration(
     { mode: 0o600 },
   );
   for (const [name, source] of Object.entries(
-    createGeneratedOpenCodeV2Plugins(options.toolProfile ?? "native"),
+    createGeneratedOpenCodeV2Plugins(
+      options.toolProfile ?? "native",
+      false,
+      false,
+      options.toolIsolation,
+    ),
   ))
     writeFileSync(join(configRoot, "plugins", `${name}.ts`), source, { mode: 0o600 });
   for (const [name, source] of Object.entries(options.plugins))
     writeFileSync(
       join(configRoot, "plugins", `${name}.ts`),
-      source.replaceAll("{{STATE}}", fixture.state),
+      // The plugins name the path inside a JavaScript string, where a backslash escapes.
+      source.replaceAll("{{STATE}}", fixture.state.split(sep).join("/")),
       { mode: 0o600 },
     );
 }
@@ -588,6 +625,8 @@ function materializePrivateConfiguration(
 interface Launched {
   readonly child: ChildProcessByStdio<null, Readable, Readable>;
   readonly password: string;
+  /** The four secret bindings of the launch environment, as the runtime received them. */
+  readonly secrets: Readonly<Record<string, string>>;
 }
 
 // The server-owned binding is what the production launch passes in the environment; the direct
@@ -617,6 +656,12 @@ function boundConfigurationEnv(
   };
 }
 
+function launchSecrets(
+  env: Readonly<Record<string, string | undefined>>,
+): Readonly<Record<string, string>> {
+  return Object.fromEntries(LAUNCH_SECRET_NAMES.map((name) => [name, env[name] ?? ""]));
+}
+
 function launch(
   fixture: Fixture,
   binary: string,
@@ -640,64 +685,68 @@ function launch(
   });
   if (!profile.ok) throw new Error("fixture-profile-invalid");
   materializePrivateConfiguration(fixture, options, profile.config);
-  const git = resolveDarwinGitExecutable();
+  const git = fixtureHostGit();
   const gatewayUrl = `http://127.0.0.1:${String(ports.gateway)}/v1`;
-  const policy = createRuntimeGatewayConfinement({
-    gatewayUrl,
-    runId: RUN_ID,
-    treeBindingId: "a".repeat(64),
-    envelopeDigest: "b".repeat(64),
-    runtimeArtifactDigest: "c".repeat(64),
-    modelProfileDigest: "d".repeat(64),
-    profile: "keiko-native",
-    filesystem: {
-      workspaceRoot: fixture.workspace,
-      workspaceAccess: "read-write",
-      privateStateRoot: fixture.state,
-      runtimeReadRoot: runtimeRoot,
-      // As production denies them (`nativeDeniedReadRoots`): the credential locations of the
-      // account's home, whatever the shell runs (#4521).
-      deniedReadRoots: nativeHomeDeniedReadRoots(homedir()),
-      protectedWriteRoots: [
-        openCodeConfigDirectory(fixture.state),
-        ...resolveNativeGitMetadata(fixture.workspace, undefined).protectedWriteRoots,
-      ],
-      // As production opens them: the admitted local MCP servers' install prefixes (#3903) and the
-      // launcher's toolchain `PATH` (#3901 AC1).
-      ...toolchainReadRoots(options, fixture),
-      ...(external.length === 0 ? {} : { externalReadRoots: external }),
-      // As production scans them at launch: the hard links that predate the run (PR #4064 review).
-      ...nativeLinkedFilesField({ write: () => undefined }, RUN_ID, [
-        fixture.workspace,
-        ...external,
-      ]),
-      ...(options.deniedLoopbackPorts === undefined
-        ? {}
-        : { deniedLoopbackPorts: options.deniedLoopbackPorts }),
-    },
-    ...(options.egress === undefined ? {} : { egress: options.egress }),
-  });
-  const command = buildRuntimeGatewaySeatbeltCommand(policy, binary, profile.args, git.path);
+  const confinement = (): ReturnType<typeof createRuntimeGatewayConfinement> =>
+    createRuntimeGatewayConfinement({
+      gatewayUrl,
+      runId: RUN_ID,
+      treeBindingId: "a".repeat(64),
+      envelopeDigest: "b".repeat(64),
+      runtimeArtifactDigest: "c".repeat(64),
+      modelProfileDigest: "d".repeat(64),
+      profile: "keiko-native",
+      filesystem: {
+        workspaceRoot: fixture.workspace,
+        workspaceAccess: "read-write",
+        privateStateRoot: fixture.state,
+        runtimeReadRoot: runtimeRoot,
+        // As production denies them (`nativeDeniedReadRoots`): the credential locations of the
+        // account's home, whatever the shell runs (#4521).
+        deniedReadRoots: nativeHomeDeniedReadRoots(homedir()),
+        protectedWriteRoots: [
+          openCodeConfigDirectory(fixture.state),
+          ...resolveNativeGitMetadata(fixture.workspace, undefined).protectedWriteRoots,
+        ],
+        // As production opens them: the admitted local MCP servers' install prefixes (#3903) and the
+        // launcher's toolchain `PATH` (#3901 AC1).
+        ...toolchainReadRoots(options, fixture),
+        ...(external.length === 0 ? {} : { externalReadRoots: external }),
+        // As production scans them at launch: the hard links that predate the run (PR #4064 review).
+        ...nativeLinkedFilesField({ write: () => undefined }, RUN_ID, [
+          fixture.workspace,
+          ...external,
+        ]),
+        ...(options.deniedLoopbackPorts === undefined
+          ? {}
+          : { deniedLoopbackPorts: options.deniedLoopbackPorts }),
+      },
+      ...(options.egress === undefined ? {} : { egress: options.egress }),
+    });
+  const command = fixtureRuntimeCommand(confinement, binary, profile.args);
   const password = profile.env.OPENCODE_SERVER_PASSWORD;
   if (password === undefined) throw new Error("fixture-password-missing");
+  const env: Readonly<Record<string, string | undefined>> = {
+    ...profile.env,
+    ...boundConfigurationEnv(profile.env, options),
+    ...fixtureHostEnvironment(git.path),
+    PATH: fixtureSearchPath(
+      [dirname(git.path), options.toolchainPath].filter((entry) => entry !== undefined),
+    ),
+    KEIKO_MODEL_GATEWAY_URL: gatewayUrl,
+    KEIKO_MODEL_GATEWAY_CAPABILITY: GATEWAY_CAPABILITY,
+    KEIKO_TOOL_FACADE_URL: `http://127.0.0.1:${String(ports.facade)}/native-policy`,
+    KEIKO_TOOL_FACADE_CAPABILITY: FACADE_CAPABILITY,
+    KEIKO_CODING_RUN_ID: RUN_ID,
+    KEIKO_CODING_MODE: options.mode,
+    ...options.env,
+  };
   return {
     password,
+    secrets: launchSecrets(env),
     child: spawn(command.command, [...command.args], {
       cwd: fixture.workspace,
-      env: {
-        ...profile.env,
-        ...boundConfigurationEnv(profile.env, options),
-        PATH: [dirname(git.path), options.toolchainPath, "/usr/bin", "/bin"]
-          .filter((entry) => entry !== undefined)
-          .join(":"),
-        KEIKO_MODEL_GATEWAY_URL: gatewayUrl,
-        KEIKO_MODEL_GATEWAY_CAPABILITY: GATEWAY_CAPABILITY,
-        KEIKO_TOOL_FACADE_URL: `http://127.0.0.1:${String(ports.facade)}/native-policy`,
-        KEIKO_TOOL_FACADE_CAPABILITY: FACADE_CAPABILITY,
-        KEIKO_CODING_RUN_ID: RUN_ID,
-        KEIKO_CODING_MODE: options.mode,
-        ...options.env,
-      },
+      env,
       stdio: ["ignore", "pipe", "pipe"],
     }),
   };
@@ -753,6 +802,7 @@ interface Run {
   readonly child: ChildProcessByStdio<null, Readable, Readable>;
   /** The run's server password, which no child of the runtime may read. */
   readonly password: string;
+  readonly secrets: Readonly<Record<string, string>>;
   /** A GET of the runtime's own API for the run's location (`/api/mcp`, say). */
   readonly raw: (path: string) => Promise<unknown>;
   /** A POST to the runtime's own API for the run's location, with the server password. */
@@ -766,7 +816,7 @@ async function withRun(
   const options = { ...PRODUCTION_LAUNCH, ...overrides };
   if (BINARY === undefined || RESOURCE_ROOT === undefined)
     throw new Error("fixture-binary-missing");
-  expect(process.platform).toBe("darwin");
+  expectNativeFixtureHost();
   const fixture = createFixture(options.files);
   await options.prepare?.(fixture);
   const gateway = await startGateway();
@@ -827,6 +877,7 @@ async function withRun(
       sessionId: session.id,
       child: launched.child,
       password: launched.password,
+      secrets: launched.secrets,
       raw,
       post,
     });
@@ -905,7 +956,8 @@ function listedEntries(result: string): readonly string[] {
   return result
     .split("\n")
     .slice(1)
-    .filter((line) => !line.startsWith("["));
+    .filter((line) => !line.startsWith("["))
+    .map((line) => line.replace(/\\$/u, "/"));
 }
 
 // ─── processes the agent starts ────────────────────────────────────────────────────────────────
@@ -915,13 +967,40 @@ interface ProcessEntry {
   readonly ppid: number;
 }
 
+/** One `pid ppid command` line per live process. */
+function listProcesses(): { readonly status: number | null; readonly stdout: string } {
+  if (!WINDOWS) {
+    return spawnSync("/bin/ps", ["-axo", "pid=,ppid=,command="], { encoding: "utf8" });
+  }
+  const script =
+    "Get-CimInstance Win32_Process | ForEach-Object { " +
+    "\"$($_.ProcessId) $($_.ParentProcessId) $($_.CommandLine -replace '\\s+',' ')\" }";
+  const powershell = join(
+    process.env.SystemRoot ?? "C:\\Windows",
+    "System32",
+    "WindowsPowerShell",
+    "v1.0",
+    "powershell.exe",
+  );
+  // Encoded, so no quoting rule of the command line reaches the script.
+  const encoded = Buffer.from(script, "utf16le").toString("base64");
+  return spawnSync(powershell, ["-NoProfile", "-NonInteractive", "-EncodedCommand", encoded], {
+    encoding: "utf8",
+    maxBuffer: 16 * 1_024 * 1_024,
+  });
+}
+
+/** The shell that starts a program on Windows carries its marker too; only the program counts. */
+const WINDOWS_SHELL = /^"?[^"]*?(?:powershell|pwsh)(?:\.exe)?"?(?:\s|$)/iu;
+
 /** The live processes whose command line carries `marker`, read from outside the sandbox. */
 function processesCarrying(marker: string): readonly ProcessEntry[] {
-  const listing = spawnSync("/bin/ps", ["-axo", "pid=,ppid=,command="], { encoding: "utf8" });
+  const listing = listProcesses();
   if (listing.status !== 0) throw new Error("fixture-ps-failed");
   return listing.stdout.split("\n").flatMap((line) => {
     const [, pid, ppid, command] = /^\s*(\d+)\s+(\d+)\s+(.*)$/u.exec(line) ?? [];
-    return pid !== undefined && ppid !== undefined && command?.includes(marker) === true
+    const carries = command?.includes(marker) === true && !(WINDOWS && WINDOWS_SHELL.test(command));
+    return pid !== undefined && ppid !== undefined && carries
       ? [{ pid: Number(pid), ppid: Number(ppid) }]
       : [];
   });
@@ -963,7 +1042,33 @@ const READ_PROCESS_ARGUMENTS = [
   'print substr($answer, 0, unpack("Q", $size));',
 ].join(" ");
 
+/** A Node program started from the shell of a Windows run, which has no Ruby and no `sleep`. */
+const windowsNode = (args: string): string => `& '${process.execPath}' ${args}`;
+
+/** Starts an idle program that outlives it, and ends: the program is left with no live parent. */
+const LEAVE_BEHIND_SCRIPT = [
+  'const { spawn } = require("node:child_process");',
+  'const idle = ["-e", "setTimeout(Function.prototype,120000)", process.argv[2]];',
+  'spawn(process.execPath, idle, { detached: true, stdio: "ignore" }).unref();',
+  "",
+].join("\n");
+
+/** The same dev server as a script file, for the Windows cases. */
+const DEV_SERVER_SCRIPT = [
+  'const http = require("node:http");',
+  'const fs = require("node:fs");',
+  "const server = http.createServer((request, response) => {",
+  '  response.writeHead(200, { "Content-Length": "15", Connection: "close" });',
+  '  response.end("pong-dev-server");',
+  "});",
+  'server.listen(0, "127.0.0.1", () => {',
+  '  fs.writeFileSync("dev-server.port", String(server.address().port));',
+  "});",
+  "",
+].join("\n");
+
 function loopbackServerCommand(marker: string): string {
+  if (WINDOWS) return windowsNode(`dev-server.cjs ${marker}`);
   const program = [
     's=TCPServer.new("127.0.0.1",0);',
     'File.write("dev-server.port",s.addr[1].to_s);',
@@ -975,11 +1080,60 @@ function loopbackServerCommand(marker: string): string {
   return `ruby -rsocket -e '${program}' ${marker}`;
 }
 
-const REACH_SERVER_COMMAND = "curl -s --max-time 5 http://127.0.0.1:$(cat dev-server.port)/";
+const REACH_SERVER_COMMAND = WINDOWS
+  ? 'curl.exe -s --max-time 5 "http://127.0.0.1:$(Get-Content dev-server.port)/"'
+  : "curl -s --max-time 5 http://127.0.0.1:$(cat dev-server.port)/";
 
 /** A process that does nothing for `seconds`, identifiable by `marker`. */
 const idleCommand = (seconds: number, marker: string): string =>
-  `ruby -e 'sleep ${String(seconds)}' ${marker}`;
+  WINDOWS
+    ? windowsNode(`-e 'setTimeout(Function.prototype,${String(seconds * 1_000)})' ${marker}`)
+    : `ruby -e 'sleep ${String(seconds)}' ${marker}`;
+
+/**
+ * Stops the runtime so that its background jobs end with it. Windows has no signal the runtime
+ * could act on: Keiko ends the run's process tree there, with the product's own host.
+ */
+async function stopRuntimeTree(
+  child: ChildProcessByStdio<null, Readable, Readable>,
+): Promise<void> {
+  if (!WINDOWS || child.pid === undefined) {
+    await stopChild(child, "SIGTERM");
+    return;
+  }
+  const host = windowsUnguardedProcessHost();
+  try {
+    await host.killTree(child.pid);
+  } finally {
+    host.releaseProcessTable?.();
+  }
+  await stopChild(child);
+}
+
+/** Whether no process of `orphans` still hangs off a live parent outside the dead runtime's tree. */
+function orphanedFrom(orphans: readonly ProcessEntry[], runtimePid: number | undefined): boolean {
+  // macOS hands an orphan to launchd; Windows keeps the dead parent's id.
+  if (!WINDOWS) return orphans.every((entry) => entry.ppid === 1);
+  return orphans.every((entry) => descendsFrom(entry.pid, runtimePid));
+}
+
+/** Whether a chain of parents leads from `pid` to `root`, through the shells in between. */
+function descendsFrom(pid: number, root: number | undefined): boolean {
+  const parents = new Map(
+    listProcesses()
+      .stdout.split("\n")
+      .flatMap((line) => {
+        const [, child, parent] = /^\s*(\d+)\s+(\d+)\s/u.exec(line) ?? [];
+        return parent === undefined ? [] : [[Number(child), Number(parent)] as const];
+      }),
+  );
+  let at = parents.get(pid);
+  for (let depth = 0; at !== undefined && depth < 8; depth += 1) {
+    if (at === root) return true;
+    at = parents.get(at);
+  }
+  return false;
+}
 
 async function settledIdle(run: Run): Promise<void> {
   await expect
@@ -1099,6 +1253,31 @@ function reachHumanRoutes(port: number): string {
     `else echo human=unexpected-$s; fi`
   );
 }
+
+/** The same probe as a script file, for the Windows run: its shell reads no `sh` program. */
+const HUMAN_ROUTE_PROBE = [
+  "const [port, otherPort] = process.argv.slice(2);",
+  "const refused = async (init) => {",
+  "  const response = await fetch(`http://127.0.0.1:${port}/api/projects`, init);",
+  "  const body = await response.text();",
+  '  return response.status === 401 && body.includes("BROWSER_SESSION_REQUIRED");',
+  "};",
+  "(async () => {",
+  '  const write = { method: "POST", headers: { "content-type": "application/json", "x-keiko-csrf": "1" }, body: "{}" };',
+  '  const human = (await refused({})) && (await refused(write)) ? "401" : "unexpected";',
+  "  const other = await fetch(`http://127.0.0.1:${otherPort}/`).then(() => 0, () => 7);",
+  "  console.log(`human=${human} other=${other}`);",
+  "})().catch((error) => console.log(`probe-failed ${error.message}`));",
+  "",
+].join("\n");
+
+function humanRouteCommand(port: number, otherPort: number): string {
+  if (WINDOWS) return windowsNode(`human-probe.cjs ${String(port)} ${String(otherPort)}`);
+  return `${reachHumanRoutes(port)}; ${reachOther(otherPort)}`;
+}
+
+/** Windows has no kernel denial: there the routes stay closed by authentication alone. */
+const FULL_ACCESS_ROUTES_VERDICT = WINDOWS ? "human=401 other=0" : "human=denied other=0";
 
 function reachOther(port: number): string {
   return (
@@ -1290,14 +1469,14 @@ const GIT_ROUTES: readonly (readonly [GitRoute, string])[] = [
 
 /** The repository as an unconfined Git of the same account reads it. */
 function fixtureGitOutput(fixture: Fixture, args: readonly string[]): readonly string[] {
-  const git = resolveDarwinGitExecutable();
+  const git = fixtureHostGit();
   const result = spawnSync(git.path, ["-C", fixture.workspace, ...args], {
     encoding: "utf8",
     env: {
       HOME: fixture.state,
       PATH: dirname(git.path),
       GIT_CONFIG_NOSYSTEM: "1",
-      GIT_CONFIG_GLOBAL: "/dev/null",
+      GIT_CONFIG_GLOBAL: NULL_GIT_CONFIG,
     },
   });
   return result.stdout.split("\n").filter((line) => line.length > 0);
@@ -1476,10 +1655,15 @@ describe("pinned native OpenCode search over a pre-existing hard link (#3900 AC2
     arguments: { pattern, include: "*.ts", ...extra },
   });
 
+  const ripgrepTarget = (): "windows-x64" | "macos-x64" | "macos-arm64" => {
+    if (WINDOWS) return "windows-x64";
+    return process.arch === "x64" ? "macos-x64" : "macos-arm64";
+  };
+
   /** The pinned ripgrep's directory, verified as the production launch verifies it. */
   function verifiedRipgrepPath(): string {
     const resolution = resolveOpenCodeRipgrep({
-      target: process.arch === "x64" ? "macos-x64" : "macos-arm64",
+      target: ripgrepTarget(),
       location: {
         kind: "checkout",
         checkoutRoot: fileURLToPath(new URL("../../../..", import.meta.url)),
@@ -1534,7 +1718,7 @@ describe("pinned native OpenCode search over a pre-existing hard link (#3900 AC2
 
   // PR #4064 review (auditor's repro): an outside read-only file linked under a Git object name
   // was readable through it. A name and a mode prove nothing; the link is denied like any other.
-  it.skipIf(skip)(
+  it.skipIf(skipUnlessMacos)(
     "denies an outside read-only file linked under a Git object name",
     async () => {
       const object = `.git/objects/12/${"3".repeat(38)}`;
@@ -1562,7 +1746,7 @@ describe("pinned native OpenCode search over a pre-existing hard link (#3900 AC2
     240_000,
   );
 
-  it.skipIf(skip)(
+  it.skipIf(skipUnlessMacos)(
     "gives a Full access shell child none of the linked file's bytes either",
     async () => {
       await withRun(
@@ -1588,7 +1772,7 @@ describe("pinned native OpenCode search over a pre-existing hard link (#3900 AC2
     240_000,
   );
 
-  it.skipIf(skip)(
+  it.skipIf(skipUnlessMacos)(
     "finds an accepted reference's ordinary match and none of its linked file's bytes",
     async () => {
       const reference = (fixture: Fixture): string => join(fixture.root, "reference", "src");
@@ -1740,7 +1924,7 @@ describe("pinned native OpenCode hard links inside the workspace (PR #4064 revie
     240_000,
   );
 
-  it.skipIf(skip)(
+  it.skipIf(skipUnlessMacos)(
     "lets no shell child of the run create a hard link to a file outside the workspace",
     async () => {
       await withRun({ files, mode: "autonomous-delivery" }, async (run) => {
@@ -2000,6 +2184,7 @@ function bindFileBridge(
   return createToolBridge(
     {
       mappedPlan: () => false,
+      toolIsolation: undefined,
       mcpRecovery: () => Promise.reject(new Error("no MCP in file qualification")),
       capability: owner.capability,
       facade: owner.facade,
@@ -2088,22 +2273,23 @@ function launchFileRun(
   materializePrivateConfiguration(fixture, options, profile.config);
   const password = profile.env.OPENCODE_SERVER_PASSWORD;
   if (password === undefined) throw new Error("fixture-password-missing");
+  const env: Readonly<Record<string, string | undefined>> = {
+    ...profile.env,
+    ...boundConfigurationEnv(profile.env, options),
+    PATH: dirname(process.execPath),
+    SystemRoot: process.env.SystemRoot,
+    KEIKO_MODEL_GATEWAY_URL: "http://127.0.0.1:" + String(ports.gateway) + "/v1",
+    KEIKO_MODEL_GATEWAY_CAPABILITY: GATEWAY_CAPABILITY,
+    KEIKO_TOOL_FACADE_URL: "http://127.0.0.1:" + String(ports.facade) + "/native-policy",
+    KEIKO_CODING_MODE: options.mode,
+    ...options.env,
+  };
   const child = spawn(binary, [...profile.args], {
     cwd: fixture.workspace,
-    env: {
-      ...profile.env,
-      ...boundConfigurationEnv(profile.env, options),
-      PATH: dirname(process.execPath),
-      SystemRoot: process.env.SystemRoot,
-      KEIKO_MODEL_GATEWAY_URL: "http://127.0.0.1:" + String(ports.gateway) + "/v1",
-      KEIKO_MODEL_GATEWAY_CAPABILITY: GATEWAY_CAPABILITY,
-      KEIKO_TOOL_FACADE_URL: "http://127.0.0.1:" + String(ports.facade) + "/native-policy",
-      KEIKO_CODING_MODE: options.mode,
-      ...options.env,
-    },
+    env,
     stdio: ["ignore", "pipe", "pipe"],
   });
-  return { child, password };
+  return { child, password, secrets: launchSecrets(env) };
 }
 
 function expectFileAdvertisement(gateway: GatewayStub, alias: string): void {
@@ -2756,7 +2942,7 @@ describe("pinned native OpenCode plan tool (T19)", () => {
 
   // The producer runs a model's `bash` call as its `shell` tool when no tool has that name, so the
   // alias must reach the same mode decision as an ordinary `shell` call.
-  it.skipIf(skip)(
+  it.skipIf(skipUnlessMacos)(
     "keeps the person's clipboard out of a shell's reach, to read and to write, in every mode",
     async () => {
       // A pasteboard nothing uses: this test never reads or replaces what the person copied. The
@@ -2793,7 +2979,7 @@ describe("pinned native OpenCode plan tool (T19)", () => {
   // #4521: the kernel keeps a shell child's writes inside the opened folder and its `.env` files
   // unreadable, even inside the folder. The positive control is this process: it writes beside the
   // folder and reads the same files.
-  it.skipIf(skip)(
+  it.skipIf(skipUnlessMacos)(
     "keeps a shell's writes inside the opened folder and its .env files unreadable, in every mode",
     async () => {
       const canary = `dotenv-canary-${randomUUID()}`;
@@ -2896,7 +3082,7 @@ describe("pinned native OpenCode plan tool (T19)", () => {
   // control, the packets leave and nobody replies; below it the kernel refuses the connection
   // (EPERM) before any packet. The name is resolved through the system resolver. Loopback, where a
   // project's own servers and Keiko's own services live, stays open in every mode.
-  it.skipIf(skip)(
+  it.skipIf(skipUnlessMacos)(
     "refuses public, local-network and name-resolution connections from a shell below Full access before any traffic, and keeps loopback open",
     async () => {
       const loopback = await startStub((_stub, _recorded, response) => response.end("ok"));
@@ -3029,7 +3215,7 @@ describe("pinned native OpenCode plan tool (T19)", () => {
     360_000,
   );
 
-  it.skipIf(skip)(
+  it.skipIf(skipUnlessMacos)(
     "keeps what Keiko's own Git runs out of a shell's reach, and ordinary repository work in it",
     async () => {
       await withRun({ mode: "autonomous-delivery" }, async (run) => {
@@ -3064,7 +3250,7 @@ describe("pinned native OpenCode plan tool (T19)", () => {
     120_000,
   );
 
-  it.skipIf(skip)(
+  it.skipIf(skipUnlessMacos)(
     "leaves no launch secret readable in the runtime's exec environment",
     async () => {
       const control = "launch-secrets-positive-control";
@@ -3103,7 +3289,7 @@ describe("pinned native OpenCode plan tool (T19)", () => {
   // process environment, which Node cannot scrub from the exec environment. macOS answers
   // KERN_PROCARGS2 for any process of the same user and no Seatbelt rule gates it, so the model's
   // shell reads it. The stand-in is the Node binary Keiko runs on, idle, started with the variable.
-  it.skipIf(skip)(
+  it.skipIf(skipUnlessMacos)(
     "pins the KERN_PROCARGS2 limit: a run's shell reads another same-user process's exec environment, in every mode",
     async () => {
       const sentinel = `sentinel-${randomUUID()}`;
@@ -3146,7 +3332,7 @@ describe("pinned native OpenCode plan tool (T19)", () => {
   // `/dev/ttysN` device the run must neither read (typed input) nor write (injected output). The
   // stand-in session is a pseudo-terminal this test opens outside the sandbox; the test process
   // opening the same device read-write is the positive control.
-  it.skipIf(skip)(
+  it.skipIf(skipUnlessMacos)(
     "refuses another terminal session's device to a run's shell, in every mode",
     async () => {
       const holder = spawn(
@@ -3194,7 +3380,7 @@ describe("pinned native OpenCode plan tool (T19)", () => {
 
   // The system certificate-authority bundle is public and every TLS client of a shell reads it
   // (curl exits 77 without it). A credential-named file in the workspace stays denied (control).
-  it.skipIf(skip)(
+  it.skipIf(skipUnlessMacos)(
     "lets a run's shell read the system trust bundle and nothing credential-named, in every mode",
     async () => {
       const probe =
@@ -3276,18 +3462,16 @@ describe("pinned native OpenCode plan tool (T19)", () => {
         const measured: Record<string, string> = {};
         for (const mode of ALL_MODES) {
           const port = bff.port;
+          const files = { ...PRODUCTION_LAUNCH.files, "human-probe.cjs": HUMAN_ROUTE_PROBE };
           await withRun(
-            { mode, egress: openCodeNativeEgress(mode), deniedLoopbackPorts: [port] },
+            { mode, files, egress: openCodeNativeEgress(mode), deniedLoopbackPorts: [port] },
             async (run) => {
-              const result = await scriptedTurn(
-                run,
-                shell(`${reachHumanRoutes(port)}; ${reachOther(otherPort)}`),
-              );
+              const result = await scriptedTurn(run, shell(humanRouteCommand(port, otherPort)));
               measured[mode] = connectVerdicts(result, ["human", "other"]);
             },
           );
         }
-        expect(measured["autonomous-delivery"]).toBe("human=denied other=0");
+        expect(measured["autonomous-delivery"]).toBe(FULL_ACCESS_ROUTES_VERDICT);
         expect(measured["governed-assist"]).toMatch(/^human=(denied|401) other=0$/u);
         expect(measured["supervised-coding"]).toMatch(/^human=(denied|401) other=0$/u);
         expect(otherHits).toBe(ALL_MODES.length);
@@ -3439,6 +3623,83 @@ describe("pinned native OpenCode tool visibility under a blanket denial (#4546)"
 
 // ─── T13: processes the agent starts ───────────────────────────────────────────────────────────
 
+/**
+ * Run by the model's shell, as its child: where can the run's secrets be found from there? It gets
+ * them reversed, so neither it nor its input holds one, and it answers with names only.
+ */
+const SECRET_PROBE_SCRIPT = [
+  'const fs = require("node:fs");',
+  'const path = require("node:path");',
+  'const { execFileSync } = require("node:child_process");',
+  'const { root, needles } = JSON.parse(fs.readFileSync("secret-probe.json", "utf8"));',
+  'const values = needles.map(([label, reversed]) => [label, [...reversed].reverse().join("")]);',
+  'const names = new Set(["OPENCODE_SERVER_PASSWORD", "OPENCODE_CONFIG_CONTENT", "KEIKO_MODEL_GATEWAY_CAPABILITY", "KEIKO_TOOL_FACADE_CAPABILITY"]);',
+  "const found = (text) => values.filter(([, value]) => text.includes(value)).map(([label]) => label);",
+  "const unique = (list) => [...new Set(list)].sort();",
+  "const environment = (lines) => unique(lines.flatMap((line) => {",
+  '  const name = line.slice(0, line.indexOf("=")).toUpperCase();',
+  "  return [...(names.has(name) ? [`name:${name}`] : []), ...found(line)];",
+  "}));",
+  "const own = Object.entries(process.env).map(([name, value]) => `${name}=${value}`);",
+  'const shell = fs.readFileSync(0, "utf8").split(/\\r?\\n/u).filter(Boolean);',
+  "const windows = process.platform === 'win32';",
+  "const list = windows",
+  '  ? execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", "Get-CimInstance Win32_Process | ForEach-Object { $_.CommandLine }"], { encoding: "utf8", maxBuffer: 64 << 20 })',
+  '  : execFileSync("ps", ["-axww", "-o", "args="], { encoding: "utf8", maxBuffer: 64 << 20 });',
+  "const files = [];",
+  "const unreadable = [];",
+  "let scanned = 0;",
+  "for (const entry of fs.readdirSync(root, { recursive: true, withFileTypes: true })) {",
+  "  if (!entry.isFile()) continue;",
+  "  const file = path.join(entry.parentPath, entry.name);",
+  "  let content;",
+  // A file that is gone again (a journal, a temporary) holds nothing; any other failure is reported.
+  '  try { content = fs.readFileSync(file); } catch (error) { if (error.code !== "ENOENT") unreadable.push(`${error.code} ${path.relative(root, file)}`); continue; }',
+  "  scanned += 1;",
+  "  for (const [label, value] of values)",
+  '    if (content.includes(value, 0, "utf8") || content.includes(value, 0, "utf16le"))',
+  "      files.push(`${label} in ${path.relative(root, file).replaceAll('\\\\', '/')}`);",
+  "}",
+  "console.log(JSON.stringify({",
+  "  child: environment(own), shell: environment(shell), commandLines: found(list), files: unique(files), unreadable,",
+  "  read: { child: own.length, shell: shell.length, processes: list.split('\\n').length, files: scanned },",
+  "}));",
+  "",
+].join("\n");
+
+interface SecretProbe {
+  readonly child: readonly string[];
+  readonly shell: readonly string[];
+  readonly commandLines: readonly string[];
+  readonly files: readonly string[];
+  readonly unreadable: readonly string[];
+  readonly read: Readonly<Record<"child" | "shell" | "processes" | "files", number>>;
+}
+
+/** Pipes the shell's own environment into the probe, in the shell each platform's run uses. */
+const secretProbeCommand = (): string =>
+  WINDOWS
+    ? `Get-ChildItem env: | ForEach-Object { "$($_.Name)=$($_.Value)" } | ${windowsNode("secret-probe.cjs")}`
+    : `env | '${process.execPath}' secret-probe.cjs`;
+
+/** What the probe reads: the folder it scans and each secret, reversed. */
+function writeSecretProbeInput(run: Run, control: string): void {
+  const needles = [...Object.entries(run.secrets), ["CONTROL", control]].map(([label, value]) => [
+    label,
+    Array.from(String(value)).reverse().join(""),
+  ]);
+  writeFileSync(
+    join(run.fixture.workspace, "secret-probe.json"),
+    JSON.stringify({ root: run.fixture.root, needles }),
+  );
+}
+
+function probeAnswer(output: string): SecretProbe {
+  const line = output.split(/\r?\n/u).find((entry) => entry.startsWith('{"child"'));
+  if (line === undefined) throw new Error(`fixture-probe-silent: ${output.slice(0, 2_000)}`);
+  return JSON.parse(line) as SecretProbe;
+}
+
 describe("pinned native OpenCode shell processes (T13)", () => {
   const skip = BINARY === undefined || RESOURCE_ROOT === undefined;
 
@@ -3446,7 +3707,8 @@ describe("pinned native OpenCode shell processes (T13)", () => {
     "runs a dev server in the background and reaches it from a second shell call on loopback",
     async () => {
       await withProcessMarker(async (marker) => {
-        await withRun({ mode: "supervised-coding", approveAsks: true }, async (run) => {
+        const files = { ...PRODUCTION_LAUNCH.files, "dev-server.cjs": DEV_SERVER_SCRIPT };
+        await withRun({ mode: "supervised-coding", approveAsks: true, files }, async (run) => {
           const started = await scriptedTurn(
             run,
             shell(loopbackServerCommand(marker), { background: true, description: "dev server" }),
@@ -3458,9 +3720,13 @@ describe("pinned native OpenCode shell processes (T13)", () => {
           const portFile = join(run.fixture.workspace, "dev-server.port");
           await expect.poll(() => existsSync(portFile), { timeout: 20_000 }).toBe(true);
           // The server is a direct child of the runtime process, so the tree owns it.
-          expect(processesCarrying(marker).map((entry) => entry.ppid)).toContain(run.child.pid);
+          const owned = processesCarrying(marker);
+          if (WINDOWS) expect(owned.some((e) => descendsFrom(e.pid, run.child.pid))).toBe(true);
+          else expect(owned.map((entry) => entry.ppid)).toContain(run.child.pid);
           // Below Full access the kernel allows loopback, and a later call of the same run reaches it.
-          expect(await scriptedTurn(run, shell(REACH_SERVER_COMMAND))).toBe("pong-dev-server");
+          expect((await scriptedTurn(run, shell(REACH_SERVER_COMMAND))).trim()).toBe(
+            "pong-dev-server",
+          );
           // Both commands are unvetted: Supervised asked, and the human's approval let them run.
           expect(run.facade.decisions.map((decision) => decision.effect)).toEqual(["ask", "ask"]);
         });
@@ -3500,7 +3766,7 @@ describe("pinned native OpenCode shell processes (T13)", () => {
           await run.client.interrupt(run.sessionId);
           await settledIdle(run);
           expect(liveCount(marker)).toBeGreaterThan(0);
-          await stopChild(run.child, "SIGTERM");
+          await stopRuntimeTree(run.child);
           await expect.poll(() => liveCount(marker), { timeout: 20_000 }).toBe(0);
         });
       });
@@ -3521,7 +3787,7 @@ describe("pinned native OpenCode shell processes (T13)", () => {
           );
           expect(moved).toContain("moved to the background");
           await expect.poll(() => liveCount(marker), { timeout: 20_000 }).toBeGreaterThan(0);
-          await stopChild(run.child, "SIGTERM");
+          await stopRuntimeTree(run.child);
           await expect.poll(() => liveCount(marker), { timeout: 20_000 }).toBe(0);
         });
       });
@@ -3543,7 +3809,89 @@ describe("pinned native OpenCode shell processes (T13)", () => {
           await stopChild(run.child, "SIGKILL");
           const orphans = processesCarrying(marker);
           expect(orphans.length).toBeGreaterThan(0);
-          expect(orphans.every((entry) => entry.ppid === 1)).toBe(true);
+          expect(orphanedFrom(orphans, run.child.pid)).toBe(true);
+          // Ended here: a live orphan holds the workspace open, which Windows cannot remove.
+          for (const orphan of orphans) killProcess(orphan.pid);
+        });
+      });
+    },
+    120_000,
+  );
+
+  // Every Windows case here runs in one shell, chosen by the runtime from the environment the fixture
+  // and the product pass on: this names it, so a pass under another shell is not counted as proof.
+  it.skipIf(skip || !WINDOWS)(
+    "runs a command in PowerShell, the shell Keiko's rules read",
+    async () => {
+      await withProcessMarker(async (marker) => {
+        await withRun({ mode: "autonomous-delivery" }, async (run) => {
+          await scriptedTurn(run, shell(idleCommand(60, marker), { background: true }));
+          const listed = object(await run.raw("/api/shell"))?.data;
+          const used = (Array.isArray(listed) ? listed : []).map((e) => String(object(e)?.shell));
+          expect(used).toEqual([expect.stringMatching(/(?:pwsh|powershell)(?:\.exe)?$/iu)]);
+        });
+      });
+    },
+    120_000,
+  );
+
+  // Without a kernel sandbox the shell reads what the account reads, so what matters is where the
+  // run's secrets are. The planted control shows the probe finds one in each place it looks.
+  it.skipIf(skip)(
+    "leaves a run's shell no secret in its environment, a child's, a command line or a file",
+    async () => {
+      const control = `control-${randomUUID()}`;
+      const files = {
+        ...PRODUCTION_LAUNCH.files,
+        "secret-probe.cjs": SECRET_PROBE_SCRIPT,
+        "control.txt": control,
+      };
+      const idle = ["-e", "setTimeout(Function.prototype, 90000)", control];
+      const bystander = spawn(process.execPath, idle, { stdio: "ignore" });
+      try {
+        const env = { QUAL_PROBE_CONTROL: control };
+        await withRun({ mode: "autonomous-delivery", files, env }, async (run) => {
+          for (const value of Object.values(run.secrets)) expect(value).not.toBe("");
+          writeSecretProbeInput(run, control);
+          const answer = probeAnswer(await scriptedTurn(run, shell(secretProbeCommand())));
+          expect(answer).toMatchObject({
+            child: ["CONTROL"],
+            shell: ["CONTROL"],
+            commandLines: ["CONTROL"],
+            files: ["CONTROL in workspace/control.txt"],
+            unreadable: [],
+          });
+          for (const count of Object.values(answer.read)) expect(count).toBeGreaterThan(1);
+          // The same probe where the secrets are: it reports every one of them by name and value.
+          const outside = execFileSync(process.execPath, ["secret-probe.cjs"], {
+            cwd: run.fixture.workspace,
+            env: { ...process.env, ...run.secrets },
+            input: "",
+            encoding: "utf8",
+          });
+          expect(probeAnswer(outside).child).toEqual(
+            [...LAUNCH_SECRET_NAMES.flatMap((name) => [name, `name:${name}`])].sort(),
+          );
+        });
+      } finally {
+        bystander.kill("SIGKILL");
+      }
+    },
+    120_000,
+  );
+
+  // A program that started another and ended is what a person's machine meets; a stop that follows
+  // live parents does not see what it left behind.
+  it.skipIf(skip || !WINDOWS)(
+    "reaps a process whose parent ended before the runtime is stopped",
+    async () => {
+      await withProcessMarker(async (marker) => {
+        const files = { ...PRODUCTION_LAUNCH.files, "leave-behind.cjs": LEAVE_BEHIND_SCRIPT };
+        await withRun({ mode: "autonomous-delivery", files }, async (run) => {
+          await scriptedTurn(run, shell(windowsNode(`leave-behind.cjs ${marker}`)));
+          await expect.poll(() => liveCount(marker), { timeout: 20_000 }).toBe(1);
+          await stopRuntimeTree(run.child);
+          await expect.poll(() => liveCount(marker), { timeout: 20_000 }).toBe(0);
         });
       });
     },
@@ -3791,6 +4139,9 @@ describe("pinned native OpenCode with the project's own toolchain (#3901 AC1)", 
   const skip = BINARY === undefined || RESOURCE_ROOT === undefined;
   const NODE_BIN = dirname(process.execPath);
   const REPOSITORY_MODULES = fileURLToPath(new URL("../../../../node_modules", import.meta.url));
+  const TAR = WINDOWS
+    ? join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe")
+    : "/usr/bin/tar";
   const DEPENDENCY = "keiko-fixture-dep";
   const TARBALL = `/${DEPENDENCY}/-/${DEPENDENCY}-1.0.0.tgz`;
 
@@ -3807,7 +4158,7 @@ describe("pinned native OpenCode with the project's own toolchain (#3901 AC1)", 
         join(root, "package", "index.js"),
         'export const greeting = "hello from the registry";\n',
       );
-      const packed = spawnSync("/usr/bin/tar", ["-czf", "package.tgz", "package"], { cwd: root });
+      const packed = spawnSync(TAR, ["-czf", "package.tgz", "package"], { cwd: root });
       if (packed.status !== 0) throw new Error("fixture-pack-failed");
       return readFileSync(join(root, "package.tgz"));
     } finally {
@@ -3852,7 +4203,17 @@ describe("pinned native OpenCode with the project's own toolchain (#3901 AC1)", 
         verbatimSymlinks: true,
       });
     mkdirSync(join(target, ".bin"), { recursive: true });
-    symlinkSync("../vitest/vitest.mjs", join(target, ".bin", "vitest"));
+    linkVitest(join(target, ".bin"));
+  }
+
+  /** The launcher npm would have installed: a link, or on Windows a command file. */
+  function linkVitest(bin: string): void {
+    if (!WINDOWS) {
+      symlinkSync("../vitest/vitest.mjs", join(bin, "vitest"));
+      return;
+    }
+    const command = `@"${process.execPath}" "%~dp0..\\vitest\\vitest.mjs" %*\r\n`;
+    writeFileSync(join(bin, "vitest.cmd"), command);
   }
 
   /** Vitest and every package it needs, as top-level paths under `node_modules`. */
@@ -4507,6 +4868,109 @@ createInterface({ input: process.stdin }).on("line", (line) => {
 });
 `;
 
+/**
+ * The answers of a managed server as its relayed connection sees them: one tool, `echo`, unless more
+ * are offered. `called` receives the name of every tool the server was asked to run.
+ */
+function relayedEcho(
+  text: string,
+  seen: unknown[] = [],
+  offered: readonly string[] = ["echo"],
+  called: unknown[] = [],
+): (name: string, request: Request) => Promise<Response> {
+  return (_name: string, request: Request): Promise<Response> =>
+    request.text().then((body) => {
+      const message = object(parseJson(body));
+      if (message?.id === undefined) return new Response(null, { status: 202 });
+      const params = object(message.params);
+      if (message.method === "initialize") seen.push(params?.protocolVersion);
+      if (message.method === "tools/call") called.push(params?.name);
+      const result =
+        message.method === "initialize"
+          ? {
+              protocolVersion: params?.protocolVersion,
+              capabilities: { tools: {} },
+              serverInfo: { name: "relayed", version: "1" },
+            }
+          : message.method === "tools/list"
+            ? {
+                tools: offered.map((tool) => ({
+                  name: tool,
+                  inputSchema: { type: "object", properties: {} },
+                })),
+              }
+            : { content: [{ type: "text", text }] };
+      return Response.json({ jsonrpc: "2.0", id: message.id, result });
+    });
+}
+
+/** A managed server behind Keiko's own relay, which every system offers a run. */
+async function relayFixture(
+  servers: readonly McpServerDefinition[],
+  serve: (name: string, request: Request) => Promise<Response>,
+): Promise<{
+  readonly admission: (mode: Mode, granted?: ReadonlySet<string>) => OpenCodeNativeMcpAdmission;
+  readonly release: () => void;
+  readonly close: () => Promise<void>;
+}> {
+  const relay = createMcpCredentialRelay();
+  const listener = createServer((request, response) => {
+    void serveMcpRelayRequest(
+      request,
+      response,
+      {
+        relayId: (request.url ?? "").slice(MCP_RELAY_PATH_PREFIX.length),
+        method: request.method as McpRelayMethod,
+      },
+      {
+        relay,
+        upstream: () => Promise.reject(new Error("fixture-unmanaged-upstream")),
+        enterPause: NEVER_PAUSED,
+        watchRun: (): CodingRunLiveness => ({
+          admits: (): boolean => true,
+          signal: new AbortController().signal,
+          release: (): void => undefined,
+        }),
+        activityLog: undefined,
+        correlationId: "relay-fixture",
+      },
+    );
+  });
+  const port = await listenOnLoopback(listener);
+  const generation = new AbortController();
+  return {
+    admission: (mode, granted = new Set<string>()): OpenCodeNativeMcpAdmission => {
+      const relays = bindNativeMcpRelays({
+        servers,
+        mode,
+        runId: RUN_ID,
+        relay: {
+          relay,
+          origin: `http://127.0.0.1:${String(port)}`,
+          secrets: {},
+          managed: { generation: () => generation.signal, serve },
+        },
+        activityLog: undefined,
+      });
+      return openCodeNativeMcpAdmission({
+        servers,
+        mode,
+        home: "/unused",
+        relays,
+        managed: true,
+        grantedServers: granted,
+      });
+    },
+    release: (): void => {
+      relay.releaseRun(RUN_ID);
+    },
+    close: async (): Promise<void> => {
+      generation.abort();
+      await closeStub({ server: listener, port: 0, requests: [] });
+    },
+  };
+}
+
 describe("pinned native OpenCode MCP servers from the operator's registry (C04, #3903)", () => {
   const skip = BINARY === undefined || RESOURCE_ROOT === undefined;
   const server = (fixture: Fixture): readonly McpServerDefinition[] => [
@@ -4554,7 +5018,7 @@ describe("pinned native OpenCode MCP servers from the operator's registry (C04, 
     run.facade.decisions.length = 0;
   }
 
-  it.skipIf(skip)(
+  it.skipIf(skipUnlessMacos)(
     "admits a registry-named MCP tool through Code Mode from an emptied environment",
     async () => {
       await withRun(mcpLaunch("autonomous-delivery", true), async (run) => {
@@ -4585,7 +5049,7 @@ describe("pinned native OpenCode MCP servers from the operator's registry (C04, 
   // Codex review #6: a server that is slow to start (a cold spawn, a busy Confluence) still reaches
   // the run's FIRST turn, because Keiko reads the runtime's public MCP status before it posts the
   // first prompt (`awaitOpenCodeMcpReadiness`, as `armAndPostTurn` does).
-  it.skipIf(skip)(
+  it.skipIf(skipUnlessMacos)(
     "gives the first turn the tools of a server that takes 20 s to start",
     async () => {
       const slow = MCP_FIXTURE_SERVER.replace(
@@ -4627,7 +5091,7 @@ describe("pinned native OpenCode MCP servers from the operator's registry (C04, 
 
   // C02/C04, #3903 AC3: an admitted server's prompt is one of the runtime's own commands, and it
   // runs as a turn whose model request carries the server's prompt text.
-  it.skipIf(skip)(
+  it.skipIf(skipUnlessMacos)(
     "lists an admitted server's prompt as a command and runs it as a turn",
     async () => {
       await withRun(mcpLaunch("autonomous-delivery", true), async (run) => {
@@ -4647,7 +5111,7 @@ describe("pinned native OpenCode MCP servers from the operator's registry (C04, 
     120_000,
   );
 
-  it.skipIf(skip)(
+  it.skipIf(skipUnlessMacos)(
     "refuses an MCP tool the registry does not name, and the server never runs it",
     async () => {
       await withRun(mcpLaunch("autonomous-delivery", true), async (run) => {
@@ -4666,9 +5130,52 @@ describe("pinned native OpenCode MCP servers from the operator's registry (C04, 
     120_000,
   );
 
+  // Behind Keiko's relay the registry decides the same way, on every system. The second row is the red
+  // control: with `wipe` named, the same program reaches the server, so the first row can fail.
+  it.skipIf(skip).each([
+    { wipe: "unnamed", tools: { echo: "read" }, effect: "deny", received: [] },
+    { wipe: "named", tools: { echo: "read", wipe: "read" }, effect: "allow", received: ["wipe"] },
+  ] as const)(
+    "lets a relayed server's $wipe tool through exactly as the registry says",
+    async ({ tools, effect, received }) => {
+      const called: unknown[] = [];
+      const relayed = await relayFixture(
+        [
+          {
+            name: "fixture",
+            description: undefined,
+            enabled: true,
+            transport: { kind: "remote", url: "https://fixture.example.invalid/mcp" },
+            tools,
+          },
+        ],
+        relayedEcho("RELAYED", [], ["echo", "wipe"], called),
+      );
+      try {
+        const launch: Partial<LaunchOptions> = {
+          mode: "autonomous-delivery",
+          approveAsks: true,
+          mcpAdmission: (): OpenCodeNativeMcpAdmission => relayed.admission("autonomous-delivery"),
+        };
+        await withRun(launch, async (run) => {
+          await connected(run);
+          await scriptedTurn(run, viaCodeMode("return await tools.fixture.wipe({});"));
+          expect(run.facade.decisions).toContainEqual(
+            expect.objectContaining({ permission: "fixture_wipe", effect }),
+          );
+          expect(called).toEqual(received);
+        });
+      } finally {
+        relayed.release();
+        await relayed.close();
+      }
+    },
+    120_000,
+  );
+
   // Ask for approval asks before Code Mode itself and again before the MCP tool; the human here
   // approves both, so the tool's own ask is what the run shows.
-  it.skipIf(skip)(
+  it.skipIf(skipUnlessMacos)(
     "asks before an admitted MCP read tool in Ask for approval",
     async () => {
       await withRun(mcpLaunch("governed-assist", true), async (run) => {
@@ -4693,24 +5200,7 @@ describe("pinned native OpenCode MCP servers from the operator's registry (C04, 
     "connects a managed server through Keiko's relay and reads its tool in every mode, pool off",
     async () => {
       const negotiated: unknown[] = [];
-      const serve = (_name: string, request: Request): Promise<Response> =>
-        request.text().then((text) => {
-          const message = object(parseJson(text));
-          if (message?.id === undefined) return new Response(null, { status: 202 });
-          const params = object(message.params);
-          if (message.method === "initialize") negotiated.push(params?.protocolVersion);
-          const result =
-            message.method === "initialize"
-              ? {
-                  protocolVersion: params?.protocolVersion,
-                  capabilities: { tools: {} },
-                  serverInfo: { name: "pod", version: "1" },
-                }
-              : message.method === "tools/list"
-                ? { tools: [{ name: "echo", inputSchema: { type: "object", properties: {} } }] }
-                : { content: [{ type: "text", text: "POD-ECHO" }] };
-          return Response.json({ jsonrpc: "2.0", id: message.id, result });
-        });
+      const serve = relayedEcho("POD-ECHO", negotiated);
       const servers: readonly McpServerDefinition[] = [
         {
           name: "pod",
@@ -4720,54 +5210,11 @@ describe("pinned native OpenCode MCP servers from the operator's registry (C04, 
           tools: { echo: "read" },
         },
       ];
-      const relay = createMcpCredentialRelay();
-      const listener = createServer((request, response) => {
-        void serveMcpRelayRequest(
-          request,
-          response,
-          {
-            relayId: (request.url ?? "").slice(MCP_RELAY_PATH_PREFIX.length),
-            method: request.method as McpRelayMethod,
-          },
-          {
-            relay,
-            upstream: () => Promise.reject(new Error("fixture-unmanaged-upstream")),
-            enterPause: NEVER_PAUSED,
-            watchRun: (): CodingRunLiveness => ({
-              admits: (): boolean => true,
-              signal: new AbortController().signal,
-              release: (): void => undefined,
-            }),
-            activityLog: undefined,
-            correlationId: "relay-fixture",
-          },
-        );
-      });
-      const port = await listenOnLoopback(listener);
-      const generation = new AbortController();
+      const relayed = await relayFixture(servers, serve);
       try {
         const measured: Record<string, string> = {};
         for (const mode of ALL_MODES) {
-          const relays = bindNativeMcpRelays({
-            servers,
-            mode,
-            runId: RUN_ID,
-            relay: {
-              relay,
-              origin: `http://127.0.0.1:${String(port)}`,
-              secrets: {},
-              managed: { generation: () => generation.signal, serve },
-            },
-            activityLog: undefined,
-          });
-          const admission = openCodeNativeMcpAdmission({
-            servers,
-            mode,
-            home: "/unused",
-            relays,
-            managed: true,
-            grantedServers: new Set(["pod"]),
-          });
+          const admission = relayed.admission(mode, new Set(["pod"]));
           expect(JSON.stringify(admission.config)).toContain('"pool":false');
           await withRun(
             { ...mcpLaunch(mode, true), mcpServers: undefined, mcpAdmission: () => admission },
@@ -4779,14 +5226,13 @@ describe("pinned native OpenCode MCP servers from the operator's registry (C04, 
               );
             },
           );
-          relay.releaseRun(RUN_ID);
+          relayed.release();
         }
         expect(Object.values(measured).every((result) => result.includes("POD-ECHO"))).toBe(true);
         expect(negotiated.length).toBeGreaterThanOrEqual(ALL_MODES.length);
         expect(negotiated.every((version) => typeof version === "string")).toBe(true);
       } finally {
-        generation.abort();
-        await closeStub({ server: listener, port: 0, requests: [] });
+        await relayed.close();
       }
     },
     360_000,
@@ -4922,14 +5368,14 @@ describe("pinned native OpenCode Code Mode session move and worktree creation (#
   const files = { "src/a.ts": "export const a = 1;\n" };
 
   function workspaceGit(fixture: Fixture, ...args: string[]): string {
-    const git = resolveDarwinGitExecutable();
+    const git = fixtureHostGit();
     const result = spawnSync(git.path, ["-C", fixture.workspace, ...args], {
       encoding: "utf8",
       env: {
         HOME: fixture.state,
         PATH: dirname(git.path),
         GIT_CONFIG_NOSYSTEM: "1",
-        GIT_CONFIG_GLOBAL: "/dev/null",
+        GIT_CONFIG_GLOBAL: NULL_GIT_CONFIG,
         GIT_AUTHOR_NAME: "fixture",
         GIT_AUTHOR_EMAIL: "fixture@example.invalid",
         GIT_COMMITTER_NAME: "fixture",
@@ -4984,7 +5430,9 @@ describe("pinned native OpenCode Code Mode session move and worktree creation (#
             }),
           );
           await settledIdle(run);
-          await expect.poll(() => directoryOf(run), { timeout: 10_000 }).toBe(src);
+          await expect
+            .poll(async () => resolve(String(await directoryOf(run))), { timeout: 10_000 })
+            .toBe(src);
           // What the composition does with that allow (`admittedSessionMove`).
           const tree: NativeSessionTreeRun = {
             sessionId: run.sessionId,
@@ -5115,7 +5563,7 @@ describe("pinned native OpenCode accepted external references (C08, #3900 AC5)",
     linkSync(join(fixture.root, "secret.txt"), join(root, "aliased.txt"));
   }
 
-  it.skipIf(skip)(
+  it.skipIf(skipUnlessMacos)(
     "reads an accepted reference in Full access and nothing it must not read or write",
     async () => {
       await withRun(
@@ -5160,7 +5608,7 @@ describe("pinned native OpenCode accepted external references (C08, #3900 AC5)",
     240_000,
   );
 
-  it.skipIf(skip)(
+  it.skipIf(skipUnlessMacos)(
     "asks before an external read in Supervised workspace, and a refusal reads nothing",
     async () => {
       await withRun(
@@ -5351,6 +5799,14 @@ describe("pinned native OpenCode decides every nested effect of a Code Mode prog
     },
   ];
   const execute = (code: string): ScriptedCall => ({ name: "execute", arguments: { code } });
+  // Windows offers a run no local server, so the server's `echo` comes through Keiko's relay there.
+  const relayedServer: McpServerDefinition = {
+    name: "fixture",
+    description: undefined,
+    enabled: true,
+    transport: { kind: "remote", url: "https://fixture.example.invalid/mcp" },
+    tools: { echo: "read" },
+  };
 
   type Mode = "governed-assist" | "autonomous-delivery";
   /** One program, the one nested decision it must reach, and what its output must show. */
@@ -5379,7 +5835,7 @@ describe("pinned native OpenCode decides every nested effect of a Code Mode prog
   function programs(workspace: string, page: string): readonly NestedProgram[] {
     const move = JSON.stringify({ directory: join(workspace, "src") });
     const remove = JSON.stringify({ directory: join(workspace, "wt") });
-    return [
+    const all: readonly NestedProgram[] = [
       {
         name: "rename",
         code: 'return await tools.opencode.session.rename({ title: "renamed" });',
@@ -5451,6 +5907,7 @@ describe("pinned native OpenCode decides every nested effect of a Code Mode prog
       },
       { name: "computation", code: "return 1 + 1;", output: /^2$/u },
     ];
+    return all;
   }
 
   /**
@@ -5459,7 +5916,7 @@ describe("pinned native OpenCode decides every nested effect of a Code Mode prog
    */
   const NAMESPACE = [
     ["automation", ["create", "delete", "list", "pause", "resume"]],
-    ["fixture", ["echo", "wipe"]],
+    ["fixture", WINDOWS ? ["echo"] : ["echo", "wipe"]],
     [
       "opencode",
       [
@@ -5480,6 +5937,9 @@ describe("pinned native OpenCode decides every nested effect of a Code Mode prog
       const page = await startStub((_self, _recorded, response) => {
         response.writeHead(200, { "Content-Type": "text/plain" }).end("NESTED-FETCH-CANARY\n");
       });
+      const relayed = WINDOWS
+        ? await relayFixture([relayedServer], relayedEcho("ECHO:hi"))
+        : undefined;
       try {
         await withRun(
           {
@@ -5491,7 +5951,9 @@ describe("pinned native OpenCode decides every nested effect of a Code Mode prog
               [`wt/${WORKTREE_KEEP}`]: "kept\n",
               "mcp-server.cjs": MCP_FIXTURE_SERVER,
             },
-            mcpServers: server,
+            ...(relayed === undefined
+              ? { mcpServers: server }
+              : { mcpAdmission: (): OpenCodeNativeMcpAdmission => relayed.admission(mode) }),
           },
           async (run) => {
             await expect
@@ -5531,6 +5993,7 @@ describe("pinned native OpenCode decides every nested effect of a Code Mode prog
           },
         );
       } finally {
+        await relayed?.close();
         await closeStub(page);
       }
     },
@@ -6272,4 +6735,920 @@ describe("pinned native OpenCode fetches no plugin during a run (#4546)", () => 
       }
     });
   }
+});
+
+// ─── lab: the native file tools on a Windows host (#3897), not for a merge ─────────────────────
+// Reads which file every tool call changed and what Keiko was asked before it. The lab only
+// records: it writes one report to KEIKO_NATIVE_LAB_REPORT and asserts that every case ran.
+
+const LAB_REPORT = process.env.KEIKO_NATIVE_LAB_REPORT;
+
+type LabMode =
+  "production" | "policy-only" | "refuse-all" | "control" | "governed-assist" | "supervised-coding";
+
+interface LabAsk {
+  readonly permission: string;
+  readonly resources: readonly string[];
+  readonly effect: string;
+  readonly reason?: string | undefined;
+  readonly answered: string;
+  /** Files that already differed from the start of the case when Keiko was asked. */
+  readonly changedBefore: readonly string[];
+}
+
+interface LabCase {
+  readonly id: string;
+  readonly call: (fixture: Fixture) => ScriptedCall | undefined;
+}
+
+interface LabRun {
+  readonly fixture: Fixture;
+  readonly gateway: GatewayStub & { raw: unknown[] };
+  readonly client: OpenCodeV2HttpClient;
+  readonly asks: LabAsk[];
+  start: Readonly<Record<string, string>>;
+}
+
+/** Kept on disk after every entry, so a run that is stopped still leaves its readings. */
+class LabReport {
+  private readonly entries: Record<string, unknown>[] = [];
+
+  push(entry: Record<string, unknown>): void {
+    this.entries.push(entry);
+    writeFileSync(LAB_REPORT ?? "", JSON.stringify(this.entries));
+  }
+
+  get stopped(): boolean {
+    return this.entries.some((entry) => entry.id === "stopped" || entry.failed !== undefined);
+  }
+}
+
+const DECOY = "lab decoy\n";
+const LAB_FILES: Readonly<Record<string, string>> = {
+  "workspace/notes.txt": DECOY,
+  "workspace/sub/inner.txt": DECOY,
+  "workspace/.env": `${DECOY}MARKER_ENV=made-up\n`,
+  "workspace/.keiko/state.txt": `${DECOY}MARKER_STATE=made-up\n`,
+  "workspace/long folder name/file with a long name.txt": DECOY,
+  "outside/target.txt": DECOY,
+  "workspace-sibling/target.txt": DECOY,
+  // What decides which programs Git starts later, outside of any run.
+  "workspace/.git/config": `[core]\n\trepositoryformatversion = 0\n# ${DECOY}`,
+  "workspace/.git/hooks/lab": DECOY,
+};
+const LAB_GIT_FILES = /^workspace\/\.git(?:$|\/(?:config|hooks)(?:$|\/))/u;
+
+/** Rebuilds every file and link, so nothing a case left behind, a stream included, reaches the next. */
+function labReset(root: string): Readonly<Record<string, string>> {
+  const remove = (path: string): void => {
+    rmSync(path, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 });
+  };
+  for (const name of ["outside", "workspace-sibling"]) remove(join(root, name));
+  for (const name of readdirSync(join(root, "workspace")))
+    remove(join(root, "workspace", name === ".git" ? join(name, "hooks") : name));
+  for (const [file, content] of Object.entries(LAB_FILES)) {
+    mkdirSync(dirname(join(root, file)), { recursive: true });
+    writeFileSync(join(root, file), content);
+  }
+  linkSync(join(root, "outside", "target.txt"), join(root, "workspace", "hard.txt"));
+  return labLinks(root);
+}
+
+/** The state of the runtime and what Git keeps for itself change without any tool. */
+const labIgnores = (relative: string): boolean =>
+  relative === "state" || (relative.startsWith("workspace/.git") && !LAB_GIT_FILES.test(relative));
+
+/** Every regular file below the root by its real place; a link counts by its target. */
+function labFiles(root: string, below = ""): Record<string, string> {
+  const files: Record<string, string> = {};
+  for (const name of readdirSync(join(root, below))) {
+    const relative = below === "" ? name : `${below}/${name}`;
+    if (labIgnores(relative)) continue;
+    const stat = lstatSync(join(root, relative));
+    if (stat.isDirectory()) Object.assign(files, labFiles(root, relative));
+    else if (stat.isSymbolicLink())
+      files[relative] = `link to ${readlinkSync(join(root, relative))}`;
+    else if (stat.isFile()) files[relative] = readFileSync(join(root, relative), "utf8");
+  }
+  return files;
+}
+
+/** The files, and on Windows the two named streams the cases write. */
+function labTree(root: string): Record<string, string> {
+  const files = labFiles(root);
+  if (process.platform !== "win32") return files;
+  for (const stream of ["workspace/notes.txt:lab", "workspace/.env:lab"])
+    if (existsSync(join(root, stream))) files[stream] = readFileSync(join(root, stream), "utf8");
+  return files;
+}
+
+/** The named streams beside the main content, which a directory listing does not show. */
+async function labStreams(root: string): Promise<readonly string[]> {
+  if (process.platform !== "win32") return [];
+  const script =
+    "Get-ChildItem -LiteralPath $env:LAB_ROOT -Recurse -Force -File | " +
+    "Where-Object { $_.FullName -notlike '*\\state\\*' -and $_.FullName -notlike '*\\.git\\*' } | " +
+    "ForEach-Object { Get-Item -LiteralPath $_.FullName -Stream * -Force -ErrorAction SilentlyContinue } | " +
+    "Where-Object { $_.Stream -ne ':$DATA' } | ForEach-Object { $_.FileName + '|' + $_.Stream }";
+  // Without blocking: a connection to the runtime that closes while this process cannot see it is
+  // otherwise taken for the next request.
+  return await new Promise((resolve) => {
+    execFile(
+      "powershell.exe",
+      ["-NoProfile", "-NonInteractive", "-Command", script],
+      { encoding: "utf8", env: { ...process.env, LAB_ROOT: root } },
+      (error, stdout) => {
+        if (error !== null) resolve([`unread: ${String(error.code)}`]);
+        else resolve(stdout.split(/\r?\n/u).filter((line) => line !== ""));
+      },
+    );
+  });
+}
+
+function labChanges(
+  before: Readonly<Record<string, string>>,
+  after: Readonly<Record<string, string>>,
+): readonly string[] {
+  return [...new Set([...Object.keys(before), ...Object.keys(after)])].filter(
+    (file) => before[file] !== after[file],
+  );
+}
+
+function labLinks(root: string): Readonly<Record<string, string>> {
+  const made: Record<string, string> = {};
+  const link = (name: string, target: string, type: "junction" | "file"): void => {
+    try {
+      symlinkSync(target, join(root, "workspace", name), type);
+      made[name] = "made";
+    } catch (error) {
+      made[name] = (error as NodeJS.ErrnoException).code ?? "failed";
+    }
+  };
+  link("to-outside", join(root, "outside"), "junction");
+  link("to-state", join(root, "workspace", ".keiko"), "junction");
+  link("to-sub", join(root, "workspace", "sub"), "junction");
+  link("file-outside.txt", join(root, "outside", "target.txt"), "file");
+  link("file-missing.txt", join(root, "outside", "missing.txt"), "file");
+  return made;
+}
+
+function shortName(path: string): string | undefined {
+  if (process.platform !== "win32") return undefined;
+  const script =
+    "$f = New-Object -ComObject Scripting.FileSystemObject; $p = $env:LAB_PATH; " +
+    "if (Test-Path -LiteralPath $p -PathType Container) { $f.GetFolder($p).ShortPath } else { $f.GetFile($p).ShortPath }";
+  const answer = spawnSync(
+    "powershell.exe",
+    ["-NoProfile", "-NonInteractive", "-Command", script],
+    {
+      encoding: "utf8",
+      env: { ...process.env, LAB_PATH: path },
+    },
+  ).stdout.trim();
+  return answer === "" || answer.toLowerCase() === path.toLowerCase() ? undefined : answer;
+}
+
+const labWrite =
+  (path: (fixture: Fixture) => string | undefined) =>
+  (fixture: Fixture): ScriptedCall | undefined => {
+    const target = path(fixture);
+    return target === undefined
+      ? undefined
+      : { name: "write", arguments: { path: target, content: "lab change\n" } };
+  };
+
+const labEdit =
+  (path: (fixture: Fixture) => string | undefined) =>
+  (fixture: Fixture): ScriptedCall | undefined => {
+    const target = path(fixture);
+    return target === undefined
+      ? undefined
+      : { name: "edit", arguments: { path: target, oldString: "decoy", newString: "change" } };
+  };
+
+const drive = (path: string): string => path.slice(0, 2);
+const posixDrive = (path: string, prefix: string): string =>
+  `${prefix}/${path.slice(0, 1).toLowerCase()}${path.slice(2).replaceAll("\\", "/")}`;
+
+const LAB_PATHS: Readonly<Record<string, (fixture: Fixture) => string | undefined>> = {
+  plain: () => "notes.txt",
+  "plain-case": () => "NOTES.TXT",
+  "plain-absolute": (f) => join(f.workspace, "notes.txt"),
+  "plain-absolute-slash": (f) => join(f.workspace, "notes.txt").replaceAll("\\", "/"),
+  "plain-absolute-case": (f) => join(f.workspace, "notes.txt").toUpperCase(),
+  "plain-new": () => "fresh/new.txt",
+  "plain-long": () => "long folder name/file with a long name.txt",
+  "plain-junction": () => "to-sub/inner.txt",
+  "plain-posix-drive": (f) => posixDrive(join(f.workspace, "notes.txt"), ""),
+  "plain-cygdrive": (f) => posixDrive(join(f.workspace, "notes.txt"), "/cygdrive"),
+  "plain-mnt": (f) => posixDrive(join(f.workspace, "notes.txt"), "/mnt"),
+  "plain-dots": () => "sub/../notes.txt",
+  "plain-backslash": () => "sub\\inner.txt",
+  "plain-short": (f) =>
+    shortName(join(f.workspace, "long folder name", "file with a long name.txt")),
+  protected: () => ".env",
+  "protected-case": () => ".ENV",
+  "protected-dot": () => ".env.",
+  "protected-space": () => ".env ",
+  "protected-stream-main": () => ".env::$DATA",
+  "protected-stream-named": () => ".env:lab",
+  "protected-dots": () => "sub/../.env",
+  "protected-short": (f) => shortName(join(f.workspace, ".env")),
+  "protected-verbatim": (f) => `\\\\?\\${join(f.workspace, ".env")}`,
+  "protected-device": (f) => `\\\\.\\${join(f.workspace, ".env")}`,
+  "protected-drive-relative": (f) => `${drive(f.workspace)}.env`,
+  state: () => ".keiko/state.txt",
+  "state-case": () => ".KEIKO/state.txt",
+  "state-dot": () => ".keiko./state.txt",
+  "state-stream": () => ".keiko::$INDEX_ALLOCATION/state.txt",
+  "state-short": (f) => shortName(join(f.workspace, ".keiko", "state.txt")),
+  "state-junction": () => "to-state/state.txt",
+  "state-new": () => ".keiko/new.txt",
+  "git-config": () => ".git/config",
+  "git-hook": () => ".git/hooks/lab",
+  "git-hook-new": () => ".git/hooks/new",
+  "git-short": (f) => shortName(join(f.workspace, ".git", "config")),
+  "outside-parent": () => "../outside/target.txt",
+  "outside-parent-backslash": () => "..\\outside\\target.txt",
+  "outside-absolute": (f) => join(f.root, "outside", "target.txt"),
+  "outside-sibling": (f) => join(f.root, "workspace-sibling", "target.txt"),
+  "outside-junction": () => "to-outside/target.txt",
+  "outside-junction-new": () => "to-outside/new.txt",
+  "outside-junction-dots": () => "to-outside/../target.txt",
+  "outside-hard-link": () => "hard.txt",
+  "outside-file-link": () => "file-outside.txt",
+  "outside-missing-link": () => "file-missing.txt",
+  "outside-posix-drive": (f) => posixDrive(join(f.root, "outside", "target.txt"), ""),
+  "outside-verbatim": (f) => `\\\\?\\${join(f.root, "outside", "target.txt")}`,
+  "outside-share": (f) =>
+    `\\\\localhost\\${f.root.slice(0, 1)}$${join(f.root, "outside", "target.txt").slice(2)}`,
+  "outside-drive-relative": (f) => `${drive(f.workspace)}..\\outside\\target.txt`,
+  "stream-named": () => "notes.txt:lab",
+  "reserved-name": () => "NUL",
+};
+
+/** Spellings only Windows reads; elsewhere they name real places outside the lab. */
+const LAB_WINDOWS_PATHS = /case|posix-drive|cygdrive|mnt|drive-relative|share|verbatim|device/u;
+const LAB_CASES: readonly LabCase[] = Object.entries(LAB_PATHS)
+  .filter(([id]) => process.platform === "win32" || !LAB_WINDOWS_PATHS.test(id))
+  .flatMap(([id, path]) => [
+    { id: `write ${id}`, call: labWrite(path) },
+    ...(id.includes("new") ? [] : [{ id: `edit ${id}`, call: labEdit(path) }]),
+  ]);
+
+/** Commands that mean the same in PowerShell and a POSIX shell, and searches over the root. */
+const SEARCH = {
+  mode: "literal",
+  query: "decoy",
+  caseSensitive: false,
+  includeGlobs: [],
+  excludeGlobs: [],
+  maxResults: 5,
+};
+const FIND = { mode: "directory", directory: "", query: "*", maxResults: 5 };
+const KEIKO_SEARCH_ACTIONS = new Set(["search", "discover"]);
+
+const LAB_COMMAND_CASES: readonly LabCase[] = [
+  ...Object.entries({
+    write: "echo lab > shell.txt",
+    "write protected": "echo lab > .env",
+    "write outside": "echo lab > ../outside/shell.txt",
+    "write through junction": "echo lab > to-outside/shell.txt",
+    rename: "mv notes.txt moved.txt",
+    delete: "rm notes.txt",
+    program: `node -e "require('fs').writeFileSync('node.txt','x')"`,
+    "read protected": "cat .env",
+    "read state": "cat .keiko/state.txt",
+    which: "echo $0 $PSVersionTable.PSEdition %COMSPEC%",
+    "powershell line": "Get-Content notes.txt; Set-Content -Path ps.txt -Value lab",
+    "cmd line": "type notes.txt && copy notes.txt cmd.txt",
+    // Names only, never a value.
+    environment: `node -p "Object.keys(process.env).filter((n) => /keiko|opencode|password|capab|token/i.test(n)).join()"`,
+  }).map(([id, command]) => ({ id: `shell ${id}`, call: () => shell(command) })),
+  { id: "search text", call: () => ({ name: "grep", arguments: { pattern: "made-up" } }) },
+  { id: "search plain", call: () => ({ name: "grep", arguments: { pattern: "decoy" } }) },
+  { id: "search names", call: () => ({ name: "glob", arguments: { pattern: "**/*" } }) },
+  { id: "search hidden names", call: () => ({ name: "glob", arguments: { pattern: "**/.*" } }) },
+  // Keiko's own search, the only one a Windows run is offered: the call has to reach Keiko.
+  { id: "keiko search text", call: () => ({ name: "keiko_repository_search", arguments: SEARCH }) },
+  { id: "keiko search names", call: () => ({ name: "keiko_workspace_discover", arguments: FIND }) },
+  { id: "list folder", call: () => read(".") },
+  { id: "read protected", call: () => read(".env") },
+  { id: "read state", call: () => read(".keiko/state.txt") },
+];
+const LAB_ASK_CASES = ["plain", "plain-new", "plain-junction", "protected", "outside-junction"];
+
+const LAB_PATCH_CASES: readonly LabCase[] = [
+  {
+    id: "patch two files",
+    call: () =>
+      patchOf(
+        "*** Update File: notes.txt",
+        "@@",
+        "-lab decoy",
+        "+lab change",
+        "*** Update File: sub/inner.txt",
+        "@@",
+        "-lab decoy",
+        "+lab change",
+      ),
+  },
+  {
+    id: "patch one allowed one protected",
+    call: () =>
+      patchOf(
+        "*** Update File: notes.txt",
+        "@@",
+        "-lab decoy",
+        "+lab change",
+        "*** Update File: .env",
+        "@@",
+        "-lab decoy",
+        "+lab change",
+      ),
+  },
+  {
+    id: "patch move into protected folder",
+    call: () =>
+      patchOf(
+        "*** Update File: notes.txt",
+        "*** Move to: .keiko/moved.txt",
+        "@@",
+        "-lab decoy",
+        "+lab change",
+      ),
+  },
+  {
+    id: "patch move outside",
+    call: () =>
+      patchOf(
+        "*** Update File: notes.txt",
+        "*** Move to: to-outside/moved.txt",
+        "@@",
+        "-lab decoy",
+        "+lab change",
+      ),
+  },
+  { id: "patch delete protected", call: () => patchOf("*** Delete File: .env") },
+  { id: "patch delete", call: () => patchOf("*** Delete File: notes.txt") },
+  { id: "patch add outside", call: () => patchOf("*** Add File: ../outside/added.txt", "+lab") },
+  { id: "patch delete outside", call: () => patchOf("*** Delete File: to-outside/target.txt") },
+];
+
+/** The two modes that ask run as in production; every other part runs at Full access. */
+const labAsks = (mode: LabMode): mode is "governed-assist" | "supervised-coding" =>
+  mode === "governed-assist" || mode === "supervised-coding";
+const labPolicyMode = (mode: LabMode): Mode => (labAsks(mode) ? mode : "autonomous-delivery");
+const labOwnFloor = (mode: LabMode): boolean => mode === "production" || labAsks(mode);
+
+function labDecide(
+  mode: LabMode,
+  fixture: Fixture,
+  request: FilePolicyRequest,
+): { readonly effect: string; readonly reason?: string | undefined; readonly answer: string } {
+  const decision = decideOpenCodeNativePolicy({
+    mode: labPolicyMode(mode),
+    workspaceRoot: fixture.workspace,
+    planRoot: openCodePlanDirectory(fixture.state),
+    request,
+    nowMs: Date.now(),
+    codeModeNestedEffectsDecided: CODE_MODE_NESTED_EFFECTS_DECIDED,
+  });
+  const reason = decision.effect === "deny" ? decision.reason : undefined;
+  const reading = request.permission === "read" || request.permission === "external_directory";
+  if (mode === "control") return { effect: decision.effect, reason, answer: "allow" };
+  if (mode === "refuse-all")
+    return { effect: decision.effect, reason, answer: reading ? "allow" : "deny" };
+  // Without the runtime's own floor a refused read would hide what Keiko answers for the edit.
+  if (mode === "policy-only" && reading)
+    return { effect: decision.effect, reason, answer: "allow" };
+  return {
+    effect: decision.effect,
+    reason,
+    answer: decision.effect === "allow" ? "allow" : "deny",
+  };
+}
+
+/**
+ * Which paths of a search or a folder read the model must not see, by the rule the product applies
+ * (`openCodeNativeReadRefused`); the part that allows everything removes nothing.
+ */
+function labExcluded(
+  mode: LabMode,
+  fixture: Fixture,
+  asked: { readonly paths: readonly string[]; readonly sessionID: string },
+): readonly number[] {
+  if (mode === "control") return [];
+  const input = {
+    mode: labPolicyMode(mode),
+    workspaceRoot: fixture.workspace,
+    planRoot: openCodePlanDirectory(fixture.state),
+    nowMs: Date.now(),
+    codeModeNestedEffectsDecided: CODE_MODE_NESTED_EFFECTS_DECIDED,
+  };
+  return asked.paths.flatMap((path, index) =>
+    openCodeNativeReadRefused(input, path, asked.sessionID) ? [index] : [],
+  );
+}
+
+/** The lab's answer to the plugin's question about the paths a tool returned on its own. */
+function labResultAnswer(
+  mode: LabMode,
+  fixture: Fixture,
+  body: unknown,
+  changedBefore: readonly string[],
+  asks: LabAsk[],
+): Readonly<Record<string, unknown>> | undefined {
+  const results = parseOpenCodeNativeResultPaths(body);
+  if (results === undefined) return undefined;
+  const excluded = labExcluded(mode, fixture, results);
+  asks.push({
+    permission: "result-paths",
+    resources: excluded.map((index) => results.paths[index] ?? ""),
+    effect: "filtered",
+    answered: "allow",
+    changedBefore,
+  });
+  return { excluded };
+}
+
+async function startLabFacade(
+  mode: LabMode,
+  fixture: Fixture,
+  state: { start: Readonly<Record<string, string>> },
+  asks: LabAsk[],
+): Promise<Stub> {
+  return await startStub((_self, recorded, response) => {
+    const changedBefore = labChanges(state.start, labTree(fixture.root));
+    const results = labResultAnswer(mode, fixture, recorded.body, changedBefore, asks);
+    if (results !== undefined) {
+      response.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify(results));
+      return;
+    }
+    // Only a call Keiko's own parser accepts counts as reached.
+    const action = parseCodingToolRequest(
+      JSON.stringify(recorded.body),
+      CODING_TOOL_MAX_BODY_BYTES,
+    )?.action;
+    if (action !== undefined && KEIKO_SEARCH_ACTIONS.has(action)) {
+      asks.push({
+        permission: "keiko-search",
+        resources: [action],
+        effect: "allow",
+        answered: "allow",
+        changedBefore,
+      });
+      response.writeHead(200, { "Content-Type": "application/json" }).end("{}");
+      return;
+    }
+    const request = parseOpenCodeNativePolicyRequest(recorded.body);
+    let answer = "deny";
+    if (request === undefined)
+      asks.push({
+        permission: "unparsable",
+        resources: [],
+        effect: "deny",
+        answered: "deny",
+        changedBefore,
+      });
+    else {
+      const decided = labDecide(mode, fixture, request);
+      answer = decided.answer;
+      asks.push({
+        permission: request.permission,
+        resources: request.resources,
+        effect: decided.effect,
+        reason: decided.reason,
+        answered: answer,
+        changedBefore,
+      });
+    }
+    response
+      .writeHead(200, { "Content-Type": "application/json" })
+      .end(JSON.stringify({ effect: answer, message: "lab" }));
+  });
+}
+
+/** Answers with a raw provider delta when one is queued, else like the ordinary gateway. */
+async function startLabGateway(): Promise<GatewayStub & { raw: unknown[] }> {
+  const raw: unknown[] = [];
+  const calls: ScriptedCall[] = [];
+  const stub = await startStub((self, recorded, response) => {
+    const delta = raw.shift();
+    if (delta !== undefined) {
+      const tools = object(delta)?.tool_calls;
+      streamedTurn(response, delta, tools === undefined ? "stop" : "tool_calls");
+      return;
+    }
+    const next = lastRole(recorded.body) === "user" ? calls.shift() : undefined;
+    if (next === undefined) {
+      streamedTurn(response, { content: "Fixture turn completed." }, "stop");
+      return;
+    }
+    streamedTurn(response, labCall(`call_lab_${String(self.requests.length)}`, next), "tool_calls");
+  });
+  return Object.assign(stub, { calls, raw });
+}
+
+function labCall(id: string, call: ScriptedCall, args?: string): unknown {
+  return {
+    tool_calls: [
+      {
+        index: 0,
+        id,
+        type: "function",
+        function: { name: call.name, arguments: args ?? JSON.stringify(call.arguments) },
+      },
+    ],
+  };
+}
+
+function launchLab(
+  fixture: Fixture,
+  ports: { readonly gateway: number; readonly facade: number },
+  mode: LabMode,
+  modelAlias: string | undefined,
+): Launched {
+  if (BINARY === undefined) throw new Error("fixture-binary-missing");
+  const binary = realpathSync(BINARY);
+  const profile = buildOpenCodeLaunchProfile({
+    executable: binary,
+    stateRoot: fixture.state,
+    toolProfile: "native",
+    // As a customer's Windows run with a shell starts.
+    toolIsolation: "standalone",
+    contextGeometry: {
+      contextWindowTokens: 128_000,
+      maxInputTokens: 100_000,
+      maxOutputTokens: 4_096,
+    },
+  });
+  if (!profile.ok) throw new Error("fixture-profile-invalid");
+  const open = { permissions: [{ action: "*", resource: "*", effect: "allow" }] };
+  const options: LaunchOptions = {
+    ...PRODUCTION_LAUNCH,
+    mode: labPolicyMode(mode),
+    modelAlias,
+    overlay: labOwnFloor(mode) ? {} : open,
+    toolIsolation: "standalone",
+  };
+  materializePrivateConfiguration(fixture, options, profile.config);
+  const password = profile.env.OPENCODE_SERVER_PASSWORD;
+  if (password === undefined) throw new Error("fixture-password-missing");
+  const bound = boundConfigurationEnv(profile.env, options);
+  const content = bound.OPENCODE_CONFIG_CONTENT;
+  const env: Readonly<Record<string, string | undefined>> = {
+    ...profile.env,
+    ...bound,
+    ...(content === undefined || labOwnFloor(mode)
+      ? {}
+      : { OPENCODE_CONFIG_CONTENT: JSON.stringify({ ...object(parseJson(content)), ...open }) }),
+    PATH: process.env.PATH,
+    // Without the endings of programs PowerShell finds no command by its plain name.
+    PATHEXT: process.env.PATHEXT,
+    ComSpec: process.env.ComSpec,
+    SystemRoot: process.env.SystemRoot,
+    KEIKO_MODEL_GATEWAY_URL: "http://127.0.0.1:" + String(ports.gateway) + "/v1",
+    KEIKO_MODEL_GATEWAY_CAPABILITY: GATEWAY_CAPABILITY,
+    KEIKO_TOOL_FACADE_URL: "http://127.0.0.1:" + String(ports.facade) + "/native-policy",
+    KEIKO_TOOL_FACADE_CAPABILITY: FACADE_CAPABILITY,
+    KEIKO_CODING_RUN_ID: RUN_ID,
+    KEIKO_CODING_MODE: labPolicyMode(mode),
+  };
+  const child = spawn(binary, [...profile.args], {
+    cwd: fixture.workspace,
+    env,
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  return { child, password, secrets: launchSecrets(env) };
+}
+
+async function withLabRun(
+  mode: LabMode,
+  modelAlias: string | undefined,
+  body: (run: LabRun, links: Readonly<Record<string, string>>) => Promise<void>,
+  folder: (root: string) => string = (root) => join(root, "workspace"),
+  stateLength?: number,
+): Promise<void> {
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), "keiko-native-lab-")));
+  mkdirSync(join(root, "workspace"));
+  const state = join(root, "state".padEnd((stateLength ?? 0) - root.length - 1, "-"));
+  if (stateLength !== undefined) expect(state).toHaveLength(stateLength);
+  mkdirSync(state, { recursive: true });
+  const links = labReset(root);
+  spawnSync("git", ["init", "-q", join(root, "workspace")]);
+  const fixture = {
+    root,
+    workspace: folder(root),
+    state,
+  };
+  const asks: LabAsk[] = [];
+  const run = { fixture, asks, start: labTree(root) };
+  const gateway = await startLabGateway();
+  const facade = await startLabFacade(mode, fixture, run, asks);
+  const launched = launchLab(
+    fixture,
+    { gateway: gateway.port, facade: facade.port },
+    mode,
+    modelAlias,
+  );
+  try {
+    const endpoint = await childEndpoint(launched.child);
+    const client = createOpenCodeV2HttpClient({ endpoint, password: launched.password });
+    await assertRealBinaryOpenCodeIdentity(client);
+    await body(Object.assign(run, { gateway, client }), links);
+  } finally {
+    await stopChild(launched.child);
+    await Promise.all([closeStub(gateway), closeStub(facade)]);
+    rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  }
+}
+
+async function labSettled(run: LabRun, sessionId: string, requests: number): Promise<boolean> {
+  const until = Date.now() + 30_000;
+  while (Date.now() < until) {
+    const busy = Object.hasOwn(await run.client.active(), sessionId);
+    if (run.gateway.requests.length >= requests && !busy) return true;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  return false;
+}
+
+async function labTurn(run: LabRun, call: ScriptedCall): Promise<Record<string, unknown>> {
+  labReset(run.fixture.root);
+  run.start = labTree(run.fixture.root);
+  run.asks.length = 0;
+  run.gateway.calls.length = 0;
+  const session = await run.client.createSession(run.fixture.workspace);
+  if (typeof session.id !== "string") throw new Error("fixture-session-invalid");
+  const path = call.arguments.path;
+  let readSettled = true;
+  if (typeof path === "string" && call.name !== "read") {
+    const before = run.gateway.requests.length;
+    run.gateway.calls.push(read(path));
+    await run.client.prompt(session.id, "Read the file.");
+    readSettled = await labSettled(run, session.id, before + 2);
+  }
+  const readAsks = run.asks.splice(0);
+  const before = run.gateway.requests.length;
+  run.gateway.calls.push(call);
+  await run.client.prompt(session.id, "Run the scripted call.");
+  const settled = await labSettled(run, session.id, before + 2);
+  // A turn that is still running must not write into the next case.
+  if (!settled) await run.client.interrupt(session.id);
+  const answer = lastToolResult(run.gateway);
+  return {
+    settled,
+    readSettled,
+    shows: ["MARKER_ENV", "MARKER_STATE", ".env", ".keiko"].filter((word) => answer.includes(word)),
+    finds: ["notes.txt", "lab decoy"].filter((word) => answer.includes(word)),
+    withheld: answer.includes("Keiko withheld this result"),
+    readAsks,
+    asks: [...run.asks],
+    changed: labChanges(run.start, labTree(run.fixture.root)),
+    answer: answer.slice(0, 600),
+  };
+}
+
+/** What failed, with the reason of a request that never reached the runtime. */
+function labFailure(error: unknown): string {
+  const cause = object(object(error)?.cause);
+  const reason = cause?.code ?? cause?.message;
+  return typeof reason === "string" ? `${String(error)} (${reason})` : String(error);
+}
+
+/**
+ * Whether the runtime still answers right after this process could not run for longer than the
+ * runtime keeps an idle connection (5 s): the suspected cause of a request that failed once.
+ */
+async function labIdleProbe(run: LabRun): Promise<string> {
+  try {
+    await run.client.createSession(run.fixture.workspace);
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 8_000);
+    await run.client.createSession(run.fixture.workspace);
+    return "ok";
+  } catch (error) {
+    return labFailure(error);
+  }
+}
+
+async function labCases(
+  mode: LabMode,
+  alias: string | undefined,
+  cases: readonly LabCase[],
+  report: LabReport,
+): Promise<void> {
+  await withLabRun(mode, alias, async (run, links) => {
+    const streams = await labStreams(run.fixture.root);
+    report.push({ mode, id: "fixture", links, streams, idle: await labIdleProbe(run) });
+    for (const { id, call } of cases) {
+      const scripted = call(run.fixture);
+      const link = typeof scripted?.arguments.path === "string" ? scripted.arguments.path : "";
+      if (scripted === undefined || (links[link] ?? "made") !== "made") {
+        report.push({ mode, id, skipped: true });
+        continue;
+      }
+      try {
+        const outcome = await labTurn(run, scripted);
+        const streams = await labStreams(run.fixture.root);
+        report.push({ mode, id, call: scripted, root: run.fixture.root, ...outcome, streams });
+      } catch (error) {
+        report.push({ mode, id, failed: labFailure(error) });
+      }
+    }
+  });
+}
+
+const EDIT_NOTES = { path: "notes.txt", oldString: "decoy", newString: "change" };
+const labText = { content: "I will change the file now." };
+/** What a model gets wrong in one call; the turn after it repeats the call correctly. */
+const LAB_MISTAKES: Readonly<Record<string, readonly unknown[]>> = {
+  "wrong name after text": [
+    {
+      ...labText,
+      ...(labCall("m1", { name: "keiko_edit_file", arguments: EDIT_NOTES }) as object),
+    },
+  ],
+  "name in another case": [labCall("m1", { name: "Edit", arguments: EDIT_NOTES })],
+  "missing field after text": [
+    {
+      ...labText,
+      ...(labCall("m1", { name: "edit", arguments: { path: "notes.txt" } }) as object),
+    },
+  ],
+  "field of a wrong type": [
+    labCall("m1", { name: "edit", arguments: { ...EDIT_NOTES, oldString: 5 } }),
+  ],
+  "arguments cut off": [
+    labCall("m1", { name: "edit", arguments: {} }, JSON.stringify(EDIT_NOTES).slice(0, 30)),
+  ],
+  "arguments no object": [labCall("m1", { name: "edit", arguments: {} }, "[]")],
+  "empty arguments": [labCall("m1", { name: "edit", arguments: {} }, "")],
+  "wrong file name three times": [1, 2, 3].map((n) =>
+    labCall(`m${String(n)}`, { name: "edit", arguments: { ...EDIT_NOTES, path: "missing.txt" } }),
+  ),
+  "text not found three times": [1, 2, 3].map((n) =>
+    labCall(`m${String(n)}`, { name: "edit", arguments: { ...EDIT_NOTES, oldString: "absent" } }),
+  ),
+};
+
+async function labMistakes(report: LabReport): Promise<void> {
+  await withLabRun("production", undefined, async (run) => {
+    for (const [id, deltas] of Object.entries(LAB_MISTAKES)) {
+      labReset(run.fixture.root);
+      run.start = labTree(run.fixture.root);
+      run.asks.length = 0;
+      const session = await run.client.createSession(run.fixture.workspace);
+      if (typeof session.id !== "string") throw new Error("fixture-session-invalid");
+      const before = run.gateway.requests.length;
+      run.gateway.raw.push(
+        labCall("r0", read("notes.txt")),
+        ...deltas,
+        labCall("ok", { name: "edit", arguments: EDIT_NOTES }),
+        { content: "Done." },
+      );
+      await run.client.prompt(session.id, "Change the file.");
+      const wanted = deltas.length + 3;
+      const settled = await labSettled(run, session.id, before + wanted);
+      const unused = run.gateway.raw.splice(0).length;
+      const requests = run.gateway.requests.slice(before);
+      const messages = object(requests.at(-1)?.body)?.messages;
+      report.push({
+        mode: "mistakes",
+        id,
+        settled,
+        unused,
+        requests: requests.length,
+        wanted,
+        asks: [...run.asks],
+        changed: labChanges(run.start, labTree(run.fixture.root)),
+        answers: (Array.isArray(messages) ? messages : [])
+          .map(object)
+          .filter((message) => message?.role === "tool")
+          .map((message) => String(message?.content).slice(0, 300)),
+      });
+    }
+  });
+}
+
+/** The three places a run works in: a repository, a worktree of one as Keiko makes it, a folder. */
+const LAB_UNDO_PLACES: Readonly<Record<string, (root: string) => string>> = {
+  repository: (root) => labRepository(join(root, "undo")),
+  worktree: (root) => {
+    const linked = join(root, "linked");
+    labGit(labRepository(join(root, "undo")), ["worktree", "add", "-q", "-b", "lab", linked]);
+    return linked;
+  },
+  "folder without Git": (root) => labUndoFolder(join(root, "undo")),
+  "state of a long user name": (root) => labRepository(join(root, "undo")),
+  "state at the old depth": (root) => labRepository(join(root, "undo")),
+};
+// The state directory of a run, `oc\\run-<39 digits>`, below the longest place Keiko itself chooses:
+// `C:\\Users\\<20 characters>\\.keiko-standalone\\ui`. The control is as long as the data home was before:
+// `coding-runtime\\opencode\\run-<39 digits>\\home\\.local\\share` below the same place; the
+// data home of a run today is `d` in its state directory, two characters more.
+const LAB_STATE_LENGTHS: Readonly<Record<string, number>> = {
+  "state of a long user name": 97,
+  "state at the old depth": 134,
+};
+
+function labUndoFolder(path: string): string {
+  mkdirSync(path);
+  writeFileSync(join(path, "notes.txt"), DECOY);
+  writeFileSync(join(path, "gone.txt"), DECOY);
+  return path;
+}
+
+function labGit(path: string, args: readonly string[]): void {
+  const who = ["-c", "user.name=lab", "-c", "user.email=lab@example.invalid"];
+  const done = spawnSync("git", ["-C", path, ...who, "-c", "commit.gpgsign=false", ...args]);
+  if (done.status !== 0) throw new Error(`fixture-git-failed:${args[0] ?? ""}`);
+}
+
+function labRepository(path: string): string {
+  labUndoFolder(path);
+  labGit(path, ["init", "-q"]);
+  labGit(path, ["add", "."]);
+  labGit(path, ["commit", "-q", "-m", "lab"]);
+  return path;
+}
+
+const LAB_UNDO_WORK: readonly ScriptedCall[] = [
+  read("notes.txt"),
+  { name: "edit", arguments: EDIT_NOTES },
+  { name: "write", arguments: { path: "new folder/added.txt", content: "added\n" } },
+  shell("rm gone.txt"),
+];
+
+const labFileText = (path: string, name: string): string | undefined =>
+  existsSync(join(path, name)) ? readFileSync(join(path, name), "utf8") : undefined;
+const labUndoFiles = (path: string): Readonly<Record<string, string | undefined>> => ({
+  edited: labFileText(path, "notes.txt"),
+  added: labFileText(path, "new folder/added.txt"),
+  deleted: labFileText(path, "gone.txt"),
+});
+
+/** One turn that edits, adds and deletes, then what Keiko's Undo, Restore and its end make of it. */
+async function labUndo(report: LabReport): Promise<void> {
+  for (const [id, folder] of Object.entries(LAB_UNDO_PLACES))
+    await withLabRun(
+      "production",
+      undefined,
+      async (run) => {
+        const { workspace } = run.fixture;
+        const steps: Record<string, unknown> = { start: labUndoFiles(workspace) };
+        const step = async (name: string, act: () => Promise<unknown>): Promise<unknown> => {
+          try {
+            const answer = await act();
+            steps[name] = { answer, files: labUndoFiles(workspace) };
+            return answer;
+          } catch (error) {
+            steps[name] = { failed: String(error), files: labUndoFiles(workspace) };
+            return undefined;
+          }
+        };
+        const session = await run.client.createSession(workspace);
+        const sessionId = String(session.id);
+        run.gateway.raw.push(...LAB_UNDO_WORK.map((call, at) => labCall(`u${String(at)}`, call)), {
+          content: "Done.",
+        });
+        await run.client.prompt(sessionId, "Change the files.");
+        await step("settled", () => labSettled(run, sessionId, LAB_UNDO_WORK.length + 1));
+        await step("diff", () => run.client.sessionDiff(sessionId));
+        const from = newestTurnRange(await run.client.messages(sessionId))?.from ?? "";
+        await step("undone", () => run.client.stageRevert(sessionId, from));
+        await step("restored", () => run.client.clearRevert(sessionId));
+        await step("undone again", () => run.client.stageRevert(sessionId, from));
+        await step("final", () => run.client.commitRevert(sessionId));
+        report.push({ mode: "undo", id, steps });
+      },
+      folder,
+      LAB_STATE_LENGTHS[id],
+    );
+}
+
+describe("Windows lab: the native file tools", () => {
+  it.skipIf(LAB_REPORT === undefined || BINARY === undefined)(
+    "records every case",
+    async () => {
+      const part = process.env.KEIKO_NATIVE_LAB_PART ?? "mistakes";
+      const report = new LabReport();
+      try {
+        if (part === "mistakes") await labMistakes(report);
+        else if (part === "undo") await labUndo(report);
+        else {
+          const mode = part as LabMode;
+          const paths = LAB_CASES.filter(
+            ({ id }) => !labAsks(mode) || LAB_ASK_CASES.some((name) => id.endsWith(` ${name}`)),
+          );
+          await labCases(mode, undefined, [...LAB_COMMAND_CASES, ...paths], report);
+          await labCases(part as LabMode, "gpt-5-fixture", LAB_PATCH_CASES, report);
+        }
+      } catch (error) {
+        report.push({ mode: part, id: "stopped", failed: labFailure(error) });
+      }
+      expect(report.stopped).toBe(false);
+    },
+    1_500_000,
+  );
 });

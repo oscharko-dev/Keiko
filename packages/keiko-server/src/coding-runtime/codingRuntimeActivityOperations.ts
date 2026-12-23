@@ -354,13 +354,13 @@ export const RUNTIME_CONFINEMENT_SPAWNED_OPERATION = defineActivityLogOperation(
       values: ["read-write"],
     },
     // #4068: the directories granted to a confined Windows tree's own SID (runtime, private
-    // state), and whether a managed worktree was readable through its capability. Counts only.
+    // state, a native run's workspace), and how the tree reaches its workspace. Counts only.
     windowsTreeGrantCount: { type: "integer", dataClass: "count", required: false },
     windowsWorktreeAccess: {
       type: "string",
       dataClass: "closed-enum",
       required: false,
-      values: ["capability-read", "none"],
+      values: ["tree-modify", "capability-read", "none"],
     },
   },
   causal: "correlation",
@@ -591,7 +591,8 @@ export const GIT_CI_REPAIR_BUDGET_OPERATION = defineActivityLogOperation({
 });
 
 // Windows Coding runs whose pinned process supervisor cannot start (application control such as
-// AppLocker or WDAC blocks it, or it is missing) run as plain child processes guarded only by
+// AppLocker or WDAC blocks it, or it is missing), or whose project the person set to the conditions
+// of OpenCode alone (`chosen-standalone`), run as plain child processes guarded only by
 // Keiko's own controls (ADR-0043 D21, #4931). One line says the guard is unavailable and why.
 export const RUNTIME_PROCESS_GUARD_UNAVAILABLE_OPERATION = defineActivityLogOperation({
   contractKind: "activity-log-operation",
@@ -608,6 +609,7 @@ export const RUNTIME_PROCESS_GUARD_UNAVAILABLE_OPERATION = defineActivityLogOper
       values: [
         "missing",
         "policy-refused",
+        "chosen-standalone",
         "spawn-refused",
         "stopped-before-start",
         "probe-failed",

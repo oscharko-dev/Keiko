@@ -132,8 +132,9 @@ every inherited `PATH` entry that provides an `rg` (and every empty or relative 
 `PATH` and from the matching read allowlist, so an unverified host ripgrep is never executed in the
 pinned one's place; a mapped child inherits no `PATH` at all. The pinned OpenCode runtime has no
 switch that disables its own ripgrep download: it looks for `rg` on `PATH`, then in its own `bin`
-directory (`<run>/home/.local/share/opencode/bin`, since the run's `HOME` is private and
-`XDG_DATA_HOME` is never set), then downloads. A degraded launch of every profile therefore places a
+directory (`<run>/home/.local/share/opencode/bin`, since the run's `HOME` is private; a Windows run
+with OpenCode's own tools has the short `<run>/d/opencode/bin`, because Git for Windows cannot create
+the runtime's Undo record above 260 characters, amended 2026-12-23), then downloads. A degraded launch of every profile therefore places a
 refusing `rg` placeholder in that private directory before the runtime starts (amended 2026-10-28):
 the lookup ends there, search fails visibly with a fixed message, and no profile, Full access
 included, fetches an unverified binary at run time. The pinned executable must still verify
@@ -141,6 +142,15 @@ included, fetches an unverified binary at run time. The pinned executable must s
 ship the same unmodified executable at the same paths (amended 2026-10-24), verified against the
 same pinned digest at every launch. Details:
 [`docs/qa/ripgrep-runtime-evidence.md`](../qa/ripgrep-runtime-evidence.md).
+
+**Amended 2026-12-23 — a Windows run searches with Keiko (owner decision).** OpenCode's `grep` and
+`glob` start `rg.exe`, which application control may refuse and which fails inside Keiko's Windows
+sandbox. A Windows run with OpenCode's own tools therefore does not offer or allow them; it offers
+Keiko's `keiko_repository_search` and `keiko_workspace_discover` instead, also to the read-only
+explore subagent. That run looks for no ripgrep: `coding-runtime.ripgrep.resolved` records
+`outcome=skipped`, `reason=keiko-search`, the refusing placeholder still ends the runtime's download
+lookup, and the child `PATH` keeps every absolute entry, so the person's shell finds what it finds
+standalone. macOS, Linux and the mapped profiles are unchanged.
 
 There are exactly three pre-signing lanes, and a lane is a declaration the artifact carries in its
 own manifest, never an argument a caller supplies:
@@ -740,3 +750,4 @@ done exactly that; an evaluation runtime is not such a fact and stays in the det
 | 1.12    | 2026-11-17 | D3/D8: a Windows install or update reaches a usable Workbench without a separate service step: a healthy `keiko start` installs or repairs the gateway broker (ADR-0043 D19), and the Workbench offers Repair. A runtime that no lane offers now names the installation kind the server found (`npm-runtime-package-missing`, `portable-runtime-unverified`, otherwise `platform-unqualified`), logged as `coding-runtime.install.unqualified`. By owner decision the npm lane's Windows helper is re-pinned to the portable release build (`65cc98c3…`), so the npm and desktop packages carry one set of Windows native bytes (MSVC 14.51); the Windows npm runtime package is still unpublished until the owner publishes it (see the release publish workflow). |
 | 1.13    | 2026-11-19 | D3/D8: retired the Windows gateway broker setup; the supervisor confines every Windows run without a service, administrator or UAC prompt (#4068, ADR-0043 D21). |
 | 1.14    | 2026-11-20 | D3/D8: the Windows release build stops when a built native helper differs from the approved pin; the secure-read pin follows the bytes the 1.5.4 build shipped (`8699612e…`), and the Windows npm runtime package is reviewed as 1.1.7 with the same bytes (#4068). |
+| 1.15    | 2026-12-23 | A Windows run with OpenCode's own tools searches with Keiko's search; OpenCode's `grep` and `glob` are withheld there and no ripgrep is resolved (owner decision). |

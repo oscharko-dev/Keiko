@@ -24,7 +24,7 @@ import type {
   CodingVerificationExecutedObserver,
 } from "./codingToolFacadePorts.js";
 import type { CodingToolAction, CodingToolResult } from "./codingToolIpc.js";
-import { isOpenCodeNativeDeliveryToolName } from "./opencodeNativeDeliveryTools.js";
+import { isOpenCodeKeikoServedNativeToolName } from "./opencodeNativeDeliveryTools.js";
 import type { CodingRuntimeAuthorityService } from "./runtimeAuthorityService.js";
 
 /**
@@ -230,9 +230,9 @@ export function createCodingToolNativeSettlementFacet(
       refused.add(nativeCallKey(call));
     },
     settled: (input): CodingToolNativeSettlement => {
-      // A Keiko delivery tool is served by this facade, which settles its every request itself;
-      // counting the runtime's report of the same call would count it twice (#3897).
-      if (isOpenCodeNativeDeliveryToolName(input.tool)) return "duplicate";
+      // A Keiko tool is served by this facade, which settles its every request itself; counting
+      // the runtime's report of the same call would count it twice (#3897).
+      if (isOpenCodeKeikoServedNativeToolName(input.tool)) return "duplicate";
       const key = nativeCallKey(input);
       if (settled.has(key)) return "duplicate";
       settled.add(key);

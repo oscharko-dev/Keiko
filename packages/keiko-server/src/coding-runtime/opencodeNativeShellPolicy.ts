@@ -719,7 +719,7 @@ const SAFE_GIT_FLAGS = set(
   "--icase-pathspecs",
 );
 
-interface GitCommand {
+export interface GitCommand {
   readonly subcommand: string;
   readonly rest: readonly string[];
 }
@@ -730,7 +730,7 @@ function gitGlobalValueAllowed(option: string, value: string, root: string): boo
   return option === "-c" && SAFE_GIT_CONFIG_KEY.test(value.split("=", 1)[0] ?? value);
 }
 
-function gitCommandOf(args: readonly string[], root: string): GitCommand | undefined {
+export function gitCommandOf(args: readonly string[], root: string): GitCommand | undefined {
   let index = 0;
   while (index < args.length) {
     const token = args[index] ?? "";

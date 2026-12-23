@@ -106,6 +106,7 @@ import {
   recordProposalApprovalResolutionFailure,
   resolveChildModelForRun,
   waitForRuntimeProposalApproval,
+  createProjectScriptTrustPort,
   waitForWorkspaceScriptTrust,
   verificationLivenessRefusal,
   SCRIPT_TRUST_WAIT_CEILING_MS,
@@ -5050,6 +5051,32 @@ describe("H1 repository search mounted into production composition (#3386)", () 
     });
   });
 
+  // The search a Windows run uses in place of OpenCode's grep and glob.
+  it("never returns a hit from .env or from the project's .keiko folder", async () => {
+    const root = tempWorkspace();
+    mkdirSync(join(root, "src"));
+    mkdirSync(join(root, ".keiko"));
+    for (const path of [".env", join(".keiko", "settings.json"), join("src", "app.ts")])
+      writeFileSync(join(root, path), "const parseConfig = 'sentinel';\n");
+    const facade = searchFacade({
+      workspaceRoot: root,
+      resolveWorkspaceRootAccess: () => ({
+        kind: "managed-task" as const,
+        canonicalRoot: root,
+        fs: nodeWorkspaceFs,
+        repositoryRoot: root,
+      }),
+    });
+
+    const result = await facade.execute({ capability: "opaque-capability", body: searchBody() });
+
+    expect(result).toMatchObject({ status: "completed", search: { ok: true } });
+    const text = JSON.stringify(result);
+    expect(text).toContain("src/app.ts");
+    expect(text).not.toContain(".env");
+    expect(text).not.toContain(".keiko");
+  });
+
   it("reports a result-limit truncation instead of inventing exhaustive coverage", async () => {
     const root = tempWorkspace();
     mkdirSync(join(root, "src"));
@@ -8514,5 +8541,56 @@ describe("a plain folder workspace without a repository (owner decision 2026-10-
     expect(runToReport).toHaveBeenCalledTimes(1);
     expect(result).toMatchObject({ status: "completed" });
     expect(JSON.stringify(result)).not.toContain("repository-required");
+  });
+});
+
+describe("the script trust a shell line on Windows asks for", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  function port(trusted: () => boolean): {
+    readonly scripts: ReturnType<typeof createProjectScriptTrustPort>;
+    readonly asked: ReturnType<typeof vi.fn>;
+  } {
+    const asked = vi.fn();
+    const scripts = createProjectScriptTrustPort({
+      authorityRef: { runId: "run-1", envelopeDigest: DIGEST },
+      workspaceRoot: "/managed/worktree",
+      effectiveMode: "supervised-coding",
+      requestOperatorDecision: asked,
+      verificationRunner: { scriptTrustFor: () => ({ trusted: trusted() }) },
+    } as unknown as ProductionManagedWorktreeToolInput);
+    return { scripts, asked };
+  }
+
+  it("asks nothing while the project is trusted", async () => {
+    const { scripts, asked } = port(() => true);
+    await expect(scripts.ask()).resolves.toBe(true);
+    expect(asked).not.toHaveBeenCalled();
+  });
+
+  it("announces one question for calls that run at once and hands both the answer", async () => {
+    vi.useFakeTimers();
+    let granted = false;
+    const { scripts, asked } = port(() => granted);
+    const both = Promise.all([scripts.ask(), scripts.ask()]);
+    granted = true;
+    await vi.advanceTimersByTimeAsync(1_000);
+    await expect(both).resolves.toEqual([true, true]);
+    expect(asked.mock.calls).toEqual([
+      ["workspace-script-trust"],
+      ["workspace-script-trust", "accepted"],
+    ]);
+  });
+
+  it("does not ask again in the run after a question nobody answered", async () => {
+    vi.useFakeTimers();
+    const { scripts, asked } = port(() => false);
+    const first = scripts.ask();
+    await vi.advanceTimersByTimeAsync(SCRIPT_TRUST_WAIT_CEILING_MS + 1_000);
+    await expect(first).resolves.toBe(false);
+    await expect(scripts.ask()).resolves.toBe(false);
+    expect(asked).toHaveBeenCalledTimes(2);
   });
 });

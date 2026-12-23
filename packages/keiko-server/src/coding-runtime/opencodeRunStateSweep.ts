@@ -13,7 +13,7 @@ import {
 const RUN_STATE_DIRECTORY_NAME = /^[A-Za-z0-9_-]{1,128}$/u;
 
 export interface OrphanedRunStateSweepInput {
-  /** The owned directory that holds one subdirectory per run: `<state>/coding-runtime/opencode`. */
+  /** The owned directory that holds one subdirectory per run, such as `<state>/coding-runtime/opencode`. */
   readonly stateBaseRoot: string;
   /** Whether a run is live or can still be recovered; its directory is then left alone. */
   readonly isRetained: (runId: string) => boolean;

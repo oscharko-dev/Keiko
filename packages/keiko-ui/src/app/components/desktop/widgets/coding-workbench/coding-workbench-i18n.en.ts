@@ -956,6 +956,8 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.changes.loading": "Loading the latest bounded changes…",
   "codingWorkbench.changes.bindingLost":
     "The run's task-workspace binding is no longer available. No diff is shown.",
+  "codingWorkbench.changes.noRepositoryTitle": "No list of changed files",
+  "codingWorkbench.changes.noRepositoryBody": "This folder is not a Git repository.",
   "codingWorkbench.changes.unavailable":
     "Changes are unavailable. The app session may need to be paired again; no stale diff is shown.",
   "codingWorkbench.changes.unpaired":
@@ -1495,7 +1497,8 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.approval.native.title": "What the agent wants to do",
   "codingWorkbench.approval.native.help": "Allows exactly this action once.",
   "codingWorkbench.approval.native.help.shell": "Runs this command once in the task workspace.",
-  "codingWorkbench.approval.native.help.edit": "Applies this change to the listed files once.",
+  "codingWorkbench.approval.native.help.worktreeRemove":
+    "Deletes this worktree folder once, including changes that were never committed.",
   "codingWorkbench.approval.native.help.internet":
     "Allows this one internet request. Internet access exists only in Full access.",
   "codingWorkbench.approval.native.help.execute":
@@ -1523,6 +1526,22 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.approval.native.unavailable":
     "The requested action is unavailable. Re-pair this window to see it before deciding.",
   "codingWorkbench.approval.native.retry": "Retry loading the requested action",
+  "codingWorkbench.approval.native.edit.titleOne": "May Keiko change this file?",
+  "codingWorkbench.approval.native.edit.title": "May Keiko change these {count} files?",
+  "codingWorkbench.approval.native.edit.region": "The change Keiko would write",
+  "codingWorkbench.approval.native.edit.help":
+    "Keiko writes exactly this change, once. If somebody else saves one of the files first, Keiko writes nothing.",
+  "codingWorkbench.approval.native.edit.helpOne":
+    "Keiko writes exactly this change, once. If somebody else saves the file first, Keiko writes nothing.",
+  "codingWorkbench.approval.native.edit.masked":
+    "Passwords and keys are hidden here. Keiko makes the change unaltered, also at the hidden places.",
+  "codingWorkbench.approval.native.edit.open": "Open large",
+  "codingWorkbench.approval.native.edit.close": "Close the change",
+  "codingWorkbench.approval.native.edit.added": "new file",
+  "codingWorkbench.approval.native.edit.deleted": "will be deleted",
+  "codingWorkbench.approval.native.edit.noLines": "No line changes.",
+  "codingWorkbench.approval.native.edit.notShown":
+    "This change cannot be shown, so it cannot be approved. Deny it so the agent can continue.",
   "codingWorkbench.approval.native.permission.shell": "Shell command",
   "codingWorkbench.approval.native.permission.edit": "File change",
   "codingWorkbench.approval.native.permission.write": "File change",
@@ -1531,6 +1550,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.approval.native.permission.websearch": "Web search",
   "codingWorkbench.approval.native.permission.execute": "Code Mode script",
   "codingWorkbench.approval.native.permission.worktree": "New task workspace",
+  "codingWorkbench.approval.native.permission.worktreeRemove": "Delete a worktree folder",
   "codingWorkbench.approval.native.permission.jira": "Jira change",
   "codingWorkbench.approval.native.permission.githubReview": "Publish this review?",
   "codingWorkbench.approval.native.permission.githubReply": "Publish this reply?",
@@ -1635,13 +1655,44 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.protection.windows.title": "This run works without the Windows sandbox",
   "codingWorkbench.protection.windows.body":
     "It has your account’s file and network access, and the mode you chose still applies. If keiko-runtime-supervisor.exe is blocked, your IT team can allow it.",
-  "codingWorkbench.protection.windows.detail": String.raw`Keiko’s sandbox helper, keiko-runtime-supervisor.exe, isn’t available on this computer, so the run has the file and network access of your account. Your mode, approvals and the audit trail still apply. You don’t need to do anything. If your organization blocks the helper, your IT team can allow it by the hash of the file, which can change with an update. The file is in the runtime\native folder of the Keiko installation. Keiko starts a checked copy of it from a temporary folder, so a rule for the path isn’t enough.`,
+  "codingWorkbench.protection.windows.detail": String.raw`Keiko’s sandbox helper, keiko-runtime-supervisor.exe, wasn’t available for this run, so the run has the file and network access of your account. Your mode, approvals and the audit trail still apply. You don’t need to do anything. If your organization blocks the helper, your IT team can allow it by the hash of the file, which can change with an update. The file is in the runtime\native folder of the Keiko installation. Keiko starts a checked copy of it from a temporary folder, so a rule for the path isn’t enough.`,
+  "codingWorkbench.protection.chosen.body":
+    "You chose this for the project. Commands have your account’s file and network access, and the mode you chose still applies.",
+  "codingWorkbench.protection.chosen.change": "Change protection",
   "codingWorkbench.protection.macos.title": "The macOS sandbox confines this run",
   "codingWorkbench.protection.macos.body":
     "Keiko can’t independently confirm when the run’s processes end. You don’t need to do anything.",
   "codingWorkbench.protection.link": "How Keiko protects runs",
   "codingWorkbench.protection.newTab": "(opens in a new tab)",
   "codingWorkbench.protection.close": "Close notice",
+  "codingWorkbench.windowsRunChoice.title": "Protection on Windows",
+  "codingWorkbench.windowsRunChoice.scope": "For this project, from the next run.",
+  "codingWorkbench.windowsRunChoice.sandbox.title": "In Keiko’s sandbox",
+  "codingWorkbench.windowsRunChoice.sandbox.body":
+    "Windows limits which files and which network a run reaches. Keiko can’t use the shell.",
+  "codingWorkbench.windowsRunChoice.sandbox.blocked":
+    "Keiko’s sandbox helper wasn’t available for this run. While that’s so, runs work without the sandbox and without the shell. If your organization blocks the helper, your IT team can allow it.",
+  "codingWorkbench.windowsRunChoice.standalone.title": "Like OpenCode alone, with the shell",
+  "codingWorkbench.windowsRunChoice.standalone.body":
+    "Windows sets no limit. A command can read and change everything your account can, including the credentials Keiko stores on this computer. With Full access, Keiko doesn’t ask first.",
+  "codingWorkbench.windowsRunChoice.apply": "Apply to this project",
+  "codingWorkbench.windowsRunChoice.applied": "Applied. It counts from the next run.",
+  "codingWorkbench.windowsRunChoice.notSaved.title": "Your choice wasn’t saved",
+  "codingWorkbench.windowsRunChoice.notSaved.body":
+    "The project keeps what applied before. Apply it again.",
+  "codingWorkbench.windowsRunChoice.unconfirmed.title":
+    "Keiko couldn’t confirm that your choice was saved",
+  "codingWorkbench.windowsRunChoice.unconfirmed.body":
+    "Mark what should apply, and apply it again.",
+  "codingWorkbench.windowsRunChoice.changed.title": "The choice was changed in another window",
+  "codingWorkbench.windowsRunChoice.changed.body":
+    "What applies now is marked. If you want something else, choose again.",
+  "codingWorkbench.windowsRunChoice.unproven.title":
+    "This folder can’t use this option on this drive",
+  "codingWorkbench.windowsRunChoice.unproven.body": "The project stays in Keiko’s sandbox.",
+  "codingWorkbench.windowsRunChoice.unread.title":
+    "Keiko couldn’t read how this project runs on Windows",
+  "codingWorkbench.windowsRunChoice.unread.retry": "Try again",
   "codingWorkbench.runStatus.answeredWithoutTools":
     "The model answered without using any tools. No files were changed and no commands were run.",
   "codingWorkbench.runStatus.stopCause.server-shutdown-waiting":

@@ -54,7 +54,10 @@ const GITHUB_AUTHORIZATION_CHANGED_OPERATION = defineActivityLogOperation({
  * repository identity is always derived server-side. `revision` is echoed back so a stale client
  * cannot silently re-authorize a repository whose grant someone else has just withdrawn.
  */
-function registeredRepositoryRoot(deps: UiHandlerDeps, path: string): string | undefined {
+export function registeredRepositoryRoot(
+  deps: Pick<UiHandlerDeps, "store">,
+  path: string,
+): string | undefined {
   if (path.length === 0) return undefined;
   return deps.store.listProjects().some((project) => project.path === path) ? path : undefined;
 }
@@ -74,14 +77,17 @@ function registeredRepositoryRoot(deps: UiHandlerDeps, path: string): string | u
  * must not stand in for one — that writes a row no reader will ever consult — so the answer is
  * the same refusal an unregistered path receives, and the 409 carries the correlation id.
  */
-function registeredRepositoryId(deps: UiHandlerDeps, path: string): string | undefined {
+function registeredRepositoryId(
+  deps: Pick<UiHandlerDeps, "store">,
+  path: string,
+): string | undefined {
   const root = registeredRepositoryRoot(deps, path);
   // ONE derivation of the grant identity, shared with both readers, so the writer cannot drift from
   // them again. It already fails closed on a root that does not resolve.
   return root === undefined ? undefined : githubIssueReaderRepositoryId(root);
 }
 
-function requestedRepositoryPath(ctx: RouteContext): string | undefined {
+export function requestedRepositoryPath(ctx: RouteContext): string | undefined {
   const value = ctx.url.searchParams.get("repositoryPath");
   return value === null || value.length === 0 ? undefined : value;
 }

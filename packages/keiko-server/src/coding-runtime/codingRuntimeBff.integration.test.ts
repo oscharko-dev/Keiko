@@ -253,6 +253,7 @@ describe("production coding runtime BFF", () => {
         takeover: () => Promise.resolve({ ok: true, status: "stopped" }),
         reconcile: () => Promise.resolve({ ok: true, status: "stopped" }),
         health: () => ({ status: "stopped" }),
+        releaseApprovalReview: () => undefined,
         pendingApprovalReview: () => undefined,
         result: () => undefined,
       }),

@@ -22,10 +22,13 @@ describe("openLauncherBrowser", () => {
     expect(timeout).toHaveBeenCalledWith(CODING_APP_SESSION_BROWSER_OPEN_WAIT_MS);
   });
 
-  it.each(["opened", "busy"] as const)("tells the caller that the server is %s", async (state) => {
-    serverAnswers({ state });
-    await expect(openLauncherBrowser()).resolves.toBe(state);
-  });
+  it.each(["opened", "busy", "held"] as const)(
+    "tells the caller that the server is %s",
+    async (state) => {
+      serverAnswers({ state });
+      await expect(openLauncherBrowser()).resolves.toBe(state);
+    },
+  );
 
   it.each([{ state: "failed" }, { state: "unavailable" }, { state: 1 }, {}, null, "opened"])(
     "rejects the answer %j",

@@ -17,7 +17,8 @@ own state, including a project's `.keiko`, remains outside the workspace.
 Windows x64 can run a verified OpenCode package when the optional process supervisor is missing
 or the operating system refuses to create it. In this case OpenCode runs under the signed-in
 account without the supervisor's AppContainer and Job Object. The host's network policy applies.
-The Workbench keeps its modes, approvals and audit trail.
+The Workbench keeps its modes, approvals and audit trail. A run also works this way when a person
+chose it for the project under **Protection on Windows**; then nothing is missing or blocked.
 
 ## Diagnostic steps
 
@@ -28,7 +29,8 @@ The Workbench keeps its modes, approvals and audit trail.
    remedies.
 3. For an admitted run, look for `runtime.process-guard.unavailable` and the run ID.
    `missing`, `policy-refused` and `spawn-refused` identify the point at which the supervisor
-   became unavailable. A failed preparation can mean that Windows PowerShell never reached
+   became unavailable. `chosen-standalone` means that the person chose to run the project without
+   it; `runtime.windows-run-choice.changed` records when. A failed preparation can mean that Windows PowerShell never reached
    the private copy check. Check the volume and owner inspection events for the same run.
    A missing process ID tells Keiko that the program did not start. Only the system's event
    logs can confirm an application control decision. The secure text reader is a separate component. Its contained descriptor

@@ -135,6 +135,8 @@ import type { CodingRuntimeRepositoryItemsPort } from "./codingRuntimeRepository
 import type { OperatorPluginsPort } from "./opencodeOperatorPlugins.js";
 import type { RemoteSkillsPort } from "./opencodeRemoteSkills.js";
 import { withJiraWriteReview } from "./opencodeRuntimeComposition.js";
+import { openCodeNativeContextFacts } from "./opencodeNativeContext.js";
+import { producedEditAsk } from "../test-support/native-edit-producer.js";
 import type {
   McpOAuthIssuerPort,
   OpenCodeRuntimeCompositionInput,
@@ -229,7 +231,8 @@ import {
   OPENCODE_PROMPT_TEXT_MAX_BYTES,
   openCodeV2PromptFileData,
 } from "./opencodeV2HttpClient.js";
-import { openCodePlanDirectory } from "./opencodeLaunchProfile.js";
+import { openCodeDataDirectory, openCodePlanDirectory } from "./opencodeLaunchProfile.js";
+import type { OpenCodeToolIsolation } from "./opencodeToolIsolation.js";
 import { OPENCODE_STOP_QUIESCE_TIMEOUT_MS } from "./opencodeNativeSessionTree.js";
 
 const generatedToolSources = vi.hoisted(() => ({ passes: 0, utf8Bytes: 0 }));
@@ -322,6 +325,28 @@ const PERSISTENCE_SCHEMA = JSON.parse(
     "utf8",
   ),
 ) as Readonly<Record<string, readonly string[]>>;
+
+// The password and capabilities of a run reach it only through its environment, which no shell or
+// child inherits. No file Keiko writes for the run may carry one.
+function expectNoRunSecretOnDisk(runRoot: string, env: Readonly<Record<string, string>>): void {
+  const secrets = [
+    "OPENCODE_SERVER_PASSWORD",
+    "KEIKO_MODEL_GATEWAY_CAPABILITY",
+    "KEIKO_TOOL_FACADE_CAPABILITY",
+  ].map((name) => env[name] ?? "");
+  for (const secret of secrets) expect(secret.length).toBeGreaterThanOrEqual(32);
+  const files = readdirSync(runRoot, { recursive: true, withFileTypes: true }).filter((entry) =>
+    entry.isFile(),
+  );
+  expect(files.length).toBeGreaterThan(1);
+  for (const file of files) {
+    const content = readFileSync(join(file.parentPath, file.name), "utf8");
+    expect(
+      secrets.filter((secret) => content.includes(secret)),
+      file.name,
+    ).toEqual([]);
+  }
+}
 
 function materializedV2PluginPaths(runRoot: string): readonly string[] {
   return Object.keys(createGeneratedOpenCodeV2Plugins()).map((name) =>
@@ -461,7 +486,11 @@ interface TestQuestionRequest {
 }
 
 interface OpenCodeRuntimeCompositionModule {
-  readonly openCodeRipgrepPlaceholderPath: (runRoot: string) => string;
+  readonly openCodeRipgrepPlaceholderPath: (
+    runRoot: string,
+    platform?: NodeJS.Platform,
+    isolation?: OpenCodeToolIsolation,
+  ) => string;
   readonly nativeSessionDescendsFromRun: (
     sessions: readonly Readonly<Record<string, unknown>>[],
     sessionID: string,
@@ -477,6 +506,8 @@ interface OpenCodeRuntimeCompositionModule {
     readonly activityLog?: ServerLogSink;
     readonly canSpawnRuntime?: (request: Parameters<CodingRuntimeManager["start"]>[0]) => boolean;
     readonly toolProfile?: "direct" | "code-mode" | "native" | undefined;
+    readonly toolIsolation?: OpenCodeRuntimeCompositionInput["toolIsolation"];
+    readonly projectScripts?: OpenCodeRuntimeCompositionInput["projectScripts"];
     readonly ripgrepVerified?: boolean | undefined;
     readonly maxTurnWaitMs?: number | undefined;
     readonly processEnv?: NodeJS.ProcessEnv | undefined;
@@ -829,6 +860,9 @@ type FixtureSafeActivity = NonNullable<
 type ReadinessChallengePhase = "before-prompt" | "prompt-pending" | "aborted";
 
 interface StartBridgeControl {
+  readonly toolIsolation?: "sandbox" | "standalone";
+  readonly stateDirectory?: string;
+  readonly projectScripts?: OpenCodeRuntimeCompositionInput["projectScripts"];
   readonly bindWindowsShell?: ((runId: string) => void) | undefined;
   readonly portableTarget?: "windows-x64";
   readonly runId?: string;
@@ -1686,6 +1720,16 @@ function expectIndependentStartupSockets(requests: readonly StartupSocketReceipt
   expect(requests.every(({ connection }) => connection === "close")).toBe(true);
 }
 
+function windowsBoundary(
+  control: StartBridgeControl | undefined,
+): Pick<OpenCodeRuntimeCompositionInput, "toolIsolation" | "projectScripts"> {
+  return { toolIsolation: control?.toolIsolation, projectScripts: control?.projectScripts };
+}
+
+function stateDirectoryOf(control: StartBridgeControl | undefined): string {
+  return control?.stateDirectory ?? "state";
+}
+
 async function startBridgeFixture(
   facade: CodingToolFacade,
   toolBridge: { readonly requestDeadlineMs: number; readonly maxInFlight: number } = {
@@ -1714,7 +1758,7 @@ async function startBridgeFixture(
       spawnOwnedTree: (request): RuntimeProcessTree => {
         capturedLaunch = request;
         control?.onSpawn?.();
-        createRuntimeDatabase(join(root, "state", runId));
+        createRuntimeDatabase(join(root, stateDirectoryOf(control), runId));
         stdout.end(fixtureStartupLine(request, control));
         return {
           treeId: "tool-bridge-tree",
@@ -1963,6 +2007,7 @@ async function startBridgeFixture(
     return Promise.resolve(new Response("", { status: 404 }));
   }) as unknown as typeof globalThis.fetch;
   const runtime = (await compositionModule()).createOpenCodeRuntimeComposition({
+    ...windowsBoundary(control),
     get toolProfile(): "direct" | "code-mode" | "native" | undefined {
       return control?.readToolProfile?.();
     },
@@ -1975,7 +2020,7 @@ async function startBridgeFixture(
       resourceRoot,
       target: portable.verification.summary.platformTarget,
     },
-    stateBaseRoot: join(root, "state"),
+    stateBaseRoot: join(root, stateDirectoryOf(control)),
     contextGeometry: fixtureContextGeometry(control),
     capabilities: {
       modelGatewayCapability: MODEL_CAPABILITY,
@@ -2068,18 +2113,23 @@ it.each([
   [false, true],
   [true, false],
   [undefined, false],
+  [false, true, "standalone"],
 ] as const)(
   "places the refusing ripgrep placeholder only for an unverified launch (verified: %s)",
-  async (ripgrepVerified, placed) => {
+  async (ripgrepVerified, placed, toolIsolation?: "standalone") => {
     const fixture = await startBridgeFixture(
       { execute: () => Promise.resolve({ status: "observed", evidence: [] }) },
       undefined,
-      ripgrepVerified === undefined ? undefined : { ripgrepVerified },
+      ripgrepVerified === undefined
+        ? undefined
+        : { ripgrepVerified, ...(toolIsolation === undefined ? {} : { toolIsolation }) },
     );
     try {
       const { openCodeRipgrepPlaceholderPath } = await compositionModule();
       const placeholder = openCodeRipgrepPlaceholderPath(
         join(fixture.stateBaseRoot, fixture.preparation.runId),
+        process.platform,
+        toolIsolation,
       );
       expect(existsSync(placeholder)).toBe(placed);
       if (placed && process.platform !== "win32") {
@@ -5681,6 +5731,265 @@ describe("native policy asks on the tool bridge (#3897 review)", () => {
     }
   });
 
+  // A search or listing returns files no permission question named: the plugin asks which of them
+  // a `read` of the run would refuse.
+  // One fact per run: a sandboxed native run has no shell, in its config, policy,
+  // formatter, guidance and local programs.
+  it.each(["sandbox", "standalone"] as const)(
+    "gives a %s native run the shell its isolation allows",
+    async (toolIsolation) => {
+      const activityLog = createBufferedServerLogSink();
+      const fixture = await startBridgeFixture(facadeWith(admitWith(CHARGED)), undefined, {
+        mode: "autonomous-delivery",
+        readToolProfile: () => "native",
+        toolIsolation,
+        activityLog,
+        mcpPlatform: "darwin",
+        mcpServers: () => [
+          {
+            name: "docs",
+            description: undefined,
+            enabled: true,
+            transport: { kind: "local", command: ["docs-mcp"], environment: {} },
+            tools: { search: "read" },
+          },
+        ],
+      });
+      try {
+        const config = join(
+          fixture.stateBaseRoot,
+          FIXTURE_RUN_ID,
+          "config",
+          "opencode",
+          "opencode.json",
+        );
+        const { permissions, formatter } = JSON.parse(readFileSync(config, "utf8")) as {
+          permissions: readonly { action: string; effect: string }[];
+          formatter: unknown;
+        };
+        const { mcp } = JSON.parse(fixture.preparation.env.OPENCODE_CONFIG_CONTENT ?? "null") as {
+          mcp: { servers: Readonly<Record<string, unknown>> };
+        };
+        const sandboxed = toolIsolation === "sandbox";
+        // The run keeps the configuration it started with, and its data stays near its root.
+        expect(fixture.preparation.env).toMatchObject({
+          OPENCODE_DISABLE_FILEWATCHER: "true",
+          XDG_DATA_HOME: join(fixture.stateBaseRoot, FIXTURE_RUN_ID, "d"),
+        });
+        expectNoRunSecretOnDisk(
+          join(fixture.stateBaseRoot, FIXTURE_RUN_ID),
+          fixture.preparation.env,
+        );
+        expect(Object.keys(mcp.servers)).toEqual(sandboxed ? [] : ["docs"]);
+        const lines = activityLog.events;
+        expect(
+          lines.find((line) => line.op === "coding-runtime.native-mcp-local.refused")?.extra
+            ?.reason,
+        ).toBe(sandboxed ? "sandboxed-run" : undefined);
+        expect(
+          lines
+            .map((line) => line.extra?.nativeContextSha256)
+            .find((digest) => digest !== undefined),
+        ).toBe(
+          openCodeNativeContextFacts(sandboxed ? "native-without-shell" : "native-windows")
+            .nativeContextSha256,
+        );
+        expect(permissions.some(({ action }) => action === "shell")).toBe(sandboxed);
+        expect(formatter === false).toBe(sandboxed);
+        // The policy admits the place where this run's runtime saves the output it shortened.
+        const output = join(
+          openCodeDataDirectory(join(fixture.stateBaseRoot, FIXTURE_RUN_ID), toolIsolation),
+          "tool-output",
+        );
+        mkdirSync(output, { recursive: true });
+        writeFileSync(join(output, "tool_0123456789ab"), "line 1\n");
+        const saved = await fixture.runtime.toolBridge.handle({
+          method: "POST",
+          headers: new Headers(authorized),
+          body: JSON.stringify({
+            action: "native-policy",
+            runId: FIXTURE_RUN_ID,
+            sessionID: "ses_tool",
+            permission: "read",
+            configured: "ask",
+            resources: [join(output, "tool_0123456789ab")],
+            source: { type: "tool", messageID: "msg_assistant", id: "call_read" },
+          }),
+        });
+        expect(JSON.parse(saved.body)).toMatchObject({ effect: "allow" });
+        const response = await fixture.runtime.toolBridge.handle({
+          method: "POST",
+          headers: new Headers(authorized),
+          body: JSON.stringify({
+            action: "native-policy",
+            runId: FIXTURE_RUN_ID,
+            sessionID: "ses_tool",
+            permission: "shell",
+            configured: "ask",
+            resources: ["npm test"],
+            source: { type: "tool", messageID: "msg_assistant", id: "call_shell" },
+          }),
+        });
+        expect(JSON.parse(response.body)).toMatchObject({
+          effect: sandboxed ? "deny" : "allow",
+        });
+        // Either Windows run searches with Keiko's tools, so the policy refuses the runtime's own.
+        for (const permission of ["grep", "glob"]) {
+          const search = await fixture.runtime.toolBridge.handle({
+            method: "POST",
+            headers: new Headers(authorized),
+            body: JSON.stringify({
+              action: "native-policy",
+              runId: FIXTURE_RUN_ID,
+              sessionID: "ses_tool",
+              permission,
+              configured: "ask",
+              resources: ["needle"],
+              source: { type: "tool", messageID: "msg_assistant", id: `call_${permission}` },
+            }),
+          });
+          expect(JSON.parse(search.body), permission).toMatchObject({ effect: "deny" });
+        }
+      } finally {
+        await fixture.stop();
+      }
+    },
+  );
+
+  // Windows confines nothing behind a shell line, so a project check there needs the person's trust
+  // in the project's scripts. The question is the one Keiko's own check asks.
+  it.each([
+    { os: "win32", trusted: false, grants: true, asked: 1, effect: "allow" },
+    { os: "win32", trusted: true, grants: false, asked: 0, effect: "allow" },
+    { os: "darwin", trusted: false, grants: false, asked: 0, effect: "allow" },
+  ] as const)(
+    "asks for script trust before a project check ($os, trusted $trusted)",
+    async ({ os, trusted, grants, asked, effect }) => {
+      const ask = vi.fn(() => Promise.resolve(grants));
+      const fixture = await startBridgeFixture(facadeWith(admitWith(CHARGED)), undefined, {
+        mode: "supervised-coding",
+        readToolProfile: () => "native",
+        toolIsolation: "standalone",
+        projectScripts: { trusted: () => trusted, ask },
+      });
+      const platform = Object.getOwnPropertyDescriptor(process, "platform");
+      try {
+        Object.defineProperty(process, "platform", { ...platform, value: os });
+        const response = await fixture.runtime.toolBridge.handle({
+          method: "POST",
+          headers: new Headers(authorized),
+          body: JSON.stringify({
+            action: "native-policy",
+            runId: FIXTURE_RUN_ID,
+            sessionID: "ses_tool",
+            permission: "shell",
+            configured: "ask",
+            resources: ["npm test"],
+            shellLines: ["npm test"],
+            source: { type: "tool", messageID: "msg_assistant", id: "call_shell" },
+          }),
+        });
+        expect(JSON.parse(response.body)).toMatchObject({ effect });
+        expect(ask).toHaveBeenCalledTimes(asked);
+      } finally {
+        if (platform !== undefined) Object.defineProperty(process, "platform", platform);
+        await fixture.stop();
+      }
+    },
+  );
+
+  // The question about script trust may stay open for a long time. The card that follows it must be
+  // timed from the moment it is shown, not from before the question.
+  it("times the command card from after an unanswered script trust question", async () => {
+    const runtimeEvents: CodingWorkbenchRuntimeEvent[] = [];
+    const later = Date.now() + 2 * 60 * 60 * 1000;
+    const clock = vi.spyOn(Date, "now");
+    const ask = vi.fn(() => {
+      clock.mockReturnValue(later);
+      return Promise.resolve(false);
+    });
+    const fixture = await startBridgeFixture(facadeWith(admitWith(CHARGED)), undefined, {
+      mode: "supervised-coding",
+      runtimeEvents,
+      readToolProfile: () => "native",
+      toolIsolation: "standalone",
+      projectScripts: { trusted: () => false, ask },
+    });
+    const platform = Object.getOwnPropertyDescriptor(process, "platform");
+    try {
+      Object.defineProperty(process, "platform", { ...platform, value: "win32" });
+      void fixture.runtime.toolBridge.handle({
+        method: "POST",
+        headers: new Headers(authorized),
+        body: JSON.stringify({
+          action: "native-policy",
+          runId: FIXTURE_RUN_ID,
+          sessionID: "ses_tool",
+          permission: "shell",
+          configured: "ask",
+          resources: ["npm test"],
+          shellLines: ["npm test"],
+          source: { type: "tool", messageID: "msg_assistant", id: "call_shell" },
+        }),
+      });
+      await vi.waitFor(() => {
+        expect(runtimeEvents.some((event) => event.kind === "permission-requested")).toBe(true);
+      });
+      const card = runtimeEvents.find(
+        (event) => event.kind === "permission-requested",
+      )?.permissionRequest;
+      if (card === undefined || Array.isArray(card)) throw new Error("expected a permission card");
+      expect(Date.parse(card.expiresAt)).toBeGreaterThan(later);
+    } finally {
+      clock.mockRestore();
+      if (platform !== undefined) Object.defineProperty(process, "platform", platform);
+      await fixture.stop();
+    }
+  });
+
+  it("says which returned paths a read of the run would refuse, and records the count", async () => {
+    const activityLog = createBufferedServerLogSink();
+    const fixture = await startBridgeFixture(facadeWith(admitWith(CHARGED)), undefined, {
+      mode: "autonomous-delivery",
+      activityLog,
+    });
+    const ask = (
+      sessionID: string,
+      paths: readonly string[],
+    ): ReturnType<typeof fixture.runtime.toolBridge.handle> =>
+      fixture.runtime.toolBridge.handle({
+        method: "POST",
+        headers: new Headers(authorized),
+        body: JSON.stringify({
+          action: "native-result-paths",
+          runId: FIXTURE_RUN_ID,
+          sessionID,
+          paths,
+        }),
+      });
+    try {
+      const paths = ["src/index.ts", ".env", "../outside.txt", "config/.env.local"];
+      await expect(ask("ses_tool", paths)).resolves.toMatchObject({
+        status: 200,
+        body: '{"excluded":[1,2,3]}',
+      });
+      await expect(ask("ses_other", paths)).resolves.toMatchObject({ status: 403 });
+      const line = activityLog.events.find(
+        (event) => event.op === "coding-runtime.native-result.filtered",
+      );
+      if (line === undefined) throw new Error("log");
+      expect(
+        expectActivityLogProof(
+          "coding-runtime.native-result.filtered.emitted-line",
+          formatActivityLogProofLine(line),
+        ),
+      ).toMatchObject({ checkedCount: 4, excludedCount: 3 });
+      expect(JSON.stringify(activityLog.events)).not.toContain(".env.local");
+    } finally {
+      await fixture.stop();
+    }
+  });
+
   // #3903 AC4: the run's own session may move inside the workspace; the tree records each directory,
   // and once it holds its bound, a move to yet another one is refused rather than lost track of.
   it("admits the run's own session move inside the workspace up to the tree's bound", async () => {
@@ -6168,6 +6477,250 @@ describe("native policy asks on the tool bridge (#3897 review)", () => {
     }
   });
 
+  it.each([
+    ["keeps", "approved", "allow"],
+    ["changes", "file-changed", "deny"],
+  ] as const)(
+    "answers an approved edit for a file that %s while the question is open with %s",
+    async (_what, outcome, effect) => {
+      const runtimeEvents: CodingWorkbenchRuntimeEvent[] = [];
+      const activityLog = createBufferedServerLogSink();
+      const admit = admitWith(CHARGED);
+      const fixture = await startBridgeFixture(facadeWith(admit), undefined, {
+        mode: "governed-assist",
+        runtimeEvents,
+        activityLog,
+      });
+      const workspaceRoot = fixture.preparation.env.KEIKO_CODING_WORKSPACE_ROOT ?? "";
+      const file = join(workspaceRoot, "reviewed.md");
+      writeFileSync(file, "one\n");
+      try {
+        const ask = JSON.parse(
+          nativeAsk("ses_tool", "edit", { messageID: "msg_1", id: "call_1" }),
+        ) as Record<string, unknown>;
+        const answer = fixture.runtime.toolBridge.handle({
+          method: "POST",
+          headers: new Headers(authorized),
+          body: JSON.stringify({
+            ...ask,
+            ...producedEditAsk(workspaceRoot, [
+              { file: "reviewed.md", after: "PRIVATE_CONTENT\n" },
+            ]),
+          }),
+        });
+        await vi.waitFor(() => {
+          expect(runtimeEvents.some((event) => event.kind === "permission-requested")).toBe(true);
+        });
+        const permission = runtimeEvents.find(
+          (event) => event.kind === "permission-requested",
+        )?.permissionRequest;
+        if (permission === undefined || Array.isArray(permission)) throw new Error("expected ask");
+        if (outcome === "file-changed") writeFileSync(file, "edited by the person\n");
+        await fixture.runtime.runPort.replyPermission(FIXTURE_RUN_ID, permission.requestId, "once");
+        const response = JSON.parse((await answer).body) as Record<string, unknown>;
+        expect(response).toMatchObject({ effect });
+        expect(admit).toHaveBeenCalledTimes(effect === "allow" ? 1 : 0);
+        if (effect === "deny")
+          expect(response.message).toContain("is not the one this edit was computed from");
+        const decided = activityLog.events.find(
+          (event) => event.op === "coding-runtime.native-policy.decided",
+        );
+        expect(decided).toMatchObject({
+          correlationId: FIXTURE_RUN_ID,
+          extra: { effect: "ask", outcome, permission: "edit" },
+        });
+        expect(JSON.stringify([runtimeEvents, activityLog.events])).not.toContain(
+          "PRIVATE_CONTENT",
+        );
+      } finally {
+        await fixture.stop();
+      }
+    },
+  );
+
+  it("does not ask about an edit whose file changed before the ask was handled, as after a pause", async () => {
+    const runtimeEvents: CodingWorkbenchRuntimeEvent[] = [];
+    const activityLog = createBufferedServerLogSink();
+    const fixture = await startBridgeFixture(facadeWith(admitWith(CHARGED)), undefined, {
+      mode: "governed-assist",
+      runtimeEvents,
+      activityLog,
+    });
+    const workspaceRoot = fixture.preparation.env.KEIKO_CODING_WORKSPACE_ROOT ?? "";
+    const file = join(workspaceRoot, "reviewed.md");
+    writeFileSync(file, "one\n");
+    try {
+      const ask = JSON.parse(
+        nativeAsk("ses_tool", "edit", { messageID: "msg_1", id: "call_1" }),
+      ) as Record<string, unknown>;
+      const edit = producedEditAsk(workspaceRoot, [{ file: "reviewed.md", after: "two\n" }]);
+      writeFileSync(file, "one\nedited by the person\n");
+      const response = await fixture.runtime.toolBridge.handle({
+        method: "POST",
+        headers: new Headers(authorized),
+        body: JSON.stringify({ ...ask, ...edit }),
+      });
+      expect(JSON.parse(response.body)).toMatchObject({
+        effect: "deny",
+        message: expect.stringContaining("Read the file again") as string,
+      });
+      expect(runtimeEvents.some((event) => event.kind === "permission-requested")).toBe(false);
+      expect(
+        activityLog.events.find((event) => event.op === "coding-runtime.native-policy.decided"),
+      ).toMatchObject({ correlationId: FIXTURE_RUN_ID, extra: { outcome: "file-changed" } });
+    } finally {
+      await fixture.stop();
+    }
+  });
+
+  it("asks about the file of a session that moved, not about the one of the same name at the root", async () => {
+    const runtimeEvents: CodingWorkbenchRuntimeEvent[] = [];
+    const activityLog = createBufferedServerLogSink();
+    const fixture = await startBridgeFixture(facadeWith(admitWith(CHARGED)), undefined, {
+      mode: "governed-assist",
+      runtimeEvents,
+      activityLog,
+    });
+    const workspaceRoot = fixture.preparation.env.KEIKO_CODING_WORKSPACE_ROOT ?? "";
+    const moved = join(workspaceRoot, "packages");
+    mkdirSync(moved);
+    writeFileSync(join(workspaceRoot, "reviewed.md"), "one\n");
+    writeFileSync(join(moved, "reviewed.md"), "one\n");
+    try {
+      const ask = JSON.parse(
+        nativeAsk("ses_tool", "edit", { messageID: "msg_1", id: "call_1" }),
+      ) as Record<string, unknown>;
+      const edit = producedEditAsk(moved, [{ file: "reviewed.md", after: "two\n" }]);
+      const answer = fixture.runtime.toolBridge.handle({
+        method: "POST",
+        headers: new Headers(authorized),
+        body: JSON.stringify({ ...ask, ...edit, directory: moved }),
+      });
+      await vi.waitFor(() => {
+        expect(runtimeEvents.some((event) => event.kind === "permission-requested")).toBe(true);
+      });
+      const permission = runtimeEvents.find(
+        (event) => event.kind === "permission-requested",
+      )?.permissionRequest;
+      if (permission === undefined || Array.isArray(permission)) throw new Error("expected ask");
+      // Only the file of the moved session counts for the answer.
+      writeFileSync(join(moved, "reviewed.md"), "edited by the person\n");
+      await fixture.runtime.runPort.replyPermission(FIXTURE_RUN_ID, permission.requestId, "once");
+      expect(JSON.parse((await answer).body)).toMatchObject({ effect: "deny" });
+      expect(
+        activityLog.events.find((event) => event.op === "coding-runtime.native-policy.decided"),
+      ).toMatchObject({ extra: { outcome: "file-changed", editRefusal: "changed" } });
+    } finally {
+      await fixture.stop();
+    }
+  });
+
+  it.each([
+    ["byte-order-mark", "byte order mark"],
+    ["reindented", "Use the edit or write tool"],
+    ["unfaithful", "line by line"],
+    ["unreadable", "UTF-8"],
+    ["occupied", "one already exists"],
+  ] as const)(
+    "refuses an edit that is %s before anyone is asked, says why and logs it body-free",
+    async (editRefusal, words) => {
+      const runtimeEvents: CodingWorkbenchRuntimeEvent[] = [];
+      const activityLog = createBufferedServerLogSink();
+      const fixture = await startBridgeFixture(facadeWith(admitWith(CHARGED)), undefined, {
+        mode: "governed-assist",
+        runtimeEvents,
+        activityLog,
+      });
+      const workspaceRoot = fixture.preparation.env.KEIKO_CODING_WORKSPACE_ROOT ?? "";
+      const bytes = editRefusal === "unreadable" ? Buffer.from([0x61, 0xff, 0x0a]) : "one\n";
+      writeFileSync(join(workspaceRoot, "reviewed.md"), bytes);
+      try {
+        const ask = JSON.parse(
+          nativeAsk("ses_tool", "edit", { messageID: "msg_1", id: "call_1" }),
+        ) as Record<string, unknown>;
+        const edit = producedEditAsk(workspaceRoot, [{ file: "reviewed.md", after: "two\n" }]);
+        const refused = {
+          "byte-order-mark": { byteOrderMark: true },
+          reindented: { reindented: true },
+          unfaithful: { patch: "@@ -1,1 +1,1 @@\n-eno\n+two\n" },
+          unreadable: {},
+          occupied: { status: "added", patch: "@@ -0,0 +1,1 @@\n+two\n" },
+        }[editRefusal];
+        const changes = edit.changes.map((change) => ({ ...change, ...refused }));
+        const patchBytes = Buffer.byteLength(changes[0]?.patch ?? "", "utf8");
+        const response = await fixture.runtime.toolBridge.handle({
+          method: "POST",
+          headers: new Headers(authorized),
+          body: JSON.stringify({ ...ask, ...edit, changes, patchBytes }),
+        });
+        expect(JSON.parse(response.body)).toMatchObject({
+          effect: "deny",
+          message: expect.stringContaining(words) as string,
+        });
+        expect(runtimeEvents.some((event) => event.kind === "permission-requested")).toBe(false);
+        expect(
+          activityLog.events.find((event) => event.op === "coding-runtime.native-policy.decided"),
+        ).toMatchObject({
+          correlationId: FIXTURE_RUN_ID,
+          extra: { outcome: "nothing-to-review", editRefusal },
+        });
+        expect(JSON.stringify(activityLog.events)).not.toContain("reviewed.md");
+      } finally {
+        await fixture.stop();
+      }
+    },
+  );
+
+  it.each([
+    ["no-change", "reviewed.md", undefined, "does not apply"],
+    ["no-file", "missing.md", undefined, "no file to change"],
+    ["not-showable", "reviewed.md", "@@ no line numbers @@\n", "cannot be read line by line"],
+  ] as const)(
+    "refuses an edit without a readable change as %s, says why and logs it body-free",
+    async (editRefusal, file, patch, words) => {
+      const runtimeEvents: CodingWorkbenchRuntimeEvent[] = [];
+      const activityLog = createBufferedServerLogSink();
+      const fixture = await startBridgeFixture(facadeWith(admitWith(CHARGED)), undefined, {
+        mode: "governed-assist",
+        runtimeEvents,
+        activityLog,
+      });
+      const workspaceRoot = fixture.preparation.env.KEIKO_CODING_WORKSPACE_ROOT ?? "";
+      writeFileSync(join(workspaceRoot, "reviewed.md"), "one\n");
+      try {
+        const ask = JSON.parse(
+          nativeAsk("ses_tool", "edit", { messageID: "msg_1", id: "call_1" }),
+        ) as Record<string, unknown>;
+        const change =
+          patch === undefined
+            ? {}
+            : {
+                changes: [{ file, status: "modified", patch }],
+                patchBytes: Buffer.byteLength(patch, "utf8"),
+              };
+        const response = await fixture.runtime.toolBridge.handle({
+          method: "POST",
+          headers: new Headers(authorized),
+          body: JSON.stringify({ ...ask, resources: [file], ...change }),
+        });
+        expect(JSON.parse(response.body)).toMatchObject({
+          effect: "deny",
+          message: expect.stringContaining(words) as string,
+        });
+        expect(runtimeEvents.some((event) => event.kind === "permission-requested")).toBe(false);
+        expect(
+          activityLog.events.find((event) => event.op === "coding-runtime.native-policy.decided"),
+        ).toMatchObject({
+          correlationId: FIXTURE_RUN_ID,
+          extra: { outcome: "nothing-to-review", editRefusal },
+        });
+        expect(JSON.stringify(activityLog.events)).not.toContain(file);
+      } finally {
+        await fixture.stop();
+      }
+    },
+  );
+
   // #4271 A2: the human may take minutes; a link swapped in meanwhile must not ride the approval.
   it("re-checks the paths after the human approved, so a link swapped in while waiting is refused", async (testContext) => {
     const runtimeEvents: CodingWorkbenchRuntimeEvent[] = [];
@@ -6187,7 +6740,10 @@ describe("native policy asks on the tool bridge (#3897 review)", () => {
       const answer = fixture.runtime.toolBridge.handle({
         method: "POST",
         headers: new Headers(authorized),
-        body: JSON.stringify({ ...ask, resources: ["swapped.md"] }),
+        body: JSON.stringify({
+          ...ask,
+          ...producedEditAsk(workspaceRoot, [{ file: "swapped.md", after: "one\n" }]),
+        }),
       });
       await vi.waitFor(() => {
         expect(runtimeEvents.some((event) => event.kind === "permission-requested")).toBe(true);
@@ -7050,6 +7606,43 @@ describe("native policy asks on the tool bridge (#3897 review)", () => {
       await fixture.stop();
     }
   });
+
+  // Below a deep state directory Git for Windows cannot create the runtime's Undo record, so the
+  // run says at its start why it will offer no Undo.
+  it.each([
+    { toolIsolation: "standalone" as const, stateDirectory: "state", lines: 0 },
+    { toolIsolation: "standalone" as const, stateDirectory: "s".repeat(90), lines: 1 },
+    { toolIsolation: undefined, stateDirectory: "s".repeat(90), lines: 0 },
+  ])(
+    "records a Windows run whose Undo record cannot be created: %j",
+    async ({ toolIsolation, stateDirectory, lines }) => {
+      const activityLog = createBufferedServerLogSink();
+      const fixture = await startBridgeFixture(facadeWith(admitWith(CHARGED)), undefined, {
+        mode: "autonomous-delivery",
+        readToolProfile: () => "native",
+        ...(toolIsolation === undefined ? {} : { toolIsolation }),
+        stateDirectory,
+        activityLog,
+      });
+      try {
+        const recorded = activityLog.events.filter(
+          (event) => event.op === "coding-runtime.undo-record.unavailable",
+        );
+        expect(recorded).toHaveLength(lines);
+        const line = recorded[0];
+        if (line === undefined) return;
+        expect(line).toMatchObject({ correlationId: FIXTURE_RUN_ID });
+        expect(line.extra).toMatchObject({ reason: "state-path-too-long" });
+        expect(line.extra?.dataPathLength).toBeGreaterThan(110);
+        expectActivityLogProof(
+          "coding-runtime.undo-record.unavailable.emitted-line",
+          formatActivityLogProofLine(line),
+        );
+      } finally {
+        await fixture.stop();
+      }
+    },
+  );
 
   // #4491: npm exports a configured registry to every process it starts, so a Keiko started through
   // npx or npm run hands the person's registry to the native run by name, and npm reads that before

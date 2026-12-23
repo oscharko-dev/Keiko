@@ -9,7 +9,9 @@
  * anything, the operator approves it through the Workbench review per mode, and only
  * `keiko_git_execute` redeems an approved proposal. `keiko_verification` is part of the set because
  * a commit proposal requires the commit proof only Keiko's verifier records; it is the sole
- * non-Git member. No other Keiko tool is registered for a native run.
+ * non-Git member. A Windows run also registers Keiko's two search tools, listed below, in the
+ * same plugin, because OpenCode's grep and glob are not offered there. No other Keiko tool is
+ * registered for a native run.
  *
  * A dependency-free module: the plugin generator, the permission policy and the tests all read
  * this one list, so none of them can drift from it.
@@ -36,6 +38,22 @@ const DELIVERY_TOOL_NAME_SET: ReadonlySet<string> = new Set(OPENCODE_NATIVE_DELI
 
 export function isOpenCodeNativeDeliveryToolName(value: unknown): value is string {
   return typeof value === "string" && DELIVERY_TOOL_NAME_SET.has(value);
+}
+
+/** Keiko's search, which a Windows run registers in place of OpenCode's grep and glob. */
+export const OPENCODE_NATIVE_SEARCH_TOOL_NAMES: readonly string[] = Object.freeze([
+  "keiko_workspace_discover",
+  "keiko_repository_search",
+]);
+
+const SERVED_TOOL_NAME_SET: ReadonlySet<string> = new Set([
+  ...OPENCODE_NATIVE_DELIVERY_TOOL_NAMES,
+  ...OPENCODE_NATIVE_SEARCH_TOOL_NAMES,
+]);
+
+/** Whether Keiko's facade, not the runtime, executes and settles this tool of a native run. */
+export function isOpenCodeKeikoServedNativeToolName(value: unknown): value is string {
+  return typeof value === "string" && SERVED_TOOL_NAME_SET.has(value);
 }
 
 /**

@@ -4,8 +4,10 @@ import { formatCount } from "@/lib/format";
 import { useLocale } from "@/lib/i18n";
 import {
   useCallback,
+  useContext,
   useEffect,
   useId,
+  useImperativeHandle,
   useRef,
   useState,
   type ReactNode,
@@ -27,6 +29,7 @@ import { useCodingWorkbenchTranslate } from "./coding-workbench-i18n";
 import { useCodingWorkbenchVersionFacts } from "./useCodingWorkbenchVersionFacts";
 import { DisclosureChevron } from "./CodingWorkbenchDisclosureChevron";
 import styles from "./CodingWorkbenchWindow.module.css";
+import { WorkbenchInformationContext } from "./workbenchInformation";
 
 const InfoIcon = Icons.info;
 
@@ -341,6 +344,15 @@ export function CodingWorkbenchInfoPanel(props: InfoPanelProps): ReactNode {
   const popover = useInformationPopover();
   const dialog = useRef<HTMLDialogElement>(null);
   const menuMode = props.renderTrigger !== undefined;
+  const link = useContext(WorkbenchInformationContext);
+  const { openFromMenu } = popover;
+  const openFor = (choice: boolean): void => {
+    if (link !== null) link.choiceWanted.current = choice;
+    openFromMenu();
+    // Already open, for one from its own button: whoever asked for it is taken there all the same.
+    dialog.current?.focus();
+  };
+  useImperativeHandle(link?.openForChoice, () => (): void => openFor(true));
   useEffect(() => {
     if (menuMode && popover.open) dialog.current?.focus();
   }, [menuMode, popover.open]);
@@ -350,7 +362,7 @@ export function CodingWorkbenchInfoPanel(props: InfoPanelProps): ReactNode {
       className={styles.cmpInfoBar}
       data-task-actions={menuMode || undefined}
     >
-      {props.renderTrigger?.(popover.openFromMenu) ?? <InformationTrigger popover={popover} />}
+      {props.renderTrigger?.(() => openFor(false)) ?? <InformationTrigger popover={popover} />}
       {popover.open ? (
         <dialog
           ref={dialog}

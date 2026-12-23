@@ -84,7 +84,7 @@ import {
  * candidate supplied through test-support/opencode-real-binary-identity.ts is judged by the pin's.
  * KEIKO_OPENCODE_REAL_TOOL_PROFILE selects the governed mapped profiles on Linux; their existing
  * namespace gateway wrapper is used, while the unqualified native Linux profile stays refused.
- * On Windows it selects the mapped profile too, and the runtime starts without a wrapper.
+ * On Windows the runtime runs the native profile like macOS, started without a wrapper.
  */
 const RUNTIME_VERSION =
   process.env.KEIKO_OPENCODE_REAL_VERSION ?? realBinaryOpenCodeIdentity().version;
@@ -559,7 +559,7 @@ async function withWorld(body: (world: World) => Promise<void>): Promise<void> {
   if (BINARY === undefined || RESOURCE_ROOT === undefined)
     throw new Error("fixture-binary-missing");
   expect(["darwin", "linux", "win32"]).toContain(process.platform);
-  if (process.platform !== "darwin") expect(TOOL_PROFILE).not.toBe("native");
+  if (process.platform === "linux") expect(TOOL_PROFILE).not.toBe("native");
   const fixture = createFixture();
   const [gateway, facade] = [await startGateway(), await startFacade()];
   try {

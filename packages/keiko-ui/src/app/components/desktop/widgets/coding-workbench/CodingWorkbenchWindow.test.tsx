@@ -138,6 +138,8 @@ const revertHookMock = vi.hoisted(() => vi.fn());
 // S07: so does the list of messages waiting for the running turn.
 const inboxHookMock = vi.hoisted(() => vi.fn());
 const autonomyHookMock = vi.hoisted(() => vi.fn());
+// #4931: how the project runs on Windows is read when the information panel opens.
+const windowsRunChoiceMock = vi.hoisted(() => vi.fn());
 const editorBridgeHookMock = vi.hoisted(() => vi.fn());
 const repositoryBranchHookMock = vi.hoisted(() =>
   vi.fn<(root: string | null) => RepositoryBranchState>(),
@@ -166,6 +168,10 @@ vi.mock("../../windows/interfaceOffer", async (original) => ({
   isMemoryInterfaceOffered: (): boolean => interfaceOffer.memory,
 }));
 
+vi.mock("@/lib/windows-run-choice-api", () => ({
+  fetchWindowsRunChoice: windowsRunChoiceMock,
+  updateWindowsRunChoice: vi.fn(),
+}));
 vi.mock("@/lib/chat-draft-api", () => ({
   readChatDraft: vi.fn(),
   writeChatDraft: vi.fn(),
@@ -728,6 +734,7 @@ beforeEach(async () => {
   Object.assign(codingModelServer, { choice: null, writes: [], writeFails: false });
   await serverChoice(null);
   taskSessionHookMock.mockReturnValue(defaultTaskSession());
+  windowsRunChoiceMock.mockResolvedValue({ offered: false });
   chatCatalogMock.activeProject = undefined;
   chatCatalogMock.projects = [];
   chatCatalogMock.models = [];
@@ -3221,6 +3228,102 @@ describe("CodingWorkbenchWindow", () => {
     expect(fact).toHaveTextContent("This run works without the Windows sandbox.");
   });
 
+  // #4931: the notice stands in the dock, the control in the header's panel.
+  it("leads from the notice of a chosen run to the marked option and back", async (): Promise<void> => {
+    windowsRunChoiceMock.mockResolvedValue({
+      offered: true,
+      repositoryId: "repo-1",
+      choice: "standalone",
+      revision: 1,
+    });
+    const state = liveState();
+    renderWorkbench(
+      liveState({
+        run: {
+          ...state.run,
+          status: "ready",
+          value: {
+            schemaVersion: "1",
+            state: "running",
+            revision: 2,
+            updatedAt: "2026-12-22T10:00:00.000Z",
+            runId: "run-chosen",
+            processGuardUnavailable: true,
+            windowsProcessTracking: true,
+            windowsSandboxDeclined: true,
+          },
+        },
+      }),
+    );
+    const change = await screen.findByRole("button", { name: "Change protection" });
+    change.focus();
+    fireEvent.click(change);
+    const panel = screen.getByRole("dialog", { name: "Coding Workbench information" });
+    const marked = await within(panel).findByRole("radio", {
+      name: "Like OpenCode alone, with the shell",
+    });
+    expect(marked).toBeChecked();
+    await waitFor(() => expect(marked).toHaveFocus());
+    expect(windowsRunChoiceMock).toHaveBeenCalledWith("/repo");
+    // The person chose it, so nobody's helper was missing.
+    expect(
+      within(panel).getByRole("radio", { name: "In Keiko’s sandbox" }),
+    ).toHaveAccessibleDescription(/^Windows limits/u);
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(change).toHaveFocus();
+    // Opened from the menu, the panel itself takes the focus as before.
+    const again = openWorkbenchInformation();
+    await within(again).findByTestId("windows-run-choice");
+    expect(again).toHaveFocus();
+  });
+
+  it("takes the person into the open panel when its choice can't be read", async (): Promise<void> => {
+    windowsRunChoiceMock.mockRejectedValue(new TypeError("offline"));
+    const state = liveState();
+    const value = {
+      schemaVersion: "1" as const,
+      state: "running" as const,
+      revision: 2,
+      updatedAt: "2026-12-22T10:00:00.000Z",
+      runId: "run-chosen",
+      processGuardUnavailable: true as const,
+      windowsProcessTracking: true as const,
+      windowsSandboxDeclined: true as const,
+    };
+    renderWorkbench(liveState({ run: { ...state.run, status: "ready", value } }));
+    const panel = openWorkbenchInformation();
+    // Said here, because this run shows the person that there is a choice.
+    await within(panel).findByRole("button", { name: "Try again" });
+    const change = screen.getByRole("button", { name: "Change protection" });
+    change.focus();
+    fireEvent.click(change);
+    expect(panel).toHaveFocus();
+  });
+
+  it("names the missing helper in the choice of a run that had to work without it", async (): Promise<void> => {
+    windowsRunChoiceMock.mockResolvedValue({
+      offered: true,
+      repositoryId: "repo-1",
+      choice: "sandbox",
+      revision: 0,
+    });
+    const state = liveState();
+    const value = {
+      schemaVersion: "1" as const,
+      state: "running" as const,
+      revision: 2,
+      updatedAt: "2026-12-22T10:00:00.000Z",
+      runId: "run-unprotected",
+      processGuardUnavailable: true as const,
+      windowsProcessTracking: true as const,
+    };
+    renderWorkbench(liveState({ run: { ...state.run, status: "ready", value } }));
+    const panel = openWorkbenchInformation();
+    expect(
+      await within(panel).findByRole("radio", { name: "In Keiko’s sandbox" }),
+    ).toHaveAccessibleDescription(/wasn’t available for this run/u);
+  });
+
   // Review of 005a6d5c5: the details named the previous run's missing protection during a new Start.
   it("names no missing protection in the information panel while a new start is pending", (): void => {
     const state = liveState();
@@ -4603,7 +4706,79 @@ describe("CodingWorkbenchWindow", () => {
     const review = screen.getByRole("group", { name: "What the agent wants to do" });
     expect(review).toHaveTextContent("src/app.ts");
     expect(review).toHaveTextContent("src/app.test.ts");
+    // File names alone are not the change: without it there is nothing to approve.
+    expect(screen.queryByRole("button", { name: "Approve once" })).toBeNull();
+    const deny = screen.getByRole("button", { name: "Deny" });
+    expect(deny).toBeEnabled();
+    expect(deny).toHaveAccessibleDescription(/^This change cannot be shown/u);
+    expect(review).not.toHaveTextContent(/once/u);
+  });
+
+  it("offers both answers for the removal of a worktree folder, which has no change to show", () => {
+    const loaded = nativeEditReview();
+    approvalReviewHookMock.mockReturnValue({
+      ...loaded,
+      review: {
+        ...loaded.review,
+        nativeAction: { permission: "opencode_worktree_remove", resources: ["../old-task"] },
+      },
+    });
+    renderWorkbench(nativeEditApprovalState());
+    expect(screen.getByRole("heading", { name: "Delete a worktree folder" })).toBeInTheDocument();
+    expect(screen.getByText(/including changes that were never committed/u)).toBeVisible();
     expect(screen.getByRole("button", { name: "Approve once" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Deny" })).toBeEnabled();
+  });
+
+  function nativeEditReview(): UseCodingWorkbenchApprovalReviewResult {
+    const patch = "@@ -1,1 +1,1 @@\n-const a = 1;\n+const a = 2;\n";
+    return {
+      status: "ready",
+      review: {
+        requestId: "permission-native-edit-1",
+        nativeAction: {
+          permission: "edit",
+          resources: ["src/app.ts"],
+          changes: [{ path: "src/app.ts", status: "modified", patch }],
+        },
+        paths: ["src/app.ts"],
+        pathsTruncated: false,
+        fileCount: 1,
+        addedLines: 1,
+        deletedLines: 1,
+      },
+      retry: vi.fn(),
+    };
+  }
+
+  it("offers a native edit for approval only together with its exact change", () => {
+    approvalReviewHookMock.mockReturnValue(nativeEditReview());
+    renderWorkbench(nativeEditApprovalState());
+    expect(
+      screen.getByRole("heading", { name: "May Keiko change this file?" }),
+    ).toBeInTheDocument();
+    const change = screen.getByRole("region", { name: "The change Keiko would write" });
+    expect(change).toHaveTextContent("const a = 1;");
+    expect(change).toHaveTextContent("const a = 2;");
+    expect(screen.getByRole("button", { name: "Approve once" })).toBeEnabled();
+  });
+
+  it("answers no approval with a number key pressed in the large view of its change", () => {
+    approvalReviewHookMock.mockReturnValue(nativeEditReview());
+    const runtimeActions = actions();
+    renderWorkbench(nativeEditApprovalState(), runtimeActions);
+    fireEvent.click(screen.getByRole("button", { name: "Open large" }));
+    const dialog = screen.getByRole("dialog", { name: "The change Keiko would write" });
+    fireEvent.keyDown(
+      within(dialog).getByRole("region", { name: "The change Keiko would write" }),
+      { key: "1" },
+    );
+    expect(runtimeActions.decideApproval).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Close the change" }));
+    fireEvent.keyDown(screen.getByRole("heading", { name: "May Keiko change this file?" }), {
+      key: "1",
+    });
+    expect(runtimeActions.decideApproval).toHaveBeenCalledTimes(1);
   });
 
   function nativeAskState(

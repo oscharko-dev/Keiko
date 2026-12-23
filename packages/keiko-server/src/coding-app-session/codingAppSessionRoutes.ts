@@ -322,6 +322,7 @@ const PAIRING_DENIED_OPERATION = defineActivityLogOperation({
     capacityCount: DENIAL_REASON_COUNT,
     claimMismatchCount: DENIAL_REASON_COUNT,
     authorityUnavailableCount: DENIAL_REASON_COUNT,
+    unconfinedRunCount: DENIAL_REASON_COUNT,
   },
   causal: "correlation",
   lifecycle: "failure",
@@ -467,6 +468,7 @@ function writePairingDenial(
         capacityCount: histogram.capacity,
         claimMismatchCount: histogram["claim-mismatch"],
         authorityUnavailableCount: histogram["authority-unavailable"],
+        unconfinedRunCount: histogram["unconfined-run"],
       },
     ),
   );

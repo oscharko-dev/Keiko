@@ -116,6 +116,11 @@ import { DatabaseSync } from "node:sqlite";
 import { buildCspHeader } from "./csp.js";
 import { UI_HOST } from "./server.js";
 import { startUiTestServer } from "./ui-test-server/_support.js";
+import { createPairingHold } from "./coding-app-session/pairingHold.js";
+import {
+  createFakeSessionPairingPort,
+  fakePairingRequestBody,
+} from "./coding-app-session/_support.js";
 import type { DapProductionProvisioning } from "./editor/dap/dapProductionService.js";
 import type { ManagedLspControlService } from "./editor/lsp/managedLspControl.js";
 import { createWorkspaceScriptTrustService } from "./workspace-script-trust.js";
@@ -354,6 +359,35 @@ it("starts the BFF and inspects MCP without attesting a native stdio owner", asy
     }
   } finally {
     discover.mockRestore();
+  }
+});
+
+// While pairing is held no new browser can connect, so the composed registry must not end the
+// connected one by inactivity: this pins that the deps graph hands it the hold.
+it.each([
+  { held: true, stays: true },
+  { held: false, stays: false },
+])("keeps a connected browser past the idle limit while pairing is held: %j", async (input) => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  const pairingHold = createPairingHold();
+  const deps = buildUiHandlerDeps({
+    configPath: undefined,
+    evidenceDir: tmp("pairing-hold-evidence-"),
+    env: { KEIKO_STATE_DIR: tmp("pairing-hold-state-") },
+    store: createInMemoryUiStore(),
+    pairingHold,
+    sessionPairingPort: createFakeSessionPairingPort(),
+  });
+  try {
+    const channel = deps.codingAppSessionChannel;
+    const paired = channel?.pair(fakePairingRequestBody({ issuedAtMs: Date.now() }));
+    if (paired?.paired !== true) throw new Error("fixture-not-paired");
+    if (input.held) pairingHold.hold("run-a");
+    vi.setSystemTime(Date.now() + 60 * 60 * 1000);
+    expect(channel?.signOut(paired.cookieToken)).toBe(input.stays);
+  } finally {
+    vi.useRealTimers();
+    await deps.dispose?.();
   }
 });
 
@@ -2047,6 +2081,8 @@ describe("buildUiHandlerDeps — UiStore wiring (ADR-0013)", () => {
     expect(deps.codingRuntimeHostQualified).toBe(true);
     expect(deps.runtimeMutationLease).toBeDefined();
     expect(deps.codingRuntimeConfiguredMcpSelection).toBe("explicit");
+    // Answered by the runtime itself, not merely absent: this one has no second way to run.
+    expect(deps.windowsRunChoiceOffered).toBe(false);
     void deps.dispose?.();
   });
 

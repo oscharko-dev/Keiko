@@ -1,3 +1,4 @@
+import type { OpenCodeToolIsolation } from "./opencodeToolIsolation.js";
 import { approvalRequestSignal } from "./approvalRequest.js";
 import { projectedWorkspace } from "./runtimeIdentifiers.js";
 import type { ToolAuthorityAvailability } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-bridge";
@@ -174,6 +175,7 @@ interface CodingToolAuthorityPortOptions {
 interface RuntimeCodingToolFacadeOptions extends CodingToolFacadeOptions {
   readonly toolProfile?: OpenCodeToolProfile | undefined;
   readonly windowsMappedShell?: boolean | undefined;
+  readonly toolIsolation?: OpenCodeToolIsolation | undefined;
   readonly nativeTextRead?: CodingToolReadEditPorts["nativeTextRead"] | undefined;
   readonly nativeFileIO?: GovernedNativeFileIO | undefined;
   readonly ciRepairBudget?: CiRepairExecutionBudget;

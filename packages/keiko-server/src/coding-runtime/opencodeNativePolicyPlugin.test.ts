@@ -1,5 +1,10 @@
-import { Script } from "node:vm";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { constants, Script } from "node:vm";
 import { describe, expect, it } from "vitest";
+import { GOVERNED_PATCH_MAX_BYTES } from "@oscharko-dev/keiko-contracts/runtime/tools";
+import { producedEditAsk } from "../test-support/native-edit-producer.js";
 import {
   CODING_GITHUB_SERVER_NAME,
   GITHUB_NATIVE_CALL_FIELD,
@@ -40,6 +45,7 @@ interface ToolEvent {
 
 interface PolicyPlugin {
   readonly setup: (context: {
+    readonly location?: { readonly directory: string };
     readonly permission: {
       readonly hook: (
         name: string,
@@ -68,6 +74,7 @@ interface Harness {
   readonly evaluate: (event: PermissionEvent) => Promise<void>;
   readonly shell: (event: ShellEvent) => void;
   readonly toolBefore: (event: ToolEvent) => Promise<void>;
+  readonly toolAfter: (event: unknown) => Promise<void>;
   readonly requests: PolicyRequest[];
 }
 
@@ -78,12 +85,19 @@ interface PolicyRequest {
   readonly [field: string]: unknown;
 }
 
+function hooked<T>(callback: T | undefined): T {
+  if (callback === undefined) throw new Error("hooks missing");
+  return callback;
+}
+
 /** Runs the generated plugin against a fetch stub that answers `allow` to every request it sees. */
 async function pluginHarness(
   mode = "supervised-coding",
   answer: { readonly effect: "allow" | "deny"; readonly message?: string } = { effect: "allow" },
   extraEnv: Readonly<Record<string, string>> = {},
   source: string = createGeneratedOpenCodeNativePolicyPlugin(),
+  platform: NodeJS.Platform = "darwin",
+  location?: { readonly directory: string },
 ): Promise<Harness> {
   const requests: PolicyRequest[] = [];
   const fetch = (_url: string, init: { body: string }): Promise<Response> => {
@@ -91,9 +105,14 @@ async function pluginHarness(
     return Promise.resolve(new Response(JSON.stringify(answer), { status: 200 }));
   };
   const value: unknown = new Script(
-    source.replace("export default", "const plugin =") + "\nplugin;",
+    source
+      .replace('import { resolve as resolvePath } from "node:path";', "")
+      .replace("export default", "const plugin =") + "\nplugin;",
+    // The plugin reads the edited files with the runtime's own modules, loaded when it needs them.
+    { importModuleDynamically: constants.USE_MAIN_CONTEXT_DEFAULT_LOADER },
   ).runInNewContext({
     process: {
+      platform,
       env: {
         KEIKO_TOOL_FACADE_URL: "http://127.0.0.1:9/facade",
         KEIKO_TOOL_FACADE_CAPABILITY: "capability",
@@ -104,6 +123,7 @@ async function pluginHarness(
       },
     },
     fetch,
+    resolvePath: resolve,
     AbortSignal,
     TextEncoder,
     JSON,
@@ -117,7 +137,9 @@ async function pluginHarness(
   let evaluate: ((event: PermissionEvent) => Promise<void>) | undefined;
   let shell: ((event: ShellEvent) => void) | undefined;
   let toolBefore: ((event: ToolEvent) => Promise<void>) | undefined;
+  let toolAfter: ((event: unknown) => Promise<void>) | undefined;
   await value.setup({
+    ...(location === undefined ? {} : { location }),
     permission: {
       hook: (name, callback): Promise<void> => {
         if (name === "evaluate") evaluate = callback;
@@ -133,18 +155,124 @@ async function pluginHarness(
     tool: {
       hook: (name, callback): Promise<void> => {
         if (name === "execute.before") toolBefore = callback;
+        if (name === "execute.after") toolAfter = callback as (event: unknown) => Promise<void>;
         return Promise.resolve();
       },
     },
   });
-  if (evaluate === undefined || shell === undefined || toolBefore === undefined)
-    throw new Error("hooks missing");
-  return { evaluate, shell, toolBefore, requests };
+  return {
+    evaluate: hooked(evaluate),
+    shell: hooked(shell),
+    toolBefore: hooked(toolBefore),
+    toolAfter: hooked(toolAfter),
+    requests,
+  };
 }
 
 function event(resources: unknown): PermissionEvent {
   return { sessionID: "ses_plugin", action: "edit", resources, effect: "allow" };
 }
+
+it("sends the whole line and directory of a Windows shell call with its question", async () => {
+  const harness = await pluginHarness(
+    "supervised-coding",
+    { effect: "allow" },
+    {},
+    createGeneratedOpenCodeNativePolicyPlugin(),
+    "win32",
+  );
+  const input = { command: "cd .keiko && npm test", workdir: "src" };
+  await harness.toolBefore({
+    tool: "shell",
+    sessionID: "ses_shell",
+    agent: "build",
+    messageID: "msg_shell",
+    id: "call_shell",
+    input,
+  });
+  await harness.evaluate({
+    sessionID: "ses_shell",
+    action: "shell",
+    resources: ["npm test"],
+    effect: "allow",
+    source: { type: "tool", messageID: "msg_shell", id: "call_shell" },
+  });
+  expect(harness.requests.at(-1)).toMatchObject({
+    shellLines: [input.command],
+    shellDirectories: ["src"],
+  });
+});
+
+it.each([
+  [
+    "a directory too long to send",
+    { command: "npm test", workdir: `src/${"./".repeat(1100)}` },
+    "",
+  ],
+  ["no directory", { command: "npm test" }, "npm test"],
+])("sends a shell call with %s so that nothing is judged by halves", async (_name, input, line) => {
+  const source = createGeneratedOpenCodeNativePolicyPlugin();
+  const harness = await pluginHarness(
+    "supervised-coding",
+    { effect: "allow" },
+    {},
+    source,
+    "win32",
+  );
+  const call = { tool: "shell", sessionID: "ses_shell", agent: "build", messageID: "m", id: "c" };
+  await harness.toolBefore({ ...call, input });
+  await harness.evaluate({
+    sessionID: "ses_shell",
+    action: "shell",
+    resources: ["npm test"],
+    effect: "allow",
+    source: { type: "tool", messageID: "m", id: "c" },
+  });
+  expect(harness.requests.at(-1)).toMatchObject({ shellLines: [line], shellDirectories: [""] });
+});
+
+it("tells Git to ignore a planted repository layout in a Windows shell only", async () => {
+  const source = createGeneratedOpenCodeNativePolicyPlugin();
+  const windows = await pluginHarness(
+    "supervised-coding",
+    { effect: "allow" },
+    {},
+    source,
+    "win32",
+  );
+  const env: Record<string, string> = { GIT_CONFIG_COUNT: "1" };
+  windows.shell({ env });
+  // cmd must keep finding the project's own wrapper (ADR-0043).
+  expect(env).not.toHaveProperty("NoDefaultCurrentDirectoryInExePath");
+  expect(env).toMatchObject({
+    GIT_CONFIG_COUNT: "3",
+    GIT_CONFIG_KEY_1: "safe.bareRepository",
+    GIT_CONFIG_VALUE_1: "explicit",
+    GIT_CONFIG_KEY_2: "core.fsmonitor",
+    GIT_CONFIG_VALUE_2: "false",
+  });
+  const mac = await pluginHarness();
+  const untouched: Record<string, string> = {};
+  mac.shell({ env: untouched });
+  expect(untouched).not.toHaveProperty("GIT_CONFIG_COUNT");
+});
+
+it("asks the server about the files a search result names, on the hook after the tool", async () => {
+  const harness = await pluginHarness(undefined, undefined, undefined, undefined, undefined, {
+    directory: "/work/ws",
+  });
+  const completed = {
+    tool: "grep",
+    sessionID: "ses_after",
+    status: "completed",
+    input: {},
+    result: { output: [{ entry: { path: ".env" }, line: 1, text: "MARKER" }], content: "MARKER" },
+  };
+  await harness.toolAfter(completed);
+  expect(harness.requests.at(-1)).toMatchObject({ action: "native-result-paths" });
+  // The stub names no excluded files, so the result cannot be checked and is withheld.
+  expect(JSON.stringify(completed.result)).not.toContain("MARKER");
+});
 
 it("binds GitHub writes to the native producer call without changing the approval input", async () => {
   const [action] = GITHUB_NATIVE_WRITE_ACTIONS;
@@ -244,6 +372,40 @@ describe("generated native policy plugin resource bounds (#3897)", () => {
   });
 });
 
+describe("the environment of a shell the native agent starts", () => {
+  async function shellEnvironment(platform: NodeJS.Platform): Promise<readonly string[]> {
+    const harness = await pluginHarness(
+      "supervised-coding",
+      { effect: "allow" },
+      {},
+      createGeneratedOpenCodeNativePolicyPlugin(),
+      platform,
+    );
+    const env = {
+      KEIKO_TOOL_FACADE_CAPABILITY: "a",
+      Keiko_Model_Gateway_Capability: "b",
+      opencode_server_password: "c",
+      Path: "p",
+    };
+    harness.shell({ env });
+    return Object.keys(env);
+  }
+
+  it("keeps Keiko's keys out on Windows whatever the case of their names", async () => {
+    expect(
+      (await shellEnvironment("win32")).filter((name) => !/^(?:GIT_|NoDefault)/u.test(name)),
+    ).toEqual(["Path"]);
+  });
+
+  it("compares names with their case where the system does", async () => {
+    expect(await shellEnvironment("darwin")).toEqual([
+      "Keiko_Model_Gateway_Capability",
+      "opencode_server_password",
+      "Path",
+    ]);
+  });
+});
+
 describe("generated native policy plugin forwarding and precedence (#3897 audit)", () => {
   it("forwards the searched directory of glob and grep from the permission metadata", async () => {
     const harness = await pluginHarness();
@@ -305,19 +467,141 @@ describe("generated native policy plugin forwarding and precedence (#3897 audit)
     expect(harness.requests[1]).toMatchObject({ externalTarget: "/ext/64.md" });
   });
 
-  it("forwards only the UTF-8 size of the producer's diff of an edit, never the diff", async () => {
-    const patch = "--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1 +1 @@\n-old\n+n\u00e9w\n";
+  // The person who decides must see the change itself, not only its size (ADR-0129 D1).
+  it("forwards the producer's diff of an edit unchanged, with its UTF-8 size", async () => {
+    const patch = "--- src/a.ts\n+++ src/a.ts\n@@ -1 +1 @@\n-old\n+n\u00e9w\n";
     const harness = await pluginHarness();
-    const edit = { ...event(["src/a.ts"]), metadata: { files: [{ file: "src/a.ts", patch }] } };
+    const file = { file: "src/a.ts", status: "modified", patch };
+    const edit = {
+      ...event(["src/a.ts"]),
+      metadata: { files: [{ ...file, additions: 1, deletions: 1 }] },
+    };
     await harness.evaluate(edit);
     expect(harness.requests[0]).toMatchObject({ patchBytes: Buffer.byteLength(patch, "utf8") });
-    expect(JSON.stringify(harness.requests[0])).not.toContain("+n\u00e9w");
+    expect((harness.requests[0] as { readonly changes?: unknown }).changes).toEqual([file]);
     const patched = {
       ...event(["src/a.ts", "src/b.ts"]),
       metadata: { filepath: "src/a.ts, src/b.ts", diff: [patch, patch] },
     };
     await harness.evaluate(patched);
-    expect(harness.requests[1]).toMatchObject({ patchBytes: 2 * Buffer.byteLength(patch, "utf8") });
+    expect(harness.requests[1]).toMatchObject({
+      patchBytes: 2 * Buffer.byteLength(patch, "utf8"),
+      changes: null,
+    });
+  });
+
+  it("forwards no change it cannot forward as a whole", async () => {
+    const harness = await pluginHarness();
+    const edit = (files: readonly unknown[]): PermissionEvent => ({
+      ...event(["src/a.ts"]),
+      metadata: { files },
+    });
+    const whole = { file: "src/a.ts", status: "added", patch: "+a" };
+    await harness.evaluate(edit([whole, { file: "src/b.ts", patch: "+b" }]));
+    await harness.evaluate(edit([whole, { status: "added", patch: "+b" }]));
+    await harness.evaluate(edit([whole, { file: "src/b.ts", status: "added" }]));
+    await harness.evaluate(edit([{ ...whole, patch: "x".repeat(GOVERNED_PATCH_MAX_BYTES + 1) }]));
+    await harness.evaluate(
+      edit([{ ...whole, patch: "\u0001".repeat(GOVERNED_PATCH_MAX_BYTES / 2) }]),
+    );
+    await harness.evaluate({ ...edit([whole]), action: "read" });
+    await harness.evaluate(edit([{ ...whole, patch: "x".repeat(GOVERNED_PATCH_MAX_BYTES) }]));
+    const sent = harness.requests as readonly { readonly changes?: readonly unknown[] | null }[];
+    expect(sent.map(({ changes }) => changes?.length ?? null)).toEqual([
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      1,
+    ]);
+  });
+
+  it("names the content of every file of an edit, read before the ask is sent", async () => {
+    const root = mkdtempSync(join(tmpdir(), "keiko-policy-plugin-"));
+    try {
+      writeFileSync(join(root, "a.ts"), "one\n");
+      mkdirSync(join(root, "dir"));
+      const harness = await pluginHarness("governed-assist", undefined, {
+        KEIKO_CODING_WORKSPACE_ROOT: root,
+      });
+      const ask = producedEditAsk(root, [
+        { file: "a.ts", after: "two\n" },
+        { file: "new/b.ts", after: "b\n" },
+      ]);
+      await harness.evaluate({ ...event(ask.resources), metadata: { files: ask.changes } });
+      expect(harness.requests[0]).toMatchObject({ changes: ask.changes, base: ask.base });
+      await harness.evaluate({ ...event(["dir"]), metadata: { files: ask.changes.slice(0, 1) } });
+      expect((harness.requests[1] as { readonly base?: unknown }).base).toEqual([
+        { file: "dir", digest: null },
+        ask.base[0],
+      ]);
+      await harness.evaluate(event(["a.ts"]));
+      expect(harness.requests[2]).toMatchObject({ base: null });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("names and reads the files from the directory its session works in", async () => {
+    const root = mkdtempSync(join(tmpdir(), "keiko-policy-plugin-"));
+    const moved = join(root, "packages");
+    try {
+      mkdirSync(moved);
+      writeFileSync(join(root, "a.ts"), "root\n");
+      writeFileSync(join(moved, "a.ts"), "moved\n");
+      const harness = await pluginHarness(
+        "governed-assist",
+        undefined,
+        { KEIKO_CODING_WORKSPACE_ROOT: root },
+        undefined,
+        undefined,
+        { directory: moved },
+      );
+      const ask = producedEditAsk(moved, [{ file: "a.ts", after: "two\n" }]);
+      await harness.evaluate({ ...event(ask.resources), metadata: { files: ask.changes } });
+      expect(harness.requests[0]).toMatchObject({ directory: moved, base: ask.base });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("says what a call does that its diff leaves out, for exactly that call", async () => {
+    const harness = await pluginHarness();
+    const call = async (id: string, tool: string, content: string): Promise<unknown> => {
+      const input = { path: "src/a.ts", content };
+      const before = {
+        sessionID: "ses_plugin",
+        agent: "build",
+        messageID: "msg_1",
+        id,
+        tool,
+        input,
+      };
+      await harness.toolBefore(before);
+      await harness.evaluate({
+        ...event(["src/a.ts"]),
+        source: { type: "tool", messageID: "msg_1", id },
+        metadata: { files: [{ file: "src/a.ts", status: "added", patch: "" }] },
+      });
+      return (harness.requests.at(-1) as { readonly changes?: unknown }).changes;
+    };
+    const plain = { file: "src/a.ts", status: "added", patch: "" };
+    expect(await call("call_1", "write", "\uFEFFa\n")).toEqual([{ ...plain, byteOrderMark: true }]);
+    expect(await call("call_2", "write", "a\uFEFF\n")).toEqual([plain]);
+    expect(await call("call_3", "patch", "")).toEqual([{ ...plain, reindented: true }]);
+    expect(await call("call_4", "edit", "")).toEqual([plain]);
+  });
+
+  it("forwards no change of more files, or of longer names, than the server reads", async () => {
+    const harness = await pluginHarness();
+    const files = (count: number, name = "src/a.ts"): readonly unknown[] =>
+      Array.from({ length: count }, () => ({ file: name, status: "added", patch: "" }));
+    for (const list of [files(64), files(65), files(1, "a".repeat(2_049))])
+      await harness.evaluate({ ...event(["src/a.ts"]), metadata: { files: list } });
+    const sent = harness.requests as readonly { readonly changes?: readonly unknown[] | null }[];
+    expect(sent.map(({ changes }) => changes?.length ?? null)).toEqual([64, null, null]);
   });
 
   it("reports an edit without a diff as unmeasured and one it cannot measure as -1", async () => {

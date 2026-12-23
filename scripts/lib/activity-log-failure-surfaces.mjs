@@ -165,6 +165,7 @@ export const ACTIVITY_LOG_SURFACE_RULES = [
   { owner: "keiko-server", emitterPrefix: "model-activation-memory", surface: "model-gateway" },
   { owner: "keiko-server", emitterPrefix: "model-choice", surface: "model-gateway" },
   { owner: "keiko-server", emitterPrefix: "protection-notice", surface: "tools-workflows" },
+  { owner: "keiko-server", emitterPrefix: "windows-run-choice", surface: "tools-workflows" },
   { owner: "keiko-server", emitterPrefix: "conversation-readiness-log", surface: "model-gateway" },
   { owner: "keiko-server", emitterPrefix: "chat-context-log", surface: "bff" },
   { owner: "keiko-server", emitterPrefix: "chat-draft-log", surface: "bff" },

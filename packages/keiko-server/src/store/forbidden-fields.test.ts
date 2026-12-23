@@ -134,6 +134,7 @@ const ALLOWED_CODING_RUNTIME_SNAPSHOT_COLUMNS = new Set([
   "fresh_history_dispatched",
   "process_guard_unavailable",
   "windows_process_tracking",
+  "windows_sandbox_declined",
   "rollback_incomplete",
   // V96: immutable opaque workspace reference accepted when the run started.
   "workspace_id",
@@ -288,6 +289,7 @@ const EXPECTED_TABLES = new Set([
   "task_workspace_instances",
   "task_workspace_slot_place",
   "task_workspace_slot_pointer",
+  "windows_run_choice",
   "workspace_manifest_roots",
   "workspace_manifests",
   "workspace_trust_records",

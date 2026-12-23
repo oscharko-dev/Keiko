@@ -400,6 +400,7 @@ function unqualifiedControlPlaneRuntimeHost(
       takeover: stopped,
       reconcile: stopped,
       health: () => ({ status: "stopped" }),
+      releaseApprovalReview: () => undefined,
       pendingApprovalReview: () => undefined,
       result: () => undefined,
     }),

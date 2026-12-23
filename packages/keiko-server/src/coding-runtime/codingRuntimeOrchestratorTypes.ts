@@ -1,3 +1,4 @@
+import type { PairingHold } from "../coding-app-session/pairingHold.js";
 import type { reconcileInterruptedWindowsRoot } from "./windowsRuntimeReconciliation.js";
 import type { CodingWorkbenchSlotHold } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 import type { CodingGitHubPodBinding } from "./codingGitHubPodMcp.js";
@@ -236,6 +237,8 @@ export interface CodingRuntimeOrchestratorDeps {
   readonly eventHub: CodingRuntimeEventHub;
   readonly snapshots: CodingRuntimeSnapshotStore;
   readonly reconcileWindowsRoot?: typeof reconcileInterruptedWindowsRoot | undefined;
+  /** Pairing stays held here while startup looks for the programs of an interrupted run. */
+  readonly pairingHold?: Pick<PairingHold, "hold" | "release"> | undefined;
   readonly claimContinuingTask?:
     ((taskId: string, runId: string) => (() => void) | undefined) | undefined;
   readonly claimRecoveryRetry?:
@@ -263,6 +266,8 @@ export interface CodingRuntimeOrchestratorDeps {
    * the continuation keeps its shell form, as before.
    */
   readonly taskHasShellTool?: boolean | undefined;
+  /** A sandboxed native run has no shell although its profile offers one. */
+  readonly runShellWithheld?: ((runId: string) => boolean) | undefined;
   /** Whether the run's tool-call or patch budget is used up (#4491); absent reads as not. */
   readonly toolBudgetExhausted?: ((runId: string) => boolean) | undefined;
   readonly safeActivityProjection?: CodingSafeActivityProjection | undefined;

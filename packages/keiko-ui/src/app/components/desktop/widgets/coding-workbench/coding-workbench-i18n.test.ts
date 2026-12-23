@@ -375,7 +375,7 @@ describe("Coding Workbench translations", () => {
   it.each([
     "codingWorkbench.approval.native.help",
     "codingWorkbench.approval.native.help.shell",
-    "codingWorkbench.approval.native.help.edit",
+    "codingWorkbench.approval.native.help.worktreeRemove",
     "codingWorkbench.approval.native.help.execute",
     "codingWorkbench.approval.native.help.worktree",
   ] as const)("keeps the native approval help %s to one short sentence", (key) => {
@@ -487,6 +487,34 @@ describe("Coding Workbench translations", () => {
     for (const locale of ["en", "de"] as const) {
       expect(translateCodingWorkbench(locale, check)).not.toMatch(/Windows|macOS/iu);
       expect(translateCodingWorkbench(locale, guard)).not.toMatch(/Endpoint Security/iu);
+    }
+  });
+
+  it("says plainly what a project without the Windows sandbox gives away before the person chooses", () => {
+    for (const [locale, limit, reach, keys, ask] of [
+      [
+        "en",
+        "Windows sets no limit.",
+        "read and change everything your account can",
+        "the credentials Keiko stores on this computer",
+        "With Full access, Keiko doesn’t ask first.",
+      ],
+      [
+        "de",
+        "Windows setzt keine Grenze.",
+        "alles lesen und ändern, was dein Konto kann",
+        "Keikos gespeicherte Zugangsdaten auf diesem Computer",
+        "Im Vollzugriff fragt Keiko vorher nicht.",
+      ],
+    ] as const) {
+      const body = translateCodingWorkbench(
+        locale,
+        "codingWorkbench.windowsRunChoice.standalone.body",
+      );
+      for (const part of [limit, reach, keys, ask]) expect(body).toContain(part);
+      const notice = translateCodingWorkbench(locale, "codingWorkbench.protection.chosen.body");
+      expect(notice.match(/[.!?](?:\s|$)/gu)).toHaveLength(2);
+      expect(notice.length).toBeLessThan(160);
     }
   });
 
@@ -778,7 +806,7 @@ describe("Coding Workbench native profile copy", () => {
   const NATIVE_KEYS = [
     "codingWorkbench.approval.native.help",
     "codingWorkbench.approval.native.help.shell",
-    "codingWorkbench.approval.native.help.edit",
+    "codingWorkbench.approval.native.help.worktreeRemove",
     "codingWorkbench.approval.native.help.internet",
     "codingWorkbench.approval.native.noResources",
     "codingWorkbench.approval.native.nothingNamed",

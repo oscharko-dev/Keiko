@@ -178,6 +178,23 @@ installer sets the access list of its folder without an entry for application pa
 standard user's npm checks were refused with code 8 on every such machine. A step whose script
 file Windows does not run is named as such, no longer as a failing check.
 
+1.25 — #4931 amends D21 (2026-12-23, owner decision): on Windows a person can decide per project
+whether its runs work inside the supervisor's sandbox, the default, or like OpenCode alone, without
+it and with the shell. The choice belongs to the repository, so every branch and every worktree
+Keiko manages for it follows. The panel and a run read it under one id, that of the folder as the
+operating system names it now; a workspace made while the folder had another name keeps to the
+sandbox. Each stored choice carries the identity of the folder itself, the digest a workspace
+registration records for its root, and the way without the sandbox counts, in the panel and in a run,
+only while the folder now at that place has the same one; any other folder, or one that cannot be
+proven, is in the sandbox, whatever the registry recorded. A folder without such an identity can only
+choose the sandbox. The choice also names the registered project it was made for and ends with that
+project's removal; one project, and one folder, has one choice. A worktree does not name a project opened below its repository's folder, so while such a
+project is in the sandbox every managed worktree of the repository is. The choice is stored with a
+revision, read when a run starts and never changes a run that is working. A run started by choice
+records the reason `chosen-standalone` beside the same unavailable-guard marker, so no surface shows
+it as confined. The choice is offered only once the shell of such a run is released
+(`WINDOWS_RUN_CHOICE_RELEASED`); until then a stored one has no effect.
+
 ## Context
 
 The Keiko Editor epic's wave-2 surface (Issue #1202) generates unit tests and, before surfacing a
@@ -1141,6 +1158,12 @@ packet and before the broker open (`native/runtime-supervisor/windows/gateway_gr
   runtime's `PATH`. A managed task worktree gets read through the capability
   `keiko.workspace.<32 hex>`, derived from the worktree's canonical path. The mapped tool profile
   changes files through Keiko's facade, so the confined runtime never writes the worktree itself.
+  The native profile's tools write files themselves (2026-12-23, #3897): its tree gets modify on the
+  workspace in place of that capability, revoked with the tree's other grants, and a linked
+  worktree's common Git directory becomes readable through a capability of its own. The relay still
+  reaches the gateway only, so a native run is admitted there with loopback-only egress in every
+  mode. These grants only add access, so they do not carry the write protection inside the workspace
+  that macOS and Linux have. Windows keeps the mapped profile until the native one is proven there.
   No other path is granted. The state directory is owner-private with inheritable entries, and a
   resumed run's database copy is handed back to that inherited DACL (ADR-0182), so the tree's grant
   reaches every file there.
@@ -1418,6 +1441,11 @@ temporary home. The person's file permissions and network policy apply. The repo
 inherited network access without OS enforcement. Keiko records the decision in
 `editor.verification.workspace` and the reason in `runtime.process-guard.unavailable`.
 
+A native Windows run (#3897) can also start without the supervisor when the composition reports, for
+that project, that the person chose the conditions of OpenCode alone. The run reads that answer at
+its start and records it as `chosen-standalone`. Until a composition supplies the choice, and
+whenever it reports none, the run uses the supervisor.
+
 A targeted test under enforced isolation keeps its synthesized invocation. On the Windows
 Workbench host, every mode including Full access requires a current human grant for package
 scripts. The grant can cover the root, an unchanged managed worktree through its repository,
@@ -1620,7 +1648,8 @@ process beside later work (#4966). An absent root or a changed boot time complet
 time match on an unambiguous tree permits an immediate `taskkill /T /F`. A fresh list checks
 the observed family afterwards. A missing identity, refused query, mismatch or uncertain
 stop leaves a note at that run that files may still change. The note offers a new worktree and
-holds nothing. Every later start checks again until the end is proven.
+holds nothing. New browser pairings alone wait for this check, for at most 60 seconds (ADR-0141 D2).
+Every later start checks again until the end is proven.
 
 Keiko saves a pending check before querying Windows. If saving the result fails, the
 bootstrap actor retries the same result once and retains it for later status reads in

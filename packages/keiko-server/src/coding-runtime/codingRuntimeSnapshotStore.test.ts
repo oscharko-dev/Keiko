@@ -1214,6 +1214,21 @@ describe("interrupted Windows runtime records", () => {
     expect(ledger.readWindowsRoot?.("run-1")).toBeUndefined();
   });
 
+  it("keeps with the root that the person chose the run without the sandbox", () => {
+    using db = new DatabaseSync(":memory:");
+    runMigrations(db);
+    const owner = createCodingRuntimeRunStore(db).forWorkbench(2);
+    owner.create(snapshot());
+    owner.recordWindowsRoot?.("run-1", { pid }, true);
+    // The measured time follows without the choice and takes nothing back.
+    owner.recordWindowsRoot?.("run-1", root);
+    expect(createCodingRuntimeRunStore(db).get("run-1")).toMatchObject({
+      processGuardUnavailable: true,
+      windowsProcessTracking: true,
+      windowsSandboxDeclined: true,
+    });
+  });
+
   it.each([{ pid, createdAt }, root])("accepts a measured first observation %j", (first) => {
     const s = store();
     s.create(snapshot());

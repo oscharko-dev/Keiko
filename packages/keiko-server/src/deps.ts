@@ -677,6 +677,7 @@ import {
   resolveLauncherBrowser,
   type LauncherBrowser,
 } from "./coding-app-session/launcherBrowser.js";
+import { createPairingHold, type PairingHold } from "./coding-app-session/pairingHold.js";
 import { resolveOperatorCapability, type OperatorCapability } from "./operator-capability.js";
 import { resolveLauncherSessionPairingPort } from "./coding-app-session/launcherSessionPairingPort.js";
 import { CodingAppSessionDenialWindows } from "./coding-app-session/denialWindows.js";
@@ -688,6 +689,8 @@ import {
   type OpenCodeGatewayReadinessRegistry,
 } from "./coding-sidecar-gateway.js";
 import type { OpenCodeToolProfile } from "./coding-runtime/opencodeToolSchemas.js";
+import { windowsRunChoiceOffered } from "./coding-runtime/opencodeToolIsolation.js";
+import { storedWindowsRunIsolation } from "./windows-run-choice.js";
 
 /**
  * The one production selection of the OpenCode tool profile (#3897). The native service runs where
@@ -1058,6 +1061,8 @@ interface CodingWorkbenchReadinessDependencies {
   readonly codingRuntimePortableTarget?: ProductionCodingRuntimePorts["backend"]["portableTarget"];
   readonly codingRuntimeWarmWindowsSupervisor?: ProductionCodingRuntimePorts["backend"]["warmWindowsSupervisor"];
   readonly codingRuntimeConfiguredMcpSelection?: CodingWorkbenchRuntimeReadiness["configuredMcpSelection"];
+  /** The person may choose per project how its runs work on Windows (`windows-run-choice.ts`). */
+  readonly windowsRunChoiceOffered?: boolean | undefined;
   /** Readiness reports the same deployment ceiling that the runtime authority enforces. */
   readonly codingRuntimeDeploymentCeiling?: CodingWorkbenchMode | undefined;
 }
@@ -1676,6 +1681,8 @@ export interface BuildHandlerDepsOptions extends AgentAuthorityRegistryDependenc
    * composition must never construct or fall back to the fake — a missing port fails closed.
    */
   readonly sessionPairingPort?: SessionPairingPort | undefined;
+  /** Test seam; the process creates its own hold otherwise. */
+  readonly pairingHold?: PairingHold | undefined;
   readonly launcherBrowser?: LauncherBrowser | undefined;
   readonly operatorCapability?: OperatorCapability | undefined;
   /**
@@ -3017,9 +3024,11 @@ function buildVerificationRunner(options: {
   readonly resolveWorkspaceRootAccess: WorkspaceRootAccessResolver;
   readonly env: EnvSource;
   readonly runtimeConfig: RuntimeGatewayConfig;
+  readonly pairingHold: PairingHold;
 }): VerificationRunnerManager {
   return createVerificationRunnerManager({
     store: options.store,
+    pairingHold: options.pairingHold,
     // #4877: the dependency install reads the registry the person's npm configuration names,
     // through Keiko's own proxy, decided once per run by the central package-source resolution.
     dependencyRegistry: () =>
@@ -4074,6 +4083,7 @@ function buildUpdateRemediation(options: {
 interface BuildPeripheralsArgs {
   readonly options: BuildHandlerDepsOptions;
   readonly uiStore: UiStore;
+  readonly pairingHold: PairingHold;
   readonly workspaceScriptTrust: WorkspaceScriptTrustService;
   readonly evidenceStore: EvidenceStore;
   readonly redactString: (value: string) => string;
@@ -4664,6 +4674,7 @@ function buildPeripherals(args: BuildPeripheralsArgs): PeripheralManagers {
       resolveWorkspaceRootAccess: args.resolveWorkspaceRootAccess,
       env: args.options.env,
       runtimeConfig: args.runtimeConfig,
+      pairingHold: args.pairingHold,
     }),
     workspaceScriptTrust,
     disposeTrustLspBridge,
@@ -5219,6 +5230,8 @@ interface UiHandlerDepsAssemblyArgs {
   readonly memoryOperatorSwitch: MemoryOperatorSwitchState;
   /** The one native session continuity service the runtime host and the orchestrator share. */
   readonly codingSessionContinuity: CodingSessionContinuity;
+  /** The runtime marks runs without a sandbox here; the app-session channel pairs none meanwhile. */
+  readonly pairingHold: PairingHold;
   /** The one MCP relay the runtime host binds and the relay route serves (#3903 AC3). */
   readonly mcpCredentialRelay?: McpCredentialRelay | undefined;
   /** The one repository credential relay the run binding mints capabilities from (#4522). */
@@ -5338,6 +5351,7 @@ function buildAssemblyPeripherals(
   const resolveWorkspaceRootAccess = createWorkspaceRootAccessResolver(args.bundle);
   return buildPeripherals({
     options: args.options,
+    pairingHold: args.pairingHold,
     uiStore: args.bundle.uiStore,
     workspaceScriptTrust: args.bundle.workspaceScriptTrust,
     evidenceStore: args.evidenceStore,
@@ -6739,6 +6753,7 @@ function codingAppSessionChannelBase(args: UiHandlerDepsAssemblyArgs): CodingApp
   const registry = createSessionRegistry({
     activityLog: args.options.activityLog ?? processServerLogSink(),
     observeApprovalExpiry: store?.observeTime,
+    pairingHeldSinceMs: args.pairingHold.heldSinceMs,
   });
   return {
     registry,
@@ -6746,6 +6761,7 @@ function codingAppSessionChannelBase(args: UiHandlerDepsAssemblyArgs): CodingApp
       store === undefined ? undefined : createBrowserApprovalService({ registry, store }),
     pairingPort:
       args.options.sessionPairingPort ?? resolveLauncherSessionPairingPort(args.options.env),
+    pairingHold: args.pairingHold,
     // KEIKO-0225: forward the operator diagnostic sink so mid-stream SSE listener failures
     // (bare catch, backpressure `false`) surface as one redacted record per subscriber instead
     // of being silently swallowed. #3099 P2: default to the stderr sink when no custom sink is
@@ -6848,6 +6864,7 @@ function buildUiCodingRuntimeControlPlane(
     workbenchSlot: slot.workbenchSlot,
     startupSnapshots: slot.actor === true ? undefined : args.bundle.codingRuntimeRunStore,
     startupReconciled: slot.actor === true,
+    pairingHold: args.pairingHold,
     externalWakes: args.bundle.codingRuntimeRunStore !== undefined,
   });
 }
@@ -7948,6 +7965,7 @@ interface CodingRuntimeControlPlaneDeps {
   codingRuntimeVersion?: UiHandlerDeps["codingRuntimeVersion"];
   codingRuntimePortableTarget?: UiHandlerDeps["codingRuntimePortableTarget"];
   codingRuntimeWarmWindowsSupervisor?: UiHandlerDeps["codingRuntimeWarmWindowsSupervisor"];
+  windowsRunChoiceOffered?: UiHandlerDeps["windowsRunChoiceOffered"];
   codingRuntimeConfiguredMcpSelection?: UiHandlerDeps["codingRuntimeConfiguredMcpSelection"];
   codingSidecarGatewayCancellationRegistry?: UiHandlerDeps["codingSidecarGatewayCancellationRegistry"];
   runtimeCapabilityAuthenticator?: UiHandlerDeps["runtimeCapabilityAuthenticator"];
@@ -8004,6 +8022,7 @@ function buildCodingRuntimeControlPlaneDeps(
     | "configuredMcpSelection"
     | "portableTarget"
     | "warmWindowsSupervisor"
+    | "windowsRunChoiceOffered"
   >,
 ): CodingRuntimeControlPlaneDeps {
   if (controlPlane === undefined) return {};
@@ -8023,6 +8042,7 @@ function buildCodingRuntimeControlPlaneDeps(
           codingRuntimeConfiguredMcpSelection: configuredMcpSelection,
           codingRuntimePortableTarget: composition.portableTarget,
           codingRuntimeWarmWindowsSupervisor: composition.warmWindowsSupervisor,
+          windowsRunChoiceOffered: composition.windowsRunChoiceOffered,
           ...(runtimeVersion === undefined ? {} : { codingRuntimeVersion: runtimeVersion }),
         }),
     ...(controlPlane.cancellationRegistry !== undefined
@@ -8109,6 +8129,7 @@ interface ProductionRuntimeComposition {
   readonly runtimeVersion?: CodingWorkbenchRuntimeVersion | undefined;
   readonly portableTarget?: ProductionCodingRuntimePorts["backend"]["portableTarget"];
   readonly warmWindowsSupervisor?: ProductionCodingRuntimePorts["backend"]["warmWindowsSupervisor"];
+  readonly windowsRunChoiceOffered?: boolean | undefined;
   readonly configuredMcpSelection?: ProductionCodingRuntimePorts["backend"]["configuredMcpSelection"];
   readonly runtimeMutationLease?: CodingRuntimeEditorMutationLeasePort | undefined;
   readonly materializedPatches?: MaterializedPatchRegistry | undefined;
@@ -8130,6 +8151,7 @@ type ActivatedRuntimeFacts = Pick<
   | "configuredMcpSelection"
   | "portableTarget"
   | "warmWindowsSupervisor"
+  | "windowsRunChoiceOffered"
 >;
 
 function unqualifiedComposition(
@@ -8267,6 +8289,15 @@ function createProcessCredentialRelays(): Pick<
   };
 }
 
+function windowsRunIsolationFor(
+  args: UiHandlerDepsAssemblyArgs,
+  workspaceLifecycle: WorkspaceLifecycleService,
+): ReturnType<typeof storedWindowsRunIsolation> {
+  const { uiStore: store } = args.bundle;
+  const { diagnostics } = args.options;
+  return storedWindowsRunIsolation({ store, workspaceLifecycle, diagnostics });
+}
+
 // The attested-portable activation path supplies Keiko's own confirmation plane; injected
 // ports never receive a fallback consumer, so external composition stays fail-closed (#2377).
 function resolveProductionRuntimePorts(
@@ -8308,6 +8339,7 @@ function resolveProductionRuntimePorts(
     activityLog: processServerLogSink(),
     nativeWorktrees: nativeWorktreeProvisioning(workspaceLifecycle, args.bundle),
     nativeWebSearch: nativeWebSearchFor(args),
+    resolveWindowsIsolation: windowsRunIsolationFor(args, workspaceLifecycle),
     resolveWorkspaceRoot: (runId) =>
       runId === undefined ? undefined : readRunWorkspace(args.bundle, runId)?.binding.activeRoot,
   });
@@ -8532,6 +8564,7 @@ function activatedRuntimeFacts(resolution: ProductionRuntimePortResolution): Act
     warmWindowsSupervisor: resolution.ports?.backend.warmWindowsSupervisor,
     configuredMcpSelection: resolution.ports?.backend.configuredMcpSelection,
     portableTarget: resolution.ports?.backend.portableTarget,
+    windowsRunChoiceOffered: windowsRunChoiceOffered(resolution.ports?.backend ?? {}),
   };
 }
 
@@ -8597,6 +8630,7 @@ function qualifiedRuntimeResolver(
     // ADR-0147 D3, autonomous-delivery amendment: the same server-owned trust service the runners
     // decide on, so a run's own manifest edits are admitted and revoked through one record.
     workspaceScriptTrust: args.bundle.workspaceScriptTrust,
+    pairingHold: args.pairingHold,
     ...(verifiedCommit === undefined ? {} : { verifiedCommit }),
     ...(draftDelivery === undefined ? {} : { draftDelivery }),
     ...resolverPodServices(args),
@@ -8990,6 +9024,7 @@ export function buildUiHandlerDeps(options: BuildHandlerDepsOptions): UiHandlerD
     contentPolicy: projections.contentPolicy,
     memoryOperatorSwitch: startupMemorySwitch(options, bootstrapCorrelationId),
     codingSessionContinuity: buildCodingSessionContinuity(options, resolvedUiDbPath, bundle),
+    pairingHold: options.pairingHold ?? createPairingHold(),
     ...createProcessCredentialRelays(),
   });
 }

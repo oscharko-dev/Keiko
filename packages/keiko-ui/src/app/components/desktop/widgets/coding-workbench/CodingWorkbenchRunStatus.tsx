@@ -369,6 +369,7 @@ export function runProtection(
   // waits until the Start settles and that run is shown again.
   const run = state.run.value;
   if (starting || run?.processGuardUnavailable !== true) return undefined;
+  if (run.windowsSandboxDeclined === true) return "windows-chosen";
   return run.windowsProcessTracking === true ? "windows" : "macos";
 }
 

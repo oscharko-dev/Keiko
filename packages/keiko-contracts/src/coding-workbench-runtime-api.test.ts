@@ -750,12 +750,16 @@ describe("Coding Workbench runtime API contracts", () => {
       processGuardUnavailable: true,
       windowsProcessTracking: true,
     };
-    expect(validateCodingWorkbenchRuntimeSnapshot(snapshot).ok).toBe(true);
+    const chosen = { ...snapshot, windowsProcessTracking: undefined, windowsSandboxDeclined: true };
+    for (const valid of [snapshot, chosen, { ...snapshot, windowsSandboxDeclined: true }])
+      expect(validateCodingWorkbenchRuntimeSnapshot(valid).ok).toBe(true);
     for (const invalid of [
       { state: "idle" },
       { processGuardUnavailable: undefined },
       { windowsProcessTracking: false },
       { windowsProcessTracking: 1 },
+      { windowsSandboxDeclined: false },
+      { ...chosen, processGuardUnavailable: undefined },
     ]) {
       expect(validateCodingWorkbenchRuntimeSnapshot({ ...snapshot, ...invalid }).ok).toBe(false);
     }

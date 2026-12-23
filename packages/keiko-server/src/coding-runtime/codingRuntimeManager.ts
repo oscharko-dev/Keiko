@@ -10,6 +10,7 @@ import { bindSecurityLogCorrelation } from "@oscharko-dev/keiko-security";
 import { isGitHubReviewConfirmation } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import { PortableTreeAttestationError } from "@oscharko-dev/keiko-security/portable-tree-attestation";
 import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
+import { GOVERNED_PATCH_MAX_BYTES } from "@oscharko-dev/keiko-contracts/runtime/tools";
 import { processServerLogSink } from "../process-log-sink.js";
 import {
   recordReapStage,
@@ -50,6 +51,8 @@ import type {
   CodingWorkbenchActionClass,
   CodingWorkbenchConnectorScope,
   CodingWorkbenchMode,
+  CodingWorkbenchNativeActionChange,
+  CodingWorkbenchNativeActionReview,
   CodingWorkbenchModelSource,
   CodingWorkbenchPermissionRequest,
   CodingWorkbenchPolicyResourceScope,
@@ -96,6 +99,7 @@ import {
 import {
   parseCodingSidecarEventLine,
   type SidecarHealthEvent,
+  type SidecarNativeAction,
   type SidecarPermissionEvent,
 } from "./codingSidecarEventParser.js";
 import {
@@ -237,6 +241,8 @@ export interface CodingRuntimeLaunchRequest {
   readonly signal?: AbortSignal | undefined;
   readonly startupAuthority?: CodingRuntimeAdmissionAuthority | undefined;
   readonly startupObservation?: CodingRuntimeStartupObservation | undefined;
+  /** The person chose for this project that its runs work like OpenCode alone on Windows. */
+  readonly windowsSandboxDeclined?: true | undefined;
   /** Record actual protection on the owned tree before startup can be interrupted. */
   readonly onProcessGuardUnavailable?: ((windowsProcessTracking?: true) => void) | undefined;
   /**
@@ -678,6 +684,11 @@ export interface CodingRuntimeManager {
    * was one of the active run's server-raised proposals and its decline was recorded.
    */
   declineApproval?(request: CodingRuntimeApprovalDeclineRequest): boolean;
+  /**
+   * Drops the review kept for an ask that was answered, whichever way and by whom: the change it
+   * shows takes the room of the next one. An ask nobody answers drops with its expiry.
+   */
+  releaseApprovalReview(runId: string, requestId: string): void;
   pause(runId: string): CodingRuntimePauseResult;
   resume(runId: string, requestedMode?: CodingWorkbenchMode): CodingRuntimePauseResult;
   /**
@@ -771,13 +782,13 @@ interface ActiveRuntime {
    * beyond the bound. Transient and run-local: it never enters a runtime event, a snapshot, the
    * SSE projection or evidence, because the paths are model-selected content (#2644).
    */
-  pendingApprovalReviews: Map<string, CodingWorkbenchRuntimePendingApprovalReview>;
+  pendingApprovalReviews: Map<string, KeptApprovalReview>;
   shutdownBarrierComplete: boolean;
   /** The folder of an unproven run is held until Keiko's own actions there have ended. */
   actionsHeld?: boolean;
   /**
    * The run's process has provably ended and its result stands, but a clean-up step is still owed
-   * (#4944). The folder stays taken until a repeated clean-up succeeds, for at most `FOLDER_HOLD_MS`.
+   * (#4944). The folder stays taken until a repeated clean-up succeeds, for at most `RUN_END_WAIT_MS`.
    */
   cleanup?: PendingCleanup | undefined;
   readonly holdFinishingWorkspace?: (() => () => void) | undefined;
@@ -816,8 +827,11 @@ interface PendingCleanup {
   readonly releases: CleanupRelease[];
 }
 
-/** An ended run keeps its folder at most this long for an action of Keiko that still ends there. */
-const FOLDER_HOLD_MS = 60_000;
+/**
+ * What waits for proof of a run's end waits at most this long: its folder, for an action of Keiko that
+ * still ends there, and new pairings, for the look after an interrupted run (ADR-0141 D2).
+ */
+export const RUN_END_WAIT_MS = 60_000;
 /** The pauses between repeated clean-ups; the last one repeats until the clean-up succeeds. */
 const CLEANUP_RETRY_MS = [1_000, 2_000, 5_000, 10_000, 30_000] as const;
 /** The pauses between new proofs of an unproven end. Each one can start a slow process query. */
@@ -1339,10 +1353,15 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
     const approvals = this.deps.codingToolApprovals;
     const settle =
       request.cause === "queue-full" ? approvals?.refuseProposal : approvals?.declineProposal;
-    if (this.active?.context.runId !== request.runId || !isOwnedGitApproval(request)) return false;
+    if (this.active?.context.runId !== request.runId) return false;
+    if (!isOwnedGitApproval(request)) return false;
     if (settle === undefined) return false;
     settle(request.runId, request.requestId);
     return true;
+  }
+
+  public releaseApprovalReview(runId: string, requestId: string): void {
+    if (this.active?.context.runId === runId) this.active.pendingApprovalReviews.delete(requestId);
   }
 
   public pendingApprovalReview(
@@ -1353,7 +1372,7 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
     if (active?.context.runId !== runId) return undefined;
     const git = this.gitApprovalReview(runId, requestId);
     if (git !== undefined) return git;
-    return active.pendingApprovalReviews.get(requestId);
+    return active.pendingApprovalReviews.get(requestId)?.review;
   }
 
   private gitApprovalReview(
@@ -2113,7 +2132,7 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
   /**
    * The clean-up after a proven process end. A step that fails (an action of Keiko still
    * ending) says nothing about the run: its result stands, its folder stays taken for at most
-   * `FOLDER_HOLD_MS` and the clean-up is repeated in the background and before the next start (#4944).
+   * `RUN_END_WAIT_MS` and the clean-up is repeated in the background and before the next start (#4944).
    */
   private async cleanUpAfterExit(
     active: ActiveRuntime,
@@ -2188,7 +2207,7 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
     const expiry = setTimeout(() => {
       recordReapOf(this.deps, active, "folder-hold-expired", "unproven", since);
       release();
-    }, FOLDER_HOLD_MS).unref();
+    }, RUN_END_WAIT_MS).unref();
     return (): void => {
       clearTimeout(expiry);
       release();
@@ -4108,6 +4127,56 @@ function unavailableRuntimeActionEvent(
   return undefined;
 }
 
+/** The most asks that queue behind the shown one; the ask past it is refused as a denial. */
+export const MAX_QUEUED_APPROVALS_PER_RUN = 64;
+/** The most asks whose review facts a run keeps: every queued one, the shown one and a new one. */
+const MAX_PENDING_APPROVAL_REVIEWS = MAX_QUEUED_APPROVALS_PER_RUN + 2;
+/** The most change text those reviews keep together: asks wait in parallel, but not at full size. */
+const MAX_PENDING_APPROVAL_REVIEW_CHARS = 4 * GOVERNED_PATCH_MAX_BYTES;
+
+/** A review waits until its ask is answered, has expired, or its call has ended. */
+interface KeptApprovalReview {
+  readonly review: CodingWorkbenchRuntimePendingApprovalReview;
+  readonly expiresAt: string;
+  readonly requestingSignal: AbortSignal | undefined;
+}
+
+function stillWaits({ expiresAt, requestingSignal }: KeptApprovalReview, nowIso: string): boolean {
+  return expiresAt > nowIso && requestingSignal?.aborted !== true;
+}
+
+function reviewedChars(review: CodingWorkbenchRuntimePendingApprovalReview): number {
+  return (review.nativeAction?.changes ?? []).reduce((sum, { patch }) => sum + patch.length, 0);
+}
+
+/**
+ * The change of a waiting ask is never taken back: the oldest one is the card on the screen. When
+ * the waiting changes fill their room, the new ask keeps its facts without its change instead, and
+ * a card without the change can only be denied.
+ */
+function rememberApprovalReview(
+  reviews: Map<string, KeptApprovalReview>,
+  review: CodingWorkbenchRuntimePendingApprovalReview | undefined,
+  { nowIso, ...wait }: Omit<KeptApprovalReview, "review"> & { readonly nowIso: string },
+): void {
+  if (review === undefined) return;
+  reviews.delete(review.requestId);
+  for (const [requestId, kept] of reviews) if (!stillWaits(kept, nowIso)) reviews.delete(requestId);
+  const [oldest] = reviews.keys();
+  if (oldest !== undefined && reviews.size >= MAX_PENDING_APPROVAL_REVIEWS) reviews.delete(oldest);
+  const waiting = [...reviews.values()].reduce((sum, kept) => sum + reviewedChars(kept.review), 0);
+  const fits = waiting + reviewedChars(review) <= MAX_PENDING_APPROVAL_REVIEW_CHARS;
+  reviews.set(review.requestId, { review: fits ? review : withoutChanges(review), ...wait });
+}
+
+function withoutChanges(
+  review: CodingWorkbenchRuntimePendingApprovalReview,
+): CodingWorkbenchRuntimePendingApprovalReview {
+  if (review.nativeAction === undefined) return review;
+  const { permission, resources } = review.nativeAction;
+  return { ...review, nativeAction: { permission, resources } };
+}
+
 /**
  * Projects the reviewable changeset facts of a governed `file-edit` ask (#2802). The admission
  * projection has already fail-closed on every escaping, duplicated or oversized path shape, and the
@@ -4116,24 +4185,9 @@ function unavailableRuntimeActionEvent(
  *
  * Deliberately NOT attached to the runtime event: the paths are model-selected content and ride
  * only the authenticated app-session channel, never a snapshot, the SSE projection, or evidence
- * (#2644). Only the path, the file count and the line counts travel — never a byte of the patch.
+ * (#2644). Only the path, the file count and the line counts of a governed edit travel; its patch is
+ * reviewed in the changeset card.
  */
-/** The most asks whose review facts a run keeps; the runtime's own pending-ask bound. */
-const MAX_PENDING_APPROVAL_REVIEWS = 64;
-
-function rememberApprovalReview(
-  reviews: Map<string, CodingWorkbenchRuntimePendingApprovalReview>,
-  review: CodingWorkbenchRuntimePendingApprovalReview | undefined,
-): void {
-  if (review === undefined) return;
-  reviews.delete(review.requestId);
-  reviews.set(review.requestId, review);
-  for (const oldest of reviews.keys()) {
-    if (reviews.size <= MAX_PENDING_APPROVAL_REVIEWS) break;
-    reviews.delete(oldest);
-  }
-}
-
 function approvalReviewFacts(
   event: SidecarPermissionEvent,
   shown: CodingVerificationPreviewResult | undefined,
@@ -4216,8 +4270,8 @@ function verificationReviewFacts(
 
 /**
  * The native OpenCode action a policy ask waits on (#3897): the permission and the resources it
- * named, so the human decides about the real command, URL or path. An edit's contained paths are
- * carried in `paths` as well; other actions carry no path list. Like the governed file-edit
+ * named, so the human decides about the real command, URL or path. An edit carries the change it
+ * would write and its contained paths in `paths` as well; other actions carry no path list. Like the governed file-edit
  * facts, this is model-selected text on the authenticated review channel only.
  */
 function nativeActionReviewFacts(
@@ -4225,33 +4279,49 @@ function nativeActionReviewFacts(
 ): CodingWorkbenchRuntimePendingApprovalReview | undefined {
   const action = event.nativeAction;
   if (action === undefined) return undefined;
-  const paths =
-    event.kind === "workspace-write"
-      ? [...new Set(action.resources)].slice(0, CODING_WORKBENCH_APPROVAL_REVIEW_MAX_PATHS)
-      : [];
+  const files = event.kind === "workspace-write" ? [...new Set(action.resources)] : [];
+  const paths = files.slice(0, CODING_WORKBENCH_APPROVAL_REVIEW_MAX_PATHS);
   const pending: CodingWorkbenchRuntimePendingApprovalReview = {
     requestId: event.requestId,
-    nativeAction: {
-      permission: action.permission,
-      resources: action.resources,
-      ...(action.jira === undefined ? {} : { jira: action.jira }),
-      ...(action.githubReview === undefined ? {} : { githubReview: action.githubReview }),
-      ...(action.githubThreadDigest === undefined || action.githubThread === undefined
-        ? {}
-        : { githubThread: action.githubThread }),
-    },
+    nativeAction: nativeActionReview(action),
     paths,
-    pathsTruncated: false,
-    fileCount: paths.length,
-    addedLines: 0,
-    deletedLines: 0,
+    pathsTruncated: files.length > paths.length,
+    fileCount: files.length,
+    ...changedLineCounts(action.edit?.changes ?? []),
   };
   return validateCodingWorkbenchRuntimeApprovalReviewChannelPayload({
     session: "active",
     pending,
   }).ok
     ? pending
-    : { ...pending, paths: [], fileCount: 0 };
+    : { ...pending, paths: [], pathsTruncated: false, fileCount: 0 };
+}
+
+function nativeActionReview(action: SidecarNativeAction): CodingWorkbenchNativeActionReview {
+  return {
+    permission: action.permission,
+    resources: action.resources,
+    ...(action.jira === undefined ? {} : { jira: action.jira }),
+    ...(action.githubReview === undefined ? {} : { githubReview: action.githubReview }),
+    ...(action.githubThreadDigest === undefined || action.githubThread === undefined
+      ? {}
+      : { githubThread: action.githubThread }),
+    ...(action.edit === undefined ? {} : { changes: action.edit.changes }),
+  };
+}
+
+/** Counted from the lines the person is shown; the texts carry hunks only, no file header. */
+function changedLineCounts(changes: readonly CodingWorkbenchNativeActionChange[]): {
+  readonly addedLines: number;
+  readonly deletedLines: number;
+} {
+  let addedLines = 0;
+  let deletedLines = 0;
+  for (const { patch } of changes) {
+    addedLines += patch.match(/^\+/gmu)?.length ?? 0;
+    deletedLines += patch.match(/^-/gmu)?.length ?? 0;
+  }
+  return { addedLines, deletedLines };
 }
 
 /**
@@ -4467,7 +4537,11 @@ function observeAskWithReview(
   const review = approvalReviewFacts(event, shown);
   if (event.actionKind === "git-branch" && review === undefined) return false;
   if (!observeCodingToolApproval(active, event, actionKind, shown)) return false;
-  rememberApprovalReview(active.pendingApprovalReviews, review);
+  rememberApprovalReview(active.pendingApprovalReviews, review, {
+    expiresAt: event.expiresAt,
+    requestingSignal: approvalRequestSignal(event),
+    nowIso: active.nowIso(),
+  });
   return true;
 }
 

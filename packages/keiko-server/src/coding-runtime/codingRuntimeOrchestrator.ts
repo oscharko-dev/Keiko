@@ -1,4 +1,9 @@
 import {
+  createInterruptedRunPairingHold,
+  type InterruptedRunLookResult,
+  type InterruptedRunPairingHold,
+} from "../coding-app-session/interruptedRunPairingHold.js";
+import {
   approvalRequestIsLive,
   approvalRequestSignal,
   carryApprovalRequest,
@@ -107,12 +112,14 @@ import {
   VERIFICATION_GAP_WORDS,
   type VerificationContinuationSkipReason,
 } from "./codingRuntimeVerificationContinuation.js";
-import type {
-  CodingRuntimeApprovalIssueResult,
-  CodingRuntimeFailureCode,
-  CodingRuntimeHoldResult,
-  CodingRuntimeManager,
-  CodingRuntimeStartupObservation,
+import {
+  MAX_QUEUED_APPROVALS_PER_RUN,
+  type CodingRuntimeApprovalIssueResult,
+  type CodingRuntimeFailureCode,
+  type CodingRuntimeHoldResult,
+  type CodingRuntimeManager,
+  type CodingRuntimeStartupObservation,
+  RUN_END_WAIT_MS,
 } from "./codingRuntimeManager.js";
 import {
   codingRunExecutes,
@@ -1954,6 +1961,14 @@ function slotRefusal(slotHold: CodingWorkbenchSlotHold): SlotRefusal {
 /** `keiko stop` waits 10 s for the whole server, so one check may use only a part of that. */
 const WINDOWS_CHECK_SHUTDOWN_MS = 5_000;
 
+function interruptedRunPairingOf(deps: CodingRuntimeOrchestratorDeps): InterruptedRunPairingHold {
+  return createInterruptedRunPairingHold({
+    pairingHold: deps.pairingHold,
+    activityLog: deps.activityLog,
+    boundMs: RUN_END_WAIT_MS,
+  });
+}
+
 function windowsCleanupOutcome(reason: WindowsRootReconciliation): "done" | "unconfirmed" {
   return reason === "absent" || reason === "rebooted" || reason === "stopped"
     ? "done"
@@ -2550,7 +2565,6 @@ export interface CodingRetainedRunRecords {
  * (keiko-contracts GOVERNED_TOOL_HUMAN_DECISION_WAIT_MS, PR #3452).
  */
 export const MAX_APPROVAL_CHALLENGE_TTL_MS = GOVERNED_TOOL_HUMAN_DECISION_WAIT_MS;
-export const MAX_QUEUED_APPROVALS_PER_RUN = 64;
 
 const DIGEST = (value: string): string => createHash("sha256").update(value).digest("hex");
 const GRANT_VISIBLE_STATES: ReadonlySet<CodingWorkbenchRuntimeStateName> = new Set([
@@ -2717,6 +2731,7 @@ export class CodingRuntimeOrchestrator {
     this.effort = new CodingRuntimeRunEffortLedger(deps.verificationDebt);
     this.newRunId = deps.newRunId ?? defaultRunId;
     this.recordRollbackIncomplete = rollbackRecorder(deps);
+    this.interruptedRunPairing = interruptedRunPairingOf(deps);
     this.projection = new CodingRuntimeOrchestratorState({
       eventHub: deps.eventHub,
       now: this.now,
@@ -3472,7 +3487,7 @@ export class CodingRuntimeOrchestrator {
     this.dropActiveApproval(runId);
     if (approvalRequestIsLive(approval.permission))
       return this.stopExpiredPausedRuntime(admitted.current);
-    this.recordWithdrawnApproval(admitted.current, approval);
+    this.retireApproval(admitted.current, approval);
     const resumed = await this.resumeWhileHeld(admitted, undefined);
     const current = this.current();
     return resumed.ok && current?.state === "running"
@@ -3614,7 +3629,7 @@ export class CodingRuntimeOrchestrator {
    * AUTHENTICATED approval-review channel only (#2802). A human cannot exercise control over a
    * change they are not shown (ADR-0129 D1), so the path list and the change magnitude reach the
    * card — but never through the unauthenticated status or SSE projection, which stay content-free
-   * (#2644), and never a byte of the patch.
+   * (#2644). A native edit also carries its exact change here, because that change is the decision.
    *
    * Fails closed in every stale shape: a run that is not the current one, a run that is no longer
    * awaiting a decision, a challenge that was already consumed or has expired, and a review the
@@ -3798,14 +3813,14 @@ export class CodingRuntimeOrchestrator {
     });
   }
 
+  /** Every answered ask ends here, native or governed, so its kept review is released here too. */
   private async resolveRuntimePermission(
     runId: string,
     requestId: string,
     decision: "approved" | "denied",
   ): Promise<boolean> {
-    if (this.deps.permissionPort === undefined) return true;
     try {
-      return await this.deps.permissionPort.resolve({ runId, requestId, decision });
+      return (await this.deps.permissionPort?.resolve({ runId, requestId, decision })) ?? true;
     } catch (error) {
       recordRuntimeLifecycleFailure(
         this.deps.diagnostics,
@@ -3814,6 +3829,8 @@ export class CodingRuntimeOrchestrator {
         error,
       );
       return false;
+    } finally {
+      this.deps.manager.releaseApprovalReview(runId, requestId);
     }
   }
 
@@ -4056,6 +4073,7 @@ export class CodingRuntimeOrchestrator {
       const challenge = this.approvalChallenge(current, event);
       if (challenge === undefined) {
         recordRuntimeEventDropped(this.deps.activityLog, event, current, "challenge-invalid");
+        this.releaseUnaskedReview(current.runId, event);
         return this.fail("invalid-intent");
       }
       if (this.approvals.has(current.runId)) return await this.queueApproval(current, challenge);
@@ -4225,6 +4243,7 @@ export class CodingRuntimeOrchestrator {
       // An ask nobody could decide (no action kind and not a native action, or already expired)
       // used to vanish here while the asking tool waited for its whole decision window (#3897).
       recordRuntimeEventDropped(this.deps.activityLog, event, live, "challenge-invalid");
+      this.releaseUnaskedReview(live.runId, event);
       return this.fail("invalid-intent");
     }
     if (live.state === "awaiting-approval") {
@@ -4234,6 +4253,7 @@ export class CodingRuntimeOrchestrator {
     const next = this.transition(live, "awaiting-approval");
     if (!next.ok) {
       this.dropActiveApproval(live.runId);
+      this.releaseUnaskedReview(live.runId, event);
     } else {
       recordRuntimeApprovalWaiting(
         this.deps.activityLog,
@@ -4272,13 +4292,9 @@ export class CodingRuntimeOrchestrator {
     if (!running.ok || live === undefined) return live ?? current;
     // A live queued ask is promoted first, so a late ask takes the expired one's place only when
     // none is waiting; otherwise it queues behind the promoted one (PR #3625 review).
-    recordRuntimeApprovalRetired(
-      this.deps.activityLog,
-      live.runId,
-      live.revision,
-      active.permission.requestId,
-      replaced && !this.hasLiveQueuedApproval(live.runId),
-    );
+    this.retireApproval(live, active, {
+      replaced: replaced && !this.hasLiveQueuedApproval(live.runId),
+    });
     this.promoteQueuedApproval(live);
     return this.current() ?? live;
   }
@@ -4359,23 +4375,47 @@ export class CodingRuntimeOrchestrator {
     };
   }
 
-  private recordWithdrawnApproval(
+  /**
+   * The one way out for a waiting ask that ends without a person's decision while its run goes on: it
+   * is recorded, and the change kept for its card gives its room back, or later edits lose theirs.
+   */
+  private retireApproval(
     current: CodingRuntimeSnapshot,
-    approval: ApprovalChallenge,
+    { permission: { requestId } }: ApprovalChallenge,
+    how: { readonly replaced?: boolean; readonly reason?: "queue-full" } = {},
   ): void {
+    const { runId, revision } = current;
     recordRuntimeApprovalRetired(
       this.deps.activityLog,
-      current.runId,
-      current.revision,
-      approval.permission.requestId,
-      false,
+      runId,
+      revision,
+      requestId,
+      how.replaced ?? false,
+      how.reason,
     );
+    this.deps.manager.releaseApprovalReview(runId, requestId);
+  }
+
+  private waitsForDecision(runId: string, requestId: string): boolean {
+    const active = this.approvals.get(runId);
+    const waiting = [
+      ...(active === undefined ? [] : [active]),
+      ...(this.queuedApprovals.get(runId) ?? []),
+    ];
+    return waiting.some(({ permission }) => permission.requestId === requestId);
+  }
+
+  /** An ask that never came to wait, for one because its call ended meanwhile, keeps no change. */
+  private releaseUnaskedReview(runId: string, event: CodingWorkbenchRuntimeEvent): void {
+    const requestId = event.permissionRequest?.requestId;
+    if (requestId !== undefined && !this.waitsForDecision(runId, requestId))
+      this.deps.manager.releaseApprovalReview(runId, requestId);
   }
 
   private liveQueuedApprovals(current: CodingRuntimeSnapshot): ApprovalChallenge[] {
     return (this.queuedApprovals.get(current.runId) ?? []).filter((approval) => {
       if (this.approvalIsLive(approval)) return true;
-      this.recordWithdrawnApproval(current, approval);
+      this.retireApproval(current, approval);
       return false;
     });
   }
@@ -4390,12 +4430,7 @@ export class CodingRuntimeOrchestrator {
     const queued = this.liveQueuedApprovals(current);
     this.queuedApprovals.set(current.runId, queued);
     const requestId = challenge.permission.requestId;
-    if (
-      this.approvals.get(current.runId)?.permission.requestId === requestId ||
-      queued.some((candidate) => candidate.permission.requestId === requestId)
-    ) {
-      return this.fail("invalid-intent");
-    }
+    if (this.waitsForDecision(current.runId, requestId)) return this.fail("invalid-intent");
     if (queued.length >= MAX_QUEUED_APPROVALS_PER_RUN) {
       return await this.refuseOverflowApproval(current, challenge);
     }
@@ -4428,14 +4463,7 @@ export class CodingRuntimeOrchestrator {
     if (live?.runId !== current.runId) return this.fail("invalid-intent");
     if (!settled) return this.stopAfterApprovalFailure(live);
     this.noteApprovalDenied(live.runId, actionKind);
-    recordRuntimeApprovalRetired(
-      this.deps.activityLog,
-      live.runId,
-      live.revision,
-      requestId,
-      false,
-      "queue-full",
-    );
+    this.retireApproval(live, challenge, { reason: "queue-full" });
     return { ok: true, snapshot: this.publicSnapshotWithDescription(live) };
   }
 
@@ -4476,13 +4504,7 @@ export class CodingRuntimeOrchestrator {
   ): ApprovalChallenge | undefined {
     for (let challenge = queued.shift(); challenge !== undefined; challenge = queued.shift()) {
       if (this.approvalIsLive(challenge)) return challenge;
-      recordRuntimeApprovalRetired(
-        this.deps.activityLog,
-        current.runId,
-        current.revision,
-        challenge.permission.requestId,
-        false,
-      );
+      this.retireApproval(current, challenge);
     }
     return undefined;
   }
@@ -4821,6 +4843,10 @@ export class CodingRuntimeOrchestrator {
     return revision === undefined || target === undefined ? undefined : { revision, target };
   }
 
+  private hasShellTool(runId: string): boolean | undefined {
+    return this.deps.runShellWithheld?.(runId) === true ? false : this.deps.taskHasShellTool;
+  }
+
   // The one continuation task, naming the failed check; a refused or thrown dispatch is logged and
   // leaves the run to settle with its gap.
   private async dispatchVerificationContinuation(
@@ -4834,7 +4860,7 @@ export class CodingRuntimeOrchestrator {
         runId: live.runId,
         requestId: `verification-continuation-${String(attempt)}`,
         expectedRevision: live.revision,
-        taskIntent: verificationContinuationIntent(failure, this.deps.taskHasShellTool),
+        taskIntent: verificationContinuationIntent(failure, this.hasShellTool(live.runId)),
         origin: "verification-continuation",
       });
     } catch (error) {
@@ -5310,6 +5336,8 @@ export class CodingRuntimeOrchestrator {
   >();
   /** Runs whose check shutdown did not wait for, as the ledger held them at that moment. */
   private readonly leftWindowsChecks = new Map<string, CodingRuntimeSnapshot>();
+  /** New pairings wait for these checks, never longer than the bound (ADR-0141 D2). */
+  private readonly interruptedRunPairing: InterruptedRunPairingHold;
   /** One process query at a time: each starts its own reader, which can be slow. */
   private windowsCheckTail: Promise<unknown> | undefined;
   // The bootstrap actor reads status for every restored lane. Keep a measured result on that
@@ -5323,9 +5351,13 @@ export class CodingRuntimeOrchestrator {
     }
   >();
 
-  private recordWindowsRoot(runId: string, root: InterruptedWindowsRoot): void {
+  private recordWindowsRoot(
+    runId: string,
+    root: InterruptedWindowsRoot,
+    windowsSandboxDeclined: true | undefined,
+  ): void {
     try {
-      this.deps.snapshots.recordWindowsRoot?.(runId, root);
+      this.deps.snapshots.recordWindowsRoot?.(runId, root, windowsSandboxDeclined);
     } catch (error) {
       // The child is already running. A storage error must not detach its supervisor.
       recordRuntimeLifecycleFailure(
@@ -5405,12 +5437,16 @@ export class CodingRuntimeOrchestrator {
     // The record says "not proven" until the check answers. The next run does not wait for it: the
     // check stops only the earlier process that matches number, creation time and boot time.
     if (snapshot.processEnd === undefined) store.recordProcessEnd(runId, "unconfirmed");
+    // Held before startup lets the first request in, for every run that has to wait its turn too.
+    this.interruptedRunPairing.begin(runId, runtimeDiagnosticCorrelationId(runId));
+    let look: InterruptedRunLookResult = "not-proven";
     const verify = (): Promise<WindowsRootReconciliation> => this.verifyWindowsRoot(store, runId);
     const answer =
       this.windowsCheckTail === undefined ? verify() : this.windowsCheckTail.then(verify);
     this.windowsCheckTail = answer;
     const check = answer
       .then((reason) => {
+        if (windowsCleanupOutcome(reason) === "done") look = "proven-ended";
         const left = this.leftWindowsChecks.get(runId);
         if (left !== undefined) {
           // The store may be closed already, so a late answer is evidence only.
@@ -5429,6 +5465,7 @@ export class CodingRuntimeOrchestrator {
       })
       .finally(() => {
         this.pendingWindowsChecks.delete(runId);
+        this.interruptedRunPairing.end(runId, look);
       });
     this.pendingWindowsChecks.set(runId, { store, origin, done: check });
   }
@@ -5446,6 +5483,7 @@ export class CodingRuntimeOrchestrator {
     });
     await Promise.race([Promise.all(checks), expired]);
     clearTimeout(limit);
+    this.interruptedRunPairing.close();
     for (const [runId, { store, origin }] of this.pendingWindowsChecks) {
       const saved = store.get(runId);
       if (saved === undefined) continue;
@@ -7221,7 +7259,11 @@ export class CodingRuntimeOrchestrator {
     let guardRecorded = false;
     const onProcessGuardUnavailable = (windowsProcessTracking?: true): void => {
       if (guardRecorded) return;
-      this.deps.snapshots.recordProcessGuardUnavailable?.(runId, windowsProcessTracking);
+      this.deps.snapshots.recordProcessGuardUnavailable?.(
+        runId,
+        windowsProcessTracking,
+        launch.windowsSandboxDeclined,
+      );
       guardRecorded = true;
     };
     try {
@@ -7231,7 +7273,7 @@ export class CodingRuntimeOrchestrator {
         holdFinishingWorkspace: () =>
           this.deps.holdFinishingWorkspace?.(runId, { ...active.instance }) ?? NOTHING_HELD,
         onWindowsRoot: (root) => {
-          this.recordWindowsRoot(runId, root);
+          this.recordWindowsRoot(runId, root, launch.windowsSandboxDeclined);
         },
         runId,
         workspaceRoot: active.binding.activeRoot,

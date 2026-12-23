@@ -24,6 +24,7 @@ import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { createPairingHold } from "../coding-app-session/pairingHold.js";
 import { validateCodingWorkbenchRuntimeEvent } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-validation";
 import type { CodingWorkbenchRuntimeEvent, WorkspaceInstance } from "@oscharko-dev/keiko-contracts";
 import type { ServerDiagnosticRecord } from "../diagnostics-log.js";
@@ -93,6 +94,7 @@ import {
   type ProductionCodingRuntimeResolverInput,
   type ProductionRuntimeBackendInput,
   type ProductionRuntimeBackendResolver,
+  type QualifiedProductionRuntimeRun,
 } from "./productionCodingRuntimeResolver.js";
 import type { ProductionWorkspaceAuthorityInput } from "./productionRuntimeWorkspaceAuthority.js";
 import { readProductionWorkspaceHead } from "./productionWorkspaceHeadReader.js";
@@ -133,6 +135,7 @@ const editOutcomeCapture = vi.hoisted(() => ({
 // PR #3876 review: the registry of rendered diffs the resolver hands each run's managed tool facade,
 // captured at the same composition site.
 const materializedPatchesCapture = vi.hoisted(() => ({ registries: [] as unknown[] }));
+const isolationCapture = vi.hoisted(() => ({ facades: [] as unknown[] }));
 
 vi.mock("./productionManagedWorktreeTools.js", async (importOriginal) => {
   const original = await importOriginal<typeof import("./productionManagedWorktreeTools.js")>();
@@ -150,6 +153,7 @@ vi.mock("./productionManagedWorktreeTools.js", async (importOriginal) => {
       if (args[0].verificationAdmitted !== undefined)
         editOutcomeCapture.admitted.push(args[0].verificationAdmitted);
       materializedPatchesCapture.registries.push(args[0].materializedPatches);
+      isolationCapture.facades.push(args[0].toolIsolation);
       return original.createProductionManagedWorktreeToolFacade(...args);
     },
   };
@@ -1031,6 +1035,111 @@ describe("production coding runtime resolver", () => {
     ] as const)("reports whether the %s profile hands the model a shell tool", (profile, shell) => {
       expect(agentHost(profile).host.taskHasShellTool).toBe(shell);
     });
+
+    it("reads a run's isolation once and gives the backend the same value", () => {
+      const fixture = workspaceFixture();
+      const confirmations = confirmationFixture();
+      const createRun = vi.fn((input: ProductionRuntimeBackendInput) =>
+        backendRun(input.request.runId),
+      );
+      const runIsolation = vi.fn(() => "sandbox" as const);
+      const host = createProductionCodingRuntimeHost(
+        resolverFor(fixture, createRun, confirmations.consumer, undefined, {
+          backend: { createRun, toolProfile: "native", runIsolation },
+        }),
+      );
+      if (host === undefined) throw new Error("expected qualified host");
+      const request = launchRequest(fixture.workspace);
+      confirmations.issue(
+        resolveProductionRuntimeStartConfirmationClaim(fixture.authority, request),
+      );
+      expect(host.runShellWithheld?.(request.runId)).toBe(false);
+      host.launchResolver.resolve(request);
+      expect(runIsolation).toHaveBeenCalledTimes(1);
+      expect(runIsolation).toHaveBeenCalledWith(createRun.mock.calls[0]?.[0].context);
+      expect(createRun.mock.calls[0]?.[0].toolIsolation).toBe("sandbox");
+      expect(isolationCapture.facades.at(-1)).toBe("sandbox");
+      expect(host.runShellWithheld?.(request.runId)).toBe(true);
+    });
+
+    // ADR-0141 D2: no new browser is paired from the launch of a run without a sandbox until the run
+    // is released.
+    it.each([
+      ["standalone", true],
+      ["sandbox", false],
+    ] as const)("holds pairing while a %s run lives: %s", async (isolation, held) => {
+      const fixture = workspaceFixture();
+      const confirmations = confirmationFixture();
+      const createRun = vi.fn((input: ProductionRuntimeBackendInput) =>
+        backendRun(input.request.runId),
+      );
+      const pairingHold = createPairingHold();
+      const host = createProductionCodingRuntimeHost(
+        resolverFor(fixture, createRun, confirmations.consumer, undefined, {
+          backend: { createRun, toolProfile: "native", runIsolation: () => isolation },
+          pairingHold,
+        }),
+      );
+      if (host === undefined) throw new Error("expected qualified host");
+      const manager = host.createManager(vi.fn());
+      const request = launchRequest(fixture.workspace);
+      confirmations.issue(
+        resolveProductionRuntimeStartConfirmationClaim(fixture.authority, request),
+      );
+      expect(pairingHold.held()).toBe(false);
+      const launch = host.launchResolver.resolve(request);
+      expect(pairingHold.held()).toBe(held);
+      await manager.start({ ...launch, ...request });
+      await manager.stop(request.runId);
+      expect(pairingHold.held()).toBe(false);
+    });
+
+    it.each(["standalone", "sandbox"] as const)(
+      "tells the launch only of a choice against the sandbox (%s)",
+      (isolation) => {
+        const fixture = workspaceFixture();
+        const confirmations = confirmationFixture();
+        const createRun = (input: ProductionRuntimeBackendInput): QualifiedProductionRuntimeRun =>
+          backendRun(input.request.runId);
+        const host = createProductionCodingRuntimeHost(
+          resolverFor(fixture, createRun, confirmations.consumer, undefined, {
+            backend: { createRun, toolProfile: "native", runIsolation: () => isolation },
+          }),
+        );
+        if (host === undefined) throw new Error("expected qualified host");
+        const request = launchRequest(fixture.workspace);
+        confirmations.issue(
+          resolveProductionRuntimeStartConfirmationClaim(fixture.authority, request),
+        );
+        const launch = host.launchResolver.resolve(request);
+        expect(launch.windowsSandboxDeclined).toBe(isolation === "standalone" ? true : undefined);
+      },
+    );
+
+    it.each(["direct", "code-mode"] as const)(
+      "reads no isolation for the governed %s profile",
+      (toolProfile) => {
+        const fixture = workspaceFixture();
+        const confirmations = confirmationFixture();
+        const createRun = vi.fn((input: ProductionRuntimeBackendInput) =>
+          backendRun(input.request.runId),
+        );
+        const runIsolation = vi.fn(() => "sandbox" as const);
+        const host = createProductionCodingRuntimeHost(
+          resolverFor(fixture, createRun, confirmations.consumer, undefined, {
+            backend: { createRun, toolProfile, runIsolation },
+          }),
+        );
+        if (host === undefined) throw new Error("expected qualified host");
+        const request = launchRequest(fixture.workspace);
+        confirmations.issue(
+          resolveProductionRuntimeStartConfirmationClaim(fixture.authority, request),
+        );
+        host.launchResolver.resolve(request);
+        expect(runIsolation).not.toHaveBeenCalled();
+        expect(createRun.mock.calls[0]?.[0].toolIsolation).toBeUndefined();
+      },
+    );
 
     it("sends a Windows repair back to governed checks even with a stale shell capability", () => {
       expect(agentHost("direct", undefined, "windows-x64", true).host.taskHasShellTool).toBe(false);
@@ -2831,6 +2940,7 @@ function runtimeManager(runId: string) {
     takeover: () => Promise.resolve({ ok: true as const, status: "stopped" as const }),
     reconcile: () => Promise.resolve({ ok: true as const, status: "stopped" as const }),
     health: () => ({ status: "stopped" as const }),
+    releaseApprovalReview: () => undefined,
     pendingApprovalReview: () => undefined,
     result: () => undefined,
   };

@@ -572,7 +572,14 @@
                 </td>
                 <td class="ex">
                   No model active, no model that can use tools, no folder chosen, a connection not
-                  configured, the development runtime off.
+                  configured, the development runtime off. A folder that can't use the Windows
+                  option without the sandbox, because Keiko can't prove on this drive that it is the
+                  same folder later: “This folder can’t use this option on this drive”, “The project
+                  stays in Keiko’s sandbox.”
+                  <span lang="de"
+                    >„Dieser Ordner kann diese Option auf diesem Laufwerk nicht nutzen“, „Das
+                    Projekt bleibt in Keikos Sandbox.“</span
+                  >
                 </td>
               </tr>
               <tr>
@@ -593,9 +600,10 @@
                   <span class="sev-swatch" style="--sev-c: var(--feedback-info)"><i></i>Blue</span>
                 </td>
                 <td class="ex">
-                  A run without the Windows sandbox because the computer doesn't start Keiko's
-                  helper. Nothing failed and work goes on — say what it means, what still holds and
-                  who can change it. <a href="#notices">Closed once per start</a>.
+                  A run without the Windows sandbox, because Keiko's helper wasn't available for
+                  this run or because the person chose that for the project. Nothing failed and work
+                  goes on — say what it means, what still holds and who can change it.
+                  <a href="#notices">Closed once per start</a>.
                 </td>
               </tr>
               <tr>
@@ -891,9 +899,9 @@
               <tr>
                 <th scope="row" class="fgw">When</th>
                 <td>
-                  The state is <b>Info</b>, it holds for the whole computer or installation, and the
-                  person can't change it inside Keiko. A to-do is a warning and a missing setup is a
-                  hint; neither can be closed this way.
+                  The state is <b>Info</b> and lasts: it holds for the whole computer or
+                  installation, or the person chose it for the project. A to-do is a warning and a
+                  missing setup is a hint; neither can be closed this way.
                 </td>
               </tr>
               <tr>
@@ -914,14 +922,28 @@
                 <td>
                   What it means here, what still holds, and what the person can do — in that order,
                   in at most two short sentences. If only another team can change it, say which one.
-                  Causes and background belong behind the link and in the details. No vendor names.
+                  If the person chose the state, start with that. Causes and background belong
+                  behind the link and in the details. No vendor names.
+                </td>
+              </tr>
+              <tr>
+                <th scope="row" class="fgw">Details</th>
+                <td>
+                  Only what this run proved: “Keiko’s sandbox helper … wasn’t available for this
+                  run”,
+                  <span lang="de"
+                    >„Keikos Hilfsprogramm für die Sandbox … war bei diesem Lauf nicht
+                    verfügbar“</span
+                  >. Never that it isn’t available on the computer.
                 </td>
               </tr>
               <tr>
                 <th scope="row" class="fgw">Action</th>
                 <td>
-                  One quiet text link to the explanation, below the line. No button: nothing is
-                  required.
+                  One quiet text link below the line, never a filled button: nothing is required. It
+                  leads to the explanation. If the person can change the state in Keiko, it leads to
+                  <a href="coding-workbench-frame.html#windows-protection">that control</a> instead,
+                  and the explanation link stands there.
                 </td>
               </tr>
               <tr>
@@ -944,8 +966,8 @@
                 <th scope="row" class="fgw">After closing</th>
                 <td>
                   The state stays readable where the person looks for facts, such as the details of
-                  a run, with the full explanation and the same link. Focus moves there, never to
-                  the top of the page. While those details sit in a closed panel, focus moves to the
+                  a run, with the full explanation and a link to it. Focus moves there, never to the
+                  top of the page. While those details sit in a closed panel, focus moves to the
                   status line of the run instead.
                 </td>
               </tr>
@@ -1188,6 +1210,53 @@
             </div>
             <figcaption class="mock-cap">
               <b>Notice</b> · info that closes once per start. The run's details keep it.
+            </figcaption>
+          </figure>
+
+          <figure class="mock-fig">
+            <div class="mock" lang="en" id="mock-wb-notice-chosen">
+              <div class="mock-hd">
+                <span class="ico" data-licon="terminal" data-size="15"></span
+                ><span data-copy="win.wb">Coding Workbench</span
+                ><span class="st" data-copy="st.run">Running</span>
+              </div>
+              <div class="mock-bd">
+                <div class="c-msg c-msg--info c-msg--compact">
+                  <span class="c-msg-ico"
+                    ><span class="ico" data-licon="info" data-size="18"></span
+                  ></span>
+                  <div class="c-msg-bd">
+                    <output>
+                      <span class="c-msg-tt" data-copy="info.own.tt"
+                        >This run works without the Windows sandbox</span
+                      >
+                      <span class="c-msg-tx" data-copy="info.own.tx"
+                        >You chose this for the project. Commands have your account’s file and
+                        network access, and the mode you chose still applies.</span
+                      >
+                    </output>
+                    <button type="button" class="c-msg-link" data-copy="info.own.link">
+                      Change protection
+                    </button>
+                  </div>
+                  <button class="c-msg-close" aria-label="Close notice" data-copy-label="act.close">
+                    <span class="ico" data-licon="close" data-size="16"></span>
+                  </button>
+                </div>
+                <div class="mock-comp">
+                  <span class="ph" data-copy="wb.ph"
+                    >Ask Keiko to check something in this project…</span
+                  ><span class="chip"
+                    ><span class="ico" data-licon="llm" data-size="13"></span
+                    ><span data-copy="chip.model">Model</span></span
+                  ><span class="send"
+                    ><span class="ico" data-licon="send" data-size="13"></span
+                  ></span>
+                </div>
+              </div>
+            </div>
+            <figcaption class="mock-cap">
+              <b>Notice the person can change</b> · the link opens the control in Keiko.
             </figcaption>
           </figure>
 
@@ -1598,6 +1667,10 @@
             "info.guard.tx":
               "Er hat die Datei- und Netzwerkrechte deines Kontos, der gewählte Modus gilt weiter. Ist keiko-runtime-supervisor.exe blockiert, kann deine IT das erlauben.",
             "info.guard.link": "So schützt Keiko Läufe",
+            "info.own.tt": "Dieser Lauf arbeitet ohne Windows-Sandbox",
+            "info.own.tx":
+              "Das hast du für das Projekt gewählt. Befehle haben die Datei- und Netzwerkrechte deines Kontos, der gewählte Modus gilt weiter.",
+            "info.own.link": "Schutz ändern",
             "act.close": "Hinweis schließen",
             "warn.ctx.tt": "Kontext fast voll",
             "warn.ctx.tx":

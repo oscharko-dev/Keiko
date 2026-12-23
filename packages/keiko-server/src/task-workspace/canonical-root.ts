@@ -1,10 +1,11 @@
-import { lstatSync, statSync, type BigIntStats } from "node:fs";
+import { lstatSync, realpathSync, statSync, type BigIntStats } from "node:fs";
 import { isAbsolute, join, normalize, parse } from "node:path";
 import { UNKNOWN_CORRELATION_ID } from "../correlation.js";
 import { pathDenialReason } from "../files-deny.js";
 import { installationDenialCause } from "../launch-directory.js";
 import { recordWorkspaceRootDenied } from "../workspace-root-denial-log.js";
 import type { UiStore } from "../store/types.js";
+import { deriveRepositoryId } from "./naming.js";
 
 /**
  * True for an absolute, normalized directory whose every path segment is a real directory (no
@@ -106,6 +107,22 @@ export function isSameProvenDirectory(first: string, second: string): boolean {
   if (firstIdentity === undefined) return false;
   const secondIdentity = directoryIdentity(second, "no-match");
   return secondIdentity?.dev === firstIdentity.dev && secondIdentity.ino === firstIdentity.ino;
+}
+
+/**
+ * The repository id of a folder under the name the operating system has on record for it now, which
+ * is the spelling a new workspace derives its id from. A folder that does not resolve has none, and
+ * its typed spelling never stands in for one.
+ */
+export function presentRepositoryId(root: string): string | undefined {
+  try {
+    return deriveRepositoryId(realpathSync.native(root));
+  } catch (error) {
+    // Whatever the file system answers instead of a name (gone, offline, a drive without names), the
+    // folder has no id; a removal of its registration still goes through. Anything else propagates.
+    if (errorCode(error) !== undefined) return undefined;
+    throw error;
+  }
 }
 
 /**

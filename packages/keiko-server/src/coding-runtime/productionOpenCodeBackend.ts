@@ -1,4 +1,12 @@
-import { unavailableWindowsSupervisor } from "./windowsHelperAvailability.js";
+import {
+  searchesWithKeiko,
+  type OpenCodeRunProject,
+  type OpenCodeToolIsolation,
+} from "./opencodeToolIsolation.js";
+import {
+  unavailableWindowsSupervisor,
+  type WindowsSupervisorAbsence,
+} from "./windowsHelperAvailability.js";
 import type { RuntimeSandboxObservation } from "./runtimeSandboxObservation.js";
 import { codingToolCallIdFromActionId } from "./codingToolIpc.js";
 import {
@@ -205,6 +213,7 @@ import type { RipgrepRuntimeManifest } from "./ripgrepRuntime.js";
 import { nativeCertificateReadFilesField } from "./opencodeNativeCertificates.js";
 import { nativeLinkedFilesField } from "./opencodeNativeLinkedFiles.js";
 import {
+  keikoSearchRipgrepResolution,
   recordOpenCodeRipgrepResolution,
   resolveOpenCodeRipgrep,
   ripgrepLaunchEnvironment,
@@ -269,6 +278,13 @@ export interface ProductionOpenCodeBackendInput {
         "bindMappedMcpTools" | "mappedMcpReadinessRejected" | "bindWindowsShell"
       >
     >;
+  /**
+   * The person's stored choice for one project on Windows: Keiko's sandbox, or the same conditions as
+   * OpenCode alone. Absent, or nothing stored, means the sandbox. A managed worktree has a root of its
+   * own, so the choice is looked up by `projectId`, the repository's id, and never by the root alone.
+   */
+  readonly resolveWindowsIsolation?:
+    ((project: OpenCodeRunProject) => OpenCodeToolIsolation | undefined) | undefined;
   readonly fetch?: typeof globalThis.fetch | undefined;
   /** The host environment from which the runtime inherits only allowlisted names. */
   readonly processEnv?: NodeJS.ProcessEnv | undefined;
@@ -396,6 +412,7 @@ export function createProductionOpenCodeBackend(
   return Object.freeze({
     toolProfile,
     portableTarget: input.portable.target,
+    runIsolation: runIsolationReader(input, toolProfile),
     windowsMappedShell,
     configuredMcpSelection,
     startupMemoryAdmission: nativeHostMemoryAdmission(input),
@@ -414,13 +431,28 @@ export function createProductionOpenCodeBackend(
       request: ProductionRuntimeBackendInput["request"],
     ): ProductionRuntimeBackendInput["request"] => admittedOpenCodeMcpRequest(backend, request),
     sweepOrphanedRunState: (isRetained: (runId: string) => boolean): void => {
-      sweepOrphanedOpenCodeRunState({
-        stateBaseRoot: openCodeStateBaseRoot(input.runtimeStateRoot),
-        isRetained,
-        diagnostics: input.diagnostics,
-      });
+      sweepRunStateDirectories(input, isRetained);
     },
   });
+}
+
+function sweepRunStateDirectories(
+  input: Pick<ProductionOpenCodeBackendInput, "runtimeStateRoot" | "diagnostics">,
+  isRetained: (runId: string) => boolean,
+): void {
+  for (const directory of [RUN_STATE_DIRECTORY, SHORT_RUN_STATE_DIRECTORY])
+    sweepOrphanedOpenCodeRunState({
+      stateBaseRoot: join(runtimeStateRootOf(input.runtimeStateRoot), directory),
+      isRetained,
+      diagnostics: input.diagnostics,
+    });
+}
+
+function runIsolationReader(
+  input: ProductionOpenCodeBackendInput,
+  toolProfile: OpenCodeToolProfile,
+): NonNullable<ProductionRuntimeBackendResolver["runIsolation"]> {
+  return (project) => windowsRunIsolation(input, project, toolProfile);
 }
 
 function windowsSupervisorWarmup(
@@ -639,6 +671,7 @@ type QualifiedMcpBackendInput = ProductionOpenCodeBackendInput & {
  * names and the kernel read allowlist cannot disagree.
  */
 type LaunchInput = QualifiedMcpBackendInput & {
+  /** Read once per run, so that everything which depends on it agrees. */
   readonly ripgrep: OpenCodeRipgrepResolution;
 };
 
@@ -662,7 +695,8 @@ function ripgrepLocation(portable: ResolvedPortableOpenCodeRuntime): OpenCodeRip
  * input whose inherited environment carries only a VERIFIED directory. An unverified ripgrep still
  * starts the run with search degraded: no inherited `rg` provider stays on PATH, the composition
  * places a refusing placeholder ahead of the runtime's download, and the reason is on the Activity
- * Log.
+ * Log. A Windows native run searches with Keiko's tools (`searchesWithKeiko`): no ripgrep is
+ * looked for, and the same placeholder ends the runtime's download.
  */
 function withVerifiedRipgrep(
   input: QualifiedMcpBackendInput,
@@ -670,23 +704,43 @@ function withVerifiedRipgrep(
   toolProfile: OpenCodeToolProfile,
 ): LaunchInput {
   const native = toolProfile === "native";
-  const ripgrep = resolveOpenCodeRipgrep({
-    target: input.portable.target,
-    location: ripgrepLocation(input.portable),
-    env: input.processEnv,
-    manifest: input.ripgrepManifest,
-  });
+  const ripgrep = searchesWithKeiko(run.toolIsolation)
+    ? keikoSearchRipgrepResolution(input.portable.target)
+    : resolveOpenCodeRipgrep({
+        target: input.portable.target,
+        location: ripgrepLocation(input.portable),
+        env: input.processEnv,
+        manifest: input.ripgrepManifest,
+      });
   recordOpenCodeRipgrepResolution(
     input.activityLog ?? processServerLogSink(),
     run.minted.authorityRef.runId,
     native,
     ripgrep,
   );
-  const host = input.windowsMappedShell
+  const host = windowsShellRuns(input, toolProfile)
     ? windowsShellEnvironment(input.processEnv ?? {})
     : input.processEnv;
   const processEnv = ripgrepLaunchEnvironment(host, ripgrep, native || input.windowsMappedShell);
-  return { ...input, ...(processEnv === undefined ? {} : { processEnv }), ripgrep };
+  return {
+    ...input,
+    ...(processEnv === undefined ? {} : { processEnv }),
+    ripgrep,
+  };
+}
+
+/**
+ * Where a native run on Windows was meant to work. "sandbox" does not promise that the helper starts:
+ * a PC that refuses it runs the tree without it and says so (ADR-0043 D21). The value stays "sandbox"
+ * there, because only the person's own choice may give a project the conditions of OpenCode alone.
+ */
+export function windowsRunIsolation(
+  input: Pick<ProductionOpenCodeBackendInput, "portable" | "resolveWindowsIsolation">,
+  { runId, projectId, workspaceRoot }: OpenCodeRunProject,
+  toolProfile: OpenCodeToolProfile,
+): OpenCodeToolIsolation | undefined {
+  if (toolProfile !== "native" || input.portable.target !== "windows-x64") return undefined;
+  return input.resolveWindowsIsolation?.({ runId, projectId, workspaceRoot }) ?? "sandbox";
 }
 
 function compositionPortableInput(
@@ -710,12 +764,13 @@ function composeOpenCodeRun(
   return createOpenCodeRuntimeComposition({
     scheduleWorkspacePatchCleanup: input.scheduleWorkspacePatchCleanup,
     toolProfile,
+    toolIsolation: run.toolIsolation,
     ripgrepVerified: input.ripgrep.outcome === "verified",
     ...(input.processEnv === undefined ? {} : { processEnv: input.processEnv }),
     ...nativeRunInputs(input, run, toolProfile, contextGeometry),
     ...mappedMcpInputs(input, run),
     portable: compositionPortableInput(input),
-    stateBaseRoot: openCodeStateBaseRoot(input.runtimeStateRoot),
+    stateBaseRoot: openCodeStateBaseRoot(input.runtimeStateRoot, run),
     contextGeometry,
     capabilities: {
       modelGatewayCapability: run.minted.modelGatewayCapability,
@@ -1258,6 +1313,7 @@ function nativeRunInputs(
   | "jiraWriteReview"
   | "githubWriteReview"
   | "externalReadRoots"
+  | "projectScripts"
   | "configDocuments"
   | "agentModelCatalog"
 > {
@@ -1278,7 +1334,18 @@ function nativeRunInputs(
     ...(input.remoteSkills === undefined ? {} : { remoteSkills: input.remoteSkills }),
     ...(input.nativeWorktrees === undefined ? {} : { nativeWorktrees: input.nativeWorktrees }),
     ...(input.nativeWebSearch === undefined ? {} : { nativeWebSearch: input.nativeWebSearch }),
+    ...nativeBoundaryInputs(input, run),
+  };
+}
+
+// What decides where a native run's tools may reach without a question.
+function nativeBoundaryInputs(
+  input: LaunchInput,
+  run: ProductionRuntimeBackendInput,
+): Pick<OpenCodeRuntimeCompositionInput, "externalReadRoots" | "projectScripts"> {
+  return {
     externalReadRoots: nativeExternalReadRoots(input, run),
+    projectScripts: run.projectScripts,
   };
 }
 
@@ -1375,8 +1442,7 @@ function nativePrivateStateRoot(
 ): string {
   return join(
     realpathSync(input.runtimeStateRoot),
-    "coding-runtime",
-    "opencode",
+    runStateDirectory(run),
     run.minted.authorityRef.runId,
   );
 }
@@ -1534,9 +1600,25 @@ function operatorPluginsFor(
   });
 }
 
-function openCodeStateBaseRoot(runtimeStateRoot: string): string {
+const RUN_STATE_DIRECTORY = join("coding-runtime", "opencode");
+// Every character counts below it: see `openCodeDataDirectory` for the 260 of Git for Windows.
+const SHORT_RUN_STATE_DIRECTORY = "oc";
+
+/** Where the state of a run lies below Keiko's own: a run with an isolation is a Windows run. */
+function runStateDirectory(run: Pick<ProductionRuntimeBackendInput, "toolIsolation">): string {
+  return run.toolIsolation === undefined ? RUN_STATE_DIRECTORY : SHORT_RUN_STATE_DIRECTORY;
+}
+
+function runtimeStateRootOf(runtimeStateRoot: string): string {
   mkdirSync(runtimeStateRoot, { recursive: true, mode: 0o700 });
-  return join(realpathSync(runtimeStateRoot), "coding-runtime", "opencode");
+  return realpathSync(runtimeStateRoot);
+}
+
+function openCodeStateBaseRoot(
+  runtimeStateRoot: string,
+  run: Pick<ProductionRuntimeBackendInput, "toolIsolation">,
+): string {
+  return join(runtimeStateRootOf(runtimeStateRoot), runStateDirectory(run));
 }
 
 function runtimeLaunchSafety(
@@ -2124,6 +2206,20 @@ function correlationBytes(callId: string, value: unknown): number {
   return Buffer.byteLength(callId, "utf8") + Buffer.byteLength(JSON.stringify(value), "utf8");
 }
 
+/** Without these a Windows shell finds neither its interpreter nor `npm.cmd` on the `PATH`. */
+const WINDOWS_SYSTEM_ENV_NAMES = ["SystemRoot", "WINDIR", "ComSpec", "PATHEXT"] as const;
+
+/** Every Windows run whose model has a shell: the native profile, or the mapped one. */
+function windowsShellRuns(
+  input: Pick<QualifiedMcpBackendInput, "portable" | "windowsMappedShell">,
+  toolProfile: OpenCodeToolProfile,
+): boolean {
+  return (
+    input.windowsMappedShell ||
+    (toolProfile === "native" && input.portable.target === "windows-x64")
+  );
+}
+
 // Only executable lookup, locale and tool homes reach a Windows mapped shell. The supervisor
 // pins SystemRoot itself. The plain child needs it too. Both use the OS-owned command interpreter
 // and private launch profile, without the caller's shell, package, proxy or startup overrides.
@@ -2134,7 +2230,7 @@ function windowsShellEnvironment(source: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
     ?.split(delimiter)
     .filter((entry) => isAbsolute(entry))
     .join(delimiter);
-  for (const name of ["PATH", "SystemRoot", "WINDIR", "ComSpec", "PATHEXT"]) {
+  for (const name of ["PATH", ...WINDOWS_SYSTEM_ENV_NAMES]) {
     for (const alias of environmentVariableNames(source, name, "win32"))
       Reflect.deleteProperty(resolved, alias);
   }
@@ -2162,10 +2258,7 @@ function windowsShellInheritedEnvAllowlist(env: NodeJS.ProcessEnv): readonly str
   const homes = new Set(["JAVA_HOME", "MAVEN_HOME", "M2_HOME", "GRADLE_HOME"]);
   return [
     "PATH",
-    "SystemRoot",
-    "WINDIR",
-    "ComSpec",
-    "PATHEXT",
+    ...WINDOWS_SYSTEM_ENV_NAMES,
     "LANG",
     "LC_ALL",
     "LC_CTYPE",
@@ -2207,7 +2300,10 @@ function launchEnvAllowlist(
   input: LaunchInput,
   toolProfile: OpenCodeToolProfile,
 ): readonly string[] {
-  if (toolProfile === "native") return nativeInheritedEnvAllowlist(input.processEnv ?? process.env);
+  if (toolProfile === "native") {
+    const names = nativeInheritedEnvAllowlist(input.processEnv ?? process.env);
+    return windowsShellRuns(input, toolProfile) ? [...names, ...WINDOWS_SYSTEM_ENV_NAMES] : names;
+  }
   if (input.windowsMappedShell) return windowsShellInheritedEnvAllowlist(input.processEnv ?? {});
   return ripgrepMappedInheritedEnvNames(input.ripgrep);
 }
@@ -2268,6 +2364,8 @@ function runtimeSupervisor(
     (isDevLaneRuntime(portable) || isEvaluationLaneRuntime(portable))
   )
     return appSandboxSupervisor(portable, input, run, toolProfile);
+  if (run.toolIsolation === "standalone")
+    return composedSupervisor(input, run, toolProfile, undefined, "chosen-standalone");
   const supervisorPin = windowsGatewayHelperPin(portable);
   const unavailable = unavailableWindowsSupervisor(portable);
   if (!unavailable && isDevLaneRuntime(portable) && portable.nativeHelperPath === undefined)
@@ -2280,7 +2378,7 @@ function composedSupervisor(
   run: ProductionRuntimeBackendInput,
   toolProfile: OpenCodeToolProfile,
   supervisorPin: string | undefined,
-  unavailable: ReturnType<typeof unavailableWindowsSupervisor>,
+  unavailable: WindowsSupervisorAbsence | undefined,
 ): RuntimeProcessSupervisor {
   const workspaceRoot = run.context.workspaceRoot;
   const gatewayConfinement = runtimeGatewayConfinement(input.portable, input, run, toolProfile);
@@ -2288,7 +2386,7 @@ function composedSupervisor(
     runId: run.minted.authorityRef.runId,
     ...(supervisorPin || unavailable ? { planSandbox: planWindowsGatewayRuntimeSandbox } : {}),
     backend: createNativeRuntimeProcessBackend({
-      helperPath: input.portable.nativeHelperPath,
+      helperPath: unavailable === undefined ? input.portable.nativeHelperPath : undefined,
       ...(unavailable
         ? { windowsSupervisorUnavailable: unavailable, useWindowsRelayConfinement: true }
         : {}),
@@ -2300,7 +2398,12 @@ function composedSupervisor(
               workspaceRoot,
               input.processEnv ?? process.env,
             ),
-            windowsFilesystemGrants: windowsFilesystemGrants(input.portable, input, run),
+            windowsFilesystemGrants: windowsFilesystemGrants(
+              input.portable,
+              input,
+              run,
+              toolProfile,
+            ),
           }
         : {}),
       runtimeRoots: [join(input.portable.installRoot, input.portable.sidecar.payloadRootPath)],
@@ -2516,12 +2619,14 @@ function nativeFilesystemFields(
  * What a confined Windows tree may reach on disk (#4068, ADR-0043 D18). Its runtime and its private
  * state are granted to the tree alone. The workspace, a Keiko-managed worktree or the operator's own
  * admitted folder, is readable through that workspace's capability. The mapped profile's tools act
- * through Keiko's facade, so the private state is the only writable grant.
+ * through Keiko's facade, so the private state is the only writable grant. The native profile's
+ * tools write files themselves, so its tree also writes the workspace (#3897).
  */
 export function windowsFilesystemGrants(
   portable: ResolvedPortableOpenCodeRuntime,
-  input: Pick<LaunchInput, "runtimeStateRoot" | "ripgrep" | "processEnv">,
+  input: Pick<LaunchInput, "runtimeStateRoot" | "ripgrep" | "processEnv" | "activityLog">,
   run: ProductionRuntimeBackendInput,
+  toolProfile: OpenCodeToolProfile,
 ): readonly WindowsFilesystemGrant[] {
   const runtimeRoot = join(portable.installRoot, portable.sidecar.payloadRootPath);
   const grants: WindowsFilesystemGrant[] = [
@@ -2541,15 +2646,40 @@ export function windowsFilesystemGrants(
   )
     grants.push({ path: input.ripgrep.directory, access: "read", principal: "tree" });
   // The native launch adds a read grant once it owns the relayed tree's exact supervisor copy.
-  if (grantableWindowsWorkspace(input, run)) {
-    grants.push({
-      path: run.context.workspaceRoot,
-      access: "read",
-      principal: "capability",
-      capability: windowsWorkspaceCapability(run.context.workspaceRoot),
-    });
-  }
+  if (grantableWindowsWorkspace(input, run))
+    grants.push(
+      ...(toolProfile === "native"
+        ? nativeWindowsWorkspaceGrants(input, run)
+        : [windowsCapabilityReadGrant(run.context.workspaceRoot)]),
+    );
   return grants;
+}
+
+/** The workspace a native tree writes, and a linked worktree's Git directory, which it only reads. */
+function nativeWindowsWorkspaceGrants(
+  input: Pick<LaunchInput, "activityLog">,
+  run: ProductionRuntimeBackendInput,
+): readonly WindowsFilesystemGrant[] {
+  const { workspaceRoot } = run.context;
+  const git = resolveNativeGitMetadata(workspaceRoot, run.resolveWorkspaceRootAccess());
+  recordNativeGitMetadataResolution(
+    input.activityLog ?? processServerLogSink(),
+    run.minted.authorityRef.runId,
+    git,
+  );
+  return [
+    { path: workspaceRoot, access: "modify", principal: "tree" },
+    ...git.readRoots.map(windowsCapabilityReadGrant),
+  ];
+}
+
+function windowsCapabilityReadGrant(path: string): WindowsFilesystemGrant {
+  return {
+    path,
+    access: "read",
+    principal: "capability",
+    capability: windowsWorkspaceCapability(path),
+  };
 }
 
 /** A managed worktree, or the operator's own folder outside the protected locations (ADR-0043 D21). */
@@ -2564,7 +2694,7 @@ function grantableWindowsWorkspace(
   );
 }
 
-/** One capability per managed worktree, so only that worktree's runs can read it. */
+/** One capability per folder: only runs working in it, or in a worktree of that Git folder, carry it. */
 export function windowsWorkspaceCapability(workspaceRoot: string): string {
   const identity = createHash("sha256").update(workspaceRoot.toLowerCase()).digest("hex");
   return `keiko.workspace.${identity.slice(0, 32)}`;
@@ -2616,7 +2746,10 @@ function runtimeGatewayConfinement(
     runtimeArtifactDigest: portable.sidecar.shippedExecutableSha256,
     modelProfileDigest: codingRuntimeFactDigest(run.context.modelProfile),
     profile: native ? "keiko-native" : "keiko-gateway",
-    ...(native ? { egress: nativeEgress(run.minted.effectiveMode) } : {}),
+    // The Windows confinement reaches the gateway only, in every mode.
+    ...(native && portable.target !== "windows-x64"
+      ? { egress: nativeEgress(run.minted.effectiveMode) }
+      : {}),
     ...gatewayFilesystem(portable, input, run, native),
   });
 }

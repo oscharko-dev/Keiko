@@ -25,6 +25,7 @@ export const CODING_RUNTIME_REVERT_REFUSALS = [
   "run-unavailable",
   "turn-blocked",
   "turn-boundary-missing",
+  "turn-not-recorded",
   "unsupported",
   "workspace-changed",
   "write-gate-busy",
@@ -96,6 +97,7 @@ const REVERT_REFUSAL_FAILURE_CODES = {
   unsupported: "invalid-intent",
   "workspace-changed": "invalid-intent",
   "index-changed": "invalid-intent",
+  "turn-not-recorded": "runtime-failed",
   "write-gate-busy": "runtime-failed",
   "write-gate-timeout": "runtime-failed",
 } as const satisfies Record<CodingRuntimeRevertRefusal, RevertFailureCode>;

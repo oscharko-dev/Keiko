@@ -5,7 +5,7 @@ import {
 import {
   unavailableHelperReason,
   unavailableHelperPreparation,
-  type HelperUnavailable,
+  type WindowsSupervisorAbsence,
 } from "./windowsHelperAvailability.js";
 import { HelperNotCreated, requireCreatedChild } from "./nativeChildCreation.js";
 import { releaseAfterWindowsProbe } from "./windowsProgramProbe.js";
@@ -147,7 +147,7 @@ export const WINDOWS_SUPERVISOR_LAUNCH_MS = 120_000;
 export interface NativeRuntimeProcessBackendOptions {
   readonly useWindowsRelayConfinement?: boolean;
   readonly helperPath: string | undefined;
-  readonly windowsSupervisorUnavailable?: HelperUnavailable | undefined;
+  readonly windowsSupervisorUnavailable?: WindowsSupervisorAbsence | undefined;
   readonly expectedHelperSha256?: string | undefined;
   readonly runtimeRoots: readonly string[];
   readonly workspaceRoot: string;
@@ -182,7 +182,7 @@ class MacosSupervisorProfileTooLarge extends Error {
 interface ValidatedBackendOptions {
   readonly useWindowsRelayConfinement: boolean;
   readonly helperPath: string | undefined;
-  readonly windowsSupervisorUnavailable?: HelperUnavailable | undefined;
+  readonly windowsSupervisorUnavailable?: WindowsSupervisorAbsence | undefined;
   readonly expectedHelperSha256?: string | undefined;
   readonly runtimeRoots: readonly string[];
   readonly workspaceRoot: string;
@@ -594,7 +594,7 @@ function spawnWindowsGateway(
     launched: (): void => {
       observation.launched();
       if (options.spawnHelper === spawnNativeHelper)
-        recordWindowsGatewayConfinementSpawned(options.activityLog, runId, policy, grants);
+        recordWindowsTree(options, runId, policy, grants);
     },
     observeJob: (deadlineAtMs): Promise<NativeJobObservation> =>
       checkObservedJob(options, runId, observation, deadlineAtMs),
@@ -610,8 +610,21 @@ function spawnWindowsGateway(
   });
   child.controlInput.write(packet);
   if (options.spawnHelper !== spawnNativeHelper)
-    recordWindowsGatewayConfinementSpawned(options.activityLog, request.runId, policy, grants);
+    recordWindowsTree(options, request.runId, policy, grants);
   return tree;
+}
+
+function recordWindowsTree(
+  options: ValidatedBackendOptions,
+  runId: string,
+  policy: RuntimeGatewayConfinement,
+  grants: readonly WindowsFilesystemGrant[],
+): void {
+  // The options hold the resolved path already; a second look could throw after the tree started.
+  recordWindowsGatewayConfinementSpawned(options.activityLog, runId, policy, {
+    grants,
+    workspaceRoot: options.workspaceRoot,
+  });
 }
 
 function recordWindowsStartupRefusal(
@@ -947,7 +960,7 @@ async function prepareWindowsSupervisor(
   correlationId: string,
 ): Promise<
   | { copy: VerifiedHelperExecutionCopy | undefined }
-  | { unavailable: HelperUnavailable | "probe-waiting" }
+  | { unavailable: WindowsSupervisorAbsence | "probe-waiting" }
 > {
   signal.throwIfAborted();
   const { helperPath, expectedHelperSha256, windowsSupervisorUnavailable } = options;
@@ -1162,12 +1175,17 @@ function assertNativeGatewaySupported(
   if (options.identity.platform === "darwin") return;
   if (
     !supportsWindowsRelayConfinement(options) ||
-    policy.profile !== "keiko-gateway" ||
-    policy.filesystem ||
+    !windowsRelayEnforces(policy) ||
     request.egressPolicy.kind !== "loopback-only" ||
     policy.envelopeDigest !== request.authorityEnvelopeDigest
   )
     throw new Error(GATEWAY_UNSUPPORTED_ON_HOST_REASON);
+}
+
+/** The relay reaches the gateway only, and the grants, not the policy, name what a tree may touch. */
+function windowsRelayEnforces(policy: RuntimeGatewayConfinement): boolean {
+  if (policy.filesystem !== undefined) return false;
+  return policy.profile === "keiko-gateway" || policy.egress === "loopback-only";
 }
 
 function supportsWindowsRelayConfinement(options: ValidatedBackendOptions): boolean {

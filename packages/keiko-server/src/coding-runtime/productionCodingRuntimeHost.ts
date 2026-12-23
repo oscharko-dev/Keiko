@@ -303,6 +303,7 @@ const OPTIONAL_RUNTIME_CAPABILITY_KEYS = [
   "runEffort",
   "envelopeDurationExhausted",
   "taskHasShellTool",
+  "runShellWithheld",
   "toolBudgetExhausted",
   "sweepOrphanedRunState",
 ] as const;

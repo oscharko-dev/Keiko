@@ -37,6 +37,11 @@ interface VersionRollback {
 // `coding_runtime_snapshots` (no column added), so there is nothing to structurally undo at fixture
 // granularity.
 const ROLLBACKS: readonly VersionRollback[] = [
+  {
+    version: 114,
+    sql: `ALTER TABLE coding_runtime_snapshots DROP COLUMN windows_sandbox_declined;
+          DROP TABLE windows_run_choice;`,
+  },
   { version: 113, sql: "DROP TABLE task_workspace_slot_place;" },
   {
     version: 112,

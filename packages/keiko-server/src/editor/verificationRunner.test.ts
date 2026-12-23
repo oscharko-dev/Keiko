@@ -16,6 +16,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createPairingHold } from "../coding-app-session/pairingHold.js";
 import type {
   EditorVerificationEvent,
   VerificationKind,
@@ -1324,6 +1325,43 @@ describe("targeted Workbench tests on the Windows host", () => {
             }),
           );
         } else expect(diagnostics).not.toHaveBeenCalled();
+      } finally {
+        command.mockRestore();
+        platform.mockRestore();
+      }
+    },
+  );
+
+  // ADR-0141 D2: without the supervisor the check runs under the person's account, unconfined.
+  it.each(["initial", "late"] as const)(
+    "holds pairing while a check runs on the host (%s selection), and no longer",
+    async (stage) => {
+      const platform = vi.spyOn(sandbox, "currentPlatform").mockReturnValue("win32");
+      const pairingHold = createPairingHold();
+      const held: boolean[] = [];
+      const command = vi.spyOn(tools, "runCommand").mockImplementation((_input, deps) => {
+        held.push(deps.windowsWorkbenchHost !== undefined && pairingHold.held());
+        return Promise.reject(new WindowsStepUnavailableError("npm", "spawn-refused"));
+      });
+      writeFileSync(
+        join(workspaceRoot, "package.json"),
+        JSON.stringify({ name: "fixture", scripts: { test: "node --version" } }),
+      );
+      const manager = makeManager({
+        pairingHold,
+        isWorkspaceTrustedForPackageScripts: () => true,
+        execute: (args) => executeVerificationEnforced({ ...args, dependencyBootstrap: "off" }),
+        probeIsolation: () => Promise.resolve(targetIsolation(stage)),
+      });
+      try {
+        await manager
+          .runToReport(
+            target({ kinds: ["test"], targetPath: undefined }),
+            new AbortController().signal,
+          )
+          .catch(() => undefined);
+        expect(held.at(-1)).toBe(true);
+        expect(pairingHold.held()).toBe(false);
       } finally {
         command.mockRestore();
         platform.mockRestore();

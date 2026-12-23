@@ -436,6 +436,7 @@ function fixtureRepositoryManager(): CodingRuntimeManager {
     stop: () => Promise.resolve({ ok: true, status: "stopped" }),
     health: () => ({ status: "stopped" }),
     result: () => undefined,
+    releaseApprovalReview: () => undefined,
     pendingApprovalReview: () => undefined,
     issueApproval: unused,
     pause: unused,
@@ -1489,6 +1490,11 @@ describe("parallel Coding Workbench slots", () => {
       const restore = pauseFirstRetainedRetry(root, () => undefined, Promise.resolve());
       try {
         const first = compose(env, false, db);
+        // ADR-0141 D2: held in the graph the server is given, before it can answer a first request.
+        expect(first.codingAppSessionChannel?.pairingHeld?.()).toBe(missingWindowsIdentity);
+        await vi.waitFor(() => {
+          expect(first.codingAppSessionChannel?.pairingHeld?.()).toBe(false);
+        });
         expect(first.hasLiveCodingRun?.()).toBe(false);
         await expect(startUnrelatedLocalRun(first, root)).resolves.toMatchObject({ ok: true });
         const interrupted = requireResolvedRun(first, RETIRED_LOCAL_RUN).record;

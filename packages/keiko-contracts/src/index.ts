@@ -1596,6 +1596,7 @@ export type {
   validateCodingWorkbenchRuntimeQuestionsResponse,
 } from "./coding-workbench-runtime-questions.js";
 export type {
+  CodingWorkbenchNativeActionChange,
   CodingWorkbenchNativeActionReview,
   CodingWorkbenchNativeGitHubThread,
   CodingWorkbenchReviewRename,
@@ -2722,6 +2723,11 @@ export type {
   GitHubIssueReaderAuthorizationWire,
   UpdateGitHubIssueReaderAuthorizationWire,
   parseUpdateGitHubIssueReaderAuthorizationWire,
+  WINDOWS_RUN_CHOICES,
+  WindowsRunChoice,
+  WindowsRunChoiceWire,
+  UpdateWindowsRunChoiceWire,
+  parseUpdateWindowsRunChoiceWire,
 } from "./bff-wire.js";
 
 // ─── BFF wire types (ADR-0013; entity shapes that travel over the HTTP wire) ──────────────

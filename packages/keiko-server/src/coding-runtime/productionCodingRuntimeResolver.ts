@@ -1,3 +1,9 @@
+import {
+  isolationWithholdsShell,
+  type OpenCodeRunProject,
+  type OpenCodeToolIsolation,
+} from "./opencodeToolIsolation.js";
+import type { PairingHold } from "../coding-app-session/pairingHold.js";
 import { projectedWorkspace } from "./runtimeIdentifiers.js";
 import {
   checkoutReservation,
@@ -148,6 +154,8 @@ import {
 } from "./productionCodingRuntimePorts.js";
 import {
   createProductionManagedWorktreeToolFacade,
+  createProjectScriptTrustPort,
+  type ProjectScriptTrustPort,
   deriveOptionalToolAvailability,
   resolveChildModelForRun,
   type ProductionManagedWorktreeToolInput,
@@ -234,6 +242,10 @@ export interface ProductionRuntimeBackendInput {
   readonly canSpawnRuntime?: CodingRuntimeManagerDeps["canSpawnRuntime"];
   readonly resolveWorkspaceRootAccess: () => WorkspaceRootAccess | undefined;
   readonly contextUsage?: CodingRuntimeContextUsageRegistry | undefined;
+  /** This run's isolation on Windows, as the tool facade got it. */
+  readonly toolIsolation?: OpenCodeToolIsolation | undefined;
+  /** The person's trust in the project's scripts, asked before a shell line runs them unconfined. */
+  readonly projectScripts?: ProjectScriptTrustPort | undefined;
 }
 
 export interface QualifiedProductionRuntimeRun {
@@ -261,6 +273,11 @@ export interface ProductionRuntimeBackendResolver {
   readonly portableTarget?: UpdatePortableTarget | undefined;
   /** A direct Windows backend equipped to bind OpenCode's shell at launch. */
   readonly windowsMappedShell?: boolean | undefined;
+  /**
+   * A native run's isolation on Windows, chosen per project (`opencodeToolIsolation.ts`). Read once
+   * per run; the tool facade and the backend get the same value.
+   */
+  readonly runIsolation?: (project: OpenCodeRunProject) => OpenCodeToolIsolation | undefined;
   /** The same configured MCP selection policy this backend enforces at start. */
   readonly configuredMcpSelection?: CodingWorkbenchRuntimeReadiness["configuredMcpSelection"];
   readonly createRun: (input: ProductionRuntimeBackendInput) => QualifiedProductionRuntimeRun;
@@ -290,6 +307,8 @@ export interface ProductionCodingRuntimeResolverInput {
    * names a Pod is refused before the confirmation is consumed.
    */
   readonly jiraPods?: CodingJiraPods | undefined;
+  /** Where a run without a sandbox is marked, so that no new browser is paired while it lives. */
+  readonly pairingHold?: Pick<PairingHold, "hold" | "release"> | undefined;
   readonly githubPods?: CodingGitHubPods | undefined;
   /** The Knowledge Pods a native run may read; absent, a start that names one is refused. */
   readonly knowledgePods?: CodingKnowledgePods | undefined;
@@ -379,6 +398,10 @@ interface RunComposition {
   // #3873: each run's model calls and governed tool calls, counted where this composition sees
   // them, for the effort roll-up on the run's settlement line.
   readonly runEffort: CodingRuntimeRunEffortRegistry;
+  /** Each run's isolation where one was chosen, by run id. */
+  readonly isolations: Map<string, OpenCodeToolIsolation>;
+  /** Told of every run without a sandbox until it is released (ADR-0141 D2). */
+  readonly pairingHold: ProductionCodingRuntimeResolverInput["pairingHold"];
 }
 
 /** Wraps the manager's approval issuance with the #2387 research grant minting hook. */
@@ -455,6 +478,8 @@ function sharedRunComposition(input: ProductionCodingRuntimeResolverInput): RunC
     editOutcomes: { current: undefined },
     contextUsage: createCodingRuntimeContextUsageRegistry(),
     runEffort: createCodingRuntimeRunEffortRegistry({ nowMs: () => runtimeNow(input).getTime() }),
+    isolations: new Map(),
+    pairingHold: input.pairingHold,
   };
 }
 
@@ -600,6 +625,8 @@ function releaseResolvedRuntime(
   authorities.release(runId);
   shared.contextUsage.releaseRun(runId);
   shared.runEffort.releaseRun(runId);
+  shared.isolations.delete(runId);
+  shared.pairingHold?.release(runId);
 }
 
 function runtimeInteractionPorts(
@@ -653,14 +680,23 @@ function hasWindowsMappedShell(backend: ProductionRuntimeBackendResolver): boole
 function runBoundFacts(
   authorities: RuntimeRunAuthorities,
   input: ProductionCodingRuntimeResolverInput,
-  { runEffort, toolProfile }: Pick<RunComposition, "runEffort" | "toolProfile">,
+  {
+    runEffort,
+    toolProfile,
+    isolations,
+  }: Pick<RunComposition, "runEffort" | "toolProfile" | "isolations">,
 ): Pick<
   QualifiedProductionCodingRuntime,
-  "runEffort" | "envelopeDurationExhausted" | "taskHasShellTool" | "toolBudgetExhausted"
+  | "runEffort"
+  | "envelopeDurationExhausted"
+  | "taskHasShellTool"
+  | "runShellWithheld"
+  | "toolBudgetExhausted"
 > {
   return {
     runEffort: { read: runEffort.read },
     taskHasShellTool: toolProfile === "native" || hasWindowsMappedShell(input.backend),
+    runShellWithheld: (runId) => isolationWithholdsShell(isolations.get(runId)),
     envelopeDurationExhausted: (runId) =>
       authorities.known(runId)?.envelopeDurationExhausted(runId, runtimeNow(input).getTime()) ===
       true,
@@ -1183,17 +1219,19 @@ interface RunToolSurface {
   readonly invocationRegistry: ReturnType<typeof createCodingToolInvocationRegistry>;
   readonly leases: ReturnType<typeof createLeaseCoordinator>;
   readonly explicitSkills: ReturnType<typeof createExplicitSkillInvocationTracker>;
-  readonly toolFacade: ReturnType<typeof createManagedToolFacade>;
+  readonly toolFacade: CodingToolFacade;
+  readonly projectScripts: ProjectScriptTrustPort;
   readonly codingToolApprovals: CodingToolApprovalBridge;
   readonly resolveWorkspaceRootAccess: () => WorkspaceRootAccess | undefined;
   /**
    * #3384 wave-3 W3-1 redirect (reviewer 3941816393 / B1): the SAME real, non-fake per-run
-   * availability fact `createManagedToolFacade` already computes for the child-facing tool ports
+   * availability fact `createManagedToolPorts` already computes for the child-facing tool ports
    * below (`deriveOptionalToolAvailability`), retained here so the gateway's OUTGOING tool-catalog
    * advertisement (coding-sidecar-gateway.ts) can derive its readiness from real bindings instead
    * of the catalog's static declarations alone (#3413-AC1/#3414-AC4/AC9).
    */
   readonly unavailableOptionalTools: () => ReadonlySet<OpenCodeOptionalToolName>;
+  readonly toolIsolation: OpenCodeToolIsolation | undefined;
 }
 
 function codeTaskDeliveryPolicyAllows(
@@ -1420,9 +1458,13 @@ interface RunToolSurfaceInput {
   readonly onRuntimeEvent: (event: CodingWorkbenchRuntimeEvent) => void;
   readonly signal: AbortSignal;
   readonly notifyVerifiedHeadAdvanced: (runId: string) => void;
+  readonly isolations: Map<string, OpenCodeToolIsolation>;
+  readonly pairingHold: ProductionCodingRuntimeResolverInput["pairingHold"];
+  /** This run's isolation, read once when its tool surface is composed. */
+  readonly toolIsolation?: OpenCodeToolIsolation | undefined;
 }
 
-// Reuses the SAME fields `managedResearchOptions`/`createManagedToolFacade` already source for the
+// Reuses the SAME fields `managedResearchOptions`/`createManagedToolPorts` already source for the
 // child-facing tool ports below (never a second, parallel policy source) so the gateway's outgoing
 // advertisement and the actual dispatch-side ports agree on which optional tool is really available
 // (#3384 wave-3 W3-1 redirect).
@@ -1443,7 +1485,8 @@ function unavailableOptionalToolsFor(
 interface RunToolPorts {
   readonly researchOptions: ReturnType<typeof managedResearchOptions>;
   readonly childModel: ReturnType<typeof resolveChildModelForRun>;
-  readonly toolFacade: ReturnType<typeof createManagedToolFacade>;
+  readonly toolFacade: CodingToolFacade;
+  readonly projectScripts: ProjectScriptTrustPort;
 }
 
 // The child-facing tool ports, a helper so `createRunToolSurface` stays under AGENTS.md section 6's
@@ -1464,8 +1507,9 @@ function composeRunToolPorts(
     modelId: input.childModelId?.(),
     childModelPortFactory: input.childModelPortFactory,
   });
-  const toolFacade = createManagedToolFacade({
+  const tools = createManagedToolPorts({
     toolProfile: args.toolProfile,
+    toolIsolation: args.toolIsolation,
     input,
     request,
     context,
@@ -1487,7 +1531,7 @@ function composeRunToolPorts(
     researchOptions,
     childModel,
   });
-  return { researchOptions, childModel, toolFacade };
+  return { researchOptions, childModel, ...tools };
 }
 
 function createRunToolSurface(args: RunToolSurfaceInput): RunToolSurface {
@@ -1503,18 +1547,45 @@ function createRunToolSurface(args: RunToolSurfaceInput): RunToolSurface {
     args.notifyVerifiedHeadAdvanced,
   );
   const prepared = prepareRunToolContext(args, invocationRegistry);
-  const ports = composeRunToolPorts(args, services, invocationRegistry, prepared);
+  const toolIsolation = readRunIsolation(args);
+  const run = { ...args, toolIsolation };
+  const ports = composeRunToolPorts(run, services, invocationRegistry, prepared);
   return {
+    toolIsolation,
     invocationRegistry,
     ciRepairBudget: services.ciRepairBudget,
     leases: prepared.leases,
     explicitSkills: prepared.explicitSkills,
     toolFacade: ports.toolFacade,
+    projectScripts: ports.projectScripts,
     codingToolApprovals: services.codingToolApprovals,
     resolveWorkspaceRootAccess: prepared.resolveWorkspaceRootAccess,
     unavailableOptionalTools: () =>
       unavailableOptionalToolsFor(minted, ports.researchOptions, skillCatalog, ports.childModel),
   };
+}
+
+/** The one read of a run's isolation; kept by run id for what is asked about the run later. */
+function readRunIsolation(
+  args: Pick<
+    RunToolSurfaceInput,
+    "toolProfile" | "input" | "context" | "request" | "isolations" | "pairingHold"
+  >,
+): OpenCodeToolIsolation | undefined {
+  // Only OpenCode's own tools have two isolations; any other profile has none to choose.
+  if (args.toolProfile !== "native") return undefined;
+  const isolation = args.input.backend.runIsolation?.(args.context);
+  if (isolation !== undefined) args.isolations.set(args.request.runId, isolation);
+  if (isolation === "standalone") args.pairingHold?.hold(args.request.runId);
+  return isolation;
+}
+
+/** Only a person's choice gives "standalone", so the run can say that it was chosen. */
+function launchOfIsolation(
+  launch: LaunchMaterial,
+  isolation: OpenCodeToolIsolation | undefined,
+): LaunchMaterial {
+  return isolation === "standalone" ? { ...launch, windowsSandboxDeclined: true } : launch;
 }
 
 function createRunRecord(args: Omit<RunToolSurfaceInput, "signal">): ResolverRunRecord {
@@ -1544,7 +1615,7 @@ function createRunRecord(args: Omit<RunToolSurfaceInput, "signal">): ResolverRun
   return {
     manager: backend.manager,
     ciRepairBudget: surface.ciRepairBudget,
-    launch: backend.launch,
+    launch: launchOfIsolation(backend.launch, surface.toolIsolation),
     turnPort: bindExplicitSkillTurns(backend.turnPort, surface.explicitSkills),
     controller,
     startupAbandoned: request.abandoned,
@@ -1759,6 +1830,7 @@ interface CreateBackendRunInput {
   readonly context: CodingRuntimeTrustedContext;
   readonly minted: MintedRuntime;
   readonly toolFacade: CodingToolFacade;
+  readonly projectScripts?: ProjectScriptTrustPort | undefined;
   readonly codingToolApprovals: CodingToolApprovalBridge;
   readonly authority: CodingRuntimeAuthorityService;
   readonly controller: AbortController;
@@ -1768,6 +1840,7 @@ interface CreateBackendRunInput {
   readonly onRuntimeEvent: (event: CodingWorkbenchRuntimeEvent) => void;
   readonly resolveWorkspaceRootAccess: () => WorkspaceRootAccess | undefined;
   readonly contextUsage: CodingRuntimeContextUsageRegistry;
+  readonly toolIsolation?: OpenCodeToolIsolation | undefined;
 }
 
 function verificationPreviewFor(
@@ -1785,39 +1858,48 @@ function verificationPreviewFor(
   };
 }
 
-function createBackendRun({
-  input,
-  request,
-  context,
-  minted,
-  toolFacade,
-  codingToolApprovals,
-  authority,
-  controller,
-  invocationRegistry,
-  leases,
-  research,
-  onRuntimeEvent,
-  resolveWorkspaceRootAccess,
-  contextUsage,
-}: CreateBackendRunInput): QualifiedProductionRuntimeRun {
-  const backend = input.backend.createRun({
+function runAuthorityLifecycle(
+  args: CreateBackendRunInput,
+): ProductionRuntimeBackendInput["authorityLifecycle"] {
+  const { input, request, authority, controller, invocationRegistry, leases, research } = args;
+  return authorityLifecycle({
+    authority,
+    controller,
+    invocations: invocationRegistry,
+    leases,
+    research,
+    now: () => runtimeNow(input),
+    scriptTrust: input.workspaceScriptTrust,
+    parentCorrelationId: request.correlationId,
+  });
+}
+
+function createBackendRun(args: CreateBackendRunInput): QualifiedProductionRuntimeRun {
+  const {
+    input,
     request,
     context,
     minted,
     toolFacade,
+    projectScripts,
+    codingToolApprovals,
+    authority,
+    controller,
+    onRuntimeEvent,
+    resolveWorkspaceRootAccess,
+    contextUsage,
+    toolIsolation,
+  } = args;
+  const backend = input.backend.createRun({
+    toolIsolation,
+    request,
+    context,
+    minted,
+    toolFacade,
+    projectScripts,
     codingToolApprovals,
     ...verificationPreviewFor(input, context),
-    authorityLifecycle: authorityLifecycle({
-      authority,
-      controller,
-      invocations: invocationRegistry,
-      leases,
-      research,
-      now: () => runtimeNow(input),
-      scriptTrust: input.workspaceScriptTrust,
-      parentCorrelationId: request.correlationId,
-    }),
+    authorityLifecycle: runAuthorityLifecycle(args),
     onRuntimeEvent,
     canSpawnRuntime: pendingSpawnGuard({
       input,
@@ -1959,6 +2041,7 @@ interface ManagedToolFacadeInput {
   readonly onToolSettled?: ProductionManagedWorktreeToolInput["onToolSettled"];
   readonly resolveWorkspaceRootAccess: () => WorkspaceRootAccess | undefined;
   readonly childModel: ResolvedChildModelInput;
+  readonly toolIsolation?: OpenCodeToolIsolation | undefined;
 }
 
 function runtimeGitFacadeOptions({
@@ -2023,7 +2106,26 @@ function runWorkspaceReadPort(
   };
 }
 
-function createManagedToolFacade(options: ManagedToolFacadeInput): CodingToolFacade {
+function toolProfileOptions(
+  options: Pick<ManagedToolFacadeInput, "toolProfile" | "toolIsolation">,
+): Pick<ManagedToolFacadeInput, "toolProfile" | "toolIsolation"> {
+  return { toolProfile: options.toolProfile, toolIsolation: options.toolIsolation };
+}
+
+interface ManagedToolPorts {
+  readonly toolFacade: CodingToolFacade;
+  readonly projectScripts: ProjectScriptTrustPort;
+}
+
+function createManagedToolPorts(options: ManagedToolFacadeInput): ManagedToolPorts {
+  const managed = managedToolInput(options);
+  return {
+    toolFacade: createProductionManagedWorktreeToolFacade(managed),
+    projectScripts: createProjectScriptTrustPort(managed),
+  };
+}
+
+function managedToolInput(options: ManagedToolFacadeInput): ProductionManagedWorktreeToolInput {
   const {
     input,
     request,
@@ -2038,8 +2140,8 @@ function createManagedToolFacade(options: ManagedToolFacadeInput): CodingToolFac
     resolveWorkspaceRootAccess,
     childModel,
   } = options;
-  return createProductionManagedWorktreeToolFacade({
-    toolProfile: options.toolProfile,
+  return {
+    ...toolProfileOptions(options),
     authority,
     ...(options.ciRepairBudget === undefined ? {} : { ciRepairBudget: options.ciRepairBudget }),
     authorityRef: minted.authorityRef,
@@ -2073,7 +2175,7 @@ function createManagedToolFacade(options: ManagedToolFacadeInput): CodingToolFac
     ...runManifestAdmission(input, context, minted, request.correlationId),
     ...runObservers(options),
     ...(input.diagnostics ? { diagnostics: input.diagnostics } : {}),
-  });
+  };
 }
 
 // The edit port's two mutation-side ports: this run's lease coordinator, and the server-wide record

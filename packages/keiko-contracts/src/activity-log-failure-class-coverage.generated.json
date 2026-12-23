@@ -11320,6 +11320,12 @@
               "required": true
             },
             {
+              "name": "unconfinedRunCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
               "name": "windowClosed",
               "type": "boolean",
               "dataClass": "closed-enum",
@@ -15896,9 +15902,11 @@
           "coding-runtime.native-mcp-local.refused",
           "coding-runtime.native-narrowing.refused",
           "coding-runtime.native-policy.decided",
+          "coding-runtime.native-result.filtered",
           "coding-runtime.native-step.changed",
           "coding-runtime.native-tool.denied",
-          "coding-runtime.provider-policy.bound"
+          "coding-runtime.provider-policy.bound",
+          "coding-runtime.undo-record.unavailable"
         ],
         "end": [],
         "failure": [],
@@ -15934,6 +15942,10 @@
           "mode": "correlation"
         },
         {
+          "op": "coding-runtime.native-result.filtered",
+          "mode": "correlation"
+        },
+        {
           "op": "coding-runtime.native-step.changed",
           "mode": "correlation"
         },
@@ -15943,6 +15955,10 @@
         },
         {
           "op": "coding-runtime.provider-policy.bound",
+          "mode": "correlation"
+        },
+        {
+          "op": "coding-runtime.undo-record.unavailable",
           "mode": "correlation"
         }
       ],
@@ -15955,9 +15971,11 @@
         "coding-runtime.native-mcp-local.refused",
         "coding-runtime.native-narrowing.refused",
         "coding-runtime.native-policy.decided",
+        "coding-runtime.native-result.filtered",
         "coding-runtime.native-step.changed",
         "coding-runtime.native-tool.denied",
-        "coding-runtime.provider-policy.bound"
+        "coding-runtime.provider-policy.bound",
+        "coding-runtime.undo-record.unavailable"
       ],
       "replayReferences": [],
       "operations": [
@@ -16324,6 +16342,12 @@
               "required": false
             },
             {
+              "name": "editRefusal",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
               "name": "effect",
               "type": "string",
               "dataClass": "closed-enum",
@@ -16415,6 +16439,36 @@
             "causeChain": false
           },
           "proofIds": ["coding-runtime.native-policy.decided.emitted-line"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
+        {
+          "op": "coding-runtime.native-result.filtered",
+          "owner": "keiko-server",
+          "category": "process",
+          "lifecycle": "state",
+          "causal": "correlation",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "checkedCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "excludedCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            }
+          ],
+          "evidenceClasses": ["completeness-state", "count", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["coding-runtime.native-result.filtered.emitted-line"],
           "replayReferences": [],
           "missingObligations": []
         },
@@ -16565,6 +16619,48 @@
             "causeChain": false
           },
           "proofIds": ["coding-runtime.provider-policy.bound.emitted-line"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
+        {
+          "op": "coding-runtime.undo-record.unavailable",
+          "owner": "keiko-server",
+          "category": "process",
+          "lifecycle": "state",
+          "causal": "correlation",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "dataPathLength",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "reason",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            },
+            {
+              "name": "runId",
+              "type": "string",
+              "dataClass": "opaque-id",
+              "required": true
+            }
+          ],
+          "evidenceClasses": [
+            "closed-enum",
+            "completeness-state",
+            "count",
+            "loss-state",
+            "opaque-id"
+          ],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["coding-runtime.undo-record.unavailable.emitted-line"],
           "replayReferences": [],
           "missingObligations": []
         }
@@ -18808,6 +18904,12 @@
               "required": false
             },
             {
+              "name": "missingFileCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
               "name": "operation",
               "type": "string",
               "dataClass": "closed-enum",
@@ -20708,24 +20810,73 @@
       "failureClass": "coding-runtime-startup-recovery",
       "requirementContract": "coding-runtime-startup-recovery",
       "productSurfaces": ["keiko-server"],
-      "lifecycleTransitions": ["state"],
+      "lifecycleTransitions": ["end", "state"],
       "lifecycleOperations": {
         "start": [],
         "state": ["coding-runtime.run.recovery-pending"],
-        "end": [],
+        "end": ["coding-app-session.pairing-hold.released"],
         "failure": [],
         "loss": []
       },
       "causalEdges": [
+        {
+          "op": "coding-app-session.pairing-hold.released",
+          "mode": "correlation"
+        },
         {
           "op": "coding-runtime.run.recovery-pending",
           "mode": "correlation"
         }
       ],
       "lossSignals": [],
-      "resourceSignals": ["coding-runtime.run.recovery-pending"],
+      "resourceSignals": [
+        "coding-app-session.pairing-hold.released",
+        "coding-runtime.run.recovery-pending"
+      ],
       "replayReferences": [],
       "operations": [
+        {
+          "op": "coding-app-session.pairing-hold.released",
+          "owner": "keiko-server",
+          "category": "process",
+          "lifecycle": "end",
+          "causal": "correlation",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "heldMs",
+              "type": "integer",
+              "dataClass": "duration",
+              "required": true
+            },
+            {
+              "name": "reason",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            },
+            {
+              "name": "runId",
+              "type": "string",
+              "dataClass": "opaque-id",
+              "required": true
+            }
+          ],
+          "evidenceClasses": [
+            "closed-enum",
+            "completeness-state",
+            "duration",
+            "loss-state",
+            "opaque-id"
+          ],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["coding-app-session.pairing-hold.released.emitted-line"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
         {
           "op": "coding-runtime.run.recovery-pending",
           "owner": "keiko-server",
@@ -54947,7 +55098,8 @@
           "runtime.confinement.unavailable",
           "runtime.process-guard.notice-closed",
           "runtime.process-guard.unavailable",
-          "runtime.process-guard.unguarded-reap"
+          "runtime.process-guard.unguarded-reap",
+          "runtime.windows-run-choice.changed"
         ],
         "end": [],
         "failure": [],
@@ -54997,6 +55149,10 @@
         {
           "op": "runtime.process-guard.unguarded-reap",
           "mode": "correlation"
+        },
+        {
+          "op": "runtime.windows-run-choice.changed",
+          "mode": "correlation"
         }
       ],
       "lossSignals": [],
@@ -55011,7 +55167,8 @@
         "runtime.confinement.unavailable",
         "runtime.process-guard.notice-closed",
         "runtime.process-guard.unavailable",
-        "runtime.process-guard.unguarded-reap"
+        "runtime.process-guard.unguarded-reap",
+        "runtime.windows-run-choice.changed"
       ],
       "replayReferences": [],
       "operations": [
@@ -55467,6 +55624,48 @@
             "causeChain": false
           },
           "proofIds": ["runtime.process-guard.unguarded-reap.emitted-line"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
+        {
+          "op": "runtime.windows-run-choice.changed",
+          "owner": "keiko-server",
+          "category": "security",
+          "lifecycle": "state",
+          "causal": "correlation",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "choice",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            },
+            {
+              "name": "repositoryId",
+              "type": "string",
+              "dataClass": "opaque-id",
+              "required": true
+            },
+            {
+              "name": "revision",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            }
+          ],
+          "evidenceClasses": [
+            "closed-enum",
+            "completeness-state",
+            "count",
+            "loss-state",
+            "opaque-id"
+          ],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["runtime.windows-run-choice.changed.line"],
           "replayReferences": [],
           "missingObligations": []
         }

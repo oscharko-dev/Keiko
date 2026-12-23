@@ -6,6 +6,7 @@ import {
   formatActivityLogProofLine,
 } from "../../../../tests/support/activity-log-proof.js";
 
+import { createPairingHold } from "./pairingHold.js";
 import { createSessionRegistry } from "./sessionRegistry.js";
 
 function fixedClock(startMs: number): { now: () => number; advance: (ms: number) => void } {
@@ -39,6 +40,59 @@ describe("createSessionRegistry", () => {
     second?.();
     expect(registry.inspect(mint.cookieToken)?.lastSeenAtMs).toBe(300);
     clock.advance(21);
+    expect(registry.inspect(mint.cookieToken)).toBeUndefined();
+  });
+
+  // While pairing is held a person cannot get a new session, so a valid one must not lapse by
+  // inactivity meanwhile: a run they paused would otherwise lock them out until a restart.
+  it("ends no session by inactivity that was valid when pairing became held", () => {
+    const clock = fixedClock(0);
+    const hold = createPairingHold(clock.now);
+    const registry = createSessionRegistry({
+      now: clock.now,
+      idleTtlMs: 100,
+      absoluteTtlMs: 1000,
+      pairingHeldSinceMs: hold.heldSinceMs,
+    });
+    const lapsed = registry.mint("p");
+    clock.advance(150);
+    const valid = registry.mint("p");
+    clock.advance(50);
+    hold.hold("run-a");
+    clock.advance(500);
+    expect(registry.inspect(valid.cookieToken)).toBeDefined();
+    expect(registry.inspect(lapsed.cookieToken)).toBeUndefined();
+    hold.release("run-a");
+    expect(registry.inspect(valid.cookieToken)).toBeUndefined();
+  });
+
+  it("leaves a session ended whose inactivity limit fell on the moment pairing became held", () => {
+    const clock = fixedClock(0);
+    const hold = createPairingHold(clock.now);
+    const registry = createSessionRegistry({
+      now: clock.now,
+      idleTtlMs: 100,
+      absoluteTtlMs: 1000,
+      pairingHeldSinceMs: hold.heldSinceMs,
+    });
+    const session = registry.mint("p");
+    clock.advance(100);
+    hold.hold("run-a");
+    expect(registry.inspect(session.cookieToken)).toBeUndefined();
+  });
+
+  it("keeps the absolute lifetime while pairing is held", () => {
+    const clock = fixedClock(0);
+    const hold = createPairingHold(clock.now);
+    const registry = createSessionRegistry({
+      now: clock.now,
+      idleTtlMs: 100,
+      absoluteTtlMs: 1000,
+      pairingHeldSinceMs: hold.heldSinceMs,
+    });
+    const mint = registry.mint("p");
+    hold.hold("run-a");
+    clock.advance(1000);
     expect(registry.inspect(mint.cookieToken)).toBeUndefined();
   });
 

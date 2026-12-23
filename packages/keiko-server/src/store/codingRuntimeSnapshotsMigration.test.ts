@@ -107,6 +107,7 @@ describe("V81 supervisor-refusal causes", () => {
         fresh_history_dispatched: 0,
         process_guard_unavailable: 0,
         windows_process_tracking: 0,
+        windows_sandbox_declined: 0,
         rollback_incomplete: 0,
       })),
     );
@@ -218,6 +219,7 @@ describe("V84 Windows session and path causes (#4495)", () => {
         fresh_history_dispatched: 0,
         process_guard_unavailable: 0,
         windows_process_tracking: 0,
+        windows_sandbox_declined: 0,
         rollback_incomplete: 0,
       })),
     );
@@ -266,6 +268,7 @@ describe("V84 Windows session and path causes (#4495)", () => {
         "fresh_history_dispatched",
         "process_guard_unavailable",
         "windows_process_tracking",
+        "windows_sandbox_declined",
         "rollback_incomplete",
       ].sort(),
       indexes: before.indexes,
@@ -344,6 +347,7 @@ describe("V96 run workspace binding (#4682)", () => {
         fresh_history_dispatched: 0,
         process_guard_unavailable: 0,
         windows_process_tracking: 0,
+        windows_sandbox_declined: 0,
         rollback_incomplete: 0,
       },
       {
@@ -356,6 +360,7 @@ describe("V96 run workspace binding (#4682)", () => {
         fresh_history_dispatched: 0,
         process_guard_unavailable: 0,
         windows_process_tracking: 0,
+        windows_sandbox_declined: 0,
         rollback_incomplete: 0,
       },
     ]);
@@ -433,6 +438,7 @@ describe("V97 native resource run causes (#4682)", () => {
         fresh_history_dispatched: 0,
         process_guard_unavailable: 0,
         windows_process_tracking: 0,
+        windows_sandbox_declined: 0,
         rollback_incomplete: 0,
       })),
     });
@@ -501,6 +507,7 @@ describe("the persisted Wake fence reason", () => {
       fresh_history_dispatched: 0,
       process_guard_unavailable: 0,
       windows_process_tracking: 0,
+      windows_sandbox_declined: 0,
       rollback_incomplete: 0,
     });
     expect(db.prepare(indexes).all()).toEqual(priorIndexes);
@@ -537,6 +544,7 @@ describe("V106 denied path lookup (#4774)", () => {
           (column) =>
             column.name !== "process_guard_unavailable" &&
             column.name !== "windows_process_tracking" &&
+            column.name !== "windows_sandbox_declined" &&
             column.name !== "rollback_incomplete",
         ),
       db
@@ -557,6 +565,7 @@ describe("V106 denied path lookup (#4774)", () => {
         ...before.row,
         process_guard_unavailable: 0,
         windows_process_tracking: 0,
+        windows_sandbox_declined: 0,
         rollback_incomplete: 0,
       },
       shape: before.shape,
@@ -584,6 +593,20 @@ it("preserves macOS receipts and requires a missing guard for Windows tracking a
   expect(() => {
     db.exec("UPDATE coding_runtime_snapshots SET windows_process_tracking = 2");
   }).toThrow(/CHECK constraint/u);
+});
+
+it("adds the marker of a chosen run at v114, which needs the missing guard, and stores no choice", () => {
+  const db = databaseAtVersion(113);
+  db.exec("UPDATE coding_runtime_snapshots SET process_guard_unavailable = 1");
+  runMigrations(db);
+  const marker = db.prepare("SELECT windows_sandbox_declined FROM coding_runtime_snapshots");
+  expect(marker.get()).toEqual({ windows_sandbox_declined: 0 });
+  expect(db.prepare("SELECT * FROM windows_run_choice").all()).toEqual([]);
+  db.exec("UPDATE coding_runtime_snapshots SET windows_sandbox_declined = 1");
+  for (const invalid of ["process_guard_unavailable = 0", "windows_sandbox_declined = 2"])
+    expect(() => {
+      db.exec(`UPDATE coding_runtime_snapshots SET ${invalid}`);
+    }).toThrow(/CHECK constraint/u);
 });
 
 describe("V108 process protection status", () => {
@@ -646,7 +669,11 @@ it("adds private Windows recovery storage at V112 without inferring a legacy roo
   const before = db.prepare(query).get();
   runMigrations(db);
   runMigrations(db);
-  expect(db.prepare(query).get()).toEqual({ ...before, rollback_incomplete: 0 });
+  expect(db.prepare(query).get()).toEqual({
+    ...before,
+    rollback_incomplete: 0,
+    windows_sandbox_declined: 0,
+  });
   for (const invalid of [null, 2, -1]) {
     expect(() =>
       db.prepare("UPDATE coding_runtime_snapshots SET rollback_incomplete = ?").run(invalid),
@@ -708,10 +735,15 @@ describe("V110 session read failures", () => {
     const after = preserved();
     expect(after).toEqual({
       ...before,
-      rows: before.rows.map((row) => ({ ...row, rollback_incomplete: 0 })),
+      rows: before.rows.map((row) => ({
+        ...row,
+        rollback_incomplete: 0,
+        windows_sandbox_declined: 0,
+      })),
       columns: [
         ...before.columns,
         expect.objectContaining({ name: "rollback_incomplete", dflt_value: "0", notnull: 1 }),
+        expect.objectContaining({ name: "windows_sandbox_declined", dflt_value: "0", notnull: 1 }),
       ],
     });
     expect(db.prepare("PRAGMA foreign_keys").get()).toEqual({ foreign_keys: 1 });
@@ -743,6 +775,7 @@ const LATER_COLUMNS = [
   "fresh_history_dispatched",
   "process_guard_unavailable",
   "windows_process_tracking",
+  "windows_sandbox_declined",
   "rollback_incomplete",
 ];
 
@@ -792,6 +825,10 @@ function tableDefinition(db: DatabaseSync): string {
     )
     .replace(
       /, fresh_history_dispatched INTEGER NOT NULL DEFAULT 0 CHECK \(fresh_history_dispatched = 0 OR \(fresh_history_dispatched = 1 AND fresh_session_reason IS NOT NULL\)\)/u,
+      "",
+    )
+    .replace(
+      /, windows_sandbox_declined INTEGER NOT NULL DEFAULT 0 CHECK \(windows_sandbox_declined = 0 OR \(windows_sandbox_declined = 1 AND process_guard_unavailable = 1\)\)/u,
       "",
     )
     .replace(

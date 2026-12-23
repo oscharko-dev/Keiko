@@ -244,12 +244,15 @@ export function openCodeNativeMcpAdmission(input: {
   readonly grantedServers?: ReadonlySet<string> | undefined;
   /** The platform the runtime is launched on; absent, this process's. */
   readonly platform?: NodeJS.Platform | undefined;
+  /** A sandboxed run: a local server is a process outside the sandbox, so none is admitted. */
+  readonly sandboxed?: boolean | undefined;
 }): OpenCodeNativeMcpAdmission {
   const validations = input.validations ?? new Map<string, McpOAuthIssuerValidation>();
   const relays = input.relays ?? new Map<string, OpenCodeNativeMcpRelayEndpoint>();
   const launcher = ENV_SCRUBBING_LAUNCHER_PLATFORMS.has(input.platform ?? process.platform);
   const refusesLocal = (server: McpServerDefinition): boolean =>
-    !launcher && server.transport.kind === "local" && !relays.has(server.name);
+    server.transport.kind === "local" &&
+    (input.sandboxed === true || (!launcher && !relays.has(server.name)));
   const base =
     input.managed === true
       ? input.servers.filter((server) => relays.has(server.name))

@@ -90,6 +90,7 @@ function backendRun(runId: string): QualifiedProductionRuntimeRun {
       takeover: () => Promise.resolve({ ok: true, status: "stopped" }),
       reconcile: () => Promise.resolve({ ok: true, status: "stopped" }),
       health: () => ({ status: "stopped" }),
+      releaseApprovalReview: () => undefined,
       pendingApprovalReview: () => undefined,
       result: () => undefined,
     },

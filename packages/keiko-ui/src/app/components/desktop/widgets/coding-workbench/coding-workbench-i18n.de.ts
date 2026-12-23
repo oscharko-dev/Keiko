@@ -997,6 +997,8 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.changes.loading": "Neueste begrenzte Änderungen werden geladen…",
   "codingWorkbench.changes.bindingLost":
     "Die Aufgaben-Workspace-Bindung des Laufs ist nicht mehr verfügbar. Es wird kein Diff angezeigt.",
+  "codingWorkbench.changes.noRepositoryTitle": "Keine Liste der geänderten Dateien",
+  "codingWorkbench.changes.noRepositoryBody": "Dieser Ordner ist kein Git-Repository.",
   "codingWorkbench.changes.unavailable":
     "Änderungen sind nicht verfügbar. Die App-Sitzung muss möglicherweise erneut gekoppelt werden; es wird kein veraltetes Diff angezeigt.",
   "codingWorkbench.changes.unpaired":
@@ -1549,8 +1551,8 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.approval.native.help": "Erlaubt genau diese Aktion einmal.",
   "codingWorkbench.approval.native.help.shell":
     "Führt diesen Befehl einmal im Aufgaben-Workspace aus.",
-  "codingWorkbench.approval.native.help.edit":
-    "Wendet diese Änderung einmal auf die aufgeführten Dateien an.",
+  "codingWorkbench.approval.native.help.worktreeRemove":
+    "Löscht diesen Worktree-Ordner einmal, auch nie committete Änderungen darin.",
   "codingWorkbench.approval.native.help.internet":
     "Erlaubt diese eine Internetanfrage. Internetzugriff gibt es nur im Modus Vollzugriff.",
   "codingWorkbench.approval.native.help.execute":
@@ -1580,6 +1582,22 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.approval.native.unavailable":
     "Die angeforderte Aktion ist nicht abrufbar. Fenster erneut koppeln, um sie vor der Entscheidung zu sehen.",
   "codingWorkbench.approval.native.retry": "Angeforderte Aktion erneut laden",
+  "codingWorkbench.approval.native.edit.titleOne": "Darf Keiko diese Datei ändern?",
+  "codingWorkbench.approval.native.edit.title": "Darf Keiko diese {count} Dateien ändern?",
+  "codingWorkbench.approval.native.edit.region": "Die Änderung, die Keiko schreiben würde",
+  "codingWorkbench.approval.native.edit.help":
+    "Keiko schreibt genau diese Änderung, einmal. Speichert vorher jemand anderes eine der Dateien, schreibt Keiko nichts.",
+  "codingWorkbench.approval.native.edit.helpOne":
+    "Keiko schreibt genau diese Änderung, einmal. Speichert vorher jemand anderes die Datei, schreibt Keiko nichts.",
+  "codingWorkbench.approval.native.edit.masked":
+    "Passwörter und Schlüssel sind hier verdeckt. Keiko führt die Änderung unverändert aus, auch an den verdeckten Stellen.",
+  "codingWorkbench.approval.native.edit.open": "Groß öffnen",
+  "codingWorkbench.approval.native.edit.close": "Änderung schließen",
+  "codingWorkbench.approval.native.edit.added": "neue Datei",
+  "codingWorkbench.approval.native.edit.deleted": "wird gelöscht",
+  "codingWorkbench.approval.native.edit.noLines": "Es ändert sich keine Zeile.",
+  "codingWorkbench.approval.native.edit.notShown":
+    "Diese Änderung lässt sich nicht anzeigen und deshalb nicht genehmigen. Ablehnen lässt den Agenten weiterarbeiten.",
   "codingWorkbench.approval.native.permission.shell": "Shell-Befehl",
   "codingWorkbench.approval.native.permission.edit": "Dateiänderung",
   "codingWorkbench.approval.native.permission.write": "Dateiänderung",
@@ -1588,6 +1606,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.approval.native.permission.websearch": "Websuche",
   "codingWorkbench.approval.native.permission.execute": "Code-Mode-Skript",
   "codingWorkbench.approval.native.permission.worktree": "Neuer Task-Workspace",
+  "codingWorkbench.approval.native.permission.worktreeRemove": "Worktree-Ordner löschen",
   "codingWorkbench.approval.native.permission.jira": "Jira-Änderung",
   "codingWorkbench.approval.native.permission.githubReview": "Review veröffentlichen?",
   "codingWorkbench.approval.native.permission.githubReply": "Antwort veröffentlichen?",
@@ -1694,13 +1713,45 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.protection.windows.title": "Dieser Lauf arbeitet ohne Windows-Sandbox",
   "codingWorkbench.protection.windows.body":
     "Er hat die Datei- und Netzwerkrechte deines Kontos, der gewählte Modus gilt weiter. Ist keiko-runtime-supervisor.exe blockiert, kann deine IT das erlauben.",
-  "codingWorkbench.protection.windows.detail": String.raw`Keikos Hilfsprogramm für die Sandbox, keiko-runtime-supervisor.exe, ist auf diesem Computer nicht verfügbar. Der Lauf hat deshalb die Datei- und Netzwerkrechte deines Kontos. Modus, Freigaben und Prüfprotokoll gelten weiter. Du musst nichts tun. Falls deine Organisation das Programm blockiert, kann deine IT es über den Hash der Datei freigeben, der sich mit einem Update ändern kann. Die Datei liegt im Ordner runtime\native der Keiko-Installation. Keiko startet eine geprüfte Kopie davon aus einem temporären Ordner, deshalb reicht eine Regel für den Pfad nicht.`,
+  "codingWorkbench.protection.windows.detail": String.raw`Keikos Hilfsprogramm für die Sandbox, keiko-runtime-supervisor.exe, war bei diesem Lauf nicht verfügbar. Der Lauf hat deshalb die Datei- und Netzwerkrechte deines Kontos. Modus, Freigaben und Prüfprotokoll gelten weiter. Du musst nichts tun. Falls deine Organisation das Programm blockiert, kann deine IT es über den Hash der Datei freigeben, der sich mit einem Update ändern kann. Die Datei liegt im Ordner runtime\native der Keiko-Installation. Keiko startet eine geprüfte Kopie davon aus einem temporären Ordner, deshalb reicht eine Regel für den Pfad nicht.`,
+  "codingWorkbench.protection.chosen.body":
+    "Das hast du für das Projekt gewählt. Befehle haben die Datei- und Netzwerkrechte deines Kontos, der gewählte Modus gilt weiter.",
+  "codingWorkbench.protection.chosen.change": "Schutz ändern",
   "codingWorkbench.protection.macos.title": "Die macOS-Sandbox grenzt diesen Lauf ein",
   "codingWorkbench.protection.macos.body":
     "Keiko kann nicht unabhängig bestätigen, wann die Prozesse des Laufs enden. Du musst nichts tun.",
   "codingWorkbench.protection.link": "So schützt Keiko Läufe",
   "codingWorkbench.protection.newTab": "(öffnet einen neuen Tab)",
   "codingWorkbench.protection.close": "Hinweis schließen",
+  "codingWorkbench.windowsRunChoice.title": "Schutz unter Windows",
+  "codingWorkbench.windowsRunChoice.scope": "Für dieses Projekt, ab dem nächsten Lauf.",
+  "codingWorkbench.windowsRunChoice.sandbox.title": "In Keikos Sandbox",
+  "codingWorkbench.windowsRunChoice.sandbox.body":
+    "Windows begrenzt, welche Dateien und welches Netzwerk ein Lauf erreicht. Keiko kann die Shell nicht nutzen.",
+  "codingWorkbench.windowsRunChoice.sandbox.blocked":
+    "Keikos Hilfsprogramm für die Sandbox war bei diesem Lauf nicht verfügbar. Solange das so ist, arbeiten Läufe ohne Sandbox und ohne Shell. Falls deine Organisation das Programm blockiert, kann deine IT es erlauben.",
+  "codingWorkbench.windowsRunChoice.standalone.title": "Wie OpenCode allein, mit Shell",
+  "codingWorkbench.windowsRunChoice.standalone.body":
+    "Windows setzt keine Grenze. Ein Befehl kann alles lesen und ändern, was dein Konto kann, auch Keikos gespeicherte Zugangsdaten auf diesem Computer. Im Vollzugriff fragt Keiko vorher nicht.",
+  "codingWorkbench.windowsRunChoice.apply": "Für dieses Projekt übernehmen",
+  "codingWorkbench.windowsRunChoice.applied": "Übernommen. Gilt ab dem nächsten Lauf.",
+  "codingWorkbench.windowsRunChoice.notSaved.title": "Deine Wahl wurde nicht gespeichert",
+  "codingWorkbench.windowsRunChoice.notSaved.body":
+    "Für das Projekt gilt weiter, was vorher galt. Übernimm sie noch einmal.",
+  "codingWorkbench.windowsRunChoice.unconfirmed.title":
+    "Keiko konnte nicht bestätigen, ob deine Wahl gespeichert ist",
+  "codingWorkbench.windowsRunChoice.unconfirmed.body":
+    "Markiere, was gelten soll, und übernimm es noch einmal.",
+  "codingWorkbench.windowsRunChoice.changed.title":
+    "Die Wahl wurde in einem anderen Fenster geändert",
+  "codingWorkbench.windowsRunChoice.changed.body":
+    "Markiert ist, was jetzt gilt. Willst du etwas anderes, wähle noch einmal.",
+  "codingWorkbench.windowsRunChoice.unproven.title":
+    "Dieser Ordner kann diese Option auf diesem Laufwerk nicht nutzen",
+  "codingWorkbench.windowsRunChoice.unproven.body": "Das Projekt bleibt in Keikos Sandbox.",
+  "codingWorkbench.windowsRunChoice.unread.title":
+    "Keiko konnte nicht lesen, wie dieses Projekt unter Windows läuft",
+  "codingWorkbench.windowsRunChoice.unread.retry": "Erneut versuchen",
   "codingWorkbench.runStatus.answeredWithoutTools":
     "Das Modell hat geantwortet, ohne Werkzeuge zu nutzen. Es wurden keine Dateien geändert und keine Befehle ausgeführt.",
   "codingWorkbench.runStatus.stopCause.server-shutdown-waiting":

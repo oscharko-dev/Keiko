@@ -39,7 +39,22 @@ import {
   OPENCODE_NATIVE_POLICY_MAX_RESOURCES,
   OPENCODE_NATIVE_POLICY_MAX_RESOURCE_CHARS,
 } from "./opencodeNativePolicyPlugin.js";
-import { physicalWorkspacePath, workspaceRelative } from "./opencodeNativePaths.js";
+import {
+  parseNativeEditBase,
+  type OpenCodeNativeEditBaseEntry,
+  type OpenCodeNativeEditMismatch,
+} from "./opencodeNativeEditBase.js";
+import {
+  openCodeNativeEditReview,
+  parseNativeEditChanges,
+  type OpenCodeNativeEditChange,
+} from "./opencodeNativeEditReview.js";
+import { visibleFormatChars } from "./opencodeNativeEditText.js";
+import {
+  physicalWorkspacePath,
+  windowsAliasingSpelling,
+  workspaceRelative,
+} from "./opencodeNativePaths.js";
 import {
   ASSIGNMENT_WORD,
   commandTokens,
@@ -59,6 +74,7 @@ import {
   type ShellCommand,
   type ShellWord,
 } from "./opencodeNativeShellPolicy.js";
+import { isVettedWindowsCall } from "./opencodeNativeWindowsVetting.js";
 import { OPENCODE_NATIVE_PERMISSION_ACTIONS } from "./opencodeNativeTools.js";
 import type { NativeWorktreeDisposition } from "./opencodeNativeWorktree.js";
 import { projectOpenCodePermissionRequestId } from "./opencodeProtocol.js";
@@ -82,6 +98,8 @@ export interface OpenCodeNativePolicyRequest {
   readonly agent?: string | undefined;
   readonly permission: string;
   readonly resources: readonly string[];
+  /** The directory the asking session works in; the producer's relative names start there. */
+  readonly directory?: string | undefined;
   readonly source?: { readonly messageID: string; readonly id: string } | undefined;
   /** The directory a `glob`/`grep` searches (its permission metadata); resources are patterns. */
   readonly searchPath?: string | undefined;
@@ -92,12 +110,24 @@ export interface OpenCodeNativePolicyRequest {
    */
   readonly externalTarget?: string | undefined;
   /**
+   * Windows only: the command lines and working directories of the shell call this question belongs
+   * to, as the policy plugin saw them before it ran. The producer's resources are parts of them.
+   */
+  readonly shellLines?: readonly string[] | undefined;
+  readonly shellDirectories?: readonly string[] | undefined;
+  /**
    * The UTF-8 size of the unified diff the producer computed for a proposed `edit` (its permission
-   * metadata), measured by the plugin so no content leaves the runtime. The run's patch budget is
-   * charged with it before the effect (#3897 review). Absent when the producer attached no diff,
+   * metadata), measured by the plugin. The run's patch budget is charged with it before the effect (#3897 review). Absent when the producer attached no diff,
    * which it does exactly when the edit cannot apply (no match, or an ambiguous one).
    */
   readonly patchBytes?: number | undefined;
+  /**
+   * That diff itself, file by file, for the person who decides about the edit. Absent when the
+   * producer attached none or when it is too large to be shown; such an edit is never asked.
+   */
+  readonly changes?: readonly OpenCodeNativeEditChange[] | undefined;
+  /** The files as the producer read them for that diff, named by the plugin with the ask. */
+  readonly base?: readonly OpenCodeNativeEditBaseEntry[] | undefined;
   /**
    * The session a Code Mode `session_move` names (#3903 AC4); absent when it moves the calling
    * session. Only the calling session may be moved.
@@ -122,6 +152,8 @@ export type OpenCodeNativePolicyDecision =
       readonly reason: OpenCodeNativePolicyDenyReason;
       readonly message: string;
       readonly classification?: OpenCodeNativeActionClassification | undefined;
+      /** Why an edit could not be put to a person, for the log. */
+      readonly editRefusal?: OpenCodeNativeEditRefusal | undefined;
     }
   | {
       readonly effect: "ask";
@@ -856,31 +888,88 @@ function parseOptionalFields(
 ):
   | Pick<
       OpenCodeNativePolicyRequest,
-      "agent" | "source" | "searchPath" | "patchBytes" | "externalTarget"
+      | "agent"
+      | "source"
+      | "directory"
+      | "searchPath"
+      | "patchBytes"
+      | "changes"
+      | "base"
+      | "externalTarget"
+      | "shellLines"
+      | "shellDirectories"
     >
   | undefined {
   const agent = parseAgent(record.agent);
   const source = parseSource(record.source);
   const paths = parseMetadataPaths(record);
-  const patchBytes = parsePatchBytes(record.patchBytes);
-  if (agent === null || source === null || paths === undefined || patchBytes === null)
+  const edit = parseEditFields(record);
+  const shell = parseShellCall(record);
+  if (agent === null || source === null || paths === undefined || edit === undefined)
     return undefined;
+  if (shell === undefined) return undefined;
   return {
+    ...shell,
     ...(agent === undefined ? {} : { agent }),
     ...(source === undefined ? {} : { source }),
     ...paths,
+    ...edit,
+  };
+}
+
+const SHELL_CALL_ENTRIES_MAX = 8;
+
+/** `undefined` when a present list is malformed. */
+function parseShellCall(
+  record: Readonly<Record<string, unknown>>,
+): Pick<OpenCodeNativePolicyRequest, "shellLines" | "shellDirectories"> | undefined {
+  const shellLines = parseShellList(record.shellLines);
+  const shellDirectories = parseShellList(record.shellDirectories);
+  if (shellLines === null || shellDirectories === null) return undefined;
+  return {
+    ...(shellLines === undefined ? {} : { shellLines }),
+    ...(shellDirectories === undefined ? {} : { shellDirectories }),
+  };
+}
+
+function parseShellList(value: unknown): readonly string[] | undefined | null {
+  if (value === undefined || value === null) return undefined;
+  if (!Array.isArray(value) || value.length > SHELL_CALL_ENTRIES_MAX) return null;
+  const entries: readonly unknown[] = value;
+  const bounded = entries.every(
+    (entry): entry is string =>
+      typeof entry === "string" && entry.length <= OPENCODE_NATIVE_POLICY_MAX_RESOURCE_CHARS,
+  );
+  return bounded ? entries : null;
+}
+
+/** What the plugin forwards about a proposed edit; `undefined` when a present part is malformed. */
+function parseEditFields(
+  record: Readonly<Record<string, unknown>>,
+): Pick<OpenCodeNativePolicyRequest, "patchBytes" | "changes" | "base"> | undefined {
+  const patchBytes = parsePatchBytes(record.patchBytes);
+  if (patchBytes === null) return undefined;
+  const changes = parseNativeEditChanges(record.changes, patchBytes);
+  const base = parseNativeEditBase(record.base);
+  if (changes === null || base === null) return undefined;
+  return {
     ...(patchBytes === undefined ? {} : { patchBytes }),
+    ...(changes === undefined ? {} : { changes }),
+    ...(base === undefined ? {} : { base }),
   };
 }
 
 /** The paths a permission's metadata names; `undefined` when a present one is malformed. */
 function parseMetadataPaths(
   record: Readonly<Record<string, unknown>>,
-): Pick<OpenCodeNativePolicyRequest, "searchPath" | "externalTarget"> | undefined {
+): Pick<OpenCodeNativePolicyRequest, "directory" | "searchPath" | "externalTarget"> | undefined {
   const searchPath = parseSearchPath(record.searchPath);
   const externalTarget = parseSearchPath(record.externalTarget);
-  if (searchPath === null || externalTarget === null) return undefined;
+  const directory = parseSearchPath(record.directory);
+  if (searchPath === null || externalTarget === null || directory === null) return undefined;
+  if (directory !== undefined && !isAbsolute(directory)) return undefined;
   return {
+    ...(directory === undefined ? {} : { directory }),
     ...(searchPath === undefined ? {} : { searchPath }),
     ...(externalTarget === undefined ? {} : { externalTarget }),
   };
@@ -975,6 +1064,15 @@ export interface OpenCodeNativePolicyInput {
    * outside the workspace and the plan directory is admitted.
    */
   readonly externalRoots?: readonly string[] | undefined;
+  /** The run has no shell: Windows while the sandbox helper runs. Every shell line is refused. */
+  readonly shellWithheld?: boolean | undefined;
+  /** The run searches with Keiko's tools (Windows): OpenCode's grep and glob are refused. */
+  readonly keikoSearch?: boolean | undefined;
+  /**
+   * The person trusts the project's scripts. Windows confines nothing behind a shell line, so a
+   * project check runs there without a question only then.
+   */
+  readonly projectScriptsTrusted?: boolean | undefined;
   readonly request: OpenCodeNativePolicyRequest;
   readonly nowMs: number;
   /**
@@ -1080,20 +1178,67 @@ function reviewableAsk(
     return {
       effect: "deny",
       reason: "nothing-to-review",
-      message: NOTHING_TO_REVIEW_MESSAGE,
+      message: nothingToReviewMessage(input.shellWithheld === true),
       classification,
+    };
+  const unshown = unshownEdit(input);
+  if (unshown !== undefined)
+    return {
+      effect: "deny",
+      reason: "nothing-to-review",
+      message: UNSHOWN_EDIT_MESSAGES[unshown],
+      classification,
+      editRefusal: unshown,
     };
   return {
     effect: "ask",
     classification,
-    event: askEvent(request, classification, input.nowMs),
+    event: askEvent(input, classification),
     actionId:
       request.source === undefined ? undefined : `${request.sessionID}:${request.source.id}`,
   };
 }
 
-const NOTHING_TO_REVIEW_MESSAGE =
-  "Keiko refused this action: it names no command, path, program or address, so nobody can review it. Repeat it with its complete input (a Code Mode program goes in `code`), or use the shell, read or edit tool.";
+/**
+ * Why a file edit cannot be put to a person: they are shown the change itself, never a bare file
+ * name. The producer attaches no diff exactly when the edit cannot apply, so such an edit would
+ * fail after the approval anyway. Removing a worktree also asserts `edit`, for the directory it
+ * deletes: no file tool can edit a directory, so that ask is decided about its directory.
+ */
+function unshownEdit({
+  request,
+  workspaceRoot,
+}: OpenCodeNativePolicyInput): keyof typeof UNSHOWN_EDIT_MESSAGES | undefined {
+  if (!EDIT_ACTIONS.has(request.permission)) return undefined;
+  if (request.changes !== undefined)
+    return openCodeNativeEditReview(request.changes, workspaceRoot) === undefined
+      ? "not-showable"
+      : undefined;
+  if (request.patchBytes !== undefined) return "not-showable";
+  const named = request.resources.map((name) => resolve(workspaceRoot, name));
+  if (named.every((path) => lstatIfPresent(path)?.isDirectory() === true)) return undefined;
+  // A file tool writes through a link, so an edit of a linked file fails for its text as well.
+  return named.every((path) => statSync(path, { throwIfNoEntry: false })?.isFile() === true)
+    ? "no-change"
+    : "no-file";
+}
+
+const UNSHOWN_EDIT_MESSAGES = {
+  "no-change":
+    "Keiko refused this action: the edit does not apply to the current file, so there is no change to review. Read the file again, repeat the edit with text that occurs exactly once, or set replaceAll.",
+  "no-file":
+    "Keiko refused this action: there is no file to change and no folder to delete at this path (a link to a folder is not one). Check the path and try again.",
+  "not-showable":
+    "Keiko refused this action: the change is too large, has too many files or cannot be read line by line, so it cannot be shown to the person who approves it. Split it into several smaller edits and try again.",
+} as const;
+
+/** Every reason an edit is not put to a person, or no longer counts after the answer. */
+export type OpenCodeNativeEditRefusal =
+  keyof typeof UNSHOWN_EDIT_MESSAGES | OpenCodeNativeEditMismatch;
+
+function nothingToReviewMessage(shellWithheld: boolean): string {
+  return `Keiko refused this action: it names no command, path, program or address, so nobody can review it. Repeat it with its complete input (a Code Mode program goes in \`code\`), or use the ${shellWithheld ? "read" : "shell, read"} or edit tool.`;
+}
 
 /**
  * The classification, or the closed `path-unresolvable` refusal when the filesystem cannot answer
@@ -1110,6 +1255,16 @@ function classifiedOrUnresolvable(input: OpenCodeNativePolicyInput): Classified 
     if ((error as NodeJS.ErrnoException).code === undefined) throw error;
     return PATH_UNRESOLVABLE;
   }
+}
+
+/** Whether a `read` of this path would be refused for the run, whoever returned the path. */
+export function openCodeNativeReadRefused(
+  input: Omit<OpenCodeNativePolicyInput, "request">,
+  path: string,
+  sessionID: string,
+): boolean {
+  const request = { runId: "", sessionID, permission: "read", resources: [path] };
+  return "reason" in classifiedOrUnresolvable({ ...input, request });
 }
 
 /**
@@ -1160,6 +1315,9 @@ function admittedRootsOf(input: OpenCodeNativePolicyInput): AdmittedRoots {
     externalRoots: input.externalRoots ?? [],
     webSearch: input.webSearch === true,
     codeModeNestedEffectsDecided: input.codeModeNestedEffectsDecided === true,
+    shellWithheld: input.shellWithheld === true,
+    keikoSearch: input.keikoSearch === true,
+    projectScriptsTrusted: input.projectScriptsTrusted === true,
   };
 }
 
@@ -1189,6 +1347,9 @@ interface AdmittedRoots {
   /** The operator admitted a web search integration. */
   readonly webSearch?: boolean | undefined;
   readonly codeModeNestedEffectsDecided?: boolean | undefined;
+  readonly shellWithheld?: boolean | undefined;
+  readonly keikoSearch?: boolean | undefined;
+  readonly projectScriptsTrusted?: boolean | undefined;
 }
 
 function classifyCodeModeProgram(roots: AdmittedRoots): Classified {
@@ -1216,14 +1377,21 @@ function classifyCodeModeAction(
   }
 }
 
+const SEARCH_WITHHELD = {
+  reason: "unsupported-action",
+  message:
+    "Keiko refused this action: this session has no grep or glob tool on this computer. Search file contents with keiko_repository_search and file paths with keiko_workspace_discover.",
+} as const;
+
 function classifyNativeAction(
   request: OpenCodeNativePolicyRequest,
   roots: AdmittedRoots,
 ): Classified {
-  const { permission, resources } = request;
+  const { permission } = request;
   const codeMode = classifyCodeModeAction(request, roots);
   if (codeMode !== undefined) return codeMode;
   if (permission === "websearch") return roots.webSearch === true ? EGRESS : WEBSEARCH_UNCONFIGURED;
+  if (roots.keikoSearch === true && SEARCH_ACTIONS.has(permission)) return SEARCH_WITHHELD;
   if (!KNOWN_ACTIONS.has(permission))
     return {
       reason: "unsupported-action",
@@ -1232,12 +1400,21 @@ function classifyNativeAction(
   const pathAction = classifyPathAction(request, roots);
   if (pathAction !== undefined) return pathAction;
   if (EGRESS_ACTIONS.has(permission)) return EGRESS;
-  if (permission === "shell")
-    return (
-      savedOutputWrite(resources, roots.toolOutputRoot) ??
-      classifyShell(resources, roots.workspaceRoot)
-    );
-  return EXECUTE;
+  return permission === "shell" ? classifyShellRequest(request, roots) : EXECUTE;
+}
+
+const SHELL_WITHHELD = {
+  reason: "unsupported-action",
+  message:
+    "Keiko refused this action: this session has no shell on this computer. Run the project's checks with keiko_verification.",
+} as const;
+
+function classifyShellRequest(
+  request: OpenCodeNativePolicyRequest,
+  roots: AdmittedRoots,
+): Classified {
+  if (roots.shellWithheld === true) return SHELL_WITHHELD;
+  return savedOutputWrite(request.resources, roots.toolOutputRoot) ?? classifyShell(request, roots);
 }
 
 /**
@@ -1549,6 +1726,11 @@ interface PathRefusal {
   readonly message: string;
 }
 
+const PATH_ALIASED: PathRefusal = Object.freeze({
+  reason: "path-unresolvable",
+  message:
+    "Keiko refused this action: Windows can read this spelling as another name. Use the file's plain path inside the task workspace, without a trailing dot or space, a colon after the file name or a device name.",
+});
 const PATH_ESCAPE: PathRefusal = Object.freeze({
   reason: "workspace-escape",
   message: "Keiko refused this action: the path is outside the task workspace.",
@@ -1655,7 +1837,37 @@ function multiplyLinked(stat: Stats | undefined): boolean {
 }
 
 /** The path-bearing actions; `undefined` for every other action. */
+/** The paths a path action names; `undefined` for every other action. */
+function namedPaths(request: OpenCodeNativePolicyRequest): readonly string[] | undefined {
+  const { permission, resources, searchPath } = request;
+  if (permission === "external_directory") return externalDirectoryPaths(resources);
+  if (SEARCH_ACTIONS.has(permission)) return searchPath === undefined ? [] : [searchPath];
+  return READ_ACTIONS.has(permission) || EDIT_ACTIONS.has(permission) ? resources : undefined;
+}
+
+/** `skill://…` and the like name a resource of the runtime, not a file Windows could respell. */
+const RUNTIME_RESOURCE = /^(?!file:)[a-z][a-z\d+.-]+:\/\//iu;
+/** Read-class actions whose resources are names (a skill, an agent, a question), not files. */
+const NAME_ACTIONS = new Set(["skill", "subagent", "question", "todowrite", "doom_loop"]);
+
+function aliasedOnWindows(request: OpenCodeNativePolicyRequest): boolean {
+  if (process.platform !== "win32" || NAME_ACTIONS.has(request.permission)) return false;
+  const target = request.externalTarget === undefined ? [] : [request.externalTarget];
+  const named = namedPaths(request);
+  if (named === undefined) return false;
+  return [...named, ...target].some(
+    (path) => !RUNTIME_RESOURCE.test(path) && windowsAliasingSpelling(path),
+  );
+}
+
 function classifyPathAction(
+  request: OpenCodeNativePolicyRequest,
+  roots: AdmittedRoots,
+): Classified | undefined {
+  return aliasedOnWindows(request) ? PATH_ALIASED : classifyNamedPaths(request, roots);
+}
+
+function classifyNamedPaths(
   request: OpenCodeNativePolicyRequest,
   roots: AdmittedRoots,
 ): Classified | undefined {
@@ -1684,7 +1896,7 @@ function onlyInPlanRoot(resources: readonly string[], roots: AdmittedRoots): boo
   return (
     planRoot !== undefined &&
     resources.length > 0 &&
-    resources.every((resource) => physicallyInPlanRoot(resource.trim(), planRoot))
+    resources.every((resource) => physicallyInPlanRoot(resource, planRoot))
   );
 }
 
@@ -1724,7 +1936,7 @@ function lstatIfPresent(path: string): Stats | undefined {
 function admittedRelative(resource: string, roots: AdmittedRoots): string | undefined {
   const inWorkspace = workspaceRelative(resource, roots.workspaceRoot);
   if (inWorkspace !== undefined || roots.planRoot === undefined) return inWorkspace;
-  return isAbsolute(resource.trim()) ? workspaceRelative(resource, roots.planRoot) : undefined;
+  return isAbsolute(resource) ? workspaceRelative(resource, roots.planRoot) : undefined;
 }
 
 /**
@@ -1751,7 +1963,7 @@ function externalDirectory(resources: readonly string[], roots: AdmittedRoots): 
 }
 
 function externalDirectoryPaths(resources: readonly string[]): readonly string[] {
-  return resources.map((resource) => resource.trim().replace(/[\\/]\*$/u, ""));
+  return resources.map((resource) => resource.replace(/[\\/]\*$/u, ""));
 }
 
 /** What a person approves on an `external_directory` card: one concrete target in its directories. */
@@ -1771,7 +1983,7 @@ export function openCodeExternalDirectoryAsk(
   request: OpenCodeNativePolicyRequest,
 ): OpenCodeExternalTargetApproval | undefined {
   if (request.permission !== "external_directory") return undefined;
-  const target = request.externalTarget?.trim();
+  const target = request.externalTarget;
   const directories = externalDirectoryPaths(request.resources);
   if (target === undefined || !isAbsolute(target) || directories.length === 0) return undefined;
   return directories.every((directory) => isAbsolute(directory))
@@ -1794,7 +2006,7 @@ export function openCodeExternalReadCovered(
   return (
     path !== undefined &&
     rest.length === 0 &&
-    openCodeSameExternalPath(path.trim(), approval.target) &&
+    openCodeSameExternalPath(path, approval.target) &&
     openCodeExternalTargetContained(approval)
   );
 }
@@ -1901,9 +2113,7 @@ function readWithinRoots(
   const root = candidates.find(
     (candidate) =>
       paths.length > 0 &&
-      paths.every(
-        (path) => isAbsolute(path.trim()) && workspaceRelative(path, candidate) !== undefined,
-      ),
+      paths.every((path) => isAbsolute(path) && workspaceRelative(path, candidate) !== undefined),
   );
   if (root === undefined) return undefined;
   for (const path of paths) {
@@ -2913,19 +3123,41 @@ function savedOutputWrite(
  * whole line, and the line is vetted only when every command in it is (#3897 audit). `root` is the
  * workspace the path-valued options (`mvn -f`, `npm --prefix`) and `cd` targets must stay inside.
  */
-function classifyShell(resources: readonly string[], root: string): Classified {
-  const commands = resources.map((resource) => resource.trim()).filter((r) => r.length > 0);
+function classifyShell(request: OpenCodeNativePolicyRequest, roots: AdmittedRoots): Classified {
+  const commands = request.resources.map((resource) => resource.trim()).filter((r) => r.length > 0);
   if (commands.length === 0) return SHELL_UNVETTED;
   if (commands.some(reservedShellCommand))
     return {
       reason: "delivery-reserved",
       message: OPENCODE_NATIVE_DELIVERY_REFUSAL_MESSAGE,
     };
-  return commands.every((command) =>
-    shellSegments(command).every((segment) => isVettedCommandSegment(segment, root)),
-  )
-    ? SHELL_VETTED
-    : SHELL_UNVETTED;
+  return runsUnasked(request, commands, roots) ? SHELL_VETTED : SHELL_UNVETTED;
+}
+
+/**
+ * Whether a vetted command runs without a question. Windows confines nothing behind it, so there the
+ * call's one line and working directory are judged; a call that was not seen, or two, asks.
+ */
+function runsUnasked(
+  request: OpenCodeNativePolicyRequest,
+  commands: readonly string[],
+  { workspaceRoot: root, projectScriptsTrusted }: AdmittedRoots,
+): boolean {
+  if (process.platform !== "win32")
+    return commands.every((command) =>
+      shellSegments(command).every((segment) => isVettedCommandSegment(segment, root)),
+    );
+  const [line, ...otherLines] = request.shellLines ?? [];
+  const [directory, ...otherDirectories] = request.shellDirectories ?? [];
+  if (line === undefined || otherLines.length > 0 || otherDirectories.length > 0) return false;
+  return isVettedWindowsCall(
+    line,
+    directory,
+    root,
+    (segment) =>
+      projectScriptsTrusted === true &&
+      openCodeNativeVerificationKind([segment], true) !== undefined,
+  );
 }
 
 function isReservedCommand(command: string): boolean {
@@ -2938,12 +3170,16 @@ function reservedShellCommand(command: string): boolean {
 }
 
 function askEvent(
-  request: OpenCodeNativePolicyRequest,
+  input: OpenCodeNativePolicyInput,
   classification: OpenCodeNativeActionClassification,
-  nowMs: number,
 ): SidecarPermissionEvent {
+  const { request, nowMs } = input;
   const requestId = projectOpenCodePermissionRequestId(`per_${randomBytes(16).toString("hex")}`);
   if (requestId === undefined) throw new Error("native-policy-request-id-invalid");
+  const edit =
+    request.changes === undefined
+      ? undefined
+      : openCodeNativeEditReview(request.changes, input.workspaceRoot);
   return {
     type: "permission-request",
     requestId,
@@ -2960,15 +3196,31 @@ function askEvent(
     ...(classification.kind === "command-execution" || classification.label === "native-mcp"
       ? { commandLabel: classification.label }
       : {}),
-    nativeAction: { permission: request.permission, resources: cardResources(request) },
+    nativeAction: {
+      permission: removesWorktree(request) ? WORKTREE_REMOVAL : request.permission,
+      resources: cardResources(request),
+      ...(edit === undefined ? {} : { edit }),
+    },
     ...(request.source === undefined ? {} : { callId: request.source.id }),
   };
+}
+
+// The effective tool name of the removal, which the card titles as what it is.
+const WORKTREE_REMOVAL = "opencode_worktree_remove";
+
+/** The one edit that is asked about without a change, see `unshownEdit`. */
+function removesWorktree(request: OpenCodeNativePolicyRequest): boolean {
+  return EDIT_ACTIONS.has(request.permission) && request.changes === undefined;
 }
 
 /** An external directory card names the concrete file or directory, not the directory pattern. */
 function cardResources(request: OpenCodeNativePolicyRequest): readonly string[] {
   const asked = openCodeExternalDirectoryAsk(request);
-  return asked === undefined ? request.resources : [asked.target];
+  if (asked !== undefined) return [asked.target];
+  // An invisible character in a file name is written out here as it is in the change's own path.
+  return request.changes === undefined
+    ? request.resources
+    : request.resources.map(visibleFormatChars);
 }
 
 function deny(
@@ -3055,6 +3307,7 @@ export const CODING_RUNTIME_NATIVE_POLICY_DECIDED_OPERATION = defineActivityLogO
         "authority-refused",
         "template-refused",
         "workspace-busy",
+        "file-changed",
       ],
     },
     // O-13: which native tool the decision was about, so a log tells a bash call from an edit.
@@ -3116,6 +3369,24 @@ export const CODING_RUNTIME_NATIVE_POLICY_DECIDED_OPERATION = defineActivityLogO
     },
     // The UTF-8 size of the producer's diff for a proposed edit, charged to the patch budget.
     patchBytes: { type: "integer", dataClass: "count", required: false },
+    // Why an edit was not put to a person, or no longer counted once it was answered: the change
+    // could not be shown as a whole and true, or a file is not the one it was computed from.
+    editRefusal: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: [
+        "no-change",
+        "no-file",
+        "not-showable",
+        "changed",
+        "occupied",
+        "unfaithful",
+        "unreadable",
+        "reindented",
+        "byte-order-mark",
+      ],
+    },
     // An ask approved with no card of its own: the person's approval of the same call's external
     // directory covers its read, list or search inside that directory (parity row C08).
     approvalCarried: {
@@ -3143,7 +3414,8 @@ export type OpenCodeNativePolicyOutcome =
   | "unavailable"
   | "authority-refused"
   | "template-refused"
-  | "workspace-busy";
+  | "workspace-busy"
+  | "file-changed";
 
 /** The native session that asked: the run's own session or an admitted child session (#3897). */
 export type OpenCodeNativeSessionRelation = "primary" | "child";
@@ -3226,6 +3498,8 @@ export function recordOpenCodeNativePolicyDecision(
     readonly sessionRelation?: OpenCodeNativeSessionRelation | undefined;
     readonly authority?: OpenCodeNativeAuthorityEvidence | undefined;
     readonly worktree?: NativeWorktreeDisposition | undefined;
+    /** Why an edit was not asked, or did not count, found while it was compared with the disk. */
+    readonly editRefusal?: OpenCodeNativeEditRefusal | undefined;
     /** The approval came from the call's approved external directory; no card was shown. */
     readonly approvalCarried?: boolean | undefined;
   },
@@ -3250,11 +3524,24 @@ export function recordOpenCodeNativePolicyDecision(
           .digest("hex"),
         ...approvalFields(decision, input.approvalCarried === true),
         ...(request.patchBytes === undefined ? {} : { patchBytes: request.patchBytes }),
+        ...editRefusalField(input.editRefusal ?? unaskedEditRefusal(decision)),
         ...(input.worktree === undefined ? {} : { worktree: input.worktree }),
         ...authorityEvidenceFields(input.authority),
       },
     ),
   );
+}
+
+function unaskedEditRefusal(
+  decision: OpenCodeNativePolicyDecision,
+): OpenCodeNativeEditRefusal | undefined {
+  return decision.effect === "deny" ? decision.editRefusal : undefined;
+}
+
+function editRefusalField(refusal: OpenCodeNativeEditRefusal | undefined): {
+  readonly editRefusal?: OpenCodeNativeEditRefusal;
+} {
+  return refusal === undefined ? {} : { editRefusal: refusal };
 }
 
 /** The card an ask raised, or the carried approval that raised none (parity row C08). */

@@ -141,6 +141,7 @@ import {
 import {
   CodingWorkbenchNativeActionReview,
   nativeActionLabel,
+  isUnshownEdit,
   nativeActionNamesResource,
   nativeActionTitle,
 } from "./CodingWorkbenchNativeActionReview";
@@ -351,6 +352,8 @@ import {
   type AddLineReference,
 } from "./codingWorkbenchLineComment";
 import { jiraIssueSuggestion } from "./jiraIssueReference";
+import { WindowsRunChoicePanel } from "./WindowsRunChoicePanel";
+import { useWorkbenchInformationLink, WorkbenchInformationContext } from "./workbenchInformation";
 import { CodingWorkbenchInfoPanel, type CodingWorkbenchInfoFact } from "./CodingWorkbenchInfoPanel";
 
 const EMPTY_WORKSPACE = {
@@ -2981,42 +2984,45 @@ function WorkbenchContent({ alert, workbenchLabel, ...columns }: WorkbenchConten
   const frame = useWorkbenchFrameActions(scope, bound);
   const reviewChanges = (): void => frame.open("review");
   const setupStep = modelSetupStep(columns.setup);
+  const information = useWorkbenchInformationLink();
   return (
     <WorkbenchModelSetupStepContext.Provider value={setupStep}>
-      {/* Shortcuts bubble from controls inside this named Workbench region. */}
-      {/* eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions */}
-      <section
-        ref={shell}
-        tabIndex={-1}
-        className={styles.shell}
-        aria-label={workbenchLabel}
-        data-state={state.run.value?.state ?? "idle"}
-        onKeyDown={frame.onKeyDown}
-      >
-        <h2 className="sr-only">{workbenchLabel}</h2>
-        <CodingWorkbenchPairingHold unpaired={state.pairing === "unpaired"}>
-          <WorkbenchHeader
-            columns={columns}
-            onChanges={bound ? reviewChanges : undefined}
-            openPanel={frame.open}
-            schedules={{ open: frame.panel === "schedules", onClose: frame.close }}
-          />
-          {frame.panel === "shortcuts" ? <WorkbenchShortcuts onClose={frame.close} /> : null}
-          <WorkbenchFrameBody
-            frame={frame}
-            columns={columns}
-            alert={alert}
-            notices={
-              <WorkbenchNotices
-                columns={columns}
-                setupStep={setupStep}
-                onChooseRepository={() => openRepositoryPicker(shell, t)}
-              />
-            }
-            onReviewChanges={reviewChanges}
-          />
-        </CodingWorkbenchPairingHold>
-      </section>
+      <WorkbenchInformationContext.Provider value={information}>
+        {/* Shortcuts bubble from controls inside this named Workbench region. */}
+        {/* eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions */}
+        <section
+          ref={shell}
+          tabIndex={-1}
+          className={styles.shell}
+          aria-label={workbenchLabel}
+          data-state={state.run.value?.state ?? "idle"}
+          onKeyDown={frame.onKeyDown}
+        >
+          <h2 className="sr-only">{workbenchLabel}</h2>
+          <CodingWorkbenchPairingHold unpaired={state.pairing === "unpaired"}>
+            <WorkbenchHeader
+              columns={columns}
+              onChanges={bound ? reviewChanges : undefined}
+              openPanel={frame.open}
+              schedules={{ open: frame.panel === "schedules", onClose: frame.close }}
+            />
+            {frame.panel === "shortcuts" ? <WorkbenchShortcuts onClose={frame.close} /> : null}
+            <WorkbenchFrameBody
+              frame={frame}
+              columns={columns}
+              alert={alert}
+              notices={
+                <WorkbenchNotices
+                  columns={columns}
+                  setupStep={setupStep}
+                  onChooseRepository={() => openRepositoryPicker(shell, t)}
+                />
+              }
+              onReviewChanges={reviewChanges}
+            />
+          </CodingWorkbenchPairingHold>
+        </section>
+      </WorkbenchInformationContext.Provider>
     </WorkbenchModelSetupStepContext.Provider>
   );
 }
@@ -3180,6 +3186,33 @@ function menuAvailability({
   };
 }
 
+// What the information panel holds under its facts.
+function InformationDisclosures({
+  state,
+  repositoryRoot,
+  skills,
+}: Pick<WorkbenchColumnsInput, "state" | "repositoryRoot" | "skills">): ReactNode {
+  const t = useCodingWorkbenchTranslate();
+  const protection = runProtection(state, isStarting(state));
+  return (
+    <>
+      {repositoryRoot === null ? null : (
+        <WindowsRunChoicePanel
+          repositoryPath={repositoryRoot}
+          windowsRun={state.run.value?.windowsProcessTracking === true}
+          helperBlocked={protection === "windows"}
+        />
+      )}
+      <ReadinessDetails state={state} protection={protection} t={t} />
+      <ApprovedSkillsDisclosure
+        status={skills.status}
+        skills={skills.skills ?? undefined}
+        retry={skills.retry}
+      />
+    </>
+  );
+}
+
 function WorkbenchHeaderMenu({
   columns,
   onChanges,
@@ -3195,18 +3228,7 @@ function WorkbenchHeaderMenu({
       repositoryRoot={repositoryRoot}
       runIsActive={runIsActive}
       disclosures={
-        <>
-          <ReadinessDetails
-            state={state}
-            protection={runProtection(state, isStarting(state))}
-            t={t}
-          />
-          <ApprovedSkillsDisclosure
-            status={skills.status}
-            skills={skills.skills ?? undefined}
-            retry={skills.retry}
-          />
-        </>
+        <InformationDisclosures state={state} repositoryRoot={repositoryRoot} skills={skills} />
       }
       renderTrigger={(openInfo) => (
         <CodingTaskSessionBar
@@ -4799,22 +4821,23 @@ function approvalReviewBound(
   const review = approvalReview.status === "ready" ? approvalReview.review : null;
   if (review?.requestId !== request.requestId) return false;
   if (request.actionKind === "git-branch" && review.gitBranch === undefined) return false;
-  // A native ask that names no command, path or address gives the human nothing to decide on.
+  // A native ask that names no command, path or address, or an edit without its change, gives the
+  // human nothing to decide on.
   return !isNativeActionPermission(request) || nativeActionNamesResource(review.nativeAction);
 }
 
 /**
  * Whether the evidence THIS request is decided on is loaded and belongs to it (#3381 review).
  *
- * A `file-edit` asks the operator to authorize writes to a set of paths, and a `network-egress` ask
+ * A `file-edit` asks the operator to authorize the exact change of its files, and a `network-egress` ask
  * authorizes one destination; both travel on their own authenticated channel, so a loading, failed,
  * unpaired or superseded read leaves the card carrying vocabulary — kind, class, risk — and nothing
  * about what would actually happen. Approving there is approving blind, which defeats the review
  * channel and the human-control invariant (ADR-0129 D1), so Approve fails closed until the evidence
  * is READY and its `requestId` binds it to the request on screen. Deny and the channel's own retry
  * stay available — the recovery path is to see the evidence or refuse, never to wave it through.
- * A native OpenCode ask whose review names no command, path or address stays unapprovable too:
- * there is nothing to decide about.
+ * A native OpenCode ask whose review names no command, path or address, or an edit whose change is
+ * missing, stays unapprovable too: there is nothing to decide about.
  */
 function approvalEvidenceBound(
   request: CodingWorkbenchRuntimePendingPermission,
@@ -4834,9 +4857,11 @@ function unboundNoteKey(
   native: boolean,
   approvalReview: UseCodingWorkbenchApprovalReviewResult,
 ): CodingWorkbenchMessageKey {
-  return native && approvalReview.review?.nativeAction !== undefined
-    ? "codingWorkbench.approval.native.nothingNamed"
-    : "codingWorkbench.approval.evidenceRequired";
+  const action = approvalReview.review?.nativeAction;
+  if (!native || action === undefined) return "codingWorkbench.approval.evidenceRequired";
+  return isUnshownEdit(action)
+    ? "codingWorkbench.approval.native.edit.notShown"
+    : "codingWorkbench.approval.native.nothingNamed";
 }
 
 function pendingPermissionKey(state: CodingWorkbenchRuntimeState): string {
@@ -4971,6 +4996,7 @@ function PermissionPrompt({
         github={approvalReview.review?.nativeAction?.githubReview}
         busy={state.mutation.status === "pending"}
         evidenceBound={evidenceBound}
+        denyOnly={native && isUnshownEdit(approvalReview.review?.nativeAction)}
         unboundNoteKey={unboundNoteKey(native, approvalReview)}
         onDecision={onDecision}
         t={t}
@@ -5079,7 +5105,7 @@ function ApprovalReviewContent({
   readonly review: UseCodingWorkbenchApprovalReviewResult;
   readonly t: CodingWorkbenchTranslate;
 }): ReactNode {
-  // A native OpenCode action (#3897): the human sees the agent's own command, paths or address.
+  // A native OpenCode action (#3897): the human sees the agent's own command, change or address.
   if (native) {
     const action = review.review?.nativeAction;
     return action === undefined ? (
@@ -5140,6 +5166,7 @@ function ApprovalDecisionControls({
   busy,
   github,
   evidenceBound,
+  denyOnly,
   unboundNoteKey,
   onDecision,
   t,
@@ -5147,6 +5174,8 @@ function ApprovalDecisionControls({
   readonly busy: boolean;
   readonly github: GitHubReviewConfirmation | undefined;
   readonly evidenceBound: boolean;
+  /** The evidence is loaded and shows no change to approve, so no Approve is offered at all. */
+  readonly denyOnly: boolean;
   /** Why Approve is unavailable: the evidence has not loaded, or it names nothing to approve. */
   readonly unboundNoteKey: CodingWorkbenchMessageKey;
   readonly onDecision: (decision: CodingWorkbenchRuntimeApprovalDecision) => void;
@@ -5157,31 +5186,38 @@ function ApprovalDecisionControls({
   const noteId = useWorkbenchDomId()(APPROVAL_EVIDENCE_NOTE_ID);
   return (
     <>
-      {evidenceBound ? null : (
-        <output className={styles.helpText} id={noteId}>
-          {t(unboundNoteKey)}
-        </output>
-      )}
+      {evidenceBound ? null : <UnboundNote id={noteId} text={t(unboundNoteKey)} />}
       <div className={cx(styles.controls, styles.cmpDecisionAnswers)}>
-        <WorkbenchDecisionButton
-          shortcut="1"
-          disabled={busy || !evidenceBound}
-          aria-busy={busy}
-          aria-describedby={evidenceBound ? undefined : noteId}
-          onClick={() => onDecision("approved")}
-        >
-          {approve}
-        </WorkbenchDecisionButton>
+        {denyOnly ? null : (
+          <WorkbenchDecisionButton
+            shortcut="1"
+            disabled={busy || !evidenceBound}
+            aria-busy={busy}
+            aria-describedby={evidenceBound ? undefined : noteId}
+            onClick={() => onDecision("approved")}
+          >
+            {approve}
+          </WorkbenchDecisionButton>
+        )}
         <WorkbenchDecisionButton
           shortcut="2"
           disabled={busy}
           aria-busy={busy}
+          aria-describedby={denyOnly ? noteId : undefined}
           onClick={() => onDecision("denied")}
         >
           {deny}
         </WorkbenchDecisionButton>
       </div>
     </>
+  );
+}
+
+function UnboundNote({ id, text }: { readonly id: string; readonly text: string }): ReactNode {
+  return (
+    <output className={styles.helpText} id={id}>
+      {text}
+    </output>
   );
 }
 

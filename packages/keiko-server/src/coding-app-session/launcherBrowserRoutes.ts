@@ -14,6 +14,9 @@ import {
   type LauncherBrowserTarget,
 } from "./launcherBrowser.js";
 
+/** `held`: work without a sandbox goes on, so no proof is put on a command line (ADR-0141 D2). */
+type BrowserOpenOutcome = LauncherBrowserOutcome | "held";
+
 const OPEN_OPERATION = defineActivityLogOperation({
   contractKind: "activity-log-operation",
   schemaVersion: 1,
@@ -26,7 +29,7 @@ const OPEN_OPERATION = defineActivityLogOperation({
       type: "string",
       dataClass: "closed-enum",
       required: true,
-      values: ["opened", "busy", "unavailable", "failed"],
+      values: ["opened", "busy", "unavailable", "failed", "held"],
     },
     failureKind: { type: "string", dataClass: "error-kind", required: false, maxLength: 64 },
   },
@@ -66,15 +69,9 @@ export async function handleLauncherBrowserOpen(
   deps: UiHandlerDeps,
 ): Promise<RouteResult> {
   const body = await readPairingBody(ctx.req);
-  let outcome: LauncherBrowserOutcome;
+  let outcome: BrowserOpenOutcome;
   try {
-    outcome = validRequest(body, ctx)
-      ? ((await deps.launcherBrowser?.open(
-          browserTarget(ctx.req.headers["user-agent"]),
-          body.origin,
-          ctx.correlationId,
-        )) ?? "unavailable")
-      : "unavailable";
+    outcome = await openBrowser(ctx, deps, body);
   } catch (error) {
     recordBrowserOpenOutcome(
       ctx,
@@ -88,10 +85,25 @@ export async function handleLauncherBrowserOpen(
   return { status: 200, body: { state: outcome }, headers: { "Cache-Control": "no-store" } };
 }
 
+async function openBrowser(
+  ctx: RouteContext,
+  deps: UiHandlerDeps,
+  body: unknown,
+): Promise<BrowserOpenOutcome> {
+  if (!validRequest(body, ctx)) return "unavailable";
+  if (deps.codingAppSessionChannel?.pairingHeld?.() === true) return "held";
+  const opened = await deps.launcherBrowser?.open(
+    browserTarget(ctx.req.headers["user-agent"]),
+    body.origin,
+    ctx.correlationId,
+  );
+  return opened ?? "unavailable";
+}
+
 function recordBrowserOpenOutcome(
   ctx: RouteContext,
   deps: UiHandlerDeps,
-  outcome: LauncherBrowserOutcome,
+  outcome: BrowserOpenOutcome,
   failureKind?: string,
 ): void {
   (deps.activityLog ?? processServerLogSink()).write(

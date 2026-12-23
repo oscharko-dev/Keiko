@@ -2490,6 +2490,13 @@ describe("DELETE /api/projects", () => {
     expect(store.updateGitHubIssueReaderAuthorization(repositoryId, true, 0)).toMatchObject({
       authorized: true,
     });
+    store.updateWindowsRunChoice({
+      repositoryId,
+      projectPath: projDir,
+      folderIdentity: "f".repeat(64),
+      choice: "standalone",
+      expectedRevision: 0,
+    });
     const sink = createBufferedServerLogSink();
     setServerLogger(createServerLogger({ sink, level: "info" }));
     try {
@@ -2502,6 +2509,11 @@ describe("DELETE /api/projects", () => {
         outcome: "removed",
         githubAccessRevoked: true,
       });
+      // The way its runs work on Windows ends with it as well.
+      expect(store.readWindowsRunChoice(repositoryId)).toMatchObject({
+        choice: "sandbox",
+        revision: 2,
+      });
     } finally {
       resetServerLogger();
     }
@@ -2512,6 +2524,64 @@ describe("DELETE /api/projects", () => {
     // The next folder registered at this path starts without GitHub reading.
     store.createProject(projDir);
     expect(store.readGitHubIssueReaderAuthorization(repositoryId)?.authorized).toBe(false);
+  });
+
+  it("withdraws the Windows run choice stored under the folder's name on record", async () => {
+    store.createProject(projDir);
+    // Windows keeps one spelling on record, whatever spelling the registration was typed in.
+    const recorded = join(tmp, "Name-On-Record");
+    const onRecord = deriveRepositoryId(recorded);
+    store.updateWindowsRunChoice({
+      repositoryId: onRecord,
+      projectPath: projDir,
+      folderIdentity: "f".repeat(64),
+      choice: "standalone",
+      expectedRevision: 0,
+    });
+    const original = realpathSync.native;
+    const native = vi
+      .spyOn(realpathSync, "native")
+      .mockImplementation(((path: string) =>
+        path === projDir ? recorded : original(path)) as typeof original);
+    try {
+      const result = await handleDeleteProject(
+        directRouteContext(`/api/projects?path=${encodeURIComponent(projDir)}`).ctx,
+        deps(),
+      );
+      expect(result).toMatchObject({ status: 204 });
+    } finally {
+      native.mockRestore();
+    }
+    expect(store.readWindowsRunChoice(onRecord)).toMatchObject({ choice: "sandbox", revision: 2 });
+  });
+
+  it("keeps the choice of a folder that another registration still names", async () => {
+    // The folder moved, left a link at its old path and was opened again at its new one.
+    store.createProject(projDir);
+    const moved = join(tmp, "moved-repository");
+    renameSync(projDir, moved);
+    symlinkSync(moved, projDir, "junction");
+    store.createProject(moved);
+    const recorded = join(tmp, "Name-On-Record");
+    const onRecord = deriveRepositoryId(recorded);
+    store.updateWindowsRunChoice({
+      repositoryId: onRecord,
+      projectPath: moved,
+      folderIdentity: "f".repeat(64),
+      choice: "standalone",
+      expectedRevision: 0,
+    });
+    const native = vi.spyOn(realpathSync, "native").mockReturnValue(recorded);
+    try {
+      const result = await handleDeleteProject(
+        directRouteContext(`/api/projects?path=${encodeURIComponent(projDir)}`).ctx,
+        deps(),
+      );
+      expect(result).toMatchObject({ status: 204 });
+    } finally {
+      native.mockRestore();
+    }
+    expect(store.readWindowsRunChoice(onRecord)?.choice).toBe("standalone");
   });
 
   it.each(["broken", "repointed"] as const)(

@@ -3658,13 +3658,16 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Verbinde diesen Browser, um private Entwürfe zu speichern und geschützte Funktionen zu verwenden.",
   "browserApproval.launchNotice": "Keiko öffnet ein verbundenes Fenster in diesem Browser.",
   "browserApproval.restarted":
-    "Keiko wurde neu gestartet, deshalb muss dieser Browser erneut verbunden werden. Ein Klick auf „Browser verbinden“ genügt. Dein geöffneter Chat und sein Entwurf bleiben erhalten. Ein Browser, den du unter Einstellungen → Sicherheit → Browser-Freigaben gemerkt hast, verbindet sich von selbst wieder.",
+    "Keiko wurde neu gestartet, deshalb muss dieser Browser erneut verbunden werden. Ein Klick auf „Browser verbinden“ genügt; nach einem unterbrochenen Lauf kann es bis zu einer Minute dauern. Dein geöffneter Chat und sein Entwurf bleiben erhalten. Ein Browser, den du unter Einstellungen → Sicherheit → Browser-Freigaben gemerkt hast, verbindet sich von selbst wieder.",
   "browserApproval.restartedCompact":
     "Keiko wurde neu gestartet. Verbinde erneut; Chat und Entwurf bleiben erhalten.",
   "browserApproval.launchFailed":
     "Keiko konnte diesen Browser nicht verbinden. Versuche es erneut oder öffne Keiko über den Starter.",
   "browserApproval.launchOpenedElsewhere":
     "Keiko hat die Verbindung in einem neuen Browserfenster oder Tab geöffnet. Falls sie in einem anderen Browser oder Profil erschienen ist, mach dort weiter.",
+  "browserApproval.heldByRun":
+    "Solange ein Lauf mit Shell oder eine Projektprüfung ohne Sandbox arbeitet, verbindet Keiko keinen neuen Browser. Mach im bereits verbundenen Browser weiter oder versuch es nach dem Abschluss erneut; ein Lauf mit Shell zählt auch nach seinem Ende noch eine Weile. Ist kein Browser mehr verbunden oder lehnt Keiko dauerhaft ab, starte Keiko neu; deine Dateien bleiben. Nach einem Neustart kann es bis zu einer Minute dauern, bis sich ein neuer Browser verbindet. Vom Lauf gestartete Programme können weiterarbeiten: Prüfe den Task-Manager oder starte Windows neu.",
+  "browserApproval.heldByRunCompact": "Neue Browser können sich noch nicht verbinden.",
   "browserApproval.open": "Browser verbinden",
   "browserApproval.description":
     "Gib diesen Browser über einen Browser frei, der bereits mit dieser Keiko-Installation verbunden ist.",

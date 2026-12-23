@@ -25,8 +25,12 @@ interface BrowserConnection {
   readonly launchFailed: boolean;
   /** The opener answered "opened" but this browser was not connected: the system browser got it. */
   readonly launchOpened: boolean;
+  /** A run or check without a sandbox is going on, so Keiko connects no new browser for now. */
+  readonly held: boolean;
   readonly connect: () => Promise<void>;
 }
+
+type OpenerAnswer = Awaited<ReturnType<typeof openLauncherBrowser>>;
 
 /** Gives up when this browser is still not connected some time after the opener answered. */
 function useConnectionWait(waiting: boolean, giveUp: () => void): void {
@@ -46,13 +50,13 @@ function useConnectionWait(waiting: boolean, giveUp: () => void): void {
 function useBrowserConnection(): BrowserConnection {
   const [working, setWorking] = useState(false);
   const [launchFailed, setLaunchFailed] = useState(false);
-  const [answer, setAnswer] = useState<"opened" | "busy" | undefined>(undefined);
+  const [answer, setAnswer] = useState<OpenerAnswer | undefined>(undefined);
   const launchOpened = answer === "opened";
   const inventory = useBrowserApprovalInventory(working);
   // An opener may answer long after its connection came and went; only the last click may be answered.
   const lastAttempt = useRef(0);
   // The request that opens the browser has its own limit; this one starts once it was answered.
-  useConnectionWait(working && answer !== undefined, () => {
+  useConnectionWait(working && answer !== undefined && answer !== "held", () => {
     setWorking(false);
     // After `busy` nothing is known to have failed: the window belongs to an earlier request, so the
     // notice offers the button again.
@@ -64,6 +68,7 @@ function useBrowserConnection(): BrowserConnection {
     lastAttempt.current += 1;
     setWorking(false);
     setLaunchFailed(false);
+    setAnswer(undefined);
   }, [inventory.result?.state]);
   const connect = async (): Promise<void> => {
     const earlier = { failed: launchFailed, answer };
@@ -79,7 +84,8 @@ function useBrowserConnection(): BrowserConnection {
         const unchanged = answered === "busy" && earlier.failed;
         setAnswer(unchanged ? earlier.answer : answered);
         setLaunchFailed(unchanged);
-        if (unchanged) setWorking(false);
+        // `held`: nothing is on its way, so there is no connection to wait for.
+        if (unchanged || answered === "held") setWorking(false);
       }
       inventory.refresh();
     } catch (error) {
@@ -93,7 +99,8 @@ function useBrowserConnection(): BrowserConnection {
       });
     }
   };
-  return { inventory, working, launchFailed, launchOpened, connect };
+  const held = answer === "held";
+  return { inventory, working, launchFailed, launchOpened, held, connect };
 }
 
 function useSessionAvailabilityChange(state: string | undefined): void {
@@ -155,7 +162,7 @@ export function BrowserApprovalNotice({
   /** Shown until the first connection check answers; nothing by default. */
   readonly pending?: ReactNode;
 }): ReactNode {
-  const { inventory, working, launchFailed, launchOpened, connect } = useBrowserConnection();
+  const { inventory, working, launchFailed, launchOpened, held, connect } = useBrowserConnection();
   useSessionAvailabilityChange(inventory.result?.state);
   const restarted = useServerRestarted(inventory.result);
   const unavailable = inventory.result?.state === "unavailable";
@@ -172,6 +179,7 @@ export function BrowserApprovalNotice({
           working={working}
           launchFailed={launchFailed}
           launchOpened={launchOpened}
+          held={held}
           restarted={restarted}
           onRetry={inventory.refresh}
           onOpen={(event): void => {
@@ -190,6 +198,7 @@ interface BannerProps {
   readonly working: boolean;
   readonly launchFailed: boolean;
   readonly launchOpened: boolean;
+  readonly held: boolean;
   readonly restarted: boolean;
   readonly onRetry: () => void;
   readonly onOpen: MouseEventHandler<HTMLButtonElement>;
@@ -200,42 +209,60 @@ type NoticeMessageKey =
   | "browserApproval.restarted"
   | "browserApproval.failed"
   | "browserApproval.launchFailed"
-  | "browserApproval.launchOpenedElsewhere";
+  | "browserApproval.launchOpenedElsewhere"
+  | "browserApproval.heldByRun";
+
+/** The rare states the compact header spells out in one short line instead of hiding them. */
+type ShortNoticeKey = "browserApproval.restartedCompact" | "browserApproval.heldByRunCompact";
 
 function noticeMessageKey(state: {
   readonly failed: boolean;
   readonly launchFailed: boolean;
   readonly launchOpened: boolean;
+  readonly held: boolean;
   readonly restarted: boolean;
 }): NoticeMessageKey {
   // The opener said "opened": what happened is that the system's default browser got the connection.
   if (state.launchFailed && state.launchOpened) return "browserApproval.launchOpenedElsewhere";
   if (state.launchFailed) return "browserApproval.launchFailed";
   if (state.failed) return "browserApproval.failed";
+  if (state.held) return "browserApproval.heldByRun";
   return state.restarted ? "browserApproval.restarted" : "browserApproval.launchNotice";
 }
 
+function shortNoticeKey(messageKey: NoticeMessageKey): ShortNoticeKey | undefined {
+  if (messageKey === "browserApproval.restarted") return "browserApproval.restartedCompact";
+  if (messageKey === "browserApproval.heldByRun") return "browserApproval.heldByRunCompact";
+  return undefined;
+}
+
+function announcementRole(messageKey: NoticeMessageKey): "alert" | "status" | undefined {
+  if (messageKey === "browserApproval.launchFailed") return "alert";
+  if (messageKey === "browserApproval.launchOpenedElsewhere") return "alert";
+  return messageKey === "browserApproval.heldByRun" ? "status" : undefined;
+}
+
 /**
- * The compact header keeps its ordinary message visually hidden, but a restart is a rare state the
- * person has to be able to read: it shows one short line there, with the full text as the tooltip.
+ * The compact header keeps its ordinary message visually hidden, but a restart and a run that keeps
+ * browsers waiting are rare states the person has to be able to read: it shows one short line there,
+ * with the full text as the tooltip.
  */
 function NoticeMessage({
-  message,
+  messageKey,
   compact,
-  alert,
-  showRestart,
 }: {
-  readonly message: string;
+  readonly messageKey: NoticeMessageKey;
   readonly compact: boolean;
-  readonly alert: boolean;
-  readonly showRestart: boolean;
 }): ReactNode {
   const t = useTranslate();
-  const roleProps = alert ? { role: "alert" } : {};
-  if (compact && showRestart)
+  const message = t(messageKey);
+  const role = announcementRole(messageKey);
+  const roleProps = role === undefined ? {} : { role };
+  const short = shortNoticeKey(messageKey);
+  if (compact && short !== undefined)
     return (
       <span className={styles.cmpCompactMessage} {...roleProps}>
-        {t("browserApproval.restartedCompact")}
+        {t(short)}
       </span>
     );
   return (
@@ -251,12 +278,13 @@ function BrowserApprovalBanner({
   working,
   launchFailed,
   launchOpened,
+  held,
   restarted,
   onRetry,
   onOpen,
 }: BannerProps): ReactNode {
   const t = useTranslate();
-  const messageKey = noticeMessageKey({ failed, launchFailed, launchOpened, restarted });
+  const messageKey = noticeMessageKey({ failed, launchFailed, launchOpened, held, restarted });
   const message = t(messageKey);
   let buttonKey: "browserApproval.retry" | "browserApproval.open" | "browserApproval.working" =
     failed || launchFailed ? "browserApproval.retry" : "browserApproval.open";
@@ -266,12 +294,7 @@ function BrowserApprovalBanner({
       className={`${styles.cmpNotice} ${compact ? styles.cmpCompactNotice : ""}`}
       aria-label={t("browserApproval.title")}
     >
-      <NoticeMessage
-        message={message}
-        compact={compact}
-        alert={launchFailed}
-        showRestart={restarted && !failed && !launchFailed}
-      />
+      <NoticeMessage messageKey={messageKey} compact={compact} />
       <button type="button" disabled={working} title={message} onClick={failed ? onRetry : onOpen}>
         {t(buttonKey)}
       </button>

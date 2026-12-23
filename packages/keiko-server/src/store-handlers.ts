@@ -957,7 +957,7 @@ interface RemovedRepositoryScope {
   readonly workspaces: ReturnType<typeof workspacesOfRepository>;
   readonly activeWorkspaceBound: boolean;
   readonly ownsWorkspaceRepository: RemovedRepository["owns"];
-  readonly githubRepositoryIds: readonly string[];
+  readonly decisionRepositoryIds: readonly string[];
   readonly githubAccessGranted: boolean;
 }
 
@@ -968,20 +968,20 @@ function removedRepositoryScope(
   repository: RemovedRepository,
   reportFailure: RemovalCleanupReporter,
 ): RemovedRepositoryScope {
-  const githubRepositoryIds = repository.grantRepositoryIds;
+  const decisionRepositoryIds = repository.grantRepositoryIds;
   return {
     projectPath: repository.projectPath,
     workspaces: workspacesOfRepository(deps, repository, reportFailure),
     activeWorkspaceBound: activeWorkspaceBelongsTo(deps, repository, reportFailure),
     ownsWorkspaceRepository: repository.owns,
-    githubRepositoryIds,
-    githubAccessGranted: githubRepositoryIds.some(
+    decisionRepositoryIds,
+    githubAccessGranted: decisionRepositoryIds.some(
       (id) => deps.store.readGitHubIssueReaderAuthorization(id)?.authorized === true,
     ),
   };
 }
 
-// One write ends the registration, selections and GitHub reading together.
+// One write ends the registration, the selections, GitHub reading and the Windows run choice together.
 // The removed chats' answers still being generated end only once the rows are committed away, so a
 // write that fails leaves both the chats and their answers; their images go right after.
 function commitProjectRemoval(
@@ -1005,7 +1005,7 @@ function commitProjectRemoval(
       }
     },
     {
-      githubIssueReaderRepositoryIds: scope.githubRepositoryIds,
+      decisionRepositoryIds: scope.decisionRepositoryIds,
       ownsTaskWorkspaceRepositoryRoot: scope.ownsWorkspaceRepository,
     },
   );

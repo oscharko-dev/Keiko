@@ -22,6 +22,7 @@ import {
   parseSupervisedCodingApprovalClaim,
   type SupervisedCodingApprovalClaim,
 } from "./supervisedCodingApprovalStore.js";
+import type { OpenCodeNativeEditReview } from "./opencodeNativeEditReview.js";
 import { isMcpToolActionName } from "@oscharko-dev/keiko-contracts/runtime/mcp-servers";
 import type { GitHubReviewConfirmation } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 
@@ -71,6 +72,12 @@ export interface SidecarPermissionEvent {
 export interface SidecarNativeAction {
   readonly permission: string;
   readonly resources: readonly string[];
+  /**
+   * The change an edit ask would write, projected for the person, and the digest of the exact one
+   * (ADR-0137). Set by the server's own policy only; the digest keeps two asks apart whose shown
+   * text is equal because a credential was removed from both.
+   */
+  readonly edit?: OpenCodeNativeEditReview | undefined;
   /** A managed Jira write in plain facts, set by the server's own policy (#4359). */
   readonly jira?: CodingWorkbenchNativeJiraWriteReview | undefined;
   /** Server-owned review preview; the sidecar event parser never accepts it from the model. */

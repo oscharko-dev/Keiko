@@ -1641,6 +1641,8 @@ export interface CodingWorkbenchRuntimeSnapshot {
   readonly rollbackIncomplete?: true | undefined;
   /** Present only for the Windows process-tree fallback. */
   readonly windowsProcessTracking?: true | undefined;
+  /** The guard is missing because the person chose that for the project, not because it can't start. */
+  readonly windowsSandboxDeclined?: true | undefined;
   /** Set when the run asked to continue its task's session and started a fresh one instead. */
   readonly freshSessionReason?: CodingWorkbenchFreshSessionReason | undefined;
   /** The native runtime acknowledged a prompt carrying an excerpt of the earlier conversation. */
@@ -2422,6 +2424,7 @@ const CODING_WORKBENCH_RUNTIME_SNAPSHOT_KEYS = [
   "processGuardUnavailable",
   "rollbackIncomplete",
   "windowsProcessTracking",
+  "windowsSandboxDeclined",
   "freshSessionReason",
   "freshSessionHistoryDispatched",
   "runId",
@@ -2460,11 +2463,12 @@ function validateGuardStatus(value: Record<string, unknown>, errors: string[]): 
     (value.processGuardUnavailable !== true || value.runId === undefined || value.state === "idle")
   )
     errors.push("processGuardUnavailable must be true and bound to a run");
-  if (
-    value.windowsProcessTracking !== undefined &&
-    (value.windowsProcessTracking !== true || value.processGuardUnavailable !== true)
-  )
-    errors.push("windowsProcessTracking requires the run's missing guard marker");
+  for (const marker of ["windowsProcessTracking", "windowsSandboxDeclined"])
+    if (
+      value[marker] !== undefined &&
+      (value[marker] !== true || value.processGuardUnavailable !== true)
+    )
+      errors.push(`${marker} requires the run's missing guard marker`);
 }
 
 /** The snapshot's closed reason fields: each absent or one of its own vocabulary. */

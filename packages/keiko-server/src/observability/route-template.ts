@@ -93,7 +93,7 @@ export const API_ROUTE_LITERAL_SEGMENTS: ReadonlySet<string> = new Set(
     "stage staging state status stop stream streams structured summary switch sync-jobs takeover " +
     "task-workspaces telemetry terminal test-generation text token tombstones tool tool-detail " +
     "traceability transcribe tree trust turn unpin unstage update validate variables verification verify " +
-    "verify-restart voice watches workflows workspace workspace-search workspace-symbols " +
+    "verify-restart voice watches windows-run-choice workflows workspace workspace-search workspace-symbols " +
     "workspace-watch workspaces write"
   ).split(" "),
 );

@@ -628,6 +628,60 @@ on disk and is counted in `project.removal`, as a single chat deletion counts it
 The browser only revokes its previews and empties its staging area for the
 removed repository's chats; it never sends a delete request for them.
 
+**No new pairing while a Windows run or check works without a sandbox (amended 2026-12-23).** The
+reasoning of the Windows bullet above rests on confinement. Two things on Windows have none while
+they execute what the project or the model wrote, and the first can outlive a restart of Keiko:
+
+- a run that the person started like OpenCode alone, with its shell (ADR-0163): from its launch
+  until it is released, the undo window after it ended included, because Keiko cannot prove that
+  nothing its shell started is still alive;
+- a project check that runs on the host because the supervisor is refused (ADR-0043 D21): from the
+  moment the host is chosen until the check ended. A run without a shell starts no other such
+  program and pairs as usual between its checks, as it does when the supervisor works.
+
+While either goes on, and while Keiko looks after an interrupted run (below), the server pairs no
+new browser. One hold (`coding-app-session/pairingHold.ts`) is told by the runtime, the verification
+runner and the startup check, and asked by the app-session channel:
+
+- The channel refuses every pairing proof, whoever minted it (Connect browser, `keiko start`,
+  `dev:start`), and records the refusal as `unconfined-run` in the denial summary. A proof minted
+  before the last such hold was released is never redeemed afterwards.
+- The Connect browser route mints nothing and opens nothing; it answers `held`, and the page says
+  so and names the next step: go on in the browser that is connected already, connect after the run
+  has closed, or restart Keiko and wait up to a minute.
+- Browsers that are paired keep their sessions, and approving another browser from a paired one
+  stays available: neither puts a proof on a command line.
+
+A proof that `keiko start` still hands to a browser in that time is refused at redemption; Connect
+browser hands out a new one once the hold is over.
+
+The hold lives in the server process, so a restart ends the hold of the run itself. A restart does
+not prove that the programs of an interrupted run without a sandbox have ended. Pairing therefore
+stays held after a restart while Keiko looks for them (ADR-0043, "After an interrupted plain run"),
+for at most 60 seconds (`RUN_END_WAIT_MS`), the bound that already limits how long an ended run keeps
+its folder:
+
+- It starts while the server is composed, before the first request can be answered, for every run
+  that startup checks. Several runs are checked one after the other, but the 60 seconds count for
+  all of them from that start.
+- It ends for a run when its check has answered, whatever the answer is, when the check fails, when
+  the 60 seconds have passed, or when the server stops. A check that is still going on then
+  continues, and its result reaches the note at the run as before.
+- `coding-app-session.pairing-hold.released` records each release with its cause: `proven-ended`,
+  `not-proven`, `bound-passed` or `shutdown`.
+- Without a run to check, nothing is held.
+
+The limit is a decision for the person: a restart ends every launcher-paired session, so a hold that
+waited for a proof Windows may never give would leave them without any browser. After the release
+Keiko pairs again although the end of such a run may be unproven; the note at the run says so.
+
+One exception to the inactivity limit follows from it, wherever this record says that a session ends
+when that limit is reached: a session that was still valid when the hold began does not lapse by
+inactivity while the hold lasts, because its person could not get another one. Revocation, the end of
+an approval, a restart and the absolute lifetime end it as before. After a restart the exception
+lasts as long as the hold, 60 seconds at most. Where the end of a run stays
+unproven while Keiko goes on running, its hold lasts and keeps such idle sessions alive until a restart or the absolute limit.
+
 ## W1.5 finalization (Issue #2478)
 
 W1.5 enforced this authority inside the content-bearing handlers and finalized the D2 and D4
@@ -731,7 +785,8 @@ policy, which left Keiko impossible to open, so macOS and Windows write no page:
   browser refuses `file:` pages cannot be opened by Keiko itself; the second attempt also follows the
   account's default application for HTML files, which may not be a browser. The repository's own `dev:start` and review
   harness go through `deliverBrowserHandoff` as well.
-- **Windows:** the fixed PowerShell opener reads the loopback URL from its standard input. The page
+- **Windows:** the fixed PowerShell opener reads the loopback URL from its standard input. Work
+  without a sandbox is the exception to what follows; see **No new pairing** below. The page
   added no protection there: a Windows Coding run is confined in an AppContainer without a network
   capability (ADR-0043 D21), which cannot open another process of the user to read its command line
   and cannot reach the human port (`scripts/testing/test-windows-relay-confinement.mjs` proves both

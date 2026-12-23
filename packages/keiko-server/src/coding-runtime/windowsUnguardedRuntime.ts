@@ -5,11 +5,12 @@ import {
   type WindowsProbeTrigger,
 } from "./windowsProgramProbe.js";
 import type { RuntimeCleanupContext } from "./codingRuntimeReapEvidence.js";
-import type { HelperUnavailable } from "./windowsHelperAvailability.js";
+import type { WindowsSupervisorAbsence } from "./windowsHelperAvailability.js";
 import { HelperNotCreated, requireCreatedChild } from "./nativeChildCreation.js";
 // #4931 (ADR-0043 D21): corporate application control (AppLocker, WDAC, third-party allowlisting)
 // blocks the unsigned per-run copy of `keiko-runtime-supervisor.exe`. Keiko must still work there,
-// so a Windows Coding run whose supervisor cannot start runs its runtime as a plain child process.
+// so a Windows Coding run whose supervisor cannot start runs its runtime as a plain child process,
+// and so does a run of a project for which the person chose the conditions of OpenCode alone (#3897).
 // That tree has no AppContainer and no Job Object: it is guarded only by Keiko's own controls (the
 // egress environment, the workspace write guard, approvals before commands) and ended with the
 // operating system's own tools: `taskkill /T /F` on a freshly identified root, then a sweep of
@@ -116,14 +117,14 @@ export function recordProcessGuardUnavailable(
   runId: string,
   reason:
     | Exclude<HelperLaunchProbeOutcome, "started">
-    | HelperUnavailable
+    | WindowsSupervisorAbsence
     | "stopped-before-start"
     | "probe-timeout",
 ): void {
   sink.write(
     activityLogEvent(
       RUNTIME_PROCESS_GUARD_UNAVAILABLE_OPERATION,
-      { level: "warn", correlationId: runId },
+      { level: reason === "chosen-standalone" ? "info" : "warn", correlationId: runId },
       { reason },
     ),
   );

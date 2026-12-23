@@ -295,6 +295,7 @@ function snapshotDetail(snapshot: CodingRuntimeSnapshot): Partial<PublicSnapshot
     ...(snapshot.rollbackIncomplete === true ? { rollbackIncomplete: true } : {}),
     ...(snapshot.processGuardUnavailable === true ? { processGuardUnavailable: true } : {}),
     ...(snapshot.windowsProcessTracking === true ? { windowsProcessTracking: true } : {}),
+    ...(snapshot.windowsSandboxDeclined === true ? { windowsSandboxDeclined: true } : {}),
     ...endNote(snapshot),
     ...(snapshot.issueBinding === undefined ? {} : { issueBinding: snapshot.issueBinding }),
     ...(snapshot.draftDelivery === undefined ? {} : { draftDelivery: snapshot.draftDelivery }),

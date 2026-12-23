@@ -1415,6 +1415,22 @@ describe("production runtime manager", () => {
     };
   }
 
+  it("passes the end of an ask on to the manager that keeps its change", async () => {
+    const releaseApprovalReview = vi.fn();
+    const other = vi.fn();
+    const runs = new Map([
+      ["run-1", managedRecord("run-1", fakeManager({ releaseApprovalReview }))],
+      ["run-2", managedRecord("run-2", fakeManager({ releaseApprovalReview: other }))],
+    ]);
+    const manager = createProductionRuntimeManager(runs, fakeAuthority());
+    await manager.start(launch("run-1"));
+    await manager.start(launch("run-2"));
+    manager.releaseApprovalReview("run-1", "permission-1");
+    manager.releaseApprovalReview("run-ended", "permission-1");
+    expect(releaseApprovalReview.mock.calls).toEqual([["run-1", "permission-1"]]);
+    expect(other).not.toHaveBeenCalled();
+  });
+
   it("marks the run authority ready and running after a successful launch", async () => {
     const inner = fakeManager();
     const authority = fakeAuthority();
