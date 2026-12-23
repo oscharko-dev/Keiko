@@ -468,7 +468,7 @@ describe("classifyInstallFolder", () => {
     },
   );
 
-  it("calls a Keiko package without a sign of how it was installed of unknown install type", () => {
+  it("gives a Keiko package without a sign of how it was installed an unknown install type", () => {
     // An interrupted install or uninstall leaves the package without its commands, and the folder
     // holds no project package.json: a project's next step would install into the global npm folder.
     const root = makeRoot();
@@ -488,15 +488,42 @@ describe("classifyInstallFolder", () => {
         status: "ambiguous",
         reason: "layout-unrecognized",
       });
-      expect(result.recommendation).toContain("npm's `--prefix` set to its npm folder");
+      expect(result.recommendation).toContain(
+        "npm's `--prefix` set to its npm folder (its location without `node_modules/@oscharko-dev/keiko`",
+      );
     }
-    // The package's own finding wins over the unknown install type.
-    writeFileSync(join(packageRoot, "package.json"), "{ broken", "utf8");
-    expect(classifyInstallFolder(packageRoot, context(root))).toMatchObject({
-      layout: "unknown-package",
-      status: "repair-required",
-      reason: "package-json-damaged",
-    });
+    // The package's own finding wins over the unknown install type, and so does its next step
+    // where reinstalling would not help.
+    const findings = [
+      [
+        "{ broken",
+        "repair-required",
+        "package-json-damaged",
+        "Reinstall it the way it was installed",
+      ],
+      [
+        JSON.stringify({
+          name: "@oscharko-dev/keiko",
+          version: "1.6.0",
+          engines: { node: ">=99" },
+        }),
+        "unsupported",
+        "node-engine-mismatch",
+        "Update Node.js",
+      ],
+      [
+        JSON.stringify({ name: "other-program", version: "1.6.0" }),
+        "unsupported",
+        "package-name-mismatch",
+        "a different program",
+      ],
+    ] as const;
+    for (const [manifest, status, reason, step] of findings) {
+      writeFileSync(join(packageRoot, "package.json"), manifest, "utf8");
+      const result = classifyInstallFolder(packageRoot, context(root));
+      expect(result).toMatchObject({ layout: "unknown-package", status, reason });
+      expect(result.recommendation).toContain(step);
+    }
   });
 
   it("calls any other folder layout-unrecognized", () => {

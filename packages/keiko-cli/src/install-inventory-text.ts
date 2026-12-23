@@ -81,8 +81,10 @@ const RECOMMENDATIONS: Readonly<Record<InstallInventoryReason, string | undefine
 // Stale installs get a concrete command where Keiko knows how the install was made. A global npm
 // install is removed or updated with the npm prefix it lives in: plain `npm -g` acts on the active
 // prefix, which is usually the newer install that hides this one.
-const GLOBAL_UPDATE =
-  "Update it, or remove it if you no longer use it, with npm's `--prefix` set to the npm folder of this install (its location without `node_modules/@oscharko-dev/keiko`, and on macOS and Linux also without `lib`), for example `npm uninstall -g --prefix <folder> @oscharko-dev/keiko`.";
+// Doctor shows a global install's package root; npm's `--prefix` wants the npm folder above it.
+const PREFIX_FOLDER =
+  "(its location without `node_modules/@oscharko-dev/keiko`, and on macOS and Linux also without `lib`)";
+const GLOBAL_UPDATE = `Update it, or remove it if you no longer use it, with npm's \`--prefix\` set to the npm folder of this install ${PREFIX_FOLDER}, for example \`npm uninstall -g --prefix <folder> @oscharko-dev/keiko\`.`;
 const STALE_RECOMMENDATIONS: Partial<Record<InstallInventoryKind, string>> = {
   "running-entry": "Start the newest install instead, or update this one.",
   "project-package": "Update it in this project: `npm install @oscharko-dev/keiko@latest`.",
@@ -92,8 +94,7 @@ const STALE_RECOMMENDATIONS: Partial<Record<InstallInventoryKind, string>> = {
 
 // A damaged or half-installed npm install is reinstalled where it lives, for the same reason: plain
 // `npm -g` would install into the active prefix, and the damaged copy would keep starting.
-const GLOBAL_REINSTALL =
-  "Reinstall it with npm's `--prefix` set to the npm folder of this install (its location without `node_modules/@oscharko-dev/keiko`, and on macOS and Linux also without `lib`), for example `npm install -g --prefix <folder> @oscharko-dev/keiko`.";
+const GLOBAL_REINSTALL = `Reinstall it with npm's \`--prefix\` set to the npm folder of this install ${PREFIX_FOLDER}, for example \`npm install -g --prefix <folder> @oscharko-dev/keiko\`.`;
 const REINSTALL_RECOMMENDATIONS: Partial<Record<InstallInventoryKind, string>> = {
   "project-package": "Reinstall it in this project: `npm install @oscharko-dev/keiko`.",
   "path-shim": GLOBAL_REINSTALL,
@@ -201,8 +202,7 @@ export function installFolderLabel(layout: InstallFolderLayout): string {
   return FOLDER_LABELS[layout];
 }
 
-const UNKNOWN_PACKAGE_RECOMMENDATION =
-  "Keiko cannot tell whether a project or a global npm install put Keiko here. Reinstall it the way it was installed: in its project, or with npm's `--prefix` set to its npm folder for a global install.";
+const UNKNOWN_PACKAGE_RECOMMENDATION = `Keiko cannot tell whether a project or a global npm install put Keiko here. Reinstall it the way it was installed: in its project, or with npm's \`--prefix\` set to its npm folder ${PREFIX_FOLDER} for a global install.`;
 
 const FOLDER_INSTALLED_AS: Partial<Record<InstallFolderLayout, InstalledAs>> = {
   project: "project-bin",
@@ -216,7 +216,13 @@ export function installFolderRecommendation(
   reason: InstallInventoryReason,
 ): string | undefined {
   if (layout === "unrecognized") return "Choose the folder that holds the Keiko install.";
-  if (layout === "unknown-package") return UNKNOWN_PACKAGE_RECOMMENDATION;
+  // Reinstalling helps a package of unknown install type only when it is unrecognized or damaged.
+  if (
+    layout === "unknown-package" &&
+    (reason === "layout-unrecognized" || needsReinstall(reason))
+  ) {
+    return UNKNOWN_PACKAGE_RECOMMENDATION;
+  }
   if (layout === "global-package") {
     if (reason === "older-than-newest") return GLOBAL_UPDATE;
     if (needsReinstall(reason)) return GLOBAL_REINSTALL;

@@ -99,7 +99,7 @@ function installedPackageLayout(
 }
 
 // Keiko's package without a sign of how it was installed, for example in a global npm folder whose
-// commands are gone. Its own finding wins; otherwise the layout is unrecognized.
+// commands are gone. Its own finding wins; otherwise the reason is `layout-unrecognized`.
 function unknownPackage(root: string, context: InstallInventoryScope): ClassifiedFolder {
   const candidate = packageCandidate({ kind: "project-package", root, context });
   return classified("unknown-package", {
@@ -176,7 +176,6 @@ function globalPrefixFolder(
   context: InstallInventoryScope,
 ): ClassifiedFolder | undefined {
   if (context.platform === "win32") return undefined;
-  if (!isPosixGlobalPrefix(folder, context.platform, context.readFailureLog)) return undefined;
   const root = pathApiFor(context.platform).join(
     folder,
     "lib",
@@ -185,6 +184,13 @@ function globalPrefixFolder(
     "keiko",
   );
   if (!existsSync(root)) return undefined;
+  // Without its command in `bin`, for example after an interrupted uninstall, it is no sure prefix,
+  // unless `lib` is a project of its own, whose package says nothing about the folder above it.
+  if (!isPosixGlobalPrefix(folder, context.platform, context.readFailureLog)) {
+    const lib = pathApiFor(context.platform).join(folder, "lib");
+    if (hasProjectManifest(lib, context.platform, context.readFailureLog)) return undefined;
+    return unknownPackage(root, context);
+  }
   return classified("global-package", packageCandidate({ kind: "project-package", root, context }));
 }
 
