@@ -28,6 +28,7 @@ import {
   pathApiFor,
   realPathOrSelf,
 } from "./install-inventory-package.js";
+import { hasProjectManifest } from "./install-inventory-path.js";
 import { localPackageRoot } from "./install-layout.js";
 import {
   hashContent,
@@ -84,6 +85,8 @@ export function collectRunningCandidate(context: InstallInventoryScope): Install
 function projectPackageCandidate(context: InstallInventoryScope): InstallCandidate | undefined {
   const root = localPackageRoot(context.cwd);
   if (!existsSync(root)) return undefined;
+  // A global npm folder as the working folder is no project; the PATH scan reports its install.
+  if (!hasProjectManifest(context.cwd, context.platform, context.readFailureLog)) return undefined;
   return packageCandidate({ kind: "project-package", root, context });
 }
 

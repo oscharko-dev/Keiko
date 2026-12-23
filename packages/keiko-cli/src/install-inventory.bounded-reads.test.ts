@@ -99,6 +99,7 @@ describe("install inventory reads only the named places", () => {
   it("touches nothing outside the running entry, the project, PATH and the state folder", () => {
     const home = makeRoot();
     const cwd = join(home, "work", "app");
+    writeFile(join(cwd, "package.json"), JSON.stringify({ name: "some-project" }));
     writePackage(join(cwd, "node_modules", "@oscharko-dev", "keiko"), "1.8.0");
     // Decoys a scan would find: another project, an npm cache, a second checkout in the home.
     writePackage(join(home, "work", "other", "node_modules", "@oscharko-dev", "keiko"), "1.9.0");

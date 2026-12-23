@@ -227,6 +227,18 @@ function recordingProbe(
   };
 }
 
+/**
+ * Whether `folder` is a project: a project install writes its `package.json` beside `node_modules`, a
+ * global npm folder has none. Without it, a project's next step would install into that folder.
+ */
+export function hasProjectManifest(
+  folder: string,
+  platform: NodeJS.Platform,
+  readFailureLog: InstallReadFailureLog,
+): boolean {
+  return regularFileProbe(readFailureLog)(pathApiFor(platform).join(folder, "package.json"));
+}
+
 /** Whether `folder` holds a `keiko` the shell would start; all its shims together are one install. */
 export function hasShim(
   folder: string,

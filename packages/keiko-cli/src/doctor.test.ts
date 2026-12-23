@@ -46,6 +46,12 @@ function writeInstalledPackage(root: string): string {
   return packageRoot;
 }
 
+// A project install (`npm install @oscharko-dev/keiko`) also writes the project's package.json.
+function writeProjectInstall(root: string): string {
+  writeFileSync(join(root, "package.json"), JSON.stringify({ name: "some-project" }), "utf8");
+  return writeInstalledPackage(root);
+}
+
 afterEach(() => {
   for (const root of tempRoots.splice(0)) {
     rmSync(root, { recursive: true, force: true });
@@ -171,7 +177,7 @@ describe("doctor", () => {
 
   it("lists the installs it found, with the home folder shortened", async () => {
     const root = makeRoot();
-    writeInstalledPackage(root);
+    writeProjectInstall(root);
     const c = makeCapturedIo();
     const code = await runDoctorCli(
       [],
@@ -301,7 +307,7 @@ describe("doctor", () => {
 
     it("writes one counts-only line through the log helper when the state folder exists", async () => {
       const root = stateRoot();
-      writeInstalledPackage(root);
+      writeProjectInstall(root);
       const lines: unknown[] = [];
       const c = makeCapturedIo();
       await runDoctorCli(

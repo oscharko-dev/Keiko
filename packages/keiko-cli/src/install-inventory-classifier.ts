@@ -4,7 +4,8 @@
 // package root (in a project or under a global npm prefix), a project that has Keiko installed, a
 // folder with Keiko commands (a Windows npm global prefix, a POSIX `<prefix>/bin` or
 // `node_modules/.bin`), a POSIX npm global prefix, or a portable install root or its app folder.
-// Anything else is `unrecognized`. The result has the inventory's entry shape plus the folder
+// Keiko's package with no sign of how it was installed is `unknown-package`; anything else is
+// `unrecognized`. The result has the inventory's entry shape plus the folder
 // layout, whose label and next step replace the inventory's words for where an install was found.
 // A path given here is a location to look at, never update or repair authority: the later tasks
 // attest it themselves.
@@ -33,6 +34,7 @@ import {
 } from "./install-inventory-package.js";
 import {
   fileOrLinkProbe,
+  hasProjectManifest,
   hasShim,
   isNodeModulesBin,
   packageRootForShimFolder,
@@ -78,9 +80,8 @@ function isPosixGlobalPrefix(
 }
 
 // npm puts a global package in `<prefix>/lib/node_modules` on POSIX and in `<prefix>\node_modules`
-// beside the shims on Windows, and a project's in `node_modules` beside the `package.json` that a
-// project install writes. Without either sign the layout is unknown, for example a global npm folder
-// whose commands are gone: a project's next step there would install into the global npm folder.
+// beside the shims on Windows, and a project's in `node_modules` beside the project's `package.json`.
+// Without either sign the install type is unknown.
 function installedPackageLayout(
   folder: string,
   platform: NodeJS.Platform,
@@ -97,12 +98,14 @@ function installedPackageLayout(
   return hasProjectManifest(modulesParent, platform, readFailureLog) ? "project" : undefined;
 }
 
-function hasProjectManifest(
-  folder: string,
-  platform: NodeJS.Platform,
-  readFailureLog: InstallReadFailureLog,
-): boolean {
-  return regularFileProbe(readFailureLog)(pathApiFor(platform).join(folder, "package.json"));
+// Keiko's package without a sign of how it was installed, for example in a global npm folder whose
+// commands are gone. Its own finding wins; otherwise the layout is unrecognized.
+function unknownPackage(root: string, context: InstallInventoryScope): ClassifiedFolder {
+  const candidate = packageCandidate({ kind: "project-package", root, context });
+  return classified("unknown-package", {
+    ...candidate,
+    finding: candidate.finding ?? "layout-unrecognized",
+  });
 }
 
 function classified(layout: InstallFolderLayout, candidate: InstallCandidate): ClassifiedFolder {
@@ -191,14 +194,16 @@ function projectFolder(
 ): ClassifiedFolder | undefined {
   const root = pathApiFor(context.platform).join(folder, "node_modules", "@oscharko-dev", "keiko");
   if (!existsSync(root)) return undefined;
-  if (!hasProjectManifest(folder, context.platform, context.readFailureLog)) return undefined;
+  if (!hasProjectManifest(folder, context.platform, context.readFailureLog)) {
+    return unknownPackage(root, context);
+  }
   return classified("project", packageCandidate({ kind: "project-package", root, context }));
 }
 
 function classifyFolder(folder: string, context: InstallInventoryScope): ClassifiedFolder {
   if (isInstalledPackageRoot(folder, context.platform)) {
     const layout = installedPackageLayout(folder, context.platform, context.readFailureLog);
-    if (layout === undefined) return unrecognized(folder, context);
+    if (layout === undefined) return unknownPackage(folder, context);
     return {
       layout,
       candidate: packageCandidate({ kind: "project-package", root: folder, context }),

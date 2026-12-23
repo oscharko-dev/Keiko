@@ -83,7 +83,10 @@ function writePackage(root: string, fixture: PackageFixture = {}): string {
   return root;
 }
 
+// A project install: npm writes the project's package.json beside its node_modules.
 function projectPackageRoot(cwd: string): string {
+  mkdirSync(cwd, { recursive: true });
+  writeFileSync(join(cwd, "package.json"), JSON.stringify({ name: "some-project" }), "utf8");
   return join(cwd, "node_modules", "@oscharko-dev", "keiko");
 }
 
@@ -459,6 +462,14 @@ describe("project and running entry", () => {
     expect(collect(context(cwd)).entries[0]).toMatchObject({ status: "current" });
   });
 
+  it("does not take a working folder without a project package.json for a project", () => {
+    // A global npm folder as the working folder: a project's next step would install into it.
+    const cwd = makeRoot();
+    writePackage(join(cwd, "node_modules", "@oscharko-dev", "keiko"), { version: "1.6.0" });
+    const kinds = collect(context(cwd)).entries.map((entry) => entry.kind);
+    expect(kinds).not.toContain("project-package");
+  });
+
   it("reports a project package folder without package.json as incomplete", () => {
     const cwd = makeRoot();
     mkdirSync(projectPackageRoot(cwd), { recursive: true });
@@ -528,7 +539,7 @@ describe("portable registration", () => {
   it("tells a stale registered portable install to take the newest portable package", () => {
     const cwd = makeRoot();
     attestation.root = join(cwd, "Keiko");
-    writePackage(join(cwd, "node_modules", "@oscharko-dev", "keiko"), { version: "1.7.2" });
+    writePackage(projectPackageRoot(cwd), { version: "1.7.2" });
     writeRegistration(stateDirOf(cwd), managedRecord(hostTarget, "1.6.0"));
     const stale = collect(context(cwd)).entries.find(
       (entry) => entry.kind === "portable-registration",

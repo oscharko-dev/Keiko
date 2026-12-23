@@ -182,6 +182,7 @@ export const INSTALL_FOLDER_LAYOUTS = [
   "global-package",
   "shim-folder",
   "portable",
+  "unknown-package",
   "unrecognized",
 ] as const;
 export type InstallFolderLayout = (typeof INSTALL_FOLDER_LAYOUTS)[number];
@@ -192,12 +193,16 @@ const FOLDER_LABELS: Readonly<Record<InstallFolderLayout, string>> = {
   "global-package": "Global npm install of Keiko",
   "shim-folder": "Folder with keiko commands",
   portable: "Portable Keiko",
+  "unknown-package": "Keiko package, install type unknown",
   unrecognized: "No Keiko install recognized in this folder",
 };
 
 export function installFolderLabel(layout: InstallFolderLayout): string {
   return FOLDER_LABELS[layout];
 }
+
+const UNKNOWN_PACKAGE_RECOMMENDATION =
+  "Keiko cannot tell whether a project or a global npm install put Keiko here. Reinstall it the way it was installed: in its project, or with npm's `--prefix` set to its npm folder for a global install.";
 
 const FOLDER_INSTALLED_AS: Partial<Record<InstallFolderLayout, InstalledAs>> = {
   project: "project-bin",
@@ -211,6 +216,7 @@ export function installFolderRecommendation(
   reason: InstallInventoryReason,
 ): string | undefined {
   if (layout === "unrecognized") return "Choose the folder that holds the Keiko install.";
+  if (layout === "unknown-package") return UNKNOWN_PACKAGE_RECOMMENDATION;
   if (layout === "global-package") {
     if (reason === "older-than-newest") return GLOBAL_UPDATE;
     if (needsReinstall(reason)) return GLOBAL_REINSTALL;

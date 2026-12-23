@@ -468,7 +468,7 @@ describe("classifyInstallFolder", () => {
     },
   );
 
-  it("does not call a global npm folder whose commands are gone a project", () => {
+  it("calls a Keiko package without a sign of how it was installed of unknown install type", () => {
     // An interrupted install or uninstall leaves the package without its commands, and the folder
     // holds no project package.json: a project's next step would install into the global npm folder.
     const root = makeRoot();
@@ -480,11 +480,23 @@ describe("classifyInstallFolder", () => {
       "1.6.0",
     );
     for (const folder of [packageRoot, prefix]) {
-      expect(classifyInstallFolder(folder, context(root))).toMatchObject({
-        layout: "unrecognized",
+      const result = classifyInstallFolder(folder, context(root));
+      expect(result).toMatchObject({
+        layout: "unknown-package",
+        label: "Keiko package, install type unknown",
+        version: "1.6.0",
+        status: "ambiguous",
         reason: "layout-unrecognized",
       });
+      expect(result.recommendation).toContain("npm's `--prefix` set to its npm folder");
     }
+    // The package's own finding wins over the unknown install type.
+    writeFileSync(join(packageRoot, "package.json"), "{ broken", "utf8");
+    expect(classifyInstallFolder(packageRoot, context(root))).toMatchObject({
+      layout: "unknown-package",
+      status: "repair-required",
+      reason: "package-json-damaged",
+    });
   });
 
   it("calls any other folder layout-unrecognized", () => {
