@@ -1,7 +1,10 @@
 "use client";
 
 import { useId, useLayoutEffect, useRef, type ReactNode, type RefObject } from "react";
-import type { CodingHistoryRunNote } from "@oscharko-dev/keiko-contracts/bff-wire";
+import type {
+  CodingHistoryRunNote,
+  CodingHistoryTask,
+} from "@oscharko-dev/keiko-contracts/bff-wire";
 import type { CodingWorkbenchMode } from "@oscharko-dev/keiko-contracts";
 import type { CodingWorkbenchRuntimeSnapshot } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 import { isActivityLogCorrelationId } from "@oscharko-dev/keiko-contracts/runtime/observability";
@@ -144,18 +147,16 @@ function EarlierRunNote({
  * window shows carries its own note with the ways on.
  */
 export function CodingEarlierRunNotes({
-  taskId,
-  notes,
+  task,
   shownRunId,
 }: {
-  readonly taskId: string;
-  readonly notes: readonly CodingHistoryRunNote[] | undefined;
+  readonly task: Pick<CodingHistoryTask, "id" | "runNotes"> | undefined;
   readonly shownRunId?: string | undefined;
 }): ReactNode {
-  return notes
+  return task?.runNotes
     ?.filter((note) => note.runId !== shownRunId)
     .toReversed()
-    .map((note) => <EarlierRunNote key={note.runId} note={note} taskId={taskId} />);
+    .map((note) => <EarlierRunNote key={note.runId} note={note} taskId={task.id} />);
 }
 
 function shownRunNote(
@@ -174,7 +175,7 @@ function shownRunNote(
   };
 }
 
-export interface ShownRunNoteProps {
+interface ShownRunContext {
   readonly state: CodingWorkbenchRuntimeState;
   readonly actions: Pick<RuntimeMutationActions, "retry" | "cancelStart">;
   readonly lastAction: LastRunAction;
@@ -195,18 +196,22 @@ export interface ShownRunNoteProps {
  * The note of the run the window shows (design-system/coding-workbench-frame.html#calm). It holds
  * nothing back: the next message starts a new run whether or not the person reads or closes it.
  */
-export function CodingShownRunNote(props: ShownRunNoteProps): ReactNode {
-  const snapshot = props.state.run.value;
+export function CodingShownRunNote({ run }: { readonly run: ShownRunContext }): ReactNode {
+  const snapshot = run.state.run.value;
   const note = shownRunNote(snapshot);
   const { closed, close } = useCodingRunNoteClose(note?.runId, snapshot?.conversationId);
   if (note === undefined || snapshot === null || closed) return null;
-  return <ShownNoteCard {...props} note={note} snapshot={snapshot} onClose={close} />;
+  return <ShownNoteCard run={{ ...run, snapshot }} note={note} onClose={close} />;
 }
 
-function ShownNoteCard(
-  props: RetryProps & { readonly note: CodingHistoryRunNote; readonly onClose: () => void },
-): ReactNode {
-  const { state, actions, note, snapshot } = props;
+interface ShownNoteCardProps {
+  readonly run: EndedRun;
+  readonly note: CodingHistoryRunNote;
+  readonly onClose: () => void;
+}
+
+function ShownNoteCard({ run, note, onClose }: ShownNoteCardProps): ReactNode {
+  const { state, actions, snapshot, onNewWorktree } = run;
   const t = useCodingWorkbenchTranslate();
   const busy = state.mutation.status === "pending";
   const retry = useRetryControls(retryIsPending(state), actions.cancelStart);
@@ -214,31 +219,31 @@ function ShownNoteCard(
   return (
     <NoteCard
       note={note}
-      lastAction={props.lastAction}
-      onClose={props.onClose}
+      lastAction={run.lastAction}
+      onClose={onClose}
       lastButton={retryOffered ? <CancelRetry cancel={retry.cancel} /> : null}
       actions={
         <>
-          {retryOffered ? <RetryButton {...props} button={retry.button} /> : null}
-          {note.processEnd !== undefined && props.onNewWorktree !== undefined ? (
-            <Button size="sm" disabled={busy} onClick={props.onNewWorktree}>
+          {retryOffered ? <RetryButton run={run} button={retry.button} /> : null}
+          {note.processEnd !== undefined && onNewWorktree !== undefined ? (
+            <Button size="sm" disabled={busy} onClick={onNewWorktree}>
               {t("codingWorkbench.repository.worktreeLostNew")}
             </Button>
           ) : null}
           {note.interrupted === true ? (
-            <Button size="sm" disabled={busy || props.newTaskPending} onClick={props.onNewTask}>
+            <Button size="sm" disabled={busy || run.newTaskPending} onClick={run.onNewTask}>
               {t("codingWorkbench.recovery.newTask")}
             </Button>
           ) : null}
         </>
       }
     >
-      {note.interrupted === true ? <RetryWords {...props} /> : null}
+      {note.interrupted === true ? <RetryWords run={run} /> : null}
     </NoteCard>
   );
 }
 
-type RetryProps = ShownRunNoteProps & { readonly snapshot: CodingWorkbenchRuntimeSnapshot };
+type EndedRun = ShownRunContext & { readonly snapshot: CodingWorkbenchRuntimeSnapshot };
 
 function retryAccessId(snapshot: CodingWorkbenchRuntimeSnapshot): string {
   return `coding-run-retry-${snapshot.runId ?? "unknown"}`;
@@ -248,13 +253,13 @@ function retryAccessId(snapshot: CodingWorkbenchRuntimeSnapshot): string {
 // window shows (#4681) only when its binding names one. It is bound to the run shown at the click
 // and states no selection: the server inherits that run's own frozen selection, so the composer's
 // connector menu, which belongs to an ordinary Start, never reaches a Retry (#4698 review).
-function retryWithComposer(props: RetryProps): void {
-  const { expectedRoot, expectedBranch, composerHandle, snapshot } = props;
+function retryWithComposer(run: EndedRun): void {
+  const { expectedRoot, expectedBranch, composerHandle, snapshot } = run;
   if (expectedRoot === null || snapshot.runId === undefined) return;
   const composer = composerHandle?.current;
   const references = composer ? composer.retryReferences() : [];
   if (references === undefined) return;
-  void props.actions.retry(props.taskIntent, {
+  void run.actions.retry(run.taskIntent, {
     runId: snapshot.runId,
     expectedWorkspaceRoot: expectedRoot,
     references,
@@ -287,22 +292,26 @@ function useRetryControls(
   return { button, cancel: pending ? cancel : undefined };
 }
 
-function RetryButton(
-  props: RetryProps & { readonly button: RefObject<HTMLButtonElement | null> },
-): ReactNode {
-  const { state, taskIntent, snapshot } = props;
+function RetryButton({
+  run,
+  button,
+}: {
+  readonly run: EndedRun;
+  readonly button: RefObject<HTMLButtonElement | null>;
+}): ReactNode {
+  const { state, taskIntent, snapshot } = run;
   const t = useCodingWorkbenchTranslate();
   const busy = state.mutation.status === "pending";
-  const startable = state.canRetry && taskIntent.trim().length > 0 && props.expectedRoot !== null;
+  const startable = state.canRetry && taskIntent.trim().length > 0 && run.expectedRoot !== null;
   return (
     <Button
-      ref={props.button}
+      ref={button}
       size="sm"
       disabled={busy || !startable}
       aria-busy={busy}
       aria-describedby={retryAccessId(snapshot)}
       onClick={() => {
-        retryWithComposer(props);
+        retryWithComposer(run);
       }}
     >
       {t("codingWorkbench.recovery.retry")}
@@ -333,7 +342,8 @@ function CancelRetry({ cancel }: { readonly cancel: (() => void) | undefined }):
   );
 }
 
-function RetryWords({ state, taskIntent, snapshot }: RetryProps): ReactNode {
+function RetryWords({ run }: { readonly run: EndedRun }): ReactNode {
+  const { state, taskIntent, snapshot } = run;
   const t = useCodingWorkbenchTranslate();
   if (snapshot.retryUnavailable !== undefined)
     return <p className={styles.cmpNoteText}>{t("codingWorkbench.recovery.retryUnavailable")}</p>;

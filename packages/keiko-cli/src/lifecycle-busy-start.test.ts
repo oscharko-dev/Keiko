@@ -7,7 +7,7 @@ import type { ChildProcess } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { KEIKO_PRODUCT_VERSION } from "@oscharko-dev/keiko-contracts/runtime/version";
 import type { SecurityLogEvent } from "@oscharko-dev/keiko-security";
 import { runLifecycleCli, type LifecycleCliDeps } from "./lifecycle.js";
@@ -22,6 +22,11 @@ type Answer = "down" | "current" | "old";
 const roots: string[] = [];
 const TRACKED_PID = 44556;
 const LAUNCH_ID = "a".repeat(32);
+
+// A restart loads the server package on first use. Its cold load belongs to no single test.
+beforeAll(async () => {
+  await import("@oscharko-dev/keiko-server");
+}, 120_000);
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -254,7 +259,7 @@ describe("a record whose process id now names another program", () => {
     const asked: string[] = [];
     setup.deps = {
       ...setup.deps,
-      platform: () => "win32",
+      platform: (): NodeJS.Platform => "win32",
       launchWitnessHeld: (address): Promise<boolean> => {
         asked.push(address);
         return Promise.resolve(true);

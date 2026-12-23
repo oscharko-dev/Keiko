@@ -1374,6 +1374,17 @@ interface ProcessStartedContext {
   readonly installModeProbe: (() => Promise<UpdateInstallModeKind | undefined>) | undefined;
 }
 
+/** The signs a second command reads from this launch, named only when one could not be given. */
+function launchSignFields(): {
+  readonly startupSign?: NonNullable<typeof startupSignState>;
+  readonly launchWitness?: NonNullable<typeof launchWitnessState>;
+} {
+  return {
+    ...(startupSignState === undefined ? {} : { startupSign: startupSignState }),
+    ...(launchWitnessState === undefined ? {} : { launchWitness: launchWitnessState }),
+  };
+}
+
 // Writes `process.started` (when an activity log is in scope) and, on the real CLI path only,
 // schedules the heartbeat. Returns the heartbeat's stop callback so the caller can thread it into
 // `waitForShutdown`; returns `undefined` when there is nothing to stop (no activity log, or the
@@ -1414,8 +1425,7 @@ async function reportProcessStarted(
         ...(installMode === undefined ? {} : { installMode }),
         ...(installModeErrorKind === undefined ? {} : { installModeErrorKind }),
         ...(gatewayProviderCount === undefined ? {} : { gatewayProviderCount }),
-        ...(startupSignState === undefined ? {} : { startupSign: startupSignState }),
-        ...(launchWitnessState === undefined ? {} : { launchWitness: launchWitnessState }),
+        ...launchSignFields(),
       },
     ),
   );

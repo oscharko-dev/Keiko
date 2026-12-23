@@ -1350,7 +1350,8 @@ export interface UiHandlerDeps
   // Releases process-lifetime resources owned by these deps (today: the shared node:sqlite
   // handle, closed with an explicit WAL checkpoint instead of relying on process exit).
   // Optional and idempotent; hosts call it once the HTTP server has fully shut down.
-  readonly dispose?: (() => void | Promise<void> | Promise<UiTeardownReport | undefined>) | undefined;
+  readonly dispose?:
+    (() => void | Promise<void>) | (() => Promise<UiTeardownReport | undefined>) | undefined;
   // Project path selected by the process that launched this loopback UI. When set, /api/projects
   // reports this project first so first-run UI state cannot drift to stale persisted rows.
   readonly preferredProjectPath?: string | undefined;

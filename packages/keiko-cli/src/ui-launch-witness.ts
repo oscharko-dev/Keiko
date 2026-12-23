@@ -11,7 +11,7 @@ import { connect, createServer } from "node:net";
 const WITNESS_TIMEOUT_MS = 1_000;
 
 export function launchWitnessAddress(pid: number, launchId: string): string {
-  return `\\\\.\\pipe\\keiko-ui-${String(pid)}-${launchId}`;
+  return String.raw`\\.\pipe\keiko-ui-${String(pid)}-${launchId}`;
 }
 
 /** Holds the witness for the life of this process; it never keeps the process alive by itself. */

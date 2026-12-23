@@ -384,7 +384,7 @@ export function CodingTaskPreview(props: PreviewProps): ReactNode {
       </div>
       <CodingRunContextNotice text={t("codingWorkbench.history.preview")} />
       {detail.task.rollbackIncomplete ? <IncompleteRestorationNotice /> : null}
-      <CodingEarlierRunNotes taskId={detail.task.id} notes={detail.task.runNotes} />
+      <CodingEarlierRunNotes task={detail.task} />
       {error ? <p role="alert">{t("codingWorkbench.history.error")}</p> : null}
       {pending ? <output>{t("codingWorkbench.history.loading")}</output> : null}
       <section

@@ -365,8 +365,11 @@ function validPatch(value: unknown): value is HistoryPatch {
   // Closing a run's note is an answer of its own, never a side effect of another change.
   if (keys.includes("closedRunNote")) return keys.length === 1 && validRunId(patch.closedRunNote);
   if (keys.length === 0 || keys.some((key) => key !== "title" && key !== "status")) return false;
-  if (!validTitle(patch.title)) return false;
-  return patch.status === undefined || patch.status === "active" || patch.status === "completed";
+  return validTitle(patch.title) && validStatus(patch.status);
+}
+
+function validStatus(value: unknown): boolean {
+  return value === undefined || value === "active" || value === "completed";
 }
 
 function validRunId(value: unknown): boolean {

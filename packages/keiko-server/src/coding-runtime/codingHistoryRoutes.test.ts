@@ -268,7 +268,9 @@ describe("paired coding history routes", () => {
   it("closes the note of one ended run on its own and logs which run", async () => {
     const sink = createBufferedServerLogSink();
     const loggingDeps = withHistory(deps, "operator", sink);
-    const update = vi.spyOn(store.codingHistory!, "update");
+    const saved = store.codingHistory;
+    if (saved === undefined) throw new Error("this test needs the stored history");
+    const update = vi.spyOn(saved, "update");
     const body = (patch: object): RouteContext => context(JSON.stringify(patch));
 
     for (const refused of [

@@ -544,9 +544,6 @@
 .permission {
   border-radius: var(--radius-surface);
   padding: var(--space-5);
-}
-
-.permission {
   border: thin solid var(--border-subtle);
   background: var(--surface-inset);
 }

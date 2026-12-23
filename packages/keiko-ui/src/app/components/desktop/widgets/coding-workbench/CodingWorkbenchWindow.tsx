@@ -7,10 +7,7 @@ import { ModelSpeedReadingProvider } from "../../model-speed/ModelSpeedReadingCo
 import { useWorkbenchDomId } from "@/lib/workbench-slot";
 import { useOptionalWidgetTranslate } from "@/lib/optional-widget-i18n";
 import type { GitHubReviewConfirmation } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
-import {
-  isCodingWorkbenchBuiltInAgent,
-  type CodingWorkbenchStartupMemoryWaitReason,
-} from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
+import { isCodingWorkbenchBuiltInAgent } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 import { isCodingWorkbenchDraftWindowId } from "@oscharko-dev/keiko-contracts/bff-wire";
 import { CodingEarlierRunNotes, CodingShownRunNote } from "./CodingWorkbenchRunNote";
 import { lastRunAction } from "./codingWorkbenchRecovery";
@@ -22,7 +19,6 @@ import type {
 } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
 
 import { CodingWorkbenchProgress } from "./CodingWorkbenchProgress";
-import { isActivityLogCorrelationId } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import { SupportReportButton } from "../../SupportReportButton";
 import {
   CodingWorkbenchRepositorySelector,
@@ -98,7 +94,6 @@ import { bffCodeErrorKind } from "@/lib/http";
 import type {
   CodingWorkbenchActionClass,
   CodingWorkbenchApprovalRisk,
-  CodingWorkbenchConnectorScope,
   CodingWorkbenchSupervisedActionKind,
   CodingWorkbenchSupervisedPolicyReason,
   CodingWorkbenchMode,
@@ -252,7 +247,7 @@ import {
   type RetryMessageProps,
 } from "./CodingWorkbenchChanges";
 import { useCodingWorkbenchChanges } from "@/lib/useCodingWorkbenchChanges";
-import { retryRequestedMode, revertAdmitsRunState } from "@/lib/coding-workbench-runtime-mutations";
+import { revertAdmitsRunState } from "@/lib/coding-workbench-runtime-mutations";
 import { useCodingWorkbenchRevert } from "@/lib/useCodingWorkbenchRevert";
 import { CodingWorkbenchInboxPanel } from "./CodingWorkbenchInboxPanel";
 import {
@@ -302,7 +297,6 @@ import {
   runStateFact,
   startBlockedReason,
   workspaceHoldNoticeKey,
-  startupMemoryWaitLabel,
   type WorkbenchAlertNotice,
   workbenchRuntimeDisabled,
   visibleStatusNotice,
@@ -3784,6 +3778,18 @@ function WorkbenchTurnUndo({
   );
 }
 
+/** Opens a new worktree for the next task, where the project and the runtime offer one. */
+function freshWorktreeAction({
+  folderMode,
+  state,
+  locationState,
+}: Pick<WorkbenchColumnsProps, "folderMode" | "state" | "locationState">):
+  (() => void) | undefined {
+  return !folderMode && offeredExecutionLocations(state)?.includes("worktree") === true
+    ? locationState.requestFreshWorktree
+    : undefined;
+}
+
 function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
   const {
     history,
@@ -4180,13 +4186,7 @@ function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
                   shownRun={timeline.shownRun}
                   onFork={runIsActive ? undefined : history.beginFork}
                 />
-                {history.detail === null ? null : (
-                  <CodingEarlierRunNotes
-                    taskId={history.detail.task.id}
-                    notes={history.detail.task.runNotes}
-                    shownRunId={state.run.value?.runId}
-                  />
-                )}
+                <CodingEarlierRunNotes task={history.detail?.task} shownRunId={runId} />
                 <FreshSessionNotice
                   transcript={{ id: freshSessionNoticeId, noticeRef: freshSessionNotice }}
                   reason={freshSession?.freshSessionReason}
@@ -4210,21 +4210,18 @@ function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
                   runId={runId}
                 />
                 <CodingShownRunNote
-                  state={state}
-                  taskIntent={taskIntent}
-                  composerHandle={composerHandle}
-                  actions={actions}
-                  expectedRoot={repositoryRoot}
-                  expectedBranch={expectedBranch}
-                  onNewTask={() => void history.newTask()}
-                  newTaskPending={history.pending}
-                  onNewWorktree={
-                    !props.folderMode &&
-                    offeredExecutionLocations(state)?.includes("worktree") === true
-                      ? locationState.requestFreshWorktree
-                      : undefined
-                  }
-                  lastAction={lastRunAction(activity.status, activity.feed, state.run.value?.runId)}
+                  run={{
+                    state,
+                    taskIntent,
+                    composerHandle,
+                    actions,
+                    expectedRoot: repositoryRoot,
+                    expectedBranch,
+                    onNewTask: () => void history.newTask(),
+                    newTaskPending: history.pending,
+                    onNewWorktree: freshWorktreeAction(props),
+                    lastAction: lastRunAction(activity.status, activity.feed, runId),
+                  }}
                 />
                 <ResearchGrantChip
                   grant={research.grant ?? undefined}

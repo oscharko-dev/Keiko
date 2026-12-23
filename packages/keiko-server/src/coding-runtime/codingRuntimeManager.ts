@@ -2141,18 +2141,20 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
 
   private async finishCleanup(active: ActiveRuntime, cleanup: PendingCleanup): Promise<void> {
     recordReapOf(this.deps, active, "cleanup-finished", "reaped", cleanup.since);
-    for (const release of cleanup.releases) {
-      try {
-        await release();
-      } catch (error) {
-        // The others still run: one failed release must not keep the folder taken.
-        reportRuntimeCleanupFailure(
-          { runId: active.context.runId, diagnostics: this.deps.diagnostics },
-          "cleanup-release",
-          error,
-        );
-      }
-    }
+    // Each stands alone: one failed or slow release must not keep the folder taken.
+    await Promise.all(
+      cleanup.releases.map(async (release) => {
+        try {
+          await release();
+        } catch (error) {
+          reportRuntimeCleanupFailure(
+            { runId: active.context.runId, diagnostics: this.deps.diagnostics },
+            "cleanup-release",
+            error,
+          );
+        }
+      }),
+    );
   }
 
   public afterCleanup(runId: string, release: CleanupRelease): boolean {
