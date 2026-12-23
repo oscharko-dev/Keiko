@@ -474,10 +474,21 @@ index 66d857a51..8ea2ef08f 100644
        step += 1;
        if (step === steps.length) beforeLastAnswer();
 diff --git a/scripts/testing/release-lab/customer-window.mjs b/scripts/testing/release-lab/customer-window.mjs
-index 305209a05..1a3c57f14 100644
+index 305209a05..3e8de7cac 100644
 --- a/scripts/testing/release-lab/customer-window.mjs
 +++ b/scripts/testing/release-lab/customer-window.mjs
-@@ -257,7 +257,12 @@ const UNDO_MS = 60_000;
+@@ -161,7 +161,9 @@ export async function withPersonsWindow(product, folder, { watch, work }) {
+ 
+ /** The person opens their newest or oldest task again from Coding History, as they come back to it. */
+ export async function openFromHistory(window, { oldest = false } = {}) {
+-  await window.getByRole("button", { name: HISTORY, exact: true }).click({ timeout: NOTICE_MS });
++  // The header has one, and a finished run may offer a second one beside its result.
++  const open = window.getByRole("button", { name: HISTORY, exact: true }).first();
++  await open.click({ timeout: NOTICE_MS });
+   // The list lies inside a window that may carry the same name. Its task brings the Workbench back
+   // to the front.
+   const history = window.page().getByRole("region", { name: HISTORY, exact: true }).last();
+@@ -257,7 +259,12 @@ const UNDO_MS = 60_000;
  /** The person takes the last turn back; the answer is what the window made of it. */
  export async function undoLastTurn(window) {
    const undo = window.getByRole("button", { name: "Undo last turn", exact: true });
