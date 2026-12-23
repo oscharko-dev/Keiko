@@ -76,7 +76,8 @@ works. Otherwise it is `lost`, with the part that failed: `missing` (the new ver
 the item, for example a chat absent from Chat History after its wait), `changed` (the record
 differs, for example a chat that opens without its messages, a history without commits or a Pod that
 never settles) or `unusable` (the record is the same, the use failed). A read that throws (a
-window that does not open, a page that crashed) is `unreadable`: the lab could not look, so it
+window that does not open, a page that crashed), or a use whose page closed or crashed, is
+`unreadable`: the lab could not look, so it
 proves nothing, and the run does not count (exit 2). A function the start version does not have is
 `not-applicable`, with the reason.
 

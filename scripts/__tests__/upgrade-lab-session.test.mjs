@@ -247,6 +247,8 @@ describe("server arguments and secret handoff", () => {
     // 128: the process is gone already.
     expect(() => killTree(42, "win32", taskkill(128))).not.toThrow();
     expect(() => killTree(42, "win32", taskkill(1))).toThrow("taskkill ended with 1");
+    const missing = () => ({ status: null, error: new Error("spawn taskkill ENOENT") });
+    expect(() => killTree(42, "win32", missing)).toThrow("spawn taskkill ENOENT");
   });
 
   it("kills the group elsewhere, falls back to the pid, and accepts a process already gone", () => {
@@ -383,6 +385,54 @@ describe("startKeiko", () => {
     );
     await expect(starting).rejects.toMatchObject({ reason: "readiness" });
     expect(world.state.alive).toBe(false);
+  });
+
+  it("waits for the killed server's exit, so the run's end does not find it running", async () => {
+    killLiveServers(); // servers earlier tests left to their fakes
+    const world = fakeWorld({ readyAfter: 1_000_000 });
+    const starting = startKeiko(
+      {
+        artifact: { bin: "/k" },
+        sandbox: sandboxFor(tempRoot()),
+        port: 4116,
+        readinessTimeoutMs: 1_000,
+      },
+      world.deps,
+    );
+    await expect(starting).rejects.toMatchObject({ reason: "readiness" });
+    expect(killLiveServers()).toBe(0);
+  });
+
+  it("keeps the readiness and clean-stop reasons when their kill fails, with the kill as cause", async () => {
+    const failingKill = () => {
+      throw new Error("taskkill ended with 1");
+    };
+    const silent = fakeWorld({ readyAfter: 1_000_000 });
+    silent.deps.killTree = failingKill;
+    await expect(
+      startKeiko(
+        {
+          artifact: { bin: "/k" },
+          sandbox: sandboxFor(tempRoot()),
+          port: 4117,
+          readinessTimeoutMs: 1_000,
+        },
+        silent.deps,
+      ),
+    ).rejects.toMatchObject({ reason: "readiness", cause: { message: "taskkill ended with 1" } });
+    silent.exit(1);
+    const deaf = fakeWorld();
+    deaf.deps.killTree = failingKill;
+    const server = await startKeiko(
+      { artifact: { bin: "/k" }, sandbox: sandboxFor(tempRoot()), port: 4118 },
+      deaf.deps,
+    );
+    await expect(server.stopClean(1_000)).rejects.toMatchObject({
+      reason: "stop-clean",
+      cause: { message: "taskkill ended with 1" },
+    });
+    deaf.exit(1);
+    await server.exited;
   });
 
   it("kills every server still running when the bench crashes, and forgets an exited one", async () => {

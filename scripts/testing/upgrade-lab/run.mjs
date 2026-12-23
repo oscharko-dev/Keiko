@@ -227,6 +227,24 @@ async function bounded(action, ms) {
   }
 }
 
+/** Kills every server still running, notes how many and which kills failed; returns how many. */
+function killLeftovers(problems, onKillError) {
+  let left;
+  let unkilled = 0;
+  try {
+    left = killLiveServers();
+  } catch (error) {
+    left = error?.live ?? 1;
+    unkilled = error?.errors?.length ?? 1;
+    onKillError(error);
+  }
+  if (left > 0) {
+    const killed = unkilled === 0 ? "killed" : `${String(unkilled)} could not be killed`;
+    problems.unshift(`${String(left)} Keiko server(s) still ran after the run; ${killed}`);
+  }
+  return left;
+}
+
 /**
  * Stops the services and kills any Keiko server still running. A server the scenarios did not stop
  * means a stop failed somewhere: it is killed, written to `bench-error.log` and fails the run.
@@ -236,13 +254,7 @@ async function stopEverything(services, out, stopMs) {
   const problems = [];
   const note = (what) => (error) =>
     problems.push(`${what} did not stop: ${inspect(error, { depth: 4 })}`);
-  let left;
-  try {
-    left = killLiveServers();
-  } catch (error) {
-    left = error?.live ?? 1;
-    note("a Keiko server")(error);
-  }
+  const left = killLeftovers(problems, note("a Keiko server"));
   for (const [what, stop] of [
     ["model mock", () => services.mock?.stop()],
     ["proxy", () => services.proxy?.close()],
@@ -251,7 +263,6 @@ async function stopEverything(services, out, stopMs) {
     // hanging stop is written down.
     await bounded(stop, stopMs).catch(note(what)); // NOSONAR typescript:S9382 -- one after the other
   }
-  if (left > 0) problems.unshift(`${String(left)} Keiko server(s) still ran after the run; killed`);
   if (problems.length === 0) return undefined;
   try {
     appendFileSync(join(out, "bench-error.log"), `${problems.join("\n")}\n`);

@@ -80,7 +80,7 @@ function killWindowsTree(pid, run) {
     stdio: "ignore",
   });
   const status = killed?.status;
-  // 128: no such process, it is gone already.
+  // 128: the root or a member of its tree was not found. The callers prove the exit themselves.
   if (status === 0 || status === TASKKILL_NOT_FOUND) return;
   throw new Error(`taskkill ended with ${String(status ?? killed?.error)}`);
 }
@@ -219,7 +219,7 @@ async function awaitReadiness(state, deps, readinessTimeoutMs) {
     throw new BenchError("start", "the server exited before it was ready");
   if (!ready) {
     throw new BenchError("readiness", "the server did not answer its health probe in time", {
-      cause: killFailure(state, deps),
+      cause: await killAndWait(state, deps),
     });
   }
 }
@@ -234,6 +234,16 @@ function killFailure(state, deps) {
   }
 }
 
+/**
+ * Kills the server's tree and waits, bounded, for its exit, so the run's end does not count it as a
+ * server left running; returns the kill's error.
+ */
+async function killAndWait(state, deps) {
+  const failed = killFailure(state, deps);
+  if (failed === undefined) await settledWithin(state.exited, KILL_WAIT_MS, deps);
+  return failed;
+}
+
 async function stopClean(state, deps, timeoutMs = CLEAN_STOP_TIMEOUT_MS) {
   const request = join(state.dataDir, SHUTDOWN_REQUEST_FILE);
   rmSync(request, { force: true });
@@ -241,7 +251,7 @@ async function stopClean(state, deps, timeoutMs = CLEAN_STOP_TIMEOUT_MS) {
   const finished = await settledWithin(state.exited, timeoutMs, deps);
   if (finished === undefined) {
     throw new BenchError("stop-clean", "the server did not stop after the shutdown request", {
-      cause: killFailure(state, deps),
+      cause: await killAndWait(state, deps),
     });
   }
   await confirmGone(state, deps, "clean stop");

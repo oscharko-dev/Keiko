@@ -471,7 +471,12 @@ describe("main", () => {
   });
 
   it("still stops the services when killing a leftover server failed", async () => {
-    fakes.killError = new Error("access denied");
+    fakes.killError = Object.assign(
+      new AggregateError([new Error("access denied")], "1 kill(s) failed"),
+      {
+        live: 3,
+      },
+    );
     const out = join(tempRoot(), "out");
     expect(
       await main(["--from", "1.6.0", "--to", "checkout", "--out", out], { log: () => undefined }),
@@ -479,7 +484,9 @@ describe("main", () => {
     expect(JSON.parse(readFileSync(join(out, "result.json"), "utf8")).benchFailure).toEqual({
       reason: "process-left",
     });
-    expect(readFileSync(join(out, "bench-error.log"), "utf8")).toContain("access denied");
+    const log = readFileSync(join(out, "bench-error.log"), "utf8");
+    expect(log).toContain("access denied");
+    expect(log).toContain("3 Keiko server(s) still ran after the run; 1 could not be killed");
     expect([fakes.mockStops, fakes.proxyCloses]).toEqual([1, 1]);
   });
 
