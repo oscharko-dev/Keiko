@@ -1,0 +1,77 @@
+diff --git a/scripts/testing/release-lab/customer-coding-task.mjs b/scripts/testing/release-lab/customer-coding-task.mjs
+index bfad9b189..8f2932f2e 100644
+--- a/scripts/testing/release-lab/customer-coding-task.mjs
++++ b/scripts/testing/release-lab/customer-coding-task.mjs
+@@ -313,6 +313,15 @@ const native = {
+     arguments: { path: SOURCE, oldString, newString },
+   }),
+ };
++const REPORT_TEXT = "The sum is repaired.\n";
++
++/** The same three changes and the tests, with the tools of the runtime itself. */
++export const NATIVE_WORK = Object.freeze([
++  native.edit(BODY.original, BODY.repaired),
++  { name: "write", arguments: { path: TEST, content: TEST_TEXT } },
++  { name: "write", arguments: { path: REPORT, content: REPORT_TEXT } },
++  native.runTests,
++]);
+ const summaryCount = (text, word) => new RegExp(`\\b${word} (\\d+)\\b`, "u").exec(text)?.[1];
+ 
+ // On macOS the runtime edits with its own tools inside the sandbox. They answer the model in plain
+@@ -431,7 +440,7 @@ export function codingTaskPlan(root) {
+ 
+ export const toolCall = (call) => ({ name: call.name, arguments: JSON.stringify(call.arguments) });
+ 
+-function usesNativeTools(offered) {
++export function usesNativeTools(offered) {
+   return offered.has("edit") && !offered.has("keiko_changeset_edit");
+ }
+ 
+diff --git a/scripts/testing/release-lab/customer-run-recovery.mjs b/scripts/testing/release-lab/customer-run-recovery.mjs
+index 66d857a51..db7587b94 100644
+--- a/scripts/testing/release-lab/customer-run-recovery.mjs
++++ b/scripts/testing/release-lab/customer-run-recovery.mjs
+@@ -14,9 +14,11 @@ import {
+   addCodingProject,
+   CHANGED_FILES,
+   closedCode,
++  NATIVE_WORK,
+   runTests,
+   severalChanges,
+   toolCall,
++  usesNativeTools,
+   withoutPaths,
+ } from "./customer-coding-task.mjs";
+ import { RunProcesses, watchProcesses } from "./customer-processes.mjs";
+@@ -137,15 +139,26 @@ export const BREAKS = Object.freeze({
+   ],
+ });
+ 
++/** A missing argument has to be missed by a tool this run offers. */
++function ownMistake(mistake, native) {
++  if (!native || mistake.name !== "keiko_repository_search") return mistake;
++  const call = toolCall({ name: "edit", arguments: { path: "src/sum.js", oldString: "sum" } });
++  return { ...mistake, ...call };
++}
++
+ /** The model's part of the task: the changes, then the tests, with its mistake at the named place. */
+ export function brokenPlan(root, { place, mistake }, beforeLastAnswer = () => undefined) {
+-  const changes = () => toolCall(severalChanges(root));
+-  const steps = [changes, () => toolCall(runTests())];
+-  if (mistake !== undefined)
+-    steps.splice(["first", "changes", "check"].indexOf(place), 0, () => mistake);
++  const governed = [() => toolCall(severalChanges(root)), () => toolCall(runTests())];
++  let steps;
++  const planned = (native) => {
++    const work = native ? NATIVE_WORK.map((call) => () => toolCall(call)) : governed;
++    const at = { first: 0, changes: work.length - 1, check: work.length }[place];
++    return mistake === undefined ? work : work.toSpliced(at, 0, () => ownMistake(mistake, native));
++  };
+   let step = 0;
+   return {
+-    next: () => {
++    next: (_result, { offered = new Set() } = {}) => {
++      steps ??= planned(usesNativeTools(offered));
+       if (step === steps.length) return undefined;
+       step += 1;
+       if (step === steps.length) beforeLastAnswer();

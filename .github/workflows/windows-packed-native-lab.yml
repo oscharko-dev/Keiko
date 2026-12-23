@@ -1,0 +1,125 @@
+name: Windows packed native tools lab
+
+# A trial on this branch only, not for a merge (#3897): the packed product with the native tool
+# profile switched on for Windows, driven by the release lab's own cases.
+on:
+  push:
+    branches:
+      - claude/project-thread-gcr03t
+    paths:
+      - ".github/workflows/windows-packed-native-lab.yml"
+      - "scripts/testing/windows-packed-native-lab.patch"
+
+permissions: {}
+
+concurrency:
+  group: windows-packed-native-lab
+  cancel-in-progress: true
+
+env:
+  LAB_COMMIT: 8536c552de49875541fad67a11100427809b3d88
+
+jobs:
+  pack:
+    name: Pack this branch with the native profile on Windows
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    outputs:
+      sha256: ${{ steps.stage.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26.13.1"
+          package-manager-cache: false
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Turn the one switch for this archive only
+        run: |
+          sed -i 's/return platform === "darwin" ? "native" : "direct";/return platform === "darwin" || platform === "win32" ? "native" : "direct";/' packages/keiko-server/src/deps.ts
+          test "$(git diff --numstat -- packages/keiko-server/src/deps.ts | cut -f1,2 | tr '\t' ' ')" = "1 1"
+      - run: npm run build
+      - run: npm run prepare:bin && npm run build:ui && npm run prune:package-build-artifacts && npm run prune:package-native-optionals
+      - name: Stage the archive
+        id: stage
+        env:
+          KEIKO_SMOKE_PACK_IGNORE_SCRIPTS: "1"
+        run: |
+          node scripts/installable-package-smoke.mjs --stage-release-root "$RUNNER_TEMP/keiko-root.tgz"
+          printf 'sha256=%s\n' "$(sha256sum "$RUNNER_TEMP/keiko-root.tgz" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: packed-native-root
+          path: ${{ runner.temp }}/keiko-root.tgz
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
+
+  measure:
+    name: Measure (${{ matrix.answer }})
+    needs: pack
+    runs-on: windows-2025
+    timeout-minutes: 110
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        # What the machine does with our programs, and behind the dot which breaks of a run it measures.
+        answer: ["refused", "closed-with-0.tools", "nothing", "closed-with-0.answers-changes", "nothing.killed"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ env.LAB_COMMIT }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26.13.1"
+          package-manager-cache: false
+      - name: Teach the broken runs the native tools
+        shell: bash
+        run: |
+          git fetch --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+          git show FETCH_HEAD:scripts/testing/windows-packed-native-lab.patch > "$RUNNER_TEMP/lab.patch"
+          git apply --ignore-whitespace "$RUNNER_TEMP/lab.patch"
+          git diff --stat
+      - name: Build the lab
+        shell: pwsh
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npm run build:packages
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: packed-native-root
+          path: ${{ runner.temp }}/customer-release
+      - name: Restore stock Windows sandbox prerequisites
+        shell: pwsh
+        run: ./scripts/restore-hosted-windows-container-access.ps1
+      - name: Run the cases as a standard account
+        shell: powershell
+        env:
+          ANSWER: ${{ matrix.answer }}
+          ARCHIVE_SHA256: ${{ needs.pack.outputs.sha256 }}
+          KEIKO_CUSTOMER_BUILD_COMMIT: ${{ github.sha }}
+        run: |
+          $answer, $breaks = $env:ANSWER -split '\.'
+          $params = @{
+            OutputPath = (Join-Path $env:RUNNER_TEMP 'replaced')
+            CustomerProfile = 'windows-replaced-programs'; Replaced = $answer
+            Archive = (Join-Path $env:RUNNER_TEMP 'customer-release/keiko-root.tgz'); Sha256 = $env:ARCHIVE_SHA256
+          }
+          if ($breaks) { $params.CustomerProfile = 'windows-run-recovery'; $params.Breaks = $breaks }
+          ./scripts/testing/release-lab/customer-applocker.ps1 @params
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: window-${{ matrix.answer }}
+          path: ${{ runner.temp }}/pictures
+          if-no-files-found: warn
+          retention-days: 3

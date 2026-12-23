@@ -5,6 +5,9 @@ on:
   push:
     branches:
       - claude/project-thread-gcr03t
+    paths:
+      - "scripts/testing/windows-native-tools-lab*"
+      - "packages/keiko-server/src/coding-runtime/opencodeNativeQualification.real.test.ts"
 
 permissions: {}
 
