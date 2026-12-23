@@ -324,7 +324,7 @@ describe("runStartVersion", () => {
     fakes.startFailure = { "1.7.2": "readiness" };
     await expect(runStartVersion(scenarioContext().context)).rejects.toMatchObject({
       reason: "target-start",
-      message: expect.stringContaining("1.7.2 did not start in the clean start after 1.6.0"),
+      message: "1.7.2 did not start in the clean start after 1.6.0: no answer",
     });
     fakes.startFailure = { "1.6.0": "start" };
     await expect(runStartVersion(scenarioContext().context)).rejects.toMatchObject({
@@ -403,7 +403,8 @@ describe("runStartVersion", () => {
     fakes.stopCleanFailure = { "1.7.2": "stop-clean" };
     await expect(runStartVersion(scenarioContext().context)).rejects.toMatchObject({
       reason: "target-stop",
-      message: expect.stringContaining("1.7.2 did not stop cleanly in the clean start after 1.6.0"),
+      message:
+        "1.7.2 did not stop cleanly in the clean start after 1.6.0: the server ended with code 1",
     });
   });
 
