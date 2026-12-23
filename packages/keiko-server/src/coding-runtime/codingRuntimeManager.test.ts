@@ -7802,7 +7802,11 @@ it("shows a native edit with the change it would write and keeps the change off 
     changes: many.map((path) => ({ path, status: "added" as const, patch: small })),
     digest: "",
   };
-  const askFiles = (requestId: string, resources: readonly string[], changes = edit.changes) =>
+  const askFiles = (
+    requestId: string,
+    resources: readonly string[],
+    changes = edit.changes,
+  ): void =>
     ask?.({
       ...decision.event,
       requestId,
@@ -7814,11 +7818,7 @@ it("shows a native edit with the change it would write and keeps the change off 
   expect(review?.paths).toHaveLength(50);
   expect(review?.nativeAction?.changes).toHaveLength(60);
   // A change the contract does not accept is never shown as if it had been checked.
-  askFiles(
-    "permission-7",
-    ["src/a.ts"],
-    [{ path: "src/a.ts", status: "added", patch: "no hunk" }],
-  );
+  askFiles("permission-7", ["src/a.ts"], [{ path: "src/a.ts", status: "added", patch: "no hunk" }]);
   expect(manager.pendingApprovalReview("run-1991", "permission-7")).toMatchObject({
     paths: [],
     fileCount: 0,

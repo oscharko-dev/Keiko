@@ -168,7 +168,7 @@ const EditDiff = memo(function EditDiff({
   readonly idPrefix: string;
 }): ReactNode {
   return (
-    <div className="rv-body">
+    <div className={`rv-body ${styles["cmp-approval-edit-files"] ?? ""}`}>
       <CodingWorkbenchDiffFiles
         surface="changeset-review"
         files={files}
