@@ -32,6 +32,7 @@ const KEPT = [
   ".github/actions/",
   ".github/workflows/ci.yml",
   "docs/qa/mac-proof.json",
+  "portable-runtime-approvals.json",
   "packages/keiko-local-knowledge/src/retrieval/usearch-runtime-manifest.ts",
   "packages/keiko-server/src/coding-runtime/ripgrepRuntime.ts",
   "scripts/lib/ci-local/expressions.mjs",
