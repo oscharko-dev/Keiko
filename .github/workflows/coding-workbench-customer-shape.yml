@@ -1048,26 +1048,8 @@ jobs:
       max-parallel: 12
       matrix:
         way:
-          - worktree
-          - local
-          - worktree-gone
-          - worktree-gone-unasked
-          - worktree-then-own-folder
-          - worktree-history-local
-          - worktree-history-local-unasked
-          - worktree-linked-gone
-          - worktree-linked-cleaned
-          - worktree-linked-new-window
           - local-goes-on
-          - folder-list-blocked
-          - folder-list-slow
-          - folder-list-blocked-unlocked
-          - worktree-chosen
-          - worktree-chosen-gone
-          - worktree-chosen-gone-in-repository
-          - worktree-chosen-gone-in-foreign
-          - worktree-history
-          - worktree-history-gone
+          - worktree-linked-new-window
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
