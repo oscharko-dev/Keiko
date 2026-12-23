@@ -40,7 +40,7 @@ jobs:
         run: |
           set -euo pipefail
           candidates="$(gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts?name=sonar-dev-coverage&per_page=30" \
-            --jq '.artifacts | sort_by(.created_at) | reverse | .[] | select((.expired | not) and .workflow_run.head_branch == "dev" and (.workflow_run.head_repository_id | tostring) == env.REPOSITORY_ID) | "\(.workflow_run.id) \(.workflow_run.head_sha)"')"
+            --jq '.artifacts | sort_by(.workflow_run.id) | reverse | .[] | select((.expired | not) and .workflow_run.head_branch == "dev" and (.workflow_run.head_repository_id | tostring) == env.REPOSITORY_ID) | "\(.workflow_run.id) \(.workflow_run.head_sha)"')"
           run_id=""
           sha=""
           while read -r candidate head; do
@@ -59,10 +59,11 @@ jobs:
             echo "No green dev run with merged coverage in the last seven days."
             exit 1
           fi
-          # An unchanged commit whose last analysis run was green is not analyzed again.
+          # An unchanged commit whose last analysis run was green is not analyzed again. A re-run always
+          # analyzes: the last finished run is then an older one, not the attempt it repeats.
           analyzed="$(curl --proto '=https' -sSf "https://sonarcloud.io/api/project_analyses/search?project=oscharko-dev_Keiko&branch=dev&ps=1" | jq -r '.analyses[0].revision // ""' || true)"
           last="$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/sonar-dev-analysis.yml/runs?branch=dev&status=completed&per_page=1" --jq '.workflow_runs[0].conclusion // ""')"
-          if [ "$analyzed" = "$sha" ] && [ "$last" = "success" ]; then
+          if [ "$analyzed" = "$sha" ] && [ "$last" = "success" ] && [ "$GITHUB_RUN_ATTEMPT" = "1" ]; then
             echo "SonarCloud already analyzed $sha and the last run was green; nothing to do."
             exit 0
           fi

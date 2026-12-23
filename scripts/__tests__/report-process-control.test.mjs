@@ -612,11 +612,15 @@ describe("red and unstable runs", () => {
       const red = run({ event: "schedule", conclusion: "failure", created_at: world.now });
       world.monitors.set("sonar-dev-analysis.yml", [red]);
       attempt(world, red, 1, "failure");
-      expect((await measure(world, [])).keys).toEqual(["red-sonar-dev-analysis"]);
+      const published = await measure(world);
+      expect(published.keys).toEqual(["failing-sonar-dev-analysis"]);
+      expect(published.open).toContain("failing-sonar-dev-analysis");
       world.monitors.set("sonar-dev-analysis.yml", [
         run({ event: "schedule", created_at: world.now }),
       ]);
-      expect((await measure(world, [])).keys).toEqual([]);
+      const cleared = await measure(world);
+      expect(cleared.keys).toEqual([]);
+      expect(cleared.open).not.toContain("failing-sonar-dev-analysis");
     });
 
     it("takes the newest attempt that judged, not any red one before it", async () => {

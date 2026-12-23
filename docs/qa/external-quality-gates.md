@@ -19,8 +19,8 @@ The stable protected set contains nine checks:
 8. `Socket Security: Project Report`
 9. `Socket Security: Pull Request Alerts`
 
-Socket is independently required. The full SonarCloud analysis runs after integration on every push
-to `dev`, not on pull requests (ADR-0131, amended 2026-11-21); a pull request is held by the
+Socket is independently required. The full SonarCloud analysis runs once a night on `dev`,
+not on pull requests (ADR-0131, amended 2026-12-23); a pull request is held by the
 `SonarJS rules on the changed files` step and by the SonarCloud analysis of its changed files inside
 `ci` (ADR-0131, amended 2026-12-05); the local `gates:sonar` scan supplements them; it is mandatory for the author, but no workflow enforces it. CodeRabbit is supplemental: its provider status
 is not required because quota can omit current-head review. When it emits an inline finding, the

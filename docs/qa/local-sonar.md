@@ -13,7 +13,7 @@ whose tree holds an uncommitted or untracked change: the tree it analyzes is the
 that leaves the machine.
 
 Since the ADR-0131 amendment of 2026-11-21 the full SonarCloud analysis runs only after
-integration, on every push to `dev`. Since the amendment of 2026-12-05 a pull request targeting
+integration, once a night on `dev` (amendment of 2026-12-23). Since the amendment of 2026-12-05 a pull request targeting
 `dev` is also analysed by SonarCloud itself on its changed files, in `coverage-sonar` after the
 coverage shards, and fails on a finding, on a scanner warning and on the Banking Grade gate. That
 answer arrives only when the coverage shards have finished; a finding this command reports costs a

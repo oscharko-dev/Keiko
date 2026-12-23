@@ -150,7 +150,7 @@ const EDITOR_CLAUSE =
   "(github.event_name != 'pull_request' || github.base_ref != 'feat/keiko-editor')";
 const DOC_ONLY_CLAUSE = "needs.change-scope.outputs.documentation-only != 'true'";
 // The ONE sanctioned escape from the guard (ADR-0178 D1, amended 2026-09-25): the coverage chain
-// and the SonarCloud analysis run on every push to `dev` even for a proven tree, because SonarCloud
+// runs on every push to `dev` even for a proven tree, because SonarCloud
 // files an analysis under the branch or pull request the scanner names — the pull-request analysis
 // measures the same bytes but never advances `dev`'s branch history. Only a `push` to exactly
 // `refs/heads/dev` qualifies; a pull request, a merge group or another branch keeps the plain guard.

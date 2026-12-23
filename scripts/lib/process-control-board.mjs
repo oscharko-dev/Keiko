@@ -174,7 +174,8 @@ function resolvedBody(alarm, at) {
 function clearsItself(key) {
   return (
     [CONTROL_KEY, MEASUREMENT_KEY, DISAGREEMENT_KEY, FLOW_LIMITS_KEY].includes(key) ||
-    key.startsWith("missing-")
+    key.startsWith("missing-") ||
+    key.startsWith("failing-")
   );
 }
 

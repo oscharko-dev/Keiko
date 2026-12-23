@@ -530,6 +530,9 @@ describe("dev quality workflows", () => {
     expect(find).toContain(".workflow_run.head_repository_id");
     expect(find).toContain('".github/workflows/ci.yml push success"');
     expect(find).toContain('".github/workflows/ci.yml workflow_dispatch success"');
+    // The newest commit, not the newest upload, and a re-run never skips.
+    expect(find).toContain("sort_by(.workflow_run.id) | reverse");
+    expect(find).toContain('[ "$last" = "success" ] && [ "$GITHUB_RUN_ATTEMPT" = "1" ]');
     const steps = job.steps;
     const checkout = steps.find((step) => step.uses?.startsWith("actions/checkout@"));
     // The commit of the run that measured the coverage, so both describe one tree.
@@ -836,8 +839,8 @@ describe("dev quality workflows", () => {
     // Pin the pull-request analysis revision to the head so the merge-ref checkout does not trip
     // the SonarCloud "detected as changed but without having changed lines" SCM warning.
     expect(ci).toContain("SONAR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}");
-    // The dev analysis names the commit it checked out, which the job condition binds to the head
-    // the CI run proved.
+    // The dev analysis names the commit it checked out: the head of the green run it takes the
+    // coverage from.
     expect(sonarDev).toContain("SONAR_HEAD_SHA: ${{ needs.coverage.outputs.sha }}");
     expect(sonarDev).toContain("--require-full-analysis");
   });

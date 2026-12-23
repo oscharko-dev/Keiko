@@ -328,7 +328,7 @@ function redAlarms(plan, monitors) {
   return monitors
     .filter(({ workflow, conclusion }) => watched.has(workflow) && isRed({ conclusion }))
     .map(({ workflow, run, stopsReuse }) => ({
-      key: `red-${workflow.replace(/\.yml$/u, "")}`,
+      key: `failing-${workflow.replace(/\.yml$/u, "")}`,
       title: `${workflow} is red`,
       stopsReuse,
       evidence: [`Run ${String(run)} ended red.`],
