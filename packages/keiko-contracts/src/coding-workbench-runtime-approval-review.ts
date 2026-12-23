@@ -58,8 +58,8 @@ export type CodingWorkbenchRuntimeApprovalReviewSession =
  * The paths are MODEL-SELECTED and therefore untrusted: they travel only over the authenticated
  * app-session channel, never through a general runtime snapshot or the SSE projection (#2644), they
  * are rendered as transient text and never as markup, and they are never written to durable
- * evidence. A native edit also carries its exact change (`nativeAction.changes`); file bodies are not
- * part of this contract. A verified commit also carries its bounded intended message for human review; that message stays on this channel.
+ * evidence. A native edit also carries its exact change (`nativeAction.changes`), which for a new or
+ * a deleted file is its whole text. A verified commit also carries its bounded intended message for human review; that message stays on this channel.
  */
 /**
  * The native OpenCode action a pending approval would run (#3897): the permission OpenCode
@@ -80,8 +80,9 @@ export interface CodingWorkbenchNativeActionReview {
   /** A review thread the run would resolve, as Keiko previewed it from the run's Pod. */
   readonly githubThread?: CodingWorkbenchNativeGitHubThread;
   /**
-   * The exact change an edit ask would write, file by file, in the order it is written. Never cut:
-   * a change that cannot be shown as a whole is refused before it is asked.
+   * The change an edit ask would write, file by file, in the order it is written. Never cut: an
+   * edit whose change cannot be shown as a whole is refused instead of asked. Absent for the
+   * removal of a worktree, which asks for the same permission and names a directory.
    */
   readonly changes?: readonly CodingWorkbenchNativeActionChange[];
 }
@@ -104,7 +105,7 @@ export interface CodingWorkbenchNativeActionChange {
    * changes (an empty new file, a plain move). Invisible and reordering characters are written out.
    */
   readonly patch: string;
-  /** Present when a credential was removed from the shown text; the written text still has it. */
+  /** Present when a credential was removed from the shown text; the change itself is untouched. */
   readonly masked?: true;
 }
 

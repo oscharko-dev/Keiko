@@ -1,6 +1,10 @@
-import { Script } from "node:vm";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { constants, Script } from "node:vm";
 import { describe, expect, it } from "vitest";
 import { GOVERNED_PATCH_MAX_BYTES } from "@oscharko-dev/keiko-contracts/runtime/tools";
+import { producedEditAsk } from "../test-support/native-edit-producer.js";
 import {
   CODING_GITHUB_SERVER_NAME,
   GITHUB_NATIVE_CALL_FIELD,
@@ -94,6 +98,8 @@ async function pluginHarness(
   };
   const value: unknown = new Script(
     source.replace("export default", "const plugin =") + "\nplugin;",
+    // The plugin reads the edited files with the runtime's own modules, loaded when it needs them.
+    { importModuleDynamically: constants.USE_MAIN_CONTEXT_DEFAULT_LOADER },
   ).runInNewContext({
     process: {
       env: {
@@ -356,6 +362,42 @@ describe("generated native policy plugin forwarding and precedence (#3897 audit)
       null,
       1,
     ]);
+  });
+
+  it("names the content of every file of an edit, read before the ask is sent", async () => {
+    const root = mkdtempSync(join(tmpdir(), "keiko-policy-plugin-"));
+    try {
+      writeFileSync(join(root, "a.ts"), "one\n");
+      mkdirSync(join(root, "dir"));
+      const harness = await pluginHarness("governed-assist", undefined, {
+        KEIKO_CODING_WORKSPACE_ROOT: root,
+      });
+      const ask = producedEditAsk(root, [
+        { file: "a.ts", after: "two\n" },
+        { file: "new/b.ts", after: "b\n" },
+      ]);
+      await harness.evaluate({ ...event(ask.resources), metadata: { files: ask.changes } });
+      expect(harness.requests[0]).toMatchObject({ changes: ask.changes, base: ask.base });
+      await harness.evaluate({ ...event(["dir"]), metadata: { files: ask.changes.slice(0, 1) } });
+      expect((harness.requests[1] as { readonly base?: unknown }).base).toEqual([
+        { file: "dir", digest: null },
+        ask.base[0],
+      ]);
+      await harness.evaluate(event(["a.ts"]));
+      expect(harness.requests[2]).toMatchObject({ base: null });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("forwards no change of more files, or of longer names, than the server reads", async () => {
+    const harness = await pluginHarness();
+    const files = (count: number, name = "src/a.ts"): readonly unknown[] =>
+      Array.from({ length: count }, () => ({ file: name, status: "added", patch: "" }));
+    for (const list of [files(64), files(65), files(1, "a".repeat(2_049))])
+      await harness.evaluate({ ...event(["src/a.ts"]), metadata: { files: list } });
+    const sent = harness.requests as readonly { readonly changes?: readonly unknown[] | null }[];
+    expect(sent.map(({ changes }) => changes?.length ?? null)).toEqual([64, null, null]);
   });
 
   it("reports an edit without a diff as unmeasured and one it cannot measure as -1", async () => {

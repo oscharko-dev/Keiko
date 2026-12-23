@@ -963,8 +963,10 @@ const SERVER_DIAGNOSTIC_SUMMARIES = [
   // The point-of-use verification of the secure-read helper threw instead of answering; the read is
   // refused, and the closed error class, Keiko frames and cause chain say why.
   "secure-read-helper-verification-failed",
-  // A governed tool request body was not JSON: the bridge answers 400 and records only that.
+  // A file an edit ask names could not be read, so nobody can tell whether it is still the one the
+  // edit was computed from; the edit is refused. The closed error class says why it was unreadable.
   "native-edit-base-unreadable",
+  // A governed tool request body was not JSON: the bridge answers 400 and records only that.
   "tool-bridge-request-body-invalid",
   // The sidecar tool bridge could not record how a delivered tool result renders for the model: the
   // activity-log sink refused the line. The answer, which the facade had already produced, is

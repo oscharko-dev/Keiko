@@ -39,11 +39,13 @@ import {
   OPENCODE_NATIVE_POLICY_MAX_RESOURCES,
   OPENCODE_NATIVE_POLICY_MAX_RESOURCE_CHARS,
 } from "./opencodeNativePolicyPlugin.js";
+import { parseNativeEditBase, type OpenCodeNativeEditBaseEntry } from "./opencodeNativeEditBase.js";
 import {
   openCodeNativeEditReview,
   parseNativeEditChanges,
   type OpenCodeNativeEditChange,
 } from "./opencodeNativeEditReview.js";
+import { visibleFormatChars } from "./opencodeNativeEditText.js";
 import { physicalWorkspacePath, workspaceRelative } from "./opencodeNativePaths.js";
 import {
   ASSIGNMENT_WORD,
@@ -107,6 +109,8 @@ export interface OpenCodeNativePolicyRequest {
    * producer attached none or when it is too large to be shown; such an edit is never asked.
    */
   readonly changes?: readonly OpenCodeNativeEditChange[] | undefined;
+  /** The files as the producer read them for that diff, named by the plugin with the ask. */
+  readonly base?: readonly OpenCodeNativeEditBaseEntry[] | undefined;
   /**
    * The session a Code Mode `session_move` names (#3903 AC4); absent when it moves the calling
    * session. Only the calling session may be moved.
@@ -870,23 +874,36 @@ function parseOptionalFields(
 ):
   | Pick<
       OpenCodeNativePolicyRequest,
-      "agent" | "source" | "searchPath" | "patchBytes" | "changes" | "externalTarget"
+      "agent" | "source" | "searchPath" | "patchBytes" | "changes" | "base" | "externalTarget"
     >
   | undefined {
   const agent = parseAgent(record.agent);
   const source = parseSource(record.source);
   const paths = parseMetadataPaths(record);
-  const patchBytes = parsePatchBytes(record.patchBytes);
-  if (agent === null || source === null || paths === undefined || patchBytes === null)
+  const edit = parseEditFields(record);
+  if (agent === null || source === null || paths === undefined || edit === undefined)
     return undefined;
-  const changes = parseNativeEditChanges(record.changes, patchBytes);
-  if (changes === null) return undefined;
   return {
     ...(agent === undefined ? {} : { agent }),
     ...(source === undefined ? {} : { source }),
     ...paths,
+    ...edit,
+  };
+}
+
+/** What the plugin forwards about a proposed edit; `undefined` when a present part is malformed. */
+function parseEditFields(
+  record: Readonly<Record<string, unknown>>,
+): Pick<OpenCodeNativePolicyRequest, "patchBytes" | "changes" | "base"> | undefined {
+  const patchBytes = parsePatchBytes(record.patchBytes);
+  if (patchBytes === null) return undefined;
+  const changes = parseNativeEditChanges(record.changes, patchBytes);
+  const base = parseNativeEditBase(record.base);
+  if (changes === null || base === null) return undefined;
+  return {
     ...(patchBytes === undefined ? {} : { patchBytes }),
     ...(changes === undefined ? {} : { changes }),
+    ...(base === undefined ? {} : { base }),
   };
 }
 
@@ -1100,13 +1117,9 @@ function reviewableAsk(
       message: NOTHING_TO_REVIEW_MESSAGE,
       classification,
     };
-  if (EDIT_ACTIONS.has(request.permission) && request.changes === undefined)
-    return {
-      effect: "deny",
-      reason: "nothing-to-review",
-      message: request.patchBytes === undefined ? EDIT_WITHOUT_CHANGE : EDIT_NOT_SHOWABLE,
-      classification,
-    };
+  const unshown = unshownEdit(input);
+  if (unshown !== undefined)
+    return { effect: "deny", reason: "nothing-to-review", message: unshown, classification };
   return {
     effect: "ask",
     classification,
@@ -1117,13 +1130,31 @@ function reviewableAsk(
 }
 
 /**
- * An edit the person cannot be shown is refused at once, never put to them as a bare file name.
- * The producer attaches no diff exactly when the edit cannot apply, so nothing is lost by it.
+ * Why a file edit cannot be put to a person: they are shown the change itself, never a bare file
+ * name. The producer attaches no diff exactly when the edit cannot apply, so such an edit would
+ * fail after the approval anyway. Removing a worktree also asserts `edit`, for the directory it
+ * deletes: no file tool can edit a directory, so that ask is decided about its directory.
  */
+function unshownEdit({ request, workspaceRoot }: OpenCodeNativePolicyInput): string | undefined {
+  if (!EDIT_ACTIONS.has(request.permission)) return undefined;
+  if (request.changes !== undefined)
+    return openCodeNativeEditReview(request.changes, workspaceRoot) === undefined
+      ? EDIT_NOT_SHOWABLE
+      : undefined;
+  if (request.patchBytes !== undefined) return EDIT_NOT_SHOWABLE;
+  return request.resources.every((resource) => isDirectory(resolve(workspaceRoot, resource)))
+    ? undefined
+    : EDIT_WITHOUT_CHANGE;
+}
+
+function isDirectory(path: string): boolean {
+  return lstatIfPresent(path)?.isDirectory() === true;
+}
+
 const EDIT_WITHOUT_CHANGE =
   "Keiko refused this action: the edit does not apply to the current file, so there is no change to review. Read the file again, repeat the edit with text that occurs exactly once, or set replaceAll.";
 const EDIT_NOT_SHOWABLE =
-  "Keiko refused this action: the change is too large to be shown to the person who approves it. Split it into several smaller edits and try again.";
+  "Keiko refused this action: the change is too large or has too many files to be shown to the person who approves it. Split it into several smaller edits and try again.";
 
 const NOTHING_TO_REVIEW_MESSAGE =
   "Keiko refused this action: it names no command, path, program or address, so nobody can review it. Repeat it with its complete input (a Code Mode program goes in `code`), or use the shell, read or edit tool.";
@@ -2977,6 +3008,10 @@ function askEvent(
   const { request, nowMs } = input;
   const requestId = projectOpenCodePermissionRequestId(`per_${randomBytes(16).toString("hex")}`);
   if (requestId === undefined) throw new Error("native-policy-request-id-invalid");
+  const edit =
+    request.changes === undefined
+      ? undefined
+      : openCodeNativeEditReview(request.changes, input.workspaceRoot);
   return {
     type: "permission-request",
     requestId,
@@ -2996,9 +3031,7 @@ function askEvent(
     nativeAction: {
       permission: request.permission,
       resources: cardResources(request),
-      ...(request.changes === undefined
-        ? {}
-        : { edit: openCodeNativeEditReview(request.changes, input.workspaceRoot) }),
+      ...(edit === undefined ? {} : { edit }),
     },
     ...(request.source === undefined ? {} : { callId: request.source.id }),
   };
@@ -3007,7 +3040,11 @@ function askEvent(
 /** An external directory card names the concrete file or directory, not the directory pattern. */
 function cardResources(request: OpenCodeNativePolicyRequest): readonly string[] {
   const asked = openCodeExternalDirectoryAsk(request);
-  return asked === undefined ? request.resources : [asked.target];
+  if (asked !== undefined) return [asked.target];
+  // An invisible character in a file name is written out here as it is in the change's own path.
+  return request.changes === undefined
+    ? request.resources
+    : request.resources.map(visibleFormatChars);
 }
 
 function deny(
