@@ -383,7 +383,15 @@ describe("classifyInstallFolder", () => {
     const prefix = join(root, "prefix");
     const shimDir = process.platform === "win32" ? prefix : join(prefix, "bin");
     mkdirSync(shimDir, { recursive: true });
-    writeFileSync(join(shimDir, process.platform === "win32" ? "keiko.cmd" : "keiko"), "", "utf8");
+    if (process.platform === "win32") {
+      writeFileSync(join(shimDir, "keiko.cmd"), "", "utf8");
+    } else {
+      // npm links the command to the package's entry, here before that package exists.
+      symlinkSync(
+        join("..", "lib", "node_modules", "@oscharko-dev", "keiko", "dist", "cli", "index.js"),
+        join(shimDir, "keiko"),
+      );
+    }
     expect(classifyInstallFolder(shimDir, context(root))).toMatchObject({
       kind: "path-shim",
       reason: "layout-unrecognized",
