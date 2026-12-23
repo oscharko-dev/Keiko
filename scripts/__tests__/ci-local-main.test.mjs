@@ -19,7 +19,7 @@ import { pathToFileURL } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { main } from "../ci-local.mjs";
-import { CandidateError, gitIn } from "../lib/ci-local/candidate.mjs";
+import { CandidateError, gitIn, quietGit } from "../lib/ci-local/candidate.mjs";
 
 const LIBRARY = resolve(import.meta.dirname, "..", "lib", "ci-local");
 const WORKFLOW = `
@@ -223,6 +223,21 @@ describe.skipIf(process.platform === "win32")("npm run ci:local", () => {
     expect(await runMain("--list")).toBe(0);
     expect(existsSync(filtered)).toBe(false);
     expect(existsSync(watched)).toBe(false);
+  });
+
+  it.each([
+    [1, "keeps hooks and the file monitor off"],
+    [128, "runs no git command"],
+  ])("when git's filter lookup ends with %i it %s", (code) => {
+    const git = join(root, "git-stub.sh");
+    writeFileSync(git, `#!/bin/sh\nexit ${String(code)}\n`);
+    chmodSync(git, 0o755);
+    const options = () => quietGit(git, root, process.env);
+    if (code === 1) {
+      expect(options()).toEqual(["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false"]);
+    } else {
+      expect(options).toThrow();
+    }
   });
 
   it("runs nothing on this machine itself and reads no other workflow when told so", async () => {
