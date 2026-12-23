@@ -66,6 +66,9 @@
     ".github/workflows/windows-gateway-confinement.yml:relay-confinement",
     ".github/workflows/windows-governed-checks.yml:governed-checks",
     ".github/workflows/windows-native-toolchain.yml:verify",
+    ".github/workflows/windows-native-tools-lab.yml:record",
+    ".github/workflows/windows-packed-native-lab.yml:measure",
+    ".github/workflows/windows-packed-native-lab.yml:pack",
     ".github/workflows/windows-step-node.yml:build",
     ".github/workflows/windows-step-node.yml:verify"
   ],

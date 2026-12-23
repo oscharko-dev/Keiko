@@ -1,4 +1,5 @@
 import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
+import { isolationWithholdsShell, type OpenCodeToolIsolation } from "./opencodeToolIsolation.js";
 import { CODING_JIRA_SERVER_NAME } from "./codingJiraPodBinding.js";
 import { CODING_GITHUB_SERVER_NAME } from "./codingGitHubPodMcp.js";
 import type {
@@ -267,8 +268,10 @@ import {
   type ToolBridgeApprovalRejection,
 } from "./opencodeV2ApprovalRequests.js";
 import { openCodeRuntimeVersionPin } from "./opencodeRuntimeVersions.js";
+import type { OpenCodeNativeContextProfile } from "./opencodeNativeContext.js";
 import {
   decideOpenCodeNativePolicy,
+  openCodeNativeReadRefused,
   openCodeExternalDirectoryAsk,
   openCodeExternalReadCovered,
   openCodeExternalTargetContained,
@@ -287,6 +290,11 @@ import {
   type OpenCodeNativePolicyRequest,
   type OpenCodeNativeMcpGrants,
 } from "./opencodeNativePolicy.js";
+import {
+  parseOpenCodeNativeResultPaths,
+  recordOpenCodeNativeFilteredResult,
+  type OpenCodeNativeResultPathsRequest,
+} from "./opencodeNativeExcludedResults.js";
 import {
   mcpServersNeedingIssuerValidation,
   openCodeNativeMcpAdmission,
@@ -523,7 +531,7 @@ const NATIVE_MCP_LOCAL_REFUSED_OPERATION = defineActivityLogOperation({
       type: "string",
       dataClass: "closed-enum",
       required: true,
-      values: ["no-env-scrubbing-launcher"],
+      values: ["no-env-scrubbing-launcher", "sandboxed-run"],
     },
     refusedServerCount: { type: "integer", dataClass: "count", required: true },
   },
@@ -753,6 +761,8 @@ export interface OpenCodeRuntimeCompositionInput {
    * `mcpServerRegistry.ts`); absent admits no MCP server.
    */
   readonly mcpServers?: ((correlationId: string) => readonly McpServerDefinition[]) | undefined;
+  /** A native run's isolation on Windows; set by the backend per run, never by task input. */
+  readonly toolIsolation?: OpenCodeToolIsolation | undefined;
   /** Direct-profile support is limited to Windows and the run's managed relay bindings. */
   readonly mappedMcp?: boolean | undefined;
   /**
@@ -1265,6 +1275,7 @@ function compositionToolBridgeDeps(
     activityLog: input.activityLog ?? processServerLogSink(),
     nativeWorktrees: input.nativeWorktrees,
     externalReadRoots: input.externalReadRoots,
+    shellWithheld: isolationWithholdsShell(input.toolIsolation),
     nativeWebSearch: input.nativeWebSearch,
     jiraWritePreflight: input.jiraWritePreflight,
     jiraWriteReview: input.jiraWriteReview,
@@ -2812,6 +2823,13 @@ function preparedFacts(
   };
 }
 
+function nativeContextProfileOf(
+  input: OpenCodeRuntimeCompositionInput,
+): OpenCodeNativeContextProfile {
+  if (input.toolProfile !== "native") return "mapped";
+  return isolationWithholdsShell(input.toolIsolation) ? "native-without-shell" : "native";
+}
+
 /** The launch environment: the profile's, the run's sanitized build settings and the inherited names. */
 function preparedRunEnvironment(
   input: OpenCodeRuntimeCompositionInput,
@@ -2874,13 +2892,14 @@ function runLaunchProfile(
   readonly mcp: OpenCodeNativeMcpAdmission | undefined;
 } {
   const mcp = nativeMcpAdmission(input, request, runRoot, mcpChecks);
-  recordNativeMcpLocalRefused(input.activityLog, request, mcp);
+  recordNativeMcpLocalRefused(input.activityLog, request, mcp, input.toolIsolation);
   const profile = buildOpenCodeLaunchProfile({
     executable: request.executablePath,
     stateRoot: runRoot,
     contextGeometry: input.contextGeometry,
     toolProfile: input.toolProfile,
     windowsShell: windowsShellBinding(input) !== undefined,
+    toolIsolation: input.toolIsolation,
     mode: request.env.KEIKO_CODING_MODE,
     ...(configured.documents === undefined ? {} : { formatterDocuments: configured.documents }),
     ...(configured.agentModels === undefined ? {} : { agentModels: configured.agentModels }),
@@ -2920,7 +2939,12 @@ function materializeRunConfiguration(
   materialize(
     runRoot,
     config,
-    createGeneratedOpenCodeV2Plugins(input.toolProfile, input.mappedMcp, bindShell !== undefined),
+    createGeneratedOpenCodeV2Plugins(
+      input.toolProfile,
+      input.mappedMcp,
+      bindShell !== undefined,
+      input.toolIsolation,
+    ),
   );
 }
 
@@ -2974,6 +2998,7 @@ function nativeMcpAdmission(
     managed: hostManagesMcp(input),
     grantedServers: input.mcpGrantedServers,
     platform: input.mcpPlatform,
+    sandboxed: isolationWithholdsShell(input.toolIsolation),
   });
   if (input.mappedMcp === true && servers.some(({ name }) => !admitted.grants.servers.has(name))) {
     throw new CodingRuntimeLaunchRejectedError("mcp-server-unavailable");
@@ -3309,11 +3334,12 @@ function recordNativeFormatterBound(
   );
 }
 
-/** A native run left local MCP servers out for want of an env-scrubbing launcher: a count only. */
+/** A native run left local MCP servers out, sandboxed or without a launcher: a count only. */
 function recordNativeMcpLocalRefused(
   activityLog: ServerLogSink | undefined,
   request: OpenCodeLifecyclePrepareRequest,
   mcp: OpenCodeNativeMcpAdmission | undefined,
+  isolation: OpenCodeToolIsolation | undefined,
 ): void {
   if (mcp === undefined || mcp.refusedLocalServerCount === 0) return;
   (activityLog ?? processServerLogSink()).write(
@@ -3322,7 +3348,7 @@ function recordNativeMcpLocalRefused(
       { correlationId: request.runId },
       {
         runId: request.runId,
-        reason: "no-env-scrubbing-launcher",
+        reason: isolationWithholdsShell(isolation) ? "sandboxed-run" : "no-env-scrubbing-launcher",
         refusedServerCount: mcp.refusedLocalServerCount,
       },
     ),
@@ -3932,7 +3958,7 @@ function readinessV2Ports(
       version: run.verification.summary.upstreamVersion,
     },
     configDigest: run.configDigest,
-    nativeContextProfile: input.toolProfile === "native" ? "native" : "mapped",
+    nativeContextProfile: nativeContextProfileOf(input),
     verifyTargetAttestation: (): Promise<boolean> => Promise.resolve(true),
     materialize: (): Promise<boolean> => Promise.resolve(configMaterialized(run.runRoot)),
     startupLine: (): Promise<string> => {
@@ -4922,6 +4948,8 @@ const CLOSE_ABORT = "tool-bridge-close";
 // The execution collaborators travel the whole bridge chain (listener → handler → executor) as
 // one unit; bundling them keeps every signature within the parameter budget (typescript:S107).
 interface ToolBridgeExecutionDeps {
+  /** A sandboxed native run has no shell: the policy refuses every shell line. */
+  readonly shellWithheld: boolean;
   readonly mappedPlan: () => boolean;
   readonly mcpMutations?: NativeMcpMutationJournal | undefined;
   readonly mcpRecovery: (runId: string) => Promise<void>;
@@ -5372,10 +5400,8 @@ function nativeTransportAnswer(
       runs,
     );
   }
-  const nativePolicy = parseNativePolicyBody(body);
-  if (nativePolicy !== undefined) {
-    return handleNativePolicyRequest(nativePolicy, input.signal, deps, approvals, runs);
-  }
+  const hook = nativeHookAnswer(body, input.signal, deps, approvals, runs);
+  if (hook !== undefined) return hook;
   const webSearch = nativeWebSearchTransportValue(body);
   if (webSearch === undefined) return undefined;
   const run = runs.get(webSearch.runId);
@@ -5386,6 +5412,22 @@ function nativeTransportAnswer(
     input.signal,
     input.heldMs ?? 0,
   );
+}
+
+/** What the native policy plugin asks: an action's effect, or which returned paths to keep. */
+function nativeHookAnswer(
+  body: ParsedToolBody | undefined,
+  signal: AbortSignal | undefined,
+  deps: ToolBridgeExecutionDeps,
+  approvals: ReturnType<typeof createOpenCodeV2ApprovalRequests>,
+  runs: ReadonlyMap<string, PreparedRun>,
+): Promise<OpenCodeToolBridgeResponse> | undefined {
+  const results = parseOpenCodeNativeResultPaths(body?.value);
+  if (results !== undefined) return handleNativeResultPaths(results, signal, deps, runs);
+  const policy = parseNativePolicyBody(body);
+  return policy === undefined
+    ? undefined
+    : handleNativePolicyRequest(policy, signal, deps, approvals, runs);
 }
 
 /** A request body that parsed as JSON, wrapped so a JSON `null` or `false` stays distinguishable. */
@@ -5485,6 +5527,38 @@ function mappedActionUnavailable(run: PreparedRun, permission: string): boolean 
   return (run.mappedMcp === true || run.windowsShell === true) && action === undefined;
 }
 
+/** Which of the paths a tool returned on its own the run may not read, by their positions. */
+async function handleNativeResultPaths(
+  asked: OpenCodeNativeResultPathsRequest,
+  signal: AbortSignal | undefined,
+  deps: ToolBridgeExecutionDeps,
+  runs: ReadonlyMap<string, PreparedRun>,
+): Promise<OpenCodeToolBridgeResponse> {
+  const run = runs.get(asked.runId);
+  const related =
+    run?.ready === true
+      ? await nativeSessionRelation(run, asked.sessionID, signal, deps.diagnostics)
+      : undefined;
+  if (run === undefined || related === undefined) {
+    return { status: 403, body: "", rejection: "approval-unavailable" };
+  }
+  const question = {
+    runId: run.runId,
+    sessionID: asked.sessionID,
+    permission: "read",
+    resources: [],
+  };
+  const policy = nativePolicyInput(run, question, deps, Date.now());
+  const excluded = asked.paths.flatMap((path, index) =>
+    openCodeNativeReadRefused(policy, path, asked.sessionID) ? [index] : [],
+  );
+  recordOpenCodeNativeFilteredResult(deps.activityLog, run.runId, {
+    checkedCount: asked.paths.length,
+    excludedCount: excluded.length,
+  });
+  return { status: 200, body: JSON.stringify({ excluded }) };
+}
+
 function nativePolicyInput(
   run: PreparedRun,
   request: OpenCodeNativePolicyRequest,
@@ -5500,6 +5574,7 @@ function nativePolicyInput(
     nowMs,
     ...(run.mcp === undefined ? {} : { mcp: run.mcp }),
     ...(deps.externalReadRoots === undefined ? {} : { externalRoots: deps.externalReadRoots }),
+    shellWithheld: deps.shellWithheld,
     webSearch: deps.nativeWebSearch?.admitted === true,
     codeModeNestedEffectsDecided:
       openCodeRuntimeVersionPin(run.verification.summary.upstreamVersion)?.decidesNestedEffects ===

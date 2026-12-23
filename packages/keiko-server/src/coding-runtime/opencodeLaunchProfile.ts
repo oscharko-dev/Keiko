@@ -9,6 +9,7 @@ import {
   EDITOR_AGENT_CHANGESET_MAX_PATCH_BYTES,
 } from "@oscharko-dev/keiko-contracts/runtime/editor-agent";
 
+import { isolationWithholdsShell, type OpenCodeToolIsolation } from "./opencodeToolIsolation.js";
 import { outlastingPauseHold } from "./codingRunPauseHold.js";
 import {
   openCodeNativeFormatterDisposition,
@@ -158,6 +159,8 @@ export interface OpenCodeLaunchProfileInput {
   readonly mcp?: { readonly servers: Readonly<Record<string, unknown>> } | undefined;
   readonly mappedMcpActions?: readonly string[] | undefined;
   readonly windowsShell?: boolean | undefined;
+  /** A native run's isolation on Windows (`opencodeToolIsolation.ts`). */
+  readonly toolIsolation?: OpenCodeToolIsolation | undefined;
   /**
    * The native run's accepted external references (#3900 AC5, `opencodeNativeExternalRoots.ts`):
    * each gets an `external_directory` rule that hands the decision to the policy hook. Absent or
@@ -390,7 +393,7 @@ export function buildOpenCodeLaunchProfile(
   }
   const secret = (input.randomBytes ?? nodeRandomBytes)(32);
   if (secret.length < 32) return { ok: false, reason: "secret-generation-failed" };
-  const formatter = openCodeNativeFormatterDisposition(input.mode);
+  const formatter = openCodeNativeFormatterDisposition(input.mode, input.toolIsolation);
   const configValue = createFixedOpenCodeV2Config(
     input.contextGeometry,
     input.unavailableOptionalTools,
@@ -401,6 +404,7 @@ export function buildOpenCodeLaunchProfile(
       mcp: input.mcp,
       mappedMcpActions: input.mappedMcpActions,
       windowsShell: input.windowsShell,
+      shellWithheld: isolationWithholdsShell(input.toolIsolation),
       externalReadRoots: input.externalReadRoots,
       formatterDocuments: input.formatterDocuments,
       agentModels: input.agentModels,
@@ -734,6 +738,7 @@ export interface OpenCodeNativeConfigOptions {
   readonly mcp?: { readonly servers: Readonly<Record<string, unknown>> } | undefined;
   readonly mappedMcpActions?: readonly string[] | undefined;
   readonly windowsShell?: boolean | undefined;
+  readonly shellWithheld?: boolean | undefined;
   readonly externalReadRoots?: readonly string[] | undefined;
   readonly formatterDocuments?: readonly Readonly<Record<string, unknown>>[] | undefined;
   readonly agentModels?: OpenCodeAgentModelsInput | undefined;
@@ -763,6 +768,7 @@ export function createFixedOpenCodeV2Config(
       externalReadRoots,
       { disposition: formatter, documents: formatterDocuments },
       agentModels,
+      native.shellWithheld === true,
     );
   return createGovernedOpenCodeV2Config(
     contextGeometry,
@@ -869,6 +875,7 @@ function createNativeOpenCodeV2Config(
     readonly documents: readonly Readonly<Record<string, unknown>>[];
   },
   agentModels: OpenCodeAgentModelsInput | undefined,
+  shellWithheld: boolean,
 ): Readonly<Record<string, unknown>> {
   return {
     update: "disable",
@@ -911,7 +918,11 @@ function createNativeOpenCodeV2Config(
     // No configured source: the one instruction file is Keiko's bounded copy of the workspace's
     // AGENTS.md in the producer's own global slot (`openCodeRepositoryInstructionsPath`, #3900 AC3).
     instructions: [],
-    permissions: nativePermissionRules(stateRoot, externalReadRoots),
+    permissions: [
+      ...nativePermissionRules(stateRoot, externalReadRoots),
+      // Last match wins: the tool is not offered to any agent of a run without a shell.
+      ...(shellWithheld ? [{ action: "shell", resource: "*", effect: "deny" }] : []),
+    ],
   };
 }
 

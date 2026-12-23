@@ -39,7 +39,11 @@ import {
   OPENCODE_NATIVE_POLICY_MAX_RESOURCES,
   OPENCODE_NATIVE_POLICY_MAX_RESOURCE_CHARS,
 } from "./opencodeNativePolicyPlugin.js";
-import { physicalWorkspacePath, workspaceRelative } from "./opencodeNativePaths.js";
+import {
+  physicalWorkspacePath,
+  windowsAliasingSpelling,
+  workspaceRelative,
+} from "./opencodeNativePaths.js";
 import {
   ASSIGNMENT_WORD,
   commandTokens,
@@ -49,6 +53,7 @@ import {
   invocationTokens,
   isOrdinaryProgram,
   isVettedCommandSegment,
+  isVettedWindowsSegment,
   parseShellProgram,
   pathOptionLeavesWorkspace,
   programIdentity,
@@ -975,6 +980,8 @@ export interface OpenCodeNativePolicyInput {
    * outside the workspace and the plan directory is admitted.
    */
   readonly externalRoots?: readonly string[] | undefined;
+  /** The run has no shell: Windows while the sandbox helper runs. Every shell line is refused. */
+  readonly shellWithheld?: boolean | undefined;
   readonly request: OpenCodeNativePolicyRequest;
   readonly nowMs: number;
   /**
@@ -1112,6 +1119,16 @@ function classifiedOrUnresolvable(input: OpenCodeNativePolicyInput): Classified 
   }
 }
 
+/** Whether a `read` of this path would be refused for the run, whoever returned the path. */
+export function openCodeNativeReadRefused(
+  input: Omit<OpenCodeNativePolicyInput, "request">,
+  path: string,
+  sessionID: string,
+): boolean {
+  const request = { runId: "", sessionID, permission: "read", resources: [path] };
+  return "reason" in classifiedOrUnresolvable({ ...input, request });
+}
+
 /**
  * A read tool of a managed server the human chose for this run, or the resource listing and reading
  * of such servers (#4359); a write never qualifies.
@@ -1160,6 +1177,7 @@ function admittedRootsOf(input: OpenCodeNativePolicyInput): AdmittedRoots {
     externalRoots: input.externalRoots ?? [],
     webSearch: input.webSearch === true,
     codeModeNestedEffectsDecided: input.codeModeNestedEffectsDecided === true,
+    shellWithheld: input.shellWithheld === true,
   };
 }
 
@@ -1189,6 +1207,7 @@ interface AdmittedRoots {
   /** The operator admitted a web search integration. */
   readonly webSearch?: boolean | undefined;
   readonly codeModeNestedEffectsDecided?: boolean | undefined;
+  readonly shellWithheld?: boolean | undefined;
 }
 
 function classifyCodeModeProgram(roots: AdmittedRoots): Classified {
@@ -1232,12 +1251,21 @@ function classifyNativeAction(
   const pathAction = classifyPathAction(request, roots);
   if (pathAction !== undefined) return pathAction;
   if (EGRESS_ACTIONS.has(permission)) return EGRESS;
-  if (permission === "shell")
-    return (
-      savedOutputWrite(resources, roots.toolOutputRoot) ??
-      classifyShell(resources, roots.workspaceRoot)
-    );
-  return EXECUTE;
+  return permission === "shell" ? classifyShellRequest(resources, roots) : EXECUTE;
+}
+
+const SHELL_WITHHELD = {
+  reason: "unsupported-action",
+  message:
+    "Keiko refused this action: this session has no shell on this computer. Run the project's checks with keiko_verification.",
+} as const;
+
+function classifyShellRequest(resources: readonly string[], roots: AdmittedRoots): Classified {
+  if (roots.shellWithheld === true) return SHELL_WITHHELD;
+  return (
+    savedOutputWrite(resources, roots.toolOutputRoot) ??
+    classifyShell(resources, roots.workspaceRoot)
+  );
 }
 
 /**
@@ -1549,6 +1577,11 @@ interface PathRefusal {
   readonly message: string;
 }
 
+const PATH_ALIASED: PathRefusal = Object.freeze({
+  reason: "path-unresolvable",
+  message:
+    "Keiko refused this action: Windows can read this spelling as another name. Use the file's plain path inside the task workspace, without a trailing dot or space, a colon after the file name or a device name.",
+});
 const PATH_ESCAPE: PathRefusal = Object.freeze({
   reason: "workspace-escape",
   message: "Keiko refused this action: the path is outside the task workspace.",
@@ -1655,7 +1688,29 @@ function multiplyLinked(stat: Stats | undefined): boolean {
 }
 
 /** The path-bearing actions; `undefined` for every other action. */
+/** The paths a path action names; `undefined` for every other action. */
+function namedPaths(request: OpenCodeNativePolicyRequest): readonly string[] | undefined {
+  const { permission, resources, searchPath } = request;
+  if (permission === "external_directory") return externalDirectoryPaths(resources);
+  if (SEARCH_ACTIONS.has(permission)) return searchPath === undefined ? [] : [searchPath];
+  return READ_ACTIONS.has(permission) || EDIT_ACTIONS.has(permission) ? resources : undefined;
+}
+
+function aliasedOnWindows(request: OpenCodeNativePolicyRequest): boolean {
+  if (process.platform !== "win32") return false;
+  const target = request.externalTarget === undefined ? [] : [request.externalTarget];
+  const named = namedPaths(request);
+  return named !== undefined && [...named, ...target].some(windowsAliasingSpelling);
+}
+
 function classifyPathAction(
+  request: OpenCodeNativePolicyRequest,
+  roots: AdmittedRoots,
+): Classified | undefined {
+  return aliasedOnWindows(request) ? PATH_ALIASED : classifyNamedPaths(request, roots);
+}
+
+function classifyNamedPaths(
   request: OpenCodeNativePolicyRequest,
   roots: AdmittedRoots,
 ): Classified | undefined {
@@ -2922,10 +2977,20 @@ function classifyShell(resources: readonly string[], root: string): Classified {
       message: OPENCODE_NATIVE_DELIVERY_REFUSAL_MESSAGE,
     };
   return commands.every((command) =>
-    shellSegments(command).every((segment) => isVettedCommandSegment(segment, root)),
+    shellSegments(command).every((segment) => runsUnasked(segment, root)),
   )
     ? SHELL_VETTED
     : SHELL_UNVETTED;
+}
+
+/** What a vetted line needs on the platform it runs on: Windows confines nothing behind it. */
+function runsUnasked(segment: string, root: string): boolean {
+  if (process.platform !== "win32") return isVettedCommandSegment(segment, root);
+  return isVettedWindowsSegment(
+    segment,
+    root,
+    (line) => openCodeNativeVerificationKind([line], true) !== undefined,
+  );
 }
 
 function isReservedCommand(command: string): boolean {

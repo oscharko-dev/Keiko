@@ -1,3 +1,4 @@
+import type { OpenCodeRunProject, OpenCodeToolIsolation } from "./opencodeToolIsolation.js";
 import {
   unavailableWindowsSupervisor,
   type WindowsSupervisorAbsence,
@@ -238,12 +239,6 @@ export type ResolvedPortableOpenCodeRuntime =
   | FunctionalPortableOpenCodeRuntime
   | DevLanePortableOpenCodeRuntime;
 
-export type WindowsRunIsolation = "sandbox" | "standalone";
-export type WindowsRunProject = Pick<
-  ProductionRuntimeBackendInput["context"],
-  "projectId" | "workspaceRoot"
->;
-
 export interface ProductionOpenCodeBackendInput {
   readonly scheduleWorkspacePatchCleanup?: OpenCodeRuntimeCompositionInput["scheduleWorkspacePatchCleanup"];
   readonly portable: ResolvedPortableOpenCodeRuntime;
@@ -284,7 +279,7 @@ export interface ProductionOpenCodeBackendInput {
    * own, so the choice is looked up by `projectId`, the repository's id, and never by the root alone.
    */
   readonly resolveWindowsIsolation?:
-    ((project: WindowsRunProject) => WindowsRunIsolation | undefined) | undefined;
+    ((project: OpenCodeRunProject) => OpenCodeToolIsolation | undefined) | undefined;
   readonly fetch?: typeof globalThis.fetch | undefined;
   /** The host environment from which the runtime inherits only allowlisted names. */
   readonly processEnv?: NodeJS.ProcessEnv | undefined;
@@ -412,6 +407,8 @@ export function createProductionOpenCodeBackend(
   return Object.freeze({
     toolProfile,
     portableTarget: input.portable.target,
+    runIsolation: (project: OpenCodeRunProject): OpenCodeToolIsolation | undefined =>
+      windowsRunIsolation(input, project, toolProfile),
     windowsMappedShell,
     configuredMcpSelection,
     startupMemoryAdmission: nativeHostMemoryAdmission(input),
@@ -656,7 +653,6 @@ type QualifiedMcpBackendInput = ProductionOpenCodeBackendInput & {
  */
 type LaunchInput = QualifiedMcpBackendInput & {
   /** Read once per run, so that everything which depends on it agrees. */
-  readonly windowsIsolation: WindowsRunIsolation | undefined;
   readonly ripgrep: OpenCodeRipgrepResolution;
 };
 
@@ -708,7 +704,6 @@ function withVerifiedRipgrep(
     ...input,
     ...(processEnv === undefined ? {} : { processEnv }),
     ripgrep,
-    windowsIsolation: windowsRunIsolation(input, run.context, toolProfile),
   };
 }
 
@@ -719,9 +714,9 @@ function withVerifiedRipgrep(
  */
 export function windowsRunIsolation(
   input: Pick<ProductionOpenCodeBackendInput, "portable" | "resolveWindowsIsolation">,
-  { projectId, workspaceRoot }: WindowsRunProject,
+  { projectId, workspaceRoot }: OpenCodeRunProject,
   toolProfile: OpenCodeToolProfile,
-): WindowsRunIsolation | undefined {
+): OpenCodeToolIsolation | undefined {
   if (toolProfile !== "native" || input.portable.target !== "windows-x64") return undefined;
   return input.resolveWindowsIsolation?.({ projectId, workspaceRoot }) ?? "sandbox";
 }
@@ -747,6 +742,7 @@ function composeOpenCodeRun(
   return createOpenCodeRuntimeComposition({
     scheduleWorkspacePatchCleanup: input.scheduleWorkspacePatchCleanup,
     toolProfile,
+    toolIsolation: run.toolIsolation,
     ripgrepVerified: input.ripgrep.outcome === "verified",
     ...(input.processEnv === undefined ? {} : { processEnv: input.processEnv }),
     ...nativeRunInputs(input, run, toolProfile, contextGeometry),
@@ -2319,7 +2315,7 @@ function runtimeSupervisor(
     (isDevLaneRuntime(portable) || isEvaluationLaneRuntime(portable))
   )
     return appSandboxSupervisor(portable, input, run, toolProfile);
-  if (input.windowsIsolation === "standalone")
+  if (run.toolIsolation === "standalone")
     return composedSupervisor(input, run, toolProfile, undefined, "chosen-standalone");
   const supervisorPin = windowsGatewayHelperPin(portable);
   const unavailable = unavailableWindowsSupervisor(portable);

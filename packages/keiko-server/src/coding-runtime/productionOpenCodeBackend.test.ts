@@ -742,13 +742,18 @@ describe("production OpenCode backend composition", () => {
         const portable = brokerRuntime(root, "npm-runtime-package");
         const factory = vi.spyOn(nativeBackend, "createNativeRuntimeProcessBackend");
         const resolveWindowsIsolation = vi.fn(() => choice);
-        createProductionOpenCodeBackend({
+        const composed = vi.spyOn(composition, "createOpenCodeRuntimeComposition");
+        const backend = createProductionOpenCodeBackend({
           ...backendInput(root, portable),
           gatewayReadiness: createOpenCodeGatewayReadinessRegistry(profile),
           resolveWindowsIsolation,
-        }).createRun(runInput(root));
-        const options = factory.mock.calls.at(-1)?.[0];
+        });
         const { projectId, workspaceRoot } = runInput(root).context;
+        const toolIsolation = backend.runIsolation?.({ projectId, workspaceRoot });
+        expect(toolIsolation).toBe(profile === "native" ? (choice ?? "sandbox") : undefined);
+        backend.createRun({ ...runInput(root), toolIsolation });
+        const options = factory.mock.calls.at(-1)?.[0];
+        expect(composed.mock.calls.at(-1)?.[0].toolIsolation).toBe(toolIsolation);
         if (profile === "native")
           expect(resolveWindowsIsolation).toHaveBeenCalledWith({ projectId, workspaceRoot });
         expect(options?.windowsSupervisorUnavailable).toBe(absence);

@@ -1,3 +1,4 @@
+import { isolationWithholdsShell, type OpenCodeToolIsolation } from "./opencodeToolIsolation.js";
 import { facadeFetchSource } from "./opencodePluginFacadeFetch.js";
 import { opencodeRegistrationSet } from "@oscharko-dev/keiko-tool-catalog";
 import type { ToolDescriptor } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
@@ -1064,7 +1065,7 @@ function recordReadinessPhase(
                     maxOutputTokens: ports.contextGeometry.maxOutputTokens,
                     compactionAuto: true,
                     compactionPrune: true,
-                    ...(ports.readiness.nativeContextProfile === "native"
+                    ...(ports.readiness.nativeContextProfile?.startsWith("native") === true
                       ? { imageInputDeclared: ports.contextGeometry.imageInput === true }
                       : {}),
                   }),
@@ -1661,10 +1662,11 @@ export function createGeneratedOpenCodeV2Plugins(
   profile: OpenCodeToolProfile = "direct",
   mappedMcp = false,
   windowsShell = false,
+  toolIsolation?: OpenCodeToolIsolation,
 ): Readonly<Record<string, string>> {
   openCodeVisibleToolNames(profile);
-  if (profile === "direct" && (mappedMcp || windowsShell))
-    return mappedV2PluginSources(mappedMcp, windowsShell);
+  const variant = variantPluginSources(profile, mappedMcp, windowsShell, toolIsolation);
+  if (variant !== undefined) return variant;
   const cached = cachedV2PluginSources.get(profile);
   if (cached !== undefined) return cached;
   const plugins: Record<string, string> =
@@ -1687,6 +1689,28 @@ export function createGeneratedOpenCodeV2Plugins(
   const sources = Object.freeze(plugins);
   cachedV2PluginSources.set(profile, sources);
   return sources;
+}
+
+/** The sources of a run that differs from its profile's default ones; `undefined` otherwise. */
+function variantPluginSources(
+  profile: OpenCodeToolProfile,
+  mappedMcp: boolean,
+  windowsShell: boolean,
+  toolIsolation: OpenCodeToolIsolation | undefined,
+): Readonly<Record<string, string>> | undefined {
+  if (profile === "native" && isolationWithholdsShell(toolIsolation))
+    return withoutShellPluginSources();
+  return profile === "direct" && (mappedMcp || windowsShell)
+    ? mappedV2PluginSources(mappedMcp, windowsShell)
+    : undefined;
+}
+
+/** The native sources of a run without a shell: only the model's guidance differs. */
+function withoutShellPluginSources(): Readonly<Record<string, string>> {
+  return Object.freeze({
+    ...createGeneratedOpenCodeV2Plugins("native"),
+    keiko_native_context: createGeneratedOpenCodeNativeContextPlugin("native-without-shell"),
+  });
 }
 
 const mappedPlugins = new Map<string, Readonly<Record<string, string>>>();

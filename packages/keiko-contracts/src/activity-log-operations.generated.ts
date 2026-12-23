@@ -14649,6 +14649,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "disabled-ask-mode",
           "disabled-supervised-mode",
           "disabled-unknown-mode",
+          "disabled-sandbox-run",
         ],
       },
       launchMode: {
@@ -14703,7 +14704,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         type: "string",
         dataClass: "closed-enum",
         required: true,
-        values: ["no-env-scrubbing-launcher"],
+        values: ["no-env-scrubbing-launcher", "sandboxed-run"],
       },
       refusedServerCount: {
         type: "integer",
@@ -15048,6 +15049,42 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
     failureClasses: ["coding-runtime-session-continuity"],
     proofIds: ["coding-runtime.native-question.routed.emitted-line"],
     releaseImpact: "patch",
+  },
+  {
+    contractKind: "activity-log-operation",
+    schemaVersion: 1,
+    op: "coding-runtime.native-result.filtered",
+    category: "process",
+    owner: "keiko-server",
+    emitter: "coding-runtime.opencodeNativeExcludedResults.recordOpenCodeNativeFilteredResult",
+    fields: {
+      completeness: {
+        type: "string",
+        dataClass: "completeness-state",
+        required: true,
+      },
+      loss: {
+        type: "string",
+        dataClass: "loss-state",
+        required: true,
+      },
+      checkedCount: {
+        type: "integer",
+        dataClass: "count",
+        required: true,
+      },
+      excludedCount: {
+        type: "integer",
+        dataClass: "count",
+        required: true,
+      },
+    },
+    causal: "correlation",
+    lifecycle: "state",
+    analyzerProjection: "timeline",
+    failureClasses: ["coding-runtime-native-policy"],
+    proofIds: ["coding-runtime.native-result.filtered.emitted-line"],
+    releaseImpact: "minor",
   },
   {
     contractKind: "activity-log-operation",
