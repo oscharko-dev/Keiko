@@ -144,6 +144,9 @@ More values of `customer_profile` measure instead of qualifying a release and ar
   the model alone must not ask for a recovery. Where the message is refused, the job also tells whether
   a restart, a new worktree or a second Workbench helps. npm 1.7.2 is
   the negative control; a machine on which it gets on after every one of its breaks ends red, which then is the finding.
+- `replaced-programs-held` keeps several files of the run's folder open, for a minute and a half after
+  its end, over the next message, over a restart, in two runs one after the other, and over a restart
+  before the person confirmed. The finished run has to keep its result and the next message has to run.
 - `publish-repeated` repeats the first task of Windows publish 30 times on each of four machines and
   names how many failed, because a rare failure stays unseen in a gate that runs the task once.
 - `publish-busy-folder` repeats both tasks of Windows publish in turn, 30 times on each of four machines,
