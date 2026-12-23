@@ -779,6 +779,24 @@ posix("a run in the VM", () => {
     expect(guest.ran()).toBe(true);
   });
 
+  it("ends after a VM tool that never started, although writing its process id failed", async () => {
+    const mac = machine();
+    const guest = new Guest({
+      tools: { ...mac.tools, vmtool: join(root, "no-such-vmtool") },
+      base: mac.vm,
+      directory: root,
+      sshKey: key.path,
+    });
+    const lock = guest.takeLock.bind(guest);
+    guest.takeLock = () => {
+      lock();
+      mkdirSync(join(guest.lock, "vm.pid"));
+    };
+    await expect(guest.start()).rejects.toThrow("EISDIR");
+    await guest.stop();
+    expect(existsSync(guest.lock)).toBe(false);
+  });
+
   it("signs nothing for a macOS the register does not name, and says so", async () => {
     const pr = pullRequest();
     const mac = machine();
@@ -856,6 +874,15 @@ posix("a run in the VM", () => {
     const { code, report, text } = await prove(pullRequest(), machine(), CONTROL);
     expect([code, report.result]).toEqual([1, "control-failed"]);
     expect(text).toContain("red control FAILED");
+  });
+
+  it("fails the control when the step prints the reason and then runs out of time", async () => {
+    moveDev(WORKFLOW_PATH, WORKFLOW.replace("timeout-minutes: 10", "timeout-minutes: 0.02"));
+    registerControl("src/result.txt", "red\n");
+    const slow = (shell) =>
+      `text=$(cat)\ncase "$text" in *TARGET*) echo "result is not green"; exec sleep 30;; esac\nprintf '%s' "$text" | { ${shell}; }`;
+    const { code, report } = await prove(pullRequest(), machine({ ssh: slow }), CONTROL);
+    expect([code, report.result]).toEqual([1, "control-failed"]);
   });
 
   it.each([

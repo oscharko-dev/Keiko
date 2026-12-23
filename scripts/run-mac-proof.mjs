@@ -302,6 +302,11 @@ async function runStep(guest, step, { index, deadline, out, env }) {
   return answer;
 }
 
+// A step that ran out of time did not fail as registered, whatever it had printed by then.
+function failedAsRegistered(answer, control) {
+  return !answer.expired && answer.code !== 0 && answer.output.includes(control.reason);
+}
+
 /** Runs the steps as a runner would: after a failed one, the rest is skipped. */
 async function runSteps(guest, plan, { out, env, control }) {
   const deadline = Date.now() + plan.minutes * 60_000;
@@ -317,7 +322,7 @@ async function runSteps(guest, plan, { out, env, control }) {
     if (damaged) await applyControl(guest, control, out); // NOSONAR javascript:S9382 -- the steps of a job run in their order
     const answer = await runStep(guest, step, { index, deadline, out, env }); // NOSONAR javascript:S9382 -- same order
     failed = answer.code !== 0;
-    if (damaged) controlled = failed && answer.output.includes(control.reason);
+    if (damaged) controlled = failedAsRegistered(answer, control);
     results.push({ name: step.name, outcome: failed ? "failure" : "success" });
   }
   return { steps: results, controlled };

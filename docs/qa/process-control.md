@@ -180,7 +180,8 @@ A control that stops working must not look like a calm process:
   only if it did the watched work: `e2e-extended.yml` can also be started for another proof alone. For
   `codeql.yml` a run after a merge is as good as the weekly one.
 - **A watched signal is red.** The nightly Sonar analysis of `dev` gates nothing and nobody waits for
-  it, so its red run raises an alarm that closes with the next green one.
+  it, so its red run raises an alarm that closes with the next green night. A re-run of an older night
+  does not close it.
 - **The measurement fails.** Exit 0 means no stopping alarm, exit 3 a stopping alarm, anything else not
   measured. A program that crashes ends with 1, so that is never a verdict. A separate shell step posts
   the alarm and says on the board that everything below is older, because the program itself or the
@@ -206,7 +207,10 @@ One leg stands outside this lock, because the owner decided that the arm64 Mac j
 project's own Mac: a signed proof from that Mac answers `Portable secure-read smoke (macos-arm64)`
 ([local-ci.md](local-ci.md)). Nothing compares the two automatically yet, so the operator does: if a
 Mac proof and a GitHub run of the same tree ever disagree, the operator sets `KEIKO_MAC_PROOF=off`
-and uses "Re-run all jobs", and the Mac proof stops counting.
+and uses "Re-run all jobs", and the Mac proof stops counting. A result already given does not change by
+itself: the operator does the same for every open pull request whose
+`Portable secure-read smoke (macos-arm64)` ran the step `Require the signed proof of our Mac`,
+cancelling a run that is still going first.
 
 No other local proof replaces a GitHub check yet. This is the contract for the change that introduces
 one:

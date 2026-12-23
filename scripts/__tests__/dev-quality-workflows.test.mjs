@@ -807,7 +807,8 @@ describe("dev quality workflows", () => {
         artifact(6),
         artifact(5),
       ],
-      { 6: ci("failure"), 5: ci("success") },
+      // Runs 9 and 8 are green: only the expiry and the branch may rule their coverage out.
+      { 9: ci("success"), 8: ci("success"), 6: ci("failure"), 5: ci("success") },
       [night("success", "2026-01-02T00:00:00Z")],
     );
 
