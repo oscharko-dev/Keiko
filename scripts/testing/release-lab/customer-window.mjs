@@ -21,6 +21,15 @@ function pictureFolder(name) {
   return folder;
 }
 
+/** Takes pictures of the page where the job wants to keep them, and none otherwise. */
+function camera(page, name) {
+  const shots = pictureFolder(name);
+  const picture = async (file) => {
+    if (shots !== undefined) await page.screenshot({ path: join(shots, file) });
+  };
+  return { shots, picture };
+}
+
 const VIEWPORT = { width: 1600, height: 1300 };
 
 /**
@@ -30,37 +39,43 @@ const VIEWPORT = { width: 1600, height: 1300 };
  * and `buttons` whether they saw each button they needed without scrolling. `disturb` starts
  * once the window shows the place of work, and the window is loaded again after it. `afterwards` works
  * on in the window that is still open. `kept` is the storage of the same person's browser from an
- * earlier call: the window opens as they left it, and its answer carries the storage onwards.
+ * earlier call: the window opens as they left it, and its answer carries the storage onwards. `first`
+ * is what the person does in the window before they give it the task.
  */
 export async function runInWindow(
   product,
-  { name, repository, prepare, task, budgetMs, viewport = VIEWPORT, disturb, afterwards, kept },
+  {
+    name,
+    repository,
+    prepare,
+    task,
+    budgetMs,
+    viewport = VIEWPORT,
+    disturb,
+    first,
+    afterwards,
+    kept,
+  },
 ) {
   const { browser, workbench } = await openBrowser();
   let settle = async () => undefined;
   try {
-    const shots = pictureFolder(name);
     const { context, page } = await personIn(browser, product, { viewport, storageState: kept });
+    const { shots, picture } = camera(page, name);
     const seeded = kept === undefined ? repository : undefined;
     await signIn(page, workbench, product, seeded);
     await prepare(pageSession(page));
     const window = await openPlace(page, workbench, disturb);
-    const picture = async (file) => {
-      if (shots !== undefined) await page.screenshot({ path: join(shots, file) });
-    };
+    await first?.(window, workbench);
     const buttons = [];
     const look = async (seen) => {
       buttons.push(seen);
       await picture(`button-${String(buttons.length)}.png`);
     };
     const placed = { ...task, inSelectedPlace: true, look };
-    const runId = await workbench.startRun(page, window, placed).catch(async (error) => {
-      await picture("start-refused.png");
-      const told = await window.innerText().catch(() => "");
-      process.stdout.write(`window: ${withoutPaths(told).replaceAll("\n", " | ").slice(-1_500)}\n`);
-      if (await window.getByTestId("coding-worktree-lost").isVisible()) throw new PlaceQuestion();
-      throw Object.assign(error, { told });
-    });
+    const runId = await workbench
+      .startRun(page, window, placed)
+      .catch((error) => explainRefusedStart(window, error, picture));
     settle = () => stopped(pageSession(page), runId);
     const deadline = Date.now() + budgetMs;
     const watch = { approve: "all", deadline, shots, look };
@@ -79,6 +94,15 @@ export async function runInWindow(
     await settle().catch(() => undefined);
     await browser.close();
   }
+}
+
+/** What the window told the person instead of starting, or that it asks them for the place of work. */
+async function explainRefusedStart(window, error, picture) {
+  await picture("start-refused.png");
+  const told = await window.innerText().catch(() => "");
+  process.stdout.write(`window: ${withoutPaths(told).replaceAll("\n", " | ").slice(-1_500)}\n`);
+  if (await window.getByTestId("coding-worktree-lost").isVisible()) throw new PlaceQuestion();
+  throw Object.assign(error, { told });
 }
 
 async function openBrowser() {
@@ -116,15 +140,45 @@ export async function chooseWorktree(product, { repository, prepare, ownReposito
   }
 }
 
-/** The person opens their newest task again from Coding History, as they come back to it later. */
-export async function openFromHistory(window) {
+/**
+ * The person's browser on one folder in a new Workbench window. `watch` sees the page before Keiko
+ * loads in it; `work` does what the person does there.
+ */
+export async function withPersonsWindow(product, folder, { watch, work }) {
+  const { browser, workbench } = await openBrowser();
+  try {
+    const { page } = await personIn(browser, product, { viewport: VIEWPORT });
+    const watched = await watch(page);
+    await signIn(page, workbench, product, folder);
+    const window = page.locator(workbench.WORKBENCH);
+    const { picture } = camera(page, "folder-window");
+    return await work({ window, workbench, picture, watched });
+  } finally {
+    await browser.close();
+  }
+}
+
+/** The person opens their newest or oldest task again from Coding History, as they come back to it. */
+export async function openFromHistory(window, { oldest = false } = {}) {
   await window.getByRole("button", { name: HISTORY, exact: true }).click({ timeout: NOTICE_MS });
   // The list lies inside a window that may carry the same name. Its task brings the Workbench back
   // to the front.
   const history = window.page().getByRole("region", { name: HISTORY, exact: true }).last();
-  const task = history.getByRole("listitem").first().getByRole("button").first();
+  const tasks = history.getByRole("listitem");
+  // With a single task the oldest is the one the window shows already, which proves nothing.
+  await tasks.nth(oldest ? 1 : 0).waitFor({ timeout: PLACE_MS });
+  const task = (oldest ? tasks.last() : tasks.first()).getByRole("button").first();
+  process.stdout.write(`opened: ${withoutPaths(await task.innerText()).slice(0, 200)}\n`);
   await task.click({ timeout: PLACE_MS });
   await sleep(PLACE_SAVED_MS);
+}
+
+/** The person leaves the task in the window and asks for a worktree for the next one. */
+export async function startInWorktree(window, workbench) {
+  await window.getByRole("button", { name: "New task", exact: true }).click({ timeout: PLACE_MS });
+  await sleep(CHOSEN_MS);
+  await workbench.chooseOption(window.page(), "Work in", WORKTREE_SHOWN);
+  await sleep(CHOSEN_MS);
 }
 
 /** Without a project the browser opens the window it kept. */
@@ -142,7 +196,7 @@ export class PlaceQuestion extends Error {
 }
 
 const HISTORY = "Coding History";
-const WORKTREE_SHOWN = "New local worktree";
+export const WORKTREE_SHOWN = "New local worktree";
 const PLACE_MS = 30_000;
 const PLACE_SAVED_MS = 3_000;
 // Keiko sets the worktree up right after the choice.

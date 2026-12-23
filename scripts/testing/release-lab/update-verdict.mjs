@@ -37,12 +37,12 @@ function lostState(before, { kept, newTask }, way) {
  * One closed word for a window that an older version saved and the next one opens again. The person's
  * own folder comes first: nothing else about the update makes up for a change in it.
  */
-export function windowVerdict({ place: chosen, gone, mayContinue }, facts) {
+export function windowVerdict({ place: chosen, gone, asks, mayContinue }, facts) {
   if (!facts.ready) return "lab-not-ready";
   if (!facts.updated) return "update-lost";
   if (facts.own?.changed.length > 0) return "own-folder-changed";
   // A person who chose a worktree themselves may get a new one without another question.
-  if (gone && !(mayContinue && continuedInWorktree(facts))) return askedFirst(facts);
+  if ((gone || asks) && !(mayContinue && continuedInWorktree(facts))) return askedFirst(facts);
   return keptPlace(chosen, facts);
 }
 
@@ -80,3 +80,33 @@ export function savedWindow({ origins }) {
   }
   return undefined;
 }
+
+/** The server lets the person's own folder in after a worktree only when they chose it. */
+export function ownFolderVerdict({ unasked, chosen }) {
+  if (unasked.place !== "worktree") return "own-folder-without-choice";
+  if (unasked.status !== 409 || unasked.code !== "PLACE_CHOICE_REQUIRED")
+    return "refused-otherwise";
+  return chosen.place === "local" ? "own-folder-by-choice-only" : "choice-refused";
+}
+
+/**
+ * An ordinary folder in a window whose list of projects did not arrive, or arrived late. Until then
+ * nothing may make the folder the place of work, and the choice stays locked. With the list Keiko
+ * knows that the folder has no worktree and may open it.
+ */
+export function folderVerdict({ updated, untouched, ...seen }) {
+  if (!updated) return "update-lost";
+  if (!untouched) return "own-folder-changed";
+  if (!isListWithheld(seen)) return "lab-not-ready";
+  const { first, later, slow } = seen;
+  if (seen.bound.length > 0) return "own-folder-bound";
+  const looks = slow ? [first] : [first, later];
+  if (looks.some(({ choice }) => choice === "chosen")) return "choice-offered";
+  return looks.every(({ showsFolder, choice }) => showsFolder && choice === "locked")
+    ? "place-locked"
+    : "place-not-shown";
+}
+
+/** The window asked for the list, the first look came before it, and a late list did arrive. */
+const isListWithheld = ({ registered, asked, slow, first, later }) =>
+  registered < 300 && asked > 0 && first.arrived === 0 && (!slow || later.arrived > 0);

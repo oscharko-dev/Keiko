@@ -14,7 +14,14 @@
 // again from Coding History), and `worktree-chosen-gone` and `worktree-history-gone` (those are
 // deleted as well). Keiko starts in a folder of the account that is no Git repository, as from a
 // home folder; `-in-repository` starts it in a repository of the account, `-in-foreign` in one of
-// another account, where Keiko can only say why nothing starts.
+// another account, where Keiko can only say why nothing starts. `worktree-then-own-folder` asks the
+// server for the person's own folder without their choice, right after work in the worktree.
+// `folder-list-blocked` and `folder-list-slow` open an ordinary folder in a new window whose list of
+// projects does not arrive, or only after the person asked for a worktree;
+// `folder-list-blocked-unlocked` is the same with a release that does not lock the place yet.
+// `worktree-history-local` opens an earlier task of the person's own folder from Coding History,
+// after the window last worked in a worktree: that is no choice of a place, so Keiko has to ask.
+// `worktree-history-local-unasked` is that with a release that does not ask yet.
 import { execFileSync } from "node:child_process";
 import { existsSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -31,7 +38,14 @@ import {
   withoutPaths,
 } from "./customer-coding-task.mjs";
 import { reportTimeline } from "./customer-product.mjs";
-import { chooseWorktree, openFromHistory, PlaceQuestion, runInWindow } from "./customer-window.mjs";
+import { useFolderWindow } from "./folder-window.mjs";
+import {
+  chooseWorktree,
+  openFromHistory,
+  PlaceQuestion,
+  runInWindow,
+  startInWorktree,
+} from "./customer-window.mjs";
 import {
   activateCustomerModel,
   FULL_ACCESS,
@@ -41,14 +55,36 @@ import {
 } from "./customer-workbench.mjs";
 import { ownWork } from "./own-folder.mjs";
 import { attempt, installedServer, installRelease, npm } from "./update-install.mjs";
-import { placeOf, savedWindow, windowVerdict } from "./update-verdict.mjs";
+import {
+  folderVerdict,
+  ownFolderVerdict,
+  placeOf,
+  savedWindow,
+  windowVerdict,
+} from "./update-verdict.mjs";
 
 const TASK_MS = 480_000;
+const LOCAL = "/api/task-workspaces/local";
 /** What the window says about a repository that Git does not open for this account. */
 const FOREIGN_FOLDER = /belongs to another account/u;
 const WAYS = {
   worktree: { place: "worktree", expected: ["kept-working"] },
   local: { place: "local", expected: ["kept-working"] },
+  "worktree-history-local": {
+    ...{ place: "worktree", localBefore: true, asks: true },
+    expected: ["asked"],
+  },
+  "worktree-history-local-unasked": {
+    ...{ place: "worktree", localBefore: true, asks: true },
+    expected: ["not-asked-local", "own-folder-changed"],
+  },
+  "worktree-then-own-folder": {
+    ...{ place: "worktree", askServer: true },
+    expected: ["own-folder-by-choice-only"],
+  },
+  "folder-list-blocked": { folder: "blocked", expected: ["place-locked"] },
+  "folder-list-slow": { folder: "slow", expected: ["place-locked"] },
+  "folder-list-blocked-unlocked": { folder: "blocked", expected: ["own-folder-bound"] },
   "worktree-gone": { place: "worktree", gone: true, expected: ["asked"] },
   "worktree-gone-unasked": {
     place: "worktree",
@@ -111,9 +147,36 @@ async function useChosenWorktree(server, { history = false }) {
   return { root: folderInUse(repository), taskBefore, placeBefore, kept: shown.kept };
 }
 
+/** An earlier task of the same window that worked in the person's own folder and changed nothing. */
+async function runLocalTask(server) {
+  const { repository } = server;
+  const shown = await runInWindow(server, {
+    ...{ name: "local-before-the-update", repository, task: SIMPLE_RUN, budgetMs: TASK_MS },
+    prepare: (session) => selectRepository(session, repository),
+  });
+  if (shown.snapshot.state !== "succeeded") throw new Error("the earlier task did not succeed");
+  return shown;
+}
+
+/** After a task in their own folder the person starts a new one and asks for a worktree in the window. */
+async function useWorktreeAfterLocal(server) {
+  const { repository } = server;
+  const { kept } = await runLocalTask(server);
+  const shown = await runInWindow(server, {
+    ...{ name: "before-the-update", repository, task: SIMPLE_RUN, budgetMs: TASK_MS, kept },
+    prepare: () => undefined,
+    first: startInWorktree,
+  });
+  return {
+    ...{ root: folderInUse(repository), taskBefore: shown.snapshot.state, kept: shown.kept },
+    placeBefore: await placeInUse(await server.pair()),
+  };
+}
+
 async function useWindow(server, way) {
   const { place } = way;
   if (way.chosen || way.history) return useChosenWorktree(server, way);
+  if (way.localBefore) return useWorktreeAfterLocal(server);
   let root;
   const shown = await runInWindow(server, {
     name: "before-the-update",
@@ -128,7 +191,7 @@ async function useWindow(server, way) {
 }
 
 /** The person opens the window they left and gives it a task that changes a file. */
-async function workOn(server, { kept }) {
+async function workOn(server, { kept }, { localBefore }) {
   // Only once the run asks its model it is certain in which folder it works.
   let root;
   let plan;
@@ -145,6 +208,7 @@ async function workOn(server, { kept }) {
       task: { text: CODING_TASK, model: CUSTOMER_SHAPE_MODEL, mode: FULL_ACCESS },
       budgetMs: TASK_MS,
       kept,
+      first: localBefore ? (window) => openFromHistory(window, { oldest: true }) : undefined,
     });
     process.stdout.write(`window: ${withoutPaths(text).replaceAll("\n", " | ").slice(-1_500)}\n`);
     const task = plan ? codingTaskVerdict(plan.results, root) : "model-not-asked";
@@ -162,6 +226,17 @@ async function placeInUse(session) {
   return placeOf(json);
 }
 
+/** The person's own folder, asked for without their choice and then with it. */
+async function askForOwnFolder(server) {
+  const session = await server.pair();
+  const body = { root: server.repository, branch: "main", requestedBy: "studio-operator" };
+  const ask = async (choice) => {
+    const { status, json } = await session.request("POST", LOCAL, { ...body, ...choice });
+    return { status, code: json.error?.code, place: await placeInUse(session) };
+  };
+  return { unasked: await ask({}), chosen: await ask({ placeChosen: true }) };
+}
+
 /** An archive has to bring another version, a published release its own. */
 const isInstalled = ({ exit, installed }, from, to) =>
   exit === 0 &&
@@ -169,15 +244,29 @@ const isInstalled = ({ exit, installed }, from, to) =>
   (to.endsWith(".tgz") ? installed !== from : installed === to);
 
 /** Opening a task from Coding History makes the older release forget where the window worked. */
-function isReady({ chosen, history }, { taskBefore, worktreeBefore, saved }) {
-  if (chosen) return saved?.place === "worktree";
-  const forgotten = saved?.place === "not-saved" && !saved.pinned;
-  return taskBefore === "succeeded" && (!history || (worktreeBefore && forgotten));
+function isReady({ chosen, history, localBefore }, start) {
+  if (chosen) return start.saved?.place === "worktree";
+  if (start.taskBefore !== "succeeded") return false;
+  if (localBefore) return start.worktreeBefore && start.placeBefore === "worktree";
+  return !history || (start.worktreeBefore && isForgotten(start.saved));
 }
+
+const isForgotten = (saved) => saved?.place === "not-saved" && !saved.pinned;
 
 function deleteWorktree({ repository }, root) {
   if (root === repository) throw new Error("no worktree was made");
   rmSync(root, { recursive: true, force: true, maxRetries: 5 });
+}
+
+/** The new release alone, on a folder no earlier window knew. */
+async function measureFolder(server, { from, to, modules, way }) {
+  const update = await installRelease(modules, to);
+  server.start();
+  await activateCustomerModel(await server.pair());
+  const { text, ...seen } = await useFolderWindow(server, { slow: way.folder === "slow" });
+  process.stdout.write(`window: ${withoutPaths(text).replaceAll("\n", " | ").slice(-1_500)}\n`);
+  const facts = { update, updated: isInstalled(update, from, to), ...seen };
+  return { ...facts, verdict: folderVerdict(facts) };
 }
 
 async function measure({ from, to, way }) {
@@ -189,6 +278,7 @@ async function measure({ from, to, way }) {
     startIn: way.startIn === "foreign" ? undefined : (way.startIn ?? "folder"),
   });
   try {
+    if (way.folder) return await measureFolder(server, { from, to, modules, way });
     addCodingProject(server.repository);
     server.start();
     await activateCustomerModel(await server.pair());
@@ -199,7 +289,7 @@ async function measure({ from, to, way }) {
     if (way.gone) deleteWorktree(server, before.root);
     const update = await installRelease(modules, to);
     server.start();
-    const after = await workOn(server, before);
+    const after = await workOn(server, before, way);
     const saved = savedWindow(before.kept);
     const worktreeBefore = before.root !== server.repository;
     const { taskBefore, placeBefore } = before;
@@ -213,7 +303,10 @@ async function measure({ from, to, way }) {
       own: compare?.(),
       place: await placeInUse(await server.pair()),
     };
-    return { ...facts, verdict: windowVerdict(way, facts) };
+    const verdict = windowVerdict(way, facts);
+    if (!way.askServer || verdict !== "kept-working") return { ...facts, verdict };
+    const asked = await askForOwnFolder(server);
+    return { ...facts, asked, verdict: ownFolderVerdict(asked) };
   } finally {
     process.stderr.write(`final stop: ${attempt(server.stop)}\n`);
     reportTimeline(server.stateDir);

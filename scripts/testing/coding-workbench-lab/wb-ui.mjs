@@ -86,7 +86,7 @@ const OPTIONS = {
   "await-wake": { type: "string" },
   "schedule-control": { type: "string" },
 };
-const WORKBENCH = 'section[aria-label="Coding Workbench"][data-state]';
+export const WORKBENCH = 'section[aria-label="Coding Workbench"][data-state]';
 const VIEWPORT = { width: 1600, height: 1300 };
 const SETTLE_MS = 1500;
 const POLL_MS = 3000;

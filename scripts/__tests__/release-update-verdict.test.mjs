@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+  folderVerdict,
+  ownFolderVerdict,
   placeOf,
   savedWindow,
   updateVerdict,
@@ -114,6 +116,17 @@ describe("saved window after an update", () => {
     expect(of(gone, { state: "succeeded" })).toBe("not-asked-worktree");
   });
 
+  it("wants a question for an earlier task of the own folder, though the worktree is still there", () => {
+    const earlier = { place: "worktree", asks: true };
+    expect(of(earlier, { asked: true })).toBe("asked");
+    expect(of(earlier, { asked: false, state: "succeeded", place: "local" })).toBe(
+      "not-asked-local",
+    );
+    expect(of(earlier, { asked: false, state: "succeeded", place: "worktree" })).toBe(
+      "not-asked-worktree",
+    );
+  });
+
   it("judges no window without a task before and an installed update", () => {
     expect(of(worktree, { ready: false })).toBe("lab-not-ready");
     expect(of(worktree, { updated: false })).toBe("update-lost");
@@ -141,5 +154,63 @@ describe("saved window after an update", () => {
     const cfg = { repositoryPath: "/a", repositoryPinned: true };
     expect(savedWindow(storage(windowOf(cfg)))).toEqual({ pinned: true, place: "not-saved" });
     expect(savedWindow(storage("[]"))).toBeUndefined();
+  });
+});
+
+describe("the person's own folder without their choice", () => {
+  const unasked = { status: 409, code: "PLACE_CHOICE_REQUIRED", place: "worktree" };
+  const chosen = { status: 200, place: "local" };
+
+  it("is refused by the server and opens once it was chosen", () => {
+    expect(ownFolderVerdict({ unasked, chosen })).toBe("own-folder-by-choice-only");
+    expect(ownFolderVerdict({ unasked, chosen: unasked })).toBe("choice-refused");
+  });
+
+  it("counts as open wherever Keiko works in it, whatever the answer said", () => {
+    const opened = { ...unasked, place: "local" };
+    expect(ownFolderVerdict({ unasked: opened, chosen })).toBe("own-folder-without-choice");
+    for (const other of [{ code: "BRANCH_MISSING" }, { status: 500 }])
+      expect(ownFolderVerdict({ unasked: { ...unasked, ...other }, chosen })).toBe(
+        "refused-otherwise",
+      );
+  });
+});
+
+describe("an ordinary folder whose list of projects does not arrive", () => {
+  const look = { arrived: 0, showsFolder: true, choice: "locked" };
+  const locked = {
+    ...{ updated: true, registered: 201, asked: 2, untouched: true, bound: [] },
+    ...{ slow: false, first: look, later: look },
+  };
+  const of = (facts) => folderVerdict({ ...locked, ...facts });
+  const bound = ["/api/task-workspaces/folder"];
+
+  it("is locked only while the window shows the folder and a locked choice, at both looks", () => {
+    expect(of({})).toBe("place-locked");
+    for (const other of [{ choice: "not-shown" }, { choice: "broke" }, { showsFolder: false }]) {
+      expect(of({ first: { ...look, ...other } })).toBe("place-not-shown");
+      expect(of({ later: { ...look, ...other } })).toBe("place-not-shown");
+    }
+    expect(of({ later: { ...look, choice: "chosen" } })).toBe("choice-offered");
+  });
+
+  it("puts a changed folder first, then a request that opened it", () => {
+    expect(of({ bound, later: { ...look, choice: "chosen" } })).toBe("own-folder-bound");
+    expect(of({ bound, untouched: false })).toBe("own-folder-changed");
+  });
+
+  it("may open the folder once a late list arrived, not before", () => {
+    const late = { slow: true, later: { ...look, arrived: 1, choice: "not-listed" } };
+    expect(of(late)).toBe("place-locked");
+    expect(of({ ...late, bound })).toBe("own-folder-bound");
+    expect(of({ ...late, first: { ...look, choice: "chosen" } })).toBe("choice-offered");
+  });
+
+  it("measures nothing without the request it holds back, or with a list too early or never", () => {
+    expect(of({ asked: 0 })).toBe("lab-not-ready");
+    expect(of({ registered: 409 })).toBe("lab-not-ready");
+    expect(of({ first: { ...look, arrived: 1 } })).toBe("lab-not-ready");
+    expect(of({ slow: true })).toBe("lab-not-ready");
+    expect(of({ updated: false })).toBe("update-lost");
   });
 });

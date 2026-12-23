@@ -1035,7 +1035,7 @@ jobs:
 
   measure-update-window:
     # What becomes of a Workbench window that the published release saved, once the next version
-    # opens it. The last way updates to the same release, which has to fail the comparison.
+    # opens it. The ways that update to the same release have to fail the comparison.
     name: Measure a saved window after the update (${{ matrix.way }})
     needs: stage-customer-candidate
     if: ${{ github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.calibrate_customer_environment && inputs.customer_profile == 'update-window' && needs.stage-customer-candidate.result == 'success' }}
@@ -1045,12 +1045,19 @@ jobs:
       contents: read
     strategy:
       fail-fast: false
+      max-parallel: 12
       matrix:
         way:
           - worktree
           - local
           - worktree-gone
           - worktree-gone-unasked
+          - worktree-then-own-folder
+          - worktree-history-local
+          - worktree-history-local-unasked
+          - folder-list-blocked
+          - folder-list-slow
+          - folder-list-blocked-unlocked
           - worktree-chosen
           - worktree-chosen-gone
           - worktree-chosen-gone-in-repository
@@ -1091,5 +1098,5 @@ jobs:
         run: |
           $archive = 'customer-release/keiko-root.tgz'
           if ((Get-FileHash $archive -Algorithm SHA256).Hash -ne $env:CANDIDATE_SHA256) { throw 'Unexpected archive digest' }
-          $to = if ($env:UPDATE_WAY -eq 'worktree-gone-unasked') { '1.7.2' } else { $archive }
+          $to = if ($env:UPDATE_WAY -in 'worktree-gone-unasked', 'worktree-history-local-unasked', 'folder-list-blocked-unlocked') { '1.7.2' } else { $archive }
           ./scripts/testing/release-lab/measure-update.ps1 -From 1.7.2 -To $to -Way $env:UPDATE_WAY -Script measure-update-window.mjs
