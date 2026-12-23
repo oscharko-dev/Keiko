@@ -453,6 +453,23 @@ describe("useFollowNewest", () => {
     expect(element.scrollTop).toBe(0);
   });
 
+  it("lets the reader scroll up again after a held start was left with End", () => {
+    const { element, grow } = growingRegion(300);
+    const { result } = renderBound(element);
+    fireEvent.keyDown(element, { key: "Home" });
+    expect(result.current.paused).toBe(true);
+    fireEvent.keyDown(element, { key: "End" });
+    expect(result.current.paused).toBe(false);
+    // Back where the held start was: only the reader's own scroll decides now.
+    element.scrollTop = 0;
+    act(() => {
+      result.current.onScroll();
+    });
+    expect(result.current.paused).toBe(true);
+    grow(2_000);
+    expect(element.scrollTop).toBe(0);
+  });
+
   it.each([
     ["the content stands still", 320],
     // Growth below the reader brings no scroll event, so nothing has told the region about it.
