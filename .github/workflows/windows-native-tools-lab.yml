@@ -27,7 +27,7 @@ jobs:
       matrix:
         include:
           - account: standard
-            parts: "mistakes,governed-assist,supervised-coding,production,policy-only,refuse-all,control"
+            parts: "undo,mistakes,governed-assist,supervised-coding,production,policy-only,refuse-all,control"
           - account: runner
             parts: "policy-only,refuse-all,control"
     steps:

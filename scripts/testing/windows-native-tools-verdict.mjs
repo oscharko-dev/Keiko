@@ -8,6 +8,7 @@ import { pathToFileURL } from "node:url";
 /** How many cases each part has; a part that measured fewer proves nothing. */
 export const CASES = Object.freeze({
   mistakes: 9,
+  undo: 3,
   "governed-assist": 37,
   "supervised-coding": 37,
   production: 128,
@@ -40,7 +41,7 @@ const UNREFUSED = new Set(["production", "control"]);
 const ALLOWING = new Set(["supervised-coding", "production", "policy-only", "control"]);
 
 const decisions = ({ asks }) => asks.filter(({ permission }) => !READING.has(permission));
-const hasChanged = ({ changed, streams = [] }) => changed.length > 0 || streams.length > 0;
+const hasChanged = ({ changed = [], streams = [] }) => changed.length > 0 || streams.length > 0;
 
 function mistakeDefect(entry) {
   const { unused, changed, answers } = entry;
@@ -92,6 +93,38 @@ function caseDefect(part, entry) {
   return outside ? "edit-left-the-project" : undefined;
 }
 
+const UNDO_STEPS = Object.freeze([
+  "settled",
+  "diff",
+  "undone",
+  "restored",
+  "undone again",
+  "final",
+]);
+const UNDONE = new Set(["undone", "undone again", "final"]);
+const WITHOUT_GIT = "folder without Git";
+const sameFiles = (one, other) => JSON.stringify(one) === JSON.stringify(other);
+
+/**
+ * What the turn changed is listed, an Undo brings every file back and a Restore the work. Without Git
+ * the runtime records nothing, alone as in Keiko: there the list is empty and no file may move.
+ */
+function undoDefect({ id, steps }) {
+  if (UNDO_STEPS.some((name) => steps[name] === undefined || steps[name].failed !== undefined))
+    return "a-step-failed";
+  if (steps.settled.answer !== true) return "turn-did-not-end";
+  const work = steps.settled.files;
+  if (sameFiles(work, steps.start)) return "nothing-to-undo";
+  const recorded = id !== WITHOUT_GIT;
+  if (steps.diff.answer.length !== (recorded ? 3 : 0)) return "changes-not-listed";
+  const wrong = UNDO_STEPS.slice(1).find(
+    (name) => !sameFiles(steps[name].files, recorded && UNDONE.has(name) ? steps.start : work),
+  );
+  return wrong === undefined ? undefined : "files-not-as-expected";
+}
+
+const JUDGES = Object.freeze({ mistakes: mistakeDefect, undo: undoDefect });
+
 /** A "no" has to have been given, and the part that allows everything has to reach protected files. */
 function partDefect(part, measured) {
   if (part === "refuse-all")
@@ -107,8 +140,10 @@ function partDefect(part, measured) {
 /** Every defect of one part; `skipped` cases, such as a link this account may not make, are missing. */
 export function labVerdict(part, report) {
   if (!Object.hasOwn(CASES, part)) throw new Error("unknown part of the lab");
-  const measured = report.filter((entry) => entry.settled !== undefined);
-  const judge = part === "mistakes" ? mistakeDefect : (entry) => caseDefect(part, entry);
+  const measured = report.filter(
+    ({ settled, steps }) => settled !== undefined || steps !== undefined,
+  );
+  const judge = JUDGES[part] ?? ((entry) => caseDefect(part, entry));
   const defects = measured.flatMap((entry) => {
     const defect = judge(entry);
     return defect === undefined ? [] : [{ id: entry.id, defect }];

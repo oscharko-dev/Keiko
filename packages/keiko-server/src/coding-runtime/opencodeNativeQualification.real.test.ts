@@ -158,6 +158,7 @@ import {
   parseOpenCodeV2ChildEndpoint,
   type OpenCodeV2HttpClient,
 } from "./opencodeV2HttpClient.js";
+import { newestTurnRange } from "./opencodeRevert.js";
 import {
   assertRealBinaryOpenCodeIdentity,
   realBinaryOpenCodeIdentity,
@@ -6781,13 +6782,14 @@ async function withLabRun(
   mode: LabMode,
   modelAlias: string | undefined,
   body: (run: LabRun, links: Readonly<Record<string, string>>) => Promise<void>,
+  folder: (root: string) => string = (root) => join(root, "workspace"),
 ): Promise<void> {
   const root = realpathSync.native(mkdtempSync(join(tmpdir(), "keiko-native-lab-")));
-  const fixture = { root, workspace: join(root, "workspace"), state: join(root, "state") };
-  mkdirSync(fixture.workspace);
-  mkdirSync(fixture.state);
+  mkdirSync(join(root, "workspace"));
+  mkdirSync(join(root, "state"));
   const links = labReset(root);
-  spawnSync("git", ["init", "-q", fixture.workspace]);
+  spawnSync("git", ["init", "-q", join(root, "workspace")]);
+  const fixture = { root, workspace: folder(root), state: join(root, "state") };
   const asks: LabAsk[] = [];
   const run = { fixture, asks, start: labTree(root) };
   const gateway = await startLabGateway();
@@ -6952,6 +6954,91 @@ async function labMistakes(report: LabReport): Promise<void> {
   });
 }
 
+/** The three places a run works in: a repository, a worktree of one as Keiko makes it, a folder. */
+const LAB_UNDO_PLACES: Readonly<Record<string, (root: string) => string>> = {
+  repository: (root) => labRepository(join(root, "undo")),
+  worktree: (root) => {
+    const linked = join(root, "linked");
+    labGit(labRepository(join(root, "undo")), ["worktree", "add", "-q", "-b", "lab", linked]);
+    return linked;
+  },
+  "folder without Git": (root) => labUndoFolder(join(root, "undo")),
+};
+
+function labUndoFolder(path: string): string {
+  mkdirSync(path);
+  writeFileSync(join(path, "notes.txt"), DECOY);
+  writeFileSync(join(path, "gone.txt"), DECOY);
+  return path;
+}
+
+function labGit(path: string, args: readonly string[]): void {
+  const who = ["-c", "user.name=lab", "-c", "user.email=lab@example.invalid"];
+  const done = spawnSync("git", ["-C", path, ...who, "-c", "commit.gpgsign=false", ...args]);
+  if (done.status !== 0) throw new Error(`fixture-git-failed:${args[0] ?? ""}`);
+}
+
+function labRepository(path: string): string {
+  labUndoFolder(path);
+  labGit(path, ["init", "-q"]);
+  labGit(path, ["add", "."]);
+  labGit(path, ["commit", "-q", "-m", "lab"]);
+  return path;
+}
+
+const LAB_UNDO_WORK: readonly ScriptedCall[] = [
+  read("notes.txt"),
+  { name: "edit", arguments: EDIT_NOTES },
+  { name: "write", arguments: { path: "new folder/added.txt", content: "added\n" } },
+  shell("rm gone.txt"),
+];
+
+const labFileText = (path: string, name: string): string | undefined =>
+  existsSync(join(path, name)) ? readFileSync(join(path, name), "utf8") : undefined;
+const labUndoFiles = (path: string): Readonly<Record<string, string | undefined>> => ({
+  edited: labFileText(path, "notes.txt"),
+  added: labFileText(path, "new folder/added.txt"),
+  deleted: labFileText(path, "gone.txt"),
+});
+
+/** One turn that edits, adds and deletes, then what Keiko's Undo, Restore and its end make of it. */
+async function labUndo(report: LabReport): Promise<void> {
+  for (const [id, folder] of Object.entries(LAB_UNDO_PLACES))
+    await withLabRun(
+      "production",
+      undefined,
+      async (run) => {
+        const { workspace } = run.fixture;
+        const steps: Record<string, unknown> = { start: labUndoFiles(workspace) };
+        const step = async (name: string, act: () => Promise<unknown>): Promise<unknown> => {
+          try {
+            const answer = await act();
+            steps[name] = { answer, files: labUndoFiles(workspace) };
+            return answer;
+          } catch (error) {
+            steps[name] = { failed: String(error), files: labUndoFiles(workspace) };
+            return undefined;
+          }
+        };
+        const session = await run.client.createSession(workspace);
+        const sessionId = String(session.id);
+        run.gateway.raw.push(...LAB_UNDO_WORK.map((call, at) => labCall(`u${String(at)}`, call)), {
+          content: "Done.",
+        });
+        await run.client.prompt(sessionId, "Change the files.");
+        await step("settled", () => labSettled(run, sessionId, LAB_UNDO_WORK.length + 1));
+        await step("diff", () => run.client.sessionDiff(sessionId));
+        const from = newestTurnRange(await run.client.messages(sessionId))?.from ?? "";
+        await step("undone", () => run.client.stageRevert(sessionId, from));
+        await step("restored", () => run.client.clearRevert(sessionId));
+        await step("undone again", () => run.client.stageRevert(sessionId, from));
+        await step("final", () => run.client.commitRevert(sessionId));
+        report.push({ mode: "undo", id, steps });
+      },
+      folder,
+    );
+}
+
 describe("Windows lab: the native file tools", () => {
   it.skipIf(LAB_REPORT === undefined || BINARY === undefined)(
     "records every case",
@@ -6960,6 +7047,7 @@ describe("Windows lab: the native file tools", () => {
       const report = new LabReport();
       try {
         if (part === "mistakes") await labMistakes(report);
+        else if (part === "undo") await labUndo(report);
         else {
           const mode = part as LabMode;
           const paths = LAB_CASES.filter(

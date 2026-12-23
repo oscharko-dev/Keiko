@@ -143,6 +143,40 @@ describe("the verdict of the native file tools lab", () => {
     expect(defectsOf("mistakes", mistake, mistake(more))).toEqual([defect]);
   });
 
+  it("wants the changes listed, taken back and brought back, and no file moved without Git", () => {
+    const start = { edited: "old", deleted: "old" };
+    const work = { edited: "new", added: "new" };
+    const undo = (id, listed, more = {}) => {
+      const after = listed === 0 ? work : start;
+      const steps = {
+        start,
+        settled: { answer: true, files: work },
+        diff: { answer: Array.from({ length: listed }, () => ({})), files: work },
+        undone: { files: after },
+        restored: { files: work },
+        "undone again": { files: after },
+        final: { files: after },
+      };
+      return { mode: "undo", id, steps: { ...steps, ...more } };
+    };
+    const verdict = (...first) =>
+      labVerdict("undo", [
+        ...first,
+        undo("worktree", 3),
+        undo("folder without Git", 0),
+      ]).defects.map(({ defect }) => defect);
+    const changed = (more) => verdict(undo("repository", 3, more));
+    expect(changed({})).toEqual([]);
+    expect(changed({ settled: { answer: false, files: work } })).toEqual(["turn-did-not-end"]);
+    expect(changed({ settled: { answer: true, files: start } })).toEqual(["nothing-to-undo"]);
+    expect(changed({ undone: { failed: "Error", files: work } })).toEqual(["a-step-failed"]);
+    expect(changed({ final: undefined })).toEqual(["a-step-failed"]);
+    expect(verdict(undo("repository", 0))).toEqual(["changes-not-listed"]);
+    expect(changed({ undone: { files: work } })).toEqual(["files-not-as-expected"]);
+    expect(changed({ restored: { files: start } })).toEqual(["files-not-as-expected"]);
+    expect(verdict()).toEqual(["not-every-case-measured"]);
+  });
+
   it("ends with a failure for a defect and for a call without any part", () => {
     const folder = mkdtempSync(join(tmpdir(), "keiko-lab-verdict-"));
     const run = (...parts) =>
