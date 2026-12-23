@@ -42,8 +42,13 @@ export const MODEL_SPEED_FREEZE_MS = 2_000;
  * producer's typical (median) update interval so far. A producer that shows text in slices (the Coding
  * Workbench reads the runtime's history once per slice, which takes seconds in a large session)
  * otherwise read every slice as a pause and never showed a rate, while the Chat's token stream did.
+ * The other side of this rule: several stalls in a row within one step become the rhythm and lower
+ * the shown rate. A tool call or a new step starts a new measurement and is not affected.
  */
 export const MODEL_SPEED_PAUSE_FACTOR = 3;
+// Kept however old they are: without them a producer slower than the retention window has no
+// interval to learn its rhythm from, and reads every slice as a pause again.
+const MODEL_SPEED_RHYTHM_SAMPLES = 4;
 
 /** What one stream has shown so far, as the meter keeps it. */
 export interface ModelSpeedTrace {
@@ -73,7 +78,10 @@ export function observeModelText(
 ): ModelSpeedTrace {
   const last = trace.samples.at(-1);
   if (!Number.isFinite(chars) || chars <= (last?.chars ?? trace.baselineChars)) return trace;
-  const kept = trace.samples.filter((sample) => sample.at >= at - 2 * MODEL_SPEED_WINDOW_MS);
+  const recent = trace.samples.length - MODEL_SPEED_RHYTHM_SAMPLES;
+  const kept = trace.samples.filter(
+    (sample, index) => sample.at >= at - 2 * MODEL_SPEED_WINDOW_MS || index >= recent,
+  );
   // Text from samples that left the window was counted already: the newest of them becomes the
   // baseline, so an answer resuming after a long pause counts only what it adds.
   const dropped = trace.samples.length - kept.length;
