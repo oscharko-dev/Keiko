@@ -1,0 +1,150 @@
+// The pull request's secret scan (the ci.yml job `secret-scan`) for the quick check before a push:
+// the same Gitleaks release, the repository's own .gitleaks.toml, redacted output, and both scans of
+// that job, over the commits of the branch and over the one commit a squash merge would add to `dev`.
+
+import { spawnSync } from "node:child_process";
+import { createHash, randomUUID } from "node:crypto";
+import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { parse } from "yaml";
+
+import { resolveHostExecutable } from "./host-executable.mjs";
+
+/**
+ * The official archives of the release ci.yml pins, with their published SHA-256. The version and
+ * the Linux x64 digest are read from ci.yml; this table holds the machines the job does not run on.
+ */
+export const ARCHIVES = Object.freeze({
+  version: "8.30.1",
+  "darwin-arm64": {
+    name: "darwin_arm64.tar.gz",
+    sha256: "b40ab0ae55c505963e365f271a8d3846efbc170aa17f2607f13df610a9aeb6a5",
+  },
+  "darwin-x64": {
+    name: "darwin_x64.tar.gz",
+    sha256: "dfe101a4db2255fc85120ac7f3d25e4342c3c20cf749f2c20a18081af1952709",
+  },
+  "linux-arm64": {
+    name: "linux_arm64.tar.gz",
+    sha256: "e4a487ee7ccd7d3a7f7ec08657610aa3606637dab924210b3aee62570fb4b080",
+  },
+  "win32-x64": {
+    name: "windows_x64.zip",
+    sha256: "d29144deff3a68aa93ced33dddf84b7fdc26070add4aa0f4513094c8332afc4e",
+  },
+});
+
+const RELEASES = "https://github.com/gitleaks/gitleaks/releases/download";
+const FLAGS = Object.freeze(["--redact=100", "--no-banner", "--timeout=120"]);
+// `git commit-tree` needs an identity. The probe commit is never referenced or pushed.
+const PROBE_IDENTITY = Object.freeze({
+  GIT_AUTHOR_NAME: "keiko-ci",
+  GIT_AUTHOR_EMAIL: "ci@keiko.invalid",
+  GIT_COMMITTER_NAME: "keiko-ci",
+  GIT_COMMITTER_EMAIL: "ci@keiko.invalid",
+});
+
+/** The archive this machine needs, or undefined when ci.yml has no secret scan. */
+export function scannerFor(workflow, platform) {
+  const env = parse(workflow).jobs?.["secret-scan"]?.env;
+  if (env === undefined) return undefined;
+  const version = String(env.GITLEAKS_VERSION);
+  if (platform === "linux-x64") {
+    return { version, name: "linux_x64.tar.gz", sha256: String(env.GITLEAKS_LINUX_X64_SHA256) };
+  }
+  if (version !== ARCHIVES.version) {
+    throw new Error(`ci.yml pins Gitleaks ${version}: add its digests to lib/secret-scan.mjs.`);
+  }
+  const archive = ARCHIVES[platform];
+  if (archive === undefined) throw new Error(`No pinned Gitleaks archive for ${platform}.`);
+  return { version, ...archive };
+}
+
+function must(result, what) {
+  if (result.status === 0) return result.stdout?.trim() ?? "";
+  const reason = result.stderr?.trim() || result.error?.message || `exit ${String(result.status)}`;
+  throw new Error(`${what} failed: ${reason}`);
+}
+
+function digestOf(file) {
+  try {
+    return createHash("sha256").update(readFileSync(file)).digest("hex");
+  } catch (error) {
+    if (error.code === "ENOENT") return undefined;
+    throw error;
+  }
+}
+
+/** The verified archive, from the cache or downloaded into it. */
+function archiveOf(scanner, { cache, cwd, run }) {
+  const file = join(cache, `${scanner.version}_${scanner.name}`);
+  if (digestOf(file) === scanner.sha256) return file;
+  mkdirSync(cache, { recursive: true });
+  const part = `${file}.${randomUUID()}`;
+  const url = `${RELEASES}/v${scanner.version}/gitleaks_${scanner.version}_${scanner.name}`;
+  const curl = resolveHostExecutable("curl", { workspaceRoot: cwd });
+  const secure = ["--proto", "=https", "--proto-redir", "=https", "--retry", "3"];
+  const args = ["--fail", "--silent", "--show-error", "--location", ...secure, url, "-o", part];
+  try {
+    must(run(curl, args, { encoding: "utf8" }), "Downloading Gitleaks");
+    if (digestOf(part) !== scanner.sha256) {
+      throw new Error("The downloaded Gitleaks archive does not have the pinned SHA-256.");
+    }
+    renameSync(part, file);
+  } finally {
+    rmSync(part, { force: true });
+  }
+  return file;
+}
+
+/** Windows ships a tar that reads zip files; a tar from Git for Windows does not. */
+function tarProgram(cwd) {
+  if (process.platform !== "win32") {
+    return resolveHostExecutable("tar", { workspaceRoot: cwd });
+  }
+  return join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe");
+}
+
+/** Both scans of the job; returns the exit code and what they printed. */
+function scan(gitleaks, { base, cwd, run }) {
+  const git = resolveHostExecutable("git", { workspaceRoot: cwd });
+  const env = { ...process.env, ...PROBE_IDENTITY };
+  // The job reads the checkout's configuration; a variable of this shell must not replace it.
+  delete env.GITLEAKS_CONFIG;
+  delete env.GITLEAKS_CONFIG_TOML;
+  const options = { cwd, env, encoding: "utf8", maxBuffer: 2 ** 26 };
+  const inGit = (...args) => must(run(git, args, options), `git ${args[0]}`);
+  const tree = inGit("rev-parse", "HEAD^{tree}");
+  const squash = inGit("commit-tree", tree, "-p", base, "-m", "squash-equivalent scan probe");
+  const results = ["HEAD", squash].map((head) =>
+    run(gitleaks, ["git", ...FLAGS, `--log-opts=${base}..${head}`, "."], options),
+  );
+  const output = results.map(({ stdout, stderr }) => `${stdout ?? ""}${stderr ?? ""}`).join("");
+  return { code: results.every(({ status }) => status === 0) ? 0 : 1, output };
+}
+
+/**
+ * Runs the job's scan on `base..HEAD`. A scan that cannot run is red with its reason, never skipped.
+ * Returns undefined only when ci.yml has no secret scan.
+ */
+export function secretScan({ base, cwd, workflow, platform, cache, run = spawnSync }) {
+  const started = Date.now();
+  let folder;
+  try {
+    const scanner = scannerFor(workflow, platform ?? `${process.platform}-${process.arch}`);
+    if (scanner === undefined) return undefined;
+    const directory = cache ?? join(homedir(), ".cache", "keiko", "gitleaks");
+    const archive = archiveOf(scanner, { cache: directory, cwd, run });
+    folder = mkdtempSync(join(tmpdir(), "keiko-gitleaks-"));
+    const program = process.platform === "win32" ? "gitleaks.exe" : "gitleaks";
+    const unpack = ["-xf", archive, "-C", folder, program];
+    must(run(tarProgram(cwd), unpack, { encoding: "utf8" }), "Unpacking Gitleaks");
+    return { ...scan(join(folder, program), { base, cwd, run }), ms: Date.now() - started };
+  } catch (error) {
+    return { code: 1, output: error.message, ms: Date.now() - started };
+  } finally {
+    if (folder !== undefined) rmSync(folder, { recursive: true, force: true });
+  }
+}
