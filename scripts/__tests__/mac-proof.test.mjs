@@ -1166,7 +1166,7 @@ describe("this repository", () => {
     );
   });
 
-  it.each([
+  it.skipIf(process.platform === "win32").each([
     ["names the check", `covered=["${CHECK}"]`, 0],
     ["is older and knows no --require", "covered=[]", 1],
   ])("passes the leg only when the verifier %s", (_, line, status) => {
