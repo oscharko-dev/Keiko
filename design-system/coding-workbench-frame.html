@@ -739,6 +739,62 @@
       .wf-spec-diff code {
         white-space: pre;
       }
+      /* The change inside a decision: the card's own diff rows, one block per file. */
+      .wf-spec-change {
+        border: 1px solid var(--line);
+        border-radius: var(--radius-sm);
+        overflow: hidden;
+        font: 12px/1.7 var(--font-mono);
+      }
+      .wf-spec-change .fh {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: space-between;
+        gap: 4px 12px;
+        padding: 6px 10px;
+        overflow-wrap: anywhere;
+      }
+      .wf-spec-change .fh + * {
+        border-block-start: 1px solid var(--line-soft);
+      }
+      .wf-spec-change .rows {
+        max-height: 240px;
+        overflow: auto;
+        background: var(--inset);
+      }
+      .wf-spec-change .rows:focus-visible {
+        outline: 2px solid var(--accent-text);
+        outline-offset: -2px;
+      }
+      .wf-spec-change .ln {
+        display: grid;
+        grid-template-columns: 34px 34px 16px 1fr;
+        min-width: max-content;
+        padding-inline-end: 10px;
+        white-space: pre;
+      }
+      .wf-spec-change .ln span:nth-child(-n + 2) {
+        padding-inline-end: 8px;
+        color: var(--fg-muted);
+        text-align: end;
+      }
+      .wf-spec-change .wb-add {
+        color: var(--accent-text);
+      }
+      .wf-spec-change .wb-del {
+        color: var(--change-removed);
+      }
+      .wf-spec-change .ln.a {
+        background: var(--change-added-line);
+      }
+      .wf-spec-change .ln.d {
+        background: var(--change-removed-line);
+      }
+      .wf-spec-change .wf-nolines {
+        padding: 6px 10px;
+        color: var(--fg-muted);
+        font-family: var(--font-ui);
+      }
       .wf-spec-comment textarea {
         resize: vertical;
         width: 100%;
@@ -1685,6 +1741,61 @@
               </button>
             </div>
           </article>
+          <article class="wf-spec-card wf-spec-decision wf-spec-stack" id="wf-approval-change">
+            <h3 data-de="Darf Keiko diese 2 Dateien ändern?">May Keiko change these 2 files?</h3>
+            <div class="wf-spec-change">
+              <div class="fh">
+                <span id="wf-change-1">src/format/duration.ts</span
+                ><span><span class="wb-add">+2</span> <span class="wb-del">-1</span></span>
+              </div>
+              <div class="rows" role="group" tabindex="0" aria-labelledby="wf-change-1">
+                <div class="ln">
+                  <span>12</span><span>12</span><span> </span
+                  ><span>export function formatDuration(ms: number): string {</span>
+                </div>
+                <div class="ln d">
+                  <span>13</span><span></span><span>-</span
+                  ><span> if (ms &lt; 1000) return `${ms} ms`;</span>
+                </div>
+                <div class="ln a">
+                  <span></span><span>13</span><span>+</span
+                  ><span> if (!Number.isFinite(ms) || ms &lt; 0) return "–";</span>
+                </div>
+                <div class="ln a">
+                  <span></span><span>14</span><span>+</span
+                  ><span> if (ms &lt; 1000) return `${Math.round(ms)} ms`;</span>
+                </div>
+                <div class="ln">
+                  <span>14</span><span>15</span><span> </span
+                  ><span> return `${(ms / 1000).toFixed(1)} s`;</span>
+                </div>
+              </div>
+            </div>
+            <div class="wf-spec-change">
+              <div class="fh">
+                <span>src/format/index.ts</span
+                ><span data-de="aus src/format.ts verschoben">moved from src/format.ts</span>
+              </div>
+              <p class="wf-nolines" data-de="Es ändert sich keine Zeile.">No line changes.</p>
+            </div>
+            <p
+              class="wf-spec-meta"
+              data-de="Keiko schreibt genau diese Änderung, einmal. Speichert vorher jemand anderes eine der Dateien, schreibt Keiko nichts."
+            >
+              Keiko writes exactly this change, once. If somebody else saves one of the files first,
+              Keiko writes nothing.
+            </p>
+            <div class="wf-spec-actions">
+              <button type="button" class="wf-spec-btn wf-spec-primary">
+                <kbd class="wf-spec-key">1</kbd>
+                <span data-de="Einmal erlauben">Allow once</span>
+              </button>
+              <button type="button" class="wf-spec-btn">
+                <kbd class="wf-spec-key">2</kbd>
+                <span data-de="Ablehnen">Deny</span>
+              </button>
+            </div>
+          </article>
           <p
             class="wf-spec-meta"
             data-de="Kleines Fenster: Der Text scrollt, die Antworten bleiben sichtbar."
@@ -1693,17 +1804,38 @@
           </p>
           <div class="wf-spec-dock" id="wf-approval-decision-small">
             <article class="wf-spec-card wf-spec-decision wf-spec-stack">
-              <h3 data-de="Darf Keiko diese Dateien ändern?">May Keiko change these files?</h3>
-              <code>src/format/duration.ts · +4 −2</code>
-              <code>src/format/duration.test.ts · +2</code>
-              <p
-                class="wf-spec-meta"
-                data-de="Dauern unter 10 s zeigen eine Nachkommastelle, ungültige Werte einen Strich."
-              >
-                Durations under 10 s show one decimal, invalid values a dash.
+              <h3 data-de="Darf Keiko diese Datei ändern?">May Keiko change this file?</h3>
+              <div class="wf-spec-change">
+                <div class="fh">
+                  <span id="wf-change-small">src/format/duration.ts</span
+                  ><span><span class="wb-add">+2</span> <span class="wb-del">-1</span></span>
+                </div>
+                <div class="rows" role="group" tabindex="0" aria-labelledby="wf-change-small">
+                  <div class="ln">
+                    <span>12</span><span>12</span><span> </span
+                    ><span>export function formatDuration(ms: number): string {</span>
+                  </div>
+                  <div class="ln d">
+                    <span>13</span><span></span><span>-</span
+                    ><span> if (ms &lt; 1000) return `${ms} ms`;</span>
+                  </div>
+                  <div class="ln a">
+                    <span></span><span>13</span><span>+</span
+                    ><span> if (!Number.isFinite(ms) || ms &lt; 0) return "–";</span>
+                  </div>
+                  <div class="ln a">
+                    <span></span><span>14</span><span>+</span
+                    ><span> if (ms &lt; 1000) return `${Math.round(ms)} ms`;</span>
+                  </div>
+                  <div class="ln">
+                    <span>14</span><span>15</span><span> </span
+                    ><span> return `${(ms / 1000).toFixed(1)} s`;</span>
+                  </div>
+                </div>
+              </div>
+              <p class="wf-spec-meta" data-de="Keiko schreibt genau diese Änderung, einmal.">
+                Keiko writes exactly this change, once.
               </p>
-              <code>src/format/index.ts · +1</code>
-              <code>docs/format.md · +3 −1</code>
               <div class="wf-spec-actions">
                 <button type="button" class="wf-spec-btn wf-spec-primary">
                   <kbd class="wf-spec-key">1</kbd>
@@ -1727,6 +1859,19 @@
               </li>
               <li>
                 Show the exact command, files or address in mono, then one plain sentence why.
+              </li>
+              <li>
+                An edit shows the change itself, file by file, in the rows of the Changes diff: line
+                numbers, signs, highlighting. A list of file names is never enough to decide on.
+                Every file is there: a new empty, moved or deleted file says so in words. A long
+                change scrolls inside its own block; a very large one shows one file and one page at
+                a time, and "Open large" shows the same change in the
+                <a href="patterns.html#viewer">Viewer</a>, without answers there.
+              </li>
+              <li>
+                Allow is offered only while the whole change is shown. When a password or key in it
+                is hidden, one quiet line says so; when the change cannot be shown, the card says
+                that and offers Deny.
               </li>
               <li>
                 The title and the answers are in view from the first moment, also in a small window:
