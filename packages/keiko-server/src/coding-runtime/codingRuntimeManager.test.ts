@@ -1,5 +1,6 @@
 import { deferred } from "../_support.js";
 import { gitHubNativeReviewDigest } from "../github/reviewApprovalDigest.js";
+import { bindApprovalRequest } from "./approvalRequest.js";
 import type { SidecarPermissionEvent } from "./codingSidecarEventParser.js";
 import { analyzeLogText } from "@oscharko-dev/keiko-activity-log/reader";
 import {
@@ -7904,13 +7905,15 @@ it("shows a native edit with the change it would write and keeps the change off 
   // Reviews wait in memory: the change on the screen stays, one that has no room is left out.
   const patch = `@@ -0,0 +1 @@\n+${"x".repeat(GOVERNED_PATCH_MAX_BYTES - 32)}\n`;
   const large = ["1", "2", "3", "4", "5"].map((index) => `permission-${index}`);
-  const askLarge = (requestId: string): void => {
+  const askLarge = (requestId: string, signal = new AbortController().signal): void => {
     const edit = { changes: [{ path: "src/a.ts", status: "added" as const, patch }], digest: "" };
-    ask?.({
+    const event = {
       ...decision.event,
       requestId,
-      nativeAction: { permission: "edit", resources: ["src/a.ts"], edit },
-    });
+      nativeAction: { permission: "edit" as const, resources: ["src/a.ts"], edit },
+    };
+    bindApprovalRequest(event, signal);
+    ask?.(event);
   };
   const withChange = (requestIds: readonly string[]): readonly string[] =>
     requestIds.filter(
@@ -7936,6 +7939,14 @@ it("shows a native edit with the change it would write and keeps the change off 
   now = "2026-07-08T13:00:00.000Z";
   large.forEach(askLarge);
   expect(withChange(["permission-8", ...large])).toHaveLength(1);
+  // An ask whose call has ended holds no room either, also while another one is on the screen.
+  const ended = new AbortController();
+  now = "2026-07-08T15:00:00.000Z";
+  askLarge("permission-9", ended.signal);
+  askLarge("permission-10");
+  ended.abort();
+  askLarge("permission-11");
+  expect(manager.pendingApprovalReview("run-1991", "permission-9")).toBeUndefined();
   // More files than the path list holds: the list is cut and says so, the change stays whole.
   const many = Array.from({ length: 60 }, (_, index) => `src/f${String(index)}.ts`);
   const small = "@@ -0,0 +1 @@\n+a\n";

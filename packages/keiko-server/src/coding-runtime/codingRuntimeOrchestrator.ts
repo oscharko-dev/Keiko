@@ -4112,6 +4112,7 @@ export class CodingRuntimeOrchestrator {
       const challenge = this.approvalChallenge(current, event);
       if (challenge === undefined) {
         recordRuntimeEventDropped(this.deps.activityLog, event, current, "challenge-invalid");
+        this.releaseUnaskedReview(current.runId, event);
         return this.fail("invalid-intent");
       }
       if (this.approvals.has(current.runId)) return await this.queueApproval(current, challenge);
@@ -4313,6 +4314,7 @@ export class CodingRuntimeOrchestrator {
     const next = this.transition(live, "awaiting-approval");
     if (!next.ok) {
       this.dropActiveApproval(live.runId);
+      this.releaseUnaskedReview(live.runId, event);
     } else {
       recordRuntimeApprovalWaiting(
         this.deps.activityLog,
@@ -4435,8 +4437,8 @@ export class CodingRuntimeOrchestrator {
   }
 
   /**
-   * The one way out for an ask that ends without a person's decision: it is recorded, and the change
-   * kept for its card gives its room back, or later edits would lose theirs.
+   * The one way out for a waiting ask that ends without a person's decision while its run goes on: it
+   * is recorded, and the change kept for its card gives its room back, or later edits lose theirs.
    */
   private retireApproval(
     current: CodingRuntimeSnapshot,
@@ -4464,7 +4466,7 @@ export class CodingRuntimeOrchestrator {
     return waiting.some(({ permission }) => permission.requestId === requestId);
   }
 
-  /** An ask that never got a card, for one because its call ended meanwhile, keeps no change either. */
+  /** An ask that never came to wait, for one because its call ended meanwhile, keeps no change. */
   private releaseUnaskedReview(runId: string, event: CodingWorkbenchRuntimeEvent): void {
     const requestId = event.permissionRequest?.requestId;
     if (requestId !== undefined && !this.waitsForDecision(runId, requestId))

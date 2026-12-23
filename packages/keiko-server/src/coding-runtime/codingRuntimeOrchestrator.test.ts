@@ -7031,6 +7031,19 @@ describe("CodingRuntimeOrchestrator", () => {
     }
   });
 
+  it("gives the room of a change back when a paused run gets an ask that is already closed", async () => {
+    const f = fixture(undefined, () => new Date(FIXTURE_NOW_MS));
+    await f.orchestrator.start(start);
+    await f.orchestrator.pause("run-1", { requestId: "run-1" });
+    const event = verificationPermission("permission-1");
+    const request = new AbortController();
+    bindApprovalRequest(event.permissionRequest, request.signal);
+    request.abort();
+    expect((await f.orchestrator.ingest(event)).ok).toBe(false);
+    expect(f.manager.releaseApprovalReview.mock.calls).toEqual([["run-1", "permission-1"]]);
+    expect(f.orchestrator.status().state).toBe("paused");
+  });
+
   it("returns the run to running when every queued challenge has expired", async () => {
     vi.useFakeTimers();
     try {

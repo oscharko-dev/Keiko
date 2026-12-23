@@ -511,6 +511,32 @@ describe("a file name with a space at its edge", () => {
     for (const name of ["notes.md ", join(root, "notes.md ")])
       expect(read(name)).toMatchObject({ effect: "deny", reason: "workspace-escape" });
   });
+
+  it("does not admit the folder beside an accepted one", () => {
+    const enter = (directory: string): OpenCodeNativePolicyDecision =>
+      decideOpenCodeNativePolicy({
+        mode: "autonomous-delivery",
+        workspaceRoot: root,
+        externalRoots: ["/ext/docs"],
+        request: request("external_directory", [directory]),
+        nowMs: NOW,
+      });
+    expect(enter("/ext/docs").effect).toBe("allow");
+    expect(enter("/ext/docs ")).toMatchObject({ effect: "deny", reason: "workspace-escape" });
+  });
+
+  it("is a relative name when the space comes first, never a file of the accepted reference", () => {
+    const read = (...resources: readonly string[]): OpenCodeNativePolicyDecision =>
+      decideOpenCodeNativePolicy({
+        mode: "autonomous-delivery",
+        workspaceRoot: root,
+        externalRoots: ["/ext/docs"],
+        request: request("read", resources),
+        nowMs: NOW,
+      });
+    expect(read("/ext/docs/a.md", "/ext/docs/b.md").effect).toBe("allow");
+    expect(read("/ext/docs/a.md", " /ext/docs/b.md").effect).toBe("deny");
+  });
 });
 
 describe("an edit ask that names no change", () => {
@@ -1045,6 +1071,21 @@ describe("plan agent notes in the run-private plan directory (#3897)", () => {
       "deny:workspace-escape",
     );
   });
+
+  it.skipIf(process.platform === "win32")(
+    "takes a note with a space at its edge for that note, not for its neighbour",
+    () => {
+      withPlan((_root, plan, workspaceFile) => {
+        rmSync(join(plan, "note.md"));
+        linkSync(workspaceFile, join(plan, "note.md"));
+        writeFileSync(join(plan, "note.md "), "note");
+        const edit = (name: string): string =>
+          decideWithPlan("governed-assist", "edit", [join(plan, name)], plan);
+        expect(edit("note.md ")).toBe("allow");
+        expect(edit("note.md")).not.toBe("allow");
+      });
+    },
+  );
 
   // #3897 review: a note path that resolves outside the plan directory (a symbolic link, a hard
   // link or a replaced ancestor naming a workspace file) is an ordinary edit, not a private note.
@@ -1684,6 +1725,11 @@ describe("one approval for one external read (parity row C08)", () => {
     expect(
       openCodeExternalDirectoryAsk(ask("external_directory", ["/ext/docs/*"], target)),
     ).toEqual({ target: "/ext/docs/a.md", directories: ["/ext/docs"] });
+    // The card names what the tool opens, also when a name ends with a space.
+    const spaced = { externalTarget: "/ext/docs /a.md " };
+    expect(
+      openCodeExternalDirectoryAsk(ask("external_directory", ["/ext/docs /*"], spaced)),
+    ).toEqual({ target: "/ext/docs /a.md ", directories: ["/ext/docs "] });
     // Without the target the card cannot name what it approves: nothing is carried.
     expect(
       openCodeExternalDirectoryAsk(ask("external_directory", ["/ext/docs/*"])),
@@ -1762,6 +1808,7 @@ describe("one approval for one external read (parity row C08)", () => {
       writeFileSync(other, "other\n");
       const approval = { target: note, directories: [docs] };
       expect(openCodeExternalReadCovered(ask("read", [other]), approval)).toBe(false);
+      expect(openCodeExternalReadCovered(ask("read", [`${note} `]), approval)).toBe(false);
       expect(openCodeExternalReadCovered(ask("read", [note, other]), approval)).toBe(false);
       expect(openCodeExternalReadCovered(ask("read", []), approval)).toBe(false);
       // A search names a pattern the first card did not show: it is asked on its own.

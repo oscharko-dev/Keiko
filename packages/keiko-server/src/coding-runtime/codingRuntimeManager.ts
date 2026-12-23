@@ -4144,10 +4144,15 @@ const MAX_PENDING_APPROVAL_REVIEWS = MAX_QUEUED_APPROVALS_PER_RUN + 2;
 /** The most change text those reviews keep together: asks wait in parallel, but not at full size. */
 const MAX_PENDING_APPROVAL_REVIEW_CHARS = 4 * GOVERNED_PATCH_MAX_BYTES;
 
-/** A review waits until its ask is answered or has expired. */
+/** A review waits until its ask is answered, has expired, or its call has ended. */
 interface KeptApprovalReview {
   readonly review: CodingWorkbenchRuntimePendingApprovalReview;
   readonly expiresAt: string;
+  readonly requestingSignal: AbortSignal | undefined;
+}
+
+function stillWaits({ expiresAt, requestingSignal }: KeptApprovalReview, nowIso: string): boolean {
+  return expiresAt > nowIso && requestingSignal?.aborted !== true;
 }
 
 function reviewedChars(review: CodingWorkbenchRuntimePendingApprovalReview): number {
@@ -4162,16 +4167,16 @@ function reviewedChars(review: CodingWorkbenchRuntimePendingApprovalReview): num
 function rememberApprovalReview(
   reviews: Map<string, KeptApprovalReview>,
   review: CodingWorkbenchRuntimePendingApprovalReview | undefined,
-  { expiresAt, nowIso }: { readonly expiresAt: string; readonly nowIso: string },
+  { nowIso, ...wait }: Omit<KeptApprovalReview, "review"> & { readonly nowIso: string },
 ): void {
   if (review === undefined) return;
   reviews.delete(review.requestId);
-  for (const [requestId, kept] of reviews) if (kept.expiresAt <= nowIso) reviews.delete(requestId);
+  for (const [requestId, kept] of reviews) if (!stillWaits(kept, nowIso)) reviews.delete(requestId);
   const [oldest] = reviews.keys();
   if (oldest !== undefined && reviews.size >= MAX_PENDING_APPROVAL_REVIEWS) reviews.delete(oldest);
   const waiting = [...reviews.values()].reduce((sum, kept) => sum + reviewedChars(kept.review), 0);
   const fits = waiting + reviewedChars(review) <= MAX_PENDING_APPROVAL_REVIEW_CHARS;
-  reviews.set(review.requestId, { review: fits ? review : withoutChanges(review), expiresAt });
+  reviews.set(review.requestId, { review: fits ? review : withoutChanges(review), ...wait });
 }
 
 function withoutChanges(
@@ -4544,6 +4549,7 @@ function observeAskWithReview(
   if (!observeCodingToolApproval(active, event, actionKind, shown)) return false;
   rememberApprovalReview(active.pendingApprovalReviews, review, {
     expiresAt: event.expiresAt,
+    requestingSignal: approvalRequestSignal(event),
     nowIso: active.nowIso(),
   });
   return true;
