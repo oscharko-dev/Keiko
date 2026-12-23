@@ -349,8 +349,20 @@ function endWith(code) {
  * A stray rejection must never end the run with exit 1, which means "an item was lost". Before the
  * exit every Keiko server, the model mock and the proxy are stopped, so none outlives the lab.
  */
-async function benchCrash(error) {
-  process.stderr.write(`[upgrade-lab] bench failure (internal): ${inspect(error, { depth: 4 })}\n`);
+function benchCrash(error) {
+  return stopAndExit(`bench failure (internal): ${inspect(error, { depth: 4 })}`);
+}
+
+/**
+ * An interrupted run (Ctrl+C, or a stop request) proves nothing: exit 2. On macOS and Linux the
+ * Keiko server runs in its own process group and never hears the signal, so the lab kills it here.
+ */
+function benchInterrupted(signal) {
+  return stopAndExit(`bench failure (interrupted by ${signal})`);
+}
+
+async function stopAndExit(message) {
+  process.stderr.write(`[upgrade-lab] ${message}\n`);
   try {
     killLiveServers();
   } catch (killError) {
@@ -367,6 +379,8 @@ async function benchCrash(error) {
 if (isMainModule(import.meta.url, process.argv[1])) {
   process.on("unhandledRejection", benchCrash);
   process.on("uncaughtException", benchCrash);
+  process.once("SIGINT", benchInterrupted);
+  process.once("SIGTERM", benchInterrupted);
   main(process.argv.slice(2)).then(
     (code) => endWith(code),
     (error) => {
