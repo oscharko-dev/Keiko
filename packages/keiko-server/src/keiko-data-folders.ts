@@ -8,11 +8,9 @@
 // into `installationDenialCause`, the one predicate every root check already passes through (the
 // Files and Git read surface, project registration, the starting-project choice, restore and the
 // Coding Workbench's local binding), so none of them can disagree.
-import { realpathSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, isAbsolute, join, resolve } from "node:path";
+import { isAbsolute, join, resolve } from "node:path";
 import { resolveRuntimeStateDir } from "@oscharko-dev/keiko-activity-log";
-import { containsPath } from "@oscharko-dev/keiko-git";
 
 type Env = Readonly<Record<string, string | undefined>>;
 
@@ -26,30 +24,6 @@ export function announceKeikoDataFolders(folders: readonly (string | undefined)[
   announcedFolders = folders.filter(
     (folder): folder is string => folder !== undefined && folder !== "" && isAbsolute(folder),
   );
-}
-
-/**
- * The folder of the UI database as a data folder, unless it is the home folder itself: a database
- * placed directly there must not turn everything a person owns into Keiko's data.
- */
-export function uiDbDataFolder(uiDbPath: string, home: string = homedir()): string | undefined {
-  const folder = dirname(uiDbPath);
-  return isSameFolder(folder, home) || isSameFolder(systemName(folder), systemName(home))
-    ? undefined
-    : folder;
-}
-
-function isSameFolder(left: string, right: string): boolean {
-  return containsPath(left, right) && containsPath(right, left);
-}
-
-// A linked home folder is still the home folder. A name the system cannot give stays as it is.
-function systemName(folder: string): string {
-  try {
-    return realpathSync.native(folder);
-  } catch {
-    return folder;
-  }
 }
 
 function configuredFolder(value: string | undefined, cwd: string): string | undefined {

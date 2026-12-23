@@ -3,17 +3,14 @@ import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { pathDenialCause, pathDenialCauseAsync } from "./files-deny.js";
-import {
-  announceKeikoDataFolders,
-  keikoDataFolders,
-  uiDbDataFolder,
-} from "./keiko-data-folders.js";
+import { announceKeikoDataFolders, keikoDataFolders } from "./keiko-data-folders.js";
 import { isDenied } from "@oscharko-dev/keiko-workspace";
 import {
   holdsKeikoDataFolder,
   insideKeikoDataFolderAsync,
   overlapsKeikoDataFolder,
   overlapsKeikoDataFolderAsync,
+  uiDbDataFolder,
 } from "./launch-directory.js";
 import { isRegisteredLocalRoot, keikoOwnRootRefused } from "./task-workspace/canonical-root.js";
 import { resetServerLogger } from "../../../tests/support/activity-log-test-support.js";

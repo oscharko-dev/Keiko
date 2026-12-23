@@ -290,9 +290,9 @@ import {
   recordWorkspaceRootDenied,
 } from "./workspace-root-denial-log.js";
 import { pathDenialCause, pathDenialReason } from "./files-deny.js";
-import { holdsKeikoDataFolder, insideProgramFolder } from "./launch-directory.js";
+import { holdsKeikoDataFolder, insideProgramFolder, uiDbDataFolder } from "./launch-directory.js";
 import { containsPath } from "@oscharko-dev/keiko-git";
-import { announceKeikoDataFolders, uiDbDataFolder } from "./keiko-data-folders.js";
+import { announceKeikoDataFolders } from "./keiko-data-folders.js";
 import type { CodexSubscriptionProfileCoordinator } from "./coding-codex-subscription.js";
 import {
   assertUiDbOutsideProject,

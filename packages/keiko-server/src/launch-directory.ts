@@ -4,8 +4,9 @@
 // `portable-management.ts`): the server must not depend on the CLI; each side's tests pin the
 // literal.
 import { realpathSync } from "node:fs";
+import { homedir } from "node:os";
 import { realpath } from "node:fs/promises";
-import { isAbsolute, relative } from "node:path";
+import { dirname, isAbsolute, relative } from "node:path";
 import { containsPath } from "@oscharko-dev/keiko-git";
 import { keikoDataFolders } from "./keiko-data-folders.js";
 
@@ -52,6 +53,23 @@ async function resolveSystemNameAsync(path: string): Promise<SystemName> {
 function systemName(path: string): string | undefined {
   const resolved = resolveSystemName(path);
   return resolved.kind === "named" ? resolved.name : undefined;
+}
+
+/**
+ * The folder of the UI database as a data folder, unless it is the home folder itself, also under a
+ * linked name: a database placed directly there must not turn everything a person owns into
+ * Keiko's data.
+ */
+export function uiDbDataFolder(uiDbPath: string, home: string = homedir()): string | undefined {
+  const folder = dirname(uiDbPath);
+  const isHome =
+    isSameFolder(folder, home) ||
+    isSameFolder(systemName(folder) ?? folder, systemName(home) ?? home);
+  return isHome ? undefined : folder;
+}
+
+function isSameFolder(left: string, right: string): boolean {
+  return containsPath(left, right) && containsPath(right, left);
 }
 
 // The system's name of a launch directory, kept per directory: the working directory of a running
