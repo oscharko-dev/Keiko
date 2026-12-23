@@ -148,20 +148,14 @@ function admitPlace(
   db.prepare(SQL_PLACE_SET).run(slot, row.repository_root, row.execution_location);
 }
 
-/**
- * The one place a pointer reports its binding changes. Every pointer write in the server (lifecycle,
- * Local and folder selection, repair, reconciliation, cleanup) goes through a store built here, so
- * no path can change the binding without its observers hearing it. A pointer row the database
- * removed on its own (its instance deleted, `ON DELETE CASCADE`) is reported at the next read or
- * write of this store, since no write of it committed that change.
- *
- * For the same reason it is the one place that lets a window into the person's own folder.
- */
-function observedPointerStore(
-  db: DatabaseSync,
-  slot: number,
-  writes: PointerWrites,
-): ActiveWorkspacePointerStore {
+interface ObservedBinding {
+  readonly get: () => ActiveWorkspacePointer | undefined;
+  readonly publish: (before: string | undefined, reboundId?: string) => void;
+  readonly onBindingChange: (listener: () => void) => () => void;
+}
+
+/** What this store last saw bound, and who hears that it changed. */
+function observedBinding(db: DatabaseSync, writes: PointerWrites): ObservedBinding {
   const listeners = new Set<() => void>();
   let seen: string | undefined | typeof UNOBSERVED = UNOBSERVED;
   const settle = (current: string | undefined, rebinds = false): void => {
@@ -183,6 +177,33 @@ function observedPointerStore(
     });
   };
   return {
+    get,
+    publish,
+    onBindingChange: (listener): (() => void) => {
+      listeners.add(listener);
+      return (): void => {
+        listeners.delete(listener);
+      };
+    },
+  };
+}
+
+/**
+ * The one place a pointer reports its binding changes. Every pointer write in the server (lifecycle,
+ * Local and folder selection, repair, reconciliation, cleanup) goes through a store built here, so
+ * no path can change the binding without its observers hearing it. A pointer row the database
+ * removed on its own (its instance deleted, `ON DELETE CASCADE`) is reported at the next read or
+ * write of this store, since no write of it committed that change.
+ *
+ * For the same reason it is the one place that lets a window into the person's own folder.
+ */
+function observedPointerStore(
+  db: DatabaseSync,
+  slot: number,
+  writes: PointerWrites,
+): ActiveWorkspacePointerStore {
+  const { get, publish, onBindingChange } = observedBinding(db, writes);
+  return {
     clearPeerSelections: transactionalPeerClear(db, writes.clearPeerSelections),
     transaction: (write) => withImmediateTransaction(db, write),
     assertOwnFolder: (repositoryRoot, placeChosen): void => {
@@ -203,12 +224,7 @@ function observedPointerStore(
       writes.clear();
       publish(before);
     },
-    onBindingChange: (listener): (() => void) => {
-      listeners.add(listener);
-      return (): void => {
-        listeners.delete(listener);
-      };
-    },
+    onBindingChange,
   };
 }
 
