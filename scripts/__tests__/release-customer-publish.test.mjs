@@ -83,7 +83,17 @@ describe("the person's own folder", () => {
     const inFolder = (...args) => execFileSync("git", args, { cwd: folder, stdio: "pipe" });
     inFolder("init", "-q");
     inFolder("add", ".");
-    inFolder("-c", "user.name=Lab", "-c", "user.email=lab@example.invalid", "commit", "-qm", "one");
+    inFolder(
+      "-c",
+      "commit.gpgsign=false",
+      "-c",
+      "user.name=Lab",
+      "-c",
+      "user.email=lab@example.invalid",
+      "commit",
+      "-qm",
+      "one",
+    );
     const compare = ownWork(folder, "src/sum.js");
     writeFileSync(join(folder, "file.keiko-lab-neighbour"), "");
     expect(compare()).toEqual({ changed: [], ownChangeKept: true });
@@ -99,6 +109,8 @@ describe("the person's own folder", () => {
     inFolder("add", "src/sum.js");
     inFolder("checkout", "-qb", "other");
     expect(compare().changed).toEqual(["(branch)", "(staged)"]);
+    inFolder("checkout", "-q", "--detach");
+    expect(compare().changed).toContain("(branch)");
   });
 });
 

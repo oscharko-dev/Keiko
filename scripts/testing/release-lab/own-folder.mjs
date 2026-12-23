@@ -29,7 +29,7 @@ const git = (root, ...args) =>
 /** The files byte for byte, and what Git holds of the folder: its branch, commit and staged change. */
 function state(root) {
   const facts = digests(root);
-  facts.set("(branch)", git(root, "symbolic-ref", "HEAD"));
+  facts.set("(branch)", git(root, "rev-parse", "--symbolic-full-name", "HEAD"));
   facts.set("(commit)", git(root, "rev-parse", "HEAD"));
   facts.set("(staged)", git(root, "diff", "--cached"));
   return facts;
