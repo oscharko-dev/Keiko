@@ -174,3 +174,66 @@ node <this checkout>/scripts/ci-local.mjs --base <base commit of that run>
 ```
 
 The red one must fail in the same job for the same reason.
+
+## Signed proofs from the project's Mac (built, switched off)
+
+One required check, `Portable secure-read smoke (macos-arm64)`, can be answered by the project's own
+Mac. With a valid proof the job's leg keeps its name, runs on a Linux runner and only says that it was
+proven; no macOS runner is requested. Without one it runs on GitHub as always. It is off: the
+repository variable `KEIKO_MAC_PROOF` is not `on`, and [`docs/qa/mac-proof.json`](mac-proof.json)
+registers no signing key.
+
+```bash
+node scripts/run-mac-proof.mjs --head <commit> --vm <base VM folder> --vmtool <program> \
+  --ssh-key <key of the VM> --key <signing key>
+```
+
+Sign from a clean checkout of the current `dev`, best a clone used for nothing else: the command
+refuses any other. It takes nothing from the checkout's installed packages: the one parser it needs is
+downloaded as `dev`'s lockfile pins it and checked against that digest. It starts no VM while one of
+an earlier run is still running, and none for a `release/`, `hotfix/` or `dependabot/` head. The
+proof has to exist when the pull request's run starts, so push the commit to a
+branch of its own first, prove it, and then push it to the pull request's branch.
+
+The command clones the base VM, fetches `dev` and the head from the public repository inside it, and
+runs the job's steps one after another over SSH, with the pinned Node.js and only the variables of the
+job. The host reads every exit status itself; no file the VM writes says what was checked. A green run
+is signed for the tree of head merged onto `dev` and for the digest of the job's definition, and
+published as a ref of its own (`refs/mac-proofs/<tree>/<check>`). The clone is removed. With
+`--no-sign` instead of `--key` the check only runs and reports, also against an older `dev` commit
+named with `--base`; that compares it with a run GitHub has already judged. Such a run takes the
+register from the checkout, so a new check can be tried before `dev` has it.
+
+A check is calibrated only when it can also go red. `--red-control`, only with `--no-sign`, applies the
+check's registered damage (`docs/qa/mac-proof-controls/<check>.patch`) in the guest, right before the step
+the register names for it. Exit 0 means that exactly this step failed and printed the registered reason.
+A step that stays green or fails otherwise is a failed control (exit 1); a patch that no longer applies or
+changes nothing, and a run that fails earlier, check nothing (exit 2). The result reads `control-red` or
+`control-failed`, never `success`. A control counts only together with a green run of the same tree:
+without that run, the step could have failed for this reason before the damage.
+
+The job `mac-proof` of `ci.yml` asks which checks are proven:
+
+- It runs the verifier and reads the register and the workflow as `dev` has them at that moment, so a
+  pull request cannot bring its own, and taking a key or a check off `dev` counts at once.
+- Nothing of the pull request runs in it: no setup action that starts tools inside the checkout and no
+  script of its tree. The verifier runs on the Node.js of the runner image.
+- A job that did not succeed covers nothing.
+- It runs only for pull requests into `dev` from branches of this repository, never for a fork or for a
+  `release/`, `hotfix/` or `dependabot/` branch. Tags run everything on GitHub.
+- A proof counts only for the same tree, when `ci.yml` of the merge commit equals `dev`'s byte for
+  byte, for 24 hours, and when no file of the verification itself changed. What the job runs from the
+  tree is the code under test, as on a hosted runner.
+- Anything missing, different, old or unreadable covers nothing.
+
+What stays open:
+
+- The Mac signs what it observed. Whoever controls that account can sign anything, so only a head that
+  the coordinator or the pull request's thread named is proven there.
+- The VM has the network access of the Mac's NAT: code in it can reach services the Mac or the local
+  network offers.
+- The workflow is the pull request's own, as for every check of `ci.yml`: a change that removes a job
+  or forges its answer is not stopped by the proof, only by the review of `ci.yml`.
+- The guest runs macOS 27, GitHub's runner macOS 26. Each proof states the guest's versions.
+- The `dev` run after the merge reuses the pull request's result for the identical tree (ADR-0178),
+  and with it a proof.

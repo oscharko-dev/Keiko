@@ -170,8 +170,9 @@ function agentSpec(job, contexts, paths, machine, tools) {
 }
 
 function readResult(path, code) {
-  if (statSync(path, { throwIfNoEntry: false }) === undefined) {
-    // The agent writes its result last. Without one the job crashed or ran out of memory.
+  if (code !== 0 || statSync(path, { throwIfNoEntry: false }) === undefined) {
+    // The agent writes its result last and then ends normally, also for a failed job. Otherwise the
+    // job crashed, ran out of memory or was killed, and a file it left says nothing.
     return { result: "failure", outputs: {}, steps: [], crashed: `ended with exit code ${code}` };
   }
   return JSON.parse(readFileSync(path, "utf8"));
