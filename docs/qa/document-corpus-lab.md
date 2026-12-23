@@ -63,7 +63,8 @@ uses only public exports. The differences, stated again in every result's `setup
 - **The store is encrypted with a fixed lab key**: like the server, every job store opens with
   `encrypted-key-provider`, so the sealed-span and sealed-label code of the store runs; the key is
   derived from a public label instead of the vault key, the same in every run and no secret. The
-  section paths property test opens its store the same way.
+  store opens without the server's log sink, which only records recovery. The section paths
+  property test opens its store the same way.
 - **No vector index options and no abandoned-job recovery on open**: the vector index serves only
   retrieval, which the lab does not run; recovery only turns a job left `running` into a resumable
   one, and the lab's cancelled job ends `cancelled`.
@@ -126,8 +127,10 @@ the entry says `undecided`; it is reported and never counted as green.
 
 Observed outcomes may also be `empty` (processed without any chunk), `not-embedded` (chunks but no
 vector and no failure), `missing` (no outcome for the document at all), `hang`, `crash`,
-`memory-limit`, and, for a file the run cannot use, `not-available`, `checksum-mismatch` or another
-download reason. No entry can expect any of these, so each is always a finding. A document's cause is the
+`memory-limit`, `unchanged` (only on a resume, for a document whose earlier state the product keeps),
+and, for a file the run cannot use, `not-available`, `checksum-mismatch` or another
+download reason. No entry can expect any of these, so each is always a finding, and so is an event
+no document name fits, kept under the key `(unattributed)`. A document's cause is the
 `IndexingJobError.code` the product reports for it; the message is kept only as a SHA-256. The
 product's parser diagnostics (for example `ENCRYPTED_PDF`) are not on the public event stream, so
 the lab does not read them, and it does not judge warnings. Nor does it see which headings the product detects: the PDF parser finds sections by its own layout heading detection, not the outline, and no public export shows the section paths. For the `repeated-headings` documents the lab therefore judges the outcome, and the section paths property test below checks that repeated paths stay unique.
@@ -146,7 +149,8 @@ the lab does not read them, and it does not judge warnings. Nor does it see whic
 3. **Every job ends as its documents say**: the status a job must end with follows from the fixed
    expectations of its documents and the product's own rule (all documents failing, or more failed
    documents than documents indexed or skipped, ends `failed`; the product leaves only walk-level
-   scope errors out of that count, and no entry expects one). A job whose documents are expected to index but which ends `failed` is
+   scope errors out of that count, so an expected cause the discovery walk can also report leaves
+   the status open). A job whose documents are expected to index but which ends `failed` is
    a finding, and so is a job cause outside the closed sets or `INDEXING_INTERRUPTED`. Undecided
    entries that could tip the rule leave the status open.
 4. **Cancel and resume**: the all-documents job is cancelled through its `AbortSignal` once half of
@@ -155,10 +159,10 @@ the lab does not read them, and it does not judge warnings. Nor does it see whic
    names an unchanged or already-embedded document only by id, so the resumed run learns the names
    from the cancelled one; an event no name fits is a finding. The lab checks
    that the cancel really landed in the middle (at least one document settled, not all of them);
-   otherwise the run's result does not count (exit code 2). A cancel the lab sent that the job did
-   not end on is the product's finding (`cancel-not-honoured`, or `cancelled-run-failed:<code>` when
-   a fatal failure won over the cancel, as the product's status rule says), reported with every other
-   problem of both runs, not a lab failure. The cancelled
+   otherwise the run's result does not count (exit code 2). A cancelled run that ends `failed` is the
+   product's finding `cancelled-run-failed:<code>`, whether the fatal failure came with the cancel or
+   before it was sent, and a cancel the lab sent that the job ignored is `cancel-not-honoured`; both
+   are reported with every other problem of both runs, never as a lab failure. The cancelled
    run's own job cause is judged like every other job's. The resumed state (job status, every
    document's outcome and cause, document, chunk and vector counts) must equal the uninterrupted
    all-documents job.
@@ -167,8 +171,11 @@ the lab does not read them, and it does not judge warnings. Nor does it see whic
    `job-runner.mjs` and is written into every result; it is never raised silently.
 6. **Consistency**: a document gets the same outcome alone and inside the all-documents job.
 
-A job that sends **no progress for 10 minutes** is classified as `hang` and stopped. Every product
-event and every activity-log line of the job counts as progress. A job is never called a hang
+A job that makes **no progress for 10 minutes** is classified as `hang` and stopped. Every product
+event and every activity-log line of the job counts as progress, and so does any change of the job's
+store files: a large PDF is extracted and stored window by window without an event or a log line in
+between. The store is checked each time the 10 minutes run out, so a job is stopped at the latest
+after 20 minutes without any progress. A job is never called a hang
 because of its total duration: the product's 60-minute `maxWallClockMs` guards one step without
 progress, and a healthy large document may keep delivering for longer.
 
@@ -192,13 +199,14 @@ code 2 and its result does not count.
 A job "could not set itself up" only when its process exits with code 3 **and** has written its own
 setup record (product modules, store, capsule or extraction capabilities failed before the first `runIndexingJob`, or building a run's options failed, which the resumed run repeats unchanged). A bare exit code 3, which a native `abort()` also gives on Windows, is a
 `crash`. A job that cannot read its spec or write its result (a full disk, a locked file) exits
-with code 74 and is a lab failure too, though it could write no record. When a run fails this way, `result.json` still lists the single-document rows gathered
-before the failure, marked as not counted.
+with code 74 and is a lab failure too, though it could write no record. When a run fails this way, `result.json` still lists the single-document rows and the
+all-documents job gathered before the failure, marked as not counted.
 
 Any other error inside `run` or `download` (a full disk, a file held by another program, a list
 that cannot be read, a lab folder that is a file) is a lab failure too: exit code 2, named only by the error's name, never a crash that would read as exit
-code 1. A download names an entry `not-available` only when the address or its stream fails; an
-error of the local cache stops the download as a lab failure.
+code 1. A download names an entry `not-available` only when the address or its stream fails (a body the
+remote side broke after its headers included); an error of the local cache stops the download as a
+lab failure.
 
 The last line of `run` gives the number of undecided entries and names every required property the
 list declares uncovered, and so does the summary in `result.md`, so a `PASS` never hides them.
