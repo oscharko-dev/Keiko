@@ -26,6 +26,8 @@
 import { createHash } from "node:crypto";
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { performance } from "node:perf_hooks";
+import { setInterval } from "node:timers";
 import { pathToFileURL } from "node:url";
 
 import {
@@ -417,9 +419,10 @@ function writeRecord(path, record) {
   }
 }
 const HEARTBEAT_INTERVAL_MS = 1000;
+const KEEP_ALIVE_MS = 60 * 1000;
 
 /** Sends at most one progress message per interval, so a busy job cannot flood the channel. */
-export function throttledHeartbeat(send, now = Date.now) {
+export function throttledHeartbeat(send, now = () => performance.now()) {
   let last = Number.NEGATIVE_INFINITY;
   return () => {
     const current = now();
@@ -434,6 +437,10 @@ async function main(specPath) {
   refuseNetwork();
   const spec = readSpec(specPath);
   if (spec === undefined) return await exitLabIo();
+  // Keeps the process alive while the product works: an iterator that waits on a promise nothing
+  // will settle then falls silent and ends as a hang, as the server would stall, instead of Node
+  // exiting at once. The exits below end it.
+  setInterval(() => undefined, KEEP_ALIVE_MS);
   let result;
   try {
     const product = await loadProduct();

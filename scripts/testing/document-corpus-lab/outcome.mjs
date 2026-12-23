@@ -210,9 +210,14 @@ export function createDocumentTracker({ names = [], placed } = {}) {
   // Documents with any event so far, a discovery included; one first seen after the cancel is work
   // the job started late.
   const seen = new Set();
+  // A discovery of a path the lab did not place leaves its trace under `(unattributed)`, a finding.
+  const observeDiscovery = (name) => {
+    seen.add(name);
+    if (name === UNATTRIBUTED) stateOf(name);
+  };
   return {
     observe(event) {
-      if (event.kind === "document-discovered") seen.add(nameFor(event));
+      if (event.kind === "document-discovered") observeDiscovery(nameFor(event));
       const handler = handlers[event.kind];
       if (handler === undefined) return;
       const name = nameFor(event) ?? UNATTRIBUTED;

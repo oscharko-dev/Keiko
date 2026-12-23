@@ -13,7 +13,7 @@ import { URL, fileURLToPath } from "node:url";
 import * as lk from "@oscharko-dev/keiko-local-knowledge";
 import * as testing from "@oscharko-dev/keiko-local-knowledge/testing";
 
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 
 import { fileNameFor } from "../testing/document-corpus-lab/corpus.mjs";
 import {
@@ -31,6 +31,7 @@ import {
   childEnvironment,
   classifyExit,
   spawnJob,
+  STORE_PROGRESS_LIMIT_BYTES,
   storeBytes,
   watchdogStopped,
 } from "../testing/document-corpus-lab/job-runner.mjs";
@@ -179,7 +180,7 @@ describe("document corpus lab: measured job process", () => {
     const runaway = childScript(
       dir,
       "runaway",
-      "const keep = []; setInterval(() => { keep.push(Buffer.alloc(32 * 1024 * 1024, 1)); }, 20);\n",
+      `${STARTED}const keep = []; setInterval(() => { keep.push(Buffer.alloc(32 * 1024 * 1024, 1)); }, 20);\n`,
     );
     const setup = childScript(
       dir,
@@ -278,6 +279,15 @@ describe("document corpus lab: measured job process", () => {
     clock = 1500;
     beat();
     expect(sent).toEqual([{ type: "progress" }, { type: "progress" }]);
+    // The default clock is monotonic: a wall clock set back cannot silence the heartbeat.
+    const wall = vi.spyOn(Date, "now").mockReturnValue(0);
+    const real = [];
+    const monotonic = throttledHeartbeat((message) => real.push(message));
+    monotonic();
+    monotonic();
+    expect(real).toEqual([{ type: "progress" }]);
+    expect(wall).not.toHaveBeenCalled();
+    wall.mockRestore();
   });
 });
 
@@ -578,6 +588,31 @@ describe("document corpus lab: progress, exits and environment", () => {
     expect(storeBytes(join(dir, "absent-store"))).toBeNull();
   });
 
+  it("stops counting store growth as progress past the store limit", async () => {
+    const timers = manualTimers();
+    const silent = fakeChild();
+    let size = 0;
+    const pending = spawnJob(
+      { mode: "single", docsDir: dir, storeDir: dir },
+      {
+        jobDir: join(dir, "j-store-runaway"),
+        forkImpl: () => silent,
+        timers,
+        noProgressMs: 1000,
+        storeProbe: () => size,
+      },
+    );
+    silent.emit("message", { type: "indexing" });
+    size = STORE_PROGRESS_LIMIT_BYTES;
+    timers.advance(1000);
+    expect(silent.killed).toBe(false);
+    size = STORE_PROGRESS_LIMIT_BYTES + 1;
+    timers.advance(1000);
+    expect(silent.killed).toBe(true);
+    silent.emit("close", null);
+    expect((await pending).status).toBe("hang");
+  });
+
   it("calls a silent job a hang only once it said it calls the product", async () => {
     const spec = { mode: "single", docsDir: dir, storeDir: dir };
     const timers = manualTimers();
@@ -634,6 +669,7 @@ describe("document corpus lab: progress, exits and environment", () => {
     const steady = fakeChild();
     const jobDir = join(dir, "j-steady");
     const pending = spawnJob(spec, { jobDir, forkImpl: () => steady, timers, noProgressMs: 1000 });
+    steady.emit("message", { type: "indexing" });
     for (let beat = 0; beat < 5; beat += 1) {
       timers.advance(900);
       steady.emit("message", { type: "progress" });
@@ -682,6 +718,14 @@ describe("document corpus lab: progress, exits and environment", () => {
     expect((await pending).status).toBe("bench-error");
     // Without `done`, a clean exit after the start without a result was the product's doing.
     expect(classifyExit({ hung: false, code: 0, result: undefined, started: true })).toBe("crash");
+    // Before the product was called, even a memory stop is the lab's own setup.
+    expect(classifyExit({ hung: false, code: null, memoryMarker: true, started: false })).toBe(
+      "bench-error",
+    );
+    // A top-level await that can never settle: the product's iterator stalled, a hang.
+    expect(classifyExit({ hung: false, code: 13, result: undefined, peakRssBytes: 1 })).toBe(
+      "hang",
+    );
     expect(
       classifyExit({ hung: false, code: 0, result: undefined, started: true, done: true }),
     ).toBe("bench-error");

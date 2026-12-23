@@ -17,6 +17,12 @@ const PEAK_RSS_REPORTER_PATH = resolve(here, "..", "..", "lib", "peak-rss-report
 
 export const MEMORY_LIMIT_BYTES = 2 * 1024 * 1024 * 1024;
 export const NO_PROGRESS_LIMIT_MS = 10 * 60 * 1000;
+// Store growth counts as progress only up to this size, so a loop that keeps appending to the store
+// without an event still ends as a hang. The largest store of the whole corpus stays far below it.
+export const STORE_PROGRESS_LIMIT_BYTES = 4 * 1024 * 1024 * 1024;
+// Node's exit code for a top-level await that can never settle: the job's iterator waits on a promise
+// nothing will settle, which the server would show as a stall, so it is a hang, not a crash.
+const UNSETTLED_AWAIT_EXIT = 13;
 const BENCH_ERROR_EXIT = 3;
 // The job could not read its spec or write its result: kept equal to LAB_IO_EXIT in job-child.mjs.
 const LAB_IO_EXIT = 74;
@@ -83,13 +89,12 @@ function labFailedInJob(code, result, labIo) {
 // A clean exit: completed with a readable result and peak memory. A child that wrote its result and
 // said so but left one the lab cannot read hit the lab's own I/O; one that ended without saying so
 // was ended by someone else (the product, once it reached it).
-function cleanExit(result, done, started, peakRssBytes) {
+function cleanExit(result, done, peakRssBytes) {
   // A result without the peak memory leaves invariant 5 unchecked: the lab's own failure.
   if (result !== undefined && result.benchError === undefined) {
     return peakRssBytes === null ? "bench-error" : "completed";
   }
-  if (done || !started) return "bench-error";
-  return "crash";
+  return done ? "bench-error" : "crash";
 }
 
 /** How a finished job process is classified; only counts and closed statuses leave it. */
@@ -104,13 +109,14 @@ export function classifyExit({
   done = false,
   labIo = false,
 }) {
-  // `started`: the child said it is about to call the product. Silence or an exit before that is the
-  // lab's own setup failing, never the product's.
-  if (hung) return started ? "hang" : "bench-error";
+  // `started`: the child said it is about to call the product. Silence, an exit or a memory stop
+  // before that is the lab's own setup failing, never the product's.
+  if (!started) return "bench-error";
+  if (hung || code === UNSETTLED_AWAIT_EXIT) return "hang";
   if (overMemory(memoryMarker, peakRssBytes, memoryLimitBytes)) return "memory-limit";
   if (labFailedInJob(code, result, labIo)) return "bench-error";
-  if (code === 0) return cleanExit(result, done, started, peakRssBytes);
-  return started ? "crash" : "bench-error";
+  if (code === 0) return cleanExit(result, done, peakRssBytes);
+  return "crash";
 }
 
 /** The job's whole environment: the inherited allowlist and the lab's own settings. */
@@ -146,14 +152,15 @@ export function storeBytes(storeDir) {
 }
 
 // Every message from the job restarts the no-progress timer. When it runs out, a store that grew past
-// the largest size seen so far counts as progress too; a store rewritten in place or shrinking does
-// not, so a loop that only rewrites it still ends as a hang.
+// the largest size seen so far, and stays within STORE_PROGRESS_LIMIT_BYTES, counts as progress too;
+// a store rewritten in place, shrinking or grown past the limit does not, so a loop that only rewrites
+// or keeps appending to it still ends as a hang.
 function watchProgress(child, noProgressMs, onHang, { timers, probe }) {
   let timer;
   let largest = probe() ?? 0;
   const grew = () => {
     const now = probe();
-    if (now === null || now <= largest) return false;
+    if (now === null || now <= largest || now > STORE_PROGRESS_LIMIT_BYTES) return false;
     largest = now;
     return true;
   };
@@ -194,6 +201,7 @@ export function spawnJob(spec, options = {}) {
     forkImpl = fork,
     now = Date.now,
     timers = SYSTEM_TIMERS,
+    storeProbe = storeBytes,
   } = options;
   mkdirSync(jobDir, { recursive: true });
   const specPath = join(jobDir, "spec.json");
@@ -215,7 +223,7 @@ export function spawnJob(spec, options = {}) {
       memoryLimitBytes,
       noProgressMs,
       timers,
-      probe: () => (spec.storeDir === undefined ? null : storeBytes(spec.storeDir)),
+      probe: () => (spec.storeDir === undefined ? null : storeProbe(spec.storeDir)),
     },
     () => now() - started,
   );

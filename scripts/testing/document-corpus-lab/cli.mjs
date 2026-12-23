@@ -19,7 +19,12 @@ import { fileURLToPath } from "node:url";
 
 import { CorpusError, loadCorpus } from "./corpus.mjs";
 import { downloadCorpus } from "./download.mjs";
-import { INHERITED_ENVIRONMENT, MEMORY_LIMIT_BYTES, NO_PROGRESS_LIMIT_MS } from "./job-runner.mjs";
+import {
+  INHERITED_ENVIRONMENT,
+  MEMORY_LIMIT_BYTES,
+  NO_PROGRESS_LIMIT_MS,
+  STORE_PROGRESS_LIMIT_BYTES,
+} from "./job-runner.mjs";
 import {
   buildResult,
   compareResults,
@@ -54,6 +59,7 @@ export const SETUP = Object.freeze({
   source: "one folder source, recursive: false, over copies named <id>.<extension>",
   memoryLimitBytes: MEMORY_LIMIT_BYTES,
   noProgressLimitMs: NO_PROGRESS_LIMIT_MS,
+  storeProgressLimitBytes: STORE_PROGRESS_LIMIT_BYTES,
 });
 
 /** Parses the arguments; returns the command or an error line. */

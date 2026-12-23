@@ -75,6 +75,9 @@ describe("document corpus lab: event tracking", () => {
     expect(tracker.seenCount()).toBe(2);
     expect(tracker.settledCount()).toBe(0);
     expect(Object.keys(tracker.snapshot())).toEqual(["a.pdf"]);
+    // A discovery of a path the lab did not place leaves its trace, a finding.
+    tracker.observe({ kind: "document-discovered", relativePath: "C:/x/elsewhere.pdf" });
+    expect(Object.keys(tracker.snapshot())).toEqual(["(unattributed)", "a.pdf"]);
   });
 
   it("counts every unattributed settle event, as the product counts every such document", () => {
