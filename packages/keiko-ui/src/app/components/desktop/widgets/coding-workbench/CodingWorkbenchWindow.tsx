@@ -29,6 +29,7 @@ import {
 } from "./CodingWorkbenchRepositorySelector";
 import {
   activeExecutionLocation,
+  useFollowedWorktree,
   useWorkbenchExecutionLocation,
   type WorkbenchExecutionLocationState,
 } from "./useWorkbenchExecutionLocation";
@@ -823,10 +824,17 @@ function workbenchExecutionLocation(
   repositoryRoot: string | null,
   selected: WorkbenchExecutionLocation | undefined,
   offered: readonly WorkbenchExecutionLocation[] | undefined,
+  followedWorktreeRoot: string | undefined,
 ): WorkbenchExecutionLocation {
   return workbenchFolderMode(branchInventory, activeWorkspace, repositoryRoot)
     ? "local"
-    : activeExecutionLocation(activeWorkspace.activeInstance, repositoryRoot, selected, offered);
+    : activeExecutionLocation(
+        activeWorkspace.activeInstance,
+        repositoryRoot,
+        selected,
+        offered,
+        followedWorktreeRoot,
+      );
 }
 
 function repositoryBranchReadRoot(
@@ -1236,9 +1244,17 @@ function initialHistoryLocation(
   selectedRoot: string | undefined,
   selectedLocation: WorkbenchExecutionLocation | undefined,
   offered: readonly WorkbenchExecutionLocation[] | undefined,
+  followedWorktreeRoot: string | undefined,
 ): WorkbenchExecutionLocation {
-  const root = selectedRoot ?? workspace.activeInstance?.repositoryRoot ?? null;
-  return activeExecutionLocation(workspace.activeInstance, root, selectedLocation, offered);
+  const { activeInstance } = workspace;
+  const root = selectedRoot ?? activeInstance?.repositoryRoot ?? null;
+  return activeExecutionLocation(
+    activeInstance,
+    root,
+    selectedLocation,
+    offered,
+    followedWorktreeRoot,
+  );
 }
 
 function locationSelectionPending(
@@ -1601,6 +1617,8 @@ export function CodingWorkbenchWindow({
   selectedRoot,
   selectedBranch,
   selectedLocation,
+  followedWorktreeRoot,
+  onFollowWorktree,
   onOpenGit = noopOpenGit,
   onSelectRepository = noopSelectRepository,
   onSelectBranch = noopSelectRepository,
@@ -1626,6 +1644,9 @@ export function CodingWorkbenchWindow({
   readonly selectedRoot?: string | undefined;
   readonly selectedBranch?: string | undefined;
   readonly selectedLocation?: WorkbenchExecutionLocation | undefined;
+  /** The repository whose worktree this window worked in last, persisted in its configuration. */
+  readonly followedWorktreeRoot?: string | undefined;
+  readonly onFollowWorktree?: ((repositoryRoot: string | undefined) => void) | undefined;
   readonly historySelection?: string | undefined;
   readonly heldDraftTaskId?: string | undefined;
   readonly onDraftHoldChange?: ((taskId: string | undefined) => void) | undefined;
@@ -1699,6 +1720,7 @@ export function CodingWorkbenchWindow({
       selectedRoot,
       selectedLocation,
       offeredExecutionLocations(runtimeState),
+      followedWorktreeRoot,
     ),
     selection: historySelection,
     heldDraftTaskId,
@@ -1802,7 +1824,9 @@ export function CodingWorkbenchWindow({
     repositoryRoot,
     selectedLocation,
     offeredExecutionLocations(state),
+    followedWorktreeRoot,
   );
+  useFollowedWorktree(activeWorkspace.activeInstance, followedWorktreeRoot, onFollowWorktree);
   const refreshCheckout = useCheckoutRefresh(branchInventory.refresh, activeWorkspace.refresh);
   useWorkspaceReadAfterRun(
     runIsActive,
@@ -1823,6 +1847,7 @@ export function CodingWorkbenchWindow({
     location,
     folderMode,
     activeInstance: activeWorkspace.activeInstance,
+    followedWorktreeRoot,
     branchLoading: branchInventory.loading,
     branchError: branchInventory.error !== null,
     branchDenied: branchInventory.denied,
@@ -4265,7 +4290,12 @@ function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
             {/* Readiness can surface a checkout notice after the person already pressed the
             repository control; above it, that notice grows the bottom-anchored dock upward
             and leaves the control where the gesture started. */}
-            <LocationBindingNotices locationState={locationState} />
+            <LocationBindingNotices
+              locationState={locationState}
+              repositoryRoot={repositoryRoot}
+              offeredLocations={offeredExecutionLocations(state)}
+              onSelectLocation={props.onSelectLocation}
+            />
             <CodingTaskForkNotice
               fork={history.fork}
               completed={completedTaskTitle(history, runIsActive)}

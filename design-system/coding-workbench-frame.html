@@ -1935,6 +1935,28 @@ Please also check empty values.</textarea>
               <button type="button" class="wf-spec-btn" data-de="Details">Details</button>
             </div>
           </div>
+          <div class="wf-spec-card wf-spec-stack wf-spec-warning">
+            <h3 class="wf-spec-item">
+              <span class="ico" data-licon="alert" aria-hidden="true"></span>
+              <span data-de="Dieser Worktree ist nicht mehr verfügbar">
+                This worktree is no longer available
+              </span>
+            </h3>
+            <p
+              data-de="Keiko kann den Worktree nicht öffnen, in dem diese Coding Workbench gearbeitet hat. Wähle, wo der nächste Lauf arbeitet: in einem neuen Worktree oder lokal, in deinem eigenen Ordner."
+            >
+              Keiko can't open the worktree this Coding Workbench worked in. Choose where the next
+              run works: in a new worktree or in Local, your own folder.
+            </p>
+            <div class="wf-spec-actions">
+              <button type="button" class="wf-spec-btn" data-de="Neuer Worktree">
+                New worktree
+              </button>
+              <button type="button" class="wf-spec-btn" data-de="Lokal arbeiten">
+                Work in Local
+              </button>
+            </div>
+          </div>
           <div class="wf-spec-card wf-spec-stack wf-spec-failure">
             <h3 class="wf-spec-item">
               <span class="ico" data-licon="alert" aria-hidden="true"></span>
@@ -1990,6 +2012,14 @@ Please also check empty values.</textarea>
               <td>Keiko refused an action (policy)</td>
               <td>Row with the governance reason and what the person can change</td>
               <td>Info for an enforced boundary; amber when the person can act</td>
+            </tr>
+            <tr>
+              <td>The worktree this window worked in is gone or damaged</td>
+              <td>
+                Compact warning in the dock with both choices; Start stays off until the person
+                chooses. Keiko never moves on to the person's own folder by itself.
+              </td>
+              <td>Amber: blocked until you act</td>
             </tr>
             <tr>
               <td>First open while the checkout is read</td>

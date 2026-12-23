@@ -289,3 +289,37 @@ for (const { width, height } of WINDOWS) {
     }
   });
 }
+
+// #4931: the server lets go of a worktree it cannot open any more. The window used to take "Local"
+// as its default then and bound the person's own checkout, so the next run worked there unasked.
+test("a window whose worktree is gone asks where to work and binds nothing @smoke", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  const fixture = await installLiveCodingWorkbenchRuntime(page);
+  await fixture.open();
+  const start = fixture.workbench.getByRole("button", { name: "Start coding run" });
+  await fixture.workbench.getByLabel("Task instructions").fill("Continue");
+  await expect(start).not.toHaveAttribute("aria-disabled", "true");
+
+  const writes: string[] = [];
+  await page.route("**/api/task-workspaces**", async (route) => {
+    const { pathname } = new URL(route.request().url());
+    if (route.request().method() !== "GET") {
+      if (!pathname.endsWith("/reconciliation")) writes.push(pathname);
+      await route.fallback();
+      return;
+    }
+    await route.fulfill({
+      json: pathname.endsWith("/active") ? { active: null } : { instances: [] },
+    });
+  });
+  await page.reload();
+
+  const notice = fixture.workbench.getByTestId("coding-worktree-lost");
+  await expect(notice).toContainText("This worktree is no longer available");
+  await expect(notice.getByRole("button", { name: "New worktree" })).toBeInViewport({ ratio: 1 });
+  await expect(notice.getByRole("button", { name: "Work in Local" })).toBeInViewport({ ratio: 1 });
+  await expect(start).toHaveAttribute("aria-disabled", "true");
+  expect(writes).toEqual([]);
+});

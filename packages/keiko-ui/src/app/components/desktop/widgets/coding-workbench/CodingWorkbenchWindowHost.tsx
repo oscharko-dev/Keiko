@@ -300,6 +300,10 @@ function CodingWorkbenchSlotWindow({
         selectedRoot={root ?? undefined}
         selectedBranch={targetBranch}
         selectedLocation={selectedLocation}
+        followedWorktreeRoot={
+          typeof cfg.followedWorktreeRoot === "string" ? cfg.followedWorktreeRoot : undefined
+        }
+        onFollowWorktree={(followedWorktreeRoot) => context.updateCfg({ followedWorktreeRoot })}
         onSelectRepository={(repositoryPath) => {
           // #A review: a selection is local window state until Start, not a failure — routine
           // diagnostics were removed here (they showed up server-side as warn-level client

@@ -738,6 +738,11 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.repository.holdRecheck": "Erneut prüfen",
   "codingWorkbench.repository.locationError":
     "Der gewählte Checkout konnte nicht geöffnet werden. Wähle den Branch in Git und versuche es erneut.",
+  "codingWorkbench.repository.worktreeLostTitle": "Dieser Worktree ist nicht mehr verfügbar",
+  "codingWorkbench.repository.worktreeLostBody":
+    "Keiko kann den Worktree nicht öffnen, in dem diese Coding Workbench gearbeitet hat. Wähle, wo der nächste Lauf arbeitet: in einem neuen Worktree oder lokal, in deinem eigenen Ordner.",
+  "codingWorkbench.repository.worktreeLostNew": "Neuer Worktree",
+  "codingWorkbench.repository.worktreeLostLocal": "Lokal arbeiten",
   "codingWorkbench.repository.locationUnregistered":
     "Keiko findet diesen Ordner nicht mehr unter den hinzugefügten Ordnern. Füge ihn erneut hinzu und versuche es dann noch einmal.",
   "codingWorkbench.repository.locationRunActive":

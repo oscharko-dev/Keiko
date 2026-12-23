@@ -148,6 +148,9 @@ const INTERNAL_CFG_KEYS: Readonly<Partial<Record<WindowType, readonly string[]>>
     "targetBranch",
     "targetBranchRoot",
     "executionLocation",
+    // The repository whose worktree the window worked in last: after a reload it still never moves
+    // to the person's own checkout by itself (#4931).
+    "followedWorktreeRoot",
     "leftRunId",
     "heldDraftTaskId",
     "taskSeedReference",
@@ -285,6 +288,7 @@ const CLOSED_CONFIG_VALUE_SANITIZERS: Readonly<Record<string, ClosedConfigValueS
   "coding:targetBranch": sanitizeCodingBranch,
   "coding:targetBranchRoot": sanitizeCodingRoot,
   "coding:executionLocation": sanitizeCodingExecutionLocation,
+  "coding:followedWorktreeRoot": sanitizeCodingRoot,
   "coding:leftRunId": sanitizeOpaqueReferenceValue,
   "coding:heldDraftTaskId": sanitizeOpaqueReferenceValue,
   "coding:workbenchSlot": sanitizeWorkbenchSlot,

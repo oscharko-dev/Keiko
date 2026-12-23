@@ -3,6 +3,7 @@
 import {
   useCallback,
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -44,19 +45,44 @@ export function activeExecutionLocation(
   root: string | null,
   selected: WorkbenchExecutionLocation | undefined,
   offered?: readonly WorkbenchExecutionLocation[],
+  followedWorktreeRoot?: string,
 ): WorkbenchExecutionLocation {
-  return offeredExecutionLocation(preferredExecutionLocation(instance, root, selected), offered);
+  const preferred = preferredExecutionLocation(instance, root, selected, followedWorktreeRoot);
+  return offeredExecutionLocation(preferred, offered);
 }
 
 function preferredExecutionLocation(
   instance: WorkspaceInstance | null,
   root: string | null,
   selected: WorkbenchExecutionLocation | undefined,
+  followedWorktreeRoot: string | undefined,
 ): WorkbenchExecutionLocation {
   if (selected !== undefined) return selected;
   if (instance?.repositoryRoot === root)
     return instance.executionLocation === "local" ? "local" : "worktree";
-  return "local";
+  // The worktree this window worked in is gone or damaged. The next run must not move into the
+  // person's own checkout by itself: only the person selects Local (#4931).
+  return root !== null && followedWorktreeRoot === root ? "worktree" : "local";
+}
+
+/**
+ * Remembers the repository whose worktree the window follows without a selection of its own, and
+ * forgets it once the window shows a checkout in place. No active workspace changes nothing.
+ */
+export function useFollowedWorktree(
+  instance: WorkspaceInstance | null,
+  followed: string | undefined,
+  onFollow: ((repositoryRoot: string | undefined) => void) | undefined,
+): void {
+  const root = instance?.repositoryRoot;
+  const worktree = instance !== null && instance.executionLocation !== "local";
+  const next = worktree ? root : undefined;
+  const remember = useEffectEvent((): void => {
+    if (root !== undefined && next !== followed) onFollow?.(next);
+  });
+  useEffect(() => {
+    remember();
+  }, [root, next, followed]);
 }
 
 /**
@@ -124,18 +150,24 @@ class WorktreeActivationRefused extends ApiError {
 type CheckoutWriteResult =
   "applied" | "retired-before-write" | "retired-after-write" | "folder-not-confirmed";
 
+function furtherTaskId(taskId: string): string {
+  return `${taskId.slice(0, 80)}-${secureRandomId("task").slice(0, 8)}`;
+}
+
 async function bindWorktree(
   root: string,
   branch: string,
   correlationId: string,
   workbenchSlot: number | undefined,
   isCurrent: () => boolean,
+  fresh: boolean,
 ): Promise<CheckoutWriteResult> {
   const taskId = codingWorkbenchSetupTaskId(branch);
   const input = {
     root,
     baseBranch: branch,
-    taskId,
+    // The branch's own task id names the worktree that is gone; a new one never touches it.
+    taskId: fresh ? furtherTaskId(taskId) : taskId,
     requestedBy: OPERATOR,
     correlationId,
     workbenchSlot,
@@ -143,10 +175,7 @@ async function bindWorktree(
   };
   let result = await bindVerifiedTaskWorkspace(input);
   if (!result.ok && result.stage === "provision" && result.code === "BRANCH_CONFLICT") {
-    result = await bindVerifiedTaskWorkspace({
-      ...input,
-      taskId: `${taskId.slice(0, 80)}-${secureRandomId("task").slice(0, 8)}`,
-    });
+    result = await bindVerifiedTaskWorkspace({ ...input, taskId: furtherTaskId(taskId) });
   }
   if (result.ok) return "applied";
   if (result.code === VERIFIED_TASK_WORKSPACE_BIND_RETIRED)
@@ -189,7 +218,14 @@ export interface WorkbenchExecutionLocationState {
    * the repository catalog reads again whenever this flips, so its notice follows (#4491).
    */
   readonly unbound: boolean;
+  /**
+   * The worktree this window worked in is gone or damaged, and the person has not chosen yet where
+   * the next run works. Nothing is bound until they do (#4931).
+   */
+  readonly worktreeLost: boolean;
   readonly requestSelection: (target: WorkbenchLocationSelection) => void;
+  /** Binds a new worktree in place of the lost one. */
+  readonly requestFreshWorktree: () => void;
   readonly retrySelection: () => void;
   readonly retry: () => void;
 }
@@ -222,6 +258,9 @@ interface LocationInput {
   /** The root is an ordinary folder (not a Git repository): bound in place, without a branch. */
   readonly folderMode: boolean;
   readonly activeInstance: WorkspaceInstance | null;
+  /** The repository whose worktree this window worked in last. */
+  readonly followedWorktreeRoot?: string | undefined;
+  readonly worktreeLost?: boolean | undefined;
   readonly branchLoading: boolean;
   readonly branchError: boolean;
   /** The branch read was refused as an access decision. */
@@ -252,7 +291,7 @@ interface WorkspaceSelectionScope {
 type WorkspaceSelectionTarget =
   | WorkbenchLocationSelection
   | {
-      readonly kind: "retry";
+      readonly kind: "retry" | "fresh-worktree";
       readonly root: string | null;
       readonly key: string;
     };
@@ -282,6 +321,7 @@ function matchesWorkspaceSelection(
     case "location":
       return target.location === current.location;
     case "retry":
+    case "fresh-worktree":
       return target.key === locationSelectionKey(current);
   }
 }
@@ -291,6 +331,7 @@ interface WorkspaceSelectionChoice {
   readonly selectionIntent: WorkspaceSelectionIntent | undefined;
   readonly requestSelection: (target: WorkbenchLocationSelection) => void;
   readonly requestRetry: (failedIntent: WorkspaceSelectionIntent | undefined) => boolean;
+  readonly requestFreshWorktree: () => void;
   readonly settled: (intent: WorkspaceSelectionIntent) => void;
 }
 
@@ -337,16 +378,21 @@ function useWorkspaceSelectionIntent(
       setIntent({ owner, target: { kind: "retry", root: input.root, key }, previousKey: key });
       return true;
     },
+    requestFreshWorktree: (): void => {
+      if (currentOwner.current !== owner) return;
+      const target = { kind: "fresh-worktree", root: input.root, key } as const;
+      setIntent({ owner, target, previousKey: key });
+    },
     settled,
   };
 }
 
 function useStableLocationInput(input: LocationInput): LocationInput {
   const fields = useStableLocationFields(input);
-  const { workbenchSlot, workspaceHold, selectionIntent } = input;
+  const { workbenchSlot, workspaceHold, selectionIntent, worktreeLost } = input;
   return useMemo(
-    () => ({ ...fields, workbenchSlot, workspaceHold, selectionIntent }),
-    [fields, selectionIntent, workbenchSlot, workspaceHold],
+    () => ({ ...fields, workbenchSlot, workspaceHold, selectionIntent, worktreeLost }),
+    [fields, selectionIntent, workbenchSlot, workspaceHold, worktreeLost],
   );
 }
 
@@ -428,7 +474,8 @@ function selectionCanBind(input: LocationInput): boolean {
     !input.workspaceError &&
     !input.runIsActive &&
     input.root !== null &&
-    (input.workspaceHold === undefined || input.selectionIntent !== undefined) &&
+    ((input.workspaceHold === undefined && input.worktreeLost !== true) ||
+      input.selectionIntent !== undefined) &&
     !selectedBindingReady(input)
   );
 }
@@ -520,7 +567,8 @@ async function bindSelectedWorkspace(
       workbenchSlot,
     });
   } else {
-    return bindWorktree(root, branch, correlationId, workbenchSlot, isCurrent);
+    const fresh = input.selectionIntent?.target.kind === "fresh-worktree";
+    return bindWorktree(root, branch, correlationId, workbenchSlot, isCurrent, fresh);
   }
   return "applied";
 }
@@ -863,6 +911,19 @@ function useUnboundSelection(root: string | null): {
   return { unbound: state !== null && state.root === root && state.unbound, recheck };
 }
 
+function followedWorktreeLost(input: LocationInput): boolean {
+  return (
+    input.location === "worktree" &&
+    input.root !== null &&
+    input.followedWorktreeRoot === input.root &&
+    input.activeInstance === null &&
+    input.workspaceHold === undefined &&
+    !input.workspaceLoading &&
+    !input.workspaceError &&
+    !input.runIsActive
+  );
+}
+
 interface BindingReadiness {
   readonly observed: boolean;
   readonly ready: boolean;
@@ -929,6 +990,7 @@ export function useWorkbenchExecutionLocation(
     ...rawInput,
     selectionIntent: choice.selectionIntent,
     activeInstance: unbound ? null : rawInput.activeInstance,
+    worktreeLost: followedWorktreeLost(rawInput),
     workbenchSlot,
     refresh,
   };
@@ -945,7 +1007,8 @@ export function useWorkbenchExecutionLocation(
     input.locationsPending === true ||
     input.workspaceLoading ||
     (!ready && input.branchLoading);
-  const error = bindingError(input, ready, pending, attempt);
+  const worktreeLost = input.worktreeLost && !pending && attempt.failure === null;
+  const error = !worktreeLost && bindingError(input, ready, pending, attempt);
   return {
     ready,
     pending,
@@ -953,7 +1016,9 @@ export function useWorkbenchExecutionLocation(
     denied: bindingDenied(error, input),
     ...failureReason(attempt, error, unbound),
     unbound,
+    worktreeLost,
     requestSelection: choice.requestSelection,
+    requestFreshWorktree: choice.requestFreshWorktree,
     ...locationRetries(input, choice.requestRetry, attempt, recheck),
   };
 }

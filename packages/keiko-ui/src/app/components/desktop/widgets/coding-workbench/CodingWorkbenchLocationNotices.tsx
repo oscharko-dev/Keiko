@@ -1,7 +1,11 @@
 import type { ReactNode } from "react";
 import type { RestoredWorkspaceRunHold } from "@/lib/verified-task-workspace-restore";
 
+import { Icons } from "../../Icons";
+import { Button } from "../shared/Button";
+import { InlineMessage } from "../shared/InlineMessage";
 import { RetryMessage } from "./CodingWorkbenchChanges";
+import type { WorkbenchExecutionLocation } from "./CodingWorkbenchRepositorySelector";
 import styles from "./CodingWorkbenchWindow.module.css";
 import { workspaceHoldNoticeKey } from "./codingWorkbenchLabels";
 import {
@@ -12,6 +16,8 @@ import type {
   LocationFailureReason,
   WorkbenchExecutionLocationState,
 } from "./useWorkbenchExecutionLocation";
+
+const WarningIcon = Icons.warning;
 
 // A server code with one plain cause gets that cause and its way out; the generic sentence stays
 // for every other failure (#4404: a Windows checkout said "choose a branch" when Git was the cause).
@@ -28,23 +34,76 @@ const LOCATION_FAILURE_KEYS = {
  * sentence, and no failure carries a second sentence that guesses another cause (#4371).
  */
 export function locationBlockerKey(
-  state: Pick<WorkbenchExecutionLocationState, "error" | "denied" | "reason">,
+  state: Pick<WorkbenchExecutionLocationState, "error" | "denied" | "reason" | "worktreeLost">,
 ): Parameters<CodingWorkbenchTranslate>[0] {
   if (state.denied) return "codingWorkbench.repository.deniedBlocker";
+  if (state.worktreeLost) return "codingWorkbench.repository.worktreeLostBody";
   if (!state.error) return "codingWorkbench.repository.locationBinding";
   return state.reason === undefined
     ? "codingWorkbench.repository.locationError"
     : LOCATION_FAILURE_KEYS[state.reason];
 }
 
-export function LocationBindingNotices({
-  locationState,
-}: {
+export interface LocationChoiceProps {
   readonly locationState: WorkbenchExecutionLocationState;
-}): ReactNode {
+  readonly repositoryRoot: string | null;
+  readonly offeredLocations: readonly WorkbenchExecutionLocation[] | undefined;
+  readonly onSelectLocation: (location: WorkbenchExecutionLocation) => void;
+}
+
+/**
+ * The worktree this window worked in is gone or damaged. The person decides where the next run
+ * works; until then nothing starts, so it waits on them (design-system/messages.html#mapping).
+ */
+function WorktreeLostNotice({
+  locationState,
+  repositoryRoot,
+  offeredLocations,
+  onSelectLocation,
+}: LocationChoiceProps): ReactNode {
+  const t = useCodingWorkbenchTranslate();
+  const localOffered = offeredLocations === undefined || offeredLocations.includes("local");
+  return (
+    <InlineMessage
+      tone="warn"
+      compact
+      announce
+      data-testid="coding-worktree-lost"
+      icon={<WarningIcon size={18} />}
+      title={t("codingWorkbench.repository.worktreeLostTitle")}
+      body={t("codingWorkbench.repository.worktreeLostBody")}
+      actions={
+        <>
+          <Button onClick={locationState.requestFreshWorktree}>
+            {t("codingWorkbench.repository.worktreeLostNew")}
+          </Button>
+          {localOffered ? (
+            <Button
+              variant="ghost"
+              onClick={() => {
+                locationState.requestSelection({
+                  kind: "location",
+                  root: repositoryRoot,
+                  location: "local",
+                });
+                onSelectLocation("local");
+              }}
+            >
+              {t("codingWorkbench.repository.worktreeLostLocal")}
+            </Button>
+          ) : null}
+        </>
+      }
+    />
+  );
+}
+
+export function LocationBindingNotices(props: LocationChoiceProps): ReactNode {
+  const { locationState } = props;
   const t = useCodingWorkbenchTranslate();
   // The selector explains a refused folder. While the checkout is being read the start control
   // keeps its readiness explanation, and the dock stays steady.
+  if (locationState.worktreeLost) return <WorktreeLostNotice {...props} />;
   if (locationState.denied || !locationState.error) return null;
   return (
     <RetryMessage

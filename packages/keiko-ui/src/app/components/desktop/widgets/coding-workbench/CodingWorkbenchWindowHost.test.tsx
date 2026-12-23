@@ -644,6 +644,15 @@ describe("CodingWorkbenchWindowHost", () => {
     expect(context.updateCfg).toHaveBeenCalledWith({ leftRunId: "run-8" });
   });
 
+  it("keeps the repository whose worktree the window works in", () => {
+    windowRendered.mockClear();
+    const context = renderHost({ repositoryPath: "/repos/a", followedWorktreeRoot: "/repos/a" });
+    const props = windowRendered.mock.calls.at(-1)?.[0];
+    expect(props?.followedWorktreeRoot).toBe("/repos/a");
+    props?.onFollowWorktree?.(undefined);
+    expect(context.updateCfg).toHaveBeenCalledWith({ followedWorktreeRoot: undefined });
+  });
+
   it("clears saved location and branch when consuming a history selection", () => {
     windowRendered.mockClear();
     const context = renderHost({

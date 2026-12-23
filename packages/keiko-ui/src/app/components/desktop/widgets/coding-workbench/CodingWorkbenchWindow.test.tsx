@@ -274,6 +274,7 @@ const locationInputs = vi.hoisted(
     }[],
 );
 const requestWorkspaceSelection = vi.hoisted(() => vi.fn());
+const lostWorktree = vi.hoisted(() => ({ current: false }));
 vi.mock("./useWorkbenchExecutionLocation", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./useWorkbenchExecutionLocation")>()),
   useWorkbenchExecutionLocation: (input: {
@@ -286,6 +287,7 @@ vi.mock("./useWorkbenchExecutionLocation", async (importOriginal) => ({
     ready: boolean;
     pending: boolean;
     error: boolean;
+    worktreeLost: boolean;
     retry: () => void;
     retrySelection: () => void;
     requestSelection: (...args: unknown[]) => void;
@@ -298,9 +300,10 @@ vi.mock("./useWorkbenchExecutionLocation", async (importOriginal) => ({
       workspaceLoading: input.workspaceLoading,
     });
     return {
-      ready: input.workspaceHold === undefined,
+      ready: input.workspaceHold === undefined && !lostWorktree.current,
       pending: input.workspaceHold !== undefined && input.workspaceLoading === true,
       error: false,
+      worktreeLost: lostWorktree.current,
       retry: vi.fn(),
       retrySelection: vi.fn(),
       requestSelection: requestWorkspaceSelection,
@@ -2009,6 +2012,35 @@ describe("CodingWorkbenchWindow", () => {
       "[keiko] coding workbench start blocked: task-branch-moved",
     ]);
     resetClientDiagnosticWriter();
+  });
+
+  // #4931: the next run must not land in a folder the person did not choose.
+  it("starts nothing while the window's worktree is gone and the choice is open", async () => {
+    lostWorktree.current = true;
+    try {
+      const liveActions = actions();
+      runtimeHookMock.mockReturnValue({ state: liveState(), actions: liveActions });
+      const onSelectLocation = vi.fn();
+      render(
+        <CodingWorkbenchWindow
+          selectedRoot="/repo"
+          followedWorktreeRoot="/repo"
+          onSelectLocation={onSelectLocation}
+        />,
+      );
+      expect(locationInputs.at(-1)).toMatchObject({ location: "worktree" });
+      const notice = await screen.findByTestId("coding-worktree-lost");
+      const user = userEvent.setup();
+      await user.type(screen.getByLabelText("Task instructions"), "Continue");
+      const start = screen.getByRole("button", { name: "Start coding run" });
+      expect(start).toHaveAttribute("aria-disabled", "true");
+      await user.click(start);
+      expect(liveActions.start).not.toHaveBeenCalled();
+      await user.click(within(notice).getByRole("button", { name: "Work in Local" }));
+      expect(onSelectLocation).toHaveBeenCalledExactlyOnceWith("local");
+    } finally {
+      lostWorktree.current = false;
+    }
   });
 
   // Workbench audit, 2026-09-03: the draft used to persist after Start succeeded — indistinguishable
@@ -4882,7 +4914,7 @@ describe("CodingWorkbenchWindow", () => {
           }),
         );
         view.rerender(<CodingWorkbenchWindow selectedRoot="/repo" />);
-        expect(screen.getByText(notice)).toHaveAttribute("role", "status");
+        expect(screen.getByText(notice)).toHaveRole("status");
         expect(editorBridgeHookMock).toHaveBeenLastCalledWith(
           expect.objectContaining({ active: false }),
         );
@@ -4972,7 +5004,7 @@ describe("CodingWorkbenchWindow", () => {
         screen.getByText(
           "This review is closed. Keiko could not confirm the result. Check the files before asking Keiko to try again.",
         ),
-      ).toHaveAttribute("role", "status");
+      ).toHaveRole("status");
       expect(screen.queryByRole("button", { name: "Reject change" })).toBeNull();
     });
 
@@ -5006,7 +5038,7 @@ describe("CodingWorkbenchWindow", () => {
           screen.getByText(
             "Die Anfrage für diese Dateiänderung ist abgelaufen. Prüfe die Dateien, bevor du Keiko um einen neuen Versuch bittest.",
           ),
-        ).toHaveAttribute("role", "status");
+        ).toHaveRole("status");
       } finally {
         window.localStorage.removeItem(I18N_STORAGE_KEY);
         resetLoadedMessageCatalogs();
@@ -7610,7 +7642,7 @@ describe("CodingWorkbenchWindow #3390 verification trust affordance", () => {
       const notice = screen.queryByText(
         "The request to trust build files for this run has expired.",
       );
-      if (decision === "open") expect(notice).toHaveAttribute("role", "status");
+      if (decision === "open") expect(notice).toHaveRole("status");
       else expect(notice).toBeNull();
       expect(trustMutateMock).toHaveBeenCalledTimes(decision === "open" ? 0 : 1);
     },
