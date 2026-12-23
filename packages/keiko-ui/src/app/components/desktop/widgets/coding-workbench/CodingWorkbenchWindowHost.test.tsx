@@ -794,6 +794,19 @@ describe("CodingWorkbenchWindowHost", () => {
       expect(view.props()?.selectedLocation).toBeUndefined();
     });
 
+    // 1.7.2 stored the choice alone. Dropped, the next run would work in the person's own folder.
+    it("keeps a worktree chosen before any repository was stored, but not Local", () => {
+      const worktree = mounted({ executionLocation: "worktree" });
+      expect(worktree.props()?.selectedLocation).toBe("worktree");
+      worktree.show(instance("/repos/b", "local"));
+      expect(worktree.props()?.selectedLocation).toBe("worktree");
+      worktree.show(null);
+      expect(worktree.props()?.selectedLocation).toBe("worktree");
+      const local = mounted({ executionLocation: "local" });
+      local.show(instance("/repos/b", "worktree"));
+      expect(local.props()?.selectedLocation).toBeUndefined();
+    });
+
     it("stores a place to work with the repository on screen", () => {
       const view = mounted({});
       view.show(instance("/repos/a", "local"));

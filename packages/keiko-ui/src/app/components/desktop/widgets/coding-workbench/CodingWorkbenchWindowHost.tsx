@@ -276,8 +276,11 @@ function selectedLocationOf(
   restoringHistory: boolean,
 ): WorkbenchExecutionLocation | undefined {
   const { executionLocation } = cfg;
-  if (restoringHistory || (cfg.executionLocationRoot ?? cfg.repositoryPath) !== shownRoot)
-    return undefined;
+  if (restoringHistory) return undefined;
+  const chosenFor = cfg.executionLocationRoot ?? cfg.repositoryPath;
+  // Older layouts kept "Worktree" without a repository. It opens nobody's own folder, so it stays.
+  if (executionLocation === "worktree" && chosenFor === undefined) return executionLocation;
+  if (chosenFor !== shownRoot) return undefined;
   return executionLocation === "local" || executionLocation === "worktree"
     ? executionLocation
     : undefined;
