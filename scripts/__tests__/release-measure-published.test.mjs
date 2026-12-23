@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { verdictOf } from "../testing/release-lab/measure-published.mjs";
+import { newPrograms, verdictOf } from "../testing/release-lab/measure-published.mjs";
 
 const good = {
   sha512: { stated: "sha512-a", downloaded: "sha512-a" },
@@ -29,5 +29,22 @@ describe("the verdict on a published release", () => {
     [{ left: ["node.exe"] }, "programs-left"],
   ])("names the first thing that went wrong: %o", (changed, word) => {
     expect(verdictOf("1.8.0", { ...good, ...changed })).toBe(word);
+  });
+});
+
+describe("the programs a stop left", () => {
+  const entry = (pid, parent, name) => ({ pid, parent, name, created: `${pid}00` });
+  const before = [entry(1, 0, "node.exe")];
+  const table = [
+    ...before,
+    entry(10, 0, "node.exe"),
+    entry(11, 10, "powershell.exe"),
+    entry(20, 2, "node.exe"),
+    entry(30, 2, "git.exe"),
+    entry(40, 2, "notepad.exe"),
+  ];
+
+  it("counts only this account's new programs that it did not start itself", () => {
+    expect(newPrograms(before, table, new Set([1, 10, 11, 20, 40]), 10)).toEqual(["node.exe"]);
   });
 });

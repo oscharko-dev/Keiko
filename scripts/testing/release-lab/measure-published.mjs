@@ -8,7 +8,7 @@ import { createHash } from "node:crypto";
 import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { setTimeout as sleep } from "node:timers/promises";
 import { startCustomerShapeLiteLlmTwin } from "../../lib/customer-shape-litellm-twin.mjs";
 import {
@@ -41,12 +41,17 @@ async function integrity(version) {
   return { stated, downloaded: `sha512-${digest}` };
 }
 
+let person;
+
 /** The command a person types, from the installer's own global folder on the path. */
 function keiko(args) {
+  // A person's own folder, so that Keiko keeps its state there and not beside the lab.
+  person ??= mkdtempSync(join(homedir(), "keiko-person-"));
   const host = hostCommand("keiko", args);
   // SECURITY-SHELL-OK: hostCommand quotes every argument and refuses what cmd.exe cannot carry.
   const result = spawnSync(host.command, host.args, {
     shell: host.shell,
+    cwd: person,
     encoding: "utf8",
     timeout: 180_000,
   });
@@ -54,25 +59,52 @@ function keiko(args) {
   return { code: result.status, said: said.slice(0, 400) };
 }
 
-/** Programs that are there now and were not before this measurement. */
-function newPrograms(before) {
+/** The numbers of this account's own programs; the runner's are none of Keiko's. */
+function ownPrograms() {
+  const filter = `USERNAME eq ${process.env.USERNAME}`;
+  const listed = execFileSync("tasklist.exe", ["/FI", filter, "/FO", "CSV", "/NH"], {
+    encoding: "utf8",
+    windowsHide: true,
+  });
+  return new Set([...listed.matchAll(/^"[^"]*","(\d+)"/gmu)].map(([, pid]) => Number(pid)));
+}
+
+/**
+ * Programs of this account that are there now and were not before. What this process starts to look,
+ * and what those start, is not Keiko's.
+ */
+export function newPrograms(before, table, own, self = process.pid) {
   const known = new Set(before.map(({ pid, created }) => `${pid}.${created}`));
-  return processTable()
+  const mine = new Set([self]);
+  for (let added = true; added;) {
+    added = false;
+    for (const { pid, parent } of table)
+      if (mine.has(parent) && !mine.has(pid)) added = Boolean(mine.add(pid));
+  }
+  return table
     .filter(({ pid, name, created }) => !known.has(`${pid}.${created}`) && OURS.test(name))
-    .filter(({ pid }) => pid !== process.pid)
+    .filter(({ pid }) => own.has(pid) && !mine.has(pid))
     .map(({ name }) => name.toLowerCase());
+}
+
+/** The page itself, as the browser asks for it. */
+async function pageAnswers(port) {
+  const response = await globalThis.fetch(`http://127.0.0.1:${port}/`);
+  const type = response.headers.get("content-type") ?? "";
+  return response.status === 200 && type.startsWith("text/html");
 }
 
 async function useInterface(server) {
   const session = await server.pair();
   const answers = await session.request("GET", "/api/config");
   const preflight = await session.request("GET", "/api/update/preflight");
+  const page = await pageAnswers(server.port);
   await activateCustomerModel(session);
   await selectRepository(session, server.repository);
   const run = await startSimpleRun(session, server.repository);
   const finished = await watchRun(session, run.runId);
   return {
-    interface: answers.status,
+    interface: page ? answers.status : "no-page",
     runningVersion: preflight.json?.currentVersion ?? null,
     run: finished?.state ?? null,
   };
@@ -103,7 +135,7 @@ async function measure(version, publish) {
     await twin.close();
   }
   await sleep(SETTLE_MS);
-  facts.left = newPrograms(before);
+  facts.left = newPrograms(before, processTable(), ownPrograms());
   publish({ ...facts, verdict: verdictOf(version, facts) });
 }
 
