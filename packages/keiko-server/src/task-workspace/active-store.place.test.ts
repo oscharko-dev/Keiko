@@ -1,6 +1,9 @@
 // #4931: a Workbench that last worked in a worktree never moves into the person's own folder without
 // their choice. The server keeps where each window worked, by repository, and the pointer store is the
 // one place that admits a selection.
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { WorkspaceInstance } from "@oscharko-dev/keiko-contracts";
@@ -156,12 +159,12 @@ describe("a Workbench's own folder", () => {
     const heard = vi.fn();
     store.onBindingChange(heard);
     const instances = buildWorkspaceInstanceStoreOverDatabase(db);
-    expect(() =>
+    expect(() => {
       store.transaction(() => {
         instances.upsert({ ...instance(LOCAL, ROOT, "local"), taskBranch: "feature" });
         select(store, LOCAL);
-      }),
-    ).toThrow(expect.objectContaining({ code: "PLACE_CHOICE_REQUIRED" }));
+      });
+    }).toThrow(expect.objectContaining({ code: "PLACE_CHOICE_REQUIRED" }));
     expect(heard).not.toHaveBeenCalled();
     expect(instances.getById(LOCAL)?.taskBranch).toBe("main");
   });
@@ -179,14 +182,18 @@ describe("the first start after an older Keiko", () => {
       migration.apply?.(db);
     }
     db.exec(`PRAGMA user_version = ${String(RELEASED)}`);
-    for (const path of [ROOT, OTHER])
-      db.prepare(
-        "INSERT INTO projects (path, name, created_at, last_opened_at) VALUES (?, 'p', 1, 1)",
-      ).run(path);
+    register(ROOT);
+    register(OTHER);
   });
   afterEach(() => {
     db.close();
   });
+
+  function register(path: string): void {
+    db.prepare(
+      "INSERT INTO projects (path, name, created_at, last_opened_at) VALUES (?, 'p', 1, 1)",
+    ).run(path);
+  }
 
   function pointTo(slot: number, workspaceId: string): void {
     if (slot === 0)
@@ -252,6 +259,49 @@ describe("the first start after an older Keiko", () => {
     expect(new Set(places())).toEqual(
       new Set([...everySlot(ROOT, "worktree"), ...everySlot(OTHER, "worktree")]),
     );
+  });
+
+  it("asks for the real folder of a project that was registered through a link", () => {
+    const base = realpathSync.native(mkdtempSync(join(tmpdir(), "keiko-place-")));
+    try {
+      const real = join(base, "real");
+      const link = join(base, "link");
+      mkdirSync(real);
+      symlinkSync(real, link, "junction");
+      register(link);
+      register(join(base, "gone"));
+      ranIn("run-gone", WORKTREE);
+      const instances = buildWorkspaceInstanceStoreOverDatabase(db);
+      instances.upsert(instance(LOCAL, real, "local"));
+      pointTo(2, LOCAL);
+      runMigrations(db);
+      const next = buildActiveWorkspacePointerStoreOverDatabase(db, 1);
+      expect(() => {
+        select(next, LOCAL);
+      }).toThrow(expect.objectContaining({ code: "PLACE_CHOICE_REQUIRED" }));
+      // The window that works in this folder right now keeps it, whatever the spelling.
+      expect(places().filter((row) => row.endsWith("local"))).toEqual([`2 ${real} local`]);
+      select(buildActiveWorkspacePointerStoreOverDatabase(db, 2), LOCAL);
+    } finally {
+      rmSync(base, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps Local only for the repository the window works in", () => {
+    seedInstances();
+    pointTo(2, OTHER_LOCAL);
+    runMigrations(db);
+    expect(places()).toEqual(everySlot(ROOT, "worktree"));
+    expect(() => {
+      select(buildActiveWorkspacePointerStoreOverDatabase(db, 2), LOCAL);
+    }).toThrow(expect.objectContaining({ code: "PLACE_CHOICE_REQUIRED" }));
+  });
+
+  it("asks only in its own repository when the worktree of a run still exists", () => {
+    seedInstances();
+    ranIn("run-kept", WORKTREE);
+    runMigrations(db);
+    expect(places()).toEqual(everySlot(ROOT, "worktree"));
   });
 
   it("changes nothing when the upgrade is interrupted, and finishes at the next start", () => {

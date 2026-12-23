@@ -163,10 +163,15 @@ that would point a slot at the person's own folder after it worked there in a wo
 answers 409 `PLACE_CHOICE_REQUIRED` before admission, so the pointer, the repository and an open Undo
 stay as they are, and the window shows its question. The rule lives where the pointer is written
 (`active-store.ts`), so every route passes it, and `own-folder-routes.test.ts` fails for a new
-task-workspace route or a second pointer writer that nobody classified. A slot that never worked in a
-worktree there is not asked. The memory is filled once from the workspaces and runs already stored
-when the database is upgraded. Limit: the server can check that a choice was claimed, not that a
-person made it. This protects people from a mistake in Keiko's own window, not from a manipulated one.
+task-workspace route or a second pointer writer that nobody classified. A slot without such a record is
+not asked. The memory is filled once, when the database is upgraded, from the workspaces and runs
+already stored. They do not say which slot used a worktree, or whether a run made it for itself, so
+every slot counts as having worked in it, except one that works in the person's own folder at that
+moment. A project registered through a link counts under its real path as well. Only an answer that
+names the place is a choice. A task opened from Coding History names none: when it worked in the
+person's own folder and the server refuses it, the window leaves its old workspace, shows the task and
+asks. Limit: the server can check that a choice was claimed, not that a person made it. This protects
+people from a mistake in Keiko's own window, not from a manipulated one.
 Changing the Git window's repository or the Chat project never silently retargets
 an existing Coding Workbench window.
 Repository Files/Editor windows opened from Git or an explicit folder selection in the

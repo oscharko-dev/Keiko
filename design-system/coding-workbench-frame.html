@@ -1998,6 +1998,25 @@ Please also check empty values.</textarea>
           <div class="wf-spec-card wf-spec-stack wf-spec-warning">
             <h3 class="wf-spec-item">
               <span class="ico" data-licon="alert" aria-hidden="true"></span>
+              <span data-de="Dieser Worktree ist nicht mehr verfügbar">
+                This worktree is no longer available
+              </span>
+            </h3>
+            <p
+              data-de="Diese Coding Workbench hat den Worktree nicht mehr, in dem sie gearbeitet hat. Der nächste Lauf braucht einen neuen."
+            >
+              This Coding Workbench no longer has the worktree it worked in. The next run needs a
+              new one.
+            </p>
+            <div class="wf-spec-actions">
+              <button type="button" class="wf-spec-btn" data-de="Neuer Worktree">
+                New worktree
+              </button>
+            </div>
+          </div>
+          <div class="wf-spec-card wf-spec-stack wf-spec-warning">
+            <h3 class="wf-spec-item">
+              <span class="ico" data-licon="alert" aria-hidden="true"></span>
               <span data-de="Wo soll der nächste Lauf arbeiten?"
                 >Where should the next run work?</span
               >
@@ -2116,6 +2135,26 @@ Please also check empty values.</textarea>
                 stays off until the person chooses, and the place control names no place until then.
                 A folder without Git has no worktree, so it offers the folder only. Keiko never
                 moves on to the person's own folder by itself.
+              </td>
+              <td>Amber: blocked until you act</td>
+            </tr>
+            <tr>
+              <td>The worktree is gone in an installation that works only in worktrees</td>
+              <td>
+                The same warning with its one answer, "New worktree". The text does not mention
+                Local, because no run can work there.
+              </td>
+              <td>Amber: blocked until you act</td>
+            </tr>
+            <tr>
+              <td>
+                A task opened from Coding History worked in the person's own folder, and this window
+                has worked in a worktree there
+              </td>
+              <td>
+                The task and its conversation are shown, with the question where the next run works.
+                Opening a task names no place, so it is no choice. After "Work in Local" the task
+                goes on; "New worktree" starts a new one.
               </td>
               <td>Amber: blocked until you act</td>
             </tr>

@@ -464,7 +464,9 @@ describe("coding task selection", () => {
           }),
         { initialProps: { current: workspace } },
       );
-      await waitFor(() => expect(workspace.switchTo).toHaveBeenCalledWith("ws-two"));
+      await waitFor(() =>
+        expect(workspace.switchTo).toHaveBeenCalledWith("ws-two", expect.any(Function)),
+      );
       await waitFor(() => expect(result.current.pending).toBe(false));
       if (workspace.activeInstance === null) throw new Error("Missing workspace fixture");
       rerender({
@@ -1683,7 +1685,7 @@ describe("read-only history after a refused workspace switch (#4944)", () => {
       read.mockResolvedValue(chosen);
       const { result } = renderHook(() => useCodingTaskSession(input));
       await waitFor(() => expect(result.current.preview?.detail).toEqual(chosen));
-      expect(input.workspace.switchTo).toHaveBeenCalledWith(workspaceId);
+      expect(input.workspace.switchTo).toHaveBeenCalledWith(workspaceId, expect.any(Function));
       expect(result.current).toMatchObject({
         detail: null,
         conversationId: undefined,
@@ -1712,6 +1714,44 @@ describe("read-only history after a refused workspace switch (#4944)", () => {
       );
     },
   );
+
+  // #4931: the click on a task that worked in the person's own folder names no place. The server
+  // refused it, the window left the other workspace, and the task waits for the answer.
+  it.each([
+    ["Local", "ws-one", "chat-one"],
+    ["a new worktree", "ws-new", undefined],
+  ])("asks where a picked task goes on, and the answer is %s", async (_answer, next, shown) => {
+    const refused = vi.fn();
+    const input = pick();
+    const settled = deferred<boolean>();
+    const workspace = {
+      ...input.workspace,
+      switchTo: vi.fn((_id: string, onPlaceOpen?: () => void) => {
+        onPlaceOpen?.();
+        return settled.promise;
+      }),
+    };
+    const bound = workspace.activeInstance;
+    const at = (workspaceId: string | undefined): ActiveWorkspaceApi => ({
+      ...workspace,
+      activeInstance:
+        bound === null || workspaceId === undefined ? null : { ...bound, workspaceId },
+    });
+    const { result, rerender } = renderHook(
+      ({ current }: { current: ActiveWorkspaceApi }) =>
+        useCodingTaskSession({ ...input, workspace: current, onOwnFolderRefused: refused }),
+      { initialProps: { current: at("ws-other") } },
+    );
+    await waitFor(() => expect(refused).toHaveBeenCalledExactlyOnceWith("/repo"));
+    // The switch settles once the released workspace was read again.
+    rerender({ current: at(undefined) });
+    await act(async () => settled.resolve(false));
+    await waitFor(() => expect(result.current.conversationId).toBe("chat-one"));
+    expect(result.current).toMatchObject({ preview: undefined, error: false, pending: false });
+    rerender({ current: at(next) });
+    await waitFor(() => expect(result.current.conversationId).toBe(shown));
+    expect(workspace.switchTo).toHaveBeenCalledOnce();
+  });
 
   it("keeps the transcript after a failed retry until a fresh activation succeeds", async () => {
     const input = pick();
@@ -1910,7 +1950,7 @@ describe("pending history activation scope", () => {
     );
     await waitFor(() => expect(result.current.conversationId).toBe("chat-one"));
     expect(result.current.pending).toBe(false);
-    expect(workspace.switchTo).toHaveBeenCalledWith("ws-one");
+    expect(workspace.switchTo).toHaveBeenCalledWith("ws-one", expect.any(Function));
   });
 
   it("requests one new workspace for New task when the window mounts twice", async () => {
@@ -1946,7 +1986,7 @@ describe("pending history activation scope", () => {
       }),
     );
     await waitFor(() => expect(handled).toHaveBeenCalled());
-    expect(result.current.pending).toBe(false);
+    await waitFor(() => expect(result.current.pending).toBe(false));
     expect(workspace.provision).not.toHaveBeenCalled();
     expect(workspace.clearActive).not.toHaveBeenCalled();
   });
@@ -1998,7 +2038,9 @@ describe("history activation settlement", () => {
           },
         },
       );
-      await waitFor(() => expect(workspace.switchTo).toHaveBeenCalledWith("ws-one"));
+      await waitFor(() =>
+        expect(workspace.switchTo).toHaveBeenCalledWith("ws-one", expect.any(Function)),
+      );
       rerender({
         current: { ...workspace, activeInstance: { ...workspace.activeInstance, workspaceId } },
       });
@@ -2076,7 +2118,9 @@ describe("history activation settlement", () => {
         }),
       { initialProps: { current: workspace } },
     );
-    await waitFor(() => expect(workspace.switchTo).toHaveBeenCalledWith("ws-one"));
+    await waitFor(() =>
+      expect(workspace.switchTo).toHaveBeenCalledWith("ws-one", expect.any(Function)),
+    );
     rerender({ current: { ...workspace, activeInstance: null } });
     await act(async () => switching.resolve(true));
     expect(result.current.detail).toBeNull();

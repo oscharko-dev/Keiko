@@ -11,6 +11,7 @@ import type { WindowCfgRecord, WindowRenderContext } from "../../windows/Windows
 import type { WorkbenchExecutionLocation } from "./CodingWorkbenchRepositorySelector";
 import { CodingWorkbenchWindowHost } from "./CodingWorkbenchWindowHost";
 import {
+  UNKNOWN_WORK_PLACES,
   startPlaceOf,
   workPlacesAfter,
   workPlacesRefused,
@@ -194,9 +195,21 @@ describe("where a window's next run works", () => {
     }
   });
 
-  it("does not trust a record that lost its list of worktrees", () => {
-    const damaged = { ...LAYOUTS["1.8.0, picked"], followedWorktreeRoots: undefined };
-    expect(letter(placeOf(damaged, null, undefined))).toBe("A");
+  it.each(["followedWorktreeRoots", "openWorkRoots"])(
+    "does not trust a record that lost its list %s",
+    (list) => {
+      const damaged = { ...LAYOUTS["1.8.0, picked"], [list]: undefined };
+      expect(letter(placeOf(damaged, null, undefined))).toBe("A");
+    },
+  );
+
+  it("speaks of the own folder only where a run can work in it", () => {
+    const record = { ...UNKNOWN_WORK_PLACES, complete: true, worktreeRoots: ["/a"] };
+    const ask = (offered: readonly ("local" | "worktree")[] | undefined): string | undefined =>
+      startPlaceOf({ root: "/a", selected: undefined, instance: null, offered, record }).question;
+    expect(ask(undefined)).toBe("lost");
+    expect(ask(["local", "worktree"])).toBe("lost");
+    expect(ask(["worktree"])).toBe("lost-worktree-only");
   });
 
   it("covers every combination of layout, record, choice and active workspace", () => {

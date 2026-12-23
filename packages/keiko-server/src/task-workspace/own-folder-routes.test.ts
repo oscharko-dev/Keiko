@@ -20,7 +20,7 @@ function filesWith(pattern: RegExp): readonly string[] {
   return sources
     .filter(({ text }) => pattern.test(text))
     .map(({ path }) => path)
-    .toSorted();
+    .sort();
 }
 
 /** What a request to this route can do to the Workbench's place. */
@@ -46,7 +46,7 @@ describe("ways into the person's own folder", () => {
     const routes = API_ROUTES.filter(
       ({ method, pattern }) => method !== "GET" && pattern.startsWith("/api/task-workspaces"),
     ).map(({ method, pattern }) => `${method} ${pattern}`);
-    expect(routes.toSorted()).toEqual(Object.keys(ROUTES).toSorted());
+    expect(routes.sort()).toEqual(Object.keys(ROUTES).sort());
   });
 
   it("writes a Workbench's pointer in one file only", () => {
@@ -56,6 +56,12 @@ describe("ways into the person's own folder", () => {
     expect(filesWith(/(?:INSERT INTO|UPDATE|DELETE FROM) task_workspace_slot_place/u)).toEqual([
       "store/schema.ts",
       "task-workspace/active-store.ts",
+    ]);
+    // Whatever the store is called where it is used, building one is what makes a second writer.
+    expect(filesWith(/buildActiveWorkspacePointerStoreOverDatabase\(/u)).toEqual([
+      "deps.ts",
+      "task-workspace/active-store.ts",
+      "test-support/functional-task-workspace.ts",
     ]);
     expect(filesWith(/[pP]ointerStore\s*\.set\(/u)).toEqual([
       "task-workspace/folder-workspace.ts",

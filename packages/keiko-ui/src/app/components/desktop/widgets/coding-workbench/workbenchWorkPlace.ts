@@ -1,5 +1,7 @@
 import type { WorkspaceInstance } from "@oscharko-dev/keiko-contracts";
 
+import { WORK_PLACES_RECORDED_CFG_KEY } from "../../hooks/codingWorkbenchSlots";
+import type { WindowCfgRecord } from "../../windows/WindowsRegistry";
 import type { WorkbenchExecutionLocation } from "./CodingWorkbenchRepositorySelector";
 
 /**
@@ -23,13 +25,39 @@ export const UNKNOWN_WORK_PLACES: WorkPlaceRecord = {
   openRoots: [],
 };
 
+/** What the window's configuration says about where it worked; no entry is no statement (#4931). */
+export function workPlacesOf(cfg: WindowCfgRecord): WorkPlaceRecord {
+  const { followedWorktreeRoots, localWorkRoots, openWorkRoots } = cfg;
+  return {
+    // A new window writes both lists: without one of them the record has a gap, whatever its mark says.
+    complete:
+      cfg[WORK_PLACES_RECORDED_CFG_KEY] === true &&
+      Array.isArray(followedWorktreeRoots) &&
+      Array.isArray(openWorkRoots),
+    worktreeRoots: Array.isArray(followedWorktreeRoots) ? followedWorktreeRoots : [],
+    localRoots: Array.isArray(localWorkRoots) ? localWorkRoots : [],
+    openRoots: Array.isArray(openWorkRoots) ? openWorkRoots : [],
+  };
+}
+
+export function workPlacesPatch(record: WorkPlaceRecord): WindowCfgRecord {
+  return {
+    [WORK_PLACES_RECORDED_CFG_KEY]: record.complete ? true : undefined,
+    followedWorktreeRoots: record.worktreeRoots,
+    localWorkRoots: record.localRoots,
+    openWorkRoots: record.openRoots,
+  };
+}
+
 /**
- * "lost": the worktree is gone. "unknown": nothing says where this window works. "folder": this is no
+ * "lost": the worktree is gone. "lost-worktree-only": the same, and the runtime does not work in the
+ * person's own folder. "unknown": nothing says where this window works. "folder": this is no
  * repository, so there is no worktree to offer, and nothing says the window works here.
  * "unsupported": the same, but the runtime does not work in place either, so there is no answer
  * except another repository.
  */
-export type StartPlaceQuestion = "lost" | "unknown" | "folder" | "unsupported";
+export type StartPlaceQuestion =
+  "lost" | "lost-worktree-only" | "unknown" | "folder" | "unsupported";
 
 /** The question has an answer for the person to give, and its own notice. */
 export function asksForPlace(
@@ -91,11 +119,15 @@ function offeredPlace(
   return offered[0] ?? location;
 }
 
+function offersLocal(offered: readonly WorkbenchExecutionLocation[] | undefined): boolean {
+  return offered === undefined || offered.includes("local");
+}
+
 // No worktree can be made here. The window works in the folder already, or what is known says Local
 // and the runtime works in place; a worktree the person chose or lost does not turn into the folder.
 function folderPlace(input: StartPlaceInput, record: WorkPlaceRecord): StartPlace {
   const { root, instance, offered } = input;
-  const inPlace = offered === undefined || offered.includes("local");
+  const inPlace = offersLocal(offered);
   const worksHere = instance?.workspaceKind === "folder" && instance.repositoryRoot === root;
   if (worksHere) return { location: "local" };
   if (!inPlace) return { location: "worktree", question: "unsupported" };
@@ -115,8 +147,7 @@ export function startPlaceOf(input: StartPlaceInput): StartPlace {
   if (input.folder === true) return folderPlace(input, record);
   const known = knownPlace(input, record);
   if (known === undefined) {
-    const localOffered = offered === undefined || offered.includes("local");
-    return localOffered
+    return offersLocal(offered)
       ? { location: "worktree", question: "unknown" }
       : { location: offeredPlace("worktree", offered) };
   }
@@ -126,7 +157,9 @@ export function startPlaceOf(input: StartPlaceInput): StartPlace {
     root !== null &&
     instance === null &&
     record.worktreeRoots.includes(root);
-  return lost ? { location, question: "lost" } : { location };
+  return lost
+    ? { location, question: offersLocal(offered) ? "lost" : "lost-worktree-only" }
+    : { location };
 }
 
 // One entry per repository and place; the oldest leaves first.

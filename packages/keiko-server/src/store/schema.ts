@@ -3,6 +3,7 @@
 // runner applies migrations whose 1-based index > current user_version.
 
 import { createHash } from "node:crypto";
+import { realpathSync } from "node:fs";
 import type { DatabaseSync } from "node:sqlite";
 import type { ServerLogSink } from "../observability/index.js";
 import { migrateJourneyOutcomeProjection } from "./journeyOutcomeMigration.js";
@@ -1860,7 +1861,8 @@ CREATE INDEX coding_patch_cleanup_intents_scope ON coding_patch_cleanup_intents(
 // store kept no such record, so whatever points to a worktree counts for every slot: a worktree that
 // exists for the repository, or a run whose workspace is gone, which only happens to worktrees and no
 // longer says which repository it was. A slot that works in the folder right now keeps that. Whoever
-// only ever worked in their own folder gets no row and no question.
+// has no worktree and no such run gets no row and no question. A worktree a run made for itself counts
+// like any other: the store does not tell them apart, and asking once too often is the safe side.
 const WORKSPACE_SLOT_PLACE_SQL = `CREATE TABLE task_workspace_slot_place (
   slot             INTEGER NOT NULL CHECK (slot BETWEEN 0 AND 15),
   repository_root  TEXT NOT NULL,
@@ -1882,8 +1884,9 @@ INSERT INTO task_workspace_slot_place (slot, repository_root, place)
         )
       )
     )
-  ) AS worked;
-UPDATE task_workspace_slot_place SET place = 'local' WHERE EXISTS (
+  ) AS worked;`;
+
+const WORKSPACE_SLOT_LOCAL_SQL = `UPDATE task_workspace_slot_place SET place = 'local' WHERE EXISTS (
   SELECT 1 FROM (
     SELECT 0 AS slot, workspace_id FROM task_workspace_active_pointer
     UNION ALL SELECT slot, workspace_id FROM task_workspace_slot_pointer
@@ -1892,6 +1895,31 @@ UPDATE task_workspace_slot_place SET place = 'local' WHERE EXISTS (
     AND instance.repository_root = task_workspace_slot_place.repository_root
     AND instance.execution_location = 'local'
 );`;
+
+// Undefined for a folder that cannot be reached now: only its stored spelling is known then.
+function reachableRealPath(path: string): string | undefined {
+  try {
+    return realpathSync.native(path);
+  } catch {
+    return undefined;
+  }
+}
+
+// A project keeps the spelling it was registered with (a link, a junction, a short name), while a
+// selection names the real path. The record has to answer for the real one.
+function settleWorkspaceSlotPlaces(db: DatabaseSync): void {
+  const roots = db
+    .prepare("SELECT DISTINCT repository_root FROM task_workspace_slot_place")
+    .all() as unknown as readonly { readonly repository_root: string }[];
+  const copy = db.prepare(`INSERT INTO task_workspace_slot_place (slot, repository_root, place)
+    SELECT slot, ?, place FROM task_workspace_slot_place WHERE repository_root = ?
+    ON CONFLICT(slot, repository_root) DO NOTHING`);
+  for (const { repository_root: stored } of roots) {
+    const real = reachableRealPath(stored);
+    if (real !== undefined && real !== stored) copy.run(real, stored);
+  }
+  db.exec(WORKSPACE_SLOT_LOCAL_SQL);
+}
 
 function needsPreviewCleanupIntents(db: DatabaseSync): boolean {
   return (
@@ -4076,7 +4104,7 @@ export const MIGRATIONS: readonly Migration[] = [
     ${WORKBENCH_RECOVERY_SQL}
     ${WINDOWS_PATCH_INTENTS_SQL}`,
   },
-  { version: 113, sql: WORKSPACE_SLOT_PLACE_SQL },
+  { version: 113, sql: WORKSPACE_SLOT_PLACE_SQL, apply: settleWorkspaceSlotPlaces },
 ];
 
 function backfillCodingRunWorkspaceIds(db: DatabaseSync): void {

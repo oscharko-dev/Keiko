@@ -101,6 +101,8 @@ interface SessionInput {
   readonly location?: WorkbenchExecutionLocation;
   /** The window still asks where to work: a new task writes no workspace before the answer. */
   readonly placeOpen?: boolean;
+  /** A picked task works in the person's own folder at this root, which they have not chosen here. */
+  readonly onOwnFolderRefused?: ((root: string) => void) | undefined;
   readonly selection: string | undefined;
   readonly heldDraftTaskId?: string | undefined;
   readonly waitingForDraft?: boolean | undefined;
@@ -817,15 +819,26 @@ async function acceptTaskRead(
     scopeRevision.current.scope,
   );
   if (!isCurrent()) return "refused";
-  if (activationSuperseded(result, latest.current, operation, scopeRevision.current.scope))
+  if (
+    activationSuperseded(result, activated, latest.current, operation, scopeRevision.current.scope)
+  )
     return "refused";
-  if (activated !== true) {
-    setDetail(null);
-    if (activated === "preview") showHistoryPreview(result, operation, context);
-    return "refused";
+  return settleActivation(activated, result, operation, context);
+}
+
+function settleActivation(
+  activated: TaskActivation,
+  result: CodingHistoryDetail,
+  operation: HistoryLoad,
+  context: TaskReadContext,
+): TaskAcceptance {
+  if (activated === true || activated === "place-open") {
+    showAcceptedTask(result, operation, context);
+    return "accepted";
   }
-  showAcceptedTask(result, operation, context);
-  return "accepted";
+  context.setDetail(null);
+  if (activated === "preview") showHistoryPreview(result, operation, context);
+  return "refused";
 }
 
 function showAcceptedTask(
@@ -879,14 +892,18 @@ function historyLoadCancelled(operation: HistoryLoad, current: HistoryScope): bo
   return true;
 }
 
+type TaskActivation = boolean | "preview" | "place-open";
+
 function activationSuperseded(
   result: CodingHistoryDetail,
+  activated: TaskActivation,
   input: SessionInput,
   operation: HistoryLoad,
   currentScope: HistoryScope,
 ): boolean {
+  const expected = activated === "place-open" ? undefined : result.task.workspaceId;
   const acknowledged =
-    input.workspace?.activeInstance?.workspaceId === result.task.workspaceId &&
+    input.workspace?.activeInstance?.workspaceId === expected &&
     input.root === result.task.projectPath;
   if (operation.scope.id === currentScope.id || acknowledged) return false;
   reportScopeChange(operation, currentScope, "activation-superseded", result.task.workspaceId);
@@ -899,7 +916,7 @@ async function activateHistoryTask(
   activate: boolean,
   operation: HistoryLoad,
   currentScope: HistoryScope,
-): Promise<boolean | "preview"> {
+): Promise<TaskActivation> {
   if (!taskScopeMatches(result, latest.current, activate)) {
     reportScopeChange(
       operation,
@@ -914,7 +931,14 @@ async function activateHistoryTask(
   if (!activate) return true;
   const workspace = latest.current.workspace;
   if (workspace === null) throw new Error("Workspace unavailable");
-  return (await workspace.switchTo(result.task.workspaceId)) ? true : "preview";
+  let placeOpen = false;
+  const switched = await workspace.switchTo(result.task.workspaceId, () => {
+    placeOpen = true;
+    // The task stays on display while the window asks; it goes on once the person chose its place.
+    latest.current.onOwnFolderRefused?.(result.task.projectPath);
+  });
+  if (placeOpen) return "place-open";
+  return switched ? true : "preview";
 }
 
 interface HistoryScope {

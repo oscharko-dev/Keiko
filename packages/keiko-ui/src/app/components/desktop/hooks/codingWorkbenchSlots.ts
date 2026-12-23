@@ -79,6 +79,7 @@ export function allocatedCodingWindow(
       workbenchSlot: slot,
       [WORK_PLACES_RECORDED_CFG_KEY]: true,
       followedWorktreeRoots: [],
+      openWorkRoots: [],
     },
   };
 }

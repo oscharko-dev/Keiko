@@ -6114,7 +6114,7 @@
       "stateImpact": [
         {
           "store": "ui-store-schema",
-          "description": "UI store schema 107 to 113 records for a Coding Workbench run whether its process guard was unavailable, how its Windows processes were tracked, why a session could not be read, which file changes still have to be cleaned up whether an edit could not be fully put back, and where each window last worked in a repository. Existing Chats, tasks and history carry forward. The change is forward-only: an earlier Keiko refuses a schema-113 UI store as newer than it supports, so a downgrade needs a copy of the data folder made before the update.",
+          "description": "UI store schema 107 to 113 records for a Coding Workbench run whether its process guard was unavailable, how its Windows processes were tracked, why a session could not be read, which file changes still have to be cleaned up, whether an edit could not be fully put back, and where each window last worked in a repository. Existing Chats, tasks and history carry forward. The change is forward-only: an earlier Keiko refuses a schema-113 UI store as newer than it supports, so a downgrade needs a copy of the data folder made before the update.",
           "remediation": "no-action-required",
           "userActionRequired": false
         }
@@ -6143,7 +6143,7 @@
         "Improved: the Updates window reminds you of the backup before you install. #4931",
         "Fixed: Coding Workbench: tasks open again from History after an interrupted run, and a confirmed recovery no longer blocks the next message. #4944",
         "Fixed: Coding Workbench: when a change to several files fails, Keiko takes it back more reliably. If it cannot put everything back, it says so and can show where a saved original is. #4931",
-        "Fixed: Coding Workbench: when the worktree of a task is gone, Keiko asks where to work next. It no longer moves on to your own folder by itself. After the update, an older window asks once for each repository or folder. #4931",
+        "Fixed: Coding Workbench: when the worktree of a task is gone, Keiko asks where to work next. It no longer moves on to your own folder by itself. If you used worktrees before the update, each window asks once for each repository or folder. #4931",
         "Fixed: Coding Workbench: when a build or another program creates files while Keiko reads, Keiko reads again and no longer takes the worktree for damaged. #4931",
         "Fixed: Coding Workbench: it is ready again after a long pause or a slow model check, and says why when a run cannot start. #4630",
         "Fixed: Windows: runs and edits work on computers where application control blocks Keiko's own helper programs, and project checks can run after you allow them. #4931",

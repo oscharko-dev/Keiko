@@ -108,6 +108,8 @@ it.each([
   ["unsafe-repository", "unsafe-repository"],
   ["git-error", "git-unreadable"],
   ["timeout", "git-unreadable"],
+  ["repository-root-outside-root", "git-unreadable"],
+  ["unknown", "git-unreadable"],
 ] as const)(
   "never calls a root Git answers with %s an ordinary folder",
   async (reason, refusal) => {

@@ -199,8 +199,13 @@ describe("a worktree that is gone", () => {
   });
 
   it("does not offer the own folder where the server does not offer it", () => {
-    render(<Notices locationState={state({ question: "lost" })} offeredLocations={["worktree"]} />);
+    const locationState = state({ question: "lost-worktree-only" });
+    render(<Notices locationState={locationState} offeredLocations={["worktree"]} />);
     expect(screen.getByRole("button", { name: "New worktree" })).toBeInTheDocument();
+    expect(screen.getByTestId("coding-worktree-lost")).not.toHaveTextContent("Local");
+    expect(locationBlockerKey(locationState)).toBe(
+      "codingWorkbench.repository.worktreeLostBodyWorktreeOnly",
+    );
     expect(screen.queryByRole("button", { name: "Work in Local" })).not.toBeInTheDocument();
   });
 

@@ -31,40 +31,19 @@ import {
   codingRepositorySelectionPatch,
   codingWindowSlot,
   NEW_WORKBENCH_CFG_KEY,
-  WORK_PLACES_RECORDED_CFG_KEY,
 } from "../../hooks/codingWorkbenchSlots";
 import type { WorkbenchExecutionLocation } from "./CodingWorkbenchRepositorySelector";
 import {
   workPlacesAfter,
+  workPlacesOf,
+  workPlacesPatch,
   workPlacesRefused,
   workPlacesWithTask,
-  type WorkPlaceRecord,
 } from "./workbenchWorkPlace";
 import {
   ConnectorWindowsProvider,
   useWorkspaceConnectorWindows,
 } from "../../connector-windows-context";
-
-/** What the window's configuration says about where it worked; no entry is no statement (#4931). */
-function workPlacesOf(cfg: WindowCfgRecord): WorkPlaceRecord {
-  const { followedWorktreeRoots, localWorkRoots, openWorkRoots } = cfg;
-  return {
-    // Without its list of worktrees the record has a gap, whatever its mark says.
-    complete: cfg[WORK_PLACES_RECORDED_CFG_KEY] === true && Array.isArray(followedWorktreeRoots),
-    worktreeRoots: Array.isArray(followedWorktreeRoots) ? followedWorktreeRoots : [],
-    localRoots: Array.isArray(localWorkRoots) ? localWorkRoots : [],
-    openRoots: Array.isArray(openWorkRoots) ? openWorkRoots : [],
-  };
-}
-
-function workPlacesPatch(record: WorkPlaceRecord): WindowCfgRecord {
-  return {
-    [WORK_PLACES_RECORDED_CFG_KEY]: record.complete ? true : undefined,
-    followedWorktreeRoots: record.worktreeRoots,
-    localWorkRoots: record.localRoots,
-    openWorkRoots: record.openRoots,
-  };
-}
 
 /**
  * Keeps a repository the window worked in as its own. A place to work chosen for another one ends

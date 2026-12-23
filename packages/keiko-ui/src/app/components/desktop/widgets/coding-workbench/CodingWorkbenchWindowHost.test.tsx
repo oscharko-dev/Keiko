@@ -688,13 +688,15 @@ describe("CodingWorkbenchWindowHost", () => {
     const context = renderHost({
       repositoryPath: "/repos/a",
       workPlacesRecorded: true,
+      openWorkRoots: [],
       followedWorktreeRoots: [],
       localWorkRoots: ["/repos/a", "/repos/b"],
       executionLocation: "local",
       executionLocationRoot: "/repos/a",
     });
     windowRendered.mock.calls.at(-1)?.[0].onOwnFolderRefused?.(root);
-    expect(context.updateCfg).toHaveBeenLastCalledWith({
+    // Strict: a key that clears the saved choice differs from one that is not sent.
+    expect(vi.mocked(context.updateCfg).mock.lastCall?.[0]).toStrictEqual({
       workPlacesRecorded: true,
       followedWorktreeRoots: [],
       localWorkRoots: ["/repos/a", "/repos/b"].filter((entry) => entry !== root),
@@ -890,6 +892,7 @@ describe("CodingWorkbenchWindowHost", () => {
     windowRendered.mockClear();
     const context = renderHost({
       workPlacesRecorded: mark,
+      openWorkRoots: [],
       followedWorktreeRoots: [],
       repositoryPath: "/repos/a",
       targetBranch: "main",

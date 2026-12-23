@@ -101,6 +101,7 @@ interface FollowingWindow {
   readonly branchError?: boolean;
   readonly loading?: boolean;
   readonly root?: string;
+  readonly branch?: string;
   /** The root is an ordinary folder. */
   readonly folder?: boolean;
   /** The person answered: the host writes their choice into the record. */
@@ -133,7 +134,7 @@ function useFollowingWindow(window: FollowingWindow): ReturnType<
   const state = useWorkbenchExecutionLocation({
     ...heldCheckout,
     root,
-    branch: undefined,
+    branch: window.branch,
     location,
     folderMode: window.folder === true,
     activeInstance: instance,
@@ -313,6 +314,39 @@ describe("a window whose worktree is gone", () => {
       await waitFor(() => expect(mocks.selectLocalCheckout).toHaveBeenCalledTimes(2));
       expect(mocks.selectLocalCheckout).toHaveBeenNthCalledWith(1, chosen);
       expect(mocks.selectLocalCheckout).toHaveBeenNthCalledWith(2, chosen);
+    });
+
+    // The answer was given, no request had opened the folder yet, and the branch was the next click.
+    it("keeps the person's choice when they pick a branch after a failure", async () => {
+      const props: FollowingWindow = { instance: null, saved: ["/repo"] };
+      const { result, rerender } = renderHook(useFollowingWindow, { initialProps: props });
+      await settle();
+      mocks.selectLocalCheckout.mockRejectedValueOnce(new Error("The connection was lost."));
+      act(() => {
+        result.current.requestSelection({ kind: "location", root: "/repo", location: "local" });
+        rerender({ ...props, selected: "local" });
+      });
+      await waitFor(() => expect(result.current.error).toBe(true));
+      const pickBranch = (branch: string, instance: FollowingWindow["instance"]): void => {
+        act(() => {
+          result.current.requestSelection({ kind: "branch", root: "/repo", branch });
+          rerender({ ...props, selected: "local", branch, instance });
+        });
+      };
+      pickBranch("feature", null);
+      await waitFor(() => expect(mocks.selectLocalCheckout).toHaveBeenCalledTimes(2));
+      expect(mocks.selectLocalCheckout).toHaveBeenLastCalledWith(chosen);
+      // Once the folder is open the choice is used up: a later branch is only a branch.
+      rerender({
+        ...props,
+        selected: "local",
+        branch: "feature",
+        instance: { ...heldCheckout.activeInstance, taskBranch: "feature" },
+      });
+      await settle();
+      pickBranch("later", { ...heldCheckout.activeInstance, taskBranch: "feature" });
+      await waitFor(() => expect(mocks.selectLocalCheckout).toHaveBeenCalledTimes(3));
+      expect(mocks.selectLocalCheckout.mock.lastCall?.[0]).not.toHaveProperty("placeChosen");
     });
 
     it("does not call a repository or a branch the person picked a choice of Local", async () => {

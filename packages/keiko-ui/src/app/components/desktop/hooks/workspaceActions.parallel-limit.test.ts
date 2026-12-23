@@ -151,6 +151,7 @@ describe("parallel Coding Workbenches", () => {
     expect(opened?.cfg).toEqual({
       workbenchSlot: 1,
       workPlacesRecorded: true,
+      openWorkRoots: [],
       followedWorktreeRoots: [],
     });
     expect(lowestFreeWorkbenchSlot(h.wins(), 5)).toBe(3);

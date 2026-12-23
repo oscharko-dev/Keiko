@@ -23,6 +23,7 @@ import { isSecretShapedString } from "./isSecretShapedString";
 import { chatReferenceFingerprint } from "../widgets/chatReferenceFingerprint";
 import { connectedScopeFingerprint } from "./workspaceScopeIdentity";
 import { allocatedCodingWindow } from "./codingWorkbenchSlots";
+import { workPlacesOf, workPlacesPatch } from "../widgets/coding-workbench/workbenchWorkPlace";
 
 // These tests exercise a surface the interface hides (#4846). The feature stays in the product, so
 // it is tested as if offered; interfaceOffer.entry-paths.test.ts proves the hide itself.
@@ -385,6 +386,7 @@ describe("workspace-persistence", () => {
       // Without it a window whose worktree is gone would open its own checkout after a reload.
       followedWorktreeRoots: ["/repos/selected", "/repos/other"],
       localWorkRoots: ["/repos/place"],
+      openWorkRoots: ["/repos/asked"],
       workPlacesRecorded: true,
     };
     const [retained] = sanitizePersistedWindows([
@@ -435,6 +437,24 @@ describe("workspace-persistence", () => {
       }),
     ]);
     expect(damaged?.cfg).toEqual({ workPlacesRecorded: true });
+  });
+
+  // A field the record writes and the layout drops would answer the next start's question by itself.
+  it("brings the whole record of where a window worked through a reload", () => {
+    const record = {
+      complete: true,
+      worktreeRoots: ["/repos/a"],
+      localRoots: ["/repos/b"],
+      openRoots: ["/repos/c"],
+    };
+    const reloaded = (cfg: AppWindow["cfg"]): AppWindow["cfg"] =>
+      sanitizePersistedWindows([win({ id: "coding-1", type: "coding", cfg })])[0]?.cfg ?? {};
+    expect(workPlacesOf(reloaded(workPlacesPatch(record)))).toEqual(record);
+    const damaged = { ...record, openRoots: ["/repos/c", "/repos/.env"] };
+    expect(workPlacesOf(reloaded(workPlacesPatch(damaged)))).toMatchObject({
+      complete: false,
+      openRoots: [],
+    });
   });
 
   it("retains only the closed Coding Workbench Git binding marker", () => {

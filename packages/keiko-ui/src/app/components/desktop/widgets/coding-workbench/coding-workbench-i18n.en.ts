@@ -703,6 +703,8 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.repository.worktreeLostTitle": "This worktree is no longer available",
   "codingWorkbench.repository.worktreeLostBody":
     "This Coding Workbench no longer has the worktree it worked in. Choose where the next run works. Local is your own folder.",
+  "codingWorkbench.repository.worktreeLostBodyWorktreeOnly":
+    "This Coding Workbench no longer has the worktree it worked in. The next run needs a new one.",
   "codingWorkbench.repository.startPlaceTitle": "Where should the next run work?",
   "codingWorkbench.repository.startPlaceBody":
     "Keiko does not know where this Coding Workbench worked in this repository. Local is your own folder.",

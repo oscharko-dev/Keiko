@@ -293,14 +293,14 @@ type WorkspaceSelectionTarget =
       readonly kind: "retry" | "fresh-worktree";
       readonly root: string | null;
       readonly key: string;
-      /** The retried request was the person's choice of their own folder, and stays that. */
-      readonly placeChosen?: true;
     };
 
 interface WorkspaceSelectionIntent {
   readonly owner: WorkspaceSelectionScope;
   readonly target: WorkspaceSelectionTarget;
   readonly previousKey: string;
+  /** The person chose their own folder for this root, and no request has opened it yet. */
+  readonly ownFolder: boolean;
 }
 
 function locationSelectionKey(input: LocationInput): string {
@@ -332,18 +332,33 @@ function matchesWorkspaceSelection(
  * the server compares them with what it knows, and only an act overrules it (#4931).
  */
 function choosesOwnFolder(intent: WorkspaceSelectionIntent | undefined): boolean {
-  const target = intent?.target;
-  if (target?.kind === "location") return target.location === "local";
-  return target?.kind === "retry" && target.placeChosen === true;
+  return intent?.ownFolder === true;
 }
 
-/** A retry repeats the failed selection, so it keeps the person's choice of their own folder. */
-function retryTarget(
-  root: string | null,
+/** The root whose own folder the person chose, kept until a workspace opens or they choose anew. */
+function ownFolderAfter(target: WorkspaceSelectionTarget, chosen: string | null): string | null {
+  if (target.kind === "location") return target.location === "local" ? target.root : null;
+  return target.kind === "fresh-worktree" ? null : chosen;
+}
+
+/** Names each request, and with it whether the person's choice of their own folder still waits. */
+function useSelectionIntents(
+  owner: WorkspaceSelectionScope,
   key: string,
-  failed: WorkspaceSelectionIntent,
-): WorkspaceSelectionIntent["target"] {
-  return { kind: "retry", root, key, ...(choosesOwnFolder(failed) ? { placeChosen: true } : {}) };
+): (target: WorkspaceSelectionTarget) => WorkspaceSelectionIntent {
+  const ownFolder = useRef<string | null>(null);
+  // Another workspace opened: the choice was used, or the person went on from there.
+  useLayoutEffect(
+    () => (): void => {
+      ownFolder.current = null;
+    },
+    [owner],
+  );
+  return (target) => {
+    ownFolder.current = ownFolderAfter(target, ownFolder.current);
+    const chosen = target.root !== null && ownFolder.current === target.root;
+    return { owner, target, previousKey: key, ownFolder: chosen };
+  };
 }
 
 interface WorkspaceSelectionChoice {
@@ -375,6 +390,7 @@ function useWorkspaceSelectionIntent(
       currentOwner.current = null;
     };
   }, [owner]);
+  const intentFor = useSelectionIntents(owner, key);
   useLayoutEffect(() => {
     if (
       intent !== undefined &&
@@ -391,17 +407,16 @@ function useWorkspaceSelectionIntent(
     selectionIntent: matched && intent.owner === owner ? intent : undefined,
     requestSelection: (target): void => {
       if (currentOwner.current === owner && !matchesWorkspaceSelection(target, input))
-        setIntent({ owner, target, previousKey: key });
+        setIntent(intentFor(target));
     },
     requestRetry: (failedIntent): boolean => {
       if (currentOwner.current !== owner || failedIntent?.owner !== owner) return false;
-      setIntent({ owner, target: retryTarget(input.root, key, failedIntent), previousKey: key });
+      setIntent(intentFor({ kind: "retry", root: input.root, key }));
       return true;
     },
     requestFreshWorktree: (): void => {
       if (currentOwner.current !== owner) return;
-      const target = { kind: "fresh-worktree", root: input.root, key } as const;
-      setIntent({ owner, target, previousKey: key });
+      setIntent(intentFor({ kind: "fresh-worktree", root: input.root, key }));
     },
     settled,
   };

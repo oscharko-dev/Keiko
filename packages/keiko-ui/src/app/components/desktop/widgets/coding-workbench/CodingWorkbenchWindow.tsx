@@ -1749,6 +1749,7 @@ export function CodingWorkbenchWindow({
     draftEmpty,
     onDraftHeld: onDraftHoldChange,
     onSelectionHandled: onHistorySelectionHandled,
+    onOwnFolderRefused,
     onDraftReset,
     leftRun,
     onLeftRun: leaveRun,

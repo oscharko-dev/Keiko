@@ -1258,7 +1258,7 @@ describe("CodingWorkbenchWindow", () => {
         screen.queryByRole("button", { name: /start coding run|fork|complete task|new task/iu }),
       ).toBeNull();
       expect(workspace.switchTo).toHaveBeenCalledTimes(1);
-      expect(workspace.switchTo).toHaveBeenCalledWith("workspace-1");
+      expect(workspace.switchTo).toHaveBeenCalledWith("workspace-1", expect.any(Function));
       expect(workspace.provision).not.toHaveBeenCalled();
       expect(workspace.clearActive).not.toHaveBeenCalled();
       expect(onSelectRepository).not.toHaveBeenCalled();

@@ -40,6 +40,10 @@ const QUESTION_KEYS = {
     title: "codingWorkbench.repository.worktreeLostTitle",
     body: "codingWorkbench.repository.worktreeLostBody",
   },
+  "lost-worktree-only": {
+    title: "codingWorkbench.repository.worktreeLostTitle",
+    body: "codingWorkbench.repository.worktreeLostBodyWorktreeOnly",
+  },
   unknown: {
     title: "codingWorkbench.repository.startPlaceTitle",
     body: "codingWorkbench.repository.startPlaceBody",
