@@ -16,7 +16,7 @@ async function dropFirstWorkbenchLauncherClick(page: Page): Promise<void> {
   });
 }
 
-test("stop, recovery acknowledgement, and fresh retry follow server lifecycle truth @smoke", async ({
+test("stop, the note of the interrupted run, and a fresh retry follow server lifecycle truth @smoke", async ({
   page,
 }) => {
   // Run 33404765910 observed a completed cold WebKit click with the toggle still closed. Drop that
@@ -31,8 +31,7 @@ test("stop, recovery acknowledgement, and fresh retry follow server lifecycle tr
 
   await page.getByRole("button", { name: "Stop run" }).click();
   await expect(fixture.workbench).toHaveAttribute("data-state", "recovery-required");
-  await expect(page.getByRole("button", { name: "Acknowledge recovery" })).toBeVisible();
-  await page.getByRole("button", { name: "Acknowledge recovery" }).click();
+  await expect(page.getByText("The run was interrupted", { exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Retry as a fresh run" })).toBeVisible();
   await page.getByLabel("Task instructions").fill("Retry safely");
   await page.getByRole("button", { name: "Retry as a fresh run" }).click();
@@ -65,7 +64,6 @@ test.describe("refused Retry", () => {
       });
       await fixture.open();
       await page.getByRole("button", { name: "Stop run" }).click();
-      await page.getByRole("button", { name: "Acknowledge recovery" }).click();
       const instructions = page.getByLabel("Task instructions");
       await instructions.fill("Retry safely");
       await page.getByRole("button", { name: "Retry as a fresh run" }).click();
@@ -123,7 +121,7 @@ test("autonomous closeout narrow viewport has no horizontal overflow @smoke", as
   expect(await fixture.workbench.evaluate((node) => node.scrollWidth > node.clientWidth + 1)).toBe(
     false,
   );
-  await expect(page.getByRole("button", { name: "Acknowledge recovery" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Retry as a fresh run" })).toBeVisible();
   fixture.assertValidRequests();
 });
 

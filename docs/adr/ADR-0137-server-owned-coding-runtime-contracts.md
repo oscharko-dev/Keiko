@@ -303,7 +303,7 @@ prompt is persisted. Process-wide startup recovery, orphan sweep and scheduled c
 the whole durable run ledger. Schedule controls use the live session owner or retained task even
 when the open Workbenches have no execution capacity. Retained schedule counters settle a wake
 only when the retained entry identifies the same run as its producer.
-An acknowledged recovery stays addressable by run id and releases the workspace lifecycle guard.
+An interrupted run stays addressable by run id and holds no workspace lifecycle guard.
 A Retry re-proves that run's workspace before launching its replacement.
 An explicit Retry can close an available Workbench lane's Undo window as part of admission.
 A scheduled continuation waits for the Undo window to end. Selection transactions publish binding
@@ -780,7 +780,8 @@ its output again and settles `output-exhausted-repeated`; the cut is kept as the
 failed turn's own frame names), and `runtime-failed` (the runtime crashed or failed internally) only
 when no such cause is on record. `provider-unavailable` is the provider that could not be reached,
 stopped answering, or stayed down: the gateway's `stream-incomplete` (a timeout, a refused or
-dropped connection, a stream that broke before the answer completed), or its `provider-failed`
+dropped connection, a stream that broke before the answer completed or carried a damaged data line),
+or its `provider-failed`
 together with the gateway's fact that the call ended on a retryable provider status (408, 429, 5xx),
 a rate limit or an open breaker once its outage window had passed (F10). That fact is positively
 identified from the error — `provider-failed` alone still names a provider that rejected the turn,
@@ -1290,9 +1291,19 @@ and bounded, and it is never authority, because a later run mints, bounds and ap
 Each run's local process supervisor owns its complete spawned runtime process tree from the first spawn until
 it has observed and recorded that every descendant is reaped. Stop, takeover, runtime crash, Keiko
 shutdown, and product update first revoke the run's Authority Envelope and block new delegations,
-then terminate the complete tree. A run reaches a terminal/reusable slot only after the supervisor
-proves tree exit. If complete exit cannot be proven, state becomes `recovery-required`; the active-run
-slot remains occupied and no replacement run may start until reconciliation proves reap.
+then terminate the complete tree. The supervisor keeps looking for the proof that the tree has ended,
+but a missing proof never keeps the slot: the run ends with its own result and the mark
+`processEnd: unconfirmed`, or as `recovery-required` when its own work was cut off, and the next run
+may start (see "An ended run never blocks a later one" below).
+The proof is about processes only. Once the tree's end is proven, the run settles with its real
+result, whatever its clean-up does (#4944): a file another program holds open, or a run directory that
+cannot be removed, is no recovery. The clean-up is repeated in the background and the startup sweep
+removes what a stop of Keiko leaves behind. Neither takes the slot or the folder. Only an action of
+Keiko itself that may still write there keeps the folder, until it ends (ADR-0187). An
+interrupted run keeps the cause that cut it off (`recoveryCause`) in the snapshot, on the card and in
+the log, so the question about its processes never replaces it. A
+runtime that ended by itself while its turn was cut off settles `failed` as `runtime-failed`, never
+`cancelled`, which means that a person stopped the run.
 Command and verification runners schedule work across run ids so one run's queued work cannot take
 every admission opportunity. Keiko bounds its retained per-run evidence and runner output. Native
 process confinement follows the qualified platform. Per-tree RSS enforcement remains a qualification
@@ -1303,8 +1314,9 @@ startup cancellation signal covers asynchronous preparation, handshake and initi
 stop, takeover and shutdown abort it. Immediately before spawning, the manager checks cancellation
 again, so late preparation cannot create a tree after a successful stop. A delayed start result
 waits for the interruption's teardown result and never dispatches the initial task or replaces its
-terminal state. An unproven teardown or a late live host remains `recovery-required`; cancellation
-does not substitute for process-tree exit proof (F25, #3873).
+terminal state. A start stopped this way settles as `cancelled`, also when the end of its processes
+is not proven or the host answers late: the late host never receives the task, and the missing proof
+stays a mark on the run (F25, #3873, #4965).
 
 Launch attestation uses asynchronous filesystem IO and bounded cooperative yields, so startup
 cancellation can run while a large immutable payload is checked. The existing startup deadline,
@@ -1329,21 +1341,42 @@ replace explicit tree reap, or qualify the sealed helper and other platforms by 
 If the final write after Stop or takeover fails, the owner reads the durable state.
 It preserves a committed outcome and publishes a transition whose store reply was
 lost. Otherwise it records `recovery-required`, just as for a failed turn settlement.
-If storage remains unavailable the row holds the slot. Later reads can retry the
+If storage remains unavailable the live owner keeps the slot. Later reads can retry the
 recovery write without issuing another stop.
 
 A Stop whose first write could have committed still reaches the manager when the
 store cannot confirm the write. The run stays reserved while Stop is in flight.
 Keiko settles the result only against the durable state.
 
-Acknowledgment closes a recovery row and releases its slot in the same write. An
-unacknowledged recovery holds the slot. Workspace selection also requires the runtime
-manager to report `stopped`. Acknowledgment does not prove process exit. The checks
-before body parsing and immediately before checkout mutation remain.
+**An ended run never blocks a later one (#4965, #4966, owner decision 2026-12-23).** The write
+that records `recovery-required` also closes the row and releases its slot. Nobody confirms it.
+Startup closes every row an earlier process or version left open, in the same way. Up to 1.7.2 an
+interrupted run held its slot until a person confirmed it, and a clean-up that failed once could
+hold it after the confirmation as well.
 
-A replacement can refer to an acknowledged recovery even after its slot was released.
-If inserting the replacement fails, Keiko releases its newly minted authority and
-refuses the start as `runtime-failed`. The earlier recovery decision stays intact.
+- **What a run ends as.** Settled work keeps its own result. When the end of a run's processes is
+  proven late or never, the run stays `succeeded`, `failed` or `cancelled` and carries
+  `processEnd: unconfirmed`. A later proof removes that mark. `recovery-required` is left for a run
+  whose own work was cut off.
+- **What still holds the folder.** Only an action of Keiko itself that may still write there: an
+  edit, a check, a Git step. It holds that one folder, for every Workbench, for a switch and for the
+  removal of the worktree, until it has ended and for at most 60 s from the run's end. A file that
+  another program holds or an unproven process holds nothing.
+- **What is never repeated.** An interrupted run sends no queued message, repeats no action and
+  re-uses no approval. A schedule of that task waits until the person's next message has started a
+  run. An action without a recorded result counts as open, and the note names it.
+- **What the person sees.** Every such run carries a note in its task until it is closed: what
+  happened, which action was open, the support report and, when a process may still run, a new
+  worktree. Closing the note changes nothing else. The stored time of a confirmation from an earlier
+  version reads as a closed note.
+- **The remaining risk.** A process whose end was not proven can still write to the folder beside a
+  new run. The note says so. Keiko only ever ends a process that it can identify by its number and
+  its creation time.
+
+The checks before body parsing and immediately before checkout mutation remain.
+
+A replacement can refer to an interrupted run. If inserting the replacement fails, Keiko releases its newly minted authority and
+refuses the start as `runtime-failed`. The interrupted run's row stays as it was.
 Two separate rules decide what the replacement takes over from the row (#4666).
 
 - **Issue:** the row's durable issue is re-attached when the replacement names none and both runs are
@@ -1927,7 +1960,9 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
   by name only and grants nothing (ADR-0175 D2). A model that names a tool the request did not
   offer (a hallucinated `bash`, say) reaches OpenCode, which answers with its own unavailable-tool
   result and continues the turn, as standalone; refusing it at the gateway ended the whole turn.
-  `gateway.tool-catalog.native-passthrough` counts such calls as `unofferedCount`.
+  `gateway.tool-catalog.native-passthrough` counts such calls as `unofferedCount`. The mapped
+  profiles do the same since #4944 (ADR-0003). A history row of an unoffered tool is shown as a step
+  that failed; a row that says such a tool completed is still refused as `opencode-v2-tool-invalid`.
 - **Narrowing cannot outlive the launch egress.** Seatbelt binds a native tree's egress when it
   execs (`openCodeNativeEgress`). A tree launched in Full access keeps inherited egress, so a
   resume that narrows it below Full access is refused (`authority-resolution-failed`, recorded on

@@ -103,13 +103,14 @@ const SETTLED = new Set<CodingWorkbenchRuntimeStateName>([
   "taken-over",
 ]);
 
+// A run whose end was never proven is over as well: it keeps its own state as the note about that
+// and is closed in the same write (ADR-0137 D5). No later run waits for it.
+const CLOSED = new Set<CodingWorkbenchRuntimeStateName>([...SETTLED, "recovery-required"]);
+
+type RunEnd = Pick<CodingRuntimeSnapshot, "state" | "terminalAt">;
+
 function isAdmissibleClosedPredecessor(snapshot: CodingRuntimeSnapshot): boolean {
-  return (
-    SETTLED.has(snapshot.state) ||
-    (snapshot.state === "recovery-required" &&
-      snapshot.terminalAt !== undefined &&
-      snapshot.recoveryAcknowledgedAt !== undefined)
-  );
+  return CLOSED.has(snapshot.state) && snapshot.terminalAt !== undefined;
 }
 
 export interface CodingRuntimeSnapshot {
@@ -127,7 +128,9 @@ export interface CodingRuntimeSnapshot {
   readonly rollbackIncomplete?: true | undefined;
   readonly processGuardUnavailable?: true | undefined;
   readonly windowsProcessTracking?: true | undefined;
-  readonly windowsCleanup?: WindowsCleanup | undefined;
+  readonly processEnd?: ProcessEnd | undefined;
+  /** The person closed the note this ended run left. */
+  readonly noteClosed?: true | undefined;
   /**
    * Why a `paused` run is paused, when a governed tool asked for a decision only a local human can
    * make. Durable so a BFF restart cannot leave the operator looking at a paused run with nothing
@@ -148,10 +151,11 @@ export interface CodingRuntimeSnapshot {
    * Stop and on a run settled before the column existed.
    */
   readonly stopCause?: CodingWorkbenchStopCause | undefined;
+  /** What ended a `recovery-required` run first (#4944). Shares the `failure_code` column. */
+  readonly recoveryCause?: CodingWorkbenchRuntimeFailureCode | undefined;
   readonly createdAt: string;
   readonly updatedAt: string;
   readonly terminalAt?: string | undefined;
-  readonly recoveryAcknowledgedAt?: string | undefined;
   readonly predecessorRunId?: string | undefined;
   readonly taskDigest: string;
   /** The run's workspace identity, also the public snapshot's `workspaceId`. Legacy rows may retain only its digest if the workspace was removed. */
@@ -220,6 +224,8 @@ export interface CodingRuntimeSnapshotTransition {
   readonly verificationGapDetail?: CodingWorkbenchVerificationGapDetail | undefined;
   // Written on every transition, so only the cancellation that Keiko's shutdown made keeps a cause.
   readonly stopCause?: CodingWorkbenchStopCause | undefined;
+  // Written on every transition, so only an open recovery names what ended the run first.
+  readonly recoveryCause?: CodingWorkbenchRuntimeFailureCode | undefined;
   readonly terminalAt?: string | undefined;
   readonly patchByteCount?: number | undefined;
   readonly modelRequestCount?: number | undefined;
@@ -229,35 +235,9 @@ export interface CodingRuntimeSnapshotTransition {
   readonly allowedMode?: CodingWorkbenchMode | undefined;
 }
 
-/** A continuation can also replace a separate acknowledged recovery in its chosen Workbench. */
-export type CodingRuntimeRecoveryReleases =
-  | string
-  | readonly [string, string]
-  | { readonly retryPredecessorRunId: string; readonly additionalRunId?: string | undefined };
-
-export function codingRuntimeRecoveryReleaseIds(
-  releases: CodingRuntimeRecoveryReleases | undefined,
-): readonly string[] {
-  if (typeof releases === "string") return [releases];
-  if (releases === undefined) return [];
-  if (!("retryPredecessorRunId" in releases)) return releases;
-  const { retryPredecessorRunId, additionalRunId } = releases;
-  return additionalRunId === undefined
-    ? [retryPredecessorRunId]
-    : [additionalRunId, retryPredecessorRunId];
-}
-
-export function requiredRetryPredecessor(
-  releases: CodingRuntimeRecoveryReleases | undefined,
-): string | undefined {
-  return typeof releases === "object" && "retryPredecessorRunId" in releases
-    ? releases.retryPredecessorRunId
-    : undefined;
-}
-
 export class CodingRuntimeRetryConflict extends Error {
   constructor() {
-    super("retry predecessor recovery was no longer releasable");
+    super("retry predecessor already has a live successor");
     this.name = "CodingRuntimeRetryConflict";
   }
 }
@@ -266,6 +246,12 @@ type HistoricalDraftScope = Pick<
   CodingRuntimeSnapshot,
   "taskDigest" | "workspaceDigest" | "workspaceId" | "operatorDigest" | "issueBinding"
 >;
+
+/** A run an earlier process left without an end, and how this start found it. */
+export interface ClosedInterruptedRun {
+  readonly runId: string;
+  readonly origin: "interrupted" | "carried-over" | "unchecked";
+}
 
 export interface CodingRuntimeSnapshotStore {
   /** Shared across windows. A retry may not fork a recovery chain with a live successor. */
@@ -304,15 +290,11 @@ export interface CodingRuntimeSnapshotStore {
    * A legacy open confirmation can still be settled in the successor transaction.
    * New confirmations have already closed their own slots.
    */
-  readonly create: (
-    snapshot: CodingRuntimeSnapshot,
-    releases?: CodingRuntimeRecoveryReleases,
-  ) => CodingRuntimeSnapshot;
-  /** Atomically binds a continued task on the same connection as its successor and releases. */
+  readonly create: (snapshot: CodingRuntimeSnapshot) => CodingRuntimeSnapshot;
+  /** Atomically binds a continued task on the same connection as its successor. */
   readonly createWithHistory?: (
     snapshot: CodingRuntimeSnapshot,
     taskId: string,
-    releases?: CodingRuntimeRecoveryReleases,
   ) => CodingRuntimeSnapshot;
   readonly transition: (
     runId: string,
@@ -329,11 +311,8 @@ export interface CodingRuntimeSnapshotStore {
   /** Internal bootstrap identity. Only the cleanup status belongs in a snapshot. */
   readonly recordWindowsRoot?: (runId: string, root: InterruptedWindowsRoot) => void;
   readonly readWindowsRoot?: (runId: string) => InterruptedWindowsRoot | undefined;
-  readonly recordWindowsCleanup?: (
-    runId: string,
-    result: WindowsCleanup,
-    updatedAt: string,
-  ) => void;
+  /** Whether the programs of an ended run are proven gone. It never changes the run's result. */
+  readonly recordProcessEnd?: (runId: string, result: ProcessEnd) => void;
   /**
    * Records why a run that asked to continue its task's session works in a fresh one, once that
    * fresh session exists. It rides on the run's own row, so it survives a restart and is removed
@@ -361,12 +340,16 @@ export interface CodingRuntimeSnapshotStore {
     conversationId: string | undefined,
     limit: number,
   ) => readonly CodingRuntimeSnapshot[];
-  /** Startup-only containment: marks persisted active rows recoverable; never replays them. */
-  readonly markNonterminalRecoveryRequired: (updatedAt: string) => readonly string[];
-  /** Acknowledgement closes the durable slot. An owned process still needs its own cleanup. */
-  readonly acknowledgeRecovery: (runId: string, acknowledgedAt: string) => CodingRuntimeSnapshot;
-  /** Explicit fresh-retry boundary: settles an acknowledged recovery row without replaying it. */
-  readonly releaseRecoveryForRetry: (runId: string, releasedAt: string) => CodingRuntimeSnapshot;
+  /**
+   * Startup only: closes every run an earlier process left without an end, never replays one, and
+   * names each closed run whose leftover Windows process has not been looked for yet. `record` runs
+   * for each before the change is final, so a run whose evidence cannot be written stays open and
+   * the next start closes it again.
+   */
+  readonly closeInterruptedRuns: (
+    updatedAt: string,
+    record?: (closed: ClosedInterruptedRun) => void,
+  ) => readonly ClosedInterruptedRun[];
   readonly delete: (runId: string) => void;
   /** Selects oldest settled rows needed to reach the 10,000-row bound without deleting them. */
   readonly listPrunableSettled: () => readonly string[];
@@ -378,13 +361,11 @@ export interface CodingRuntimeSnapshotStore {
 export interface CodingRuntimeRunStore extends CodingRuntimeSnapshotStore {
   readonly create: (
     snapshot: CodingRuntimeSnapshot,
-    releases?: CodingRuntimeRecoveryReleases,
     workbenchSlot?: number,
   ) => CodingRuntimeSnapshot;
   readonly createWithHistory?: (
     snapshot: CodingRuntimeSnapshot,
     taskId: string,
-    releases?: CodingRuntimeRecoveryReleases,
     workbenchSlot?: number,
   ) => CodingRuntimeSnapshot;
   readonly workbenchSlotOf: (runId: string) => number | undefined;
@@ -395,12 +376,8 @@ export interface CodingRuntimeRunStore extends CodingRuntimeSnapshotStore {
   readonly freshSessionReason: (runId: string) => CodingWorkbenchFreshSessionReason | undefined;
   readonly recordFreshSessionHistory: (runId: string) => boolean;
   readonly freshSessionHistoryDispatched: (runId: string) => boolean;
-  /** Tests all nonterminal runs that still hold this physical checkout. */
+  /** Whether a run that still executes uses this physical checkout. */
   readonly hasBlockingWorkspaceRun: (workspaceDigest: string, exceptRunId?: string) => boolean;
-  /** Healthy parallel runs can share a checkout, but an unacknowledged recovery holds it. */
-  readonly workspaceRecovery: (workspaceDigest: string) => CodingRuntimeSnapshot | undefined;
-  /** Whether an interrupted run is left in a window from `limit` on, whatever its checkout is. */
-  readonly hasRecoveryFromSlot: (limit: number) => boolean;
   /** Retains the Workbench's status and admission semantics using the same ledger. */
   readonly forWorkbench: (workbenchSlot: number) => CodingRuntimeSnapshotStore;
 }
@@ -423,13 +400,13 @@ interface Row {
   readonly rollback_incomplete: number;
   readonly process_guard_unavailable: number;
   readonly windows_process_tracking: number;
-  readonly windows_cleanup: WindowsCleanup | null;
+  readonly windows_cleanup: ProcessEnd | null;
+  readonly recovery_acknowledged_at: string | null;
   readonly stop_cause: CodingWorkbenchStopCause | null;
   readonly verification_gap_detail: CodingWorkbenchVerificationGapDetail | null;
   readonly created_at: string;
   readonly updated_at: string;
   readonly terminal_at: string | null;
-  readonly recovery_acknowledged_at: string | null;
   readonly predecessor_run_id: string | null;
   readonly task_digest: string;
   readonly workspace_id: string | null;
@@ -468,33 +445,12 @@ const COLUMNS =
   "run_id, schema_version, state, revision, requested_mode, runtime_source, model_source, failure_code, pause_reason, created_at, updated_at, terminal_at, recovery_acknowledged_at, predecessor_run_id, task_digest, workspace_digest, operator_digest, authority_digest, binding_digest, provenance_digest, patch_byte_count, model_request_count, recovery_handle, result_status, exit_code, stdout_byte_count, stdout_line_count, stdout_sha256, stdout_truncated, stderr_byte_count, stderr_line_count, stderr_sha256, stderr_truncated, issue_repository_id, issue_remote_digest, issue_number, issue_id_digest, issue_default_base_ref, issue_content_revision_digest, issue_binding_digest, verified_commit_result, draft_delivery_record, draft_delivery_source_receipt, issue_purpose, verification_gap, stop_cause, verification_gap_detail";
 
 /**
- * Whether a ledger row is a run that still executes. An interrupted run (`recovery-required`)
- * executes nothing, acknowledged or not, so it never counts as using the runtime or the gateway.
- * The one predicate every "is a run executing" reader of the ledger uses.
+ * Whether a ledger row is a run that still executes and holds its slot. A run whose end was never
+ * proven (`recovery-required`) executes nothing here and holds nothing, so an earlier run never
+ * keeps a later one from starting. The one predicate every reader of the ledger uses.
  */
-export function codingRunExecutes(
-  run: Pick<CodingRuntimeSnapshot, "state" | "terminalAt"> | undefined,
-): boolean {
+export function codingRunExecutes(run: RunEnd | undefined): boolean {
   return run !== undefined && run.terminalAt === undefined && run.state !== "recovery-required";
-}
-
-/** A recovery waits for the human decision, never for a replacement run. */
-export function codingRunHoldsSlot(
-  run: Pick<CodingRuntimeSnapshot, "state" | "terminalAt" | "recoveryAcknowledgedAt"> | undefined,
-): boolean {
-  return (
-    run !== undefined &&
-    run.terminalAt === undefined &&
-    (run.state !== "recovery-required" || run.recoveryAcknowledgedAt === undefined)
-  );
-}
-
-export function recoverySlotHold(
-  run: CodingRuntimeSnapshot,
-): "recovery-unacknowledged" | "windows-cleanup-pending" | "windows-cleanup-unconfirmed" {
-  if (run.windowsCleanup === "pending") return "windows-cleanup-pending";
-  if (run.windowsCleanup === "unconfirmed") return "windows-cleanup-unconfirmed";
-  return "recovery-unacknowledged";
 }
 
 /** The highest Workbench slot a snapshot row may name (schema V95). */
@@ -517,9 +473,9 @@ export function createCodingRuntimeSnapshotStore(
   return createCodingRuntimeRunStore(db).forWorkbench(workbenchSlot);
 }
 
-type WindowsCleanup = "pending" | "unconfirmed" | "done";
+type ProcessEnd = "unconfirmed" | "done";
 type WindowsRecoveryStore = Required<
-  Pick<CodingRuntimeSnapshotStore, "recordWindowsRoot" | "readWindowsRoot" | "recordWindowsCleanup">
+  Pick<CodingRuntimeSnapshotStore, "recordWindowsRoot" | "readWindowsRoot" | "recordProcessEnd">
 >;
 
 function fileTime(value: unknown): string | undefined {
@@ -556,7 +512,6 @@ function windowsRootStore(
   const marker = db.prepare(`
     UPDATE coding_runtime_snapshots SET process_guard_unavailable = 1, windows_process_tracking = 1
     WHERE run_id = ? AND (? IS NULL OR workbench_slot = ?) AND terminal_at IS NULL
-      AND recovery_acknowledged_at IS NULL
       AND state IN ('starting', 'ready', 'running', 'paused', 'awaiting-approval', 'stopping')
       AND (process_guard_unavailable = 0 OR windows_process_tracking = 1)
   `);
@@ -596,32 +551,30 @@ function windowsRootStore(
   };
 }
 
-function validCleanup(value: unknown): value is WindowsCleanup {
-  return value === "pending" || value === "unconfirmed" || value === "done";
+function validProcessEnd(value: unknown): value is ProcessEnd {
+  return value === "unconfirmed" || value === "done";
 }
 
 function windowsRecoveryStore(db: DatabaseSync, slot: number | null): WindowsRecoveryStore {
   const advance = db.prepare(`
-    UPDATE coding_runtime_snapshots SET revision = revision + 1, updated_at = ?
-    WHERE run_id = ? AND (? IS NULL OR workbench_slot = ?) AND state = 'recovery-required'
-      AND recovery_acknowledged_at IS NULL AND terminal_at IS NULL
+    UPDATE coding_runtime_snapshots SET revision = revision + 1
+    WHERE run_id = ? AND (? IS NULL OR workbench_slot = ?) AND terminal_at IS NOT NULL
   `);
-  // Another bootstrap can resume a pending or unconfirmed cleanup. A completed one stays closed.
+  // An unproven end can be proven later. A proven one stays closed.
   const write = db.prepare(`
     INSERT INTO coding_windows_runtime_recovery (run_id, cleanup) VALUES (?, ?)
     ON CONFLICT(run_id) DO UPDATE SET cleanup = excluded.cleanup WHERE cleanup IS NOT 'done'
   `);
   return {
     ...windowsRootStore(db, slot),
-    recordWindowsCleanup(runId, result, updatedAt): void {
+    recordProcessEnd(runId, result): void {
       assertId(runId, "runId");
-      assertIso(updatedAt, "updatedAt");
-      if (!validCleanup(result)) throw new TypeError("invalid Windows cleanup result");
+      if (!validProcessEnd(result)) throw new TypeError("invalid process end");
       withImmediateTransaction(db, () => {
-        if (advance.run(updatedAt, runId, slot, slot).changes !== 1)
-          throw new Error("open Windows recovery was not found");
+        if (advance.run(runId, slot, slot).changes !== 1)
+          throw new Error("ended run was not found");
         if (write.run(runId, result).changes !== 1)
-          throw new Error("Windows cleanup already completed");
+          throw new Error("process end is already proven");
       });
     },
   };
@@ -641,8 +594,6 @@ export function createCodingRuntimeRunStore(
   const listActive = db.prepare(
     `SELECT ${readColumns} FROM coding_runtime_snapshots WHERE terminal_at IS NULL AND (? IS NULL OR workbench_slot = ?) ORDER BY updated_at DESC, run_id LIMIT ?`,
   );
-  // At most one nonterminal candidate per Workbench. All consumers use the same
-  // predicate, including an old row confirmed before its first restart.
   const workspaceCandidates = db.prepare(
     `SELECT ${readColumns} FROM coding_runtime_snapshots WHERE terminal_at IS NULL AND workspace_digest = ? AND run_id IS NOT ? ORDER BY run_id`,
   );
@@ -651,7 +602,7 @@ export function createCodingRuntimeRunStore(
     exceptRunId?: string,
   ): readonly CodingRuntimeSnapshot[] =>
     rows(workspaceCandidates.all(digest, exceptRunId ?? null) as unknown as Row[]).filter(
-      codingRunHoldsSlot,
+      codingRunExecutes,
     );
   const listAll = db.prepare(
     `SELECT ${readColumns} FROM coding_runtime_snapshots WHERE (? IS NULL OR workbench_slot = ?) ORDER BY updated_at DESC, run_id LIMIT ?`,
@@ -666,7 +617,7 @@ export function createCodingRuntimeRunStore(
         SELECT run_id FROM coding_history_runs WHERE chat_id = $conversationId
       ))
       AND state = 'recovery-required' AND terminal_at IS NOT NULL
-      AND recovery_acknowledged_at IS NOT NULL AND draft_delivery_record IS NOT NULL
+      AND draft_delivery_record IS NOT NULL
     ORDER BY updated_at DESC, run_id LIMIT $limit
   `);
   const insert = db.prepare(
@@ -679,25 +630,7 @@ export function createCodingRuntimeRunStore(
   const update = db.prepare(
     `UPDATE coding_runtime_snapshots SET state=?, revision=?, updated_at=?, failure_code=?, pause_reason=?, verification_gap=?, stop_cause=?, verification_gap_detail=?, terminal_at=?, patch_byte_count=?, model_request_count=?, recovery_handle=?, result_status=?, exit_code=?, stdout_byte_count=?, stdout_line_count=?, stdout_sha256=?, stdout_truncated=?, stderr_byte_count=?, stderr_line_count=?, stderr_sha256=?, stderr_truncated=?, allowed_mode=? WHERE run_id=?`,
   );
-  // Acknowledgement is itself an observable lifecycle event on the row (the operator's attestation
-  // that ADR-0137 D5 reconciliation may treat the predecessor as reaped), so it advances `revision`
-  // and `updated_at` exactly like every other mutating transition — a poller or SSE catch-up must
-  // see this as a new fact, not a same-revision no-op.
-  const acknowledge = db.prepare(
-    `UPDATE coding_runtime_snapshots
-      SET recovery_acknowledged_at = ?, terminal_at = ?, updated_at = ?, revision = revision + 1
-      WHERE run_id = ? AND state = 'recovery-required' AND terminal_at IS NULL AND NOT EXISTS (
-        SELECT 1 FROM coding_windows_runtime_recovery
-        WHERE run_id = coding_runtime_snapshots.run_id AND cleanup = 'pending'
-      )`,
-  );
-  const releaseRecovery = db.prepare(
-    "UPDATE coding_runtime_snapshots SET terminal_at = ?, updated_at = ?, revision = revision + 1 WHERE run_id = ? AND state = 'recovery-required' AND recovery_acknowledged_at IS NOT NULL AND terminal_at IS NULL",
-  );
   const remove = db.prepare("DELETE FROM coding_runtime_snapshots WHERE run_id = ?");
-  const recoveryFromSlot = db.prepare(
-    "SELECT 1 FROM coding_runtime_snapshots WHERE terminal_at IS NULL AND state = 'recovery-required' AND workbench_slot >= ? LIMIT 1",
-  );
   const slotOf = db.prepare("SELECT workbench_slot FROM coding_runtime_snapshots WHERE run_id = ?");
   // While a run is ending, its pending transition owns the next revision. A late first
   // receipt on a settled run advances the revision itself without changing the ending time.
@@ -745,51 +678,26 @@ export function createCodingRuntimeRunStore(
   const hasActiveSuccessor = (runId: string): boolean =>
     lineage
       .all(runId)
-      .some(({ holder }) => typeof holder === "string" && codingRunHoldsSlot(one(holder)));
-  const releaseAcknowledged = (
-    runId: string,
-    releasedAt: string,
-    requiredForRetry = false,
-  ): void => {
-    if (releaseRecovery.run(releasedAt, releasedAt, runId).changes === 1) return;
-    if (requiredForRetry) throw new CodingRuntimeRetryConflict();
-    throw new Error("acknowledged recovery runtime snapshot was not found");
-  };
-  const settlePredecessor = (runId: string, settledAt: string): void => {
+      .some(({ holder }) => typeof holder === "string" && codingRunExecutes(one(holder)));
+  const requireClosed = (runId: string): CodingRuntimeSnapshot => {
     const predecessor = one(runId);
     if (predecessor === undefined) throw new Error("predecessor runtime snapshot was not found");
-    if (predecessor.state === "recovery-required" && hasActiveSuccessor(runId))
-      throw new CodingRuntimeRetryConflict();
-    if (predecessor.terminalAt === undefined) releaseAcknowledged(runId, settledAt);
-    else if (!isAdmissibleClosedPredecessor(predecessor))
+    if (!isAdmissibleClosedPredecessor(predecessor))
       throw new Error("predecessor runtime snapshot was not settled");
+    return predecessor;
   };
-  const settleAcknowledgedRecoveries = (
-    releases: CodingRuntimeRecoveryReleases | undefined,
-    releasedAt: string,
-  ): void => {
-    const retryPredecessor = requiredRetryPredecessor(releases);
-    for (const runId of codingRuntimeRecoveryReleaseIds(releases)) {
-      if (runId === retryPredecessor) {
-        // A named Retry must win the release in the same transaction that inserts its successor.
-        releaseAcknowledged(runId, releasedAt, true);
-        continue;
-      }
-      const recovery = one(runId);
-      if (recovery?.state !== "recovery-required" || recovery.recoveryAcknowledgedAt === undefined)
-        throw new Error("acknowledged recovery runtime snapshot was not found");
-      if (recovery.terminalAt === undefined) releaseAcknowledged(runId, releasedAt);
-    }
+  const assertPredecessor = (runId: string): void => {
+    if (requireClosed(runId).state === "recovery-required" && hasActiveSuccessor(runId))
+      throw new CodingRuntimeRetryConflict();
   };
   const createSnapshot = (
     snapshot: CodingRuntimeSnapshot,
-    releases: CodingRuntimeRecoveryReleases | undefined,
     workbenchSlot: number,
     taskId?: string,
   ): CodingRuntimeSnapshot => {
     assertWorkbenchSlot(workbenchSlot);
     assertInitialSnapshot(snapshot);
-    const { predecessorRunId, updatedAt } = snapshot;
+    const { predecessorRunId } = snapshot;
     const argumentsForInsert = [
       ...values(snapshot),
       workbenchSlot,
@@ -800,13 +708,12 @@ export function createCodingRuntimeRunStore(
         ? null
         : JSON.stringify(snapshot.admittedIdentities),
     ];
-    if (predecessorRunId === undefined && releases === undefined && taskId === undefined) {
+    if (predecessorRunId === undefined && taskId === undefined) {
       insert.run(...argumentsForInsert);
       return snapshot;
     }
     return withImmediateTransaction(db, () => {
-      settleAcknowledgedRecoveries(releases, updatedAt);
-      if (predecessorRunId !== undefined) settlePredecessor(predecessorRunId, updatedAt);
+      if (predecessorRunId !== undefined) assertPredecessor(predecessorRunId);
       insert.run(...argumentsForInsert);
       // The task must own the admitted run even if writing its first intent fails later.
       if (taskId !== undefined) codingHistory?.bindRun(taskId, snapshot.runId);
@@ -833,17 +740,16 @@ export function createCodingRuntimeRunStore(
       recordVerifiedCommit(db, one, result, recordedAt),
     getLastSuccessfulVerifiedCommit: (runId): VerifiedCommitResult | undefined =>
       readLastSuccessfulVerifiedCommit(db, one(runId)),
-    create: (snapshot, releases, workbenchSlot = 0): CodingRuntimeSnapshot =>
-      createSnapshot(snapshot, releases, workbenchSlot),
+    create: (snapshot, workbenchSlot = 0): CodingRuntimeSnapshot =>
+      createSnapshot(snapshot, workbenchSlot),
     ...(codingHistory === undefined
       ? {}
       : {
           createWithHistory: (
             snapshot: CodingRuntimeSnapshot,
             taskId: string,
-            releases?: CodingRuntimeRecoveryReleases,
             workbenchSlot = 0,
-          ): CodingRuntimeSnapshot => createSnapshot(snapshot, releases, workbenchSlot, taskId),
+          ): CodingRuntimeSnapshot => createSnapshot(snapshot, workbenchSlot, taskId),
         }),
     // The closed store operation keeps SQL binding adjacent to its validated state transition.
     // eslint-disable-next-line complexity
@@ -863,8 +769,9 @@ export function createCodingRuntimeRunStore(
         pauseReason: transition.pauseReason,
         verificationGap: transition.verificationGap,
         stopCause: transition.stopCause,
+        recoveryCause: transition.recoveryCause,
         verificationGapDetail: transition.verificationGapDetail,
-        terminalAt: SETTLED.has(transition.state)
+        terminalAt: CLOSED.has(transition.state)
           ? (transition.terminalAt ?? transition.updatedAt)
           : undefined,
         patchByteCount: transition.patchByteCount ?? current.patchByteCount,
@@ -878,7 +785,7 @@ export function createCodingRuntimeRunStore(
         next.state,
         next.revision,
         next.updatedAt,
-        next.failureCode ?? null,
+        storedFailureCode(next),
         next.pauseReason ?? null,
         ...settlementReasonValues(next),
         next.terminalAt ?? null,
@@ -919,9 +826,6 @@ export function createCodingRuntimeRunStore(
         ?.fresh_history_dispatched === 1,
     hasBlockingWorkspaceRun: (workspaceDigest, exceptRunId): boolean =>
       workspaceHolders(workspaceDigest, exceptRunId).length > 0,
-    workspaceRecovery: (workspaceDigest) =>
-      workspaceHolders(workspaceDigest).find((row) => row.state === "recovery-required"),
-    hasRecoveryFromSlot: (limit): boolean => recoveryFromSlot.get(limit) !== undefined,
     listRecentActive: (limit = 100): readonly CodingRuntimeSnapshot[] =>
       rows(listActive.all(null, null, assertLimit(limit)) as unknown as Row[]),
     listAll: (limit = 100): readonly CodingRuntimeSnapshot[] =>
@@ -942,24 +846,22 @@ export function createCodingRuntimeRunStore(
           $limit: assertLimit(limit),
         }) as unknown as Row[],
       ),
-    markNonterminalRecoveryRequired: (updatedAt): readonly string[] =>
-      markNonterminalRecoveryRequired(db, updatedAt, null),
+    closeInterruptedRuns: (updatedAt, record): readonly ClosedInterruptedRun[] =>
+      closeInterruptedRuns(db, updatedAt, null, record),
     forWorkbench(workbenchSlot): CodingRuntimeSnapshotStore {
       assertWorkbenchSlot(workbenchSlot);
       return {
         ...store,
         ...windowsRecoveryStore(db, workbenchSlot),
         recordRollbackIncomplete: (runId): boolean => recordRollback(runId, workbenchSlot),
-        create: (snapshot, releases): CodingRuntimeSnapshot =>
-          createSnapshot(snapshot, releases, workbenchSlot),
+        create: (snapshot): CodingRuntimeSnapshot => createSnapshot(snapshot, workbenchSlot),
         ...(codingHistory === undefined
           ? {}
           : {
               createWithHistory: (
                 snapshot: CodingRuntimeSnapshot,
                 taskId: string,
-                releases?: CodingRuntimeRecoveryReleases,
-              ): CodingRuntimeSnapshot => createSnapshot(snapshot, releases, workbenchSlot, taskId),
+              ): CodingRuntimeSnapshot => createSnapshot(snapshot, workbenchSlot, taskId),
             }),
         listRecentActive: (limit = 100): readonly CodingRuntimeSnapshot[] =>
           rows(
@@ -967,25 +869,9 @@ export function createCodingRuntimeRunStore(
           ),
         listAll: (limit = 100): readonly CodingRuntimeSnapshot[] =>
           rows(listAll.all(workbenchSlot, workbenchSlot, assertLimit(limit)) as unknown as Row[]),
-        markNonterminalRecoveryRequired: (updatedAt): readonly string[] =>
-          markNonterminalRecoveryRequired(db, updatedAt, workbenchSlot),
+        closeInterruptedRuns: (updatedAt, record): readonly ClosedInterruptedRun[] =>
+          closeInterruptedRuns(db, updatedAt, workbenchSlot, record),
       };
-    },
-    acknowledgeRecovery(runId, acknowledgedAt): CodingRuntimeSnapshot {
-      assertId(runId, "runId");
-      assertIso(acknowledgedAt, "acknowledgedAt");
-      if (acknowledge.run(acknowledgedAt, acknowledgedAt, acknowledgedAt, runId).changes !== 1)
-        throw new Error("recovery-required runtime snapshot was not found");
-      return requireSnapshot(one(runId));
-    },
-    releaseRecoveryForRetry(runId, releasedAt): CodingRuntimeSnapshot {
-      assertId(runId, "runId");
-      assertIso(releasedAt, "releasedAt");
-      const prior = one(runId);
-      if (prior?.state === "recovery-required" && isAdmissibleClosedPredecessor(prior))
-        return prior;
-      releaseAcknowledged(runId, releasedAt);
-      return requireSnapshot(one(runId));
     },
     delete(runId): void {
       assertId(runId, "runId");
@@ -1029,36 +915,71 @@ export function createCodingRuntimeRunStore(
   return store;
 }
 
-function markNonterminalRecoveryRequired(
+function closeInterruptedRuns(
   db: DatabaseSync,
   updatedAt: string,
   workbenchSlot: number | null,
-): readonly string[] {
+  record: ((closed: ClosedInterruptedRun) => void) | undefined,
+): readonly ClosedInterruptedRun[] {
   assertIso(updatedAt, "updatedAt");
-  db.exec("BEGIN IMMEDIATE");
-  try {
-    // Older versions kept confirmed rows open until a successful start. Release those
-    // rows in the same restart transaction, before restoring any Workbench actors.
-    db.prepare(
-      "UPDATE coding_runtime_snapshots SET terminal_at = recovery_acknowledged_at, revision = revision + 1 WHERE terminal_at IS NULL AND state = 'recovery-required' AND recovery_acknowledged_at IS NOT NULL AND (? IS NULL OR workbench_slot = ?)",
-    ).run(workbenchSlot, workbenchSlot);
-    const active = db
+  const inSlot = "(? IS NULL OR workbench_slot = ?)";
+  return withImmediateTransaction(db, () => {
+    // Version 1.7.2 and older kept a run open until a person confirmed it, so several can wait.
+    const open = db
       .prepare(
-        "SELECT run_id, revision FROM coding_runtime_snapshots WHERE terminal_at IS NULL AND state <> 'recovery-required' AND (? IS NULL OR workbench_slot = ?) ORDER BY run_id",
+        `SELECT run_id, state FROM coding_runtime_snapshots
+          WHERE ${inSlot} AND terminal_at IS NULL ORDER BY run_id`,
       )
-      .all(workbenchSlot, workbenchSlot) as { run_id: string; revision: number }[];
+      .all(workbenchSlot, workbenchSlot) as unknown as Pick<Row, "run_id" | "state">[];
+    // A check another process never finished proved nothing. Leaving it open would hold its run.
+    db.exec(
+      "UPDATE coding_windows_runtime_recovery SET cleanup = 'unconfirmed' WHERE cleanup = 'pending'",
+    );
+    // These runs ended while Keiko still ran. Their leftover process is looked for again now.
+    const unchecked = db
+      .prepare(
+        `SELECT run_id FROM coding_runtime_snapshots JOIN coding_windows_runtime_recovery USING (run_id)
+          WHERE ${inSlot} AND terminal_at IS NOT NULL AND windows_process_tracking = 1
+            AND (cleanup = 'unconfirmed' OR (cleanup IS NULL AND state = 'recovery-required'))
+          ORDER BY terminal_at DESC, run_id LIMIT 20`,
+      )
+      .all(workbenchSlot, workbenchSlot) as unknown as Pick<Row, "run_id">[];
     // A restart interrupts the human wait along with the run. Only the recovery state
     // and its own cause survive, so a later read never presents a wait nobody is holding.
-    const statement = db.prepare(
-      "UPDATE coding_runtime_snapshots SET state='recovery-required', failure_code='recovery-required', pause_reason=NULL, verification_gap=NULL, stop_cause=NULL, verification_gap_detail=NULL, revision=?, updated_at=? WHERE run_id=?",
+    const interrupt = db.prepare(
+      "UPDATE coding_runtime_snapshots SET state='recovery-required', failure_code='recovery-required', pause_reason=NULL, verification_gap=NULL, stop_cause=NULL, verification_gap_detail=NULL, revision=revision+1, updated_at=?, terminal_at=? WHERE run_id=?",
     );
-    for (const row of active) statement.run(row.revision + 1, updatedAt, row.run_id);
-    db.exec("COMMIT");
-    return active.map((row) => row.run_id);
-  } catch (error) {
-    db.exec("ROLLBACK");
-    throw error;
-  }
+    const close = db.prepare(
+      "UPDATE coding_runtime_snapshots SET revision=revision+1, terminal_at=? WHERE run_id=?",
+    );
+    const closed = open.map(({ run_id: runId, state }): ClosedInterruptedRun => {
+      const carriedOver = state === "recovery-required";
+      // An older run keeps its place in the window's order.
+      if (carriedOver) close.run(updatedAt, runId);
+      else interrupt.run(updatedAt, updatedAt, runId);
+      return { runId, origin: carriedOver ? "carried-over" : "interrupted" };
+    });
+    if (record !== undefined) closed.forEach(record);
+    return [
+      ...closed,
+      ...unchecked.map(({ run_id: runId }) => ({ runId, origin: "unchecked" }) as const),
+    ];
+  });
+}
+
+// A recovery always reads `recovery-required`, so its row has room for the cause that came first
+// (#4944). The state tells the two readings of the column apart.
+function storedFailureCode(
+  snapshot: CodingRuntimeSnapshot,
+): CodingWorkbenchRuntimeFailureCode | null {
+  return snapshot.recoveryCause ?? snapshot.failureCode ?? null;
+}
+
+function failureFromRow(row: Row): Pick<CodingRuntimeSnapshot, "failureCode" | "recoveryCause"> {
+  if (row.failure_code === null) return {};
+  return row.state === "recovery-required" && row.failure_code !== "recovery-required"
+    ? { failureCode: "recovery-required", recoveryCause: row.failure_code }
+    : { failureCode: row.failure_code };
 }
 
 // The values of the settlement-reason columns, in the order `update` binds them.
@@ -1089,12 +1010,15 @@ function guardStatus(
   row: Row,
 ): Pick<
   CodingRuntimeSnapshot,
-  "processGuardUnavailable" | "windowsProcessTracking" | "windowsCleanup"
+  "processGuardUnavailable" | "windowsProcessTracking" | "processEnd" | "noteClosed"
 > {
   return {
     ...(row.process_guard_unavailable === 1 ? { processGuardUnavailable: true } : {}),
     ...(row.windows_process_tracking === 1 ? { windowsProcessTracking: true } : {}),
-    ...(row.windows_cleanup === null ? {} : { windowsCleanup: row.windows_cleanup }),
+    ...(row.windows_cleanup === null ? {} : { processEnd: row.windows_cleanup }),
+    ...(row.terminal_at !== null && row.recovery_acknowledged_at !== null
+      ? { noteClosed: true }
+      : {}),
   };
 }
 
@@ -1120,13 +1044,10 @@ function map(row: Row | undefined): CodingRuntimeSnapshot | undefined {
     provenanceDigest: row.provenance_digest,
     patchByteCount: row.patch_byte_count,
     modelRequestCount: row.model_request_count,
-    ...(row.failure_code ? { failureCode: row.failure_code } : {}),
+    ...failureFromRow(row),
     ...(row.pause_reason ? { pauseReason: row.pause_reason } : {}),
     ...settlementReasons(row),
     ...(row.terminal_at ? { terminalAt: row.terminal_at } : {}),
-    ...(row.recovery_acknowledged_at
-      ? { recoveryAcknowledgedAt: row.recovery_acknowledged_at }
-      : {}),
     ...(row.predecessor_run_id ? { predecessorRunId: row.predecessor_run_id } : {}),
     ...(row.recovery_handle ? { recoveryHandle: row.recovery_handle } : {}),
     ...(runtimeResult(row) === undefined ? {} : { result: runtimeResult(row) }),
@@ -1282,7 +1203,7 @@ function verifiedCommitFromRow(value: string | null): {
 // observed, so a second writer that raced in between (propose/execute/reconcile can all reach this
 // path) never silently overwrites — its own predicate no longer matches and it throws instead
 // (#3384 batch-1 B3-6). The write also advances `revision`/`updated_at` like every other mutating
-// transition on this row (acknowledge/releaseRecovery above), so a poller or SSE catch-up observes
+// transition on this row (closeInterruptedRuns below), so a poller or SSE catch-up observes
 // a new fact rather than a same-revision no-op (#3384 batch-1 B5-6).
 function recordVerifiedCommit(
   db: DatabaseSync,
@@ -1388,12 +1309,12 @@ function values(v: CodingRuntimeSnapshot): readonly SnapshotSqlValue[] {
     v.requestedMode,
     v.runtimeSource,
     v.modelSource,
-    v.failureCode ?? null,
+    storedFailureCode(v),
     v.pauseReason ?? null,
     v.createdAt,
     v.updatedAt,
     v.terminalAt ?? null,
-    v.recoveryAcknowledgedAt ?? null,
+    null, // `recovery_acknowledged_at`: a new run has no closed note.
     v.predecessorRunId ?? null,
     v.taskDigest,
     v.workspaceDigest,
@@ -1464,8 +1385,7 @@ function assertInitialSnapshot(snapshot: CodingRuntimeSnapshot): void {
   assertSnapshot(snapshot);
   if (snapshot.rollbackIncomplete !== undefined)
     throw new TypeError("Incomplete restoration requires its own edit receipt");
-  if (snapshot.windowsCleanup !== undefined)
-    throw new TypeError("Windows cleanup requires its owning recovery operation");
+  if (snapshot.processEnd !== undefined) throw new TypeError("A process end requires an ended run");
   if (snapshot.ciReadiness !== undefined)
     throw new TypeError("CI readiness requires its owning observation operation");
 }
@@ -1478,7 +1398,6 @@ function assertSnapshot(v: CodingRuntimeSnapshot): void {
   assertIso(v.createdAt, "createdAt");
   assertIso(v.updatedAt, "updatedAt");
   if (v.terminalAt) assertIso(v.terminalAt, "terminalAt");
-  if (v.recoveryAcknowledgedAt) assertIso(v.recoveryAcknowledgedAt, "recoveryAcknowledgedAt");
   if (v.predecessorRunId) assertId(v.predecessorRunId, "predecessorRunId");
   if (v.recoveryHandle) assertId(v.recoveryHandle, "recoveryHandle");
   assertSnapshotBinding(v);
@@ -1490,6 +1409,7 @@ function assertSnapshot(v: CodingRuntimeSnapshot): void {
   assertPauseReason(v);
   assertVerificationGap(v);
   assertStopCause(v);
+  assertRecoveryCause(v);
   assertVerificationGapDetail(v);
 }
 
@@ -1534,6 +1454,12 @@ function assertStopCause(v: CodingRuntimeSnapshot): void {
   if (v.stopCause === undefined) return;
   if (!CODING_WORKBENCH_STOP_CAUSES.includes(v.stopCause)) throw new Error("invalid stopCause");
   if (v.state !== "cancelled") throw new Error("stopCause is only valid on a cancelled run");
+}
+
+function assertRecoveryCause(v: CodingRuntimeSnapshot): void {
+  if (v.recoveryCause === undefined) return;
+  if (v.state !== "recovery-required" || v.failureCode !== "recovery-required")
+    throw new Error("recoveryCause is only valid on a run that requires recovery");
 }
 
 function assertOptionalDraftDelivery(snapshot: CodingRuntimeSnapshot): void {

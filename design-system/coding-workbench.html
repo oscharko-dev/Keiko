@@ -715,21 +715,26 @@
         </p>
         <p style="color: var(--fg-muted); max-width: 66ch; margin-top: 16px">
           A restored workspace can stay available for reading while Coding holds it. The status
-          names startup, Undo, another Coding operation, or pending recovery. Check again reads the
-          binding after a temporary hold. A pending recovery points to Acknowledge recovery on the
-          matching run, or opens Coding History when that run is elsewhere. Start and Retry wait for
-          the binding to be verified again. A deliberate repository, branch or location choice goes
-          through the workspace guard while a hold is shown. When Start or Retry is refused, keep
-          the draft. Show the reported cause and next step as a quiet status even if a refresh has
-          replaced the refusal. Only mention another window when the server confirms it. After
-          acknowledgment, the status, run details and recovery card say “Recovery acknowledged” even
-          on reopening. Keep the guidance to check the last action when its outcome is unknown.
-          While Keiko checks an earlier Windows process after restart, show the check as a quiet
-          status and disable Acknowledge recovery. If the check ends without confirmation, enable
-          acknowledgment and explain that files may still change. Suggest checking Task Manager or
-          restarting Windows. Start and Retry describe the check at the time of the refusal. If the
-          result was uncertain, direct the person to the interrupted run and name the Acknowledge
-          recovery action.
+          names startup, Undo or another Coding operation, and Check again reads the binding after
+          the temporary hold. Start and Retry wait for the binding to be verified again. A
+          deliberate repository, branch or location choice goes through the workspace guard while a
+          hold is shown. When Start or Retry is refused, keep the draft. Show the reported cause and
+          next step as a quiet status even if a refresh has replaced the refusal. Only mention
+          another window when the server confirms it.
+        </p>
+        <p style="color: var(--fg-muted); max-width: 66ch; margin-top: 16px">
+          An interrupted run holds nothing back. Every window can start its next run at once, in the
+          same task or in a new one, and nobody confirms anything first. The run leaves one compact
+          info message (<a href="messages.html#mapping">Messages · Mapping</a>, drawn in
+          <a href="coding-workbench-frame.html#calm">Frame · Situations</a>): what ended it when
+          that is known, that the changes so far stay, and what to check. Name the last action only
+          when it was still open as the run ended, and never promise that the interrupted run comes
+          back. When Keiko could not confirm that all programs of a run have ended, the message says
+          that one may still change files and offers a new worktree; this holds for a finished run
+          too, whose result stands. The message carries the error report beside its other actions.
+          It stays with its run, also in the conversation opened from Coding History, until the
+          person closes it. Only one action of Keiko itself that still writes in the same folder can
+          delay the next run there, for a minute at most, and the status says so.
         </p>
         <p style="color: var(--fg-muted); max-width: 66ch; margin-top: 16px">
           If a workspace switch from Coding History is refused, show the selected task title and
@@ -810,10 +815,6 @@ Review the parser tests.</textarea>
                 says “The current Coding run waits for your decision. Answer its request first.”
               </li>
               <li>
-                For an interrupted run, name the action that releases it. “The last Coding run was
-                interrupted. Choose ‘Acknowledge recovery’ first.”
-              </li>
-              <li>
                 Refresh models, Check browser session again and Check tool calling return focus to
                 this window’s draft before the control disappears. Keep the text and never send it
                 automatically.
@@ -824,8 +825,8 @@ Review the parser tests.</textarea>
         <p style="color: var(--fg-muted); max-width: 66ch; margin-top: 16px">
           Retry names the mode it requests and shows the previous run's retained connector choices,
           including Jira administration. Start a new task to choose other access. If Keiko cannot
-          read the previous run's settings, acknowledge recovery first. Until then, the current
-          draft and its attachments stay in the composer.
+          read the previous run's settings, the message says so and offers a new task; the draft and
+          its attachments stay in the composer.
         </p>
         <p style="color: var(--fg-muted); max-width: 66ch; margin-top: 16px">
           A Chat handoff that would exceed the task limit leaves the full handoff pending and keeps

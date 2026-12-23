@@ -1534,13 +1534,6 @@ export interface CodingWorkbenchRuntimeResearchRevokeRequest {
   readonly grantId: string;
 }
 
-export interface CodingWorkbenchRuntimeRecoveryAcknowledgementRequest {
-  readonly requestId: string;
-  readonly acknowledged: true;
-  /** Required when the Windows cleanup result needs the person's confirmation. */
-  readonly expectedRevision?: number;
-}
-
 export type CodingWorkbenchRuntimeResultStatus = "cancelled" | "failed" | "signalled" | "succeeded";
 
 export interface CodingWorkbenchRuntimeProcessSummary {
@@ -1684,12 +1677,20 @@ export interface CodingWorkbenchRuntimeSnapshot {
    * person's own Stop and on a run settled by an older Keiko.
    */
   readonly stopCause?: CodingWorkbenchStopCause | undefined;
+  /**
+   * Present only on a `recovery-required` run whose first cause is on record (#4944): what ended the
+   * run before its process end could not be confirmed. `failureCode` keeps naming the open question.
+   */
+  readonly recoveryCause?: CodingWorkbenchRuntimeFailureCode | undefined;
   /** Honest runtime/provider accounting; unavailable never implies a guessed model limit. */
   readonly contextUsage?: CodingWorkbenchContextUsage | undefined;
-  /** Present only when durable server truth records acknowledgement for a recovery-required run. */
-  readonly recoveryAcknowledged?: true | undefined;
-  /** Only the notice is public. Windows process identity stays in the server ledger. */
-  readonly windowsCleanup?: "pending" | "unconfirmed" | undefined;
+  /**
+   * Present only on an ended run whose programs were not proven to be gone. It never changes the
+   * result, and a later proof removes it. The process identity stays in the server ledger.
+   */
+  readonly processEnd?: "unconfirmed" | undefined;
+  /** The person closed the note of this ended run; every window then leaves it out. */
+  readonly noteClosed?: true | undefined;
   /** Present exactly while the runtime is awaiting an operator decision. */
   readonly pendingPermission?: CodingWorkbenchRuntimePendingPermission | undefined;
   /**
@@ -2124,10 +2125,8 @@ export type CodingWorkbenchRetryWidenedField =
 
 /** Closed causes shared by admission, the Activity Log and the Workbench. */
 export const CODING_WORKBENCH_SLOT_HOLDS = [
-  "windows-cleanup-pending",
-  "windows-cleanup-unconfirmed",
-  "recovery-unacknowledged",
   "runtime-slot-held",
+  "action-finishing",
   "run-executing",
   "run-starting",
   "task-held-elsewhere",
@@ -2412,25 +2411,6 @@ export function parseCodingWorkbenchRuntimeResearchRevokeRequest(
   return result(value, errors);
 }
 
-export function parseCodingWorkbenchRuntimeRecoveryAcknowledgementRequest(
-  value: unknown,
-): CodingWorkbenchValidationResult<CodingWorkbenchRuntimeRecoveryAcknowledgementRequest> {
-  if (!isRecord(value)) return invalid("recovery acknowledgement must be an object");
-  const errors = exactKeys(
-    value,
-    ["requestId", "acknowledged", "expectedRevision"],
-    "recoveryAcknowledgement",
-  );
-  validateRequestId(value.requestId, errors);
-  if (value.acknowledged !== true) errors.push("acknowledged must be true");
-  if (
-    value.expectedRevision !== undefined &&
-    (!Number.isSafeInteger(value.expectedRevision) || Number(value.expectedRevision) < 0)
-  )
-    errors.push("expectedRevision must be a non-negative safe integer");
-  return result(value, errors);
-}
-
 const CODING_WORKBENCH_RUNTIME_SNAPSHOT_KEYS = [
   "schemaVersion",
   "state",
@@ -2455,9 +2435,10 @@ const CODING_WORKBENCH_RUNTIME_SNAPSHOT_KEYS = [
   "verificationGap",
   "verificationGapDetail",
   "stopCause",
+  "recoveryCause",
   "contextUsage",
-  "recoveryAcknowledged",
-  "windowsCleanup",
+  "processEnd",
+  "noteClosed",
   "pendingPermission",
   "pauseReason",
   "result",
@@ -3105,7 +3086,9 @@ function validateSnapshotFields(value: Record<string, unknown>, errors: string[]
   validateVerificationGap(value, errors);
   validateVerificationGapDetail(value, errors);
   validateStopCause(value, errors);
-  validateRecoveryAcknowledgement(value, errors);
+  validateRecoveryCause(value, errors);
+  validateProcessEnd(value, errors);
+  validateNoteClosed(value, errors);
   validatePendingPermission(value, errors);
   validatePauseReason(value, errors);
 }
@@ -3122,20 +3105,24 @@ function validatePauseReason(value: Record<string, unknown>, errors: string[]): 
   if (value.state !== "paused") errors.push("pauseReason is only allowed when state is paused");
 }
 
-function validateRecoveryAcknowledgement(value: Record<string, unknown>, errors: string[]): void {
-  if (
-    value.windowsCleanup !== undefined &&
-    (value.state !== "recovery-required" ||
-      value.windowsProcessTracking !== true ||
-      value.recoveryAcknowledged !== undefined ||
-      (value.windowsCleanup !== "pending" && value.windowsCleanup !== "unconfirmed"))
-  )
-    errors.push("windowsCleanup requires an unacknowledged Windows recovery");
-  if (value.recoveryAcknowledged === undefined) return;
-  if (value.recoveryAcknowledged !== true) errors.push("recoveryAcknowledged must be true");
-  if (value.state !== "recovery-required") {
-    errors.push("recoveryAcknowledged is only allowed when state is recovery-required");
-  }
+const ENDED_RUN_STATES = [
+  "succeeded",
+  "failed",
+  "cancelled",
+  "taken-over",
+  "recovery-required",
+] as const satisfies readonly CodingWorkbenchRuntimeStateName[];
+
+function validateProcessEnd(value: Record<string, unknown>, errors: string[]): void {
+  if (value.processEnd === undefined) return;
+  if (!isOneOf(value.state, ENDED_RUN_STATES) || value.processEnd !== "unconfirmed")
+    errors.push("processEnd requires an ended run");
+}
+
+function validateNoteClosed(value: Record<string, unknown>, errors: string[]): void {
+  if (value.noteClosed === undefined) return;
+  if (!isOneOf(value.state, ENDED_RUN_STATES) || value.noteClosed !== true)
+    errors.push("noteClosed requires an ended run");
 }
 
 function validateOptionalSnapshotFields(value: Record<string, unknown>, errors: string[]): void {
@@ -3232,6 +3219,18 @@ function validateStopCause(value: Record<string, unknown>, errors: string[]): vo
     return;
   }
   if (value.state !== "cancelled") errors.push("stopCause is only allowed on a cancelled run");
+}
+
+// The first cause explains an open recovery; on any other state `failureCode` already is the cause.
+function validateRecoveryCause(value: Record<string, unknown>, errors: string[]): void {
+  if (value.recoveryCause === undefined) return;
+  if (
+    value.recoveryCause === "recovery-required" ||
+    !isOneOf(value.recoveryCause, CODING_WORKBENCH_RUNTIME_FAILURE_CODES)
+  )
+    errors.push("recoveryCause is invalid");
+  if (value.state !== "recovery-required")
+    errors.push("recoveryCause is only allowed when state is recovery-required");
 }
 
 function validateFailureCode(value: unknown, errors: string[]): void {

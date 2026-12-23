@@ -4,6 +4,7 @@ import {
   type CodingWorkbenchStartupMemoryWaitReason,
 } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 import type {
+  CodingWorkbenchConnectorScope,
   CodingWorkbenchIssueBindingFailure,
   CodingWorkbenchMode,
   CodingWorkbenchModelRefusalReason,
@@ -35,6 +36,19 @@ import {
 export function cx(...classes: readonly (string | undefined | false)[]): string {
   return classes.filter((value): value is string => typeof value === "string").join(" ");
 }
+
+export const CONNECTOR_SCOPE_MESSAGE_KEYS: Record<
+  CodingWorkbenchConnectorScope,
+  CodingWorkbenchMessageKey
+> = {
+  "source-control.read": "codingWorkbench.approval.connectorScope.source-control.read",
+  "source-control.write": "codingWorkbench.approval.connectorScope.source-control.write",
+  "issue-tracker.read": "codingWorkbench.approval.connectorScope.issue-tracker.read",
+  "issue-tracker.write": "codingWorkbench.approval.connectorScope.issue-tracker.write",
+  "issue-tracker.admin": "codingWorkbench.approval.connectorScope.issue-tracker.admin",
+  "knowledge-base.read": "codingWorkbench.approval.connectorScope.knowledge-base.read",
+  "knowledge-base.write": "codingWorkbench.approval.connectorScope.knowledge-base.write",
+};
 
 export function modeLabel(mode: CodingWorkbenchMode, t: CodingWorkbenchTranslate): string {
   return t(`codingWorkbench.mode.${mode}.label`);
@@ -149,9 +163,6 @@ function settledRunLabel(
 ): string | undefined {
   const run = state.run.value;
   if (verificationDidNotStart(run)) return t("codingWorkbench.verification.incomplete");
-  if (run?.state === "recovery-required" && run.recoveryAcknowledged === true) {
-    return t("codingWorkbench.announcement.recoveryComplete");
-  }
   if (run?.state !== "succeeded") return undefined;
   const checks = state.run.status === "ready" ? run.latestChecks : undefined;
   return joinedAnnouncements([
@@ -884,7 +895,6 @@ const WORKSPACE_HOLD_KEYS = {
   "run-starting": "codingWorkbench.repository.holdStarting",
   "retained-undo": "codingWorkbench.repository.holdUndo",
   "runtime-slot-held": "codingWorkbench.repository.holdOther",
-  "recovery-unacknowledged": "codingWorkbench.repository.holdRecovery",
 } as const satisfies Record<RestoredWorkspaceRunHold, CodingWorkbenchMessageKey>;
 
 export function workspaceHoldNoticeKey(
@@ -919,7 +929,6 @@ const START_BLOCKED_KEYS = {
   "run-read-failed": "codingWorkbench.alert.runRefreshFailed",
   "run-active": "codingWorkbench.composer.blocked.runActive",
   "run-decision": "codingWorkbench.composer.blocked.runDecision",
-  "run-recovery": "codingWorkbench.composer.blocked.runRecovery",
   "model-selection": "codingWorkbench.composer.blocked.modelSelection",
 } as const satisfies Record<CodingWorkbenchStartBlocker, CodingWorkbenchMessageKey>;
 
@@ -1131,7 +1140,6 @@ const START_REFUSAL_SUMMARY_KEYS: ReadonlyMap<string, CodingWorkbenchMessageKey>
 // `startRefused` in the catalog key is all that differs between them; the drift codes share one.
 type StartRefusedAlert =
   | "ActiveRun"
-  | "RecoveryRequired"
   | "IssueContext"
   | "AuthorityExpired"
   | "AuthorityReplayed"
@@ -1154,7 +1162,6 @@ type StartRefusedAlert =
 
 const START_REFUSED_ALERT_OF_CODE: Readonly<Record<string, StartRefusedAlert>> = {
   ACTIVE_RUN_CONFLICT: "ActiveRun",
-  RECOVERY_REQUIRED: "RecoveryRequired",
   ISSUE_CONTEXT_UNAVAILABLE: "IssueContext",
   AUTHORITY_EXPIRED: "AuthorityExpired",
   AUTHORITY_REPLAYED: "AuthorityReplayed",

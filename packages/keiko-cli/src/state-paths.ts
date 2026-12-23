@@ -100,6 +100,9 @@ export const UI_BROWSER_OPEN_REQUEST_FILE = "ui.browser-open";
 // The starting UI process's sign of life for its launcher (#4358, ui-startup-progress.ts).
 export const UI_STARTUP_PROGRESS_STATE_FILE = "ui.starting";
 
+// What the last server could not end for certain when it stopped: `keiko stop` names it (#4966).
+const UI_OPEN_PROGRAMS_FILE = "ui.open-programs";
+
 // The latest order of the folder launcher's starts since the last stop (launch-order.ts, ADR-0121
 // D9): a fenced stop leaves Keiko open when a start came after it.
 export const UI_LAUNCH_ORDER_FILE = "ui.launch-order";
@@ -110,6 +113,7 @@ export const KEIKO_STATE_FILES = [
   UI_SHUTDOWN_REQUEST_FILE,
   UI_BROWSER_OPEN_REQUEST_FILE,
   UI_STARTUP_PROGRESS_STATE_FILE,
+  UI_OPEN_PROGRAMS_FILE,
   UI_LAUNCH_ORDER_FILE,
   "launcher-state.json",
   "portable-install-state.json",
@@ -701,6 +705,32 @@ export function clearShutdownRequest(stateDir: string): void {
 
 export function removeStaleShutdownRequest(stateDir: string): void {
   unlinkOwnedPidShapedName(shutdownRequestPath(stateDir), false);
+}
+
+// Bounded like every file of this family (MAX_PID_FILE_BYTES): the first ids are enough to act on.
+const MAX_OPEN_PROGRAM_IDS = 8;
+
+/** Left by the ending server; the ids only, never a name, a path or a command line. */
+export function writeOpenPrograms(stateDir: string, processIds: readonly number[]): void {
+  const ids = processIds.slice(0, MAX_OPEN_PROGRAM_IDS).map(String).join(" ");
+  writeExclusiveStateFile(join(stateDir, UI_OPEN_PROGRAMS_FILE), `open-programs ${ids}\n`);
+}
+
+/** Undefined without a readable note; an empty list when the server knew no process id. */
+export function readOpenPrograms(stateDir: string): readonly number[] | undefined {
+  try {
+    const text = readLifecycleStateText(join(stateDir, UI_OPEN_PROGRAMS_FILE), false);
+    const match = /^open-programs ((?:\d+(?: \d+)*)?)\n$/u.exec(text ?? "");
+    if (match?.[1] === undefined) return undefined;
+    return match[1].split(" ").map(Number).filter(isProcessId);
+  } catch {
+    // Absent on every ordinary stop. An unreadable note is optional advice, never a reason to fail.
+    return undefined;
+  }
+}
+
+export function clearOpenPrograms(stateDir: string): void {
+  unlinkOwnedPidShapedName(join(stateDir, UI_OPEN_PROGRAMS_FILE), true);
 }
 
 function unlinkOwnedPidShapedName(path: string, ignoreDirectory: boolean): void {
@@ -1367,6 +1397,7 @@ const LIFECYCLE_STATE_FILES: ReadonlySet<string> = new Set([
   UI_SHUTDOWN_REQUEST_FILE,
   UI_BROWSER_OPEN_REQUEST_FILE,
   UI_STARTUP_PROGRESS_STATE_FILE,
+  UI_OPEN_PROGRAMS_FILE,
 ]);
 
 function topLevelFileCategory(name: string): RuntimeStateCategory | undefined {

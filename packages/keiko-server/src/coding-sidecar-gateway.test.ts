@@ -1,3 +1,4 @@
+import { MODEL_MISTAKE_ROUND_BOUND } from "./coding-sidecar-model-mistakes.js";
 import {
   boundGatewayToolCatalog,
   GATEWAY_NATIVE_TOOL_ADVERTISEMENT_LIMITS,
@@ -6533,6 +6534,9 @@ describe("coding sidecar gateway turn failure projection", () => {
   it.each([
     [new ProviderError("synthetic unavailable", 503), "provider-failed", 503],
     [new ProviderError("empty assistant stream", 200), "stream-incomplete", 503],
+    // One damaged data line is retried like a cut stream; an oversized answer stays a final rejection.
+    [new ProviderResponseInvalidError("coding", "json-invalid"), "stream-incomplete", 503],
+    [new ProviderResponseInvalidError("coding", "size-exceeded"), "provider-failed", 400],
     // #3591 (1.1.7): the budget ran out before any content — a budget to raise, not a broken stream.
     [new ProviderOutputExhaustedError("coding"), "output-exhausted", 503],
     // #3610: the provider answered with neither content nor a tool call — not a broken stream.
@@ -9200,38 +9204,44 @@ describe("coding sidecar gateway model reasoning (#3878)", () => {
     expect(response.body()).not.toContain("partial");
   });
 
-  // An oversized or unparseable provider answer is the same answer on every attempt: the runtime
-  // must not retry it as a dropped connection.
-  it("ends a live turn whose provider answer was unusable as a final rejection, not a stream interruption", async () => {
-    const sink = captureServerLog("info");
-    const response = mockResponse({ captureBody: true });
-    const deps = {
-      ...runtimeGatewayDeps(
-        () => ({ ok: true, binding: { runId: "run-invalid-answer" } }),
-        undefined,
-        createOpenCodeGatewayReadinessRegistry(),
-        (): (() => AsyncIterable<GatewayStreamChunk>) =>
-          async function* (): AsyncGenerator<GatewayStreamChunk> {
-            await Promise.resolve();
-            yield { type: "delta", token: "partial" };
-            throw new ProviderResponseInvalidError("azure-coding-model", "size-exceeded");
-          },
-      ),
-      codingRuntimeOrchestrator: {
-        getSnapshot: () => ({ state: "running", revision: 3 }),
-      } as unknown as UiHandlerDeps["codingRuntimeOrchestrator"],
-    } as UiHandlerDeps;
+  // An oversized answer is the same answer on every attempt, so the runtime must not retry it. One
+  // damaged data line is a fault of that one answer: the runtime retries it like a cut stream.
+  it.each([
+    ["size-exceeded", "provider-failed", "refused"],
+    ["json-invalid", "stream-incomplete", "allowed"],
+  ] as const)(
+    "settles a live turn whose provider answer was %s as %s, retry %s",
+    async (reason, failureCode, runtimeRetry) => {
+      const sink = captureServerLog("info");
+      const response = mockResponse({ captureBody: true });
+      const deps = {
+        ...runtimeGatewayDeps(
+          () => ({ ok: true, binding: { runId: "run-invalid-answer" } }),
+          undefined,
+          createOpenCodeGatewayReadinessRegistry(),
+          (): (() => AsyncIterable<GatewayStreamChunk>) =>
+            async function* (): AsyncGenerator<GatewayStreamChunk> {
+              await Promise.resolve();
+              yield { type: "delta", token: "partial" };
+              throw new ProviderResponseInvalidError("azure-coding-model", reason);
+            },
+        ),
+        codingRuntimeOrchestrator: {
+          getSnapshot: () => ({ state: "running", revision: 3 }),
+        } as unknown as UiHandlerDeps["codingRuntimeOrchestrator"],
+      } as UiHandlerDeps;
 
-    await handleCodingSidecarGatewayChatCompletions(liveTurnContext(response), deps);
+      await handleCodingSidecarGatewayChatCompletions(liveTurnContext(response), deps);
 
-    expect(
-      sink.events.find((event) => event.op === "coding-sidecar.gateway.turn-failed")?.extra,
-    ).toMatchObject({
-      runId: "run-invalid-answer",
-      failureCode: "provider-failed",
-      runtimeRetry: "refused",
-    });
-  });
+      expect(
+        sink.events.find((event) => event.op === "coding-sidecar.gateway.turn-failed")?.extra,
+      ).toMatchObject({
+        runId: "run-invalid-answer",
+        failureCode,
+        runtimeRetry,
+      });
+    },
+  );
 });
 
 // #3873 (F17): the allowance a coding turn actually sends, derived from the production entry points
@@ -14438,6 +14448,198 @@ describe("coding sidecar gateway textual tool-call recovery (M-1)", () => {
         },
       ]);
       expect(JSON.stringify(sink.events)).not.toContain("synthetic-provider-terminal");
+    },
+  );
+
+  // A model that names a tool it was not offered, or sends arguments the tool does not take, gets a
+  // refused result from the runtime; the next request tells it what was wrong (ADR-0003, #4944).
+  const UNOFFERED_RESULT =
+    '{"error":{"type":"tool.execution","message":"No tool named \\"shell\\" is currently available. Please use a tool from the available tool list."},"content":[]}';
+
+  function mistakenRound(
+    id: string,
+    name = "bash",
+    args = '{"command":"PRIVATE_ARGUMENT"}',
+    result = UNOFFERED_RESULT,
+  ): readonly Record<string, unknown>[] {
+    return [
+      {
+        role: "assistant",
+        content: "Let me look.",
+        tool_calls: [{ id, type: "function", function: { name, arguments: args } }],
+      },
+      { role: "tool", tool_call_id: id, content: result },
+    ];
+  }
+
+  interface MistakeCase {
+    readonly profile: "direct" | "native";
+    readonly stream: boolean;
+  }
+  const MISTAKE_CASES: readonly MistakeCase[] = [
+    { profile: "direct", stream: false },
+    { profile: "direct", stream: true },
+    { profile: "native", stream: false },
+    { profile: "native", stream: true },
+  ];
+
+  /** One request through the production route and gateway; only the provider's answer is fixed. */
+  async function askAfterMistakes(
+    { profile, stream }: MistakeCase,
+    history: readonly Record<string, unknown>[],
+    answer: () => Response = () => textualProviderAnswer(stream, "Done.", { completion_tokens: 2 }),
+  ): Promise<{
+    readonly sent: readonly string[];
+    readonly body: string;
+    readonly result: Awaited<ReturnType<typeof handleCodingSidecarGatewayChatCompletions>>;
+    readonly sink: BufferedServerLogSink;
+  }> {
+    const sink = captureServerLog("info");
+    const sent: string[] = [];
+    const gateway = new Gateway(
+      configValue(provider({ maxRetries: 0 }), capability({ streaming: stream })),
+      {
+        log: sink,
+        clock: { now: Date.now, sleep: (): Promise<void> => Promise.resolve() },
+        fetchImpl: (_url, init): Promise<Response> => {
+          if (typeof init?.body !== "string") throw new TypeError("Expected a JSON request body.");
+          sent.push(init.body);
+          return Promise.resolve(answer());
+        },
+      },
+    );
+    const response = mockResponse({ captureBody: true });
+    const result = await handleCodingSidecarGatewayChatCompletions(
+      {
+        ...authenticatedContext({
+          model: "coding",
+          stream,
+          messages: [...TASK_MESSAGES, ...history],
+          tools: profile === "native" ? NATIVE_RECOVERY_TOOLS : modelVisibleTools(),
+        }),
+        res: response.res,
+      },
+      recoveryDeps(
+        (request) => gateway.chat(request),
+        (request) => gateway.chatStream(request),
+        createOpenCodeGatewayReadinessRegistry(profile),
+      ),
+    );
+    return { sent, body: response.body(), result, sink };
+  }
+
+  function sentToolResults(body: string | undefined): readonly string[] {
+    const { messages } = JSON.parse(body ?? "{}") as {
+      readonly messages: readonly { readonly role: string; readonly content: string }[];
+    };
+    return messages.filter((message) => message.role === "tool").map((message) => message.content);
+  }
+
+  it.each(MISTAKE_CASES)(
+    "tells the model what is offered after an unoffered call ($profile, stream $stream)",
+    async (mistake) => {
+      const first = await askAfterMistakes(mistake, mistakenRound("call-1"));
+      const [corrected] = sentToolResults(first.sent[0]);
+
+      expect(corrected?.startsWith(UNOFFERED_RESULT)).toBe(true);
+      expect(corrected).toMatch(/not offered/u);
+      expect(corrected).toContain(mistake.profile === "native" ? "shell" : "keiko_workspace_read");
+      expect(corrected).not.toContain("PRIVATE_ARGUMENT");
+      expect(
+        lineOf(first.sink.events, "coding-sidecar.gateway.request-validated")?.extra,
+      ).toMatchObject({ correctedToolCallCount: 1, mistakenToolRoundCount: 1 });
+      expect(lineOf(first.sink.events, "coding-sidecar.gateway.turn-failed")).toBeUndefined();
+
+      // The earlier round keeps its text, so a provider's prompt cache stays valid.
+      const second = await askAfterMistakes(mistake, [
+        ...mistakenRound("call-1"),
+        ...mistakenRound("call-2"),
+      ]);
+      expect(sentToolResults(second.sent[0])[0]).toBe(corrected);
+    },
+  );
+
+  it("counts the added text in the prompt it admits", async () => {
+    const [native] = MISTAKE_CASES.filter((entry) => entry.profile === "native");
+    if (native === undefined) throw new TypeError("missing case");
+    const estimate = async (result: string): Promise<number> => {
+      const { sink } = await askAfterMistakes(native, mistakenRound("c", "bash", "{}", result));
+      const line = lineOf(sink.events, "coding-sidecar.gateway.request-validated");
+      return line?.extra?.estimatedPromptTokens as number;
+    };
+    // The same bytes, once as a refusal and once as a tool's ordinary output.
+    const plain = UNOFFERED_RESULT.replace('"error"', '"other"');
+    expect(await estimate(UNOFFERED_RESULT)).toBeGreaterThan(await estimate(plain));
+  });
+
+  it.each(MISTAKE_CASES)(
+    "ends a turn that only repeats its mistakes, and not one round earlier ($profile, stream $stream)",
+    async (mistake) => {
+      const rounds = (count: number): readonly Record<string, unknown>[] =>
+        Array.from({ length: count }, (_, index) => mistakenRound(`call-${String(index)}`)).flat();
+      const below = await askAfterMistakes(mistake, rounds(MODEL_MISTAKE_ROUND_BOUND - 1));
+      expect(below.sent).toHaveLength(1);
+
+      const reached = await askAfterMistakes(mistake, rounds(MODEL_MISTAKE_ROUND_BOUND));
+      expect(reached.sent).toEqual([]);
+      expect(
+        lineOf(reached.sink.events, "coding-sidecar.gateway.turn-failed")?.extra,
+      ).toMatchObject({ failureCode: "invalid-tool-call" });
+
+      // A message of the person starts the count again, so the conversation goes on.
+      const resumed = await askAfterMistakes(mistake, [
+        ...rounds(MODEL_MISTAKE_ROUND_BOUND),
+        { role: "user", content: "Please go on." },
+      ]);
+      expect(resumed.sent).toHaveLength(1);
+    },
+  );
+
+  function mistakenProviderAnswer(stream: boolean, name: string, args: string): Response {
+    const message = {
+      content: "Let me look.",
+      tool_calls: [
+        { index: 0, id: "mistake", type: "function", function: { name, arguments: args } },
+      ],
+    };
+    const usage = { prompt_tokens: 10, completion_tokens: 5 };
+    if (!stream) {
+      return Response.json({ choices: [{ message, finish_reason: "tool_calls" }], usage });
+    }
+    const chunks = [
+      { choices: [{ delta: { content: message.content }, finish_reason: null }] },
+      { choices: [{ delta: { tool_calls: message.tool_calls }, finish_reason: "tool_calls" }] },
+      { choices: [], usage },
+    ];
+    return new Response(
+      chunks.map((chunk) => `data: ${JSON.stringify(chunk)}\n\n`).join("") + "data: [DONE]\n\n",
+      { headers: { "content-type": "text/event-stream" } },
+    );
+  }
+
+  it.each(
+    MISTAKE_CASES.flatMap((mistake) => [
+      { ...mistake, name: "bash", args: '{"command":"ls"}' },
+      { ...mistake, name: "UNREADABLE", args: '{"path": "a.txt' },
+      { ...mistake, name: "INCOMPLETE", args: "{}" },
+    ]),
+  )(
+    "hands the mistaken call $name to the runtime as the model wrote it ($profile, stream $stream)",
+    async ({ profile, stream, name, args }) => {
+      const offered = profile === "native" ? "read" : "keiko_workspace_read";
+      const called = name === "bash" ? name : offered;
+      const { result, body, sink } = await askAfterMistakes({ profile, stream }, [], () =>
+        mistakenProviderAnswer(stream, called, args),
+      );
+
+      const answer = stream ? body : JSON.stringify(result);
+      expect(answer).toContain(JSON.stringify({ name: called, arguments: args }));
+      // The native transport forwards every readable call by name and has nothing to hand back.
+      const forwarded = profile === "native" && name !== "UNREADABLE";
+      expect(
+        sink.events.filter((event) => event.op === "gateway.tool-catalog.handed-back"),
+      ).toHaveLength(forwarded ? 0 : 1);
+      expect(lineOf(sink.events, "coding-sidecar.gateway.turn-failed")).toBeUndefined();
     },
   );
 

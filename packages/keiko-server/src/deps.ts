@@ -537,8 +537,6 @@ import {
 import {
   MAX_CODING_RUNTIME_WORKBENCH_SLOT,
   codingRunExecutes,
-  codingRunHoldsSlot,
-  recoverySlotHold,
   createCodingRuntimeRunStore,
   type CodingRuntimeRunStore,
   type CodingRuntimeSnapshot,
@@ -552,7 +550,6 @@ import {
   withLocalControl,
   type CodingRunWindowView,
 } from "./coding-runtime/codingRunWindowView.js";
-import { retiredWorkspaceRecovery } from "./coding-runtime/retiredWorkspaceRecovery.js";
 import {
   createCodingRunControlDirectory,
   type CodingRunControlDirectory,
@@ -561,6 +558,8 @@ import {
   createCodingRunAdmission,
   type CodingRunAdmission,
   type ReserveCodingCheckout,
+  createWorkbenchStartReservation,
+  type WorkbenchStartReservation,
 } from "./coding-runtime/codingRunAdmission.js";
 import { bindDepsRoot } from "./request-deps-root.js";
 import { boundSnapshotWorkspace } from "./coding-runtime/codingRuntimeWorkspaceBinding.js";
@@ -1351,7 +1350,8 @@ export interface UiHandlerDeps
   // Releases process-lifetime resources owned by these deps (today: the shared node:sqlite
   // handle, closed with an explicit WAL checkpoint instead of relying on process exit).
   // Optional and idempotent; hosts call it once the HTTP server has fully shut down.
-  readonly dispose?: (() => void | Promise<void>) | undefined;
+  readonly dispose?:
+    (() => void | Promise<void>) | (() => Promise<UiTeardownReport | undefined>) | undefined;
   // Project path selected by the process that launched this loopback UI. When set, /api/projects
   // reports this project first so first-run UI state cannot drift to stale persisted rows.
   readonly preferredProjectPath?: string | undefined;
@@ -5839,9 +5839,7 @@ function codingRuntimeRunGuards(
   const history = services.codingRuntimeControlPlane?.orchestrator.getHistory();
   const holdingRuns = (): readonly CodingRuntimeSnapshot[] =>
     // The ledger allows one unfinished row per persisted Workbench, even above the live limit.
-    (runs?.listRecentActive(MAX_CODING_RUNTIME_WORKBENCH_SLOT + 1) ?? []).filter(
-      codingRunHoldsSlot,
-    );
+    runs?.listRecentActive(MAX_CODING_RUNTIME_WORKBENCH_SLOT + 1) ?? [];
   const boundInstance = ({ workspaceId }: CodingRuntimeSnapshot): WorkspaceInstance | undefined =>
     workspaceId === undefined ? undefined : deps.workspaceProvisioning?.getInstance(workspaceId);
   const input: WorkspaceRunHolds = {
@@ -5897,9 +5895,6 @@ interface WorkspaceRunHold {
 }
 
 function durableWorkspaceBlock(record: CodingRuntimeSnapshot): WorkspaceSelectionBlock {
-  if (record.state === "recovery-required") {
-    return { runId: record.runId, cause: "recovery-unacknowledged" };
-  }
   return {
     runId: record.runId,
     cause: record.state === "starting" ? "run-starting" : "runtime-slot-held",
@@ -5927,7 +5922,6 @@ function actorWorkspaceHold(
   durableHold: WorkspaceRunHold | undefined,
   resolveRun: RunResolver | undefined,
 ): WorkspaceRunHold | undefined {
-  if (durableHold?.block.cause === "recovery-unacknowledged") return durableHold;
   const record = durableHold?.record ?? resolveRun?.(block.runId)?.record;
   if (record === undefined) return undefined;
   return {
@@ -5954,7 +5948,6 @@ const WORKSPACE_HOLD_PRIORITY = {
   "run-executing": 0,
   "runtime-slot-held": 1,
   "run-starting": 2,
-  "recovery-unacknowledged": 3,
 } as const satisfies Record<WorkspaceSelectionBlock["cause"], number>;
 
 function exactWorkspaceBlock(
@@ -5970,13 +5963,23 @@ function exactWorkspaceBlock(
     : block;
 }
 
+/** A run that starts in the folder, or an ended one whose last action may still write there. */
+function admissionHold(
+  admission: CodingRunAdmission,
+  holds: (instance: WorkspaceInstance) => boolean,
+  exceptRunId: string | undefined,
+): WorkspaceSelectionBlock | undefined {
+  const finishing = admission.finishingWorkspaceOwner(holds, exceptRunId);
+  if (finishing !== undefined) return { runId: finishing, cause: "runtime-slot-held" };
+  const starting = admission.startingWorkspaceOwner(holds, exceptRunId);
+  return starting === undefined ? undefined : { runId: starting, cause: "run-starting" };
+}
+
 function matchingWorkspaceHold(
   input: WorkspaceRunHolds,
   { matchesInstance, matchesUnbound, exceptRunId, liveWorkspaceId }: WorkspaceHoldTarget,
 ): WorkspaceSelectionBlock | undefined {
-  const reserved = input.admission.startingWorkspaceOwner(matchesInstance, exceptRunId);
-  let hold: WorkspaceSelectionBlock | undefined =
-    reserved === undefined ? undefined : { runId: reserved, cause: "run-starting" };
+  let hold = admissionHold(input.admission, matchesInstance, exceptRunId);
   for (const { record, block } of input.checkoutHolds()) {
     if (record.runId === exceptRunId) continue;
     const instance = input.boundInstance(record);
@@ -6046,10 +6049,7 @@ function blockingRepositoryRun(
     ),
   );
   if (run === undefined) return undefined;
-  return {
-    runId: run.runId,
-    cause: run.state === "recovery-required" ? "recovery-unacknowledged" : "run-executing",
-  };
+  return { runId: run.runId, cause: "run-executing" };
 }
 
 function holdsRunRepository(
@@ -6492,12 +6492,6 @@ function createWorkbenchView(
   const hostView = shared.runtimeHost?.forView();
   const runView: CodingRunWindowView = createCodingRunWindowView({
     fallback: bootstrap.orchestrator,
-    retiredRecovery: () =>
-      retiredWorkspaceRecovery(
-        args.bundle.codingRuntimeRunStore,
-        () => args.bundle.workspaceLifecycle?.getActive(),
-        parseParallelSessionLimit(args.options.env[PARALLEL_SESSION_LIMIT_ENV]),
-      ),
     snapshots,
     projection: hostView?.projection,
     createActor: (durable) => {
@@ -6566,26 +6560,11 @@ function buildWorkbenchControlPlane(
       retireRunControl: actor ? shared.retireRunControl : undefined,
       claimContinuingTask: claimContinuingCodingTask(shared, slot),
       claimRecoveryRetry: shared.admission.claimRecoveryRetry,
-      reserveStartingWorkspace: reserveWorkbenchStart(args.bundle, shared.admission),
-      isDetachedRecovery: (runId): boolean => shared.runControls.forRun(runId) === undefined,
+      reserveStartingWorkspace: createWorkbenchStartReservation(shared.admission),
+      holdFinishingWorkspace: shared.admission.holdFinishingWorkspace,
       actor,
     },
   );
-}
-
-function reserveWorkbenchStart(
-  bundle: UiHandlerRuntimeAssemblyArgs["bundle"],
-  admission: CodingRunAdmission,
-): NonNullable<Parameters<typeof createCodingRuntimeControlPlane>[0]["reserveStartingWorkspace"]> {
-  const runs = bundle.codingRuntimeRunStore;
-  return (runId, workspace) => {
-    const recovery = runs?.workspaceRecovery(
-      createHash("sha256").update(workspace.managedWorktreePath, "utf8").digest("hex"),
-    );
-    return recovery === undefined
-      ? admission.reserveStartingWorkspace(runId, workspace)
-      : recoverySlotHold(recovery);
-  };
 }
 
 function buildWindowRuntimeDeps(window: WorkbenchSlotServices): CodingRuntimeControlPlaneDeps {
@@ -6706,7 +6685,7 @@ function scheduledRunControl(
     resolved.orchestrator?.scheduledWakeHost() ?? {
       blocked: () => undefined,
       liveTaskId: () => undefined,
-      recoveryPending: () => record.state === "recovery-required" && codingRunHoldsSlot(record),
+      recoveryPending: () => record.state === "recovery-required",
     }
   );
 }
@@ -6814,11 +6793,9 @@ interface ControlPlaneSlot {
   readonly retireRunControl: ((runId: string) => void) | undefined;
   readonly claimContinuingTask: CodingRunAdmission["claim"];
   readonly claimRecoveryRetry: CodingRunAdmission["claimRecoveryRetry"];
-  readonly reserveStartingWorkspace: ReturnType<typeof reserveWorkbenchStart>;
+  readonly reserveStartingWorkspace: WorkbenchStartReservation;
+  readonly holdFinishingWorkspace: CodingRunAdmission["holdFinishingWorkspace"];
   readonly actor?: boolean;
-  readonly isDetachedRecovery: NonNullable<
-    Parameters<typeof createCodingRuntimeControlPlane>[0]["isDetachedRecovery"]
-  >;
 }
 
 function buildUiCodingRuntimeControlPlane(
@@ -6867,10 +6844,10 @@ function buildUiCodingRuntimeControlPlane(
     claimContinuingTask: slot.claimContinuingTask,
     claimRecoveryRetry: slot.claimRecoveryRetry,
     reserveStartingWorkspace: slot.reserveStartingWorkspace,
+    holdFinishingWorkspace: slot.holdFinishingWorkspace,
     workbenchSlot: slot.workbenchSlot,
     startupSnapshots: slot.actor === true ? undefined : args.bundle.codingRuntimeRunStore,
     startupReconciled: slot.actor === true,
-    isDetachedRecovery: slot.isDetachedRecovery,
     externalWakes: args.bundle.codingRuntimeRunStore !== undefined,
   });
 }
@@ -7370,10 +7347,9 @@ function hasLiveCodingRun(
   services: UiHandlerRuntimeServices,
   runs: CodingRuntimeRunStore | undefined,
 ): boolean {
-  // Automatic background probes wait for every slot holder, including an unconfirmed
-  // interruption. A person's explicit readiness check has its own priority.
+  // Automatic background probes wait for every slot holder. A person's explicit readiness check has its own priority.
   const unsettled = runs?.listRecentActive(MAX_CODING_RUNTIME_WORKBENCH_SLOT + 1) ?? [];
-  if (unsettled.some(codingRunHoldsSlot)) return true;
+  if (unsettled.length > 0) return true;
   return codingRunWindows(services).some((window) => {
     const control = window.runView?.control ?? window.codingRuntimeControlPlane?.orchestrator;
     const cause = control?.workspaceSelectionBlock()?.cause;
@@ -7762,6 +7738,12 @@ async function thenSealActivityLog(
   }
 }
 
+/** What the teardown could not end for certain: programs of coding runs, by process id if known. */
+export interface UiTeardownReport {
+  readonly openRuns: number;
+  readonly processIds: readonly number[];
+}
+
 export type RuntimeShutdownOutcome = "not-applicable" | "ended" | "refused" | "faulted";
 
 /**
@@ -7787,9 +7769,10 @@ function stopForDispose(
   services: UiHandlerRuntimeServices,
   mcpConnections: ConfiguredMcpConnections,
   correlationId: string,
+  reportOpen: (report: UiTeardownReport) => void,
 ): ReturnType<typeof stopRuntimeThenMcp> {
   return stopRuntimeThenMcp(
-    () => shutdownCodingRuntime(services, correlationId),
+    () => shutdownCodingRuntime(services, correlationId, reportOpen),
     () => mcpConnections.close(),
   );
 }
@@ -7803,6 +7786,7 @@ function asTeardownError(reason: unknown): Error {
 async function shutdownCodingRuntime(
   services: UiHandlerRuntimeServices,
   correlationId: string,
+  reportOpen: (report: UiTeardownReport) => void,
 ): Promise<Exclude<RuntimeShutdownOutcome, "faulted">> {
   const orchestrators = new Set(
     codingRunWindows(services).flatMap((window) => {
@@ -7812,6 +7796,11 @@ async function shutdownCodingRuntime(
   );
   if (orchestrators.size === 0) return "not-applicable";
   const outcomes = await shutdownCodingRunActors(orchestrators, correlationId);
+  const open = [...orchestrators].flatMap((actor) => {
+    const programs = actor.openRunPrograms();
+    return programs === undefined ? [] : [programs];
+  });
+  if (open.length > 0) reportOpen({ openRuns: open.length, processIds: open.flat() });
   return outcomes.every((outcome) => outcome.ok) ? "ended" : "refused";
 }
 
@@ -7840,8 +7829,8 @@ function createUiHandlerDispose(
   codingAppSessionDenialWindows: CodingAppSessionDenialWindows,
   mcpConnections: ConfiguredMcpConnections,
 ): UiHandlerDeps["dispose"] {
-  let disposal: Promise<void> | undefined;
-  return (): Promise<void> => {
+  let disposal: Promise<UiTeardownReport | undefined> | undefined;
+  return (): Promise<UiTeardownReport | undefined> => {
     disposal ??= disposeUiHandler(
       args,
       services,
@@ -7858,7 +7847,7 @@ async function disposeUiHandler(
   atlassianRegistries: ReturnType<typeof atlassianConnectorRegistryFields>,
   codingAppSessionDenialWindows: CodingAppSessionDenialWindows,
   mcpConnections: ConfiguredMcpConnections,
-): Promise<void> {
+): Promise<UiTeardownReport | undefined> {
   const activityLog = args.options.activityLog ?? processServerLogSink();
   const correlationId = randomUUID();
   const startedAtMs = Date.now();
@@ -7874,8 +7863,11 @@ async function disposeUiHandler(
   // happened (owner review, PR #3452). "not-applicable" is its own answer: no control plane means
   // there was nothing to stop, which is not the same as stopping cleanly.
   let runtimeShutdown: RuntimeShutdownOutcome = "not-applicable";
+  let report: UiTeardownReport | undefined;
   try {
-    const stopped = await stopForDispose(services, mcpConnections, correlationId);
+    const stopped = await stopForDispose(services, mcpConnections, correlationId, (open) => {
+      report = open;
+    });
     runtimeShutdown = stopped.outcome;
     if (stopped.failure !== undefined) throw stopped.failure;
   } finally {
@@ -7902,6 +7894,7 @@ async function disposeUiHandler(
       ),
     );
   }
+  return report;
 }
 
 function runtimeShutdownStartState(

@@ -51,7 +51,6 @@ import {
   handleCodingRuntimeQuestionList,
   handleCodingRuntimeQuestionReject,
   handleCodingRuntimeReadiness,
-  handleCodingRuntimeRecoveryAcknowledgement,
   handleCodingRuntimeResearch,
   handleCodingRuntimeResearchRevoke,
   handleCodingRuntimeResume,
@@ -225,7 +224,6 @@ function runtime(
     decideApproval: () => Promise.resolve({ ok: true as const, snapshot: runtimeSnapshot }),
     stop: () => Promise.resolve({ ok: true as const, snapshot: runtimeSnapshot }),
     takeover: () => Promise.resolve({ ok: true as const, snapshot: runtimeSnapshot }),
-    acknowledgeRecovery: () => Promise.resolve({ ok: true as const, snapshot: runtimeSnapshot }),
     pause: () => Promise.resolve({ ok: true as const, snapshot: runtimeSnapshot }),
     resume: () => Promise.resolve({ ok: true as const, snapshot: runtimeSnapshot }),
     revokeResearch: () => Promise.resolve({ ok: true as const, snapshot: runtimeSnapshot }),
@@ -390,7 +388,6 @@ describe("coding runtime routes", () => {
         "POST /api/coding-workbench/runtime/runs/:runId/stop",
         "POST /api/coding-workbench/runtime/runs/:runId/takeover",
         "POST /api/coding-workbench/runtime/runs/:runId/retry",
-        "POST /api/coding-workbench/runtime/runs/:runId/recovery-ack",
         "POST /api/coding-workbench/runtime/runs/:runId/pause",
         "POST /api/coding-workbench/runtime/runs/:runId/resume",
         "POST /api/coding-workbench/runtime/runs/:runId/follow-up",
@@ -707,14 +704,14 @@ describe("coding runtime routes", () => {
     vi.spyOn(host, "start").mockResolvedValueOnce({
       ok: false,
       failureCode: "active-run-conflict",
-      slotHold: "recovery-unacknowledged",
+      slotHold: "run-executing",
     });
     const refused = await handleCreateCodingRuntimeRun(
       context("{}", {}, "/api/coding-workbench/runtime/runs", session.cookie, "slot-corr-1"),
       deps,
     );
     expect(refused.status).toBe(409);
-    expect(refused.body).toMatchObject({ slotHold: "recovery-unacknowledged" });
+    expect(refused.body).toMatchObject({ slotHold: "run-executing" });
     const line = records.find((event) => event.op === "coding-runtime.operation.refused");
     expect(line).toMatchObject({
       correlationId: "slot-corr-1",
@@ -722,7 +719,7 @@ describe("coding runtime routes", () => {
       extra: {
         operation: "start",
         reason: "active-run-conflict",
-        slotHold: "recovery-unacknowledged",
+        slotHold: "run-executing",
       },
     });
     expectActivityLogProof(
@@ -2866,7 +2863,6 @@ describe("coding runtime routes", () => {
     ["stop", handleCodingRuntimeStop],
     ["takeover", handleCodingRuntimeTakeover],
     ["retry", handleCodingRuntimeRetry],
-    ["recovery acknowledgement", handleCodingRuntimeRecoveryAcknowledgement],
   ] as const)("routes the %s mutation to the live run only", async (_label, handler) => {
     const session = pairedAppSession();
     const runPath = "/api/coding-workbench/runtime/runs";
@@ -3118,7 +3114,7 @@ describe("coding runtime routes", () => {
 });
 
 // Release-audit P0: every authority-granting coding-runtime mutation — start, approve, stop,
-// takeover, retry, recovery-ack, pause, resume, follow-up, research revoke — was reachable by any
+// takeover, retry, pause, resume, follow-up, research revoke — was reachable by any
 // same-user local process that could set the constant CSRF header. ADR-0141 D1 fixes loopback,
 // Origin, CSRF and runId knowledge as routing facts that never grant a route; D2 makes the
 // launcher-attested app session the authority. These routes bind to it and fail closed.
@@ -3154,7 +3150,6 @@ function spyingRuntime(channel: UiHandlerDeps["codingAppSessionChannel"]): Spyin
     decideApproval: settle("decideApproval"),
     stop: settle("stop"),
     takeover: settle("takeover"),
-    acknowledgeRecovery: settle("acknowledgeRecovery"),
     pause: settle("pause"),
     resume: settle("resume"),
     revokeResearch: settle("revokeResearch"),

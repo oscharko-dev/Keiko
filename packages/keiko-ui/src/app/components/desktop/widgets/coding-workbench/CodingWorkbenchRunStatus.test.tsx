@@ -324,11 +324,11 @@ describe("CodingWorkbenchRunStatus", () => {
     );
     const announcement = screen.getByTestId("coding-runtime-announcement");
     expect(announcement).toHaveTextContent(
-      "Waiting for free memory. On macOS the run starts once the system is no longer under memory pressure, on Windows once enough memory is free",
+      "Little memory is free. The run starts as soon as there is enough, after one minute at the latest.",
     );
 
     view.rerender(<CodingWorkbenchRunStatus state={RUNNING} researchGrant={null} phase={null} />);
-    expect(announcement).not.toHaveTextContent("Waiting for free memory");
+    expect(announcement).not.toHaveTextContent("Little memory is free");
   });
 
   it("records human readiness disclosure activation without publishing its facts", () => {

@@ -1764,7 +1764,6 @@ export function isWorkspaceRepairStrategyApplicable(input: {
 const WORKSPACE_RUN_HOLD_REASONS = [
   "run-starting",
   "run-executing",
-  "recovery-unacknowledged",
   "retained-undo",
   "runtime-slot-held",
 ] as const;
@@ -1789,7 +1788,7 @@ export interface WorkspaceReconciliationEntry {
   readonly recoveryHints: readonly WorkspaceRecoveryHint[];
   // an automatic (non-operator) repair is available.
   readonly repairable: boolean;
-  // A workspace recovery hint needs an operator, or Coding recovery awaits acknowledgement.
+  // A workspace recovery hint needs an operator.
   readonly operatorActionRequired: boolean;
   readonly lastVerifiedAt?: string;
   // Present only when the live pass observed a Coding hold at the write boundary.
@@ -1836,7 +1835,7 @@ function statusWhileHeld(
     status === "healthy" || (status === "drifted" && !driftMarkers.includes("branch-deleted"));
   if (!usable) return status;
   if (reason === "run-executing") return "run-owned";
-  return reason === "recovery-unacknowledged" ? "recovery-required" : "locked";
+  return "locked";
 }
 
 interface ReconciliationEntryInput {
@@ -1894,9 +1893,7 @@ export function deriveReconciliationEntry(
       heldObservation === undefined &&
       !settledByRun &&
       workspaceEntryRepairable({ status, recoveryHints }),
-    operatorActionRequired:
-      heldObservation?.reason === "recovery-unacknowledged" ||
-      (!settledByRun && workspaceEntryOperatorActionRequired(recoveryHints)),
+    operatorActionRequired: !settledByRun && workspaceEntryOperatorActionRequired(recoveryHints),
     ...(input.lastVerifiedAt !== undefined ? { lastVerifiedAt: input.lastVerifiedAt } : {}),
     ...(heldObservation === undefined ? {} : { runHold: heldObservation.reason }),
   };

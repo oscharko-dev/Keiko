@@ -126,12 +126,7 @@ export class CodingRuntimeOrchestratorState {
       runtimeSource: snapshot.runtimeSource,
       modelSource: snapshot.modelSource,
       ...this.deps.runIdentity?.(snapshot.runId),
-      ...(snapshot.failureCode ? { failureCode: snapshot.failureCode } : {}),
-      ...(snapshot.verificationGap ? { verificationGap: snapshot.verificationGap } : {}),
-      ...(snapshot.verificationGapDetail
-        ? { verificationGapDetail: snapshot.verificationGapDetail }
-        : {}),
-      ...(snapshot.stopCause ? { stopCause: snapshot.stopCause } : {}),
+      ...endReasons(snapshot),
       ...admissionFacts(snapshot),
       ...contextUsageProjection(this.deps.contextUsage?.(snapshot.runId)),
       ...this.stateBoundDetail(snapshot),
@@ -151,21 +146,11 @@ export class CodingRuntimeOrchestratorState {
    */
   private stateBoundDetail(
     snapshot: CodingRuntimeSnapshot,
-  ): Partial<
-    Pick<
-      PublicSnapshot,
-      | "recoveryAcknowledged"
-      | "windowsCleanup"
-      | "pendingPermission"
-      | "pauseReason"
-      | "latestChecks"
-    >
-  > {
+  ): Partial<Pick<PublicSnapshot, "pendingPermission" | "pauseReason" | "latestChecks">> {
     if (snapshot.state === "succeeded" && !snapshot.rollbackIncomplete) {
       const latestChecks = this.deps.settledChecks?.(snapshot.runId);
       return latestChecks === undefined ? {} : { latestChecks };
     }
-    if (snapshot.state === "recovery-required") return recoveryDetail(snapshot);
     if (snapshot.state === "awaiting-approval") {
       const pendingPermission = this.deps.pendingPermission(snapshot.runId);
       return pendingPermission === undefined ? {} : { pendingPermission };
@@ -258,14 +243,6 @@ export class CodingRuntimeOrchestratorState {
   }
 }
 
-function recoveryDetail({
-  recoveryAcknowledgedAt,
-  windowsCleanup,
-}: CodingRuntimeSnapshot): Pick<PublicSnapshot, "recoveryAcknowledged" | "windowsCleanup"> {
-  if (recoveryAcknowledgedAt) return { recoveryAcknowledged: true };
-  return windowsCleanup === undefined || windowsCleanup === "done" ? {} : { windowsCleanup };
-}
-
 function contextUsageProjection(
   contextUsage: CodingWorkbenchContextUsage | undefined,
 ): Partial<Pick<PublicSnapshot, "contextUsage">> {
@@ -288,6 +265,29 @@ function terminalResult(snapshot: CodingRuntimeSnapshot): CodingRuntimeSnapshot[
     : snapshot.result;
 }
 
+/** Why the run ended, as far as its row names it. */
+function endReasons(snapshot: CodingRuntimeSnapshot): Partial<PublicSnapshot> {
+  return {
+    ...(snapshot.failureCode ? { failureCode: snapshot.failureCode } : {}),
+    ...(snapshot.recoveryCause ? { recoveryCause: snapshot.recoveryCause } : {}),
+    ...(snapshot.verificationGap ? { verificationGap: snapshot.verificationGap } : {}),
+    ...(snapshot.verificationGapDetail
+      ? { verificationGapDetail: snapshot.verificationGapDetail }
+      : {}),
+    ...(snapshot.stopCause ? { stopCause: snapshot.stopCause } : {}),
+  };
+}
+
+/** What stays open about the end of the run's programs, and whether the person closed that note. */
+function endNote(
+  snapshot: CodingRuntimeSnapshot,
+): Partial<Pick<PublicSnapshot, "processEnd" | "noteClosed">> {
+  return {
+    ...(snapshot.processEnd === "unconfirmed" ? { processEnd: snapshot.processEnd } : {}),
+    ...(snapshot.noteClosed === true ? { noteClosed: true } : {}),
+  };
+}
+
 function snapshotDetail(snapshot: CodingRuntimeSnapshot): Partial<PublicSnapshot> {
   const result = terminalResult(snapshot);
   return {
@@ -295,6 +295,7 @@ function snapshotDetail(snapshot: CodingRuntimeSnapshot): Partial<PublicSnapshot
     ...(snapshot.rollbackIncomplete === true ? { rollbackIncomplete: true } : {}),
     ...(snapshot.processGuardUnavailable === true ? { processGuardUnavailable: true } : {}),
     ...(snapshot.windowsProcessTracking === true ? { windowsProcessTracking: true } : {}),
+    ...endNote(snapshot),
     ...(snapshot.issueBinding === undefined ? {} : { issueBinding: snapshot.issueBinding }),
     ...(snapshot.draftDelivery === undefined ? {} : { draftDelivery: snapshot.draftDelivery }),
     ...(snapshot.ciReadiness === undefined ? {} : { ciReadiness: snapshot.ciReadiness }),

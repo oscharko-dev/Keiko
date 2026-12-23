@@ -6284,7 +6284,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "taskWorkspace.status.updating": "Task Workspace wird aktualisiert…",
   "taskWorkspace.status.reconciled": "Task Workspaces aktualisiert.",
   "taskWorkspace.error.runActive":
-    "Ein Coding-Lauf ist noch aktiv oder wartet darauf, dass du seine Wiederherstellung bestätigst. Öffne diesen Lauf in der Coding Workbench und wähle „Wiederherstellung bestätigen“ oder „Lauf anhalten“, dann versuche es erneut.",
+    "Ein Coding-Lauf ist noch aktiv. Öffne diesen Lauf in der Coding Workbench und wähle „Lauf anhalten“, dann versuche es erneut.",
   "taskWorkspace.reason.busy": "Eine andere Workspace-Aktion wird gerade ausgeführt.",
   "taskWorkspace.reason.switchUnavailable":
     "Es kann nur zu Workspaces gewechselt werden, die aktiv, pausiert oder handoff-bereit sind oder den Status „Wiederherstellung erforderlich“ haben.",

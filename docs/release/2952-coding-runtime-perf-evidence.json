@@ -3,11 +3,11 @@
   "target": "coding-runtime",
   "evidenceClass": "functional-performance-not-platform-qualified",
   "subject": {
-    "commit": "f39e178d9ceea64a43a5d364a92ea87d628dabb6",
-    "sourceTreeSha256": "4a4ad394a0f22a455f523368d432cc0e0536eb12e16f8884b469f9c85d48dc45",
-    "lockfileSha256": "89c87cb57c73e41bcc154414615395579384d8394d3cbf0bef915e94dc8d73c3"
+    "commit": "e50f92178dd4af6c679035958609028042a67335",
+    "sourceTreeSha256": "d2a83fa079812a71e3f2e84804762f9d856d4f9a82994ea864fcd7e7fb234d4c",
+    "lockfileSha256": "b66ba35f8a1820312ba0b5413c437c0f5bf320baf30fcc8f26a96161e30fbd49"
   },
-  "measurementHarnessSha256": "815a420d59a45130d1084f7b182c3d24d2b6908ea60517f95c25c996924fd9ce",
+  "measurementHarnessSha256": "d564a6a08784e0fb3e6bae1900ebd51b59d1a99257dce77cc63d425684770989",
   "environment": {
     "platform": "darwin",
     "architecture": "arm64",
@@ -24,309 +24,309 @@
   },
   "samples": [
     {
-      "coldStartMs": 1600.3889580000014,
-      "readinessMs": 0.6703340000003664,
-      "sseFirstByteMs": 0.577832999999373,
-      "boundedThroughputMs": 126.39883299999929,
+      "coldStartMs": 1528.9456659999996,
+      "readinessMs": 0.6310840000005555,
+      "sseFirstByteMs": 0.624416000000565,
+      "boundedThroughputMs": 135.2467089999991,
       "observedOutputChars": 2048,
       "observedChunks": 64,
       "observedChars": 2048,
       "gatewayCalls": 1
     },
     {
-      "coldStartMs": 1660.9980829999986,
-      "readinessMs": 0.7004170000000158,
-      "sseFirstByteMs": 0.6263749999998254,
-      "boundedThroughputMs": 127.16241600000103,
+      "coldStartMs": 1633.4345420000009,
+      "readinessMs": 0.6612920000006852,
+      "sseFirstByteMs": 0.6446249999989959,
+      "boundedThroughputMs": 128.9072500000002,
       "observedOutputChars": 2048,
       "observedChunks": 64,
       "observedChars": 2048,
       "gatewayCalls": 1
     },
     {
-      "coldStartMs": 1867.9108750000014,
-      "readinessMs": 0.591167000000496,
-      "sseFirstByteMs": 0.7475420000009763,
-      "boundedThroughputMs": 127.06454200000007,
+      "coldStartMs": 1528.3661250000005,
+      "readinessMs": 0.627042000000074,
+      "sseFirstByteMs": 0.671875,
+      "boundedThroughputMs": 126.69054099999994,
       "observedOutputChars": 2048,
       "observedChunks": 64,
       "observedChars": 2048,
       "gatewayCalls": 1
     },
     {
-      "coldStartMs": 1641.616665999998,
-      "readinessMs": 0.5441670000000158,
-      "sseFirstByteMs": 0.526583999999275,
-      "boundedThroughputMs": 126.33754200000112,
+      "coldStartMs": 1535.3525419999987,
+      "readinessMs": 0.6705000000001746,
+      "sseFirstByteMs": 0.8564579999983835,
+      "boundedThroughputMs": 131.249917000001,
       "observedOutputChars": 2048,
       "observedChunks": 64,
       "observedChars": 2048,
       "gatewayCalls": 1
     },
     {
-      "coldStartMs": 1639.3970829999998,
-      "readinessMs": 0.6585419999973965,
-      "sseFirstByteMs": 0.5881669999980659,
-      "boundedThroughputMs": 128.2745419999992,
+      "coldStartMs": 1561.864042000001,
+      "readinessMs": 0.7130410000027041,
+      "sseFirstByteMs": 0.6699999999982538,
+      "boundedThroughputMs": 129.22187499999927,
       "observedOutputChars": 2048,
       "observedChunks": 64,
       "observedChars": 2048,
       "gatewayCalls": 1
     },
     {
-      "coldStartMs": 1641.1916250000031,
-      "readinessMs": 0.5434999999997672,
-      "sseFirstByteMs": 0.6226669999996375,
-      "boundedThroughputMs": 129.70008299999972,
+      "coldStartMs": 1536.8581249999988,
+      "readinessMs": 0.6198330000006536,
+      "sseFirstByteMs": 0.6335829999989073,
+      "boundedThroughputMs": 127.87920799999847,
       "observedOutputChars": 2048,
       "observedChunks": 64,
       "observedChars": 2048,
       "gatewayCalls": 1
     },
     {
-      "coldStartMs": 1661.0250420000011,
-      "readinessMs": 0.6593329999996058,
-      "sseFirstByteMs": 0.5079169999989972,
-      "boundedThroughputMs": 126.7096249999995,
+      "coldStartMs": 1587.3410409999997,
+      "readinessMs": 0.7498749999977008,
+      "sseFirstByteMs": 0.6842910000013944,
+      "boundedThroughputMs": 130.53566599999976,
       "observedOutputChars": 2048,
       "observedChunks": 64,
       "observedChars": 2048,
       "gatewayCalls": 1
     },
     {
-      "coldStartMs": 1627.0713749999995,
-      "readinessMs": 0.5756250000013097,
-      "sseFirstByteMs": 0.5320839999985765,
-      "boundedThroughputMs": 127.26033399999869,
+      "coldStartMs": 1515.479124999998,
+      "readinessMs": 0.6612079999977141,
+      "sseFirstByteMs": 0.6881670000002487,
+      "boundedThroughputMs": 124.82020900000134,
       "observedOutputChars": 2048,
       "observedChunks": 64,
       "observedChars": 2048,
       "gatewayCalls": 1
     },
     {
-      "coldStartMs": 1609.0624580000003,
-      "readinessMs": 0.6293750000004366,
-      "sseFirstByteMs": 0.5103750000016589,
-      "boundedThroughputMs": 126.36749999999665,
+      "coldStartMs": 1514.2690000000002,
+      "readinessMs": 0.7404999999998836,
+      "sseFirstByteMs": 0.6605409999974654,
+      "boundedThroughputMs": 134.99175000000105,
       "observedOutputChars": 2048,
       "observedChunks": 64,
       "observedChars": 2048,
       "gatewayCalls": 1
     },
     {
-      "coldStartMs": 1741.8447500000002,
-      "readinessMs": 0.479458000001614,
+      "coldStartMs": 1858.249832999998,
+      "readinessMs": 0.5319579999995767,
+      "sseFirstByteMs": 0.651583999999275,
+      "boundedThroughputMs": 132.94895800000086,
+      "observedOutputChars": 2048,
+      "observedChunks": 64,
+      "observedChars": 2048,
+      "gatewayCalls": 1
+    },
+    {
+      "coldStartMs": 1572.1238339999982,
+      "readinessMs": 0.523457999999664,
+      "sseFirstByteMs": 0.780083999998169,
+      "boundedThroughputMs": 125.47174999999697,
+      "observedOutputChars": 2048,
+      "observedChunks": 64,
+      "observedChars": 2048,
+      "gatewayCalls": 1
+    },
+    {
+      "coldStartMs": 1516.5247089999975,
+      "readinessMs": 0.5445829999989655,
+      "sseFirstByteMs": 0.5339999999996508,
+      "boundedThroughputMs": 126.6962910000002,
+      "observedOutputChars": 2048,
+      "observedChunks": 64,
+      "observedChars": 2048,
+      "gatewayCalls": 1
+    },
+    {
+      "coldStartMs": 1535.355792000002,
+      "readinessMs": 0.6933750000025611,
+      "sseFirstByteMs": 0.5877500000060536,
+      "boundedThroughputMs": 128.4801660000012,
+      "observedOutputChars": 2048,
+      "observedChunks": 64,
+      "observedChars": 2048,
+      "gatewayCalls": 1
+    },
+    {
+      "coldStartMs": 1645.0665000000008,
+      "readinessMs": 0.5267920000042068,
+      "sseFirstByteMs": 0.7109999999956926,
+      "boundedThroughputMs": 130.00645800000348,
+      "observedOutputChars": 2048,
+      "observedChunks": 64,
+      "observedChars": 2048,
+      "gatewayCalls": 1
+    },
+    {
+      "coldStartMs": 1516.869166999997,
+      "readinessMs": 0.6659589999981108,
+      "sseFirstByteMs": 0.5811249999969732,
+      "boundedThroughputMs": 130.08366599999863,
+      "observedOutputChars": 2048,
+      "observedChunks": 64,
+      "observedChars": 2048,
+      "gatewayCalls": 1
+    },
+    {
+      "coldStartMs": 1851.7183749999967,
+      "readinessMs": 0.6021249999976135,
+      "sseFirstByteMs": 0.6625840000051539,
+      "boundedThroughputMs": 126.69633299999987,
+      "observedOutputChars": 2048,
+      "observedChunks": 64,
+      "observedChars": 2048,
+      "gatewayCalls": 1
+    },
+    {
+      "coldStartMs": 1625.8205420000013,
+      "readinessMs": 0.5671670000010636,
+      "sseFirstByteMs": 0.5487080000020796,
+      "boundedThroughputMs": 128.18779100000393,
+      "observedOutputChars": 2048,
+      "observedChunks": 64,
+      "observedChars": 2048,
+      "gatewayCalls": 1
+    },
+    {
+      "coldStartMs": 2286.1710420000018,
+      "readinessMs": 0.5452079999959096,
+      "sseFirstByteMs": 0.5330410000024131,
+      "boundedThroughputMs": 124.66875000000437,
+      "observedOutputChars": 2048,
+      "observedChunks": 64,
+      "observedChars": 2048,
+      "gatewayCalls": 1
+    },
+    {
+      "coldStartMs": 1582.8287920000002,
+      "readinessMs": 0.4876250000015716,
+      "sseFirstByteMs": 0.6969170000011218,
+      "boundedThroughputMs": 123.6216659999991,
+      "observedOutputChars": 2048,
+      "observedChunks": 64,
+      "observedChars": 2048,
+      "gatewayCalls": 1
+    },
+    {
+      "coldStartMs": 1872.5262079999957,
+      "readinessMs": 0.5896670000001905,
+      "sseFirstByteMs": 0.5141250000015134,
+      "boundedThroughputMs": 139.33987499999785,
+      "observedOutputChars": 2048,
+      "observedChunks": 64,
+      "observedChars": 2048,
+      "gatewayCalls": 1
+    },
+    {
+      "coldStartMs": 1600.278207999996,
+      "readinessMs": 0.5164579999982379,
+      "sseFirstByteMs": 0.5079159999950207,
+      "boundedThroughputMs": 123.8869579999955,
+      "observedOutputChars": 2048,
+      "observedChunks": 64,
+      "observedChars": 2048,
+      "gatewayCalls": 1
+    },
+    {
+      "coldStartMs": 1505.2143329999963,
+      "readinessMs": 0.5026660000003176,
+      "sseFirstByteMs": 0.5698750000010477,
+      "boundedThroughputMs": 126.83454200000415,
+      "observedOutputChars": 2048,
+      "observedChunks": 64,
+      "observedChars": 2048,
+      "gatewayCalls": 1
+    },
+    {
+      "coldStartMs": 1538.458832999997,
+      "readinessMs": 0.5385830000013812,
+      "sseFirstByteMs": 0.4914160000043921,
+      "boundedThroughputMs": 127.15808300000208,
+      "observedOutputChars": 2048,
+      "observedChunks": 64,
+      "observedChars": 2048,
+      "gatewayCalls": 1
+    },
+    {
+      "coldStartMs": 1508.664499999999,
+      "readinessMs": 0.6316660000011325,
       "sseFirstByteMs": 0.5712910000002012,
-      "boundedThroughputMs": 148.0187079999996,
+      "boundedThroughputMs": 125.24970799999574,
       "observedOutputChars": 2048,
       "observedChunks": 64,
       "observedChars": 2048,
       "gatewayCalls": 1
     },
     {
-      "coldStartMs": 1699.6341669999965,
-      "readinessMs": 0.5268329999998969,
-      "sseFirstByteMs": 0.540791999999783,
-      "boundedThroughputMs": 125.79324999999517,
+      "coldStartMs": 1500.070749999999,
+      "readinessMs": 0.5288749999963329,
+      "sseFirstByteMs": 0.5052080000023125,
+      "boundedThroughputMs": 126.01966700000048,
       "observedOutputChars": 2048,
       "observedChunks": 64,
       "observedChars": 2048,
       "gatewayCalls": 1
     },
     {
-      "coldStartMs": 1769.0268329999963,
-      "readinessMs": 0.4330420000042068,
-      "sseFirstByteMs": 0.47816600000078324,
-      "boundedThroughputMs": 121.97512500000448,
+      "coldStartMs": 1512.0434999999998,
+      "readinessMs": 0.6785830000007991,
+      "sseFirstByteMs": 0.6844580000033602,
+      "boundedThroughputMs": 128.4103749999922,
       "observedOutputChars": 2048,
       "observedChunks": 64,
       "observedChars": 2048,
       "gatewayCalls": 1
     },
     {
-      "coldStartMs": 1787.567332999999,
-      "readinessMs": 0.4737909999967087,
-      "sseFirstByteMs": 0.6377080000020214,
-      "boundedThroughputMs": 132.34745900000416,
+      "coldStartMs": 1622.9955000000045,
+      "readinessMs": 0.6313340000051539,
+      "sseFirstByteMs": 0.4908750000031432,
+      "boundedThroughputMs": 123.06787500000792,
       "observedOutputChars": 2048,
       "observedChunks": 64,
       "observedChars": 2048,
       "gatewayCalls": 1
     },
     {
-      "coldStartMs": 1653.2087919999976,
-      "readinessMs": 0.45012499999575084,
-      "sseFirstByteMs": 0.5119580000027781,
-      "boundedThroughputMs": 127.7433749999982,
+      "coldStartMs": 1531.719499999992,
+      "readinessMs": 0.4868330000026617,
+      "sseFirstByteMs": 0.5760420000005979,
+      "boundedThroughputMs": 125.52241600000707,
       "observedOutputChars": 2048,
       "observedChunks": 64,
       "observedChars": 2048,
       "gatewayCalls": 1
     },
     {
-      "coldStartMs": 1588.0693339999998,
-      "readinessMs": 0.49129199999879347,
-      "sseFirstByteMs": 0.4891250000000582,
-      "boundedThroughputMs": 123.90233299999818,
+      "coldStartMs": 1502.4884590000001,
+      "readinessMs": 0.5005420000088634,
+      "sseFirstByteMs": 0.4575829999957932,
+      "boundedThroughputMs": 129.62799999999697,
       "observedOutputChars": 2048,
       "observedChunks": 64,
       "observedChars": 2048,
       "gatewayCalls": 1
     },
     {
-      "coldStartMs": 1602.9925409999996,
-      "readinessMs": 0.44333399999595713,
-      "sseFirstByteMs": 0.5409999999974389,
-      "boundedThroughputMs": 124.70933299999888,
-      "observedOutputChars": 2048,
-      "observedChunks": 64,
-      "observedChars": 2048,
-      "gatewayCalls": 1
-    },
-    {
-      "coldStartMs": 1588.0830829999977,
-      "readinessMs": 0.5127080000020214,
-      "sseFirstByteMs": 0.4846659999966505,
-      "boundedThroughputMs": 128.14116600000125,
-      "observedOutputChars": 2048,
-      "observedChunks": 64,
-      "observedChars": 2048,
-      "gatewayCalls": 1
-    },
-    {
-      "coldStartMs": 1608.6205000000045,
-      "readinessMs": 0.5142919999998412,
-      "sseFirstByteMs": 0.5227500000037253,
-      "boundedThroughputMs": 125.90174999999726,
-      "observedOutputChars": 2048,
-      "observedChunks": 64,
-      "observedChars": 2048,
-      "gatewayCalls": 1
-    },
-    {
-      "coldStartMs": 1634.166541999999,
-      "readinessMs": 0.4356670000051963,
-      "sseFirstByteMs": 0.4599579999994603,
-      "boundedThroughputMs": 128.64316599999438,
-      "observedOutputChars": 2048,
-      "observedChunks": 64,
-      "observedChars": 2048,
-      "gatewayCalls": 1
-    },
-    {
-      "coldStartMs": 1620.3808329999956,
-      "readinessMs": 0.5006670000002487,
-      "sseFirstByteMs": 0.48829200000182027,
-      "boundedThroughputMs": 122.94520900000498,
-      "observedOutputChars": 2048,
-      "observedChunks": 64,
-      "observedChars": 2048,
-      "gatewayCalls": 1
-    },
-    {
-      "coldStartMs": 1596.2067909999969,
-      "readinessMs": 0.6598749999975553,
-      "sseFirstByteMs": 0.46395900000061374,
-      "boundedThroughputMs": 126.85320800000045,
-      "observedOutputChars": 2048,
-      "observedChunks": 64,
-      "observedChars": 2048,
-      "gatewayCalls": 1
-    },
-    {
-      "coldStartMs": 1623.4509160000016,
-      "readinessMs": 0.5382910000043921,
-      "sseFirstByteMs": 0.48520799999823794,
-      "boundedThroughputMs": 127.3380829999951,
-      "observedOutputChars": 2048,
-      "observedChunks": 64,
-      "observedChars": 2048,
-      "gatewayCalls": 1
-    },
-    {
-      "coldStartMs": 1602.1481669999994,
-      "readinessMs": 0.64412500000617,
-      "sseFirstByteMs": 0.490750000004482,
-      "boundedThroughputMs": 125.42191599999933,
-      "observedOutputChars": 2048,
-      "observedChunks": 64,
-      "observedChars": 2048,
-      "gatewayCalls": 1
-    },
-    {
-      "coldStartMs": 1732.445166999998,
-      "readinessMs": 0.5618749999994179,
-      "sseFirstByteMs": 0.4991660000014235,
-      "boundedThroughputMs": 123.2312910000037,
-      "observedOutputChars": 2048,
-      "observedChunks": 64,
-      "observedChars": 2048,
-      "gatewayCalls": 1
-    },
-    {
-      "coldStartMs": 1662.7164170000033,
-      "readinessMs": 0.6108749999984866,
-      "sseFirstByteMs": 0.49504200000228593,
-      "boundedThroughputMs": 125.57104100000288,
-      "observedOutputChars": 2048,
-      "observedChunks": 64,
-      "observedChars": 2048,
-      "gatewayCalls": 1
-    },
-    {
-      "coldStartMs": 1790.0159159999967,
-      "readinessMs": 0.47287499999947613,
-      "sseFirstByteMs": 0.4767500000016298,
-      "boundedThroughputMs": 128.00058399999398,
-      "observedOutputChars": 2048,
-      "observedChunks": 64,
-      "observedChars": 2048,
-      "gatewayCalls": 1
-    },
-    {
-      "coldStartMs": 1616.3871249999938,
-      "readinessMs": 0.47050000001036096,
-      "sseFirstByteMs": 0.48366700000769924,
-      "boundedThroughputMs": 125.15133300000161,
-      "observedOutputChars": 2048,
-      "observedChunks": 64,
-      "observedChars": 2048,
-      "gatewayCalls": 1
-    },
-    {
-      "coldStartMs": 1625.0834160000086,
-      "readinessMs": 0.5832499999960419,
-      "sseFirstByteMs": 0.4817079999920679,
-      "boundedThroughputMs": 126.97724999999627,
-      "observedOutputChars": 2048,
-      "observedChunks": 64,
-      "observedChars": 2048,
-      "gatewayCalls": 1
-    },
-    {
-      "coldStartMs": 1612.5058750000026,
-      "readinessMs": 0.4737089999980526,
-      "sseFirstByteMs": 0.4958339999866439,
-      "boundedThroughputMs": 121.52637500000128,
-      "observedOutputChars": 2048,
-      "observedChunks": 64,
-      "observedChars": 2048,
-      "gatewayCalls": 1
-    },
-    {
-      "coldStartMs": 1581.4188330000034,
-      "readinessMs": 0.5314579999976559,
-      "sseFirstByteMs": 0.4462500000081491,
-      "boundedThroughputMs": 126.16779200000747,
+      "coldStartMs": 1504.5168339999946,
+      "readinessMs": 0.6390419999952428,
+      "sseFirstByteMs": 0.49474999999802094,
+      "boundedThroughputMs": 121.35137499999837,
       "observedOutputChars": 2048,
       "observedChunks": 64,
       "observedChars": 2048,
       "gatewayCalls": 1
     }
   ],
-  "measuredAtIso": "2026-12-18T14:09:08.108Z",
+  "measuredAtIso": "2026-12-23T14:54:33.094Z",
   "role": "measurement",
-  "calibrationSha256": "d8f68111b150a48a0c57660ce5714f6ec8f01793529a235ca59b8987155d7306",
+  "calibrationSha256": "b18b377dd7ef729e65f93e44cac46c9e77148adb6da300202d6a868376c58124",
   "procedure": {
     "warmups": 2,
     "batches": 3,
@@ -341,29 +341,29 @@
   },
   "aggregates": {
     "coldStartMs": {
-      "minimum": 1581.4188330000034,
-      "maximum": 1867.9108750000014,
-      "p50": 1627.0713749999995,
-      "p95": 1790.0159159999967
+      "minimum": 1500.070749999999,
+      "maximum": 2286.1710420000018,
+      "p50": 1535.355792000002,
+      "p95": 1872.5262079999957
     },
     "readinessMs": {
-      "minimum": 0.4330420000042068,
-      "maximum": 0.7004170000000158,
-      "p50": 0.5314579999976559,
-      "p95": 0.6703340000003664
+      "minimum": 0.4868330000026617,
+      "maximum": 0.7498749999977008,
+      "p50": 0.6021249999976135,
+      "p95": 0.7404999999998836
     },
     "sseFirstByteMs": {
-      "minimum": 0.4462500000081491,
-      "maximum": 0.7475420000009763,
-      "p50": 0.4991660000014235,
-      "p95": 0.6377080000020214
+      "minimum": 0.4575829999957932,
+      "maximum": 0.8564579999983835,
+      "p50": 0.5877500000060536,
+      "p95": 0.780083999998169
     },
     "boundedThroughputMs": {
-      "minimum": 121.52637500000128,
-      "maximum": 148.0187079999996,
-      "p50": 126.39883299999929,
-      "p95": 132.34745900000416
+      "minimum": 121.35137499999837,
+      "maximum": 139.33987499999785,
+      "p50": 127.15808300000208,
+      "p95": 135.2467089999991
     }
   },
-  "documentSha256": "fb330004963ced3ed0aecbebd5938f6a98c39ca133d3173c1f4665b3085600d6"
+  "documentSha256": "6bd2d575f448d013e5d06929fc8b1fc3b56565cb1cc981d90295f44c057a0a0b"
 }

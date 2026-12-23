@@ -54,6 +54,7 @@ import type {
 } from "./types.js";
 import { isUsableToolCallId } from "./normalize.js";
 import { logCorrelationId, resolveLogSink, type ModelGatewayLogSink } from "./observability.js";
+import { handBackCalls } from "./toolCallHandBack.js";
 
 const TOOL_CATALOG_REJECTED_OPERATION = defineActivityLogOperation({
   contractKind: "activity-log-operation",
@@ -302,7 +303,19 @@ export interface GatewayToolCatalogBridge {
    * provider literals from them. Resolved through the catalog identity, never the alias spelling.
    */
   readonly isExactContentTool: (alias: string) => boolean;
+  /**
+   * The calls for a runtime that answers the model's mistaken calls itself (`toolCallHandBack.ts`).
+   * Undefined when this advertisement has no such runtime, or when a call was refused for anything
+   * but a mistake of the model.
+   */
+  readonly handBackCalls: (
+    calls: readonly NormalizedToolCall[],
+    secrets: readonly string[],
+  ) => readonly NormalizedToolCall[] | undefined;
 }
+
+/** A bridge before the hand-back is added: what one transport binds. */
+type TransportBridge = Omit<GatewayToolCatalogBridge, "handBackCalls">;
 
 /** The one governed tool whose arguments are workspace file content, consumed byte for byte. */
 const EXACT_CONTENT_TOOL_ID = "keiko.changeset.edit";
@@ -436,7 +449,7 @@ function nativeBridge(
   advertisement: GatewayNativeToolAdvertisement,
   now: () => number,
   log: ModelGatewayLogSink,
-): GatewayToolCatalogBridge {
+): TransportBridge {
   const tools: readonly ToolDefinition[] = Object.freeze(
     advertisement.tools.map((tool) =>
       Object.freeze({
@@ -975,7 +988,7 @@ function bridge(
   now: () => number,
   log: ModelGatewayLogSink,
   runtimeNames: readonly string[] = [],
-): GatewayToolCatalogBridge {
+): TransportBridge {
   return Object.freeze({
     tools,
     assertNativeTransport: (response: NormalizedResponse): void => {
@@ -991,12 +1004,12 @@ function bridge(
 
 function mappedRuntimeBridge(
   normalizer: ToolInvocationNormalizer,
-  mapped: GatewayToolCatalogBridge,
+  mapped: TransportBridge,
   channel: "mcp" | "windows-shell",
   runtime: GatewayNativeToolAdvertisement,
   now: () => number,
   log: ModelGatewayLogSink,
-): GatewayToolCatalogBridge {
+): TransportBridge {
   const { projection } = normalizer.binding;
   const reserved = new Set([
     ...projection.tools.map(({ alias }) => alias.toLowerCase()),
@@ -1072,7 +1085,10 @@ function prepare(
   const oldTools = dataField(request, "tools");
   if (input === undefined) {
     requireBridge(oldTools === undefined, "projection-mismatch");
-    return bridge(undefined, Object.freeze([]), now, log);
+    return Object.freeze({
+      ...bridge(undefined, Object.freeze([]), now, log),
+      handBackCalls: (): undefined => undefined,
+    });
   }
   const advertisement = capturedAdvertisement(input);
   requireBridge(oldTools === undefined, "projection-mismatch");
@@ -1086,9 +1102,30 @@ function prepare(
           offerRemainingMs: Math.max(0, Date.parse(advertisement.offered.expiresAt) - now()),
         }),
       );
-    return nativeBridge(advertisement, now, log);
+    return withHandBack((sink) => nativeBridge(advertisement, now, sink), log, {
+      projectionDigest: advertisement.toolSetDigest,
+      answered: true,
+    });
   }
   const normalizer = normalizerFor(advertisement, clocks.wallNow);
+  const { projection } = normalizer.binding;
+  const combined = withHandBack((sink) => boundBridge(normalizer, advertisement, now, sink), log, {
+    projectionDigest: projection.projectionDigest,
+    // A chat turn holds its own next round (#4357), and a code-mode program is no single call.
+    answered: projection.profile.id === "opencode" && !isCodeModeProjection(normalizer),
+  });
+  if (recordProjection)
+    recordBoundOffer(log, advertisement, normalizer, combined.tools.length, now());
+  return combined;
+}
+
+/** The catalog's tools and beside them the run's own mapped ones, each on its transport. */
+function boundBridge(
+  normalizer: ToolInvocationNormalizer,
+  advertisement: GatewayToolCatalogAdvertisement,
+  now: () => number,
+  log: ModelGatewayLogSink,
+): TransportBridge {
   const tools = definitions(normalizer, now());
   const { runtimeMcpTools: mcp, runtimeWindowsShell: shell } = advertisement;
   // The single shell first: a long list of connected tools must never push it out of the hint.
@@ -1097,10 +1134,71 @@ function prepare(
   if (mcp !== undefined) combined = mappedRuntimeBridge(normalizer, combined, "mcp", mcp, now, log);
   if (shell !== undefined)
     combined = mappedRuntimeBridge(normalizer, combined, "windows-shell", shell, now, log);
-  if (recordProjection)
-    recordBoundOffer(log, advertisement, normalizer, combined.tools.length, now());
   return combined;
 }
+
+/**
+ * Adds the hand-back. It binds the answer's calls once more over the same captured advertisement on
+ * a transport that writes no line, because the first pass already wrote each binding and rejection.
+ */
+function withHandBack(
+  open: (log: ModelGatewayLogSink) => TransportBridge,
+  log: ModelGatewayLogSink,
+  runtime: { readonly projectionDigest: string; readonly answered: boolean },
+): GatewayToolCatalogBridge {
+  const { projectionDigest, answered } = runtime;
+  return Object.freeze({
+    ...open(log),
+    handBackCalls: (
+      calls: readonly NormalizedToolCall[],
+      secrets: readonly string[],
+    ): readonly NormalizedToolCall[] | undefined =>
+      !answered || calls.length === 0
+        ? undefined
+        : handBackCalls(calls, {
+            bind: open(resolveLogSink(undefined)).bind,
+            secrets,
+            projectionDigest,
+            log,
+          }),
+  });
+}
+/**
+ * What the model is told about a call of an earlier round that this offer refuses: the correction the
+ * gateway's own retry would carry. Undefined for a call the offer accepts, and for a refusal that is
+ * no mistake of the model. Writes no log line; the round that produced the call already did. The
+ * offer is prepared once, for every refused call of one transcript.
+ */
+export function toolCallCorrector(
+  toolCatalog: NonNullable<GatewayRequest["toolCatalog"]>,
+  now: () => number,
+): (call: Pick<NormalizedToolCall, "id" | "name" | "arguments">) => string | undefined {
+  const offered = prepare(
+    { modelId: "", messages: [], toolCatalog },
+    { offerNow: now },
+    resolveLogSink(undefined),
+    false,
+  );
+  // The native transport forwards every name and leaves the refusal to the runtime (ADR-0175 D2), so
+  // what is offered is read here and not from a rejected binding.
+  const nativeNames =
+    toolCatalog.kind === "native" ? offered.tools.map((tool) => tool.name) : undefined;
+  return (call) => {
+    if (nativeNames !== undefined) {
+      return nativeNames.includes(call.name)
+        ? undefined
+        : offeredAliasExamples(ALIAS_CORRECTION_PREFIXES.gateway, nativeNames);
+    }
+    try {
+      offered.bind({ id: call.id, name: call.name, arguments: call.arguments });
+      return undefined;
+    } catch (error) {
+      if (!(error instanceof GatewayToolCatalogError)) throw error;
+      return error.correction();
+    }
+  };
+}
+
 /**
  * Runs before transport; captures the exact advertisement used again after asynchronous provider
  * work. Streaming and buffered calls bind identically -- the streaming adapter accumulates tool

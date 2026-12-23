@@ -215,14 +215,22 @@ while the UI process loads its code and initialises it records that it is
 working, and every record restarts the window. A first start after an
 installation or update can therefore take minutes (code loading under a virus
 scanner) and still succeed; `keiko start` then prints
-`Keiko is still starting.` once. A start that still shows life after fifteen
-minutes without becoming healthy is ended as well. Fifteen minutes is four
+`Keiko is still starting.` once. On Windows a process that has not recorded
+anything yet is waited for up to five minutes, because a busy computer can
+take longer than 20 seconds before the first record.
+
+A UI process that is alive but did not answer in time is never ended
+(`still-starting`): `keiko start` names its process id and the address, leaves
+it running and exits with code `1`. Run `keiko start` again in a few minutes;
+it recognises that process and opens Keiko. If that does not help, run
+`keiko stop` first. This also applies to a start that still shows life after
+fifteen minutes. Fifteen minutes is four
 times the slowest start measured (239 seconds, x64 Node under emulation on
 Windows on ARM); a first start on native x64 hardware has not been measured.
 
 The error is emitted when the child process exited (`process-exited`,
 recorded in the Activity Log as `process.fatal`) or went quiet for a whole
-window (`health-timeout`). The `cli.lifecycle.health` line carries `lifeSigns`,
+window (`health-timeout`, only when `keiko portable launch` owns the start). The `cli.lifecycle.health` line carries `lifeSigns`,
 the number of times a sign of life restarted the window: `0` means the UI
 process never reported, a larger number that it worked and then stopped.
 
@@ -969,7 +977,7 @@ where Authenticated Users have Modify by default, or a profile directory to whic
 accounts were added — makes every file inside it fail this check.
 
 The phase `resolve`, and the phase `inspect` with the level `error`, mean that the check itself gave no
-answer, and then every such file is refused. Mostly Windows PowerShell or `whoami.exe` is missing or
+answer, and then every such file is refused (the record of activated models is still read). Mostly Windows PowerShell or `whoami.exe` is missing or
 blocked by application control; the check may also have needed too long. The phase `inspect` with the
 level `warn` concerns single files that Keiko or Windows could not read or judge. In both cases
 `failureKind` names the cause, for example `EPERM` or `work-timeout`; for `account-unknown`, where `whoami.exe`

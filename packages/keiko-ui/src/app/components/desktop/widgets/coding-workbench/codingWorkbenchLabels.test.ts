@@ -515,29 +515,25 @@ describe("eventDetail untrusted research content", () => {
 });
 
 it.each([
-  ["en", "Recovery required", "Recovery acknowledged"],
-  ["de", "Wiederherstellung erforderlich", "Wiederherstellung bestätigt"],
+  ["en", "Interrupted"],
+  ["de", "Unterbrochen"],
 ] as const)(
-  "gives the status and the run fact one recovery label in %s",
-  (locale, before, after) => {
+  "gives the status and the run fact one label for an interrupted run in %s",
+  (locale, label) => {
     const translate: CodingWorkbenchTranslate = (key, values) =>
       translateCodingWorkbench(locale, key, values);
-    for (const recoveryAcknowledged of [undefined, true] as const) {
-      const state: CodingWorkbenchRuntimeState = {
-        ...createInitialCodingWorkbenchRuntimeState(),
-        run: ready({
-          schemaVersion: "1",
-          state: "recovery-required",
-          runId: "run-1",
-          revision: 2,
-          updatedAt: AT,
-          recoveryAcknowledged,
-        }),
-      };
-      const label = recoveryAcknowledged ? after : before;
-      expect(runStatusAnnouncement(state, translate)).toBe(label);
-      expect(runStateFact(state, translate)).toBe(label);
-    }
+    const state: CodingWorkbenchRuntimeState = {
+      ...createInitialCodingWorkbenchRuntimeState(),
+      run: ready({
+        schemaVersion: "1",
+        state: "recovery-required",
+        runId: "run-1",
+        revision: 2,
+        updatedAt: AT,
+      }),
+    };
+    expect(runStatusAnnouncement(state, translate)).toBe(label);
+    expect(runStateFact(state, translate)).toBe(label);
   },
 );
 
@@ -1311,14 +1307,8 @@ describe("visibleAlert mutation failures (F-09a)", () => {
   });
 
   it.each([
-    ["recovery-unacknowledged", "Acknowledge recovery", "Wiederherstellung bestätigen"],
     ["runtime-slot-held", "cleanup", "Aufräumen"],
-    ["windows-cleanup-pending", "was still pending", "war noch offen"],
-    [
-      "windows-cleanup-unconfirmed",
-      "Check Task Manager or restart Windows",
-      "Prüfe den Task-Manager oder starte Windows neu",
-    ],
+    ["action-finishing", "still finishing in this folder", "läuft in diesem Ordner noch aus"],
     ["run-executing", "still active", "noch aktiv"],
     ["run-starting", "starting", "startet"],
     ["task-held-elsewhere", "in use elsewhere", "anderweitig"],
@@ -1339,14 +1329,6 @@ describe("visibleAlert mutation failures (F-09a)", () => {
           false,
         );
         expect(alert).toContain(text);
-        if (slotHold === "windows-cleanup-pending" || slotHold === "windows-cleanup-unconfirmed")
-          expect(alert).toContain(locale === "en" ? "in Coding History" : "im Coding-Verlauf");
-        if (slotHold === "windows-cleanup-unconfirmed")
-          expect(alert).toContain(
-            locale === "en"
-              ? "Open the interrupted run and choose “Acknowledge recovery”"
-              : "Öffne den unterbrochenen Lauf und wähle „Wiederherstellung bestätigen“",
-          );
         expect(alert).toContain(code);
         expect(alert).toContain("support-1");
         expect(alert).not.toContain("raw");
@@ -1358,7 +1340,6 @@ describe("visibleAlert mutation failures (F-09a)", () => {
   // next step instead of "review the live state and retry".
   it.each([
     ["CODING_RUNTIME_ACTIVE_RUN_CONFLICT", "codingWorkbench.alert.startRefusedActiveRun"],
-    ["CODING_RUNTIME_RECOVERY_REQUIRED", "codingWorkbench.alert.startRefusedRecoveryRequired"],
     ["CODING_RUNTIME_ISSUE_CONTEXT_UNAVAILABLE", "codingWorkbench.alert.startRefusedIssueContext"],
     ["CODING_RUNTIME_TASK_DRIFT", "codingWorkbench.alert.startRefusedDrift"],
     ["CODING_RUNTIME_WORKSPACE_DRIFT", "codingWorkbench.alert.startRefusedDrift"],
@@ -1459,7 +1440,6 @@ describe("visibleAlert mutation failures (F-09a)", () => {
       const generic = real("codingWorkbench.alert.actionFailedCode", { code: "X" });
       const codes = [
         "ACTIVE_RUN_CONFLICT",
-        "RECOVERY_REQUIRED",
         "ISSUE_CONTEXT_UNAVAILABLE",
         "TASK_DRIFT",
         "AUTHORITY_EXPIRED",
@@ -1813,7 +1793,6 @@ describe("startBlockedReason readiness chain", () => {
     ["running", "codingWorkbench.composer.blocked.runActive"],
     ["paused", "codingWorkbench.composer.blocked.runActive"],
     ["awaiting-approval", "codingWorkbench.composer.blocked.runDecision"],
-    ["recovery-required", "codingWorkbench.composer.blocked.runRecovery"],
   ] as const)("names a run that is %s as the blocker", (runState, key) => {
     const run = ready({ ...readyRun.value, state: runState } as CodingWorkbenchRuntimeSnapshot);
     expect(startBlockedReason(readyState({ run }), t, false)).toBe(key);
@@ -1859,7 +1838,6 @@ describe("startBlockedReason readiness chain", () => {
     ["idle", null, "composer.blocked.modelSelection"],
     ["succeeded", null, "composer.blocked.modelSelection"],
     ["running", "model-1", "composer.blocked.runActive"],
-    ["recovery-required", "model-1", "composer.blocked.runRecovery"],
   ] as const)("reads the reason from a hidden run that is %s", (runState, selectedModelId, key) => {
     const hiddenRun = { ...readyRun.value, state: runState } as CodingWorkbenchRuntimeSnapshot;
     const state = readyState({
@@ -1936,8 +1914,12 @@ describe("startBlockedReason readiness chain", () => {
     );
     const startable = states.filter((state) => codingWorkbenchStartBlocker(state) === null);
     expect(states).toHaveLength(3 * 2 * 5 * 5 * 4 * 6);
-    // Only the idle and the failed run of the one combination that is ready throughout.
-    expect(startable.map((state) => state.run.value?.state)).toEqual(["idle", "failed"]);
+    // Only the idle and the ended runs of the one combination that is ready throughout.
+    expect(startable.map((state) => state.run.value?.state)).toEqual([
+      "idle",
+      "recovery-required",
+      "failed",
+    ]);
     const generic = states.filter(
       (state) =>
         codingWorkbenchStartBlocker(state) !== null &&

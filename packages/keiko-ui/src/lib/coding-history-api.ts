@@ -41,9 +41,16 @@ export async function fetchCodingTask(
   );
 }
 
-export async function updateCodingTask(
+export function updateCodingTask(
   id: string,
   patch: { readonly title?: string; readonly status?: "active" | "completed" },
+): Promise<CodingHistoryTask> {
+  return patchCodingTask(id, patch);
+}
+
+async function patchCodingTask(
+  id: string,
+  patch: Readonly<Record<string, string>>,
 ): Promise<CodingHistoryTask> {
   await codingAppSessionPairingSettled();
   const result = await bffFetchJson<{ task: CodingHistoryTask }>(
@@ -52,6 +59,11 @@ export async function updateCodingTask(
   );
   window.dispatchEvent(new CustomEvent(CODING_HISTORY_CHANGED, { detail: result.task }));
   return result.task;
+}
+
+/** Closes the note of one ended run for good; the task and its place in the list stay as they are. */
+export function closeCodingRunNote(taskId: string, runId: string): Promise<CodingHistoryTask> {
+  return patchCodingTask(taskId, { closedRunNote: runId });
 }
 
 const EXPORT_FILE_NAME = /^keiko-coding-task-[A-Za-z0-9._-]{1,48}\.(?:json|md)$/u;

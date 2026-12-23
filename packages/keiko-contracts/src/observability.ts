@@ -20,6 +20,7 @@
 // bypasses the `extra` redaction path entirely: this shape gate is the only thing standing
 // between a provider's rejected-input message and a log line an operator will grep in the clear.
 
+import { containsIssuerToken } from "./issuer-token-shapes.js";
 import { ACTIVITY_LOG_OPERATION_REGISTRY } from "./activity-log-operations.generated.js";
 import { containsAbsolutePath } from "./text-safety.js";
 
@@ -701,7 +702,10 @@ function bodyFreeStringFailure(value: string): ActivityLogEventFailureKind | und
   ) {
     return "invalid-field-vocabulary";
   }
-  return vocabularyFailure(!ACTIVITY_LOG_CREDENTIAL_SHAPES.some((pattern) => pattern.test(value)));
+  return vocabularyFailure(
+    !containsIssuerToken(value) &&
+      !ACTIVITY_LOG_CREDENTIAL_SHAPES.some((pattern) => pattern.test(value)),
+  );
 }
 
 function semanticStringFailure(

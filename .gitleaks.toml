@@ -372,3 +372,12 @@ paths = ['''^packages/keiko-server/src/knowledge-retrieve-view\.test\.ts$''']
 targetRules = ["generic-api-key"]
 regexTarget = "line"
 regexes = ['''^\n?const S[E]CRET = "[A-Za-z0-9]{24}";[ \t]*$''']
+
+[[allowlists]]
+description = "PR #4970: plain lowercase words behind the GitLab token prefix, in this immutable checkpoint. They are the counter-examples of the token-shape tests and one comment, names that must NOT be read as a token, never credentials. Later commits join them at runtime. Only this commit, these four files and words without a digit or a capital are exempt; the pattern names the shape, never a value."
+condition = "AND"
+commits = ["20d44c98398bae6c048073c29e0fad8627f60146"]
+paths = ['''^(packages/keiko-contracts/src/issuer-token-shapes(\.test)?\.ts|scripts/__tests__/check-local-state\.test\.mjs|tests/qa/issuer-token-consumers\.test\.ts)$''']
+targetRules = ["gitlab-pat"]
+regexTarget = "line"
+regexes = ['''gl[p]at-[a-z]+([-_][a-z]+)+["`]''']

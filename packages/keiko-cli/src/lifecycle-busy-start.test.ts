@@ -7,7 +7,7 @@ import type { ChildProcess } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { KEIKO_PRODUCT_VERSION } from "@oscharko-dev/keiko-contracts/runtime/version";
 import type { SecurityLogEvent } from "@oscharko-dev/keiko-security";
 import { runLifecycleCli, type LifecycleCliDeps } from "./lifecycle.js";
@@ -22,6 +22,11 @@ type Answer = "down" | "current" | "old";
 const roots: string[] = [];
 const TRACKED_PID = 44556;
 const LAUNCH_ID = "a".repeat(32);
+
+// A restart loads the server package on first use. Its cold load belongs to no single test.
+beforeAll(async () => {
+  await import("@oscharko-dev/keiko-server");
+}, 120_000);
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -239,10 +244,32 @@ describe("a record whose process id now names another program", () => {
   it("keeps the refusal while the process's command line cannot be read", async () => {
     const setup = fixture(["down"], { verify: (): boolean => false });
     expect(await start(setup)).toBe(1);
-    expect(setup.err.join("")).toContain("ownership is retained");
+    expect(setup.err.join("")).toContain(
+      `a program with process id ${String(TRACKED_PID)} still runs that Keiko started earlier`,
+    );
+    expect(setup.err.join("")).toContain("Otherwise run `keiko stop`");
     expect(setup.killed).not.toHaveBeenCalled();
     expect(setup.spawned).not.toHaveBeenCalled();
     expect(trackedDecision(setup.events)).toMatchObject({ outcome: "identity-mismatch" });
+  });
+
+  // PowerShell is refused, so the command line stays unknown; Keiko's own pipe still proves it.
+  it("on Windows recognizes and reuses a Keiko that holds its launch witness", async () => {
+    const setup = fixture(["down", "down", "current"], { verify: (): boolean => false });
+    const asked: string[] = [];
+    setup.deps = {
+      ...setup.deps,
+      platform: (): NodeJS.Platform => "win32",
+      launchWitnessHeld: (address): Promise<boolean> => {
+        asked.push(address);
+        return Promise.resolve(true);
+      },
+    };
+    expect(await start(setup)).toBe(0);
+    expect(asked).toEqual([String.raw`\\.\pipe\keiko-ui-` + `${String(TRACKED_PID)}-${LAUNCH_ID}`]);
+    expect(setup.killed).not.toHaveBeenCalled();
+    expect(setup.spawned).not.toHaveBeenCalled();
+    expect(trackedDecision(setup.events)).toMatchObject({ outcome: "healthy", launchBound: true });
   });
 
   it("never reads its own launch identity on the command line as another program", async () => {

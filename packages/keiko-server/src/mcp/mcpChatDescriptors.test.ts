@@ -6,6 +6,7 @@ import {
   MCP_EXTERNAL_LIST_TIMEOUT_MS,
 } from "@oscharko-dev/keiko-mcp";
 import { GOVERNED_TOOL_SETTLEMENT_GRACE_MS } from "@oscharko-dev/keiko-contracts/runtime/tools";
+import { redact } from "@oscharko-dev/keiko-security";
 import { mcpChatDeclaration } from "./mcpChatDescriptors.js";
 
 type Server = Parameters<typeof mcpChatDeclaration>[0];
@@ -46,5 +47,23 @@ describe("the time an MCP Chat tool may take", () => {
         MCP_EXTERNAL_LIST_TIMEOUT_MS +
         MCP_EXTERNAL_CALL_MAX_MS,
     );
+  });
+});
+
+// The gateway cleans the tool name of a model's answer, so a name the redactor changes can never be
+// matched with the offered tool again.
+describe("the name an MCP Chat tool is offered under", () => {
+  it.each([
+    ["npm", "getPackageVulnerabilities"],
+    ["npm", "listRecentlyPublishedVersions"],
+    ["github-pat", "getPullRequestComments"],
+    ["github_pat", "searchRepositoriesByName"],
+  ])("survives the redactor for the server %s and its tool %s", (serverName, tool) => {
+    const { name } = mcpChatDeclaration({ name: serverName, tools: {} } as unknown as Server, {
+      name: tool,
+      inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    });
+    expect(name.startsWith(`mcp_${serverName.replace("-", "_")}_`)).toBe(true);
+    expect(redact(name)).toBe(name);
   });
 });

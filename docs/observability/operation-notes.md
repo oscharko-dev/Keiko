@@ -968,6 +968,14 @@ Expected Memory capability states and salience extraction/capture summaries use 
 real model, vault or vector-index failures retain the failure channel. Shutdown start is info even
 with work in flight; faulted cleanup retains its warning and failure evidence.
 
+`cli.lifecycle.health` ends with the outcome `still-starting` when the UI process lives but has not
+answered in time. The process is left running and keeps its pid file. On Windows each UI process
+holds a private pipe for its whole life, so that a later `keiko start` or `keiko stop` can prove
+that a process id is still this Keiko without PowerShell. `process.started` carries
+`launchWitness: unavailable` when the pipe could not be opened. A forced stop records in
+`cli.lifecycle.stop-escalated` how the process was proven: `identitySource` is `launch-witness` or
+`process-query` (#4944).
+
 `cli.lifecycle.provisioned-config` records what `keiko start --provisioned-config` did with an
 administrator's gateway configuration (ADR-0121 D9), under the start's correlation: `adopted` (new
 or changed since the last adoption; it replaces the configuration as a whole), `unchanged`,
@@ -1168,8 +1176,7 @@ review channel (hash-bound to the approval digest), never the Activity Log. Remo
 tasks is refused with `PROJECT_HAS_CODING_TASKS` and deletes nothing unless the person confirmed
 removing those tasks with it (`removeCodingHistory=true`), because a removed project takes its Coding
 tasks with it. Even then it is refused with `ACTIVE_RUN_CONFLICT` while a run of that repository
-is being admitted, or while a live or unacknowledged recovery run belongs to that repository or
-has unresolved ownership. The check covers retired Workbenches and uses Coding History or a
+is being admitted, or while a live run belongs to that repository or has unresolved ownership. The check covers retired Workbenches and uses Coding History or a
 re-proven binding to identify the repository. A run of another repository leaves removal available
 while its admission waits. The final admission check and SQLite removal execute synchronously.
 A settled run still holding the repository's runtime is reaped, and its own undo window closes
@@ -1223,43 +1230,41 @@ manifests without root rows that an upgrade from a schema below 15 left behind. 
 `coding-runtime.run.recovery-pending` is written for each unfinished run found in the global run
 ledger at server startup, under that run's diagnostic correlation. The run reports `recovery-required`
 including when its previous Workbench falls above the current configured limit. Fields are
-`runId`, `revision`, the closed `origin` (`interrupted` when this start moved it there, `carried-over`
-when an earlier start did) and `acknowledged`. An interrupted plain Windows run adds an outcome
+`runId`, `revision` and the closed `origin`: `interrupted` when this start closed the run,
+`carried-over` when a version before 1.8.0 had left it waiting for a confirmation, and `unchecked`
+when the run had ended while Keiko still ran and its Windows process was never proven to be gone.
+The run is closed in every case and holds nothing (#4966). A plain Windows run adds an outcome
 under the same correlation with `windowsCleanupReason`. Only `absent`, `rebooted` and `stopped`
-complete the check. Missing or mismatched identity, ambiguity, an unavailable process list
-and an unconfirmed stop require a warning before acknowledgment. A person may acknowledge while
-the check still runs. The outcome line then follows `coding-runtime.run.recovery-acknowledged`
-with `acknowledged: true`, and the ledger row keeps `unconfirmed`. A shutdown waits at most 5 s for
-a running check and then writes `check-unfinished`. A later outcome is only logged. The next start
-checks the run again unless a person acknowledged it. No PID, creation time, boot time or command
-output is logged. `coding-runtime.workspace-selection.refused` records a
+prove the end. Missing or mismatched identity, ambiguity, an unavailable process list
+and an unconfirmed stop leave a note at that run. `check-unfinished` says that Keiko was stopped
+while the check still ran; the next start checks that run again. No PID, creation time, boot
+time or command output is logged. `coding-runtime.workspace-selection.refused` records a
 refused task-workspace selection under the selection request's correlation id, with the closed
-`blockedBy` (`run-starting`, `run-executing`, `recovery-unacknowledged`, `runtime-slot-held`) and the `runId` holding
+`blockedBy` (`run-starting`, `run-executing`, `runtime-slot-held`) and the `runId` holding
 the slot. A removal refused by a pending admission or a ledger run writes the same line under the
 removal request's correlation id beside `project.removal` with `refused-run-active` (#4667).
 The run id and closed cause are available when the blocking run's Workbench is retired.
+A run in recovery names what ended it as `recoveryCause` on `coding-runtime.run.settled`, beside
+`failureCode: recovery-required`.
 
 `coding-runtime.run.started` records `bindingDigest` and `workspaceDigest` under the run's correlation.
 These are the SHA-256 digests of the selected workspace id and its canonical bound root. The full
 lifecycle can be selected by the run's correlation in `keiko support analyze`.
 A refused Start or Retry with an active run conflict records its closed cause in
-`coding-runtime.operation.refused` as `slotHold`. The client receives the same cause. Recovery
-acknowledgement itself releases the durable slot at the logged revision. A
-`coding-runtime.run.recovery-acknowledged` event with `restored` set to true records the one-time
-release of a legacy confirmation on restart. The operator already confirmed it earlier. A start or retry
-that still releases a legacy open confirmation names it in this operation as
-`releasedRecoveryRunId`. When a continuation also releases a different acknowledged recovery in
-its destination Workbench, the same operation records `releasedSlotRecoveryRunId`. Both releases
-commit with the successor. The task recovery is also the run's `predecessorRunId` (reason
-`acknowledged-recovery`) only when both are one task: same task, workspace and issue binding, and the
-recovery's whole predecessor chain is that task. A start of another task or in another repository
-continues without lineage. The recovery's issue is re-attached only in its own task, and a
+`coding-runtime.operation.refused` as `slotHold`. The client receives the same cause.
+`action-finishing` means that an ended run's own action may still write in the folder. That run's
+`coding-runtime.reap.stage` lines name the open clean-up (`cleanup-pending`) and its end
+(`cleanup-finished`). The folder is held for at most 60 s from the run's end; `folder-hold-expired`
+records that it was given back while an action had still not reported its end. An interrupted run
+is the new run's `predecessorRunId` (reason `interrupted-run`) only when both are one task: same
+task, workspace and issue binding, and the interrupted run's whole predecessor chain is that task. A start of another task or in another repository
+continues without lineage. The interrupted run's issue is re-attached only in its own task, and a
 start naming another issue is neither refused nor bound by it. A start whose first row cannot be
 written is refused as `runtime-failed` with a `coding-runtime.start` diagnostic (`stage=start:reason=snapshot-create`)
 under the run's correlation id. If authority was already minted, the host calls `manager.stop`
 with the outcome `failed`. An unproven stop retains the workspace and continuing-task reservations
 until the owning run can prove cleanup. A continuation's durable History binding commits with the
-successor row and the acknowledged predecessor releases. Linked across two tasks, the CI-repair lineage refused
+successor row. Linked across two tasks, the CI-repair lineage refused
 every model call of the new run (`git.ci-repair.budget` `invalid-binding`, then
 `coding-sidecar.gateway.rejected` `runtime-model-call-denied`) (#4666).
 
@@ -1273,16 +1278,18 @@ refusal uses the same correlation and records its closed issue-intake stage. Can
 read ends the attachment with its existing cancellation evidence, including
 `coding-context.linked-issue-skipped` for the affected reference.
 
-A manual or scheduled continuation checks the same durable predecessor. Before acknowledgement,
-a start can report `active-run-conflict` and record `coding-runtime.start` with
-`stage=start-scope:reason=recovery-acknowledgement-required`. Scheduled work waits with
-`run-active` until that predecessor is acknowledged, including when its old Workbench is closed.
+An interrupted run never refuses a start by a person. Its queued messages, its open approvals and
+its last action are not sent again. A scheduled continuation of that task waits with `run-active`
+until the person's next message has started a run, so nothing goes on by itself. `coding-runtime.history` with
+`noteClosed` and the `runId` records that a person closed the note of that run.
 
 `coding-runtime.reap.stage` records each step by which the runtime manager ends a run's process
 tree under the run's correlation id. It includes the closed `stage` (`control-write-failed`,
 `graceful-timed-out`, `graceful-failed`,
 `forced`, `force-failed`, `recovery-required`, `recovery-mark-failed`), the closed `outcome`
-(`escalated`, `reaped`, `root-only`, `unproven`, `failed`) and `durationMs`. A failing step adds `frames` and
+(`escalated`, `reaped`, `root-only`, `unproven`, `failed`) and `durationMs`. After a proven end,
+`cleanup-pending` says that the run's files could not be removed yet, `cleanup-finished` that they are
+gone, and `cleanup-release` that giving the folder back failed; none of them asks for recovery. A failing step adds `frames` and
 `causeChain`. For `control-write-failed`, duration starts at the most recent control write. The
 helper can still confirm a clean stop through its separate reply pipe and successful exit.
 A run that needs recovery therefore names the step that left its tree unproven
@@ -1303,8 +1310,11 @@ records the platform policies and qualification cases.
 `cancelled` state with its run correlation and the current pending and starting counts. A queued
 record includes the reason `memory-pressure`, `in-flight-starts`, or `observation-unavailable`.
 On macOS a queued or admitted record also names the system's own memory `pressure` when the host
-asked for it: `normal`, `pressured`, or `unknown` when the level could not be read. An admission at
-`normal` can lie below the byte budget (ADR-0187).
+asked for it: `normal`, `pressured`, `critical`, or `unknown` when the level could not be read. An admission at
+`normal` can lie below the byte budget (ADR-0187). An admitted record carries `waitedMs`, and
+`holdEnded: true` when the run went ahead because it had waited the longest hold of one minute, not
+because memory became available. While the pressure is `critical` that longest hold does not end the
+wait.
 The host records a queued reason when it changes. A queued recovery Retry has its successor
 correlation before it has a durable run row. Admission reuses the same reservation through native
 startup. An ordinary Start already has a durable row while queued. A caller cancellation before
@@ -1638,7 +1648,7 @@ the same correlation.
 
 `client.coding-workbench.request-timed-out` records, at warn on the failure budget, a runtime
 request the Coding Workbench gave up on at its own client-side deadline (#4109): the closed `call`
-(`status`, `snapshot`, `start`, `approval`, `stop`, `takeover`, `retry`, `recovery-ack`, `pause`,
+(`status`, `snapshot`, `start`, `approval`, `stop`, `takeover`, `retry`, `pause`,
 `resume`, `follow-up`, `revert`, `inbox`, `research-revoke`, `question-answer`,
 `question-reject`) and `deadlineMs`, under the failed request's correlation id; a mutation that
 Stop preempted is excluded. Readiness, status and snapshot reads have a 10 s client deadline.
@@ -1931,7 +1941,7 @@ Chat picker and is refused until it is activated anew, and a deactivation while 
 still runs is refused (`gateway.readiness.deactivation` records the closed outcome: `deactivated`, `not-activated`, `check-running`,
 `unknown-model`, `bad-request`, or `record-failed`). `record-failed` means the process deactivated the model but the activation record could not be rewritten; the route answers
 500 `RECORD_FAILED`, the record is withdrawn whole so the model cannot come back at a restart, and a repeated Deactivate retries it. The discard reasons of `gateway.activation.persistence` are `first-start`, `unreadable`,
-`format-changed` (a record of an older file format, never migrated), `foreign-installation`, `configuration-changed`, `credential-changed`, `deactivated`, `invalidated` and `capacity`. The record holds at most 512 activations, exactly what a restart reads back; any activation beyond that is not stored and is counted under `capacity` at the write, and entries past that bound in a record found at start are counted under `capacity` too, once, when the record is rewritten without them. `unreadable` also counts entries inside an otherwise accepted record that failed to parse; they are dropped by the rewrite, and a failed rewrite of such a record never withdraws its valid entries. An update keeps the record and only restamps its product version (owner decision 2026-12-18); a failed restamp is reported on `gateway.activation.persist` and keeps the record. The `unreadable`, `format-changed` and `foreign-installation` lines carry the number of entries the discarded record held (0 only when the file could not be parsed at all). Only activated models are offered by the Chat picker and elected as an automatic
+`format-changed` (a record of an older file format, never migrated), `foreign-installation`, `configuration-changed`, `credential-changed`, `deactivated`, `invalidated` and `capacity`. The record holds at most 512 activations, exactly what a restart reads back; any activation beyond that is not stored and is counted under `capacity` at the write, and entries past that bound in a record found at start are counted under `capacity` too, once, when the record is rewritten without them. `unreadable` also counts entries inside an otherwise accepted record that failed to parse; they are dropped by the rewrite, and a failed rewrite of such a record never withdraws its valid entries. An update keeps the record and only restamps its product version (owner decision 2026-12-18); a failed restamp is reported on `gateway.activation.persist` and keeps the record. The `unreadable`, `format-changed` and `foreign-installation` lines carry the number of entries the discarded record held (0 only when the file could not be parsed at all). `ownerCheck` appears on the `restored` and `discarded` lines of a start only when the record was read although the owner check of Windows had no answer: `not-run` (the check did not start, was too slow or broke off; `security.windows-owner-private.refused` names why) or `inconclusive` (it answered but could not inspect this file). Only activated models are offered by the Chat picker and elected as an automatic
 default (Chat create and the Workbench prefer activated models over a better-ranked inactive one);
 a pick or a Send in Chat and a pick or Start in the Coding Workbench never start a basic-chat check.
 The Workbench proves tool calling and context only for an activated model. Startup still probes the
@@ -2324,7 +2334,11 @@ carries `textualToolCallRecovery` (`retried-native`, `retry-exhausted`, `retry-s
 never the markup. The correction the model receives is one fixed
 sentence, and the failed answer's reasoning is never recorded. For default and shared-history profiles, runtime reasoning fields are
 never forwarded directly: the coding sidecar drops echoed reasoning fields and reasoning-only assistant
-messages, and `coding-sidecar.gateway.request-validated` counts the dropped messages. By default
+messages, and `coding-sidecar.gateway.request-validated` counts the dropped messages. The same line
+carries `correctedToolCallCount`, the refused tool calls of the history that were told what was wrong,
+and `mistakenToolRoundCount`, the rounds in a row that brought nothing but mistakes; at 20 the turn
+ends as `invalid-tool-call`. `gateway.tool-catalog.handed-back` is written when the gateway gives a
+mistaken call to the coding runtime instead of ending the turn. By default
 prior reasoning is omitted. A qualified provider can explicitly select `reasoningHistory`:
 `required-with-tools` restores all previous assistant reasoning when tools are advertised;
 `current-turn` restores only assistants after the latest user message. The gateway restores only

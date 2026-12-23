@@ -204,7 +204,7 @@ const branchOwners = [
   "the only run",
   "a live peer",
   "a pending peer",
-  "an acknowledged peer",
+  "an interrupted peer",
   "a refused adoption",
 ] as const;
 
@@ -215,11 +215,10 @@ function recordBranchPeers(
   ledger: CodingRuntimeRunStore,
   owner: CodingRuntimeSnapshot,
 ): void {
-  if (ownerState !== "a live peer" && ownerState !== "an acknowledged peer") return;
-  ledger.create({ ...owner, runId: "run-peer" }, undefined, 1);
-  if (ownerState === "an acknowledged peer") {
-    ledger.forWorkbench(1).markNonterminalRecoveryRequired(owner.updatedAt);
-    ledger.acknowledgeRecovery("run-peer", owner.updatedAt);
+  if (ownerState !== "a live peer" && ownerState !== "an interrupted peer") return;
+  ledger.create({ ...owner, runId: "run-peer" }, 1);
+  if (ownerState === "an interrupted peer") {
+    ledger.forWorkbench(1).closeInterruptedRuns(owner.updatedAt);
   }
 }
 

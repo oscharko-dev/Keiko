@@ -175,33 +175,26 @@ interface WorkspaceHoldNoticeProps {
   readonly hold: RestoredWorkspaceRunHold | undefined;
   readonly refresh: () => Promise<boolean>;
   readonly refreshing: boolean;
-  readonly recoveryVisible: boolean;
-  readonly openHistory: () => void;
 }
 
 export function WorkspaceHoldNotice({
   hold,
   refresh,
   refreshing,
-  recoveryVisible,
-  openHistory,
 }: WorkspaceHoldNoticeProps): ReactNode {
   const t = useCodingWorkbenchTranslate();
   if (hold === undefined) return null;
-  const recovery = hold === "recovery-unacknowledged";
   return (
     <div className={styles.cmpStreamNotice}>
       <output>{t(workspaceHoldNoticeKey(hold))}</output>
-      {recovery && recoveryVisible ? null : (
-        <button
-          type="button"
-          className={styles.button}
-          disabled={!recovery && refreshing}
-          onClick={recovery ? openHistory : (): void => void refresh()}
-        >
-          {t(recovery ? "codingWorkbench.history.title" : "codingWorkbench.repository.holdRecheck")}
-        </button>
-      )}
+      <button
+        type="button"
+        className={styles.button}
+        disabled={refreshing}
+        onClick={() => void refresh()}
+      >
+        {t("codingWorkbench.repository.holdRecheck")}
+      </button>
     </div>
   );
 }

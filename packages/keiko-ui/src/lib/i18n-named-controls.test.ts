@@ -76,11 +76,6 @@ const ROWS: readonly Row[] = [
     names: [CODING_HISTORY_WINDOW],
   },
   {
-    source: "workbench",
-    key: "codingWorkbench.hold.windows-cleanup-unconfirmed",
-    names: [CODING_HISTORY_WINDOW],
-  },
-  {
     source: "errors",
     key: "chat.error.jiraAuthentication.remediation",
     names: [LOCAL_KNOWLEDGE_WINDOW],

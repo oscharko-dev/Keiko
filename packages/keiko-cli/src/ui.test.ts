@@ -16,6 +16,7 @@ import {
   armProcessExitFallback,
   createLiveCspSource,
   createPortableHandoffShutdownTrigger,
+  endLingeringUiProcess,
   parseUiArgs,
   ProcessExitLatch,
   runUiCli,
@@ -2159,6 +2160,22 @@ describe("runUiCli — node:sqlite re-exec guard (ADR-0013 D2)", () => {
     } finally {
       closeHandlerDeps(handlerDeps);
       await rm(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("endLingeringUiProcess", () => {
+  it("ends the process a second later if something else still keeps it alive", () => {
+    vi.useFakeTimers();
+    try {
+      const end = vi.fn();
+      endLingeringUiProcess(end);
+      vi.advanceTimersByTime(999);
+      expect(end).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(1);
+      expect(end).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
     }
   });
 });

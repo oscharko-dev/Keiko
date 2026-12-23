@@ -235,6 +235,11 @@
     "reason": "An absent, unreadable or invalid own manifest declares no Node.js range; the verdict becomes the closed unknown value that process.started records as nodeSupport. Start is never refused on it."
   },
   {
+    "path": "packages/keiko-cli/src/state-paths.ts",
+    "owner": "readOpenPrograms",
+    "reason": "#4966: the note exists only after a stop that left a program open. An absent or unreadable note is the closed undefined, and keiko stop then leaves out one sentence of advice; the runtime recorded the unproven end of the run on its coding-runtime.reap.stage line before the server wrote the note."
+  },
+  {
     "path": "packages/keiko-cli/src/ui.ts",
     "owner": "prepareUiProcessScope",
     "reason": "Native identity refusal precedes all durable writers. Fixed content-free CLI stderr reports the refusal and startup returns before constructing state; actual absent-port and SQLite controls verify this boundary."
@@ -303,6 +308,11 @@
     "path": "packages/keiko-model-gateway/src/http.ts",
     "owner": "logEndpointClass",
     "reason": "The logging reducer drops an invalid endpoint instead of retaining raw URL content."
+  },
+  {
+    "path": "packages/keiko-model-gateway/src/normalize.ts",
+    "owner": "parsesAsJson",
+    "reason": "A pure syntax question about the argument text of one tool call; the gateway.tool-catalog.handed-back line counts the mistaken call, and no parser diagnostic or argument text is kept."
   },
   {
     "path": "packages/keiko-sandbox/src/darwin-git.ts",
@@ -508,6 +518,11 @@
     "path": "packages/keiko-server/src/coding-runtime/secureWorkspaceTextReadAbsence.ts",
     "owner": "probeComponent",
     "reason": "A failed no-follow metadata probe is returned as the closed failed component and reported as the probe-failed verdict, which the secure read hands to the governed read's coding-runtime.workspace-read line as `absence`: only ENOENT below real directories is read as absent, the helper's own denial stays the answer for every other failure, and the log says which kind of probe failure left it standing without the path or the error text."
+  },
+  {
+    "path": "packages/keiko-server/src/coding-sidecar-model-mistakes.ts",
+    "owner": "parsedResult",
+    "reason": "A tool result that is not JSON is ordinary tool output and no refusal; it goes to the model unchanged, and neither the parser diagnostic nor the text is kept."
   },
   {
     "path": "packages/keiko-server/src/connected-document-reader.ts",

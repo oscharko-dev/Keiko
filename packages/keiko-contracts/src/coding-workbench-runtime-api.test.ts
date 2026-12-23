@@ -39,7 +39,6 @@ import {
   parseCodingWorkbenchRuntimeFollowUpRequest,
   parseCodingWorkbenchRuntimeInboxRequest,
   parseCodingWorkbenchRuntimeReadinessRequest,
-  parseCodingWorkbenchRuntimeRecoveryAcknowledgementRequest,
   parseCodingWorkbenchRuntimeResumeRequest,
   parseCodingWorkbenchRuntimeResearchRevokeRequest,
   parseCodingWorkbenchRuntimeRetryRequest,
@@ -517,41 +516,6 @@ describe("Coding Workbench runtime API contracts", () => {
         requestedMode: "unbounded",
       }),
     ).toMatchObject({ ok: false });
-  });
-
-  it("accepts only a literal recovery acknowledgement", () => {
-    const acknowledgement = {
-      requestId: "request-4",
-      acknowledged: true,
-    };
-    expect(parseCodingWorkbenchRuntimeRecoveryAcknowledgementRequest(acknowledgement)).toEqual({
-      ok: true,
-      value: acknowledgement,
-    });
-    expect(
-      parseCodingWorkbenchRuntimeRecoveryAcknowledgementRequest({
-        ...acknowledgement,
-        acknowledged: false,
-      }),
-    ).toMatchObject({ ok: false });
-    expect(
-      parseCodingWorkbenchRuntimeRecoveryAcknowledgementRequest({
-        ...acknowledgement,
-        processId: 123,
-      }),
-    ).toMatchObject({ ok: false });
-  });
-
-  it("accepts a recovery acknowledgement bound to an exact observed revision", () => {
-    const body = { requestId: "request-4", acknowledged: true };
-    expect(
-      parseCodingWorkbenchRuntimeRecoveryAcknowledgementRequest({ ...body, expectedRevision: 7 }),
-    ).toEqual({ ok: true, value: { ...body, expectedRevision: 7 } });
-    for (const expectedRevision of [-1, 0.5, "7", null]) {
-      expect(
-        parseCodingWorkbenchRuntimeRecoveryAcknowledgementRequest({ ...body, expectedRevision }),
-      ).toMatchObject({ ok: false });
-    }
   });
 
   it("accepts only a content-free requested mode for runtime readiness", () => {
@@ -1156,6 +1120,27 @@ describe("Coding Workbench runtime API contracts", () => {
     ).toMatchObject({ ok: false });
   });
 
+  it("admits a recovery cause only on a run that requires recovery (#4944)", () => {
+    const recovery = {
+      schemaVersion: "1",
+      state: "recovery-required",
+      revision: 5,
+      updatedAt: AT,
+      runId: "run-1",
+      failureCode: "recovery-required",
+      recoveryCause: "model-turn-failed",
+    };
+    expect(validateCodingWorkbenchRuntimeSnapshot(recovery)).toEqual({ ok: true, value: recovery });
+    for (const change of [
+      { recoveryCause: "recovery-required" },
+      { recoveryCause: "free text" },
+      { state: "failed", failureCode: "model-turn-failed" },
+    ])
+      expect(validateCodingWorkbenchRuntimeSnapshot({ ...recovery, ...change })).toMatchObject({
+        ok: false,
+      });
+  });
+
   // U-38: the detail refines the check-failed gap alone.
   it("admits the verification gap detail only beside the check-failed gap", () => {
     const failed = {
@@ -1248,51 +1233,33 @@ describe("Coding Workbench runtime API contracts", () => {
     ).toMatchObject({ ok: false });
   });
 
-  it("projects recovery acknowledgement only as durable recovery-required server truth", () => {
-    const recovery = {
-      schemaVersion: "1",
-      state: "recovery-required",
-      revision: 4,
-      updatedAt: AT,
-      runId: "run-1",
-      failureCode: "recovery-required",
-      recoveryAcknowledged: true,
-    };
-    expect(validateCodingWorkbenchRuntimeSnapshot(recovery)).toEqual({
-      ok: true,
-      value: recovery,
-    });
-    expect(
-      validateCodingWorkbenchRuntimeSnapshot({ ...recovery, recoveryAcknowledged: false }),
-    ).toMatchObject({ ok: false });
-    expect(validateCodingWorkbenchRuntimeSnapshot({ ...recovery, state: "running" })).toMatchObject(
-      { ok: false },
-    );
-  });
-
-  it.each(["pending", "unconfirmed"])(
-    "binds Windows cleanup %s only to unconfirmed recovery",
-    (windowsCleanup) => {
+  it.each(["recovery-required", "succeeded", "failed", "cancelled", "taken-over"] as const)(
+    "accepts an unproven process end as a note on an ended run (%s)",
+    (state) => {
       const row = {
         schemaVersion: "1",
-        state: "recovery-required",
+        state,
         revision: 4,
         updatedAt: AT,
         runId: "run-1",
-        failureCode: "recovery-required",
-        processGuardUnavailable: true,
-        windowsProcessTracking: true,
-        windowsCleanup,
+        ...(state === "recovery-required" ? { failureCode: "recovery-required" } : {}),
+        ...(state === "failed" ? { failureCode: "runtime-failed" } : {}),
+        processEnd: "unconfirmed",
       };
       expect(validateCodingWorkbenchRuntimeSnapshot(row)).toEqual({ ok: true, value: row });
+      const closed = { ...row, noteClosed: true };
+      expect(validateCodingWorkbenchRuntimeSnapshot(closed)).toEqual({ ok: true, value: closed });
+      for (const noteClosed of [false, "true", 1, null])
+        expect(validateCodingWorkbenchRuntimeSnapshot({ ...row, noteClosed }).ok).toBe(false);
       for (const change of [
         { state: "running" },
-        { windowsProcessTracking: undefined },
-        { windowsCleanup: "done" },
-        { recoveryAcknowledged: true },
-        { pid: 23 },
-        { createdAt: "135000" },
+        { processEnd: "done" },
+        { processEnd: "pending" },
       ])
+        expect(
+          validateCodingWorkbenchRuntimeSnapshot({ ...row, failureCode: undefined, ...change }).ok,
+        ).toBe(false);
+      for (const change of [{ pid: 23 }, { createdAt: "135000" }, { recoveryAcknowledged: true }])
         expect(validateCodingWorkbenchRuntimeSnapshot({ ...row, ...change }).ok).toBe(false);
     },
   );

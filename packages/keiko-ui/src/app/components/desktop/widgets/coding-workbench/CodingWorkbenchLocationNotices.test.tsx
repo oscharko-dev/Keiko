@@ -120,7 +120,7 @@ describe("a checkout failure the server named", () => {
     ["unbound", "Reconnect this repository in Git, then choose Retry."],
     [
       "run-active",
-      "A Coding run is still active or waits for you to acknowledge its recovery, in this or in another repository. Open that run in the Coding Workbench and choose “Acknowledge recovery” or “Stop run”, then choose Retry.",
+      "A Coding run is still active, in this or in another repository. Open that run in the Coding Workbench and choose “Stop run”, then choose Retry.",
     ],
   ] as const)("says the %s cause with Retry and without the branch guess", (reason, text) => {
     render(<Notices locationState={state({ error: true, reason })} />);

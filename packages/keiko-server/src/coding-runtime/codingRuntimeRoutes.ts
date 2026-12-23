@@ -108,7 +108,6 @@ const RUNTIME_MUTATION_OPERATIONS = [
   "stop",
   "takeover",
   "retry",
-  "recovery-ack",
   "pause",
   "resume",
   "research-revoke",
@@ -572,7 +571,7 @@ interface MutationConcealment {
  * as routing facts that never grant a route; D2 makes the launcher-attested app session the
  * authority. Enforcement was scoped to the content-bearing question and research reads (W1.5,
  * #2478), which left the authority-GRANTING lifecycle mutations — start, approve, stop, takeover,
- * retry, recovery-ack, pause, resume, follow-up, research revoke, answer, reject — reachable by any
+ * retry, pause, resume, follow-up, research revoke, answer, reject — reachable by any
  * same-user local process that replayed those routing facts. Every one of them funnels through this
  * helper, so the boundary lives here once: a route that cannot mutate without `mutation()` cannot
  * forget the guard, and a future lifecycle route inherits it by construction.
@@ -1061,11 +1060,6 @@ export function handleCodingRuntimeRetry(
     abandoned,
   );
 }
-export const handleCodingRuntimeRecoveryAcknowledgement = runMutationRoute(
-  "recovery-ack",
-  (runtime, runId, body) => runtime.acknowledgeRecovery(runId, body),
-);
-
 export const handleCodingRuntimePause = runMutationRoute(
   "pause",
   (runtime, runId, body, _correlationId, authority, abandoned) =>
@@ -1664,11 +1658,6 @@ export const CODING_RUNTIME_ROUTE_GROUP: readonly HumanRouteTableEntry[] = [
     method: "POST",
     pattern: "/api/coding-workbench/runtime/runs/:runId/retry",
     handler: handleCodingRuntimeRetry,
-  },
-  {
-    method: "POST",
-    pattern: "/api/coding-workbench/runtime/runs/:runId/recovery-ack",
-    handler: handleCodingRuntimeRecoveryAcknowledgement,
   },
   {
     method: "POST",

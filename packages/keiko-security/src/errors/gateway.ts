@@ -274,6 +274,27 @@ export class ProviderEmptyAnswerError extends ProviderError {
   }
 }
 
+// A provider answer the gateway cannot read, although the provider answered (HTTP 200): neither a
+// transport cut nor an outage, so it never counts toward the circuit breaker and never opens the
+// outage window. `json-invalid` is one complete SSE data line that is not JSON: a fault of that one
+// answer, so it is retried with the provider's attempt count, like any other answer nothing could be
+// done with. `size-exceeded` is an answer over the body size limit: the identical request produces
+// the identical oversized answer, so it is final. `reason` is the closed class, never provider text.
+export class ProviderResponseInvalidError extends ProviderError {
+  override readonly retryable: boolean;
+  readonly reason: "json-invalid" | "size-exceeded";
+
+  constructor(
+    modelId: string,
+    reason: "json-invalid" | "size-exceeded",
+    secrets: readonly string[] = [],
+  ) {
+    super(`provider response for '${modelId}' was unusable (${reason})`, 200, secrets);
+    this.reason = reason;
+    this.retryable = reason === "json-invalid";
+  }
+}
+
 export class ConfigInvalidError extends GatewayError {
   readonly code = ERROR_CODES.CONFIG_INVALID;
   readonly retryable = false;
