@@ -77,7 +77,7 @@ committed: an entry holds only the address, SHA-256, size in bytes, licence or t
 the properties the document stands for, how the property was checked, and the expected outcome
 with its reason. The loader refuses a list that breaks a rule: schema, unique ids, digests and
 addresses, HTTPS only, sizes within 256 MiB per file and 2 GiB in total, every required property
-covered, entry count within range.
+covered or declared uncovered with its reason, entry count within range.
 
 Required properties (issue #4836): `multilingual-cyrillic`, `mixed-scripts`, `repeated-headings`,
 `rotated-pages`, `identity-h-without-tounicode`, `image-only-pages`, `acroform`, `xfa`,
@@ -87,10 +87,13 @@ Required properties (issue #4836): `multilingual-cyrillic`, `mixed-scripts`, `re
 `right-to-left-script`, `cjk-script` and `indic-script` (text in Arabic or Hebrew, Chinese,
 Japanese or Korean, and Devanagari scripts).
 
-Every property has at least one entry and most have several. `identity-h-without-tounicode` has
-one: no second source with clear terms of its own was found among qpdf's 739 test files, the 2020
-Census language guides in 26 scripts (all carry ToUnicode maps) and the pdf.js project's own
-synthetic Talos files.
+Every property but one has at least one entry and most have several. `identity-h-without-tounicode`
+has none and stands in the list's `uncoveredProperties` with its reason, which every result's
+property table repeats: no source with clear terms of its own was found. qpdf's 739 test files, the
+2020 Census language guides in 26 scripts, every other PDF of this list and a sampled Internet
+Archive scan all carry ToUnicode maps, and the pdf.js Talos file that lacks one records no origin, so
+its terms are not clear. A declared property that an entry does cover is refused, so the gap closes
+in the list as soon as a source is found.
 
 Sources are addresses that do not change: files in public repositories at a full commit SHA,
 year-pinned public-domain government documents and archive items. A changed checksum is a clear
@@ -113,9 +116,9 @@ the entry says `undecided`; it is reported and never counted as green.
 | `undecided`           | The right outcome is open; reported, not counted as green.                                                                                                          |
 
 Observed outcomes may also be `empty` (processed without any chunk), `not-embedded` (chunks but no
-vector and no failure), `missing` (no outcome for the
-document at all), `hang`, `crash`, `memory-limit`, `not-available` and `checksum-mismatch`; each of
-these is a finding unless it is what the entry expects. A document's cause is the
+vector and no failure), `missing` (no outcome for the document at all), `hang`, `crash`,
+`memory-limit`, and, for a file the run cannot use, `not-available`, `checksum-mismatch` or another
+download reason. No entry can expect any of these, so each is always a finding. A document's cause is the
 `IndexingJobError.code` the product reports for it; the message is kept only as a SHA-256. The
 product's parser diagnostics (for example `ENCRYPTED_PDF`) are not on the public event stream, so
 the lab does not read them, and it does not judge warnings.
@@ -132,9 +135,9 @@ the lab does not read them, and it does not judge warnings.
    started (reading the job row, the pod summary, closing or reopening the store), named by step and
    error name. A job failure that no event names for the document is a finding too.
 3. **Every job ends as its documents say**: the status a job must end with follows from the fixed
-   expectations of its documents and the product's own rule (all documents failing, or more
-   embedding-stage failures than documents indexed or skipped, ends `failed`; discovery failures
-   stay out of that count). A job whose documents are expected to index but which ends `failed` is
+   expectations of its documents and the product's own rule (all documents failing, or more failed
+   documents than documents indexed or skipped, ends `failed`; the product leaves only walk-level
+   scope errors out of that count, and no entry expects one). A job whose documents are expected to index but which ends `failed` is
    a finding, and so is a job cause outside the closed sets or `INDEXING_INTERRUPTED`. Undecided
    entries that could tip the rule leave the status open.
 4. **Cancel and resume**: the all-documents job is cancelled through its `AbortSignal` once half of
@@ -142,7 +145,8 @@ the lab does not read them, and it does not judge warnings.
    names an unchanged or already-embedded document only by id, so the resumed run learns the names
    from the cancelled one; an event no name fits is a finding. The lab checks
    that the cancel really landed in the middle (at least one document settled, not all of them);
-   otherwise the run's result does not count (exit code 2). The resumed state (job status, every
+   otherwise the run's result does not count (exit code 2). A cancel the lab sent that the job did
+   not end on is the product's finding (`cancel-not-honoured`), not a lab failure. The resumed state (job status, every
    document's outcome and cause, document, chunk and vector counts) must equal the uninterrupted
    all-documents job.
 5. **Memory**: peak resident memory per job stays below **2 GiB**. The job process is preloaded
@@ -180,7 +184,10 @@ before the failure, marked as not counted.
 
 Any other error inside `run` or `download` (a full disk, a file held by another program) is a lab
 failure too: exit code 2, named only by the error's name, never a crash that would read as exit
-code 1.
+code 1. A download names an entry `not-available` only when the address or its stream fails; an
+error of the local cache stops the download as a lab failure.
+
+The last line of `run` names the undecided entries, so a `PASS` never hides them.
 
 `compare` compares two `result.json` files on every field except durations, peak memory, the run id
 and where exactly the cancel landed. A result that does not count (exit code 2) cannot confirm
