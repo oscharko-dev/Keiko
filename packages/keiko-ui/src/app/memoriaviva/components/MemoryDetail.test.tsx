@@ -153,6 +153,8 @@ afterEach(() => {
 it("reports opening the source words without the memory, evidence or source chat", async () => {
   const recorder = vi.fn<ClientDiagnosticWriter>();
   setClientDiagnosticWriter(recorder);
+  // A standing clock: the reported duration must not depend on how busy the machine is.
+  const clock = vi.spyOn(performance, "now").mockReturnValue(1_000);
   try {
     const base = makeRecord();
     const record = {
@@ -189,6 +191,7 @@ it("reports opening the source words without the memory, evidence or source chat
     await user.click(control);
     expect(recorder).toHaveBeenCalledTimes(2);
   } finally {
+    clock.mockRestore();
     resetClientDiagnosticWriter();
   }
 });
