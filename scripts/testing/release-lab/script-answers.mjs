@@ -28,6 +28,9 @@ const FALLBACK = ` || node node_modules/${TOOL}/cli.cjs`;
 const PROBE_OP = "editor.verification.windows-script-probe";
 const CARD_OP = "coding-runtime.tool-result-rendered";
 const REFUSAL = /\bdid not run a script file \(\.cmd\)/u;
+/** What the window says at the end while a check could not start, whatever ran after it. */
+const UNCHECKED = /\bNot checked: Tests\b|\bDone, not fully verified\b/u;
+const SECOND = "lint";
 const WAY = { worktree: true, mode: FULL_ACCESS, inWindow: true };
 
 /** A project whose test script is a tool of its own, started by the launcher npm itself writes. */
@@ -43,7 +46,8 @@ export function addToolProject(root, body, after = "") {
   const writer = join(dirname(npm), "..", "node_modules", "cmd-shim");
   const write = "require(process.argv[1])(process.argv[2], process.argv[3])";
   execFileSync(process.execPath, ["-e", write, writer, program, launcher], { stdio: "pipe" });
-  setTestScript(root, `${TOOL}${after}`);
+  // The tests stay as a second check, which needs no script file.
+  setTestScript(root, `${TOOL}${after}`, SECOND);
   // A task works in a worktree of its own, which only holds what is committed.
   commit(root, ["--force", "package.json", "node_modules"], "Test with a tool of the project");
 }
@@ -52,6 +56,7 @@ export function addToolProject(root, body, after = "") {
  * The checks and what each has to say. In the sandbox the rules refuse every launcher; outside it
  * they accept the one of the installed npm, but none the account could have written. A check behind
  * `||` runs although the launcher before it was refused: it fails itself, so nobody asks Windows.
+ * After a refused test one task runs a second check that passes: the end still has to name the gap.
  */
 export function scriptChecks({ rules, guarded }) {
   const passing = (root) => addToolProject(root, 'console.log("KEIKO_TOOL_OK");');
@@ -61,7 +66,9 @@ export function scriptChecks({ rules, guarded }) {
       addProject: addNestedNpmProject,
       expected: rules && guarded ? "refused" : "passed",
     },
-    { name: "tool-passes", addProject: passing, expected: rules ? "refused" : "passed" },
+    rules
+      ? { name: "tool-passes", addProject: passing, expected: "refused", second: SECOND }
+      : { name: "tool-passes", addProject: passing, expected: "passed" },
   ];
   const failing = (root) => addToolProject(root, "process.exit(1);", rules ? FALLBACK : "");
   const last = rules
@@ -83,12 +90,13 @@ export function saidAbout(result, lines) {
   };
 }
 
-const only = (values, value) => values.length === 1 && values[0] === value;
+const only = (values, ...expected) =>
+  values.length === expected.length && expected.every((value, index) => values[index] === value);
 
-function refusalDefect(result, { status, notice, probes, cards }) {
+function refusalDefect(result, { status, notice, probes, cards }, later) {
   if (status === "completed") return "script-was-not-refused";
   if (!notice) return singleCheckDefect(result);
-  return only(probes, "refused") && only(cards, "scripts-refused")
+  return only(probes, "refused") && only(cards, "scripts-refused", ...later)
     ? undefined
     : "refusal-not-told-everywhere";
 }
@@ -110,10 +118,10 @@ const calledRefused = ({ notice, probes, cards }) =>
   notice || probes.includes("refused") || cards.includes("scripts-refused");
 
 /** The first way in which a check did not say what it had to, or undefined. */
-export function answerDefect(expected, result, lines, { published = false } = {}) {
+export function answerDefect(expected, result, lines, { published = false, later = [] } = {}) {
   if (result === undefined) return "not-measured";
   const said = saidAbout(result, lines);
-  if (expected === "refused") return refusalDefect(result, said);
+  if (expected === "refused") return refusalDefect(result, said, later);
   // The worst answer of all: a person would look for a rule while the project is broken.
   if (calledRefused(said))
     return expected === "passed" ? "called-refused" : "failure-called-refused";
@@ -121,8 +129,15 @@ export function answerDefect(expected, result, lines, { published = false } = {}
   return failureDefect(said, { published, asked: expected === "failed" });
 }
 
-/** One task that only runs the tests of a new project. */
-export function runTestsOnce(context, session, name, addProject) {
+/** Whether a second check that passed made the end of the run forget the one that never started. */
+export function endDefect(second, shownText = "") {
+  const defect = singleCheckDefect(second);
+  if (defect !== undefined) return `second-check-${defect}`;
+  return UNCHECKED.test(shownText) ? undefined : "gap-not-named-at-the-end";
+}
+
+/** One task that only runs the tests of a new project, and then a second check if there is one. */
+export function runTestsOnce(context, session, { name, addProject, second }) {
   return Promise.resolve()
     .then(() =>
       runWay(
@@ -133,11 +148,18 @@ export function runTestsOnce(context, session, name, addProject) {
           repository: createProject(context, name, addProject),
           text: "Run the tests.",
           budgetMs: CHECK_MS,
-          plan: () => singleCheckPlan(name),
+          plan: () => singleCheckPlan(name, second),
         },
       ),
     )
     .catch((error) => ({ told: withoutPaths(`${error.name} ${error.message.split("\n")[0]}`) }));
+}
+
+function checkDefect({ expected, second }, { planned, shownText }, lines, published) {
+  const facts = { published, later: second === undefined ? [] : ["passed"] };
+  const defect = answerDefect(expected, planned?.answer, lines, facts);
+  if (defect !== undefined || second === undefined) return defect;
+  return endDefect(planned.second, shownText);
 }
 
 /** Whether this case runs under rules for script files; its worker has proven what they refuse. */
@@ -149,15 +171,17 @@ export async function judgeScriptAnswers(context, session, guardDefect, runOnce 
   const rules = hasScriptRules();
   const defects = [];
   for (const check of scriptChecks({ rules, guarded: guardDefect !== undefined })) {
-    const { name, addProject, expected } = check;
+    const { name, expected } = check;
     const before = activityLogLines(context.stateDir).length;
-    const { planned, told } = await runOnce(context, session, name, addProject);
+    const ran = await runOnce(context, session, check);
     const own = activityLogLines(context.stateDir).slice(before);
-    const answer = planned?.answer;
+    const answer = ran.planned?.answer;
     if (answer !== undefined)
       process.stdout.write(`${name}: ${JSON.stringify(saidAbout(answer, own))}\n`);
-    const defect = answerDefect(expected, answer, own, { published }) ?? guardDefect?.(own);
-    process.stdout.write(`${name}: ${told}, has to be ${expected}, ${defect ?? "as expected"}\n`);
+    const defect = checkDefect(check, ran, own, published) ?? guardDefect?.(own);
+    process.stdout.write(
+      `${name}: ${ran.told}, has to be ${expected}, ${defect ?? "as expected"}\n`,
+    );
     if (defect !== undefined) defects.push(`${name}-${defect}`);
   }
   return defects;

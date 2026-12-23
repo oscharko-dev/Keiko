@@ -176,10 +176,11 @@ export const readCall = (relativePath) => ({
   arguments: { relativePath, startLine: 1, maxLines: 200 },
 });
 const read = () => readCall(SOURCE);
-export const runTests = () => ({
+export const runCheck = (verifierId) => ({
   name: "keiko_verification",
-  arguments: { verifierId: "test", targetPath: "", packageDir: "" },
+  arguments: { verifierId, targetPath: "", packageDir: "" },
 });
+export const runTests = () => runCheck("test");
 // A refused edit says nothing about tests, so the project is still tested once. Before its first
 // edit it has no test yet: a usable answer then means only that the runner started.
 const CHECKS_ALONE = Object.freeze({ proves: "checks-alone", call: runTests });
@@ -565,17 +566,17 @@ export function singleCheckDefect(result, mayLackJava = false) {
 }
 
 /** Asks for the project's tests once and keeps what the product told its model about them. */
-export function singleCheckPlan(label) {
-  const plan = { answer: undefined, mayAsk: () => false, next: undefined };
-  let asked = false;
+export function singleCheckPlan(label, second) {
+  const plan = { answer: undefined, second: undefined, mayAsk: () => false, next: undefined };
+  const checks = ["test", ...(second === undefined ? [] : [second])];
+  const answers = ["answer", "second"];
+  let asked = 0;
   plan.next = (result) => {
-    if (!asked) {
-      asked = true;
-      return toolCall(runTests());
+    if (asked > 0) {
+      plan[answers[asked - 1]] = result ?? {};
+      reportAnswer(result, label);
     }
-    plan.answer = result ?? {};
-    reportAnswer(result, label);
-    return undefined;
+    return asked < checks.length ? toolCall(runCheck(checks[asked++])) : undefined;
   };
   return plan;
 }

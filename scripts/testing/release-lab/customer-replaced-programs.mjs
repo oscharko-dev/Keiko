@@ -214,7 +214,8 @@ export async function runWay(context, session, way, work) {
     const notice = { needed: snapshot.processGuardUnavailable === true, ...shown.notice };
     process.stdout.write(`${JSON.stringify({ window: name, notice, buttons })}\n`);
     const told = toldToPerson(snapshot);
-    return { root, planned, runId, state: snapshot.state, told, notice, buttons };
+    const { text: shownText } = shown;
+    return { root, planned, runId, state: snapshot.state, told, notice, buttons, shownText };
   }
   await prepare(session);
   const person = trustWhenAsked(session, root);

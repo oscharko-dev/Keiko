@@ -109,7 +109,8 @@ More values of `customer_profile` measure instead of qualifying a release and ar
   launcher, the check has to be told as one that could not run: to the model, in the log and in the
   outcome the log records for the card. The third ends with exit code 1 and no word, as a refused
   launcher does, and has to stay a failed check: without rules the tool itself fails, under rules a
-  second program behind `||` does. Under script rules the ordinary PC also prints what Windows
+  second program behind `||` does. After the refused tool the same run makes a second check that
+  passes, and the window still has to say at the end that the tests were not checked. Under script rules the ordinary PC also prints what Windows
   answers a second npm or a launcher; that answer decides nothing.
 - `artifact-gateway` works on Windows as a standard account that a firewall rule keeps away from
   every other machine. The only source of packages is a fresh Sonatype Nexus on the same machine that

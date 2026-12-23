@@ -252,6 +252,14 @@ describe("customer coding task", () => {
     expect(singleCheckDefect(plan.answer)).toBeUndefined();
   });
 
+  it("asks for a second check after the tests and keeps both answers apart", () => {
+    const plan = singleCheckPlan("two checks", "lint");
+    expect(plan.next().arguments).toContain('"verifierId":"test"');
+    expect(plan.next(RED).arguments).toContain('"verifierId":"lint"');
+    expect(plan.next(GREEN)).toBeUndefined();
+    expect([plan.answer, plan.second]).toEqual([RED, GREEN]);
+  });
+
   it("accepts a failed check only when Keiko names the Java folder it left out", () => {
     const notice = "The sandbox omitted the Java folder (JAVA_HOME).";
     expect(singleCheckDefect(RED, true)).toBe("reported-as-failed");

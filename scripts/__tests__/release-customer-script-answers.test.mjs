@@ -8,6 +8,7 @@ import { locateNpmCli } from "./support/host-npm-cli.mjs";
 import {
   addToolProject,
   answerDefect,
+  endDefect,
   hasScriptRules,
   judgeScriptAnswers,
   scriptChecks,
@@ -78,6 +79,63 @@ describe("what a check has to say about a script file", () => {
   });
 });
 
+describe("a second check that passes after a refused one", () => {
+  const GAP = "Not checked: Tests – this change is not verified";
+  const lines = [
+    ...log("refused", "scripts-refused"),
+    { op: "coding-runtime.tool-result-rendered", extra: { verificationOutcome: "passed" } },
+  ];
+
+  it("shows both cards, in this order", () => {
+    expect(answerDefect("refused", REFUSED, lines, { later: ["passed"] })).toBeUndefined();
+    expect(answerDefect("refused", REFUSED, lines)).toBe("refusal-not-told-everywhere");
+    expect(answerDefect("refused", REFUSED, lines.toReversed(), { later: ["passed"] })).toBe(
+      "refusal-not-told-everywhere",
+    );
+  });
+
+  it.each([
+    [PASSED, GAP, undefined],
+    [PASSED, "Done, not fully verified", undefined],
+    [PASSED, "Run finished. Lint: Passed", "gap-not-named-at-the-end"],
+    [PASSED, undefined, "gap-not-named-at-the-end"],
+    [FAILED, GAP, "second-check-reported-as-failed"],
+    [undefined, GAP, "second-check-not-measured"],
+  ])("judges the end after %o", (second, shownText, defect) => {
+    expect(endDefect(second, shownText)).toBe(defect);
+  });
+
+  it("belongs to the refused tool only", () => {
+    const seconds = (rules) =>
+      scriptChecks({ rules, guarded: true }).flatMap(({ name, second }) =>
+        second === undefined ? [] : [[name, second]],
+      );
+    expect(seconds(true)).toEqual([["tool-passes", "lint"]]);
+    expect(seconds(false)).toEqual([]);
+  });
+
+  it.each([
+    [GAP, []],
+    ["Run finished. Lint: Passed", ["tool-passes-gap-not-named-at-the-end"]],
+  ])("is judged by what the window says: %s", async (shownText, defects) => {
+    vi.stubEnv("KEIKO_CUSTOMER_CASE", "staged-script-rules");
+    vi.stubEnv("KEIKO_CUSTOMER_SCRIPT_RULES", "true");
+    const written = [];
+    vi.mocked(activityLogLines).mockImplementation(() => [...written]);
+    const runOnce = async (_context, _session, { name, second }) => {
+      if (second !== undefined) {
+        written.push(...lines);
+        return { planned: { answer: REFUSED, second: PASSED }, told: "over", shownText };
+      }
+      const passes = name === "nested-npm";
+      written.push(...log(undefined, passes ? "passed" : "failed-check"));
+      return { planned: { answer: passes ? PASSED : FAILED }, told: "over" };
+    };
+    expect(await judgeScriptAnswers({}, {}, undefined, runOnce)).toEqual(defects);
+    vi.unstubAllEnvs();
+  });
+});
+
 describe("a published version that never asks Windows", () => {
   const judge = (lines, result = FAILED) =>
     answerDefect("failed", result, lines, { published: true });
@@ -127,7 +185,7 @@ describe("where the checks run", () => {
     vi.mocked(activityLogLines).mockImplementation(() => [...lines]);
     const passes = (check) =>
       check === "nested-npm" || (check === "tool-passes" && rules !== "true");
-    const runOnce = async (_context, _session, check) => {
+    const runOnce = async (_context, _session, { name: check }) => {
       lines.push(...log(undefined, passes(check) ? "passed" : "failed-check"));
       return { planned: { answer: passes(check) ? PASSED : FAILED }, told: "over" };
     };
