@@ -37,8 +37,8 @@ const ended = (child) => new Promise((resolve) => child.once("exit", resolve));
 const isPing = ({ name }) => name.toUpperCase() === "PING.EXE";
 
 /** Programs that go on after the parent that started them has ended, by that parent's number. */
-async function startOrphans() {
-  const parents = Array.from({ length: ORPHANS }, () =>
+export async function startOrphans(count = ORPHANS) {
+  const parents = Array.from({ length: count }, () =>
     start(join(SYSTEM, "cmd.exe"), ["/d", "/c", "start", "/b", PING, ...WAITS]),
   );
   await Promise.all(parents.map(ended));
@@ -64,6 +64,11 @@ async function reuseNumbers(orphans) {
   return { holders, starts };
 }
 
+/** Ends the older programs, each by its number and its start time. */
+export function endOrphans(orphans, table) {
+  for (const orphan of orphans.values()) if (alive(table, orphan)) process.kill(orphan.pid);
+}
+
 function endTree(pid) {
   try {
     execFileSync(join(SYSTEM, "taskkill.exe"), ["/PID", String(pid), "/T", "/F"], {
@@ -75,7 +80,8 @@ function endTree(pid) {
   }
 }
 
-const alive = (table, { pid, created }) =>
+/** The same program and not another one that got its number. */
+export const alive = (table, { pid, created }) =>
   table.some((entry) => entry.pid === pid && entry.created === created);
 
 /** Whether everything below a program is this script's own, so that it may end the tree. */
@@ -126,9 +132,7 @@ async function main() {
   };
   const realChild = await realChildEnds();
   process.stdout.write(`${JSON.stringify({ ...facts, realChild })}\n`);
-  // Only the programs of this script, each by its number and its start time.
-  for (const { pid } of [...orphans.values()].filter((orphan) => alive(after, orphan)))
-    process.kill(pid);
+  endOrphans(orphans, after);
   // Also one whose tree was not ended; a program that still runs would keep this script open.
   for (const holder of holders) holder.kill();
   if (realChild !== "ended") throw new Error(`the control failed: the real child ${realChild}`);

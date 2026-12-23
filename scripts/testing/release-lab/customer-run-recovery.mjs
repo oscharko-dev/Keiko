@@ -30,6 +30,7 @@ import {
 } from "./customer-window.mjs";
 import { FULL_ACCESS, prepareWorkbench, until } from "./customer-workbench.mjs";
 import { holdOpen } from "./windows-file-identity.mjs";
+import { alive, endOrphans, startOrphans } from "./windows-stale-parent.mjs";
 
 const HELPER = "keiko-runtime-supervisor.exe";
 const RUNTIME = "opencode.exe";
@@ -49,6 +50,8 @@ const PLACE_MS = 20_000;
 const SHOWN_MS = 5_000;
 // Leaves another program the time to open a file of the run before the model's next answer.
 const HOLD_MS = 8_000;
+// How many runs may pass until Windows gave one of them such a number.
+const BESIDE_RUNS = 12;
 // More often than Keiko or its runtime asks again for one step.
 const LASTING = 12;
 
@@ -142,6 +145,8 @@ export const BREAKS = Object.freeze({
     { name: "held-finished", holds: true },
     { name: "held-new-worktree", holds: true, tries: ["same-window", "new-worktree"] },
   ],
+  // Programs of the person that were there before the run, while the numbers of processes come back.
+  "other-programs": [{ name: "other-programs", others: true }],
   "held-longer": [
     { name: "held-several", holds: true, several: true },
     // Longer than Keiko tries again to remove the folder of a run.
@@ -202,6 +207,13 @@ function oneMistakeEndedTheRun({ mistake, holds }, { state }) {
   return single && state !== "succeeded" ? "one-mistake-ended-the-run" : undefined;
 }
 
+/** Programs that Keiko did not start go on, whatever numbers the processes of a run get. */
+function otherProgramsDefect({ others }, { met, lost }) {
+  if (!others) return undefined;
+  if (lost > 0) return "other-program-ended";
+  return met > 0 ? undefined : "not-measured";
+}
+
 /** Keiko knows how a finished run went, whatever another program still holds. */
 function heldFileChangedTheResult({ holds, mistake }, { state, failureCode }) {
   if (!holds || mistake !== undefined || state === "succeeded") return undefined;
@@ -210,13 +222,18 @@ function heldFileChangedTheResult({ holds, mistake }, { state, failureCode }) {
   return failureCode === "verification-not-evidenced" ? undefined : "held-file-ended-the-run";
 }
 
-/** Why a way did not let the person work on, or `undefined`. */
-export function recoveryDefect(way, facts) {
+function changesDefect(way, facts) {
   if (facts.stoppedAs === "not-stopped") return "run-not-stopped";
   if (!facts.broke) return "not-measured";
   if (!facts.changed && way.place !== "first") return "changes-not-made";
-  if (!facts.kept) return "changes-lost";
+  return facts.kept ? undefined : "changes-lost";
+}
+
+/** Why a way did not let the person work on, or `undefined`. */
+export function recoveryDefect(way, facts) {
   return (
+    changesDefect(way, facts) ??
+    otherProgramsDefect(way, facts) ??
     recoveryAsked(way, facts) ??
     secondBreakDefect(facts.answers) ??
     nextMessageDefect(way, facts.answers) ??
@@ -425,6 +442,16 @@ class Bench {
     throw tried.find(({ reason }) => reason !== undefined).reason;
   }
 
+  /** Processes of the runtime's own tree whose number once belonged to a parent of the others. */
+  metNumbers(others) {
+    const known = [...(this.processes?.known.values() ?? [])];
+    const isRuntime = ({ name }) => name.toLowerCase() === RUNTIME;
+    const roots = new Set(known.filter(isRuntime).map(({ pid }) => pid));
+    return known.filter(
+      (entry) => others.has(entry.pid) && (isRuntime(entry) || roots.has(entry.parent)),
+    );
+  }
+
   left() {
     return (this.processes?.live(this.table) ?? []).map(({ name }) => name.toLowerCase());
   }
@@ -512,7 +539,7 @@ async function tryStep(bench, way, step, { window, workbench }) {
 }
 
 /** What the person does once the run is over, one step after the other until a message runs. */
-async function afterTheRun(bench, way, { window, picture, workbench, holding }) {
+async function afterTheRun(bench, way, { window, picture, workbench, holding, others }) {
   const facts = { reportOffered: await reportOffered(window) };
   if (!TERMINAL_STATES.includes(await window.getAttribute("data-state")))
     facts.stoppedAs = await stopRun(window);
@@ -522,9 +549,29 @@ async function afterTheRun(bench, way, { window, picture, workbench, holding }) 
   if (way.holds && !way.untilStep) facts.held = await bench.release();
   await picture("confirmed.png");
   facts.leftAfterRun = bench.left();
-  facts.answers = await goOn(bench, way, { window, picture, workbench });
+  if (way.others) Object.assign(facts, await workBeside(bench, { window, workbench, others }));
+  else facts.answers = await goOn(bench, way, { window, picture, workbench });
   if (way.untilStep) facts.held = await bench.release();
   return facts;
+}
+
+/** Messages until a process of a run had the number of an ended parent of another program. */
+async function workBeside(bench, { window, workbench, others }) {
+  const met = () => bench.metNumbers(others).length;
+  let count = met();
+  const answers = [];
+  while (count === 0 && answers.length < BESIDE_RUNS) {
+    bench.begin();
+    answers.push({ step: "same-window", ...(await sendNext(window, workbench)) });
+    count = met();
+  }
+  // Until the run's own processes are gone, and one more reading after that.
+  await sleep(PLACE_MS);
+  const lost = [...others.values()].filter((other) => !alive(bench.table, other)).length;
+  // The first run may already have met one, and the person's next message has to run all the same.
+  if (answers.length === 0)
+    answers.push({ step: "same-window", ...(await sendNext(window, workbench)) });
+  return { answers, met: count, lost, others: others.size };
 }
 
 /** What the person tries one after the other, until a message of theirs ran. */
@@ -552,6 +599,15 @@ const changesOf = (root) =>
   });
 
 async function runBrokenWay(bench, session, way) {
+  const others = way.others ? await startOrphans() : undefined;
+  try {
+    return await breakRunOf(bench, session, way, others);
+  } finally {
+    if (others !== undefined) endOrphans(others, bench.table);
+  }
+}
+
+async function breakRunOf(bench, session, way, others) {
   const { context } = bench;
   const { twin } = context;
   const repository = createProject(context, "broken-run", addCodingProject);
@@ -579,7 +635,7 @@ async function runBrokenWay(bench, session, way) {
       twin.delayAcceptedStreamingBy(0);
       twin.planToolSequence({ next: () => undefined });
       changes = changesOf(root);
-      facts = await afterTheRun(bench, way, { window, picture, workbench, holding });
+      facts = await afterTheRun(bench, way, { window, picture, workbench, holding, others });
     },
   }).finally(async () => {
     twin.delayAcceptedStreamingBy(0);

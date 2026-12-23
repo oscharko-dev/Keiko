@@ -180,6 +180,14 @@ describe("a run that breaks in the middle", () => {
     );
   });
 
+  it("asks that the person's other programs go on, and proves that a run met their numbers", () => {
+    const [way] = BREAKS["other-programs"];
+    const facts = { ...good, state: "succeeded", met: 1, lost: 0 };
+    expect(recoveryDefect(way, facts)).toBeUndefined();
+    expect(recoveryDefect(way, { ...facts, met: 0 })).toBe("not-measured");
+    expect(recoveryDefect(way, { ...facts, met: 0, lost: 1 })).toBe("other-program-ended");
+  });
+
   it("prints closed facts of the run and of every refused start", () => {
     const lines = [
       {
