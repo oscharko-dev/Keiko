@@ -30,13 +30,13 @@ proxy, a random pairing secret per run. Nothing leaves the machine.
 
 Output goes to `.keiko-lab/accessibility/<run>/` (ignored by git):
 
-| File                  | What                                                                                    |
-| --------------------- | --------------------------------------------------------------------------------------- |
-| `report.md`           | The report: coverage, the table by window and criterion, every finding, the review list |
-| `result.json`         | The same as data: ids, roles, control names, statuses, counts, durations, digests       |
-| `screenshots/`        | One outlined screenshot per finding, named by the finding key                           |
-| `control/`            | The negative control's screenshots                                                      |
-| `raw/`, `playwright/` | What the two specs wrote, and Playwright's own output                                   |
+| File                  | What                                                                                                                             |
+| --------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `report.md`           | The report: coverage, the table by window and criterion, every finding, the review list                                          |
+| `result.json`         | The same as data: ids, roles, control names, statuses, counts, durations, digests                                                |
+| `screenshots/`        | One outlined screenshot per finding, named by the finding key                                                                    |
+| `control/`            | The negative control's screenshots                                                                                               |
+| `raw/`, `playwright/` | What the two specs wrote (redacted like the report), and Playwright's own output (not redacted: page snapshots of a failed test) |
 
 Exit codes: **0** no findings; **1** findings; **2** the run does not count
 (the server did not start, the negative control missed a planted defect or found one on the clean
@@ -60,12 +60,19 @@ exits 0 or 1 like a full one, but its report says "Partial run": it measures a s
    in "…", unselected tabs, the fixture items' entries and context menus. Up to three levels deep.
    It never presses a confirm, submit or send control and skips destructive, global or starting
    actions by name (English and German). Two documented exceptions: a dialog's "Open …" button (it
-   opens the window the dialog prepares), and a destructive control or menu entry that ends in "…" (it only
-   opens its confirmation, which is measured and closed with Escape, **never confirmed**). Every
-   skipped control is listed in the report with its reason, also one a probe could not press or
-   cannot find again for replay. Every browser context of the bench aborts requests beyond loopback
-   and every delete request (`DELETE`, or another write to a `…/delete`, `…/remove` or `…/trash`
-   path); the report lists what it stopped, and a fixture file missing after the run makes it exit 2.
+   opens the window the dialog prepares), and any control or menu entry that ends in "…", whatever its
+   verb: by convention it opens a dialog first (a confirmation or a form), which is measured and closed
+   with Escape, **never confirmed**. Every skipped control is listed in the report with its reason,
+   also one that opened nothing within its wait (2.5 s, 8 s for a popup or "…" opener), one a probe
+   could not press and one discovery cannot find again for replay.
+
+   Every browser context of the bench aborts HTTP requests beyond loopback (WebSockets are not
+   routed) and every delete request (`DELETE`, or another write to a `…/delete`, `…/remove`,
+   `…/trash`, `…/forget` or `…/revoke` path). The native file picker is reported as unsupported,
+   so no operating-system window opens on the desktop; Keiko then shows its manual path fields, and
+   the bench measures those. The report lists what the guard stopped; a stopped delete or picker
+   request, or a fixture file missing after the run, makes it exit 2.
+
 4. **Coverage minimum.** The surfaces found are compared with `A11Y_SURFACES`, the axe smoke contract.
    A contract surface discovery did not reach makes the run exit 2. The startup update notice cannot
    be reached by pressing controls; the bench routes the update preflight to "update available", as
@@ -107,19 +114,19 @@ WCAG 2.2: web content clause 9.x.y.z is WCAG criterion x.y.z (9.2.4.11 is 2.4.11
 cited in the Official Journal of the EU, V3.2.1 (WCAG 2.1) stays the cited version; the report says so.
 2.3.3 is level AAA and has no clause.
 
-| Measurement    | Criterion | Clause   | Method                                                                                                                              |
-| -------------- | --------- | -------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| axe            | per rule  | per rule | axe-core with the WCAG 2.2 A/AA tags, through `tests/e2e/support/axe.ts`, scoped to the surface                                     |
-| keyboard-reach | 2.1.1     | 9.2.1.1  | visible, enabled elements with a pointer cursor that are not focusable, not inside a focusable control or composite and not a label |
-| keyboard-trap  | 2.1.2     | 9.2.1.2  | the Tab walk cycles in a non-modal surface and neither Shift+Tab nor Escape leaves                                                  |
-| focus-order    | 2.4.3     | 9.2.4.3  | positive tabindex; Tab leaving an open modal; Shift+Tab not retracing (review)                                                      |
-| focus-visible  | 2.4.7     | 9.2.4.7  | at 100 %, pixels of the focused control and 6 px around it compared with the same control unfocused (animations off, caret hidden)  |
-| focus-obscured | 2.4.11    | 9.2.4.11 | every sample point of the focused control covered by other content                                                                  |
-| focus-return   | 2.4.3     | 9.2.4.3  | dialog opened with Enter, closed with Escape: focus still on the page body 1.5 s later is a finding                                 |
-| resize-text    | 1.4.4     | 9.1.4.4  | at 200 %, controls reachable at 100 % that cannot be scrolled into view or are covered at their centre                              |
-| reflow         | 1.4.10    | 9.1.4.10 | at 400 %, the same, plus horizontal scrolling of the page or of the surface (2-D content is review)                                 |
-| target-size    | 2.5.8     | 9.2.5.8  | targets under 24 × 24 CSS pixels whose 24 pixel circle meets another target; links inline in text and unstyled native inputs exempt |
-| reduced-motion | 2.3.3     | none     | with `prefers-reduced-motion: reduce`, animations longer than 50 ms while the surface opens                                         |
+| Measurement    | Criterion | Clause   | Method                                                                                                                                      |
+| -------------- | --------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| axe            | per rule  | per rule | axe-core with the WCAG 2.2 A/AA tags, through `tests/e2e/support/axe.ts`, scoped to the surface                                             |
+| keyboard-reach | 2.1.1     | 9.2.1.1  | visible, enabled elements with a pointer cursor that are not focusable, not inside a focusable control or composite and not a label         |
+| keyboard-trap  | 2.1.2     | 9.2.1.2  | the Tab walk cycles in a non-modal surface and neither Shift+Tab nor Escape leaves                                                          |
+| focus-order    | 2.4.3     | 9.2.4.3  | positive tabindex; Tab leaving an open modal; Shift+Tab not retracing (review)                                                              |
+| focus-visible  | 2.4.7     | 9.2.4.7  | at 100 %, pixels of the focused control and 6 px around it compared with the same control unfocused (animations off, caret hidden)          |
+| focus-obscured | 2.4.11    | 9.2.4.11 | every sample point of the focused control covered by other content                                                                          |
+| focus-return   | 2.4.3     | 9.2.4.3  | dialog opened with Enter, closed with Escape: focus still on the page body 1.5 s later is a finding                                         |
+| resize-text    | 1.4.4     | 9.1.4.4  | at 200 %, controls reachable at 100 % that cannot be scrolled into view or are covered at their centre                                      |
+| reflow         | 1.4.10    | 9.1.4.10 | at 400 %, the same, plus horizontal scrolling of the page or of the surface (2-D content is review)                                         |
+| target-size    | 2.5.8     | 9.2.5.8  | targets under 24 × 24 CSS pixels whose 24 pixel circle meets another target; links inline in text and unstyled native inputs exempt         |
+| reduced-motion | 2.3.3     | none     | with `prefers-reduced-motion: reduce`, animations of position or transform longer than 50 ms while the surface opens (fades are not motion) |
 
 Each measurement has a written limit in `criteria.mjs` (what a machine cannot judge); the report
 lists them under "What a machine cannot judge". Uncertain results go to the review list, never to
@@ -170,6 +177,8 @@ the finding keys of two runs and exits 2 when they differ; review items and plac
 
 `scripts/testing/accessibility-lab/`: `run.mjs` (command line), `playwright.config.mjs`,
 `negative-control.spec.mjs` and `bench.spec.mjs` (the two Playwright projects), `discover.mjs`,
-`surface.mjs` (opening and replaying), `lab-fixtures.mjs`, `conditions.mjs`, `criteria.mjs`,
+`surface.mjs` (opening, replaying and the request guard), `bench-run.mjs` (runs the plan over the
+surfaces), `lab-env.mjs` (the variables between runner and suite), `lab-fixtures.mjs`,
+`conditions.mjs`, `criteria.mjs`,
 `measure-*.mjs`, `page-lib.mjs` (the in-page helpers, one source string), `recorder.mjs`,
 `findings.mjs`, `report.mjs`, `negative-control.mjs` and `fixtures/`.

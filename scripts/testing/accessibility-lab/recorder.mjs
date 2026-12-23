@@ -10,7 +10,7 @@ import { findingKey, safeText } from "./findings.mjs";
 const OUTLINE_ID = "a11y-lab-outline";
 
 /** The language-neutral part of an element description that the finding key is built from. */
-export function signatureOfElement(element) {
+function signatureOfElement(element) {
   return {
     role: element.role ?? "",
     tag: element.tag ?? "",

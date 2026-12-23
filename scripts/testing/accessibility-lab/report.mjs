@@ -2,11 +2,11 @@
 // roles, accessible names of controls, statuses, counts, durations and screenshot digests. Exit codes:
 // 0 complete and no findings, 1 complete with findings, 2 the bench itself failed (server,
 // discovery, replay, coverage minimum, a failed negative control or two runs that differ).
-import { CRITERIA, MEASUREMENTS, MEASUREMENT_IDS, STANDARDS } from "./criteria.mjs";
+import { MEASUREMENTS, MEASUREMENT_IDS, STANDARDS } from "./criteria.mjs";
 import { mergeObservations, safeText, tableBySurface } from "./findings.mjs";
 
-export const BENCH = "accessibility-lab";
-export const LAB_VERSION = 1;
+const BENCH = "accessibility-lab";
+const LAB_VERSION = 1;
 export const EXIT = Object.freeze({ clean: 0, findings: 1, benchFailed: 2 });
 
 /** Why the run does not count, or undefined. Pure; every reason is named. */
@@ -21,8 +21,16 @@ function controlFailures(control, raw) {
   return reasons;
 }
 
-export function benchFailures({ control, coverage, errors, raw, playwrightExit }) {
-  const reasons = controlFailures(control, raw);
+/** A request the guard stopped that only a pressed delete or a native picker sends. */
+function guardFailures(blocked) {
+  const stopped = (blocked?.destructive ?? []).reduce((sum, entry) => sum + entry.count, 0);
+  return stopped > 0
+    ? [`the bench stopped ${String(stopped)} delete or native-picker requests a control sent`]
+    : [];
+}
+
+export function benchFailures({ control, coverage, errors, raw, playwrightExit, blocked }) {
+  const reasons = [...controlFailures(control, raw), ...guardFailures(blocked)];
   if (raw.keiko === undefined) reasons.push("the Keiko measurement produced no result");
   if (coverage !== undefined && coverage.missing.length > 0) {
     reasons.push(`discovery missed contract surfaces: ${coverage.missing.join(", ")}`);
@@ -86,6 +94,7 @@ export function buildResult({ raw, meta, plan, conditions, paths }) {
     errors,
     raw,
     playwrightExit: meta.playwrightExit,
+    blocked: keiko.blocked,
   });
   return {
     bench: BENCH,
@@ -98,7 +107,11 @@ export function buildResult({ raw, meta, plan, conditions, paths }) {
     coverage: keiko.coverage ?? NO_COVERAGE,
     surfaces: keiko.surfaces.map((surface) => publicSurface(surface, paths)),
     oneLanguage: keiko.oneLanguage,
-    skipped: keiko.skipped.map((entry) => ({ ...entry, control: safeText(entry.control, paths) })),
+    skipped: keiko.skipped.map((entry) => ({
+      ...entry,
+      control: safeText(entry.control, paths),
+      reason: safeText(entry.reason, paths),
+    })),
     errors: errors.map((entry) => ({ ...entry, message: safeText(entry.message, paths) })),
     failures,
     blocked: keiko.blocked,
@@ -249,13 +262,30 @@ function findingSection(result) {
   return lines;
 }
 
+/** Surfaces discovery reached in one language only: a translation can change what it presses. */
+function oneLanguageLines(result) {
+  if (result.oneLanguage.length === 0) return [];
+  return [
+    "Surfaces reached in one language only (does the other language offer them too?):",
+    "",
+    ...result.oneLanguage.map(
+      (entry) =>
+        `- ${escapeCell(surfaceName(result, entry.key))}: ${entry.languages.join(", ")} only`,
+    ),
+    "",
+  ];
+}
+
 function reviewSection(result) {
-  if (result.review.length === 0) return ["## For human review", "", "Nothing.", ""];
+  if (result.review.length === 0 && result.oneLanguage.length === 0) {
+    return ["## For human review", "", "Nothing.", ""];
+  }
   return [
     "## For human review",
     "",
     "The bench is not sure about these; they are not findings.",
     "",
+    ...oneLanguageLines(result),
     "| Criterion | Measurement | Element | Note | Places |",
     "| --- | --- | --- | --- | --- |",
     ...result.review.map(
@@ -323,10 +353,4 @@ export function renderReport(result) {
     ...blockedSection(result),
     ...errorSection(result),
   ].join("\n");
-}
-
-/** A criterion's display text: its number and title, or the bare id when the bench has no title. */
-export function criterionText(id) {
-  const entry = CRITERIA[id];
-  return entry === undefined ? id : `${id} ${entry.title} (${entry.level})`;
 }

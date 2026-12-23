@@ -348,6 +348,8 @@ describe("accessibility lab negative control verdict", () => {
         "planted-label",
         "planted-contrast",
         "planted-pointer",
+        "planted-pointer-region",
+        "planted-minus-one",
         "planted-order",
         "planted-ring",
         "planted-panel-ring",

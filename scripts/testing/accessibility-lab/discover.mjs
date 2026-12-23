@@ -20,14 +20,14 @@ import {
 
 export { windowType };
 
-export const MAX_DEPTH = 3;
-export const FIXTURE_ITEMS = Object.freeze(["Lab chat", "README.md"]);
+const MAX_DEPTH = 3;
+const FIXTURE_ITEMS = Object.freeze(["Lab chat", "README.md"]);
 // English verbs also match their plural or third person ("Updates", "Removes"); German stems take
 // any ending.
-export const DENY =
+const DENY =
   /\b(?:(?:delete|remove|reset|sign ?out|log ?out|stop|cancel|update|uninstall|discard|clear|revoke|deactivate|send|submit|confirm|start|run|install|repair|restart|disconnect|quit|exit|archive|forget)s?|löschen|entfernen|zurücksetzen|abmelden|stopp\w*|abbrechen|aktualisier\w*|deinstallier\w*|verwerfen|leeren|widerrufen|deaktivier\w*|senden|bestätigen|starten|ausführen|installier\w*|reparier\w*|neu starten|trennen|beenden|archivier\w*|vergessen)\b/iu;
 // `\b` only knows ASCII word characters, so the German verb is anchored on whitespace instead.
-export const OPEN_ACTION = /^open\b|(?:^|\s)öffnen$/iu;
+const OPEN_ACTION = /^open\b|(?:^|\s)öffnen$/iu;
 const ELLIPSIS = /(?:…|\.\.\.)$/u;
 const VALUE_ROLES = new Set([
   "combobox",
@@ -233,6 +233,25 @@ async function htmlState(page) {
 
 const PROBE_TIMEOUT_MS = 2_500;
 const UNPLACED = "its role and name do not find it again for replay";
+// A popup or an ellipsis promises a surface, so its probe waits as long as a replay does.
+const SLOW_PROBE_TIMEOUT_MS = 8_000;
+
+function probeTimeout(candidate) {
+  return candidate.hasPopup || ELLIPSIS.test(candidate.name)
+    ? SLOW_PROBE_TIMEOUT_MS
+    : PROBE_TIMEOUT_MS;
+}
+
+/** A probe that opened nothing, could not press or only changed a preference, as a skip. */
+function skipOf(parent, control, result, timeoutMs) {
+  const reasons = {
+    nothing: `opened nothing within ${String(timeoutMs / 1000)} s`,
+    preference: "changes a preference",
+    failed: result.reason,
+  };
+  const reason = reasons[result.outcome];
+  return reason === undefined ? undefined : { parent: parent.key, control, reason };
+}
 
 async function openParent(ctx, parent) {
   return parent.path.length === 0
@@ -245,13 +264,13 @@ async function openParent(ctx, parent) {
  * that opened nothing but changed the document's own attributes (theme, contrast) is a preference:
  * it is pressed once more to restore it and listed as skipped.
  */
-async function probe(ctx, parent, step) {
+async function probe(ctx, parent, step, timeoutMs = PROBE_TIMEOUT_MS) {
   const { context, page } = await openParent(ctx, parent);
   try {
     const before = await htmlState(page);
     let outcome;
     try {
-      outcome = await performStep(page, step, { timeoutMs: PROBE_TIMEOUT_MS });
+      outcome = await performStep(page, step, { timeoutMs });
     } catch (error) {
       // The control could not be pressed (gone, covered, disabled): listed, never silently dropped.
       return { outcome: "failed", reason: `could not be pressed: ${firstLine(error)}` };
@@ -310,6 +329,7 @@ function newSurface(parent, step, root, candidate) {
     depth: parent.depth + 1,
     path: [...parent.path, step],
     emptyState: root.emptyState,
+    classes: root.classes,
   };
 }
 
@@ -324,10 +344,10 @@ async function expandMenu(ctx, parent, menuStep, items) {
       continue;
     }
     const itemStep = candidateStep(item, verdict, "page");
-    const result = await probe(ctx, viaMenu, itemStep);
-    if (result.outcome === "failed") {
-      ctx.skipped.push({ parent: parent.key, control: item.name, reason: result.reason });
-    }
+    const timeoutMs = probeTimeout(item);
+    const result = await probe(ctx, viaMenu, itemStep, timeoutMs);
+    const skip = skipOf(parent, item.name, result, timeoutMs);
+    if (skip !== undefined) ctx.skipped.push(skip);
     if (result.root !== undefined)
       ctx.add(newSurface(viaMenu, settledStep(itemStep, result.outcome), result.root, item));
   }
@@ -335,14 +355,10 @@ async function expandMenu(ctx, parent, menuStep, items) {
 
 async function expandCandidate(ctx, parent, candidate, verdict) {
   const step = candidateStep(candidate, verdict, "root");
-  const result = await probe(ctx, parent, step);
-  if (result.outcome === "preference" || result.outcome === "failed") {
-    ctx.skipped.push({
-      parent: parent.key,
-      control: candidate.name,
-      reason: result.reason ?? "changes a preference",
-    });
-  }
+  const timeoutMs = probeTimeout(candidate);
+  const result = await probe(ctx, parent, step, timeoutMs);
+  const skip = skipOf(parent, candidate.name, result, timeoutMs);
+  if (skip !== undefined) ctx.skipped.push(skip);
   if (result.outcome === "menu")
     await expandMenu(ctx, parent, settledStep(step, "menu"), result.items);
   if (result.root !== undefined)

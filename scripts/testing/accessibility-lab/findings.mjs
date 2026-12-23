@@ -5,7 +5,7 @@
 import { createHash } from "node:crypto";
 import { CRITERIA, MEASUREMENTS, enClause } from "./criteria.mjs";
 
-export const OUTCOMES = Object.freeze(["finding", "review"]);
+const OUTCOMES = Object.freeze(["finding", "review"]);
 
 const MAX_LABEL_CHARS = 80;
 const PATH_TAIL = String.raw`(?:[^"'<>|()[\]{}—]*[^\s"'<>|()[\]{}—])?`;

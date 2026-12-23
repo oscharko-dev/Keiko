@@ -5,8 +5,8 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { boundContext, claimBody, replayPath, waitForStable } from "./surface.mjs";
 
-export const FIXTURE_DIR = join(import.meta.dirname, "fixtures");
-export const CONTROL_PAGES = Object.freeze({
+const FIXTURE_DIR = join(import.meta.dirname, "fixtures");
+const CONTROL_PAGES = Object.freeze({
   planted: join(FIXTURE_DIR, "negative-control.html"),
   clean: join(FIXTURE_DIR, "clean.html"),
 });
@@ -29,6 +29,18 @@ export const PLANTED = Object.freeze([
     measurement: "keyboard-reach",
     criterion: "2.1.1",
     match: hasClass("planted-pointer"),
+  },
+  {
+    id: "pointer-only-in-region",
+    measurement: "keyboard-reach",
+    criterion: "2.1.1",
+    match: hasClass("planted-pointer-region"),
+  },
+  {
+    id: "pointer-only-out-of-tab-order",
+    measurement: "keyboard-reach",
+    criterion: "2.1.1",
+    match: hasClass("planted-minus-one"),
   },
   { id: "keyboard-trap", measurement: "keyboard-trap", criterion: "2.1.2", match: () => true },
   {
@@ -89,7 +101,7 @@ export const PLANTED = Object.freeze([
 ]);
 
 /** Flattens observations of one control page into the facts the evaluation matches on. */
-export function controlFindings(observations, page) {
+function controlFindings(observations, page) {
   return observations
     .filter(
       (observation) => observation.outcome === "finding" && observation.surface.startsWith(page),

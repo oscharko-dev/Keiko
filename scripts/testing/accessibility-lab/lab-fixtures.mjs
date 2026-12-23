@@ -9,8 +9,8 @@ import { URLSearchParams } from "node:url";
 import { CHAT_MODEL_ID } from "./lab-env.mjs";
 import { openShell } from "./surface.mjs";
 
-export const FIXTURE_PROJECT_NAME = "Lab project";
-export const FIXTURE_CHAT_TITLE = "Lab chat";
+const FIXTURE_PROJECT_NAME = "Lab project";
+const FIXTURE_CHAT_TITLE = "Lab chat";
 const MUTATION_HEADERS = { "X-Keiko-CSRF": "1" };
 
 /** The fixture file the delete confirmation is opened on; it must still exist after the run. */
@@ -18,8 +18,13 @@ export function fixtureIntact(fixtureDir) {
   return existsSync(join(fixtureDir, "project", "README.md"));
 }
 
+/** The environment without GIT_* variables, so no outer GIT_DIR or GIT_WORK_TREE redirects git. */
+function gitFreeEnv() {
+  return Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^GIT_/iu.test(name)));
+}
+
 /** A small Git repository with one committed and then modified file. */
-export function createProjectFixture(fixtureDir) {
+function createProjectFixture(fixtureDir) {
   const root = join(fixtureDir, "project");
   mkdirSync(join(root, "src"), { recursive: true });
   writeFileSync(join(root, "README.md"), "# Accessibility lab fixture\n", "utf8");
@@ -45,7 +50,7 @@ export function createProjectFixture(fixtureDir) {
         stdio: "ignore",
         // Neither the system nor the person's global Git configuration (hooks, templates) applies.
         env: {
-          ...process.env,
+          ...gitFreeEnv(),
           LC_ALL: "C",
           GIT_CONFIG_NOSYSTEM: "1",
           GIT_CONFIG_GLOBAL: emptyConfig,

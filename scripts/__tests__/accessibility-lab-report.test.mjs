@@ -10,6 +10,7 @@ import {
   THEMES,
   ZOOMS,
   conditionsOf,
+  returnsFocus,
   runPlan,
 } from "../testing/accessibility-lab/conditions.mjs";
 import { LAB_ENV, readLabEnv } from "../testing/accessibility-lab/lab-env.mjs";
@@ -18,17 +19,17 @@ import {
   EXIT,
   benchFailures,
   buildResult,
-  criterionText,
   exitCodeOf,
   renderReport,
   statusLine,
 } from "../testing/accessibility-lab/report.mjs";
-import { requestVerdict } from "../testing/accessibility-lab/surface.mjs";
+import { requestVerdict, sameSurface } from "../testing/accessibility-lab/surface.mjs";
 import { privatePaths } from "../testing/accessibility-lab/lab-env.mjs";
 import { targetElement } from "../testing/accessibility-lab/measure-axe.mjs";
 import {
   missingBuild,
   parseArgs,
+  readComparison,
   runId,
   runtimeConfig,
 } from "../testing/accessibility-lab/run.mjs";
@@ -160,6 +161,39 @@ describe("accessibility lab run status", () => {
   });
 });
 
+describe("accessibility lab focus return targets", () => {
+  it("measures focus return on dialogs reached by a step, not on windows or the shell", () => {
+    const step = { action: "click" };
+    expect(returnsFocus({ kind: "dialog", path: [step] })).toBe(true);
+    expect(returnsFocus({ kind: "dialog", path: [] })).toBe(false);
+    expect(returnsFocus({ kind: "window", path: [step] })).toBe(false);
+    expect(returnsFocus({ kind: "view", path: [step, step] })).toBe(false);
+  });
+});
+
+describe("accessibility lab replay check", () => {
+  it("accepts only the kind, window type and dialog classes discovery recorded", () => {
+    const chat = { kind: "window", windowType: "chat" };
+    expect(sameSurface({ kind: "window", windowId: "chat-ab12", classes: [] }, chat)).toBe(true);
+    expect(sameSurface({ kind: "window", windowId: "files", classes: [] }, chat)).toBe(false);
+    expect(sameSurface({ kind: "dialog", windowId: null, classes: [] }, chat)).toBe(false);
+    expect(sameSurface(null, chat)).toBe(false);
+    const confirm = { kind: "dialog", windowType: "files", classes: ["confirm"] };
+    expect(
+      sameSurface({ kind: "dialog", windowId: null, classes: ["confirm", "x"] }, confirm),
+    ).toBe(true);
+    expect(sameSurface({ kind: "dialog", windowId: null, classes: ["error"] }, confirm)).toBe(
+      false,
+    );
+    expect(sameSurface({ kind: "window", windowId: "files", classes: ["confirm"] }, confirm)).toBe(
+      false,
+    );
+    expect(sameSurface({ kind: "dialog", windowId: null, classes: [] }, { kind: "dialog" })).toBe(
+      true,
+    );
+  });
+});
+
 describe("accessibility lab request guard", () => {
   it("lets local and loopback reads through", () => {
     expect(requestVerdict("http://localhost:41983/api/chats", "GET")).toBe("allow");
@@ -178,6 +212,19 @@ describe("accessibility lab request guard", () => {
     expect(requestVerdict("http://localhost:1/api/x/remove?id=1", "PUT")).toBe("destructive");
     expect(requestVerdict("http://localhost:1/api/files/delete", "GET")).toBe("allow");
     expect(requestVerdict("http://localhost:1/api/deleteable-things", "POST")).toBe("allow");
+    expect(requestVerdict("http://localhost:1/api/memory/m1/forget", "POST")).toBe("destructive");
+    expect(requestVerdict("http://localhost:1/api/x/authorization/revoke", "POST")).toBe(
+      "destructive",
+    );
+  });
+
+  it("answers the native picker as unsupported and stops any attempt to open it", () => {
+    expect(requestVerdict("http://localhost:1/api/native-file-dialog/capability", "GET")).toBe(
+      "no-native-dialog",
+    );
+    expect(requestVerdict("http://localhost:1/api/native-file-dialog/open", "POST")).toBe(
+      "native-dialog",
+    );
   });
 });
 
@@ -293,9 +340,36 @@ describe("accessibility lab result and report", () => {
     expect(failed).toContain("- the negative control missed: motion");
   });
 
-  it("writes criteria with title and level for the console", () => {
-    expect(criterionText("2.5.8")).toBe("2.5.8 Target Size (Minimum) (AA)");
-    expect(criterionText("x")).toBe("x");
+  it("lists surfaces reached in one language for review and fails on a stopped delete request", () => {
+    const out = buildResult({
+      raw: {
+        control: passedControl,
+        keiko: {
+          surfaces,
+          coverage,
+          observations: [],
+          errors: [],
+          oneLanguage: [{ key: surfaces[0].key, languages: ["en"] }],
+          blocked: {
+            external: 2,
+            destructive: [{ method: "POST", path: "/api/files/delete", count: 1 }],
+          },
+        },
+      },
+      meta,
+      plan: runPlan("standard"),
+      conditions: conditionsOf(runPlan("standard")),
+      paths: [],
+    });
+    expect(out.exitCode).toBe(EXIT.benchFailed);
+    expect(out.failures).toContain(
+      "the bench stopped 1 delete or native-picker requests a control sent",
+    );
+    const text = renderReport(out);
+    expect(text).toContain("Surfaces reached in one language only");
+    expect(text).toContain(": en only");
+    expect(text).toContain("- 2 requests beyond loopback");
+    expect(text).toContain("- POST /api/files/delete: 1 times");
   });
 });
 
@@ -334,6 +408,25 @@ describe("accessibility lab command line", () => {
       join("packages", "keiko-server", "dist", "index.js"),
       join("packages", "keiko-contracts", "dist", "index.js"),
     ]);
+  });
+
+  it("reads the --compare file up front and refuses a missing, malformed or foreign one", () => {
+    const root = mkdtempSync(join(tmpdir(), "a11y-lab-compare-"));
+    dirs.push(root);
+    const file = (name, text) => {
+      writeFileSync(join(root, name), text);
+      return join(root, name);
+    };
+    expect(readComparison(join(root, "missing.json")).reason).toMatch(/no result file/u);
+    expect(readComparison(file("bad.json", "{")).reason).toMatch(/is not JSON/u);
+    expect(readComparison(file("null.json", "null")).reason).toMatch(
+      /not an accessibility-lab result/u,
+    );
+    expect(readComparison(file("other.json", '{"a":1}')).reason).toMatch(
+      /not an accessibility-lab/u,
+    );
+    const good = readComparison(file("good.json", '{"mode":"standard","findings":[]}'));
+    expect(good).toEqual({ previous: { mode: "standard", findings: [] } });
   });
 
   it("points the only provider at the loopback mock and names runs by time", () => {

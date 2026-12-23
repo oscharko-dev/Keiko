@@ -6,9 +6,9 @@
 // classes and geometry.
 /* global document, window, getComputedStyle, CSS, Node, Element, requestAnimationFrame, performance, setTimeout */
 
-export const FOCUSABLE =
+const FOCUSABLE =
   'a[href], area[href], button, input:not([type="hidden"]), select, textarea, summary, iframe, audio[controls], video[controls], [contenteditable=""], [contenteditable="true"], [tabindex]';
-export const INTERACTIVE_ROLES = [
+const INTERACTIVE_ROLES = [
   "button",
   "link",
   "checkbox",
@@ -26,7 +26,7 @@ export const INTERACTIVE_ROLES = [
   "textbox",
   "searchbox",
 ];
-export const TARGET_SELECTOR = `${FOCUSABLE}, ${INTERACTIVE_ROLES.map((item) => `[role="${item}"]`).join(", ")}`;
+const TARGET_SELECTOR = `${FOCUSABLE}, ${INTERACTIVE_ROLES.map((item) => `[role="${item}"]`).join(", ")}`;
 const COMPOSITE_SELECTOR = [
   "listbox",
   "tree",
@@ -40,6 +40,15 @@ const COMPOSITE_SELECTOR = [
 ]
   .map((item) => `[role="${item}"]`)
   .join(",");
+const INTERACTIVE_SELECTOR = [
+  "a[href]",
+  "button",
+  "input",
+  "select",
+  "textarea",
+  "summary",
+  ...INTERACTIVE_ROLES.map((name) => `[role="${name}"]`),
+].join(", ");
 const MEMBER_SELECTOR = [
   "option",
   "treeitem",
@@ -53,11 +62,11 @@ const MEMBER_SELECTOR = [
 ]
   .map((item) => `[role="${item}"]`)
   .join(",");
-export const STATE_CLASS =
+const STATE_CLASS =
   /(?:^|[-_])(?:is|has)?(?:active|selected|focus|focused|hover|open|opened|current|checked|pressed|disabled|expanded|collapsed|visible|hidden|dragging|top)(?:$|[-_])/iu;
 const MODULE_CLASS = /^[A-Za-z0-9]{6}_([A-Za-z][\w-]*)$/u;
 const TWO_D_SELECTOR = ".monaco-editor, table, [role=grid], [role=treegrid], canvas";
-export const MOTION_PROPERTY =
+const MOTION_PROPERTY =
   /^(?:transform|translate|rotate|scale|top|left|right|bottom|inset.*|margin.*|offset.*|backgroundPosition|background-position)$/u;
 const KEYFRAME_META = ["offset", "computedOffset", "easing", "composite"];
 const SETTLE_LIMIT_MS = 2000;
@@ -223,7 +232,7 @@ function nearestClassed(element) {
   return node;
 }
 
-export function describe(element) {
+function describe(element) {
   const rect = element.getBoundingClientRect();
   return {
     role: role(element),
@@ -240,11 +249,11 @@ function isInert(element) {
   return element.closest("[inert]") !== null;
 }
 
-export function isDisabled(element) {
+function isDisabled(element) {
   return element.matches(":disabled") || element.closest('[aria-disabled="true"]') !== null;
 }
 
-export function isVisible(element) {
+function isVisible(element) {
   if (!element.isConnected || isInert(element)) return false;
   const options = { opacityProperty: true, visibilityProperty: true, contentVisibilityAuto: true };
   if (typeof element.checkVisibility === "function" && !element.checkVisibility(options))
@@ -253,18 +262,30 @@ export function isVisible(element) {
   return rect.width > 0 && rect.height > 0;
 }
 
-export function isFocusable(element) {
+function isFocusable(element) {
   return element.matches(FOCUSABLE) && !isDisabled(element) && !isInert(element);
 }
 
+/** In the Tab order: focusable and not taken out of it with a negative tabindex. */
+function tabReachable(element) {
+  return isFocusable(element) && element.tabIndex >= 0;
+}
+
+/**
+ * A control around the element that Tab reaches, or one inside it. Only controls count: a window or
+ * a region that takes focus (tabindex 0 or -1) does not make a pointer-only element inside it
+ * operable from the keyboard.
+ */
 function hasFocusableAround(element) {
-  const around = element.closest(FOCUSABLE);
-  if (around !== null && isFocusable(around)) return true;
-  return [...element.querySelectorAll(FOCUSABLE)].some(isFocusable);
+  const around = element.parentElement?.closest(INTERACTIVE_SELECTOR) ?? null;
+  if (around !== null && (tabReachable(around) || inFocusedComposite(around))) return true;
+  return [...element.querySelectorAll(FOCUSABLE)].some(
+    (inner) => tabReachable(inner) && isControl(inner),
+  );
 }
 
 /** A member of a composite widget whose container takes focus or is driven by a focused control. */
-export function inFocusedComposite(element) {
+function inFocusedComposite(element) {
   const member = element.closest(MEMBER_SELECTOR);
   const container = member === null ? null : member.closest(COMPOSITE_SELECTOR);
   if (container === null) return false;
@@ -298,7 +319,7 @@ function pointerOnlyCandidate(element) {
   if (getComputedStyle(element).cursor !== "pointer") return false;
   const parent = element.parentElement;
   if (parent !== null && getComputedStyle(parent).cursor === "pointer") return false;
-  if (isFocusable(element) || hasFocusableAround(element)) return false;
+  if (tabReachable(element) || hasFocusableAround(element)) return false;
   return !inFocusedComposite(element) && !isLabelForControl(element);
 }
 
@@ -318,13 +339,13 @@ export function pointerOnly(root) {
   });
 }
 
-export function positiveTabindex(root) {
+function positiveTabindex(root) {
   return [...root.querySelectorAll("[tabindex]")]
     .filter((element) => Number(element.getAttribute("tabindex")) > 0 && isVisible(element))
     .map(describe);
 }
 
-export function isTarget(element) {
+function isTarget(element) {
   if (!element.matches(TARGET_SELECTOR) || !isVisible(element) || isDisabled(element)) return false;
   const elementRole = role(element);
   if (["dialog", "region", "group", "tabpanel"].includes(elementRole)) return false;
@@ -334,7 +355,7 @@ export function isTarget(element) {
   return !(element.getAttribute("tabindex") === "-1" && !INTERACTIVE_ROLES.includes(elementRole));
 }
 
-export function isInlineInText(element) {
+function isInlineInText(element) {
   if (getComputedStyle(element).display !== "inline") return false;
   const parent = element.parentElement;
   if (parent === null) return false;
@@ -344,7 +365,7 @@ export function isInlineInText(element) {
   );
 }
 
-export function isUnstyledNative(element) {
+function isUnstyledNative(element) {
   if (element.tagName !== "INPUT") return false;
   const type = (element.getAttribute("type") ?? "text").toLowerCase();
   return NATIVE_TYPES.includes(type) && getComputedStyle(element).appearance !== "none";
@@ -396,7 +417,7 @@ function inViewport(rect) {
 }
 
 /** Targets under 24 by 24 CSS pixels that fail the spacing test of 2.5.8. */
-export function targetSize(root) {
+function targetSize(root) {
   const entries = [...root.querySelectorAll("*")]
     .filter(isTarget)
     .map((element) => ({ element, rect: element.getBoundingClientRect() }))
@@ -435,7 +456,7 @@ function clipAncestors(element) {
 }
 
 /** The part of the element left after the viewport and every clipping ancestor. */
-export function visibleBox(element) {
+function visibleBox(element) {
   const box = element.getBoundingClientRect();
   let left = Math.max(box.left, 0);
   let top = Math.max(box.top, 0);
@@ -524,7 +545,31 @@ function drawnScale(root) {
 }
 
 /** Controls of the surface at the current viewport, and which of them cannot be brought into view. */
-export function layout(root) {
+/** Every scrolled or scrollable box and the page, so a measurement can put them back. */
+function scrollPositions() {
+  const boxes = [...document.querySelectorAll("*")].filter(
+    (element) =>
+      element.scrollHeight > element.clientHeight || element.scrollWidth > element.clientWidth,
+  );
+  const saved = boxes.map((element) => [element, element.scrollLeft, element.scrollTop]);
+  const page = [window.scrollX, window.scrollY];
+  return () => {
+    for (const [element, left, top] of saved) element.scrollTo(left, top);
+    window.scrollTo(page[0], page[1]);
+  };
+}
+
+/** Laid-out, hidden and lost controls; every scroll position is restored afterwards. */
+function layout(root) {
+  const restore = scrollPositions();
+  try {
+    return layoutFacts(root);
+  } finally {
+    restore();
+  }
+}
+
+function layoutFacts(root) {
   const laidOut = [];
   const hidden = [];
   const lost = [];
@@ -575,7 +620,7 @@ function isModal(root) {
 }
 
 /** The focused element: where it is relative to the surface, and whether anything hides it. */
-export function focusInfo(rootSelector) {
+function focusInfo(rootSelector) {
   const root = document.querySelector(rootSelector);
   const rootOpen = root !== null && isVisible(root);
   const active = document.activeElement;
@@ -599,7 +644,7 @@ export function focusInfo(rootSelector) {
  * Focuses the first control of the surface a Tab reaches (visible, enabled, not tabindex -1).
  * Returns false when the surface has none.
  */
-export function focusFirst(rootSelector) {
+function focusFirst(rootSelector) {
   const root = document.querySelector(rootSelector);
   if (root === null) return false;
   const first = [...root.querySelectorAll(FOCUSABLE)].find(
@@ -611,13 +656,13 @@ export function focusFirst(rootSelector) {
   return document.activeElement === first;
 }
 
-export function blurActive() {
+function blurActive() {
   const active = document.activeElement;
   if (active !== null && active !== document.body && typeof active.blur === "function")
     active.blur();
 }
 
-export function focusStop(stop) {
+function focusStop(stop) {
   const element = document.querySelector(`[data-a11y-lab-stop="${CSS.escape(stop)}"]`);
   if (element === null) return false;
   element.focus({ preventScroll: true });
@@ -628,7 +673,7 @@ export function focusStop(stop) {
  * Waits for running finite animations, at most SETTLE_LIMIT_MS: a paused animation never finishes.
  * Returns false when the bound cut the wait short.
  */
-export async function settle() {
+async function settle() {
   const finite = document
     .getAnimations()
     .filter((animation) => animation.effect?.getComputedTiming().iterations !== Infinity);
@@ -664,7 +709,7 @@ function motionRecord(animation) {
 }
 
 /** Records every motion animation that runs during the next `ms` milliseconds. */
-export function watchMotion(ms) {
+function watchMotion(ms) {
   const seen = new WeakSet();
   const records = [];
   const until = performance.now() + ms;
@@ -698,6 +743,9 @@ const EXPORTED = {
 };
 
 const HELPERS = [
+  tabReachable,
+  scrollPositions,
+  layoutFacts,
   stableClasses,
   inputRole,
   implicitRole,
@@ -759,6 +807,7 @@ function constantsPrelude() {
     `const KEYFRAME_META = ${JSON.stringify(KEYFRAME_META)};`,
     `const INPUT_ROLES = ${JSON.stringify(INPUT_ROLES)};`,
     `const TAG_ROLES = ${JSON.stringify(TAG_ROLES)};`,
+    `const INTERACTIVE_SELECTOR = ${JSON.stringify(INTERACTIVE_SELECTOR)};`,
     `const NAME_FROM_CONTENT = ${JSON.stringify(NAME_FROM_CONTENT)};`,
     `const SETTLE_LIMIT_MS = ${String(SETTLE_LIMIT_MS)};`,
     `const PAINTING_TAGS = ${JSON.stringify(PAINTING_TAGS)};`,

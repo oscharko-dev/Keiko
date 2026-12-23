@@ -2,7 +2,7 @@
 // Keiko and the negative-control pages; only the `open` function differs. A measurement that throws
 // is a bench error: coverage that silently disappears would make a run look clean.
 /* global document, window */
-import { ZOOMS } from "./conditions.mjs";
+import { ZOOMS, returnsFocus } from "./conditions.mjs";
 import { measureAxe } from "./measure-axe.mjs";
 import { measureFocusReturn, measureKeyboardReach, measureWalk } from "./measure-keyboard.mjs";
 import { layoutInventory, measureLayout, measureTargetSize } from "./measure-layout.mjs";
@@ -10,7 +10,7 @@ import { measureMotion } from "./measure-motion.mjs";
 import { ROOT_SELECTOR, waitForStable } from "./surface.mjs";
 
 /** The in-app high-contrast step and the media features, as the axe smoke drives them. */
-export async function applyContrast(page, mode) {
+async function applyContrast(page, mode) {
   await page.emulateMedia({
     contrast: mode === "high-contrast" ? "more" : "no-preference",
     forcedColors: mode === "forced-colors" ? "active" : "none",
@@ -96,7 +96,17 @@ async function runStep({ page, surface, session, step, recorder, errors, invento
     condition,
     record: (observation) => recorder.record(page, surface.key, condition, observation),
   };
-  if (!(await rootOpen(page)) && (await recordClosedByZoom(ctx, surface))) return;
+  if (!(await rootOpen(page))) {
+    if (await recordClosedByZoom(ctx, surface)) return;
+    // At 100 % a closed surface is a bench error: measuring the page behind it would read as clean.
+    errors.push({
+      surface: surface.key,
+      condition,
+      measurement: step.measurements.join("+"),
+      message: "the surface was not open when its measurements began",
+    });
+    return;
+  }
   for (const name of step.measurements) {
     try {
       await runMeasurement(ctx, name, inventory);
@@ -115,7 +125,7 @@ async function runStep({ page, surface, session, step, recorder, errors, invento
  * One session of one surface: open it once in the session's theme and language and run its steps.
  * A surface a measurement or a zoom level closed is opened again for the next step.
  */
-export async function measureSession({ open, surface, session, recorder, errors }) {
+async function measureSession({ open, surface, session, recorder, errors }) {
   console.log(`accessibility-lab: measure ${surface.key} ${session.theme}/${session.lang}`);
   let opened = await open({ theme: session.theme, lang: session.lang });
   try {
@@ -130,11 +140,6 @@ export async function measureSession({ open, surface, session, recorder, errors 
   } finally {
     await opened.context.close();
   }
-}
-
-/** A dialog reached by a step: a control, a menu entry or a shortcut (focus then returns to where it was). */
-export function returnsFocus(surface) {
-  return surface.kind === "dialog" && surface.path.length > 0;
 }
 
 async function guarded(errors, surface, condition, measurement, action) {

@@ -4,7 +4,7 @@
 // not motion); an endless one, such as a progress indicator, may be essential and is reviewed.
 /* global window */
 import { PAGE_LIBRARY_SOURCE, installPageLibrary } from "./page-lib.mjs";
-import { performStep, waitForStable } from "./surface.mjs";
+import { ReplayError, performStep, waitForStable } from "./surface.mjs";
 
 export const MOTION_THRESHOLD_MS = 50;
 const WATCH_MS = 2_500;
@@ -63,7 +63,10 @@ export async function measureMotion(open, surface, condition, makeCtx) {
       records = await collect(page);
     } else {
       await startWatching(page);
-      await performStep(page, surface.path.at(-1));
+      // A last step that opens nothing would watch nothing and read as clean: a bench error.
+      if ((await performStep(page, surface.path.at(-1))) === undefined) {
+        throw new ReplayError(`${surface.key} did not open while motion was watched`);
+      }
       records = await collect(page);
       await waitForStable(page);
     }

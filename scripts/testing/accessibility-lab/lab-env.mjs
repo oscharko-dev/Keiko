@@ -23,7 +23,7 @@ export const LAB_ENV = Object.freeze({
 /** The chat model of the hermetic runtime configuration, answered by the local model mock. */
 export const CHAT_MODEL_ID = "e2e-chat-model";
 
-export const LAB_MODES = Object.freeze(["standard", "quick", "full"]);
+const LAB_MODES = Object.freeze(["standard", "quick", "full"]);
 
 /** The launcher secret is at least this long; the runner draws 32 random bytes (43 characters). */
 const MIN_SECRET_CHARS = 32;

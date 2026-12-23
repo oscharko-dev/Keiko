@@ -40,6 +40,13 @@
         background: #999;
         padding: 4px;
       }
+      .planted-pointer-region,
+      .planted-minus-one {
+        cursor: pointer;
+        display: inline-block;
+        padding: 8px;
+        border: 1px solid #444;
+      }
       .planted-pointer {
         cursor: pointer;
         display: inline-block;
@@ -121,6 +128,21 @@
       <input type="text" class="planted-label" />
       <button type="button" class="planted-order" tabindex="2">Positive tabindex</button>
       <span class="planted-pointer" onclick="this.textContent = 'clicked'">Pointer only</span>
+      <!-- A focusable region does not make a pointer-only element inside it keyboard-operable. -->
+      <div tabindex="0" aria-label="Region">
+        <span class="planted-pointer-region" onclick="this.textContent = 'clicked'"
+          >In a region</span
+        >
+      </div>
+      <!-- tabindex -1 takes a control out of the Tab order. -->
+      <div
+        role="button"
+        tabindex="-1"
+        class="planted-minus-one"
+        onclick="this.textContent = 'clicked'"
+      >
+        Out of the tab order
+      </div>
       <button type="button" class="planted-ring">No focus indicator</button>
       <button type="button" class="planted-opener">Open broken dialog</button>
       <p><button type="button" class="planted-panel-opener">Open panel</button></p>

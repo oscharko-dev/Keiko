@@ -6,7 +6,7 @@
 import { installPageLibrary } from "./page-lib.mjs";
 import { ROOT_SELECTOR, performStep, waitForStable } from "./surface.mjs";
 
-export const MAX_TAB_STOPS = 150;
+const MAX_TAB_STOPS = 150;
 const FOCUS_PADDING = 6;
 
 function clipBox(rect, viewport) {
@@ -27,7 +27,7 @@ async function shot(page, clip) {
  * Compares the focus stop's padded box focused and not focused. Answers true when the pixels differ,
  * false when they are identical, undefined when the stop is outside the viewport.
  */
-export async function indicatorVisible(page, info) {
+async function indicatorVisible(page, info) {
   const clip = clipBox(info.clip, page.viewportSize());
   if (clip === undefined) return undefined;
   const focused = await shot(page, clip);
@@ -55,6 +55,26 @@ async function focusStart(page) {
     if (root.matches("[tabindex]")) root.focus({ preventScroll: true });
     else document.activeElement?.blur?.();
   }, ROOT_SELECTOR);
+}
+
+async function rootDescription(page) {
+  return page.evaluate(
+    (selector) => window.__a11yLab.describe(document.querySelector(selector) ?? document.body),
+    ROOT_SELECTOR,
+  );
+}
+
+/** A surface that closes on the first Tab is a review item: its controls may be out of reach. */
+async function closedAtOnce(ctx, walk) {
+  if (walk.stops.length > 0 || walk.end !== "closed") return false;
+  await ctx.record({
+    measurement: "keyboard-reach",
+    criterion: "2.1.1",
+    outcome: "review",
+    element: await rootDescription(ctx.page),
+    detail: "The surface closed on the first Tab; can its controls be reached from the keyboard?",
+  });
+  return true;
 }
 
 /** Fields whose text caret marks focus; the pixel comparison hides the caret. */
@@ -219,6 +239,7 @@ export async function measureWalk(ctx, { visible = true, reverse = true } = {}) 
   await ctx.page.mouse.move(1, 1);
   await focusStart(ctx.page);
   let walk = await forwardWalk(ctx, { visible });
+  if (await closedAtOnce(ctx, walk)) return { stops: 0, end: "closed" };
   // A surface that does not take focus when it opens (a panel, a notice) loses the first Tab to
   // the page: the walk then starts again at its first control, so none of it goes unmeasured.
   const startable = walk.stops.length === 0 && walk.end === "left";

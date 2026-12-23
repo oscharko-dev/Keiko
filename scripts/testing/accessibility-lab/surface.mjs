@@ -6,7 +6,7 @@
 import { pairBrowserPage } from "../../../tests/e2e/support/browser-pairing.ts";
 import { installPageLibrary } from "./page-lib.mjs";
 
-export const ROOT_ATTRIBUTE = "data-a11y-lab-root";
+const ROOT_ATTRIBUTE = "data-a11y-lab-root";
 export const ROOT_SELECTOR = `[${ROOT_ATTRIBUTE}="current"]`;
 const SURFACE_SELECTOR = '.window, [role="dialog"], [role="alertdialog"], dialog[open]';
 const MENU_SELECTOR = '[role="menu"], [role="listbox"]:not([aria-hidden="true"])';
@@ -48,7 +48,11 @@ export async function boundContext(context) {
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
 const LOCAL_SCHEMES = new Set(["file:", "data:", "blob:", "about:"]);
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
-const DESTRUCTIVE_PATH = /\/(?:delete|remove|trash|deleted-[a-z]+)(?:[/?]|$)/iu;
+const DESTRUCTIVE_PATH = /\/(?:delete|remove|trash|forget|revoke|deleted-[a-z]+)(?:[/?]|$)/iu;
+// The dev server opens the operating system's own file picker on this request: a window on the
+// person's desktop, outside the headless browser. The bench reports the picker as unsupported.
+const NATIVE_DIALOG_PATH = "/api/native-file-dialog/";
+const NO_NATIVE_DIALOG = Object.freeze({ supported: false, modes: [] });
 const blocked = { external: 0, destructive: new Map() };
 
 /**
@@ -65,6 +69,8 @@ export function requestVerdict(url, method) {
   }
   if (LOCAL_SCHEMES.has(parsed.protocol)) return "allow";
   if (!LOOPBACK_HOSTS.has(parsed.hostname)) return "external";
+  if (parsed.pathname === `${NATIVE_DIALOG_PATH}capability`) return "no-native-dialog";
+  if (parsed.pathname.startsWith(NATIVE_DIALOG_PATH)) return "native-dialog";
   const upper = method.toUpperCase();
   if (upper === "DELETE") return "destructive";
   if (!SAFE_METHODS.has(upper) && DESTRUCTIVE_PATH.test(parsed.pathname)) return "destructive";
@@ -75,6 +81,7 @@ async function guardRequest(route) {
   const request = route.request();
   const verdict = requestVerdict(request.url(), request.method());
   if (verdict === "allow") return route.fallback();
+  if (verdict === "no-native-dialog") return route.fulfill({ json: NO_NATIVE_DIALOG });
   if (verdict === "external") blocked.external += 1;
   else {
     const key = `${request.method()} ${new URL(request.url()).pathname}`;
@@ -94,7 +101,7 @@ export function blockedRequests() {
   return { external: blocked.external, destructive };
 }
 
-export function labOrigin(lab) {
+function labOrigin(lab) {
   return `http://localhost:${String(lab.ports.ui)}`;
 }
 
@@ -111,7 +118,7 @@ async function markSeen(page) {
  * both appear, as a launcher dialog does over the workspace) and answers "window" or "dialog"; a new
  * menu answers "menu". `expect` is "surface", "menu" or "any".
  */
-export async function awaitOutcome(page, expect, timeoutMs = OPEN_TIMEOUT_MS) {
+async function awaitOutcome(page, expect, timeoutMs = OPEN_TIMEOUT_MS) {
   const handle = await page
     .waitForFunction(
       ({ surfaces, menus, attribute, wanted }) => {
@@ -331,6 +338,7 @@ async function currentRoot(page) {
     return {
       kind: root.classList.contains("window") ? "window" : "dialog",
       windowId: root.getAttribute("data-window-id"),
+      classes: window.__a11yLab.describe(root).classes,
     };
   }, ROOT_SELECTOR);
 }
@@ -340,13 +348,29 @@ async function currentRoot(page) {
  * window (or a view in it) of the same type. Anything else is a bench error, never a measurement
  * of the wrong surface.
  */
+/**
+ * Whether the replayed root is the surface discovery recorded. Pure, unit tested. A dialog must
+ * carry one of the stable classes discovery saw, so an error dialog is not measured in its place.
+ */
+export function sameSurface(root, surface) {
+  if (root === null) return false;
+  if (surface.kind === "dialog") {
+    const recorded = surface.classes ?? [];
+    return (
+      root.kind === "dialog" &&
+      (recorded.length === 0 || recorded.some((name) => root.classes.includes(name)))
+    );
+  }
+  return (
+    root.kind === "window" &&
+    (!surface.windowType || windowType(root.windowId) === surface.windowType)
+  );
+}
+
 async function verifyReplayed(page, surface) {
   if (!["window", "dialog", "view"].includes(surface.kind)) return;
   const root = await currentRoot(page);
-  const kind = surface.kind === "dialog" ? "dialog" : "window";
-  const sameType =
-    kind === "dialog" || !surface.windowType || windowType(root?.windowId) === surface.windowType;
-  if (root === null || root.kind !== kind || !sameType) {
+  if (!sameSurface(root, surface)) {
     const found = root === null ? "nothing" : `${root.kind} ${windowType(root.windowId)}`;
     throw new ReplayError(`${surface.key} came back as ${found}`);
   }

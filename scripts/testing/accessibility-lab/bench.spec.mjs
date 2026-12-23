@@ -10,6 +10,7 @@ import { LANGUAGES, runPlan } from "./conditions.mjs";
 import { checkCoverage, discover, matchLanguages } from "./discover.mjs";
 import { privatePaths, readLabEnv } from "./lab-env.mjs";
 import { fixtureIntact, seedFixtures } from "./lab-fixtures.mjs";
+import { safeText } from "./findings.mjs";
 import { Recorder } from "./recorder.mjs";
 import { blockedRequests, openSurface } from "./surface.mjs";
 
@@ -28,6 +29,25 @@ function targetsOf(browser, surfaces) {
     byLang.set(lang, targets);
   }
   return (lang) => byLang.get(lang) ?? [];
+}
+
+/** The raw file holds names the page showed: every one passes the same redaction as the report. */
+function redacted(raw, paths) {
+  const text = (value) => safeText(value, paths);
+  return {
+    ...raw,
+    surfaces: raw.surfaces.map((surface) => ({
+      ...surface,
+      name: text(surface.name),
+      path: surface.path.map((step) => ({ ...step, name: text(step.name) })),
+    })),
+    skipped: raw.skipped.map((entry) => ({
+      ...entry,
+      control: text(entry.control),
+      reason: text(entry.reason),
+    })),
+    errors: raw.errors.map((entry) => ({ ...entry, message: text(entry.message) })),
+  };
 }
 
 function writeRaw(raw) {
@@ -57,7 +77,7 @@ test("Keiko: every reachable surface measured", async ({ browser }) => {
       message: "the fixture file the delete confirmation was opened on is gone",
     });
   }
-  writeRaw({
+  const raw = {
     surfaces: publicSurfaces,
     coverage,
     oneLanguage,
@@ -65,6 +85,7 @@ test("Keiko: every reachable surface measured", async ({ browser }) => {
     observations: recorder.observations,
     errors,
     blocked: blockedRequests(),
-  });
+  };
+  writeRaw(redacted(raw, privatePaths(lab)));
   expect(coverage.missing, "contract surfaces discovery did not reach").toEqual([]);
 });

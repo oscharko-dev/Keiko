@@ -147,6 +147,7 @@ function git(args) {
       stdio: ["ignore", "pipe", "ignore"],
     }).trim();
   } catch {
+    // No Git or no repository: the result then names the commit "unknown" instead of failing.
     return "";
   }
 }
@@ -214,14 +215,36 @@ function cleanUp(run, keep) {
   }
 }
 
-function finish(run, result, compare) {
+/**
+ * The earlier result `--compare` names, read before measuring: a missing, malformed or foreign file
+ * fails at once instead of after half an hour. Returns the result or a reason it cannot be used.
+ */
+export function readComparison(path) {
+  if (!existsSync(path)) return { reason: `no result file at ${path}` };
+  let parsed;
+  try {
+    parsed = JSON.parse(readFileSync(path, "utf8"));
+  } catch (error) {
+    return {
+      reason: `${path} is not JSON (${error instanceof Error ? error.message : String(error)})`,
+    };
+  }
+  if (parsed === null || typeof parsed !== "object" || !Array.isArray(parsed.findings)) {
+    return { reason: `${path} is not an accessibility-lab result` };
+  }
+  return { previous: parsed };
+}
+
+function finish(run, result, previous) {
   let exitCode = result.exitCode;
-  if (compare !== undefined) {
-    const previous = readJson(resolve(compare));
+  if (previous !== undefined) {
     const difference = compareFindings(result, previous);
     result.comparison = { against: previous.runId ?? null, ...difference };
-    if (!difference.same) {
-      result.failures.push("two runs differ in their findings");
+    const sameMode = previous.mode === result.mode;
+    if (!sameMode) result.failures.push(`the earlier run used mode ${String(previous.mode)}`);
+    if (!difference.same) result.failures.push("two runs differ in their findings");
+    if (!difference.same || !sameMode) {
+      result.complete = false;
       exitCode = EXIT.benchFailed;
       result.exitCode = exitCode;
     }
@@ -276,16 +299,16 @@ export async function main(argv) {
     );
     return EXIT.benchFailed;
   }
-  // A missing comparison file is known now, not after half an hour of measuring.
-  if (options.compare !== undefined && !existsSync(resolve(options.compare))) {
-    console.error(`accessibility-lab: FAIL no result file at ${options.compare}`);
+  const comparison = options.compare === undefined ? {} : readComparison(resolve(options.compare));
+  if (comparison.reason !== undefined) {
+    console.error(`accessibility-lab: FAIL ${comparison.reason}`);
     return EXIT.benchFailed;
   }
   const started = Date.now();
   const run = prepare(options);
   try {
     const result = await measure(run, options, started);
-    const exitCode = finish(run, result, options.compare);
+    const exitCode = finish(run, result, comparison.previous);
     console.log(
       `accessibility-lab: ${VERDICTS[exitCode]}: ${String(result.counts.findings)} findings, ${String(result.counts.review)} for review, ${String(result.counts.surfaces)} surfaces; report ${join(run.outDir, "report.md")}`,
     );

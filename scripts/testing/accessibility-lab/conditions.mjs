@@ -95,3 +95,8 @@ export function conditionsOf(plan) {
     out.add(`${entry.theme}/baseline/${entry.lang}/100%/reduced-motion`);
   return [...out].sort();
 }
+
+/** A dialog reached by a step: a control, a menu entry or a shortcut (focus then returns to where it was). */
+export function returnsFocus(surface) {
+  return surface.kind === "dialog" && surface.path.length > 0;
+}
