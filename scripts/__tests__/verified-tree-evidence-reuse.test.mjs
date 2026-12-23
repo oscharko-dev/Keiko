@@ -595,7 +595,13 @@ describe("the aggregator still fails closed", () => {
         step.run === "node scripts/qualify-portable-secure-read.mjs ${{ matrix.platform_target }}",
     );
     expect(qualify).toHaveLength(1);
-    expect(qualify[0].if).toBeUndefined();
+    // Only a valid proof from our Mac leaves the qualification out, and only for the macOS arm64
+    // leg: every other leg, and that one without a proof, runs it.
+    expect(qualify[0].if).toBe("env.PROVEN != 'true'");
+    expect(job.env.PROVEN).toBe(
+      "${{ matrix.platform_target == 'macos-arm64' && needs.mac-proof.result == 'success' && " +
+        "contains(needs.mac-proof.outputs.covered, '\"mac-arm64-secure-read\"') }}",
+    );
     expect(jobs.ci.needs).toContain("portable-secure-read");
     expect(jobs.ci.steps[0].env.PORTABLE_SECURE_READ_RESULT).toBe(
       "${{ needs.portable-secure-read.result }}",

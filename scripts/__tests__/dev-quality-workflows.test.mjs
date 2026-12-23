@@ -1382,7 +1382,7 @@ describe("dev quality workflows", () => {
   // unreadable or missing answer runs it.
   it("runs the Windows native quality gate exactly when the Windows full leg would have", () => {
     const { steps, needs } = ciWorkflow.jobs["portable-secure-read"];
-    expect(needs).toEqual(["change-scope", "verified-tree"]);
+    expect(needs).toEqual(["change-scope", "verified-tree", "mac-proof"]);
     const quality = steps.findIndex((step) => step.run === "npm run check:native:windows");
     const condition =
       "runner.os == 'Windows' && needs.change-scope.outputs.hotfix-lane != 'true' && needs.change-scope.outputs.cross-platform-os != '" +
