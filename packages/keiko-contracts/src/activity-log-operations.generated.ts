@@ -16389,6 +16389,8 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "graceful-failed",
           "forced",
           "force-failed",
+          "cleanup-pending",
+          "cleanup-finished",
           "recovery-required",
           "recovery-mark-failed",
         ],

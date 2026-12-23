@@ -2581,6 +2581,7 @@ async function disposeRun(
     await run.runtimeAdapter?.close();
     if (!currentDisposal(runs, run, signal)) return false;
     finalizeComposedRun(input, runs, run, settlement);
+    removeRunRoot(input, run);
     return true;
   } catch (error) {
     recordCompositionDisposalFailure(input.diagnostics, runId, "run-dispose", error);
@@ -2597,9 +2598,34 @@ function finalizeComposedRun(
   releaseNativeToolWrites(run);
   keepMcpCredentials(input, run);
   retainOnDispose(input, run, settlement);
-  rmSync(run.runRoot, { recursive: true, force: true });
   runs.delete(run.runId);
   input.scheduleWorkspacePatchCleanup?.(run.workspaceRoot, run.runId);
+}
+
+/** The pauses between repeated removals of a run's private folder: about two minutes in all. */
+const RUN_ROOT_REMOVAL_RETRY_MS = [1_000, 5_000, 15_000, 30_000, 60_000] as const;
+
+/**
+ * The runtime is reaped and its session is kept, so the private folder holds nothing the run still
+ * needs. A file another program holds (a virus scanner on Windows) delays its removal and never the
+ * run's result (#4944): the removal alone is repeated, and what is left after that goes with the
+ * sweep of the next server start (`sweepOrphanedOpenCodeRunState`).
+ */
+function removeRunRoot(
+  input: OpenCodeRuntimeCompositionInput,
+  run: PreparedRun,
+  attempt = 0,
+): void {
+  try {
+    rmSync(run.runRoot, { recursive: true, force: true });
+  } catch (error) {
+    recordCompositionDisposalFailure(input.diagnostics, run.runId, "run-dispose", error);
+    const pause = RUN_ROOT_REMOVAL_RETRY_MS[attempt];
+    if (pause === undefined) return;
+    setTimeout(() => {
+      removeRunRoot(input, run, attempt + 1);
+    }, pause).unref();
+  }
 }
 
 // The reaped runtime's MCP credentials are kept and removed before its database is retained.

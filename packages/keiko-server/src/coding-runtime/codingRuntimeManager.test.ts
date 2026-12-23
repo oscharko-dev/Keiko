@@ -1701,7 +1701,7 @@ describe("coding runtime manager", () => {
   });
 
   it.each(["codex-dispose", "authority-release"])(
-    "reports a failed %s after reap and keeps the slot reserved",
+    "keeps the stop result and the slot reserved after a failed %s that follows the reap",
     async (stage) => {
       const fixture = createManagedFixture();
       const child = fakeChild();
@@ -1727,12 +1727,13 @@ describe("coding runtime manager", () => {
       await manager.start(
         codexRequest(fixture.workspaceRoot, fixture.managedRoot, fixture.executablePath),
       );
-      await expect(manager.stop("run-1988")).resolves.toMatchObject({
-        ok: false,
-        failureCode: "runtime-reap-unproven",
-      });
+      await expect(manager.stop("run-1988")).resolves.toEqual({ ok: true, status: "stopped" });
       expect(release).toHaveBeenCalledTimes(stage === "codex-dispose" ? 0 : 1);
-      expect(manager.health()).toMatchObject({ status: "recovery-required" });
+      expect(manager.health()).toEqual({
+        status: "stopping",
+        activeRunId: "run-1988",
+        cleanupPending: true,
+      });
       expect(record).toHaveBeenCalledWith(
         expect.objectContaining({
           source: `coding-runtime.${stage}`,
@@ -2536,13 +2537,11 @@ describe("coding runtime manager", () => {
     child.notifyExit(9);
     child.endStreams();
 
+    // The process has ended: lost output changes neither the run's result nor its slot (#4944).
     await vi.waitFor(() => {
-      expect(manager.health()).toMatchObject({
-        status: "recovery-required",
-        failureCode: "runtime-reap-unproven",
-      });
+      expect(manager.health()).toEqual({ status: "stopped" });
     });
-    expect(manager.result("run-1988")).toBeUndefined();
+    expect(manager.result("run-1988")).toMatchObject({ status: "failed", exitCode: 9 });
     const streamDrainDiagnostics = diagnostics.record.mock.calls
       .map(([record]) => record)
       .filter((record) => record.operation === "coding-runtime.stream-drain");
@@ -5280,7 +5279,7 @@ describe("coding runtime manager", () => {
       expect(result.ok).toBe(false);
       expect(full).not.toHaveBeenCalled();
       if (throws) {
-        expect(manager.health()).toMatchObject({ status: "recovery-required" });
+        expect(manager.health()).toMatchObject({ status: "stopping", cleanupPending: true });
         expect(record).toHaveBeenCalledWith(
           expect.objectContaining({
             source: "coding-runtime.authority-release",
@@ -5291,7 +5290,10 @@ describe("coding runtime manager", () => {
         expect(JSON.stringify(record.mock.calls)).not.toContain("private-root-body");
       }
       expect(order).toEqual(
-        revoked ? ["revoke", "abort", "dispose", "release"] : ["revoke", "abort"],
+        // A step that refused is asked once more after the proven end, and still refuses here.
+        revoked
+          ? ["revoke", "abort", "dispose", "release"]
+          : ["revoke", "abort", "revoke", "abort"],
       );
     },
   );
@@ -7283,12 +7285,13 @@ describe("asynchronous native custody startup", () => {
       fixture.managedRoot,
       fixture.executablePath,
     );
+    // Its end is proven, so the start names its own failure instead of an unproven end.
     await expect(manager.start(request)).resolves.toMatchObject({
       ok: false,
-      failureCode: "runtime-reap-unproven",
+      failureCode: "start-timeout",
     });
     expect(handshake).not.toHaveBeenCalled();
-    expect(manager.health()).toMatchObject({ status: "recovery-required" });
+    expect(manager.health()).toEqual({ status: "stopped" });
   });
 
   it("keeps Stop responsive and refuses a second start while the supervisor prepares", async () => {
@@ -7490,14 +7493,14 @@ it("bounds OpenCode disposal and never releases authority when that attempt time
   });
   try {
     await vi.advanceTimersByTimeAsync(6);
-    expect(result).toMatchObject({ ok: false, failureCode: "runtime-reap-unproven" });
+    expect(result).toEqual({ ok: true, status: "stopped" });
     expect(signals[0]?.aborted).toBe(true);
     expect(release).not.toHaveBeenCalled();
     settled = true;
     finish(true);
     await vi.advanceTimersByTimeAsync(0);
     expect(release).not.toHaveBeenCalled();
-    expect(manager.health()).toMatchObject({ status: "recovery-required" });
+    expect(manager.health()).toMatchObject({ status: "stopping", cleanupPending: true });
     expect(await manager.reconcile("run-1988")).toEqual({ ok: true, status: "stopped" });
     expect(signals[1]?.aborted).toBe(false);
     expect(release).toHaveBeenCalledOnce();
@@ -7536,11 +7539,9 @@ it("preserves an OpenCode disposal exception without releasing authority or expo
   await manager.start(
     launchRequest(fixture.workspaceRoot, fixture.managedRoot, fixture.executablePath),
   );
-  expect(await manager.stop("run-1988")).toMatchObject({
-    ok: false,
-    failureCode: "runtime-reap-unproven",
-  });
+  expect(await manager.stop("run-1988")).toEqual({ ok: true, status: "stopped" });
   expect(release).not.toHaveBeenCalled();
+  expect(manager.health()).toMatchObject({ status: "stopping", cleanupPending: true });
   expect(diagnostics.record).toHaveBeenCalledWith(
     expect.objectContaining({
       operation: "coding-runtime.opencode-composition",
@@ -7580,10 +7581,8 @@ it("aborts the private cleanup signal when OpenCode disposal explicitly refuses 
   await manager.start(
     launchRequest(fixture.workspaceRoot, fixture.managedRoot, fixture.executablePath),
   );
-  expect(await manager.stop("run-1988")).toMatchObject({
-    ok: false,
-    failureCode: "runtime-reap-unproven",
-  });
+  expect(await manager.stop("run-1988")).toEqual({ ok: true, status: "stopped" });
+  expect(manager.health()).toMatchObject({ status: "stopping", cleanupPending: true });
   expect(disposalSignal?.aborted).toBe(true);
   expect(release).not.toHaveBeenCalled();
 });
@@ -7801,4 +7800,112 @@ it.each(REVIEW_MODES)("holds GitHub review publication for exact approval in %s"
   expect(manager.pendingApprovalReview("run-1991", "late-ask-after-stop")).toBeUndefined();
   harness.children[0]?.exit(0);
   await expect(stopping).resolves.toMatchObject({ ok: true, status: "stopped" });
+});
+
+// #4944: a proven process end keeps the run's result, and no refused step locks the window for good.
+describe("a run whose process has provably ended", () => {
+  function endingRuntime(
+    overrides: Partial<Parameters<typeof createTestCodingRuntimeManager>[0]> = {},
+  ): {
+    readonly manager: ReturnType<typeof createTestCodingRuntimeManager>;
+    readonly events: CodingWorkbenchRuntimeEvent[];
+    readonly activityLog: ReturnType<typeof createBufferedServerLogSink>;
+    readonly start: () => Promise<unknown>;
+  } {
+    const fixture = createManagedFixture();
+    const child = fakeChild();
+    const events: CodingWorkbenchRuntimeEvent[] = [];
+    const activityLog = createBufferedServerLogSink();
+    const manager = createTestCodingRuntimeManager({
+      processEnv: {},
+      activityLog,
+      supervisor: testSupervisor(() => ({
+        ...child.handle,
+        kill: (): void => {
+          child.exit(0);
+        },
+      })),
+      onRuntimeEvent: (event) => {
+        events.push(event);
+      },
+      ...overrides,
+    });
+    return {
+      manager,
+      events,
+      activityLog,
+      start: async () =>
+        manager.start(
+          launchRequest(fixture.workspaceRoot, fixture.managedRoot, fixture.executablePath),
+        ),
+    };
+  }
+
+  it("repeats a failed clean-up in the background, frees the slot and reports the end once", async () => {
+    let held = true;
+    const dispose = vi.fn(() => !held);
+    const marked = vi.fn((): true => true);
+    const run = endingRuntime({
+      openCodeLifecycleAdapter: { handshake: () => Promise.resolve({ ok: true }), dispose },
+      markRuntimeRecoveryRequired: marked,
+    });
+    await run.start();
+    vi.useFakeTimers();
+    try {
+      await expect(run.manager.stop("run-1988", "failed")).resolves.toEqual({
+        ok: true,
+        status: "stopped",
+      });
+      expect(run.manager.result("run-1988")).toMatchObject({ status: "failed" });
+      expect(run.manager.health()).toMatchObject({ status: "stopping", cleanupPending: true });
+      await expect(run.start()).resolves.toMatchObject({ failureCode: "runtime-already-running" });
+
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(run.manager.health()).toMatchObject({ cleanupPending: true });
+      held = false;
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(run.manager.health()).toEqual({ status: "stopped" });
+      expect(dispose).toHaveBeenCalledTimes(3);
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(dispose).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(marked).not.toHaveBeenCalled();
+    expect(run.events.filter(({ kind }) => kind === "runtime-stopped")).toHaveLength(1);
+    const stages = run.activityLog.events
+      .filter(({ op }) => op === "coding-runtime.reap.stage")
+      .map(({ correlationId, extra }) => [correlationId, extra?.stage, extra?.outcome]);
+    expect(stages).toEqual([
+      ["run-1988", "cleanup-pending", "failed"],
+      ["run-1988", "cleanup-finished", "reaped"],
+    ]);
+  });
+
+  it("asks a step that refused once again after the proven end", async () => {
+    const revokeRuntime = vi.fn(() => revokeRuntime.mock.calls.length > 1);
+    const run = endingRuntime({ revokeRuntime });
+    await run.start();
+    await expect(run.manager.stop("run-1988")).resolves.toEqual({ ok: true, status: "stopped" });
+    expect(run.manager.health()).toEqual({ status: "stopped" });
+  });
+
+  it("frees the slot on a later request once a step that kept refusing agrees", async () => {
+    let refuses = true;
+    const releaseRuntimeAfterReap = vi.fn((): true => true);
+    const run = endingRuntime({ revokeRuntime: () => !refuses, releaseRuntimeAfterReap });
+    await run.start();
+    await expect(run.manager.stop("run-1988")).resolves.toMatchObject({
+      failureCode: "runtime-reap-unproven",
+    });
+    await expect(run.manager.reconcile("run-1988")).resolves.toMatchObject({ ok: false });
+    expect(releaseRuntimeAfterReap).not.toHaveBeenCalled();
+    refuses = false;
+    await expect(run.manager.reconcile("run-1988")).resolves.toEqual({
+      ok: true,
+      status: "stopped",
+    });
+    expect(run.manager.health()).toEqual({ status: "stopped" });
+    expect(run.events.filter(({ kind }) => kind === "runtime-stopped")).toHaveLength(1);
+  });
 });

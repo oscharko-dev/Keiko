@@ -7475,12 +7475,18 @@ export class CodingRuntimeOrchestrator {
       await this.reconcileQuietly(reportedRunId ?? runId);
     const row = this.deps.snapshots.get(runId);
     if (row === undefined) return this.fail("runtime-failed");
-    if (row.state !== "recovery-required" && this.deps.manager.health().status !== "stopped") {
+    if (row.state !== "recovery-required" && this.runtimeEndUnproven()) {
       const recovered = this.transition(row, "recovery-required", "recovery-required");
       this.restoreUnsettledRecoverySlot(runId);
       return recovered;
     }
     return { ok: true, snapshot: this.publicSnapshotWithDescription(row) };
+  }
+
+  /** A runtime that has provably ended and only still cleans up needs no recovery (#4944). */
+  private runtimeEndUnproven(): boolean {
+    const health = this.deps.manager.health();
+    return health.status !== "stopped" && !("cleanupPending" in health);
   }
 
   private startupInterrupted(signal: AbortSignal): boolean {
