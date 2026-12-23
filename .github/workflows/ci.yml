@@ -242,7 +242,7 @@ jobs:
   # already-verified tree red: 15 of the last 100 `dev` runs failed exactly that way, each after
   # ~48 minutes, while 100 of 100 carried a tree a green pull-request run had already proven.
   #
-  # Every uncertainty resolves to `false` and runs the full matrix — see
+  # Every uncertainty counts as unproven and runs; on `dev` the unit is one job or leg (D9) — see
   # scripts/resolve-verified-tree-evidence.mjs for the closed list, and ADR-0178 for the decision.
   verified-tree:
     name: Verified tree
@@ -293,9 +293,9 @@ jobs:
           KEIKO_TOKEN: ${{ github.token }}
           KEIKO_WORKFLOW_FILE: ci.yml
         run: node scripts/resolve-verified-tree-evidence.mjs
-      # ADR-0178 D1 (#4796): a proven tree on `dev` merges the proving run's coverage instead of
-      # re-running the ten coverage suites. For scoped evidence (#4900), re-measure only the
-      # complement. An unreadable or incomplete receipt falls back to full coverage.
+      # ADR-0178 D1 (#4796), D9: `dev` merges the coverage files of the proving run and measures only
+      # the shards without one. For scoped evidence (#4900), re-measure only the complement. An
+      # unreadable or incomplete receipt falls back to full coverage.
       - id: coverage
         if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/dev' && steps.resolve.outputs.tree-verified == 'true' }}
         # A failed step leaves the output empty, which already means "run the suites"; it must not
@@ -710,8 +710,8 @@ jobs:
     concurrency:
       group: ci-sonar-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
       cancel-in-progress: false
-    # A red signal must not turn the workflow run red: the integration run reuses only a successful
-    # pull-request run (ADR-0178), and SonarCloud, not this job, decides.
+    # A red signal must not turn the workflow run red: a merge group and other integration branches
+    # reuse only a successful run (ADR-0178), and SonarCloud, not this job, decides.
     continue-on-error: true
     permissions:
       contents: read
@@ -887,9 +887,8 @@ jobs:
   coverage-packages:
     name: Coverage shard (packages ${{ matrix.shard }}/6)
     needs: [change-scope, verified-tree]
-    # The coverage chain feeds the SonarCloud analysis, which files under the branch the scanner
-    # names: a proven tree's pull-request analysis never advances `dev`'s branch history. So this
-    # chain runs on every push to `dev` even when the tree is proven (ADR-0178 D1, 2026-09-25).
+    # `dev` merges the coverage files of the proving pull-request run for the analysis of its branch.
+    # A shard runs there only when that run left no file of it to reuse (ADR-0178 D1, D9).
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && !contains(needs.verified-tree.outputs.proven-gates, ',coverage-packages,') && needs.verified-tree.outputs.coverage-complement != '[]' && needs.verified-tree.outputs.hotfix-lane != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -1027,7 +1026,7 @@ jobs:
   coverage-ui:
     name: Coverage suite (keiko-ui)
     needs: [change-scope, verified-tree]
-    # Runs on every push to `dev` even for a proven tree: see coverage-packages (ADR-0178 D1).
+    # On `dev` it runs only without a reusable file: see coverage-packages (ADR-0178 D1, D9).
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && !contains(needs.verified-tree.outputs.proven-gates, ',coverage-ui,') && needs.change-scope.outputs.test-ui != 'false' && needs.verified-tree.outputs.coverage-pr-ui != 'true' && needs.verified-tree.outputs.hotfix-lane != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -1109,7 +1108,7 @@ jobs:
   coverage-scripts:
     name: Coverage shard (scripts ${{ matrix.shard }}/3)
     needs: [change-scope, verified-tree]
-    # Runs on every push to `dev` even for a proven tree: see coverage-packages (ADR-0178 D1).
+    # On `dev` it runs only without a reusable file: see coverage-packages (ADR-0178 D1, D9).
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && !contains(needs.verified-tree.outputs.proven-gates, ',coverage-scripts,') && needs.change-scope.outputs.test-packages == '' && needs.verified-tree.outputs.hotfix-lane != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -1217,9 +1216,9 @@ jobs:
     # #4812 (owner decision 2026-12-17) it only merges the coverage and hands it on: the
     # whole-project analysis runs in `sonar-dev-analysis.yml` after this workflow completes and is a
     # signal, not a release gate. Pull requests keep their blocking changed-file analysis here.
-    # Since #4796 (ADR-0178 D1, 2026-12-17) it merges the proving pull-request run's coverage on a
-    # proven `dev` tree while `Verified tree` finds every coverage artifact still there; otherwise
-    # the coverage suites run here as before.
+    # Since #4796 (ADR-0178 D1, D9) it merges the proving pull-request run's coverage files on a
+    # proven `dev` tree: those `Verified tree` finds still there, from jobs that succeeded. The
+    # other suites and shards run here.
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && (!contains(needs.verified-tree.outputs.proven-gates, ',coverage-sonar,') || (github.event_name == 'push' && github.ref == 'refs/heads/dev')) && needs.verified-tree.outputs.hotfix-lane != 'true' }}
     needs:
       - change-scope

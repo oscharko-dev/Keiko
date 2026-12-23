@@ -95,6 +95,20 @@ function measuringLegs(verifiedTree) {
   });
 }
 
+/**
+ * The jobs of a `dev` run that are no repetition: they judge the commit, its history and this run,
+ * or merge files. `sbom-provenance` is skipped with the job whose document it attests.
+ */
+const ALWAYS_ON = [
+  "change-scope",
+  "ci",
+  "coverage-sonar",
+  "protected-branch-gate",
+  "sbom-provenance",
+  "secret-scan",
+  "verified-tree",
+];
+
 /** Every job and leg the full matrix consists of. */
 const EVERY_LEG = measuringLegs({});
 
@@ -122,7 +136,13 @@ function pullRequestRun(failed = {}, { conclusion = "failure", without = [], job
   const files = new Set(succeeded.map(({ name }) => artifactOf(name)).filter(Boolean));
   return {
     jobs: listed,
-    run: { id: RUN, event: "pull_request", head_sha: HEAD, conclusion },
+    run: {
+      id: RUN,
+      event: "pull_request",
+      head_sha: HEAD,
+      conclusion,
+      display_title: "PR 1 into dev: a title",
+    },
     artifacts: [...files, ...(extra ?? ["ci-test-plan-full"])]
       .filter((name) => !without.includes(name))
       .map((name) => ({ name, expired: false })),
@@ -135,11 +155,20 @@ function serve({ jobs, run, artifacts }) {
     const { pathname, searchParams } = new URL(url);
     const page = Number(searchParams.get("page") ?? "1");
     if (pathname.endsWith(`/commits/${MERGE}/pulls`)) {
-      return [{ number: 1, merged_at: "x", merge_commit_sha: MERGE, head: { sha: HEAD } }];
+      return [
+        {
+          number: 1,
+          merged_at: "x",
+          merge_commit_sha: MERGE,
+          head: { sha: HEAD },
+          base: { ref: "dev" },
+        },
+      ];
     }
     if (pathname.includes("/commits/")) return { commit: { tree: { sha: TREE } } };
     if (pathname.endsWith("/jobs")) {
-      return { jobs: jobs.slice((page - 1) * 100, page * 100) };
+      const size = Number(searchParams.get("per_page"));
+      return { jobs: jobs.slice((page - 1) * size, page * size) };
     }
     if (pathname.endsWith("/artifacts")) {
       return { artifacts: artifacts.filter(({ name }) => name === searchParams.get("name")) };
@@ -247,13 +276,13 @@ function suiteOf(name) {
  * What `Coverage and SonarCloud` collects: every artifact with the run it is downloaded from, and
  * whether its check of the suites accepts the run.
  */
-function collectedCoverage(published, pullRequest) {
+function collectedCoverage(published, pullRequest, result = "success") {
   const github = { ...DEV_PUSH, repository: REPOSITORY, token: "token" };
   const measured = measuringLegs(published).filter((name) => artifactOf(name) !== undefined);
   const needs = needsOf(published);
   for (const suite of ["coverage-packages", "coverage-scripts", "coverage-ui"]) {
     const ran = measured.some((name) => suiteOf(name) === suite);
-    needs[suite] = { result: ran ? "success" : "skipped", outputs: {} };
+    needs[suite] = { result: ran ? result : "skipped", outputs: {} };
   }
   const scope = scopeOf({ github, needs });
   const own = measured.map(artifactOf);
@@ -296,6 +325,32 @@ describe("the dev run after a merge of a measured tree", () => {
       const known =
         REUSED_JOB_NAMES.includes(name) || REUSED_JOB_PREFIXES.some((p) => name.startsWith(p));
       expect(known, name).toBe(true);
+    }
+  });
+
+  // A new job of ci.yml without the guard would repeat after every merge. Whoever adds one either
+  // makes it reusable or names here why it judges the commit and not the tree.
+  it("starts no other job after a green pull-request run", async () => {
+    const published = await verifiedTree(pullRequestRun({}, { conclusion: "success" }));
+    const scope = scopeOf({ github: DEV_PUSH, needs: needsOf(published) });
+    const started = Object.entries(workflow.jobs)
+      .filter(([, job]) => job.if === undefined || evaluateCondition(job.if, scope))
+      .map(([id]) => id);
+    expect(started.toSorted()).toEqual(ALWAYS_ON);
+  });
+
+  it("measures nothing in a proven leg that still starts", () => {
+    const starting = Object.values(workflow.jobs).filter(({ env }) => env?.PROVEN !== undefined);
+    expect(starting).toHaveLength(1);
+    for (const { steps } of starting) {
+      const [proven, ...others] = steps;
+      expect(proven.run).toMatch(/^echo /u);
+      // It runs on Linux (measuringLegs checks that), so a step for another system does not start.
+      const scope = scopeOf({ env: { PROVEN: "true" }, runner: { os: "Linux" }, github: DEV_PUSH });
+      for (const step of others) {
+        const starts = step.if === undefined || evaluateCondition(step.if, scope);
+        expect(starts, step.name ?? step.uses).toBe(false);
+      }
     }
   });
 
@@ -356,11 +411,16 @@ describe("the dev run after a merge of a measured tree", () => {
         const published = await verifiedTree(pullRequestRun({ [name]: conclusion }));
         expect(measuringLegs(published).toSorted()).toEqual([MERGES_FILES, name].toSorted());
       }
-      const published = await verifiedTree(pullRequestRun({ [name]: "failure" }));
-      const result = name.startsWith("Coverage") ? {} : { [name]: "failure" };
-      expect(ciVerdict(published, result)).toBe(
-        name.startsWith("Coverage") ? "success" : "failure",
-      );
+      const pullRequest = pullRequestRun({ [name]: "failure" });
+      const published = await verifiedTree(pullRequest);
+      expect(ciVerdict(published)).toBe("success");
+      if (artifactOf(name) === undefined) {
+        expect(ciVerdict(published, { [name]: "failure" })).toBe("failure");
+        return;
+      }
+      // `ci` learns of a failed suite from the job that merges the files and refuses to.
+      expect(collectedCoverage(published, pullRequest, "failure").accepted).toBe(false);
+      expect(ciVerdict(published, { [MERGES_FILES]: "failure" })).toBe("failure");
     },
   );
 
