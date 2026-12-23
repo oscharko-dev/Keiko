@@ -7920,7 +7920,9 @@ it("shows a native edit with the change it would write and keeps the change off 
       (requestId) =>
         manager.pendingApprovalReview("run-1991", requestId)?.nativeAction?.changes !== undefined,
     );
-  large.forEach(askLarge);
+  large.forEach((requestId) => {
+    askLarge(requestId);
+  });
   expect(withChange([decision.event.requestId, ...large])).toEqual([
     decision.event.requestId,
     ...large.slice(0, 3),
@@ -7929,24 +7931,28 @@ it("shows a native edit with the change it would write and keeps the change off 
     permission: "edit",
     resources: ["src/a.ts"],
   });
-  // An answered ask gives its room back, and so does one nobody answered in time.
+  // An answered ask gives its room back.
   manager.releaseApprovalReview("run-9999", "permission-1");
   expect(withChange(["permission-1"])).toHaveLength(1);
   manager.releaseApprovalReview("run-1991", "permission-1");
   expect(manager.pendingApprovalReview("run-1991", "permission-1")).toBeUndefined();
   askLarge("permission-8");
   expect(withChange(["permission-8"])).toEqual(["permission-8"]);
-  now = "2026-07-08T13:00:00.000Z";
-  large.forEach(askLarge);
-  expect(withChange(["permission-8", ...large])).toHaveLength(1);
-  // An ask whose call has ended holds no room either, also while another one is on the screen.
+  // An ask whose call has ended holds no room either, long before its answer is due.
   const ended = new AbortController();
-  now = "2026-07-08T15:00:00.000Z";
+  manager.releaseApprovalReview("run-1991", "permission-8");
   askLarge("permission-9", ended.signal);
   askLarge("permission-10");
+  expect(withChange(["permission-9", "permission-10"])).toEqual(["permission-9"]);
   ended.abort();
   askLarge("permission-11");
-  expect(manager.pendingApprovalReview("run-1991", "permission-9")).toBeUndefined();
+  expect(withChange(["permission-9", "permission-11"])).toEqual(["permission-11"]);
+  // So does one nobody answered in time.
+  now = "2026-07-08T13:00:00.000Z";
+  large.forEach((requestId) => {
+    askLarge(requestId);
+  });
+  expect(withChange(["permission-11", ...large])).toHaveLength(1);
   // More files than the path list holds: the list is cut and says so, the change stays whole.
   const many = Array.from({ length: 60 }, (_, index) => `src/f${String(index)}.ts`);
   const small = "@@ -0,0 +1 @@\n+a\n";
