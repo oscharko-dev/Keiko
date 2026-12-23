@@ -28,8 +28,8 @@ npm run lab:upgrade -- --from 1.7.2 --to keiko-1.8.0.tgz --out <folder>
 - `--no-negative-control` skips the planted damage. Such a run is quicker for working on the lab,
   but it cannot prove that the lab sees a loss, so it never counts: it ends with exit 2
   (`negative-control-skipped`) whatever it found.
-- `--to` must name a version an adapter can verify (1.7.0 up to, not including, 2.0.0) and must
-  differ from every `--from`.
+- `--to` must name a version an adapter can verify (1.7.0 up to, not including, 2.0.0), must
+  differ from every `--from` and must not be older than any of them (`unsupported-target`).
 
 Close your own Keiko before a run. The lab lists your Keiko folders before and after the run, and a
 Keiko that writes to them meanwhile fails the run (exit 2), although the lab did not touch them.
@@ -91,7 +91,15 @@ none; any such check loses `model-connection` with the reason `model-asked-again
 no longer active is activated again, as a person would, and the check records
 `recovery: activated-again` (or `recovery: failed` when that does not work either). That is a
 repair: the check stays `lost`, and the later checks of the same start run with the repaired model,
-so they say nothing about the activation itself.
+so they say nothing about the activation itself. A new version that lost its gateway shows the
+gateway setup instead of the workspace's rail, so the model connection cannot be read: when the lab
+then sees the setup, `model-connection` is `lost` (`missing`), and the lab
+sets the gateway up again with the seeded values and activates the model, with
+`recovery: set-up-again` (or `failed`), so the other items can still be read.
+
+A use that fails after it may have written, for example a turn that was sent but never answered,
+can leave its item changed for the second start. A `second-start` loss right after an `unusable`
+of the same check in `clean` is a consequence of that first loss, not a second defect.
 
 ### The negative control
 

@@ -177,6 +177,7 @@ function verifyStart(context, { sandbox, port, fixtures, expected, label, readin
       missing: from.adapter.missing,
       readinessRequests: mock.readinessRequests,
       readinessAtStart,
+      mockBaseUrl: mock.baseUrl,
       report: async (check, phase, detail) => {
         appendFileSync(
           join(sandbox.logDir, `verify-${label}.log`),

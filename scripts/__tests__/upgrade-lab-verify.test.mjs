@@ -219,6 +219,47 @@ describe("verifyThroughUi", () => {
     expect(pageGone(undefined, undefined)).toBe(false);
   });
 
+  it("loses the model connection when the gateway setup shows, sets it up again and reads the rest", async () => {
+    // Without the rail the model connection's window does not open.
+    const { adapter, calls } = fakeAdapter({ throwing: ["model-connection"] });
+    adapter.ui.gatewaySetupShown = async () => true;
+    adapter.ui.setupGateway = async (_page, gateway) => calls.push(`setup:${gateway.baseUrl}`);
+    adapter.ui.waitForWorkspace = async () => calls.push("workspace");
+    adapter.ui.closeAllWindows = async () => calls.push("close");
+    const { checks } = await verifyThroughUi(context(adapter, { mockBaseUrl: "http://mock/v1" }));
+    expect(statusOf(checks)).toEqual({
+      "model-connection": "lost:missing",
+      "settings-server": "kept",
+      "settings-browser": "kept",
+      chat: "kept",
+      repository: "kept",
+      "knowledge-pod": "kept",
+    });
+    expect(checks[0].recovery).toBe("set-up-again");
+    expect(calls.slice(0, 5)).toEqual([
+      "read:model-connection",
+      "setup:http://mock/v1",
+      "workspace",
+      "close",
+      "activate",
+    ]);
+  });
+
+  it("names a failed gateway setup, and keeps an unreadable model connection without the setup", async () => {
+    const broken = fakeAdapter({ throwing: ["model-connection"] });
+    broken.adapter.ui.gatewaySetupShown = async () => true;
+    broken.adapter.ui.setupGateway = async () => {
+      throw new Error("Test & save did not answer");
+    };
+    const failed = await verifyThroughUi(context(broken.adapter));
+    expect(failed.checks[0]).toMatchObject({ status: "lost", part: "missing", recovery: "failed" });
+    const unreadable = fakeAdapter({ throwing: ["model-connection"] });
+    unreadable.adapter.ui.gatewaySetupShown = async () => false;
+    const plain = await verifyThroughUi(context(unreadable.adapter));
+    expect(plain.checks[0]).toMatchObject({ status: "lost", part: "unreadable" });
+    expect(plain.checks[0].recovery).toBeUndefined();
+  });
+
   it("treats a pod answer without every document as unusable", async () => {
     const { adapter } = fakeAdapter({ references: 2 });
     const { checks } = await verifyThroughUi(context(adapter));

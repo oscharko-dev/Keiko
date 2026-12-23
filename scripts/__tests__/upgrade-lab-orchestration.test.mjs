@@ -604,6 +604,21 @@ describe("main", () => {
     expect(log.some((line) => line.endsWith(" ran"))).toBe(false);
   });
 
+  it("refuses a step back, before any start version runs", async () => {
+    const out = join(tempRoot(), "out");
+    const log = [];
+    expect(
+      await main(["--from", "1.7.2", "--to", "1.7.0", "--out", out], {
+        log: (line) => log.push(line),
+      }),
+    ).toBe(2);
+    expect(JSON.parse(readFileSync(join(out, "result.json"), "utf8")).benchFailure).toEqual({
+      reason: "unsupported-target",
+    });
+    expect(readFileSync(join(out, "bench-error.log"), "utf8")).toContain("a step back");
+    expect(log.some((line) => line.endsWith(" ran"))).toBe(false);
+  });
+
   it("keeps the error for a person and still writes a result when a start version fails", async () => {
     fakes.runError = new Error("window did not open");
     const out = join(tempRoot(), "out");

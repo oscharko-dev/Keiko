@@ -14,7 +14,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { URL, fileURLToPath, pathToFileURL } from "node:url";
 import { isMainModule } from "../../lib/is-main-module.mjs";
 import { reserveLoopbackPort } from "../../lib/smoke-browser-pairing.mjs";
-import { adapterFor } from "./adapters/index.mjs";
+import { adapterFor, compareVersions } from "./adapters/index.mjs";
 import {
   BENCH,
   LAB_VERSION,
@@ -142,6 +142,18 @@ function prepareTarget(target, out) {
   return side;
 }
 
+/** An upgrade lab proves steps forward: a start version newer than the new version is refused. */
+function refuseDowngrade(sides, to) {
+  const newer = sides.find(
+    (from) => compareVersions(from.artifact.productVersion, to.artifact.productVersion) > 0,
+  );
+  if (newer === undefined) return;
+  throw new BenchError(
+    "unsupported-target",
+    `Keiko ${newer.artifact.productVersion} is newer than ${to.artifact.productVersion}: a step back`,
+  );
+}
+
 /** Fills `state` as it goes, so a failure still reports every start version that finished. */
 async function runAll(options, out, services, state) {
   // Reset first, so a failed install leaves no earlier run's sandbox logs behind.
@@ -149,6 +161,7 @@ async function runAll(options, out, services, state) {
   const to = prepareTarget(options.to, out);
   state.to = to;
   const sides = options.from.map((target) => prepareSide(target, out));
+  refuseDowngrade(sides, to);
   for (const from of sides) {
     const context = {
       from,

@@ -655,6 +655,16 @@ describe("Knowledge Pod in the Local Knowledge window (1.5.15 to 1.6.x)", () => 
   });
 });
 
+describe("gateway setup", () => {
+  it("sees the setup dialog, and nothing when it does not show", async () => {
+    expect(await ui.gatewaySetupShown(fakePage(() => undefined).page)).toBe(true);
+    const workspace = fakePage((method, path) =>
+      method === "waitFor" && path.includes("dialog:") ? timedOut("no dialog") : undefined,
+    );
+    expect(await ui.gatewaySetupShown(workspace.page)).toBe(false);
+  });
+});
+
 describe("presence", () => {
   it("answers false when the wait runs out and throws when the page broke", async () => {
     const locator = (error) => ({ waitFor: async () => Promise.reject(error) });

@@ -90,6 +90,14 @@ export async function setupGateway(page, { baseUrl, token }) {
   await dialog.waitFor({ state: "hidden", timeout: ANSWER_TIMEOUT_MS });
 }
 
+/**
+ * True when the page shows the gateway setup (a version that lost its gateway connection shows it
+ * instead of the workspace's rail, once its session has loaded).
+ */
+export function gatewaySetupShown(page) {
+  return appears(page.getByRole("dialog", { name: DEFAULT_LABELS.setupDialog }));
+}
+
 export async function settingsTab(page, tab) {
   const settings = await openWindow(page, "Settings");
   await settings.getByRole("button", { name: tab, exact: true }).click();

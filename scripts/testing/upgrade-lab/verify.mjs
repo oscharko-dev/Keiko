@@ -99,6 +99,58 @@ async function modelConnectionFollowUp(observed, context) {
   return { recovery: activated.error === undefined ? "activated-again" : "failed" };
 }
 
+/**
+ * A new version that lost its gateway shows the setup dialog instead of the workspace's rail, so the
+ * model connection's read fails. The model connection is then lost, and the gateway is set up again
+ * with the seeded values, as a person would, so the later checks can still read their items. Returns
+ * the recovery, or undefined when the setup is not shown.
+ */
+async function gatewayFollowUp(context) {
+  const { adapter, page } = context;
+  if (adapter.ui.gatewaySetupShown === undefined) return undefined;
+  const shown = await attempt(
+    () => adapter.ui.gatewaySetupShown(page),
+    (error) => context.report("model-connection", "read", error),
+  );
+  if (shown.value !== true) return undefined;
+  context.readiness.beforeRecovery = context.readinessRequests();
+  const repaired = await attempt(
+    async () => {
+      await adapter.ui.setupGateway(page, { baseUrl: context.mockBaseUrl, token: SEED.token });
+      await adapter.ui.waitForWorkspace(page);
+      await adapter.ui.closeAllWindows(page);
+      await adapter.ui.activateModel(page);
+    },
+    (error) => context.report("model-connection", "recovery", error),
+  );
+  return repaired.error === undefined ? "set-up-again" : "failed";
+}
+
+/** The model connection of a start that asked for the gateway setup: lost, nothing to read. */
+async function gatewayLostCheck(context, recovery) {
+  const expected = context.expected["model-connection"];
+  const verdict = judge({ expected, observed: undefined, usable: false });
+  await context.report("model-connection", "lost", verdict.part);
+  return {
+    check: {
+      id: "model-connection",
+      ...verdict,
+      expectedDigest: recordDigest(expected),
+      observedDigest: recordDigest(undefined),
+      recovery,
+      durationMs: 0,
+    },
+    next: expected,
+  };
+}
+
+/** The lost model connection of a start that shows the gateway setup, or undefined. */
+async function gatewayLoss(check, readable, context) {
+  if (check !== "model-connection" || readable) return undefined;
+  const recovery = await gatewayFollowUp(context);
+  return recovery === undefined ? undefined : gatewayLostCheck(context, recovery);
+}
+
 async function verifyOne(check, context) {
   const { adapter, page, expected, now } = context;
   const started = now();
@@ -107,6 +159,8 @@ async function verifyOne(check, context) {
     (error) => context.report(check, "read", error),
   );
   const readable = read.error === undefined;
+  const lostGateway = await gatewayLoss(check, readable, context);
+  if (lostGateway !== undefined) return lostGateway;
   const observed = readable ? read.value : undefined;
   const extra =
     check === "model-connection" ? await modelConnectionFollowUp(observed, context) : {};
@@ -161,7 +215,7 @@ async function askedAgain(checks, context) {
  * version did not have, with the reason. `report(check, phase, detail)` hears every read or use that
  * threw and every lost check (phase `lost`, detail the part), for a person's log; the result keeps
  * only the status. `readinessRequests()` counts the model's readiness checks, `readinessAtStart`
- * its value when the start began.
+ * its value when the start began; `mockBaseUrl` is the gateway a lost setup is repaired with.
  */
 export async function verifyThroughUi(context) {
   const { missing = {}, now = () => Date.now(), report = async () => undefined } = context;
