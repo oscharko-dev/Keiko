@@ -366,24 +366,34 @@ function newSurface(parent, step, root, candidate) {
   };
 }
 
+/**
+ * The verdict for one control of a parent, or undefined when discovery passes it by: an
+ * unreadable, denied, skipped or unplaced control is listed as skipped and never pressed.
+ */
+function pressableVerdict(ctx, parent, candidate) {
+  if (candidate.unreadable) {
+    ctx.skipped.push({ parent: parent.key, control: UNREADABLE_NAME, reason: UNREADABLE });
+    return undefined;
+  }
+  const verdict = classifyCandidate(candidate, parent.kind);
+  if (verdict === undefined) return undefined;
+  if (verdict.skip !== undefined) {
+    ctx.skipped.push({ parent: parent.key, control: candidate.name, reason: verdict.skip });
+    return undefined;
+  }
+  if (candidate.nth < 0) {
+    ctx.skipped.push({ parent: parent.key, control: candidate.name, reason: UNPLACED });
+    return undefined;
+  }
+  return verdict;
+}
+
 /** Follows the entries of a menu a candidate opened: only those that open a further surface. */
 async function expandMenu(ctx, parent, menuStep, items) {
   const viaMenu = { ...parent, path: [...parent.path, menuStep] };
   for (const item of items) {
-    if (item.unreadable) {
-      ctx.skipped.push({ parent: parent.key, control: UNREADABLE_NAME, reason: UNREADABLE });
-      continue;
-    }
-    const verdict = classifyCandidate(item, parent.kind);
+    const verdict = pressableVerdict(ctx, parent, item);
     if (verdict === undefined) continue;
-    if (verdict.skip !== undefined) {
-      ctx.skipped.push({ parent: parent.key, control: item.name, reason: verdict.skip });
-      continue;
-    }
-    if (item.nth < 0) {
-      ctx.skipped.push({ parent: parent.key, control: item.name, reason: UNPLACED });
-      continue;
-    }
     const itemStep = candidateStep(item, verdict, "page");
     const timeoutMs = probeTimeout(item);
     const result = await probe(ctx, viaMenu, itemStep, timeoutMs);
@@ -475,20 +485,8 @@ async function expandParent(ctx, parent) {
     `accessibility-lab: discover ${ctx.options.lang} ${parent.key}: ${String(candidates.length)} controls, ${String(ctx.surfaces.size)} surfaces so far`,
   );
   for (const candidate of candidates) {
-    if (candidate.unreadable) {
-      ctx.skipped.push({ parent: parent.key, control: UNREADABLE_NAME, reason: UNREADABLE });
-      continue;
-    }
-    const verdict = classifyCandidate(candidate, parent.kind);
+    const verdict = pressableVerdict(ctx, parent, candidate);
     if (verdict === undefined) continue;
-    if (verdict.skip !== undefined) {
-      ctx.skipped.push({ parent: parent.key, control: candidate.name, reason: verdict.skip });
-      continue;
-    }
-    if (candidate.nth < 0) {
-      ctx.skipped.push({ parent: parent.key, control: candidate.name, reason: UNPLACED });
-      continue;
-    }
     try {
       await expandCandidate(ctx, parent, candidate, verdict);
     } catch (error) {
