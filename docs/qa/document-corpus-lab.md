@@ -134,7 +134,9 @@ vector and no failure), `missing` (no outcome for the document at all), `hang`, 
 `memory-limit`, `unchanged` (only on a resume, for a document whose earlier state the product keeps),
 and, for a file the run cannot use, `not-available`, `checksum-mismatch` or another
 download reason. No entry can expect any of these, so each is always a finding, and so is an event
-no document name fits, kept under the key `(unattributed)`. A document's cause is the
+no document name fits, kept under the key `(unattributed)`. Product output is untrusted: an event
+without the fields the lab reads (a kind, a failure's code, a count that is a whole number) is the
+job's finding `malformed-event:<kind>`, never a fault of the lab. A document's cause is the
 `IndexingJobError.code` the product reports for it; the message is kept only as a SHA-256. The
 product's parser diagnostics (for example `ENCRYPTED_PDF`) are not on the public event stream, so
 the lab does not read them, and it does not judge warnings. Nor does it see which headings the product detects: the PDF parser finds sections by its own layout heading detection, not the outline, and no public export shows the section paths. For the `repeated-headings` documents the lab therefore judges the outcome, and the section paths property test below checks that repeated paths stay unique.
@@ -164,10 +166,13 @@ the lab does not read them, and it does not judge warnings. Nor does it see whic
    names an unchanged or already-embedded document only by id, so the resumed run learns the names
    from the cancelled one; an event no name fits is a finding. The lab checks
    that the cancel really landed in the middle (at least one document settled, not all of them);
-   otherwise the run's result does not count (exit code 2). A cancelled run that ends `failed` is the
-   product's finding `cancelled-run-failed:<code>`, whether the fatal failure came with the cancel or
-   before it was sent, and a cancel the lab sent that the job ignored is `cancel-not-honoured`; both
-   are reported with every other problem of both runs, never as a lab failure. The cancelled
+   otherwise the run's result does not count (exit code 2). A broken cancel contract is the product's
+   finding instead, reported with every other problem of both runs and never as a lab failure: a
+   cancelled run that ends `failed` is `cancelled-run-failed:<code>`, whether the fatal failure came
+   with the cancel or before it was sent; a run that ignores the cancel, or settles every document by
+   starting new ones after it, is `cancel-not-honoured`; and a run that ends `cancelled` though the lab
+   never sent the cancel is `cancelled-without-cancel`. A run that settles every document only through
+   work already under way when the cancel came is one the lab could not test (exit code 2). The cancelled
    run's own job cause is judged like every other job's. The resumed state (job status, every
    document's outcome and cause, document, chunk and vector counts) must equal the uninterrupted
    all-documents job.
@@ -204,7 +209,7 @@ code 2 and its result does not count.
 The lab "failed inside a job" only when the job's process exits with code 3 **and** has written its
 own record (product modules, store, capsule or extraction capabilities failed before the first
 `runIndexingJob`, building a run's options failed, which the resumed run repeats unchanged, or the
-lab's own tracking of the events failed), or exits with code 74 because it could not read its spec
+lab's own code failed while tracking the events), or exits with code 74 because it could not read its spec
 or write its result (a full disk, a locked file). A bare exit code 3, which a native `abort()` also
 gives on Windows, is a `crash`. When a run fails this way, `result.json` still lists the single-document rows and the
 all-documents job gathered before the failure, marked as not counted.
