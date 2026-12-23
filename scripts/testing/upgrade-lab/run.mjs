@@ -156,7 +156,7 @@ async function runAll(options, out, services, state) {
       root,
       mock: services.mock,
       proxyUrl: services.proxy.url,
-      // Each port is reserved right before its first start, so no other socket takes it meanwhile.
+      // Each port is picked (and released again) right before the first start that uses it.
       reservePort: reserveLoopbackPort,
       negativeControl: options.negativeControl,
       progress: services.progress,

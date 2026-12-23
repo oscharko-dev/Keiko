@@ -20,6 +20,7 @@ export const BENCH_FAILURE_REASONS = Object.freeze([
   "unreadable",
   "unsupported-target",
   "target-start",
+  "target-stop",
   "service-stop",
   "service-lost",
   "real-folder-touched",

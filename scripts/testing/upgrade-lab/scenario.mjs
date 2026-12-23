@@ -96,32 +96,58 @@ function startRecord(label, run) {
   };
 }
 
+async function seedAndRead({ from, mock }, page, fixtures) {
+  try {
+    await seedThroughUi({ page, adapter: from.adapter, mockBaseUrl: mock.baseUrl, fixtures });
+    return await readExpected({ page, adapter: from.adapter });
+  } catch (error) {
+    throw new BenchError("seed", `seeding ${from.label} through its interface failed`, {
+      cause: error,
+    });
+  }
+}
+
+/**
+ * A model mock that stopped makes every model use fail: that would read as a seed failure or a
+ * loss, but proves nothing about Keiko.
+ */
+function mockLost(mock, during, cause) {
+  if (mock.alive?.() !== false) return undefined;
+  return new BenchError("service-lost", `the model mock stopped during ${during}`, { cause });
+}
+
 async function seedOld(context, sandbox, port, stop) {
   const { from, mock } = context;
   context.progress(`${from.label}: seed (${stop} stop)`);
   const fixtures = writeFixtures(sandbox);
-  const run = await withKeiko({ side: from, sandbox, port, fixtures, stop }, async (page) => {
-    try {
-      await seedThroughUi({ page, adapter: from.adapter, mockBaseUrl: mock.baseUrl, fixtures });
-      return await readExpected({ page, adapter: from.adapter });
-    } catch (error) {
-      throw new BenchError("seed", `seeding ${from.label} through its interface failed`, {
-        cause: error,
-      });
-    }
-  });
+  let run;
+  try {
+    run = await withKeiko({ side: from, sandbox, port, fixtures, stop }, (page) =>
+      seedAndRead(context, page, fixtures),
+    );
+  } catch (error) {
+    throw mockLost(mock, `the ${stop} seed of ${from.label}`, error) ?? error;
+  }
   return { fixtures, expected: run.value, record: startRecord(`${from.label}:seed`, run) };
 }
 
-// A new version that cannot start, answer or pair on the old data may be the upgrade defect itself.
-const TARGET_START_REASONS = new Set(["start", "readiness", "pairing"]);
+// A new version that cannot start, answer or pair on the old data, or that crashes on its way down,
+// may show the upgrade defect itself: these get reasons of their own.
+const TARGET_REASONS = Object.freeze({
+  start: "target-start",
+  readiness: "target-start",
+  pairing: "target-start",
+  "stop-clean": "target-stop",
+});
 
-/** The error to report for a failed start of the new version: start failures get their own reason. */
-function targetStartFailure({ to, from }, label, error) {
-  if (!(error instanceof BenchError) || !TARGET_START_REASONS.has(error.reason)) return error;
+/** The error to report for a failed start of the new version. */
+function targetFailure({ to, from }, label, error) {
+  const reason = error instanceof BenchError ? TARGET_REASONS[error.reason] : undefined;
+  if (reason === undefined) return error;
+  const what = reason === "target-start" ? "did not start" : "did not stop cleanly";
   return new BenchError(
-    "target-start",
-    `${to.label} did not start in the ${label} start after ${from.label}: ${error.reason}`,
+    reason,
+    `${to.label} ${what} in the ${label} start after ${from.label}: ${error.reason}`,
     { cause: error },
   );
 }
@@ -134,11 +160,10 @@ async function verifyNew(context, job) {
   try {
     run = await verifyStart(context, { ...job, readinessAtStart });
   } catch (error) {
-    throw targetStartFailure(context, job.label, error);
+    throw mockLost(mock, job.label, error) ?? targetFailure(context, job.label, error);
   }
-  // Without the model mock every model use fails: that would read as a loss, but proves nothing.
-  if (mock.alive?.() === false)
-    throw new BenchError("service-lost", `the model mock stopped during ${job.label}`);
+  const lost = mockLost(mock, job.label);
+  if (lost !== undefined) throw lost;
   return { ...run.value, record: startRecord(`${to.label}:${job.label}`, run) };
 }
 

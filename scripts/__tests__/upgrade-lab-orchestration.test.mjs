@@ -36,6 +36,11 @@ vi.mock("../testing/upgrade-lab/session/keiko-process.mjs", () => ({
       origin: `http://127.0.0.1:${String(port)}`,
       stopClean: async () => {
         fakes.stops.push("clean");
+        const failing = fakes.stopCleanFailure?.[artifact.productVersion];
+        if (failing !== undefined) {
+          const { BenchError } = await import("../testing/upgrade-lab/session/bench-error.mjs");
+          throw new BenchError(failing, "the server ended with code 1");
+        }
         return { code: 0, signal: null };
       },
       stopUnclean: async () => {
@@ -177,6 +182,7 @@ beforeEach(() => {
     leftServers: 0,
     killError: undefined,
     startFailure: undefined,
+    stopCleanFailure: undefined,
     killCalls: 0,
     mockStops: 0,
     mockStopHangs: false,
@@ -210,15 +216,21 @@ function side(version) {
 function scenarioContext(negativeControl = true) {
   const lines = [];
   const ports = [4100, 4200];
+  const picks = [];
   return {
     lines,
+    picks,
     context: {
       from: side("1.6.0"),
       to: side("1.7.2"),
       root: tempRoot(),
       mock: { baseUrl: "http://127.0.0.1:1/v1", readinessRequests: () => 0 },
       proxyUrl: "http://127.0.0.1:9",
-      reservePort: async () => ports.shift(),
+      reservePort: async () => {
+        // When each port is picked: after how many starts.
+        picks.push(fakes.started.length);
+        return ports.shift();
+      },
       negativeControl,
       progress: (line) => {
         lines.push(line);
@@ -230,8 +242,10 @@ function scenarioContext(negativeControl = true) {
 
 describe("runStartVersion", () => {
   it("runs clean, second start, every damage and the unclean scenario on the right ports", async () => {
-    const { context, lines } = scenarioContext();
+    const { context, lines, picks } = scenarioContext();
     const section = await runStartVersion(context);
+    // The unclean port is picked only after the clean, second and six damage starts.
+    expect(picks).toEqual([0, 3 + Object.keys(DAMAGE_KINDS).length]);
     expect(lines).toEqual([
       "1.6.0: seed (clean stop)",
       "1.6.0 -> 1.7.2: clean",
@@ -344,10 +358,35 @@ describe("runStartVersion", () => {
 
   it("voids the run when the model mock stopped during a start", async () => {
     const { context } = scenarioContext();
-    context.mock.alive = () => false;
+    // Alive through the seed, gone during the first new start.
+    let alive = true;
+    context.mock.alive = () => alive;
+    const original = context.progress;
+    context.progress = (line) => {
+      original(line);
+      if (line.endsWith(": clean")) alive = false;
+    };
     await expect(runStartVersion(context)).rejects.toMatchObject({
       reason: "service-lost",
       message: "the model mock stopped during clean",
+    });
+  });
+
+  it("names a lost mock, not the seed, when the mock stopped during the old version's seed", async () => {
+    fakes.seedError = new Error("model did not answer");
+    const { context } = scenarioContext();
+    context.mock.alive = () => false;
+    await expect(runStartVersion(context)).rejects.toMatchObject({
+      reason: "service-lost",
+      message: "the model mock stopped during the clean seed of 1.6.0",
+    });
+  });
+
+  it("names a new version that crashes on its way down on the old data", async () => {
+    fakes.stopCleanFailure = { "1.7.2": "stop-clean" };
+    await expect(runStartVersion(scenarioContext().context)).rejects.toMatchObject({
+      reason: "target-stop",
+      message: expect.stringContaining("1.7.2 did not stop cleanly in the clean start after 1.6.0"),
     });
   });
 

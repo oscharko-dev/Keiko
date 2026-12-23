@@ -41,8 +41,9 @@ again; a package file and the checkout are installed fresh on every run.
 ## What a run does
 
 For every start version the lab runs these scenarios. Every start of one scenario uses the same
-port and the same browser profile, for the old and for the new version alike. Each port is reserved
-right before the first start that uses it.
+port and the same browser profile, for the old and for the new version alike. Each port is picked
+right before the first start that uses it; between starts it is not held, and a port another
+process took meanwhile ends the run as `port-left`.
 
 | Scenario        | Steps                                                                                    |
 | --------------- | ---------------------------------------------------------------------------------------- |
@@ -134,12 +135,13 @@ package file counts as the same only at the same path: its label holds a digest 
 | 2    | the lab failed (install, start, pairing, stop, seed, negative control missing or skipped, unreadable check, real folder touched, a Keiko server or lab service still running after the run, unknown version range, unsupported target): the run does not count |
 
 A new version that does not start, answer or pair on the old data ends with exit 2 under its own
-reason, `target-start`. That can be the upgrade defect itself, for example a migration that throws:
-read the server log before you call it a lab fault, and never retry it away. A port another process
-holds before a start is `port-left`, a lab fault. A model mock that stops during a start is
-`service-lost`: every model use after it would fail and read as a loss. Once the result is written
-the lab ends its process, at the latest a few seconds later, so a lab service that did not stop
-cannot keep it running.
+reason, `target-start`; one that crashes on its way down (a clean stop with an exit code other than
+zero) ends as `target-stop`. Either can be the upgrade defect itself, for example a migration that
+throws: read the server log before you call it a lab fault, and never retry it away. A port another
+process holds before a start is `port-left`, a lab fault. A model mock that stops during any start,
+old or new, is `service-lost`: every model use after it would fail and read as a loss. Once the
+result is written the lab ends its process, at the latest a few seconds later, so a lab service that
+did not stop cannot keep it running.
 
 A usage error or an output folder the lab refuses also ends with exit 2, before the lab writes any
 `result.json`: the error goes to the console only.
