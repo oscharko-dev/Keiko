@@ -57,7 +57,9 @@ uses only public exports. The differences, stated again in every result's `setup
   run must be the same on every machine. A page without a text layer therefore ends with the
   product's own "no text" outcome.
 - **The embedding function is local**: the package's deterministic `scriptedAdapter` from
-  `@oscharko-dev/keiko-local-knowledge/testing`. No model and no network is needed.
+  `@oscharko-dev/keiko-local-knowledge/testing`, given the array batch port (`requestBatch`) the
+  server's adapter always has. The product embeds through its shared flush window only when that
+  port exists, so the jobs take the production lane. No model and no network is needed.
 - The operator variables the server reads (`KEIKO_LK_LARGE_DOC_THRESHOLD_BYTES`, discovery limits,
   contextual retrieval) never reach the job; the defaults apply.
 - **No audit sink** (the server passes `createSqliteAuditSink`), and the **log sink** only feeds the
@@ -121,7 +123,7 @@ vector and no failure), `missing` (no outcome for the document at all), `hang`, 
 download reason. No entry can expect any of these, so each is always a finding. A document's cause is the
 `IndexingJobError.code` the product reports for it; the message is kept only as a SHA-256. The
 product's parser diagnostics (for example `ENCRYPTED_PDF`) are not on the public event stream, so
-the lab does not read them, and it does not judge warnings.
+the lab does not read them, and it does not judge warnings. Nor does it see which headings the product detects: the PDF parser finds sections by its own layout heading detection, not the outline, and no public export shows the section paths. For the `repeated-headings` documents the lab therefore judges the outcome, and the section paths property test below checks that repeated paths stay unique.
 
 ## Invariants, checked after every job
 
@@ -141,12 +143,14 @@ the lab does not read them, and it does not judge warnings.
    a finding, and so is a job cause outside the closed sets or `INDEXING_INTERRUPTED`. Undecided
    entries that could tip the rule leave the status open.
 4. **Cancel and resume**: the all-documents job is cancelled through its `AbortSignal` once half of
-   the documents have settled, then resumed with `resume: true` on a reopened store. The product
+   the documents have settled, then resumed with `resume: true` on a reopened store. In the shared
+   flush lane documents settle in groups, so the cancel lands on the first event at or past half. The product
    names an unchanged or already-embedded document only by id, so the resumed run learns the names
    from the cancelled one; an event no name fits is a finding. The lab checks
    that the cancel really landed in the middle (at least one document settled, not all of them);
    otherwise the run's result does not count (exit code 2). A cancel the lab sent that the job did
-   not end on is the product's finding (`cancel-not-honoured`), not a lab failure. The resumed state (job status, every
+   not end on is the product's finding (`cancel-not-honoured`), not a lab failure. The cancelled
+   run's own job cause is judged like every other job's. The resumed state (job status, every
    document's outcome and cause, document, chunk and vector counts) must equal the uninterrupted
    all-documents job.
 5. **Memory**: peak resident memory per job stays below **2 GiB**. The job process is preloaded
@@ -179,7 +183,8 @@ code 2 and its result does not count.
 A job "could not set itself up" only when its process exits with code 3 **and** has written its own
 setup record (product modules, store, capsule or extraction capabilities failed before the first
 `runIndexingJob`). A bare exit code 3, which a native `abort()` also gives on Windows, is a
-`crash`. When a run fails this way, `result.json` still lists the single-document rows gathered
+`crash`. A job that cannot read its spec or write its result (a full disk, a locked file) exits
+with code 74 and is a lab failure too, though it could write no record. When a run fails this way, `result.json` still lists the single-document rows gathered
 before the failure, marked as not counted.
 
 Any other error inside `run` or `download` (a full disk, a file held by another program) is a lab
@@ -187,7 +192,8 @@ failure too: exit code 2, named only by the error's name, never a crash that wou
 code 1. A download names an entry `not-available` only when the address or its stream fails; an
 error of the local cache stops the download as a lab failure.
 
-The last line of `run` names the undecided entries, so a `PASS` never hides them.
+The last line of `run` gives the number of undecided entries and names every required property the
+list declares uncovered, and so does the summary in `result.md`, so a `PASS` never hides them.
 
 `compare` compares two `result.json` files on every field except durations, peak memory, the run id
 and where exactly the cancel landed. A result that does not count (exit code 2) cannot confirm
