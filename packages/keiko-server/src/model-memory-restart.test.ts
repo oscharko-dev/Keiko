@@ -278,6 +278,18 @@ describe.skipIf(process.platform === "win32")("remembered models across a restar
       expect(active(second)).toEqual([B]);
     });
 
+    it("does not restore a connection that was removed and added again unread", async () => {
+      const second = await heldStart();
+      const holder = second.gatewayConfig;
+      const config = holder?.current();
+      if (holder === undefined || config === undefined) throw new TypeError("No configuration.");
+      const providers = config.providers.filter((provider) => provider.modelId !== A);
+      holder.set({ ...config, providers }, true, "corr-removed");
+      holder.set(config, true, "corr-added");
+      host.held = undefined;
+      expect(active(await restart(second))).not.toContain(A);
+    });
+
     it("forgets a model a new catalog dropped while the record was unread", async () => {
       const second = await heldStart();
       const holder = second.gatewayConfig;
