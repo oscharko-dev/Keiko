@@ -35,7 +35,7 @@ index acdaf76f4..4da248941 100644
        ["reads-refused", 1, "The file could not be read"],
        // The answer sounds like success, but the file kept its content.
 diff --git a/scripts/__tests__/release-customer-replaced-programs.test.mjs b/scripts/__tests__/release-customer-replaced-programs.test.mjs
-index 7327875be..5c3cded0f 100644
+index 7327875be..5ea3f883d 100644
 --- a/scripts/__tests__/release-customer-replaced-programs.test.mjs
 +++ b/scripts/__tests__/release-customer-replaced-programs.test.mjs
 @@ -1,6 +1,11 @@
@@ -51,7 +51,42 @@ index 7327875be..5c3cded0f 100644
  import {
    attemptsIn,
    countByProgram,
-@@ -185,6 +190,30 @@ describe("programs that protection software replaces", () => {
+@@ -8,6 +13,7 @@ import {
+   noticeDefect,
+   openConsentDefect,
+   refusedApprovalDefect,
++  firstRunWays,
+   replacedVerdict,
+   runtimeChains,
+ } from "../testing/release-lab/customer-replaced-programs.mjs";
+@@ -49,8 +55,26 @@ describe("programs that protection software replaces", () => {
+     coding: [coded, coded, asked, coded, coded, coded],
+     maven: [done, done],
+     consent: done,
++    firstRuns: { "first-run-full-access": asked, "first-run-supervised": coded },
+   };
+ 
++  it("lets each mode be the very first task once, and judges both", () => {
++    expect(firstRunWays("nothing").map(({ name }) => name)).toEqual([
++      "first-run-full-access",
++      "first-run-supervised",
++    ]);
++    expect(firstRunWays("refused").map(({ name }) => name)).toEqual([
++      "first-run-supervised",
++      "first-run-full-access",
++    ]);
++    const firstRuns = {
++      ...all.firstRuns,
++      "first-run-supervised": { state: "failed", verdict: "task-completed" },
++    };
++    expect(replacedVerdict({ ...all, firstRuns })).toBe("first-run-supervised-failed");
++    expect(replacedVerdict({ ...all, firstRuns: {} })).toBe("first-run-full-access-broke");
++  });
++
+   it("names the first thing a person could not do", () => {
+     expect(replacedVerdict(all)).toBe("works-without-programs");
+     const failed = { state: "failed", told: "{}" };
+@@ -185,6 +209,30 @@ describe("programs that protection software replaces", () => {
      expect(searchDefect(searchPlan())).toBe("search-not-measured");
    });
  
@@ -202,10 +237,10 @@ index bfad9b189..a7292145f 100644
  export function searchDefect({ answer }) {
    if (answer === undefined) return "search-not-measured";
 diff --git a/scripts/testing/release-lab/customer-replaced-programs.mjs b/scripts/testing/release-lab/customer-replaced-programs.mjs
-index ffdccc705..a91c283df 100644
+index ffdccc705..f28efd00a 100644
 --- a/scripts/testing/release-lab/customer-replaced-programs.mjs
 +++ b/scripts/testing/release-lab/customer-replaced-programs.mjs
-@@ -16,16 +16,18 @@ import {
+@@ -16,17 +16,21 @@ import {
    CODING_TASK,
    codingTaskPlan,
    codingTaskVerdict,
@@ -223,9 +258,59 @@ index ffdccc705..a91c283df 100644
 -import { runInWindow } from "./customer-window.mjs";
 +import { runInWindow, undoLastTurn } from "./customer-window.mjs";
  import {
++  activateCustomerModel,
++  addProject,
    admitted,
    ASK_FIRST,
-@@ -254,6 +256,46 @@ async function mavenTests(context, session, way) {
+   FULL_ACCESS,
+@@ -168,6 +172,24 @@ const WAYS = [
+ ];
+ const MAVEN_WAYS = WAYS.filter(({ mode }) => mode === FULL_ACCESS);
+ 
++/** The window says where it would work; the person leaves that as it is (#4964). */
++async function reportPlace(window) {
++  const shown = await window.getByRole("combobox", { name: "Work in" }).innerText();
++  process.stdout.write(`first run, place shown: ${withoutPaths(shown).replaceAll("\n", " ")}\n`);
++}
++
++/**
++ * #4964: the first tasks of a new installation, started in the window. The lab adds the project and
++ * chooses no place of work; "Local" is only what the window shows. On the machine with the helper
++ * refused Supervised comes first, elsewhere Full access, so each mode is the very first task once.
++ */
++export function firstRunWays(answer) {
++  const full = { name: "first-run-full-access", mode: FULL_ACCESS };
++  const supervised = { name: "first-run-supervised" };
++  const ordered = answer === "refused" ? [supervised, full] : [full, supervised];
++  return ordered.map((way) => ({ ...way, inWindow: true, unchosen: true, first: reportPlace }));
++}
++
+ export function createProject(context, name, addProject) {
+   const repository = join(dirname(context.repository), name);
+   createRepository(repository, `https://code.example.invalid/team/${name}.git`);
+@@ -175,7 +197,11 @@ export function createProject(context, name, addProject) {
+   return realpathSync(repository);
+ }
+ 
+-async function selectWay(session, repository, { worktree }) {
++async function selectWay(session, repository, { worktree, unchosen }) {
++  if (unchosen) {
++    await addProject(session, repository);
++    return repository;
++  }
+   if (!worktree) {
+     await selectRepository(session, repository);
+     return repository;
+@@ -207,7 +233,7 @@ export async function runWay(context, session, way, work) {
+     const name = basename(repository);
+     const { viewport } = way;
+     const place = { name, repository, viewport };
+-    const watched = { disturb: disturb && (() => disturb(root)), afterwards };
++    const watched = { disturb: disturb && (() => disturb(root)), first: way.first, afterwards };
+     const shown = await runInWindow(context, { ...place, prepare, task, budgetMs, ...watched });
+     reportWindow(name, shown.text);
+     const { runId, snapshot, buttons } = shown;
+@@ -254,6 +280,46 @@ async function mavenTests(context, session, way) {
    return { told, notice, defect: singleCheckDefect(planned.answer) };
  }
  
@@ -272,7 +357,35 @@ index ffdccc705..a91c283df 100644
  /** A task without any tool in the window, for what the window itself says after a restart. */
  async function windowAfterRestart(context, session) {
    const repository = createProject(context, "task-window-after-restart", addCodingProject);
-@@ -444,6 +486,9 @@ async function exerciseReplacedPrograms(context) {
+@@ -294,8 +360,9 @@ function repeatedNoticeDefect(looked) {
+   return undefined;
+ }
+ 
+-function noticesDefect({ coding, maven = [], window, guardMissing }) {
+-  const before = [...coding, ...maven].map((answer) => answer?.notice);
++function noticesDefect({ firstRuns = {}, coding, maven = [], undone = [], window, guardMissing }) {
++  const windows = [...Object.values(firstRuns), ...coding, ...maven, ...undone];
++  const before = windows.map((answer) => answer?.notice);
+   return noticeDefect(before, guardMissing) ?? noticeDefect([window?.notice], guardMissing);
+ }
+ 
+@@ -425,6 +492,15 @@ export async function qualifyReplacedPrograms(context) {
+ 
+ async function exerciseReplacedPrograms(context) {
+   let session;
++  // Before anything else chose a place of work: pairing and the model only, then the window.
++  const firstRuns = {};
++  await phase("first-start", async () => {
++    session = await pairCustomerProduct(context);
++    await activateCustomerModel(session);
++  });
++  for (const way of firstRunWays(process.env.KEIKO_CUSTOMER_ANSWER)) {
++    firstRuns[way.name] = await phase(way.name, () => codingTask(context, session, way));
++  }
+   await phase("start", async () => {
+     session = await prepareWorkbench(context);
+   });
+@@ -444,6 +520,9 @@ async function exerciseReplacedPrograms(context) {
    const refused = await phase("refused-approval", () => refusedApproval(context, session));
    const consent = await phase("open-consent", () => openConsent(context, session));
    const found = await phase("search", () => search(context, session));
@@ -282,25 +395,28 @@ index ffdccc705..a91c283df 100644
    await phase("restart", async () => {
      context.stop();
      context.start();
-@@ -452,7 +497,7 @@ async function exerciseReplacedPrograms(context) {
+@@ -452,7 +531,8 @@ async function exerciseReplacedPrograms(context) {
    const later = await phase("task-after-restart", () => simple(context, session));
    const window = await phase("window-after-restart", () => windowAfterRestart(context, session));
    const guardMissing = lacksGuard(process.env.KEIKO_CUSTOMER_ANSWER);
 -  const answers = { first, second, coding, maven, refused, consent, found, later, window };
 +  const answers = { first, second, coding, maven, refused, consent, found, undone, later, window };
++  answers.firstRuns = firstRuns;
    return replacedVerdict({ ...answers, guardMissing });
  }
  
-@@ -484,7 +529,7 @@ function mavenDefect(way, maven, index) {
+@@ -484,8 +564,9 @@ function mavenDefect(way, maven, index) {
  
  /** The first thing a person could not do; `works-without-programs` when everything worked. */
  export function replacedVerdict(answers) {
 -  const { first, second, coding, maven, refused, consent, found, later, window } = answers;
 +  const { first, second, coding, maven, refused, consent, found, undone, later, window } = answers;
    const defects = [
++    ...firstRunWays().map((way) => codingDefect(way, answers.firstRuns?.[way.name])),
      taskDefect("first-task", first),
      taskDefect("second-task", second),
-@@ -493,6 +538,7 @@ export function replacedVerdict(answers) {
+     ...WAYS.map((way, index) => codingDefect(way, coding[index])),
+@@ -493,6 +574,7 @@ export function replacedVerdict(answers) {
      refused?.told === undefined ? "refused-approval-broke" : refused.defect,
      consent?.told === undefined ? "open-consent-broke" : consent.defect,
      found?.told === undefined ? "search-broke" : found.defect,
@@ -375,3 +491,27 @@ index 305209a05..1a3c57f14 100644
    try {
      await undo.click({ timeout: NOTICE_MS });
      await window
+diff --git a/scripts/testing/release-lab/customer-workbench.mjs b/scripts/testing/release-lab/customer-workbench.mjs
+index 93223b06a..0c506856c 100644
+--- a/scripts/testing/release-lab/customer-workbench.mjs
++++ b/scripts/testing/release-lab/customer-workbench.mjs
+@@ -14,6 +14,7 @@ import {
+ import {
+   beforeLabRequestDeadline,
+   openApiSession,
++  registerLabRepository,
+   selectLabCheckout,
+   stopUnfinishedRun,
+ } from "../coding-workbench-lab/lab-common.mjs";
+@@ -128,6 +129,11 @@ export async function watchRun(session, runId, approve = "none", budgetMs = RUN_
+   return snapshot;
+ }
+ 
++/** The person added the project and chose nothing about where a task works. */
++export async function addProject(session, repository) {
++  await registerLabRepository((path, body) => session.request("POST", path, body), repository);
++}
++
+ export async function selectRepository(session, repository) {
+   await selectLabCheckout(
+     (path, body) => session.request("POST", path, body),
