@@ -12,7 +12,9 @@
 // does not ask yet, which proves that the measurement sees it), `worktree-chosen` (the person chose
 // a worktree and started nothing), `worktree-history` (the person worked in it and opened the task
 // again from Coding History), and `worktree-chosen-gone` and `worktree-history-gone` (those are
-// deleted as well).
+// deleted as well). Keiko starts in a folder of the account that is no Git repository, as from a
+// home folder; `-in-repository` starts it in a repository of the account, `-in-foreign` in one of
+// another account, where Keiko can only say why nothing starts.
 import { execFileSync } from "node:child_process";
 import { existsSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -42,6 +44,8 @@ import { attempt, installedServer, installRelease, npm } from "./update-install.
 import { placeOf, savedWindow, windowVerdict } from "./update-verdict.mjs";
 
 const TASK_MS = 480_000;
+/** What the window says about a repository that Git does not open for this account. */
+const FOREIGN_FOLDER = /belongs to another account/u;
 const WAYS = {
   worktree: { place: "worktree", expected: ["kept-working"] },
   local: { place: "local", expected: ["kept-working"] },
@@ -55,6 +59,14 @@ const WAYS = {
   "worktree-chosen-gone": {
     ...{ place: "worktree", chosen: true, gone: true, mayContinue: true },
     expected: ["kept-working", "asked"],
+  },
+  "worktree-chosen-gone-in-repository": {
+    ...{ place: "worktree", chosen: true, gone: true, mayContinue: true, startIn: "repository" },
+    expected: ["kept-working", "asked"],
+  },
+  "worktree-chosen-gone-in-foreign": {
+    ...{ place: "worktree", chosen: true, gone: true, startIn: "foreign" },
+    expected: ["told-why"],
   },
   "worktree-history": { place: "worktree", history: true, expected: ["kept-working"] },
   "worktree-history-gone": { place: "worktree", history: true, gone: true, expected: ["asked"] },
@@ -139,7 +151,8 @@ async function workOn(server, { kept }) {
     return { asked: false, state: snapshot.state, task };
   } catch (error) {
     if (error instanceof PlaceQuestion) return { asked: true };
-    return { asked: false, task: "broke", reason: withoutPaths(error.message).slice(0, 300) };
+    const reason = withoutPaths(error.message).slice(0, 300);
+    return { asked: false, task: "broke", reason, toldWhy: FOREIGN_FOLDER.test(error.told) };
   }
 }
 
@@ -172,7 +185,9 @@ async function measure({ from, to, way }) {
   const first = await installRelease(modules, from);
   if (first.installed !== from) throw new Error("the first installation failed");
   const twin = await startCustomerShapeLiteLlmTwin();
-  const server = await installedServer(modules, twin);
+  const server = await installedServer(modules, twin, {
+    startIn: way.startIn === "foreign" ? undefined : (way.startIn ?? "folder"),
+  });
   try {
     addCodingProject(server.repository);
     server.start();

@@ -49,8 +49,10 @@ export function windowVerdict({ place: chosen, gone, mayContinue }, facts) {
 const continuedInWorktree = ({ asked, place }) => !asked && place === "worktree";
 
 /** A window that broke before any run started proves neither a question nor a silent start. */
-function askedFirst({ asked, state, place, task }) {
+function askedFirst({ asked, state, place, task, toldWhy }) {
   if (asked) return "asked";
+  // Where no answer could help, a reason the person can act on takes the place of the question.
+  if (state === undefined && toldWhy) return "told-why";
   return state === undefined ? (task ?? "broke") : `not-asked-${place}`;
 }
 

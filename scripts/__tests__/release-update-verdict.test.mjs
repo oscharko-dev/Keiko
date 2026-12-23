@@ -76,6 +76,16 @@ describe("saved window after an update", () => {
   const gone = { place: "worktree", gone: true };
   const of = (way, changed = {}) => windowVerdict(way, { ...facts, ...changed });
 
+  it("takes a reason instead of the question only when nothing started", () => {
+    const broke = { state: undefined, task: "broke", place: "none" };
+    expect(of(gone, { ...broke, toldWhy: true })).toBe("told-why");
+    expect(of(gone, { ...broke, toldWhy: false })).toBe("broke");
+    expect(of(gone, { state: "succeeded", place: "local", toldWhy: true })).toBe("not-asked-local");
+    expect(of(gone, { ...broke, toldWhy: true, own: { changed: ["src/sum.js"] } })).toBe(
+      "own-folder-changed",
+    );
+  });
+
   it("keeps working only in the place the person chose", () => {
     expect(of(worktree)).toBe("kept-working");
     expect(of({ place: "local" }, { place: "local", own: undefined })).toBe("kept-working");

@@ -52,10 +52,10 @@ export async function runInWindow(
     const placed = { ...task, inSelectedPlace: true, look };
     const runId = await workbench.startRun(page, window, placed).catch(async (error) => {
       await picture("start-refused.png");
-      if (await window.getByTestId("coding-worktree-lost").isVisible()) throw new PlaceQuestion();
       const told = await window.innerText().catch(() => "");
       process.stdout.write(`window: ${withoutPaths(told).replaceAll("\n", " | ").slice(-1_500)}\n`);
-      throw error;
+      if (await window.getByTestId("coding-worktree-lost").isVisible()) throw new PlaceQuestion();
+      throw Object.assign(error, { told });
     });
     settle = () => stopped(pageSession(page), runId);
     const deadline = Date.now() + budgetMs;

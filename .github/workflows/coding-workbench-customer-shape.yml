@@ -1056,6 +1056,8 @@ jobs:
           - worktree-gone-unasked
           - worktree-chosen
           - worktree-chosen-gone
+          - worktree-chosen-gone-in-repository
+          - worktree-chosen-gone-in-foreign
           - worktree-history
           - worktree-history-gone
     steps:

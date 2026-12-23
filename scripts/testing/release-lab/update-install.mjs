@@ -1,7 +1,14 @@
 // Installs a release globally with npm, the way a person does, and runs what is then installed.
 import { spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+} from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { clearTimeout, setTimeout } from "node:timers";
@@ -104,14 +111,28 @@ export function versionAt(modules) {
   }
 }
 
-function command(args, env) {
-  const result = spawnSync(process.execPath, args, { encoding: "utf8", env, timeout: 180_000 });
+function command(args, env, cwd) {
+  const options = { encoding: "utf8", env, cwd, timeout: 180_000 };
+  const result = spawnSync(process.execPath, args, options);
   if (result.status !== 0) {
     throw new Error(`keiko ${args[1]} failed: ${`${result.stdout}${result.stderr}`.slice(-1500)}`);
   }
 }
 
-export async function installedServer(modules, twin) {
+/** A folder of the account to start Keiko in: a Git repository of its own, or no repository. */
+function startFolder(lab, kind) {
+  const folder = join(lab, "start");
+  if (kind === "repository")
+    createRepository(folder, "https://code.example.invalid/team/start.git");
+  else mkdirSync(folder);
+  return folder;
+}
+
+/**
+ * `startIn` names the folder a person starts Keiko in, which a window without a project shows.
+ * Without it Keiko starts in the lab's checkout, which on Windows belongs to another account.
+ */
+export async function installedServer(modules, twin, { startIn } = {}) {
   const lab = mkdtempSync(join(homedir(), "keiko-update-lab-"));
   const repository = join(lab, "project");
   createRepository(repository, "https://code.example.invalid/team/synthetic.git");
@@ -127,6 +148,7 @@ export async function installedServer(modules, twin) {
     KEIKO_CODING_DEPLOYMENT_CEILING: "autonomous-delivery",
   });
   const bin = join(modules, ...PACKAGE, "dist", "cli", "index.js");
+  const cwd = startIn === undefined ? undefined : startFolder(lab, startIn);
   const target = ["--host", "127.0.0.1", "--port", String(port), "--state-dir", join(lab, "state")];
   return {
     twin,
@@ -141,8 +163,8 @@ export async function installedServer(modules, twin) {
         ? Number(readFileSync(pidFile, "utf8").split(/\r?\n/u)[0])
         : undefined;
     },
-    start: () => command([bin, "start", ...target, "--no-open"], env),
-    stop: () => command([bin, "stop", ...target], env),
+    start: () => command([bin, "start", ...target, "--no-open"], env, cwd),
+    stop: () => command([bin, "stop", ...target], env, cwd),
     pair: () => overFreshConnection(() => pairCustomerProduct({ port, pairingSecret })),
   };
 }
