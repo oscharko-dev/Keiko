@@ -30,6 +30,7 @@ import {
   qualifySmallMachine,
   qualifyWorkbenchBoundary,
 } from "./customer-workbench.mjs";
+import { judgeScriptAnswers } from "./script-answers.mjs";
 
 const WINDOWS_ACCOUNT_PROFILES = new Set([
   "windows-application-control",
@@ -39,7 +40,7 @@ const WINDOWS_ACCOUNT_PROFILES = new Set([
   "windows-replaced-programs",
 ]);
 const SCENARIOS = {
-  "windows-application-control": qualifyWorkbenchBoundary,
+  "windows-application-control": (context) => qualifyWorkbenchBoundary(context, judgeScriptAnswers),
   "windows-daily-start": qualifyDailyStart,
   "windows-publish": qualifyPublish,
   "windows-ordinary-pc": (context) => qualifyPublish(context, { guarded: true }),

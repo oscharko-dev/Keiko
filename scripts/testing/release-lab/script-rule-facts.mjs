@@ -25,7 +25,7 @@ function addProject(folder, scripts) {
   const manifest = { name: "synthetic", version: "1.0.0", private: true, scripts };
   writeFileSync(join(folder, "package.json"), JSON.stringify(manifest));
   const shim = join(folder, "node_modules", ".bin", `${TOOL}.cmd`);
-  writeFileSync(shim, "@echo KEIKO_TOOL_OK\r\n");
+  writeFileSync(shim, `@node -e "console.log('KEIKO_TOOL_OK')"\r\n`);
   return folder;
 }
 

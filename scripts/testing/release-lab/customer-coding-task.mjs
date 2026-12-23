@@ -82,6 +82,14 @@ export function addTellingProject(root) {
   writeFileSync(file, `${JSON.stringify(manifest, null, 2)}\n`);
   commit(root, ["package.json"], "Let the test script leave a file");
 }
+
+/** Replaces the test script; the old one stays under `kept` where a name is given. */
+export function setTestScript(root, test, kept) {
+  const file = join(root, "package.json");
+  const manifest = JSON.parse(readFileSync(file, "utf8"));
+  manifest.scripts = { test, ...(kept && { [kept]: manifest.scripts.test }) };
+  writeFileSync(file, `${JSON.stringify(manifest, null, 2)}\n`);
+}
 export const TESTS_RAN = "tests-ran.txt";
 
 /** The same project after the task: its one test passes, so a red answer never comes from it. */
@@ -95,10 +103,7 @@ export function addFinishedProject(root) {
 /** The finished project, whose test script starts npm again, as many projects do. */
 export function addNestedNpmProject(root) {
   addFinishedProject(root);
-  const file = join(root, "package.json");
-  const manifest = JSON.parse(readFileSync(file, "utf8"));
-  manifest.scripts = { test: "npm run unit", unit: manifest.scripts.test };
-  writeFileSync(file, `${JSON.stringify(manifest, null, 2)}\n`);
+  setTestScript(root, "npm run unit", "unit");
   commit(root, ["package.json"], "Let the test script start npm again");
 }
 
@@ -109,11 +114,8 @@ export function addNestedNpmProject(root) {
 export function addNpmAnswerProject(root) {
   addFinishedProject(root);
   writeFileSync(join(root, "npm-answer.mjs"), NPM_ANSWER);
-  const file = join(root, "package.json");
-  const manifest = JSON.parse(readFileSync(file, "utf8"));
-  manifest.scripts = { test: "node npm-answer.mjs" };
-  writeFileSync(file, `${JSON.stringify(manifest, null, 2)}\n`);
-  writeFileSync(join(root, "keiko-lab-tool.cmd"), "@echo KEIKO_TOOL_OK\r\n");
+  setTestScript(root, "node npm-answer.mjs");
+  writeFileSync(join(root, "keiko-lab-tool.cmd"), `@node -e "console.log('KEIKO_TOOL_OK')"\r\n`);
   const files = ["package.json", "npm-answer.mjs", "keiko-lab-tool.cmd"];
   commit(root, files, "Say what a second npm answers");
 }
@@ -121,6 +123,8 @@ export function addNpmAnswerProject(root) {
 /** Two npm commands: each says that its shell ran, then starts a launcher that a rule may refuse. */
 export const SCRIPT_PROBES = {
   "probe A": "echo KEIKO_SHELL_OK& npm --version",
+  "a tool asked with an option Node.js refuses":
+    "echo KEIKO_SHELL_OK&set NODE_OPTIONS=--keiko-script-probe&call keiko-lab-tool",
   "probe B": String.raw`cd /d %TEMP%&echo @echo KEIKO_SCRIPT_OK>keiko-script-probe.cmd&echo KEIKO_SHELL_OK&call .\keiko-script-probe.cmd`,
 };
 

@@ -233,7 +233,14 @@ export function refusedWithoutProgram({ status, json }, lines, condition) {
   );
 }
 
-export async function qualifyWorkbenchBoundary(context) {
+/** The states without the sandbox that differ in nothing but the rules for script files. */
+export const SCRIPT_STATES = ["script-rules", "helper-missing"];
+
+export const scriptJudge = (condition, judgeScripts) =>
+  SCRIPT_STATES.includes(condition) ? judgeScripts : () => [];
+
+/** `judgeScripts` comes from the caller, because the module that has it builds on this one. */
+export async function qualifyWorkbenchBoundary(context, judgeScripts) {
   const session = await prepareWorkbench(context);
   const firstModelRequest = context.twin.requests.length;
   const seatbelt = context.profile === "macos-seatbelt";
@@ -247,7 +254,8 @@ export async function qualifyWorkbenchBoundary(context) {
   const started = admitted(answer);
   const finished = await watchRun(session, started.runId);
   if (context.profile === "windows-application-control") {
-    return qualifyWindowsBoundary(context, session, finished);
+    const judged = scriptJudge(context.condition, judgeScripts);
+    return qualifyWindowsBoundary(context, session, finished, judged);
   }
   return qualifySeatbeltBoundary(context, session, finished, firstModelRequest);
 }
@@ -334,11 +342,12 @@ function assertGuardedRun(context, runId) {
 }
 
 /** The second run in the same window does real work; the first only proves that a run can start. */
-async function qualifyWindowsBoundary(context, session, first) {
+async function qualifyWindowsBoundary(context, session, first, judgeScripts) {
   let task;
   const further = [];
   try {
     if (first?.state === "succeeded") task = await completeCodingTask(context, session);
+    if (task?.verdict === "task-completed") further.push(...(await judgeScripts(context, session)));
   } finally {
     if (context.condition === "programs-allowed") {
       further.push(await offeredShell(context, session));
@@ -348,7 +357,10 @@ async function qualifyWindowsBoundary(context, session, first) {
     }
   }
   context.stop();
-  const boundary = windowsBoundaryVerdict(context, first);
+  return windowsTaskVerdict(context, windowsBoundaryVerdict(context, first), task, further);
+}
+
+function windowsTaskVerdict(context, boundary, task, further) {
   if (task === undefined) return boundary;
   if (boundary === "process-guard-active") assertGuardedRun(context, task.runId);
   else assertWindowsIsolation(context, task.runId);

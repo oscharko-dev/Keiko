@@ -102,9 +102,15 @@ More values of `customer_profile` measure instead of qualifying a release and ar
   starts. For published releases the job is green when the known refusal occurs again.
 - `guard-script-rules` is the ordinary PC under AppLocker rules that refuse every script the account
   writes: once with Node.js as its installer leaves it, once shared with the sandbox by an
-  administrator. The job lists each script AppLocker judged. In every state of the ordinary PC another
-  check prints what Windows answers a project script that starts npm again or a launcher. The comparison with a published
-  release tells a new refusal from an old one.
+  administrator. The job lists each script AppLocker judged.
+- In every state of the ordinary PC, and in the states `script-rules` and `helper-missing` of
+  `windows-application-control`, three more projects are only tested. Two start a script file: npm
+  once more, and a tool of the project behind the launcher npm writes. Where the rules refuse that
+  launcher, the check has to be told as one that could not run: to the model, in the log and in the
+  outcome the log records for the card. The third ends with exit code 1 and no word, as a refused
+  launcher does, and has to stay a failed check: without rules the tool itself fails, under rules a
+  second program behind `||` does. Under script rules the ordinary PC also prints what Windows
+  answers a second npm or a launcher; that answer decides nothing.
 - `artifact-gateway` works on Windows as a standard account that a firewall rule keeps away from
   every other machine. The only source of packages is a fresh Sonatype Nexus on the same machine that
   asks everybody for a login. Keiko itself is installed from it, a Workbench task runs a

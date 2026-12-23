@@ -11,7 +11,6 @@ import { activityLogLines } from "../../lib/customer-shape-evidence.mjs";
 import { startBusyFolder } from "./busy-folder.mjs";
 import {
   addCodingProject,
-  addNestedNpmProject,
   addNpmAnswerProject,
   CODING_TASK,
   codingTaskPlan,
@@ -21,8 +20,6 @@ import {
   reportAnswer,
   resultCode,
   runTests,
-  singleCheckDefect,
-  singleCheckPlan,
   SOURCE,
   toolCall,
   withoutPaths,
@@ -38,11 +35,11 @@ import {
 import { PlaceQuestion, undoLastTurn } from "./customer-window.mjs";
 import { signInToGit, startGitServer } from "./git-server.mjs";
 import { ownWork } from "./own-folder.mjs";
+import { hasScriptRules, judgeScriptAnswers, runTestsOnce } from "./script-answers.mjs";
 
 const TASK = `${CODING_TASK} Then commit the change and push it.`;
 const TASK_MS = 480_000;
 const SETTLED_MS = 1_000;
-const CHECK_MS = 240_000;
 const PASSED = "commit-on-server";
 /** No failure of the edit, but no finished task either: the person has to answer first. */
 const ASKED = "asked-where-to-work";
@@ -327,36 +324,16 @@ export function npmCopiesIn(folder) {
 }
 
 /**
- * A project whose test script starts npm again. That second npm comes from its launcher, a script
- * file, which this machine may treat otherwise than the program Keiko starts itself.
+ * What a check says that starts a script file. Under script rules one more task only prints what
+ * Windows answers a launcher of its own, a second npm and a tool of the project; it decides nothing.
  */
-async function judgeNestedNpm(context, session, guarded) {
+async function judgeScripts(context, session, guarded) {
   if (!guarded) return [];
-  const way = { ...WAYS[0], name: "nested-npm" };
-  const before = activityLogLines(context.stateDir).length;
-  const { planned, told } = await runTestsOnce(context, session, way, addNestedNpmProject);
-  const own = activityLogLines(context.stateDir).slice(before);
-  const defect = singleCheckDefect(planned?.answer) ?? guardDefect(own);
-  process.stdout.write(`${way.name}: ${told}, ${defect ?? "as expected"}\n`);
-  // Only prints what Windows answers a launcher of its own, a second npm and a tool of the project;
-  // the verdict stands. A machine without script rules shows what the same starts say there.
-  await sayNpmAnswer(context, session, { ...way, name: "npm-answer" });
-  return defect === undefined ? [] : [`${way.name}-${defect}`];
-}
-
-async function sayNpmAnswer(context, session, way) {
-  const { told } = await runTestsOnce(context, session, way, addNpmAnswerProject);
-  process.stdout.write(`${way.name}: ${told}\n`);
-}
-
-/** One task that only runs the tests of a new project. */
-function runTestsOnce(context, session, way, addProject) {
-  return runWay(context, session, way, {
-    repository: createProject(context, way.name, addProject),
-    text: "Run the tests.",
-    budgetMs: CHECK_MS,
-    plan: () => singleCheckPlan(way.name),
-  }).catch((error) => ({ told: withoutPaths(`${error.name} ${error.message.split("\n")[0]}`) }));
+  const defects = await judgeScriptAnswers(context, session, guardDefect);
+  if (!hasScriptRules()) return defects;
+  const { told } = await runTestsOnce(context, session, "npm-answer", addNpmAnswerProject);
+  process.stdout.write(`npm-answer: ${told}\n`);
+  return defects;
 }
 
 /** Whether Keiko's log says that it copied npm. */
@@ -421,7 +398,7 @@ export async function qualifyPublish(context, { guarded = false } = {}) {
     }
     process.stdout.write(`failed ${String(defects.length)} of ${String(ways.length)}\n`);
     process.stdout.write(`${JSON.stringify({ outcomes: countOutcomes(outcomes) })}\n`);
-    defects.push(...(await judgeNestedNpm(context, session, guarded)));
+    defects.push(...(await judgeScripts(context, session, guarded)));
     defects.push(...(await judgeAfterRestart(context, { server, guarded, before })));
     process.stdout.write(`${JSON.stringify({ gitServer: server.facts })}\n`);
     if (holdsLogin(activityLogLines(context.stateDir), server.login)) return "login-in-log";

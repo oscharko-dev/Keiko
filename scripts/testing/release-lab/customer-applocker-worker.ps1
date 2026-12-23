@@ -146,6 +146,8 @@ try {
         }
         Set-Content -LiteralPath (Join-Path $output "${Case}.log") -Value "Windows PowerShell $($PSVersionTable.PSVersion) answers in $mode" -Encoding utf8
         if ($mode -ne $expected) { throw "Expected PowerShell in $expected" }
+        # The same rules decide which script files a check may start.
+        $env:KEIKO_CUSTOMER_SCRIPT_RULES = if ($expected -eq 'ConstrainedLanguage') { 'true' } else { 'false' }
         if ($config.JavaHome) { $env:JAVA_HOME = $config.JavaHome }
         foreach ($name in 'JAVA_HOME', 'MAVEN_HOME', 'M2_HOME') {
             if ($config.WithoutToolHomes) { Remove-Item "env:$name" -ErrorAction SilentlyContinue }
@@ -167,7 +169,7 @@ try {
         $env:KEIKO_CUSTOMER_ANSWER = $config.Answer
         if ($config.Repeats) { $env:KEIKO_CUSTOMER_REPEATS = $config.Repeats }
         if ($config.FolderPauseMs) { $env:KEIKO_CUSTOMER_FOLDER_PAUSE_MS = $config.FolderPauseMs }
-        if ($config.ScriptRules) {
+        if ($env:KEIKO_CUSTOMER_SCRIPT_RULES -eq 'true') {
             # The rule this measurement is about: a launcher of the account's own must not start, while
             # the installed npm's launcher does. A refusal is written to the error output, which
             # Windows PowerShell would turn into a terminating error under 'Stop'.
