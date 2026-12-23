@@ -823,7 +823,8 @@ class VerifiedCommitController implements VerifiedCommitService {
       return false;
     }
     const after = await this.factsAfterRun(context, guard);
-    if (after === undefined) return false;
+    // Checked again here, with no await before the proof is adopted: authority may have gone.
+    if (after === undefined || !this.verificationGuardLive(context, guard)) return false;
     return this.adoptVerification(context, before, after, report, scope);
   }
 
@@ -852,7 +853,7 @@ class VerifiedCommitController implements VerifiedCommitService {
       if (!this.verificationGuardLive(context, guard)) return undefined;
       throw error;
     }
-    return this.verificationGuardLive(context, guard) ? after : undefined;
+    return after;
   }
 
   // Releases the checks this run of them answers, and returns how many are still red.
