@@ -1,0 +1,292 @@
+// The owner check of Windows on the record of activated models: what a start does when the check
+// says no, when it cannot inspect the file, and when it cannot run at all (PowerShell refused, slow or
+// stopped). The file steps are the real ones on every host; only the platform, the local-drive test
+// of the path and the program that reads the security descriptor are replaced.
+import {
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { ServerLogEvent } from "@oscharko-dev/keiko-activity-log";
+import type { ModelProviderConfig } from "@oscharko-dev/keiko-model-gateway";
+import type { WindowsOwnerPrivateInspection } from "@oscharko-dev/keiko-security/windows-owner-private";
+import {
+  MODEL_ACTIVATION_FILE,
+  createModelActivationMemory,
+  type ModelActivationMemory,
+} from "./model-activation-memory.js";
+import { OwnerPrivateFileRefused, readOwnerPrivateFile } from "./ownerPrivateStateFile.js";
+
+type Inspect = (paths: readonly string[]) => WindowsOwnerPrivateInspection;
+
+const host = vi.hoisted(() => ({
+  inspect: undefined as ((paths: readonly string[]) => unknown) | undefined,
+  inspections: 0,
+}));
+
+vi.mock("@oscharko-dev/keiko-security/windows-owner-private", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@oscharko-dev/keiko-security/windows-owner-private")>()),
+  inspectWindowsOwnerPrivateFiles: (paths: readonly string[]): unknown => {
+    host.inspections += 1;
+    return host.inspect?.(paths);
+  },
+  protectWindowsOwnerPrivateFile: (): void => undefined,
+}));
+vi.mock("./windowsHostPath.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./windowsHostPath.js")>()),
+  isWindowsLocalDriveFilePath: (): boolean => true,
+}));
+const PRINCIPAL = { userSid: "S-1-5-21-1-2-3-1001", tokenOwnerSid: "S-1-5-21-1-2-3-1001" };
+const ACTIVATED_AT = "2026-12-22T10:00:00.000Z";
+
+const checkCannotRun: Inspect = () => {
+  throw new Error("windows-owner-private-unavailable");
+};
+const fileCannotBeJudged: Inspect = (paths) => ({
+  principal: PRINCIPAL,
+  files: paths.map(() => ({ kind: "unavailable" })),
+});
+
+const EVERYONE = "S-1-1-0";
+const MODIFY = 0x001301bf;
+
+function sid(value: string): Buffer {
+  const [, revision = 0, authority = 0, ...parts] = value.split("-").map(Number);
+  const bytes = Buffer.alloc(8 + parts.length * 4);
+  bytes.set([revision, parts.length, 0, 0, 0, 0, 0, authority]);
+  parts.forEach((part, index) => bytes.writeUInt32LE(part, 8 + index * 4));
+  return bytes;
+}
+
+/** A self-relative descriptor: owned by the user, with a DACL that lets `writers` change the file. */
+function descriptorFor(writers: readonly string[]): Uint8Array {
+  const entries = writers.map((writer) => {
+    const account = sid(writer);
+    const entry = Buffer.alloc(8 + account.length);
+    entry.writeUInt16LE(entry.length, 2);
+    entry.writeUInt32LE(MODIFY, 4);
+    entry.set(account, 8);
+    return entry;
+  });
+  const list = Buffer.concat([Buffer.alloc(8), ...entries]);
+  list.writeUInt8(2, 0);
+  list.writeUInt16LE(list.length, 2);
+  list.writeUInt16LE(entries.length, 4);
+  const owner = sid(PRINCIPAL.userSid);
+  const header = Buffer.alloc(20);
+  header.writeUInt8(1, 0);
+  header.writeUInt16LE(0x8004, 2);
+  header.writeUInt32LE(20, 4);
+  header.writeUInt32LE(20 + owner.length, 16);
+  return new Uint8Array(Buffer.concat([header, owner, list]));
+}
+
+const fileWritableBy =
+  (...writers: string[]): Inspect =>
+  (paths) => ({
+    principal: PRINCIPAL,
+    files: paths.map((path) => {
+      const { dev, ino } = statSync(path, { bigint: true });
+      return {
+        kind: "facts",
+        attributes: 0x20,
+        volumeSerial: dev,
+        fileIndex: ino,
+        links: 1,
+        descriptor: descriptorFor(writers),
+      };
+    }),
+  });
+
+function provider(overrides: Partial<ModelProviderConfig> = {}): ModelProviderConfig {
+  return {
+    modelId: "chat-a",
+    baseUrl: "http://127.0.0.1:4000/v1",
+    apiKey: "sk-test-secret-value-0001",
+    timeoutMs: 1000,
+    maxRetries: 0,
+    retryBaseDelayMs: 1,
+    ...overrides,
+  };
+}
+
+describe("the record of activated models when Windows checks its owner (ADR-0171 D2)", () => {
+  let dir: string;
+  let file: string;
+  let events: ServerLogEvent[];
+
+  beforeEach(() => {
+    dir = realpathSync(mkdtempSync(join(tmpdir(), "keiko-activation-check-")));
+    file = join(dir, MODEL_ACTIVATION_FILE);
+    events = [];
+    host.inspections = 0;
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  function memory(
+    overrides: { installationId?: string; productVersion?: string } = {},
+  ): ModelActivationMemory {
+    return createModelActivationMemory({
+      path: file,
+      installationId: overrides.installationId ?? "installation-1",
+      productVersion: overrides.productVersion ?? "1.7.2",
+      log: { write: (event): void => void events.push(event) },
+    });
+  }
+
+  function activate(target: ModelActivationMemory, ...providers: ModelProviderConfig[]): void {
+    target.sync(
+      providers.map((entry) => ({ provider: entry, activatedAt: ACTIVATED_AT })),
+      "invalidated",
+      "corr-activate",
+    );
+  }
+
+  function restored(target: ModelActivationMemory, ...providers: ModelProviderConfig[]): string[] {
+    return target.restore(providers, "corr-restore").map((entry) => entry.modelId);
+  }
+
+  function onWindows<T>(inspect: Inspect, step: () => T): T {
+    host.inspect = inspect;
+    const platform = vi.spyOn(process, "platform", "get").mockReturnValue("win32");
+    try {
+      return step();
+    } finally {
+      platform.mockRestore();
+    }
+  }
+
+  const lines = (): unknown[] =>
+    events
+      .filter((event) => event.op === "gateway.activation.persistence")
+      .map((event) => ({
+        correlationId: event.correlationId,
+        ...(event.extra as Record<string, unknown>),
+      }));
+
+  // Also on a real Windows host: its own identity of the opened file must match the named one.
+  it("keeps the model through every start, an update and a change when the check never runs", () => {
+    onWindows(checkCannotRun, () => {
+      activate(memory(), provider());
+      for (let starts = 0; starts < 3; starts += 1)
+        expect(restored(memory(), provider())).toEqual(["chat-a"]);
+      const updated = memory({ productVersion: "1.8.0" });
+      expect(restored(updated, provider())).toEqual(["chat-a"]);
+      expect(readFileSync(file, "utf8")).toContain("1.8.0");
+      activate(updated, provider(), provider({ modelId: "chat-b" }));
+      const both = [provider(), provider({ modelId: "chat-b" })];
+      expect(restored(memory({ productVersion: "1.8.0" }), ...both)).toEqual(["chat-a", "chat-b"]);
+      updated.sync([], "deactivated", "corr-deactivate");
+      expect(restored(memory({ productVersion: "1.8.0" }), ...both)).toEqual([]);
+    });
+  });
+
+  it.each([
+    ["connection", provider({ baseUrl: "http://127.0.0.1:4001/v1" }), {}],
+    ["credential", provider({ apiKey: "sk-test-other-credential" }), {}],
+    ["installation", provider(), { installationId: "installation-2" }],
+  ])("restores nothing after a changed %s, also without the check", (_name, changed, own) => {
+    activate(memory(), provider());
+    expect(onWindows(checkCannotRun, () => restored(memory(own), changed))).toEqual([]);
+  });
+
+  // A normal start runs the POSIX check of the host, so these cases need a POSIX host.
+  describe.skipIf(process.platform === "win32")("with the platform replaced", () => {
+    it.each([
+      ["cannot run", checkCannotRun, "not-run"],
+      ["cannot inspect the file", fileCannotBeJudged, "inconclusive"],
+    ])("restores the model when the check %s once, and at the next start", (_name, gap, named) => {
+      activate(memory(), provider());
+      const before = readFileSync(file);
+      events.length = 0;
+
+      expect(onWindows(gap, () => restored(memory(), provider()))).toEqual(["chat-a"]);
+      expect(host.inspections).toBe(1);
+      expect(readFileSync(file).equals(before)).toBe(true);
+      expect(lines()).toEqual([
+        {
+          correlationId: "corr-restore",
+          change: "restored",
+          count: 1,
+          ownerCheck: named,
+          completeness: "complete",
+          loss: "none",
+        },
+      ]);
+
+      events.length = 0;
+      expect(restored(memory(), provider())).toEqual(["chat-a"]);
+      expect(lines()).toEqual([
+        expect.not.objectContaining({ ownerCheck: expect.anything() as unknown }),
+      ]);
+    });
+
+    it("uses a file the check found private and discards one that everybody may change", () => {
+      activate(memory(), provider());
+      events.length = 0;
+      const own = fileWritableBy(PRINCIPAL.userSid);
+      expect(onWindows(own, () => restored(memory(), provider()))).toEqual(["chat-a"]);
+      const shared = fileWritableBy(PRINCIPAL.userSid, EVERYONE);
+      expect(onWindows(shared, () => restored(memory(), provider()))).toEqual([]);
+      expect(lines()).toContainEqual(
+        expect.objectContaining({ change: "discarded", reason: "unreadable" }),
+      );
+      expect(restored(memory(), provider())).toEqual([]);
+    });
+
+    it.each([
+      ["a proven failure", "invalidated"],
+      ["Deactivate", "deactivated"],
+    ] as const)("does not bring a model back that %s took out after such a start", (_name, why) => {
+      activate(memory(), provider(), provider({ modelId: "chat-b" }));
+      const both = [provider(), provider({ modelId: "chat-b" })];
+      const running = memory();
+      onWindows(fileCannotBeJudged, () => {
+        expect(restored(running, ...both)).toEqual(["chat-a", "chat-b"]);
+        activate(running, provider());
+        running.settle(why, "corr-settle");
+      });
+      expect(running.recorded()).toBe(true);
+      expect(restored(memory(), ...both)).toEqual(["chat-a"]);
+    });
+
+    it("follows no link without the check either", () => {
+      activate(memory(), provider());
+      const elsewhere = join(dir, "elsewhere.json");
+      writeFileSync(elsewhere, readFileSync(file), { mode: 0o600 });
+      unlinkSync(file);
+      symlinkSync(elsewhere, file);
+      expect(onWindows(checkCannotRun, () => restored(memory(), provider()))).toEqual([]);
+    });
+
+    it("uses a stored record without the check only for this one file", () => {
+      activate(memory(), provider());
+      const other = (): unknown => readOwnerPrivateFile(file, 262_144);
+      expect(() => onWindows(checkCannotRun, other)).toThrow(OwnerPrivateFileRefused);
+      expect(() => onWindows(checkCannotRun, other)).toThrow("not-owner-private");
+    });
+  });
+
+  it("gives no other reader the exception", () => {
+    const source = fileURLToPath(new URL(".", import.meta.url));
+    const users = readdirSync(source, { recursive: true, encoding: "utf8" })
+      .filter((name) => name.endsWith(".ts") && !name.endsWith(".test.ts"))
+      .filter((name) =>
+        readFileSync(join(source, name), "utf8").includes("readActivationRecordFile"),
+      );
+    expect(users.sort()).toEqual(["model-activation-memory.ts", "ownerPrivateStateFile.ts"]);
+  });
+});
