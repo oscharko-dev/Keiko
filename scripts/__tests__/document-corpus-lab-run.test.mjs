@@ -739,18 +739,37 @@ function indexedSingle(entries, extra = {}) {
     });
 }
 
-function cancelResumeStub({
-  settled,
-  status = "cancelled",
-  resumed,
-  escaped = null,
-  errors = [],
-  abortSent = true,
-  startedAfterAbort = 0,
-  settledSeen = settled,
-  embeddingAfterAbort = 0,
-  cancelledNotRunning = true,
-}) {
+// The resumed run of a stub, or none when the store did not reopen.
+function resumedStub(resumed, resumedStatus) {
+  if (resumed === null) return { resumed: null, counts: null };
+  return {
+    resumed: { job: { status: resumedStatus }, notRunning: true, escaped: null },
+    counts: { chunkCount: 1, vectorCount: 1, documentCount: 2 },
+  };
+}
+
+const CANCEL_STUB_DEFAULTS = {
+  status: "cancelled",
+  escaped: null,
+  errors: [],
+  abortSent: true,
+  startedAfterAbort: 0,
+  embeddingAfterAbort: 0,
+  cancelledNotRunning: true,
+  resumedStatus: "succeeded",
+  documents: {},
+};
+
+function cancelResumeStub(options) {
+  const { settled, resumed, status, escaped, errors, abortSent, startedAfterAbort } = {
+    ...CANCEL_STUB_DEFAULTS,
+    ...options,
+  };
+  const { embeddingAfterAbort, cancelledNotRunning, resumedStatus, documents } = {
+    ...CANCEL_STUB_DEFAULTS,
+    ...options,
+  };
+  const settledSeen = options.settledSeen ?? settled;
   return () =>
     completed({
       cancelled: {
@@ -765,10 +784,8 @@ function cancelResumeStub({
         settledSeen,
         embeddingAfterAbort,
       },
-      resumed:
-        resumed === null ? null : { job: { status: "succeeded" }, notRunning: true, escaped: null },
-      documents: {},
-      counts: resumed === null ? null : { chunkCount: 1, vectorCount: 1, documentCount: 2 },
+      ...resumedStub(resumed, resumedStatus),
+      documents,
       afterJobErrors: errors,
     });
 }
@@ -882,7 +899,7 @@ describe("document corpus lab: cancel and resume judged only in the middle", () 
     );
     expect(noEnd.cancelResume).toMatchObject({
       status: "not-judged",
-      problems: ["escaped-throw", "cancelled-run-without-end"],
+      problems: ["escaped-throw", "job-without-end", "cancelled-run-without-end"],
     });
     const noReopen = await runStubbed(
       fixture,
@@ -898,6 +915,25 @@ describe("document corpus lab: cancel and resume judged only in the middle", () 
       setup: { summary: "s" },
     });
     expect(result.batchFindings).toContain("cancel-resume-invariant");
+  });
+
+  it("names every problem of both runs next to a broken cancel", async () => {
+    const fixture = twoEntryCache("breach-all");
+    const breach = await runStubbed(
+      fixture,
+      cancelResumeStub({
+        settled: 2,
+        status: "succeeded",
+        abortSent: false,
+        resumedStatus: "no-terminal-event",
+        documents: { "(unattributed)": { outcome: "indexed", chunks: 1, vectors: 1 } },
+      }),
+    );
+    expect(breach.cancelResume.problems).toEqual([
+      "cancel-not-reached:1",
+      "job-without-end",
+      "unattributed-event",
+    ]);
   });
 });
 

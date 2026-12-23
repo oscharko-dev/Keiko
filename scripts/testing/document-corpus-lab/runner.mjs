@@ -253,14 +253,12 @@ async function runAllDocuments(ctx, available, records) {
 }
 
 /** Why a cancel-resume job cannot be judged for "in the middle": its own findings, if any. */
-function cancelResumeFindings(result) {
-  const { cancelled, resumed } = result;
-  const problems = afterJobProblems(result);
-  if (resumed === null) return [...runProblems(cancelled), ...problems, "resume-not-reached"];
-  if (cancelled.job.status === "no-terminal-event") {
-    return [...runProblems(cancelled), ...problems, "cancelled-run-without-end"];
-  }
-  return [];
+function cancelResumeFindings(result, available) {
+  let marker = null;
+  if (result.resumed === null) marker = "resume-not-reached";
+  else if (result.cancelled.job.status === "no-terminal-event")
+    marker = "cancelled-run-without-end";
+  return marker === null ? [] : [...new Set([...bothRunsProblems(result, available), marker])];
 }
 
 // Settled documents of the cancelled run, counted against the whole corpus: the product may not have
@@ -310,28 +308,18 @@ function lateWork(cancelled) {
   return (cancelled.startedAfterAbort ?? 0) + (cancelled.embeddingAfterAbort ?? 0);
 }
 
-function unhonouredCancelProblems(result, named) {
-  const { cancelled, resumed } = result;
-  // The named breach may also be one of the run problems (a counter contradiction): name it once.
-  return [
-    ...new Set([
-      named,
-      ...runProblems(cancelled),
-      ...runProblems(resumed),
-      ...afterJobProblems(result),
-      ...jobStatusProblems(cancelled.job, undefined),
-    ]),
-  ];
-}
-
-// Every problem of both runs that does not depend on where the cancel landed.
+// Every problem of both runs that does not depend on where the cancel landed, in one place for every
+// path of the step. A resumed run that never came (the store did not reopen) adds none.
 function bothRunsProblems(result, available) {
   const { cancelled, resumed } = result;
+  const resumedProblems =
+    resumed === null
+      ? []
+      : [...runProblems(resumed), ...jobStatusProblems(resumed.job, expectedJobStatus(available))];
   const problems = [
     ...runProblems(cancelled),
-    ...runProblems(resumed),
+    ...resumedProblems,
     ...afterJobProblems(result),
-    ...jobStatusProblems(resumed.job, expectedJobStatus(available)),
     // The cancelled run's status is "cancelled" by design; only its cause is judged.
     ...jobStatusProblems(cancelled.job, undefined),
   ];
@@ -350,7 +338,8 @@ function cancelFinding(job, available, cancelAfter) {
   if (named === null) return null;
   return {
     status: "not-judged",
-    problems: unhonouredCancelProblems(job.result, named),
+    // The named breach may also be one of the run problems (a counter contradiction): name it once.
+    problems: [...new Set([named, ...bothRunsProblems(job.result, available)])],
     cancelledAt: cancelPoint(cancelled, available.length),
     job,
   };
@@ -371,7 +360,7 @@ async function runCancelResume(ctx, available, uninterrupted) {
   const documents = available.map((entry) => ({ entry }));
   const job = await runJob(ctx, "cancel-resume", documents, { mode: "cancel-resume", cancelAfter });
   if (job.status !== "completed") return { status: job.status, problems: [job.status], job };
-  const early = cancelResumeFindings(job.result);
+  const early = cancelResumeFindings(job.result, available);
   if (early.length > 0) return { status: "not-judged", problems: early, job };
   const { cancelled, resumed, counts } = job.result;
   const productFinding = cancelFinding(job, available, cancelAfter);
