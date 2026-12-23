@@ -914,6 +914,14 @@ function streamOptionsIncludeUsage(value: unknown): boolean {
   return isRecord(value) && value.include_usage === true;
 }
 
+/** A complete read result: the runtime's tool refuses one without its digest or line count. */
+const FIXTURE_READ = {
+  text: "fixture",
+  byteCount: 7,
+  digest: createHash("sha256").update("fixture").digest("hex"),
+  totalLines: 1,
+};
+
 function functionalToolFacade(ledger: string[], statuses: string[]): CodingToolFacade {
   const facade = createCodingToolFacade({
     authority: {
@@ -927,7 +935,7 @@ function functionalToolFacade(ledger: string[], statuses: string[]): CodingToolF
         ledger.push(request.action);
         return Promise.resolve(
           request.action === "read"
-            ? { outcome: "completed", read: { text: "fixture", byteCount: 7 } }
+            ? { outcome: "completed", read: FIXTURE_READ }
             : { outcome: "completed" },
         );
       },
@@ -1112,7 +1120,12 @@ function batchedReadResponse(round: number, state: NativeCompactionState): Norma
     toolCalls: Array.from({ length: state.callsPerRound }, (_, call) => ({
       id: `call-${String(round)}-${String(call)}`,
       name: "keiko_workspace_read",
-      arguments: { relativePath: `src/fixture-${String(round)}-${String(call)}.ts` },
+      // Complete arguments: the gateway ends a turn whose every call is one its tool does not take.
+      arguments: {
+        relativePath: `src/fixture-${String(round)}-${String(call)}.ts`,
+        startLine: 1,
+        maxLines: 100,
+      },
     })),
   };
 }
@@ -1527,7 +1540,7 @@ describe("[functional-only] real staged OpenCode runtime", () => {
     "decodes a message-count overflow, compacts natively, and completes the retry",
     async () => {
       const maxInputMessages = profileMaxInputMessages();
-      const turnSize = 100;
+      const turnSize = 20;
       // Two turns stay inside the bound and the third crosses it, so compaction and its one
       // recovery happen in the last turn whatever the profile's bound is.
       const callsPerRound = Math.ceil(maxInputMessages / (2.5 * turnSize)) - 1;
