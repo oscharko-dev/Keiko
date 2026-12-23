@@ -307,36 +307,64 @@ async function loseWorktree(page: Page): Promise<string[]> {
   return writes;
 }
 
-const WORKTREE_LOST = {
-  en: {
-    title: "This worktree is no longer available",
-    answers: ["New worktree", "Work in Local"],
+/** The layout of an older Keiko, which did not record where a window worked. */
+async function forgetWorkPlace(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    const recorded = new Set([
+      "executionLocation",
+      "followedWorktreeRoots",
+      "localWorkRoots",
+      "workPlacesRecorded",
+    ]);
+    // The key carries the owner of the layout behind this name.
+    for (const key of Object.keys(localStorage)) {
+      if (!key.startsWith("keiko.workspace.v4")) continue;
+      const layout: unknown = JSON.parse(localStorage.getItem(key) ?? "null", (name, value) =>
+        recorded.has(name) ? undefined : (value as unknown),
+      );
+      localStorage.setItem(key, JSON.stringify(layout));
+    }
+  });
+}
+
+const PLACE_QUESTIONS = {
+  lost: {
+    en: "This worktree is no longer available",
+    de: "Dieser Worktree ist nicht mehr verfügbar",
   },
-  de: {
-    title: "Dieser Worktree ist nicht mehr verfügbar",
-    answers: ["Neuer Worktree", "Lokal arbeiten"],
+  unknown: {
+    en: "Where should the next run work?",
+    de: "Wo soll der nächste Lauf arbeiten?",
   },
 } as const;
+const PLACE_ANSWERS = {
+  en: ["New worktree", "Work in Local"],
+  de: ["Neuer Worktree", "Lokal arbeiten"],
+} as const;
+const PLACE_CASES = (["lost", "unknown"] as const).flatMap((question) =>
+  (["en", "de"] as const).map((locale) => ({ question, locale })),
+);
 
-for (const locale of ["en", "de"] as const) {
+for (const { question, locale } of PLACE_CASES) {
   for (const { width, height } of WINDOWS) {
     const size = `${String(width)}x${String(height)}`;
-    test(`a lost worktree: question and answers are in view at once ${locale} ${size} @smoke`, async ({
+    test(`${question} place of work: question and answers are in view at once ${locale} ${size} @smoke`, async ({
       page,
     }) => {
       await page.setViewportSize({ width, height });
       const fixture = await installLiveCodingWorkbenchRuntime(page);
       await fixture.open();
       await loseWorktree(page);
+      if (question === "unknown") await forgetWorkPlace(page);
       await page.evaluate((next) => {
         localStorage.setItem("keiko.locale", next);
       }, locale);
       await page.reload();
 
-      const { title, answers } = WORKTREE_LOST[locale];
+      const title = PLACE_QUESTIONS[question][locale];
       const notice = page.getByTestId("coding-worktree-lost");
       await expect(notice.getByText(title, { exact: true })).toBeInViewport({ ratio: 1 });
-      for (const name of answers) {
+      for (const name of PLACE_ANSWERS[locale]) {
         const answer = notice.getByRole("button", { name, exact: true });
         await expect(answer).toBeInViewport({ ratio: 1 });
         await answer.click({ trial: true });
@@ -368,4 +396,13 @@ test("a window whose worktree is gone asks where to work and binds nothing @smok
   await expect(notice.getByRole("button", { name: "Work in Local" })).toBeInViewport({ ratio: 1 });
   await expect(start).toHaveAttribute("aria-disabled", "true");
   expect(writes).toEqual([]);
+
+  // The draft lives on the server and outlives this test.
+  const cleared = page.waitForResponse(
+    (response) =>
+      response.request().method() === "PUT" &&
+      new URL(response.url()).pathname.startsWith("/api/coding-workbench/drafts/"),
+  );
+  await fixture.workbench.getByLabel("Task instructions").fill("");
+  expect((await cleared).ok()).toBe(true);
 });
