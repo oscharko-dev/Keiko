@@ -53,7 +53,6 @@ import {
   invocationTokens,
   isOrdinaryProgram,
   isVettedCommandSegment,
-  isVettedWindowsSegment,
   parseShellProgram,
   pathOptionLeavesWorkspace,
   programIdentity,
@@ -64,6 +63,7 @@ import {
   type ShellCommand,
   type ShellWord,
 } from "./opencodeNativeShellPolicy.js";
+import { isVettedWindowsSegment } from "./opencodeNativeWindowsVetting.js";
 import { OPENCODE_NATIVE_PERMISSION_ACTIONS } from "./opencodeNativeTools.js";
 import type { NativeWorktreeDisposition } from "./opencodeNativeWorktree.js";
 import { projectOpenCodePermissionRequestId } from "./opencodeProtocol.js";
