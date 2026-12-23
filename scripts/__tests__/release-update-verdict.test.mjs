@@ -1,4 +1,7 @@
+import { EventEmitter } from "node:events";
+import { setImmediate } from "node:timers/promises";
 import { describe, expect, it } from "vitest";
+import { placesBound } from "../testing/release-lab/customer-window.mjs";
 import {
   folderVerdict,
   goesOnVerdict,
@@ -74,6 +77,7 @@ describe("saved window after an update", () => {
     place: "worktree",
     task: "task-completed",
     own: { changed: [] },
+    bound: [],
   };
   const worktree = { place: "worktree" };
   const gone = { place: "worktree", gone: true };
@@ -112,12 +116,14 @@ describe("saved window after an update", () => {
   it("takes no question that came after the window had opened a place by itself", () => {
     const asked = { asked: true, place: "none" };
     expect(of(gone, { ...asked, bound: [] })).toBe("asked");
-    for (const kind of ["local", "folder", "active"])
-      expect(of(gone, { ...asked, bound: [kind] })).toBe("bound-before-asked");
+    for (const place of ["own-folder", "worktree", "unread"])
+      expect(of(gone, { ...asked, bound: [place] })).toBe("bound-before-asked");
+    expect(of(gone, { ...asked, bound: undefined })).toBe("lab-not-ready");
     const earlier = { place: "worktree", asks: true };
     // The worktree the window worked in last is still there, so it may open that one first.
-    expect(of(earlier, { ...asked, bound: ["active"] })).toBe("asked");
-    expect(of(earlier, { ...asked, bound: ["active", "local"] })).toBe("bound-before-asked");
+    expect(of(earlier, { ...asked, bound: ["worktree"] })).toBe("asked");
+    for (const place of ["own-folder", "unread"])
+      expect(of(earlier, { ...asked, bound: ["worktree", place] })).toBe("bound-before-asked");
   });
 
   it("lets a chosen worktree come back as a new one, but never as the person's folder", () => {
@@ -166,6 +172,39 @@ describe("saved window after an update", () => {
     const cfg = { repositoryPath: "/a", repositoryPinned: true };
     expect(savedWindow(storage(windowOf(cfg)))).toEqual({ pinned: true, place: "not-saved" });
     expect(savedWindow(storage("[]"))).toBeUndefined();
+  });
+});
+
+describe("the places a window opened by itself", () => {
+  const answer = (path, { method = "POST", ok = true, body = {} } = {}) => ({
+    url: () => `http://localhost:1983/api/task-workspaces${path}`,
+    request: () => ({ method: () => method }),
+    ok: () => ok,
+    json: async () => {
+      if (body === null) throw new Error("the page was left");
+      return body;
+    },
+  });
+  const seen = async (...answers) => {
+    const page = new EventEmitter();
+    const bound = placesBound(page);
+    for (const response of answers) page.emit("response", response);
+    await setImmediate();
+    return bound;
+  };
+  const at = (executionLocation) => ({ body: { instance: { executionLocation } } });
+
+  it("keeps the accepted requests and tells the own folder from a worktree", async () => {
+    expect(await seen(answer("/local"), answer("/folder"))).toEqual(["own-folder", "own-folder"]);
+    expect(await seen(answer("/active", at("local")))).toEqual(["own-folder"]);
+    expect(await seen(answer("/active", at("worktree")))).toEqual(["worktree"]);
+    expect(await seen(answer("/active", at(undefined)))).toEqual(["worktree"]);
+    expect(await seen(answer("/active", { body: null }))).toEqual(["unread"]);
+  });
+
+  it("leaves out what was refused, only read, or opens nothing", async () => {
+    const others = [answer("/local", { ok: false }), answer("/active", { method: "GET" })];
+    expect(await seen(...others, answer("/reconciliation"), answer(""))).toEqual([]);
   });
 });
 

@@ -249,18 +249,20 @@ async function goOn(server, left) {
     const { repository } = server;
     const run = { name, repository, task: SIMPLE_RUN, budgetMs: TASK_MS, prepare: () => undefined };
     try {
-      const { snapshot } = await runInWindow(server, { ...run, ...how });
+      const { snapshot, kept } = await runInWindow(server, { ...run, ...how });
       const place = await placeInUse(await server.pair());
       steps.push({ name, asked: false, state: snapshot.state, place });
+      return kept;
     } catch (error) {
       const reason = withoutPaths(error.message).slice(0, 300);
       steps.push({ name, asked: error instanceof PlaceQuestion, reason });
+      return how.kept;
     }
   };
-  await step("new-task", { kept: left, first: startNewTask });
+  const newest = await step("new-task", { kept: left, first: startNewTask });
   server.stop();
   server.start();
-  await step("after-a-restart", { kept: left });
+  await step("after-a-restart", { kept: newest });
   await step("new-browser", {});
   return steps;
 }

@@ -216,18 +216,25 @@ const PLACES = "/api/task-workspaces/";
 const PLACE_KINDS = ["local", "folder", "active"];
 
 /**
- * Where the window itself made Keiko work, by the requests the server accepted: `local` and `folder`
- * are the person's own folder, `active` a place Keiko knew already. Requests of the lab do not count.
+ * Where the window itself made Keiko work, by the requests the server accepted: `own-folder`, or
+ * `worktree` for one Keiko knew already. An answer nobody could read stays `unread`, which excuses
+ * nothing. Requests of the lab do not count.
  */
 export function placesBound(page) {
   const bound = [];
-  page.on("response", (response) => {
+  page.on("response", async (response) => {
     const { pathname } = new URL(response.url());
     const kind = PLACE_KINDS.find((name) => pathname === `${PLACES}${name}`);
-    if (kind !== undefined && response.request().method() === "POST" && response.ok())
-      bound.push(kind);
+    if (kind === undefined || response.request().method() !== "POST" || !response.ok()) return;
+    bound.push(kind === "active" ? await activated(response) : "own-folder");
   });
   return bound;
+}
+
+async function activated(response) {
+  const answer = await response.json().catch(() => undefined);
+  if (answer?.instance === undefined) return "unread";
+  return answer.instance.executionLocation === "local" ? "own-folder" : "worktree";
 }
 
 const HISTORY = "Coding History";

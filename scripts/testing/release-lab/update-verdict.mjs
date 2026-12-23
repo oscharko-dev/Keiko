@@ -50,13 +50,17 @@ export function windowVerdict({ place: chosen, gone = false, asks, mayContinue }
 const continuedInWorktree = ({ asked, place }) => !asked && place === "worktree";
 
 /** A window that broke before any run started proves neither a question nor a silent start. */
-function askedFirst({ asked, bound = [], state, place, task, toldWhy }, gone) {
-  // Once the worktree is gone, no place Keiko knew before can be the one the person means.
-  if (asked)
-    return bound.some((kind) => gone || kind !== "active") ? "bound-before-asked" : "asked";
+function askedFirst({ asked, bound, state, place, task, toldWhy }, gone) {
+  if (asked) return askedInTime(bound, gone);
   // Where no answer could help, a reason the person can act on takes the place of the question.
   if (state === undefined && toldWhy) return "told-why";
   return state === undefined ? (task ?? "broke") : `not-asked-${place}`;
+}
+
+/** Once the worktree is gone, no place Keiko knew before can be the one the person means. */
+function askedInTime(bound, gone) {
+  if (bound === undefined) return "lab-not-ready";
+  return bound.some((place) => gone || place !== "worktree") ? "bound-before-asked" : "asked";
 }
 
 function keptPlace(chosen, { asked, place, task }) {
