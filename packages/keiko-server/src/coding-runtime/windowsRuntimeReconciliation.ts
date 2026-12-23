@@ -225,7 +225,7 @@ function childrenByParent(
 export class WindowsJobObservation {
   private readonly pid?: number;
   private snapshot: Promise<void> | undefined;
-  private poll: NodeJS.Timeout | undefined;
+  private readonly poll: NodeJS.Timeout | undefined;
   private stopped?: Promise<void>;
   private readonly known = new Map<number, string>();
   private readonly possibleParents = new Map<number, bigint>();
@@ -246,9 +246,7 @@ export class WindowsJobObservation {
     this.host = host;
     this.context = context;
     child.onExit(() => {
-      this.exited = true;
-      clearInterval(this.poll);
-      if (this.pid !== undefined) this.stopped = this.stopPolling();
+      this.rootExited();
     });
     const pid = child.pid;
     if (pid === undefined || !validRootPid(pid) || pid === process.pid || this.exited) return;
@@ -266,6 +264,12 @@ export class WindowsJobObservation {
 
   public launched(): void {
     this.acknowledged = true;
+  }
+
+  private rootExited(): void {
+    this.exited = true;
+    clearInterval(this.poll);
+    if (this.pid !== undefined) this.stopped = this.stopPolling();
   }
 
   private async stopPolling(): Promise<void> {

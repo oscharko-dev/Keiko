@@ -1,6 +1,5 @@
 import {
   probeWindowsProgram,
-  rememberWindowsProgramRefusal,
   type WindowsLaunchProbeOutcome,
   type WindowsProbeSource,
   type WindowsProbeTrigger,
@@ -50,7 +49,7 @@ export type RuntimeTreeIsolation = typeof PROCESS_GUARD_UNAVAILABLE;
 
 export type HelperLaunchProbeOutcome = WindowsLaunchProbeOutcome;
 export type HelperProbeSource = WindowsProbeSource;
-export { rememberWindowsProgramRefusal };
+export { rememberWindowsProgramRefusal } from "./windowsProgramProbe.js";
 
 export type HelperLaunchProbe = (
   helperPath: string,

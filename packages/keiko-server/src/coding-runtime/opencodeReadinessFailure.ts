@@ -62,7 +62,7 @@ function readinessTransportCode(
 export type SessionReadFailureCode = (typeof CODING_SESSION_READ_FAILURE_CODES)[number];
 
 export function isSessionReadFailureCode(code: string): code is SessionReadFailureCode {
-  return CODING_SESSION_READ_FAILURE_CODES.some((item) => item === code);
+  return (CODING_SESSION_READ_FAILURE_CODES as readonly string[]).includes(code);
 }
 
 export type SessionReadFacts = ReturnType<typeof readinessFailureFacts> &

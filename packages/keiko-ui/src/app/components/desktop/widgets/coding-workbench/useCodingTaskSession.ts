@@ -630,17 +630,17 @@ function useTaskPreview(
   reading: TaskLoader["reading"],
   setError: TaskLoader["setError"],
 ): Pick<TaskLoader, "preview" | "setPreview"> {
-  const [stored, setPreview] = useState<TaskPreview | undefined>(undefined);
+  const [stored, setStored] = useState<TaskPreview | undefined>(undefined);
   const preview = !active && stored?.scope === scope ? stored.detail : undefined;
   useEffect(() => {
     if (stored === undefined || preview !== undefined) return;
-    setPreview(undefined);
+    setStored(undefined);
     if (reading.current === undefined) {
       retryOperation.current = undefined;
       setError(false);
     }
   }, [stored, preview, reading, retryOperation, setError]);
-  return { preview, setPreview };
+  return { preview, setPreview: setStored };
 }
 
 type HistoryReader = Omit<TaskLoader, "load"> & Pick<TaskReadContext, "latest" | "scopeRevision">;

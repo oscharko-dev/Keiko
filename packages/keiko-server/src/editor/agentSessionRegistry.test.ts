@@ -292,7 +292,7 @@ describe("editor agent session registry", () => {
       first,
     );
     expect(registry.queueAction(next, next).kind).toBe("queued");
-    expect(timers.length).toBe(2);
+    expect(timers).toHaveLength(2);
     timers[0]?.();
     expect(registry.takePendingAction(next.sessionId, next.actionId, CAPABILITY_DIGEST)).toBe(next);
   });

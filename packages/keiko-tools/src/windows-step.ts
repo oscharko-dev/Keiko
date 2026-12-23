@@ -524,7 +524,8 @@ export function windowsStepFrames(
     withStepNodeFirst(env, launch.pathPrefix)
       .filter(
         ([name]) =>
-          ENVIRONMENT_NAME.test(name) && !launch.omitted?.some((key) => key === name.toUpperCase()),
+          ENVIRONMENT_NAME.test(name) &&
+          !(launch.omitted as readonly string[] | undefined)?.includes(name.toUpperCase()),
       )
       .map(([name, value]) => [
         name,

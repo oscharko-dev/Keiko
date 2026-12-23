@@ -57,7 +57,7 @@ function unescapedDirectory(value: string): string {
   for (let i = 0; i < value.length; i++) {
     const char = value.charAt(i);
     if (char === ";" || char === "#") break;
-    if (char === "\\" && i + 1 < value.length && "\\;#".includes(value.charAt(i + 1))) i++;
+    if (char === "\\" && i + 1 < value.length && String.raw`\;#`.includes(value.charAt(i + 1))) i++;
     result += value.charAt(i);
   }
   return result.trim();

@@ -2278,16 +2278,10 @@ function applyChangeset(
   if (claim !== "claimed") return runtimeMutationLeaseDeniedResult(action, claim);
   const fs = changesetWorkspaceFs(action, snapshot.workspaceRoot, runtimeMutation, deps);
   if (!fs.ok) return runtimeMutationLeaseDeniedResult(action, fs.reason);
-  return applyProjectedChangeset(
-    action,
-    snapshot,
-    projection,
-    runtimeMutation,
-    fs.fs,
-    deps,
+  return applyProjectedChangeset(action, snapshot, projection, runtimeMutation, fs.fs, deps, {
     signal,
     write,
-  );
+  });
 }
 
 function applyProjectedChangeset(
@@ -2296,9 +2290,11 @@ function applyProjectedChangeset(
   projection: ChangesetProjection,
   runtimeMutation: RuntimeMutationClassification,
   fs: WorkspaceFs,
-  deps?: EditorAgentRouteDeps,
-  signal?: AbortSignal,
-  write?: RuntimeWrite,
+  deps: EditorAgentRouteDeps | undefined,
+  {
+    signal,
+    write,
+  }: { readonly signal: AbortSignal | undefined; readonly write: RuntimeWrite | undefined },
 ): EditorAgentActionResult {
   if (write) write.started = true;
   try {
@@ -4705,8 +4701,7 @@ function queueAndEmitAction(
     return rejectActionRequest(action, snapshot, denial, result, requestHash, 403, deps);
   }
   return queuePreparedAction(
-    boundAction,
-    emitAction,
+    { action: boundAction, emitAction },
     decision,
     requestHash,
     snapshot,
@@ -4717,8 +4712,10 @@ function queueAndEmitAction(
 }
 
 function queuePreparedAction(
-  action: EditorAgentAction,
-  emitAction: EditorAgentAction,
+  {
+    action,
+    emitAction,
+  }: { readonly action: EditorAgentAction; readonly emitAction: EditorAgentAction },
   decision: EditorAgentActionPolicyDecision,
   requestHash: string,
   snapshot: EditorAgentSessionSnapshot | undefined,

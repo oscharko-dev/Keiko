@@ -810,8 +810,8 @@ function targetSharingRefusal(
   assertSnapshot(target, linkedSnapshot(staged, expected, 2));
   try {
     renameSync(target, target);
-  } catch (probe) {
-    if (probe instanceof Error && "code" in probe && probe.code === "EBUSY") return probe;
+  } catch (error_) {
+    if (error_ instanceof Error && "code" in error_ && error_.code === "EBUSY") return error_;
   }
   return error;
 }
@@ -1031,7 +1031,7 @@ function reservedName(item: WindowsPatchIntent): string | undefined {
   if (
     !basename(target) ||
     /[\\/:]/u.test(basename(target)) ||
-    Array.from(basename(target)).some((c) => c.charCodeAt(0) < 32)
+    Array.from(basename(target)).some((c) => (c.codePointAt(0) ?? 0) < 32)
   )
     return undefined;
   return basename(temporaryPath(target, writePid, token));

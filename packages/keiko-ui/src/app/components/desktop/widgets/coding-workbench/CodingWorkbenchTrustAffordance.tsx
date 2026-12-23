@@ -103,11 +103,7 @@ export function CodingWorkbenchTrustAffordance({
   const pending = visiblePendingTrustDecision(repository, worktreeGrant, target, acceptedPauseKey);
   const expired = useCodingWorkbenchApprovalExpiry(runState, pending !== undefined);
   if (expired)
-    return (
-      <p role="status" className={styles.helpText}>
-        {t("codingWorkbench.trust.expired")}
-      </p>
-    );
+    return <output className={styles.helpText}>{t("codingWorkbench.trust.expired")}</output>;
   if (pending === undefined) return null;
   const onAllow = (): void => {
     acceptDecision(pending.onAllow, pending.pauseKey, setAcceptedPauseKey);

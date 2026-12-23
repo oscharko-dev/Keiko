@@ -188,12 +188,12 @@ function acceptedSignerIdentity(result: WindowsAuthenticodeCommandResult): strin
 
 const AUTHENTICODE_SETUP =
   "$PSModuleAutoLoadingPreference = 'None';$ErrorActionPreference='Stop';" +
-  'Import-Module "$PSHOME\\Modules\\Microsoft.PowerShell.Security\\Microsoft.PowerShell.Security.psd1" -ErrorAction Stop;';
+  String.raw`Import-Module "$PSHOME\Modules\Microsoft.PowerShell.Security\Microsoft.PowerShell.Security.psd1" -ErrorAction Stop;`;
 
 export function windowsAuthenticodeIdentityScript(): string {
   return (
     AUTHENTICODE_SETUP +
-    "$s=Microsoft.PowerShell.Security\\Get-AuthenticodeSignature -LiteralPath $env:KEIKO_SIGNER_TARGET;" +
+    String.raw`$s=Microsoft.PowerShell.Security\Get-AuthenticodeSignature -LiteralPath $env:KEIKO_SIGNER_TARGET;` +
     "if($s.Status -ne 'Valid' -or $null -eq $s.SignerCertificate" +
     " -or $null -eq $s.TimeStamperCertificate){exit 1};" +
     "$s.SignerCertificate.Thumbprint"
@@ -239,7 +239,7 @@ export function windowsAuthenticodeVerifierLoaderScript(): string {
     // The pinned RFC3161 verifier needs full language support. Never
     // substitute a thumbprint check when its assembly cannot run.
     "if($ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage'){exit 1};" +
-    'Import-Module "$PSHOME\\Modules\\Microsoft.PowerShell.Management\\Microsoft.PowerShell.Management.psd1" -ErrorAction Stop;' +
+    String.raw`Import-Module "$PSHOME\Modules\Microsoft.PowerShell.Management\Microsoft.PowerShell.Management.psd1" -ErrorAction Stop;` +
     `$n=${String(encodedLength)};$r=[Console]::In;$c=[char[]]::new($n+1);$o=0;` +
     "while($o -lt $c.Length){$k=$r.Read($c,$o,$c.Length-$o);if($k -eq 0){break};$o+=$k};" +
     "if($o -ne $n -or $r.Peek() -ne -1){exit 1};" +
@@ -264,11 +264,11 @@ export function windowsAuthenticodePublisherIdentityScript(): string {
     "$null=$x.ChainPolicy.ApplicationPolicy.Add([Security.Cryptography.Oid]::new($eku));" +
     "if(-not $x.Build($c) -or $x.ChainElements.Count -lt 2){return $null};" +
     "$z=$x.ChainElements[$x.ChainElements.Count-1].Certificate;if(-not (Test-KeikoTrustedRoot $z)){return $null};$z.Thumbprint}finally{$x.Dispose()}};" +
-    "$p=Microsoft.PowerShell.Management\\Get-Item -LiteralPath $env:KEIKO_SIGNER_TARGET -Force;" +
-    "$f=@(if($p.PSIsContainer){Microsoft.PowerShell.Management\\Get-ChildItem -LiteralPath $p.FullName -Recurse -Force -File|" +
+    String.raw`$p=Microsoft.PowerShell.Management\Get-Item -LiteralPath $env:KEIKO_SIGNER_TARGET -Force;` +
+    String.raw`$f=@(if($p.PSIsContainer){Microsoft.PowerShell.Management\Get-ChildItem -LiteralPath $p.FullName -Recurse -Force -File|` +
     "Where-Object {$_.Extension -in '.exe','.dll','.node'}}else{$p});if($f.Count -eq 0){exit 1};" +
     "$i=$null;$r=$null;$l=$null;" +
-    "foreach($v in $f){$s=Microsoft.PowerShell.Security\\Get-AuthenticodeSignature -LiteralPath $v.FullName;" +
+    String.raw`foreach($v in $f){$s=Microsoft.PowerShell.Security\Get-AuthenticodeSignature -LiteralPath $v.FullName;` +
     "if($s.Status -ne 'Valid' -or $null -eq $s.SignerCertificate -or $null -eq $s.TimeStamperCertificate){exit 1};" +
     "$q=[Keiko.Portable.Runtime.Rfc3161]::VerifyFile($v.FullName);" +
     "if(-not $q.Valid -or $q.Certificates.Count -ne 1 -or $q.GenerationTimes.Count -ne 1){exit 1};" +

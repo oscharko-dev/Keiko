@@ -8,10 +8,6 @@ import {
   type InterruptedWindowsRoot,
   type WindowsRootReconciliation,
 } from "./windowsRuntimeReconciliation.js";
-import {
-  CODING_SESSION_READ_FAILURE_CODES,
-  type CodingWorkbenchSlotHold,
-} from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 import { REQUIRED_COUNT_FIELD, REQUIRED_OPAQUE_ID_FIELD } from "../activity-log-field-shapes.js";
 import { blockedWakeMayRetry, type ForkBoundary } from "./codingSessionContinuity.js";
 import { recordFreshHistoryReceipt, type CodingRuntimeHistory } from "./codingRuntimeHistory.js";
@@ -83,6 +79,8 @@ import {
   parseCodingWorkbenchRuntimeTakeoverRequest,
   type CodingWorkbenchCommand,
   type CodingWorkbenchRunStartSelection,
+  CODING_SESSION_READ_FAILURE_CODES,
+  type CodingWorkbenchSlotHold,
   type CodingWorkbenchTurnFailureCode,
 } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 import {

@@ -373,7 +373,7 @@ export function useCodingWorkbenchEditorBridge(
   // (`CodingWorkbenchChanges`, the composer chips) keep the opposite rule via `useRunBoundRoot`:
   // they report the divergence instead of showing one workspace's state under another's name.
   const root = useRunLockedRoot({ runId: input.runId, root: input.root, runRoot: input.runRoot });
-  const [pending, renderPending] = useState<PendingChangeset | null>(null);
+  const [pending, setPending] = useState<PendingChangeset | null>(null);
   const pendingRef = useRef<PendingChangeset | null>(null);
   const [closedReview, setClosedReview] = useState<{
     readonly sessionId: string;
@@ -384,9 +384,9 @@ export function useCodingWorkbenchEditorBridge(
   const closingDecision = useRef<EditorAgentAction | null>(null);
   // A review, its result and the next review may all arrive before React commits.
   // Clicks and bridge callbacks must see the same latest action in that interval.
-  const setPending = useCallback((next: PendingChangeset | null): void => {
+  const updatePending = useCallback((next: PendingChangeset | null): void => {
     pendingRef.current = next;
-    renderPending(next);
+    setPending(next);
   }, []);
   // Forces a full unsubscribe/resubscribe of the underlying bridge (see `forceReconnect` below)
   // when the live SSE stream has silently gone stale — the shared registry has no signal of its
@@ -433,7 +433,7 @@ export function useCodingWorkbenchEditorBridge(
       });
       setClosedReview(undefined);
       closingDecision.current = null;
-      setPending({
+      updatePending({
         action,
         diff,
         deciding: false,
@@ -441,7 +441,7 @@ export function useCodingWorkbenchEditorBridge(
         deliveryFailure: null,
       });
     },
-    [active, sessionId, setPending],
+    [active, sessionId, updatePending],
   );
 
   const controllers = useMemo<EditorAgentActionControllers>(
@@ -464,9 +464,9 @@ export function useCodingWorkbenchEditorBridge(
       if (action?.actionId !== result.actionId || action.sessionId !== result.sessionId) return;
       if (reviewExpired(result))
         setClosedReview({ sessionId: action.sessionId, notice: "expired" });
-      setPending(null);
+      updatePending(null);
     },
-    [setPending],
+    [updatePending],
   );
   useEffect(() => {
     const current = pendingRef.current;
@@ -476,8 +476,8 @@ export function useCodingWorkbenchEditorBridge(
       if (current.deciding) closingDecision.current = current.action;
       else setClosedReview({ sessionId, notice: "expired" });
     }
-    setPending(null);
-  }, [active, sessionId, setPending]);
+    updatePending(null);
+  }, [active, sessionId, updatePending]);
 
   const workbenchSlot = useWorkbenchSlot();
   const registerSnapshot = useCallback(
@@ -556,7 +556,7 @@ export function useCodingWorkbenchEditorBridge(
       // A click belongs to the card that rendered this handler. A newer event
       // can already be in the ref while the previous card is still visible.
       if (current === null || current !== pending || current.deciding) return;
-      setPending({ ...current, deciding: true, deliveryFailed: false, deliveryFailure: null });
+      updatePending({ ...current, deciding: true, deliveryFailed: false, deliveryFailure: null });
       void (async () => {
         const isCurrent = (): boolean => pendingRef.current?.action === current.action;
         const outcome = await deliverReviewDecision(
@@ -575,7 +575,7 @@ export function useCodingWorkbenchEditorBridge(
           closingDecision.current = null;
           return;
         }
-        setPending(
+        updatePending(
           outcome.settled
             ? null
             : {
@@ -588,7 +588,7 @@ export function useCodingWorkbenchEditorBridge(
         );
       })();
     },
-    [forceReconnect, setPending, pending],
+    [forceReconnect, updatePending, pending],
   );
   const approve = useCallback((): void => decide("succeeded"), [decide]);
   const deny = useCallback((): void => decide("failed", "Rejected by the operator."), [decide]);

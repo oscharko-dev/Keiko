@@ -23,11 +23,11 @@ const QUERY_MS = 30_000;
 // Windows PowerShell 5.1 streams plain requests through $input. Only the fixed
 // program is executable. WMI returns DMTF timestamps without any method calls.
 export function processQuery(withBoot: boolean): string {
-  const wmi = "Microsoft.PowerShell.Management\\Get-WmiObject -Class ";
+  const wmi = String.raw`Microsoft.PowerShell.Management\Get-WmiObject -Class `;
   const setup = [
     "$PSModuleAutoLoadingPreference = 'None'",
     "$ErrorActionPreference = 'Stop'",
-    'Import-Module "$PSHOME\\Modules\\Microsoft.PowerShell.Management\\Microsoft.PowerShell.Management.psd1" -ErrorAction Stop',
+    String.raw`Import-Module "$PSHOME\Modules\Microsoft.PowerShell.Management\Microsoft.PowerShell.Management.psd1" -ErrorAction Stop`,
   ].join("; ");
   const commands = [
     "$global:keikoSnapshotSequence = 1 + $global:keikoSnapshotSequence",

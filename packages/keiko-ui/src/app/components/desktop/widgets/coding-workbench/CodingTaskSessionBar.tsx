@@ -333,7 +333,12 @@ interface PreviewProps extends Pick<CodingTaskSession, "pending" | "error" | "re
   readonly onClose: () => void;
 }
 
-function PreviewActions({ pending, retry, onHistory, onClose }: PreviewProps): ReactNode {
+function PreviewActions({
+  pending,
+  retry,
+  onHistory,
+  onClose,
+}: Omit<PreviewProps, "detail" | "error">): ReactNode {
   const t = useCodingWorkbenchTranslate();
   const retryRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {

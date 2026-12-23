@@ -1,10 +1,8 @@
 import {
   isProjectedWorkspaceId,
   type ProjectedWorkspaceId,
-} from "../coding-runtime/runtimeIdentifiers.js";
-import type {
-  WorkspaceRootPath,
-  WorkspaceRootDigest,
+  type WorkspaceRootPath,
+  type WorkspaceRootDigest,
 } from "../coding-runtime/runtimeIdentifiers.js";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { workbenchEditSessionId } from "@oscharko-dev/keiko-contracts/editor-agent";

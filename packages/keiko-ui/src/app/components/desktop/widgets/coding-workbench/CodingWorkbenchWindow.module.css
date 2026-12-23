@@ -620,7 +620,8 @@
   margin: var(--space-3) 0 0;
 }
 
-output.summary {
+output.summary,
+output.helpText {
   display: block;
 }
 

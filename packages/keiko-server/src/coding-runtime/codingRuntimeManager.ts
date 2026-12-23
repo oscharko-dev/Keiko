@@ -3,7 +3,6 @@ import {
   approvalRequestSignal,
   carryApprovalRequest,
 } from "./approvalRequest.js";
-import type { RuntimeSpawnAdmission } from "./runtimeProcessSupervisor.js";
 import type { RuntimeSandboxObservation } from "./runtimeSandboxObservation.js";
 import type { CodingRunPauseKeep } from "./codingRunPauseHold.js";
 import { gitHubNativeReviewDigest } from "../github/reviewApprovalDigest.js";
@@ -120,6 +119,7 @@ import {
   type RuntimeReapReceipt,
   type RuntimeRootExitReceipt,
   type RuntimeShutdownReceipt,
+  type RuntimeSpawnAdmission,
   type RuntimeSupervisorLaunchRequest,
   type RuntimeSupervisorSpawnResult,
   type RuntimeTreeExitResult,

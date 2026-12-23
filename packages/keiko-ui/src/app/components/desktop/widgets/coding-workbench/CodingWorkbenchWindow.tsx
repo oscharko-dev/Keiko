@@ -4832,18 +4832,16 @@ function ExpiredApprovalNotice({
   return (
     <>
       {expired ? (
-        <p role="status" className={styles.helpText}>
-          {t("codingWorkbench.approval.expired")}
-        </p>
+        <output className={styles.helpText}>{t("codingWorkbench.approval.expired")}</output>
       ) : null}
       {editExpired || editUnconfirmed ? (
-        <p role="status" className={styles.helpText}>
+        <output className={styles.helpText}>
           {t(
             editUnconfirmed
               ? "codingWorkbench.approval.editUnconfirmed"
               : "codingWorkbench.approval.editExpired",
           )}
-        </p>
+        </output>
       ) : null}
     </>
   );
