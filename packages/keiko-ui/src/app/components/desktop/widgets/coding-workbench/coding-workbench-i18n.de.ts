@@ -1686,8 +1686,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.protection.windows.title": "Dieser Lauf arbeitet ohne Windows-Sandbox",
   "codingWorkbench.protection.windows.body":
     "Er hat die Datei- und Netzwerkrechte deines Kontos, der gewählte Modus gilt weiter. Ist keiko-runtime-supervisor.exe blockiert, kann deine IT das erlauben.",
-  "codingWorkbench.protection.windows.detail":
-    "Keikos Hilfsprogramm für die Sandbox, keiko-runtime-supervisor.exe, ist auf diesem Computer nicht verfügbar. Der Lauf hat deshalb die Datei- und Netzwerkrechte deines Kontos. Modus, Freigaben und Prüfprotokoll gelten weiter. Du musst nichts tun. Falls deine Organisation das Programm blockiert, kann deine IT es über den Hash der Datei freigeben, der sich mit einem Update ändern kann. Die Datei liegt im Ordner runtime\\native der Keiko-Installation. Keiko startet eine geprüfte Kopie davon aus einem temporären Ordner, deshalb reicht eine Regel für den Pfad nicht.",
+  "codingWorkbench.protection.windows.detail": String.raw`Keikos Hilfsprogramm für die Sandbox, keiko-runtime-supervisor.exe, ist auf diesem Computer nicht verfügbar. Der Lauf hat deshalb die Datei- und Netzwerkrechte deines Kontos. Modus, Freigaben und Prüfprotokoll gelten weiter. Du musst nichts tun. Falls deine Organisation das Programm blockiert, kann deine IT es über den Hash der Datei freigeben, der sich mit einem Update ändern kann. Die Datei liegt im Ordner runtime\native der Keiko-Installation. Keiko startet eine geprüfte Kopie davon aus einem temporären Ordner, deshalb reicht eine Regel für den Pfad nicht.`,
   "codingWorkbench.protection.macos.title": "Die macOS-Sandbox grenzt diesen Lauf ein",
   "codingWorkbench.protection.macos.body":
     "Keiko kann nicht unabhängig bestätigen, wann die Prozesse des Laufs enden. Du musst nichts tun.",

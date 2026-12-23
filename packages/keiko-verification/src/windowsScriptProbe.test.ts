@@ -133,6 +133,11 @@ describe("a check whose script file Windows does not run", () => {
       REFUSED,
     ],
     [
+      "a package with a scope",
+      { stdout: "\n> @demo/app@1.0.0 test:unit\n> npm run unit\n\n", exitCode: 1 },
+      REFUSED,
+    ],
+    [
       "a script before it that did run",
       {
         stdout: `\n> demo@1.0.0 pretest\n> node prepare.js\n\nprepared\n${HEADER("npm run unit")}`,

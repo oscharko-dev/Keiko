@@ -55,7 +55,7 @@ function lines(text: string): readonly string[] {
 }
 
 /** The first of the two lines npm prints before a script: the package, if named, and the script. */
-const SCRIPT_LINE = /^> (?:\S+@\S* )?[\w:.-]+$/u;
+const SCRIPT_LINE = /^> (?:@?[^@\s]+@\S* )?[\w:.-]+$/u;
 
 /** Whether cmd.exe goes on after a command that failed, so another command can be the one that ended. */
 function goesOnAfterFailure(command: string): boolean {
