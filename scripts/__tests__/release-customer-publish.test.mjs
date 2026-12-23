@@ -19,6 +19,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   countOutcomes,
   guardDefect,
+  failedRequest,
   madeCopies,
   npmCopiesIn,
   holdsLogin,
@@ -155,6 +156,13 @@ describe("the end of a coding task", () => {
   }
 
   const named = (call) => JSON.stringify(call);
+
+  it("names the request that broke, without its query", () => {
+    const message =
+      "apiRequestContext.fetch: read ECONNRESET\nCall log:\n  - → POST http://localhost:4100/api/projects?root=private\n";
+    expect(failedRequest({ message })).toBe(" (POST /api/projects)");
+    expect(failedRequest({ message: "locator.click: Timeout" })).toBe("");
+  });
 
   it("stages, tests, commits and pushes with the proposals that Keiko named", () => {
     const plan = finishedCoding();

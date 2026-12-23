@@ -25,6 +25,7 @@ import * as launcherPairing from "../../packages/keiko-server/dist/coding-app-se
 import * as sessionCookies from "../../packages/keiko-server/dist/coding-app-session/sessionCookie.js";
 import {
   CSRF_HEADERS,
+  OWN_CONNECTION_CSRF_HEADERS,
   LAB_COMMANDS,
   LAB_REPOSITORY_NAME,
   LabRequestDeadlineError,
@@ -446,7 +447,7 @@ describe("wb-ui.mjs: the gates of a run in the Workbench", () => {
       {
         url: "/api/coding-workbench/runtime/runs/run-1/approvals",
         options: {
-          headers: CSRF_HEADERS,
+          headers: OWN_CONNECTION_CSRF_HEADERS,
           data: {
             requestId: "permission-1",
             expectedRevision: 7,
@@ -1049,11 +1050,14 @@ describe("wb-ui.mjs: the lab copy is registered and selected before a run starts
     const page = serverPage(devServer());
     await selectUiCheckout(page, alias, "main");
     expect(page.posts).toEqual([
-      { url: "/api/projects", options: { headers: CSRF_HEADERS, data: { path: real } } },
+      {
+        url: "/api/projects",
+        options: { headers: OWN_CONNECTION_CSRF_HEADERS, data: { path: real } },
+      },
       {
         url: "/api/task-workspaces/local",
         options: {
-          headers: CSRF_HEADERS,
+          headers: OWN_CONNECTION_CSRF_HEADERS,
           data: { root: real, branch: "main", requestedBy: "studio-operator" },
         },
       },

@@ -5,7 +5,11 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import process from "node:process";
 import { setTimeout as sleep } from "node:timers/promises";
-import { CSRF_HEADERS, mintPairing, TERMINAL_STATES } from "../coding-workbench-lab/lab-common.mjs";
+import {
+  mintPairing,
+  OWN_CONNECTION_CSRF_HEADERS,
+  TERMINAL_STATES,
+} from "../coding-workbench-lab/lab-common.mjs";
 import { withoutPaths } from "./customer-coding-task.mjs";
 
 /** One picture per state of the run, where the job wants to keep them. */
@@ -211,7 +215,7 @@ function pageSession(page) {
   return {
     request: async (method, path, body) => {
       const repeat = method === "GET" ? { maxRetries: 2 } : {};
-      const options = { method, headers: CSRF_HEADERS, data: body, ...repeat };
+      const options = { method, headers: OWN_CONNECTION_CSRF_HEADERS, data: body, ...repeat };
       const answer = await page.request.fetch(path, options);
       return { status: answer.status(), json: (await answer.json().catch(() => ({}))) ?? {} };
     },

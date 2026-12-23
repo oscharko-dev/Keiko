@@ -23,6 +23,12 @@ export const CSRF_HEADERS = Object.freeze({
   "content-type": "application/json",
   "x-keiko-csrf": "1",
 });
+/**
+ * For requests that Playwright sends. It keeps connections open and uses them again, also one that
+ * the server is closing just then, and that reads like a defect of the product.
+ */
+export const OWN_CONNECTION = Object.freeze({ connection: "close" });
+export const OWN_CONNECTION_CSRF_HEADERS = Object.freeze({ ...CSRF_HEADERS, ...OWN_CONNECTION });
 // The runtime state machine (packages/keiko-contracts coding-workbench-runtime.ts) has no step after these.
 export const TERMINAL_STATES = Object.freeze([
   "succeeded",

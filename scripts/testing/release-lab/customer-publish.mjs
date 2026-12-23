@@ -297,12 +297,18 @@ export function countOutcomes(outcomes) {
   return counted;
 }
 
+/** The request that broke, from Playwright's call log; without it a lost connection has no place. */
+export function failedRequest({ message }) {
+  const [, method, path] = /→ ([A-Z]+) https?:\/\/[^/\s]+(\/[^\s?]*)/u.exec(message) ?? [];
+  return method === undefined ? "" : ` (${method} ${path})`;
+}
+
 /** One way to its end: what went wrong, if anything, with the log lines that explain it. */
 async function judgeWay(context, session, way, { server, guarded }) {
   const before = activityLogLines(context.stateDir).length;
   const failed = await publish(context, session, way, server).catch((error) => {
     const reason = withoutPaths(`${error.name} ${error.message.split("\n")[0]}`);
-    process.stdout.write(`${way.name}: ${reason.slice(0, 300)}\n`);
+    process.stdout.write(`${way.name}: ${reason.slice(0, 300)}${failedRequest(error)}\n`);
     return error instanceof PlaceQuestion ? ASKED : "broke";
   });
   const own = activityLogLines(context.stateDir).slice(before);

@@ -14,7 +14,8 @@ import { chromium } from "@playwright/test";
 import { isMainModule } from "../../lib/is-main-module.mjs";
 import { workspaceStorageArgs } from "../../lib/workspace-storage-fixture.mjs";
 import {
-  CSRF_HEADERS,
+  OWN_CONNECTION,
+  OWN_CONNECTION_CSRF_HEADERS,
   TERMINAL_STATES,
   approvalPolicyLine,
   browserBaseUrl,
@@ -160,7 +161,10 @@ export async function waitForWorkbench(page) {
 export function selectCheckout(page, repo, branch) {
   return selectLabCheckout(
     async (path, data) => {
-      const response = await page.request.post(path, { headers: CSRF_HEADERS, data });
+      const response = await page.request.post(path, {
+        headers: OWN_CONNECTION_CSRF_HEADERS,
+        data,
+      });
       return { status: response.status(), json: await response.json().catch(() => undefined) };
     },
     repo,
@@ -370,7 +374,7 @@ async function decidePermission(page, runId, snapshot, { decision, look }) {
   const response = await page.request.post(
     `/api/coding-workbench/runtime/runs/${runId}/approvals`,
     {
-      headers: CSRF_HEADERS,
+      headers: OWN_CONNECTION_CSRF_HEADERS,
       data: permissionAnswer(snapshot, decision),
     },
   );
@@ -446,8 +450,8 @@ export async function watchRun(page, runId, { approve, deadline, shots, look }) 
   let snapshot = {};
   const decided = new Set();
   while (Date.now() < deadline) {
-    // The server may close an idle connection just as it is used again; a reading is safe to repeat.
     const response = await page.request.get(`/api/coding-workbench/runtime/runs/${runId}`, {
+      headers: OWN_CONNECTION,
       maxRetries: 2,
     });
     const body = (await response.json().catch(() => ({}))) ?? {};
@@ -500,7 +504,9 @@ export async function operateRun(page, options) {
   const workbench = await reopenWorkbench(page);
   const runId = await startRun(page, workbench, task);
   const post = async (path, data) => ({
-    status: (await page.request.post(path, { headers: CSRF_HEADERS, data })).status(),
+    status: (
+      await page.request.post(path, { headers: OWN_CONNECTION_CSRF_HEADERS, data })
+    ).status(),
   });
   const snapshot = await watchOrStop(
     () => watchRun(page, runId, { approve, deadline: Date.now() + timeoutMs, shots }),
@@ -518,6 +524,7 @@ export async function operateRun(page, options) {
 export async function readSchedules(page, taskId) {
   const response = await page.request.get(
     `/api/coding-workbench/runtime/schedules?taskId=${encodeURIComponent(taskId)}`,
+    { headers: OWN_CONNECTION },
   );
   const body = (await response.json().catch(() => ({}))) ?? {};
   if (response.status() !== 200) throw new Error(`schedules: HTTP ${String(response.status())}`);
@@ -540,7 +547,9 @@ const PAUSED_WATCH_MS = 150_000;
 /** Waits for the run Keiko starts for the task, other than `previousRunId`; null at the deadline. */
 async function nextRunOfTask(page, taskId, previousRunId, deadline) {
   while (Date.now() < deadline) {
-    const response = await page.request.get("/api/coding-workbench/runtime/status");
+    const response = await page.request.get("/api/coding-workbench/runtime/status", {
+      headers: OWN_CONNECTION,
+    });
     const status = (await response.json().catch(() => ({}))) ?? {};
     if (status.runId && status.runId !== previousRunId && status.conversationId === taskId)
       return status.runId;
