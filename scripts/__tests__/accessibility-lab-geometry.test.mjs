@@ -94,10 +94,12 @@ describe("accessibility lab element signatures", () => {
         <input type="search" aria-controls="cmds" />
         <select id="cmds" size="2" tabindex="-1"><option style="cursor: pointer">One</option></select>
         <span aria-hidden="true"><button tabindex="-1" style="cursor: pointer" aria-label="Expand folder"></button></span>
+        <label style="cursor: pointer"><input type="checkbox" tabindex="-1" /> Notify me</label>
       </div>`;
       const found = pointerOnly(document.getElementById("root"));
       expect(found.map((element) => [element.label, element.ariaHidden])).toEqual([
         ["Expand folder", true],
+        ["Notify me", false],
       ]);
     } finally {
       Element.prototype.getBoundingClientRect = restore;

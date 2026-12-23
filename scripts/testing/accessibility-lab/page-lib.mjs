@@ -304,9 +304,16 @@ function inFocusedComposite(element) {
   );
 }
 
-/** A label of a form control, by `for` or by wrapping it: it acts (or is disabled) with its control. */
+/**
+ * A label of a form control (by `for` or by wrapping it) whose control Tab reaches or that is
+ * disabled: the label acts, or is inert, with it. A label around an unreachable control (a hidden
+ * custom toggle with tabindex -1) stays pointer-only.
+ */
 function isLabelForControl(element) {
-  return element.tagName === "LABEL" && element.control !== null && element.control !== undefined;
+  const control = element.tagName === "LABEL" ? element.control : null;
+  return (
+    control !== null && control !== undefined && (isDisabled(control) || tabReachable(control))
+  );
 }
 
 /** Inside a member of a composite (a tree item, say) whose members take focus in turn. */
