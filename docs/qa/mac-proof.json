@@ -1,6 +1,8 @@
 {
   "maxAgeHours": 24,
-  "signers": [],
+  "signers": [
+    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILB+PasWb4vLKZkS5fBFQIW05AadUS3AhjMVOqhylvuu keiko-mac-proof"
+  ],
   "checks": [
     {
       "id": "mac-arm64-secure-read",
@@ -38,7 +40,13 @@
         {
           "date": "2026-12-23",
           "change": "the job gained the package typecheck with release 1.8.0",
-          "calibration": "pending: repeat the green run and the red controls with this step before switching on"
+          "calibration": {
+            "tree": "89cccfe050bc7acfdc5270f562306dc9a547f095",
+            "ourMac": "green",
+            "github": "green",
+            "redControls": ["a reader that accepts every path"],
+            "where": "the job's steps in the disposable VM, guest macOS 27.3.1, runner of commit ef24ef137"
+          }
         }
       ]
     }
