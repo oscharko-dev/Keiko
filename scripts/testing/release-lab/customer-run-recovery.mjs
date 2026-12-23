@@ -442,11 +442,14 @@ async function startAnswer(response) {
   return { outcome: "refused", code: closedCode(body.error?.code ?? String(response.status())) };
 }
 
+const whyNot = ({ code, lockedBy: locked, reason }) => code ?? locked ?? reason;
+
 /** The next message, tried again as a person does, and then watched to its end. */
 async function sendNext(window, workbench) {
   const from = Date.now();
   let tries = 0;
   let answer;
+  let refusedFirst;
   do {
     if (tries > 0) await sleep(POLL_MS);
     tries += 1;
@@ -454,9 +457,15 @@ async function sendNext(window, workbench) {
       outcome: "broke",
       reason: shortly(error),
     }));
+    if (tries === 1 && answer.outcome !== "started") refusedFirst = whyNot(answer);
     // A message on its way must not be sent twice.
   } while (!["started", "unanswered"].includes(answer.outcome) && Date.now() - from < RETRY_MS);
-  const facts = { ...answer, tries, seconds: Math.round((Date.now() - from) / 1_000) };
+  const facts = {
+    ...answer,
+    tries,
+    refusedFirst,
+    seconds: Math.round((Date.now() - from) / 1_000),
+  };
   if (answer.outcome !== "started") return facts;
   const deadline = Date.now() + NEXT_RUN_MS;
   const ended = await workbench.watchRun(window.page(), answer.runId, { approve: "all", deadline });
