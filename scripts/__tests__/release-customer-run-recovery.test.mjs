@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { MODEL_FAULTS } from "../lib/customer-shape-litellm-twin.mjs";
 import { startFacts, startsDefect } from "../testing/release-lab/customer-starts.mjs";
 import { showsTheLock } from "../testing/release-lab/windows-reboot-chain.mjs";
+import { plainGit } from "../testing/release-lab/customer-surroundings.mjs";
 import { parseProcess, programPurpose } from "../testing/release-lab/customer-processes.mjs";
 import {
   lockedBy,
@@ -229,6 +230,24 @@ describe("a run that breaks in the middle", () => {
     );
     expect(showsTheLock({ state: "failed", answers: [{ outcome: "locked" }] })).toBe(false);
     expect(showsTheLock({ state, answers: [] })).toBe(false);
+  });
+
+  it("says what Git alone can do beside a program that holds new files", () => {
+    const folder = mkdtempSync(join(tmpdir(), "keiko-plain-git-"));
+    try {
+      const refused = Object.assign(new Error("git"), {
+        ...{ status: 128, stderr: "fatal: could not write new index file: Permission denied" },
+      });
+      const git = (...args) => {
+        if (args.includes("worktree")) throw refused;
+      };
+      expect(plainGit(folder, git)).toEqual([
+        ...["init done", "commit done"],
+        ...["one", "two", "three"].map(() => "worktree refused exit 128"),
+      ]);
+    } finally {
+      rmSync(folder, { recursive: true, force: true });
+    }
   });
 
   it("judges a start by the first try and names what helped", () => {

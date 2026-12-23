@@ -3,9 +3,10 @@
 // started for one way only and says at the end whether it did its part, so a way that ran without it
 // counts as not measured.
 import { execFile, execFileSync } from "node:child_process";
-import { mkdirSync, watch, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, watch, writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import process from "node:process";
 import { clearTimeout, setTimeout } from "node:timers";
 import { promisify } from "node:util";
 import { onBusyMachine } from "./customer-load.mjs";
@@ -61,6 +62,43 @@ async function fileReader(folder, sharing, holdMs) {
     await ended;
     return (await took) && !(await says("opened 0"));
   };
+}
+
+const REFUSED =
+  /permission denied|access is denied|unable to (?:create|write|unlink|rename)|could not (?:lock|write|open|rename)/iu;
+
+/** Whether Git alone, without Keiko, can create worktrees beside the other program. */
+export function plainGit(
+  folder,
+  git = (...args) => execFileSync("git", args, { stdio: "pipe", timeout: 60_000 }),
+) {
+  const root = mkdtempSync(join(folder, "plain-git-"));
+  const person = ["-c", "user.name=Lab", "-c", "user.email=lab@example.invalid"];
+  const answers = [];
+  const attempt = (step, ...args) => {
+    try {
+      git("-C", root, ...args);
+      answers.push(`${step} done`);
+    } catch (error) {
+      const refused = REFUSED.test(String(error.stderr ?? ""));
+      answers.push(
+        `${step} ${refused ? "refused" : "failed"} exit ${String(error.status ?? "none")}`,
+      );
+    }
+  };
+  attempt("init", "init", "--quiet");
+  attempt("commit", ...person, "commit", "--quiet", "--allow-empty", "-m", "first");
+  for (const name of ["one", "two", "three"])
+    attempt("worktree", "worktree", "add", "--quiet", "-b", name, `${root}-${name}`);
+  return answers;
+}
+
+/** Holds every new file so that nobody can rename or delete it for `holdMs`. */
+async function scanner({ stateDir }, holdMs) {
+  const folder = dirname(stateDir);
+  const ends = await fileReader(folder, "ReadWrite", holdMs);
+  process.stdout.write(`${JSON.stringify({ holdMs, plainGit: plainGit(folder) })}\n`);
+  return ends;
 }
 
 const globalGit = (...args) => execFileSync("git", ["config", "--global", ...args]);
@@ -178,7 +216,8 @@ export const SURROUNDINGS = Object.freeze({
   "file-index": {
     start: ({ stateDir }) => fileReader(dirname(stateDir), "ReadWrite, Delete", 2_000),
   },
-  "file-scanner": { start: ({ stateDir }) => fileReader(dirname(stateDir), "ReadWrite", 400) },
+  "file-scanner": { start: (context) => scanner(context, 400) },
+  "file-scanner-brief": { start: (context) => scanner(context, 60) },
   editor: { start: async (context, folders) => editor(context, folders) },
   "git-watcher": {
     start: async (context, folders) =>

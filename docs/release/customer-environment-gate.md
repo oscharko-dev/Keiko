@@ -163,6 +163,8 @@ More values of `customer_profile` measure instead of qualifying a release and ar
   an editor that follows the project, Git's file watcher and its automatic upkeep, busy processors, a
   project with ten thousand files, and folder names with spaces and umlauts. Two of its machines scan
   with Microsoft Defender. Every run has to end as finished, never with a recovery.
+  `replaced-programs-scanner` repeats only the scanning program, which keeps others from renaming a new
+  file for 60 or 400 milliseconds, and records what Git can do there without Keiko.
 - `replaced-programs-slow` lets every Windows PowerShell start three seconds later, which makes the
   proof that a run has ended slow. A finished run must still end as finished; the case also records
   what a person can do after several unconfirmed runs in different windows and after a restart. Two

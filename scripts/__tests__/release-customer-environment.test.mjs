@@ -649,6 +649,7 @@ describe("customer environment release workflow", () => {
         "replaced-programs-held",
         "replaced-programs-local",
         "replaced-programs-surroundings",
+        "replaced-programs-scanner",
         "replaced-programs-slow",
         "replaced-programs-stop",
         "replaced-programs-busy",

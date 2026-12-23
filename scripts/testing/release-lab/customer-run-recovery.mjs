@@ -33,6 +33,7 @@ import {
 } from "./customer-window.mjs";
 import { FULL_ACCESS, prepareWorkbench, until } from "./customer-workbench.mjs";
 import { holdOpen } from "./windows-file-identity.mjs";
+import { reportTimeline } from "./customer-product.mjs";
 import { runStarts, START_WAYS, startsDefect } from "./customer-starts.mjs";
 import { SURROUNDINGS } from "./customer-surroundings.mjs";
 import { alive, endOrphans, processTable, startOrphans } from "./windows-stale-parent.mjs";
@@ -210,6 +211,10 @@ export const BREAKS = Object.freeze({
   // Runs that change files and end as planned, on a computer on which other programs work as well.
   surroundings: FINISHED,
   "surroundings-scanned": FINISHED,
+  // The two hardest of them alone, with what Git can do there without Keiko.
+  "file-scanner": ["file-scanner", "file-scanner-brief"].map((beside) =>
+    finished(`only-${beside}`, { beside }),
+  ),
   // No break at all, but the first place in which a person gets stuck.
   "first-local": LOCAL_WAYS,
   // Programs of the person that were there before the run, while the numbers of processes come back.
@@ -1055,6 +1060,9 @@ async function measureWay(bench, way) {
   }
   const seconds = Math.round((Date.now() - from) / 1_000);
   process.stdout.write(`${JSON.stringify({ way: way.name, defect, seconds, ...facts })}\n`);
+  // Why a case never came to its run, or a change was refused, stands only in the log of its Keiko.
+  if (defect === "not-measured" || defect === "change-not-made")
+    reportTimeline(bench.context.stateDir);
   const further = (facts.answers ?? []).filter(({ state }) => state !== "succeeded");
   // A run that goes on keeps its number for every later message.
   const runs = new Set([facts, ...further].flatMap(({ runId }) => runId ?? []));
