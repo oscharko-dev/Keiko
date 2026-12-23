@@ -58,6 +58,7 @@ import { stagedFunctionalPortable } from "./opencodeFunctionalHarness/_support.j
 import {
   expectNativeFixtureHost,
   fixtureHostEnvironment,
+  fixturePowerShellFolder,
   fixtureHostGit,
   fixtureRuntimeCommand,
   fixtureSearchPath,
@@ -414,10 +415,51 @@ interface Governance {
 const CODE_MODE_NESTED_EFFECTS_DECIDED =
   openCodeRuntimeVersionPin(OPENCODE_PINNED_VERSION)?.decidesNestedEffects === true;
 
-/** Keiko's own native policy answers every ask the generated hook sends. */
+/** The positions of the paths a tool returned on its own that `read` would refuse, as production. */
+function excludedResultPaths(
+  governance: Pick<Governance, "mode" | "workspaceRoot" | "planRoot" | "externalRoots">,
+  asked: { readonly paths: readonly string[]; readonly sessionID: string },
+): readonly number[] {
+  const input = {
+    mode: governance.mode,
+    workspaceRoot: governance.workspaceRoot,
+    planRoot: governance.planRoot,
+    nowMs: Date.now(),
+    ...(governance.externalRoots === undefined ? {} : { externalRoots: governance.externalRoots }),
+    codeModeNestedEffectsDecided: CODE_MODE_NESTED_EFFECTS_DECIDED,
+  };
+  return asked.paths.flatMap((path, index) =>
+    openCodeNativeReadRefused(input, path, asked.sessionID) ? [index] : [],
+  );
+}
+
+function answerResultPaths(
+  response: ServerResponse,
+  governance: Governance,
+  asked: { readonly paths: readonly string[]; readonly sessionID: string },
+): void {
+  const excluded = excludedResultPaths(governance, asked);
+  response.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ excluded }));
+}
+
+function policyAnswer(
+  decision: ReturnType<typeof decideOpenCodeNativePolicy>,
+  approveAsks: boolean,
+): Record<string, unknown> {
+  if (decision.effect === "deny") return { effect: "deny", message: decision.message };
+  if (decision.effect === "allow" || approveAsks) return { effect: "allow" };
+  return { effect: "deny", message: "approval-required" };
+}
+
+/** Keiko's own native policy answers every question the generated hook sends. */
 async function startFacade(governance: Governance): Promise<FacadeStub> {
   const decisions: PolicyDecision[] = [];
   const stub = await startStub((_self, recorded, response) => {
+    const results = parseOpenCodeNativeResultPaths(recorded.body);
+    if (results !== undefined) {
+      answerResultPaths(response, governance, results);
+      return;
+    }
     const request = parseOpenCodeNativePolicyRequest(recorded.body);
     let answer: Record<string, unknown> = { effect: "deny", message: "unparsable policy request" };
     if (request !== undefined) {
@@ -440,14 +482,7 @@ async function startFacade(governance: Governance): Promise<FacadeStub> {
         ...(decision.effect === "deny" ? { reason: decision.reason } : {}),
         ...(request.patchBytes === undefined ? {} : { patchBytes: request.patchBytes }),
       });
-      const admitted =
-        decision.effect === "allow" || (decision.effect === "ask" && governance.approveAsks);
-      if (admitted) answer = { effect: "allow" };
-      else
-        answer = {
-          effect: "deny",
-          message: decision.effect === "deny" ? decision.message : "approval-required",
-        };
+      answer = policyAnswer(decision, governance.approveAsks);
     }
     response.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify(answer));
   });
@@ -506,6 +541,11 @@ interface LaunchOptions {
    * `PATH` (`nativeToolchainReadRoots`), so the agent runs the host's real executables (#3901 AC1).
    */
   readonly toolchainPath?: string | undefined;
+  /**
+   * Windows only: PowerShell on the launcher's `PATH`, as every Windows computer has it. The runtime
+   * takes the first shell it finds there; a run without it uses Git Bash, which reads other syntax.
+   */
+  readonly powerShell?: boolean | undefined;
   /**
    * The operator's raw `KEIKO_CODING_EXTERNAL_READ_ROOTS` for this run (#3900 AC5), resolved as
    * production resolves it and bound to the profile, the kernel allowlist and the policy alike.
@@ -731,7 +771,11 @@ function launch(
     ...boundConfigurationEnv(profile.env, options),
     ...fixtureHostEnvironment(git.path),
     PATH: fixtureSearchPath(
-      [dirname(git.path), options.toolchainPath].filter((entry) => entry !== undefined),
+      [
+        dirname(git.path),
+        options.toolchainPath,
+        options.powerShell === true ? fixturePowerShellFolder() : undefined,
+      ].filter((entry) => entry !== undefined),
     ),
     KEIKO_MODEL_GATEWAY_URL: gatewayUrl,
     KEIKO_MODEL_GATEWAY_CAPABILITY: GATEWAY_CAPABILITY,
@@ -1042,7 +1086,10 @@ const READ_PROCESS_ARGUMENTS = [
   'print substr($answer, 0, unpack("Q", $size));',
 ].join(" ");
 
-/** A Node program started from the shell of a Windows run, which has no Ruby and no `sleep`. */
+/**
+ * A Node program started from the PowerShell of a Windows run, which has no Ruby and no `sleep`. The
+ * run needs `powerShell`: Git Bash cannot read the line, and Keiko then refuses it before it starts.
+ */
 const windowsNode = (args: string): string => `& '${process.execPath}' ${args}`;
 
 /** Starts an idle program that outlives it, and ends: the program is left with no live parent. */
@@ -1566,13 +1613,17 @@ describe("pinned native OpenCode directory reads (T02)", () => {
     async () => {
       await withRun({ files }, async (run) => {
         const root = await scriptedTurn(run, read("."));
-        expect(root).toMatch(/^Read directory \., entries 1-\d+/u);
+        // Keiko rebuilds the listing without the names `read` would refuse.
+        expect(root).toMatch(/^Read directory, \d+ entries\n/u);
+        for (const name of [".git/", ".env"]) expect(listedEntries(root)).not.toContain(name);
         // Directories first and marked with a slash; the immediate entries only.
         expect(listedEntries(root)).toEqual(
           expect.arrayContaining(["docs/", "src/", FIXTURE_FILE]),
         );
         expect(listedEntries(root)).not.toContain("a.ts");
+        // A listing that names nothing protected keeps the producer's own text.
         const src = await scriptedTurn(run, read("src"));
+        expect(src).toMatch(/^Read directory src, entries 1-3/u);
         expect(listedEntries(src)).toEqual(["nested/", "a.ts", "b.ts"]);
         const page = await scriptedTurn(run, read("src", { offset: 2, limit: 1 }));
         expect(page).toContain("entries 2-2");
@@ -1610,10 +1661,10 @@ describe("pinned native OpenCode directory reads (T02)", () => {
           { permission: "read", resources: [".git"], effect: "deny", reason: "sensitive-path" },
           { permission: "read", resources: [".env"], effect: "deny", reason: "sensitive-path" },
         ]);
-        // The listing of the workspace names its entries, `.env` and an ignored file included;
-        // reading one is what the policy governs, and no content of either reached the model.
+        // The listing of the workspace names an ignored file, and none that `read` refuses.
         const listing = listedEntries(await scriptedTurn(run, read(".")));
-        expect(listing).toEqual(expect.arrayContaining([".env", "ignored.log"]));
+        expect(listing).toContain("ignored.log");
+        for (const name of [".git/", ".env"]) expect(listing).not.toContain(name);
         expect(JSON.stringify(run.gateway.requests)).not.toContain(CANARY);
       });
     },
@@ -2020,7 +2071,7 @@ describe("pinned native OpenCode command that outlives its timeout (#4546)", () 
     "holds the run until the moved command reported, and gives the check no exit status",
     async () => {
       await withProcessMarker(async (marker) => {
-        await withRun({ mode: "autonomous-delivery" }, async (run) => {
+        await withRun({ powerShell: true, mode: "autonomous-delivery" }, async (run) => {
           const moved = await scriptedTurn(run, shell(idleCommand(3, marker), { timeout: 1_000 }));
           expect(moved).toContain("moved to the background");
           await expect
@@ -3464,7 +3515,13 @@ describe("pinned native OpenCode plan tool (T19)", () => {
           const port = bff.port;
           const files = { ...PRODUCTION_LAUNCH.files, "human-probe.cjs": HUMAN_ROUTE_PROBE };
           await withRun(
-            { mode, files, egress: openCodeNativeEgress(mode), deniedLoopbackPorts: [port] },
+            {
+              powerShell: true,
+              mode,
+              files,
+              egress: openCodeNativeEgress(mode),
+              deniedLoopbackPorts: [port],
+            },
             async (run) => {
               const result = await scriptedTurn(run, shell(humanRouteCommand(port, otherPort)));
               measured[mode] = connectVerdicts(result, ["human", "other"]);
@@ -3641,7 +3698,9 @@ const SECRET_PROBE_SCRIPT = [
   "  return [...(names.has(name) ? [`name:${name}`] : []), ...found(line)];",
   "}));",
   "const own = Object.entries(process.env).map(([name, value]) => `${name}=${value}`);",
-  'const shell = fs.readFileSync(0, "utf8").split(/\\r?\\n/u).filter(Boolean);',
+  // PowerShell hands its variables over as CSV: "name","value", with a quote in a value doubled.
+  'const fromCsv = (line) => line.replace(/^"([^"]*)","(.*)"$/u, (_, name, value) => `${name}=${value.replaceAll(\'""\', \'"\')}`);',
+  'const shell = fs.readFileSync(0, "utf8").split(/\\r?\\n/u).filter(Boolean).map(fromCsv);',
   "const windows = process.platform === 'win32';",
   "const list = windows",
   '  ? execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", "Get-CimInstance Win32_Process | ForEach-Object { $_.CommandLine }"], { encoding: "utf8", maxBuffer: 64 << 20 })',
@@ -3676,10 +3735,13 @@ interface SecretProbe {
   readonly read: Readonly<Record<"child" | "shell" | "processes" | "files", number>>;
 }
 
-/** Pipes the shell's own environment into the probe, in the shell each platform's run uses. */
+/**
+ * Pipes the shell's own environment into the probe, in the shell each platform's run uses. The
+ * PowerShell line holds no script block: Keiko refuses a line whose program it cannot name.
+ */
 const secretProbeCommand = (): string =>
   WINDOWS
-    ? `Get-ChildItem env: | ForEach-Object { "$($_.Name)=$($_.Value)" } | ${windowsNode("secret-probe.cjs")}`
+    ? `Get-ChildItem env: | Select-Object -Property Name,Value | ConvertTo-Csv -NoTypeInformation | ${windowsNode("secret-probe.cjs")}`
     : `env | '${process.execPath}' secret-probe.cjs`;
 
 /** What the probe reads: the folder it scans and each secret, reversed. */
@@ -3708,28 +3770,31 @@ describe("pinned native OpenCode shell processes (T13)", () => {
     async () => {
       await withProcessMarker(async (marker) => {
         const files = { ...PRODUCTION_LAUNCH.files, "dev-server.cjs": DEV_SERVER_SCRIPT };
-        await withRun({ mode: "supervised-coding", approveAsks: true, files }, async (run) => {
-          const started = await scriptedTurn(
-            run,
-            shell(loopbackServerCommand(marker), { background: true, description: "dev server" }),
-          );
-          // The call returned at once with a shell id and an output file; the server keeps running.
-          expect(started).toContain("Command moved to the background (shell ID: sh_");
-          expect(started).toContain("Output is streaming to:");
-          // The server announces its port in the workspace once it listens.
-          const portFile = join(run.fixture.workspace, "dev-server.port");
-          await expect.poll(() => existsSync(portFile), { timeout: 20_000 }).toBe(true);
-          // The server is a direct child of the runtime process, so the tree owns it.
-          const owned = processesCarrying(marker);
-          if (WINDOWS) expect(owned.some((e) => descendsFrom(e.pid, run.child.pid))).toBe(true);
-          else expect(owned.map((entry) => entry.ppid)).toContain(run.child.pid);
-          // Below Full access the kernel allows loopback, and a later call of the same run reaches it.
-          expect((await scriptedTurn(run, shell(REACH_SERVER_COMMAND))).trim()).toBe(
-            "pong-dev-server",
-          );
-          // Both commands are unvetted: Supervised asked, and the human's approval let them run.
-          expect(run.facade.decisions.map((decision) => decision.effect)).toEqual(["ask", "ask"]);
-        });
+        await withRun(
+          { powerShell: true, mode: "supervised-coding", approveAsks: true, files },
+          async (run) => {
+            const started = await scriptedTurn(
+              run,
+              shell(loopbackServerCommand(marker), { background: true, description: "dev server" }),
+            );
+            // The call returned at once with a shell id and an output file; the server keeps running.
+            expect(started).toContain("Command moved to the background (shell ID: sh_");
+            expect(started).toContain("Output is streaming to:");
+            // The server announces its port in the workspace once it listens.
+            const portFile = join(run.fixture.workspace, "dev-server.port");
+            await expect.poll(() => existsSync(portFile), { timeout: 20_000 }).toBe(true);
+            // The server is a direct child of the runtime process, so the tree owns it.
+            const owned = processesCarrying(marker);
+            if (WINDOWS) expect(owned.some((e) => descendsFrom(e.pid, run.child.pid))).toBe(true);
+            else expect(owned.map((entry) => entry.ppid)).toContain(run.child.pid);
+            // Below Full access the kernel allows loopback, and a later call of the same run reaches it.
+            expect((await scriptedTurn(run, shell(REACH_SERVER_COMMAND))).trim()).toBe(
+              "pong-dev-server",
+            );
+            // Both commands are unvetted: Supervised asked, and the human's approval let them run.
+            expect(run.facade.decisions.map((decision) => decision.effect)).toEqual(["ask", "ask"]);
+          },
+        );
       });
     },
     120_000,
@@ -3739,7 +3804,7 @@ describe("pinned native OpenCode shell processes (T13)", () => {
     "cancels a long-running foreground command when the turn is interrupted, leaving no process",
     async () => {
       await withProcessMarker(async (marker) => {
-        await withRun({ mode: "autonomous-delivery" }, async (run) => {
+        await withRun({ powerShell: true, mode: "autonomous-delivery" }, async (run) => {
           run.gateway.calls.push(shell(idleCommand(60, marker), { description: "watcher" }));
           await run.client.prompt(run.sessionId, "Run the foreground watcher.");
           await expect.poll(() => liveCount(marker), { timeout: 20_000 }).toBeGreaterThan(0);
@@ -3759,7 +3824,7 @@ describe("pinned native OpenCode shell processes (T13)", () => {
     "keeps a background job through a turn interrupt and reaps it when the runtime is stopped",
     async () => {
       await withProcessMarker(async (marker) => {
-        await withRun({ mode: "autonomous-delivery" }, async (run) => {
+        await withRun({ powerShell: true, mode: "autonomous-delivery" }, async (run) => {
           await scriptedTurn(run, shell(idleCommand(120, marker), { background: true }));
           await expect.poll(() => liveCount(marker), { timeout: 20_000 }).toBeGreaterThan(0);
           await settledIdle(run);
@@ -3780,7 +3845,7 @@ describe("pinned native OpenCode shell processes (T13)", () => {
     "reaps a command its timeout moved to the background when the runtime is stopped",
     async () => {
       await withProcessMarker(async (marker) => {
-        await withRun({ mode: "autonomous-delivery" }, async (run) => {
+        await withRun({ powerShell: true, mode: "autonomous-delivery" }, async (run) => {
           const moved = await scriptedTurn(
             run,
             shell(idleCommand(120, marker), { timeout: 1_000 }),
@@ -3803,7 +3868,7 @@ describe("pinned native OpenCode shell processes (T13)", () => {
     "control: a runtime killed without its supervisor leaves the background job as an orphan",
     async () => {
       await withProcessMarker(async (marker) => {
-        await withRun({ mode: "autonomous-delivery" }, async (run) => {
+        await withRun({ powerShell: true, mode: "autonomous-delivery" }, async (run) => {
           await scriptedTurn(run, shell(idleCommand(120, marker), { background: true }));
           await expect.poll(() => liveCount(marker), { timeout: 20_000 }).toBeGreaterThan(0);
           await stopChild(run.child, "SIGKILL");
@@ -3818,13 +3883,13 @@ describe("pinned native OpenCode shell processes (T13)", () => {
     120_000,
   );
 
-  // Every Windows case here runs in one shell, chosen by the runtime from the environment the fixture
-  // and the product pass on: this names it, so a pass under another shell is not counted as proof.
+  // Every Windows case here runs in one shell, which the runtime chooses from the `PATH` it is given:
+  // this names it, so a pass under another shell is not counted as proof.
   it.skipIf(skip || !WINDOWS)(
     "runs a command in PowerShell, the shell Keiko's rules read",
     async () => {
       await withProcessMarker(async (marker) => {
-        await withRun({ mode: "autonomous-delivery" }, async (run) => {
+        await withRun({ powerShell: true, mode: "autonomous-delivery" }, async (run) => {
           await scriptedTurn(run, shell(idleCommand(60, marker), { background: true }));
           const listed = object(await run.raw("/api/shell"))?.data;
           const used = (Array.isArray(listed) ? listed : []).map((e) => String(object(e)?.shell));
@@ -3850,29 +3915,32 @@ describe("pinned native OpenCode shell processes (T13)", () => {
       const bystander = spawn(process.execPath, idle, { stdio: "ignore" });
       try {
         const env = { QUAL_PROBE_CONTROL: control };
-        await withRun({ mode: "autonomous-delivery", files, env }, async (run) => {
-          for (const value of Object.values(run.secrets)) expect(value).not.toBe("");
-          writeSecretProbeInput(run, control);
-          const answer = probeAnswer(await scriptedTurn(run, shell(secretProbeCommand())));
-          expect(answer).toMatchObject({
-            child: ["CONTROL"],
-            shell: ["CONTROL"],
-            commandLines: ["CONTROL"],
-            files: ["CONTROL in workspace/control.txt"],
-            unreadable: [],
-          });
-          for (const count of Object.values(answer.read)) expect(count).toBeGreaterThan(1);
-          // The same probe where the secrets are: it reports every one of them by name and value.
-          const outside = execFileSync(process.execPath, ["secret-probe.cjs"], {
-            cwd: run.fixture.workspace,
-            env: { ...process.env, ...run.secrets },
-            input: "",
-            encoding: "utf8",
-          });
-          expect(probeAnswer(outside).child).toEqual(
-            [...LAUNCH_SECRET_NAMES.flatMap((name) => [name, `name:${name}`])].sort(),
-          );
-        });
+        await withRun(
+          { powerShell: true, mode: "autonomous-delivery", files, env },
+          async (run) => {
+            for (const value of Object.values(run.secrets)) expect(value).not.toBe("");
+            writeSecretProbeInput(run, control);
+            const answer = probeAnswer(await scriptedTurn(run, shell(secretProbeCommand())));
+            expect(answer).toMatchObject({
+              child: ["CONTROL"],
+              shell: ["CONTROL"],
+              commandLines: ["CONTROL"],
+              files: ["CONTROL in workspace/control.txt"],
+              unreadable: [],
+            });
+            for (const count of Object.values(answer.read)) expect(count).toBeGreaterThan(1);
+            // The same probe where the secrets are: it reports every one of them by name and value.
+            const outside = execFileSync(process.execPath, ["secret-probe.cjs"], {
+              cwd: run.fixture.workspace,
+              env: { ...process.env, ...run.secrets },
+              input: "",
+              encoding: "utf8",
+            });
+            expect(probeAnswer(outside).child).toEqual(
+              [...LAUNCH_SECRET_NAMES.flatMap((name) => [name, `name:${name}`])].sort(),
+            );
+          },
+        );
       } finally {
         bystander.kill("SIGKILL");
       }
@@ -3887,7 +3955,7 @@ describe("pinned native OpenCode shell processes (T13)", () => {
     async () => {
       await withProcessMarker(async (marker) => {
         const files = { ...PRODUCTION_LAUNCH.files, "leave-behind.cjs": LEAVE_BEHIND_SCRIPT };
-        await withRun({ mode: "autonomous-delivery", files }, async (run) => {
+        await withRun({ powerShell: true, mode: "autonomous-delivery", files }, async (run) => {
           await scriptedTurn(run, shell(windowsNode(`leave-behind.cjs ${marker}`)));
           await expect.poll(() => liveCount(marker), { timeout: 20_000 }).toBe(1);
           await stopRuntimeTree(run.child);
@@ -3910,7 +3978,7 @@ describe("pinned native OpenCode shell processes (T13)", () => {
     "holds the run's tree while its background job runs and releases it once the job ended",
     async () => {
       await withProcessMarker(async (marker) => {
-        await withRun({ mode: "autonomous-delivery" }, async (run) => {
+        await withRun({ powerShell: true, mode: "autonomous-delivery" }, async (run) => {
           await scriptedTurn(run, shell(idleCommand(3, marker), { background: true }));
           await settledIdle(run);
           const status = createNativeTreeStatusPort({
@@ -3935,11 +4003,12 @@ describe("pinned native OpenCode shell processes (T13)", () => {
     "stops the run's background job when its turn is interrupted, leaving no process",
     async () => {
       await withProcessMarker(async (marker) => {
-        await withRun({ mode: "autonomous-delivery" }, async (run) => {
+        await withRun({ powerShell: true, mode: "autonomous-delivery" }, async (run) => {
           await scriptedTurn(run, shell(idleCommand(120, marker), { background: true }));
           await settledIdle(run);
           await expect(run.client.shells(run.fixture.workspace)).resolves.toHaveLength(1);
-          expect(processesCarrying(marker).length).toBeGreaterThan(0);
+          // The job is listed as soon as its shell starts; the program follows it.
+          await expect.poll(() => liveCount(marker), { timeout: 20_000 }).toBeGreaterThan(0);
 
           const outcome = await interruptNativeTree(run.client, runTree(run), {
             signal: AbortSignal.timeout(20_000),
@@ -3973,7 +4042,7 @@ describe("pinned native OpenCode shell processes (T13)", () => {
     "starts a model turn of its own when a background job ends after the turn",
     async () => {
       await withProcessMarker(async (marker) => {
-        await withRun({ mode: "autonomous-delivery" }, async (run) => {
+        await withRun({ powerShell: true, mode: "autonomous-delivery" }, async (run) => {
           await scriptedTurn(run, shell(idleCommand(2, marker), { background: true }));
           await settledIdle(run);
           const requestsAtIdle = run.gateway.requests.length;
@@ -5419,7 +5488,7 @@ describe("pinned native OpenCode Code Mode session move and worktree creation (#
     "moves the run's own session inside the workspace, and the tree stops the job it starts there",
     async () => {
       await withProcessMarker(async (marker) => {
-        await withRun({ mode: "autonomous-delivery", files }, async (run) => {
+        await withRun({ powerShell: true, mode: "autonomous-delivery", files }, async (run) => {
           const src = join(run.fixture.workspace, "src");
           await scriptedTurn(run, move({ directory: src }));
           expect(run.facade.decisions).toContainEqual(
@@ -7139,15 +7208,13 @@ function labExcluded(
   asked: { readonly paths: readonly string[]; readonly sessionID: string },
 ): readonly number[] {
   if (mode === "control") return [];
-  const input = {
-    mode: labPolicyMode(mode),
-    workspaceRoot: fixture.workspace,
-    planRoot: openCodePlanDirectory(fixture.state),
-    nowMs: Date.now(),
-    codeModeNestedEffectsDecided: CODE_MODE_NESTED_EFFECTS_DECIDED,
-  };
-  return asked.paths.flatMap((path, index) =>
-    openCodeNativeReadRefused(input, path, asked.sessionID) ? [index] : [],
+  return excludedResultPaths(
+    {
+      mode: labPolicyMode(mode),
+      workspaceRoot: fixture.workspace,
+      planRoot: openCodePlanDirectory(fixture.state),
+    },
+    asked,
   );
 }
 

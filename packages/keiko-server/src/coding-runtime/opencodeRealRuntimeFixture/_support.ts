@@ -66,6 +66,12 @@ export function fixtureSearchPath(folders: readonly string[]): string {
   return [...folders, ...host].join(delimiter);
 }
 
+/** Where Windows keeps PowerShell, which its own `PATH` names; `undefined` on every other host. */
+export function fixturePowerShellFolder(): string | undefined {
+  if (process.platform !== "win32") return undefined;
+  return join(process.env.SystemRoot ?? "C:\\Windows", "System32", "WindowsPowerShell", "v1.0");
+}
+
 /**
  * A host tool a suite puts on the launcher's PATH. POSIX runs the given shell lines; Windows runs no
  * shell script, so a `.cmd` starts the same behaviour written as a Node module.
