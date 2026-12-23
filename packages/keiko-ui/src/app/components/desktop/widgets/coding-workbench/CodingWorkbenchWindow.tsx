@@ -5773,6 +5773,7 @@ function RecoveryPanel(props: RecoveryPanelProps): ReactNode {
         {t(recovery.title)}
       </PanelTitle>
       {notice && <output className={styles.summary}>{notice}</output>}
+      <RecoveryCause cause={snapshot.recoveryCause} />
       <RecoveryButtons
         actions={actions}
         acknowledged={recovery.acknowledged}
@@ -5801,6 +5802,17 @@ function RecoveryPanel(props: RecoveryPanelProps): ReactNode {
       />
     </section>
   );
+}
+
+/** What ended the run first (#4944). A bare internal error says nothing a person can act on. */
+function RecoveryCause({
+  cause,
+}: {
+  readonly cause: CodingWorkbenchRuntimeSnapshot["recoveryCause"];
+}): ReactNode {
+  const t = useCodingWorkbenchTranslate();
+  if (cause === undefined || cause === "runtime-failed") return null;
+  return <p className={styles.summary}>{runFailureFact(cause, t)}</p>;
 }
 
 const RecoveryIcon = Icons.warning;

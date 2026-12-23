@@ -19365,6 +19365,12 @@
               "required": false
             },
             {
+              "name": "recoveryCause",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
               "name": "refusalReasonCode",
               "type": "string",
               "dataClass": "closed-enum",

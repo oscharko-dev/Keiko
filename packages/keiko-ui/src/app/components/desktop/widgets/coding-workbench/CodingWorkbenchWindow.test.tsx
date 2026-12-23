@@ -6190,6 +6190,26 @@ describe("CodingWorkbenchWindow", () => {
         },
       });
 
+    it("says what ended the run beside the open question", () => {
+      const state = recoveryState(false);
+      const show = (recoveryCause: "model-turn-failed" | "runtime-failed"): void => {
+        const value = { ...state.run.value, recoveryCause } as typeof state.run.value;
+        runtimeHookMock.mockReturnValue({
+          state: { ...state, run: { ...state.run, value } },
+          actions: actions(),
+        });
+        const view = render(<CodingWorkbenchWindow selectedRoot="/repo" />);
+        const panel = screen.getByRole("region", { name: "Reconcile before retrying" });
+        if (recoveryCause === "model-turn-failed")
+          expect(panel).toHaveTextContent("its last model step failed");
+        else expect(panel).not.toHaveTextContent("internal");
+        expect(panel).toHaveTextContent("does not know whether the last action went through");
+        view.unmount();
+      };
+      show("model-turn-failed");
+      show("runtime-failed");
+    });
+
     it.each([
       {
         locale: "en",
@@ -6308,7 +6328,9 @@ describe("CodingWorkbenchWindow", () => {
       const panel = screen.getByRole("region", { name: "Recovery acknowledged" });
       expect(
         within(panel).getByRole("status", { name: "Recovery acknowledged" }),
-      ).toHaveTextContent("Available memory could not be measured. Waiting to retry.");
+      ).toHaveTextContent(
+        "Available memory could not be measured. Keiko tries again and starts the run after one minute at the latest.",
+      );
       expect(within(panel).getByRole("button", { name: "Cancel retry" })).toBeEnabled();
       expect(await axe(document.body)).toHaveNoViolations();
     });

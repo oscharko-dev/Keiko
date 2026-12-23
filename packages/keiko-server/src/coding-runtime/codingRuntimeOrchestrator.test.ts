@@ -12377,6 +12377,55 @@ describe("terminal run cause (F9, #3873)", () => {
     },
   );
 
+  // #4944: the open question about the process end replaced the reason the run had ended with.
+  it.each([
+    ["the end cannot be proven", { ok: false, failureCode: "runtime-reap-unproven" }],
+    ["the stop throws", new Error("reap failed")],
+  ] as const)("keeps the failed model step as the cause when %s", async (_name, stopped) => {
+    const { f, records } = settledWith("failed", terminalFacts("invalid-tool-call"));
+    if (stopped instanceof Error) f.manager.stop.mockRejectedValue(stopped);
+    else f.manager.stop.mockResolvedValue({ ...stopped, retryable: false });
+    await f.orchestrator.start(start);
+    await vi.waitFor(() => {
+      expect(f.orchestrator.getSnapshot(RUN_ID)).toMatchObject({
+        state: "recovery-required",
+        failureCode: "recovery-required",
+        recoveryCause: "model-turn-failed",
+      });
+    });
+    expect(records.find((event) => event.op === "coding-runtime.run.settled")).toMatchObject({
+      extra: {
+        state: "recovery-required",
+        failureCode: "recovery-required",
+        recoveryCause: "model-turn-failed",
+        failureBasis: "model-call-failure",
+        modelCallFailure: "invalid-tool-call",
+      },
+    });
+  });
+
+  it.each(["failed", "signalled"] as const)(
+    "settles a finished turn whose runtime ended as %s without asking for recovery",
+    async (status) => {
+      const { f } = settledWith("succeeded", terminalFacts(undefined));
+      f.manager.stop.mockResolvedValue({ ok: true, status: "stopped" });
+      const nothing = { byteCount: 0, lineCount: 0, sha256: "0".repeat(64), truncated: false };
+      f.manager.result.mockReturnValue({
+        status,
+        exitCode: status === "failed" ? 1 : null,
+        output: nothing,
+        error: nothing,
+      });
+      await f.orchestrator.start(start);
+      await vi.waitFor(() => {
+        expect(f.orchestrator.getSnapshot(RUN_ID)).toMatchObject({
+          state: "failed",
+          failureCode: "runtime-failed",
+        });
+      });
+    },
+  );
+
   it("settles a run whose model call the gateway cut at its output bound as output-limit-reached", async () => {
     const { f, records } = settledWith(
       "failed",

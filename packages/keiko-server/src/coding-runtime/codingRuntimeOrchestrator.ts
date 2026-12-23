@@ -825,6 +825,8 @@ const CODING_RUNTIME_RUN_SETTLED_OPERATION = defineActivityLogOperation({
     ...CODING_RUNTIME_RUN_FIELDS,
     terminal: { type: "boolean", dataClass: "closed-enum", required: true },
     failureCode: CODING_RUNTIME_FAILURE_CODE_FIELD,
+    // #4944: on `recovery-required`, what ended the run before its process end stayed unconfirmed.
+    recoveryCause: CODING_RUNTIME_FAILURE_CODE_FIELD,
     // F9 / F5 (#3873): on a failed task outcome, which fact named `failureCode` (a bound of the run,
     // its last failed model call, or the escalation of its refused edits), the gateway's cause for
     // the run's last failed model call, and for a run its refused edits ended, the closed reason
@@ -2339,6 +2341,7 @@ function recordRuntimeRunSettled(
         modelSource: snapshot.modelSource,
         terminal: TERMINAL_STATES.has(state),
         ...(failureCode === undefined ? {} : { failureCode }),
+        ...(snapshot.recoveryCause === undefined ? {} : { recoveryCause: snapshot.recoveryCause }),
         ...(verificationBlockedReason === undefined ? {} : { verificationBlockedReason }),
         ...(verificationGap === undefined ? {} : { verificationGap }),
         ...(verificationGapDetail === undefined ? {} : { verificationGapDetail }),
@@ -3688,10 +3691,10 @@ export class CodingRuntimeOrchestrator {
       const stopped = await this.deps.manager.stop(current.runId, "failed");
       return stopped.ok
         ? this.transition(current, "failed", "authority-expired")
-        : this.transition(current, "recovery-required", "recovery-required");
+        : this.requireRecovery(current, "authority-expired");
     } catch (error) {
       recordRuntimeLifecycleFailure(this.deps.diagnostics, current.runId, "stop-failed", error);
-      return this.transition(current, "recovery-required", "recovery-required");
+      return this.requireRecovery(current, "authority-expired");
     }
   }
 
@@ -4054,7 +4057,7 @@ export class CodingRuntimeOrchestrator {
     // findings 1 and 2).
     const live = this.current();
     if (live?.runId !== current.runId) return this.settledResult(current.runId);
-    if (!stopped) return this.transition(live, "recovery-required", "recovery-required");
+    if (!stopped) return this.requireRecovery(live, failureCode, cause);
     return (
       this.settleReapedFailure(live) ??
       this.transition(live, "failed", failureCode, undefined, cause)
@@ -4235,7 +4238,7 @@ export class CodingRuntimeOrchestrator {
       return { ok: true, snapshot: this.publicSnapshotWithDescription(current) };
     if (event.kind !== "failure-redacted" || event.failureCode !== "recovery-required")
       return undefined;
-    const recovery = this.transition(current, "recovery-required", "recovery-required");
+    const recovery = this.requireRecovery(current);
     await this.stopForSettlement(current.runId, "failed");
     return recovery;
   }
@@ -4726,7 +4729,7 @@ export class CodingRuntimeOrchestrator {
       if (TERMINAL_STATES.has(row.state) || row.state === "recovery-required")
         return this.committedSettlement(row);
       if (this.activeRunId !== runId) return this.fail("runtime-failed");
-      const recovery = this.transition(row, "recovery-required", "recovery-required");
+      const recovery = this.requireRecovery(row);
       if (!recovery.ok) this.deferRecoveryWrite(runId);
       return recovery;
     } catch (error) {
@@ -5071,8 +5074,8 @@ export class CodingRuntimeOrchestrator {
   // F26 (#3873 live qualification): an escalation is Keiko's own decision to end the run, so the
   // stopped runtime's terminal result cannot contradict it — a runtime stopped mid-turn reports
   // `cancelled`, and a run that demanded "recovery" for that lost its cause and blocked its
-  // repository. Only a runtime that did not stop needs an operator. A reported outcome, by
-  // contrast, must still agree with what the runtime recorded.
+  // repository. Only a runtime whose end is not on record needs an operator (#4944); a reported
+  // success that the runtime's own result contradicts settles as a failure.
   private settleStoppedTask(
     live: CodingRuntimeSnapshot,
     outcome: CodingRuntimeTaskOutcome,
@@ -5081,17 +5084,30 @@ export class CodingRuntimeOrchestrator {
     verificationFailure?: VerificationFailureSettlement,
   ): void {
     if (stopped && this.settleReapedFailure(live) !== undefined) return;
-    if (!stopped || !this.runtimeAgrees(live.runId, outcome, cause)) {
-      this.transition(live, "recovery-required", "recovery-required");
+    const agreement = this.runtimeAgreement(live.runId, outcome, cause);
+    const target = verificationFailure ?? this.stoppedTaskTarget(live, outcome, agreement, cause);
+    if (!stopped || agreement === "unknown") {
+      this.requireRecovery(live, target?.failureCode, cause);
       return;
     }
-    const target =
-      verificationFailure ?? this.deliveryTruthfulOutcome(live, taskOutcomeState(outcome, cause));
     if (target?.state === "cancelled") {
       this.settleCancelledTurn(live);
       return;
     }
     this.settleReachableTarget(live, target, cause, verificationFailure);
+  }
+
+  private stoppedTaskTarget(
+    live: CodingRuntimeSnapshot,
+    outcome: CodingRuntimeTaskOutcome,
+    agreement: "agreed" | "contradicted" | "unknown",
+    cause: RunSettlementCause | undefined,
+  ): SettlementTarget | undefined {
+    // The runtime ended by itself while Keiko was ending it. Its end is proven, so nothing is left
+    // to recover; the run just did not end well, unless a person had cancelled it.
+    if (agreement === "contradicted" && outcome === "succeeded")
+      return { state: "failed", failureCode: "runtime-failed" };
+    return this.deliveryTruthfulOutcome(live, taskOutcomeState(outcome, cause));
   }
 
   /** Recheck both the supervisor and any late restoration failure after a proven reap. */
@@ -5108,17 +5124,12 @@ export class CodingRuntimeOrchestrator {
 
   private settleReachableTarget(
     live: CodingRuntimeSnapshot,
-    target:
-      | {
-          readonly state: CodingWorkbenchRuntimeStateName;
-          readonly failureCode?: CodingWorkbenchRuntimeFailureCode | undefined;
-        }
-      | undefined,
+    target: SettlementTarget | undefined,
     cause: RunSettlementCause | undefined,
     verificationFailure: VerificationFailureSettlement | undefined,
   ): CodingRuntimeOrchestratorResult {
     if (target === undefined || !this.isReachableSettlementTarget(live, target)) {
-      return this.transition(live, "recovery-required", "recovery-required");
+      return this.requireRecovery(live, target?.failureCode, cause);
     }
     // The runtime already stopped for this settlement, so a turn that ended while the run waited
     // (`paused`, `awaiting-approval`) reaches its outcome through `stopping`, as a cancellation does.
@@ -5156,17 +5167,19 @@ export class CodingRuntimeOrchestrator {
     const stopping = this.transition(live, "stopping");
     const current = stopping.ok ? this.current() : undefined;
     if (current?.runId === live.runId) return current;
-    if (!stopping.ok) this.transition(live, "recovery-required", "recovery-required");
+    if (!stopping.ok) this.requireRecovery(live);
     return undefined;
   }
 
-  private runtimeAgrees(
+  private runtimeAgreement(
     runId: string,
     outcome: CodingRuntimeTaskOutcome,
     cause: RunSettlementCause | undefined,
-  ): boolean {
-    if (cause !== undefined && isRefusalEscalation(cause)) return true;
-    return this.deps.manager.result(runId)?.status === outcome;
+  ): "agreed" | "contradicted" | "unknown" {
+    if (cause !== undefined && isRefusalEscalation(cause)) return "agreed";
+    const status = this.deps.manager.result(runId)?.status;
+    if (status === undefined) return "unknown";
+    return status === outcome ? "agreed" : "contradicted";
   }
 
   /**
@@ -5177,7 +5190,7 @@ export class CodingRuntimeOrchestrator {
     if (!isLegalCodingWorkbenchRuntimeTransition(live.state, "cancelled")) {
       const stopping = this.transition(live, "stopping");
       if (!stopping.ok) {
-        this.transition(live, "recovery-required", "recovery-required");
+        this.requireRecovery(live);
         return;
       }
     }
@@ -5499,7 +5512,7 @@ export class CodingRuntimeOrchestrator {
   ): CodingRuntimeOrchestratorResult {
     return this.projection.publish(current, eventKind, auxiliary)
       ? { ok: true, snapshot: this.publicSnapshotWithDescription(current) }
-      : this.transition(current, "recovery-required", "recovery-required");
+      : this.requireRecovery(current);
   }
 
   private readonly pendingWindowsChecks = new Map<string, Promise<void>>();
@@ -6377,7 +6390,7 @@ export class CodingRuntimeOrchestrator {
   ): Promise<CodingRuntimeOrchestratorResult> {
     return (await this.stopForSettlement(runId, "failed"))
       ? this.transitionActive("failed", failure)
-      : this.transitionActive("recovery-required", "recovery-required");
+      : this.requireActiveRecovery(failure);
   }
 
   private async startWithCancellation(
@@ -6839,7 +6852,7 @@ export class CodingRuntimeOrchestrator {
     // consumed.
     const runningInternal = this.current();
     if (!isExactRunRevision(runningInternal, runId, running.snapshot.revision)) {
-      return this.transitionActive("recovery-required", "recovery-required");
+      return this.requireActiveRecovery();
     }
     const initialContext = await this.initialTurnContext(request, active, runId, attachment);
     if (this.startupInterrupted(signal)) return this.interruptedStartResult(runId);
@@ -6903,7 +6916,7 @@ export class CodingRuntimeOrchestrator {
       return this.transitionActive("failed", "invalid-intent");
     }
     recordRuntimeStartFailure(this.deps.diagnostics, runId, "initial-turn-recovery");
-    return this.transitionActive("recovery-required", "recovery-required");
+    return this.requireActiveRecovery();
   }
 
   // A scheduled wake posts no prompt (the runtime fires the schedule), so it builds no context.
@@ -7416,7 +7429,7 @@ export class CodingRuntimeOrchestrator {
       if (signal.aborted) return this.interruptedStartResult(runId);
       // Recovery-required remains the only safe projection when host containment cannot be proven.
       await this.reconcileQuietly(runId);
-      return this.transitionActive("recovery-required", "recovery-required");
+      return this.requireActiveRecovery();
     }
   }
 
@@ -7431,7 +7444,7 @@ export class CodingRuntimeOrchestrator {
       recordRuntimeStartFailure(this.deps.diagnostics, runId, "run-mismatch");
       // A mismatched host success cannot be trusted; recovery remains fail-closed.
       await this.reconcileQuietly(result.runId);
-      return this.transitionActive("recovery-required", "recovery-required");
+      return this.requireActiveRecovery();
     }
     if (!result.ok) return this.settleManagerStartRefusal(runId, result);
     return undefined;
@@ -7444,8 +7457,7 @@ export class CodingRuntimeOrchestrator {
     if (result.failureCode === "start-aborted" && result.callerCancelledBeforeNativeStart === true)
       return this.transitionActive("cancelled");
     recordRuntimeStartFailure(this.deps.diagnostics, runId, result.failureCode);
-    if (result.failureCode === "runtime-reap-unproven")
-      return this.transitionActive("recovery-required", "recovery-required");
+    if (result.failureCode === "runtime-reap-unproven") return this.requireActiveRecovery();
     const settled = this.transitionActive(
       "failed",
       classifyManagerStartFailure(result.failureCode),
@@ -7476,7 +7488,7 @@ export class CodingRuntimeOrchestrator {
     const row = this.deps.snapshots.get(runId);
     if (row === undefined) return this.fail("runtime-failed");
     if (row.state !== "recovery-required" && this.runtimeEndUnproven()) {
-      const recovered = this.transition(row, "recovery-required", "recovery-required");
+      const recovered = this.requireRecovery(row);
       this.restoreUnsettledRecoverySlot(runId);
       return recovered;
     }
@@ -7541,7 +7553,7 @@ export class CodingRuntimeOrchestrator {
     });
     return this.projection.publish(next, eventKind)
       ? { ok: true, snapshot: this.publicSnapshotWithDescription(next) }
-      : this.transition(next, "recovery-required", "recovery-required");
+      : this.requireRecovery(next);
   }
 
   private async end(
@@ -7613,7 +7625,7 @@ export class CodingRuntimeOrchestrator {
       if (live === undefined) return this.fail("runtime-failed");
       return this.settleReapedFailure(live) ?? this.transition(live, this.endSuccessState(kind));
     }
-    return this.transitionActive("recovery-required", "recovery-required");
+    return this.requireActiveRecovery();
   }
 
   private endCompletionSnapshot(kind: "stop" | "takeover"): CodingRuntimeSnapshot | undefined {
@@ -7741,6 +7753,35 @@ export class CodingRuntimeOrchestrator {
     const current = this.current();
     return current ? this.transition(current, state, failureCode) : this.fail("runtime-failed");
   }
+
+  private requireActiveRecovery(
+    because?: CodingWorkbenchRuntimeFailureCode,
+  ): CodingRuntimeOrchestratorResult {
+    const current = this.current();
+    return current ? this.requireRecovery(current, because) : this.fail("runtime-failed");
+  }
+
+  /**
+   * The one way into `recovery-required`. It keeps what ended the run first (#4944): the open
+   * question about the process end must not replace the reason a person can act on.
+   */
+  private requireRecovery(
+    current: CodingRuntimeSnapshot,
+    because?: CodingWorkbenchRuntimeFailureCode,
+    cause?: RunSettlementCause,
+  ): CodingRuntimeOrchestratorResult {
+    const first = because ?? current.recoveryCause ?? current.failureCode;
+    const facts: TransitionFacts = {
+      failureCode: "recovery-required",
+      pauseReason: undefined,
+      verificationGap: undefined,
+      verificationGapDetail: undefined,
+      recoveryCause: first === "recovery-required" ? undefined : first,
+      allowedMode: undefined,
+    };
+    return this.transitionWith(current, "recovery-required", facts, cause);
+  }
+
   private transition(
     current: CodingRuntimeSnapshot,
     state: CodingWorkbenchRuntimeStateName,
@@ -7755,6 +7796,7 @@ export class CodingRuntimeOrchestrator {
       pauseReason,
       verificationGap,
       verificationGapDetail,
+      recoveryCause: undefined,
       allowedMode: undefined,
     };
     return this.transitionWith(current, state, facts, cause);
@@ -7774,7 +7816,7 @@ export class CodingRuntimeOrchestrator {
     const published = this.publishTransition(next);
     this.recordTransitionEvidence(next, state, facts.failureCode);
     if (this.shouldTransitionToRecoveryRequired(published, state)) {
-      return this.transition(next, "recovery-required", "recovery-required");
+      return this.requireRecovery(next, facts.failureCode, cause);
     }
     this.finalizeTransitionIfTerminal(next, state, facts.failureCode, cause);
     return { ok: true, snapshot: this.publicSnapshotWithDescription(next) };
@@ -7791,6 +7833,7 @@ export class CodingRuntimeOrchestrator {
       pauseReason: undefined,
       verificationGap: undefined,
       verificationGapDetail: undefined,
+      recoveryCause: undefined,
       allowedMode,
     };
     return this.transitionWith(current, state, facts);
@@ -8541,18 +8584,27 @@ function admittedStartSelection(
 }
 
 /** What one transition states besides its state; an absent fact is not written. */
+interface SettlementTarget {
+  readonly state: CodingWorkbenchRuntimeStateName;
+  readonly failureCode?: CodingWorkbenchRuntimeFailureCode | undefined;
+}
+
 interface TransitionFacts {
   readonly failureCode: CodingWorkbenchRuntimeFailureCode | undefined;
   readonly pauseReason: CodingWorkbenchOperatorDecision | undefined;
   readonly verificationGap: CodingWorkbenchVerificationGap | undefined;
   readonly verificationGapDetail: CodingWorkbenchVerificationGapDetail | undefined;
+  /** What ended the run before it needed recovery (#4944). */
+  readonly recoveryCause: CodingWorkbenchRuntimeFailureCode | undefined;
   /** Stated by a Resume: the mode the run is allowed from now on (`lastAllowedCodingRunMode`). */
   readonly allowedMode: CodingWorkbenchMode | undefined;
 }
 
 function definedTransitionFacts(facts: TransitionFacts): Partial<TransitionFacts> {
   const { failureCode, pauseReason, verificationGap, verificationGapDetail, allowedMode } = facts;
+  const { recoveryCause } = facts;
   return {
+    ...(recoveryCause === undefined ? {} : { recoveryCause }),
     ...(failureCode ? { failureCode } : {}),
     ...(pauseReason === undefined ? {} : { pauseReason }),
     ...(verificationGap === undefined ? {} : { verificationGap }),

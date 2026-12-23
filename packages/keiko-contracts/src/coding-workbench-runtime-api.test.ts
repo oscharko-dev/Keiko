@@ -1156,6 +1156,27 @@ describe("Coding Workbench runtime API contracts", () => {
     ).toMatchObject({ ok: false });
   });
 
+  it("admits a recovery cause only on a run that requires recovery (#4944)", () => {
+    const recovery = {
+      schemaVersion: "1",
+      state: "recovery-required",
+      revision: 5,
+      updatedAt: AT,
+      runId: "run-1",
+      failureCode: "recovery-required",
+      recoveryCause: "model-turn-failed",
+    };
+    expect(validateCodingWorkbenchRuntimeSnapshot(recovery)).toEqual({ ok: true, value: recovery });
+    for (const change of [
+      { recoveryCause: "recovery-required" },
+      { recoveryCause: "free text" },
+      { state: "failed", failureCode: "model-turn-failed" },
+    ])
+      expect(validateCodingWorkbenchRuntimeSnapshot({ ...recovery, ...change })).toMatchObject({
+        ok: false,
+      });
+  });
+
   // U-38: the detail refines the check-failed gap alone.
   it("admits the verification gap detail only beside the check-failed gap", () => {
     const failed = {
