@@ -135,6 +135,7 @@ it.each(["not-a-repository", "git-missing"])(
     const { result } = renderHook(useRepositoryBranchState, { initialProps: "/plain-folder" });
     await waitFor(() => expect(result.current.ordinaryFolder).toBe(true));
     expect(result.current.gitRefusal).toBeUndefined();
+    expect(result.current.gitMissing).toBe(reason === "git-missing");
   },
 );
 

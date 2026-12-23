@@ -1620,6 +1620,11 @@ the hashed workspace identity. If a binding observer fails after commit,
 `task-workspace.binding-observer.failed` records the failure without the exception text, repository
 details, or the actor. Other observers still receive the committed change.
 
+A selection of the person's own folder that the person did not choose, in a slot that worked there in
+a worktree, is refused with `PLACE_CHOICE_REQUIRED` on `task-workspace.lifecycle` (error kind
+`authority-denied`). An accepted one that carried the choice records `placeChoice: "person"`. The
+Workbench's own question is the client stage `worktree-choice-asked`, followed by the answer.
+
 ## Coding Workbench request deadlines, Editor and window binding
 
 `client.coding-workbench.request-timed-out` records, at warn on the failure budget, a runtime

@@ -35,6 +35,8 @@ export interface RepositoryBranchState extends BranchReadState {
   readonly ordinaryFolder: boolean;
   /** Git answered that it does not serve this root, although it may well be a repository. */
   readonly gitRefusal: GitRefusal | undefined;
+  /** Git is not installed, so nobody can say whether this root is a repository. */
+  readonly gitMissing: boolean;
   readonly refresh: () => Promise<void>;
 }
 
@@ -159,6 +161,7 @@ export function useRepositoryBranchState(root: string | null): RepositoryBranchS
     currentBranch: currentBranchOf(current.response),
     ordinaryFolder: isOrdinaryFolder(current),
     gitRefusal: gitRefusalOf(current),
+    gitMissing: current.response?.available === false && current.response.reason === "git-missing",
     refresh,
   };
 }

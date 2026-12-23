@@ -95,6 +95,7 @@ import {
   sessionGrowthKey,
   type CodingWorkbenchGitTarget,
 } from "./CodingWorkbenchWindow";
+import type { StartPlaceQuestion } from "./workbenchWorkPlace";
 import type { CodingTaskSession } from "./useCodingTaskSession";
 import type { CodingWorkbenchRunWorkspaceBinding } from "./useCodingWorkbenchRunWorkspace";
 import * as codingHistoryApi from "@/lib/coding-history-api";
@@ -284,14 +285,18 @@ const locationInputs = vi.hoisted(
 const requestWorkspaceSelection = vi.hoisted(() => vi.fn());
 const requestFreshWorktree = vi.hoisted(() => vi.fn());
 // What a Workbench window created by this version knows about where it worked: nothing yet.
-const NEW_WINDOW_PLACES = { complete: true, worktreeRoots: [], localRoots: [] };
+const NEW_WINDOW_PLACES = { complete: true, worktreeRoots: [], localRoots: [], openRoots: [] };
 const lostWorktree = vi.hoisted(() => ({ current: false }));
+// The real hook shows the question it is given, once everything was read.
+const showsQuestion = vi.hoisted(() => ({ current: false }));
 vi.mock("./useWorkbenchExecutionLocation", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./useWorkbenchExecutionLocation")>()),
   useWorkbenchExecutionLocation: (input: {
     readonly folderMode: boolean;
     readonly location: string;
-    readonly question?: string | undefined;
+    readonly question?: StartPlaceQuestion | undefined;
+    readonly branchUnread?: boolean | undefined;
+    readonly gitMissing?: boolean | undefined;
     readonly locationsPending?: boolean | undefined;
     readonly workspaceHold?: ActiveWorkspaceApi["runHold"];
     readonly workspaceLoading?: boolean | undefined;
@@ -299,7 +304,9 @@ vi.mock("./useWorkbenchExecutionLocation", async (importOriginal) => ({
     ready: boolean;
     pending: boolean;
     error: boolean;
-    question: "lost" | undefined;
+    question: StartPlaceQuestion | undefined;
+    placeOpen: boolean;
+    gitMissing: boolean;
     retry: () => void;
     retrySelection: () => void;
     requestSelection: (...args: unknown[]) => void;
@@ -312,12 +319,16 @@ vi.mock("./useWorkbenchExecutionLocation", async (importOriginal) => ({
       ...(input.question === undefined ? {} : { question: input.question }),
       ...(input.workspaceHold === undefined ? {} : { workspaceHold: input.workspaceHold }),
       workspaceLoading: input.workspaceLoading,
+      ...(input.branchUnread === true ? { branchUnread: true } : {}),
     });
+    const shown = showsQuestion.current ? input.question : undefined;
     return {
       ready: input.workspaceHold === undefined && !lostWorktree.current,
       pending: input.workspaceHold !== undefined && input.workspaceLoading === true,
       error: false,
-      question: lostWorktree.current ? "lost" : undefined,
+      question: lostWorktree.current ? "lost" : shown,
+      placeOpen: lostWorktree.current || input.question !== undefined,
+      gitMissing: input.gitMissing === true,
       retry: vi.fn(),
       retrySelection: vi.fn(),
       requestSelection: requestWorkspaceSelection,
@@ -780,6 +791,7 @@ beforeEach(async () => {
     currentBranch: root === null ? null : "dev",
     ordinaryFolder: false,
     gitRefusal: undefined,
+    gitMissing: false,
     refresh: vi.fn(() => Promise.resolve()),
   }));
   editorBridgeHookMock.mockReturnValue({
@@ -2358,6 +2370,7 @@ describe("CodingWorkbenchWindow", () => {
       currentBranch: root === null ? null : "fix/elsewhere",
       ordinaryFolder: false,
       gitRefusal: undefined,
+      gitMissing: false,
       refresh: vi.fn(() => Promise.resolve()),
     }));
     selectableRepositoriesMock.mockResolvedValue([
@@ -4341,6 +4354,7 @@ describe("CodingWorkbenchWindow", () => {
         currentBranch: root === null ? null : checkoutBranch,
         ordinaryFolder: false,
         gitRefusal: undefined,
+        gitMissing: false,
         refresh: vi.fn(() => Promise.resolve()),
       }));
       runtimeHookMock.mockReturnValue({ state: refusedState(), actions: actions() });
@@ -12251,6 +12265,25 @@ describe("CodingWorkbenchWindow unpaired notice hold (#3880)", () => {
 // answers `available: false`) is handed to the binding hook as a folder, and its repository is no
 // failure.
 describe("CodingWorkbenchWindow in an ordinary folder", () => {
+  function ordinaryFolder(answer: {
+    readonly response: unknown;
+    readonly gitMissing?: boolean;
+  }): void {
+    repositoryBranchHookMock.mockImplementation((root) => ({
+      root,
+      response: answer.response as never,
+      loading: false,
+      error: null,
+      denied: false,
+      branches: [],
+      currentBranch: null,
+      ordinaryFolder: root !== null,
+      gitRefusal: undefined,
+      gitMissing: answer.gitMissing === true,
+      refresh: vi.fn(() => Promise.resolve()),
+    }));
+  }
+
   it("hands an ordinary folder to the binding hook as a folder, and asks an older window", async () => {
     repositoryBranchHookMock.mockImplementation((root) => ({
       root,
@@ -12262,6 +12295,7 @@ describe("CodingWorkbenchWindow in an ordinary folder", () => {
       currentBranch: null,
       ordinaryFolder: root !== null,
       gitRefusal: undefined,
+      gitMissing: false,
       refresh: vi.fn(() => Promise.resolve()),
     }));
     locationInputs.length = 0;
@@ -12279,6 +12313,92 @@ describe("CodingWorkbenchWindow in an ordinary folder", () => {
       question: "folder",
     });
     expect(screen.queryByRole("button", { name: "Open Git" })).not.toBeInTheDocument();
+  });
+
+  it("tells the binding hook while the branch was never read", async () => {
+    const inventory = {
+      root: "/repo",
+      response: null,
+      loading: true,
+      error: null,
+      denied: false,
+      branches: [],
+      currentBranch: null,
+      ordinaryFolder: false,
+      gitRefusal: undefined,
+      gitMissing: false,
+      refresh: vi.fn(() => Promise.resolve()),
+    };
+    repositoryBranchHookMock.mockReturnValue(inventory);
+    runtimeHookMock.mockReturnValue({ state: liveState(), actions: actions() });
+    const { rerender } = render(<CodingWorkbenchWindow selectedRoot="/repo" />);
+    expect(locationInputs.at(-1)).toMatchObject({ branchUnread: true });
+    repositoryBranchHookMock.mockReturnValue({
+      ...inventory,
+      response: { available: true, branches: [] } as never,
+    });
+    rerender(<CodingWorkbenchWindow selectedRoot="/repo" />);
+    expect(locationInputs.at(-1)).not.toHaveProperty("branchUnread");
+  });
+
+  // The place control reads the repositories and the branch for itself. While that read was missing it
+  // offered a worktree in a folder the window knew to be ordinary, and that opened the folder (#4931).
+  it.each([
+    ["is still under way", (): Promise<never> => new Promise(() => undefined)],
+    ["failed", (): Promise<never> => Promise.reject(new Error("Projects are unavailable."))],
+  ])("offers no worktree in an ordinary folder while its own list %s", async (_what, read) => {
+    ordinaryFolder({ response: { available: false, reason: "not-a-repository" } });
+    selectableRepositoriesMock.mockImplementation(read);
+    runtimeHookMock.mockReturnValue({ state: liveState(), actions: actions() });
+    render(<CodingWorkbenchWindow selectedRoot="/repo" />);
+    const place = await screen.findByRole("combobox", { name: "Work in" });
+    expect(locationInputs.at(-1)).toMatchObject({ folderMode: true, question: "folder" });
+    expect(place).toBeDisabled();
+    expect(place).toHaveTextContent("Select an option");
+  });
+
+  it("names Local, not an open choice, in a folder the runtime cannot work in", async () => {
+    ordinaryFolder({ response: { available: false, reason: "not-a-repository" } });
+    selectableRepositoriesMock.mockResolvedValue([
+      { path: "/repo", name: "repo", available: true, workspaceAvailable: true } as never,
+    ]);
+    const base = liveState();
+    runtimeHookMock.mockReturnValue({
+      state: liveState({
+        runtime: {
+          ...base.runtime,
+          value: { ...base.runtime.value, executionLocations: ["worktree"] } as never,
+        },
+      }),
+      actions: actions(),
+    });
+    showsQuestion.current = true;
+    try {
+      render(<CodingWorkbenchWindow selectedRoot="/repo" />);
+      expect(await screen.findByTestId("coding-workbench-folder-unsupported")).toBeVisible();
+      const place = screen.getByRole("combobox", { name: "Work in" });
+      expect(place).toBeDisabled();
+      expect(place).toHaveTextContent("Local");
+      // There is nothing the person could decide here, so the dock holds no decision.
+      expect(screen.queryByTestId("coding-worktree-lost")).toBeNull();
+      expect(document.querySelector('[data-decision="notice"]')).toBeNull();
+    } finally {
+      showsQuestion.current = false;
+    }
+  });
+
+  // Without Git nobody knows whether the folder is a repository, so no text may say that it is none.
+  it("says that Git is not installed instead of that the folder is no repository", async () => {
+    ordinaryFolder({ response: { available: false, reason: "git-missing" }, gitMissing: true });
+    selectableRepositoriesMock.mockResolvedValue([
+      { path: "/repo", name: "repo", available: true, workspaceAvailable: true } as never,
+    ]);
+    runtimeHookMock.mockReturnValue({ state: liveState(), actions: actions() });
+    render(<CodingWorkbenchWindow selectedRoot="/repo" />);
+    expect(await screen.findByTestId("coding-workbench-folder-hint")).toHaveTextContent(
+      /^Git is not installed/u,
+    );
+    expect(screen.queryByText(/not a Git repository|no Git repository/iu)).toBeNull();
   });
 
   // U-3: a remounted window reads as idle until its run is read, and an automatic activation then

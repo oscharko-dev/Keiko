@@ -747,6 +747,8 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.repository.startFolderTitle": "Direkt in diesem Ordner arbeiten?",
   "codingWorkbench.repository.startFolderBody":
     "Keiko hat hier kein Git-Repository gefunden, darum gibt es keinen Worktree. Lokal ist dein eigener Ordner. Du kannst auch ein Repository wählen.",
+  "codingWorkbench.repository.startFolderBodyNoGit":
+    "Git ist nicht installiert, darum gibt es keinen Worktree. Lokal ist dein eigener Ordner.",
   "codingWorkbench.repository.worktreeLostNew": "Neuer Worktree",
   "codingWorkbench.repository.worktreeLostLocal": "Lokal arbeiten",
   "codingWorkbench.repository.locationUnregistered":
@@ -817,8 +819,12 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
     "Der Git-Status dieses Ordners konnte nicht gelesen werden – möglicherweise ist er kein Git-Repository. Öffne Git, um das zu prüfen.",
   "codingWorkbench.repository.folderModeHint":
     "Kein Git-Repository: Der Agent bearbeitet, führt aus und prüft hier, ohne Commits oder Pushes.",
+  "codingWorkbench.repository.folderModeHintNoGit":
+    "Git ist nicht installiert: Der Agent bearbeitet, führt aus und prüft hier, ohne Commits oder Pushes.",
   "codingWorkbench.repository.folderModeUnsupported":
     "Auf dieser Installation führt Keiko eine Coding-Aufgabe nur in einem neuen Worktree eines Git-Repositorys aus und kann daher nicht in diesem Ordner arbeiten. Wähle ein Git-Repository.",
+  "codingWorkbench.repository.folderModeUnsupportedNoGit":
+    "Git ist nicht installiert. Auf dieser Installation führt Keiko eine Coding-Aufgabe nur in einem neuen Worktree aus, und der braucht Git. Installiere Git und starte Keiko danach neu.",
   "codingWorkbench.repository.deniedHelp":
     "Keiko darf diesen Ordner nicht lesen: Sein Ort ist aus Sicherheitsgründen von der Leseoberfläche ausgeschlossen, etwa weil er im eigenen Zustandsordner eines Werkzeugs liegt, oder der Zugriff wurde verweigert. Das ist eine Richtlinienentscheidung, kein fehlendes Git-Repository. Wähle ein Repository außerhalb dieses Orts oder öffne Git, um die Ablehnung zu sehen.",
   "codingWorkbench.repository.deniedBlocker":

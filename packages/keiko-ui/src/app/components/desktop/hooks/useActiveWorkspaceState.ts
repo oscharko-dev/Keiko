@@ -561,7 +561,13 @@ export function useActiveWorkspaceState(
       // the final applied pointer. Other mutation outcomes still reconcile with server truth.
       const run = (): Promise<boolean> =>
         mutate(() =>
-          setActiveTaskWorkspace({ workspaceId, requestedBy: STUDIO_OPERATOR, workbenchSlot }),
+          setActiveTaskWorkspace({
+            workspaceId,
+            requestedBy: STUDIO_OPERATOR,
+            workbenchSlot,
+            // Every switch is the person's click on this very workspace.
+            placeChosen: true,
+          }),
         );
       const pending = scope.switchTail?.then(run, run) ?? run();
       scope.switchTail = pending;

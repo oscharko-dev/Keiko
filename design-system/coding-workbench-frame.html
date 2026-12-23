@@ -2034,6 +2034,22 @@ Please also check empty values.</textarea>
               </button>
             </div>
           </div>
+          <div class="wf-spec-card wf-spec-stack wf-spec-warning">
+            <h3 class="wf-spec-item">
+              <span class="ico" data-licon="alert" aria-hidden="true"></span>
+              <span data-de="Direkt in diesem Ordner arbeiten?">Work directly in this folder?</span>
+            </h3>
+            <p
+              data-de="Git ist nicht installiert, darum gibt es keinen Worktree. Lokal ist dein eigener Ordner."
+            >
+              Git is not installed, so there is no worktree. Local is your own folder.
+            </p>
+            <div class="wf-spec-actions">
+              <button type="button" class="wf-spec-btn" data-de="Lokal arbeiten">
+                Work in Local
+              </button>
+            </div>
+          </div>
           <div class="wf-spec-card wf-spec-stack wf-spec-failure">
             <h3 class="wf-spec-item">
               <span class="ico" data-licon="alert" aria-hidden="true"></span>
@@ -2100,6 +2116,24 @@ Please also check empty values.</textarea>
                 stays off until the person chooses, and the place control names no place until then.
                 A folder without Git has no worktree, so it offers the folder only. Keiko never
                 moves on to the person's own folder by itself.
+              </td>
+              <td>Amber: blocked until you act</td>
+            </tr>
+            <tr>
+              <td>The same question while Git is not installed</td>
+              <td>
+                The text names the real cause and never says that the folder is no repository: "Git
+                is not installed, so there is no worktree. Local is your own folder."
+              </td>
+              <td>Amber: blocked until you act</td>
+            </tr>
+            <tr>
+              <td>
+                An installation that works only in worktrees, in a folder without a repository
+              </td>
+              <td>
+                One line at the repository selector with the cause and the way out. The place
+                control is off and reads Local, because there is nothing to choose. No question.
               </td>
               <td>Amber: blocked until you act</td>
             </tr>

@@ -951,6 +951,8 @@ interface WorkbenchContextControlsProps {
   readonly location: WorkbenchExecutionLocation;
   /** The person has not said yet where the next run works, so no place is shown as chosen. */
   readonly placeOpen: boolean;
+  /** This window treats the root as an ordinary folder: it has no worktree to choose. */
+  readonly folder: boolean;
   readonly offeredLocations: readonly WorkbenchExecutionLocation[] | undefined;
   readonly onSelectLocation: (location: WorkbenchExecutionLocation) => void;
   readonly placement?: "composer" | "setup";
@@ -959,55 +961,46 @@ interface WorkbenchContextControlsProps {
   readonly requestFreshWorktree: WorkbenchExecutionLocationState["requestFreshWorktree"];
 }
 
-function WorkbenchContextControls({
-  repositoryRoot,
-  selectedBranch,
-  runIsActive,
-  runWorkspace,
-  activeWorkspace,
-  mutationPending,
-  onSelectRepository,
-  onSelectBranch,
-  onOpenGit,
-  location,
-  placeOpen,
-  offeredLocations,
-  onSelectLocation,
-  placement = "composer",
-  catalogRefresh,
-  requestSelection,
-  requestFreshWorktree,
-}: WorkbenchContextControlsProps): ReactNode {
+/** The place control answers an open question in the same way as the question's own buttons. */
+function selectContextPlace(
+  props: WorkbenchContextControlsProps,
+  chosen: WorkbenchExecutionLocation,
+): void {
+  if (props.placeOpen && chosen === "worktree") return props.requestFreshWorktree();
+  props.requestSelection({ kind: "location", root: props.repositoryRoot, location: chosen });
+  props.onSelectLocation(chosen);
+}
+
+function WorkbenchContextControls(props: WorkbenchContextControlsProps): ReactNode {
+  const { repositoryRoot, runIsActive, activeWorkspace, placement = "composer" } = props;
   const branch = runIsActive
-    ? runDisplayedBranch(runWorkspace, activeWorkspace)
-    : displayedExecutionBranch(activeWorkspace, repositoryRoot, selectedBranch, placement);
+    ? runDisplayedBranch(props.runWorkspace, activeWorkspace)
+    : displayedExecutionBranch(activeWorkspace, repositoryRoot, props.selectedBranch, placement);
   return (
     <CodingWorkbenchRepositorySelector
       root={repositoryRoot}
       branch={branch}
       locked={runIsActive}
-      busy={mutationPending || activeWorkspace.switching}
+      busy={props.mutationPending || activeWorkspace.switching}
       onSelect={(root) => {
-        requestSelection({ kind: "repository", root });
-        onSelectRepository(root);
+        props.requestSelection({ kind: "repository", root });
+        props.onSelectRepository(root);
       }}
       // The branch is chosen for the repository this window shows, which may be the active
       // binding's rather than one the window selected itself (#4491).
       onSelectBranch={(chosen) => {
-        requestSelection({ kind: "branch", root: repositoryRoot, branch: chosen });
-        onSelectBranch(chosen, repositoryRoot);
+        props.requestSelection({ kind: "branch", root: repositoryRoot, branch: chosen });
+        props.onSelectBranch(chosen, repositoryRoot);
       }}
-      location={placeOpen ? null : location}
-      offeredLocations={offeredLocations}
+      location={props.placeOpen ? null : props.location}
+      folder={props.folder}
+      offeredLocations={props.offeredLocations}
       onSelectLocation={(chosen) => {
-        // The same answer as the question's own button.
-        if (placeOpen && chosen === "worktree") return requestFreshWorktree();
-        requestSelection({ kind: "location", root: repositoryRoot, location: chosen });
-        onSelectLocation(chosen);
+        selectContextPlace(props, chosen);
       }}
-      onOpenGit={() => onOpenGit(repositoryGitTarget(repositoryRoot))}
+      onOpenGit={() => props.onOpenGit(repositoryGitTarget(repositoryRoot))}
       placement={placement}
-      {...catalogRefresh}
+      {...props.catalogRefresh}
     />
   );
 }
@@ -1640,6 +1633,7 @@ export function CodingWorkbenchWindow({
   selectedLocation,
   workPlaces,
   onRecordWorkPlace,
+  onOwnFolderRefused,
   onOpenGit = noopOpenGit,
   onSelectRepository = noopSelectRepository,
   onSelectBranch = noopSelectRepository,
@@ -1668,6 +1662,8 @@ export function CodingWorkbenchWindow({
   /** Where this window worked, persisted in its configuration. Without it the window asks. */
   readonly workPlaces?: WorkPlaceRecord | undefined;
   readonly onRecordWorkPlace?: ((record: WorkPlaceRecord) => void) | undefined;
+  /** The server refused the person's own folder here: the window forgets what it thought it knew. */
+  readonly onOwnFolderRefused?: ((root: string) => void) | undefined;
   readonly historySelection?: string | undefined;
   readonly heldDraftTaskId?: string | undefined;
   readonly onDraftHoldChange?: ((taskId: string | undefined) => void) | undefined;
@@ -1880,6 +1876,8 @@ export function CodingWorkbenchWindow({
     branchError: branchReadFailed(branchInventory),
     branchRefusal: branchInventory.gitRefusal,
     branchDenied: branchInventory.denied,
+    gitMissing: branchInventory.gitMissing,
+    onOwnFolderRefused,
     workspaceLoading: locationSelectionPending(activeWorkspace, history, historySelection),
     workspaceError: activeWorkspace.readFailed,
     workspaceHold: activeWorkspace.runHold,
@@ -1975,6 +1973,7 @@ export function CodingWorkbenchWindow({
             onSelectRepository={onSelectRepository}
             onSelectBranch={onSelectBranch}
             location={location}
+            folderMode={folderMode}
             locationState={locationState}
             onSelectLocation={onSelectLocation}
             runWorkspace={runWorkspace}
@@ -2492,6 +2491,7 @@ interface WorkbenchContentProps {
   readonly selectedRoot: string | undefined;
   readonly selectedBranch: string | undefined;
   readonly location: WorkbenchExecutionLocation;
+  readonly folderMode: boolean;
   readonly locationState: WorkbenchExecutionLocationState;
   readonly taskIntent: string;
   /** Who the draft belongs to; counted up each time the task is left and the draft reset. */
@@ -3608,7 +3608,8 @@ function renderWorkbenchRepositoryControls(
       onSelectRepository={props.onSelectRepository}
       onSelectBranch={props.onSelectBranch}
       location={props.location}
-      placeOpen={locationState.question !== undefined}
+      placeOpen={locationState.placeOpen}
+      folder={props.folderMode}
       offeredLocations={offeredExecutionLocations(state)}
       onSelectLocation={props.onSelectLocation}
       onOpenGit={props.onOpenGit}

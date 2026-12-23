@@ -12,7 +12,12 @@ import {
   useWorkbenchExecutionLocation,
   type WorkbenchExecutionLocationState,
 } from "./useWorkbenchExecutionLocation";
-import { startPlaceOf, type WorkPlaceRecord } from "./workbenchWorkPlace";
+import {
+  startPlaceOf,
+  workPlacesRefused,
+  type StartPlaceQuestion,
+  type WorkPlaceRecord,
+} from "./workbenchWorkPlace";
 
 const mocks = vi.hoisted(() => ({
   fetchGitStatus: vi.fn(),
@@ -79,7 +84,12 @@ const worktreeOfTheWindow = {
   taskBranch: "keiko/task",
 } as WorkspaceInstance;
 
-const NEW_WINDOW: WorkPlaceRecord = { complete: true, worktreeRoots: [], localRoots: [] };
+const NEW_WINDOW: WorkPlaceRecord = {
+  complete: true,
+  worktreeRoots: [],
+  localRoots: [],
+  openRoots: [],
+};
 
 interface FollowingWindow {
   readonly instance: WorkspaceInstance | null;
@@ -91,6 +101,10 @@ interface FollowingWindow {
   readonly branchError?: boolean;
   readonly loading?: boolean;
   readonly root?: string;
+  /** The root is an ordinary folder. */
+  readonly folder?: boolean;
+  /** The person answered: the host writes their choice into the record. */
+  readonly answered?: boolean;
 }
 
 // The window's own composition: what it remembers, which location follows from it, what is bound.
@@ -108,7 +122,9 @@ function useFollowingWindow(window: FollowingWindow): ReturnType<
   });
   const { location, question } = startPlaceOf({
     root,
-    selected,
+    folder: window.folder === true,
+    // As the window host does: a refusal ends the saved choice as well.
+    selected: record.openRoots.includes(root) && window.answered !== true ? undefined : selected,
     instance,
     offered: undefined,
     record,
@@ -119,10 +135,14 @@ function useFollowingWindow(window: FollowingWindow): ReturnType<
     root,
     branch: undefined,
     location,
+    folderMode: window.folder === true,
     activeInstance: instance,
     question,
     workspaceLoading: loading,
     branchError,
+    onOwnFolderRefused: (refused) => {
+      setRecord((current) => workPlacesRefused(current, refused));
+    },
   });
   return { ...state, location, record };
 }
@@ -247,6 +267,122 @@ describe("a window whose worktree is gone", () => {
     expect(result.current).toMatchObject({ location: "local", question: undefined });
   });
 
+  // The server knows where a Workbench worked, also when its window does not. Only what the person
+  // does now overrules that, never a record or a choice saved earlier (#4931).
+  describe("when the server knows of a worktree the window does not", () => {
+    const refusal = (): ApiError =>
+      new ApiError("PLACE_CHOICE_REQUIRED", "Choose where to work.", 409);
+    const chosen = expect.objectContaining({ root: "/repo", placeChosen: true });
+
+    it.each([
+      ["its record", undefined],
+      ["a saved choice", "local"],
+    ] as const)("asks after a start from %s was refused", async (_what, selected) => {
+      mocks.selectLocalCheckout.mockRejectedValueOnce(refusal());
+      const props: FollowingWindow =
+        selected === undefined ? { instance: null } : { instance: null, selected };
+      const { result, rerender } = renderHook(useFollowingWindow, { initialProps: props });
+      await waitFor(() => expect(result.current.question).toBe("unknown"));
+      expect(mocks.selectLocalCheckout).toHaveBeenCalledOnce();
+      expect(mocks.selectLocalCheckout.mock.calls[0]?.[0]).not.toHaveProperty("placeChosen");
+      expect(result.current).toMatchObject({ error: false, ready: false, location: "worktree" });
+      expect(vi.mocked(reportClientDiagnostic).mock.calls.join("\n")).not.toMatch(/failed/u);
+      await settle();
+      expect(mocks.selectLocalCheckout).toHaveBeenCalledOnce();
+      expect(mocks.bindVerifiedTaskWorkspace).not.toHaveBeenCalled();
+
+      act(() => {
+        result.current.requestSelection({ kind: "location", root: "/repo", location: "local" });
+        rerender({ ...props, instance: null, selected: "local", answered: true });
+      });
+      await waitFor(() => expect(mocks.selectLocalCheckout).toHaveBeenCalledTimes(2));
+      expect(mocks.selectLocalCheckout).toHaveBeenLastCalledWith(chosen);
+    });
+
+    it("keeps the person's choice theirs when it is sent again after a failure", async () => {
+      const props: FollowingWindow = { instance: null, saved: ["/repo"] };
+      const { result, rerender } = renderHook(useFollowingWindow, { initialProps: props });
+      await settle();
+      mocks.selectLocalCheckout.mockRejectedValueOnce(new Error("The connection was lost."));
+      act(() => {
+        result.current.requestSelection({ kind: "location", root: "/repo", location: "local" });
+        rerender({ ...props, selected: "local" });
+      });
+      await waitFor(() => expect(result.current.error).toBe(true));
+      act(() => result.current.retrySelection());
+      await waitFor(() => expect(mocks.selectLocalCheckout).toHaveBeenCalledTimes(2));
+      expect(mocks.selectLocalCheckout).toHaveBeenNthCalledWith(1, chosen);
+      expect(mocks.selectLocalCheckout).toHaveBeenNthCalledWith(2, chosen);
+    });
+
+    it("does not call a repository or a branch the person picked a choice of Local", async () => {
+      const props: FollowingWindow = { instance: heldCheckout.activeInstance };
+      const { result, rerender } = renderHook(useFollowingWindow, { initialProps: props });
+      act(() => {
+        result.current.requestSelection({ kind: "repository", root: "/other" });
+        rerender({ ...props, root: "/other" });
+      });
+      await waitFor(() => expect(mocks.selectLocalCheckout).toHaveBeenCalledOnce());
+      expect(mocks.selectLocalCheckout.mock.calls[0]?.[0]).not.toHaveProperty("placeChosen");
+    });
+  });
+
+  // An ordinary folder is the person's own. A control that still offered a worktree there opened the
+  // folder itself, in place of the worktree that was asked for (#4931).
+  it("never opens an ordinary folder for a request that asked for a worktree", async () => {
+    mocks.selectFolderWorkspace.mockResolvedValue({});
+    const props: FollowingWindow = { instance: null, older: true, folder: true };
+    const { result, rerender } = renderHook(useFollowingWindow, { initialProps: props });
+    await settle();
+    expect(result.current).toMatchObject({ location: "worktree", question: "folder" });
+    act(() => result.current.requestFreshWorktree());
+    await settle();
+    act(() => {
+      result.current.requestSelection({ kind: "location", root: "/repo", location: "worktree" });
+      rerender({ ...props, selected: "worktree" });
+    });
+    await settle();
+    expectNothingBound();
+    expect(mocks.selectFolderWorkspace).not.toHaveBeenCalled();
+
+    act(() => {
+      result.current.requestSelection({ kind: "location", root: "/repo", location: "local" });
+      rerender({ ...props, selected: "local" });
+    });
+    await waitFor(() => expect(mocks.selectFolderWorkspace).toHaveBeenCalledOnce());
+    expect(mocks.selectFolderWorkspace.mock.calls[0]?.[0]).toMatchObject({ placeChosen: true });
+  });
+
+  it("records no question where the person has nothing to answer", async () => {
+    const input = { ...heldCheckout, activeInstance: null, location: "worktree" as const };
+    const { result, rerender } = renderHook(useWorkbenchExecutionLocation, {
+      initialProps: { ...input, folderMode: true, question: "unsupported" as StartPlaceQuestion },
+    });
+    await settle();
+    expect(result.current.question).toBe("unsupported");
+    expect(JSON.stringify(vi.mocked(reportClientDiagnostic).mock.calls)).not.toContain(
+      "worktree-choice-asked",
+    );
+    rerender({ ...input, folderMode: true, question: "folder" });
+    await settle();
+    expect(JSON.stringify(vi.mocked(reportClientDiagnostic).mock.calls)).toContain(
+      "worktree-choice-asked",
+    );
+  });
+
+  it("names no place while the question cannot be shown, until a worktree is asked for", async () => {
+    const props: FollowingWindow = { instance: null, saved: ["/repo"], branchError: true };
+    const { result, rerender } = renderHook(useFollowingWindow, { initialProps: props });
+    await settle();
+    expect(result.current).toMatchObject({ question: undefined, placeOpen: true });
+    rerender({ ...props, branchError: false });
+    await settle();
+    mocks.bindVerifiedTaskWorkspace.mockReturnValue(new Promise(() => undefined));
+    act(() => result.current.requestFreshWorktree());
+    await settle();
+    expect(result.current).toMatchObject({ pending: true, placeOpen: false });
+  });
+
   // 1.7.2 wrote nothing about where the window worked. Its default then opened the person's own folder.
   it("asks in a window from an older version, and picking a repository is no answer", async () => {
     const older: FollowingWindow = { instance: null, older: true };
@@ -313,7 +449,7 @@ describe("a window whose worktree is gone", () => {
     "keeps a chosen Local while the worktree is still active: %s",
     (complete) => {
       const onRecord = vi.fn();
-      const chosen = { complete, worktreeRoots: [], localRoots: ["/repo"] };
+      const chosen = { complete, worktreeRoots: [], localRoots: ["/repo"], openRoots: [] };
       renderHook(() => {
         useRecordedWorkPlace(worktreeOfTheWindow, "/repo", "local", chosen, onRecord);
       });
@@ -1458,7 +1594,9 @@ describe("a checkout failure the server named as a refusal", () => {
 
   // Without Git a repository reads like an ordinary folder, and the server does not select it as one.
   it.each([
-    ["INVALID_REQUEST", "git-unreadable"],
+    ["FOLDER_IS_REPOSITORY", "git-unreadable"],
+    // The server refuses a request for other reasons as well; none of them says that Git is missing.
+    ["INVALID_REQUEST", undefined],
     ["UNSAFE_PATH", undefined],
   ])("names the cause of a folder refused with %s", async (code, reason) => {
     mocks.selectFolderWorkspace.mockRejectedValue(new ApiError(code, "refused", 400));

@@ -8,6 +8,7 @@ import {
   locationBlockerKey,
   type LocationChoiceProps,
 } from "./CodingWorkbenchLocationNotices";
+import { translateCodingWorkbench } from "./coding-workbench-i18n";
 import type { WorkbenchExecutionLocationState } from "./useWorkbenchExecutionLocation";
 
 function state(
@@ -20,6 +21,8 @@ function state(
     denied: false,
     unbound: false,
     question: undefined,
+    placeOpen: overrides.question !== undefined,
+    gitMissing: false,
     requestFreshWorktree: vi.fn(),
     retry: vi.fn(),
     retrySelection: overrides.retry ?? vi.fn(),
@@ -87,6 +90,20 @@ describe("LocationBindingNotices", () => {
     rerender(<Notices locationState={state({ pending: false, error: true })} />);
     expect(container.innerHTML).toBe(during);
   });
+});
+
+// Without Git nobody knows whether the folder is a repository: no text may say that it is none.
+it.each([
+  ["folder", false, /found no Git repository here/u],
+  ["folder", true, /^Git is not installed, so there is no worktree/u],
+  ["unsupported", false, /cannot work in this folder/u],
+  ["unsupported", true, /^Git is not installed\. .*Install Git/u],
+] as const)("explains the %s question, Git missing: %s", (question, gitMissing, text) => {
+  const locationState = state({ question, gitMissing });
+  expect(translateCodingWorkbench("en", locationBlockerKey(locationState))).toMatch(text);
+  if (question === "unsupported") return;
+  render(<Notices locationState={locationState} />);
+  expect(screen.getByText(text)).toBeVisible();
 });
 
 // #4404: a closed server code with one plain cause replaces the generic sentence and its guess.

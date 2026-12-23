@@ -5,7 +5,10 @@ import { Icons } from "../../Icons";
 import { Button } from "../shared/Button";
 import { InlineMessage } from "../shared/InlineMessage";
 import { RetryMessage } from "./CodingWorkbenchChanges";
-import type { WorkbenchExecutionLocation } from "./CodingWorkbenchRepositorySelector";
+import {
+  folderUnsupportedKey,
+  type WorkbenchExecutionLocation,
+} from "./CodingWorkbenchRepositorySelector";
 import styles from "./CodingWorkbenchWindow.module.css";
 import { workspaceHoldNoticeKey } from "./codingWorkbenchLabels";
 import {
@@ -50,17 +53,30 @@ const QUESTION_KEYS = {
   Record<"title" | "body", Parameters<CodingWorkbenchTranslate>[0]>
 >;
 
+// Without Git nobody can say that this folder is no repository.
+function questionBodyKey(
+  question: AnsweredQuestion,
+  gitMissing: boolean,
+): Parameters<CodingWorkbenchTranslate>[0] {
+  return question === "folder" && gitMissing
+    ? "codingWorkbench.repository.startFolderBodyNoGit"
+    : QUESTION_KEYS[question].body;
+}
+
 /**
  * The one sentence that says why the checkout cannot start. A refused folder is named as that (the
  * server's closed reason) with its one way out; only an unspecified failure keeps the generic
  * sentence, and no failure carries a second sentence that guesses another cause (#4371).
  */
 export function locationBlockerKey(
-  state: Pick<WorkbenchExecutionLocationState, "error" | "denied" | "reason" | "question">,
+  state: Pick<
+    WorkbenchExecutionLocationState,
+    "error" | "denied" | "reason" | "question" | "gitMissing"
+  >,
 ): Parameters<CodingWorkbenchTranslate>[0] {
   if (state.denied) return "codingWorkbench.repository.deniedBlocker";
-  if (state.question === "unsupported") return "codingWorkbench.repository.folderModeUnsupported";
-  if (state.question !== undefined) return QUESTION_KEYS[state.question].body;
+  if (state.question === "unsupported") return folderUnsupportedKey(state.gitMissing);
+  if (state.question !== undefined) return questionBodyKey(state.question, state.gitMissing);
   if (!state.error) return "codingWorkbench.repository.locationBinding";
   return state.reason === undefined
     ? "codingWorkbench.repository.locationError"
@@ -97,7 +113,7 @@ function StartPlaceNotice({
       data-testid="coding-worktree-lost"
       icon={<WarningIcon size={18} />}
       title={t(QUESTION_KEYS[question].title)}
-      body={t(QUESTION_KEYS[question].body)}
+      body={t(questionBodyKey(question, locationState.gitMissing))}
       actions={
         <>
           {inFolder ? null : (

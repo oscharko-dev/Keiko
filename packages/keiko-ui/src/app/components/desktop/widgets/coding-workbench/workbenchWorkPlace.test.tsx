@@ -13,6 +13,7 @@ import { CodingWorkbenchWindowHost } from "./CodingWorkbenchWindowHost";
 import {
   startPlaceOf,
   workPlacesAfter,
+  workPlacesRefused,
   workPlacesWithTask,
   type StartPlace,
   type WorkPlaceRecord,
@@ -49,6 +50,8 @@ const RECORDS = {
   nowhere: {},
   "in a worktree": { followedWorktreeRoots: ["/a"] },
   "in place": { localWorkRoots: ["/a"] },
+  // The server refused the person's own folder there: it knows of a worktree.
+  "refused by the server": { openWorkRoots: ["/a"] },
 } as const satisfies Record<string, WindowCfgRecord>;
 
 const CHOICES = {
@@ -68,43 +71,43 @@ const ACTIVE = {
   "worktree of /b": { repositoryRoot: "/b", executionLocation: "worktree" },
 } as const;
 
-// One block of three letters per layout, one letter per record, both in the order above.
+// One block of four letters per layout, one letter per record, both in the order above.
 const EXPECTED: Record<keyof typeof CHOICES, Record<keyof typeof ACTIVE, string>> = {
   none: {
-    none: "AAL AAL LAL AAL LAL",
-    "checkout of /a": "LLL LLL LLL LLL LLL",
-    "worktree of /a": "WWW WWW WWW WWW WWW",
-    "worktree of /b": "AWL WWW LWL WWW WWW",
+    none: "AALA AALA LALA AALA LALA",
+    "checkout of /a": "LLLL LLLL LLLL LLLL LLLL",
+    "worktree of /a": "WWWW WWWW WWWW WWWW WWWW",
+    "worktree of /b": "AWLA WWWW LWLA WWWW WWWW",
   },
   "Local for /a": {
-    none: "LLL LLL LLL LLL LLL",
-    "checkout of /a": "LLL LLL LLL LLL LLL",
-    "worktree of /a": "LLL LLL LLL LLL LLL",
-    "worktree of /b": "LLL WWW LLL WWW WWW",
+    none: "LLLL LLLL LLLL LLLL LLLL",
+    "checkout of /a": "LLLL LLLL LLLL LLLL LLLL",
+    "worktree of /a": "LLLL LLLL LLLL LLLL LLLL",
+    "worktree of /b": "LLLL WWWW LLLL WWWW WWWW",
   },
   "Local, no repository named": {
-    none: "LLL AAL LLL AAL LAL",
-    "checkout of /a": "LLL LLL LLL LLL LLL",
-    "worktree of /a": "LLL WWW LLL WWW WWW",
-    "worktree of /b": "LLL WWW LLL WWW WWW",
+    none: "LLLL AALA LLLL AALA LALA",
+    "checkout of /a": "LLLL LLLL LLLL LLLL LLLL",
+    "worktree of /a": "LLLL WWWW LLLL WWWW WWWW",
+    "worktree of /b": "LLLL WWWW LLLL WWWW WWWW",
   },
   "Worktree for /a": {
-    none: "WAW WAW WAW WAW WAW",
-    "checkout of /a": "WWW WWW WWW WWW WWW",
-    "worktree of /a": "WWW WWW WWW WWW WWW",
-    "worktree of /b": "WWW WWW WWW WWW WWW",
+    none: "WAWW WAWW WAWW WAWW WAWW",
+    "checkout of /a": "WWWW WWWW WWWW WWWW WWWW",
+    "worktree of /a": "WWWW WWWW WWWW WWWW WWWW",
+    "worktree of /b": "WWWW WWWW WWWW WWWW WWWW",
   },
   "Worktree, no repository named": {
-    none: "WAW AAL WAW AAL WAW",
-    "checkout of /a": "WWW WWW WWW WWW WWW",
-    "worktree of /a": "WWW WWW WWW WWW WWW",
-    "worktree of /b": "WWW WWW WWW WWW WWW",
+    none: "WAWW AALA WAWW AALA WAWW",
+    "checkout of /a": "WWWW WWWW WWWW WWWW WWWW",
+    "worktree of /a": "WWWW WWWW WWWW WWWW WWWW",
+    "worktree of /b": "WWWW WWWW WWWW WWWW WWWW",
   },
   "Local for /c": {
-    none: "AAL AAL LAL AAL LAL",
-    "checkout of /a": "LLL LLL LLL LLL LLL",
-    "worktree of /a": "WWW WWW WWW WWW WWW",
-    "worktree of /b": "AWL WWW LWL WWW WWW",
+    none: "AALA AALA LALA AALA LALA",
+    "checkout of /a": "LLLL LLLL LLLL LLLL LLLL",
+    "worktree of /a": "WWWW WWWW WWWW WWWW WWWW",
+    "worktree of /b": "AWLA WWWW LWLA WWWW WWWW",
   },
 };
 
@@ -185,7 +188,7 @@ describe("where a window's next run works", () => {
       // Where only a worktree can be confined, Local is no answer: a window asks only about a
       // worktree that is gone, which is the second record.
       const lost = keysOf(LAYOUTS)
-        .map(() => (active === "none" ? "WAW" : "WWW"))
+        .map(() => (active === "none" ? "WAWW" : "WWWW"))
         .join(" ");
       expect(places).toBe(lost);
     }
@@ -205,7 +208,7 @@ describe("where a window's next run works", () => {
       1,
     );
     expect(letters).toHaveLength(combinations);
-    expect(combinations).toBe(360);
+    expect(combinations).toBe(480);
   });
 });
 
@@ -223,34 +226,34 @@ const EXPECTED_IN_FOLDER: Record<
   Record<keyof typeof FOLDER_ACTIVE, string>
 > = {
   none: {
-    none: "AAL AAL LAL AAL LAL",
-    "folder /a": "LLL LLL LLL LLL LLL",
-    "worktree of /a": "AAA AAA AAA AAA AAA",
+    none: "AALA AALA LALA AALA LALA",
+    "folder /a": "LLLL LLLL LLLL LLLL LLLL",
+    "worktree of /a": "AAAA AAAA AAAA AAAA AAAA",
   },
   "Local for /a": {
-    none: "LLL LLL LLL LLL LLL",
-    "folder /a": "LLL LLL LLL LLL LLL",
-    "worktree of /a": "LLL LLL LLL LLL LLL",
+    none: "LLLL LLLL LLLL LLLL LLLL",
+    "folder /a": "LLLL LLLL LLLL LLLL LLLL",
+    "worktree of /a": "LLLL LLLL LLLL LLLL LLLL",
   },
   "Local, no repository named": {
-    none: "LLL AAL LLL AAL LAL",
-    "folder /a": "LLL LLL LLL LLL LLL",
-    "worktree of /a": "LLL AAA LLL AAA AAA",
+    none: "LLLL AALA LLLL AALA LALA",
+    "folder /a": "LLLL LLLL LLLL LLLL LLLL",
+    "worktree of /a": "LLLL AAAA LLLL AAAA AAAA",
   },
   "Worktree for /a": {
-    none: "AAA AAA AAA AAA AAA",
-    "folder /a": "LLL LLL LLL LLL LLL",
-    "worktree of /a": "AAA AAA AAA AAA AAA",
+    none: "AAAA AAAA AAAA AAAA AAAA",
+    "folder /a": "LLLL LLLL LLLL LLLL LLLL",
+    "worktree of /a": "AAAA AAAA AAAA AAAA AAAA",
   },
   "Worktree, no repository named": {
-    none: "AAA AAL AAA AAL AAA",
-    "folder /a": "LLL LLL LLL LLL LLL",
-    "worktree of /a": "AAA AAA AAA AAA AAA",
+    none: "AAAA AALA AAAA AALA AAAA",
+    "folder /a": "LLLL LLLL LLLL LLLL LLLL",
+    "worktree of /a": "AAAA AAAA AAAA AAAA AAAA",
   },
   "Local for /c": {
-    none: "AAL AAL LAL AAL LAL",
-    "folder /a": "LLL LLL LLL LLL LLL",
-    "worktree of /a": "AAA AAA AAA AAA AAA",
+    none: "AALA AALA LALA AALA LALA",
+    "folder /a": "LLLL LLLL LLLL LLLL LLLL",
+    "worktree of /a": "AAAA AAAA AAAA AAAA AAAA",
   },
 };
 
@@ -263,20 +266,24 @@ describe("where a window's next run works in an ordinary folder", () => {
 
   it.each(cases)("chosen: %s; active: %s", (choice, active, expected) => {
     for (const offered of OFFERS) {
+      const worktreeOnly = offered?.join() === "worktree";
       const places = keysOf(LAYOUTS).map((layout) =>
         keysOf(RECORDS).map((record) => {
           const cfg = { ...LAYOUTS[layout], ...RECORDS[record], ...CHOICES[choice] };
           const place = placeOf(cfg, FOLDER_ACTIVE[active], offered, true);
-          // There is never a worktree to go on in, and the question says so. A runtime that works in
-          // new worktrees only leaves nothing to answer.
-          const asked = offered?.join() === "worktree" ? "unsupported" : "folder";
+          // There is never a worktree to go on in, and the question says so.
+          const asked = worktreeOnly ? "unsupported" : "folder";
           expect(place.question ?? place.location).toBe(
             place.location === "local" ? "local" : asked,
           );
           return letter(place);
         }),
       );
-      expect(places.map((block) => block.join("")).join(" ")).toBe(expected);
+      // A runtime that works in new worktrees only leaves nothing to answer: no record and no
+      // choice makes it work in place.
+      const answer =
+        worktreeOnly && active !== "folder /a" ? expected.replaceAll("L", "A") : expected;
+      expect(places.map((block) => block.join("")).join(" ")).toBe(answer);
     }
   });
 });
@@ -294,7 +301,7 @@ describe("after a task of the repository was opened from History", () => {
   );
 
   function recordOf(before: keyof typeof RECORDED, complete: boolean): WorkPlaceRecord {
-    return { complete, worktreeRoots: [], localRoots: [], ...RECORDED[before] };
+    return { complete, worktreeRoots: [], localRoots: [], openRoots: [], ...RECORDED[before] };
   }
 
   function placeWith(record: WorkPlaceRecord): string {
@@ -319,5 +326,51 @@ describe("after a task of the repository was opened from History", () => {
     const elsewhere = { repositoryRoot: "/b", executionLocation: "local" } as WorkspaceInstance;
     const input = { root: "/a", selected: undefined, instance: elsewhere, offered: undefined };
     expect(letter(startPlaceOf({ ...input, record: opened }))).toBe("A");
+  });
+});
+
+// #4931: the server keeps where each Workbench worked, also what the window lost or never knew.
+describe("after the server refused the person's own folder", () => {
+  const LOCAL_RECORD: WorkPlaceRecord = {
+    complete: true,
+    worktreeRoots: ["/a"],
+    localRoots: ["/a", "/b"],
+    openRoots: [],
+  };
+  const placeIn = (root: string, record: WorkPlaceRecord): string =>
+    letter(startPlaceOf({ root, selected: undefined, instance: null, offered: undefined, record }));
+
+  it("asks for this repository only, and stops asking with the answer", () => {
+    const refused = workPlacesRefused(LOCAL_RECORD, "/a");
+    expect(refused).toEqual({
+      complete: true,
+      worktreeRoots: [],
+      localRoots: ["/b"],
+      openRoots: ["/a"],
+    });
+    expect([placeIn("/a", refused), placeIn("/b", refused), placeIn("/c", refused)]).toEqual([
+      "A",
+      "L",
+      "L",
+    ]);
+    const local = workPlacesAfter(refused, "/a", "local");
+    expect(local.openRoots).toEqual([]);
+    expect(placeIn("/a", local)).toBe("L");
+    expect(workPlacesAfter(refused, "/a", "worktree")).toMatchObject({
+      worktreeRoots: ["/a"],
+      openRoots: [],
+    });
+  });
+
+  it("answers also when the record names the place already", () => {
+    const both = { ...LOCAL_RECORD, worktreeRoots: [], openRoots: ["/a"] };
+    expect(workPlacesAfter(both, "/a", "local").openRoots).toEqual([]);
+  });
+
+  it("claims no complete record once a refusal had to be dropped", () => {
+    let record: WorkPlaceRecord = { ...LOCAL_RECORD, worktreeRoots: [], localRoots: [] };
+    for (let index = 0; index <= 16; index += 1) record = workPlacesRefused(record, `/r${index}`);
+    expect(record.openRoots).toHaveLength(16);
+    expect(placeIn("/r0", record)).toBe("A");
   });
 });

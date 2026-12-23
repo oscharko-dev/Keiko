@@ -613,6 +613,7 @@ function SelectorNotice({
   unsafe,
   folderMode,
   folderUnsupported,
+  gitMissing,
   catalogError,
   onRetryCatalog,
   t,
@@ -624,6 +625,7 @@ function SelectorNotice({
   readonly folderMode: boolean;
   // #4068: the runtime confines no work in place, so this ordinary folder cannot run here.
   readonly folderUnsupported: boolean;
+  readonly gitMissing: boolean;
   readonly catalogError: boolean;
   readonly onRetryCatalog: () => void;
   readonly t: CodingWorkbenchTranslate;
@@ -639,7 +641,8 @@ function SelectorNotice({
       />
     );
   }
-  if (folderMode) return <FolderNotice unsupported={folderUnsupported} t={t} />;
+  if (folderMode)
+    return <FolderNotice unsupported={folderUnsupported} gitMissing={gitMissing} t={t} />;
   const key = selectorNoticeKey(unavailableHelp, branchUnavailable, branchDenied, unsafe);
   if (key === undefined) return null;
   return (
@@ -649,13 +652,22 @@ function SelectorNotice({
   );
 }
 
+/** Without Git nobody can say that this is no repository, so the text names what is missing. */
+export function folderUnsupportedKey(gitMissing: boolean): Parameters<CodingWorkbenchTranslate>[0] {
+  return gitMissing
+    ? "codingWorkbench.repository.folderModeUnsupportedNoGit"
+    : "codingWorkbench.repository.folderModeUnsupported";
+}
+
 // An ordinary folder works in place; #4068: where the runtime confines no work in place, it says
 // that the folder cannot run here instead.
 function FolderNotice({
   unsupported,
+  gitMissing,
   t,
 }: {
   readonly unsupported: boolean;
+  readonly gitMissing: boolean;
   readonly t: CodingWorkbenchTranslate;
 }): ReactNode {
   return unsupported ? (
@@ -664,11 +676,15 @@ function FolderNotice({
       role="alert"
       data-testid="coding-workbench-folder-unsupported"
     >
-      {t("codingWorkbench.repository.folderModeUnsupported")}
+      {t(folderUnsupportedKey(gitMissing))}
     </p>
   ) : (
     <RepositorySetupHint testId="coding-workbench-folder-hint">
-      {t("codingWorkbench.repository.folderModeHint")}
+      {t(
+        gitMissing
+          ? "codingWorkbench.repository.folderModeHintNoGit"
+          : "codingWorkbench.repository.folderModeHint",
+      )}
     </RepositorySetupHint>
   );
 }
@@ -720,6 +736,7 @@ interface SelectorRecoveryProps {
   readonly unsafe: boolean;
   readonly folderMode: boolean;
   readonly folderUnsupported: boolean;
+  readonly gitMissing: boolean;
   readonly catalogError: boolean;
   readonly onOpenGit: () => void;
   readonly onRetryCatalog: () => void;
@@ -736,6 +753,7 @@ function SelectorRecovery({
   unsafe,
   folderMode,
   folderUnsupported,
+  gitMissing,
   catalogError,
   onOpenGit,
   onRetryCatalog,
@@ -759,6 +777,7 @@ function SelectorRecovery({
         unsafe={unsafe}
         folderMode={folderMode}
         folderUnsupported={folderUnsupported}
+        gitMissing={gitMissing}
         catalogError={catalogError}
         onRetryCatalog={onRetryCatalog}
         t={t}
@@ -854,6 +873,11 @@ interface CodingWorkbenchRepositorySelectorProps {
   readonly onSelectBranch: (branch: string) => void;
   /** Null while the person has not said where to work. */
   readonly location: WorkbenchExecutionLocation | null;
+  /**
+   * The window treats the root as an ordinary folder. It decides, not this control's own reads: they
+   * may still be under way or have failed, and a worktree offered here would be the folder itself.
+   */
+  readonly folder?: boolean;
   /** The locations the runtime can confine (#4068); absent, both are offered. */
   readonly offeredLocations?: readonly WorkbenchExecutionLocation[] | undefined;
   readonly onSelectLocation: (location: WorkbenchExecutionLocation) => void;
@@ -1031,6 +1055,7 @@ function SelectorRecoveryNotice({
       unsafe={state.branchUnavailable && state.branchState.gitRefusal === "unsafe-repository"}
       folderMode={state.folderMode}
       folderUnsupported={state.folderUnsupported}
+      gitMissing={state.branchState.gitMissing}
       catalogError={state.catalog.error}
       onOpenGit={onOpenGit}
       onRetryCatalog={state.catalog.reload}
@@ -1117,8 +1142,9 @@ function locationLocked(
   locked: boolean,
   root: string | null,
   state: RepositorySelectorState,
+  folder: boolean,
 ): boolean {
-  return locked || state.reconnecting || root === null || state.folderMode;
+  return locked || state.reconnecting || root === null || folder;
 }
 
 function SelectorRemoveDialog({
@@ -1140,12 +1166,22 @@ function SelectorRemoveDialog({
   );
 }
 
+/** An ordinary folder has one place. An open question there names none, unless nothing is open. */
+function shownLocation(
+  location: CodingWorkbenchRepositorySelectorProps["location"],
+  inFolder: boolean,
+  unsupported: boolean,
+): CodingWorkbenchRepositorySelectorProps["location"] {
+  return inFolder && (location !== null || unsupported) ? "local" : location;
+}
+
 export function CodingWorkbenchRepositorySelector(
   props: CodingWorkbenchRepositorySelectorProps,
 ): ReactNode {
-  const { root, locked, busy = false, placement = "composer" } = props;
+  const { root, locked, busy = false, placement = "composer", folder = false } = props;
   const t = useCodingWorkbenchTranslate();
   const state = useRepositorySelectorState(root, locked, props, t);
+  const inFolder = folder || state.folderMode;
   return (
     <div className={placement === "setup" ? styles.cmpSetupSelector : styles.cmpRepositorySelector}>
       <RepositorySelectorField
@@ -1158,9 +1194,9 @@ export function CodingWorkbenchRepositorySelector(
         placement={placement}
       />
       <LocationSelectorField
-        location={state.folderMode && props.location !== null ? "local" : props.location}
+        location={shownLocation(props.location, inFolder, state.folderUnsupported)}
         offered={props.offeredLocations}
-        locked={locationLocked(locked, root, state)}
+        locked={locationLocked(locked, root, state, inFolder)}
         busy={busy}
         onSelect={props.onSelectLocation}
         t={t}

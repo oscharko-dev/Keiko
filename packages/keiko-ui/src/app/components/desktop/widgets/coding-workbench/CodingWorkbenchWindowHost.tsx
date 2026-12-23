@@ -34,7 +34,12 @@ import {
   WORK_PLACES_RECORDED_CFG_KEY,
 } from "../../hooks/codingWorkbenchSlots";
 import type { WorkbenchExecutionLocation } from "./CodingWorkbenchRepositorySelector";
-import { workPlacesAfter, workPlacesWithTask, type WorkPlaceRecord } from "./workbenchWorkPlace";
+import {
+  workPlacesAfter,
+  workPlacesRefused,
+  workPlacesWithTask,
+  type WorkPlaceRecord,
+} from "./workbenchWorkPlace";
 import {
   ConnectorWindowsProvider,
   useWorkspaceConnectorWindows,
@@ -42,12 +47,13 @@ import {
 
 /** What the window's configuration says about where it worked; no entry is no statement (#4931). */
 function workPlacesOf(cfg: WindowCfgRecord): WorkPlaceRecord {
-  const { followedWorktreeRoots, localWorkRoots } = cfg;
+  const { followedWorktreeRoots, localWorkRoots, openWorkRoots } = cfg;
   return {
     // Without its list of worktrees the record has a gap, whatever its mark says.
     complete: cfg[WORK_PLACES_RECORDED_CFG_KEY] === true && Array.isArray(followedWorktreeRoots),
     worktreeRoots: Array.isArray(followedWorktreeRoots) ? followedWorktreeRoots : [],
     localRoots: Array.isArray(localWorkRoots) ? localWorkRoots : [],
+    openRoots: Array.isArray(openWorkRoots) ? openWorkRoots : [],
   };
 }
 
@@ -56,6 +62,7 @@ function workPlacesPatch(record: WorkPlaceRecord): WindowCfgRecord {
     [WORK_PLACES_RECORDED_CFG_KEY]: record.complete ? true : undefined,
     followedWorktreeRoots: record.worktreeRoots,
     localWorkRoots: record.localRoots,
+    openWorkRoots: record.openRoots,
   };
 }
 
@@ -388,6 +395,7 @@ function repositoryMemoryProps(
   ComponentProps<typeof CodingWorkbenchWindow>,
   | "workPlaces"
   | "onRecordWorkPlace"
+  | "onOwnFolderRefused"
   | "onHistorySelectionHandled"
   | "onPinRepository"
   | "onSelectLocation"
@@ -412,6 +420,15 @@ function repositoryMemoryProps(
     workPlaces: workPlacesOf(cfg),
     onRecordWorkPlace: (record): void => {
       context.updateCfg(workPlacesPatch(record));
+    },
+    // The server knows better than a choice this window saved earlier.
+    onOwnFolderRefused: (root): void => {
+      context.updateCfg({
+        ...workPlacesPatch(workPlacesRefused(workPlacesOf(cfg), root)),
+        ...(locationChosenFor(cfg) === root
+          ? { executionLocation: undefined, executionLocationRoot: undefined }
+          : {}),
+      });
     },
   };
 }

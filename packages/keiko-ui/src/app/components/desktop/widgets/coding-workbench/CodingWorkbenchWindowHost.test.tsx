@@ -35,6 +35,7 @@ interface WindowProps {
   readonly selectedLocation?: "local" | "worktree" | undefined;
   readonly workPlaces?: WorkPlaceRecord | undefined;
   readonly onRecordWorkPlace?: (record: WorkPlaceRecord) => void;
+  readonly onOwnFolderRefused?: (root: string) => void;
   readonly historySelection?: string | undefined;
   readonly onHistorySelectionHandled?: () => void;
   readonly onOpenHistory?: () => void;
@@ -656,22 +657,49 @@ describe("CodingWorkbenchWindowHost", () => {
       workPlacesRecorded: true,
       followedWorktreeRoots: ["/repos/a", "/repos/b"],
       localWorkRoots: ["/repos/c"],
+      openWorkRoots: ["/repos/d"],
     });
     const props = windowRendered.mock.calls.at(-1)?.[0];
     expect(props?.workPlaces).toEqual({
       complete: true,
       worktreeRoots: ["/repos/a", "/repos/b"],
       localRoots: ["/repos/c"],
+      openRoots: ["/repos/d"],
     });
     props?.onRecordWorkPlace?.({
       complete: false,
       worktreeRoots: ["/repos/c"],
       localRoots: [],
+      openRoots: [],
     });
     expect(context.updateCfg).toHaveBeenLastCalledWith({
       workPlacesRecorded: undefined,
       followedWorktreeRoots: ["/repos/c"],
       localWorkRoots: [],
+      openWorkRoots: [],
+    });
+  });
+
+  // #4931: the server knew of a worktree this window did not. A saved Local would be refused again.
+  it.each([
+    ["/repos/a", { executionLocation: undefined, executionLocationRoot: undefined }],
+    ["/repos/b", {}],
+  ])("asks where to work after the server refused the own folder of %s", (root, choice) => {
+    const context = renderHost({
+      repositoryPath: "/repos/a",
+      workPlacesRecorded: true,
+      followedWorktreeRoots: [],
+      localWorkRoots: ["/repos/a", "/repos/b"],
+      executionLocation: "local",
+      executionLocationRoot: "/repos/a",
+    });
+    windowRendered.mock.calls.at(-1)?.[0].onOwnFolderRefused?.(root);
+    expect(context.updateCfg).toHaveBeenLastCalledWith({
+      workPlacesRecorded: true,
+      followedWorktreeRoots: [],
+      localWorkRoots: ["/repos/a", "/repos/b"].filter((entry) => entry !== root),
+      openWorkRoots: [root],
+      ...choice,
     });
   });
 
@@ -751,6 +779,7 @@ describe("CodingWorkbenchWindowHost", () => {
         complete: false,
         worktreeRoots: [],
         localRoots: [],
+        openRoots: [],
       });
     });
 
@@ -846,6 +875,7 @@ describe("CodingWorkbenchWindowHost", () => {
         executionLocationRoot: "/repos/a",
         followedWorktreeRoots: [],
         localWorkRoots: ["/repos/a"],
+        openWorkRoots: [],
       });
       view.props()?.onPinRepository?.("/repos/a");
       view.show(instance("/repos/a", "local"));
@@ -877,6 +907,7 @@ describe("CodingWorkbenchWindowHost", () => {
       workPlacesRecorded: mark,
       followedWorktreeRoots: roots,
       localWorkRoots: [],
+      openWorkRoots: [],
       executionLocation: undefined,
       targetBranch: undefined,
       targetBranchRoot: undefined,

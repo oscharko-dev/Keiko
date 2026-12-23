@@ -6114,7 +6114,7 @@
       "stateImpact": [
         {
           "store": "ui-store-schema",
-          "description": "UI store schema 107 to 112 records for a Coding Workbench run whether its process guard was unavailable, how its Windows processes were tracked, why a session could not be read, which file changes still have to be cleaned up and whether an edit could not be fully put back. Existing Chats, tasks and history carry forward. The change is forward-only: an earlier Keiko refuses a schema-112 UI store as newer than it supports, so a downgrade needs a copy of the data folder made before the update.",
+          "description": "UI store schema 107 to 113 records for a Coding Workbench run whether its process guard was unavailable, how its Windows processes were tracked, why a session could not be read, which file changes still have to be cleaned up whether an edit could not be fully put back, and where each window last worked in a repository. Existing Chats, tasks and history carry forward. The change is forward-only: an earlier Keiko refuses a schema-113 UI store as newer than it supports, so a downgrade needs a copy of the data folder made before the update.",
           "remediation": "no-action-required",
           "userActionRequired": false
         }

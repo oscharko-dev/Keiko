@@ -12,12 +12,15 @@ export interface WorkPlaceRecord {
   readonly worktreeRoots: readonly string[];
   /** The person's choice, or a workspace seen in a window whose record is complete. */
   readonly localRoots: readonly string[];
+  /** The server knows of a worktree here that this window does not: only the person's answer counts. */
+  readonly openRoots: readonly string[];
 }
 
 export const UNKNOWN_WORK_PLACES: WorkPlaceRecord = {
   complete: false,
   worktreeRoots: [],
   localRoots: [],
+  openRoots: [],
 };
 
 /**
@@ -58,6 +61,7 @@ function recordedPlace(
   root: string,
   record: WorkPlaceRecord,
 ): WorkbenchExecutionLocation | undefined {
+  if (record.openRoots.includes(root)) return undefined;
   if (record.worktreeRoots.includes(root)) return "worktree";
   return record.localRoots.includes(root) || record.complete ? "local" : undefined;
 }
@@ -87,15 +91,17 @@ function offeredPlace(
   return offered[0] ?? location;
 }
 
-// No worktree can be made here. The window works in the folder already, or
-// what is known says Local; a worktree the person chose or lost does not turn into the folder itself.
+// No worktree can be made here. The window works in the folder already, or what is known says Local
+// and the runtime works in place; a worktree the person chose or lost does not turn into the folder.
 function folderPlace(input: StartPlaceInput, record: WorkPlaceRecord): StartPlace {
   const { root, instance, offered } = input;
   const inPlace = offered === undefined || offered.includes("local");
   const worksHere = instance?.workspaceKind === "folder" && instance.repositoryRoot === root;
-  return worksHere || knownPlace(input, record) === "local"
+  if (worksHere) return { location: "local" };
+  if (!inPlace) return { location: "worktree", question: "unsupported" };
+  return knownPlace(input, record) === "local"
     ? { location: "local" }
-    : { location: "worktree", question: inPlace ? "folder" : "unsupported" };
+    : { location: "worktree", question: "folder" };
 }
 
 /**
@@ -145,7 +151,8 @@ export function workPlacesAfter(
   const inWorktree = place === "worktree";
   const current = inWorktree ? record.worktreeRoots : record.localRoots;
   const other = inWorktree ? record.localRoots : record.worktreeRoots;
-  if (current[0] === root && !other.includes(root)) return record;
+  const settled = !other.includes(root) && !record.openRoots.includes(root);
+  if (current[0] === root && settled) return record;
   const worktrees = movedTo(record.worktreeRoots, root, inWorktree);
   const locals = movedTo(record.localRoots, root, !inWorktree);
   return {
@@ -153,6 +160,18 @@ export function workPlacesAfter(
     complete: record.complete && !worktrees.dropped,
     worktreeRoots: worktrees.roots,
     localRoots: locals.roots,
+    openRoots: record.openRoots.filter((entry) => entry !== root),
+  };
+}
+
+/** The record once the server refused the person's own folder here: the window asks. */
+export function workPlacesRefused(record: WorkPlaceRecord, root: string): WorkPlaceRecord {
+  const open = movedTo(record.openRoots, root, true);
+  return {
+    complete: record.complete && !open.dropped,
+    worktreeRoots: record.worktreeRoots.filter((entry) => entry !== root),
+    localRoots: record.localRoots.filter((entry) => entry !== root),
+    openRoots: open.roots,
   };
 }
 
@@ -164,6 +183,7 @@ export function workPlacesAfter(
 export function workPlacesWithTask(record: WorkPlaceRecord, root: string): WorkPlaceRecord {
   if (record.complete) return workPlacesAfter(record, root, "worktree");
   return {
+    ...record,
     complete: false,
     worktreeRoots: record.worktreeRoots.filter((entry) => entry !== root),
     localRoots: record.localRoots.filter((entry) => entry !== root),
