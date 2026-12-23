@@ -60,13 +60,16 @@ import {
 } from "./http.js";
 import {
   createGatewayToolCatalogBridge,
+  GatewayToolCatalogError,
   retainMeasuredCatalogFailureUsage,
   type GatewayToolCatalogBridge,
 } from "./toolCatalogBridge.js";
+import { retainHandBack } from "./toolCallHandBack.js";
 import {
   bindNormalizedToolCalls,
   carriedReasoning,
   normalizeChatResponse,
+  normalizeForHandBack,
   normalizedFinishReason,
   normalizedTokenUsage,
   partialUsageFromAnswer,
@@ -1348,8 +1351,40 @@ function bindCatalogResponse(
     return bindNormalizedToolCalls(redacted.response, catalog.bindCalls);
   } catch (error) {
     if (reportedUsage !== undefined) retainMeasuredCatalogFailureUsage(error, reportedUsage);
+    if (error instanceof GatewayToolCatalogError)
+      retainHandBack(error, () => handBackResponse(response, secrets, catalog, options));
     throw error;
   }
+}
+
+function normalizedOrHandedBack(
+  normalize: () => NormalizedResponse,
+  handBack: () => NormalizedResponse | undefined,
+): NormalizedResponse {
+  try {
+    return normalize();
+  } catch (error) {
+    retainHandBack(error, handBack);
+    throw error;
+  }
+}
+
+/** The answer for a runtime that answers the model's mistaken calls itself, redacted as ever. */
+function handBackResponse(
+  response: NormalizedResponse,
+  secrets: readonly string[],
+  catalog: GatewayToolCatalogBridge,
+  options: { readonly policy: ContentRedactionPolicy; readonly requiredReasoning: boolean },
+): NormalizedResponse | undefined {
+  const redacted = redactResponse(
+    response,
+    secrets,
+    catalog.isExactContentTool,
+    options.policy,
+    options.requiredReasoning,
+  ).response;
+  const toolCalls = catalog.handBackCalls(redacted.toolCalls, secrets);
+  return toolCalls === undefined ? undefined : { ...redacted, toolCalls };
 }
 
 function assertUsableAssistantResponse(
@@ -2372,27 +2407,40 @@ export class OpenAiAdapter implements ProviderAdapter {
       isRecord(payload) ? payload.usage : undefined,
       0,
     );
-    const normalized = normalizeChatResponse(
-      payload,
-      config.modelId,
-      {
-        requestId: this.deps.requestId,
-        latencyMs: this.now() - start,
-        costClass: this.deps.costClass,
-      },
-      request.responseFormat?.type === "json_schema",
-      secrets,
+    const seed = {
+      requestId: this.deps.requestId,
+      latencyMs: this.now() - start,
+      costClass: this.deps.costClass,
+    };
+    const binding = {
+      reportedUsage,
+      policy: contentPolicy(request),
+      requiredReasoning: requiresReasoningState(request, config),
+    };
+    const normalized = normalizedOrHandedBack(
+      (): NormalizedResponse =>
+        normalizeChatResponse(
+          payload,
+          config.modelId,
+          seed,
+          request.responseFormat?.type === "json_schema",
+          secrets,
+        ),
+      // Arguments that are no JSON object: the runtime can answer that call as well.
+      () =>
+        handBackResponse(
+          normalizeForHandBack(payload, config.modelId, seed, secrets),
+          secrets,
+          catalog,
+          binding,
+        ),
     );
     assertUsableAssistantResponse(normalized, config.modelId, secrets, reportedUsage);
     return bindCatalogResponse(
       normalized,
       secrets,
       catalog,
-      {
-        reportedUsage,
-        policy: contentPolicy(request),
-        requiredReasoning: requiresReasoningState(request, config),
-      },
+      binding,
       (redactedStringCount, toolCallCount) => {
         this.logToolArgumentsRedacted(config.modelId, redactedStringCount, toolCallCount);
       },

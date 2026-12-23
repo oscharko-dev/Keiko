@@ -439,6 +439,7 @@
   "gateway.tool-arguments.redacted": "model-gateway",
   "gateway.tool-calling.verification": "model-gateway",
   "gateway.tool-catalog.call-bound": "model-gateway",
+  "gateway.tool-catalog.handed-back": "model-gateway",
   "gateway.tool-catalog.native-passthrough": "model-gateway",
   "gateway.tool-catalog.projected": "model-gateway",
   "gateway.tool-catalog.rejected": "model-gateway",

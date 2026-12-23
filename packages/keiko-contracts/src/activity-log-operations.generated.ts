@@ -31519,6 +31519,63 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
   {
     contractKind: "activity-log-operation",
     schemaVersion: 1,
+    op: "gateway.tool-catalog.handed-back",
+    category: "gateway",
+    owner: "keiko-model-gateway",
+    emitter: "toolCallHandBack.handBackCalls",
+    fields: {
+      completeness: {
+        type: "string",
+        dataClass: "completeness-state",
+        required: true,
+      },
+      loss: {
+        type: "string",
+        dataClass: "loss-state",
+        required: true,
+      },
+      projectionDigest: {
+        type: "string",
+        dataClass: "digest",
+        required: true,
+        maxLength: 128,
+      },
+      toolCount: {
+        type: "integer",
+        dataClass: "count",
+        required: true,
+      },
+      unofferedCount: {
+        type: "integer",
+        dataClass: "count",
+        required: true,
+      },
+      invalidArgumentsCount: {
+        type: "integer",
+        dataClass: "count",
+        required: true,
+      },
+      unparsedArgumentsCount: {
+        type: "integer",
+        dataClass: "count",
+        required: true,
+      },
+      oversizedArgumentsCount: {
+        type: "integer",
+        dataClass: "count",
+        required: true,
+      },
+    },
+    causal: "none",
+    lifecycle: "state",
+    analyzerProjection: "timeline",
+    failureClasses: ["gateway-tool-catalog"],
+    proofIds: ["gateway.tool-catalog.handed-back.emitted-line"],
+    releaseImpact: "patch",
+  },
+  {
+    contractKind: "activity-log-operation",
+    schemaVersion: 1,
     op: "gateway.tool-catalog.native-passthrough",
     category: "gateway",
     owner: "keiko-model-gateway",

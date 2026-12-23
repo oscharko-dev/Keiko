@@ -354,7 +354,11 @@ export type {
 export * as PromptEnhancer from "./promptEnhancer/index.js";
 export * as PrDescription from "./prDescription/index.js";
 
-export { createGatewayToolCatalogBridge, GatewayToolCatalogError } from "./toolCatalogBridge.js";
+export {
+  createGatewayToolCatalogBridge,
+  GatewayToolCatalogError,
+  toolCallCorrection,
+} from "./toolCatalogBridge.js";
 export { ProviderResponseInvalidError, ResponseRedactionError } from "./openai-adapter.js";
 export type { GatewayToolCatalogBridge } from "./toolCatalogBridge.js";
 

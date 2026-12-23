@@ -4,7 +4,7 @@
   "joinsWith": "docs/observability/op-catalog.generated.json",
   "registry": {
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "2cc0fae50b294775d2b2e95ceab798d9bcba2a77c87b56bd4651d8f03edead50"
+    "catalogDigest": "09dbff74d3b9f40e33f474b40247e0a41ffef75bd2ff5f3a31dac9ce7ab7bf40"
   },
   "autonomyContext": {
     "role": "closed-context",
@@ -75,9 +75,9 @@
   },
   "failureModes": ["rejection", "dependency-failure", "crash", "loss"],
   "summary": {
-    "operationCount": 861,
-    "proofCount": 887,
-    "resolvedProofCount": 887,
+    "operationCount": 862,
+    "proofCount": 888,
+    "resolvedProofCount": 888,
     "failureClassCount": 453,
     "scenarioCount": 30,
     "resolvedScenarioCount": 30
@@ -404,6 +404,7 @@
         "gateway.tool-arguments.redacted",
         "gateway.tool-calling.verification",
         "gateway.tool-catalog.call-bound",
+        "gateway.tool-catalog.handed-back",
         "gateway.tool-catalog.native-passthrough",
         "gateway.tool-catalog.projected",
         "gateway.tool-catalog.rejected",
@@ -2877,6 +2878,9 @@
     "gateway.tool-calling.verification.line": ["packages/keiko-server/src/gateway-setup.test.ts"],
     "gateway.tool-catalog.call-bound.emitted-line": [
       "packages/keiko-model-gateway/src/toolCatalogBridge.test.ts"
+    ],
+    "gateway.tool-catalog.handed-back.emitted-line": [
+      "packages/keiko-model-gateway/src/gateway.tool-call-hand-back.test.ts"
     ],
     "gateway.tool-catalog.native-passthrough.emitted-line": [
       "packages/keiko-model-gateway/src/toolCatalogBridge.test.ts"

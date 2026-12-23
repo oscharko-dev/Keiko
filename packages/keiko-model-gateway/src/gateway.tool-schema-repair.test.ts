@@ -629,7 +629,12 @@ describe("Gateway bounded tool-schema repair", () => {
       log: { write: (event): void => void events.push(event) },
     });
 
-    await expect(gateway.chat(request())).rejects.toMatchObject({ retryable: true });
+    // The correction budget is spent: the last call goes to the runtime, which answers the model.
+    const handed = await gateway.chat(request());
+    expect(handed.toolCalls.map(({ id, name }) => ({ id, name }))).toEqual([
+      { id: "call-3", name: "keiko_changeset_edit" },
+    ]);
+    expect(handed.toolCalls[0]?.invocation).toBeUndefined();
 
     expect(bodies).toHaveLength(3);
     expect(JSON.stringify(bodies)).not.toContain(INVALID_ARGUMENT_SECRET);
@@ -860,8 +865,9 @@ describe("Gateway streamed tool-schema repair (#3873 review)", () => {
   });
 
   // Answer text the caller already received commits the stream: a preface sentence, then a
-  // malformed call, surfaces at once, because a repair would deliver the sentence a second time.
-  it("does not repair a rejected tool call that follows answer text the caller received", async () => {
+  // malformed call, is not repaired, because a repair would deliver the sentence a second time. The
+  // runtime gets the call and answers the model instead.
+  it("hands a rejected tool call that follows delivered answer text to the runtime", async () => {
     const events: ModelGatewayLogEvent[] = [];
     const preface = { content: "I will edit the file." };
     const call = {
@@ -899,7 +905,12 @@ describe("Gateway streamed tool-schema repair (#3873 review)", () => {
       log: { write: (event): void => void events.push(event) },
     });
 
-    await expect(drainStream(gateway)).rejects.toBeInstanceOf(GatewayToolCatalogError);
+    const handed = await drainStream(gateway);
+    expect(handed?.content).toBe("I will edit the file.");
+    expect(handed?.toolCalls).toMatchObject([
+      { id: "call-after-text", name: "keiko_changeset_edit" },
+    ]);
+    expect(handed?.toolCalls[0]?.invocation).toBeUndefined();
     expect(fetchImpl).toHaveBeenCalledOnce();
     expect(events.filter((event) => event.op === "gateway.tool-catalog.repair")).toEqual([]);
   });

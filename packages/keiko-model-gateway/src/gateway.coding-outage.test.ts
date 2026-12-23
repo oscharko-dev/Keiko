@@ -338,23 +338,15 @@ describe("coding-workbench outage tolerance", () => {
       },
     );
 
-    const outcome = await gateway
-      .chat({
-        ...request("coding-turn"),
-        toolCatalog: openCodeGatewayCatalogAdvertisement(CATALOG_NOW),
-      })
-      .then(
-        () => undefined,
-        (error: unknown) => error,
-      );
+    const outcome = await gateway.chat({
+      ...request("coding-turn"),
+      toolCatalog: openCodeGatewayCatalogAdvertisement(CATALOG_NOW),
+    });
 
     expect(calls).toBe(3);
-    expect(outcome).toBeInstanceOf(GatewayToolCatalogError);
-    expect(outcome).toMatchObject({
-      code: "GATEWAY_MALFORMED_TOOL_CALL",
-      reason: "invalid-arguments",
-      retryable: true,
-    });
+    // The attempts are spent; the runtime gets the last call and answers the model itself.
+    expect(outcome?.toolCalls).toMatchObject([{ id: "call-3" }]);
+    expect(outcome?.toolCalls[0]?.invocation).toBeUndefined();
     expect(linesOf(events, "gateway.tool-catalog.repair")).toHaveLength(2);
     const scheduled = linesOf(events, "gateway.retry.scheduled");
     expect(scheduled.map((line) => line.extra?.retryPolicy)).toEqual(["attempts", "attempts"]);
