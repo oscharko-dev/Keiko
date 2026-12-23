@@ -2004,6 +2004,9 @@ function windowsResultMissing(
   return windowsCleanup === "unconfirmed" && outcome === "done" && terminalAt === undefined;
 }
 
+/** `keiko stop` waits 10 s for the whole server, so one check may use only a part of that. */
+const WINDOWS_CHECK_SHUTDOWN_MS = 5_000;
+
 function windowsCleanupOutcome(reason: WindowsRootReconciliation): "done" | "unconfirmed" {
   return reason === "absent" || reason === "rebooted" || reason === "stopped"
     ? "done"
@@ -5522,6 +5525,7 @@ export class CodingRuntimeOrchestrator {
       : this.transition(current, "recovery-required", "recovery-required");
   }
 
+  private windowsChecksLeft = false;
   private readonly pendingWindowsChecks = new Map<
     string,
     { readonly store: CodingRuntimeSnapshotStore; readonly done: Promise<void> }
@@ -5630,6 +5634,11 @@ export class CodingRuntimeOrchestrator {
     store.recordWindowsCleanup(runId, "pending", this.now().toISOString());
     const check = this.verifyWindowsRoot(store, runId)
       .then((reason) => {
+        if (this.windowsChecksLeft) {
+          // The store may be closed already. The next start checks this run again.
+          this.logPendingRecovery(snapshot, origin, reason);
+          return;
+        }
         this.unsavedWindowsCleanup.set(runId, { store, origin, reason });
         this.persistWindowsCleanup(snapshot);
         // Retry a transient write once before startup returns. A longer outage can
@@ -5643,6 +5652,19 @@ export class CodingRuntimeOrchestrator {
         this.pendingWindowsChecks.delete(runId);
       });
     this.pendingWindowsChecks.set(runId, { store, done: check });
+  }
+
+  /** Shutdown gives a running check a short time only: a process query alone can take 30 s. */
+  private async leaveWindowsChecks(): Promise<void> {
+    const checks = [...this.pendingWindowsChecks.values()].map(({ done }) => done);
+    if (checks.length === 0) return;
+    let limit: ReturnType<typeof setTimeout> | undefined;
+    const expired = new Promise<void>((resolve) => {
+      limit = setTimeout(resolve, WINDOWS_CHECK_SHUTDOWN_MS);
+    });
+    await Promise.race([Promise.all(checks), expired]);
+    clearTimeout(limit);
+    this.windowsChecksLeft = this.pendingWindowsChecks.size > 0;
   }
 
   // Startup checks the runs of every Workbench, so the row can belong to another window's slot.
@@ -5751,7 +5773,7 @@ export class CodingRuntimeOrchestrator {
     this.shuttingDown = true;
     this.scheduledWakes?.stop();
     await this.drainStartAdmission();
-    await Promise.all([...this.pendingWindowsChecks.values()].map(({ done }) => done));
+    await this.leaveWindowsChecks();
     await this.undoWindow.close("shutdown");
     await this.retryPendingStartCleanup();
     const current = this.current();

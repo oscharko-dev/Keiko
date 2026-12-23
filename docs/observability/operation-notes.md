@@ -1229,8 +1229,9 @@ under the same correlation with `windowsCleanupReason`. Only `absent`, `rebooted
 complete the check. Missing or mismatched identity, ambiguity, an unavailable process list
 and an unconfirmed stop require a warning before acknowledgment. A person may acknowledge while
 the check still runs. The outcome line then follows `coding-runtime.run.recovery-acknowledged`
-with `acknowledged: true`, and the ledger row keeps `unconfirmed`. No PID, creation time, boot
-time or command output is logged. `coding-runtime.workspace-selection.refused` records a
+with `acknowledged: true`, and the ledger row keeps `unconfirmed`. A shutdown waits at most 5 s for
+a running check. A later outcome is only logged, and the next start checks the run again. No PID,
+creation time, boot time or command output is logged. `coding-runtime.workspace-selection.refused` records a
 refused task-workspace selection under the selection request's correlation id, with the closed
 `blockedBy` (`run-starting`, `run-executing`, `recovery-unacknowledged`, `runtime-slot-held`) and the `runId` holding
 the slot. A removal refused by a pending admission or a ledger run writes the same line under the

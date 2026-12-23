@@ -1628,6 +1628,49 @@ describe("CodingRuntimeOrchestrator", () => {
     },
   );
 
+  it("shuts down while a Windows check never answers, and only logs a late answer", async () => {
+    using db = new DatabaseSync(":memory:");
+    runMigrations(db);
+    const store = createCodingRuntimeSnapshotStore(db);
+    await seedInterruptedWindowsRun(store);
+    const captured = captureActivityLog();
+    const sink = captureDiagnostics();
+    const answer = deferred<"stopped">();
+    const { orchestrator: actor } = fixtureFrom({
+      snapshotStore: store,
+      activityLog: captured.activityLog,
+      diagnostics: sink.diagnostics,
+      reconcileWindowsRoot: () => answer.promise,
+    });
+    actor.startupReconcileNow();
+    vi.useFakeTimers();
+    try {
+      let ended = false;
+      const shutdown = actor.shutdown().then(() => {
+        ended = true;
+      });
+      await vi.advanceTimersByTimeAsync(4_900);
+      expect(ended).toBe(false);
+      await vi.advanceTimersByTimeAsync(200);
+      expect(ended).toBe(true);
+      await shutdown;
+    } finally {
+      vi.useRealTimers();
+    }
+    const revision = store.get("run-1")?.revision;
+    const failures = sink.records.length;
+
+    answer.resolve("stopped");
+    await vi.waitFor(() => {
+      expect(
+        captured.records.filter((row) => row.extra?.windowsCleanupReason === "stopped"),
+      ).toHaveLength(1);
+    });
+    // The next start checks the run again, so nothing is written after the shutdown.
+    expect(store.get("run-1")).toMatchObject({ revision, windowsCleanup: "pending" });
+    expect(sink.records).toHaveLength(failures);
+  });
+
   it("saves the Windows result after an acknowledgement that failed half way", async () => {
     using db = new DatabaseSync(":memory:");
     runMigrations(db);
