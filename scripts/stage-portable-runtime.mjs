@@ -2247,9 +2247,12 @@ function compileLinuxLauncher(target, destination) {
 
 // The launcher uses the same admitted toolchain as the runtime helpers. Keep staging's
 // bounded diagnostic and exit behavior when the toolchain is unavailable.
-function resolveLauncherMsvcEnv() {
+function resolveLauncherToolchain() {
   try {
-    return resolveWindowsRuntimeMsvcEnv();
+    const env = resolveWindowsRuntimeMsvcEnv();
+    const resourceCompiler = windowsMsvcToolFromPath(env.PATH, "rc.exe");
+    assertWindowsRuntimeResourceCompiler(env, resourceCompiler);
+    return { env, resourceCompiler };
   } catch (error) {
     return fail(error instanceof Error ? error.message : String(error));
   }
@@ -2265,9 +2268,7 @@ function windowsToolFromPath(envPath, tool) {
 
 function compileWindowsLauncher(target, destination, generationId) {
   requireWindowsLauncherIconSource();
-  const env = resolveLauncherMsvcEnv();
-  const resourceCompiler = windowsToolFromPath(env.PATH, "rc.exe");
-  assertWindowsRuntimeResourceCompiler(env, resourceCompiler);
+  const { env, resourceCompiler } = resolveLauncherToolchain();
   const tempRoot = mkdtempSync(join(tmpdir(), "keiko-windows-launcher-resource-"));
   try {
     const resourcePath = join(tempRoot, "keiko-portable-launcher.res");

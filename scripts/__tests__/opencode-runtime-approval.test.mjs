@@ -1238,6 +1238,7 @@ function sourceForFailedWindowsProof(kind) {
 
 describe("Windows candidate journey failure evidence", () => {
   it.each([
+    ["stream-missing", "ended", true],
     ["journey-failed", "ended", true],
     ["journey-failed", "refused", false],
     ["worker-deadline", "ended", false],
