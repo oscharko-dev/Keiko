@@ -2660,16 +2660,16 @@ describe.skipIf(!devLaneDiscoveryFunctionalEnabled())(
       });
       // The background job, the busy foreground child and the detached process remained.
       expect(sweepLines(run.log, run.runId)[0]?.roundCount).toBeGreaterThanOrEqual(1);
-      await vi.waitFor(
+      // A signal nobody in Keiko sent ended the runtime, and the end of its processes is proven: the
+      // run failed and leaves nothing to recover (ADR-0137 D5). The next message starts at once.
+      const crashed = await vi.waitFor(
         async () => {
-          expect((await runSnapshot(run.pipeline, run.runId))?.state).not.toBe("running");
+          const snapshot = await runSnapshot(run.pipeline, run.runId);
+          expect(snapshot?.state).toBe("failed");
+          return snapshot;
         },
         { timeout: 30_000, interval: 100 },
       );
-      // A runtime ended by a signal nobody in Keiko sent leaves an interrupted run (ADR-0137 D5):
-      // the next message starts at once, without a confirmation.
-      const crashed = await runSnapshot(run.pipeline, run.runId);
-      expect(crashed?.state).toBe("recovery-required");
       run.fixture.script.mode = "lifecycle-continue";
       transcripts.length = 0;
       const continued = await startRun(run.pipeline, {
