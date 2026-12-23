@@ -124,6 +124,23 @@ describe("customer environment verdict", () => {
     }
   });
 
+  it("expects npm 1.7.2 to fail on an ordinary PC only for want of the shared folder", () => {
+    const profile = "windows-ordinary-pc";
+    expect(profileCases(profile)).toEqual([
+      { file: "negative", version: "1.7.2", verdict: "publish-full-access-checks-unavailable" },
+      {
+        file: "negative-shared-node",
+        condition: "shared-node",
+        version: "1.7.2",
+        verdict: "commit-on-server",
+      },
+    ]);
+    expect(profileCases(profile, "2.0.0").map(({ verdict }) => verdict)).toEqual([
+      "commit-on-server",
+      "commit-on-server",
+    ]);
+  });
+
   it("runs the same Windows controls in the AppLocker job as the receipts expect", () => {
     const script = readFileSync("scripts/testing/release-lab/customer-applocker.ps1", "utf8");
     for (const profile of [
