@@ -1,0 +1,164 @@
+# Document corpus lab
+
+The document corpus lab (#4836) indexes a fixed list of real public documents through Keiko's own
+Knowledge Pod indexing and shows, per document, whether it was indexed, failed with the right cause,
+failed with a wrong cause, hung, crashed or used too much memory. It measures and reports. It
+changes nothing in `packages/keiko-local-knowledge/` and repairs nothing it finds.
+
+It exists because one real PDF with repeated heading paths stopped Knowledge Pod indexing (#4834)
+and no synthetic fixture caught it.
+
+## Commands
+
+```bash
+npm run build:packages                      # the jobs import the built packages
+npm run lab:document-corpus -- download     # fetches the pinned documents into the cache
+npm run lab:document-corpus -- run          # indexes them; reads only the cache
+npm run lab:document-corpus -- run          # a second run for the determinism check
+npm run lab:document-corpus -- compare <first>/result.json <second>/result.json
+```
+
+The lab folder is `.keiko-lab/document-corpus-lab/` in the checkout (ignored by Git); pass
+`--lab-dir <dir>` to put it elsewhere. `download` writes `cache/<sha256>` and
+`download-report.json`. Every `run` writes a new folder `runs/<run id>/` with `result.json`,
+`result.md` (the tables for a pull request) and one folder per job with its spec, its body-free
+result and its peak memory. `--keep-stores` keeps each job's copied documents and store for
+debugging; by default they are deleted after the job.
+
+## What a run does
+
+1. Validates the corpus list (below). An invalid list stops the run with exit code 2.
+2. Checks every cached document against its pinned SHA-256. A missing file is `not-available`, a
+   changed one `checksum-mismatch`; both are findings, and the run continues with the others.
+3. Indexes every document in its own job, then all documents in one job, then the same
+   all-documents job cancelled in the middle and resumed, then the negative control.
+
+Every job runs in its own Node process with a fresh store under the run folder, never the person's
+own Keiko folder, and with `KEIKO_OS_KEYCHAIN=off`. Network access is refused inside the job
+process before any product code loads, and the run itself never fetches anything.
+
+## Same setup as the product, and the differences
+
+A job composes `runIndexingJob` the way `buildIndexingOptions` in
+`packages/keiko-server/src/local-knowledge-handlers.ts` does: `createDefaultParserRegistry`,
+`createProgressivePdfExtractor`, `DEFAULT_LARGE_DOCUMENT_RESOURCE_POLICY`, `nodeWorkspaceFs`
+(`@oscharko-dev/keiko-workspace/internal/fs`, as the server imports it) and an `AbortSignal`. It
+uses only public exports. The differences, stated again in every result's `setup`:
+
+- **OCR is off** (`nullOcrAdapter`, OCR capability `unavailable`). OCR quality is out of scope and a
+  run must be the same on every machine. A page without a text layer therefore ends with the
+  product's own "no text" outcome.
+- **The embedding function is local**: the package's deterministic `scriptedAdapter` from
+  `@oscharko-dev/keiko-local-knowledge/testing`. No model and no network is needed.
+- The operator variables the server reads (`KEIKO_LK_LARGE_DOC_THRESHOLD_BYTES`, discovery limits,
+  contextual retrieval) are not applied; the defaults are.
+
+## The corpus list
+
+`scripts/testing/document-corpus-lab/corpus.json` holds 40 to 80 entries. No document is ever
+committed: an entry holds only the address, SHA-256, size in bytes, licence or terms with a link,
+the properties the document stands for, how the property was checked, and the expected outcome
+with its reason. The loader refuses a list that breaks a rule: schema, unique ids, digests and
+addresses, HTTPS only, sizes within 256 MiB per file and 2 GiB in total, every required property
+covered, entry count within range.
+
+Required properties (issue #4836): `multilingual-cyrillic`, `mixed-scripts`, `repeated-headings`,
+`rotated-pages`, `identity-h-without-tounicode`, `image-only-pages`, `acroform`, `xfa`,
+`encrypted-user-password`, `encrypted-owner-password-only`, `linearized`, `object-streams`,
+`broken-xref`, `large-docx`, `large-xlsx`, `large-pptx`. Further ones: `plain-text-pdf`,
+`large-pdf` (over the 64 MiB large-file threshold, so it takes the progressive path).
+
+Sources are addresses that do not change: files in public repositories at a full commit SHA,
+year-pinned public-domain government documents and archive items. A changed checksum is a clear
+error for that entry, never a new baseline. An address that is gone is reported as `not-available`.
+
+### Expected outcomes
+
+The expected outcome of every entry is fixed in the list **before the first run**, derived from the
+document's property, never copied from an observed result. Where the right outcome is really open,
+the entry says `undecided`; it is reported and never counted as green.
+
+| Expected              | Meaning                                                                                                                                                             |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `indexed`             | The document is extracted and chunked, and has vectors.                                                                                                             |
+| `skipped-unsupported` | The product reports the document as unsupported (for example a PDF without any text layer while OCR is off).                                                        |
+| `failed` + cause      | The document fails, with this closed cause code from the product's event stream, for example `DISCOVERY_FAILED:PARSER_FAILED` for a PDF that needs a user password. |
+| `undecided`           | The right outcome is open; reported, not counted as green.                                                                                                          |
+
+Observed outcomes may also be `empty` (processed without any chunk), `missing` (no outcome for the
+document at all), `hang`, `crash`, `memory-limit`, `not-available` and `checksum-mismatch`; each of
+these is a finding unless it is what the entry expects. A document's cause is the
+`IndexingJobError.code` the product reports for it; the message is kept only as a SHA-256. The
+product's parser diagnostics (for example `ENCRYPTED_PDF`) are not on the public event stream, so
+the lab does not read them, and it does not judge warnings.
+
+## Invariants, checked after every job
+
+1. **No job stays `running`**: `findResumableJob` returns nothing for the capsule when the job has
+   ended, read in the job's own process before any store reopen could recover the row.
+2. **Every failure names its real cause without content**: the code belongs to the product's closed
+   sets (`DISCOVERY_FAILED:<DiscoveryErrorCode>`, `IndexingErrorCode`, `INDEXING_INTERNAL_ERROR`,
+   the embedding-stopped codes) and is never `INDEXING_INTERRUPTED` for an in-process failure. A
+   throw that escapes the product's iterator is a finding.
+3. **Cancel and resume**: the all-documents job is cancelled through its `AbortSignal` once half of
+   the documents have settled, then resumed with `resume: true` on a reopened store. The lab checks
+   that the cancel really landed in the middle (at least one document settled, not all of them);
+   otherwise the run's result does not count (exit code 2). The resumed state (job status, every
+   document's outcome and cause, document, chunk and vector counts) must equal the uninterrupted
+   all-documents job.
+4. **Memory**: peak resident memory per job stays below **2 GiB**. The job process is preloaded
+   with `scripts/lib/peak-rss-reporter.mjs`, which stops it at the limit. The limit is a constant in
+   `job-runner.mjs` and is written into every result; it is never raised silently.
+5. **Consistency**: a document gets the same outcome alone and inside the all-documents job.
+
+A job that sends **no progress for 10 minutes** is classified as `hang` and stopped. Every product
+event and every activity-log line of the job counts as progress. A job is never called a hang
+because of its total duration: the product's 60-minute `maxWallClockMs` guards one step without
+progress, and a healthy large document may keep delivering for longer.
+
+## Negative control
+
+Part of every run. A copy of the first PDF and the first Office file whose undamaged copy is
+expected to index is damaged on purpose at run time: the PDF is cut after its first 64 bytes, the
+Office file loses the signature of its ZIP end-of-central-directory record. Each must be reported
+as `failed` with `DISCOVERY_FAILED:MALFORMED_INPUT` at exactly that entry. Otherwise the run ends
+with exit code 2 and its result does not count.
+
+## Exit codes
+
+| Code | Meaning                                                                                                                                                                                 |
+| ---- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 0    | Every decided document as expected, every invariant held. Undecided entries are listed apart.                                                                                           |
+| 1    | At least one finding (`compare`: the two runs differ; `download`: a document is not verified in the cache).                                                                             |
+| 2    | The lab itself failed: invalid list, product not built, empty cache, a job that could not set itself up, cancel not in the middle, negative control not red. The result does not count. |
+
+`compare` compares two `result.json` files on every field except durations, peak memory, the run id
+and where exactly the cancel landed.
+
+## Section paths property test
+
+`scripts/__tests__/document-corpus-lab-paths.property.test.mjs` (seeded, on
+`tests/support/property-testing.ts`) registers a generated parser through
+`createParserRegistry` / `registerParser` that emits arbitrary section lists: repeated and empty
+paths, headings that look like an ordinal suffix (`Intro (2)`), Cyrillic, mixed scripts and one
+title in composed and decomposed form. Each list is indexed with `runIndexingJob` into a fresh
+store. The store refuses a duplicate stored path, so a succeeding job with no failed document
+proves uniqueness. No public reader exposes the stored paths, so they are not compared pairwise.
+Against a build of the parent of 6f46e0c9d (before #4834) it fails on the first case:
+`KEIKO_PROPERTY_SEED=460922959`, counterexample `[["Résumé"],["Résumé"]]`, cause
+`UNIQUE constraint failed`.
+
+## Not in this lab
+
+Retrieval quality, ranking, chunking changes, parser repairs, OCR quality, any UI or CI, nightly
+runs and change triggers (they need CI and stay with the maintainers). Every finding is listed with
+the document's address and the reported cause, not repaired. A document that makes the process
+crash or grow without limit goes to private vulnerability reporting
+([SECURITY.md](../../SECURITY.md)), not into an issue or pull request.
+
+## Windows
+
+Everything runs natively on Windows 11. Job processes start hidden (`windowsHide`). Keep the lab
+folder on a data drive with room for the cache (about 200 MB) plus one more copy of the corpus and
+its store: each job copies its documents into its own folder and removes that folder when it ends,
+unless `--keep-stores` keeps them all.
