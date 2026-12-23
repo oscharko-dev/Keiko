@@ -1192,7 +1192,10 @@
                   The rate is estimated from the text the model streams (about four characters per
                   token), per model step, eased with hysteresis so it never flickers at a bound. A
                   tool call or a thinking pause holds the needle still; the dial never reads a pause
-                  as a slow model. Until the first text arrives, the dial stays at rest.
+                  as a slow model. A gap counts as a pause only when it is more than three times as
+                  long as the usual interval between updates; a model that delivers its text in
+                  large blocks keeps that rhythm and is measured. Until the first text arrives, the
+                  dial stays at rest.
                 </td>
               </tr>
               <tr>

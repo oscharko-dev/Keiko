@@ -319,7 +319,7 @@ describe("the record of activated models when Windows checks its owner (ADR-0171
         files: paths.map(() => ({ kind: "replaced" })),
       });
       expect(onWindows(answer, () => restored(memory(), provider()))).toEqual([]);
-      expect(host.inspections).toBeGreaterThan(1);
+      expect(host.inspections).toBe(2);
       expect(readFileSync(file).equals(before)).toBe(true);
     });
 

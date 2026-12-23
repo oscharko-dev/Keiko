@@ -114,7 +114,7 @@ export interface ModelChoiceOptions {
 
 export interface RememberedChoice {
   readonly modelId: string | null;
-  /** The file could not be read just now: the choice is not known, and nothing may replace it. */
+  /** The file could not be read just now: the choice is not known, and only a model the person picked may replace it. */
   readonly unread: boolean;
 }
 

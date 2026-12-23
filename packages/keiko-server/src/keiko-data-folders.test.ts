@@ -225,4 +225,16 @@ describe("the folder of the UI database (#4887)", () => {
     const home = join(sep, "home", "a");
     expect(uiDbDataFolder(join(home, "keiko-ui.db"), home)).toBeUndefined();
   });
+
+  it("is not named when it is the home folder under another, linked name", () => {
+    const root = mkdtempSync(join(tmpdir(), "keiko-linked-home-"));
+    roots.push(root);
+    const home = join(root, "home");
+    const link = join(root, "link");
+    mkdirSync(home);
+    symlinkSync(home, link, "junction");
+
+    expect(uiDbDataFolder(join(home, "keiko-ui.db"), link)).toBeUndefined();
+    expect(uiDbDataFolder(join(link, "keiko-ui.db"), home)).toBeUndefined();
+  });
 });

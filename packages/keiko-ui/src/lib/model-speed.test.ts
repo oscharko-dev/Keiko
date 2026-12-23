@@ -221,6 +221,19 @@ describe("model speed trace", () => {
     expect(rawTokensPerSecond(trace, resumedAt + 2_000)).toBeCloseTo(5, 6);
   });
 
+  it("takes a gap for a pause only beyond three times the usual interval", () => {
+    let steady = startModelSpeedTrace(0);
+    for (let at = 1_000; at <= 10_000; at += 3_000) {
+      steady = observeModelText(steady, ((at - 1_000) / 1000) * 20 * 4 + 40, at);
+    }
+    const chars = steady.samples.at(-1)?.chars ?? 0;
+    // Seven seconds between three-second slices is a late slice, ten seconds is a pause.
+    const late = observeModelText(steady, chars + 7 * 20 * 4, 17_000);
+    expect(rawTokensPerSecond(late, 17_000)).toBeCloseTo(20, 6);
+    const paused = observeModelText(steady, chars + 10 * 20 * 4, 20_000);
+    expect(rawTokensPerSecond(paused, 20_000)).toBeUndefined();
+  });
+
   it("holds the shown rate still while the text pauses", () => {
     let trace = stream(startModelSpeedTrace(0), 30, 0, 6_000);
     trace = tickModelSpeed(trace, 6_000);

@@ -175,7 +175,7 @@ describe.skipIf(process.platform === "win32")("remembered models across a restar
       const before = bytes(MODEL_ACTIVATION_FILE);
       sink.events.length = 0;
       const second = await restart(first, MODEL_ACTIVATION_FILE);
-      expect(host.opens).toBeGreaterThan(1);
+      expect(host.opens).toBe(6);
       expect(active(second)).toEqual([]);
       expect(bytes(MODEL_ACTIVATION_FILE)).toBe(before);
       expect(lines("gateway.activation.persistence")).toEqual([
@@ -273,6 +273,35 @@ describe.skipIf(process.platform === "win32")("remembered models across a restar
       const providers = config.providers.filter((provider) => provider.modelId !== A);
       holder.set({ ...config, providers }, true, "corr-removed");
       holder.set(config, true, "corr-added");
+      host.held = undefined;
+      record(second, B, true);
+      expect(active(second)).toEqual([B]);
+    });
+
+    it("keeps the unread record when only a connection changed", async () => {
+      const second = await heldStart();
+      const holder = second.gatewayConfig;
+      const config = holder?.current();
+      if (holder === undefined || config === undefined) throw new TypeError("No configuration.");
+      const before = bytes(MODEL_ACTIVATION_FILE);
+      const providers = config.providers.filter((provider) => provider.modelId !== A);
+      holder.set({ ...config, providers }, true, "corr-removed");
+      holder.set(config, true, "corr-added");
+      expect(bytes(MODEL_ACTIVATION_FILE)).toBe(before);
+      host.held = undefined;
+      record(second, B, true);
+      expect(active(second)).toEqual([B]);
+    });
+
+    it("forgets a model a new catalog dropped while the record was unread", async () => {
+      const second = await heldStart();
+      const holder = second.gatewayConfig;
+      const config = holder?.current();
+      if (holder?.replaceCatalog === undefined || config === undefined)
+        throw new TypeError("No configuration.");
+      const providers = config.providers.filter((provider) => provider.modelId !== A);
+      holder.replaceCatalog({ ...config, providers }, holder.generation(), "corr-removed");
+      holder.replaceCatalog(config, holder.generation(), "corr-added");
       host.held = undefined;
       record(second, B, true);
       expect(active(second)).toEqual([B]);
@@ -378,6 +407,20 @@ describe.skipIf(process.platform === "win32")("remembered models across a restar
       expect(bytes(MODEL_CHOICE_FILES.chat)).toBe(before);
       host.held = undefined;
       expect((await newChat(deps)).selectedModel).toBe(B);
+    });
+
+    it("is not replaced by an earlier default after a later Chat started with another", async () => {
+      const deps = await restart(await picked());
+      const before = bytes(MODEL_CHOICE_FILES.chat);
+      host.held = MODEL_CHOICE_FILES.chat;
+      const first = await newChat(deps);
+      record(deps, A, false);
+      expect((await newChat(deps)).selectedModel).toBe(B);
+      record(deps, A, true);
+      host.held = undefined;
+      const turn = { chatId: first.id, content: "Hello", modelId: A };
+      commitChatAfterTurn(deps, first, turn as Parameters<typeof commitChatAfterTurn>[2], A);
+      expect(bytes(MODEL_CHOICE_FILES.chat)).toBe(before);
     });
 
     it("is replaced by a model the person switched to in the open Chat", async () => {

@@ -91,7 +91,8 @@ export function savedChatModelChoice(deps: ChoiceDeps, correlationId: string): s
   // What the file holds now is what the next turn compares against, so a lost or replaced record
   // is written again at the next turn instead of being skipped as unchanged.
   if (deps.uiDbPath !== undefined) {
-    if (read?.unread === true) unreadChatDefaults.set(deps.uiDbPath, undefined);
+    if (read?.unread === true)
+      unreadChatDefaults.set(deps.uiDbPath, unreadChatDefaults.get(deps.uiDbPath) ?? new Set());
     else unreadChatDefaults.delete(deps.uiDbPath);
     if (saved === undefined) savedChatChoices.delete(deps.uiDbPath);
     else savedChatChoices.set(deps.uiDbPath, saved);
@@ -101,21 +102,22 @@ export function savedChatModelChoice(deps: ChoiceDeps, correlationId: string): s
 
 // The chat model this process last saved per file: a turn with the same model writes nothing.
 const savedChatChoices = new Map<string, string>();
-// Files whose last read failed because another program held them, with the default the Chat then
-// started with: a turn with that default must not replace the choice nobody could read.
-const unreadChatDefaults = new Map<string, string | undefined>();
+// Files whose last read failed because another program held them, with every default a Chat then
+// started with: a turn with such a default must not replace the choice nobody could read.
+const unreadChatDefaults = new Map<string, Set<string>>();
 // A person's pick whose write failed, per file: the next turn with that model tries again.
 const unsavedChatPicks = new Map<string, string>();
 
 // The person did not choose the default; the same model as a pick that was not saved yet is chosen.
 function standsInForUnreadChoice(path: string, modelId: string): boolean {
-  return unreadChatDefaults.get(path) === modelId && unsavedChatPicks.get(path) !== modelId;
+  return (
+    unreadChatDefaults.get(path)?.has(modelId) === true && unsavedChatPicks.get(path) !== modelId
+  );
 }
 
 /** Names the default a new Chat starts with, while the person's stored choice could not be read. */
 export function noteDefaultWithoutChoice(deps: ChoiceDeps, modelId: string): void {
-  if (deps.uiDbPath !== undefined && unreadChatDefaults.has(deps.uiDbPath))
-    unreadChatDefaults.set(deps.uiDbPath, modelId);
+  if (deps.uiDbPath !== undefined) unreadChatDefaults.get(deps.uiDbPath)?.add(modelId);
 }
 
 function readChoice(

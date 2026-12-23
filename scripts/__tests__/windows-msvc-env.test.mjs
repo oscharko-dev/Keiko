@@ -25,7 +25,8 @@ existsSyncMock.mockImplementation((path) => realFs.existsSync(path));
 const { buildWindowsGenerationLauncher } = await import("../stage-portable-runtime.mjs");
 const { resolveWindowsMsvcEnv, resolveWindowsRuntimeMsvcEnv, windowsToolFromPath } =
   await import("../lib/windows-msvc.mjs");
-const { compileSetupBootstrap } = await import("../build-windows-portable-setup.mjs");
+const { compileSetupBootstrap, WindowsPortableSetupError } =
+  await import("../build-windows-portable-setup.mjs");
 
 const VSWHERE_SUFFIX = ["Microsoft Visual Studio", "Installer", "vswhere.exe"].join(
   process.platform === "win32" ? "\\" : "/",
@@ -334,13 +335,19 @@ describe("resolveWindowsRuntimeMsvcEnv", () => {
     });
     try {
       // Staging reports and exits; the setup builder throws its own error type.
-      let shown = "";
+      let failure;
       try {
         build(join(root, "Keiko.exe"));
       } catch (error) {
-        shown = `${error.message} ${errorSpy.mock.calls.flat().join(" ")}`;
+        failure = error;
       }
+      const shown = `${failure?.message} ${errorSpy.mock.calls.flat().join(" ")}`;
       expect(shown).toMatch(/approved Windows SDK/u);
+      if (exitSpy.mock.calls.length === 0) {
+        expect(failure).toBeInstanceOf(WindowsPortableSetupError);
+      } else {
+        expect(exitSpy).toHaveBeenCalledExactlyOnceWith(1);
+      }
       expect(spawnSyncMock).toHaveBeenCalledTimes(4);
       expect(realFs.readdirSync(root)).toEqual([]);
     } finally {

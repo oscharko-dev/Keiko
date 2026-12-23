@@ -1,7 +1,8 @@
 // Script-owned MSVC toolchain resolution (#3072/#3075/#3084), the ONE home of the vswhere import.
-// Everything that ships (launcher, setup bootstrap, runtime helpers) imports the admitted
-// toolchain, also from an active Developer Command Prompt. The native test harnesses and the
-// attestation generator use `resolveWindowsMsvcEnv`. No workflow step persists this environment.
+// The launcher, the setup bootstrap and the runtime helpers are built with the admitted toolchain,
+// also from an active Developer Command Prompt. The attestation generator, although its carrier
+// ships, and some native test harnesses still use the general `resolveWindowsMsvcEnv`. No workflow
+// step persists this environment.
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { isAbsolute, join, win32 } from "node:path";

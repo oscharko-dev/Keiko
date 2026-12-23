@@ -531,8 +531,12 @@ class FileModelActivationMemory implements ModelActivationMemory {
     this.reportCapacity(overflow, correlationId);
     const removed = this.removalsByReason(next, reason, removalReasons);
     const removedCount = [...removed.values()].reduce((sum, count) => sum + count, 0);
-    // Still unread, the record is given up only for a change that must reach the disk.
-    if (this.recordUnread && this.forgotten.size > 0) this.rewritePending = true;
+    // Still unread, the record is given up only for a change that must reach the disk. A changed
+    // connection need not: its stored binding no longer matches when the record is read.
+    const mustReachDisk = [...this.forgotten.values()].some(
+      (why) => why !== "configuration-changed",
+    );
+    if (this.recordUnread && mustReachDisk) this.rewritePending = true;
     const stale = this.rewritePending;
     if (saved === 0 && removedCount === 0 && !stale) {
       // Nothing to write, but a rebind to an identical stored value is still worth remembering.

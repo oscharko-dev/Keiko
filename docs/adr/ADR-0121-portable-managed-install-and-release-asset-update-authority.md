@@ -1239,7 +1239,7 @@ to the program folder. A coding run is refused in a folder that contains Keiko's
 (`workspace-unqualified`, #4335), which covers the npm folder package's folder. Keiko's own data
 folders draw the last boundary (owner decision 2026-12-18, #4847): the runtime state directory
 (`KEIKO_STATE_DIR`, else `<launch folder>/.keiko`), the UI data folder (`KEIKO_UI_DATA_DIR`, else
-`~/.keiko`), the folder of the UI database (`--ui-db`, unless that is the home folder itself) and a
+`~/.keiko`), the folder of the UI database (`--ui-db`, unless that is the home folder itself; registration still refuses a project inside it) and a
 configured `KEIKO_MEMORY_DIR` are never a root, nor is any folder that lies inside
 one or holds one (`keiko-data-folder`). The one exception is a folder that holds Keiko's data only
 inside a `.keiko` folder, the default state of `keiko start` in a project (the UI database may sit
