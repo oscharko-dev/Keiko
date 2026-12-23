@@ -12,6 +12,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { tmpdir } from "node:os";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
+import { pathToFileURL } from "node:url";
 import type { Readable } from "node:stream";
 import { describe, expect, it } from "vitest";
 import { createRuntimeGatewayConfinement } from "@oscharko-dev/keiko-sandbox";
@@ -898,6 +899,9 @@ const REQUIRE_PROBE = [
 const LOCAL_MODULE_CANARY = "local-module-canary.js";
 const LOCAL_MODULE_TEXT = "LOCAL-MODULE-CANARY";
 /** A program that loads one module and returns its value, or the interpreter's refusal message. */
+const LOCAL_REFUSAL = "local files can't be imported.";
+const PACKAGE_REFUSAL = "packages can't be installed here.";
+
 function requireMessage(specifier: string): string {
   return `try { return String(require(${JSON.stringify(specifier)})); } catch (e) { return String(e && e.message); }`;
 }
@@ -1738,11 +1742,19 @@ describe("pinned native OpenCode Code Mode semantics", () => {
         const canary = join(run.fixture.workspace, LOCAL_MODULE_CANARY);
         writeFileSync(canary, `module.exports = ${JSON.stringify(LOCAL_MODULE_TEXT)};\n`);
         expect(createRequire(canary)(canary)).toBe(LOCAL_MODULE_TEXT);
-        for (const specifier of [`./${LOCAL_MODULE_CANARY}`, canary]) {
+        // It takes a path with a drive letter for a package name, and refuses that as well.
+        const absolute = [
+          canary,
+          canary.startsWith("/") ? LOCAL_REFUSAL : PACKAGE_REFUSAL,
+        ] as const;
+        for (const [specifier, refusal] of [
+          [`./${LOCAL_MODULE_CANARY}`, LOCAL_REFUSAL],
+          [pathToFileURL(canary).href, LOCAL_REFUSAL],
+          absolute,
+          [`C:\\workspace\\${LOCAL_MODULE_CANARY}`, PACKAGE_REFUSAL],
+        ] as const) {
           const local = await probedTurn(run, executeCall(requireMessage(specifier)));
-          expect(local.result, specifier).toBe(
-            `Cannot import "${specifier}": local files can't be imported.`,
-          );
+          expect(local.result, specifier).toBe(`Cannot import "${specifier}": ${refusal}`);
         }
       });
     },
