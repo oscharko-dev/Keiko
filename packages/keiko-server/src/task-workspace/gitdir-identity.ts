@@ -182,7 +182,7 @@ export function managedIdentityDriftFor(
   outcome: ManagedGitdirIdentityOutcome,
   persisted: string,
 ): ManagedIdentityDrift {
-  if (outcome.kind === "failed") throw proofFailure(outcome.cause);
+  if (outcome.kind === "failed") throw identityProofFailure(outcome.cause);
   if (outcome.kind === "unsupported") return "unsupported";
   if (outcome.kind === "unproven") return "unproven";
   if (outcome.inspection.identity === persisted) return "matches";
@@ -204,7 +204,7 @@ export function isRetiredIdentity(
 // A proof that could not run (EIO, EACCES, a vanished path) leaves here as the classified, retryable
 // IDENTITY_PROOF_FAILED with its cause — one vocabulary for every caller: a read path answers it, a
 // batch path isolates it per instance, a destructive path fails closed on it.
-function proofFailure(cause: unknown): TaskWorkspaceError {
+export function identityProofFailure(cause: unknown): TaskWorkspaceError {
   return new TaskWorkspaceError(
     "IDENTITY_PROOF_FAILED",
     "managed worktree identity proof failed",
