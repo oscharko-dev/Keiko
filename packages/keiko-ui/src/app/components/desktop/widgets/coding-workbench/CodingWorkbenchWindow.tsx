@@ -5017,22 +5017,23 @@ function approvalReviewBound(
   const review = approvalReview.status === "ready" ? approvalReview.review : null;
   if (review?.requestId !== request.requestId) return false;
   if (request.actionKind === "git-branch" && review.gitBranch === undefined) return false;
-  // A native ask that names no command, path or address gives the human nothing to decide on.
+  // A native ask that names no command, path or address, or an edit without its change, gives the
+  // human nothing to decide on.
   return !isNativeActionPermission(request) || nativeActionNamesResource(review.nativeAction);
 }
 
 /**
  * Whether the evidence THIS request is decided on is loaded and belongs to it (#3381 review).
  *
- * A `file-edit` asks the operator to authorize writes to a set of paths, and a `network-egress` ask
+ * A `file-edit` asks the operator to authorize the exact change of its files, and a `network-egress` ask
  * authorizes one destination; both travel on their own authenticated channel, so a loading, failed,
  * unpaired or superseded read leaves the card carrying vocabulary — kind, class, risk — and nothing
  * about what would actually happen. Approving there is approving blind, which defeats the review
  * channel and the human-control invariant (ADR-0129 D1), so Approve fails closed until the evidence
  * is READY and its `requestId` binds it to the request on screen. Deny and the channel's own retry
  * stay available — the recovery path is to see the evidence or refuse, never to wave it through.
- * A native OpenCode ask whose review names no command, path or address stays unapprovable too:
- * there is nothing to decide about.
+ * A native OpenCode ask whose review names no command, path or address, or an edit whose change is
+ * missing, stays unapprovable too: there is nothing to decide about.
  */
 function approvalEvidenceBound(
   request: CodingWorkbenchRuntimePendingPermission,
@@ -5315,7 +5316,7 @@ function ApprovalReviewContent({
   readonly review: UseCodingWorkbenchApprovalReviewResult;
   readonly t: CodingWorkbenchTranslate;
 }): ReactNode {
-  // A native OpenCode action (#3897): the human sees the agent's own command, paths or address.
+  // A native OpenCode action (#3897): the human sees the agent's own command, change or address.
   if (native) {
     const action = review.review?.nativeAction;
     return action === undefined ? (

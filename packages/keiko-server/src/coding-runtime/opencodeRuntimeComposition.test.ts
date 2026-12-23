@@ -6271,6 +6271,104 @@ describe("native policy asks on the tool bridge (#3897 review)", () => {
     }
   });
 
+  it("asks about the file of a session that moved, not about the one of the same name at the root", async () => {
+    const runtimeEvents: CodingWorkbenchRuntimeEvent[] = [];
+    const activityLog = createBufferedServerLogSink();
+    const fixture = await startBridgeFixture(facadeWith(admitWith(CHARGED)), undefined, {
+      mode: "governed-assist",
+      runtimeEvents,
+      activityLog,
+    });
+    const workspaceRoot = fixture.preparation.env.KEIKO_CODING_WORKSPACE_ROOT ?? "";
+    const moved = join(workspaceRoot, "packages");
+    mkdirSync(moved);
+    writeFileSync(join(workspaceRoot, "reviewed.md"), "one\n");
+    writeFileSync(join(moved, "reviewed.md"), "one\n");
+    try {
+      const ask = JSON.parse(
+        nativeAsk("ses_tool", "edit", { messageID: "msg_1", id: "call_1" }),
+      ) as Record<string, unknown>;
+      const edit = producedEditAsk(moved, [{ file: "reviewed.md", after: "two\n" }]);
+      const answer = fixture.runtime.toolBridge.handle({
+        method: "POST",
+        headers: new Headers(authorized),
+        body: JSON.stringify({ ...ask, ...edit, directory: moved }),
+      });
+      await vi.waitFor(() => {
+        expect(runtimeEvents.some((event) => event.kind === "permission-requested")).toBe(true);
+      });
+      const permission = runtimeEvents.find(
+        (event) => event.kind === "permission-requested",
+      )?.permissionRequest;
+      if (permission === undefined || Array.isArray(permission)) throw new Error("expected ask");
+      // Only the file of the moved session counts for the answer.
+      writeFileSync(join(moved, "reviewed.md"), "edited by the person\n");
+      await fixture.runtime.runPort.replyPermission(FIXTURE_RUN_ID, permission.requestId, "once");
+      expect(JSON.parse((await answer).body)).toMatchObject({ effect: "deny" });
+      expect(
+        activityLog.events.find((event) => event.op === "coding-runtime.native-policy.decided"),
+      ).toMatchObject({ extra: { outcome: "file-changed", editRefusal: "changed" } });
+    } finally {
+      await fixture.stop();
+    }
+  });
+
+  it.each([
+    ["byte-order-mark", "byte order mark"],
+    ["reindented", "Use the edit or write tool"],
+    ["unfaithful", "line by line"],
+    ["unreadable", "UTF-8"],
+    ["occupied", "one already exists"],
+  ] as const)(
+    "refuses an edit that is %s before anyone is asked, says why and logs it body-free",
+    async (editRefusal, words) => {
+      const runtimeEvents: CodingWorkbenchRuntimeEvent[] = [];
+      const activityLog = createBufferedServerLogSink();
+      const fixture = await startBridgeFixture(facadeWith(admitWith(CHARGED)), undefined, {
+        mode: "governed-assist",
+        runtimeEvents,
+        activityLog,
+      });
+      const workspaceRoot = fixture.preparation.env.KEIKO_CODING_WORKSPACE_ROOT ?? "";
+      const bytes = editRefusal === "unreadable" ? Buffer.from([0x61, 0xff, 0x0a]) : "one\n";
+      writeFileSync(join(workspaceRoot, "reviewed.md"), bytes);
+      try {
+        const ask = JSON.parse(
+          nativeAsk("ses_tool", "edit", { messageID: "msg_1", id: "call_1" }),
+        ) as Record<string, unknown>;
+        const edit = producedEditAsk(workspaceRoot, [{ file: "reviewed.md", after: "two\n" }]);
+        const refused = {
+          "byte-order-mark": { byteOrderMark: true },
+          reindented: { reindented: true },
+          unfaithful: { patch: "@@ -1,1 +1,1 @@\n-eno\n+two\n" },
+          unreadable: {},
+          occupied: { status: "added", patch: "@@ -0,0 +1,1 @@\n+two\n" },
+        }[editRefusal];
+        const changes = edit.changes.map((change) => ({ ...change, ...refused }));
+        const patchBytes = Buffer.byteLength(changes[0]?.patch ?? "", "utf8");
+        const response = await fixture.runtime.toolBridge.handle({
+          method: "POST",
+          headers: new Headers(authorized),
+          body: JSON.stringify({ ...ask, ...edit, changes, patchBytes }),
+        });
+        expect(JSON.parse(response.body)).toMatchObject({
+          effect: "deny",
+          message: expect.stringContaining(words) as string,
+        });
+        expect(runtimeEvents.some((event) => event.kind === "permission-requested")).toBe(false);
+        expect(
+          activityLog.events.find((event) => event.op === "coding-runtime.native-policy.decided"),
+        ).toMatchObject({
+          correlationId: FIXTURE_RUN_ID,
+          extra: { outcome: "nothing-to-review", editRefusal },
+        });
+        expect(JSON.stringify(activityLog.events)).not.toContain("reviewed.md");
+      } finally {
+        await fixture.stop();
+      }
+    },
+  );
+
   // #4271 A2: the human may take minutes; a link swapped in meanwhile must not ride the approval.
   it("re-checks the paths after the human approved, so a link swapped in while waiting is refused", async (testContext) => {
     const runtimeEvents: CodingWorkbenchRuntimeEvent[] = [];

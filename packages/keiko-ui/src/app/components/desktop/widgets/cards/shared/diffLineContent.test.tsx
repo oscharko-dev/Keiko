@@ -15,6 +15,16 @@ describe("DiffLineContent", () => {
     expect(container).toHaveTextContent("const a = 1;");
   });
 
+  it("colours a line up to the bound, not one character more", () => {
+    const text = `const a = "${"x".repeat(1_988)}"`;
+    expect(text).toHaveLength(2_000);
+    const colouredParts = (shown: string): number =>
+      render(<DiffLineContent line={line(shown)} lang="ts" />).container.querySelectorAll("span")
+        .length;
+    expect(colouredParts(text)).toBeGreaterThan(0);
+    expect(colouredParts(`${text};`)).toBe(0);
+  });
+
   it("shows a very long line whole and plain, as one piece of text", () => {
     const text = "const a=1;".repeat(1_000);
     const { container } = render(<DiffLineContent line={line(text)} lang="ts" />);

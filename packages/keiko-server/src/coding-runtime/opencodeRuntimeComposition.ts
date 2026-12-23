@@ -287,6 +287,7 @@ import {
   recordOpenCodeNativePolicyDecision,
   type OpenCodeNativeActionClassification,
   type OpenCodeNativeAuthorityEvidence,
+  type OpenCodeNativeEditRefusal,
   type OpenCodeExternalTargetApproval,
   type OpenCodeNativePolicyDecision,
   type OpenCodeNativePolicyInput,
@@ -298,8 +299,9 @@ import {
 import {
   nativeEditFilesChanged,
   verifyNativeEditArrival,
-  type OpenCodeNativeEditArrival,
+  type OpenCodeNativeEditMismatch,
 } from "./opencodeNativeEditBase.js";
+import { withWorkspaceNames } from "./opencodeNativeSessionDirectory.js";
 import {
   mcpServersNeedingIssuerValidation,
   openCodeNativeMcpAdmission,
@@ -5547,20 +5549,21 @@ function parseNativePolicyBody(
  * leaves a body-free line; an unready run, a foreign session or a malformed ask is refused.
  */
 async function handleNativePolicyRequest(
-  request: OpenCodeNativePolicyRequest,
+  received: OpenCodeNativePolicyRequest,
   signal: AbortSignal | undefined,
   deps: ToolBridgeExecutionDeps,
   approvals: ReturnType<typeof createOpenCodeV2ApprovalRequests>,
   runs: ReadonlyMap<string, PreparedRun>,
 ): Promise<OpenCodeToolBridgeResponse> {
-  const run = runs.get(request.runId);
+  const run = runs.get(received.runId);
   const sessionRelation =
     run?.ready === true
-      ? await nativeSessionRelation(run, request.sessionID, signal, deps.diagnostics)
+      ? await nativeSessionRelation(run, received.sessionID, signal, deps.diagnostics)
       : undefined;
   if (run?.ready !== true || sessionRelation === undefined) {
     return { status: 403, body: "", rejection: "approval-unavailable" };
   }
+  const request = withWorkspaceNames(received, run.workspaceRoot);
   if (mappedActionUnavailable(run, request.permission)) {
     return answerNativePolicy(
       run,
@@ -5657,6 +5660,7 @@ async function answerNativePolicy(
     sessionRelation: settled.sessionRelation,
     ...(settled.authority === undefined ? {} : { authority: settled.authority }),
     ...(worktree === undefined ? {} : { worktree: worktree.disposition }),
+    ...(settled.editRefusal === undefined ? {} : { editRefusal: settled.editRefusal }),
     ...(settled.approvalCarried === true ? { approvalCarried: true } : {}),
   });
   return worktree === undefined
@@ -6190,7 +6194,7 @@ async function askedOutcome(
     };
   const log = { diagnostics: deps.diagnostics, correlationId: run.runId };
   const arrival = await verifyNativeEditArrival(request, run.workspaceRoot, log);
-  if (!arrival.ok) return NATIVE_EDIT_ARRIVAL_REFUSALS[arrival.reason];
+  if (!arrival.ok) return nativeEditRefusal(arrival.reason);
   const outcome = await nativePolicyHumanDecision(
     run,
     ask.decision,
@@ -6202,29 +6206,32 @@ async function askedOutcome(
   const changed = await nativeEditFilesChanged(arrival.digests, log);
   return (
     staleAfterHumanDecision(decision, context.recheck) ??
-    (changed ? NATIVE_EDIT_ARRIVAL_REFUSALS.changed : { outcome, githubReviewProof: ask.proof })
+    (changed ? nativeEditRefusal("changed") : { outcome, githubReviewProof: ask.proof })
   );
 }
 
+function nativeEditRefusal(reason: OpenCodeNativeEditMismatch): NativePolicySettlement {
+  return {
+    outcome: reason === "changed" ? "file-changed" : "nothing-to-review",
+    refusal: NATIVE_EDIT_REFUSALS[reason],
+    editRefusal: reason,
+  };
+}
+
 /** Why an edit is not asked, or no longer counts, because of the files it names. */
-const NATIVE_EDIT_ARRIVAL_REFUSALS: Readonly<
-  Record<Extract<OpenCodeNativeEditArrival, { ok: false }>["reason"], NativePolicySettlement>
-> = {
-  changed: {
-    outcome: "file-changed",
-    refusal:
-      "Keiko refused this action: the file is not the one this edit was computed from any more, or it can no longer be read, so nothing was written. Read the file again and repeat the edit on its current content.",
-  },
-  occupied: {
-    outcome: "nothing-to-review",
-    refusal:
-      "Keiko refused this action: it would create or move a file where one already exists, and replace that file without showing it. Read the existing file and edit it, or choose another name.",
-  },
-  unfaithful: {
-    outcome: "nothing-to-review",
-    refusal:
-      "Keiko refused this action: the change it describes does not match the current file line by line, so nobody can review it. Read the file again and use the edit tool.",
-  },
+const NATIVE_EDIT_REFUSALS: Readonly<Record<OpenCodeNativeEditMismatch, string>> = {
+  changed:
+    "Keiko refused this action: the file is not the one this edit was computed from any more, or it can no longer be read, so nothing was written. Read the file again and repeat the edit on its current content.",
+  occupied:
+    "Keiko refused this action: it would create or move a file where one already exists, and replace that file without showing it. Read the existing file and edit it, or choose another name.",
+  unfaithful:
+    "Keiko refused this action: the change it describes does not match the current file line by line, so nobody can review it. Read the file again and use the edit tool.",
+  unreadable:
+    "Keiko refused this action: the file is not UTF-8 text, is larger than 64 MiB or cannot be read, so its change cannot be shown to the person as it is and an edit could damage it. Tell the person, and change it only with a command that keeps its encoding.",
+  reindented:
+    "Keiko refused this action: the patch tool describes its change without the original indentation, so the person would not see exactly what is written. Use the edit or write tool.",
+  "byte-order-mark":
+    "Keiko refused this action: the content begins with a byte order mark (U+FEFF) that the shown change does not contain. Repeat the write without it; a file that has one keeps it.",
 };
 
 /**
@@ -6258,7 +6265,9 @@ function staleAfterHumanDecision(
 ): NativePolicySettlement | undefined {
   if (decision.effect !== "ask") return undefined;
   const again = recheck();
-  return again.effect === "deny" ? { outcome: again.reason, refusal: again.message } : undefined;
+  return again.effect === "deny"
+    ? { outcome: again.reason, refusal: again.message, editRefusal: again.editRefusal }
+    : undefined;
 }
 
 /** A human refused a project check: the run's verification is blocked, as for the governed one. */
@@ -6493,6 +6502,8 @@ interface NativePolicySettlement {
   readonly githubReviewProof?: CodingGitHubReviewProof | undefined;
   readonly outcome: OpenCodeNativePolicyOutcome;
   readonly authority?: OpenCodeNativeAuthorityEvidence;
+  /** Why an edit was not asked, or its answer no longer counts. */
+  readonly editRefusal?: OpenCodeNativeEditRefusal | undefined;
   /** The model-facing reason of a refusal found after the human's decision (a re-check). */
   readonly refusal?: string;
   /** Approved by the call's approved external directory, with no card of its own (C08). */

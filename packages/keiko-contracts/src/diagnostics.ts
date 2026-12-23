@@ -2729,6 +2729,7 @@ export type ClientCodingWorkbenchBridgeRefusal =
 
 /** The Coding Workbench surface that switched a diff to the windowed view. */
 export const CLIENT_CODING_WORKBENCH_DIFF_SURFACES = [
+  "approval-diff",
   "changeset-review",
   "run-changes",
   "answer-diff",

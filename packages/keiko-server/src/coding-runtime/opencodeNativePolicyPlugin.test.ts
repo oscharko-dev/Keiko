@@ -45,6 +45,7 @@ interface ToolEvent {
 
 interface PolicyPlugin {
   readonly setup: (context: {
+    readonly location?: { readonly directory: string };
     readonly permission: {
       readonly hook: (
         name: string,
@@ -90,6 +91,7 @@ async function pluginHarness(
   extraEnv: Readonly<Record<string, string>> = {},
   source: string = createGeneratedOpenCodeNativePolicyPlugin(),
   reply?: () => Promise<Response>,
+  location?: { readonly directory: string },
 ): Promise<Harness> {
   const requests: PolicyRequest[] = [];
   const fetch = (_url: string, init: { body: string }): Promise<Response> => {
@@ -126,6 +128,7 @@ async function pluginHarness(
   let shell: ((event: ShellEvent) => void) | undefined;
   let toolBefore: ((event: ToolEvent) => Promise<void>) | undefined;
   await value.setup({
+    ...(location === undefined ? {} : { location }),
     permission: {
       hook: (name, callback): Promise<void> => {
         if (name === "evaluate") evaluate = callback;
@@ -388,6 +391,56 @@ describe("generated native policy plugin forwarding and precedence (#3897 audit)
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
+  });
+
+  it("names and reads the files from the directory its session works in", async () => {
+    const root = mkdtempSync(join(tmpdir(), "keiko-policy-plugin-"));
+    const moved = join(root, "packages");
+    try {
+      mkdirSync(moved);
+      writeFileSync(join(root, "a.ts"), "root\n");
+      writeFileSync(join(moved, "a.ts"), "moved\n");
+      const harness = await pluginHarness(
+        "governed-assist",
+        undefined,
+        { KEIKO_CODING_WORKSPACE_ROOT: root },
+        undefined,
+        undefined,
+        { directory: moved },
+      );
+      const ask = producedEditAsk(moved, [{ file: "a.ts", after: "two\n" }]);
+      await harness.evaluate({ ...event(ask.resources), metadata: { files: ask.changes } });
+      expect(harness.requests[0]).toMatchObject({ directory: moved, base: ask.base });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("says what a call does that its diff leaves out, for exactly that call", async () => {
+    const harness = await pluginHarness();
+    const call = async (id: string, tool: string, content: string): Promise<unknown> => {
+      const input = { path: "src/a.ts", content };
+      const before = {
+        sessionID: "ses_plugin",
+        agent: "build",
+        messageID: "msg_1",
+        id,
+        tool,
+        input,
+      };
+      await harness.toolBefore(before);
+      await harness.evaluate({
+        ...event(["src/a.ts"]),
+        source: { type: "tool", messageID: "msg_1", id },
+        metadata: { files: [{ file: "src/a.ts", status: "added", patch: "" }] },
+      });
+      return (harness.requests.at(-1) as { readonly changes?: unknown }).changes;
+    };
+    const plain = { file: "src/a.ts", status: "added", patch: "" };
+    expect(await call("call_1", "write", "\uFEFFa\n")).toEqual([{ ...plain, byteOrderMark: true }]);
+    expect(await call("call_2", "write", "a\uFEFF\n")).toEqual([plain]);
+    expect(await call("call_3", "patch", "")).toEqual([{ ...plain, reindented: true }]);
+    expect(await call("call_4", "edit", "")).toEqual([plain]);
   });
 
   it("forwards no change of more files, or of longer names, than the server reads", async () => {

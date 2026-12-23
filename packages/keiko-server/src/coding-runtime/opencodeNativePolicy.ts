@@ -39,7 +39,11 @@ import {
   OPENCODE_NATIVE_POLICY_MAX_RESOURCES,
   OPENCODE_NATIVE_POLICY_MAX_RESOURCE_CHARS,
 } from "./opencodeNativePolicyPlugin.js";
-import { parseNativeEditBase, type OpenCodeNativeEditBaseEntry } from "./opencodeNativeEditBase.js";
+import {
+  parseNativeEditBase,
+  type OpenCodeNativeEditBaseEntry,
+  type OpenCodeNativeEditMismatch,
+} from "./opencodeNativeEditBase.js";
 import {
   openCodeNativeEditReview,
   parseNativeEditChanges,
@@ -89,6 +93,8 @@ export interface OpenCodeNativePolicyRequest {
   readonly agent?: string | undefined;
   readonly permission: string;
   readonly resources: readonly string[];
+  /** The directory the asking session works in; the producer's relative names start there. */
+  readonly directory?: string | undefined;
   readonly source?: { readonly messageID: string; readonly id: string } | undefined;
   /** The directory a `glob`/`grep` searches (its permission metadata); resources are patterns. */
   readonly searchPath?: string | undefined;
@@ -135,6 +141,8 @@ export type OpenCodeNativePolicyDecision =
       readonly reason: OpenCodeNativePolicyDenyReason;
       readonly message: string;
       readonly classification?: OpenCodeNativeActionClassification | undefined;
+      /** Why an edit could not be put to a person, for the log. */
+      readonly editRefusal?: OpenCodeNativeEditRefusal | undefined;
     }
   | {
       readonly effect: "ask";
@@ -874,7 +882,14 @@ function parseOptionalFields(
 ):
   | Pick<
       OpenCodeNativePolicyRequest,
-      "agent" | "source" | "searchPath" | "patchBytes" | "changes" | "base" | "externalTarget"
+      | "agent"
+      | "source"
+      | "directory"
+      | "searchPath"
+      | "patchBytes"
+      | "changes"
+      | "base"
+      | "externalTarget"
     >
   | undefined {
   const agent = parseAgent(record.agent);
@@ -910,11 +925,14 @@ function parseEditFields(
 /** The paths a permission's metadata names; `undefined` when a present one is malformed. */
 function parseMetadataPaths(
   record: Readonly<Record<string, unknown>>,
-): Pick<OpenCodeNativePolicyRequest, "searchPath" | "externalTarget"> | undefined {
+): Pick<OpenCodeNativePolicyRequest, "directory" | "searchPath" | "externalTarget"> | undefined {
   const searchPath = parseSearchPath(record.searchPath);
   const externalTarget = parseSearchPath(record.externalTarget);
-  if (searchPath === null || externalTarget === null) return undefined;
+  const directory = parseSearchPath(record.directory);
+  if (searchPath === null || externalTarget === null || directory === null) return undefined;
+  if (directory !== undefined && !isAbsolute(directory)) return undefined;
   return {
+    ...(directory === undefined ? {} : { directory }),
     ...(searchPath === undefined ? {} : { searchPath }),
     ...(externalTarget === undefined ? {} : { externalTarget }),
   };
@@ -1119,7 +1137,13 @@ function reviewableAsk(
     };
   const unshown = unshownEdit(input);
   if (unshown !== undefined)
-    return { effect: "deny", reason: "nothing-to-review", message: unshown, classification };
+    return {
+      effect: "deny",
+      reason: "nothing-to-review",
+      message: UNSHOWN_EDIT_MESSAGES[unshown],
+      classification,
+      editRefusal: unshown,
+    };
   return {
     effect: "ask",
     classification,
@@ -1135,26 +1159,33 @@ function reviewableAsk(
  * fail after the approval anyway. Removing a worktree also asserts `edit`, for the directory it
  * deletes: no file tool can edit a directory, so that ask is decided about its directory.
  */
-function unshownEdit({ request, workspaceRoot }: OpenCodeNativePolicyInput): string | undefined {
+function unshownEdit({
+  request,
+  workspaceRoot,
+}: OpenCodeNativePolicyInput): keyof typeof UNSHOWN_EDIT_MESSAGES | undefined {
   if (!EDIT_ACTIONS.has(request.permission)) return undefined;
   if (request.changes !== undefined)
     return openCodeNativeEditReview(request.changes, workspaceRoot) === undefined
-      ? EDIT_NOT_SHOWABLE
+      ? "not-showable"
       : undefined;
-  if (request.patchBytes !== undefined) return EDIT_NOT_SHOWABLE;
-  return request.resources.every((resource) => isDirectory(resolve(workspaceRoot, resource)))
-    ? undefined
-    : EDIT_WITHOUT_CHANGE;
+  if (request.patchBytes !== undefined) return "not-showable";
+  const named = request.resources.map((name) => lstatIfPresent(resolve(workspaceRoot, name)));
+  if (named.every((stat) => stat?.isDirectory() === true)) return undefined;
+  return named.every((stat) => stat?.isFile() === true) ? "no-change" : "no-file";
 }
 
-function isDirectory(path: string): boolean {
-  return lstatIfPresent(path)?.isDirectory() === true;
-}
+const UNSHOWN_EDIT_MESSAGES = {
+  "no-change":
+    "Keiko refused this action: the edit does not apply to the current file, so there is no change to review. Read the file again, repeat the edit with text that occurs exactly once, or set replaceAll.",
+  "no-file":
+    "Keiko refused this action: there is no file or folder at this path to change or delete, or it is a link. Check the path and try again.",
+  "not-showable":
+    "Keiko refused this action: the change is too large or has too many files to be shown to the person who approves it. Split it into several smaller edits and try again.",
+} as const;
 
-const EDIT_WITHOUT_CHANGE =
-  "Keiko refused this action: the edit does not apply to the current file, so there is no change to review. Read the file again, repeat the edit with text that occurs exactly once, or set replaceAll.";
-const EDIT_NOT_SHOWABLE =
-  "Keiko refused this action: the change is too large or has too many files to be shown to the person who approves it. Split it into several smaller edits and try again.";
+/** Every reason an edit is not put to a person, or no longer counts after the answer. */
+export type OpenCodeNativeEditRefusal =
+  keyof typeof UNSHOWN_EDIT_MESSAGES | OpenCodeNativeEditMismatch;
 
 const NOTHING_TO_REVIEW_MESSAGE =
   "Keiko refused this action: it names no command, path, program or address, so nobody can review it. Repeat it with its complete input (a Code Mode program goes in `code`), or use the shell, read or edit tool.";
@@ -3201,6 +3232,24 @@ export const CODING_RUNTIME_NATIVE_POLICY_DECIDED_OPERATION = defineActivityLogO
     },
     // The UTF-8 size of the producer's diff for a proposed edit, charged to the patch budget.
     patchBytes: { type: "integer", dataClass: "count", required: false },
+    // Why an edit was not put to a person, or no longer counted once it was answered: the change
+    // could not be shown as a whole and true, or a file is not the one it was computed from.
+    editRefusal: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: [
+        "no-change",
+        "no-file",
+        "not-showable",
+        "changed",
+        "occupied",
+        "unfaithful",
+        "unreadable",
+        "reindented",
+        "byte-order-mark",
+      ],
+    },
     // An ask approved with no card of its own: the person's approval of the same call's external
     // directory covers its read, list or search inside that directory (parity row C08).
     approvalCarried: {
@@ -3312,6 +3361,8 @@ export function recordOpenCodeNativePolicyDecision(
     readonly sessionRelation?: OpenCodeNativeSessionRelation | undefined;
     readonly authority?: OpenCodeNativeAuthorityEvidence | undefined;
     readonly worktree?: NativeWorktreeDisposition | undefined;
+    /** Why an edit was not asked, or did not count, found while it was compared with the disk. */
+    readonly editRefusal?: OpenCodeNativeEditRefusal | undefined;
     /** The approval came from the call's approved external directory; no card was shown. */
     readonly approvalCarried?: boolean | undefined;
   },
@@ -3336,11 +3387,24 @@ export function recordOpenCodeNativePolicyDecision(
           .digest("hex"),
         ...approvalFields(decision, input.approvalCarried === true),
         ...(request.patchBytes === undefined ? {} : { patchBytes: request.patchBytes }),
+        ...editRefusalField(input.editRefusal ?? unaskedEditRefusal(decision)),
         ...(input.worktree === undefined ? {} : { worktree: input.worktree }),
         ...authorityEvidenceFields(input.authority),
       },
     ),
   );
+}
+
+function unaskedEditRefusal(
+  decision: OpenCodeNativePolicyDecision,
+): OpenCodeNativeEditRefusal | undefined {
+  return decision.effect === "deny" ? decision.editRefusal : undefined;
+}
+
+function editRefusalField(refusal: OpenCodeNativeEditRefusal | undefined): {
+  readonly editRefusal?: OpenCodeNativeEditRefusal;
+} {
+  return refusal === undefined ? {} : { editRefusal: refusal };
 }
 
 /** The card an ask raised, or the carried approval that raised none (parity row C08). */

@@ -1730,6 +1730,8 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.approval.native.edit.region": "Die Änderung, die Keiko schreiben würde",
   "codingWorkbench.approval.native.edit.help":
     "Keiko schreibt genau diese Änderung, einmal. Speichert vorher jemand anderes eine der Dateien, schreibt Keiko nichts.",
+  "codingWorkbench.approval.native.edit.helpOne":
+    "Keiko schreibt genau diese Änderung, einmal. Speichert vorher jemand anderes die Datei, schreibt Keiko nichts.",
   "codingWorkbench.approval.native.edit.masked":
     "Passwörter und Schlüssel sind hier verdeckt. Keiko führt die Änderung unverändert aus, auch an den verdeckten Stellen.",
   "codingWorkbench.approval.native.edit.open": "Groß öffnen",

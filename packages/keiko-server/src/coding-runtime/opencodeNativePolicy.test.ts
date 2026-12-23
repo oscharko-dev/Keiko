@@ -9,7 +9,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, posix, win32 } from "node:path";
-import { describe, expect, it, vi } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 
 import { validateCodingWorkbenchPermissionRequest } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-validation";
 import type { ServerLogEvent, ServerLogSink } from "@oscharko-dev/keiko-activity-log";
@@ -477,7 +477,7 @@ describe("native policy asks", () => {
       expect(blind(undefined)).toMatchObject({
         effect: "deny",
         reason: "nothing-to-review",
-        message: expect.stringContaining("Read the file again") as string,
+        message: expect.stringContaining("no file or folder at this path") as string,
       });
       expect(blind(9 * 1_048_576)).toMatchObject({
         effect: "deny",
@@ -486,6 +486,34 @@ describe("native policy asks", () => {
       });
     },
   );
+});
+
+describe("an edit ask that names no change", () => {
+  const root = mkdtempSync(join(tmpdir(), "keiko-edit-ask-"));
+  afterAll(() => {
+    rmSync(root, { recursive: true, force: true });
+  });
+  const ask = (...resources: readonly string[]): OpenCodeNativePolicyDecision =>
+    decideOpenCodeNativePolicy({
+      mode: "governed-assist",
+      workspaceRoot: root,
+      request: request("edit", resources, { changes: undefined, patchBytes: undefined }),
+      nowMs: NOW,
+    });
+
+  it("is only asked for the folder a worktree removal deletes", (context) => {
+    mkdirSync(join(root, "worktree"));
+    writeFileSync(join(root, "a.ts"), "one\n");
+    plantSymlinkOrSkip(context, join(root, "worktree"), join(root, "linked"), "dir");
+    expect(ask("worktree")).toMatchObject({
+      effect: "ask",
+      event: { nativeAction: { permission: "opencode_worktree_remove" } },
+    });
+    expect(ask("a.ts")).toMatchObject({ editRefusal: "no-change" });
+    expect(ask("worktree", "a.ts")).toMatchObject({ effect: "deny" });
+    expect(ask("missing")).toMatchObject({ editRefusal: "no-file" });
+    expect(ask("linked")).toMatchObject({ editRefusal: "no-file" });
+  });
 });
 
 describe("native policy evidence", () => {

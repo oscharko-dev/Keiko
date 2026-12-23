@@ -7832,11 +7832,12 @@ it("shows a native edit with the change it would write and keeps the change off 
   const fixture = createManagedFixture();
   const harness = createSpawnHarness();
   const events: CodingWorkbenchRuntimeEvent[] = [];
+  let now = "2026-07-07T13:00:00.000Z";
   let ask: ((event: SidecarPermissionEvent) => void) | undefined;
   const manager = createTestCodingRuntimeManager({
     supervisor: testSupervisor(harness.spawn),
     processEnv: {},
-    nowIso: () => "2026-07-07T13:00:00.000Z",
+    nowIso: () => now,
     onRuntimeEvent: (event) => {
       events.push(event);
     },
@@ -7899,21 +7900,43 @@ it("shows a native edit with the change it would write and keeps the change off 
   });
   expect(events.some(({ kind }) => kind === "permission-requested")).toBe(true);
   expect(JSON.stringify(events)).not.toContain("PRIVATE_LINE");
-  // Reviews wait in memory: full-size changes push out the oldest, never the one just asked.
+  // Reviews wait in memory: the change on the screen stays, one that has no room is left out.
   const patch = `@@ -0,0 +1 @@\n+${"x".repeat(GOVERNED_PATCH_MAX_BYTES - 32)}\n`;
   const large = ["1", "2", "3", "4", "5"].map((index) => `permission-${index}`);
-  for (const requestId of large) {
+  const askLarge = (requestId: string): void => {
     const edit = { changes: [{ path: "src/a.ts", status: "added" as const, patch }], digest: "" };
-    ask({
+    ask?.({
       ...decision.event,
       requestId,
       nativeAction: { permission: "edit", resources: ["src/a.ts"], edit },
     });
-  }
-  const kept = [decision.event.requestId, ...large].filter(
-    (requestId) => manager.pendingApprovalReview("run-1991", requestId) !== undefined,
-  );
-  expect(kept).toEqual(large.slice(1));
+  };
+  const withChange = (requestIds: readonly string[]): readonly string[] =>
+    requestIds.filter(
+      (requestId) =>
+        manager.pendingApprovalReview("run-1991", requestId)?.nativeAction?.changes !== undefined,
+    );
+  large.forEach(askLarge);
+  expect(withChange([decision.event.requestId, ...large])).toEqual([
+    decision.event.requestId,
+    ...large.slice(0, 3),
+  ]);
+  expect(manager.pendingApprovalReview("run-1991", "permission-5")?.nativeAction).toEqual({
+    permission: "edit",
+    resources: ["src/a.ts"],
+  });
+  // An answered ask gives its room back, and so does one nobody answered in time.
+  manager.declineApproval({
+    runId: "run-1991",
+    requestId: "permission-1",
+    actionKind: "file-edit",
+  });
+  expect(manager.pendingApprovalReview("run-1991", "permission-1")).toBeUndefined();
+  askLarge("permission-8");
+  expect(withChange(["permission-8"])).toEqual(["permission-8"]);
+  now = "2026-07-08T13:00:00.000Z";
+  large.forEach(askLarge);
+  expect(withChange(["permission-8", ...large])).toHaveLength(1);
   // More files than the path list holds: the list is cut and says so, the change stays whole.
   const many = Array.from({ length: 60 }, (_, index) => `src/f${String(index)}.ts`);
   const small = "@@ -0,0 +1 @@\n+a\n";

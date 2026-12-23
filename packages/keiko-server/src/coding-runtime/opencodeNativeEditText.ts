@@ -87,15 +87,17 @@ function parseLine(row: string): NativeEditLine | undefined {
 }
 
 /** The shown text of the hunks, and whether a credential in it was masked. */
-export function projectNativeEditHunks(hunks: readonly NativeEditHunk[]): {
-  readonly text: string;
-  readonly masked: boolean;
-} {
+export function projectNativeEditHunks(
+  hunks: readonly NativeEditHunk[],
+  { created }: { readonly created: boolean },
+): { readonly text: string; readonly masked: boolean } {
   const lines = hunks.flatMap((hunk) => hunk.lines);
   const contents = maskedContents(lines);
-  const mixed = hasMixedLineEndings(lines);
+  // A new file has no line endings yet, so the ones it would get are news as well.
+  const everyReturn = created || hasMixedLineEndings(lines);
   const text = lines.map(({ sign }, index) => {
-    const shown = visibleLine(contents[index] ?? "", mixed);
+    const lineEnd = lines[index + 1]?.sign !== "\\";
+    const shown = visibleLine(contents[index] ?? "", lineEnd && !everyReturn);
     return sign === "@" || sign === "\\" ? shown : sign + shown;
   });
   return {
@@ -230,11 +232,14 @@ function codeIn(hidden: string): string {
 
 // ─── Characters nobody can see ──────────────────────────────────────────────────────────────────
 
-/** Characters no font draws, beyond the ones `stripUnsafeFormatChars` already knows. */
-const UNSEEN = /[\p{Default_Ignorable_Code_Point}\uFFF9-\uFFFB\u{E0000}-\u{E0FFF}]/u;
-/** An emoji or a keycap asks for its coloured form with U+FE0F; that is no hidden character. */
-const EMOJI_BASE = /[\p{Extended_Pictographic}\d#*]$/u;
+/**
+ * Characters no font draws, and spaces that look like the ordinary one but are another character to
+ * a program, beyond the ones `stripUnsafeFormatChars` already knows.
+ */
+const UNSEEN =
+  /[\p{Default_Ignorable_Code_Point}\uFFF9-\uFFFB\u{E0000}-\u{E0FFF}\u00A0\u1680\u2000-\u200A\u202F\u205F\u2800]/u;
 const EMOJI_FORM = "\uFE0F";
+const KEYCAP = "\u20E3";
 
 /**
  * Characters that are invisible or reorder the line they stand in, written out as their code point,
@@ -243,26 +248,31 @@ const EMOJI_FORM = "\uFE0F";
 export function visibleFormatChars(text: string): string {
   if (stripUnsafeFormatChars(text) === text && !UNSEEN.test(text) && !text.includes("\r"))
     return text;
-  let before = "";
-  return Array.from(text, (char) => {
-    const shown = isUnseen(char, before) ? codePoint(char) : char;
-    before = char;
-    return shown;
-  }).join("");
+  const chars = Array.from(text);
+  return chars
+    .map((char, at) =>
+      isUnseen(char, chars[at - 1] ?? "", chars[at + 1] ?? "") ? codePoint(char) : char,
+    )
+    .join("");
 }
 
-function isUnseen(char: string, before: string): boolean {
-  if (char === EMOJI_FORM && EMOJI_BASE.test(before)) return false;
+/** An emoji or a keycap asks for its coloured form with U+FE0F; that is no hidden character. */
+function asksForEmoji(before: string, after: string): boolean {
+  return /\p{Extended_Pictographic}/u.test(before) || (/[\d#*]/u.test(before) && after === KEYCAP);
+}
+
+function isUnseen(char: string, before: string, after: string): boolean {
+  if (char === EMOJI_FORM && asksForEmoji(before, after)) return false;
   return char === "\r" || stripUnsafeFormatChars(char) !== char || UNSEEN.test(char);
 }
 
-function codePoint(char: string): string {
+export function codePoint(char: string): string {
   return `‹U+${(char.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, "0")}›`;
 }
 
 /** The carriage return of a Windows line ending is only news where the line endings differ. */
-function visibleLine(content: string, mixedEndings: boolean): string {
-  return !mixedEndings && content.endsWith("\r")
+function visibleLine(content: string, plainReturn: boolean): string {
+  return plainReturn && content.endsWith("\r")
     ? `${visibleFormatChars(content.slice(0, -1))}\r`
     : visibleFormatChars(content);
 }

@@ -1444,9 +1444,10 @@ output.helpText {
   font-size: var(--text-caption);
 }
 
+/* In a narrow card the way to the large view stays on top, above the note. */
 .cmp-approval-edit-head {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: wrap-reverse;
   align-items: center;
   justify-content: flex-end;
   gap: var(--space-1) var(--space-3);

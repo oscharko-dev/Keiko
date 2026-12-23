@@ -777,7 +777,7 @@ interface ActiveRuntime {
    * beyond the bound. Transient and run-local: it never enters a runtime event, a snapshot, the
    * SSE projection or evidence, because the paths are model-selected content (#2644).
    */
-  pendingApprovalReviews: Map<string, CodingWorkbenchRuntimePendingApprovalReview>;
+  pendingApprovalReviews: Map<string, KeptApprovalReview>;
   shutdownBarrierComplete: boolean;
   /** The folder of an unproven run is held until Keiko's own actions there have ended. */
   actionsHeld?: boolean;
@@ -1303,6 +1303,7 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
       return { ok: false, failureCode: "approval-activation-failed", retryable: false };
     }
     rememberIssuedTaskApproval(active, binding, issued.approval.approvalId);
+    active.pendingApprovalReviews.delete(request.requestId);
     return {
       ok: true,
       approval: issued.approval,
@@ -1346,6 +1347,7 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
     const settle =
       request.cause === "queue-full" ? approvals?.refuseProposal : approvals?.declineProposal;
     if (this.active?.context.runId !== request.runId) return false;
+    this.active.pendingApprovalReviews.delete(request.requestId);
     if (!isOwnedGitApproval(request)) {
       // The runtime is told "no" by the permission port; the bridge only has to let the ask go.
       approvals?.forgetPermission?.(request.runId, request.requestId);
@@ -1364,7 +1366,7 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
     if (active?.context.runId !== runId) return undefined;
     const git = this.gitApprovalReview(runId, requestId);
     if (git !== undefined) return git;
-    return active.pendingApprovalReviews.get(requestId);
+    return active.pendingApprovalReviews.get(requestId)?.review;
   }
 
   private gitApprovalReview(
@@ -4133,25 +4135,42 @@ const MAX_PENDING_APPROVAL_REVIEWS = 64;
 /** The most change text those reviews keep together: asks wait in parallel, but not at full size. */
 const MAX_PENDING_APPROVAL_REVIEW_CHARS = 4 * GOVERNED_PATCH_MAX_BYTES;
 
+/** A review waits until its ask is answered or has expired. */
+interface KeptApprovalReview {
+  readonly review: CodingWorkbenchRuntimePendingApprovalReview;
+  readonly expiresAt: string;
+}
+
 function reviewedChars(review: CodingWorkbenchRuntimePendingApprovalReview): number {
   return (review.nativeAction?.changes ?? []).reduce((sum, { patch }) => sum + patch.length, 0);
 }
 
+/**
+ * The change of a waiting ask is never taken back: the oldest one is the card on the screen. When
+ * the waiting changes fill their room, the new ask keeps its facts without its change instead, and
+ * a card without the change can only be denied.
+ */
 function rememberApprovalReview(
-  reviews: Map<string, CodingWorkbenchRuntimePendingApprovalReview>,
+  reviews: Map<string, KeptApprovalReview>,
   review: CodingWorkbenchRuntimePendingApprovalReview | undefined,
+  { expiresAt, nowIso }: { readonly expiresAt: string; readonly nowIso: string },
 ): void {
   if (review === undefined) return;
   reviews.delete(review.requestId);
-  reviews.set(review.requestId, review);
-  let chars = [...reviews.values()].reduce((sum, kept) => sum + reviewedChars(kept), 0);
-  for (const [requestId, oldest] of reviews) {
-    const fits =
-      reviews.size <= MAX_PENDING_APPROVAL_REVIEWS && chars <= MAX_PENDING_APPROVAL_REVIEW_CHARS;
-    if (fits || oldest === review) break;
-    chars -= reviewedChars(oldest);
-    reviews.delete(requestId);
-  }
+  for (const [requestId, kept] of reviews) if (kept.expiresAt <= nowIso) reviews.delete(requestId);
+  const [oldest] = reviews.keys();
+  if (oldest !== undefined && reviews.size >= MAX_PENDING_APPROVAL_REVIEWS) reviews.delete(oldest);
+  const waiting = [...reviews.values()].reduce((sum, kept) => sum + reviewedChars(kept.review), 0);
+  const fits = waiting + reviewedChars(review) <= MAX_PENDING_APPROVAL_REVIEW_CHARS;
+  reviews.set(review.requestId, { review: fits ? review : withoutChanges(review), expiresAt });
+}
+
+function withoutChanges(
+  review: CodingWorkbenchRuntimePendingApprovalReview,
+): CodingWorkbenchRuntimePendingApprovalReview {
+  if (review.nativeAction === undefined) return review;
+  const { permission, resources } = review.nativeAction;
+  return { ...review, nativeAction: { permission, resources } };
 }
 
 /**
@@ -4514,7 +4533,10 @@ function observeAskWithReview(
   const review = approvalReviewFacts(event, shown);
   if (event.actionKind === "git-branch" && review === undefined) return false;
   if (!observeCodingToolApproval(active, event, actionKind, shown)) return false;
-  rememberApprovalReview(active.pendingApprovalReviews, review);
+  rememberApprovalReview(active.pendingApprovalReviews, review, {
+    expiresAt: event.expiresAt,
+    nowIso: active.nowIso(),
+  });
   return true;
 }
 

@@ -1659,6 +1659,8 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.approval.native.edit.region": "The change Keiko would write",
   "codingWorkbench.approval.native.edit.help":
     "Keiko writes exactly this change, once. If somebody else saves one of the files first, Keiko writes nothing.",
+  "codingWorkbench.approval.native.edit.helpOne":
+    "Keiko writes exactly this change, once. If somebody else saves the file first, Keiko writes nothing.",
   "codingWorkbench.approval.native.edit.masked":
     "Passwords and keys are hidden here. Keiko makes the change unaltered, also at the hidden places.",
   "codingWorkbench.approval.native.edit.open": "Open large",

@@ -7455,7 +7455,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         type: "string",
         dataClass: "closed-enum",
         required: false,
-        values: ["changeset-review", "run-changes", "answer-diff", "tool-diff"],
+        values: ["approval-diff", "changeset-review", "run-changes", "answer-diff", "tool-diff"],
       },
       totalLineCount: {
         type: "integer",
@@ -15416,6 +15416,22 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         type: "integer",
         dataClass: "count",
         required: false,
+      },
+      editRefusal: {
+        type: "string",
+        dataClass: "closed-enum",
+        required: false,
+        values: [
+          "no-change",
+          "no-file",
+          "not-showable",
+          "changed",
+          "occupied",
+          "unfaithful",
+          "unreadable",
+          "reindented",
+          "byte-order-mark",
+        ],
       },
       approvalCarried: {
         type: "string",

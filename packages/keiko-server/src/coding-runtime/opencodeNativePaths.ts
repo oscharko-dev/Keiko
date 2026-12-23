@@ -45,7 +45,7 @@ function isSymbolicLink(path: string): boolean {
  * deepest existing ancestor plus the missing suffix. `undefined` when the missing part hangs off a
  * dangling symbolic link, because a write through it would create the file wherever it points.
  */
-function physicalOrAncestor(path: string): string | undefined {
+export function physicalOrAncestor(path: string): string | undefined {
   let candidate = path;
   for (;;) {
     try {

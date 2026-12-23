@@ -1,3 +1,4 @@
+import { isUtf8 } from "node:buffer";
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
@@ -66,12 +67,18 @@ export type OpenCodeNativeEditArrival =
   | { readonly ok: true; readonly digests: OpenCodeNativeEditDigests }
   | {
       readonly ok: false;
-      /**
-       * `changed`: a file is not the one OpenCode read. `occupied`: a new or moved file would
-       * replace one that exists. `unfaithful`: the shown lines are not the lines of the file.
-       */
-      readonly reason: "changed" | "occupied" | "unfaithful";
+      readonly reason: OpenCodeNativeEditMismatch;
     };
+
+/**
+ * `changed`: a file is not the one OpenCode read. `occupied`: a new or moved file would replace one
+ * that exists. `unfaithful`: the shown lines are not the lines of the file. `unreadable`: the file
+ * is no UTF-8 text or too large to be compared, so its lines cannot be shown as they are.
+ * `reindented`: the producer's diff lost indentation. `byte-order-mark`: the edit would add one to
+ * a file that has none, and no shown line says so.
+ */
+export type OpenCodeNativeEditMismatch =
+  "changed" | "occupied" | "unfaithful" | "unreadable" | "reindented" | "byte-order-mark";
 
 interface AskedEdit {
   readonly resources: readonly string[];
@@ -88,6 +95,8 @@ export async function verifyNativeEditArrival(
   log: OpenCodeNativeEditBaseLog,
 ): Promise<OpenCodeNativeEditArrival> {
   if (request.changes === undefined) return NO_FILES;
+  if (request.changes.some(({ reindented }) => reindented === true))
+    return { ok: false, reason: "reindented" };
   const edits = request.changes.map((change) => resolvedEdit(change, workspaceRoot));
   if (!namesTheSameFiles(request.resources, edits, workspaceRoot))
     return { ok: false, reason: "unfaithful" };
@@ -117,6 +126,7 @@ interface ResolvedEdit {
   /** Where the old side is read from; the target itself unless the change moves the file. */
   readonly source: string;
   readonly hunks: readonly NativeEditHunk[] | undefined;
+  readonly byteOrderMark: boolean;
 }
 
 function resolvedEdit(change: OpenCodeNativeEditChange, workspaceRoot: string): ResolvedEdit {
@@ -126,6 +136,7 @@ function resolvedEdit(change: OpenCodeNativeEditChange, workspaceRoot: string): 
     target: absolutePath(change.file, workspaceRoot),
     source: absolutePath(previous ?? change.file, workspaceRoot),
     hunks,
+    byteOrderMark: change.byteOrderMark === true,
   };
 }
 
@@ -159,18 +170,36 @@ function arrivedDigests(
 }
 
 async function editMismatch(
-  { status, target, source, hunks }: ResolvedEdit,
+  { status, target, source, hunks, byteOrderMark }: ResolvedEdit,
   digests: OpenCodeNativeEditDigests,
   log: OpenCodeNativeEditBaseLog,
-): Promise<"changed" | "occupied" | "unfaithful" | undefined> {
+): Promise<OpenCodeNativeEditMismatch | undefined> {
   const creates = status === "added";
   const targetAbsent = digests.get(target) === OPENCODE_NATIVE_EDIT_ABSENT;
   if ((creates || source !== target) && !targetAbsent) return "occupied";
   if (hunks === undefined) return "unfaithful";
-  if (creates) return hasOldLines(hunks) ? "unfaithful" : undefined;
+  if (creates) return newFileMismatch(hunks, byteOrderMark);
   if (digests.get(source) === OPENCODE_NATIVE_EDIT_ABSENT) return "changed";
-  const lines = await fileLines(source, log);
-  return lines !== undefined && oldSideMatches(hunks, lines) ? undefined : "unfaithful";
+  return oldFileMismatch(await fileText(source, log), hunks, byteOrderMark);
+}
+
+function oldFileMismatch(
+  text: string | undefined,
+  hunks: readonly NativeEditHunk[],
+  byteOrderMark: boolean,
+): OpenCodeNativeEditMismatch | undefined {
+  if (text === undefined) return "unreadable";
+  if (byteOrderMark && !text.startsWith(BYTE_ORDER_MARK)) return "byte-order-mark";
+  return oldSideMatches(hunks, fileLines(text)) ? undefined : "unfaithful";
+}
+
+/** A new file has no old line, and a mark needs a first line to be shown on. */
+function newFileMismatch(
+  hunks: readonly NativeEditHunk[],
+  byteOrderMark: boolean,
+): OpenCodeNativeEditMismatch | undefined {
+  if (hasOldLines(hunks)) return "unfaithful";
+  return byteOrderMark && hunks.length === 0 ? "byte-order-mark" : undefined;
 }
 
 function hasOldLines(hunks: readonly NativeEditHunk[]): boolean {
@@ -190,21 +219,26 @@ function oldSideMatches(hunks: readonly NativeEditHunk[], file: readonly string[
   });
 }
 
+const BYTE_ORDER_MARK = "\uFEFF";
+
 /** The lines as OpenCode counts them: a byte order mark is not part of the first one. */
-async function fileLines(
-  file: string,
-  log: OpenCodeNativeEditBaseLog,
-): Promise<readonly string[] | undefined> {
+function fileLines(text: string): readonly string[] {
+  return (text.startsWith(BYTE_ORDER_MARK) ? text.slice(1) : text).split("\n");
+}
+
+/** `undefined` unless the bytes are UTF-8: OpenCode would show and write other characters. */
+async function fileText(file: string, log: OpenCodeNativeEditBaseLog): Promise<string | undefined> {
   try {
     if ((await stat(file)).size > MAX_COMPARED_BYTES) return undefined;
-    return (await readFile(file, "utf8")).replace(/^\uFEFF/u, "").split("\n");
+    const bytes = await readFile(file);
+    return isUtf8(bytes) ? bytes.toString("utf8") : undefined;
   } catch (error) {
     recordUnreadable(error, log);
     return undefined;
   }
 }
 
-/** The same rule as the plugin's own path: a relative name belongs to the task's workspace. */
+/** Every name is relative to the workspace by now, see `withWorkspaceNames`. */
 function absolutePath(name: string, workspaceRoot: string): string {
   return isAbsolute(name) ? resolve(name) : resolve(workspaceRoot, name);
 }
