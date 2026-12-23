@@ -8,7 +8,10 @@ import { createHash } from "node:crypto";
 // The product's closed failure codes a document or a job may carry. A code outside this list is a
 // finding of its own: the product named no real cause. Sources: `DiscoveryErrorCode`
 // (discovery/types.ts, reported as `DISCOVERY_FAILED:<code>`), `IndexingErrorCode`
-// (indexing/types.ts), the job-closure code of #4834 and `INDEXING_EMBEDDING_STOPPED_ERROR_CODES`.
+// (indexing/types.ts), `RESOURCE_POLICY_EXCEEDED` (indexing/bounded-indexing.ts),
+// `INDEXING_INTERNAL_ERROR_CODE` (indexing/orchestrator.ts) and the contracts'
+// `INDEXING_EMBEDDING_STOPPED_ERROR_CODES`. document-corpus-lab-outcome.test.mjs pins this list
+// against those sources, so a code the product adds cannot be misnamed here.
 const DISCOVERY_CODES = Object.freeze([
   "PATH_ESCAPE",
   "READ_FAILED",
@@ -35,6 +38,7 @@ const INDEXING_CODES = Object.freeze([
   "CAPSULE_NOT_FOUND",
   "INVALID_OPTIONS",
   "PERSISTENCE_FAILED",
+  "RESOURCE_POLICY_EXCEEDED",
   "INDEXING_INTERNAL_ERROR",
 ]);
 // Written only by store recovery for a job a process left `running`; never a real in-process cause.
@@ -60,23 +64,8 @@ function baseName(relativePath) {
   return String(relativePath).split(/[\\/]/).pop();
 }
 
-/**
- * Collects one job's events per document file. Only counts, closed codes and digests are kept.
- * `settled` counts documents that reached a final event, which the cancel step waits for.
- */
-export function createDocumentTracker() {
-  const pathById = new Map();
-  const states = new Map();
-  const settled = new Set();
-  const stateOf = (name) => {
-    if (!states.has(name)) states.set(name, { chunks: 0, vectors: 0, terminal: undefined });
-    return states.get(name);
-  };
-  const nameFor = (event) =>
-    event.relativePath === undefined
-      ? pathById.get(String(event.documentId))
-      : baseName(event.relativePath);
-  const handlers = {
+function trackerHandlers({ pathById, stateOf, settled }) {
+  return {
     "document-extracted": (event) => {
       pathById.set(String(event.documentId), baseName(event.relativePath));
       stateOf(baseName(event.relativePath));
@@ -103,6 +92,26 @@ export function createDocumentTracker() {
       settled.add(name);
     },
   };
+}
+
+/**
+ * Collects one job's events per document file. Only counts, closed codes and digests are kept.
+ * `settled` counts documents that reached a final event, which the cancel step waits for. `names`
+ * seeds document id to file name pairs an earlier run on the same store learned (see `names()`).
+ */
+export function createDocumentTracker({ names = [] } = {}) {
+  const pathById = new Map(names);
+  const states = new Map();
+  const settled = new Set();
+  const stateOf = (name) => {
+    if (!states.has(name)) states.set(name, { chunks: 0, vectors: 0, terminal: undefined });
+    return states.get(name);
+  };
+  const nameFor = (event) =>
+    event.relativePath === undefined
+      ? pathById.get(String(event.documentId))
+      : baseName(event.relativePath);
+  const handlers = trackerHandlers({ pathById, stateOf, settled });
   return {
     observe(event) {
       const handler = handlers[event.kind];
@@ -111,13 +120,16 @@ export function createDocumentTracker() {
       handler(event, name);
     },
     settledCount: () => settled.size,
+    names: () => [...pathById],
     snapshot: () => snapshotStates(states),
   };
 }
 
 function finalOutcome(state) {
   if (state.terminal !== undefined) return state.terminal;
-  return { outcome: state.chunks > 0 ? "indexed" : "empty" };
+  if (state.chunks === 0) return { outcome: "empty" };
+  // Indexed means searchable: chunks alone, with no vector and no failure, is an outcome of its own.
+  return { outcome: state.vectors > 0 ? "indexed" : "not-embedded" };
 }
 
 function snapshotStates(states) {

@@ -1,5 +1,10 @@
 // Document corpus lab (#4836): event tracking, judging, the negative control's damage and the result.
 import { Buffer } from "node:buffer";
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { INDEXING_EMBEDDING_STOPPED_ERROR_CODES } from "@oscharko-dev/keiko-contracts/runtime/local-knowledge-records";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -49,12 +54,11 @@ describe("document corpus lab: event tracking", () => {
         relativePath: "c.pdf",
         error: { code: "DISCOVERY_FAILED:MALFORMED_INPUT", message: "secret text" },
       },
-      {
-        kind: "document-skipped",
-        documentId: doc("d.pdf"),
-        relativePath: "d.pdf",
-        reason: "unsupported",
-      },
+      // The product names a skipped document only by id, after its extraction event.
+      { kind: "document-extracted", documentId: doc("d.pdf"), relativePath: "d.pdf" },
+      { kind: "document-skipped", documentId: doc("d.pdf"), reason: "unsupported" },
+      { kind: "document-extracted", documentId: doc("e.pdf"), relativePath: "e.pdf" },
+      { kind: "document-chunked", documentId: doc("e.pdf"), chunkCount: 2 },
       { kind: "document-failed", documentId: "unknown", error: { code: "X", message: "" } },
     ]) {
       tracker.observe(event);
@@ -71,32 +75,32 @@ describe("document corpus lab: event tracking", () => {
     });
     expect(JSON.stringify(snapshot)).not.toContain("secret text");
     expect(snapshot["d.pdf"].outcome).toBe("skipped-unsupported");
+    expect(snapshot["e.pdf"]).toEqual({ outcome: "not-embedded", chunks: 2, vectors: 0 });
     expect(snapshot["(unattributed)"].outcome).toBe("failed");
     expect(tracker.settledCount()).toBe(4);
   });
 
-  it("marks a document only reported unchanged, and keeps an earlier final state over it", () => {
-    const tracker = createDocumentTracker();
-    tracker.observe({
-      kind: "document-skipped",
-      documentId: doc("u.pdf"),
-      relativePath: "u.pdf",
-      reason: "unchanged",
-    });
-    tracker.observe({
-      kind: "document-skipped",
-      documentId: doc("v.pdf"),
-      relativePath: "v.pdf",
-      reason: "unsupported",
-    });
-    tracker.observe({
+  it("names a resumed run's skips through the ids an earlier run learned", () => {
+    const first = createDocumentTracker();
+    for (const name of ["u.pdf", "v.pdf"]) {
+      first.observe({ kind: "document-extracted", documentId: doc(name), relativePath: name });
+    }
+    first.observe({ kind: "document-skipped", documentId: doc("v.pdf"), reason: "unsupported" });
+    // The resumed run reports unchanged and already-embedded documents with no extraction event.
+    const resumed = createDocumentTracker({ names: first.names() });
+    resumed.observe({ kind: "document-skipped", documentId: doc("u.pdf"), reason: "unchanged" });
+    resumed.observe({ kind: "document-skipped", documentId: doc("v.pdf"), reason: "unsupported" });
+    resumed.observe({
       kind: "document-skipped",
       documentId: doc("v.pdf"),
-      relativePath: "v.pdf",
       reason: "already-embedded",
     });
-    expect(tracker.snapshot()["u.pdf"].outcome).toBe("unchanged");
-    expect(tracker.snapshot()["v.pdf"].outcome).toBe("skipped-unsupported");
+    expect(resumed.snapshot()["u.pdf"].outcome).toBe("unchanged");
+    expect(resumed.snapshot()["v.pdf"].outcome).toBe("skipped-unsupported");
+    expect(resumed.snapshot()["(unattributed)"]).toBeUndefined();
+    const unseeded = createDocumentTracker();
+    unseeded.observe({ kind: "document-skipped", documentId: doc("u.pdf"), reason: "unchanged" });
+    expect(Object.keys(unseeded.snapshot())).toEqual(["(unattributed)"]);
     expect(messageDigest(undefined)).toBe(messageDigest(""));
   });
 
@@ -398,5 +402,46 @@ describe("document corpus lab: result", () => {
     expect(compareResults(left, changed)).toEqual(["documents.0.observed.outcome"]);
     expect(compareResults(1, 2)).toEqual(["(root)"]);
     expect(stableProjection([{ durationMs: 1, a: 1 }])).toEqual([{ a: 1 }]);
+  });
+});
+
+const PRODUCT_SRC = join(
+  dirname(fileURLToPath(import.meta.url)),
+  "..",
+  "..",
+  "packages",
+  "keiko-local-knowledge",
+  "src",
+);
+
+function unionMembers(file, typeName) {
+  const text = readFileSync(join(PRODUCT_SRC, file), "utf8");
+  const start = text.indexOf(`export type ${typeName} =`);
+  const body = text.slice(start, text.indexOf(";", start));
+  return [...body.matchAll(/"([A-Z_]+)"/g)].map((match) => match[1]);
+}
+
+function constantValue(file, pattern) {
+  return readFileSync(join(PRODUCT_SRC, file), "utf8").match(pattern)?.[1];
+}
+
+describe("document corpus lab: the closed cause list follows the product", () => {
+  it("contains every failure code the product's sources declare or emit", () => {
+    const discovery = unionMembers("discovery/types.ts", "DiscoveryErrorCode");
+    const indexing = unionMembers("indexing/types.ts", "IndexingErrorCode");
+    expect(discovery.length).toBeGreaterThan(5);
+    expect(indexing.length).toBeGreaterThan(5);
+    const emitted = [
+      constantValue("indexing/bounded-indexing.ts", /public readonly code = "([A-Z_]+)"/),
+      constantValue("indexing/orchestrator.ts", /INDEXING_INTERNAL_ERROR_CODE = "([A-Z_]+)"/),
+    ];
+    expect(emitted).toEqual(["RESOURCE_POLICY_EXCEEDED", "INDEXING_INTERNAL_ERROR"]);
+    const codes = [
+      ...discovery.map((code) => `DISCOVERY_FAILED:${code}`),
+      ...indexing,
+      ...emitted,
+      ...INDEXING_EMBEDDING_STOPPED_ERROR_CODES,
+    ];
+    expect(codes.filter((code) => !isClosedCause(code))).toEqual([]);
   });
 });
