@@ -176,6 +176,17 @@ async function restartKeiko(day) {
 /** The task that breaks, sent in the window, with the break made while the model is asked. */
 async function brokenTask(day, brk, tag, modules) {
   const { twin } = day.context;
+  try {
+    return await breakTask(day, brk, tag, modules);
+  } finally {
+    // Also after a break that failed, so that the next one meets a model without a delay.
+    twin.delayAcceptedStreamingBy(0);
+    twin.planToolSequence({ next: () => undefined });
+  }
+}
+
+async function breakTask(day, brk, tag, modules) {
+  const { twin } = day.context;
   const from = twin.requests.length;
   const hold = brk.ends !== undefined;
   const plan = taskPlan(tag, modules, {
@@ -201,8 +212,9 @@ async function brokenTask(day, brk, tag, modules) {
   // A run whose browser closed goes on; one whose Keiko started again has to say how it ended.
   const { snapshot } = await follow(day.window.page(), day.window, sent.runId, day.workbench);
   Object.assign(facts, { state: snapshot.state, failure: snapshot.failureCode });
-  twin.delayAcceptedStreamingBy(0);
-  twin.planToolSequence({ next: () => undefined });
+  if (hold && facts.ended === undefined) facts.measured = false;
+  if (brk.mistake && !twin.requests.slice(from).some(({ mistake }) => mistake))
+    facts.measured = false;
   return facts;
 }
 

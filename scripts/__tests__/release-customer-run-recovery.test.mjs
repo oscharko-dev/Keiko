@@ -160,6 +160,10 @@ describe("a run that breaks in the middle", () => {
     expect(recoveryDefect(longer["held-long"], finished)).toBeUndefined();
     // The next message works, but the finished run was still called unfinished.
     expect(recoveryDefect(longer["held-long"], good)).toBe("held-file-became-recovery");
+    const failed = { ...finished, state: "failed" };
+    expect(recoveryDefect(longer["held-long"], failed)).toBe("held-file-ended-the-run");
+    const untested = { ...failed, failureCode: "verification-not-evidenced" };
+    expect(recoveryDefect(longer["held-long"], untested)).toBeUndefined();
     const late = [...answered("locked"), { step: "after-release", outcome: "ended" }];
     expect(recoveryDefect(longer["held-at-next-message"], { ...finished, answers: late })).toBe(
       "next-message-locked",

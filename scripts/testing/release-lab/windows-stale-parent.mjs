@@ -78,13 +78,20 @@ function endTree(pid) {
 const alive = (table, { pid, created }) =>
   table.some((entry) => entry.pid === pid && entry.created === created);
 
+/** Whether everything below a program is this script's own, so that it may end the tree. */
+export const isOwnTree = (table, pid, orphan) =>
+  table.every((entry) => entry.parent !== pid || alive([orphan], entry));
+
 /** What became of the older program and of the one that got its parent's number. */
 export function describeEnd(before, after, holderPid, orphan) {
   const holder = before.find(({ pid }) => pid === holderPid);
   if (holder === undefined || !alive(before, orphan)) return { measured: false };
+  const isOlder = orphan.parent === holderPid && BigInt(orphan.created) < BigInt(holder.created);
+  const holderEnded = !alive(after, holder);
   return {
-    measured: orphan.parent === holderPid && BigInt(orphan.created) < BigInt(holder.created),
-    holderEnded: !alive(after, holder),
+    // A command that ended nothing says nothing about the older program.
+    measured: isOlder && holderEnded,
+    holderEnded,
     olderSurvived: alive(after, orphan),
   };
 }
@@ -104,10 +111,11 @@ async function main() {
   const orphans = await startOrphans();
   const { holders, starts } = await reuseNumbers(orphans);
   const before = processTable();
-  const codes = holders.map(({ pid }) => endTree(pid));
+  const own = holders.filter(({ pid }) => isOwnTree(before, pid, orphans.get(pid)));
+  const codes = own.map(({ pid }) => endTree(pid));
   await sleep(2_000);
   const after = processTable();
-  const ends = holders.map(({ pid }) => describeEnd(before, after, pid, orphans.get(pid)));
+  const ends = own.map(({ pid }) => describeEnd(before, after, pid, orphans.get(pid)));
   const facts = {
     windows: release(),
     orphans: orphans.size,
@@ -116,10 +124,12 @@ async function main() {
     codes,
     ends,
   };
-  process.stdout.write(`${JSON.stringify({ ...facts, realChild: await realChildEnds() })}\n`);
+  const realChild = await realChildEnds();
+  process.stdout.write(`${JSON.stringify({ ...facts, realChild })}\n`);
   // Only the programs of this script, each by its number and its start time.
-  const own = [...orphans.values()].filter((orphan) => alive(after, orphan));
-  for (const { pid } of own) process.kill(pid);
+  for (const { pid } of [...orphans.values()].filter((orphan) => alive(after, orphan)))
+    process.kill(pid);
+  if (realChild !== "ended") throw new Error(`the control failed: the real child ${realChild}`);
   if (!ends.some(({ measured }) => measured)) throw new Error("no number was used again");
 }
 

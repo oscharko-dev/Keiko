@@ -203,9 +203,11 @@ function oneMistakeEndedTheRun({ mistake, holds }, { state }) {
 }
 
 /** Keiko knows how a finished run went, whatever another program still holds. */
-function heldFileChangedTheResult({ holds, mistake }, { state }) {
+function heldFileChangedTheResult({ holds, mistake }, { state, failureCode }) {
   if (!holds || mistake !== undefined || state === "succeeded") return undefined;
-  return state === "recovery-required" ? "held-file-became-recovery" : undefined;
+  if (state === "recovery-required") return "held-file-became-recovery";
+  // Without the helper nobody agreed to run the project's tests, which Keiko says at the end.
+  return failureCode === "verification-not-evidenced" ? undefined : "held-file-ended-the-run";
 }
 
 /** Why a way did not let the person work on, or `undefined`. */
@@ -412,13 +414,15 @@ class Bench {
     const files = several ? besides(database) : [database];
     if (several && files.length < 2)
       throw new Error("the runtime keeps no file beside its database");
-    const holders = await Promise.all(files.map((file) => holdOpen(file, "ReadWrite")));
-    return {
-      release: async () => {
-        const kept = await Promise.all(holders.map((holder) => holder.release()));
-        return kept.every(Boolean);
-      },
+    const tried = await Promise.allSettled(files.map((file) => holdOpen(file, "ReadWrite")));
+    const holders = tried.flatMap(({ value }) => value ?? []);
+    const release = async () => {
+      const kept = await Promise.all(holders.map((holder) => holder.release()));
+      return kept.length === files.length && kept.every(Boolean);
     };
+    if (holders.length === files.length) return { release };
+    await release();
+    throw tried.find(({ reason }) => reason !== undefined).reason;
   }
 
   left() {
@@ -441,19 +445,21 @@ class Bench {
     twin.delayAcceptedStreamingBy(holds ? HOLD_MS : ANSWER_MS);
     const breaks = holds ? this.holdRun() : this.breakRun(ends);
     breaks.catch(() => undefined);
-    const answer = await sendNext(window, workbench);
-    twin.delayAcceptedStreamingBy(0);
-    if (answer.runId === undefined) {
-      // Ends the wait, which would otherwise end the process of the next run.
+    try {
+      const answer = await sendNext(window, workbench);
+      if (answer.runId === undefined) return answer;
+      await sleep(SHOWN_MS);
+      // A break that did not happen leaves the way unmeasured; it is no finding.
+      const done = await breaks.catch(() => undefined);
+      const confirmed = await confirm(window);
+      const ended = holds ? (await done?.release()) === true || undefined : done;
+      return { ...answer, ended, confirmed };
+    } finally {
+      twin.delayAcceptedStreamingBy(0);
+      // Ends a wait, which would otherwise end the process of the next run, and lets go of a file.
       this.begin();
-      return answer;
+      await (await breaks.catch(() => undefined))?.release?.();
     }
-    await sleep(SHOWN_MS);
-    // A break that did not happen leaves the way unmeasured; it is no finding.
-    const done = await breaks.catch(() => undefined);
-    const confirmed = await confirm(window);
-    const ended = holds ? (await done?.release()) === true || undefined : done;
-    return { ...answer, ended, confirmed };
   }
 }
 
@@ -622,6 +628,12 @@ export function recordedFacts(lines, runId) {
   return recorded;
 }
 
+const failureCodeOf = ({ stateDir }, { runId }) =>
+  activityLogLines(stateDir)
+    .map((line) => ({ ...line, ...line.extra }))
+    .find((line) => line.op === "coding-runtime.run.settled" && line.correlationId === runId)
+    ?.failureCode;
+
 async function measureWay(bench, way) {
   const from = Date.now();
   let facts;
@@ -629,6 +641,7 @@ async function measureWay(bench, way) {
   try {
     bench.context.start();
     facts = await runBrokenWay(bench, await prepareWorkbench(bench.context), way);
+    facts.failureCode = failureCodeOf(bench.context, facts);
     defect = recoveryDefect(way, facts);
   } catch (error) {
     facts = { reason: shortly(error) };

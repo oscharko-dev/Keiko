@@ -595,8 +595,12 @@ async function main(source) {
     }
   }
   const broken = records.filter(
-    ({ broke, sent, state }) =>
-      broke !== undefined || sent === false || (sent && state !== "succeeded"),
+    ({ broke, sent, state, kept, confirmed, measured }) =>
+      broke !== undefined ||
+      sent === false ||
+      (sent && state !== "succeeded") ||
+      [kept, measured].includes(false) ||
+      confirmed === "not-accepted",
   );
   process.stdout.write(
     `workbench day: ${String(records.length)} steps, ${String(broken.length)} not as planned\n`,

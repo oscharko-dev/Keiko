@@ -401,7 +401,7 @@ jobs:
 
   calibrate-customer-environment:
     name: Calibrate customer environment controls
-    if: github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.calibrate_customer_environment && inputs.customer_profile != 'update' && inputs.customer_profile != 'host-facts' && !startsWith(inputs.customer_profile, 'guard') && inputs.customer_profile != 'update-window' && !startsWith(inputs.customer_profile, 'publish-') && inputs.customer_profile != 'artifact-gateway' && !startsWith(inputs.customer_profile, 'replaced-programs') && inputs.customer_profile != 'cold-starts' && inputs.customer_profile != 'large-project' && inputs.customer_profile != 'workbench-day' && inputs.customer_profile != 'little-memory' && !startsWith(inputs.customer_profile, 'cleanup') && inputs.customer_candidate == ''
+    if: github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.calibrate_customer_environment && inputs.customer_profile != 'update' && inputs.customer_profile != 'host-facts' && !startsWith(inputs.customer_profile, 'guard') && inputs.customer_profile != 'update-window' && !startsWith(inputs.customer_profile, 'publish-') && inputs.customer_profile != 'artifact-gateway' && !startsWith(inputs.customer_profile, 'replaced-programs') && inputs.customer_profile != 'cold-starts' && inputs.customer_profile != 'large-project' && inputs.customer_profile != 'workbench-day' && inputs.customer_profile != 'little-memory' && inputs.customer_profile != 'process-numbers' && !startsWith(inputs.customer_profile, 'cleanup') && inputs.customer_candidate == ''
     permissions:
       actions: read
       contents: read
@@ -413,7 +413,7 @@ jobs:
   stage-customer-candidate:
     # Packs an unreleased commit the way a tag build does, so its archive can be qualified early.
     name: Stage an unreleased npm root tarball
-    if: github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.calibrate_customer_environment && inputs.customer_profile != 'update' && inputs.customer_profile != 'host-facts' && inputs.customer_candidate != ''
+    if: github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.calibrate_customer_environment && inputs.customer_profile != 'update' && inputs.customer_profile != 'host-facts' && inputs.customer_profile != 'process-numbers' && inputs.customer_candidate != ''
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
@@ -471,7 +471,7 @@ jobs:
   customer-candidate:
     name: Customer environment candidate
     needs: stage-customer-candidate
-    if: ${{ !startsWith(inputs.customer_profile, 'cleanup') && !startsWith(inputs.customer_profile, 'guard') && inputs.customer_profile != 'update-window' && !startsWith(inputs.customer_profile, 'publish-') && inputs.customer_profile != 'artifact-gateway' && !startsWith(inputs.customer_profile, 'replaced-programs') && inputs.customer_profile != 'cold-starts' && inputs.customer_profile != 'large-project' && inputs.customer_profile != 'workbench-day' && inputs.customer_profile != 'little-memory' }}
+    if: ${{ !startsWith(inputs.customer_profile, 'cleanup') && !startsWith(inputs.customer_profile, 'guard') && inputs.customer_profile != 'update-window' && !startsWith(inputs.customer_profile, 'publish-') && inputs.customer_profile != 'artifact-gateway' && !startsWith(inputs.customer_profile, 'replaced-programs') && inputs.customer_profile != 'cold-starts' && inputs.customer_profile != 'large-project' && inputs.customer_profile != 'workbench-day' && inputs.customer_profile != 'little-memory' && inputs.customer_profile != 'process-numbers' }}
     permissions:
       actions: read
       contents: read

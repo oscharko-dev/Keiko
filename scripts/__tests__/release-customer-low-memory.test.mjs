@@ -1,11 +1,20 @@
 import { describe, expect, it } from "vitest";
-import { admissionFacts, FREE, memoryDefect } from "../testing/release-lab/customer-low-memory.mjs";
+import {
+  admissionFacts,
+  FREE,
+  isGoingOn,
+  memoryDefect,
+} from "../testing/release-lab/customer-low-memory.mjs";
 import { customerProfile } from "../testing/release-lab/customer-receipts.mjs";
 
 const OP = "coding-runtime.host-memory-admission";
 const line = (correlationId, extra) => ({ op: OP, correlationId, extra });
 
 describe("runs with little memory", () => {
+  it("does not take an unread state for a run that goes on", () => {
+    expect(["running", "unread", "succeeded"].map(isGoingOn)).toEqual([true, false, false]);
+  });
+
   it("reads one run's own admission from the Activity Log", () => {
     const lines = [
       line("run-a", { state: "queued", reason: "memory-pressure" }),

@@ -57,6 +57,9 @@ function heldTooLong(way, waitedMs) {
 const stateOf = async (session, runId) =>
   (await observeRun(session, runId).catch(() => undefined))?.state ?? "unread";
 
+/** A state that could not be read proves nothing. */
+export const isGoingOn = (state) => state !== "unread" && !TERMINAL_STATES.includes(state);
+
 async function followFor(session, runId, durationMs) {
   const deadline = Date.now() + durationMs;
   let state = "unread";
@@ -94,7 +97,7 @@ async function measureWay(context, session, way) {
     const memory = await withLittleMemory(FREE[way], async () => {
       if (!during) run.from = Date.now();
       // The memory has to be short while the run still goes on.
-      else run.overlapped = !TERMINAL_STATES.includes(await stateOf(session, run.runId));
+      else run.overlapped = isGoingOn(await stateOf(session, run.runId));
       run.runId ??= await start();
       Object.assign(run, await runToItsEnd(session, run.runId));
     });
