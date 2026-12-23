@@ -93,15 +93,15 @@ surface. Zoom is WCAG's method: a 1280 × 1024 window at 200 % is 640 × 512 CSS
 
 The standard run measures each criterion where it means something:
 
-| Step                 | Measurements                                                                  |
-| -------------------- | ----------------------------------------------------------------------------- |
-| baseline, 100 %      | axe, Tab walk; pointer-only controls and target size in the dark session only |
-| high-contrast, 100 % | axe                                                                           |
-| forced-colors, 100 % | axe; the Tab walk in the dark session only (forced colours replace the theme) |
-| baseline, 200 %      | resize text                                                                   |
-| baseline, 400 %      | reflow, Tab walk                                                              |
-| focus return         | every dialog opened from a control, both themes and languages, 100 %          |
-| reduced motion       | every surface, both themes, English                                           |
+| Step                 | Measurements                                                                                     |
+| -------------------- | ------------------------------------------------------------------------------------------------ |
+| baseline, 100 %      | axe, Tab walk; pointer-only controls, positive tabindex and target size in the dark session only |
+| high-contrast, 100 % | axe                                                                                              |
+| forced-colors, 100 % | axe; the Tab walk in the dark session only (forced colours replace the theme)                    |
+| baseline, 200 %      | resize text                                                                                      |
+| baseline, 400 %      | reflow, Tab walk                                                                                 |
+| focus return         | every dialog opened from a control, both themes and languages, 100 %                             |
+| reduced motion       | every surface, both themes, English                                                              |
 
 Each step runs in four sessions (light/dark × en/de). `--full` runs axe, the walk and the zoom
 measurement under all nine contrast × zoom steps.
@@ -117,7 +117,7 @@ cited in the Official Journal of the EU, V3.2.1 (WCAG 2.1) stays the cited versi
 | Measurement    | Criterion | Clause   | Method                                                                                                                                                                                        |
 | -------------- | --------- | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | axe            | per rule  | per rule | axe-core with the WCAG 2.0, 2.1 and 2.2 A/AA tags, through `tests/e2e/support/axe.ts`, scoped to the surface                                                                                  |
-| keyboard-reach | 2.1.1     | 9.2.1.1  | visible, enabled elements with a pointer cursor that are not focusable, not inside a focusable control or composite and not a label                                                           |
+| keyboard-reach | 2.1.1     | 9.2.1.1  | visible, enabled elements with a pointer cursor that are not in the Tab order (not focusable, or `tabindex="-1"`), not inside a focusable control or composite and not a label                |
 | keyboard-trap  | 2.1.2     | 9.2.1.2  | the Tab walk cycles in a non-modal surface and neither Shift+Tab nor Escape leaves                                                                                                            |
 | focus-order    | 2.4.3     | 9.2.4.3  | positive tabindex; Tab leaving an open modal; Shift+Tab not retracing (review)                                                                                                                |
 | focus-visible  | 2.4.7     | 9.2.4.7  | at 100 %, pixels of the focused control and 6 px around it compared with the same control unfocused (animations off, caret hidden)                                                            |
