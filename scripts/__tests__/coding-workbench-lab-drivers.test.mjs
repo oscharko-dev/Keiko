@@ -55,6 +55,7 @@ import {
   isWhollyVisible,
   operateRun as operateUiRun,
   readSchedules,
+  seedWorkbenchWindow,
   scheduleOptions,
   selectCheckout as selectUiCheckout,
   startRun as startUiRun,
@@ -1373,6 +1374,25 @@ describe("wb-ui.mjs: a task's scheduled continuations (T33 to T36)", () => {
     });
     expect(calls.length).toBeGreaterThanOrEqual(7);
     expect(calls.filter((call) => !call.includes("OWN_CONNECTION"))).toEqual([]);
+  });
+
+  it("reads the storage names on a connection of its own as well", async () => {
+    const asked = [];
+    const page = {
+      addInitScript: async () => undefined,
+      viewportSize: () => null,
+      request: {
+        get: async (url, options) => {
+          asked.push({ url, options });
+          const workspace = { storageId: "a".repeat(64) };
+          return { ok: () => true, json: async () => ({ workspace }) };
+        },
+      },
+    };
+    await seedWorkbenchWindow(page, tmpdir());
+    expect(asked).toEqual([
+      { url: "/api/workspace/state", options: { headers: { connection: "close" } } },
+    ]);
   });
 
   it("fails loudly when the schedule route refuses", async () => {

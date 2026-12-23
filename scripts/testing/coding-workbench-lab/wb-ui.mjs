@@ -117,12 +117,18 @@ export async function seedWorkbenchWindow(page, repo, { ownRepository = true } =
       };
       globalThis.localStorage.setItem(storageKeys.workspace, JSON.stringify([windowState]));
     },
-    await workspaceStorageArgs(page, {
+    await workspaceStorageArgs(onOwnConnection(page), {
       ...{ root: realpathSync(repo), ...windowSize(page) },
       // Without a repository of its own the window follows the project that is in use.
       cfg: ownRepository ? { repositoryPath: realpathSync(repo) } : {},
     }),
   );
+}
+
+/** The page as the shared storage reader sees it: that reader names no headers of its own. */
+function onOwnConnection(page) {
+  const request = { get: (url) => page.request.get(url, { headers: OWN_CONNECTION }) };
+  return { request };
 }
 
 /** On a small screen the window fits into the room beside Keiko's own bars. */
