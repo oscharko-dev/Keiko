@@ -76,6 +76,34 @@ describe("accessibility lab element signatures", () => {
     expect(accessibleName(document.body)).toBe("Keiko");
   });
 
+  it("exempts labels of controls and driven list boxes, and reviews controls hidden from assistive technology", () => {
+    const restore = Element.prototype.getBoundingClientRect;
+    Element.prototype.getBoundingClientRect = () => ({
+      x: 0,
+      y: 0,
+      left: 0,
+      top: 0,
+      right: 20,
+      bottom: 20,
+      width: 20,
+      height: 20,
+    });
+    try {
+      document.body.innerHTML = `<div id="root">
+        <label style="cursor: pointer"><input type="checkbox" disabled /> Select all</label>
+        <input type="search" aria-controls="cmds" />
+        <select id="cmds" size="2" tabindex="-1"><option style="cursor: pointer">One</option></select>
+        <span aria-hidden="true"><button tabindex="-1" style="cursor: pointer" aria-label="Expand folder"></button></span>
+      </div>`;
+      const found = pointerOnly(document.getElementById("root"));
+      expect(found.map((element) => [element.label, element.ariaHidden])).toEqual([
+        ["Expand folder", true],
+      ]);
+    } finally {
+      Element.prototype.getBoundingClientRect = restore;
+    }
+  });
+
   it("leaves disabled controls out of pointer-only and marks members of a roving composite", () => {
     const restore = Element.prototype.getBoundingClientRect;
     Element.prototype.getBoundingClientRect = () => ({

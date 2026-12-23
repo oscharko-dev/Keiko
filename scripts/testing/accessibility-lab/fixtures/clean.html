@@ -93,6 +93,23 @@
         padding: 6px 10px;
         border: 1px solid #333;
       }
+      /* Mouse affordances whose action the keyboard reaches elsewhere: a label of a disabled
+         checkbox, a list box driven from a search field, a caret hidden from assistive technology. */
+      .disabled-label,
+      .commands option,
+      .hidden-caret {
+        cursor: pointer;
+      }
+      .commands {
+        font-size: 22px;
+      }
+      .hidden-caret,
+      .folder {
+        display: inline-block;
+        min-width: 28px;
+        min-height: 28px;
+        margin-right: 16px;
+      }
       .stand-in:focus-within {
         outline: 2px solid #005fcc;
         outline-offset: 2px;
@@ -131,6 +148,26 @@
       </p>
       <p>
         <label class="stand-in">Import a file <input type="file" class="visually-hidden" /></label>
+      </p>
+      <p>
+        <label class="disabled-label"
+          ><input type="checkbox" disabled /> Select all (nothing to select)</label
+        >
+      </p>
+      <p>
+        <input type="search" aria-label="Find a command" aria-controls="clean-commands" />
+        <select id="clean-commands" class="commands" size="2" tabindex="-1" aria-label="Commands">
+          <option>First command</option>
+          <option>Second command</option>
+        </select>
+      </p>
+      <p>
+        <button type="button" class="hidden-caret" tabindex="-1" aria-hidden="true">+</button>
+        <span role="tree" aria-label="Folders"
+          ><span role="treeitem" class="folder" tabindex="0" aria-expanded="false"
+            >Folder</span
+          ></span
+        >
       </p>
       <div role="group" aria-label="Group">
         <button type="button">Group one</button>

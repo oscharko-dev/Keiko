@@ -27,6 +27,7 @@ const INTERACTIVE_ROLES = [
   "searchbox",
 ];
 const TARGET_SELECTOR = `${FOCUSABLE}, ${INTERACTIVE_ROLES.map((item) => `[role="${item}"]`).join(", ")}`;
+// A native list box (a <select> the app drives from a search field) is a composite too.
 const COMPOSITE_SELECTOR = [
   "listbox",
   "tree",
@@ -39,6 +40,7 @@ const COMPOSITE_SELECTOR = [
   "toolbar",
 ]
   .map((item) => `[role="${item}"]`)
+  .concat("select")
   .join(",");
 const INTERACTIVE_SELECTOR = [
   "a[href]",
@@ -61,6 +63,7 @@ const MEMBER_SELECTOR = [
   "radio",
 ]
   .map((item) => `[role="${item}"]`)
+  .concat("option")
   .join(",");
 // A state word as its own dashed part ("is-active", "selected") or as a camelCase suffix
 // ("cmpSelected", "profileCurrent"): the same control in two states must keep one key.
@@ -301,10 +304,9 @@ function inFocusedComposite(element) {
   );
 }
 
+/** A label of a form control, by `for` or by wrapping it: it acts (or is disabled) with its control. */
 function isLabelForControl(element) {
-  if (element.tagName !== "LABEL") return false;
-  const forId = element.getAttribute("for");
-  return forId !== null && document.getElementById(forId) !== null;
+  return element.tagName === "LABEL" && element.control !== null && element.control !== undefined;
 }
 
 /** Inside a member of a composite (a tree item, say) whose members take focus in turn. */
@@ -347,6 +349,9 @@ export function pointerOnly(root) {
       label: pointerOnlyName(element, large).slice(0, 120),
       uncertain: large,
       roving: !large && inRovingComposite(element),
+      // Hidden from assistive technology on purpose: a pointer duplicate of a keyboard control (a
+      // tree caret) or a drag target, which a person judges.
+      ariaHidden: element.closest('[aria-hidden="true"]') !== null,
     };
   });
 }

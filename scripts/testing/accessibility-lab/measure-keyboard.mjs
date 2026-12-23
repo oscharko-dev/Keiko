@@ -292,6 +292,9 @@ export async function measureWalk(ctx, { visible = true, reverse = true } = {}) 
 
 function pointerOnlyDetail(element) {
   if (element.uncertain) return "A large pointer-only area (a backdrop or a drop zone?).";
+  if (element.ariaHidden) {
+    return "A pointer-only control hidden from assistive technology: a duplicate of a keyboard control, or a drag target?";
+  }
   if (element.roving) {
     return "A pointer-only control inside a tree, list or grid item; the item's keys may operate it.";
   }
@@ -312,7 +315,7 @@ export async function measureKeyboardReach(ctx) {
     await ctx.record({
       measurement: "keyboard-reach",
       criterion: "2.1.1",
-      outcome: element.uncertain || element.roving ? "review" : "finding",
+      outcome: element.uncertain || element.roving || element.ariaHidden ? "review" : "finding",
       element,
       detail: pointerOnlyDetail(element),
     });
