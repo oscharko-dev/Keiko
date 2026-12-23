@@ -38,7 +38,7 @@ export const DEFAULT_LAB_DIR = join(REPO_ROOT, ".keiko-lab", "document-corpus-la
 
 export const SETUP = Object.freeze({
   summary:
-    "default parser registry, progressive PDF extractor, default large-document policy and discovered extraction capabilities as composed by local-knowledge-handlers.ts; differences: OCR off (nullOcrAdapter), deterministic local embedding (scriptedAdapter), no audit sink, log sink only as heartbeat, no embedding preflight cache scope or id source, resume as resume: true on a reopened store without the server's resume-job selection, global fetch refused, minimal environment",
+    "default parser registry, progressive PDF extractor, default large-document policy and discovered extraction capabilities as composed by local-knowledge-handlers.ts; differences: OCR off (nullOcrAdapter), deterministic local embedding (scriptedAdapter), no audit sink, log sink only as heartbeat, no embedding preflight cache scope or id source, resume as resume: true on a reopened store without the server's resume-job selection, global fetch refused, minimal environment, one non-recursive folder source holding copies named <id>.<extension>",
   parserRegistry: "createDefaultParserRegistry",
   progressiveExtractors: "createProgressivePdfExtractor",
   largeDocumentPolicy: "DEFAULT_LARGE_DOCUMENT_RESOURCE_POLICY",
@@ -49,6 +49,7 @@ export const SETUP = Object.freeze({
   resume: "resume: true on a reopened store",
   network: "global fetch refused",
   environment: INHERITED_ENVIRONMENT,
+  source: "one folder source, recursive: false, over copies named <id>.<extension>",
   memoryLimitBytes: MEMORY_LIMIT_BYTES,
   noProgressLimitMs: NO_PROGRESS_LIMIT_MS,
 });
@@ -101,12 +102,21 @@ function loadCorpusOrNull(log, corpusPath) {
   }
 }
 
-export async function commandDownload({
-  labDir,
-  corpusPath = CORPUS_PATH,
-  fetchImpl,
-  log = console.log,
-}) {
+function labErrorName(error) {
+  return error instanceof Error ? error.name : "non-error-throw";
+}
+
+export async function commandDownload(options) {
+  try {
+    return await downloadInto(options);
+  } catch (error) {
+    // Any unplanned error is a lab failure (exit code 2), named without its message.
+    (options.log ?? console.log)(`FAIL download: lab error ${labErrorName(error)}`);
+    return EXIT_BENCH_FAILURE;
+  }
+}
+
+async function downloadInto({ labDir, corpusPath = CORPUS_PATH, fetchImpl, log = console.log }) {
   const corpus = loadCorpusOrNull(log, corpusPath);
   if (corpus === null) return EXIT_BENCH_FAILURE;
   const report = await downloadCorpus(corpus, { cacheDir: join(labDir, "cache"), fetchImpl, log });
@@ -130,6 +140,25 @@ function writeResult(runDir, result, log) {
     `${result.exitCode === EXIT_OK ? "PASS" : "FAIL"} run: exit code ${String(result.exitCode)}; result in ${join(runDir, "result.json")}`,
   );
   return result.exitCode;
+}
+
+/**
+ * Why the download refused each document it did not store, from the lab's download report; empty
+ * when there is none or it belongs to another list.
+ */
+export function readDownloadStatus(labDir, corpus) {
+  const path = join(labDir, "download-report.json");
+  if (!existsSync(path)) return new Map();
+  try {
+    const { corpusDigest, report } = JSON.parse(readFileSync(path, "utf8"));
+    if (corpusDigest !== corpus.digest || !Array.isArray(report)) return new Map();
+    const refused = report.filter(
+      (item) => item.status !== "cached" && item.status !== "downloaded",
+    );
+    return new Map(refused.map((item) => [item.id, item.status]));
+  } catch {
+    return new Map();
+  }
 }
 
 export async function commandRun(options) {
@@ -161,16 +190,17 @@ export async function commandRun(options) {
       runDir,
       keepStores,
       log,
+      downloadStatus: readDownloadStatus(labDir, corpus),
       ...options.runOptions,
     });
     return writeResult(runDir, buildResult({ corpus, run, setup: SETUP, runId }), log);
   } catch (error) {
-    if (!(error instanceof BenchFailure)) throw error;
-    return writeResult(
-      runDir,
-      failedResult({ corpus, setup: SETUP, runId, reason: error.reason, partial: error.partial }),
-      log,
-    );
+    // An unplanned error is a lab failure too: exit code 2 and a result, named without its message.
+    const failure =
+      error instanceof BenchFailure
+        ? { reason: error.reason, partial: error.partial }
+        : { reason: `lab error ${labErrorName(error)}` };
+    return writeResult(runDir, failedResult({ corpus, setup: SETUP, runId, ...failure }), log);
   }
 }
 
@@ -181,6 +211,10 @@ export function commandCompare({ files, log = console.log }) {
     [left, right] = files.map((file) => JSON.parse(readFileSync(file, "utf8")));
   } catch {
     log("FAIL compare: a result file could not be read");
+    return EXIT_BENCH_FAILURE;
+  }
+  if ([left, right].some((result) => result?.benchFailure !== null)) {
+    log("FAIL compare: a run whose result does not count cannot confirm another");
     return EXIT_BENCH_FAILURE;
   }
   const differences = compareResults(left, right);

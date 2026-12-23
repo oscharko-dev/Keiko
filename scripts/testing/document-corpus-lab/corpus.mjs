@@ -7,6 +7,8 @@ import { URL } from "node:url";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 
+import { isClosedCause } from "./outcome.mjs";
+
 const CORPUS_SCHEMA_VERSION = 1;
 export const MIN_ENTRIES = 40;
 export const MAX_ENTRIES = 80;
@@ -49,7 +51,6 @@ const EXPECTED_OUTCOMES = Object.freeze(["indexed", "skipped-unsupported", "fail
 
 const ID_PATTERN = /^[a-z0-9][a-z0-9-]{2,63}$/;
 const SHA256_PATTERN = /^[0-9a-f]{64}$/;
-const CAUSE_PATTERN = /^[A-Z][A-Z_]*(?::[A-Z][A-Z_]*)?$/;
 const KNOWN_PROPERTIES = new Set([...REQUIRED_PROPERTIES, ...OPTIONAL_PROPERTIES]);
 const TEXT_FIELDS = ["licence", "rationale", "verifiedBy"];
 
@@ -107,7 +108,9 @@ function checkExpected(expected, where, problems) {
     return;
   }
   const hasCause = expected.cause !== undefined;
-  if (expected.outcome === "failed" && !(hasCause && CAUSE_PATTERN.test(expected.cause))) {
+  // The cause must be one the product can report, so a typo refuses the list instead of standing
+  // as a permanent finding.
+  if (expected.outcome === "failed" && !(hasCause && isClosedCause(expected.cause))) {
     problems.push(`${where}: a failed expectation needs a closed cause code`);
   }
   if (expected.outcome !== "failed" && hasCause) {

@@ -161,6 +161,15 @@ describe("document corpus lab: corpus list", () => {
       ),
     ).toContain("entry 0: a failed expectation needs a closed cause code");
     expect(
+      problemsWith(
+        (list) =>
+          (list.documents[0].expected = {
+            outcome: "failed",
+            cause: "DISCOVERY_FAILED:PARSER_FAIL",
+          }),
+      ),
+    ).toContain("entry 0: a failed expectation needs a closed cause code");
+    expect(
       problemsWith((list) => (list.documents[0].expected = { outcome: "indexed", cause: "X" })),
     ).toContain("entry 0: only a failed expectation carries a cause");
     expect(

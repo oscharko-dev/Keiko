@@ -13,6 +13,7 @@ import {
   commandRun,
   main,
   parseArgs,
+  readDownloadStatus,
   productBuilt,
 } from "../testing/document-corpus-lab/cli.mjs";
 import {
@@ -91,7 +92,9 @@ function okSpawn(documents) {
       durationMs: 1,
       peakRssBytes: 1,
       result: {
-        job: { status: "succeeded", lastErrorCode: null },
+        job: damaged
+          ? { status: "failed", lastErrorCode: "DISCOVERY_FAILED:MALFORMED_INPUT" }
+          : { status: "succeeded", lastErrorCode: null },
         counts: { chunkCount: 1, vectorCount: 1, documentCount: listed.length },
         notRunning: true,
         escaped: null,
@@ -256,6 +259,36 @@ describe("document corpus lab: command line", () => {
     expect(commandCompare({ files: [first, join(dir, "absent.json")], log: () => undefined })).toBe(
       2,
     );
+    const failedPath = join(dir, "failed.json");
+    writeFileSync(failedPath, JSON.stringify({ benchFailure: { reason: "x" } }));
+    const refusal = [];
+    expect(commandCompare({ files: [failedPath, failedPath], log: (l) => refusal.push(l) })).toBe(
+      2,
+    );
+    expect(refusal).toEqual([
+      "FAIL compare: a run whose result does not count cannot confirm another",
+    ]);
+    const crashing = {
+      ...options,
+      runOptions: { spawn: () => Promise.reject(new RangeError("disk")) },
+    };
+    expect(await commandRun({ ...crashing, runId: "three" })).toBe(2);
+    const three = JSON.parse(readFileSync(join(dir, "runs", "three", "result.json"), "utf8"));
+    expect(three.benchFailure.reason).toBe("lab error RangeError");
+    // A lab folder that is a file makes the download itself fail: a lab error, exit code 2.
+    const notAFolder = join(dir, "not-a-folder");
+    writeFileSync(notAFolder, "x");
+    const downloadLines = [];
+    expect(
+      await commandDownload({
+        labDir: notAFolder,
+        corpusPath,
+        fetchImpl: fetchFrom(documents, bytesByDigest),
+        log: (line) => downloadLines.push(line),
+      }),
+    ).toBe(2);
+    expect(downloadLines.at(-1)).toMatch(/^FAIL download: lab error /);
+    expect(readDownloadStatus(dir, { digest: "other" }).size).toBe(0);
   }, 60_000);
 
   it("finds the built product and reports a missing one", () => {
