@@ -18,14 +18,14 @@
       }
     },
     "keiko-ask-human": {
-      "files": 14,
+      "files": 15,
       "uncoveredFiles": 0,
       "uncoveredLines": 1,
-      "totalLines": 601,
+      "totalLines": 726,
       "coverage": {
-        "lines": 99.83,
-        "statements": 99.43,
-        "branches": 97.63,
+        "lines": 99.86,
+        "statements": 99.52,
+        "branches": 97.75,
         "functions": 100
       }
     },

@@ -52,6 +52,7 @@
     "keiko-ask-human/scenario-table",
     "keiko-ask-human/scenarios",
     "keiko-ask-human/snapshot",
+    "keiko-ask-human/store-contract",
     "keiko-ask-human/testing",
     "keiko-ask-human/validation",
     "keiko-cli/audit",

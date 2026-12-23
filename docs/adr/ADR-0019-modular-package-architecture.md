@@ -80,6 +80,7 @@ The package graph must be a directed acyclic graph. The intended direction is:
 10. The root product package may compose and bundle internal packages, but should not become a second implementation layer.
 11. `connectors` may depend on `contracts`, `security`, and `tool-catalog` through package exports. Provider and adapter I/O and application policy are supplied through ports (ADR-0185).
 12. `connector-runtime` may depend on `contracts`, `security`, `connectors`, and the exact `model-gateway/internal/http` entry. Server composition consumes the runtime through its package exports. Both connector packages ship in the product bundle (ADR-0185).
+13. `ask-human` may depend only on `contracts` and `security`. Keiko and the standalone MCP server (#4955) will compose its owner through its package exports and supply the store, channel and log ports (ADR-0188; `adr-0188-ask-human-only-contracts-security`).
 
 Any dependency against this direction is an architecture violation unless a later ADR explicitly permits it.
 
