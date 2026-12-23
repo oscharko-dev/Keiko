@@ -13,7 +13,7 @@ whose tree holds an uncommitted or untracked change: the tree it analyzes is the
 that leaves the machine.
 
 Since the ADR-0131 amendment of 2026-11-21 the full SonarCloud analysis runs only after
-integration, on every push to `dev`. Since the amendment of 2026-12-05 a pull request targeting
+integration, once a night on `dev` (amendment of 2026-12-23). Since the amendment of 2026-12-05 a pull request targeting
 `dev` is also analysed by SonarCloud itself on its changed files, in `coverage-sonar` after the
 coverage shards, and fails on a finding, on a scanner warning and on the Banking Grade gate. That
 answer arrives only when the coverage shards have finished; a finding this command reports costs a
@@ -23,12 +23,19 @@ does not predict the pull-request analysis for every rule.
 
 ## The early signal in pull-request CI
 
-The `Sonar early signal` job runs this scan on every pull request against `dev` with `--new-lines`,
-so findings on added lines show after some minutes instead of with the SonarCloud step behind the
-coverage shards (#4931). It is not part of the required `ci` result, and an analyzer that does not
-finish is reported as not measured, never as findings. SonarCloud remains the verdict: this scan
-lacks its taint rules (`tssecurity`, `jssecurity`), its `githubactions`, shell and `powershelldre`
-rules, and it judges no coverage.
+The `Sonar early signal` job answers minutes into a pull-request run against `dev`, instead of behind
+the coverage shards (#4931). For a pull request of this repository it asks SonarCloud itself: the
+changed files are analysed with coverage excluded, and the job is red on any open issue. A scan that
+does not finish, or an analysis of another commit, is red and reported as not measured. Fork and
+Dependabot pull requests get no SonarCloud credential, and a hotfix has no second analysis; for them
+the job runs the scan above with `--new-lines`, which lacks SonarCloud's taint rules (`tssecurity`,
+`jssecurity`) and its `githubactions`, shell and `powershelldre` rules.
+
+The job is not part of the required `ci` result and decides nothing. `coverage-sonar` analyses the
+same head again, with coverage, after this job has ended, and its gate accepts only an analysis made
+after its own scan started. Coverage and scanner warnings are judged there. Until that second
+analysis is processed, SonarCloud's page and its `SonarCloud Code Analysis` check show the early one,
+which says nothing about coverage.
 
 ## Why this exists — the gap it closes
 
@@ -142,7 +149,7 @@ belongs on its line as a `NOSONAR` comment that names the rule, or the code is c
 
 A green `check:sonar-rules` therefore says **nothing** about these. Only a real analyzer does, which
 is what this command runs. The full analysis on `dev` demands **zero** unresolved issues, so a
-single MINOR of this class turns `dev` red after the merge.
+single MINOR of this class turns the nightly `dev` analysis red.
 
 PR #4276 also confirmed that `NOSONAR` must be on the diagnostic's **primary start line**, not a
 later line in its range. For an object-property async function, S7503 starts at the property name,

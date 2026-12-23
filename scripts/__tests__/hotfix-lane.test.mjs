@@ -30,6 +30,8 @@ import {
 // docs/qa/hotfix-lane.md. The lane skips gates, so every refusal is driven directly: the half
 // that keeps a broad change on the full matrix is the half that matters.
 
+// The steps of a job as a hosted runner reports them: none of them asked for a Mac proof.
+const HOSTED_STEPS = [{ name: "compile", conclusion: "success" }];
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const CI = parse(readFileSync(join(ROOT, ".github/workflows/ci.yml"), "utf8"));
 const SAME_REPO = {
@@ -544,7 +546,9 @@ describe("dev reuse of hotfix evidence", () => {
     globalThis.fetch = vi.fn(async () => ({
       ok: true,
       status: 200,
-      json: async () => ({ jobs: names.map((name) => ({ name, conclusion: "success" })) }),
+      json: async () => ({
+        jobs: names.map((name) => ({ name, conclusion: "success", steps: HOSTED_STEPS })),
+      }),
     }));
   }
 

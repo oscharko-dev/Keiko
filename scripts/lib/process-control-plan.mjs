@@ -64,7 +64,8 @@ function validateFlow(flow) {
   }
 }
 
-function validateMonitor({ workflow, maxHours, stopsReuse, job }) {
+function validateMonitor({ workflow, maxHours, stopsReuse, job, alarmsRed = false }) {
+  requirePlan(typeof alarmsRed === "boolean", `${workflow} must say alarmsRed as true or false`);
   requirePlan(WORKFLOW_FILE.test(workflow), `${String(workflow)} is no workflow file`);
   requirePlan(Number.isFinite(maxHours) && maxHours > 0, `${workflow} needs maxHours above zero`);
   requirePlan(typeof stopsReuse === "boolean", `${workflow} must say whether it stops reuse`);
@@ -319,6 +320,23 @@ function monitorAlarms(monitors) {
     }));
 }
 
+// A scheduled signal nobody waits for must not turn red in silence.
+function redAlarms(plan, monitors) {
+  const watched = new Set(
+    plan.monitors.filter(({ alarmsRed }) => alarmsRed).map(({ workflow }) => workflow),
+  );
+  return monitors
+    .filter(({ workflow, conclusion }) => watched.has(workflow) && isRed({ conclusion }))
+    .map(({ workflow, run, stopsReuse }) => ({
+      key: `failing-${workflow.replace(/\.yml$/u, "")}`,
+      title: `${workflow} is red`,
+      stopsReuse,
+      evidence: [`Run ${String(run)} ended red.`],
+      reaction: "Read the run, repair the cause on dev and start the workflow again.",
+      clears: "by itself",
+    }));
+}
+
 function controlAlarms(plan, control) {
   if (control.conclusion === null || control.conclusion === "success") return [];
   return [
@@ -409,6 +427,7 @@ export function evaluate(
       ...proofAlarms(proof),
       ...controlAlarms(plan, control),
       ...monitorAlarms(monitors),
+      ...redAlarms(plan, monitors),
       ...flowAlarms(flow),
       ...flowLimitAlarms(plan, flow, data, now),
     ],

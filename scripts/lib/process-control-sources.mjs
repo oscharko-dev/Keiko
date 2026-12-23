@@ -388,12 +388,32 @@ async function newestFinished(reader, [run, ...older], job) {
   return finished === null ? newestFinished(reader, older, job) : [finished];
 }
 
+/** Older runs that were started again and ended after `newest`: a watched signal judges by them. */
+async function judgedLater(reader, runs, newest, job) {
+  const again = runs.filter(
+    (run) =>
+      run.run_attempt > 1 &&
+      run.id !== newest.id &&
+      Date.parse(run.updated_at) > Date.parse(newest.updated_at),
+  );
+  const finished = await Promise.all(again.map((run) => finishedRun(reader, run, job)));
+  return finished.filter((run) => run !== null);
+}
+
+/** The newest run that counts and, for a watched signal, every run judged after it. */
+async function newestCounting(reader, runs, { job, alarmsRed }) {
+  const newest = await newestFinished(reader, runs, job);
+  if (!alarmsRed || newest.length === 0) return newest;
+  return [...newest, ...(await judgedLater(reader, runs, newest[0], job))];
+}
+
 /**
  * The runs of a monitored workflow that count: of the full control all since `from` and before it,
  * because each of them judges the merges; of every other workflow the newest one. A run that was
  * cancelled, got no runner or did something else is none of them.
  */
-async function scheduledRuns(reader, { workflow, job }, from, needsAll) {
+async function scheduledRuns(reader, monitor, from, needsAll) {
+  const { workflow, job } = monitor;
   const listed = await reader.pages(
     `actions/workflows/${workflow}/runs?branch=${DEV}`,
     "run",
@@ -402,7 +422,7 @@ async function scheduledRuns(reader, { workflow, job }, from, needsAll) {
   const runs = listed
     .filter((run) => run.event !== "pull_request")
     .sort((left, right) => Date.parse(right.created_at) - Date.parse(left.created_at));
-  if (!needsAll) return newestFinished(reader, runs, job);
+  if (!needsAll) return newestCounting(reader, runs, monitor);
   const finished = await Promise.all(runs.map((run) => finishedRun(reader, run, job)));
   return finished.filter((run) => run !== null);
 }
@@ -608,14 +628,27 @@ export function flowRows({ pulls, pullRuns, comments }) {
 }
 
 /**
+ * The run whose verdict stands, of runs listed newest first. A watched signal is also red when an
+ * older night was run again and ended red after the newest one. A green re-run of an older night clears
+ * no other red: it judged an older commit.
+ */
+function standingVerdict(ordered, alarmsRed) {
+  const [newest] = ordered;
+  if (!alarmsRed || newest === undefined || isRed(newest)) return newest;
+  const after = Date.parse(newest.updated_at);
+  return ordered.find((run) => isRed(run) && Date.parse(run.updated_at) > after) ?? newest;
+}
+
+/**
  * The newest decided run of a scheduled workflow and whether it is overdue. Its age counts from its
  * start: a re-run of an old night judges the old commit again and is not a fresh measurement.
  */
-export function monitorState({ workflow, maxHours, stopsReuse }, runs, now) {
+export function monitorState({ workflow, maxHours, stopsReuse, alarmsRed }, runs, now) {
   const ordered = [...runs].sort(
     (left, right) => Date.parse(right.created_at) - Date.parse(left.created_at),
   );
   const [newest] = ordered;
+  const verdict = standingVerdict(ordered, alarmsRed);
   const green = ordered.findIndex((run) => !isRed(run));
   const hours =
     newest === undefined ? null : (now.getTime() - Date.parse(newest.created_at)) / HOUR_MS;
@@ -624,8 +657,8 @@ export function monitorState({ workflow, maxHours, stopsReuse }, runs, now) {
     maxHours,
     stopsReuse,
     hours,
-    conclusion: newest?.conclusion ?? null,
-    run: newest?.id ?? null,
+    conclusion: verdict?.conclusion ?? null,
+    run: verdict?.id ?? null,
     // Since when it has been red: the start of the first red run after the last green one.
     redSince: ordered.at(green === -1 ? ordered.length - 1 : green - 1)?.created_at ?? null,
     overdue: hours === null || hours > maxHours,

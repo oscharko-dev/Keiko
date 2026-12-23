@@ -108,7 +108,8 @@ case "$1" in
         cat > "$state/spec"
         [ ! -f "$state/flood" ] || exec yes
         [ ! -f "$state/refused" ] || exit 125
-        [ ! -f "$state/crash" ] || exit 137 ;;
+        [ ! -f "$state/crash" ] || exit 137
+        [ ! -f "$state/killed" ] || exit 137 ;;
     esac ;;
   cp) case "$2" in *result.json) [ -f "$state/crash" ] || [ -f "$state/refused" ] || cp "$state/result.json" "$3" ;; esac ;;
   ps)
@@ -279,6 +280,17 @@ describe.skipIf(process.platform === "win32")("the Linux lane", () => {
 
   it("fails a job that ended without a result", async () => {
     state("crash");
+    const lane = linuxLane();
+    await lane.prepare(PREPARE);
+    expect(await lane.execute(jobOf([]), logFile())).toMatchObject({
+      result: "failure",
+      crashed: "ended with exit code 137",
+    });
+  });
+
+  it("fails a job that was killed, whatever result it left behind", async () => {
+    state("killed");
+    state("result.json", JSON.stringify({ result: "success", outputs: {}, steps: [] }));
     const lane = linuxLane();
     await lane.prepare(PREPARE);
     expect(await lane.execute(jobOf([]), logFile())).toMatchObject({

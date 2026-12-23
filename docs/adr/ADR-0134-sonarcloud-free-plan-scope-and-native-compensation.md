@@ -100,8 +100,8 @@ verdict while retaining Sonar's PR-scoped issue and coverage evaluation.
 `github.sha` in all jobs. Until then the coverage jobs of a dispatch checked out the moving `dev`: a
 merge during the run mixed two commits in one coverage report, which also hit the nightly full
 control once it could be started by hand. The branch analysis of `dev` stays bound to `dev`:
-`sonar-dev-analysis.yml` analyzes a dispatched run only when it ran on `dev` and its commit is still
-the head of `dev`. The New Code Definition remains `previous_version`; neither
+`sonar-dev-analysis.yml` analyzes only green `dev` runs of a push or a dispatch, once a night
+(ADR-0131 amendment 2026-12-23). The New Code Definition remains `previous_version`; neither
 `sonar.projectVersion` nor the leak period may be manipulated to hide findings.
 
 ### D4 — LCOV covers the complete instrumentable production scope

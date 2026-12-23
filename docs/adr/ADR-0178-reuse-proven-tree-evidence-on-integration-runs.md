@@ -7,9 +7,11 @@ the SonarCloud analysis run on every push to `dev` even for a proven tree — se
 Amended 2026-12-17 (owner order, #4796): on a proven `dev` tree the analysis merges the proving
 pull-request run's coverage instead of re-running the coverage suites, while that coverage is still
 downloadable — see the second D1 amendment. Since 2026-12-19 (#4812, ADR-0131) the analysis itself
-runs after CI in `sonar-dev-analysis.yml`; `coverage-sonar` on `dev` only merges its coverage.
+runs in `sonar-dev-analysis.yml`; `coverage-sonar` on `dev` only merges its coverage. Since
+2026-12-23 (#4947) it runs once a night, not after every merge (ADR-0131 amendment 2026-12-23).
 Amended 2026-11-21 (owner order to stop paying for runs that cannot tell anything, PR #4513) and
 2026-12-22 (#4931): an edit of a pull request's title or description starts no CI run — see D6.
+Amended 2026-12-23 (owner order, #4947): on `dev` the unit of reuse is one job or matrix leg — see D9.
 
 ## Amends
 
@@ -59,8 +61,9 @@ against code that was already proven.
 An integration run (`push` to a protected integration branch, or `merge_group`) resolves, before any
 gate starts, whether this commit's tree is already bound to complete green evidence. When it is, the
 jobs whose verdict that evidence carries do not run: `semantic-duplication`, `core-quality`,
-`repository-lint`, `coverage-packages`, `coverage-ui`, `coverage-scripts`, `coverage-sonar`, `build-scan-sbom-smoke`,
+`repository-lint`, `sonar-rules-engine`, `coverage-packages`, `coverage-ui`, `coverage-scripts`, `coverage-sonar`, `build-scan-sbom-smoke`,
 `cross-platform-smoke`, `portable-secure-read`, `firefox-smoke`, `webkit-smoke`, and `ui`.
+On a push to `dev` this holds job by job (D9): a job without a proof runs.
 
 `repository-lint` left `core-quality` on 2026-12-22 (#4931): the whole-repository lint took 19 to 27
 of that job's 34 to 47 minutes and depends on nothing in it. It is the same required proof in a job of
@@ -71,7 +74,8 @@ With Node 26 as the sole baseline (owner decision, 2026-11-15), the duplicate
 root test inventory; Editor fast-path PRs run those same six test shards without coverage
 instrumentation. Existing cross-platform/package lanes retain typecheck, UI build and native
 optional install smokes. Reuse requires successful exact job names for all six package shards
-and all three script shards; a partial matrix or a legacy compatibility result is insufficient.
+and all three script shards; a legacy compatibility result proves nothing, and a partial matrix
+proves only its successful shards, on `dev` (D9).
 The package matrix grew from four to six shards on 2026-12-05: at four, the slowest shard took
 37-44 minutes on `dev` and crossed the job's 45-minute limit on a slower runner. When a shard
 nears that limit, add shards rather than raise the limit.
@@ -115,7 +119,7 @@ closed on any other state, so a red `dev` analysis turns the integration run red
 coverage suites re-ran on every `dev` push only to feed that analysis: ten jobs, about 200 runner
 minutes, measuring bytes the proving run had already measured, and a wall-clock-sensitive test that
 flaked on the second execution turned `dev` red after a green merge. The proving run executed every
-coverage suite on the identical tree (D2 refuses a run where one of them did not conclude `success`)
+coverage suite on the identical tree (one that did not conclude `success` is measured again, D9)
 and uploaded the blobs the analysis merges. So on a `push` to `refs/heads/dev` whose tree is proven,
 `Verified tree` also asks whether all ten coverage artifacts (`coverage-blob-packages-1..6`,
 `coverage-blob-scripts-1..3`, `coverage-report-ui`) are still present, once each and unexpired, on
@@ -124,7 +128,8 @@ jobs skip, and `coverage-sonar` downloads those artifacts from that run (`action
 the three suites only as `skipped` under that claim, and merges, evaluates the per-file floors and
 runs the whole-project analysis on `dev` exactly as before. Any other answer — artifacts expired
 (they are kept for one day), missing, duplicated, an unreadable API answer, an unproven tree —
-leaves `coverage-reusable` false and the suites run as before; a download that fails after the
+leaves `coverage-reusable` false and the suites run as before (since D9 only the shards without a
+reusable file, if the run measured the full test plan); a download that fails after the
 check fails the analysis, and with it `ci`, closed. Such a red run recovers with **Re-run all
 jobs**, which asks `Verified tree` again and falls back to the suites; re-running only the failed
 job keeps the stale answer and stays red. The resolver asks for each artifact by name, so a run
@@ -143,13 +148,18 @@ succeed.
 2. a merged pull request exists whose `merge_commit_sha` is exactly this commit, which excludes a
    pull request that merely contains it;
 3. that pull request's head tree sha equals this commit's tree sha;
-4. a completed `pull_request` run of the same workflow on that head concluded `success`;
+4. a completed `pull_request` run of the same workflow on that head concluded `success` (on a push
+   to `dev`, a run that did not still proves its green jobs: D9);
 5. that run _executed_ every job D1 skips — a candidate that skipped one is not evidence, which
-   forecloses a chain in which one reuse authorizes the next.
+   forecloses a chain in which one reuse authorizes the next (on `dev`, D9 asks this of each job).
+
+The run of points 4 and 5 must name this pull request and the base it was merged into (`run-name`,
+D6): a run measures the merge of head and base, so the same head against another base is another tree.
 
 The portable secure-read matrix requires successful evidence for all four exact native job names,
 not merely one matching matrix prefix. Missing or unsuccessful evidence for either macOS
-architecture, Linux x64, or Windows x64 forces fresh execution. Its fixture is shared with the
+architecture, Linux x64, or Windows x64 forces fresh execution of that leg on `dev`, and of the
+whole matrix elsewhere. Its fixture is shared with the
 post-merge portable workflow, while archive identity, staging, signing, and attestation remain
 release-specific proofs outside this reuse claim.
 
@@ -157,13 +167,15 @@ release-specific proofs outside this reuse claim.
 
 Absent evidence, a malformed payload, an unreadable field, an API error, a missing environment
 variable, or any unhandled condition resolves to `false`, and the complete matrix runs. The resolver
-has exactly one success path and treats everything else as unproven.
+has two success paths: a run that is green as a whole and, on `dev`, the green jobs of the newest run
+(D9). Everything else is unproven and runs.
 
 ### D4 — The aggregate still fails closed
 
 The `ci` aggregate verifies the resolver's own job succeeded, that a reuse claim carries a complete
 evidence identity (run id and tree sha), and that no gate _ran and failed_ on this run. Reuse
-accepts only the `skipped` state D1's guard produces; a gate that executed and failed still fails
+accepts `skipped` only for a gate the resolver names (D9), beside the pull-request-only lane job and
+the SBOM attestation; a gate that executed and failed still fails
 the aggregate. The non-reuse verdict is unchanged, including the documentation-only skip for the
 cross-platform matrix and the editor fast-path skip for the packaging job.
 
@@ -258,16 +270,63 @@ as a check that `dev` reused and never ran. Before this, only
 of a tree whose pull-request analysis had passed. `dev` still analyzes every push for code scanning;
 the release only stops waiting for it.
 
-The evidence exists only when the pull request's run completed green on its last head. A head
-merged before that has no evidence, `dev` runs the full matrix, and the release waits for it
-(1.7.2: more than 60 minutes). Integration therefore goes through GitHub native auto-merge, which
+A head merged before its run completed leaves jobs without a result, `dev` runs those (before D9 the
+full matrix), and the release waits for them (1.7.2: more than 60 minutes). Integration therefore goes through GitHub native auto-merge, which
 merges the moment the required checks succeed on the exact head.
+
+### D9 — On `dev` the unit of reuse is one job, not one run (#4947)
+
+D2 asked for a run that was green as a whole. That is the wrong unit: a run of 29 reusable jobs and
+legs in which one got no machine proves 28 of them. On 2026-12-23 #4969 was merged that way, with the
+owner's approval and the missing leg proven on the project's own Mac; `dev` then measured all 29
+again on the identical tree, about 380 runner minutes, and turned red on the one leg that again got
+no machine. The 1.7.2 merge (#4934) had cost the same rerun two days before.
+
+On a push to `dev` whose tree equals the pull-request head's (D2, points 1 to 3), and only when no run
+is green as a whole, the resolver therefore reads the newest `pull_request` run on that head job by
+job:
+
+- A job or matrix leg counts as proven only when its newest listed attempt concluded `success`.
+  Failed, cancelled, skipped or still running means unproven. Older runs do not count.
+- `Verified tree` publishes the proven ones by name (`proven-gates`, and `proven-legs` for a matrix
+  that is proven in part). Every reusable job carries the guard with its own name, and a missing
+  output means "run".
+- A read that GitHub does not answer (5xx, lost connection) is repeated twice, and the job list is
+  read in pages of 30: a page of 100 jobs took ten seconds, GitHub's own limit, and failed at times.
+- An unproven job or leg runs on `dev`. A proven leg of the secure-read matrix starts on a Linux
+  runner and ends at once, so it waits for no scarce machine. A macOS arm64 success that rests on a
+  signed proof of our Mac is not lent, because a key can be removed and the proof switched off
+  afterwards; a job whose steps cannot be read counts as one that may rest on it. While that leg is
+  unproven, and unless the Mac proof is switched off, the job `Mac proof` asks whether a signed proof
+  counts for the `dev` commit at that moment; where one does, the leg demands it, and otherwise it
+  runs on a hosted Mac (`docs/qa/local-ci.md`).
+- A coverage shard is reused only when its job succeeded, its file is still there, and the run
+  measured the full test plan. `coverage-sonar` merges the proving run's files with the ones measured
+  here. A scoped run keeps its own rule (D1, #4900); if that rule fails, all suites run.
+- The `ci` aggregate accepts `skipped` only for a gate the resolver names. Any other gate must have
+  run and passed on this commit. `coverage-sonar` runs on `dev` after every merge but an admitted
+  hotfix's, for the merge and the floors;
+  a pull request that failed only SonarCloud's own gate is not judged by it again there.
+- The SBOM attestation needs the documents of `build-scan-sbom-smoke` and `ui` from this run, so it is
+  skipped when either is reused, as with a run that is green as a whole.
+
+A merge group and a push to another integration branch keep the whole-run rule. Not covered, because
+they are no repetition of a pull-request proof: `dev`'s CodeQL analysis (a pull request reports only on
+its changed lines, and code scanning keeps its alert state per branch), and the portable rehearsal,
+which no pull request runs. `workflow hygiene` does repeat on `dev`: it takes half a minute, as long as
+asking for its proof would. The secret
+scan, the protected branch gate, the change scope and the resolver judge the commit itself.
+
+`scripts/__tests__/dev-run-repeats-nothing.test.mjs` runs the real resolvers, conditions and matrices
+for each single unproven job and for both merges named above. It fails when a proven job of `ci.yml`
+would run again, an unproven one would not, or a new job runs on `dev` without the guard.
 
 ## Consequences
 
 - An integration run of an already-proven tree completes in about two minutes for the reused gates
-  instead of 48; on `dev` the SonarCloud analysis still runs (amendment of 2026-09-25), over the
-  proving run's coverage while it is downloadable and over freshly run coverage suites otherwise
+  instead of 48; on `dev` the coverage is still merged for the nightly SonarCloud analysis
+  (amendment of 2026-09-25, ADR-0131 amendment 2026-12-23), over the
+  proving run's coverage while it is downloadable and over freshly run suites or shards for the rest
   (amendment of 2026-12-17), and the reused gates cannot be turned red by infrastructure
   flake against code that is already proven.
 - The pull-request run remains the complete arbiter, and an edit of the title or the description does
@@ -275,10 +334,9 @@ merges the moment the required checks succeed on the exact head.
   actually judge.
 - The packaging job's attestations are not re-emitted for an identical tree; they remain reachable
   on demand via `workflow_dispatch`, which never reuses evidence. SonarCloud's `dev` branch analysis
-  IS re-emitted on every push to `dev` (amendment of 2026-09-25), because an analysis filed under a
+  IS re-emitted once a night (ADR-0131 amendment 2026-12-23), because an analysis filed under a
   pull request does not advance the branch. The `dev` Banking Grade verification runs with that
-  analysis on every push to `dev` (ADR-0131, amended 2026-11-21). Since 2026-12-19 both run in
-  `sonar-dev-analysis.yml` after the CI run completed, as a signal that gates no release (ADR-0131
-  amendment 2026-12-19, #4812).
+  analysis (ADR-0131, amended 2026-11-21). Since 2026-12-19 both run in `sonar-dev-analysis.yml`, as a
+  signal that gates no release (ADR-0131 amendment 2026-12-19, #4812).
 - `scripts/__tests__/verified-tree-evidence-reuse.test.mjs` pins both halves: that every job in D1
   carries the guard and can resolve it, and that the aggregate's fail-closed verdicts in D4 hold.

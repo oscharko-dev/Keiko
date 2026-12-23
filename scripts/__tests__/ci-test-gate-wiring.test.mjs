@@ -555,7 +555,7 @@ describe("CI test/gate wiring guard", () => {
       parse(ci).jobs[id].steps.filter((step) => step.run === "npm run typecheck");
     expect(typecheckOf("cross-platform-smoke").map((step) => step.if)).toEqual([WINDOWS_FULL_LEG]);
     expect(typecheckOf("portable-secure-read").map((step) => step.if)).toEqual([
-      "matrix.platform_target == 'macos-arm64'",
+      "env.PROVEN != 'true' && env.OURS != 'true' && matrix.platform_target == 'macos-arm64'",
     ]);
     const secureRead = parse(ci).jobs["portable-secure-read"];
     expect(secureRead["continue-on-error"]).toBeUndefined();
@@ -604,7 +604,7 @@ describe("CI test/gate wiring guard", () => {
     // docs/qa/hotfix-lane.md: change scope names the excluded legs. Every run but an admitted
     // hotfix gets the full split below; a hotfix keeps the macOS proof and the Windows install leg.
     expect(job.strategy.matrix.exclude).toBe(
-      "${{ fromJSON(needs.change-scope.outputs.cross-platform-exclude) }}",
+      "${{ fromJSON(needs.verified-tree.outputs.proven-legs || '{}')['cross-platform-smoke'] || fromJSON(needs.change-scope.outputs.cross-platform-exclude) }}",
     );
     const scope = parse(ci).jobs["change-scope"].outputs["cross-platform-exclude"];
     const [, hotfixExclude, fullExclude] =

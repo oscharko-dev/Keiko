@@ -41,6 +41,12 @@
   "fullControl": "nightly-test-control.yml",
   "monitors": [
     {
+      "workflow": "sonar-dev-analysis.yml",
+      "maxHours": 36,
+      "stopsReuse": false,
+      "alarmsRed": true
+    },
+    {
       "workflow": "nightly-test-control.yml",
       "maxHours": 36,
       "stopsReuse": true

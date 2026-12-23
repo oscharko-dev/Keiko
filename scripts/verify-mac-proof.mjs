@@ -1,0 +1,282 @@
+#!/usr/bin/env node
+// Says whether a signed proof from the project's own Mac could count for the checked-out tree, and
+// which required checks one answers (docs/qa/local-ci.md). Anything missing, different, old or
+// unreadable covers nothing.
+//
+//   node verify-mac-proof.mjs --base <base commit> [--require <check id>]
+//
+// A workflow runs the copy of this file that dev has now, never the pull request's, and the register
+// (who may sign, which checks, which steps) is read from dev as well. The checkout must be the merge
+// commit of the pull request, with the base commit as its first parent, or, in a push run of dev, the
+// one commit that was pushed onto it. The base must belong to dev. The workflow, as the checkout
+// carries it, must be the one dev has. A pull request that touches the verification itself is never
+// answered by a proof; what dev already holds is what the verification is. Node built-ins only, so
+// that one file is enough.
+
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { appendFileSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+
+// Where the Linux runner and macOS keep them; a PATH lookup could be answered by the checkout.
+export const GIT = "/usr/bin/git";
+export const SSH_KEYGEN = "/usr/bin/ssh-keygen";
+export const REGISTER_PATH = "docs/qa/mac-proof.json";
+export const WORKFLOW_PATH = ".github/workflows/ci.yml";
+export const NAMESPACE = "keiko-mac-proof";
+export const SIGNER_NAME = "keiko-mac";
+export const proofRef = (tree, check) => `refs/mac-proofs/${tree}/${check}`;
+
+// A proof counts for no pull request that changes one of these: the workflow, the register, and every
+// module the verification loads (a test walks the imports and holds the list complete).
+const KEPT = [
+  ".github/actions/",
+  ".github/workflows/ci.yml",
+  "docs/qa/mac-proof.json",
+  "portable-runtime-approvals.json",
+  "packages/keiko-local-knowledge/src/retrieval/usearch-runtime-manifest.ts",
+  "packages/keiko-server/src/coding-runtime/ripgrepRuntime.ts",
+  "scripts/lib/ci-local/expressions.mjs",
+  "scripts/lib/ci-local/node-release.mjs",
+  "scripts/lib/coding-runtime-releases.mjs",
+  "scripts/lib/compare-strings.mjs",
+  "scripts/lib/digest.mjs",
+  "scripts/lib/host-executable.mjs",
+  "scripts/lib/is-main-module.mjs",
+  "scripts/lib/json-argument.mjs",
+  "scripts/lib/json.mjs",
+  "scripts/lib/mac-proof/",
+  "scripts/lib/portable-download-bounds.mjs",
+  "scripts/lib/portable-step-node.mjs",
+  "scripts/lib/stable-version.mjs",
+  "scripts/lib/started-directly.mjs",
+  "scripts/portable-runtime-approvals.mjs",
+  "scripts/portable-runtime.mjs",
+  "scripts/release-workspace-policy.mjs",
+  "scripts/run-mac-proof.mjs",
+  "scripts/sign-mac-proof.mjs",
+  "scripts/verify-mac-proof.mjs",
+];
+
+export function guardedChange(paths) {
+  const kept = (path) => {
+    const name = path.toLowerCase();
+    return KEPT.some(
+      (entry) => name === entry.toLowerCase() || (entry.endsWith("/") && name.startsWith(entry)),
+    );
+  };
+  return paths.find(kept);
+}
+
+/**
+ * A digest of everything that decides what a check runs: the whole workflow, byte for byte, and the
+ * leg the register names. Nothing is cut out of the workflow, because whatever reads only a part of it
+ * can be told a different story by the rest.
+ */
+export function definitionDigest(workflow, check) {
+  return createHash("sha256")
+    .update(JSON.stringify([workflow, check.leg]))
+    .digest("hex");
+}
+
+const CLOCK_SKEW_MS = 5 * 60_000;
+
+/** Whether `signature` is a signature of `text` by one of `signers` (public keys as ssh writes them). */
+export function signatureValid(text, signature, signers) {
+  if (signers.length === 0) return false;
+  const directory = mkdtempSync(join(tmpdir(), "keiko-proof-"));
+  try {
+    const allowed = join(directory, "allowed_signers");
+    const signed = join(directory, "proof.sig");
+    writeFileSync(allowed, signers.map((key) => `${SIGNER_NAME} ${key}\n`).join(""));
+    writeFileSync(signed, signature);
+    const args = ["-Y", "verify", "-f", allowed, "-I", SIGNER_NAME, "-n", NAMESPACE, "-s", signed];
+    execFileSync(SSH_KEYGEN, args, { input: text, stdio: ["pipe", "ignore", "ignore"] });
+    return true;
+  } catch {
+    return false;
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+}
+
+/** What is wrong with the steps the statement reports, or undefined. */
+function stepRefusal(steps, required) {
+  // A step whose condition is false is skipped, as on GitHub. An unanswered one is not.
+  const fine = ({ outcome, unchecked }) =>
+    unchecked === undefined && (outcome === "success" || outcome === "skipped");
+  const bad = steps.find((step) => !fine(step));
+  if (bad !== undefined) return `the step ${JSON.stringify(bad.name)} failed or was not checked`;
+  if (required.length === 0) return "the register names no step for this check";
+  const passed = (name) => steps.some((step) => step.name === name && step.outcome === "success");
+  const missing = required.find((name) => !passed(name));
+  return missing === undefined ? undefined : `the step "${missing}" did not run`;
+}
+
+/** Why the signed statement does not answer `check`, or undefined when it does. */
+function refusal(statement, check, { tree, definition, now, maxAgeHours }) {
+  const age = now - Date.parse(statement.at);
+  const fresh = age >= -CLOCK_SKEW_MS && age <= maxAgeHours * 3_600_000;
+  const macos = typeof check.macos === "string" && check.macos !== "" ? check.macos : undefined;
+  const rules = [
+    [statement.schema === 2, "it has another format"],
+    [macos !== undefined, "the register names no macOS for this check"],
+    [statement.tree === tree, "it was made for another tree"],
+    [statement.definition === definition, "it was made for another definition of the job"],
+    [statement.result === "success", "the check did not succeed"],
+    [String(statement.guest?.macos).startsWith(macos), "it ran on another macOS"],
+    [fresh, "it is too old"],
+  ];
+  const broken = rules.find(([holds]) => !holds);
+  return broken?.[1] ?? stepRefusal(statement.steps ?? [], check.steps);
+}
+
+/**
+ * The verdict for one check. `proof` is `{ text, signature }`; `register` is dev's and `definition`
+ * the digest of the job as the checked-out tree carries it, known to be dev's as well.
+ */
+export function judge({ register, check, proof, tree, definition, now }) {
+  const registered = register.checks.find((entry) => entry.id === check);
+  if (registered === undefined) return { covered: false, reason: "the check is not registered" };
+  if (proof === undefined) return { covered: false, reason: "there is no proof" };
+  if (!signatureValid(proof.text, proof.signature, register.signers)) {
+    return { covered: false, reason: "no registered key signed it" };
+  }
+  try {
+    const statement = JSON.parse(proof.text);
+    if (statement.check !== check) return { covered: false, reason: "it answers no such check" };
+    const context = { tree, definition, now, maxAgeHours: register.maxAgeHours };
+    const reason = refusal(statement, registered, context);
+    return reason === undefined ? { covered: true } : { covered: false, reason };
+  } catch {
+    return { covered: false, reason: "it cannot be read" };
+  }
+}
+
+function git(args, cwd) {
+  return execFileSync(GIT, args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+}
+
+function fetchProof(ref, cwd) {
+  try {
+    // No depth: a proof commit has no parents, and a depth would turn a full clone into a shallow one.
+    git(["fetch", "--quiet", "--no-tags", "origin", ref], cwd);
+    const show = (name) => git(["show", `FETCH_HEAD:${name}`], cwd);
+    return { text: show("proof.json"), signature: show("proof.json.sig") };
+  } catch {
+    return undefined;
+  }
+}
+
+/** The register and the workflow as dev has them now, when `base` belongs to dev. */
+function fromDev(base, cwd) {
+  try {
+    git(["fetch", "--quiet", "--no-tags", "origin", "refs/heads/dev"], cwd);
+    git(["merge-base", "--is-ancestor", base, "FETCH_HEAD"], cwd);
+    const show = (path) => git(["show", `FETCH_HEAD:${path}`], cwd);
+    return { register: JSON.parse(show(REGISTER_PATH)), workflow: show(WORKFLOW_PATH) };
+  } catch {
+    return { refusal: "the base does not belong to dev, or dev has no register" };
+  }
+}
+
+/**
+ * Why this checkout is not a change on `base`, or undefined when it is. A pull request run checks out
+ * the merge of the change onto its base; a push run of dev checks out the squash commit on it.
+ */
+function checkoutRefusal(base, cwd, pushed) {
+  const [, ...parents] = git(["rev-list", "--parents", "-n", "1", "HEAD"], cwd).trim().split(" ");
+  if (parents.length !== (pushed ? 1 : 2) || parents[0] !== base) {
+    return pushed ? "HEAD is not one commit on that base" : "HEAD is not a merge onto that base";
+  }
+  // A push run judges what dev holds already: the verifier, the register and the workflow are dev's.
+  if (pushed) return undefined;
+  // NUL-separated, so no name is quoted; a submodule cannot hide itself through its own settings.
+  const diff = ["diff", "--name-only", "--no-renames", "--ignore-submodules=none", "-z"];
+  const changed = git([...diff, base, "HEAD"], cwd).split("\0");
+  const guarded = guardedChange(changed.filter(Boolean));
+  return guarded === undefined ? undefined : `the change touches ${JSON.stringify(guarded)}`;
+}
+
+/** Why the checkout does not carry the workflow dev has, or undefined when it does. */
+function workflowRefusal(devWorkflow, cwd) {
+  const own = git(["show", `HEAD:${WORKFLOW_PATH}`], cwd);
+  return own === devWorkflow ? undefined : "the checkout has another workflow than dev";
+}
+
+/** The verdict for one registered check of the checkout in `cwd`. */
+function answer(check, { register, workflow, tree, now, cwd }) {
+  try {
+    const definition = definitionDigest(workflow, check);
+    const proof = fetchProof(proofRef(tree, check.id), cwd);
+    return judge({ register, check: check.id, proof, tree, definition, now });
+  } catch (error) {
+    return { covered: false, reason: error.message.split("\n")[0] };
+  }
+}
+
+// The runner reads commands anywhere in a line, and a path of the change may hold one.
+const printable = (text) => text.replaceAll(/[^\x20-\x7e]|#|::/gu, "?");
+
+/**
+ * For the checkout in `cwd`: whether a proof could count at all, and the IDs of the checks one covers,
+ * with a line for each refusal.
+ */
+export function inspect({ base, cwd, pushed, now = Date.now(), log: write = console.log }) {
+  const log = (text) => write(printable(text));
+  try {
+    const dev = fromDev(base, cwd);
+    const refused =
+      dev.refusal ??
+      checkoutRefusal(base, cwd, pushed === true) ??
+      workflowRefusal(dev.workflow, cwd);
+    if (refused !== undefined) {
+      log(`No proof is accepted: ${refused}.`);
+      return { applies: false, covered: [] };
+    }
+    const tree = git(["rev-parse", "HEAD^{tree}"], cwd).trim();
+    const context = { ...dev, tree, now, cwd };
+    const covered = dev.register.checks
+      .filter((check) => {
+        const { covered: answered, reason } = answer(check, context);
+        log(answered ? `${check.id}: proven on our Mac.` : `${check.id}: not covered, ${reason}.`);
+        return answered;
+      })
+      .map(({ id }) => id);
+    return { applies: true, covered };
+  } catch (error) {
+    log(`No proof is accepted: ${error instanceof Error ? error.message.split("\n")[0] : "error"}`);
+    return { applies: false, covered: [] };
+  }
+}
+
+const valueOf = (argv, name) => (argv.includes(name) ? argv[argv.indexOf(name) + 1] : undefined);
+
+export function main(argv, cwd, environment = process.env) {
+  const base = valueOf(argv, "--base");
+  const known = /^[0-9a-f]{40}$/u.test(base ?? "");
+  const pushed = environment.GITHUB_EVENT_NAME === "push";
+  const { applies, covered } = known
+    ? inspect({ base, cwd, pushed })
+    : { applies: false, covered: [] };
+  if (!known) console.log("No proof is accepted: --base <commit> is missing.");
+  const lines = `applies=${String(applies)}\ncovered=${JSON.stringify(covered)}\n`;
+  if (!environment.GITHUB_OUTPUT) process.stdout.write(lines);
+  else appendFileSync(environment.GITHUB_OUTPUT, lines);
+  if (!argv.includes("--require") || covered.includes(valueOf(argv, "--require"))) return 0;
+  console.log(
+    "No signed proof from the project's Mac answers this check for this tree. Prove it there " +
+      '(docs/qa/local-ci.md, "Signed proofs"), then re-run the failed jobs. If dev has moved since ' +
+      "a pull request's run started, update the branch instead. If the workflow of dev has changed " +
+      'since a push run of dev started, "Re-run all jobs" moves its leg to a hosted Mac.',
+  );
+  return 1;
+}
+
+// The real path, so that a start through a link still answers.
+const started = process.argv[1];
+if (started !== undefined && import.meta.url === pathToFileURL(realpathSync(started)).href) {
+  process.exitCode = main(process.argv.slice(2), process.cwd());
+}

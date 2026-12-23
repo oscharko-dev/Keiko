@@ -1,13 +1,19 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   api,
   candidateProvedEveryReusedJob,
+  MAC_PROOF_JOB,
+  MAC_PROOF_STEP,
+  provenGates,
   publish,
+  newestConclusions,
+  proofOf,
+  REUSABLE_GATES,
   REUSED_JOB_NAMES,
   REUSED_JOB_PREFIXES,
   requireEnv,
@@ -16,6 +22,7 @@ import {
   resolveMergedPullRequest,
   resolveTreeSha,
 } from "../resolve-verified-tree-evidence.mjs";
+import { parse } from "yaml";
 
 import { HOTFIX_LANE_JOB_NAME, HOTFIX_SKIPPED_JOB_NAMES } from "../lib/hotfix-lane.mjs";
 
@@ -26,11 +33,14 @@ import { HOTFIX_LANE_JOB_NAME, HOTFIX_SKIPPED_JOB_NAMES } from "../lib/hotfix-la
 // Each test below drives one refusal. Together they are the claim the ADR makes: exactly one
 // success path, and everything else runs the full matrix.
 
+// The steps of a job as a hosted runner reports them: none of them asked for a Mac proof.
+const HOSTED_STEPS = [{ name: "compile", conclusion: "success" }];
 const TOKEN = "test-token";
 const REPO = "owner/repo";
 const SHA = "a".repeat(40);
 const HEAD = "b".repeat(40);
 const TREE = "c".repeat(40);
+const PULL = { number: 1, headSha: HEAD, base: "dev" };
 
 /** A fetch stub that answers by URL substring, and records what it was asked. */
 function stubFetch(routes) {
@@ -78,9 +88,38 @@ describe("api", () => {
     expect(calls[0]).toContain("/repos/x");
   });
 
-  it("throws on any non-2xx status, so the caller cannot mistake it for evidence", async () => {
-    stubFetch({ "/repos/": { status: 401, body: {} } });
-    await expect(api("/repos/x", TOKEN)).rejects.toThrow(/401/u);
+  it.each([401, 403, 404, 429])("throws on status %i without a second read", async (status) => {
+    stubFetch({ "/repos/": { status, body: {} } });
+    const wait = vi.fn();
+    await expect(api("/repos/x", TOKEN, wait)).rejects.toThrow(String(status));
+    expect(wait).not.toHaveBeenCalled();
+  });
+
+  const lost = { ok: false, status: 502, json: async () => ({}) };
+  const answer = { ok: true, status: 200, json: async () => "answer" };
+
+  it.each([
+    ["a server error", async () => lost],
+    ["a lost connection", async () => Promise.reject(new Error("socket hang up"))],
+    [
+      "a broken body",
+      async () => ({ ...answer, json: async () => Promise.reject(new Error("terminated")) }),
+    ],
+  ])("reads again after %s", async (_label, failure) => {
+    const wait = vi.fn();
+    globalThis.fetch = vi.fn().mockImplementationOnce(failure).mockImplementationOnce(failure);
+    globalThis.fetch.mockResolvedValue(answer);
+    await expect(api("/repos/x", TOKEN, wait)).resolves.toBe("answer");
+    expect(wait.mock.calls).toEqual([[2000], [5000]]);
+  });
+
+  it("fails closed when no read is answered", async () => {
+    const wait = vi.fn();
+    globalThis.fetch = vi.fn(async () => lost);
+    await expect(api("/repos/x", TOKEN, wait)).rejects.toThrow(/502/u);
+    expect(globalThis.fetch).toHaveBeenCalledTimes(3);
+    globalThis.fetch = vi.fn(async () => Promise.reject(new Error("socket hang up")));
+    await expect(api("/repos/x", TOKEN, wait)).rejects.toThrow(/socket hang up/u);
   });
 });
 
@@ -116,13 +155,13 @@ describe("resolveMergedPullRequest", () => {
     merged_at: "2026-09-20T00:00:00Z",
     merge_commit_sha: SHA,
     head: { sha: HEAD },
+    base: { ref: "dev" },
   };
 
   it("accepts the pull request whose merge commit is exactly this commit", async () => {
     stubFetch({ "/pulls": { body: [merged] } });
     await expect(resolveMergedPullRequest(REPO, SHA, TOKEN)).resolves.toEqual({
-      number: 1,
-      headSha: HEAD,
+      ...PULL,
     });
   });
 
@@ -144,7 +183,7 @@ describe("resolveMergedPullRequest", () => {
 const FULL_RUN_JOBS = [
   ...REUSED_JOB_NAMES,
   ...REUSED_JOB_PREFIXES.map((prefix) => `${prefix} (ubuntu-latest)`),
-].map((name) => ({ name, conclusion: "success" }));
+].map((name) => ({ name, conclusion: "success", steps: HOSTED_STEPS }));
 
 describe("candidateProvedEveryReusedJob", () => {
   const originalFetch = globalThis.fetch;
@@ -179,7 +218,7 @@ describe("candidateProvedEveryReusedJob", () => {
     "Coverage shard (scripts 1/3)",
     "Coverage shard (scripts 2/3)",
     "Coverage shard (scripts 3/3)",
-  ].map((name) => ({ name, conclusion: "success" }));
+  ].map((name) => ({ name, conclusion: "success", steps: HOSTED_STEPS }));
 
   it("accepts a candidate that executed every reused job", async () => {
     stubFetch({ "/jobs": { body: { jobs: everyJob } } });
@@ -283,7 +322,13 @@ describe("candidateProvedEveryReusedJob", () => {
 });
 
 function greenRun(id) {
-  return { id, conclusion: "success", event: "pull_request", head_sha: HEAD };
+  return {
+    id,
+    conclusion: "success",
+    event: "pull_request",
+    head_sha: HEAD,
+    display_title: "PR 1 into dev: a title",
+  };
 }
 
 describe("resolveGreenPullRequestRun", () => {
@@ -294,12 +339,12 @@ describe("resolveGreenPullRequestRun", () => {
 
   it("returns null when no run matches", async () => {
     stubFetch({ "/runs": { body: { workflow_runs: [] } } });
-    await expect(resolveGreenPullRequestRun(REPO, HEAD, "ci.yml", TOKEN)).resolves.toBeNull();
+    await expect(resolveGreenPullRequestRun(REPO, PULL, "ci.yml", TOKEN)).resolves.toBeNull();
   });
 
   it("returns null for a malformed payload", async () => {
     stubFetch({ "/runs": { body: {} } });
-    await expect(resolveGreenPullRequestRun(REPO, HEAD, "ci.yml", TOKEN)).resolves.toBeNull();
+    await expect(resolveGreenPullRequestRun(REPO, PULL, "ci.yml", TOKEN)).resolves.toBeNull();
   });
 
   it("asks for the green pull-request runs of the head and returns the first that proved all", async () => {
@@ -308,7 +353,7 @@ describe("resolveGreenPullRequestRun", () => {
       "/runs/2/jobs": { body: { jobs: FULL_RUN_JOBS } },
       "/runs?": { body: { workflow_runs: [greenRun(1), greenRun(2)] } },
     });
-    await expect(resolveGreenPullRequestRun(REPO, HEAD, "ci.yml", TOKEN)).resolves.toEqual({
+    await expect(resolveGreenPullRequestRun(REPO, PULL, "ci.yml", TOKEN)).resolves.toEqual({
       runId: 2,
     });
     expect(calls[0]).toBe(
@@ -320,17 +365,20 @@ describe("resolveGreenPullRequestRun", () => {
     ["another event", { event: "workflow_dispatch" }],
     ["another head", { head_sha: SHA }],
     ["no event", { event: undefined }],
+    ["another pull request", { display_title: "PR 2 into dev: a title" }],
+    ["another base", { display_title: "PR 1 into release/2.0: a title" }],
+    ["no recorded base", { display_title: "a title" }],
   ])("skips a green run of %s even when the answer lists it", async (_label, change) => {
     stubFetch({
       "/jobs": { body: { jobs: FULL_RUN_JOBS } },
       "/runs?": { body: { workflow_runs: [{ ...greenRun(1), ...change }] } },
     });
-    await expect(resolveGreenPullRequestRun(REPO, HEAD, "ci.yml", TOKEN)).resolves.toBeNull();
+    await expect(resolveGreenPullRequestRun(REPO, PULL, "ci.yml", TOKEN)).resolves.toBeNull();
   });
 
   it("skips a run whose conclusion is not success", async () => {
     stubFetch({ "/runs": { body: { workflow_runs: [{ id: 1, conclusion: "failure" }] } } });
-    await expect(resolveGreenPullRequestRun(REPO, HEAD, "ci.yml", TOKEN)).resolves.toBeNull();
+    await expect(resolveGreenPullRequestRun(REPO, PULL, "ci.yml", TOKEN)).resolves.toBeNull();
   });
 });
 
@@ -380,7 +428,13 @@ describe("resolveEvidence", () => {
           ok: true,
           status: 200,
           json: async () => [
-            { number: 1, merged_at: "x", merge_commit_sha: SHA, head: { sha: HEAD } },
+            {
+              number: 1,
+              merged_at: "x",
+              merge_commit_sha: SHA,
+              head: { sha: HEAD },
+              base: { ref: "dev" },
+            },
           ],
         };
       }
@@ -394,7 +448,13 @@ describe("resolveEvidence", () => {
   });
 
   describe("on an integration commit whose tree the pull request proved", () => {
-    const pull = { number: 1, merged_at: "x", merge_commit_sha: SHA, head: { sha: HEAD } };
+    const pull = {
+      number: 1,
+      merged_at: "x",
+      merge_commit_sha: SHA,
+      head: { sha: HEAD },
+      base: { ref: "dev" },
+    };
     const hotfixJobs = [
       ...FULL_RUN_JOBS.filter(({ name }) => !HOTFIX_SKIPPED_JOB_NAMES.includes(name)),
       { name: HOTFIX_LANE_JOB_NAME, conclusion: "success" },
@@ -409,7 +469,18 @@ describe("resolveEvidence", () => {
       });
     }
 
-    const proven = (lane) => ({ verified: true, runId: 9, headSha: HEAD, treeSha: TREE, lane });
+    const proven = (lane) => ({
+      verified: true,
+      runId: 9,
+      headSha: HEAD,
+      treeSha: TREE,
+      lane,
+      proof: {
+        gates: [...Object.keys(REUSABLE_GATES), "cross-platform-smoke"],
+        legs: {},
+        unproven: [],
+      },
+    });
 
     it.each([
       ["push", "refs/heads/dev"],
@@ -443,7 +514,13 @@ describe("resolveEvidence", () => {
           ok: true,
           status: 200,
           json: async () => [
-            { number: 1, merged_at: "x", merge_commit_sha: SHA, head: { sha: HEAD } },
+            {
+              number: 1,
+              merged_at: "x",
+              merge_commit_sha: SHA,
+              head: { sha: HEAD },
+              base: { ref: "dev" },
+            },
           ],
         };
       }
@@ -455,6 +532,155 @@ describe("resolveEvidence", () => {
     const result = await resolveEvidence();
     expect(result.verified).toBe(false);
     expect(result.reason).toContain("no complete green CI run");
+  });
+});
+
+describe("newestConclusions", () => {
+  const originalFetch = globalThis.fetch;
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+  });
+
+  const job = (name, run_attempt, conclusion) => ({ name, run_attempt, conclusion });
+
+  it.each([
+    [
+      "a later attempt replaces an earlier one",
+      [job("ui", 1, "failure"), job("ui", 2, "success")],
+      "success",
+    ],
+    ["whatever the order", [job("ui", 2, "failure"), job("ui", 1, "success")], "failure"],
+    ["a running repetition proves nothing", [job("ui", 1, "success"), job("ui", 2, null)], null],
+    [
+      "of two jobs of one name the worse counts",
+      [job("ui", 1, "failure"), job("ui", 1, "success")],
+      "failure",
+    ],
+    ["in either order", [job("ui", 1, "success"), job("ui", 1, "failure")], "failure"],
+  ])("%s", async (_label, jobs, expected) => {
+    stubFetch({ "/jobs": { body: { jobs } } });
+    expect((await newestConclusions(REPO, 1, TOKEN)).get("ui")).toBe(expected);
+  });
+
+  it.each([
+    ["no list", {}],
+    ["a job without an attempt", { jobs: [{ name: "ui", conclusion: "success" }] }],
+    ["a job without a name", { jobs: [{ run_attempt: 1, conclusion: "success" }] }],
+    ["an endless list", { jobs: Array.from({ length: 30 }, () => job("ui", 1, "success")) }],
+  ])("throws on %s, which runs everything", async (_label, body) => {
+    stubFetch({ "/jobs": { body } });
+    await expect(newestConclusions(REPO, 1, TOKEN)).rejects.toThrow(/run 1/u);
+  });
+});
+
+describe("a run that is not green as a whole", () => {
+  const originalFetch = globalThis.fetch;
+  const originalEnv = { ...process.env };
+
+  beforeEach(() => {
+    delete process.env.KEIKO_WORKFLOW_FILE;
+    process.env.KEIKO_REPOSITORY = REPO;
+    process.env.KEIKO_HEAD_SHA = SHA;
+    process.env.KEIKO_TOKEN = TOKEN;
+  });
+
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+    process.env = { ...originalEnv };
+  });
+
+  const run = (id, change = {}) => ({ ...greenRun(id), conclusion: "failure", ...change });
+  const jobs = FULL_RUN_JOBS.map((entry) => ({
+    ...entry,
+    run_attempt: 1,
+    conclusion: entry.name === "ui" ? "failure" : "success",
+  }));
+
+  function integrate(event, ref, runs) {
+    process.env.KEIKO_EVENT_NAME = event;
+    process.env.GITHUB_REF = ref;
+    return stubFetch({
+      "/pulls": {
+        body: [
+          {
+            number: 1,
+            merged_at: "x",
+            merge_commit_sha: SHA,
+            head: { sha: HEAD },
+            base: { ref: "dev" },
+          },
+        ],
+      },
+      "/jobs": { body: { jobs } },
+      "status=success": { body: { workflow_runs: [] } },
+      "/runs?": { body: { workflow_runs: runs } },
+      "/commits/": { body: { commit: { tree: { sha: TREE } } } },
+    });
+  }
+
+  it("proves its green jobs on a push to dev, and only the newest run counts", async () => {
+    const calls = integrate("push", "refs/heads/dev", [run(3), run(8), run(5)]);
+    await expect(resolveEvidence()).resolves.toMatchObject({
+      verified: true,
+      runId: 8,
+      lane: "full",
+      proof: { unproven: ["ui"] },
+    });
+    expect(calls.filter((url) => url.includes("/jobs"))).toEqual([
+      expect.stringContaining("/runs/8/jobs"),
+    ]);
+  });
+
+  it.each([
+    ["push", "refs/heads/release/2.0"],
+    ["merge_group", "refs/heads/gh-readonly-queue/dev/pr-1"],
+  ])("proves nothing on %s of %s", async (event, ref) => {
+    integrate(event, ref, [run(8)]);
+    await expect(resolveEvidence()).resolves.toMatchObject({ verified: false });
+  });
+
+  it.each([
+    ["another event", { event: "workflow_dispatch" }],
+    ["another head", { head_sha: SHA }],
+    ["an unusable id", { id: "8" }],
+    ["another pull request", { display_title: "PR 2 into dev: a title" }],
+    ["another base", { display_title: "PR 1 into release/2.0: a title" }],
+    ["no recorded base", { display_title: "a title" }],
+  ])("ignores a run of %s", async (_label, change) => {
+    integrate("push", "refs/heads/dev", [run(8, change)]);
+    await expect(resolveEvidence()).resolves.toMatchObject({ verified: false });
+  });
+
+  const legs = ["macos-latest", "windows-latest", "windows-latest, install"].concat(
+    "windows-latest, install-optional",
+  );
+  const crossPlatform = (extra) =>
+    proofOf(
+      new Map([...legs.map((leg) => [`Cross-platform smoke (${leg})`, "success"]), ...extra]),
+    );
+
+  // Run 50809259456: attempt 1 was cancelled before GitHub expanded the matrix.
+  it("ignores the raw name of a matrix that an earlier attempt never expanded", () => {
+    const raw = "Cross-platform smoke (${{ matrix.os }})";
+    expect(crossPlatform([[raw, "cancelled"]]).gates).toContain("cross-platform-smoke");
+    expect(proofOf(new Map([[raw, "success"]])).gates).not.toContain("cross-platform-smoke");
+  });
+
+  it("runs the whole matrix, never an empty one, when an unknown leg failed", () => {
+    const proof = crossPlatform([["Cross-platform smoke (other)", "failure"]]);
+    expect(proof.gates).not.toContain("cross-platform-smoke");
+    expect(proof.legs).not.toHaveProperty("cross-platform-smoke");
+    expect(proof.unproven.filter((name) => name.startsWith("Cross-platform"))).toHaveLength(4);
+  });
+
+  it("credits the hotfix lane only when its own job succeeded", () => {
+    const base = FULL_RUN_JOBS.filter(({ name }) => !HOTFIX_SKIPPED_JOB_NAMES.includes(name)).map(
+      ({ name }) => [name, "success"],
+    );
+    const lane = (conclusion) => proofOf(new Map([...base, [HOTFIX_LANE_JOB_NAME, conclusion]]));
+    expect(lane("success")).toMatchObject({ lane: "hotfix", unproven: [] });
+    expect(lane("failure").lane).toBe("full");
+    expect(lane("failure").unproven.toSorted()).toEqual([...HOTFIX_SKIPPED_JOB_NAMES].toSorted());
   });
 });
 
@@ -483,12 +709,15 @@ describe("publish", () => {
   });
 
   it("writes the complete identity when a tree is verified", async () => {
-    await publish({ verified: true, runId: 7, headSha: HEAD, treeSha: TREE });
+    const proof = { gates: ["ui", "coverage-ui"], legs: {}, unproven: [] };
+    await publish({ verified: true, runId: 7, headSha: HEAD, treeSha: TREE, proof });
     const written = readFileSync(process.env.GITHUB_OUTPUT, "utf8");
     expect(written).toContain("tree-verified=true");
     expect(written).toContain("evidence-run-id=7");
     expect(written).toContain(`evidence-head-sha=${HEAD}`);
     expect(written).toContain(`evidence-tree-sha=${TREE}`);
+    expect(written).toContain("proven-gates=,ui,coverage-ui,\n");
+    expect(written).toContain("unproven-jobs=[]\n");
     expect(logs.join("\n")).toContain("already proven green");
   });
 
@@ -498,5 +727,72 @@ describe("publish", () => {
     expect(written).toContain("tree-verified=false");
     expect(written).toContain("evidence-run-id=\n");
     expect(logs.join("\n")).toContain("full matrix required");
+  });
+});
+
+// A key can be removed and the proof switched off after a pull request's run: a success that rests
+// on the proof is asked for again on `dev` instead of being lent.
+describe("a success that rests on a Mac proof", () => {
+  const originalFetch = globalThis.fetch;
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+  });
+
+  const jobsWith = (steps, without = []) =>
+    FULL_RUN_JOBS.filter(({ name }) => !without.includes(name)).map((job) => ({
+      ...job,
+      run_attempt: 1,
+      ...(job.name === MAC_PROOF_JOB ? { steps } : {}),
+    }));
+  const asked = (conclusion) => [{ name: MAC_PROOF_STEP, conclusion }];
+  const resting = [
+    ["the proof was asked for", asked("success")],
+    ["the steps are missing", undefined],
+    ["no step is listed", []],
+    ["the step has no conclusion", asked(null)],
+  ];
+
+  it.each(resting)("lends no green run when %s", async (_, steps) => {
+    stubFetch({ "/jobs": { body: { jobs: jobsWith(steps) } } });
+    await expect(candidateProvedEveryReusedJob(REPO, 1, TOKEN)).resolves.toBe(false);
+    await expect(candidateProvedEveryReusedJob(REPO, 1, TOKEN, true)).resolves.toBe(false);
+  });
+
+  it.each(resting)("leaves only that leg to dev of a partial run when %s", async (_, steps) => {
+    stubFetch({ "/jobs": { body: { jobs: jobsWith(steps) } } });
+    const proof = proofOf(await newestConclusions(REPO, 1, TOKEN));
+    expect(proof.unproven).toEqual([MAC_PROOF_JOB]);
+    const lent = provenGates(proof, true);
+    expect(lent).not.toContain(",portable-secure-read,");
+    expect(lent).not.toContain("portable-secure-read/macos-arm64");
+    expect(lent).toContain(",portable-secure-read/windows-x64,");
+  });
+
+  it("lends no hotfix run either", async () => {
+    const jobs = [
+      ...jobsWith(asked("success"), HOTFIX_SKIPPED_JOB_NAMES),
+      { name: HOTFIX_LANE_JOB_NAME, conclusion: "success", run_attempt: 1 },
+    ];
+    stubFetch({ "/jobs": { body: { jobs } } });
+    await expect(candidateProvedEveryReusedJob(REPO, 1, TOKEN, true)).resolves.toBe(false);
+    const proof = proofOf(await newestConclusions(REPO, 1, TOKEN));
+    expect(proof.lane).toBe("hotfix");
+    expect(proof.unproven).toContain(MAC_PROOF_JOB);
+  });
+
+  it("lends the leg a hosted Mac answered", async () => {
+    stubFetch({ "/jobs": { body: { jobs: jobsWith(asked("skipped")) } } });
+    await expect(candidateProvedEveryReusedJob(REPO, 1, TOKEN)).resolves.toBe(true);
+    expect(proofOf(await newestConclusions(REPO, 1, TOKEN)).unproven).toEqual([]);
+  });
+
+  it("finds the job and the step under the names ci.yml gives them", () => {
+    const ci = parse(
+      readFileSync(resolve(import.meta.dirname, "../../.github/workflows/ci.yml"), "utf8"),
+    );
+    const leg = ci.jobs["portable-secure-read"];
+    expect(leg.name.replace("${{ matrix.platform_target }}", "macos-arm64")).toBe(MAC_PROOF_JOB);
+    const step = leg.steps.find(({ name }) => name === MAC_PROOF_STEP);
+    expect(step?.if).toBe("env.OURS == 'true'");
   });
 });
