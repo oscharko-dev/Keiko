@@ -496,7 +496,22 @@ function indexLiveNoteLabel(job: IndexingJobRecord | undefined, t: I18nTranslate
   return t("localKnowledge.detail.index.latestRun");
 }
 
+/**
+ * The counts under the indexed documents. A document the search model did not take, or that kept its
+ * previous text because the model changed, is not processed rather than failed, here as on its source.
+ */
+function failedSkippedLabel(data: CapsuleDetailData, t: I18nTranslate): string {
+  const failed = data.health.failedDocuments;
+  const skipped = data.health.skippedDocuments;
+  return failed > 0 && failedDocumentsCause(data) !== "document"
+    ? t("localKnowledge.detail.index.notProcessedSkipped", { count: failed, skipped })
+    : t("localKnowledge.detail.index.failedSkipped", { failed, skipped });
+}
+
 function indexedDocumentsTone(data: CapsuleDetailData): StatusTone {
+  if (data.health.failedDocuments > 0 && failedDocumentsCause(data) === "search-model-changed") {
+    return "warn";
+  }
   if (data.health.failedDocuments > 0) return "danger";
   if (data.health.skippedDocuments > 0) return "warn";
   return "ok";
@@ -589,10 +604,7 @@ function IndexingStatusSection({ data }: { readonly data: CapsuleDetailData }): 
           label={t("localKnowledge.detail.index.indexedDocuments")}
           help={t("localKnowledge.detail.help.indexedDocuments")}
           value={`${indexedDocumentCount.toString()} / ${data.health.documentCount.toString()}`}
-          meta={t("localKnowledge.detail.index.failedSkipped", {
-            failed: data.health.failedDocuments,
-            skipped: data.health.skippedDocuments,
-          })}
+          meta={failedSkippedLabel(data, t)}
           tone={indexedDocumentsTone(data)}
         />
       </div>
@@ -1564,6 +1576,28 @@ function JobTimestamp({ epochMs }: { readonly epochMs: number }): ReactNode {
   return <time {...isoAttribute}>{formatMediumDateTime(epochMs, locale)}</time>;
 }
 
+function FailedCount({
+  job,
+  t,
+}: {
+  readonly job: IndexingJobRecord;
+  readonly t: I18nTranslate;
+}): ReactNode {
+  const values = { count: job.failedDocuments };
+  if (job.failedDocuments > 0 && failureCause(job.lastError?.code) !== "document") {
+    return (
+      <span className="lkd-count lkd-count-skip">
+        {t("localKnowledge.detail.counts.notProcessed", values)}
+      </span>
+    );
+  }
+  return (
+    <span className="lkd-count lkd-count-fail">
+      {t("localKnowledge.detail.counts.failed", values)}
+    </span>
+  );
+}
+
 function JobRow({
   job,
   t,
@@ -1606,9 +1640,7 @@ function JobRow({
         <span className="lkd-count lkd-count-ok">
           {t("localKnowledge.detail.counts.processed", { count: job.processedDocuments })}
         </span>
-        <span className="lkd-count lkd-count-fail">
-          {t("localKnowledge.detail.counts.failed", { count: job.failedDocuments })}
-        </span>
+        <FailedCount job={job} t={t} />
         <span className="lkd-count lkd-count-skip">
           {t("localKnowledge.detail.counts.skipped", { count: job.skippedDocuments })}
         </span>

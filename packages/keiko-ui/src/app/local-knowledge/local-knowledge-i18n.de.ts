@@ -747,6 +747,8 @@ export const DE_LOCAL_KNOWLEDGE_MESSAGES: LocalKnowledgeMessageCatalog = {
   "localKnowledge.detail.index.latestRun": "Letzter Lauf",
   "localKnowledge.detail.index.indexedDocuments": "Eingelesene Dokumente",
   "localKnowledge.detail.index.failedSkipped": "{failed} fehlgeschlagen, {skipped} übersprungen",
+  "localKnowledge.detail.index.notProcessedSkipped":
+    "{count} nicht eingelesen, {skipped} übersprungen",
   "localKnowledge.detail.index.noIndexedChunks": "Noch keine Chunks eingelesen",
   "localKnowledge.detail.index.chunksMissingVectors": "{count} Chunks ohne Vektoren",
   "localKnowledge.detail.index.allChunksEmbedded": "Alle Chunks haben Embeddings",
@@ -837,6 +839,7 @@ export const DE_LOCAL_KNOWLEDGE_MESSAGES: LocalKnowledgeMessageCatalog = {
   "localKnowledge.detail.sources.selectedFiles.one": "{root} (1 ausgewählte Datei)",
   "localKnowledge.detail.sources.selectedFiles.many": "{root} ({count} ausgewählte Dateien)",
   "localKnowledge.detail.counts.failed": "{count} fehlgeschlagen",
+  "localKnowledge.detail.counts.notProcessed": "{count} nicht eingelesen",
   "localKnowledge.detail.counts.skipped": "{count} übersprungen",
   "localKnowledge.detail.counts.processed": "{count} verarbeitet",
   "localKnowledge.detail.privacy.title": "Datenschutz und Löschung",

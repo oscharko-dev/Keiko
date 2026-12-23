@@ -618,6 +618,21 @@ describe("CapsuleDetail — partly read and search model hints", () => {
     expect(hint).toHaveTextContent(/The pod answers with the current model/u);
   });
 
+  it("counts restored documents as not processed in Technical details too", async () => {
+    const user = userEvent.setup();
+    render(<CapsuleDetail fetchDetailImpl={() => Promise.resolve(MODEL_CHANGED_UNDER_RUN)} />);
+    await user.click(await screen.findByText("Technical details"));
+    const details = within(await technicalDetails());
+    for (const id of ["index", "jobs"]) {
+      const summary = details.getByTestId(`pod-tech-${id}`).querySelector("summary");
+      if (summary === null) throw new Error(`row ${id} has no summary`);
+      await user.click(summary);
+    }
+    expect(details.getByText("2 not processed, 0 skipped")).toBeVisible();
+    expect(details.getByText("2 not processed")).toBeVisible();
+    expect(details.queryByText(/\d+ failed/u)).toBeNull();
+  });
+
   // The run was refused before it read a document: the two files were unreadable in an earlier run.
   describe("when the run stopped before its first document", () => {
     const stoppedEarly = (
