@@ -17,7 +17,8 @@
         "Verify pull-request merge candidate consistency",
         "Verify governed Node.js and npm toolchain",
         "Install dependencies",
-        "Compile and functionally qualify the real secure-read helper"
+        "Compile and functionally qualify the real secure-read helper",
+        "Typecheck the complete package graph"
       ],
       "history": [
         {
@@ -33,6 +34,11 @@
             ],
             "where": "the job's commands on the Mac itself, macOS 27.0.1, not yet in the VM"
           }
+        },
+        {
+          "date": "2026-12-23",
+          "change": "the job gained the package typecheck with release 1.8.0",
+          "calibration": "pending: repeat the green run and the red controls with this step before switching on"
         }
       ]
     }
