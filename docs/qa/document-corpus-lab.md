@@ -134,7 +134,8 @@ vector and no failure), `missing` (no outcome for the document at all), `hang`, 
 `memory-limit`, `unchanged` (only on a resume, for a document whose earlier state the product keeps),
 and, for a file the run cannot use, `not-available`, `checksum-mismatch` or another
 download reason. No entry can expect any of these, so each is always a finding, and so is an event
-no document name fits, kept under the key `(unattributed)`. Product output is untrusted: every
+no document name fits, kept under the key `(unattributed)`: one that names a file the lab did not
+place in the job's folder goes there too, so a name the product made up never enters the result. Product output is untrusted: every
 event is checked against the product's closed `IndexingEvent` union, and an event of another kind
 (`malformed-event:unknown-kind`), without the fields the lab reads, or with a value outside its
 union (a document id or path that is not text, a skip reason, a failure without a code, a count
@@ -179,23 +180,27 @@ the lab does not read them, and it does not judge warnings. Nor does it see whic
    that the cancel really landed in the middle (at least one document settled, not all of them).
    Only one other outcome means the lab could not test, and then the run's result does not count
    (exit code 2): the lab sent the cancel, the run ended `cancelled`, and it settled every document
-   only through work already under way when the cancel came. The product checks for the cancel before
-   every flush group, so only the rest of the group already settled may follow the cancel; the lab
-   counts each document first reported and each embedding request made through its own adapter
-   after the cancel, and either one is new work. Every other outcome is the product's
+   only through work already under way when the cancel came, and neither run shows any other problem
+   (if one does, the step reports it as the product's finding). The product checks for the cancel
+   before every flush group, so only the rest of the group already settled may follow the cancel; the
+   lab counts each document first reported and each embedding request made through its own adapter
+   after the cancel, wherever the run stopped, and either one is new work; both counts stand in the
+   result next to where the run stopped. Every other outcome is the product's
    finding, fail-closed, reported with every other problem of both runs and never as a lab failure:
    a cancelled run that ends `failed` is `cancelled-run-failed:<code>`, whether the fatal failure came
    with the cancel or before it was sent; a run whose documents never settled far enough for the
    cancel to be sent is `cancel-not-reached:<count>`; a run that ends `cancelled` though the lab never
-   sent the cancel is `cancelled-without-cancel`; a run that ignores the cancel, or settles every
-   document by starting new work after it, is `cancel-not-honoured`; and counters that report fewer
+   sent the cancel is `cancelled-without-cancel`; a run that ignores the cancel, or starts new work
+   after it, is `cancel-not-honoured`; and counters that report fewer
    settled documents than the lab saw settle before it cancelled, more than the corpus holds, or other
    than the documents the lab saw settle are `job-counters-inconsistent`. The cancelled
    run's own job cause is judged like every other job's. The resumed state (job status, every
    document's outcome and cause, document, chunk and vector counts) must equal the uninterrupted
    all-documents job.
 5. **Memory**: peak resident memory per job stays below **2 GiB**. The job process is preloaded
-   with `scripts/lib/peak-rss-reporter.mjs`, which stops it at the limit. The limit is a constant in
+   with `scripts/lib/peak-rss-reporter.mjs`, which stops it at the limit. A job counts as stopped
+   for memory only by its peak file or the watchdog's own last line on stderr with this job's
+   limit, so product text that merely quotes the marker cannot make a job a `memory-limit`. The limit is a constant in
    `job-runner.mjs` and is written into every result; it is never raised silently.
 6. **Consistency**: a document gets the same outcome alone and inside the all-documents job.
 
