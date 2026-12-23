@@ -30,6 +30,7 @@
     ".github/workflows/coding-workbench-customer-shape.yml:repository-relay",
     ".github/workflows/e2e-extended.yml:code-task-e2e",
     ".github/workflows/e2e-extended.yml:extended-e2e",
+    ".github/workflows/mac-proof-comparison.yml:secure-read",
     ".github/workflows/macos-native-boundary.yml:native-boundary",
     ".github/workflows/mutation-security.yml:mutation-quality-gate",
     ".github/workflows/nightly-perf-evidence.yml:detect-drift",

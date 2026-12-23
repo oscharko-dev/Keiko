@@ -1,0 +1,46 @@
+name: Mac proof comparison
+
+# A pull request may answer the macOS arm64 secure-read leg with a signed proof from the project's
+# own Mac, and the `dev` run of the same tree then reuses that answer. So this runs the leg's commands
+# on a GitHub-hosted Mac after each merge and once a night, beside every other check and required by
+# none. A red run here while the proof said green switches the proof off (docs/qa/local-ci.md).
+on:
+  push:
+    branches:
+      - dev
+  schedule:
+    - cron: "40 1 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+# A newer merge supersedes the run of the one before it. The nightly run has a group of its own, so
+# that at least one run a day finishes.
+concurrency:
+  group: mac-proof-comparison-${{ github.event_name }}
+  cancel-in-progress: true
+
+jobs:
+  secure-read:
+    name: Secure-read on a hosted Mac (comparison)
+    if: ${{ github.event_name == 'workflow_dispatch' || vars.KEIKO_MAC_PROOF == 'on' }}
+    runs-on: macos-26
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26.13.1"
+          package-manager-cache: false
+      - name: Verify governed Node.js and npm toolchain
+        run: node scripts/check-runtime-toolchain.mjs --exact
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+      - name: Compile and functionally qualify the real secure-read helper
+        run: node scripts/qualify-portable-secure-read.mjs macos-arm64
+      - name: Typecheck the complete package graph
+        run: npm run typecheck

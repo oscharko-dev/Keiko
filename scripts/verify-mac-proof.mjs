@@ -179,6 +179,19 @@ function fromDev(base, cwd) {
   }
 }
 
+function versionAt(ref, cwd) {
+  try {
+    return JSON.parse(git(["show", `${ref}:package.json`], cwd)).version;
+  } catch {
+    return undefined;
+  }
+}
+
+/** A change of the version is a release, whatever its branch is called: GitHub checks it in full. */
+export function releasesVersion(base, tree, cwd) {
+  return versionAt(base, cwd) !== versionAt(tree, cwd);
+}
+
 /** Why this checkout is not a pull request on `base`, or undefined when it is. */
 function checkoutRefusal(base, cwd) {
   const [, ...parents] = git(["rev-list", "--parents", "-n", "1", "HEAD"], cwd).trim().split(" ");
@@ -186,6 +199,7 @@ function checkoutRefusal(base, cwd) {
   // NUL-separated, so no name is quoted; a submodule cannot hide itself through its own settings.
   const diff = ["diff", "--name-only", "--no-renames", "--ignore-submodules=none", "-z"];
   const changed = git([...diff, base, "HEAD"], cwd).split("\0");
+  if (releasesVersion(base, "HEAD", cwd)) return "the change releases a version";
   const guarded = guardedChange(changed.filter(Boolean));
   return guarded === undefined ? undefined : `the change touches ${JSON.stringify(guarded)}`;
 }
