@@ -89,14 +89,15 @@ async function personIn(browser, { port }, settings) {
 }
 
 /**
- * The person chooses a new worktree in a window that follows the project in use, starts nothing and
- * leaves. The answer is their browser's storage.
+ * The person chooses a new worktree, starts nothing and leaves. The answer is their browser's
+ * storage. With `ownRepository` they picked the project in the window before; otherwise the window
+ * follows the project in use.
  */
-export async function chooseWorktree(product, { repository, prepare }) {
+export async function chooseWorktree(product, { repository, prepare, ownRepository }) {
   const { browser, workbench } = await openBrowser();
   try {
     const { context, page } = await personIn(browser, product, { viewport: VIEWPORT });
-    await signIn(page, workbench, product, repository, { ownRepository: false });
+    await signIn(page, workbench, product, repository, { ownRepository });
     await prepare(pageSession(page));
     await workbench.reopenWorkbench(page);
     await workbench.chooseOption(page, "Work in", WORKTREE_SHOWN);
@@ -105,6 +106,20 @@ export async function chooseWorktree(product, { repository, prepare }) {
   } finally {
     await browser.close();
   }
+}
+
+/** The person opens their newest task again from Coding History, as they come back to it later. */
+export async function openFromHistory(window) {
+  await window.getByRole("button", { name: HISTORY, exact: true }).click({ timeout: NOTICE_MS });
+  const page = window.page();
+  // The list lies inside a window that may carry the same name.
+  const history = page.getByRole("region", { name: HISTORY, exact: true }).last();
+  const task = history.getByRole("listitem").first().getByRole("button").first();
+  await task.click({ timeout: PLACE_MS });
+  // Closed, so that it covers nothing when the person comes back.
+  const close = page.getByRole("button", { name: `Close ${HISTORY} window`, exact: true });
+  await close.click({ timeout: NOTICE_MS });
+  await sleep(PLACE_SAVED_MS);
 }
 
 /** Without a project the browser opens the window it kept. */
@@ -121,6 +136,7 @@ export class PlaceQuestion extends Error {
   message = "the window asks where to work";
 }
 
+const HISTORY = "Coding History";
 const WORKTREE_SHOWN = "New local worktree";
 const PLACE_MS = 30_000;
 const PLACE_SAVED_MS = 3_000;

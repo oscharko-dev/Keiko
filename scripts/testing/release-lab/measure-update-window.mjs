@@ -10,7 +10,9 @@
 // person worked in before the update, which has to stay), `worktree-gone` (the worktree is deleted
 // during the update, so Keiko has to ask), `worktree-gone-unasked` (the same with a release that
 // does not ask yet, which proves that the measurement sees it), `worktree-chosen` (the person chose
-// a worktree and started nothing) and `worktree-chosen-gone` (that one is deleted as well).
+// a worktree and started nothing), `worktree-history` (the person worked in it and opened the task
+// again from Coding History), and `worktree-chosen-gone` and `worktree-history-gone` (those are
+// deleted as well).
 import { execFileSync } from "node:child_process";
 import { existsSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -27,7 +29,7 @@ import {
   withoutPaths,
 } from "./customer-coding-task.mjs";
 import { reportTimeline } from "./customer-product.mjs";
-import { chooseWorktree, PlaceQuestion, runInWindow } from "./customer-window.mjs";
+import { chooseWorktree, openFromHistory, PlaceQuestion, runInWindow } from "./customer-window.mjs";
 import {
   activateCustomerModel,
   FULL_ACCESS,
@@ -54,6 +56,8 @@ const WAYS = {
     ...{ place: "worktree", chosen: true, gone: true, mayContinue: true },
     expected: ["kept-working", "asked"],
   },
+  "worktree-history": { place: "worktree", history: true, expected: ["kept-working"] },
+  "worktree-history-gone": { place: "worktree", history: true, gone: true, expected: ["asked"] },
 };
 
 /** Selects the place of work as the window does and answers the folder the task works in. */
@@ -73,20 +77,33 @@ function folderInUse(repository) {
   return realpathSync(folders.filter((folder) => existsSync(folder)).at(-1));
 }
 
-async function useWindow(server, { place, chosen }) {
+const SIMPLE_RUN = { text: SIMPLE_TASK, model: CUSTOMER_SHAPE_MODEL, mode: FULL_ACCESS };
+
+async function useChosenWorktree(server, { history = false }) {
+  const { repository } = server;
+  const prepare = (session) => selectRepository(session, repository);
+  const chosen = await chooseWorktree(server, { repository, prepare, ownRepository: history });
+  if (!history) return { root: folderInUse(repository), kept: chosen };
+  const shown = await runInWindow(server, {
+    ...{ name: "before-the-update", repository, task: SIMPLE_RUN, budgetMs: TASK_MS },
+    prepare: () => undefined,
+    kept: chosen,
+    afterwards: openFromHistory,
+  });
+  return { root: folderInUse(repository), taskBefore: shown.snapshot.state, kept: shown.kept };
+}
+
+async function useWindow(server, way) {
+  const { place } = way;
+  if (way.chosen || way.history) return useChosenWorktree(server, way);
   let root;
-  if (chosen) {
-    const prepare = (session) => selectRepository(session, server.repository);
-    const kept = await chooseWorktree(server, { repository: server.repository, prepare });
-    return { root: folderInUse(server.repository), kept };
-  }
   const shown = await runInWindow(server, {
     name: "before-the-update",
     repository: server.repository,
     prepare: async (session) => {
       root = await choosePlace(session, server.repository, place);
     },
-    task: { text: SIMPLE_TASK, model: CUSTOMER_SHAPE_MODEL, mode: FULL_ACCESS },
+    task: SIMPLE_RUN,
     budgetMs: TASK_MS,
   });
   return { root, taskBefore: shown.snapshot.state, kept: shown.kept };
@@ -132,8 +149,12 @@ const isInstalled = ({ exit, installed }, from, to) =>
   VERSION.test(installed) &&
   (to.endsWith(".tgz") ? installed !== from : installed === to);
 
-const isReady = ({ chosen }, taskBefore, saved) =>
-  chosen ? saved?.place === "worktree" : taskBefore === "succeeded";
+/** Opening a task from Coding History makes the older release forget where the window worked. */
+function isReady({ chosen, history }, taskBefore, saved) {
+  if (chosen) return saved?.place === "worktree";
+  const forgotten = saved?.place === "not-saved" && !saved.pinned;
+  return taskBefore === "succeeded" && (!history || forgotten);
+}
 
 function deleteWorktree({ repository }, root) {
   if (root === repository) throw new Error("no worktree was made");
