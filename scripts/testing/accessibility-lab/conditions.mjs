@@ -27,10 +27,12 @@ function step(contrast, zoom, measurements) {
  * Theme-independent measurements (pointer-only controls, target size) and the forced-colours walk
  * (forced colours replace the theme) run in the dark session of each language only.
  */
+// The walk presses keys and may close a non-modal surface (focus leaving it, Escape): it is the last
+// measurement of every step, so nothing after it measures a closed surface.
 function standardSteps(theme) {
   const once = theme === "dark";
   return [
-    step("baseline", 100, ["axe", "walk", ...(once ? ["keyboard-reach", "target-size"] : [])]),
+    step("baseline", 100, ["axe", ...(once ? ["keyboard-reach", "target-size"] : []), "walk"]),
     step("high-contrast", 100, ["axe"]),
     step("forced-colors", 100, ["axe", ...(once ? ["walk"] : [])]),
     step("baseline", 200, ["resize-text"]),
@@ -41,9 +43,9 @@ function standardSteps(theme) {
 function fullSteps() {
   const steps = [];
   for (const contrast of CONTRAST_MODES) {
-    steps.push(step(contrast, 100, ["axe", "walk", "keyboard-reach", "target-size"]));
-    steps.push(step(contrast, 200, ["axe", "walk", "resize-text"]));
-    steps.push(step(contrast, 400, ["axe", "walk", "reflow"]));
+    steps.push(step(contrast, 100, ["axe", "keyboard-reach", "target-size", "walk"]));
+    steps.push(step(contrast, 200, ["axe", "resize-text", "walk"]));
+    steps.push(step(contrast, 400, ["axe", "reflow", "walk"]));
   }
   return steps;
 }
@@ -61,7 +63,7 @@ export function runPlan(mode) {
         {
           theme: "dark",
           lang: "en",
-          steps: [step("baseline", 100, ["axe", "walk", "keyboard-reach", "target-size"])],
+          steps: [step("baseline", 100, ["axe", "keyboard-reach", "target-size", "walk"])],
         },
       ],
       focusReturn: [{ theme: "dark", lang: "en" }],

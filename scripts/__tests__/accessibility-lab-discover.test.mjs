@@ -108,6 +108,20 @@ describe("accessibility lab discovery rules", () => {
     expect(
       classifyCandidate(candidate({ role: "menuitem", name: "Copy path", inMenu: true }), "window"),
     ).toBeUndefined();
+    const popup = { hasPopup: true };
+    expect(
+      classifyCandidate(candidate({ ...popup, name: "Delete chat", inMenu: true }), "window"),
+    ).toEqual({ skip: "destructive, global or starting action" });
+    expect(classifyCandidate(candidate({ ...popup, name: "Remove project" }), "dialog")).toEqual({
+      skip: "destructive, global or starting action",
+    });
+    expect(
+      classifyCandidate(candidate({ ...popup, name: "Delete…", inMenu: true }), "window"),
+    ).toEqual({ action: "click", opens: "surface" });
+    expect(classifyCandidate(candidate({ ...popup, name: "Model" }), "dialog")).toEqual({
+      action: "click",
+      opens: "surface",
+    });
   });
 
   it("inside a dialog presses only popups and the Open button, never confirm or cancel", () => {

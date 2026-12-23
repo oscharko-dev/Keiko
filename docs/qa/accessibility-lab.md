@@ -63,7 +63,7 @@ exits 0 or 1 like a full one, but its report says "Partial run": it measures a s
    opens the window the dialog prepares), and any control or menu entry that ends in "…", whatever its
    verb: by convention it opens a dialog first (a confirmation or a form), which is measured and closed
    with Escape, **never confirmed**. Every skipped control is listed in the report with its reason,
-   also one that opened nothing within its wait (2.5 s, 8 s for a popup or "…" opener), one a probe
+   also one that opened nothing within its wait (2.5 s; 8 s for a popup, "…", rail or fixture entry), one a probe
    could not press and one discovery cannot find again for replay.
 
    Every browser context of the bench aborts HTTP requests beyond loopback (WebSockets are not
@@ -114,19 +114,19 @@ WCAG 2.2: web content clause 9.x.y.z is WCAG criterion x.y.z (9.2.4.11 is 2.4.11
 cited in the Official Journal of the EU, V3.2.1 (WCAG 2.1) stays the cited version; the report says so.
 2.3.3 is level AAA and has no clause.
 
-| Measurement    | Criterion | Clause   | Method                                                                                                                                      |
-| -------------- | --------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| axe            | per rule  | per rule | axe-core with the WCAG 2.2 A/AA tags, through `tests/e2e/support/axe.ts`, scoped to the surface                                             |
-| keyboard-reach | 2.1.1     | 9.2.1.1  | visible, enabled elements with a pointer cursor that are not focusable, not inside a focusable control or composite and not a label         |
-| keyboard-trap  | 2.1.2     | 9.2.1.2  | the Tab walk cycles in a non-modal surface and neither Shift+Tab nor Escape leaves                                                          |
-| focus-order    | 2.4.3     | 9.2.4.3  | positive tabindex; Tab leaving an open modal; Shift+Tab not retracing (review)                                                              |
-| focus-visible  | 2.4.7     | 9.2.4.7  | at 100 %, pixels of the focused control and 6 px around it compared with the same control unfocused (animations off, caret hidden)          |
-| focus-obscured | 2.4.11    | 9.2.4.11 | every sample point of the focused control covered by other content                                                                          |
-| focus-return   | 2.4.3     | 9.2.4.3  | dialog opened with Enter, closed with Escape: focus still on the page body 1.5 s later is a finding                                         |
-| resize-text    | 1.4.4     | 9.1.4.4  | at 200 %, controls reachable at 100 % that cannot be scrolled into view or are covered at their centre                                      |
-| reflow         | 1.4.10    | 9.1.4.10 | at 400 %, the same, plus horizontal scrolling of the page or of the surface (2-D content is review)                                         |
-| target-size    | 2.5.8     | 9.2.5.8  | targets under 24 × 24 CSS pixels whose 24 pixel circle meets another target; links inline in text and unstyled native inputs exempt         |
-| reduced-motion | 2.3.3     | none     | with `prefers-reduced-motion: reduce`, animations of position or transform longer than 50 ms while the surface opens (fades are not motion) |
+| Measurement    | Criterion | Clause   | Method                                                                                                                                                                          |
+| -------------- | --------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| axe            | per rule  | per rule | axe-core with the WCAG 2.0, 2.1 and 2.2 A/AA tags, through `tests/e2e/support/axe.ts`, scoped to the surface                                                                    |
+| keyboard-reach | 2.1.1     | 9.2.1.1  | visible, enabled elements with a pointer cursor that are not focusable, not inside a focusable control or composite and not a label                                             |
+| keyboard-trap  | 2.1.2     | 9.2.1.2  | the Tab walk cycles in a non-modal surface and neither Shift+Tab nor Escape leaves                                                                                              |
+| focus-order    | 2.4.3     | 9.2.4.3  | positive tabindex; Tab leaving an open modal; Shift+Tab not retracing (review)                                                                                                  |
+| focus-visible  | 2.4.7     | 9.2.4.7  | at 100 %, pixels of the focused control and 6 px around it compared with the same control unfocused (animations off, caret hidden)                                              |
+| focus-obscured | 2.4.11    | 9.2.4.11 | every sample point of the focused control covered by other content                                                                                                              |
+| focus-return   | 2.4.3     | 9.2.4.3  | dialog opened with Enter, closed with Escape: focus still on the page body or a removed element 1.5 s later is a finding                                                        |
+| resize-text    | 1.4.4     | 9.1.4.4  | at 200 %, controls reachable at 100 % that cannot be scrolled into view or are covered at their centre                                                                          |
+| reflow         | 1.4.10    | 9.1.4.10 | at 400 %, the same, plus horizontal scrolling of the page or of the surface (2-D content is review)                                                                             |
+| target-size    | 2.5.8     | 9.2.5.8  | targets under 24 × 24 CSS pixels whose 24 pixel circle meets another target; links inline in text and unstyled native inputs exempt                                             |
+| reduced-motion | 2.3.3     | none     | with `prefers-reduced-motion: reduce`, animations of position or transform longer than 50 ms from the opening step until 2.5 s after the surface came up (fades are not motion) |
 
 Each measurement has a written limit in `criteria.mjs` (what a machine cannot judge); the report
 lists them under "What a machine cannot judge". Uncertain results go to the review list, never to
@@ -178,8 +178,9 @@ the finding keys of two runs and exits 2 when they differ or when the earlier ru
 - The pixel and cover checks need content that paints: a transparent layer above a control hides
   nothing, and a control clipped to one pixel (the visually-hidden pattern) is a review item, because
   its label or another stand-in may show the focus.
-- `scripts/testing/**` is outside the Sonar scope (`sonar.exclusions`), so Sonar reports no new-code
-  coverage for the lab; its logic is unit-tested in `scripts/__tests__/accessibility-lab-*.test.mjs`.
+- Sonar counts `scripts/testing/**` as test code (`sonar.test.inclusions`): it applies its test rules
+  but measures no new-code coverage for the lab; its logic is unit-tested in
+  `scripts/__tests__/accessibility-lab-*.test.mjs`.
 - The Workbench frame changed during development: before a measurement is used for a decision, run
   the bench again on the then-current branch.
 

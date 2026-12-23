@@ -273,16 +273,22 @@ export async function openShell(
     serviceWorkers: "block",
     locale: lang === "de" ? "de-DE" : "en-US",
   });
-  await boundContext(context);
-  const page = await context.newPage();
-  await pairBrowserPage(page, lab.secret, origin);
-  await seedPage(page, { lang, theme });
-  if (updateNotice) await routeUpdateNotice(page);
-  await page.goto("/");
-  await page.locator("header.header").waitFor({ timeout: 60_000 });
-  await claimBody(page);
-  await waitForStable(page, "body");
-  return { context, page };
+  try {
+    await boundContext(context);
+    const page = await context.newPage();
+    await pairBrowserPage(page, lab.secret, origin);
+    await seedPage(page, { lang, theme });
+    if (updateNotice) await routeUpdateNotice(page);
+    await page.goto("/");
+    await page.locator("header.header").waitFor({ timeout: 60_000 });
+    await claimBody(page);
+    await waitForStable(page, "body");
+    return { context, page };
+  } catch (error) {
+    // A shell that did not come up must not keep a page polling the server for the rest of the run.
+    await context.close();
+    throw error;
+  }
 }
 
 /**

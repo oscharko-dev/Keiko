@@ -107,7 +107,16 @@ async function runStep({ page, surface, session, step, recorder, errors, invento
     });
     return;
   }
-  for (const name of step.measurements) {
+  for (const [index, name] of step.measurements.entries()) {
+    if (index > 0 && !(await rootOpen(page))) {
+      errors.push({
+        surface: surface.key,
+        condition,
+        measurement: name,
+        message: `the surface closed during ${step.measurements[index - 1]}; ${name} was not measured`,
+      });
+      return;
+    }
     try {
       await runMeasurement(ctx, name, inventory);
     } catch (error) {

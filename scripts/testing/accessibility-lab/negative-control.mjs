@@ -212,7 +212,7 @@ export const CONTROL_PLAN = Object.freeze({
         {
           contrast: "baseline",
           zoom: 100,
-          measurements: ["axe", "walk", "keyboard-reach", "target-size"],
+          measurements: ["axe", "keyboard-reach", "target-size", "walk"],
         },
         { contrast: "forced-colors", zoom: 100, measurements: ["walk"] },
         { contrast: "baseline", zoom: 200, measurements: ["resize-text"] },

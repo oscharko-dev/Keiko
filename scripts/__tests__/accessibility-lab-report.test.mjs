@@ -25,6 +25,8 @@ import {
 } from "../testing/accessibility-lab/report.mjs";
 import { requestVerdict, sameSurface } from "../testing/accessibility-lab/surface.mjs";
 import { privatePaths } from "../testing/accessibility-lab/lab-env.mjs";
+import { fixtureIntact } from "../testing/accessibility-lab/lab-fixtures.mjs";
+import { CONTROL_PLAN } from "../testing/accessibility-lab/negative-control.mjs";
 import { targetElement } from "../testing/accessibility-lab/measure-axe.mjs";
 import { visibilityVerdict } from "../testing/accessibility-lab/measure-keyboard.mjs";
 import {
@@ -185,6 +187,41 @@ describe("accessibility lab focus visibility verdict", () => {
     });
   });
 });
+
+describe("accessibility lab step order and fixture guard", () => {
+  it("runs the key-pressing walk last in every step of every plan", () => {
+    const plans = [runPlan("standard"), runPlan("quick"), runPlan("full"), CONTROL_PLAN];
+    const steps = plans.flatMap((each) => each.sessions.flatMap((session) => session.steps));
+    expect(steps.length).toBeGreaterThan(10);
+    for (const step of steps) {
+      const at = step.measurements.indexOf("walk");
+      if (at >= 0) expect(at).toBe(step.measurements.length - 1);
+    }
+  });
+
+  it("finds the fixture intact only with its file and its uncommitted change", () => {
+    const root = mkdtempSync(join(tmpdir(), "a11y-lab-fixture-"));
+    try {
+      expectFixtureGuard(root);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
+function expectFixtureGuard(root) {
+  const project = join(root, "project");
+  mkdirSync(join(project, "src"), { recursive: true });
+  expect(fixtureIntact(root)).toBe(false);
+  writeFileSync(join(project, "README.md"), "# Lab project\n");
+  expect(fixtureIntact(root)).toBe(false);
+  writeFileSync(join(project, "src", "app.ts"), "export const fixtureValue = 1;\n");
+  expect(fixtureIntact(root)).toBe(false);
+  writeFileSync(join(project, "src", "app.ts"), "export const fixtureValue = 2;\n");
+  expect(fixtureIntact(root)).toBe(true);
+  rmSync(join(project, "README.md"));
+  expect(fixtureIntact(root)).toBe(false);
+}
 
 describe("accessibility lab replay check", () => {
   it("accepts only the kind, window type and dialog classes discovery recorded", () => {

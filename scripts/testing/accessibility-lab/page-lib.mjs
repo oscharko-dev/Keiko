@@ -4,7 +4,7 @@
 // DevTools protocol (no inline script tag, so Keiko's content security policy stays on). Every probe
 // then calls `window.__a11yLab`. Nothing here returns content beyond accessible names, roles,
 // classes and geometry.
-/* global document, window, getComputedStyle, CSS, Node, Element, requestAnimationFrame, performance, setTimeout */
+/* global document, window, getComputedStyle, CSS, Node, Element, requestAnimationFrame, setTimeout */
 
 const FOCUSABLE =
   'a[href], area[href], button, input:not([type="hidden"]), select, textarea, summary, iframe, audio[controls], video[controls], [contenteditable=""], [contenteditable="true"], [tabindex]';
@@ -705,12 +705,12 @@ function motionRecord(animation) {
   };
 }
 
-/** Records every motion animation that runs during the next `ms` milliseconds. */
-function watchMotion(ms) {
+/** Records every motion animation that runs from now until `window.__a11yLabMotionStop` is set. */
+function watchMotion() {
   const seen = new WeakSet();
   const records = [];
-  const until = performance.now() + ms;
   window.__a11yLabMotion = records;
+  window.__a11yLabMotionStop = false;
   const tick = () => {
     for (const animation of document.getAnimations()) {
       if (seen.has(animation) || animation.playState !== "running") continue;
@@ -718,7 +718,7 @@ function watchMotion(ms) {
       const record = motionRecord(animation);
       if (record !== undefined) records.push(record);
     }
-    if (performance.now() < until) requestAnimationFrame(tick);
+    if (window.__a11yLabMotionStop !== true) requestAnimationFrame(tick);
   };
   requestAnimationFrame(tick);
 }

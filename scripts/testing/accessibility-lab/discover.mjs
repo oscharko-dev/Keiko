@@ -79,6 +79,12 @@ function classifyInDialog(candidate) {
   return candidate.hasPopup ? OPEN_SURFACE : undefined;
 }
 
+/** In a menu or a dialog; a popup entry with a destructive or global name is not pressed here either. */
+function classifyNested(candidate, ellipsis) {
+  if (candidate.hasPopup && isDenied(candidate, true, ellipsis)) return DENIED;
+  return candidate.inMenu ? classifyMenuItem(candidate, ellipsis) : classifyInDialog(candidate);
+}
+
 /** In a window or view: unselected tabs, openers and the fixture items' entries and menus. */
 function classifyInWindow(candidate, parentKind, opener) {
   const { role, name } = candidate;
@@ -100,8 +106,7 @@ function classifyInWindow(candidate, parentKind, opener) {
 export function classifyCandidate(candidate, parentKind) {
   if (VALUE_ROLES.has(candidate.role) || candidate.name === "") return undefined;
   const ellipsis = ELLIPSIS.test(candidate.name);
-  if (candidate.inMenu) return classifyMenuItem(candidate, ellipsis);
-  if (parentKind === "dialog") return classifyInDialog(candidate);
+  if (candidate.inMenu || parentKind === "dialog") return classifyNested(candidate, ellipsis);
   const opener = isOpener(candidate, ellipsis);
   if (isDenied(candidate, opener, ellipsis)) return DENIED;
   if (parentKind === "shell") return candidate.inPrimaryNav || opener ? OPEN_SURFACE : undefined;
@@ -250,8 +255,12 @@ const OPTIONS =
 // A popup or an ellipsis promises a surface, so its probe waits as long as a replay does.
 const SLOW_PROBE_TIMEOUT_MS = 8_000;
 
+/** Popups, ellipsis entries, rail entries and fixture entries may load a window's code first. */
 function probeTimeout(candidate) {
-  return candidate.hasPopup || ELLIPSIS.test(candidate.name)
+  return candidate.hasPopup ||
+    candidate.inPrimaryNav ||
+    ELLIPSIS.test(candidate.name) ||
+    startsWithFixture(candidate.name)
     ? SLOW_PROBE_TIMEOUT_MS
     : PROBE_TIMEOUT_MS;
 }
@@ -356,7 +365,11 @@ async function expandMenu(ctx, parent, menuStep, items) {
       continue;
     }
     const verdict = classifyCandidate(item, parent.kind);
-    if (verdict === undefined || verdict.skip !== undefined) continue;
+    if (verdict === undefined) continue;
+    if (verdict.skip !== undefined) {
+      ctx.skipped.push({ parent: parent.key, control: item.name, reason: verdict.skip });
+      continue;
+    }
     if (item.nth < 0) {
       ctx.skipped.push({ parent: parent.key, control: item.name, reason: UNPLACED });
       continue;
