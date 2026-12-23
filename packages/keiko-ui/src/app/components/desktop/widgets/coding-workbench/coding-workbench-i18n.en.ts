@@ -950,6 +950,8 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.changes.loading": "Loading the latest bounded changes…",
   "codingWorkbench.changes.bindingLost":
     "The run's task-workspace binding is no longer available. No diff is shown.",
+  "codingWorkbench.changes.noRepositoryTitle": "No list of changed files",
+  "codingWorkbench.changes.noRepositoryBody": "This folder is not a Git repository.",
   "codingWorkbench.changes.unavailable":
     "Changes are unavailable. The app session may need to be paired again; no stale diff is shown.",
   "codingWorkbench.changes.unpaired":

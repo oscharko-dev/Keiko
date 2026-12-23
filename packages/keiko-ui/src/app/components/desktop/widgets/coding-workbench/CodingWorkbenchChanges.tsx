@@ -29,6 +29,7 @@ import { Icons } from "../../Icons";
 import { VIEWER_SCROLL_REGION, ViewerDialog } from "../../modals/ViewerDialog";
 import { ViewerFileJump } from "../../modals/ViewerFileJump";
 import { Button } from "../shared/Button";
+import { InlineMessage } from "../shared/InlineMessage";
 import {
   CodingWorkbenchLineCommentProvider,
   type AddLineReference,
@@ -117,6 +118,8 @@ export function CodingWorkbenchChangesView({
   // #4586 (owner): no "0 changed files" card that opens to say nothing. A revision without changes
   // shows no card; the run's status line and answer say what the run did.
   if (changes.status === "ready" && changes.files.length === 0 && !changes.truncated) return null;
+  // Said openly: a card to open would hide the one thing there is to know.
+  if (changes.status === "no-repository") return <NoRepositoryNotice t={t} />;
   const returnFocus = (): HTMLElement | null =>
     disclosure.current?.querySelector("summary") ?? focusFallback?.() ?? null;
   return (
@@ -282,6 +285,30 @@ const UNPAIRED_CAUSES: ReadonlySet<UseCodingWorkbenchChangesResult["status"]> = 
   "unavailable",
 ]);
 
+function FailedRead({
+  status,
+  retry,
+  t,
+}: {
+  readonly status: "unavailable" | "error";
+  readonly retry: () => void;
+  readonly t: CodingWorkbenchTranslate;
+}): ReactNode {
+  const unavailable = status === "unavailable";
+  const text = t(
+    unavailable ? "codingWorkbench.changes.unavailable" : "codingWorkbench.changes.error",
+  );
+  return (
+    <RetryMessage
+      text={text}
+      className={styles.changesMessage}
+      role="alert"
+      tone={unavailable ? "info" : "danger"}
+      retry={{ label: t("codingWorkbench.changes.retry"), onRetry: retry }}
+    />
+  );
+}
+
 function ChangesContent({
   changes,
   pairing,
@@ -309,26 +336,28 @@ function ChangesContent({
   if (pairing === "unpaired" && UNPAIRED_CAUSES.has(changes.status)) {
     return <ChangesMessage role="status" text={t("codingWorkbench.changes.unpaired")} />;
   }
+  if (changes.status === "no-repository") return <NoRepositoryNotice t={t} />;
   if (changes.status === "binding-lost") {
     return <ChangesMessage role="alert" text={t("codingWorkbench.changes.bindingLost")} />;
   }
   if (changes.status === "unavailable" || changes.status === "error") {
-    const text = t(
-      changes.status === "unavailable"
-        ? "codingWorkbench.changes.unavailable"
-        : "codingWorkbench.changes.error",
-    );
-    return (
-      <RetryMessage
-        text={text}
-        className={styles.changesMessage}
-        role="alert"
-        tone={changes.status === "unavailable" ? "info" : "danger"}
-        retry={{ label: t("codingWorkbench.changes.retry"), onRetry: changes.retry }}
-      />
-    );
+    return <FailedRead status={changes.status} retry={changes.retry} t={t} />;
   }
   return <ReadyChanges changes={changes} t={t} returnFocus={returnFocus} inReview={inReview} />;
+}
+
+/** A folder without Git is a normal place to work, so this is a calm hint and offers no retry. */
+function NoRepositoryNotice({ t }: { readonly t: CodingWorkbenchTranslate }): ReactNode {
+  return (
+    <InlineMessage
+      tone="hint"
+      compact
+      announce
+      icon={<InfoIcon size={18} />}
+      title={t("codingWorkbench.changes.noRepositoryTitle")}
+      body={t("codingWorkbench.changes.noRepositoryBody")}
+    />
+  );
 }
 
 function ChangesMessage({

@@ -604,6 +604,26 @@ describe("CodingWorkbenchChanges", () => {
     expect(screen.queryByRole("button", { name: "Refresh changes" })).not.toBeInTheDocument();
   });
 
+  // A folder without Git is a normal place to work: the window says why there is no list, calmly and
+  // without a retry that cannot help.
+  it("says why there is no list of changed files in a folder without Git", async () => {
+    const changesClient = client({
+      getStatus: vi.fn(async () => ({
+        ...status([], false),
+        reason: "not-a-repository" as const,
+      })),
+    });
+    renderChanges(changesClient);
+
+    const notice = await screen.findByRole("region", { name: "No list of changed files" });
+    expect(notice).toHaveAttribute("data-tone", "hint");
+    expect(notice).toHaveTextContent("This folder is not a Git repository.");
+    expect(screen.queryByText("Changes")).not.toBeInTheDocument();
+    expect(screen.queryByText(/may need to be paired/u)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Refresh changes" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
   // #4673: an unpaired window cannot read its workspace binding, so a binding that went missing
   // while unpaired names the missing session rather than a lost binding.
   it("names the unpaired window when the binding is missing while unpaired", async () => {

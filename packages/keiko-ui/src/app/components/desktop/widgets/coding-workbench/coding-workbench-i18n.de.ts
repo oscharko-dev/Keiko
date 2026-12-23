@@ -991,6 +991,8 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.changes.loading": "Neueste begrenzte Änderungen werden geladen…",
   "codingWorkbench.changes.bindingLost":
     "Die Aufgaben-Workspace-Bindung des Laufs ist nicht mehr verfügbar. Es wird kein Diff angezeigt.",
+  "codingWorkbench.changes.noRepositoryTitle": "Keine Liste der geänderten Dateien",
+  "codingWorkbench.changes.noRepositoryBody": "Dieser Ordner ist kein Git-Repository.",
   "codingWorkbench.changes.unavailable":
     "Änderungen sind nicht verfügbar. Die App-Sitzung muss möglicherweise erneut gekoppelt werden; es wird kein veraltetes Diff angezeigt.",
   "codingWorkbench.changes.unpaired":
