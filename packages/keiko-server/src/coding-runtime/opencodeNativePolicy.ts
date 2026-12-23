@@ -465,6 +465,34 @@ export function openCodeNativeVerificationScope(command: string, windows = false
   return check === undefined ? command : [...directories, check].join(" && ");
 }
 
+/** The in-memory identity of a check line: the directory it started in and its scope. */
+export function openCodeNativeCheckDigest(
+  command: string,
+  workdir: string,
+  windows = false,
+): string {
+  return createHash("sha256")
+    .update(JSON.stringify([workdir, openCodeNativeVerificationScope(command, windows)]), "utf8")
+    .digest("hex");
+}
+
+/**
+ * The digests of every line that is nothing but a call of the package script `name` in the run's
+ * own directory. `bun test` is Bun's own runner, not the script.
+ */
+export function openCodeNativeScriptCallDigests(
+  name: string,
+  windows = false,
+): ReadonlySet<string> {
+  const runners = [...VETTED_PACKAGE_MANAGERS, ...(windows ? ["npm.cmd"] : [])];
+  const lines = runners.flatMap((runner) => [
+    `${runner} run ${name}`,
+    `${runner} run-script ${name}`,
+    ...(name === "test" && runner !== "bun" ? [`${runner} test`] : []),
+  ]);
+  return new Set(lines.map((line) => openCodeNativeCheckDigest(line, ".", windows)));
+}
+
 /** How many package scripts deep a passing line's credit follows `npm run` into `npm run`. */
 const SCRIPT_CREDIT_DEPTH = 4;
 

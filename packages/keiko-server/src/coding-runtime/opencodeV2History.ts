@@ -46,8 +46,8 @@ import {
   isOpenCodeToolExecutionFailure,
 } from "./opencodeNativeTools.js";
 import {
+  openCodeNativeCheckDigest,
   openCodeNativeVerificationKind,
-  openCodeNativeVerificationScope,
 } from "./opencodeNativePolicy.js";
 import {
   boundedToolText,
@@ -796,10 +796,11 @@ function shellExitEvidence(
   if (exitStatusCheck === undefined) return { exitCode };
   const ownWorkdir = shellOwnWorkdir(state);
   if (ownWorkdir && typeof input.workdir !== "string") return { exitCode };
-  const checkScopeDigest = digest([
-    ownWorkdir ? input.workdir : ".",
-    openCodeNativeVerificationScope(command, windows),
-  ]);
+  const checkScopeDigest = openCodeNativeCheckDigest(
+    command,
+    ownWorkdir ? String(input.workdir) : ".",
+    windows,
+  );
   return {
     exitCode,
     exitStatusCheck,

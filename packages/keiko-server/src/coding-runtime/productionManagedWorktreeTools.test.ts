@@ -99,7 +99,6 @@ import type {
 } from "./codingRuntimeControlPlane.js";
 import {
   createProductionManagedWorktreeToolFacade,
-  codingVerificationTargetDigest,
   deriveOptionalToolAvailability,
   recordProposalApprovalResolutionFailure,
   resolveChildModelForRun,
@@ -109,6 +108,11 @@ import {
   SCRIPT_TRUST_WAIT_CEILING_MS,
   type ProductionManagedWorktreeToolInput,
 } from "./productionManagedWorktreeTools.js";
+import { codingVerificationTargetDigest } from "./projectCheckTargets.js";
+import {
+  openCodeNativeCheckDigest,
+  openCodeNativeVerificationKind,
+} from "./opencodeNativePolicy.js";
 import { dependencyBootstrapFailureSummary } from "./codingToolIpc.js";
 import {
   codingToolApprovalBindingDigest,
@@ -127,7 +131,6 @@ import type {
   SecureWorkspaceTextReadPort,
 } from "./secureWorkspaceTextRead.js";
 import { humanDecisionToolResult } from "./codingToolFacade.js";
-import { openCodeNativeVerificationKind } from "./opencodeNativePolicy.js";
 import { createOpenCodeV2HistoryProjection } from "./opencodeV2History.js";
 import type { CodingToolNativeSettlementInput } from "./codingToolFacadePorts.js";
 import { CodingRuntimeRunEffortLedger } from "./codingRuntimeRunEffort.js";
@@ -5703,6 +5706,221 @@ describe("native verification publication through the production facade", () => 
     expect(new Set(ids).size).toBe(4);
     expect(executed.mock.calls).toEqual(ids.map((id) => [id]));
     expect(JSON.stringify(events)).not.toContain("a".repeat(64));
+  });
+
+  // The run's shell and Keiko's own check can run the same project script. Then the later result
+  // answers the earlier one, whoever ran it. Everything narrower, elsewhere or rewritten does not.
+  describe("one project script, run by Keiko's own check and by the run's shell", () => {
+    interface CheckedRun {
+      readonly ledger: CodingRuntimeRunEffortLedger;
+      readonly log: ServerLogEvent[];
+      readonly events: CodingWorkbenchRuntimeEvent[];
+      readonly root: string;
+      governed(status: "passed" | "failed"): Promise<void>;
+      shell(command: string, exitCode: number, workdir?: string): void;
+      edit(path?: string): void;
+      scripts(scripts: Readonly<Record<string, string>>): void;
+    }
+
+    const folders: string[] = [];
+    afterEach(() => {
+      for (const root of folders.splice(0)) rmSync(root, { recursive: true, force: true });
+    });
+
+    function checkedRun(): CheckedRun {
+      const root = realpathSync(mkdtempSync(join(tmpdir(), "keiko-shared-check-")));
+      folders.push(root);
+      const scripts = (table: Readonly<Record<string, string>>): void => {
+        writeFileSync(join(root, "package.json"), JSON.stringify({ scripts: table }));
+      };
+      scripts({ test: "node --test", lint: "eslint .", check: "npm test" });
+      const ledger = new CodingRuntimeRunEffortLedger();
+      ledger.begin("run-1");
+      const log: ServerLogEvent[] = [];
+      const events: CodingWorkbenchRuntimeEvent[] = [];
+      const seen = (event: CodingWorkbenchRuntimeEvent): void => {
+        const passed = event.verificationStatus === "passed";
+        ledger.verification(
+          "run-1",
+          passed,
+          event.verificationTargetDigest,
+          event.verificationEditRevision,
+          passed ? undefined : { check: "test", failedCount: 1 },
+        );
+      };
+      let status: "passed" | "failed" = "failed";
+      let calls = 0;
+      const facade = verificationFacade({
+        toolProfile: "native",
+        workspaceRoot: root,
+        verificationRevision: () => ledger.verificationRevision("run-1"),
+        verificationAdmitted: () => ledger.verificationAdmitted("run-1"),
+        records: [],
+        log,
+        events,
+        runToReport: () => {
+          const report = verificationReport("passed");
+          return Promise.resolve({
+            ...report,
+            overallStatus: status,
+            results: report.results.map((result) => ({ ...result, status })),
+            counts: {
+              ...report.counts,
+              passed: status === "passed" ? 1 : 0,
+              failed: status === "passed" ? 0 : 1,
+            },
+          });
+        },
+      });
+      const settlement = facade.nativeSettlement;
+      return {
+        ledger,
+        log,
+        events,
+        root,
+        scripts,
+        governed: async (next): Promise<void> => {
+          status = next;
+          calls += 1;
+          const id = `governed-${String(calls)}`;
+          await facade.execute({
+            capability: "runtime-capability",
+            body: JSON.stringify({
+              action: "verification",
+              verifierId: "test",
+              actionId: id,
+              idempotencyKey: id,
+            }),
+          });
+          const event = events.at(-1);
+          if (event === undefined) throw new Error("the governed check published nothing");
+          seen(event);
+        },
+        shell: (command, exitCode, workdir): void => {
+          calls += 1;
+          const call = { messageId: "message-1", callId: `shell-${String(calls)}` };
+          const admittedKind = openCodeNativeVerificationKind([command]) ?? "test";
+          settlement?.verificationAdmitted?.(call, admittedKind, [command]);
+          const before = events.length;
+          const kind = openCodeNativeVerificationKind([command]);
+          settlement?.settled({
+            ...call,
+            tool: "shell",
+            state: "succeeded",
+            exitCode,
+            ...(kind === undefined
+              ? {}
+              : {
+                  exitStatusCheck: kind,
+                  checkScopeDigest: openCodeNativeCheckDigest(command, workdir ?? "."),
+                }),
+            ...(workdir === undefined ? {} : { ownWorkdir: true }),
+          });
+          for (const event of events.slice(before)) seen(event);
+        },
+        edit: (path = "src/index.ts"): void => {
+          ledger.edit("run-1", [path]);
+        },
+      };
+    }
+
+    it.each(["npm test", "npm run test", "CI=1 npm test", "pnpm test", "yarn run test"])(
+      "answers Keiko's failed check with a passing %s after the edit",
+      async (command) => {
+        const run = checkedRun();
+        await run.governed("failed");
+        run.edit();
+        expect(run.ledger.needsVerification("run-1")).toBe(true);
+        run.shell(command, 0);
+        expect(run.ledger.needsVerification("run-1")).toBe(false);
+        expect(
+          run.log.filter((event) => event.op === "coding-runtime.verification").at(-1)?.extra,
+        ).toMatchObject({ state: "shared-target", verifierId: "test" });
+      },
+    );
+
+    it("answers a failed shell check with Keiko's own check after the edit", async () => {
+      const run = checkedRun();
+      run.shell("npm test", 1);
+      run.edit();
+      await run.governed("passed");
+      expect(run.ledger.needsVerification("run-1")).toBe(false);
+    });
+
+    it("takes a failing shell call for the same check too", async () => {
+      const run = checkedRun();
+      run.edit();
+      await run.governed("passed");
+      run.shell("npm test", 1);
+      expect(run.ledger.needsVerification("run-1")).toBe(true);
+      expect(run.ledger.failedCheck("run-1")).toEqual({ check: "test", failedCount: 1 });
+    });
+
+    it.each([
+      ["another command deciding the status", "npm test || true"],
+      ["a second command after it", "npm test; echo ok"],
+      ["a pipe", "npm test | tail -5"],
+      ["the background", "npm test &"],
+      ["a filter", "npm test -- src/one.test.ts"],
+      ["an option", "npm test --if-present"],
+      ["another workspace", "npm test --workspace packages/a"],
+      ["another package", "npm --prefix packages/a test"],
+      ["another folder of the line", "cd packages/a && npm test"],
+      ["an environment setting", "NODE_OPTIONS=--test-only npm test"],
+      ["the runner itself", "node --test"],
+      ["a script that chains it", "npm run check"],
+      ["another kind", "npm run lint"],
+      ["Bun's own runner", "bun test"],
+    ])("keeps Keiko's failed check open after a passing line with %s", async (_what, command) => {
+      const run = checkedRun();
+      await run.governed("failed");
+      run.edit();
+      run.shell(command, 0);
+      expect(run.ledger.needsVerification("run-1")).toBe(true);
+      expect(run.log.map((event) => event.extra)).not.toContainEqual(
+        expect.objectContaining({ state: "shared-target", verifierId: "test" }),
+      );
+    });
+
+    it("keeps Keiko's failed check open after a pass in a working directory of its own", async () => {
+      const run = checkedRun();
+      await run.governed("failed");
+      run.edit();
+      run.shell("npm test", 0, "packages/a");
+      expect(run.ledger.needsVerification("run-1")).toBe(true);
+    });
+
+    it.each(["governed", "shell"] as const)(
+      "keeps the failed %s check open when the scripts were rewritten before the other passed",
+      async (first) => {
+        const run = checkedRun();
+        if (first === "governed") await run.governed("failed");
+        else run.shell("npm test", 1);
+        run.scripts({ test: "true" });
+        run.edit("package.json");
+        if (first === "governed") run.shell("npm test", 0);
+        else await run.governed("passed");
+        expect(run.ledger.needsVerification("run-1")).toBe(true);
+      },
+    );
+
+    it("asks for a new check when an edit follows the shared pass", async () => {
+      const run = checkedRun();
+      await run.governed("failed");
+      run.edit();
+      run.shell("npm test", 0);
+      run.edit();
+      expect(run.ledger.needsVerification("run-1")).toBe(true);
+    });
+
+    it("shares nothing without a readable package.json", async () => {
+      const run = checkedRun();
+      writeFileSync(join(run.root, "package.json"), "{ not json");
+      await run.governed("failed");
+      run.edit();
+      run.shell("npm test", 0);
+      expect(run.ledger.needsVerification("run-1")).toBe(true);
+    });
   });
 
   // Keiko 1.3.1 qualification, T4: the lab repository documents `npm run check`; a pass of that line

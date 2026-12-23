@@ -25,7 +25,7 @@ import type {
   CodingRuntimeRunResult,
   CodingRuntimeStopResult,
 } from "./codingRuntimeManager.js";
-import { codingVerificationTargetDigest } from "./productionManagedWorktreeTools.js";
+import { codingVerificationTargetDigest } from "./projectCheckTargets.js";
 import type {
   CodingRuntimeTaskDispatchResult,
   CodingRuntimeTaskOutcome,

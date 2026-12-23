@@ -20647,6 +20647,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "credited",
           "credit-unavailable",
           "native-proof",
+          "shared-target",
         ],
       },
       stepCount: {

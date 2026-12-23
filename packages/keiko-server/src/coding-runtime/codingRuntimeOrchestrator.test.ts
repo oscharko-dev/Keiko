@@ -17,7 +17,7 @@ import { join } from "node:path";
 import { githubIssueReaderRepositoryId } from "../coding-context/githubIssueReaderAuthorization.js";
 import { sha256Hex } from "@oscharko-dev/keiko-security/hashing";
 import { renderInitialTurnContext } from "./productionCodingRuntimePorts.js";
-import { codingVerificationTargetDigest } from "./productionManagedWorktreeTools.js";
+import { codingVerificationTargetDigest } from "./projectCheckTargets.js";
 /* eslint-disable @typescript-eslint/explicit-function-return-type -- Local test fixture callbacks are contextually typed. */
 import { afterAll, afterEach, describe, expect, it, vi, type MockInstance } from "vitest";
 import {

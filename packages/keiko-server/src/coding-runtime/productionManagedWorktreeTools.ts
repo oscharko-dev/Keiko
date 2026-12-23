@@ -137,6 +137,11 @@ import {
   withoutToolchainNotice,
 } from "@oscharko-dev/keiko-tools/internal/exec";
 import { openCodeNativeCreditedKinds } from "./opencodeNativePolicy.js";
+import {
+  codingVerificationTargetDigest,
+  ProjectCheckTargets,
+  type NativeCheckTarget,
+} from "./projectCheckTargets.js";
 import type {
   RepositorySemanticSearchLease,
   RepositorySemanticSearchResolver,
@@ -393,6 +398,7 @@ const CODING_RUNTIME_VERIFICATION_OPERATION = defineActivityLogOperation({
         "credited",
         "credit-unavailable",
         "native-proof",
+        "shared-target",
       ],
     },
     stepCount: { type: "integer", dataClass: "count", required: false },
@@ -806,10 +812,14 @@ export function createProductionManagedWorktreeToolFacade(
   input: ProductionManagedWorktreeToolInput,
 ): CodingToolFacade {
   const readEdit = createReadEditPorts(input);
+  const checkTargets = new ProjectCheckTargets(
+    input.workspaceRoot,
+    input.windowsMappedShell === true,
+  );
   const facade = createRuntimeCodingToolFacade(
     input.authority,
     managedWorktreeAuthorityContext(input),
-    governedPorts(input, readEdit),
+    governedPorts(input, checkTargets, readEdit),
     {
       toolProfile: input.toolProfile,
       windowsMappedShell: input.windowsMappedShell,
@@ -832,7 +842,7 @@ export function createProductionManagedWorktreeToolFacade(
       ...(input.observeEditOutcome === undefined
         ? {}
         : { observeEditOutcome: input.observeEditOutcome }),
-      nativeVerification: nativeVerificationHooks(input),
+      nativeVerification: nativeVerificationHooks(input, checkTargets),
     },
   );
   const acceptedInitialization = acceptedInitializationFacet(input, readEdit);
@@ -936,6 +946,7 @@ function createReadEditPorts(input: ProductionManagedWorktreeToolInput): CodingT
 
 function governedPorts(
   input: ProductionManagedWorktreeToolInput,
+  checkTargets: ProjectCheckTargets,
   readEdit: CodingToolReadEditPorts,
 ): CodingToolGovernedPorts {
   const catalog = input.skillCatalog ?? createServerApprovedSkillCatalog();
@@ -947,7 +958,7 @@ function governedPorts(
     ...auxiliaryPorts(input, catalog),
     repositorySearch: buildRepositorySearchPort(input),
     commandRunner: admittingRunManifest(buildCommandRunner(input), input),
-    verificationRunner: buildVerificationRunner(input),
+    verificationRunner: buildVerificationRunner(input, checkTargets),
     gitAuthority: buildRuntimeGitPort(input),
     deliveryAuthority: buildVerifiedCommitPort(input),
     connectorAuthority: buildSidecarCapabilityPort<"connector">(
@@ -1864,6 +1875,7 @@ const VERIFICATION_OUTCOME_REASON_CODES: Readonly<
 // model cannot tell "do not retry, report this" from "try again" out of a bare status.
 function buildVerificationRunner(
   input: ProductionManagedWorktreeToolInput,
+  checkTargets: ProjectCheckTargets,
 ): CodingToolGovernedPorts["verificationRunner"] {
   const sequence = { value: 0 };
   // One verification of the run at a time (#3907 AC3, lab lane T6): every candidate ticket voids
@@ -1873,7 +1885,7 @@ function buildVerificationRunner(
   let previous: Promise<unknown> = Promise.resolve();
   const execute: VerificationRunnerExecute = (request, signal, guard) => {
     const next = Promise.allSettled([previous]).then(() =>
-      runVerificationCall(input, sequence, request, signal, guard),
+      runVerificationCall(input, { sequence, checkTargets }, request, signal, guard),
     );
     previous = next;
     return next;
@@ -1883,13 +1895,9 @@ function buildVerificationRunner(
 
 type VerificationRunnerExecute = CodingToolGovernedPorts["verificationRunner"]["execute"];
 
-function verificationRequestDigest(request: Parameters<VerificationRunnerExecute>[0]): string {
-  return codingVerificationTargetDigest(request.verifierId, request.targetPath, request.packageDir);
-}
-
 async function runVerificationCall(
   input: ProductionManagedWorktreeToolInput,
-  sequence: { value: number },
+  run: { readonly sequence: { value: number }; readonly checkTargets: ProjectCheckTargets },
   request: Parameters<VerificationRunnerExecute>[0],
   signal: Parameters<VerificationRunnerExecute>[1],
   guard: Parameters<VerificationRunnerExecute>[2],
@@ -1903,6 +1911,7 @@ async function runVerificationCall(
   const enteredAtMs = Date.now();
   const editRevision = input.verificationRevision?.();
   const executed = input.verificationAdmitted?.();
+  const target = run.checkTargets.governed(request);
   let attempt = await runVerificationAttempt(input, request, kind, guard, signal, bound);
   if (attempt.outcome === "threw" && attempt.error instanceof WorkspaceTrustRequiredError) {
     if (await settleWorkspaceScriptTrust(input, signal, enteredAtMs, attempt.error.trustScope)) {
@@ -1911,23 +1920,20 @@ async function runVerificationCall(
   }
   if (attempt.outcome === "refused") return attempt.result;
   if (attempt.outcome === "threw") {
-    recordVerificationBlocker(input, request, attempt.error);
+    recordVerificationBlocker(input, target, attempt.error);
     return verificationRefused(input, attempt.error);
   }
   const completionRefusal = verificationLivenessRefusal(input, guard, signal);
   if (completionRefusal !== undefined) {
     return verificationPortRefusal(input, "verification-authority-revoked", completionRefusal);
   }
-  observeVerificationExecution(input, request, attempt.report, executed);
-  sequence.value += 1;
+  observeVerificationExecution(input, target, attempt.report, executed);
+  run.sequence.value += 1;
   publishVerification(
     input,
-    sequence.value,
+    run.sequence.value,
     attempt.report,
-    {
-      ...request,
-      verifierId: kind,
-    },
+    { verifierId: kind, target },
     editRevision,
   );
   return verificationOutcome(input, attempt, guard, signal);
@@ -2014,17 +2020,14 @@ function verificationRunnerEntry(
   }
   input.verificationBlocked?.(
     "verification-verifier-unsupported",
-    verificationRequestDigest(request),
+    codingVerificationTargetDigest(request.verifierId, request.targetPath, request.packageDir),
   );
   return verificationPortRefusal(input, "verification-verifier-unsupported");
 }
 
 function recordVerificationBlocker(
   input: ProductionManagedWorktreeToolInput,
-  request: Extract<
-    import("./codingToolIpc.js").CodingToolActionRequest,
-    { readonly action: "verification" }
-  >,
+  target: string,
   error: unknown,
 ): void {
   if (!(error instanceof VerificationRunnerError)) return;
@@ -2035,20 +2038,16 @@ function recordVerificationBlocker(
     case "WORKSPACE_TRUST_REQUIRED":
     case "NO_RUNNABLE_STEPS":
     case "VERIFICATION_RUNNER_UNAVAILABLE":
-      input.verificationBlocked?.(error.code, verificationRequestDigest(request));
+      input.verificationBlocked?.(error.code, target);
   }
 }
 
 function observeVerificationExecution(
   input: ProductionManagedWorktreeToolInput,
-  request: Extract<
-    import("./codingToolIpc.js").CodingToolActionRequest,
-    { readonly action: "verification" }
-  >,
+  target: string,
   report: VerificationReport,
   executed: CodingVerificationExecutedObserver | undefined,
 ): void {
-  const target = verificationRequestDigest(request);
   if (verificationRanAStep(report)) {
     executed?.(target);
   } else {
@@ -2980,10 +2979,7 @@ function publishVerification(
   input: ProductionManagedWorktreeToolInput,
   sequence: number,
   report: VerificationReport,
-  request: Extract<
-    import("./codingToolIpc.js").CodingToolActionRequest,
-    { readonly action: "verification" }
-  > & { readonly verifierId: VerificationKind },
+  check: { readonly verifierId: VerificationKind; readonly target: string },
   editRevision: number | undefined,
 ): void {
   const failure = modelVerificationFailure(report);
@@ -2997,7 +2993,7 @@ function publishVerification(
     ...(editRevision === undefined ? {} : { verificationEditRevision: editRevision }),
     verificationStatus: verificationStatus(report.overallStatus),
     verificationSummary: {
-      verifierId: request.verifierId,
+      verifierId: check.verifierId,
       status: verificationStatus(report.overallStatus),
       passedCount: report.counts.passed,
       failedCount: failedCount(report),
@@ -3011,7 +3007,7 @@ function publishVerification(
     skippedCount: report.counts.skipped,
     failureLocationCount: failure?.locations.length ?? 0,
     failureLocationsTruncated: failure?.truncated ?? false,
-    verificationTargetDigest: verificationRequestDigest(request),
+    verificationTargetDigest: check.target,
   };
   if (!validateCodingWorkbenchRuntimeEvent(event).ok) {
     throw new Error("runtime-verification-event-invalid");
@@ -3027,6 +3023,7 @@ function publishVerification(
  */
 function nativeVerificationHooks(
   input: ProductionManagedWorktreeToolInput,
+  checkTargets: ProjectCheckTargets,
 ): CodingToolNativeVerificationHooks {
   let sequence = 0;
   return {
@@ -3035,7 +3032,7 @@ function nativeVerificationHooks(
     blocked: input.verificationBlocked,
     publish: (result): void => {
       sequence += 1;
-      publishNativeVerification(input, sequence, result);
+      publishNativeVerification(input, sequence, result, checkTargets.native(result));
     },
     credited: (resources, readScripts): readonly VerificationKind[] =>
       openCodeNativeCreditedKinds(
@@ -3252,20 +3249,27 @@ function recordVerificationCredited(
   );
 }
 
+/** The shell ran the same project script Keiko's own check runs, so either result answers both. */
+function recordSharedVerificationTarget(
+  input: ProductionManagedWorktreeToolInput,
+  verifierId: VerificationKind,
+): void {
+  (input.activityLog ?? processServerLogSink()).write(
+    activityLogEvent(
+      CODING_RUNTIME_VERIFICATION_OPERATION,
+      { correlationId: toolRunCorrelationId(input) ?? UNKNOWN_CORRELATION_ID },
+      { state: "shared-target", verifierId },
+    ),
+  );
+}
+
 function publishNativeVerification(
   input: ProductionManagedWorktreeToolInput,
   sequence: number,
   result: CodingToolNativeVerificationResult,
+  target: NativeCheckTarget,
 ): void {
-  // Native checks stay separate from managed checks. History binds the working directory and
-  // command scope, including the precise target of every selected or coverage check.
-  const targetDigest =
-    result.checkScopeDigest === undefined
-      ? codingVerificationTargetDigest(result.kind)
-      : createHash("sha256")
-          .update(JSON.stringify(["native-shell", result.kind, result.checkScopeDigest]))
-          .digest("hex");
-  result.executed?.(targetDigest);
+  result.executed?.(target.digest);
   const status = result.passed ? "passed" : "failed";
   const passedCount = result.passed ? 1 : 0;
   const failedCount = result.passed ? 0 : 1;
@@ -3291,7 +3295,7 @@ function publishNativeVerification(
     skippedCount: 0,
     failureLocationCount: 0,
     failureLocationsTruncated: false,
-    verificationTargetDigest: targetDigest,
+    verificationTargetDigest: target.digest,
   };
   if (!validateCodingWorkbenchRuntimeEvent(event).ok) {
     throw new Error("runtime-native-verification-event-invalid");
@@ -3299,20 +3303,7 @@ function publishNativeVerification(
   input.onRuntimeEvent(event);
   if (result.creditedBy !== undefined)
     recordVerificationCredited(input, result.kind, result.creditedBy);
-}
-
-export function codingVerificationTargetDigest(
-  verifierId: string,
-  targetPath?: string,
-  packageDir?: string,
-): string {
-  // Keep the existing identity for unscoped checks. Encode every component of a package selection
-  // together so a different package's result cannot discharge this target's verification debt.
-  const identity =
-    packageDir === undefined
-      ? `${verifierId}\0${targetPath ?? ""}`
-      : JSON.stringify([verifierId, packageDir, targetPath ?? ""]);
-  return createHash("sha256").update(identity, "utf8").digest("hex");
+  if (target.sameAsGoverned) recordSharedVerificationTarget(input, result.kind);
 }
 
 function verificationStatus(

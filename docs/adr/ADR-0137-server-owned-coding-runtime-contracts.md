@@ -447,7 +447,10 @@ generic "verification is not complete" request at the end of a run. Three facts 
   or runner can replace an earlier failure with or without a single `CI=1` or `CI=true` prefix,
   including through `env`. The npm test shorthands name one script. A different package, selector,
   coverage option, environment setting or compound line keeps its own target. Unknown scope
-  requires the exact command. Only a current result replaces a measured failure. Keiko keeps
+  requires the exact command. Keiko's own check and the shell share one target only when the
+  shell line is the plain call of the project script that Keiko's check of that kind runs, in the
+  run's own directory, and the package's scripts are the ones the other side ran. Such a result
+  is logged as `coding-runtime.verification` with `state: "shared-target"`. Only a current result replaces a measured failure. Keiko keeps
   that identity as a private digest through settlement, including for checks credited to the
   same command. A later edit invalidates earlier evidence, including a check still executing at the time. At settlement
   Keiko reports at most one current measured summary per verifier. A pass for a different target
