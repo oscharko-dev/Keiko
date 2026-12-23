@@ -553,6 +553,18 @@ async function prove(pr, mac = machine(), extra = ["--key", key.path], checkout 
 const proofRefs = () => git(work, "ls-remote", "origin", "refs/mac-proofs/*");
 
 posix("a run in the VM", () => {
+  it.each(["out", "vm", "vmtool"])(
+    "starts nothing when --%s points outside the working, home and temporary folders",
+    async (flag) => {
+      const pr = pullRequest();
+      const mac = machine();
+      const { code, text } = await prove(pr, mac, ["--no-sign", `--${flag}`, "/proc/keiko-proof"]);
+      expect(code).toBe(2);
+      expect(text).toContain(`NOT CHECKED: --${flag} must lie in`);
+      expect(proofRefs()).toBe("");
+    },
+  );
+
   it("publishes a green check that the verifier then accepts, and removes the VM", async () => {
     const pr = pullRequest();
     const log = join(root, "ssh.args");
