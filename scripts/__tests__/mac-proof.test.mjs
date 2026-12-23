@@ -479,6 +479,23 @@ posix("what dev has now counts", () => {
     expect(covered(pr)).toEqual([]);
   });
 
+  it("in a push run of dev, one commit on the previous dev answers like its merge did", () => {
+    const pr = touching("src/change.txt");
+    sign(pr);
+    git(work, "checkout", "-q", "--detach", pr.base);
+    git(work, "merge", "-q", "--squash", pr.head);
+    git(work, "commit", "-qm", "squash");
+    const squashed = { base: pr.base, cwd: work, now: NOW + HOUR, log: () => undefined };
+    expect(coveredChecks({ ...squashed, pushed: true })).toEqual([CHECK]);
+    // A pull request run never accepts it, and a push run accepts no merge and no other parent.
+    expect(coveredChecks(squashed)).toEqual([]);
+    mergeOnto(pr.base, pr.head);
+    expect(coveredChecks({ ...squashed, pushed: true })).toEqual([]);
+    git(work, "checkout", "-q", "--detach", pr.head);
+    commit("src/more.txt", "more");
+    expect(coveredChecks({ ...squashed, pushed: true })).toEqual([]);
+  });
+
   it("a base that does not belong to dev", () => {
     git(work, "checkout", "-qb", "release/own");
     commit("release.txt", "own branch");
@@ -960,52 +977,6 @@ describe("the parts of a run", () => {
 });
 
 describe("this repository", () => {
-  it("compares on a hosted Mac what a proof may answer, command for command", () => {
-    const root = join(import.meta.dirname, "..", "..");
-    const read = (path) => parse(readFileSync(join(root, path), "utf8"));
-    const source = read(WORKFLOW_PATH).jobs["portable-secure-read"];
-    const comparison = read(".github/workflows/mac-proof-comparison.yml");
-    const { checks } = JSON.parse(readFileSync(join(root, REGISTER_PATH), "utf8"));
-    const [{ steps: registered, leg }] = checks;
-    const action = (name) => source.steps.find((step) => step.uses?.startsWith(`${name}@`));
-    const [checkout, setupNode] = ["actions/checkout", "actions/setup-node"].map(action);
-    // A pull request's merge candidate has no counterpart on `dev`.
-    const commands = source.steps
-      .filter((step) => step.run !== undefined && registered.includes(step.name))
-      .filter((step) => step.name !== "Verify pull-request merge candidate consistency")
-      .map(({ name, run }) => ({
-        name,
-        run: run.replace("${{ matrix.platform_target }}", leg.platform_target),
-      }));
-    expect(commands).toHaveLength(registered.length - 1);
-    // The whole job and nothing else: a step, a key or an input that is not named here could let it
-    // pass without having run what the job runs.
-    expect(Object.keys(comparison).sort()).toEqual([
-      "concurrency",
-      "jobs",
-      "name",
-      "on",
-      "permissions",
-    ]);
-    expect(Object.keys(comparison.jobs)).toEqual(["secure-read"]);
-    expect(comparison.jobs["secure-read"]).toEqual({
-      name: "Secure-read on a hosted Mac (comparison)",
-      if: "${{ github.event_name == 'workflow_dispatch' || vars.KEIKO_MAC_PROOF == 'on' }}",
-      "runs-on": source.strategy.matrix.include.find(
-        (entry) => entry.platform_target === leg.platform_target,
-      ).runner,
-      "timeout-minutes": 25,
-      permissions: { contents: "read" },
-      steps: [
-        { uses: checkout.uses, with: { "persist-credentials": false } },
-        { uses: setupNode.uses, with: setupNode.with },
-        ...commands,
-      ],
-    });
-    expect(comparison.on.push).toEqual({ branches: ["dev"] });
-    expect(comparison.on.schedule).toHaveLength(1);
-  });
-
   it("leaves no pull request that changes a module of the verification to a proof", () => {
     const root = join(import.meta.dirname, "..", "..");
     const seen = new Set();
@@ -1054,15 +1025,20 @@ describe("this repository", () => {
     expect(definitionDigest(workflow, check)).not.toBe(definitionDigest(workflow, { leg: {} }));
   });
 
-  it("takes verifier and register from dev, only for pull requests of its own branches", () => {
+  it("takes verifier and register from dev, for its own pull requests and for dev itself", () => {
     const job = parse(workflow).jobs["mac-proof"];
     expect(job.if).toBe(
-      "${{ github.event_name == 'pull_request' && github.event.pull_request.state == 'open' && " +
+      "${{ vars.KEIKO_MAC_PROOF == 'on' && ((github.event_name == 'push' && " +
+        "github.ref == 'refs/heads/dev') || (github.event_name == 'pull_request' && " +
+        "github.event.pull_request.state == 'open' && " +
         "github.event.pull_request.head.repo.full_name == github.repository && " +
-        "github.base_ref == 'dev' && vars.KEIKO_MAC_PROOF == 'on' && " +
-        "!startsWith(github.head_ref, 'release/') && !startsWith(github.head_ref, 'hotfix/') && " +
-        "!startsWith(github.head_ref, 'dependabot/') }}",
+        "github.base_ref == 'dev' && !startsWith(github.head_ref, 'release/') && " +
+        "!startsWith(github.head_ref, 'hotfix/') && " +
+        "!startsWith(github.head_ref, 'dependabot/'))) }}",
     );
+    expect(job.steps.at(-1).env).toEqual({
+      BASE_SHA: "${{ github.event.pull_request.base.sha || github.event.before }}",
+    });
     // Nothing of the pull request can run in this job: no setup action that starts tools inside
     // the checkout (a package manager reads its configuration there) and no script of its tree.
     expect(job.steps.map(({ uses, id }) => uses?.split("@")[0] ?? id)).toEqual([

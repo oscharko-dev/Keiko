@@ -6,9 +6,10 @@
 //
 // A workflow runs the copy of this file that dev has now, never the pull request's, and the register
 // (who may sign, which checks, which steps) is read from dev as well. The checkout must be the merge
-// commit of the pull request, with the base commit as its first parent, and the base must belong to
-// dev. The workflow, as the merge commit carries it, must be the one dev has, so a proof never answers
-// for a change that touches it. Node built-ins only, so that one file is enough.
+// commit of the pull request, with the base commit as its first parent, or, in a push run of dev, the
+// one commit that was pushed onto it. The base must belong to dev. The workflow, as the checkout
+// carries it, must be the one dev has, so a proof never answers for a change that touches it. Node
+// built-ins only, so that one file is enough.
 
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -192,10 +193,15 @@ export function releasesVersion(base, tree, cwd) {
   return versionAt(base, cwd) !== versionAt(tree, cwd);
 }
 
-/** Why this checkout is not a pull request on `base`, or undefined when it is. */
-function checkoutRefusal(base, cwd) {
+/**
+ * Why this checkout is not a change on `base`, or undefined when it is. A pull request run checks out
+ * the merge of the change onto its base; a push run of dev checks out the squash commit on it.
+ */
+function checkoutRefusal(base, cwd, pushed) {
   const [, ...parents] = git(["rev-list", "--parents", "-n", "1", "HEAD"], cwd).trim().split(" ");
-  if (parents.length !== 2 || parents[0] !== base) return "HEAD is not a merge onto that base";
+  if (parents.length !== (pushed ? 1 : 2) || parents[0] !== base) {
+    return pushed ? "HEAD is not one commit on that base" : "HEAD is not a merge onto that base";
+  }
   // NUL-separated, so no name is quoted; a submodule cannot hide itself through its own settings.
   const diff = ["diff", "--name-only", "--no-renames", "--ignore-submodules=none", "-z"];
   const changed = git([...diff, base, "HEAD"], cwd).split("\0");
@@ -226,11 +232,11 @@ function answer(check, { register, workflow, tree, now, cwd }) {
 const printable = (text) => text.replaceAll(/[^\x20-\x7e]|#|::/gu, "?");
 
 /** The IDs of the checks a proof covers for the checkout in `cwd`, with a line for each refusal. */
-export function coveredChecks({ base, cwd, now = Date.now(), log: write = console.log }) {
+export function coveredChecks({ base, cwd, pushed, now = Date.now(), log: write = console.log }) {
   const log = (text) => write(printable(text));
   try {
     const dev = fromDev(base, cwd);
-    const refused = dev.refusal ?? checkoutRefusal(base, cwd);
+    const refused = dev.refusal ?? checkoutRefusal(base, cwd, pushed === true);
     if (refused !== undefined) {
       log(`No proof is accepted: ${refused}.`);
       return [];
@@ -253,7 +259,8 @@ export function coveredChecks({ base, cwd, now = Date.now(), log: write = consol
 export function main(argv, cwd, environment = process.env) {
   const base = argv[argv.indexOf("--base") + 1];
   const known = argv.includes("--base") && /^[0-9a-f]{40}$/u.test(base ?? "");
-  const covered = known ? coveredChecks({ base, cwd }) : [];
+  const pushed = environment.GITHUB_EVENT_NAME === "push";
+  const covered = known ? coveredChecks({ base, cwd, pushed }) : [];
   if (!known) console.log("No proof is accepted: --base <commit> is missing.");
   const line = `covered=${JSON.stringify(covered)}\n`;
   if (!environment.GITHUB_OUTPUT) process.stdout.write(line);
