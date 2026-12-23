@@ -84,6 +84,8 @@ interface Run {
   readonly other: string;
   readonly stubs: Stubs;
   turn(call: Call): Promise<string>;
+  /** The files the runtime lists as changed by the last turn. */
+  listed(): Promise<readonly string[]>;
 }
 
 const ORIGINAL_A = "one\ntwo\n";
@@ -382,7 +384,9 @@ async function withRun(options: Options, body: (run: Run) => Promise<void>): Pro
       await expect.poll(() => stubs.results.length, { timeout: 60_000 }).toBeGreaterThan(before);
       return stubs.results.at(-1) ?? "";
     };
-    await body({ workspace, other, stubs, turn });
+    const listed = async (): Promise<readonly string[]> =>
+      (await client.sessionDiff(sessionId)).map((entry) => entry.file);
+    await body({ workspace, other, stubs, turn, listed });
   } finally {
     await stopChild(launched.child);
     await stubs.close();
@@ -472,11 +476,19 @@ describe("pinned native OpenCode changes project files as Keiko's policy decides
       const expected = FORMS[form];
       if (expected === undefined) throw new Error("fixture-form-missing");
       await withRun({ kind, mode }, async (run) => {
-        for (const call of expected.calls) await run.turn(call);
+        const listed = new Set<string>();
+        for (const call of expected.calls) {
+          await run.turn(call);
+          for (const file of await run.listed()) listed.add(file);
+        }
         const after = Object.fromEntries(
           Object.keys(expected.after).map((name) => [name, read(run.workspace, name)]),
         );
         expect(after).toEqual(expected.after);
+        // The list of changed files comes from the runtime's Git snapshots, as in standalone
+        // OpenCode: a plain folder has none.
+        const changed = kind === "git" ? Object.keys(expected.after) : [];
+        expect([...listed].sort()).toEqual(changed.sort());
         // Every call was decided by Keiko before it ran, and none was refused.
         expect(run.stubs.decisions.length).toBeGreaterThanOrEqual(expected.calls.length);
         expect(run.stubs.decisions.filter((decision) => decision.effect === "deny")).toEqual([]);
