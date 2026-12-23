@@ -84,12 +84,21 @@ export function writeFixtureTool(
   writeFileSync(join(folder, `${name}.cmd`), `@"${process.execPath}" "%~dp0${name}.mjs" %*\r\n`);
 }
 
-/** What the runtime needs from the host beyond its profile; the supervisor pins SystemRoot itself. */
+/**
+ * What the runtime needs from the host beyond its profile; the supervisor pins SystemRoot itself.
+ * PATHEXT and ComSpec are pinned as the product pins them for a Windows run: without PATHEXT,
+ * PowerShell finds no program by its name.
+ */
 export function fixtureHostEnvironment(git: string): Record<string, string> {
   if (process.platform !== "win32") return { PATH: `${dirname(git)}:/usr/bin:/bin` };
   const systemRoot = process.env.SystemRoot;
   if (systemRoot === undefined) throw new Error("fixture-system-root-missing");
-  return { PATH: dirname(git), SystemRoot: systemRoot };
+  return {
+    PATH: dirname(git),
+    SystemRoot: systemRoot,
+    ComSpec: join(systemRoot, "System32", "cmd.exe"),
+    PATHEXT: ".COM;.EXE;.BAT;.CMD",
+  };
 }
 
 /** Git with no user or system configuration, whatever the host has set. */
