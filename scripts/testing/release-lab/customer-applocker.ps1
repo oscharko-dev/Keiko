@@ -504,7 +504,7 @@ function Install-LabPrerequisites([string]$Sid) {
         BuildCommit = $env:KEIKO_CUSTOMER_BUILD_COMMIT
         ContainerClient = (Join-Path $nodeRoot 'container-client')
         WithoutToolHomes = [bool]($WithoutToolHomes -or $LargeProject -or $ordinary); JavaHome = $javaHome; MavenBin = (Join-Path $mavenRoot 'bin')
-        PlainDrive = $(if ($CustomerProfile -eq 'windows-application-control' -and !$Cleanup -and !$HostFacts -and !$ColdStart -and !$LargeProject) { Add-PlainDrive } else { '' })
+        PlainDrive = $(if ($CustomerProfile -eq 'windows-application-control' -and !$Cleanup -and !$HostFacts -and !$ColdStart -and !$LargeProject -and !$WorkbenchDay) { Add-PlainDrive } else { '' })
         Shell = $labShell; Answer = $Replaced; Breaks = $Breaks; ColdStart = $ColdStart; LargeProject = $LargeProject; Repeats = $Repeats; FolderPauseMs = $FolderPauseMs
         ScriptRules = [bool]$ScriptRules; CustomerProfile = $CustomerProfile; Cleanup = $Cleanup; Version = $Version; Repetitions = $Repetitions
     } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $labRoot 'config.json')

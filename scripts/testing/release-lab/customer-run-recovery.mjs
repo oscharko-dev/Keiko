@@ -192,7 +192,8 @@ export function recoveryDefect(way, facts) {
   );
 }
 
-const RUN_PATH = /^\/api\/coding-workbench\/runtime\/runs(?:\/[^/]+\/follow-up)?$/u;
+/** Where the window sends a message: a new run, or the next message of one. */
+export const RUN_PATH = /^\/api\/coding-workbench\/runtime\/runs(?:\/[^/]+\/follow-up)?$/u;
 const SEND = /^(?:Start coding run|Send follow-up)$/u;
 const shortly = (error) => withoutPaths(error.message.split("\n")[0]).slice(0, 200);
 
@@ -321,6 +322,11 @@ class Bench {
     this.processes = new RunProcesses(pid, this.table);
   }
 
+  /** Ends a wait for the current run, so that none outlives its way and meets the next one. */
+  cancel() {
+    this.processes = undefined;
+  }
+
   /** Whether the current run asked its model and waits; `false` once another run began. */
   async modelWaits() {
     const { twin } = this.context;
@@ -395,7 +401,9 @@ class Bench {
       return answer;
     }
     await sleep(SHOWN_MS);
-    return { ...answer, ended: await breaks, confirmed: await confirm(window) };
+    // A break that did not happen leaves the way unmeasured; it is no finding.
+    const ended = await breaks.catch(() => undefined);
+    return { ...answer, ended, confirmed: await confirm(window) };
   }
 }
 
@@ -478,7 +486,7 @@ const changesOf = (root) =>
 async function runBrokenWay(bench, session, way) {
   const { context } = bench;
   const { twin } = context;
-  const repository = createProject(context, `break-${way.name}`, addCodingProject);
+  const repository = createProject(context, "broken-run", addCodingProject);
   const from = twin.requests.length;
   const beforeLastAnswer = () => way.ends && twin.delayAcceptedStreamingBy(ANSWER_MS);
   if (way.holds) twin.delayAcceptedStreamingBy(HOLD_MS);
@@ -507,6 +515,7 @@ async function runBrokenWay(bench, session, way) {
     },
   }).finally(async () => {
     twin.delayAcceptedStreamingBy(0);
+    bench.cancel();
     // Also after a way that broke, so that no later one meets a held file.
     await (await holding?.catch(() => undefined))?.release();
   });
@@ -554,13 +563,30 @@ async function measureWay(bench, way) {
     facts = { reason: shortly(error) };
     defect = "not-measured";
   } finally {
-    bench.context.stop();
+    bench.cancel();
+    stopQuietly(bench.context);
   }
   const seconds = Math.round((Date.now() - from) / 1_000);
   process.stdout.write(`${JSON.stringify({ way: way.name, defect, seconds, ...facts })}\n`);
-  const recorded = recordedFacts(activityLogLines(bench.context.stateDir), facts.runId);
-  for (const line of recorded.slice(-40)) process.stdout.write(`  ${line}\n`);
+  for (const line of recordedLines(bench.context, facts)) process.stdout.write(`  ${line}\n`);
   return defect;
+}
+
+/** One way that cannot be cleaned up must not cost the results of the others. */
+function stopQuietly(context) {
+  try {
+    context.stop();
+  } catch (error) {
+    process.stdout.write(`Keiko did not stop after this way: ${shortly(error)}\n`);
+  }
+}
+
+function recordedLines({ stateDir }, { runId }) {
+  try {
+    return recordedFacts(activityLogLines(stateDir), runId).slice(-40);
+  } catch (error) {
+    return [`the Activity Log was not readable: ${shortly(error)}`];
+  }
 }
 
 /** `another(name)` sets up the same installed package once more, with a state and project of its own. */
@@ -580,8 +606,9 @@ export async function qualifyRunRecovery(context) {
   const defects = [];
   try {
     await until(() => table.length > 0, BUTTON_MS, "the process table stayed unreadable");
-    for (const way of BREAKS[group]) {
-      bench = new Bench(await context.another(way.name), table);
+    for (const [index, way] of BREAKS[group].entries()) {
+      // A short folder, because Windows limits the length of a path.
+      bench = new Bench(await context.another(`w${String(index)}`), table);
       const defect = await measureWay(bench, way);
       if (defect !== undefined) defects.push({ way: way.name, defect });
       // The model's late answer to a broken run must not meet the next one.

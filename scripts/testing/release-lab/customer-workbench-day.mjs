@@ -24,7 +24,8 @@ import { runTests, toolCall, withoutPaths } from "./customer-coding-task.mjs";
 import { installFrom } from "./customer-package.mjs";
 import { reportTimeline, setupProduct } from "./customer-product.mjs";
 import { runWay } from "./customer-replaced-programs.mjs";
-import { openFromHistory, startNewTask } from "./customer-window.mjs";
+import { RUN_PATH } from "./customer-run-recovery.mjs";
+import { comeBack, openFromHistory, startNewTask } from "./customer-window.mjs";
 import { FULL_ACCESS, pairCustomerProduct, prepareWorkbench } from "./customer-workbench.mjs";
 
 const TASK_MS = 480_000;
@@ -226,7 +227,7 @@ async function offered(window) {
         .map((button) => (button.getAttribute("aria-label") || button.textContent || "").trim()),
     )
     .catch(() => []);
-  return [...new Set(names.filter(Boolean))].slice(0, 60);
+  return [...new Set(names.filter(Boolean).map(withoutPaths))].slice(0, 60);
 }
 
 const SUPPORT = /support report|problem report|fehlerbericht|create report|copy report/iu;
@@ -236,18 +237,15 @@ const SUPPORT = /support report|problem report|fehlerbericht|create report|copy 
  * is the request the window made and what the server said to it.
  */
 async function sendInWindow(page, window, text) {
-  const composer = window.locator("textarea").first();
+  const composer = window.locator("textarea").last();
   await composer.fill(text, { timeout: SEND_MS });
   const sent = page.waitForResponse(
     (response) =>
-      response.request().method() === "POST" &&
-      /\/api\/coding-workbench\/runtime\/runs(\/[^/]+\/(messages|turns|continue))?$/u.test(
-        new URL(response.url()).pathname,
-      ),
+      response.request().method() === "POST" && RUN_PATH.test(new URL(response.url()).pathname),
     { timeout: SEND_MS },
   );
   sent.catch(() => undefined);
-  const names = [/^Start coding run$/u, /^Send( message)?$/u, /^Continue/u, /^Send follow-up/u];
+  const names = [/^Start coding run$/u, /^Send( message)?$/u, /^Send follow-up/u, /^Continue/u];
   let clicked;
   for (const name of names) {
     const button = window.getByRole("button", { name }).first();
@@ -304,7 +302,8 @@ async function follow(page, window, runId, workbench) {
       headers: OWN_CONNECTION,
       maxRetries: 2,
     });
-    snapshot = ((await response.json().catch(() => ({}))) ?? {}).snapshot ?? {};
+    const body = (await response.json().catch(() => undefined)) ?? {};
+    snapshot = body.snapshot ?? body;
     if (TERMINAL_STATES.includes(snapshot.state)) break;
     await workbench
       .answerGates(page, runId, snapshot, { approve: "all", decided })
@@ -342,7 +341,7 @@ async function step(day, name, work) {
   try {
     Object.assign(record, await work());
   } catch (error) {
-    record.broke = `${error.name}: ${error.message}`.slice(0, 300);
+    record.broke = withoutPaths(`${error.name}: ${error.message}`).slice(0, 300);
   }
   record.seconds = Math.round((Date.now() - began) / 1_000);
   if (day.window !== undefined) {
@@ -452,6 +451,8 @@ async function secondWindow(day) {
   const open = page.getByRole("button", { name: "Open another Workbench" }).last();
   await open.click({ timeout: SEND_MS });
   await sleep(SETTLE_MS * 2);
+  // From here on two windows answer to the same name; the day goes on in the first.
+  day.window = windows.first();
   return { windowsBefore: before, windowsAfter: await windows.count() };
 }
 
@@ -459,8 +460,7 @@ async function restartKeiko(day) {
   day.context.stop();
   day.context.start();
   await pairCustomerProduct(day.context);
-  await day.window.page().reload();
-  await day.window.waitFor({ timeout: SEND_MS });
+  day.window = await comeBack(day.window, day.context);
   await sleep(SETTLE_MS * 2);
   return {};
 }
@@ -481,10 +481,10 @@ async function theDay(day) {
   await planned(day, AFTER_RESTART);
 }
 
-async function exercise(context) {
+async function exercise(context, records) {
   const session = await prepareWorkbench(context);
   const workbench = await import("../coding-workbench-lab/wb-ui.mjs");
-  const day = { context, workbench, records: [] };
+  const day = { context, workbench, records };
   const first = taskPlan("a", range(1, 12));
   const way = { name: "workbench-day", worktree: true, mode: FULL_ACCESS, inWindow: true };
   const began = Date.now();
@@ -504,6 +504,7 @@ async function exercise(context) {
   });
   day.records.unshift({
     step: "first-task",
+    sent: true,
     runId: ended.runId,
     state: ended.state,
     tools: first.tools,
@@ -517,7 +518,6 @@ async function exercise(context) {
       .slice(-2_000),
     seconds: Math.round((Date.now() - began) / 1_000),
   });
-  return day.records;
 }
 
 async function main(source) {
@@ -525,7 +525,7 @@ async function main(source) {
   const root = mkdtempSync(join(realpathSync(homedir()), "keiko-workbench-day-"));
   const twin = await startCustomerShapeLiteLlmTwin();
   let context;
-  let records = [];
+  const records = [];
   try {
     const artifact = installFrom(join(root, "consumer"), source);
     context = await setupProduct(root, "windows-workbench-day", artifact, twin);
@@ -533,7 +533,7 @@ async function main(source) {
     createRepository(context.repository, "https://code.example.invalid/team/workbench-day.git");
     addMediumProject(context.repository);
     context.start();
-    records = await exercise(context);
+    await exercise(context, records);
   } finally {
     const out = process.env.KEIKO_CUSTOMER_PICTURES;
     if (out) {
@@ -549,7 +549,8 @@ async function main(source) {
     }
   }
   const broken = records.filter(
-    (record) => record.broke !== undefined || (record.state && record.state !== "succeeded"),
+    ({ broke, sent, state }) =>
+      broke !== undefined || sent === false || (sent && state !== "succeeded"),
   );
   process.stdout.write(
     `workbench day: ${String(records.length)} steps, ${String(broken.length)} not as planned\n`,
