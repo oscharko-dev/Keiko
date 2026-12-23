@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { validateCodingWorkbenchRuntimeApprovalReviewChannelPayload } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-approval-review";
 import { GOVERNED_PATCH_MAX_BYTES } from "@oscharko-dev/keiko-contracts/runtime/tools";
 
+import type { ServerDiagnosticRecord } from "../diagnostics-log.js";
 import {
   captureNativeEditBase,
   nativeEditBaseChanged,
@@ -157,8 +158,19 @@ describe("openCodeNativeEditReview", () => {
   });
 });
 
+const RUN_ID = "11111111-1111-4111-8111-111111111111";
+
 describe("the file contents an edit ask was raised on", () => {
   let root = "";
+  let records: ServerDiagnosticRecord[] = [];
+  const log = {
+    diagnostics: {
+      record: (record: ServerDiagnosticRecord): void => {
+        records.push(record);
+      },
+    },
+    correlationId: RUN_ID,
+  };
   const edit = (
     resources: readonly string[],
   ): {
@@ -169,6 +181,7 @@ describe("the file contents an edit ask was raised on", () => {
     changes: [change()],
   });
   beforeEach(() => {
+    records = [];
     root = mkdtempSync(join(tmpdir(), "keiko-edit-base-"));
     writeFileSync(join(root, "a.ts"), "one\n");
   });
@@ -177,9 +190,13 @@ describe("the file contents an edit ask was raised on", () => {
   });
 
   it("holds while nothing is written, for relative, absolute and missing files", async () => {
-    const base = await captureNativeEditBase(edit(["a.ts", join(root, "a.ts"), "new/b.ts"]), root);
+    const base = await captureNativeEditBase(
+      edit(["a.ts", join(root, "a.ts"), "new/b.ts"]),
+      root,
+      log,
+    );
     expect(base.size).toBe(2);
-    expect(await nativeEditBaseChanged(base)).toBe(false);
+    expect(await nativeEditBaseChanged(base, log)).toBe(false);
   });
 
   it.each<[string, () => void]>([
@@ -202,16 +219,25 @@ describe("the file contents an edit ask was raised on", () => {
       },
     ],
   ])("notices %s", async (_name, act) => {
-    const base = await captureNativeEditBase(edit(["a.ts", "b.ts"]), root);
+    const base = await captureNativeEditBase(edit(["a.ts", "b.ts"]), root, log);
     act();
-    expect(await nativeEditBaseChanged(base)).toBe(true);
+    expect(await nativeEditBaseChanged(base, log)).toBe(true);
   });
 
   it("watches nothing for an action that carries no change", async () => {
-    expect((await captureNativeEditBase({ resources: ["a.ts"] }, root)).size).toBe(0);
+    expect((await captureNativeEditBase({ resources: ["a.ts"] }, root, log)).size).toBe(0);
   });
 
-  it("does not take a file it cannot read (a directory) for unchanged", async () => {
-    expect(await nativeEditBaseChanged(await captureNativeEditBase(edit(["."]), root))).toBe(true);
+  it("does not take a file it cannot read (a directory) for unchanged, and records that", async () => {
+    const base = await captureNativeEditBase(edit(["."]), root, log);
+    expect(await nativeEditBaseChanged(base, log)).toBe(true);
+    expect(records).toHaveLength(1);
+    expect(records[0]).toMatchObject({
+      correlationId: RUN_ID,
+      operation: "coding-runtime.tool-bridge",
+      source: "opencode-native-edit-review.content-digest",
+      message: "native-edit-base-unreadable",
+    });
+    expect(JSON.stringify(records)).not.toContain(root);
   });
 });

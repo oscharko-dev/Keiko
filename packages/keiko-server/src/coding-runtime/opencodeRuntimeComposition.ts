@@ -299,6 +299,7 @@ import {
   captureNativeEditBase,
   nativeEditBaseChanged,
   type OpenCodeNativeEditBase,
+  type OpenCodeNativeEditBaseLog,
 } from "./opencodeNativeEditReview.js";
 import {
   mcpServersNeedingIssuerValidation,
@@ -6170,9 +6171,10 @@ export async function humanDecidedOutcome(
         refusal: gitHubReviewRefusalMessage(ask.reason, ask.headDelta),
       };
     githubReviewProof = ask.proof;
-    const base = await captureNativeEditBase(request, run.workspaceRoot);
+    const log = { diagnostics: deps.diagnostics, correlationId: run.runId };
+    const base = await captureNativeEditBase(request, run.workspaceRoot, log);
     outcome = await nativePolicyHumanDecision(run, ask.decision, signal, deps, context.approvals);
-    changedMeanwhile = await fileChangedMeanwhile(outcome, base);
+    changedMeanwhile = await fileChangedMeanwhile(outcome, base, log);
   }
   noteDeniedVerification(run, deps, request, outcome);
   if (outcome !== "allowed" && outcome !== "approved") return { outcome };
@@ -6186,13 +6188,14 @@ export async function humanDecidedOutcome(
 async function fileChangedMeanwhile(
   outcome: OpenCodeNativePolicyOutcome,
   base: OpenCodeNativeEditBase,
+  log: OpenCodeNativeEditBaseLog,
 ): Promise<NativePolicySettlement | undefined> {
-  if (outcome !== "approved" || !(await nativeEditBaseChanged(base))) return undefined;
+  if (outcome !== "approved" || !(await nativeEditBaseChanged(base, log))) return undefined;
   return { outcome: "file-changed", refusal: FILE_CHANGED_REFUSAL };
 }
 
 const FILE_CHANGED_REFUSAL =
-  "Keiko refused this action: the file was changed by someone else while the person was reviewing this edit, so nothing was written. Read the file again and repeat the edit on its current content.";
+  "Keiko refused this action: the file was changed by someone else while the person was reviewing this edit, or it can no longer be read, so nothing was written. Read the file again and repeat the edit on its current content.";
 
 /**
  * A read the person approved on its call's external directory card: the policy runs once more, as

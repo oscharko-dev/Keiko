@@ -7,6 +7,11 @@ import { stripUnsafeFormatChars } from "@oscharko-dev/keiko-contracts/runtime/te
 import { GOVERNED_PATCH_MAX_BYTES } from "@oscharko-dev/keiko-contracts/runtime/tools";
 import { redactContent } from "@oscharko-dev/keiko-security";
 
+import {
+  emitServerDiagnostic,
+  serverDiagnosticFromError,
+  type ServerDiagnosticSink,
+} from "../diagnostics-log.js";
 import { workspaceRelative } from "./opencodeNativePaths.js";
 
 /**
@@ -134,6 +139,12 @@ function visibleFormatChars(text: string): string {
 /** The content digest of every file an edit ask names; empty for any other action. */
 export type OpenCodeNativeEditBase = ReadonlyMap<string, string | undefined>;
 
+/** Where a file that cannot be read is recorded, body-free, under the run it belongs to. */
+export interface OpenCodeNativeEditBaseLog {
+  readonly diagnostics: ServerDiagnosticSink | undefined;
+  readonly correlationId: string;
+}
+
 const ABSENT = "absent";
 
 /**
@@ -147,18 +158,22 @@ export async function captureNativeEditBase(
     readonly changes?: readonly OpenCodeNativeEditChange[] | undefined;
   },
   workspaceRoot: string,
+  log: OpenCodeNativeEditBaseLog,
 ): Promise<OpenCodeNativeEditBase> {
   if (request.changes === undefined) return new Map();
   const files = [
     ...new Set(request.resources.map((resource) => absolutePath(resource, workspaceRoot))),
   ];
-  const digests = await Promise.all(files.map(contentDigest));
+  const digests = await Promise.all(files.map((file) => contentDigest(file, log)));
   return new Map(files.map((file, index) => [file, digests[index]]));
 }
 
-export async function nativeEditBaseChanged(base: OpenCodeNativeEditBase): Promise<boolean> {
+export async function nativeEditBaseChanged(
+  base: OpenCodeNativeEditBase,
+  log: OpenCodeNativeEditBaseLog,
+): Promise<boolean> {
   for (const [file, digest] of base) {
-    if (digest === undefined || (await contentDigest(file)) !== digest) return true;
+    if (digest === undefined || (await contentDigest(file, log)) !== digest) return true;
   }
   return false;
 }
@@ -169,13 +184,28 @@ function absolutePath(resource: string, workspaceRoot: string): string {
 }
 
 /** `undefined` when the file cannot be read: it can then never be shown to be unchanged. */
-async function contentDigest(file: string): Promise<string | undefined> {
+async function contentDigest(
+  file: string,
+  { diagnostics, correlationId }: OpenCodeNativeEditBaseLog,
+): Promise<string | undefined> {
   const hash = createHash("sha256");
   try {
     for await (const chunk of createReadStream(file)) hash.update(chunk as Buffer);
   } catch (error) {
     const { code } = error as NodeJS.ErrnoException;
-    return code === "ENOENT" || code === "ENOTDIR" ? ABSENT : undefined;
+    if (code === "ENOENT" || code === "ENOTDIR") return ABSENT;
+    emitServerDiagnostic(
+      diagnostics,
+      serverDiagnosticFromError({
+        correlationId,
+        operation: "coding-runtime.tool-bridge",
+        source: "opencode-native-edit-review.content-digest",
+        error,
+        summary: "native-edit-base-unreadable",
+        redact: () => "native-edit-base-unreadable",
+      }),
+    );
+    return undefined;
   }
   return hash.digest("hex");
 }

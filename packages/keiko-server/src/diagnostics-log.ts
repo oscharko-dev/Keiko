@@ -964,6 +964,7 @@ const SERVER_DIAGNOSTIC_SUMMARIES = [
   // refused, and the closed error class, Keiko frames and cause chain say why.
   "secure-read-helper-verification-failed",
   // A governed tool request body was not JSON: the bridge answers 400 and records only that.
+  "native-edit-base-unreadable",
   "tool-bridge-request-body-invalid",
   // The sidecar tool bridge could not record how a delivered tool result renders for the model: the
   // activity-log sink refused the line. The answer, which the facade had already produced, is
