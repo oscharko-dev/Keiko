@@ -372,6 +372,23 @@ describe("runStartVersion", () => {
     });
   });
 
+  it("names a lost mock, not a target start, when the new start failed because the mock stopped", async () => {
+    fakes.startFailure = { "1.7.2": "readiness" };
+    const { context } = scenarioContext();
+    let alive = true;
+    context.mock.alive = () => alive;
+    const original = context.progress;
+    context.progress = (line) => {
+      original(line);
+      if (line.endsWith(": clean")) alive = false;
+    };
+    await expect(runStartVersion(context)).rejects.toMatchObject({
+      reason: "service-lost",
+      message: "the model mock stopped during clean",
+      cause: { reason: "readiness" },
+    });
+  });
+
   it("names a lost mock, not the seed, when the mock stopped during the old version's seed", async () => {
     fakes.seedError = new Error("model did not answer");
     const { context } = scenarioContext();
