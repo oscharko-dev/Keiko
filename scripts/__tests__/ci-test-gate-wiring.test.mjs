@@ -555,7 +555,7 @@ describe("CI test/gate wiring guard", () => {
       parse(ci).jobs[id].steps.filter((step) => step.run === "npm run typecheck");
     expect(typecheckOf("cross-platform-smoke").map((step) => step.if)).toEqual([WINDOWS_FULL_LEG]);
     expect(typecheckOf("portable-secure-read").map((step) => step.if)).toEqual([
-      "matrix.platform_target == 'macos-arm64'",
+      "env.PROVEN != 'true' && matrix.platform_target == 'macos-arm64'",
     ]);
     const secureRead = parse(ci).jobs["portable-secure-read"];
     expect(secureRead["continue-on-error"]).toBeUndefined();
