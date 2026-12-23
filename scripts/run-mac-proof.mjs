@@ -21,6 +21,7 @@ import { join, resolve } from "node:path";
 import { parseArgs, TextDecoder } from "node:util";
 
 import { approvedRelease } from "./lib/ci-local/node-release.mjs";
+import { permittedNewPath } from "./lib/json-argument.mjs";
 import { startedDirectly } from "./lib/started-directly.mjs";
 import { CLONE, Guest, NotCheckedError, quote } from "./lib/mac-proof/guest.mjs";
 import { jobPlan } from "./lib/mac-proof/job.mjs";
@@ -363,10 +364,21 @@ function options(argv) {
   return { ...values, sign, pull, check: values.check ?? "mac-arm64-secure-read" };
 }
 
+// A path named on the command line is used only inside the working directory, the home folder or
+// the temporary folder, never where a crafted argument or a link points (SonarCloud S8707).
+function confined(flag, path) {
+  const inside = permittedNewPath(path);
+  if (inside !== undefined) return inside;
+  throw new NotCheckedError(
+    `--${flag} must lie in the working directory, the home folder or the temporary folder`,
+  );
+}
+
 function outputFolder(out) {
   if (out !== undefined) {
-    mkdirSync(out, { recursive: true });
-    return resolve(out);
+    const directory = confined("out", out);
+    mkdirSync(directory, { recursive: true });
+    return directory;
   }
   const parent = join(homedir(), "keiko-mac-checks");
   mkdirSync(parent, { recursive: true });
@@ -381,7 +393,8 @@ async function proveOne(cwd, values, tools, out) {
   const prepared = prepare({ ...values, cwd });
   const parse = pinnedParser({ lockfile: prepared.lockfile, directory: out, fetch: tools.fetch });
   if (tools.running()) throw new NotCheckedError("a VM of an earlier run is still running");
-  const vm = { tools: { ...tools, vmtool: resolve(values.vmtool) }, base: resolve(values.vm) };
+  const vmtool = confined("vmtool", values.vmtool);
+  const vm = { tools: { ...tools, vmtool }, base: confined("vm", values.vm) };
   const guest = new Guest({ ...vm, directory: out, sshKey: resolve(values["ssh-key"]) });
   const stop = () => void guest.stop().finally(() => process.exit(2));
   for (const signal of SIGNALS) process.once(signal, stop);
