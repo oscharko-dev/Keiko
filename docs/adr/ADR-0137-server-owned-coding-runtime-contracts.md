@@ -2857,9 +2857,11 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
   lowered after the proposal turns the red checks back into the gate before the Git effect.
   A later passing check never cancels an earlier red one for the same state of the files, meaning
   the same staged candidate, or the same code-edit revision within a run. Only the same check
-  releases it, and only from a run that measured as passed. The project's whole check of a kind
-  also releases a single command of that kind that runs in the run's own directory and selects no
-  other package or configuration; a chained or package-scoped line is released only by itself. A red result counts even when a later check had voided
+  releases it, and only from a run that measured as passed. A line that only names
+  files of a test call (`npx vitest run a.test.ts`, `npm test -- a`) is also released by the same
+  call without them in the same directory, so a mistyped file name cannot hold a commit for good.
+  Every other script, option or chain is released only by itself.
+  A red result counts even when a later check had voided
   its ticket. While a check is open the passing verification is failing evidence: Ask for approval
   and Supervised workspace refuse with `earlier-check-failed` and name the checks, and Full access
   commits and records the failure. The server keeps the open checks in memory for all its runs, so

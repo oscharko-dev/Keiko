@@ -465,28 +465,38 @@ export function openCodeNativeVerificationScope(command: string, windows = false
   return check === undefined ? command : [...directories, check].join(" && ");
 }
 
-// Words that point a check at another package, module or configuration than the project's own.
-const OTHER_PROJECT_SELECTOR =
-  /^(?:-w|-F|-C|-c|-f|-p|-pl|:.+|workspaces?|--(?:workspaces?|filter|prefix|cwd|dir|config|project|projects|file)(?:=.*)?)$/u;
-const OWN_PROJECT_LINE = "own-project:";
+// The check calls a line may narrow by naming files, each with the call that runs them all. Nothing
+// else is equated: another script, an option or a package selector is a check of its own.
+const NARROWABLE_CALL =
+  /^((?:CI=(?:1|true) )?(?:node --test|npx (?:vitest run|jest|mocha|playwright test)|(?:python3? -m )?pytest|npm (?:test|run [A-Za-z0-9_-]+)(?= --)))(?: --)?((?: [A-Za-z0-9_][A-Za-z0-9_./-]*)+)$/u;
 
-/**
- * Whether a check digest names one check command in the run's own directory that selects no other
- * package or configuration. The project's whole check of that kind answers such a line; a line
- * with a second check, another directory or a package selector is answered only by itself.
- */
-export function openCodeNativeLineChecksOwnProject(checkScopeDigest: string | undefined): boolean {
-  return checkScopeDigest?.startsWith(OWN_PROJECT_LINE) === true;
+// The same line without its file names, or undefined when the line is not such a narrowing.
+function wholeRunLine(command: string): string | undefined {
+  const segments = statusPreservingSegments(command);
+  const last = segments?.at(-1);
+  if (segments === undefined || last === undefined) return undefined;
+  const directories = segments.slice(0, -1);
+  const call = NARROWABLE_CALL.exec(last);
+  if (call?.[1] === undefined || call[2]?.includes("..") === true) return undefined;
+  if (!directories.every((part) => part.startsWith("cd "))) return undefined;
+  return [...directories, call[1]].join(" && ");
 }
 
-function checksOwnProject(command: string, workdir: string): boolean {
-  const segments = statusPreservingSegments(command);
-  const only = segments?.length === 1 ? segments[0] : undefined;
-  return (
-    workdir === "." &&
-    only !== undefined &&
-    !only.split(/[ \t]+/u).some((word) => OTHER_PROJECT_SELECTOR.test(word))
-  );
+/**
+ * For the digest of a line that names files of a check call: the digest of the same call in the
+ * same directory without them. A passing whole run releases such a red line, which may name a file
+ * that can never pass.
+ */
+export function openCodeNativeWholeRunDigest(
+  checkScopeDigest: string | undefined,
+): string | undefined {
+  return checkScopeDigest?.split("~")[1];
+}
+
+function lineDigest(command: string, workdir: string, windows: boolean): string {
+  return createHash("sha256")
+    .update(JSON.stringify([workdir, openCodeNativeVerificationScope(command, windows)]), "utf8")
+    .digest("hex");
 }
 
 /** The in-memory identity of a check line: the directory it started in and its scope. */
@@ -495,10 +505,9 @@ export function openCodeNativeCheckDigest(
   workdir: string,
   windows = false,
 ): string {
-  const digest = createHash("sha256")
-    .update(JSON.stringify([workdir, openCodeNativeVerificationScope(command, windows)]), "utf8")
-    .digest("hex");
-  return checksOwnProject(command, workdir) ? `${OWN_PROJECT_LINE}${digest}` : digest;
+  const digest = lineDigest(command, workdir, windows);
+  const whole = wholeRunLine(command);
+  return whole === undefined ? digest : `${digest}~${lineDigest(whole, workdir, windows)}`;
 }
 
 /**

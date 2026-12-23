@@ -845,7 +845,8 @@ class VerifiedCommitController implements VerifiedCommitService {
       candidate: before.facts,
       editRevision: scope.editRevision,
     };
-    if (measured.passed) this.openFailures.recordPassed(report, scope, state);
+    // Beside untracked files a passing run proves nothing, but it did pass the check.
+    if (measured.passed || measured.unproven) this.openFailures.recordPassed(report, scope, state);
     const open = this.openFailures.open(state).length;
     const { rejection, passed, failed, unproven } = measured;
     const history = this.recordCheck(context.runId, report, before.facts.stagedTreeDigest);
@@ -858,7 +859,7 @@ class VerifiedCommitController implements VerifiedCommitService {
     );
     const editRevision = scope.editRevision;
     this.proof = { ...before, editRevision, passed, failed, unproven, evidenceId };
-    const reason = open > 0 ? "verification-failed" : rejection;
+    const reason = rejection ?? (open > 0 ? "verification-failed" : undefined);
     this.log(context, "verification", {
       passed: passed && open === 0,
       ...(reason === undefined ? {} : { reason }),
@@ -1371,6 +1372,10 @@ class VerifiedCommitController implements VerifiedCommitService {
       return this.record(context, binding, "blocked", "authority-denied");
     if (!claim.required && this.options.policyAllowsWithoutApproval?.("commit") !== true)
       return this.record(context, binding, "blocked", "approval-invalid");
+    // A red result can still arrive after the proposal, from a check a later one had overtaken.
+    const held = this.standingProof();
+    if (held?.heldBy !== undefined && this.options.policyAllowsWithoutApproval?.("commit") !== true)
+      return this.recordRefusedProof(context, binding, held);
     // Only Full access admits a failed verification, so a mode lowered after the proposal turns the
     // red checks back into the gate, whatever approval reached this point.
     if (
@@ -1378,10 +1383,6 @@ class VerifiedCommitController implements VerifiedCommitService {
       this.options.policyAllowsWithoutApproval?.("commit") !== true
     )
       return this.record(context, binding, "verification-failed", "verification-failed");
-    // A red result can still arrive after the proposal, from a check a later one had overtaken.
-    const held = this.standingProof();
-    if (held?.heldBy !== undefined && this.options.policyAllowsWithoutApproval?.("commit") !== true)
-      return this.recordRefusedProof(context, binding, held);
     this.proposals.delete(binding.proposalId);
     this.proof = undefined;
     // Review finding (comment 3941793530, #3384 audit): the write-ahead recovery-required marker

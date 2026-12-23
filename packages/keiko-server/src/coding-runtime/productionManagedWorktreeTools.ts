@@ -140,7 +140,7 @@ import {
 } from "@oscharko-dev/keiko-tools/internal/exec";
 import {
   openCodeNativeCreditedKinds,
-  openCodeNativeLineChecksOwnProject,
+  openCodeNativeWholeRunDigest,
 } from "./opencodeNativePolicy.js";
 import {
   codingVerificationTargetDigest,
@@ -3137,7 +3137,12 @@ function nativeCommitProof(
       const { checkScopeDigest } = outcome;
       void settleNativeCommitProof(input, opened, outcome, {
         targetOf: (kind) => checkTargets.native({ kind, checkScopeDigest }).digest,
-        answeredByWholeCheck: openCodeNativeLineChecksOwnProject(checkScopeDigest),
+        wholeRunOf: (kind) => {
+          const whole = openCodeNativeWholeRunDigest(checkScopeDigest);
+          return whole === undefined
+            ? undefined
+            : checkTargets.native({ kind, checkScopeDigest: whole }).digest;
+        },
         editRevision,
       });
     },

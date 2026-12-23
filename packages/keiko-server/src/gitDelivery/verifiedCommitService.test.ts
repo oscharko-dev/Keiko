@@ -66,7 +66,6 @@ import {
 } from "../coding-runtime/codingRuntimeSnapshotStore.js";
 import { createCodingRunAdmission } from "../coding-runtime/codingRunAdmission.js";
 import { runMigrations } from "../store/schema.js";
-import { codingVerificationTargetDigest } from "../coding-runtime/projectCheckTargets.js";
 import { OpenFailedChecks, type VerificationCheckScope } from "./openFailedChecks.js";
 import { createVerifiedCommitService } from "./verifiedCommitService.js";
 import { createInMemoryGitDeliveryApprovalStore } from "./approvalStore.js";
@@ -1118,20 +1117,28 @@ describe("verified Code-task commit service", () => {
       expect((await service.propose("feat: x"))?.reason).toBe("earlier-check-failed");
     });
 
-    it("lets the whole check of a kind answer a shell line that can never pass", async () => {
+    it("releases a line that named a file by the whole run of the same call only", async () => {
       await verify(redReport({ kind: "test" }), {
         targetOf: () => "vitest-on-a-mistyped-file",
-        answeredByWholeCheck: true,
+        wholeRunOf: () => "vitest",
       });
-
-      // Another kind's whole check says nothing about the failed tests.
-      expect(await verify(report(), { targetOf: codingVerificationTargetDigest })).toBe(false);
       const green = report();
       const tests: VerificationReport = {
         ...green,
         results: green.results.map((r): VerificationResult => ({ ...r, kind: "test" })),
       };
-      expect(await verify(tests, { targetOf: codingVerificationTargetDigest })).toBe(true);
+
+      expect(await verify(tests, { targetOf: () => "another-script" })).toBe(false);
+      expect(await verify(tests, { targetOf: () => "vitest" })).toBe(true);
+    });
+
+    it("does not release a staged red by a pass on other files at the same revision", async () => {
+      await verify(redReport({ kind: "test" }), { editRevision: 3 });
+      writeFileSync(join(root, "code.js"), "export const other = 1;\n");
+      service.observeVerification(report(), { editRevision: 3 });
+      git(["checkout", "--", "code.js"]);
+
+      expect(await verify(lint(), { editRevision: 3 })).toBe(false);
     });
 
     it("keeps a red check open when the passing run saw other files", async () => {

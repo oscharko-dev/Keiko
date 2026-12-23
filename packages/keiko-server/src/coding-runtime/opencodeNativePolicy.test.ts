@@ -15,7 +15,7 @@ import { validateCodingWorkbenchPermissionRequest } from "@oscharko-dev/keiko-co
 import type { ServerLogEvent, ServerLogSink } from "@oscharko-dev/keiko-activity-log";
 
 import {
-  openCodeNativeLineChecksOwnProject,
+  openCodeNativeWholeRunDigest,
   openCodeNativeCheckDigest,
   decideOpenCodeNativePolicy,
   nativeAuthorityReasonLogValue,
@@ -2046,30 +2046,40 @@ describe("a Jira Pod the human chose for the run (owner decision 2026-10-30)", (
   });
 });
 
-describe("which shell lines the project's whole check answers", () => {
-  const answered = (command: string, workdir = "."): boolean =>
-    openCodeNativeLineChecksOwnProject(openCodeNativeCheckDigest(command, workdir));
-
-  it.each(["npm test", "npx vitest run src/typo.test.ts", "node --test missing.test.js"])(
-    "answers the single command %s",
-    (command) => {
-      expect(answered(command)).toBe(true);
-    },
-  );
+describe("which whole run releases a red shell line", () => {
+  const whole = (command: string, workdir = "."): string | undefined =>
+    openCodeNativeWholeRunDigest(openCodeNativeCheckDigest(command, workdir));
 
   it.each([
-    "npm run typecheck && npm test",
-    "cd packages/a && npm test",
-    "npm -w a test",
-    "npm test --workspace=a",
-    "pnpm --filter a test",
-    "npx vitest run -c e2e.config.ts",
-    "mvn -pl module test",
-  ])("leaves %s to the same line", (command) => {
-    expect(answered(command)).toBe(false);
+    ["npx vitest run src/typo.test.ts", "npx vitest run"],
+    ["pytest tests/typo.py", "pytest"],
+    ["node --test missing.test.js other.test.js", "node --test"],
+    ["npm test -- typo", "npm test"],
+    ["cd packages/a && npx jest src/a.test.js", "cd packages/a && npx jest"],
+  ])("releases %s by %s", (line, call) => {
+    expect(whole(line)).toBe(openCodeNativeCheckDigest(call, "."));
   });
 
-  it("leaves a line started in another directory to the same line", () => {
-    expect(answered("npm test", "packages/a")).toBe(false);
+  it("keeps the whole run in the directory the line started in", () => {
+    expect(whole("pytest typo.py", "packages/a")).toBe(
+      openCodeNativeCheckDigest("pytest", "packages/a"),
+    );
+  });
+
+  it.each([
+    "npm test",
+    "npm run test:e2e",
+    "npm run check",
+    "npm run typecheck && npm test",
+    "npx vitest run --root packages/a",
+    "npx vitest run -c e2e.config.ts",
+    "npx vitest run ../other/a.test.ts",
+    "npm -w a test",
+    "npm test -wa",
+    "pnpm -r test",
+    "cargo test --package a",
+    "npm test && pytest a.py",
+  ])("releases %s only by itself", (line) => {
+    expect(whole(line)).toBeUndefined();
   });
 });
