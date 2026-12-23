@@ -226,6 +226,12 @@ try {
                 @('tarball', $config.Archive, $config.Sha256)
             } else { @('npm', $config.Version) }
         }
+        if ($Case -eq 'workbench-day') {
+            $arguments = @('scripts/testing/release-lab/customer-workbench-day.mjs')
+            $arguments += if ($config.Archive) {
+                @('tarball', $config.Archive, $config.Sha256)
+            } else { @('npm', $config.Version) }
+        }
         if ($Case -eq 'cold-start') {
             $arguments = @('scripts/testing/release-lab/windows-cold-start.mjs', $config.ColdStart)
             $arguments += if ($config.Archive) {

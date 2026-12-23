@@ -1,0 +1,559 @@
+// A working day in the Coding Workbench, as a person on a Windows PC has it (#4936): one window,
+// many tasks in a row in the same worktree, a question back, the project's tests, a commit, a
+// follow-up question, "New task", Coding History, a second Workbench window and Keiko started again
+// in the middle of the day. The model is the scripted twin, so every answer is the plan's and never a
+// model's judgement. This is a measurement: it records what the person saw at every stop and fails
+// only when the lab itself breaks.
+//
+//   node customer-workbench-day.mjs npm VERSION
+//   node customer-workbench-day.mjs tarball PATH SHA256
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import process from "node:process";
+import { URL } from "node:url";
+import { setTimeout as sleep } from "node:timers/promises";
+import { startCustomerShapeLiteLlmTwin } from "../../lib/customer-shape-litellm-twin.mjs";
+import { activityLogLines } from "../../lib/customer-shape-evidence.mjs";
+import { isMainModule } from "../../lib/is-main-module.mjs";
+import { OWN_CONNECTION, TERMINAL_STATES } from "../coding-workbench-lab/lab-common.mjs";
+import { createRepository } from "../qualify-coding-workbench-customer-shape.mjs";
+import { runTests, toolCall, withoutPaths } from "./customer-coding-task.mjs";
+import { installFrom } from "./customer-package.mjs";
+import { reportTimeline, setupProduct } from "./customer-product.mjs";
+import { runWay } from "./customer-replaced-programs.mjs";
+import { openFromHistory, startNewTask } from "./customer-window.mjs";
+import { FULL_ACCESS, pairCustomerProduct, prepareWorkbench } from "./customer-workbench.mjs";
+
+const TASK_MS = 480_000;
+const SEND_MS = 60_000;
+const SETTLE_MS = 2_500;
+// A medium project: modules with a state each, their tests, and a second branch.
+const MODULES = 48;
+const module = (index) => `src/module-${String(index).padStart(2, "0")}.js`;
+const moduleText = (index, state) =>
+  `export const name = "module-${String(index)}";\nexport const state = "${state}";\n`;
+const sha256 = (text) => createHash("sha256").update(text).digest("hex");
+
+const git = (root, ...args) =>
+  execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: "pipe" }).trim();
+
+/** The project a person brings: about sixty files, passing tests and a feature branch. */
+export function addMediumProject(root) {
+  mkdirSync(join(root, "src"), { recursive: true });
+  mkdirSync(join(root, "test"), { recursive: true });
+  for (let index = 1; index <= MODULES; index += 1) {
+    writeFileSync(join(root, module(index)), moduleText(index, "todo"));
+  }
+  writeFileSync(
+    join(root, "package.json"),
+    `${JSON.stringify({ name: "workbench-day", private: true, type: "module", scripts: { test: "node --test test/" } }, null, 2)}\n`,
+  );
+  writeFileSync(
+    join(root, "test", "modules.test.js"),
+    [
+      'import assert from "node:assert/strict";',
+      'import { readdirSync } from "node:fs";',
+      'import { test } from "node:test";',
+      'test("every module has a state", async () => {',
+      '  for (const file of readdirSync(new URL("../src/", import.meta.url))) {',
+      "    const { state } = await import(new URL(`../src/${file}`, import.meta.url));",
+      "    assert.match(state, /^(todo|done-[a-z0-9-]+)$/u);",
+      "  }",
+      "});",
+      "",
+    ].join("\n"),
+  );
+  git(root, "add", ".");
+  git(
+    root,
+    "-c",
+    "user.name=Keiko Lab",
+    "-c",
+    "user.email=lab@example.invalid",
+    "commit",
+    "-m",
+    "Medium project",
+  );
+  git(root, "branch", "feature/report");
+}
+
+const STATE_EDIT = (tag) => ({ oldString: 'state = "todo"', newString: `state = "done-${tag}"` });
+
+function questionCall(tag, count) {
+  return {
+    name: "question",
+    arguments: {
+      questions: [
+        {
+          header: "Scope",
+          question: `Should task ${tag} change all ${String(count)} modules?`,
+          options: [
+            { label: "All of them", description: "Change every module of the task." },
+            { label: "Only the first", description: "Change one module." },
+          ],
+        },
+      ],
+    },
+  };
+}
+
+/** The runtime's own tools: one edit per module, then the tests in the shell. */
+function nativeSteps(tag, modules) {
+  return [
+    ...modules.map((index) => () => ({
+      name: "edit",
+      arguments: { path: module(index), ...STATE_EDIT(tag) },
+    })),
+    () => ({ name: "shell", arguments: { command: "npm test", description: "Run the tests" } }),
+  ];
+}
+
+/** Keiko's governed tools: one changeset over all modules, then Keiko's own test check. */
+function governedSteps(tag, modules) {
+  const changesetCall = () => ({
+    name: "keiko_changeset_edit",
+    arguments: {
+      changeset: {
+        edits: modules.map((index) => ({
+          file: module(index),
+          ...STATE_EDIT(tag),
+          replaceAll: false,
+        })),
+        deletions: [],
+        renames: [],
+        files: modules.map((index) => ({
+          file: module(index),
+          expectedContentHash: sha256(moduleText(index, "todo")),
+        })),
+        selectedFiles: modules.map(module),
+      },
+    },
+  });
+  return modules.length === 0 ? [runTests] : [changesetCall, runTests];
+}
+
+const execute = (kind) => (result) => ({
+  name: "keiko_git_execute",
+  arguments: { kind, proposalId: proposalOf(result) },
+});
+
+/** A commit through Keiko's Git tools where the run offers them, otherwise in the shell. */
+function commitSteps(plan, tag, offered) {
+  if (!offered.has("keiko_git_stage")) {
+    plan.commitBy = "shell";
+    const command = `git add -A && git commit -m "feat: task ${tag}"`;
+    return [() => ({ name: "shell", arguments: { command, description: "Commit" } })];
+  }
+  plan.commitBy = "keiko-git";
+  return [
+    () => ({ name: "keiko_git_stage", arguments: { paths: ["."], unstage: false } }),
+    execute("stage"),
+    runTests,
+    () => ({ name: "keiko_git_commit", arguments: { message: `feat: task ${tag}` } }),
+    execute("commit"),
+  ];
+}
+
+/**
+ * The model's part of one task: change the state of `modules` to `done-<tag>`, optionally ask the
+ * person first, run the tests and end. With `commit` it stages and commits as well.
+ */
+export function dayPlan({ tag, modules, ask = false, commit = false }) {
+  const plan = { tools: undefined, results: [], asked: false, next: undefined };
+  let steps = [];
+  const prepare = (offered) => {
+    plan.tools =
+      offered.has("edit") && !offered.has("keiko_changeset_edit") ? "native" : "governed";
+    if (ask && offered.has("question")) {
+      steps.push(() => {
+        plan.asked = true;
+        return questionCall(tag, modules.length);
+      });
+    }
+    const work = plan.tools === "native" ? nativeSteps(tag, modules) : governedSteps(tag, modules);
+    steps = [...steps, ...work, ...(commit ? commitSteps(plan, tag, offered) : [])];
+  };
+  let step = 0;
+  plan.next = (result, { offered = new Set() } = {}) => {
+    if (step === 0) prepare(offered);
+    else plan.results.push(summarise(result));
+    if (step >= steps.length) return undefined;
+    const call = steps[step](result);
+    step += 1;
+    return toolCall(call);
+  };
+  return plan;
+}
+
+function proposalOf(result) {
+  const { git: record, draftDelivery } = result ?? {};
+  return record?.proposalId ?? draftDelivery?.record?.proposalId ?? draftDelivery?.proposalId;
+}
+
+function summarise(result) {
+  if (result === undefined) return "unreadable";
+  const status = result.status ?? result.git?.status ?? result.git?.phase;
+  return typeof status === "string" ? status.slice(0, 40) : "answered";
+}
+
+/** Which modules of the worktree carry the task's change, read from the disk. */
+function changed(root, tag, modules) {
+  return modules.filter((index) => {
+    try {
+      return readFileSync(join(root, module(index)), "utf8").includes(`done-${tag}`);
+    } catch {
+      return false;
+    }
+  }).length;
+}
+
+/** What the window shows the person now, without the folders of this machine. */
+async function told(window) {
+  const text = await window.innerText({ timeout: 5_000 }).catch(() => "");
+  return withoutPaths(text).split("\n").filter(Boolean).slice(-25).join(" | ").slice(-2_000);
+}
+
+/** Every button the window offers the person now, by its name. */
+async function offered(window) {
+  const names = await window
+    .getByRole("button")
+    .evaluateAll((buttons) =>
+      buttons
+        .filter((button) => button.offsetParent !== null && !button.disabled)
+        .map((button) => (button.getAttribute("aria-label") || button.textContent || "").trim()),
+    )
+    .catch(() => []);
+  return [...new Set(names.filter(Boolean))].slice(0, 60);
+}
+
+const SUPPORT = /support report|problem report|fehlerbericht|create report|copy report/iu;
+
+/**
+ * The person types the next message into the composer of the same window and sends it. The answer
+ * is the request the window made and what the server said to it.
+ */
+async function sendInWindow(page, window, text) {
+  const composer = window.locator("textarea").first();
+  await composer.fill(text, { timeout: SEND_MS });
+  const sent = page.waitForResponse(
+    (response) =>
+      response.request().method() === "POST" &&
+      /\/api\/coding-workbench\/runtime\/runs(\/[^/]+\/(messages|turns|continue))?$/u.test(
+        new URL(response.url()).pathname,
+      ),
+    { timeout: SEND_MS },
+  );
+  sent.catch(() => undefined);
+  const names = [/^Start coding run$/u, /^Send( message)?$/u, /^Continue/u, /^Send follow-up/u];
+  let clicked;
+  for (const name of names) {
+    const button = window.getByRole("button", { name }).first();
+    if (
+      (await button.isVisible().catch(() => false)) &&
+      (await button.isEnabled().catch(() => false))
+    ) {
+      clicked = String(name);
+      await button.click({ timeout: SEND_MS });
+      break;
+    }
+  }
+  if (clicked === undefined) return { sent: false, buttons: await offered(window) };
+  try {
+    const response = await sent;
+    const body = (await response.json().catch(() => ({}))) ?? {};
+    return {
+      sent: true,
+      clicked,
+      status: response.status(),
+      runId: body.runId ?? body.snapshot?.runId,
+      error: body.error?.code,
+    };
+  } catch {
+    return { sent: true, clicked, status: "no-request" };
+  }
+}
+
+/** Answers the question a run asks the person in the window: the first option. */
+async function answerQuestion(window) {
+  const section = window.page().getByRole("region", { name: "Runtime questions" });
+  if (!(await section.isVisible().catch(() => false))) return undefined;
+  const asked = withoutPaths(await section.innerText().catch(() => "")).slice(0, 400);
+  const option = section.getByText("All of them", { exact: true }).first();
+  if (await option.isVisible().catch(() => false)) await option.click().catch(() => undefined);
+  for (const name of [/^Submit/u, /^Send answer/u, /^Answer/u, /^Confirm/u]) {
+    const button = section.getByRole("button", { name }).first();
+    if (await button.isVisible().catch(() => false)) {
+      await button.click().catch(() => undefined);
+      return { asked, answered: String(name) };
+    }
+  }
+  return { asked, answered: false, buttons: await offered(section) };
+}
+
+/** Follows a run in the window until it ends, approving what is asked and answering a question. */
+async function follow(page, window, runId, workbench) {
+  const deadline = Date.now() + TASK_MS;
+  const decided = new Set();
+  let snapshot = {};
+  let question;
+  while (Date.now() < deadline) {
+    const response = await page.request.get(`/api/coding-workbench/runtime/runs/${runId}`, {
+      headers: OWN_CONNECTION,
+      maxRetries: 2,
+    });
+    snapshot = ((await response.json().catch(() => ({}))) ?? {}).snapshot ?? {};
+    if (TERMINAL_STATES.includes(snapshot.state)) break;
+    await workbench
+      .answerGates(page, runId, snapshot, { approve: "all", decided })
+      .catch(() => undefined);
+    question ??= await answerQuestion(window);
+    await sleep(3_000);
+  }
+  return { snapshot, question };
+}
+
+const REASON_OP = /fail|recovery|refus|conflict|interrupt|ended|error/iu;
+const ANY_RUN = /CONFLICT|refus|recovery/iu;
+
+function reasonOf(line) {
+  return line.reason ?? line.failureCode ?? line.code ?? line.outcome ?? line.state;
+}
+
+/** The lines of the Activity Log that name this run's end or a refused start. */
+function reasons(context, runId) {
+  const ops = new Set();
+  for (const line of activityLogLines(context.stateDir)) {
+    const text = JSON.stringify(line);
+    const ours = runId === undefined || text.includes(runId) || ANY_RUN.test(text);
+    if (!ours || !REASON_OP.test(String(line.op))) continue;
+    const reason = reasonOf(line);
+    ops.add(`${String(line.op)}${reason ? ` ${String(reason)}` : ""}`);
+  }
+  return [...ops].slice(-12);
+}
+
+/** One step of the day: what the person did, what Keiko did with it and what they were told. */
+async function step(day, name, work) {
+  const began = Date.now();
+  const record = { step: name };
+  try {
+    Object.assign(record, await work());
+  } catch (error) {
+    record.broke = `${error.name}: ${error.message}`.slice(0, 300);
+  }
+  record.seconds = Math.round((Date.now() - began) / 1_000);
+  if (day.window !== undefined) {
+    record.told = await told(day.window);
+    const buttons = await offered(day.window);
+    record.supportReport = buttons.some((label) => SUPPORT.test(label));
+    record.buttons = buttons.slice(0, 25);
+    await day
+      .picture?.(`${String(day.records.length + 1).padStart(2, "0")}-${name}.png`)
+      .catch(() => undefined);
+  }
+  record.log = reasons(day.context, record.runId);
+  day.records.push(record);
+  process.stdout.write(`day ${JSON.stringify(record)}\n`);
+  return record;
+}
+
+/** A task sent in the same window, followed to its end; `modules` tell whether its change is there. */
+async function task(day, name, { text, plan }) {
+  return step(day, name, async () => {
+    day.context.twin.planToolSequence(plan);
+    const page = day.window.page();
+    const sent = await sendInWindow(page, day.window, text);
+    if (sent.runId === undefined) return { ...sent };
+    const { snapshot, question } = await follow(page, day.window, sent.runId, day.workbench);
+    await sleep(SETTLE_MS);
+    return {
+      ...sent,
+      state: snapshot.state,
+      failure: snapshot.failureCode ?? snapshot.result?.failure,
+      tools: plan.tools,
+      results: plan.results,
+      question,
+      changed: `${String(changed(day.root, plan.tag, plan.modules))}/${String(plan.modules.length)}`,
+    };
+  });
+}
+
+function taskPlan(tag, modules, options = {}) {
+  return Object.assign(dayPlan({ tag, modules, ...options }), { tag, modules });
+}
+
+const range = (from, count) => Array.from({ length: count }, (_, index) => from + index);
+
+const TASKS = [
+  ["follow-up-same-window", "Now also finish the modules 13 to 20 and run the tests.", "b", 13, 8],
+  [
+    "question-back",
+    "Finish the modules 21 to 24, but ask me first whether all should change.",
+    "c",
+    21,
+    4,
+    { ask: true },
+  ],
+  [
+    "commit",
+    "Finish the modules 25 and 26, run the tests and commit the change.",
+    "d",
+    25,
+    2,
+    { commit: true },
+  ],
+  [
+    "question-only",
+    "Which modules are still todo? Answer briefly without changing anything.",
+    "e",
+    1,
+    0,
+  ],
+];
+const AFTER_NEW_TASK = [
+  "task-after-new-task",
+  "Finish the modules 27 to 30 and run the tests.",
+  "f",
+  27,
+  4,
+];
+const FROM_HISTORY = [
+  "follow-up-from-history",
+  "Continue: finish the modules 31 and 32 and run the tests.",
+  "g",
+  31,
+  2,
+];
+const BESIDE_SECOND = [
+  "first-window-after-second-opened",
+  "Finish the modules 33 and 34 and run the tests.",
+  "h",
+  33,
+  2,
+];
+const AFTER_RESTART = [
+  "task-after-restart",
+  "Finish the modules 35 to 40 and run the tests.",
+  "i",
+  35,
+  6,
+];
+
+const planned = (day, [name, text, tag, from, count, options = {}]) =>
+  task(day, name, { text, plan: taskPlan(tag, range(from, count), options) });
+
+async function secondWindow(day) {
+  const page = day.window.page();
+  const windows = page.locator(day.workbench.WORKBENCH);
+  const before = await windows.count();
+  const open = page.getByRole("button", { name: "Open another Workbench" }).last();
+  await open.click({ timeout: SEND_MS });
+  await sleep(SETTLE_MS * 2);
+  return { windowsBefore: before, windowsAfter: await windows.count() };
+}
+
+async function restartKeiko(day) {
+  day.context.stop();
+  day.context.start();
+  await pairCustomerProduct(day.context);
+  await day.window.page().reload();
+  await day.window.waitFor({ timeout: SEND_MS });
+  await sleep(SETTLE_MS * 2);
+  return {};
+}
+
+/** The morning: everything after the first task happens in the window the first task opened. */
+async function theDay(day) {
+  for (const entry of TASKS) await planned(day, entry);
+  await step(day, "new-task", async () => (await startNewTask(day.window), {}));
+  await planned(day, AFTER_NEW_TASK);
+  await step(day, "coding-history-oldest", async () => {
+    await openFromHistory(day.window, { oldest: true });
+    return {};
+  });
+  await planned(day, FROM_HISTORY);
+  await step(day, "second-workbench-window", () => secondWindow(day));
+  await planned(day, BESIDE_SECOND);
+  await step(day, "keiko-restarted", () => restartKeiko(day));
+  await planned(day, AFTER_RESTART);
+}
+
+async function exercise(context) {
+  const session = await prepareWorkbench(context);
+  const workbench = await import("../coding-workbench-lab/wb-ui.mjs");
+  const day = { context, workbench, records: [] };
+  const first = taskPlan("a", range(1, 12));
+  const way = { name: "workbench-day", worktree: true, mode: FULL_ACCESS, inWindow: true };
+  const began = Date.now();
+  const ended = await runWay(context, session, way, {
+    repository: context.repository,
+    text: "Finish the modules 1 to 12 and run the tests.",
+    budgetMs: TASK_MS,
+    plan: (root) => {
+      day.root = root;
+      return first;
+    },
+    afterwards: async (window, picture) => {
+      day.window = window;
+      day.picture = picture;
+      await theDay(day);
+    },
+  });
+  day.records.unshift({
+    step: "first-task",
+    runId: ended.runId,
+    state: ended.state,
+    tools: first.tools,
+    results: first.results,
+    changed: `${String(changed(day.root, "a", first.modules))}/12`,
+    told: withoutPaths(ended.shownText ?? "")
+      .split("\n")
+      .filter(Boolean)
+      .slice(-25)
+      .join(" | ")
+      .slice(-2_000),
+    seconds: Math.round((Date.now() - began) / 1_000),
+  });
+  return day.records;
+}
+
+async function main(source) {
+  if (process.platform !== "win32") throw new Error("the working day is measured on Windows");
+  const root = mkdtempSync(join(realpathSync(homedir()), "keiko-workbench-day-"));
+  const twin = await startCustomerShapeLiteLlmTwin();
+  let context;
+  let records = [];
+  try {
+    const artifact = installFrom(join(root, "consumer"), source);
+    context = await setupProduct(root, "windows-workbench-day", artifact, twin);
+    rmSync(context.repository, { recursive: true, force: true });
+    createRepository(context.repository, "https://code.example.invalid/team/workbench-day.git");
+    addMediumProject(context.repository);
+    context.start();
+    records = await exercise(context);
+  } finally {
+    const out = process.env.KEIKO_CUSTOMER_PICTURES;
+    if (out) {
+      mkdirSync(out, { recursive: true });
+      writeFileSync(join(out, "workbench-day.json"), `${JSON.stringify(records, null, 2)}\n`);
+    }
+    try {
+      context?.stop();
+    } finally {
+      await twin.close();
+      reportTimeline(join(root, "state"));
+      rmSync(root, { force: true, recursive: true, maxRetries: 3 });
+    }
+  }
+  const broken = records.filter(
+    (record) => record.broke !== undefined || (record.state && record.state !== "succeeded"),
+  );
+  process.stdout.write(
+    `workbench day: ${String(records.length)} steps, ${String(broken.length)} not as planned\n`,
+  );
+}
+
+if (isMainModule(import.meta.url)) await main(process.argv.slice(2));

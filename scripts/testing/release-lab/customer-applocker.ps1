@@ -37,6 +37,8 @@ param(
     [ValidateSet('idle', 'busy', 'throttled')][string]$ColdStart,
     # A measurement without AppLocker: the first tasks in a project with this many installed files.
     [ValidateRange(1, 1000000)][int]$LargeProject,
+    # A measurement without AppLocker: a whole working day in one Workbench window (#4936).
+    [switch]$WorkbenchDay,
     # The publish profile as a measurement: its first task this many times on one machine.
     [ValidateRange(1, 99)][int]$Repeats,
     # With -Repeats: another program keeps creating and removing files beside the ones Keiko reads,
@@ -60,6 +62,7 @@ if ([bool]$Breaks -ne ($CustomerProfile -eq 'windows-run-recovery')) { throw 'Br
 if ($HostFacts -and ($Cleanup -or $Archive)) { throw 'The host facts install no Keiko' }
 if ($ColdStart -and ($Cleanup -or $HostFacts -or $GuardOnly -or $Replaced)) { throw 'The cold starts are a measurement of their own' }
 if ($LargeProject -and ($Cleanup -or $HostFacts -or $GuardOnly -or $Replaced -or $ColdStart)) { throw 'The large project is a measurement of its own' }
+if ($WorkbenchDay -and ($LargeProject -or $Cleanup -or $HostFacts -or $GuardOnly -or $Replaced -or $ColdStart -or $Repeats)) { throw 'The working day is a measurement of its own' }
 if ($Repeats -and $CustomerProfile -ne 'windows-publish') { throw 'Only the publish profile repeats its task' }
 if ($FolderPauseMs -and !$Repeats) { throw 'A busy folder is part of the repeated task' }
 if ($Helper -ne 'blocked' -and !$Cleanup) { throw 'The cases of the gate name their own policy' }
@@ -222,7 +225,7 @@ function Invoke-CustomerCase([string]$Case, [string]$Sid, [string]$Image, [strin
     # Prints the case's verdict and body-free Activity Log fields; the lab directory is removed below.
     # The two states of the ordinary PC have to end inside the job's own limit, which keeps no log.
     # The states for script files test three more projects, about 35 seconds each.
-    Invoke-AccountScript $userName $Password ('"{0}" -LabRoot "{1}" -Case {2}' -f $worker, $labRoot, $Case) $prefix $(if ($Replaced -or $Repeats) { 85 } elseif ($Case -eq 'cold-start') { 40 } elseif ($Case -eq 'large-project') { 75 } elseif ($Case -like '*-programs-allowed' -or $CustomerProfile -eq 'windows-publish') { 30 } elseif ($CustomerProfile -eq 'windows-ordinary-pc') { 22 } elseif ($CustomerProfile -eq 'windows-application-control' -and $Case -match '-(script-rules|helper-missing)$') { 18 } else { 12 }) $labShell
+    Invoke-AccountScript $userName $Password ('"{0}" -LabRoot "{1}" -Case {2}' -f $worker, $labRoot, $Case) $prefix $(if ($Replaced -or $Repeats) { 85 } elseif ($Case -eq 'cold-start') { 40 } elseif ($Case -eq 'large-project') { 75 } elseif ($Case -eq 'workbench-day') { 150 } elseif ($Case -like '*-programs-allowed' -or $CustomerProfile -eq 'windows-publish') { 30 } elseif ($CustomerProfile -eq 'windows-ordinary-pc') { 22 } elseif ($CustomerProfile -eq 'windows-application-control' -and $Case -match '-(script-rules|helper-missing)$') { 18 } else { 12 }) $labShell
     if (!(Test-Path "$prefix.ok")) {
         try {
             if ($Image) { Write-AppLockerState $Image }
@@ -519,6 +522,10 @@ try {
     }
     $sid = (New-StandardAccount $userName $password).SID.Value
     Install-LabPrerequisites $sid
+    if ($WorkbenchDay) {
+        Invoke-CustomerCase 'workbench-day' $sid '' $password
+        return
+    }
     if ($LargeProject) {
         Enable-FileScanner
         Invoke-CustomerCase 'large-project' $sid '' $password
