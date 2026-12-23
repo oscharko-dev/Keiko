@@ -2297,26 +2297,13 @@ function forgetChangedConnections(
   state: RuntimeGatewayState,
   previous: GatewayConfig | undefined,
 ): void {
-  const activation = state.activation;
-  if (activation?.unread() !== true) return;
-  const before = previous?.providers ?? [];
-  const after = state.config?.providers ?? [];
-  // First what comes back or changes once more, then what leaves or changes now.
-  for (const { modelId } of providersChangedIn(after, before)) activation.changedAgain(modelId);
-  for (const { modelId } of providersChangedIn(before, after))
-    activation.forget(modelId, "configuration-changed");
-}
-
-/** The providers of `these` that `others` lacks or binds to another connection. */
-function providersChangedIn(
-  these: readonly ModelProviderConfig[],
-  others: readonly ModelProviderConfig[],
-): readonly ModelProviderConfig[] {
-  const byId = new Map(others.map((provider) => [provider.modelId, provider]));
-  return these.filter((provider) => {
-    const other = byId.get(provider.modelId);
-    return other === undefined || !sameActivationBinding(provider, other);
-  });
+  if (state.activation?.unread() !== true) return;
+  const next = new Map(state.config?.providers.map((provider) => [provider.modelId, provider]));
+  for (const provider of previous?.providers ?? []) {
+    const now = next.get(provider.modelId);
+    if (now === undefined || !sameActivationBinding(provider, now))
+      state.activation.forget(provider.modelId, "configuration-changed");
+  }
 }
 
 // Capabilities live beside the providers, so identical providers mean identical connections.
