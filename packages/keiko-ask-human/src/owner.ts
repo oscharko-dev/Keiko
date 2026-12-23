@@ -52,6 +52,7 @@ import {
 import {
   budgetExhaustedResult,
   refusedResult,
+  runEndedResult,
   SETTLEMENT_PHASES,
   settledResult,
   stoppedAskingResult,
@@ -330,6 +331,15 @@ function recordScope(record: AskHumanRequestRecord, call: LineCall): AskHumanLog
   };
 }
 
+/** Why a settled request's cards go away, from how it was settled. */
+function withdrawReasonOf(settlement: AskHumanSettlement): AskHumanWithdrawReason {
+  if (settlement.outcome === "run_ended") return "run_ended";
+  if (settlement.outcome === "declined" && settlement.reason === "stopped_asking") {
+    return "stopped_asking";
+  }
+  return "settled";
+}
+
 async function withdrawRecord(
   deps: Deps,
   record: AskHumanRequestRecord,
@@ -343,16 +353,25 @@ async function withdrawRecord(
   }
 }
 
-/**
- * Records that a request is shown. When the request changed after it was read, or was shown before,
- * it is read again: a card that a late `present` showed for a request settled meanwhile goes away.
- */
-async function confirmShown(
+/** Reads the request again and takes its card away when it was settled meanwhile. */
+async function withdrawIfSettled(
   deps: Deps,
   record: AskHumanRequestRecord,
   call: LineCall,
 ): Promise<void> {
-  if (record.presentation === "pending") {
+  const current = await deps.store.readRequest(record.requestId);
+  if (current?.settlement !== undefined) {
+    await withdrawRecord(deps, current, withdrawReasonOf(current.settlement), call);
+  }
+}
+
+/** Marks a pending request as shown; false when it changed since it was read. */
+async function markShown(
+  deps: Deps,
+  record: AskHumanRequestRecord,
+  call: LineCall,
+): Promise<boolean> {
+  try {
     const outcome = await deps.store.commit({
       requests: [
         {
@@ -361,12 +380,32 @@ async function confirmShown(
         },
       ],
     });
-    if (outcome === "committed") return;
+    return outcome === "committed";
+  } catch (error: unknown) {
+    // The request may have been settled while `present` ran: its late card still goes away. A
+    // failing read here is logged on its own; the caller logs the failed commit.
+    try {
+      await withdrawIfSettled(deps, record, call);
+    } catch (readError: unknown) {
+      const kind = storeFailureKind(readError);
+      recordAskHumanFailure(deps.log, recordScope(record, call), kind, failureCause(readError));
+    }
+    throw error;
   }
-  const current = await deps.store.readRequest(record.requestId);
-  if (current?.settlement !== undefined) {
-    await withdrawRecord(deps, current, "settled", call);
-  }
+}
+
+/**
+ * Records that a request is shown. When the request changed after it was read, or was shown before,
+ * it is read again: a card that a late `present` showed for a request settled meanwhile goes away,
+ * also when the commit that marks it as shown fails.
+ */
+async function confirmShown(
+  deps: Deps,
+  record: AskHumanRequestRecord,
+  call: LineCall,
+): Promise<void> {
+  if (record.presentation === "pending" && (await markShown(deps, record, call))) return;
+  await withdrawIfSettled(deps, record, call);
 }
 
 /** Shows a stored request; a failure is logged and retried on the next `ask`, `resume` or `recover`. */
@@ -413,6 +452,42 @@ function duplicateResult(
   return { status: "duplicate", openRequestId };
 }
 
+/**
+ * A repeated question gets the earlier result. The repeat hands that result over to the run, so it
+ * claims the request with the same compare-and-set as `resume`: a later `resume` gets
+ * `resumed: false`, and the run continues once.
+ */
+async function repeatResult(
+  deps: Deps,
+  context: AskHumanCallContext,
+  earlier: AskHumanRequestRecord & { readonly settlement: AskHumanSettlement },
+  digest: string,
+  matched: { scope: AskHumanLogScope },
+): Promise<Attempt<AskHumanResult>> {
+  const { settlement } = earlier;
+  // The call has read the earlier request: a failed claim is logged on that request's lines.
+  matched.scope = recordScope(earlier, context);
+  if (!earlier.resumeClaimed) {
+    const outcome = await deps.store.commit({
+      requests: [
+        {
+          expectedRevision: earlier.revision,
+          next: { ...earlier, revision: earlier.revision + 1, resumeClaimed: true },
+        },
+      ],
+    });
+    if (outcome === "conflict") return CONFLICT;
+  }
+  // About a request another call asked: the line joins that request's lines.
+  recordAskHumanRequest(
+    deps.log,
+    recordScope(earlier, context),
+    SETTLEMENT_PHASES[settlement.outcome],
+    { requestDigest: digest, repeat: true },
+  );
+  return settledResult(earlier, settlement, true);
+}
+
 /** The rules that answer a call without a new request, in their fixed order. */
 async function gateCall(
   deps: Deps,
@@ -420,32 +495,33 @@ async function gateCall(
   run: AskHumanRunRecord,
   input: AskHumanRequestInput,
   digest: string,
-): Promise<AskHumanResult | undefined> {
+  matched: { scope: AskHumanLogScope },
+): Promise<Attempt<AskHumanResult> | undefined> {
   const scope = callScope(context, { kind: input.kind });
   if (run.state === "ended") {
     recordAskHumanRequest(deps.log, scope, "run-ended", { requestCount: run.requestCount });
-    return { status: "run_ended" };
+    return runEndedResult(input.kind);
   }
   if (run.state === "stopped_asking") {
     recordAskHumanRequest(deps.log, scope, "declined", { requestCount: run.requestCount });
-    return stoppedAskingResult();
+    return stoppedAskingResult(input.kind);
   }
   const earlier = await deps.store.findSettled(runKey(context), digest);
   if (earlier?.settlement !== undefined) {
-    const phase = SETTLEMENT_PHASES[earlier.settlement.outcome];
-    // About a request another call asked: the line joins that request's lines.
-    recordAskHumanRequest(deps.log, recordScope(earlier, context), phase, {
-      requestDigest: digest,
-      repeat: true,
-    });
-    return settledResult(earlier, earlier.settlement, true);
+    return repeatResult(
+      deps,
+      context,
+      { ...earlier, settlement: earlier.settlement },
+      digest,
+      matched,
+    );
   }
   if (run.openRequestId !== undefined) {
     return duplicateResult(deps, context, run.openRequestId, input);
   }
   if (run.requestCount >= deps.requestsPerRun) {
     recordAskHumanRequest(deps.log, scope, "budget-exhausted", { requestCount: run.requestCount });
-    return budgetExhaustedResult(deps.requestsPerRun);
+    return budgetExhaustedResult(deps.requestsPerRun, input.kind);
   }
   return undefined;
 }
@@ -542,16 +618,23 @@ async function ask(
   // An unshown open request is shown again once per call and request, not once per contended
   // retry; a request another call opened meanwhile still gets its turn.
   let reshownId: string | undefined;
-  return guarded(deps, callScope(context, { kind: input.kind }), "call", () =>
-    retrying(async () => {
-      const run = (await deps.store.readRun(runKey(context))) ?? freshRun(context);
-      if (run.openRequestId !== reshownId) {
-        reshownId = run.openRequestId;
-        await reshowOpen(deps, run, context);
-      }
-      const gated = await gateCall(deps, context, run, input, digest);
-      return gated ?? openRequest(deps, context, run, input, digest);
-    }),
+  const matched = { scope: callScope(context, { kind: input.kind }) };
+  return guarded(
+    deps,
+    () => matched.scope,
+    "call",
+    () =>
+      retrying(async () => {
+        // Each try starts from the call's own scope until it has read an earlier request.
+        matched.scope = callScope(context, { kind: input.kind });
+        const run = (await deps.store.readRun(runKey(context))) ?? freshRun(context);
+        if (run.openRequestId !== reshownId) {
+          reshownId = run.openRequestId;
+          await reshowOpen(deps, run, context);
+        }
+        const gated = await gateCall(deps, context, run, input, digest, matched);
+        return gated ?? openRequest(deps, context, run, input, digest);
+      }),
   );
 }
 
@@ -665,7 +748,7 @@ async function settleRecord(
     settlementDetails(record, prepared.settlement),
   );
   // The person may have answered from another process or window: every card of the request goes.
-  await withdrawRecord(deps, record, prepared.stopAsking ? "stopped_asking" : "settled", call);
+  await withdrawRecord(deps, record, withdrawReasonOf(prepared.settlement), call);
   await saveMaterial(deps, record, prepared, call);
   return { accepted: true };
 }
@@ -702,6 +785,9 @@ async function respond(
         const lineScope = recordScope(record, call);
         failureScope = lineScope;
         if (record.settlement !== undefined) {
+          // A card used after its request settled is stale: a withdraw that failed earlier gets
+          // another try, so the card goes away as soon as somebody uses it.
+          await withdrawRecord(deps, record, withdrawReasonOf(record.settlement), call);
           return refusedResponse(deps, lineScope, "already_settled");
         }
         prepared ??= prepareSettlement(deps, record, raw);
@@ -841,8 +927,7 @@ async function finishRun(
       SETTLEMENT_PHASES[settled.settlement.outcome],
       settlementDetails(settled, settled.settlement),
     );
-    const reason = state === "ended" ? "run_ended" : "stopped_asking";
-    await withdrawRecord(deps, settled, reason, context);
+    await withdrawRecord(deps, settled, withdrawReasonOf(settled.settlement), context);
   } else {
     // No open request: the line still records that the run stopped asking or ended.
     const phase = state === "ended" ? "run-ended" : "declined";

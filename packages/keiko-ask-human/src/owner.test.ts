@@ -6,7 +6,7 @@ import {
 import { redactContent } from "@oscharko-dev/keiko-security";
 import { AskHumanContentionError } from "./errors.js";
 import { createAskHumanOwner, type AskHumanOwner, type AskHumanOwnerLimits } from "./owner.js";
-import type { AskHumanStore, HumanChannel, MaterialSink } from "./ports.js";
+import type { AskHumanRequestRecord, AskHumanStore, HumanChannel, MaterialSink } from "./ports.js";
 import { FACT, GUIDE, RUN, fieldsOf, ownerFixture, phases, target } from "./_support.js";
 import {
   createInMemoryAskHumanStore,
@@ -553,7 +553,8 @@ describe("showing a request", () => {
     late.owner = owner;
     const result = await owner.ask(RUN, GUIDE);
     expect(result.status).toBe("pending");
-    expect(recording.withdrawn.map((entry) => entry.reason)).toEqual(["run_ended", "settled"]);
+    // The late card goes with the reason its request was settled with.
+    expect(recording.withdrawn.map((entry) => entry.reason)).toEqual(["run_ended", "run_ended"]);
   });
 
   it("shows an unshown open request again on every later call of its run", async () => {
@@ -578,5 +579,108 @@ describe("showing a request", () => {
       result: { status: "pending", requestId: id },
     });
     expect(channel.presented.map((request) => request.requestId)).toEqual([id]);
+  });
+});
+
+/** A store whose commit that marks a request as shown fails, after `before` ran. */
+function failingMarkShownStore(before: () => Promise<void>, failRead = false): AskHumanStore {
+  const inner = createInMemoryAskHumanStore();
+  let failing = false;
+  return {
+    ...inner,
+    readRequest: (requestId): Promise<AskHumanRequestRecord | undefined> =>
+      failing && failRead ? Promise.reject(new Error("read gone")) : inner.readRequest(requestId),
+    commit: async (change): Promise<"committed" | "conflict"> => {
+      const [write] = change.requests;
+      if (change.run === undefined && write?.next.presentation === "shown") {
+        await before();
+        failing = true;
+        throw new Error("mark shown failed");
+      }
+      return inner.commit(change);
+    },
+  };
+}
+
+describe("handing a result over once and taking stale cards away", () => {
+  it("takes a late card away when the commit that marks it shown fails", async () => {
+    const late: { owner?: AskHumanOwner } = {};
+    const store = failingMarkShownStore(async () => {
+      // The run ends while the card is on its way, and the mark-shown commit then fails.
+      await late.owner?.endRun(RUN);
+    });
+    const { owner, channel, log } = ownerFixture({ store });
+    late.owner = owner;
+    await expect(owner.ask(RUN, GUIDE)).resolves.toMatchObject({ status: "pending" });
+    expect(channel.withdrawn.map((entry) => entry.reason)).toEqual(["run_ended", "run_ended"]);
+    expect(phases(log.lines)).toContain("store-write");
+  });
+
+  it("logs a failed read after a failed mark-shown commit, and the call still returns", async () => {
+    const store = failingMarkShownStore(() => Promise.resolve(), true);
+    const { owner, channel, log } = ownerFixture({ store });
+    await expect(owner.ask(RUN, GUIDE)).resolves.toMatchObject({ status: "pending" });
+    expect(channel.withdrawn).toEqual([]);
+    const failures = log.lines.filter((line) => line.op === "ask-human.request.failed");
+    expect(failures.map((line) => line.extra?.failureKind)).toEqual(["store-read", "store-write"]);
+    expect(failures.map((line) => line.extra?.requestId)).toEqual([
+      "ask-request-1",
+      "ask-request-1",
+    ]);
+  });
+
+  it("takes a stale card away again when somebody uses it after a failed withdraw", async () => {
+    const { owner, channel, log } = ownerFixture();
+    const id = await askPending(owner);
+    channel.failWithdrawWith = new Error("withdraw failed");
+    await expect(owner.respond(target(id), { action: "dismiss" })).resolves.toEqual({
+      accepted: true,
+    });
+    expect(phases(log.lines)).toContain("channel-withdraw");
+    channel.failWithdrawWith = undefined;
+    await expect(owner.respond(target(id), { action: "decline" })).resolves.toEqual({
+      accepted: false,
+      reason: "already_settled",
+    });
+    expect(channel.withdrawn).toEqual([{ requestId: id, reason: "settled" }]);
+  });
+
+  it("hands an answer over once when a repeat and a resume race for it", async () => {
+    const inner = createInMemoryAskHumanStore();
+    const racing: { owner?: AskHumanOwner; armed: boolean; resumed?: boolean | undefined } = {
+      armed: false,
+    };
+    const store: AskHumanStore = {
+      ...inner,
+      commit: async (change) => {
+        const [write] = change.requests;
+        if (racing.armed && write?.next.resumeClaimed === true) {
+          // A resume claims the answer between the repeat's read and its claim; once only.
+          racing.armed = false;
+          racing.resumed = (await racing.owner?.resume(target("ask-request-1")))?.resumed;
+        }
+        return inner.commit(change);
+      },
+    };
+    const { owner } = ownerFixture({ store });
+    racing.owner = owner;
+    const id = await askPending(owner);
+    await owner.respond(target(id), { action: "answer", text: "Use connect()." });
+    racing.armed = true;
+    await expect(owner.ask(RUN, GUIDE)).resolves.toMatchObject({
+      status: "answered",
+      repeat: true,
+    });
+    expect(racing.resumed).toBe(true);
+    await expect(owner.resume(target(id))).resolves.toMatchObject({ resumed: false });
+  });
+
+  it("claims the answer when a repeat hands it over, so a later resume does not continue the run", async () => {
+    const { owner, store } = ownerFixture();
+    const id = await askPending(owner);
+    await owner.respond(target(id), { action: "answer", text: "Use connect()." });
+    await expect(owner.ask(RUN, GUIDE)).resolves.toMatchObject({ repeat: true });
+    await expect(store.readRequest(id)).resolves.toMatchObject({ resumeClaimed: true });
+    await expect(owner.resume(target(id))).resolves.toMatchObject({ resumed: false });
   });
 });

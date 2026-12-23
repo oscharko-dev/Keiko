@@ -23,10 +23,18 @@ import {
 } from "./testing.js";
 
 export { ASK_HUMAN_SCENARIOS } from "./scenario-table.js";
+export {
+  ASK_HUMAN_STORE_CHECKS,
+  runAskHumanStoreContract,
+  type AskHumanStoreCheck,
+  type AskHumanStoreContractSubject,
+} from "./store-contract.js";
 
 /**
- * What a composition provides. Every owner it creates must share one durable state. The scenarios
- * run with the default limits, so a composition creates its owner exactly as in production.
+ * What a composition provides. Every owner it creates must share one durable state. Every scenario
+ * needs an empty store: the caller passes a fresh composition, over an empty store, to each run of
+ * a scenario. The scenarios run with the default limits, so a composition creates its owner exactly
+ * as in production.
  */
 export interface AskHumanScenarioComposition {
   /** Creates an owner over the composition's store, as a separate process would. */
@@ -46,48 +54,51 @@ export type ScenarioRequestRef = `request:${string}`;
 /** A card the step takes away and why: `request:1 settled`. */
 export type ScenarioWithdrawal = `${ScenarioRequestRef} ${AskHumanWithdrawReason}`;
 
+/**
+ * A card the step shows, as the channel received it: `requestId` as `request:N` and `createdAt` as
+ * `<createdAt>`. Every call step states the cards it shows; a step that names none shows none.
+ */
+export type ScenarioCard = Readonly<Record<string, unknown>>;
+
+/** What every call step states besides its result: its log lines and the cards it shows and takes. */
+interface CallExpectations {
+  readonly lines: readonly ExpectedLine[];
+  readonly shown?: readonly ScenarioCard[];
+  readonly withdrawn?: readonly ScenarioWithdrawal[];
+}
+
 export type AskHumanScenarioStep =
-  | {
+  | (CallExpectations & {
       readonly step: "ask";
       readonly run: string;
       readonly surface?: AskHumanSurface;
       readonly input: unknown;
       readonly asker?: unknown;
       readonly result: unknown;
-      readonly lines: readonly ExpectedLine[];
-      readonly withdrawn?: readonly ScenarioWithdrawal[];
-    }
-  | {
+    })
+  | (CallExpectations & {
       readonly step: "respond";
       readonly request: ScenarioRequestRef;
       readonly surface?: AskHumanSurface;
       readonly response: unknown;
       readonly result: unknown;
-      readonly lines: readonly ExpectedLine[];
-      readonly withdrawn?: readonly ScenarioWithdrawal[];
-    }
-  | {
+    })
+  | (CallExpectations & {
       readonly step: "resume";
       readonly request: ScenarioRequestRef;
       readonly surface?: AskHumanSurface;
       readonly result: unknown;
-      readonly lines: readonly ExpectedLine[];
-      readonly withdrawn?: readonly ScenarioWithdrawal[];
-    }
-  | {
+    })
+  | (CallExpectations & {
       readonly step: "stop_asking" | "end_run";
       readonly run: string;
       readonly surface?: AskHumanSurface;
-      readonly lines: readonly ExpectedLine[];
-      readonly withdrawn?: readonly ScenarioWithdrawal[];
-    }
-  | {
+    })
+  | (CallExpectations & {
       readonly step: "recover";
       readonly surface?: AskHumanSurface;
       readonly result: unknown;
-      readonly lines: readonly ExpectedLine[];
-      readonly withdrawn?: readonly ScenarioWithdrawal[];
-    }
+    })
   | { readonly step: "restart" }
   | { readonly step: "use_owner"; readonly owner: "first" | "second" }
   | { readonly step: "advance"; readonly ms: number }
@@ -146,13 +157,20 @@ function idOf(ref: ScenarioRequestRef): string {
   return `scenario-request-${ref.slice("request:".length)}`;
 }
 
+const PLACEHOLDER_KEYS: ReadonlySet<string> = new Set([
+  "digest",
+  "suppliedAt",
+  "materialId",
+  "createdAt",
+]);
+
 /** Replaces ids, digests and times with stable placeholders so results compare across stores. */
 function normalize(value: unknown): unknown {
   if (typeof value === "string") return refOf(value);
   if (Array.isArray(value)) return value.map((item) => normalize(item));
   if (typeof value !== "object" || value === null) return value;
   const entries = Object.entries(value).map(([key, item]) => {
-    if (key === "digest" || key === "suppliedAt" || key === "materialId") return [key, `<${key}>`];
+    if (PLACEHOLDER_KEYS.has(key)) return [key, `<${key}>`];
     return [key, normalize(item)];
   });
   return Object.fromEntries(entries);
@@ -255,9 +273,10 @@ async function runControl(state: RunState, step: AskHumanScenarioStep): Promise<
   }
 }
 
-/** Where the log and the withdrawals stood before a step, so a step sees only its own effects. */
+/** Where the log and the cards stood before a step, so a step sees only its own effects. */
 interface StepMark {
   readonly lines: number;
+  readonly shown: number;
   readonly withdrawn: number;
 }
 
@@ -274,7 +293,10 @@ function checkStep(
     const lines = state.log.lines.slice(from.lines).map(project);
     deepStrictEqual(lines, step.lines, `${where(state)}: log lines`);
   }
-  // Every call step states the cards it withdraws and why; a step that names none withdraws none.
+  // Every call step states the cards it shows and withdraws; a step that names none has none.
+  const shown = normalize(state.channel.presented.slice(from.shown));
+  const expectedShown = "shown" in step ? (step.shown ?? []) : [];
+  deepStrictEqual(shown, [...expectedShown], `${where(state)}: shown`);
   const withdrawn = state.channel.withdrawn
     .slice(from.withdrawn)
     .map((entry) => `${refOf(entry.requestId)} ${entry.reason}`);
@@ -282,7 +304,10 @@ function checkStep(
   deepStrictEqual(withdrawn, [...expected], `${where(state)}: withdrawn`);
 }
 
-/** Runs one scenario against a composition; throws an assertion error at the first difference. */
+/**
+ * Runs one scenario against a composition whose store is empty; throws an assertion error at the
+ * first difference.
+ */
 export async function runAskHumanScenario(
   composition: AskHumanScenarioComposition,
   scenario: AskHumanScenario,
@@ -298,7 +323,11 @@ export async function runAskHumanScenario(
     state.step = index;
     // Steps run one after another: each one checks the state the previous one left.
     if (await runControl(state, step)) continue; // NOSONAR typescript:S9382 -- sequential by design
-    const from = { lines: log.lines.length, withdrawn: channel.withdrawn.length };
+    const from = {
+      lines: log.lines.length,
+      shown: channel.presented.length,
+      withdrawn: channel.withdrawn.length,
+    };
     const result = await runCall(state, step); // NOSONAR typescript:S9382 -- sequential by design
     checkStep(state, step, result, from);
   }

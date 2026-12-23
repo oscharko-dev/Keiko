@@ -46,11 +46,35 @@ describe("the shared Ask Human scenario table", () => {
     );
   });
 
+  it("fails a step whose log lines differ from the expected ones", async () => {
+    const [first] = ASK_HUMAN_SCENARIOS;
+    const [step] = first?.steps ?? [];
+    if (first === undefined || step?.step !== "ask")
+      throw new Error("The table starts with an ask.");
+    const [line] = step.lines;
+    const broken: AskHumanScenario = {
+      ...first,
+      steps: [{ ...step, lines: [{ ...line, questionChars: 1 }] }],
+    };
+    await expect(runAskHumanScenario(inMemoryComposition(), broken)).rejects.toThrow(
+      `Ask Human scenario "${first.name}", step 1: log lines`,
+    );
+  });
+
+  const ASK_CARD = {
+    requestId: "request:1",
+    surface: "chat",
+    kind: "missing_knowledge",
+    question: "Who owns billing?",
+    why: "No owner is named.",
+    createdAt: "<createdAt>",
+  } as const;
   const ASK: AskHumanScenarioStep = {
     step: "ask",
     run: "run-a",
     input: { kind: "missing_knowledge", question: "Who owns billing?", why: "No owner is named." },
     result: { status: "pending", requestId: "request:1" },
+    shown: [ASK_CARD],
     lines: [
       {
         op: "ask-human.request",
@@ -74,6 +98,17 @@ describe("the shared Ask Human scenario table", () => {
     openCount: 0,
     waitMs: 0,
   } as const;
+
+  it("fails a step that shows a card it does not name, or shows other text", async () => {
+    const { shown: _shown, ...unnamed } = ASK;
+    await expect(
+      runAskHumanScenario(inMemoryComposition(), { name: "unnamed card", steps: [unnamed] }),
+    ).rejects.toThrow('Ask Human scenario "unnamed card", step 1: shown');
+    const changed = { ...ASK, shown: [{ ...ASK_CARD, why: "Another why." }] };
+    await expect(
+      runAskHumanScenario(inMemoryComposition(), { name: "changed card", steps: [changed] }),
+    ).rejects.toThrow('Ask Human scenario "changed card", step 1: shown');
+  });
 
   it("fails a step that withdraws a card it does not name", async () => {
     const scenario: AskHumanScenario = {

@@ -13,7 +13,7 @@ import {
   formatActivityLogProofLine,
 } from "../../../tests/support/activity-log-proof.js";
 import type { AskHumanStore, MaterialSink } from "./ports.js";
-import { askHumanCauseChain, recordAskHumanRequest } from "./log.js";
+import { askHumanCauseChain, classShapedKind, recordAskHumanRequest } from "./log.js";
 import { AskHumanContentionError, AskHumanUnavailableError } from "./errors.js";
 import { FACT, GUIDE, RUN, ownerFixture, target } from "./_support.js";
 import { createInMemoryAskHumanStore, type RecordedAskHumanLine } from "./testing.js";
@@ -41,6 +41,11 @@ function failureLine(lines: readonly RecordedAskHumanLine[], kind: string): Reco
 
 class SyntheticOutage extends Error {
   readonly code = "ECONNRESET";
+}
+
+/** Shaped like a real `node:sqlite` failure: an underscore code the Activity Log cannot keep as is. */
+class SqliteFailure extends Error {
+  readonly code = "ERR_SQLITE_ERROR";
 }
 
 function failingCommitStore(): AskHumanStore {
@@ -141,10 +146,56 @@ describe("ask-human.request.failed lines", () => {
       errorKind: "write-failed",
       surface: "chat",
     });
-    expect(record.causeChain).toEqual(
-      askHumanCauseChain(new SyntheticOutage("x", { cause: new TypeError("y") })),
-    );
+    expect(record.causeChain).toEqual(["ECONNRESET", "TypeError"]);
     expect(JSON.stringify(record)).not.toContain("disk gone");
+  });
+
+  it("store-write: a failed repeat claim is logged on the earlier request's lines", async () => {
+    const inner = createInMemoryAskHumanStore();
+    const store: AskHumanStore = {
+      ...inner,
+      commit: (change) =>
+        change.requests[0]?.next.resumeClaimed === true
+          ? Promise.reject(new SyntheticOutage("claim lost"))
+          : inner.commit(change),
+    };
+    const { owner, log } = ownerFixture({ store });
+    const asked = await owner.ask(RUN, GUIDE);
+    if (asked.status !== "pending") throw new Error("expected pending");
+    await owner.respond(target(asked.requestId), { action: "dismiss" });
+    const repeat = {
+      ...RUN,
+      correlationId: "corr-repeat-0001",
+      parentCorrelationId: "corr-turn-0002",
+    };
+    await expect(owner.ask(repeat, GUIDE)).rejects.toBeInstanceOf(AskHumanUnavailableError);
+    const record = persisted(
+      (text) => expectActivityLogProof("ask-human.request.failed.store-write", text),
+      failureLine(log.lines, "store-write"),
+    );
+    expect(record).toMatchObject({
+      correlationId: "corr-repeat-0001",
+      parentCorrelationId: "corr-turn-0002",
+      requestId: asked.requestId,
+      kind: GUIDE.kind,
+    });
+  });
+
+  it("store-write: a node:sqlite error keeps its cause chain on the persisted line", async () => {
+    const inner = createInMemoryAskHumanStore();
+    const store: AskHumanStore = {
+      ...inner,
+      commit: () =>
+        Promise.reject(new SqliteFailure("database is locked", { cause: new RangeError("busy") })),
+    };
+    const { owner, log } = ownerFixture({ store });
+    await expect(owner.ask(RUN, GUIDE)).rejects.toBeInstanceOf(AskHumanUnavailableError);
+    const record = persisted(
+      (text) => expectActivityLogProof("ask-human.request.failed.store-write", text),
+      failureLine(log.lines, "store-write"),
+    );
+    expect(record.causeChain).toEqual(["ErrSqliteError", "RangeError"]);
+    expect(JSON.stringify(record)).not.toContain("database is locked");
   });
 
   it("store-write: an unexpected failure inside a call, such as a throwing clock, is logged as store-write", async () => {
@@ -193,7 +244,7 @@ describe("ask-human.request.failed lines", () => {
       failureLine(log.lines, "store-read"),
     );
     expect(record).toMatchObject({ level: "error", errorKind: "read-failed", kind: GUIDE.kind });
-    expect(record.causeChain).toEqual(askHumanCauseChain(new SyntheticOutage("x")));
+    expect(record.causeChain).toEqual(["ECONNRESET"]);
   });
 
   it("store-contention: a runaway conflict loop is the typed contention error and its own line", async () => {
@@ -525,5 +576,19 @@ describe("askHumanCauseChain", () => {
     expect(askHumanCauseChain(new Error("Contains /etc/passwd and a token")).join(" ")).not.toMatch(
       /passwd|token/u,
     );
+  });
+
+  it("writes every kind in the class shape the Activity Log keeps", () => {
+    const coded = (code: unknown): Error => Object.assign(new Error("x"), { code });
+    expect(askHumanCauseChain(coded("ERR_SQLITE_ERROR"))).toEqual(["ErrSqliteError"]);
+    expect(askHumanCauseChain(coded("ECONNRESET"))).toEqual(["ECONNRESET"]);
+    expect(askHumanCauseChain({ name: "plain" })).toEqual(["Plain"]);
+    expect(askHumanCauseChain({})).toEqual(["Unknown"]);
+    expect(classShapedKind("42_ERR")).toBe("Unknown");
+    expect(classShapedKind("___")).toBe("Unknown");
+    expect(classShapedKind(`a${"x".repeat(70)}`)).toBe("Unknown");
+    for (const kind of askHumanCauseChain(coded("sqlite.busy-retry"))) {
+      expect(kind).toMatch(/^[A-Z][A-Za-z0-9]{0,63}$/u);
+    }
   });
 });

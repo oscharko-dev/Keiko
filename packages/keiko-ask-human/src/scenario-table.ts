@@ -5,6 +5,7 @@
 import {
   ASK_HUMAN_ASSUMPTIONS_INSTRUCTION,
   ASK_HUMAN_LIMITS,
+  ASK_HUMAN_PERMISSION_ASSUMPTIONS_INSTRUCTION,
   ASK_HUMAN_PERMISSION_INSTRUCTION,
   ASK_HUMAN_REFUSAL_MESSAGE,
   type AskHumanKind,
@@ -14,7 +15,9 @@ import type {
   AskHumanScenario,
   AskHumanScenarioStep,
   ExpectedLine,
+  ScenarioCard,
   ScenarioRequestRef,
+  ScenarioWithdrawal,
 } from "./scenarios.js";
 import { codePointCount } from "./validation.js";
 
@@ -60,17 +63,43 @@ function requested(
     readonly options?: readonly string[];
   },
   requestCount: number,
+  surface: "chat" | "workbench" = "chat",
 ): ExpectedLine {
   return {
     op: OP,
     phase: "requested",
     kind: input.kind,
-    surface: "chat",
+    surface,
     requestId: ref,
     openCount: 1,
     requestCount,
     optionCount: input.options?.length ?? 0,
     questionChars: codePointCount(input.question),
+  };
+}
+
+/** The card a request shows: the text as stored (after the floor), with stable placeholders. */
+function card(
+  ref: ScenarioRequestRef,
+  input: {
+    readonly kind: AskHumanKind;
+    readonly question: string;
+    readonly why: string;
+    readonly reference?: string;
+    readonly options?: readonly string[];
+  },
+  extra: { readonly surface?: "chat" | "workbench"; readonly asker?: unknown } = {},
+): ScenarioCard {
+  return {
+    requestId: ref,
+    surface: extra.surface ?? "chat",
+    kind: input.kind,
+    question: input.question,
+    why: input.why,
+    ...(input.reference === undefined ? {} : { reference: input.reference }),
+    ...(input.options === undefined ? {} : { options: [...input.options] }),
+    ...(extra.asker === undefined ? {} : { asker: extra.asker }),
+    createdAt: "<createdAt>",
   };
 }
 
@@ -123,6 +152,7 @@ function dismissedRequests(run: string, first: number, count: number): AskHumanS
         run,
         input,
         result: { status: "pending", requestId: ref },
+        shown: [card(ref, input)],
         lines: [requested(ref, input, offset + 1)],
       },
       {
@@ -140,8 +170,12 @@ function dismissedRequests(run: string, first: number, count: number): AskHumanS
 
 const LIMIT = ASK_HUMAN_LIMITS.defaultRequestsPerRun;
 
-function recovered(openCount: number, unshownCount: number): ExpectedLine {
-  return { op: OP, phase: "recovered", surface: "chat", openCount, unshownCount };
+function recovered(
+  openCount: number,
+  unshownCount: number,
+  surface: "chat" | "workbench" = "chat",
+): ExpectedLine {
+  return { op: OP, phase: "recovered", surface, openCount, unshownCount };
 }
 
 function unknownRequest(
@@ -184,6 +218,18 @@ function declined(
   };
 }
 
+/** Every outcome of a `needs_permission` request without an answer: no permission, go on. */
+const NO_PERMISSION_GO_ON = {
+  permission: "not_granted",
+  instruction: ASK_HUMAN_PERMISSION_ASSUMPTIONS_INSTRUCTION,
+} as const;
+
+/** The notice an outcome without its own instruction carries for `needs_permission`. */
+const NO_PERMISSION = {
+  permission: "not_granted",
+  instruction: ASK_HUMAN_PERMISSION_INSTRUCTION,
+} as const;
+
 const STOPPED = {
   status: "declined",
   reason: "stopped_asking",
@@ -191,6 +237,50 @@ const STOPPED = {
 } as const;
 
 const REDUCED_TEXT = redactContent(CREDENTIAL_TEXT, "preserve");
+
+/** The mirror request as the card shows it: its option labels after the credential floor. */
+const FLOORED_MIRROR = {
+  ...MIRROR,
+  options: MIRROR.options.map((option) => redactContent(option, "preserve")),
+};
+
+/** One request in its own run: asked, settled by the person, then collected once by `resume`. */
+function settledRequest(
+  run: string,
+  ref: ScenarioRequestRef,
+  input: typeof GUIDE | typeof FACT | typeof PERMISSION,
+  settlement: {
+    readonly response: Readonly<Record<string, unknown>>;
+    readonly phase: "declined" | "dismissed";
+    readonly withdrawn: ScenarioWithdrawal;
+    readonly outcome: Readonly<Record<string, unknown>>;
+  },
+): AskHumanScenarioStep[] {
+  return [
+    {
+      step: "ask",
+      run,
+      input,
+      result: { status: "pending", requestId: ref },
+      shown: [card(ref, input)],
+      lines: [requested(ref, input, 1)],
+    },
+    {
+      step: "respond",
+      request: ref,
+      response: settlement.response,
+      result: { accepted: true },
+      withdrawn: [settlement.withdrawn],
+      lines: [settled(settlement.phase, ref, input.kind, 0)],
+    },
+    {
+      step: "resume",
+      request: ref,
+      result: { resumed: true, result: settlement.outcome },
+      lines: [resumed(ref, input.kind, 0)],
+    },
+  ];
+}
 
 export const ASK_HUMAN_SCENARIOS: readonly AskHumanScenario[] = [
   {
@@ -201,6 +291,7 @@ export const ASK_HUMAN_SCENARIOS: readonly AskHumanScenario[] = [
         run: "run-a",
         input: GUIDE,
         result: { status: "pending", requestId: "request:1" },
+        shown: [card("request:1", GUIDE)],
         lines: [requested("request:1", GUIDE, 1)],
       },
       {
@@ -241,6 +332,7 @@ export const ASK_HUMAN_SCENARIOS: readonly AskHumanScenario[] = [
         request: "request:1",
         response: { action: "decline" },
         result: { accepted: false, reason: "already_settled" },
+        withdrawn: ["request:1 settled"],
         lines: [responseRefused("request:1", GUIDE.kind, "already_settled")],
       },
     ],
@@ -248,48 +340,18 @@ export const ASK_HUMAN_SCENARIOS: readonly AskHumanScenario[] = [
   {
     name: "declined and dismissed requests return their closed results",
     steps: [
-      {
-        step: "ask",
-        run: "run-a",
-        input: GUIDE,
-        result: { status: "pending", requestId: "request:1" },
-        lines: [requested("request:1", GUIDE, 1)],
-      },
-      {
-        step: "respond",
-        request: "request:1",
+      ...settledRequest("run-a", "request:1", GUIDE, {
         response: { action: "decline" },
-        result: { accepted: true },
-        withdrawn: ["request:1 settled"],
-        lines: [settled("declined", "request:1", GUIDE.kind, 0)],
-      },
-      {
-        step: "resume",
-        request: "request:1",
-        result: { resumed: true, result: declined("request:1", "person_declined") },
-        lines: [resumed("request:1", GUIDE.kind, 0)],
-      },
-      {
-        step: "ask",
-        run: "run-b",
-        input: FACT,
-        result: { status: "pending", requestId: "request:2" },
-        lines: [requested("request:2", FACT, 1)],
-      },
-      {
-        step: "respond",
-        request: "request:2",
+        phase: "declined",
+        withdrawn: "request:1 settled",
+        outcome: declined("request:1", "person_declined"),
+      }),
+      ...settledRequest("run-b", "request:2", FACT, {
         response: { action: "dismiss" },
-        result: { accepted: true },
-        withdrawn: ["request:2 settled"],
-        lines: [settled("dismissed", "request:2", FACT.kind, 0)],
-      },
-      {
-        step: "resume",
-        request: "request:2",
-        result: { resumed: true, result: { status: "dismissed", requestId: "request:2" } },
-        lines: [resumed("request:2", FACT.kind, 0)],
-      },
+        phase: "dismissed",
+        withdrawn: "request:2 settled",
+        outcome: { status: "dismissed", requestId: "request:2" },
+      }),
     ],
   },
   {
@@ -300,6 +362,7 @@ export const ASK_HUMAN_SCENARIOS: readonly AskHumanScenario[] = [
         run: "run-a",
         input: GUIDE,
         result: { status: "pending", requestId: "request:1" },
+        shown: [card("request:1", GUIDE)],
         lines: [requested("request:1", GUIDE, 1)],
       },
       {
@@ -314,6 +377,7 @@ export const ASK_HUMAN_SCENARIOS: readonly AskHumanScenario[] = [
         run: "run-b",
         input: FACT,
         result: { status: "pending", requestId: "request:2" },
+        shown: [card("request:2", FACT)],
         lines: [requested("request:2", FACT, 1)],
       },
     ],
@@ -326,6 +390,7 @@ export const ASK_HUMAN_SCENARIOS: readonly AskHumanScenario[] = [
         run: "run-a",
         input: GUIDE,
         result: { status: "pending", requestId: "request:1" },
+        shown: [card("request:1", GUIDE)],
         lines: [requested("request:1", GUIDE, 1)],
       },
       {
@@ -358,11 +423,25 @@ export const ASK_HUMAN_SCENARIOS: readonly AskHumanScenario[] = [
           },
         ],
       },
+      // The repeat handed the answer over: the run continues on it, never a second time.
+      {
+        step: "resume",
+        request: "request:1",
+        result: {
+          resumed: false,
+          result: answered("request:1", GUIDE.kind, {
+            text: "Version 5.2 renamed open() to connect().",
+            material: [],
+          }),
+        },
+        lines: [],
+      },
       {
         step: "ask",
         run: "run-a",
         input: { ...GUIDE, reference: "bar 2.0" },
         result: { status: "pending", requestId: "request:2" },
+        shown: [card("request:2", { ...GUIDE, reference: "bar 2.0" })],
         lines: [requested("request:2", GUIDE, 2)],
       },
     ],
@@ -392,9 +471,25 @@ export const ASK_HUMAN_SCENARIOS: readonly AskHumanScenario[] = [
       },
       {
         step: "ask",
+        run: "run-a",
+        input: PERMISSION,
+        result: { ...NO_PERMISSION_GO_ON, status: "budget_exhausted", limit: LIMIT },
+        lines: [
+          {
+            op: OP,
+            phase: "budget-exhausted",
+            kind: PERMISSION.kind,
+            surface: "chat",
+            requestCount: LIMIT,
+          },
+        ],
+      },
+      {
+        step: "ask",
         run: "run-b",
         input: READING,
         result: { status: "pending", requestId: requestRef(LIMIT + 1) },
+        shown: [card(requestRef(LIMIT + 1), READING)],
         lines: [requested(requestRef(LIMIT + 1), READING, 1)],
       },
     ],
@@ -407,6 +502,7 @@ export const ASK_HUMAN_SCENARIOS: readonly AskHumanScenario[] = [
         run: "run-a",
         input: GUIDE,
         result: { status: "pending", requestId: "request:1" },
+        shown: [card("request:1", GUIDE)],
         lines: [requested("request:1", GUIDE, 1)],
       },
       {
@@ -440,6 +536,7 @@ export const ASK_HUMAN_SCENARIOS: readonly AskHumanScenario[] = [
         run: "run-a",
         input: GUIDE,
         result: { status: "pending", requestId: "request:1" },
+        shown: [card("request:1", GUIDE)],
         lines: [requested("request:1", GUIDE, 1)],
       },
       {
@@ -466,6 +563,7 @@ export const ASK_HUMAN_SCENARIOS: readonly AskHumanScenario[] = [
         run: "run-a",
         input: GUIDE,
         result: { status: "pending", requestId: "request:1" },
+        shown: [card("request:1", GUIDE)],
         lines: [requested("request:1", GUIDE, 1)],
       },
       {
@@ -492,6 +590,7 @@ export const ASK_HUMAN_SCENARIOS: readonly AskHumanScenario[] = [
         request: "request:1",
         response: { action: "answer", text: "Too late." },
         result: { accepted: false, reason: "already_settled" },
+        withdrawn: ["request:1 run_ended"],
         lines: [responseRefused("request:1", GUIDE.kind, "already_settled")],
       },
       { step: "end_run", run: "run-a", lines: [] },
@@ -540,6 +639,7 @@ export const ASK_HUMAN_SCENARIOS: readonly AskHumanScenario[] = [
         run: "run-a",
         input: GUIDE,
         result: { status: "pending", requestId: "request:1" },
+        shown: [card("request:1", GUIDE)],
         lines: [requested("request:1", GUIDE, 1)],
       },
     ],
@@ -563,6 +663,7 @@ export const ASK_HUMAN_SCENARIOS: readonly AskHumanScenario[] = [
         run: "run-a",
         input: PERMISSION,
         result: { status: "pending", requestId: "request:1" },
+        shown: [card("request:1", PERMISSION)],
         lines: [requested("request:1", PERMISSION, 1)],
       },
       {
@@ -607,6 +708,7 @@ export const ASK_HUMAN_SCENARIOS: readonly AskHumanScenario[] = [
         run: "run-a",
         input: READING,
         result: { status: "pending", requestId: "request:1" },
+        shown: [card("request:1", READING)],
         lines: [requested("request:1", READING, 1)],
       },
       {
@@ -647,10 +749,16 @@ export const ASK_HUMAN_SCENARIOS: readonly AskHumanScenario[] = [
         run: "run-a",
         input: GUIDE,
         result: { status: "pending", requestId: "request:1" },
+        shown: [card("request:1", GUIDE)],
         lines: [requested("request:1", GUIDE, 1)],
       },
       { step: "restart" },
-      { step: "recover", result: { presented: 1, failed: 0 }, lines: [recovered(1, 0)] },
+      {
+        step: "recover",
+        result: { presented: 1, failed: 0 },
+        shown: [card("request:1", GUIDE)],
+        lines: [recovered(1, 0)],
+      },
       { step: "advance", ms: 5_000 },
       {
         step: "respond",
@@ -691,6 +799,7 @@ export const ASK_HUMAN_SCENARIOS: readonly AskHumanScenario[] = [
         run: "run-a",
         input: GUIDE,
         result: { status: "pending", requestId: "request:1" },
+        shown: [card("request:1", GUIDE)],
         lines: [requested("request:1", GUIDE, 1)],
       },
       { step: "use_owner", owner: "second" },
@@ -707,6 +816,7 @@ export const ASK_HUMAN_SCENARIOS: readonly AskHumanScenario[] = [
         request: "request:1",
         response: { action: "dismiss" },
         result: { accepted: false, reason: "already_settled" },
+        withdrawn: ["request:1 settled"],
         lines: [responseRefused("request:1", GUIDE.kind, "already_settled")],
       },
       { step: "use_owner", owner: "first" },
@@ -765,9 +875,15 @@ export const ASK_HUMAN_SCENARIOS: readonly AskHumanScenario[] = [
         run: "run-a",
         input: FACT,
         result: { status: "duplicate", openRequestId: "request:1" },
+        shown: [card("request:1", GUIDE)],
         lines: [{ op: OP, phase: "duplicate", kind: FACT.kind, surface: "chat", openCount: 1 }],
       },
-      { step: "recover", result: { presented: 1, failed: 0 }, lines: [recovered(1, 0)] },
+      {
+        step: "recover",
+        result: { presented: 1, failed: 0 },
+        shown: [card("request:1", GUIDE)],
+        lines: [recovered(1, 0)],
+      },
     ],
   },
   {
@@ -794,6 +910,7 @@ export const ASK_HUMAN_SCENARIOS: readonly AskHumanScenario[] = [
         run: "run-a",
         input: GUIDE,
         result: { status: "pending", requestId: "request:1" },
+        shown: [card("request:1", GUIDE)],
         lines: [requested("request:1", GUIDE, 1)],
       },
       {
@@ -827,6 +944,7 @@ export const ASK_HUMAN_SCENARIOS: readonly AskHumanScenario[] = [
         run: "run-a",
         input: GUIDE,
         result: { status: "pending", requestId: "request:1" },
+        shown: [card("request:1", GUIDE)],
         lines: [requested("request:1", GUIDE, 1)],
       },
       {
@@ -882,6 +1000,7 @@ export const ASK_HUMAN_SCENARIOS: readonly AskHumanScenario[] = [
         run: "run-a",
         input: MIRROR,
         result: { status: "pending", requestId: "request:1" },
+        shown: [card("request:1", FLOORED_MIRROR)],
         lines: [requested("request:1", MIRROR, 1)],
       },
       {
@@ -903,6 +1022,377 @@ export const ASK_HUMAN_SCENARIOS: readonly AskHumanScenario[] = [
           }),
         },
         lines: [resumed("request:1", MIRROR.kind, 0)],
+      },
+    ],
+  },
+  {
+    name: "every outcome of a needs_permission request says that no permission was granted",
+    steps: [
+      ...settledRequest("run-a", "request:1", PERMISSION, {
+        response: { action: "decline" },
+        phase: "declined",
+        withdrawn: "request:1 settled",
+        outcome: {
+          status: "declined",
+          requestId: "request:1",
+          reason: "person_declined",
+          ...NO_PERMISSION_GO_ON,
+        },
+      }),
+      ...settledRequest("run-b", "request:2", PERMISSION, {
+        response: { action: "dismiss" },
+        phase: "dismissed",
+        withdrawn: "request:2 settled",
+        outcome: { status: "dismissed", requestId: "request:2", ...NO_PERMISSION },
+      }),
+      ...settledRequest("run-c", "request:3", PERMISSION, {
+        response: { action: "stop_asking" },
+        phase: "declined",
+        withdrawn: "request:3 stopped_asking",
+        outcome: {
+          status: "declined",
+          requestId: "request:3",
+          reason: "stopped_asking",
+          ...NO_PERMISSION_GO_ON,
+        },
+      }),
+      {
+        step: "ask",
+        run: "run-c",
+        input: PERMISSION,
+        result: { status: "declined", reason: "stopped_asking", ...NO_PERMISSION_GO_ON },
+        lines: [
+          { op: OP, phase: "declined", kind: PERMISSION.kind, surface: "chat", requestCount: 1 },
+        ],
+      },
+      {
+        step: "ask",
+        run: "run-d",
+        input: PERMISSION,
+        result: { status: "pending", requestId: "request:4" },
+        shown: [card("request:4", PERMISSION)],
+        lines: [requested("request:4", PERMISSION, 1)],
+      },
+      {
+        step: "end_run",
+        run: "run-d",
+        lines: [settled("run-ended", "request:4", PERMISSION.kind, 0)],
+        withdrawn: ["request:4 run_ended"],
+      },
+      {
+        step: "resume",
+        request: "request:4",
+        result: {
+          resumed: true,
+          result: { status: "run_ended", requestId: "request:4", ...NO_PERMISSION },
+        },
+        lines: [resumed("request:4", PERMISSION.kind, 0)],
+      },
+      {
+        step: "ask",
+        run: "run-d",
+        input: PERMISSION,
+        result: { status: "run_ended", ...NO_PERMISSION },
+        lines: [
+          { op: OP, phase: "run-ended", kind: PERMISSION.kind, surface: "chat", requestCount: 1 },
+        ],
+      },
+    ],
+  },
+  {
+    name: "the same question in another run or on another surface is asked again",
+    steps: [
+      {
+        step: "ask",
+        run: "run-a",
+        input: GUIDE,
+        result: { status: "pending", requestId: "request:1" },
+        shown: [card("request:1", GUIDE)],
+        lines: [requested("request:1", GUIDE, 1)],
+      },
+      {
+        step: "respond",
+        request: "request:1",
+        response: { action: "answer", text: "Only for run a." },
+        result: { accepted: true },
+        withdrawn: ["request:1 settled"],
+        lines: [settled("answered", "request:1", GUIDE.kind, 0, { count: 0, redacted: 0 })],
+      },
+      {
+        step: "ask",
+        run: "run-b",
+        input: GUIDE,
+        result: { status: "pending", requestId: "request:2" },
+        shown: [card("request:2", GUIDE)],
+        lines: [requested("request:2", GUIDE, 1)],
+      },
+      {
+        step: "ask",
+        run: "run-a",
+        surface: "workbench",
+        input: GUIDE,
+        result: { status: "pending", requestId: "request:3" },
+        shown: [card("request:3", GUIDE, { surface: "workbench" })],
+        lines: [requested("request:3", GUIDE, 1, "workbench")],
+      },
+      {
+        step: "ask",
+        run: "run-a",
+        input: GUIDE,
+        result: {
+          ...answered("request:1", GUIDE.kind, { text: "Only for run a.", material: [] }),
+          repeat: true,
+        },
+        lines: [
+          {
+            op: OP,
+            phase: "answered",
+            kind: GUIDE.kind,
+            surface: "chat",
+            requestId: "request:1",
+            repeat: true,
+          },
+        ],
+      },
+    ],
+  },
+  {
+    name: "recover shows the open requests of its own surface, oldest first",
+    steps: [
+      {
+        step: "ask",
+        run: "run-a",
+        input: FACT,
+        asker: { clientLabel: "Example client 1.0", modelLabel: "Example model" },
+        result: { status: "pending", requestId: "request:1" },
+        shown: [
+          card("request:1", FACT, {
+            asker: { clientLabel: "Example client 1.0", modelLabel: "Example model" },
+          }),
+        ],
+        lines: [requested("request:1", FACT, 1)],
+      },
+      {
+        step: "ask",
+        run: "run-b",
+        input: GUIDE,
+        result: { status: "pending", requestId: "request:2" },
+        shown: [card("request:2", GUIDE)],
+        lines: [requested("request:2", GUIDE, 1)],
+      },
+      {
+        step: "ask",
+        run: "run-c",
+        surface: "workbench",
+        input: READING,
+        result: { status: "pending", requestId: "request:3" },
+        shown: [card("request:3", READING, { surface: "workbench" })],
+        lines: [requested("request:3", READING, 1, "workbench")],
+      },
+      {
+        step: "ask",
+        run: "run-d",
+        input: PERMISSION,
+        result: { status: "pending", requestId: "request:4" },
+        shown: [card("request:4", PERMISSION)],
+        lines: [requested("request:4", PERMISSION, 1)],
+      },
+      {
+        step: "respond",
+        request: "request:4",
+        response: { action: "dismiss" },
+        result: { accepted: true },
+        withdrawn: ["request:4 settled"],
+        lines: [settled("dismissed", "request:4", PERMISSION.kind, 0)],
+      },
+      { step: "restart" },
+      {
+        step: "recover",
+        result: { presented: 2, failed: 0 },
+        shown: [
+          card("request:1", FACT, {
+            asker: { clientLabel: "Example client 1.0", modelLabel: "Example model" },
+          }),
+          card("request:2", GUIDE),
+        ],
+        lines: [recovered(2, 0)],
+      },
+      {
+        step: "recover",
+        surface: "workbench",
+        result: { presented: 1, failed: 0 },
+        shown: [card("request:3", READING, { surface: "workbench" })],
+        lines: [recovered(1, 0, "workbench")],
+      },
+    ],
+  },
+  {
+    name: "after a restart a repeat, an open request and every kind of answer still hold",
+    steps: [
+      {
+        step: "ask",
+        run: "run-a",
+        input: GUIDE,
+        result: { status: "pending", requestId: "request:1" },
+        shown: [card("request:1", GUIDE)],
+        lines: [requested("request:1", GUIDE, 1)],
+      },
+      {
+        step: "respond",
+        request: "request:1",
+        response: { action: "answer", text: "Version 5.2 renamed open() to connect()." },
+        result: { accepted: true },
+        withdrawn: ["request:1 settled"],
+        lines: [settled("answered", "request:1", GUIDE.kind, 0, { count: 0, redacted: 0 })],
+      },
+      { step: "restart" },
+      {
+        step: "ask",
+        run: "run-a",
+        input: GUIDE,
+        result: {
+          ...answered("request:1", GUIDE.kind, {
+            text: "Version 5.2 renamed open() to connect().",
+            material: [],
+          }),
+          repeat: true,
+        },
+        lines: [
+          {
+            op: OP,
+            phase: "answered",
+            kind: GUIDE.kind,
+            surface: "chat",
+            requestId: "request:1",
+            repeat: true,
+          },
+        ],
+      },
+      {
+        step: "ask",
+        run: "run-a",
+        input: READING,
+        result: { status: "pending", requestId: "request:2" },
+        shown: [card("request:2", READING)],
+        lines: [requested("request:2", READING, 2)],
+      },
+      { step: "restart" },
+      {
+        step: "ask",
+        run: "run-a",
+        input: FACT,
+        result: { status: "duplicate", openRequestId: "request:2" },
+        lines: [{ op: OP, phase: "duplicate", kind: FACT.kind, surface: "chat", openCount: 1 }],
+      },
+      {
+        step: "respond",
+        request: "request:2",
+        response: { action: "answer", optionIndex: 1 },
+        result: { accepted: true },
+        withdrawn: ["request:2 settled"],
+        lines: [settled("answered", "request:2", READING.kind, 0, { count: 0, redacted: 0 })],
+      },
+      { step: "restart" },
+      {
+        step: "resume",
+        request: "request:2",
+        result: {
+          resumed: true,
+          result: answered("request:2", READING.kind, {
+            option: { index: 1, label: "The whole year" },
+            material: [],
+          }),
+        },
+        lines: [resumed("request:2", READING.kind, 0)],
+      },
+      {
+        step: "ask",
+        run: "run-a",
+        input: FACT,
+        result: { status: "pending", requestId: "request:3" },
+        shown: [card("request:3", FACT)],
+        lines: [requested("request:3", FACT, 3)],
+      },
+      { step: "restart" },
+      {
+        step: "respond",
+        request: "request:3",
+        response: {
+          action: "answer",
+          material: [{ title: "Owners", text: "Billing: team Ledger." }],
+        },
+        result: { accepted: true },
+        withdrawn: ["request:3 settled"],
+        lines: [settled("answered", "request:3", FACT.kind, 0, { count: 1, redacted: 0 })],
+      },
+      { step: "restart" },
+      {
+        step: "resume",
+        request: "request:3",
+        result: {
+          resumed: true,
+          result: answered("request:3", FACT.kind, {
+            material: [
+              {
+                materialId: "<materialId>",
+                provenance: "human-supplied",
+                title: "Owners",
+                text: "Billing: team Ledger.",
+                suppliedAt: "<suppliedAt>",
+                digest: "<digest>",
+                bytes: encoder.encode("Billing: team Ledger.").byteLength,
+                reduced: false,
+              },
+            ],
+          }),
+        },
+        lines: [resumed("request:3", FACT.kind, 0)],
+      },
+    ],
+  },
+  {
+    name: "after a restart a stopped or ended run stays closed",
+    steps: [
+      {
+        step: "ask",
+        run: "run-a",
+        input: GUIDE,
+        result: { status: "pending", requestId: "request:1" },
+        shown: [card("request:1", GUIDE)],
+        lines: [requested("request:1", GUIDE, 1)],
+      },
+      {
+        step: "stop_asking",
+        run: "run-a",
+        lines: [settled("declined", "request:1", GUIDE.kind, 0)],
+        withdrawn: ["request:1 stopped_asking"],
+      },
+      {
+        step: "end_run",
+        run: "run-b",
+        lines: [{ op: OP, phase: "run-ended", surface: "chat", openCount: 0 }],
+      },
+      { step: "restart" },
+      {
+        step: "ask",
+        run: "run-a",
+        input: FACT,
+        result: STOPPED,
+        lines: [{ op: OP, phase: "declined", kind: FACT.kind, surface: "chat", requestCount: 1 }],
+      },
+      {
+        step: "ask",
+        run: "run-b",
+        input: FACT,
+        result: { status: "run_ended" },
+        lines: [{ op: OP, phase: "run-ended", kind: FACT.kind, surface: "chat", requestCount: 0 }],
+      },
+      { step: "stop_asking", run: "run-b", lines: [] },
+      {
+        step: "resume",
+        request: "request:1",
+        result: { resumed: true, result: declined("request:1", "stopped_asking") },
+        lines: [resumed("request:1", GUIDE.kind, 0)],
       },
     ],
   },

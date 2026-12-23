@@ -2,19 +2,39 @@
 
 import {
   ASK_HUMAN_ASSUMPTIONS_INSTRUCTION,
+  ASK_HUMAN_PERMISSION_ASSUMPTIONS_INSTRUCTION,
   ASK_HUMAN_PERMISSION_INSTRUCTION,
   ASK_HUMAN_REFUSAL_MESSAGE,
   type AskHumanAnswer,
+  type AskHumanAssumptionsNotice,
+  type AskHumanBudgetExhausted,
+  type AskHumanDeclined,
   type AskHumanInputIssue,
   type AskHumanKind,
+  type AskHumanOptionalPermissionNotice,
   type AskHumanRefused,
   type AskHumanResult,
+  type AskHumanRunEnded,
 } from "@oscharko-dev/keiko-contracts/runtime/ask-human";
 import type { AskHumanRequestRecord, AskHumanSettlement } from "./ports.js";
 import type { AskHumanLogPhase } from "./log.js";
 
 export function refusedResult(issues: readonly AskHumanInputIssue[]): AskHumanRefused {
   return { status: "refused", issues, message: ASK_HUMAN_REFUSAL_MESSAGE };
+}
+
+/** An outcome without an answer: go on with assumptions; for permission, also no permission. */
+function assumptionsNotice(kind: AskHumanKind): AskHumanAssumptionsNotice {
+  return kind === "needs_permission"
+    ? { permission: "not_granted", instruction: ASK_HUMAN_PERMISSION_ASSUMPTIONS_INSTRUCTION }
+    : { instruction: ASK_HUMAN_ASSUMPTIONS_INSTRUCTION };
+}
+
+/** An outcome with no instruction of its own: only a permission request says no permission. */
+function permissionNotice(kind: AskHumanKind): AskHumanOptionalPermissionNotice {
+  return kind === "needs_permission"
+    ? { permission: "not_granted", instruction: ASK_HUMAN_PERMISSION_INSTRUCTION }
+    : {};
 }
 
 function answeredResult(
@@ -58,26 +78,40 @@ export function settledResult(
         status: "declined",
         requestId: record.requestId,
         reason: settlement.reason,
-        instruction: ASK_HUMAN_ASSUMPTIONS_INSTRUCTION,
+        ...assumptionsNotice(record.kind),
         ...marker,
       };
     case "dismissed":
-      return { status: "dismissed", requestId: record.requestId, ...marker };
+      return {
+        status: "dismissed",
+        requestId: record.requestId,
+        ...permissionNotice(record.kind),
+        ...marker,
+      };
     case "run_ended":
-      return { status: "run_ended", requestId: record.requestId };
+      return runEndedResult(record.kind, record.requestId);
   }
 }
 
-export function stoppedAskingResult(): AskHumanResult {
+/** The run ended: about the run's open request, or a call that came after the end. */
+export function runEndedResult(kind: AskHumanKind, requestId?: string): AskHumanRunEnded {
   return {
-    status: "declined",
-    reason: "stopped_asking",
-    instruction: ASK_HUMAN_ASSUMPTIONS_INSTRUCTION,
+    status: "run_ended",
+    ...(requestId === undefined ? {} : { requestId }),
+    ...permissionNotice(kind),
   };
 }
 
-export function budgetExhaustedResult(limit: number): AskHumanResult {
-  return { status: "budget_exhausted", limit, instruction: ASK_HUMAN_ASSUMPTIONS_INSTRUCTION };
+export function stoppedAskingResult(kind: AskHumanKind): AskHumanDeclined {
+  return {
+    status: "declined",
+    reason: "stopped_asking",
+    ...assumptionsNotice(kind),
+  };
+}
+
+export function budgetExhaustedResult(limit: number, kind: AskHumanKind): AskHumanBudgetExhausted {
+  return { status: "budget_exhausted", limit, ...assumptionsNotice(kind) };
 }
 
 export const SETTLEMENT_PHASES: Readonly<Record<AskHumanSettlement["outcome"], AskHumanLogPhase>> =

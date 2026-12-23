@@ -302,9 +302,26 @@ function causeOf(value: object): unknown {
   return descriptor !== undefined && "value" in descriptor ? descriptor.value : undefined;
 }
 
+// The Activity Log keeps only class-shaped cause entries (an upper-case letter, then up to 63 letters
+// or digits). A code such as `ERR_SQLITE_ERROR` is written in that shape (`ErrSqliteError`), so the
+// persisted line keeps it instead of dropping the whole chain.
+const CLASS_SHAPED_KIND = /^[A-Z][A-Za-z0-9]{0,63}$/u;
+
+/** A kind in the class shape; anything that cannot take it becomes `Unknown`. Exported for tests. */
+export function classShapedKind(kind: string): string {
+  if (CLASS_SHAPED_KIND.test(kind)) return kind;
+  const joined = kind
+    .split(/[^A-Za-z0-9]+/u)
+    .filter((word) => word.length > 0)
+    .map((word) => word.charAt(0).toUpperCase() + word.slice(1).toLowerCase())
+    .join("");
+  return CLASS_SHAPED_KIND.test(joined) ? joined : "Unknown";
+}
+
 /**
- * Up to five content-free kinds: the error's own, then its causes. Never a message. A hostile error
- * (a proxy) ends the chain before itself, so the failure line is still written.
+ * Up to five content-free kinds: the error's own, then its causes, each in the class shape the
+ * Activity Log keeps. Never a message. A hostile error (a proxy) ends the chain before itself, so the
+ * failure line is still written.
  */
 export function askHumanCauseChain(error: unknown): readonly string[] {
   const chain: string[] = [];
@@ -316,7 +333,7 @@ export function askHumanCauseChain(error: unknown): readonly string[] {
     // A proxy could run code or throw on any read: the chain ends before it, without calling a
     // trap, so the line keeps its errorKind and the kinds read so far.
     if (types.isProxy(current)) break;
-    chain.push(securityErrorKind(current));
+    chain.push(classShapedKind(securityErrorKind(current)));
     current = causeOf(current);
   }
   return chain;

@@ -172,9 +172,9 @@ function issue(field: AskHumanInputField, problem: AskHumanInputProblem): AskHum
 }
 
 /**
- * Validates an untrusted `ask_human` call. Every issue is reported, in field order. The call is read
- * once into a plain-data snapshot (an object holding at most the options array), and every rule
- * reads that snapshot.
+ * Validates an untrusted `ask_human` call. One issue per field is reported, in field order, so one
+ * retry can fix every field. The call is read once into a plain-data snapshot (an object holding at
+ * most the options array), and every rule reads that snapshot.
  */
 export function validateAskHumanInput(raw: unknown): AskHumanInputValidation {
   const data = snapshotData(raw, 2);

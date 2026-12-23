@@ -4,8 +4,8 @@
 // and constants every composition shares: the tool name, its input schema and description, the
 // closed request kinds, surfaces, results, refusal issues and the person's response. The rules —
 // validation, the per-run state machine, limits and the log line — live in the one owner,
-// `@oscharko-dev/keiko-ask-human`. Keiko and the standalone MCP server (#4955) compose that owner;
-// `keiko-mcp` builds the MCP provider from these shapes without depending on the owner.
+// `@oscharko-dev/keiko-ask-human`. Keiko and the standalone MCP server (#4955) will compose that
+// owner; `keiko-mcp` builds the MCP provider from these shapes without depending on the owner.
 
 export const ASK_HUMAN_TOOL_NAME = "ask_human";
 
@@ -144,9 +144,11 @@ export interface AskHumanInputIssue {
 }
 
 export const ASK_HUMAN_REFUSAL_MESSAGE =
-  "This call does not match the ask_human input schema, so nothing was shown to the person. Fix the listed issues and call again.";
+  "This ask_human call was refused, so nothing was shown to the person. Fix the listed issues and call again.";
 
-/** A malformed call. It never became a request and never reached the person. */
+/**
+ * A malformed call: one issue per field. It never became a request and never reached the person.
+ */
 export interface AskHumanRefused {
   readonly status: "refused";
   readonly issues: readonly AskHumanInputIssue[];
@@ -174,7 +176,7 @@ export interface AskHumanMaterial {
   readonly digest: string;
   /** UTF-8 byte size of `text`. */
   readonly bytes: number;
-  /** Whether the credential floor changed the text. */
+  /** Whether the credential floor changed the text, the title or both. */
   readonly reduced: boolean;
 }
 
@@ -184,7 +186,20 @@ export const ASK_HUMAN_ASSUMPTIONS_INSTRUCTION =
   "Continue without asking again, and state the assumptions you make in your answer.";
 
 export const ASK_HUMAN_PERMISSION_INSTRUCTION =
-  "This answer grants no permission. An action that needs a permission still goes through the existing approval path.";
+  "No permission was granted. An action that needs a permission still goes through the existing approval path.";
+
+/** For a `needs_permission` request that ends without an answer: no permission, and go on. */
+export const ASK_HUMAN_PERMISSION_ASSUMPTIONS_INSTRUCTION =
+  `${ASK_HUMAN_PERMISSION_INSTRUCTION} ${ASK_HUMAN_ASSUMPTIONS_INSTRUCTION}` as const;
+
+/**
+ * Every outcome of a `needs_permission` request says that no permission was granted, whether the
+ * person answered, declined, dismissed it, stopped asking, or the limit or the run's end came first.
+ */
+export interface AskHumanPermissionNotice<Instruction extends string> {
+  readonly permission: "not_granted";
+  readonly instruction: Instruction;
+}
 
 export interface AskHumanAnswer {
   /** The person's text after the credential floor. */
@@ -219,42 +234,49 @@ export interface AskHumanAnswered extends AskHumanAnsweredBase {
 }
 
 /** The answer to a `needs_permission` request: information, never consent. */
-export interface AskHumanPermissionAnswered extends AskHumanAnsweredBase {
+export interface AskHumanPermissionAnswered
+  extends AskHumanAnsweredBase, AskHumanPermissionNotice<typeof ASK_HUMAN_PERMISSION_INSTRUCTION> {
   readonly kind: "needs_permission";
   readonly answer: AskHumanPermissionAnswer;
-  readonly permission: "not_granted";
-  readonly instruction: typeof ASK_HUMAN_PERMISSION_INSTRUCTION;
 }
 
-export interface AskHumanDeclined {
+/** The instruction of an outcome without an answer: assumptions, plus the notice for permission. */
+export type AskHumanAssumptionsNotice =
+  | { readonly permission?: never; readonly instruction: typeof ASK_HUMAN_ASSUMPTIONS_INSTRUCTION }
+  | AskHumanPermissionNotice<typeof ASK_HUMAN_PERMISSION_ASSUMPTIONS_INSTRUCTION>;
+
+/** No instruction of its own; only a `needs_permission` request carries the notice. */
+export type AskHumanOptionalPermissionNotice =
+  | { readonly permission?: never; readonly instruction?: never }
+  | AskHumanPermissionNotice<typeof ASK_HUMAN_PERMISSION_INSTRUCTION>;
+
+export type AskHumanDeclined = {
   readonly status: "declined";
   readonly requestId?: string;
   readonly reason: "person_declined" | "stopped_asking";
-  readonly instruction: typeof ASK_HUMAN_ASSUMPTIONS_INSTRUCTION;
   readonly repeat?: true;
-}
+} & AskHumanAssumptionsNotice;
 
-export interface AskHumanDismissed {
+export type AskHumanDismissed = {
   readonly status: "dismissed";
   readonly requestId: string;
   readonly repeat?: true;
-}
+} & AskHumanOptionalPermissionNotice;
 
-export interface AskHumanBudgetExhausted {
+export type AskHumanBudgetExhausted = {
   readonly status: "budget_exhausted";
   readonly limit: number;
-  readonly instruction: typeof ASK_HUMAN_ASSUMPTIONS_INSTRUCTION;
-}
+} & AskHumanAssumptionsNotice;
 
 export interface AskHumanDuplicate {
   readonly status: "duplicate";
   readonly openRequestId: string;
 }
 
-export interface AskHumanRunEnded {
+export type AskHumanRunEnded = {
   readonly status: "run_ended";
   readonly requestId?: string;
-}
+} & AskHumanOptionalPermissionNotice;
 
 /** The closed outcomes of a request. */
 export type AskHumanResult =

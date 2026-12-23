@@ -90,21 +90,24 @@ export interface AskHumanStore {
     key: AskHumanRunKey,
     repeatDigest: string,
   ) => Promise<AskHumanRequestRecord | undefined>;
-  /** Every unsettled request of one surface, oldest first. */
+  /** Every unsettled request of one surface, oldest (first created) first. */
   readonly listOpen: (surface: AskHumanSurface) => Promise<readonly AskHumanRequestRecord[]>;
   readonly commit: (change: AskHumanCommit) => Promise<"committed" | "conflict">;
 }
 
 /**
  * Why a request's cards go away: the run ended, the person stopped asking, or the request was
- * settled (answered, declined or dismissed from any process or window, also from this very card,
- * or already settled when a late `present` showed it).
+ * settled (answered, declined or dismissed from any process or window, also from this very card).
+ * A card taken away again later (after a late `present`, or a stale card that is used) carries the
+ * reason its request was settled with.
  */
 export type AskHumanWithdrawReason = "run_ended" | "stopped_asking" | "settled";
 
 /**
  * Shows a request to the person. Both calls are idempotent by `requestId` and must not depend on
- * the process that called `ask`; the person's answer comes back through `respond`.
+ * the process that called `ask`; the person's answer comes back through `respond`. `present`
+ * resolves once the card is delivered, never when the person answers: a channel that waited for the
+ * answer would keep `ask` from ever returning `pending`. `withdraw` resolves once the card is gone.
  */
 export interface HumanChannel {
   readonly present: (request: AskHumanPresentedRequest) => Promise<void>;
