@@ -674,6 +674,10 @@
         border-color: var(--line-strong);
         font-weight: 600;
       }
+      .wf-spec-btn--quiet {
+        color: var(--fg-muted);
+        border-color: transparent;
+      }
       .wf-spec-btn:focus-visible,
       .wf-spec-comment textarea:focus-visible {
         outline: 2px solid var(--accent-text);
@@ -1739,7 +1743,7 @@
               <button type="button" class="wf-spec-btn" data-de="Neuer Worktree">
                 New worktree
               </button>
-              <button type="button" class="wf-spec-btn" data-de="Lokal arbeiten">
+              <button type="button" class="wf-spec-btn wf-spec-btn--quiet" data-de="Lokal arbeiten">
                 Work in Local
               </button>
             </div>
@@ -1770,6 +1774,7 @@
                 A message that asks where to go on ("This worktree is no longer available") holds
                 the run back like a decision. It is short, so the dock shows it whole with its
                 answers from the first moment, also in a small window; the composer below gives way.
+                Its first answer is a button, the second one the quiet button.
               </li>
               <li>
                 When the options of a question are the answers, they start right under the title and
@@ -1990,7 +1995,7 @@ Please also check empty values.</textarea>
               <button type="button" class="wf-spec-btn" data-de="Neuer Worktree">
                 New worktree
               </button>
-              <button type="button" class="wf-spec-btn" data-de="Lokal arbeiten">
+              <button type="button" class="wf-spec-btn wf-spec-btn--quiet" data-de="Lokal arbeiten">
                 Work in Local
               </button>
             </div>
@@ -2031,7 +2036,7 @@ Please also check empty values.</textarea>
               <button type="button" class="wf-spec-btn" data-de="Neuer Worktree">
                 New worktree
               </button>
-              <button type="button" class="wf-spec-btn" data-de="Lokal arbeiten">
+              <button type="button" class="wf-spec-btn wf-spec-btn--quiet" data-de="Lokal arbeiten">
                 Work in Local
               </button>
             </div>
