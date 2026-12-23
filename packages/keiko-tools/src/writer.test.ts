@@ -20,7 +20,12 @@ import { isDenied } from "@oscharko-dev/keiko-workspace";
 import { nodeWorkspaceFs } from "@oscharko-dev/keiko-workspace/internal/fs";
 import { makeWorkspace } from "./_support.js";
 import { applyPatch, type ApplyDeps } from "./patch.js";
-import { createContainedNodeWorkspaceWriter, resumeWindowsPatchAlias } from "./writer.js";
+import type { WindowsPatchIntent } from "./patch-cleanup.js";
+import {
+  createContainedNodeWorkspaceWriter,
+  resumeWindowsPatchAlias,
+  resumeWindowsPatchCleanup,
+} from "./writer.js";
 
 const io = vi.hoisted(() => ({
   stalled: false,
@@ -1490,4 +1495,205 @@ it("cleans up a committed renamed original after a lock clears", () => {
   expect(next.cleanup?.recoveredCount).toBe(1);
   expect(retainedNames(root)).toEqual([]);
   expect(readFileSync(join(root, "file.txt"), "utf8")).toBe("after\n");
+});
+
+// The rules of the server's journal without its database: records are stored before publication,
+// cleanup runs once the edit is settled, and only a proven cleanup forgets its record.
+function journaledStore(): { store: Store; records: Map<string, WindowsPatchIntent> } {
+  const records = new Map<string, WindowsPatchIntent>();
+  const receipts = cleanupStore();
+  const committed = new Map<string, ReturnType<Store["pending"]>[number]>();
+  const store: Store = {
+    windows: {
+      run(batch, publish): void {
+        for (const item of batch) records.set(item.token, item);
+        const settled: (() => void)[] = [];
+        publish((effect) => settled.push(effect));
+        for (const effect of settled) effect();
+      },
+      legacy(_scope, visit): void {
+        visit();
+      },
+      claim(scope, visit, workspaceRoot): void {
+        for (const item of [...records.values()]) {
+          if (scope !== undefined && item.scope !== scope) continue;
+          if (workspaceRoot !== undefined && item.root !== workspaceRoot) continue;
+          if (visit(item, true, committed.get(item.token))) store.forget([item.token]);
+        }
+      },
+    },
+    remember(batch): void {
+      for (const item of batch) committed.set(item.token, item);
+      receipts.remember(batch);
+    },
+    pending: (scope) => receipts.pending(scope).filter((item) => !records.has(item.token)),
+    forget(tokens): void {
+      for (const token of tokens) {
+        records.delete(token);
+        committed.delete(token);
+      }
+      receipts.forget(tokens);
+    },
+  };
+  return { store, records };
+}
+
+it("settles a journaled Windows change, creation and deletion without a leftover", () => {
+  const { root, info } = windowsWorkspace();
+  writeFileSync(join(root, "old.txt"), "original\n");
+  const { store, records } = journaledStore();
+  const result = applyPatch(info, modifyFile + createNew + removeOld, {
+    ...enabled,
+    cleanupStore: store,
+  });
+  expect(result).toMatchObject({
+    changedFiles: ["file.txt", "new.txt", "old.txt"],
+    created: ["new.txt"],
+    deleted: ["old.txt"],
+  });
+  expect(result.cleanup).toBeUndefined();
+  expect(records.size).toBe(0);
+  expect(readdirSync(root).sort()).toEqual(["file.txt", "new.txt", "package.json"]);
+  expect(readFileSync(join(root, "file.txt"), "utf8")).toBe("after\n");
+});
+
+// An edit that is applied, with its original still held by another program.
+function heldOriginal(): {
+  readonly root: string;
+  readonly kept: string;
+  readonly record: WindowsPatchIntent;
+  readonly store: Store;
+  readonly records: Map<string, WindowsPatchIntent>;
+} {
+  const { root, info } = windowsWorkspace();
+  const directory = realpathSync.native(root);
+  const { store, records } = journaledStore();
+  io.beforeUnlink.mockImplementation((path) => {
+    if (path.includes(".keiko-remove."))
+      throw Object.assign(new Error("PRIVATE_held"), { code: "EBUSY" });
+  });
+  const result = applyPatch(info, modifyFile, { ...enabled, cleanupStore: store });
+  expect(result).toMatchObject({ changedFiles: ["file.txt"], cleanup: { pendingCount: 1 } });
+  io.beforeUnlink.mockReset();
+  const [record, ...others] = records.values();
+  if (record === undefined) throw new Error("Missing record of the held original");
+  expect(others).toEqual([]);
+  const kept = join(directory, retainedNames(root)[0] ?? "");
+  expect(readFileSync(kept, "utf8")).toBe("before\n");
+  return { root: directory, kept, record, store, records };
+}
+
+it("removes a held Windows original at the next start of the same workspace", () => {
+  const { root, kept, store, records } = heldOriginal();
+  const report = vi.fn<NonNullable<ApplyDeps["onCleanup"]>>();
+  const current = vi.fn((base: string, path: string) => base === root && path === "file.txt");
+  resumeWindowsPatchCleanup(store, current, report, `${root}-other`);
+  expect(existsSync(kept)).toBe(true);
+  expect(report).not.toHaveBeenCalled();
+  resumeWindowsPatchCleanup(store, current, report, root);
+  expect(existsSync(kept)).toBe(false);
+  expect(records.size).toBe(0);
+  expect(report).toHaveBeenCalledExactlyOnceWith(
+    { pendingCount: 0, recoveredCount: 1, storeFailureCount: 0 },
+    undefined,
+  );
+  expect(readFileSync(join(root, "file.txt"), "utf8")).toBe("after\n");
+});
+
+it("forgets the record of a Windows original that somebody already removed", () => {
+  const { root, kept, store, records } = heldOriginal();
+  rmSync(kept);
+  resumeWindowsPatchCleanup(store, () => true, vi.fn(), root);
+  expect(records.size).toBe(0);
+});
+
+type Damage = Partial<WindowsPatchIntent>;
+it.each<[string, (record: WindowsPatchIntent) => Damage]>([
+  ["another workspace", ({ root }: WindowsPatchIntent): Damage => ({ root: dirname(root) })],
+  ["a relative workspace", (): Damage => ({ root: "." })],
+  [
+    "the workspace itself as its file",
+    ({ root }: WindowsPatchIntent): Damage => ({ target: root }),
+  ],
+  [
+    "a file outside the workspace",
+    ({ root }: WindowsPatchIntent): Damage => ({ target: `${root}-other/file.txt` }),
+  ],
+  ["another scope", (): Damage => ({ scope: "0".repeat(64) })],
+  ["another file identity", (): Damage => ({ identityDigest: "0".repeat(64) })],
+  ["another length", ({ byteCount }: WindowsPatchIntent): Damage => ({ byteCount: byteCount + 1 })],
+  ["a token that is no reserved name", (): Damage => ({ token: "../file" })],
+  ["a negative process number", (): Damage => ({ writePid: -1 })],
+])("keeps the Windows original when its record names %s", (_case, change) => {
+  const { kept, record, store, records } = heldOriginal();
+  records.set(record.token, { ...record, ...change(record) });
+  const report = vi.fn<NonNullable<ApplyDeps["onCleanup"]>>();
+  resumeWindowsPatchCleanup(store, () => true, report);
+  expect(readFileSync(kept, "utf8")).toBe("before\n");
+  expect(records.size).toBe(1);
+  expect(report).toHaveBeenCalledExactlyOnceWith(
+    { pendingCount: 1, recoveredCount: 0, storeFailureCount: 0 },
+    expect.any(Error),
+  );
+});
+
+it.each(["an edited copy", "a lost permission", "an unfinished edit"])(
+  "keeps the Windows original after %s",
+  (state) => {
+    const { root, kept, record, store, records } = heldOriginal();
+    if (state === "an edited copy") writeFileSync(kept, "latest\n");
+    if (state === "an unfinished edit") {
+      store.forget([record.token]);
+      records.set(record.token, record);
+    }
+    const content = readFileSync(kept, "utf8");
+    const report = vi.fn<NonNullable<ApplyDeps["onCleanup"]>>();
+    resumeWindowsPatchCleanup(store, () => state !== "a lost permission", report, root);
+    expect(readFileSync(kept, "utf8")).toBe(content);
+    expect(records.size).toBe(1);
+    expect(report).toHaveBeenCalledExactlyOnceWith(
+      { pendingCount: 1, recoveredCount: 0, storeFailureCount: 0 },
+      expect.any(Error),
+    );
+  },
+);
+
+it("names the reserved Windows file that still blocks the next edit of its target", () => {
+  const { root, info } = windowsWorkspace();
+  const target = realpathSync.native(join(root, "file.txt"));
+  const directory = dirname(target);
+  const { store, records } = journaledStore();
+  const locked = (): never => {
+    throw Object.assign(new Error("PRIVATE_held"), { code: "EBUSY" });
+  };
+  io.beforeRename.mockImplementation((from, to) => {
+    if (from !== to && to === target) locked();
+  });
+  io.beforeUnlink.mockImplementation((path) => {
+    if (path.includes(".keiko-remove.")) locked();
+  });
+  expect(() => applyPatch(info, modifyFile, { ...enabled, cleanupStore: store })).toThrow(
+    "apply failed, no files written",
+  );
+  const [kept] = retainedNames(root);
+  expect(statSync(target).nlink).toBe(2);
+  const report = vi.fn<NonNullable<ApplyDeps["onCleanup"]>>();
+  const resume = (path: string): string | undefined =>
+    resumeWindowsPatchAlias(directory, path, store, () => true, report);
+  for (const path of ["../file.txt", "/file.txt", "./file.txt", ""])
+    expect(resume(path)).toBeUndefined();
+  expect(report).not.toHaveBeenCalled();
+  expect(resume("file.txt")).toBe(kept);
+  expect(report).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ pendingCount: 1 }),
+    expect.objectContaining({ code: "EBUSY" }),
+    kept,
+    "held",
+  );
+  io.beforeUnlink.mockReset();
+  expect(resume("file.txt")).toBeUndefined();
+  expect(retainedNames(root)).toEqual([]);
+  expect(records.size).toBe(0);
+  expect(statSync(target).nlink).toBe(1);
+  expect(readFileSync(target, "utf8")).toBe("before\n");
 });

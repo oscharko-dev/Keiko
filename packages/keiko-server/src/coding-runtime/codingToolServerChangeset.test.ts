@@ -58,8 +58,8 @@ import { projectRuntimeAuthorityValue } from "./runtimeAuthorityProjection.js";
 import { buildBinding } from "../task-workspace/binding.js";
 import { createCodingToolInvocationRegistry } from "./codingToolInvocationRegistry.js";
 import { createMaterializedPatchRegistry } from "./materializedPatchRegistry.js";
+import { codingVerificationTargetDigest } from "./projectCheckTargets.js";
 import {
-  codingVerificationTargetDigest,
   createProductionManagedWorktreeToolFacade,
   type ProductionManagedWorktreeToolInput,
 } from "./productionManagedWorktreeTools.js";
