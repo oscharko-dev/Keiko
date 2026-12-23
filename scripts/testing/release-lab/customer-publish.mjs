@@ -177,7 +177,8 @@ function watchOwnFolder(repository) {
     },
     // A task that broke has no window left to undo anything in.
     facts: () => {
-      if (facts !== undefined) return facts;
+      // A run that was still going wrote after the first look; an undo hides nothing it had shown.
+      if (facts?.changed.length > 0) return facts;
       facts = compare();
       process.stdout.write(`${JSON.stringify({ ownFolder: facts })}\n`);
       return facts;
