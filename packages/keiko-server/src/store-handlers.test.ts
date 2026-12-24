@@ -5223,11 +5223,38 @@ describe("GET /api/chats/messages", () => {
     const rows: readonly Row[] = [
       ["user", "Before"],
       ["user", "Count."],
-      ...Array.from({ length: 40 }, (): Row => ["system", "Run done."]),
+      ...Array.from({ length: 150 }, (): Row => ["system", "Run done."]),
       ["assistant", "one, two"],
     ];
     const { ids, body } = await cutPage(rows, 1, "one, two", 1);
     expect(body.messages.map((message) => message.id)).toEqual(ids.slice(1));
+  });
+
+  it.each<[string, readonly Row[]]>([
+    [
+      "an old record names no shown answer",
+      [
+        ["user", "Count."],
+        ["assistant", "gone"],
+        ["user", "Again."],
+        ["assistant", "one, two"],
+      ],
+    ],
+    [
+      "the answer's own question already holds its record",
+      [
+        ["user", "Count."],
+        ["assistant", "one, two"],
+        ["user", "Again."],
+        ["assistant", "one, two"],
+      ],
+    ],
+  ])("does not reach further back when %s", async (_case, rows) => {
+    const own: readonly [number, string] | undefined =
+      rows[1]?.[1] === "one, two" ? [2, "one, two"] : undefined;
+    const { ids, body } = await cutPage(rows, 0, own === undefined ? "never" : "one, two", 2, own);
+    expect(body.messages.map((message) => message.id)).toEqual(ids.slice(2));
+    expect(body.earlierCursor).toBe(ids[2]);
   });
 
   it("offers no earlier page when the question it brings is the chat's first row", async () => {

@@ -1,7 +1,7 @@
 import type { KnowledgeCapsuleId } from "@oscharko-dev/keiko-contracts";
 import { memoryLearningRuntime } from "./memory-learning.js";
 import { browserChatMessages, type ChatLifecycleRefresh } from "./chat-message-projection.js";
-import type { ChatMessagePage } from "./store/types.js";
+
 import {
   revokeChangedJiraChatAuthority,
   revokeJiraChatAccess,
@@ -28,7 +28,6 @@ import {
   defineActivityLogOperation,
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import {
-  chatCutAnswerReason,
   chatConnectedScopeIdentity,
   type ChatContextStatusWire,
   type MessagesResponse,
@@ -57,6 +56,7 @@ import {
   currentGroundingLimits,
   modelUsedByPerson,
 } from "./deps.js";
+import { withCutQuestions } from "./chat-cut-page.js";
 import { findCapability, findConfiguredCapability } from "@oscharko-dev/keiko-model-gateway";
 import {
   UiStoreError,
@@ -2211,50 +2211,6 @@ function readChatHandoffMessage(
   };
 }
 
-// The question of a cut answer holds its record (#4885). A page that would leave such a question out
-// reaches back to it, row by row, so that no answer and no earlier version of one is shown as
-// finished. The rows it takes in are looked at in turn, because turns of one chat can overlap.
-function withCutQuestion(
-  deps: UiHandlerDeps,
-  chatId: string,
-  page: ChatMessagePage,
-): ChatMessagePage {
-  const [first] = page.messages;
-  if (first === undefined || page.earlierCursor === undefined) return page;
-  const questions = deps.store.listCutQuestions(chatId, first.id);
-  let messages = page.messages;
-  let earlierCursor: string | undefined = page.earlierCursor;
-  while (earlierCursor !== undefined && questionIsMissing(questions, messages)) {
-    const earlier = deps.store.listMessagePage(chatId, 1, earlierCursor);
-    if (earlier === undefined) break;
-    messages = [...earlier.messages, ...messages];
-    earlierCursor = earlier.earlierCursor;
-  }
-  return earlierCursor === undefined ? { messages } : { messages, earlierCursor };
-}
-
-/** Whether one of `questions` names a shown answer and is not shown itself. */
-function questionIsMissing(
-  questions: readonly ChatMessage[],
-  shown: readonly ChatMessage[],
-): boolean {
-  const ids = new Set(shown.map((row) => row.id));
-  return questions.some((question) => !ids.has(question.id) && recordsAnswerOf(question, shown));
-}
-
-/** Whether `row` is a question that records one of these answers, or a version of one, as cut. */
-function recordsAnswerOf(row: ChatMessage, answers: readonly ChatMessage[]): boolean {
-  const records = row.role === "user" ? row.toolTranscript?.cutAnswers : undefined;
-  if (records === undefined) return false;
-  return answers.some(
-    (answer) =>
-      answer.role === "assistant" &&
-      [answer, ...(answer.responseVersions ?? [])].some(
-        (version) => chatCutAnswerReason(records, version.content) !== undefined,
-      ),
-  );
-}
-
 export function handleListMessages(ctx: RouteContext, deps: UiHandlerDeps): RouteResult {
   return runHandlerSync(() => {
     const chatId = requireQuery(ctx, "chatId");
@@ -2276,7 +2232,7 @@ export function handleListMessages(ctx: RouteContext, deps: UiHandlerDeps): Rout
     const before = ctx.url.searchParams.get("before") ?? undefined;
     const page = deps.store.listMessagePage(chatId, limit, before);
     if (page === undefined) return notFoundResult("Chat message not found.");
-    const shown = withCutQuestion(deps, chatId, page);
+    const shown = withCutQuestions(deps.store, chatId, page);
     const messages = shown.messages.filter(
       (message) => !isLegacyEmptyAssistantPlaceholder(message),
     );
