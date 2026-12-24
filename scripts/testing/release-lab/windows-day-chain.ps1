@@ -8,6 +8,8 @@ param(
     [string]$User = 'keikotest', [string]$Version = '1.8.0',
     # 'plain', 'unsigned-refused' (AppLocker refuses every unsigned program of the account), or both with a comma.
     [string]$Modes = 'plain',
+    # 'day', or 'followups': a cold start after each of five restarts, then twenty first openings.
+    [ValidateSet('day', 'followups')][string]$Case = 'day',
     # The negative control: 'lost-edit' plants one change that the model leaves out; the day must count it.
     [ValidateSet('', 'lost-edit')][string]$Plant = '',
     # For `Log`: a file below the results and the part of it that fits into one answer.
@@ -125,6 +127,7 @@ function Wait-Desktop {
 function Write-Run([string]$Mode, [string]$Part) {
     $node = (Get-Command node.exe).Source
     $now = Get-Content -LiteralPath $state -Raw | ConvertFrom-Json
+    $driver = if ($now.Case -eq 'followups') { "customer-followups.mjs $Part" } else { "windows-day-chain.mjs $Mode $Part" }
     $lines = @(
         '@echo off'
         "set KEIKO_CHAIN_ID=$($now.Id)"
@@ -135,7 +138,7 @@ function Write-Run([string]$Mode, [string]$Part) {
         'git config --global user.name >nul 2>&1 || git config --global user.name "Keiko Test"'
         'git config --global user.email >nul 2>&1 || git config --global user.email test@example.invalid'
         "cd /d ""$chain\checkout"""
-        """$node"" scripts\testing\release-lab\windows-day-chain.mjs $Mode $Part ""$results"" npm $($now.Version) >> ""$results\$Mode-$Part.log"" 2>&1"
+        """$node"" scripts\testing\release-lab\$driver ""$results"" npm $($now.Version) >> ""$results\$Mode-$Part.log"" 2>&1"
         "echo ended> ""$results\$Mode-$Part.done"""
     )
     [IO.File]::WriteAllText($run, ($lines -join "`r`n") + "`r`n", [Text.Encoding]::ASCII)
@@ -156,7 +159,8 @@ function Start-Chain {
     # An unsigned program, which the account may start only without rules.
     Add-Type -TypeDefinition 'public static class DayCanary { public static int Main() { return 0; } }' -OutputAssembly $canary -OutputType ConsoleApplication -Language CSharp
     $parts = @(foreach ($mode in $Modes -split ',') { "$mode before"; "$mode after" })
-    @{ Next = 0; Parts = $parts; Version = $Version; Plant = $Plant; Id = (Get-Date -Format 'MMddHHmm') } | ConvertTo-Json | Set-Content -LiteralPath $state
+    if ($Case -eq 'followups') { $parts = @('cold-prepare', 'cold-1', 'cold-2', 'cold-3', 'cold-4', 'cold-5', 'open' | ForEach-Object { "plain $_" }) }
+    @{ Next = 0; Parts = $parts; Case = $Case; Version = $Version; Plant = $Plant; Id = (Get-Date -Format 'MMddHHmm') } | ConvertTo-Json | Set-Content -LiteralPath $state
     Remove-ItemProperty -LiteralPath $winlogon -Name AutoLogonCount -ErrorAction SilentlyContinue
     Set-Desktop
     Register-Tasks
