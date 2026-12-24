@@ -571,6 +571,17 @@ describe("central embedding-model migration (#4821)", () => {
     expect(settled).toMatchObject({ state: "ready" });
   });
 
+  it("names the pod as changed when passages are still missing in the last round", async () => {
+    const store = await twoPodStoreWithMigration();
+    dropOneShadowRowOf(store);
+    settleInterruptedEmbeddingMigration(store);
+
+    expect(reopenChangedPods(store, { finalRound: true })).toBe(1);
+    expect(listEmbeddingMigrationPods(store)).toContainEqual(
+      expect.objectContaining({ state: "failed", errorCode: "changed-during-migration" }),
+    );
+  });
+
   it("re-indexes a pod left behind by an earlier change onto the active model", async () => {
     const store = await twoPodStore();
     adoptActiveCentralEmbedding(store, DEFAULT_EMBEDDING);

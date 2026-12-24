@@ -619,21 +619,14 @@ function podIsReady(db: Db, pod: EmbeddingMigrationPod): boolean {
   return countRows(db, COUNT_SHADOW_SQL, pod.capsuleId) === chunks;
 }
 
-// A pod another process's status read called interrupted is still the owning run's to finish: it is
-// ready when every passage has its vector, and embedded further otherwise. Returns how many pods
-// still need that.
-function resumeInterruptedPods(store: KnowledgeStore): number {
-  const db = store._internal.db;
-  let open = 0;
+// A pod another process's status read called interrupted is still the owning run's to finish. It
+// counts as ready again, so the check below treats it like any other pod with passages missing.
+function resumeInterruptedPods(store: KnowledgeStore): void {
   for (const pod of listEmbeddingMigrationPods(store)) {
-    if (pod.choice !== "reindex" || pod.errorCode !== "interrupted") continue;
-    const complete =
-      countRows(db, COUNT_SHADOW_SQL, pod.capsuleId) ===
-      countRows(db, COUNT_CHUNKS_SQL, pod.capsuleId);
-    settlePod(store, pod, complete ? "ready" : "pending");
-    if (!complete) open += 1;
+    if (pod.choice === "reindex" && pod.errorCode === "interrupted") {
+      settlePod(store, pod, "ready");
+    }
   }
-  return open;
 }
 
 // A pod that changed after its shadow re-embed (new or removed chunks) is no longer ready. It is
@@ -644,7 +637,7 @@ export function reopenChangedPods(
   options: { readonly finalRound: boolean },
 ): number {
   const db = store._internal.db;
-  const resumed = resumeInterruptedPods(store);
+  resumeInterruptedPods(store);
   const changed = listEmbeddingMigrationPods(store).filter(
     (pod) => pod.choice === "reindex" && pod.state === "ready" && !podIsReady(db, pod),
   );
@@ -652,7 +645,7 @@ export function reopenChangedPods(
     if (options.finalRound) settlePod(store, pod, "failed", "changed-during-migration");
     else settlePod(store, pod, "pending");
   }
-  return resumed + changed.length;
+  return changed.length;
 }
 
 // A run that ended leaves no pod waiting or re-indexing that nothing will finish: each is settled with
