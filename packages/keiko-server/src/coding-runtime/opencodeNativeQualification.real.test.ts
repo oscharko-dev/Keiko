@@ -972,14 +972,16 @@ function loopbackServerCommand(marker: string): string {
     "c.close}",
   ].join("");
   // Single quotes keep the shell from touching the program; Ruby reads the escapes in its strings.
-  return `ruby -rsocket -e '${program}' ${marker}`;
+  return `ruby --disable-gems -rsocket -e '${program}' ${marker}`;
 }
 
 const REACH_SERVER_COMMAND = "curl -s --max-time 5 http://127.0.0.1:$(cat dev-server.port)/";
 
 /** A process that does nothing for `seconds`, identifiable by `marker`. */
+// Without rubygems: loading it, Apple's ruby waits on a shell it starts, 18 seconds for the first
+// call inside a run on GitHub's macOS runner, and the report of a moved command came too late.
 const idleCommand = (seconds: number, marker: string): string =>
-  `ruby -e 'sleep ${String(seconds)}' ${marker}`;
+  `ruby --disable-gems -e 'sleep ${String(seconds)}' ${marker}`;
 
 interface ProcessRow {
   readonly pid: number;
