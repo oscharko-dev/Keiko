@@ -35,9 +35,9 @@ describe("PodDockToast", () => {
 describe("PodDockToast styles", () => {
   it("uses only custom properties the app ships", () => {
     const here = dirname(fileURLToPath(import.meta.url));
-    const module = readFileSync(resolve(here, "PodDockToast.module.css"), "utf8");
+    const styles = readFileSync(resolve(here, "PodDockToast.module.css"), "utf8");
     const shipped = readStylesheet(resolve(here, "../../globals.css"));
-    const missing = [...module.matchAll(/var\((--[\w-]+)/gu)]
+    const missing = [...styles.matchAll(/var\((--[\w-]+)/gu)]
       .map((match) => match[1] ?? "")
       .filter((name) => !new RegExp(`${name}\\s*:`, "u").test(shipped));
     expect(missing).toEqual([]);

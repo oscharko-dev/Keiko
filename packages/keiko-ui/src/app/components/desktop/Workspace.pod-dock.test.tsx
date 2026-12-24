@@ -1,4 +1,8 @@
 import { createRef } from "react";
+import postcss from "postcss";
+import { readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { act, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -117,5 +121,28 @@ describe("letting go of a pod over the workspace", () => {
     });
     const [, placed] = vi.mocked(api.update).mock.calls[0] as [string, { y: number; h: number }];
     expect(placed.y + placed.h).toBeLessThanOrEqual(900);
+  });
+});
+
+// jsdom paints nothing: the border has to lie over the content of the window (a maximized window
+// clips an outside outline, a canvas editor covers an inset one) and must not take the pointer.
+describe("the drop target border", () => {
+  it("is an overlay above the window content that lets the pointer through", () => {
+    const here = dirname(fileURLToPath(import.meta.url));
+    const sheet = postcss.parse(
+      readFileSync(resolve(here, "WorkspaceControls.module.css"), "utf8"),
+    );
+    const declarations = new Map<string, string>();
+    sheet.walkRules('.cmpViewportWindow[data-pod-drop="true"]::after', (rule) => {
+      rule.walkDecls((decl) => {
+        declarations.set(decl.prop, decl.value);
+      });
+    });
+    expect(Object.fromEntries(declarations)).toMatchObject({
+      position: "absolute",
+      inset: "0",
+      "pointer-events": "none",
+      "z-index": "var(--z-toast)",
+    });
   });
 });
