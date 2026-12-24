@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { axe } from "jest-axe";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { JSX } from "react";
 import type { CodingWorkbenchSchedule } from "@oscharko-dev/keiko-contracts";
 import { ApiError } from "@/lib/api";
 import { formatDate } from "@/lib/format";
@@ -20,6 +21,10 @@ vi.mock("@/lib/coding-schedules-api", () => ({
   fetchCodingSchedules: vi.fn(),
 }));
 vi.mock("@/lib/client-diagnostics", () => ({ reportClientDiagnostic: vi.fn() }));
+const pairing = vi.hoisted(() => ({ redemptions: 0 }));
+vi.mock("@/lib/coding-app-session-client", () => ({
+  useCodingAppSessionRedemptions: (): number => pairing.redemptions,
+}));
 
 // Ahead of any clock the suite runs on: a time already passed reads "due now".
 const DUE = "2099-11-07T09:30:00.000Z";
@@ -343,6 +348,23 @@ describe("CodingWorkbenchSchedules while its panel is closed", () => {
       expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     });
     expect(document.body).toHaveFocus();
+  });
+
+  it("reads again after a pairing and does not show the failure from before it", async () => {
+    vi.mocked(fetchCodingSchedules).mockRejectedValue(new Error("offline"));
+    const panel = (): JSX.Element => (
+      <CodingWorkbenchSchedules taskId="task-7" runActive={false} panel={closed} />
+    );
+    const { rerender } = render(panel());
+    await screen.findByRole("alert");
+
+    vi.mocked(fetchCodingSchedules).mockReturnValue(new Promise(() => undefined));
+    pairing.redemptions = 1;
+    rerender(panel());
+
+    expect(fetchCodingSchedules).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    pairing.redemptions = 0;
   });
 
   it("shows a failed read with its retry", async () => {

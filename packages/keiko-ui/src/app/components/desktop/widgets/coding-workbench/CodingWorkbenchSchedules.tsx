@@ -218,7 +218,6 @@ function useTaskSchedules(
   onWakeMayHaveRun: (() => Promise<boolean>) | undefined,
 ): ScheduleView {
   const [schedules, setSchedules] = useState<readonly CodingWorkbenchSchedule[]>([]);
-  const [listFailed, setListFailed] = useState(false);
   const [revision, setRevision] = useState(0);
   // Counts finished reads, failed ones too: each one lets the wake timer be armed again.
   const [settledReads, setSettledReads] = useState(0);
@@ -229,6 +228,13 @@ function useTaskSchedules(
     setRevision((current) => current + 1);
   }, []);
   const redemptions = useCodingAppSessionRedemptions();
+  // A read that failed before a pairing says nothing about the channel the pairing opened.
+  const [failedUnder, setFailedUnder] = useState<number | undefined>(undefined);
+  const setListFailed = useCallback(
+    (failed: boolean): void => setFailedUnder(failed ? redemptions : undefined),
+    [redemptions],
+  );
+  const listFailed = failedUnder === redemptions;
   const { followRun, runReads } = useFollowRun(onWakeMayHaveRun);
   const listed = useWakeFollow(followRun);
   const showSchedules = useCallback(
