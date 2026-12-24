@@ -112,6 +112,32 @@ interface HeldRow {
 const offsetIn = (region: HTMLElement, row: HTMLElement): number =>
   row.getBoundingClientRect().top - region.getBoundingClientRect().top;
 
+const READER_INPUT = ["wheel", "touchstart", "pointerdown", "keydown"] as const;
+
+function restoreRow({ region, row, offset }: HeldRow): void {
+  if (row !== undefined) region.scrollTop += offsetIn(region, row) - offset;
+}
+
+/**
+ * Restores the row once more in each following frame: rows with `content-visibility` take their real
+ * height only when the browser renders them, and not every browser anchors the scroll position.
+ * The reader's own input ends it at once.
+ */
+function followRow(kept: HeldRow): () => void {
+  let frame = 0;
+  const stop = (): void => {
+    cancelAnimationFrame(frame);
+    for (const type of READER_INPUT) kept.region.removeEventListener(type, stop);
+  };
+  const follow = (): void => {
+    restoreRow(kept);
+    frame = requestAnimationFrame(follow);
+  };
+  for (const type of READER_INPUT) kept.region.addEventListener(type, stop, { passive: true });
+  frame = requestAnimationFrame(follow);
+  return stop;
+}
+
 /**
  * Keeps what the reader looks at in place while rows are inserted around it. `hold` is called right
  * before the change; the position is restored in the commit that carries it, before it is painted.
@@ -134,10 +160,11 @@ function useRowsKeptInPlace(threadRef: RefObject<HTMLElement | null>, change: un
     const kept = held.current;
     if (kept === undefined) return undefined;
     held.current = undefined;
-    if (kept.row !== undefined)
-      kept.region.scrollTop += offsetIn(kept.region, kept.row) - kept.offset;
+    restoreRow(kept);
+    const stopFollowing = followRow(kept);
     // The next insert may already be held: the region then stays silent for that one too.
     const speakAgain = (): void => {
+      stopFollowing();
       if (held.current === undefined) kept.region.removeAttribute("aria-live");
     };
     const timer = setTimeout(speakAgain, QUIET_AFTER_INSERT_MS);

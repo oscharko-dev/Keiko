@@ -192,6 +192,7 @@ describe("reaching the start of a long conversation", () => {
     expect(screen.getByRole("textbox")).toHaveFocus();
   });
 
+  let grown = 0;
   // Every rendered question is 10 px high; a hidden turn counts the same through its spacer.
   function rowNumber(element: Element | null): number | undefined {
     const id = element?.getAttribute("data-chat-question-id");
@@ -203,7 +204,7 @@ describe("reaching the start of a long conversation", () => {
     const start = rowNumber(document.querySelector("[data-chat-question-id]")) ?? 0;
     const before = document.querySelector('[data-position="before"]');
     const hidden = Number(before?.getAttribute("data-hidden-turns") ?? 0);
-    return (hidden + row - start) * 10 - screen.getByRole("log").scrollTop;
+    return (hidden + row - start) * 10 + grown - screen.getByRole("log").scrollTop;
   }
 
   function measureRows(): void {
@@ -254,6 +255,25 @@ describe("reaching the start of a long conversation", () => {
     log.scrollTop -= 200;
     scrollTo("before");
     expect(log.scrollTop).toBe(2_205);
+    vi.restoreAllMocks();
+  });
+
+  it("keeps the rows in view when a row takes its real height a frame after the insert", async () => {
+    measureRows();
+    render(<Transcript total={300} />);
+    const log = screen.getByRole("log");
+    log.scrollTop = 25;
+    fireEvent.click(screen.getByRole("button", { name: "Show earlier messages" }));
+    await waitFor(() => expect(observers.size).toBe(1));
+    // The rows above turn out higher than estimated once the browser renders them.
+    grown = 30;
+    await waitFor(() => expect(log.scrollTop).toBe(1_055));
+    // The reader's own scrolling ends the following.
+    fireEvent.wheel(log);
+    log.scrollTop = 500;
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    expect(log.scrollTop).toBe(500);
+    grown = 0;
     vi.restoreAllMocks();
   });
 
