@@ -80,9 +80,11 @@ describe.runIf(available)("the Python fetch behind a private certificate", () =>
       resolveExecutable: () => python,
       source: { indexUrl, extraCaFile },
     };
-    const { summary } = await fetchPythonPackages(deps);
+    const { summary, excerpt } = await fetchPythonPackages(deps);
     rmSync(workspace.root, { recursive: true, force: true });
-    return `${summary.state}: ${summary.detail ?? ""}`;
+    // A failure the sentence does not explain shows what pip itself wrote.
+    const unexplained = summary.detail?.startsWith("pip install ") === true;
+    return `${summary.state}: ${summary.detail ?? ""}${unexplained ? JSON.stringify(excerpt) : ""}`;
   }
 
   it("installs when the company's certificate is named", async () => {
