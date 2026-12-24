@@ -1788,6 +1788,10 @@ do.
 
 ## Confined Windows verification steps and the step Node.js
 
+`keiko verify` runs its Windows plan in the workflow stage's step scope, so these lines also
+appear for it under its own correlation id. When it cannot verify it records
+`cli.verify.not-verified` (`notVerifiedStage`: `step-refused` or `scope-failed`, `deniedCount`) and exits 3.
+
 `editor.verification.windows-step-refused` records a warning with the closed refusal code
 and launch phase. Code zero with `before-launch` records refusal to start the supervisor
 or loss of the supervisor before START. A reply or a missing acknowledgement from a running

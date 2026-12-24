@@ -1622,7 +1622,7 @@ export const ACTIVITY_LOG_FAILURE_CLASS_CONTRACTS = [
     requiredProofOperations: ["cli.verify.not-verified"],
     requiredReplayProofIds: [],
     requiredResourceOperations: ["cli.verify.not-verified"],
-    requiredEvidenceClasses: ["completeness-state", "count", "loss-state"],
+    requiredEvidenceClasses: ["closed-enum", "completeness-state", "count", "loss-state"],
     requiredFrameOperations: [],
     requiredCauseOperations: [],
   },

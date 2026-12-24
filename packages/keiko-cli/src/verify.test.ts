@@ -374,7 +374,36 @@ describe("runVerifyCli — Windows step scope (#4842)", () => {
     const [line] = persistedActivityLogLines(raw, "cli.verify.not-verified");
     expect(
       expectActivityLogProof("cli.verify.not-verified.emitted-line", line ?? ""),
-    ).toMatchObject({ errorKind: "unavailable", deniedCount: 1 });
+    ).toMatchObject({ errorKind: "unavailable", notVerifiedStage: "step-refused", deniedCount: 1 });
+  });
+
+  it("reads a step scope that cannot be set up as not checked", async () => {
+    writePackage({ test: 'node -e "process.exit(0)"' });
+    const c = makeIo();
+    const code = await runVerifyCli(["--dir", dir], c.io, {
+      ...windowsHost([]),
+      stepScope: () =>
+        Promise.resolve(() => Promise.reject(new Error("the step Node.js did not start"))),
+    });
+    expect(code).toBe(3);
+    expect(c.err()).toContain("Not checked: the step Node.js did not start");
+  });
+
+  it("says that an installed container engine does not answer", async () => {
+    writePackage({ test: 'node -e "process.exit(0)"' });
+    const c = makeIo();
+    await runVerifyCli(["--dir", dir], c.io, {
+      ...windowsHost([]),
+      stepScope: () =>
+        Promise.resolve(async (_workspace, run) =>
+          run({
+            enforcedNetworkAvailable: false,
+            sandboxAvailability: NO_BACKEND,
+            containerEngineStopped: true,
+          }),
+        ),
+    });
+    expect(c.err()).toContain("does not answer on this computer");
   });
 
   it("keeps the exit code of the refusal for --json", async () => {

@@ -796,6 +796,8 @@ export interface WorkflowVerificationStepScopeDeps {
   readonly prepareStepWorkspace?: PrivateStepWorkspace["prepare"] | undefined;
   readonly stepsShareHostTree?: boolean | undefined;
   readonly enforcedNetworkAvailable?: boolean | undefined;
+  /** The only container engine is installed and does not answer (#4947). */
+  readonly containerEngineStopped?: true | undefined;
 }
 
 /**

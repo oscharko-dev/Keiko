@@ -52,6 +52,14 @@ const CLI_VERIFY_NOT_VERIFIED_OPERATION = defineActivityLogOperation({
   owner: "keiko-cli",
   emitter: "verify.reportRefusal",
   fields: {
+    // `step-refused`: a planned step was denied. `scope-failed`: the Windows step scope could not
+    // be set up, so no step ran at all.
+    notVerifiedStage: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: true,
+      values: ["step-refused", "scope-failed"],
+    },
     deniedCount: { type: "integer", dataClass: "count", required: true },
   },
   causal: "correlation",
@@ -157,20 +165,60 @@ function parseArgs(args: readonly string[]): VerifyArgs | null {
   return { dir: raw.dir ?? ".", only, changed, json: raw.json };
 }
 
+// The Windows step scope itself failed, for example because application control blocks the step's
+// Node.js: no step ran, which is neither a pass nor a failed check.
+class StepScopeError extends Error {}
+
+const CONTAINER_STOPPED_NOTE =
+  "Note: a container engine is installed but does not answer on this computer, so the checks do " +
+  "not use it.\n";
+
+const PRIVATE_COPY_NOTE =
+  "Note: the checks ran in a private copy of the project; files a build writes are not kept.\n";
+
+// Ctrl+C ends the running step, so the scope still removes its private copies.
+async function withInterrupt<T>(run: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  const controller = new AbortController();
+  const interrupt = (): void => {
+    controller.abort();
+  };
+  process.once("SIGINT", interrupt);
+  try {
+    return await run(controller.signal);
+  } finally {
+    process.removeListener("SIGINT", interrupt);
+  }
+}
+
 // On Windows the plan runs inside the shared step scope, so its steps get the step supervisor and a
 // private copy of the workspace where no container runtime serves. Elsewhere nothing is added.
 async function runInHostScope(
   plan: VerificationPlan,
   deps: VerificationDeps,
   host: VerifyHost,
+  io: CliIo,
   correlationId: string,
 ): Promise<VerificationReport> {
-  const { runVerification } = await loadVerification();
+  const { runVerification, VerificationError } = await loadVerification();
   if (host.platform !== "win32") return runVerification(plan, deps);
-  const scope = await host.stepScope(correlationId);
-  return scope(deps.workspace, (stepScope) =>
-    runVerification(plan, { ...deps, ...stepScope, platform: host.platform }),
-  );
+  try {
+    const scope = await host.stepScope(correlationId);
+    return await scope(deps.workspace, async (stepScope) => {
+      if (stepScope?.containerEngineStopped === true) io.err(CONTAINER_STOPPED_NOTE);
+      const report = await withInterrupt((signal) =>
+        runVerification(plan, { ...deps, ...stepScope, platform: host.platform, signal }),
+      );
+      if (stepScope?.stepWorkspace !== undefined && report.counts.passed > 0) {
+        io.err(PRIVATE_COPY_NOTE);
+      }
+      return report;
+    });
+  } catch (error) {
+    if (error instanceof VerificationError) throw error;
+    throw new StepScopeError(error instanceof Error ? error.message : "unknown error", {
+      cause: error,
+    });
+  }
 }
 
 async function runPlan(
@@ -204,7 +252,7 @@ async function runPlan(
       );
     },
   };
-  return runInHostScope(plan, deps, host, correlationId);
+  return runInHostScope(plan, deps, host, io, correlationId);
 }
 
 async function renderText(report: VerificationReport, io: CliIo): Promise<void> {
@@ -220,6 +268,33 @@ async function renderText(report: VerificationReport, io: CliIo): Promise<void> 
   }
 }
 
+async function logNotVerified(
+  host: VerifyHost,
+  correlationId: string,
+  stage: "step-refused" | "scope-failed",
+  deniedCount: number,
+): Promise<void> {
+  (await host.activityLog()).write(
+    activityLogEvent(
+      CLI_VERIFY_NOT_VERIFIED_OPERATION,
+      { level: "warn", errorKind: "unavailable", correlationId },
+      { notVerifiedStage: stage, deniedCount },
+    ),
+  );
+}
+
+// The planner's "no backend" refusals and the unusable step supervisor.
+const NO_ISOLATION =
+  /no compatible sandbox backend|no enforcing sandbox backend|^isolation unavailable: .*step supervisor/u;
+
+// Only a missing or unusable isolation backend is something the helper or the Workbench can solve;
+// any other refusal (a missing `npm`, a command policy) is named in the table's DETAIL column.
+function isolationRefused(report: VerificationReport): boolean {
+  return report.results.some(
+    (result) => result.status === "denied" && NO_ISOLATION.test(result.detail ?? ""),
+  );
+}
+
 // A refused run is logged, and on Windows says in one line why and which ways work.
 async function reportRefusal(
   report: VerificationReport,
@@ -228,18 +303,14 @@ async function reportRefusal(
   correlationId: string,
 ): Promise<void> {
   if (report.overallStatus !== "denied") return;
-  (await host.activityLog()).write(
-    activityLogEvent(
-      CLI_VERIFY_NOT_VERIFIED_OPERATION,
-      { level: "warn", errorKind: "unavailable", correlationId },
-      { deniedCount: report.counts.denied },
-    ),
-  );
+  await logNotVerified(host, correlationId, "step-refused", report.counts.denied);
   if (host.platform !== "win32") return;
   io.err(
-    "Not checked: Windows could not run the check in isolation here. Ask your IT to allow Keiko's " +
-      "helper keiko-runtime-supervisor.exe, or run the check in the Coding Workbench, which asks " +
-      "for your approval.\n",
+    isolationRefused(report)
+      ? "Not checked: Windows could not run the check in isolation here. Ask your IT to allow " +
+          "Keiko's helper keiko-runtime-supervisor.exe, or run the check in the Coding Workbench, " +
+          "which asks for your approval.\n"
+      : "Not checked: a check was refused before it could run; the DETAIL column says why.\n",
   );
 }
 
@@ -274,8 +345,8 @@ export async function runVerifyCli(
     loadWorkspaceModule(),
     loadVerification(),
   ]);
+  const correlationId = randomUUID();
   try {
-    const correlationId = randomUUID();
     const report = await runPlan(parsed, io, host, correlationId);
     if (parsed.json) {
       io.out(`${JSON.stringify(buildVerificationSummary(report), null, 2)}\n`);
@@ -285,6 +356,11 @@ export async function runVerifyCli(
     await reportRefusal(report, io, host, correlationId);
     return exitCodeFor(report.overallStatus);
   } catch (error) {
+    if (error instanceof StepScopeError) {
+      await logNotVerified(host, correlationId, "scope-failed", 0);
+      io.err(`Not checked: ${error.message}\n`);
+      return EXIT_NOT_VERIFIED;
+    }
     if (error instanceof WorkspaceError) {
       io.err(`Error [${error.code}]: ${error.message}\n`);
       return 1;

@@ -597,6 +597,9 @@ drive path consistently for the duration of the session.
 | Surface           | Coding Workbench checks, `keiko verify`, run engine                               |
 | Stable identifier | `COMMAND_DENIED` / `CWD_OUTSIDE_PROJECT` / `TIMEOUT` / `EXECUTION_LIMIT_EXCEEDED` |
 
+`keiko verify` exits 3 and reads "not verified" when a check was refused before it could run; 1
+means a check ran and did not pass.
+
 **Symptom**
 
 A command that Keiko runs for a check or a workflow returns
