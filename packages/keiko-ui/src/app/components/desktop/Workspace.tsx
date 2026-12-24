@@ -174,7 +174,9 @@ function podNodePoint(
   const right = target.right + half + 24;
   const fitsLeft = left - half >= rect.left;
   const x = fitsLeft || right + half > rect.right ? Math.max(left, rect.left + half) : right;
-  const y = Math.min(Math.max(target.top + 56, rect.top + 40), rect.bottom - 80);
+  // The node hangs 28 above the point and keeps its full height inside the canvas.
+  const lowest = rect.bottom - (KNOWLEDGE_CONNECTOR_NODE_SIZE.h - 28) * zoom - 8;
+  const y = Math.max(Math.min(target.top + 56, lowest), rect.top + 28 * zoom + 8);
   return { clientX: Math.round(x), clientY: Math.round(y) };
 }
 

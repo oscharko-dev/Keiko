@@ -27,9 +27,9 @@
   flex: none;
   width: 30px;
   height: 30px;
-  border: 1px solid var(--message-border);
+  border: 1px solid var(--border-default);
   border-radius: var(--radius-control);
-  background: var(--message-icon-surface);
+  background: var(--surface-inset);
   color: var(--feedback-info);
 }
 

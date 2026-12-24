@@ -47,13 +47,14 @@
   max-height: none;
 }
 
-/* A dragged Knowledge Pod is over a window that takes it (knowledge-pods.html#dock). */
-.cmpViewportWindow[data-pod-drop="true"] {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
-
-/* A maximized window fills the clipped workspace: the border moves inside it. */
-.cmpViewportWindow[data-pod-drop="true"][data-max="true"] {
-  outline-offset: -2px;
+/* A dragged Knowledge Pod is over a window that takes it (knowledge-pods.html#dock). The border
+   lies over the content, so a maximized window and a canvas editor show it too. */
+.cmpViewportWindow[data-pod-drop="true"]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: var(--z-toast);
+  border: 2px solid var(--accent);
+  border-radius: inherit;
+  pointer-events: none;
 }
