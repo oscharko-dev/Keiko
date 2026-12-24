@@ -1,5 +1,7 @@
 "use client";
 
+import { useAskAgainOnSessionReturn } from "../../hooks/useAskAgainOnSessionReturn";
+import { isBrowserSessionWait } from "@/lib/browser-session-wait";
 import {
   useOptionalWidgetTranslate as useTranslate,
   type OptionalWidgetTranslate as I18nTranslate,
@@ -1400,8 +1402,15 @@ export function FilesWidget({
     },
     [touchDirectoryAccess],
   );
+  const refusedForSessionRef = useRef(new Set<string>());
+  const askDirectoriesAgainRef = useRef<() => void>(() => undefined);
+  const noteSessionRefusal = useAskAgainOnSessionReturn(() => {
+    askDirectoriesAgainRef.current();
+  });
   const failDirectoryRead = useCallback(
     (path: string, error: unknown): void => {
+      noteSessionRefusal(error);
+      if (isBrowserSessionWait(error)) refusedForSessionRef.current.add(path);
       const refusal = directoryRefusalMessage(error, tGit);
       patchDirectory(path, {
         error: refusal ?? t("filesWidget.error.unableToReadFolder"),
@@ -1409,7 +1418,7 @@ export function FilesWidget({
         correlationId: correlationIdOf(error),
       });
     },
-    [patchDirectory, t, tGit],
+    [noteSessionRefusal, patchDirectory, t, tGit],
   );
 
   const loadDirectory = useCallback(
@@ -1470,6 +1479,14 @@ export function FilesWidget({
       failDirectoryRead,
     ],
   );
+
+  useEffect(() => {
+    askDirectoriesAgainRef.current = (): void => {
+      const refused = [...refusedForSessionRef.current];
+      refusedForSessionRef.current.clear();
+      for (const path of refused) void loadDirectory(path);
+    };
+  }, [loadDirectory]);
 
   useEffect(() => {
     const observed = observedRootRef.current;

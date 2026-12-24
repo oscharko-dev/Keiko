@@ -534,6 +534,11 @@ request until the next attempt is due: after 5 to 60 seconds, when the person cl
 ("Try again") or returns to it, or at once when the window receives a session. This only withholds requests; it grants nothing, and
 writes still reach the server and are never replayed.
 
+A window that was answered with a refusal also asks for its session when the person returns to it,
+because a sign-in in another tab gives it nothing to read. Once the session is confirmed, or a later
+attempt finds it live, the window's readers are told. Readers that do not already follow that signal
+(the Files tree and the Chat's first load) note a refused read and ask it again then.
+
 An admitted Chat send uses the existing paired session to refresh the inactivity window during
 active conversation. The ingress check grants only entry to the route. Passive SSE, polling and
 unrelated reads do not count as conversation activity. The absolute lifetime remains unchanged; an in-flight

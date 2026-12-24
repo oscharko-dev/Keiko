@@ -24,7 +24,10 @@ import {
   reportClientDiagnostic,
   type ClientDiagnosticSessionRepairReport,
 } from "./client-diagnostics";
-import { repairLocalCodingAppSessionWithEvidence } from "./coding-app-session-client";
+import {
+  notifyCodingAppSessionActive,
+  repairLocalCodingAppSessionWithEvidence,
+} from "./coding-app-session-client";
 import { bffRequestErrorKind } from "./http";
 import type { SendRead } from "./session-read-gate";
 import type { ApiError } from "./api-shared-primitives";
@@ -72,12 +75,38 @@ let settling: Attempt | undefined;
 /** Reads held back or answered from the refusal since the session was lost. */
 let withheldReads = 0;
 
+/** A caller was answered with the refusal and has not been told of a session since. */
+let unanswered = false;
+
 function dueNow(): void {
   if (ended !== undefined) ended.retryAt = 0;
 }
 
+/**
+ * The person came back to the window, perhaps from signing in in another tab. Nothing may be about
+ * to read, so a window that still shows a refusal asks for its session itself and tells its readers.
+ */
+async function resumeOnReturn(): Promise<void> {
+  if (!unanswered || settling !== undefined) return;
+  const repair = await repairLocalCodingAppSessionWithEvidence();
+  if (!repair.repaired || repair.confirmed !== true) return;
+  const session = ended;
+  ended = undefined;
+  if (session !== undefined)
+    report(session.refusal.correlationId, "reads-resumed", repair.correlationId);
+  tellReaders();
+}
+
+function tellReaders(): void {
+  unanswered = false;
+  notifyCodingAppSessionActive();
+}
+
 if (typeof window !== "undefined") {
   window.addEventListener("focus", dueNow);
+  window.addEventListener("focus", () => {
+    void resumeOnReturn();
+  });
   // Captured, so the attempt is due before the pressed control ("Try again") reads.
   window.addEventListener("click", dueNow, { capture: true });
 }
@@ -115,6 +144,7 @@ async function sessionRefusal(response: Response): Promise<Refusal | undefined> 
 }
 
 function refusedAgain(refusal: Refusal): Response {
+  unanswered = true;
   return new Response(refusal.body, {
     status: 401,
     headers: { "Content-Type": "application/json", [CORRELATION_HEADER]: refusal.correlationId },
@@ -131,6 +161,7 @@ function endSession(
     ended === undefined
       ? SESSION_RETRY_INITIAL_MS
       : Math.min(SESSION_RETRY_MAX_MS, ended.retryDelayMs * 2);
+  unanswered = true;
   ended = {
     refusal,
     repairCorrelationId,
@@ -150,8 +181,10 @@ function recovered(
 ): Settlement {
   const resumed = ended !== undefined;
   ended = undefined;
-  if (resumed) report(refusal.correlationId, "reads-resumed", repairCorrelationId);
-  else reportReplay(refusal, repairCorrelationId, answer);
+  if (resumed) {
+    report(refusal.correlationId, "reads-resumed", repairCorrelationId);
+    tellReaders();
+  } else reportReplay(refusal, repairCorrelationId, answer);
   return { live: true, answer };
 }
 
@@ -162,6 +195,7 @@ function reportReplay(
 ): void {
   void answer.then(
     ({ status }) => {
+      if (status === 401) unanswered = true;
       if (status === 401)
         report(refusal.correlationId, "replay-failed", repairCorrelationId, "authority-denied");
       else report(refusal.correlationId, "replayed", repairCorrelationId);

@@ -544,6 +544,33 @@ describe("session-bound reads of a window whose session is gone", () => {
     expect(repairReports()).toEqual([expect.objectContaining({ outcome: "replay-failed" })]);
   });
 
+  it("tells the window when the person returns after signing in elsewhere", async () => {
+    const { read } = await transports();
+    const { appSessionChangedAt } = await import("./app-session-state");
+    await Promise.allSettled([read(0)]);
+    const before = appSessionChangedAt();
+
+    paired = true;
+    vi.advanceTimersByTime(10);
+    window.dispatchEvent(new Event("focus"));
+
+    await vi.waitFor(() => {
+      expect(repairReports().at(-1)?.outcome).toBe("reads-resumed");
+    });
+    expect(appSessionChangedAt()).toBeGreaterThan(before);
+  });
+
+  it("asks nothing on a return to a window that was never refused", async () => {
+    paired = true;
+    const { read } = await transports();
+    await read(0);
+
+    window.dispatchEvent(new Event("focus"));
+    await Promise.resolve();
+
+    expect(requestsTo(LOCAL_SESSION)).toHaveLength(0);
+  });
+
   it("leaves any other 401 to its caller", async () => {
     const { read } = await transports();
     vi.stubGlobal(

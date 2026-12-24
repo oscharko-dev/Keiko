@@ -1,5 +1,6 @@
 "use client";
 
+import { useAskAgainOnSessionReturn } from "./useAskAgainOnSessionReturn";
 import { notifyCompletedChatMemoryChanges } from "@/lib/memory-vault-view-changes";
 import { isMemoryInterfaceOffered } from "../windows/interfaceOffer";
 import type { LiveCodingSessionMemoryHold } from "@/lib/live-coding-session";
@@ -4774,6 +4775,12 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
     [],
   );
 
+  // The window's first read is repeated once a refused session is back.
+  const [bootAttempt, setBootAttempt] = useState(0);
+  const noteBootRefusal = useAskAgainOnSessionReturn(() => {
+    setBootAttempt((attempt) => attempt + 1);
+  });
+
   useEffect(() => {
     let cancelled = false;
     const current = beginChatNavigation(navigationOwnerRef, mountedRef);
@@ -4802,6 +4809,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         }
       } catch (error_) {
         if (!cancelled) {
+          noteBootRefusal(error_);
           if (current()) setReportedError(errorMessage(error_));
           else reportSupersededChatNavigation();
         }
@@ -4813,7 +4821,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
     return (): void => {
       cancelled = true;
     };
-  }, [autoCreate, canonicalVoiceProjectionRef]);
+  }, [autoCreate, bootAttempt, canonicalVoiceProjectionRef, noteBootRefusal]);
 
   useEffect(() => {
     let catalogError: ChatError;
