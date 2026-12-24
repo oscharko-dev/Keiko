@@ -32,6 +32,7 @@ import { clientErrorSummary, correlationIdOf } from "./client-error-summary";
 import { clientErrorEvidence } from "./client-error-evidence";
 import { bffFetchJson, bffRequestErrorKind } from "./http";
 import {
+  markAppSessionAnnounced,
   markAppSessionChanged,
   trackAppSessionBoot,
   waitForSharedSessionWork,
@@ -499,7 +500,7 @@ const establishedListeners = new Set<() => void>();
 
 function publishSessionEstablished(): void {
   establishedSessions += 1;
-  markAppSessionChanged();
+  markAppSessionAnnounced();
   for (const listener of establishedListeners) listener();
   publishSessionRefresh();
 }
@@ -528,7 +529,7 @@ export function notifyCodingAppSessionChanged(): void {
 
 /** Notify readers that the server named this browser's session live. */
 export function notifyCodingAppSessionActive(): void {
-  markAppSessionChanged();
+  markAppSessionAnnounced();
   publishSessionRefresh();
 }
 

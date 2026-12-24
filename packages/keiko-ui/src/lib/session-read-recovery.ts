@@ -16,6 +16,7 @@ import { CLIENT_WITHHELD_READS_MAX } from "@oscharko-dev/keiko-contracts/runtime
 import type { ActivityLogErrorKind } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import {
   appSessionBootSettled,
+  appSessionAnnouncedAt,
   appSessionChangedAt,
   waitForSharedSessionWork,
 } from "./app-session-state";
@@ -100,6 +101,12 @@ async function resumeOnReturn(): Promise<void> {
 function tellReaders(): void {
   unanswered = false;
   notifyCodingAppSessionActive();
+}
+
+// A sign-in in this window announces itself; telling the readers again would read everything twice.
+function tellReadersUnlessTold(refusedAt: number): void {
+  if (appSessionAnnouncedAt() > refusedAt) unanswered = false;
+  else tellReaders();
 }
 
 if (typeof window !== "undefined") {
@@ -340,7 +347,7 @@ export async function heldRead(send: SendRead, signal: AbortSignal | undefined):
   if (appSessionChangedAt() > session.refusedAt) {
     ended = undefined;
     report(session.refusal.correlationId, "reads-resumed", session.repairCorrelationId);
-    tellReaders();
+    tellReadersUnlessTold(session.refusedAt);
     return read.send();
   }
   return startAttempt(session.refusal, read);

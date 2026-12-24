@@ -580,6 +580,27 @@ describe("session-bound reads of a window whose session is gone", () => {
     });
   });
 
+  it("does not tell the window twice of a session it received by sign-in", async () => {
+    const { read, client } = await transports();
+    const { act, renderHook } = await import("@testing-library/react");
+    const { result } = renderHook(() => client.useCodingAppSessionRedemptions());
+    await Promise.allSettled([read(0)]);
+
+    paired = true;
+    vi.advanceTimersByTime(10);
+    act(() => {
+      client.notifyCodingAppSessionEstablished();
+    });
+    const told = result.current;
+    await act(async () => {
+      await read(2);
+    });
+
+    expect(repairReports().at(-1)?.outcome).toBe("reads-resumed");
+    await vi.advanceTimersByTimeAsync(10);
+    expect(result.current).toBe(told);
+  });
+
   it("does not tell the window of a session only one read has shown", async () => {
     confirming = false;
     const { read } = await transports();
