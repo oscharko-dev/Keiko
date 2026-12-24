@@ -48,11 +48,12 @@ index acdaf76f..4da24894 100644
        // The answer sounds like success, but the file kept its content.
 diff --git a/scripts/__tests__/release-customer-git-probe.test.mjs b/scripts/__tests__/release-customer-git-probe.test.mjs
 new file mode 100644
-index 00000000..4fa67113
+index 00000000..188109a2
 --- /dev/null
 +++ b/scripts/__tests__/release-customer-git-probe.test.mjs
-@@ -0,0 +1,150 @@
-+import { execFileSync, spawnSync } from "node:child_process";
+@@ -0,0 +1,245 @@
++import { Buffer } from "node:buffer";
++import { execFileSync, spawn, spawnSync } from "node:child_process";
 +import {
 +  copyFileSync,
 +  existsSync,
@@ -68,11 +69,14 @@ index 00000000..4fa67113
 +import { afterEach, beforeEach, describe, expect, it } from "vitest";
 +import { createRepository } from "../testing/qualify-coding-workbench-customer-shape.mjs";
 +import {
++  endOf,
++  launchFacts,
 +  publicSteps,
 +  runtimeEnvironment,
 +  sandboxFrames,
 +  snapshotPlan,
 +  stepClass,
++  supervisorEnd,
 +} from "../testing/release-lab/customer-git-probe.mjs";
 +
 +const RUNNER = "scripts/testing/release-lab/customer-git-probe-runner.mjs";
@@ -140,6 +144,97 @@ index 00000000..4fa67113
 +    const { steps } = runPlan(output, missing);
 +    expect(steps).toMatchObject([{ step: "check-ignore", class: "git-dir-unreadable" }]);
 +    expect(JSON.stringify(steps)).not.toContain(root);
++  });
++
++  const alive = (pid) => {
++    try {
++      // A killed process that nobody has reaped yet is dead as well.
++      return !/\) Z /u.test(readFileSync(`/proc/${String(pid)}/stat`, "utf8"));
++    } catch {
++      return false;
++    }
++  };
++
++  // A wrapper like Git for Windows' `cmd`: its own child inherits the output and stays.
++  const wrapper = (pidFile, then) => `
++    const { spawn } = require("node:child_process");
++    const inner = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"],
++      { stdio: ["ignore", "inherit", "inherit"] });
++    require("node:fs").writeFileSync(${JSON.stringify(pidFile)}, String(inner.pid));
++    ${then}`;
++
++  const launch = (script) =>
++    spawn(process.execPath, ["-e", script], { stdio: ["pipe", "pipe", "pipe"], detached: true });
++
++  it.runIf(process.platform === "linux")(
++    "kills the whole tree of a launch that does not end",
++    async () => {
++      const pidFile = join(root, "pid");
++      const child = launch(wrapper(pidFile, "setInterval(() => {}, 1000);"));
++      const end = await endOf(child, 1_000, { drainMs: 200 });
++      expect(end).toEqual({ launch: "no-answer", killed: true });
++      await expect.poll(() => alive(Number(readFileSync(pidFile, "utf8")))).toBe(false);
++    },
++  );
++
++  it.runIf(process.platform === "linux")(
++    "settles an ended launch whose grandchild keeps its output open",
++    async () => {
++      const pidFile = join(root, "pid");
++      const child = launch(wrapper(pidFile, "inner.unref();"));
++      try {
++        const end = await endOf(child, 20_000, { drainMs: 200 });
++        expect(end).toEqual({ launch: "ended", exit: 0 });
++      } finally {
++        process.kill(-child.pid, "SIGKILL");
++      }
++    },
++  );
++
++  it.runIf(process.platform === "linux")(
++    "ends a Git command behind a wrapper with its grandchild",
++    () => {
++      const pidFile = join(root, "pid");
++      const script = wrapper(pidFile, "setInterval(() => {}, 1000);");
++      const git = join(root, "bin", "git");
++      mkdirSync(join(root, "bin"));
++      writeFileSync(git, `#!${process.execPath}\n${script}`, { mode: 0o755 });
++      const report = join(root, "report.jsonl");
++      const plan = join(root, "plan.json");
++      const groups = [[{ step: "find-git", file: "git" }], [{ step: "rev-parse", args: [] }]];
++      const facts = { output: "pipes", groups, report, worktree: root, commandMs: 1_000 };
++      writeFileSync(plan, JSON.stringify(facts));
++      const env = { PATH: join(root, "bin"), KEIKO_GIT_PROBE_PLAN: plan };
++      const ran = spawnSync(process.execPath, [RUNNER], { env, timeout: 20_000 });
++      expect(ran.status).toBe(0);
++      expect(publicSteps(groups, readFileSync(report, "utf8"))[1].class).toBe("no-answer");
++      expect(alive(Number(readFileSync(pidFile, "utf8")))).toBe(false);
++    },
++  );
++
++  const answer = (kind, ...values) => {
++    const frame = Buffer.alloc(12 + values.length * 4);
++    frame.write("KRS1", 0, "ascii");
++    frame.writeUInt16LE(1, 4);
++    frame.writeUInt16LE(kind, 6);
++    frame.writeUInt32LE(values.length * 4, 8);
++    values.forEach((value, at) => frame.writeUInt32LE(value, 12 + at * 4));
++    return frame;
++  };
++
++  it.each([
++    [[answer(1, 0, 0, 0, 0), answer(2, 0, 0)], { sandbox: "reaped", runtimeExit: 0 }, undefined],
++    [[answer(1, 0, 0, 0, 0), answer(2, 1, 0)], { sandbox: "reaped", runtimeExit: 1 }, "other"],
++    [[answer(3, 8)], { sandbox: "refused", refused: "grants-acl" }, "refused"],
++    [[answer(3, 999)], { sandbox: "refused", refused: "other" }, "refused"],
++    [[answer(1, 0, 0, 0, 0)], { sandbox: "no-report" }, "no-report"],
++  ])("classifies a sandbox launch by the supervisor's answer %#", (frames, expected, word) => {
++    const read = supervisorEnd(Buffer.concat(frames));
++    expect(read).toEqual(expected);
++    // The supervisor itself ends with 0 whatever the runtime did.
++    const facts = launchFacts({ launch: "ended", exit: 0, ...read, stderr: "secret" });
++    expect(facts.class).toBe(word);
++    expect(JSON.stringify(facts)).not.toContain("secret");
 +  });
 +
 +  it.each([
@@ -577,15 +672,15 @@ index bfad9b18..9afa5da0 100644
    if (answer === undefined) return "search-not-measured";
 diff --git a/scripts/testing/release-lab/customer-git-probe-runner.mjs b/scripts/testing/release-lab/customer-git-probe-runner.mjs
 new file mode 100644
-index 00000000..62c17d21
+index 00000000..60c63b1f
 --- /dev/null
 +++ b/scripts/testing/release-lab/customer-git-probe-runner.mjs
-@@ -0,0 +1,138 @@
+@@ -0,0 +1,160 @@
 +// Runs inside the place under test, started by OpenCode's own program in its Bun mode, so that Git
 +// is started by the same process code as for a snapshot. It stands alone: the sandbox reads this one
 +// file and its plan. What it learns goes, uncut and private, to the report file; the lab prints
 +// closed classes only.
-+import { spawn } from "node:child_process";
++import { spawn, spawnSync } from "node:child_process";
 +import * as fs from "node:fs";
 +import { delimiter, isAbsolute, join, resolve } from "node:path";
 +import { performance } from "node:perf_hooks";
@@ -666,13 +761,32 @@ index 00000000..62c17d21
 +  };
 +}
 +
++/** Ends a command and what it started: `git` behind a wrapper is a grandchild holding the pipes. */
++function killTree(child) {
++  try {
++    if (process.platform !== "win32") process.kill(-child.pid, "SIGKILL");
++    else if (child.exitCode === null && child.signalCode === null) {
++      const system = process.env.SystemRoot ?? String.raw`C:\Windows`;
++      const taskkill = join(system, "System32", "taskkill.exe");
++      const options = { stdio: "ignore", timeout: 5_000, windowsHide: true };
++      spawnSync(taskkill, ["/T", "/F", "/PID", String(child.pid)], options);
++    }
++  } catch {
++    // Already gone; the direct kill below is all that is left.
++  }
++  child.kill("SIGKILL");
++}
++
 +function gitStep(step) {
 +  const { stdio, close } = channels(step);
 +  return new Promise((done) => {
 +    const texts = ["", ""];
 +    let child;
 +    let timer;
++    let settled = false;
 +    const settle = (end) => {
++      if (settled) return;
++      settled = true;
 +      clearTimeout(timer);
 +      const [out, err] = close() || texts;
 +      const lines = out.split(/\r?\n|\0/u).filter(Boolean).length;
@@ -684,14 +798,17 @@ index 00000000..62c17d21
 +    };
 +    try {
 +      const env = { ...process.env, ...step.env };
-+      const options = { cwd: plan.worktree, env, stdio, windowsHide: plan.hidden };
++      const detached = process.platform !== "win32"; // its own group, to end it as a whole
++      const options = { cwd: plan.worktree, env, stdio, windowsHide: plan.hidden, detached };
 +      child = spawn(git, step.args, options);
 +    } catch (error) {
 +      settle({ code: error.code ?? "ERROR" });
 +      return;
 +    }
 +    timer = setTimeout(() => {
-+      child.kill("SIGKILL");
++      killTree(child);
++      for (const stream of [child.stdin, child.stdout, child.stderr]) stream?.destroy();
++      child.unref();
 +      settle({ code: "NO_ANSWER" });
 +    }, plan.commandMs);
 +    child.stdout?.on("data", (chunk) => (texts[0] += chunk));
@@ -721,17 +838,17 @@ index 00000000..62c17d21
 +process.exit(0);
 diff --git a/scripts/testing/release-lab/customer-git-probe.mjs b/scripts/testing/release-lab/customer-git-probe.mjs
 new file mode 100644
-index 00000000..47dc470a
+index 00000000..87003480
 --- /dev/null
 +++ b/scripts/testing/release-lab/customer-git-probe.mjs
-@@ -0,0 +1,461 @@
+@@ -0,0 +1,546 @@
 +// Why a confined runtime records no Undo: the Git commands of OpenCode 2.5.1 for one snapshot, with
 +// its arguments, environment and working directory, inside the sandbox of a run and without it.
 +// The installed supervisor starts the installed OpenCode program (as Bun, BUN_BE_BUN) over the
 +// server's own protocol, with a run's folder grants for a checkout. The job log is public: only step
 +// names, closed classes, exit codes, counts and times leave this file.
 +import { Buffer } from "node:buffer";
-+import { spawn } from "node:child_process";
++import { spawn, spawnSync } from "node:child_process";
 +import { randomBytes } from "node:crypto";
 +import {
 +  copyFileSync,
@@ -762,6 +879,10 @@ index 00000000..47dc470a
 +const COMMAND_MS = 10_000;
 +const LAUNCH_MS = 45_000;
 +const STOP_MS = 5_000;
++/** A supervisor that is told to stop revokes its grants first and may wait 30 s for their lock. */
++const SUPERVISOR_STOP_MS = 45_000;
++/** How long the output of an ended program may stay open, held by something it started. */
++const DRAIN_MS = 2_000;
 +const PROBE_MS = 300_000;
 +/** The length that the runtime's data folder had in the measured runs. */
 +const DATA_PATH_LENGTH = 102;
@@ -1032,22 +1153,49 @@ index 00000000..47dc470a
 +  return { ...folders, groups, report, runner, environment };
 +}
 +
-+/** Waits for the end of one launch; one that does not end is stopped, and that is its answer. */
-+function endOf(child, stop, budgetMs) {
++/** Ends a launch and everything it started; off Windows the launch leads its own process group. */
++function killTree(child) {
++  try {
++    if (process.platform !== "win32") process.kill(-child.pid, "SIGKILL");
++    else if (child.exitCode === null && child.signalCode === null) {
++      const system = process.env.SystemRoot ?? String.raw`C:\Windows`;
++      const taskkill = join(system, "System32", "taskkill.exe");
++      const options = { stdio: "ignore", timeout: STOP_MS, windowsHide: true };
++      spawnSync(taskkill, ["/T", "/F", "/PID", String(child.pid)], options);
++    }
++  } catch {
++    // Already gone; the direct kill below is all that is left.
++  }
++  child.kill("SIGKILL");
++}
++
++/**
++ * Waits for the end of one launch and never longer than its timers: a grandchild can hold the
++ * output open. A launch over its budget is asked to stop, then its tree is killed (`killed`).
++ */
++export function endOf(child, budgetMs, { stop = () => undefined, stopMs = 0, drainMs = DRAIN_MS }) {
 +  return new Promise((done) => {
 +    let late = false;
-+    let kill;
-+    const timer = setTimeout(() => {
++    let killed = false;
++    const timers = [];
++    const after = (ms, run) => timers.push(setTimeout(run, ms));
++    const settle = (end) => {
++      for (const timer of timers) clearTimeout(timer);
++      for (const stream of child.stdio) stream?.destroy();
++      child.unref();
++      done(late ? { launch: "no-answer", killed } : end);
++    };
++    after(budgetMs, () => {
 +      late = true;
 +      stop();
-+      kill = setTimeout(() => child.kill("SIGKILL"), STOP_MS);
-+    }, budgetMs);
-+    const settle = (end) => {
-+      clearTimeout(timer);
-+      clearTimeout(kill);
-+      done(late ? { launch: "no-answer" } : end);
-+    };
++      after(stopMs, () => {
++        killed = true;
++        killTree(child);
++        after(drainMs, settle);
++      });
++    });
 +    child.on("error", () => settle({ launch: "no-start" }));
++    child.on("exit", (exit) => after(drainMs, () => settle({ launch: "ended", exit })));
 +    child.on("close", (exit) => settle({ launch: "ended", exit }));
 +  });
 +}
@@ -1059,15 +1207,61 @@ index 00000000..47dc470a
 +  return text;
 +}
 +
++const RESPONSE_REAPED = 2;
++const RESPONSE_ERROR = 3;
++const RESPONSE_HEADER = 12;
++/** The `error_code` values of `keiko_runtime_supervisor.c`. */
++const LAUNCH_ERRORS = new Map([
++  [1, "protocol"],
++  [2, "job-create"],
++  [3, "process-create"],
++  [4, "job-assign"],
++  [5, "job-observe"],
++  [6, "grants-frame"],
++  [7, "grants-directory"],
++  [8, "grants-acl"],
++  [9, "grants-capability"],
++  [10, "gateway-connect"],
++  [11, "gateway-admit"],
++  [12, "environment-guard"],
++  [13, "relay-frame"],
++  [14, "relay-profile"],
++  [15, "relay-start"],
++  [18, "no-desktop"],
++  [19, "image-path"],
++  [20, "step-stopped"],
++]);
++
++/** How the supervisor says the runtime ended: its `KRS1` answers on descriptor 4. */
++export function supervisorEnd(bytes) {
++  let at = 0;
++  while (at + RESPONSE_HEADER <= bytes.length && bytes.toString("latin1", at, at + 4) === "KRS1") {
++    const kind = bytes.readUInt16LE(at + 6);
++    const length = bytes.readUInt32LE(at + 8);
++    const from = at + RESPONSE_HEADER;
++    if (from + length > bytes.length) break;
++    if (kind === RESPONSE_REAPED && length >= 4)
++      return { sandbox: "reaped", runtimeExit: bytes.readUInt32LE(from) };
++    if (kind === RESPONSE_ERROR && length >= 2)
++      return {
++        sandbox: "refused",
++        refused: LAUNCH_ERRORS.get(bytes.readUInt16LE(from)) ?? "other",
++      };
++    at = from + length;
++  }
++  return { sandbox: "no-report" };
++}
++
 +async function unconfined({ runtime, repository }, staged, budgetMs) {
 +  const child = spawn(runtime, staged.args, {
 +    cwd: repository,
 +    env: staged.environment,
 +    stdio: ["pipe", "pipe", "pipe"],
 +    windowsHide: true,
++    detached: process.platform !== "win32",
 +  });
 +  const text = collect(child);
-+  const end = await endOf(child, () => child.kill("SIGKILL"), budgetMs);
++  const end = await endOf(child, budgetMs, {});
 +  return { ...end, ...text };
 +}
 +
@@ -1099,13 +1293,17 @@ index 00000000..47dc470a
 +    cwd: folder,
 +    stdio: ["pipe", "pipe", "pipe", "pipe", "pipe"],
 +    windowsHide: true,
++    detached: process.platform !== "win32",
 +  });
 +  const text = collect(child);
-+  child.stdio[4].resume();
++  const answers = [];
++  child.stdio[4].on("data", (chunk) => answers.push(chunk));
 +  child.stdio[3].on("error", () => undefined);
 +  child.stdio[3].write(sandboxFrames(programs, staged, helper, handle));
-+  const end = await endOf(child, () => child.stdio[3].write(terminateFrame()), budgetMs);
-+  return { ...end, ...text };
++  const stop = () => child.stdio[3].write(terminateFrame());
++  const end = await endOf(child, budgetMs, { stop, stopMs: SUPERVISOR_STOP_MS });
++  if (end.launch !== "ended") return { ...end, ...text };
++  return { ...end, ...supervisorEnd(Buffer.concat(answers)), ...text };
 +}
 +
 +const PLACES = Object.freeze({ sandbox: confined, plain: unconfined });
@@ -1119,9 +1317,13 @@ index 00000000..47dc470a
 +});
 +
 +/** Why a launch itself failed, in the words of a step. */
-+function launchFacts({ stderr, ...end }) {
-+  if (end.launch !== "ended" || end.exit === 0) return end;
-+  return { ...end, class: stepClass({ exit: end.exit, stderr }, true) };
++export function launchFacts({ stderr, ...end }) {
++  if (end.launch !== "ended") return end;
++  const { exit, sandbox, runtimeExit } = end;
++  if (sandbox === "refused" || sandbox === "no-report") return { ...end, class: sandbox };
++  const failed = [exit, runtimeExit ?? 0].find((code) => code !== 0);
++  if (failed === undefined) return end;
++  return { ...end, class: stepClass({ exit: failed, stderr }, true) };
 +}
 +
 +async function measureOnce(folder, programs, { place, form, ...variant }, budgetMs) {
