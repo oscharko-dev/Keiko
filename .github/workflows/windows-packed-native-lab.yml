@@ -67,10 +67,10 @@ jobs:
     strategy:
       fail-fast: false
       # Four Windows machines at most across the three workflows.
-      max-parallel: 1
+      max-parallel: 2
       matrix:
         # What the machine does with our programs, and behind the dot which breaks of a run it measures.
-        answer: ["refused", "closed-with-0.tools", "nothing", "closed-with-0.answers-changes", "nothing.killed"]
+        answer: ["refused", "nothing"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

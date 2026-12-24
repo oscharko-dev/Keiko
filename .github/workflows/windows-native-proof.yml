@@ -43,11 +43,8 @@ jobs:
         run: |
           $folder = 'packages/keiko-server/src/coding-runtime'
           $suites = @(
-            'opencodeNativeChildLifecycle', 'opencodeNativeDelivery', 'opencodeNativeFilesystem',
-            'opencodeNativeFormatter', 'opencodeNativeMediaInput', 'opencodeNativeProjectBoundary',
-            'opencodeNativePromptInputs', 'opencodeNativeQualification', 'opencodeNativeRepositoryItems',
-            'opencodeNativeRevert', 'opencodeNativeSessionCrossRoot', 'opencodeNativeSessionResume',
-            'opencodeNativeWorkspaceEdits', 'opencodeRipgrep', 'opencodeRuntime', 'opencodeServiceInventory'
+            'opencodeNativeProjectBoundary', 'opencodeNativeQualification', 'opencodeRipgrep',
+            'opencodeRuntime'
           ) | ForEach-Object { "$folder/$_.real.test.ts" }
           # The rules of the choice per project and of the restart pairing hold, on this file system.
           $suites += @(

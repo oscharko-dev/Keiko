@@ -1,8 +1,9 @@
 // The verdict on the Windows run of the real OpenCode suites, from its Vitest JSON report. The log of
 // a public run carries case numbers and counts only; names and reasons stay with the sealed report
 // and the lab's notes. A case that did not run is accepted only when its number is listed here. A
-// suite with listed cases that is not in the report fails the run.
-//   node scripts/testing/windows-native-proof-summary.mjs <report.json>
+// suite with listed cases that is not in the report fails the run. Where the run names the suites it
+// asked for, this holds for those suites; without names it holds for every suite listed here.
+//   node scripts/testing/windows-native-proof-summary.mjs <report.json> [<suite file>...]
 
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -43,6 +44,13 @@ export const LISTED = Object.freeze({
 });
 export function caseNumber(suite, fullName) {
   return createHash("sha256").update(`${suite}\n${fullName}`).digest("hex").slice(0, 12);
+}
+
+/** The listed cases of the suites a run asked for, by path or file name; of every suite without. */
+export function listedFor(suites, listed = LISTED) {
+  if (suites.length === 0) return listed;
+  const asked = new Set(suites.map((suite) => basename(suite)));
+  return Object.fromEntries(Object.entries(listed).filter(([suite]) => asked.has(suite)));
 }
 
 /** What one result counts as; `undefined` fails the run. A listed case that passes is stale. */
@@ -105,7 +113,8 @@ export function proofSummary(report, listed = LISTED) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const summary = proofSummary(JSON.parse(readFileSync(process.argv[2], "utf8")));
+  const [report, ...suites] = process.argv.slice(2);
+  const summary = proofSummary(JSON.parse(readFileSync(report, "utf8")), listedFor(suites));
   process.stdout.write(`${summary.lines.join("\n")}\n`);
   process.exitCode = summary.ok ? 0 : 1;
 }

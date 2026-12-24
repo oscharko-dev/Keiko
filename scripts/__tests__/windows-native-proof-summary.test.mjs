@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { LISTED, caseNumber, proofSummary } from "../testing/windows-native-proof-summary.mjs";
+import {
+  LISTED,
+  caseNumber,
+  listedFor,
+  proofSummary,
+} from "../testing/windows-native-proof-summary.mjs";
 
 const SUITE = "a.real.test.ts";
 const file = (cases, name = SUITE) => ({
@@ -55,6 +60,21 @@ describe("the verdict of the Windows proof run", () => {
     );
     expect(result.ok).toBe(false);
     expect(result.lines).toContain("fail suite missing from the report");
+  });
+
+  it("asks a narrowed run only for the suites it named", () => {
+    const known = { ...listed(["sandbox"]), "b.real.test.ts": ["0123456789ab"] };
+    const report = {
+      testResults: [
+        file([
+          ["works", "passed"],
+          ["sandbox", "skipped"],
+        ]),
+      ],
+    };
+    expect(proofSummary(report, listedFor([`packages/x/src/${SUITE}`], known)).ok).toBe(true);
+    expect(proofSummary(report, listedFor([], known)).ok).toBe(false);
+    expect(proofSummary(report, listedFor([SUITE, "b.real.test.ts"], known)).ok).toBe(false);
   });
 
   it("prints no name of a suite or a case", () => {

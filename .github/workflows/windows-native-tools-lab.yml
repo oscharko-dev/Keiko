@@ -2,9 +2,7 @@ name: Windows native file tools lab
 
 # A trial on this branch only, not for a merge (#3897). It records, judges in numbers and seals.
 on:
-  push:
-    branches:
-      - claude/project-thread-1en94t
+  workflow_dispatch: {}
 
 permissions: {}
 
