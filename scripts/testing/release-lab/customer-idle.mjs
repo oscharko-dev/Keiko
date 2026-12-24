@@ -219,7 +219,17 @@ async function measure(root, name, artifact, minutes) {
       plan: () => ({ next: () => undefined }),
       afterwards: async (window, picture, workbench) => {
         const here = { product, window, workbench, twin };
-        Object.assign(record, await CASES[name](here, minutes));
+        try {
+          Object.assign(record, await CASES[name](here, minutes));
+        } catch (error) {
+          // Where the lab broke and what the window showed then.
+          record.seen = (await said(window.page())).slice(-20);
+          record.where = withoutPaths(error.stack ?? "")
+            .split("\n")
+            .filter((line) => line.trim().startsWith("at "))
+            .slice(0, 8);
+          throw error;
+        }
         await picture(`idle-${name}.png`);
       },
     });
