@@ -4,7 +4,7 @@
 //
 //   node customer-idle.mjs npm VERSION
 //   node customer-idle.mjs tarball PATH SHA256
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import process from "node:process";
@@ -16,6 +16,7 @@ import {
 } from "../../lib/customer-shape-litellm-twin.mjs";
 import { isMainModule } from "../../lib/is-main-module.mjs";
 import { createRepository } from "../qualify-coding-workbench-customer-shape.mjs";
+import { activityLogLines } from "../../lib/customer-shape-evidence.mjs";
 import { toolCall, withoutPaths } from "./customer-coding-task.mjs";
 import { installFrom } from "./customer-package.mjs";
 import { setupProduct } from "./customer-product.mjs";
@@ -142,8 +143,26 @@ async function runningCase({ window, workbench, twin }, minutes) {
   };
 }
 
+/** The mode and the review decisions the Activity Log names, and whether the file was written. */
+function authorityFacts(product) {
+  const lines = [];
+  for (const line of activityLogLines(product.stateDir)) {
+    const all = { ...line, ...line.extra };
+    if (
+      !/editor-review|approval|authority|changeset|\.run\.|mode|permission/u.test(String(line.op))
+    ) {
+      continue;
+    }
+    const words = ["mode", "requestedMode", "effectiveMode", "disposition", "reason", "outcome"]
+      .filter((name) => typeof all[name] === "string")
+      .map((name) => `${name}=${all[name]}`);
+    lines.push(`${String(line.op)} ${words.join(" ")} ${String(line.correlationId).slice(0, 8)}`);
+  }
+  return { written: existsSync(join(product.repository, "notes.js")), lines: lines.slice(-60) };
+}
+
 /** A task in Ask for approval that the person leaves at its question and answers after the limit. */
-async function approvalCase({ window, workbench, twin }, minutes) {
+async function approvalCase({ product, window, workbench, twin }, minutes) {
   const page = window.page();
   await workbench.chooseOption(page, "Run authority", ASK_FIRST.label);
   const calls = [];
@@ -151,6 +170,7 @@ async function approvalCase({ window, workbench, twin }, minutes) {
   await send(window, "Set the state in notes.js to done.");
   const button = page.getByRole("button", { name: APPROVE }).first();
   await button.waitFor({ timeout: TASK_MS }).catch(async (error) => {
+    process.stdout.write(`idle-approval-facts ${JSON.stringify(authorityFacts(product))}\n`);
     // What the model was offered and asked for, and everything the window then showed.
     process.stdout.write(`idle-approval-missed ${JSON.stringify({ calls })}\n`);
     process.stdout.write(`idle-approval-window ${JSON.stringify(await said(page))}\n`);
