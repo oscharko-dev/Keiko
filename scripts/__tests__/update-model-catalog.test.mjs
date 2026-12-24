@@ -476,6 +476,10 @@ describe("time-of-day price factors", () => {
       [{ utc_hours: { gte: true } }, /gte is not a valid comparison value/u],
       [{ utc_days: { min_items: 2 } }, /which this condition does not allow/u],
       [{ holiday: { gt: "US" } }, /which this condition does not allow/u],
+      [{ service_tier: { gt: "flex" } }, /which this condition does not allow/u],
+      [{ search_context_size: { min_items: 1 } }, /which this condition does not allow/u],
+      [{ batch: { gt: 1 } }, /must compare equals with true or false/u],
+      [{ batch: { equals: "yes" } }, /must compare equals with true or false/u],
     ];
     for (const [when, reason] of cases) {
       expect(() => timeOfDayFactor([{ when, factor: 2 }], "t")).toThrow(reason);
@@ -782,12 +786,17 @@ describe("writeAtomically", () => {
     const refuse = () => {
       throw cleanup;
     };
-    const withCause = new Error("write failed", { cause: new Error("disk") });
+    const disk = new Error("disk");
+    const withCause = new Error("write failed", { cause: disk });
     for (const original of [withCause, "a thrown text"]) {
       const result = removeAfterFailure("x.tmp", original, refuse);
       expect(result).toBeInstanceOf(AggregateError);
       expect(result.errors).toEqual([original, cleanup]);
     }
+    expect(withCause.cause).toBe(disk);
+  });
+
+  it("returns the original error untouched when the clean-up succeeds", () => {
     const plain = new Error("write failed");
     expect(removeAfterFailure("x.tmp", plain, () => undefined)).toBe(plain);
     expect(plain.cause).toBeUndefined();

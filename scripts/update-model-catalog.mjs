@@ -99,7 +99,8 @@ const CONDITION_COMBINATORS = new Set(["all", "any", "not"]);
 // run: an unreadable condition could apply always.
 // The models.dev v2 schema (CostConditionV2) also allows `min_items` with a whole count.
 const CONDITION_OPERATORS = new Set(["equals", "in", "gt", "gte", "lt", "lte", "min_items"]);
-// Keys the schema lets compare only for equality or membership.
+// Keys the schema lets compare only for equality or membership, and `batch`, which it lets compare
+// only for equality with a boolean.
 const EQUALITY_ONLY_KEYS = new Set(["utc_days", "holiday", "service_tier", "search_context_size"]);
 const EQUALITY_OPERATORS = new Set(["equals", "in"]);
 // A factor object names the cost parts it scales (`{ text = 2, audio = 2 }`); inside `text`, only
@@ -379,6 +380,9 @@ function requireConditionValue(key, value, where) {
   }
   if (EQUALITY_ONLY_KEYS.has(key) && !EQUALITY_OPERATORS.has(operator)) {
     fail(`${where} compares with ${operator}, which this condition does not allow`);
+  }
+  if (key === "batch" && (operator !== "equals" || typeof value.equals !== "boolean")) {
+    fail(`${where} must compare equals with true or false`);
   }
   if (!isValidOperand(operator, value[operator])) {
     fail(`${where}.${operator} is not a valid comparison value`);
