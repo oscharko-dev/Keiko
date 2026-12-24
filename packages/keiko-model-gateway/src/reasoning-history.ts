@@ -305,9 +305,9 @@ export class GatewayReasoningHistory {
   // Deployments that rejected a continuation for want of their reasoning and accepted it restored
   // (#4351): a content-free fact bound to this instance, so to the configuration generation. A
   // demand for EARLIER turns' reasoning is kept by `demands` instead.
+  private readonly learned = new Set<string>();
   // A demand the rejection did not name: honoured by this instance, never written to `demands`.
   private readonly assumed = new Set<string>();
-  private readonly learned = new Set<string>();
   // Deployments that completed an actual model call through this gateway generation (#4351): the
   // content-free fact the passive context-window probe is gated on. Same lifecycle as `learned`.
   private readonly served = new Set<string>();
@@ -410,7 +410,8 @@ export class GatewayReasoningHistory {
       return;
     }
     const deployment = toolCallingConfigurationFingerprint(provider);
-    const demanded = this.demands.has(deployment) || this.assumed.delete(deployment);
+    const assumed = this.assumed.delete(deployment);
+    const demanded = this.demands.has(deployment) || assumed;
     this.demands.delete(deployment);
     if (this.learned.delete(deployment) || demanded) this.record(request, "unlearned", 0, 0);
   }
@@ -442,7 +443,8 @@ export class GatewayReasoningHistory {
 
   /**
    * The folded retry succeeded. Where only earlier turns could have been the cause, the deployment
-   * demands their reasoning too, and that is remembered beyond a restart.
+   * demands their reasoning too. It is remembered beyond a restart where the rejection names
+   * reasoning, and otherwise for this instance only.
    */
   learnDemand(request: GatewayCallRequest, provider: ModelProviderConfig, rejection: Error): void {
     const root = this.root();

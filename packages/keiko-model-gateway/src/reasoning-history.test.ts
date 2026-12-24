@@ -366,3 +366,31 @@ describe("what an unconfigured deployment keeps for one turn (#4351)", () => {
     );
   });
 });
+
+describe("a reasoning demand the rejection did not name", () => {
+  const unnamed = new Error("provider returned HTTP 400");
+  const laterTurn: GatewayCallRequest = {
+    ...INITIAL,
+    messages: [
+      { role: "user", content: "one" },
+      { role: "assistant", content: "done" },
+      { role: "user", content: "two" },
+    ],
+  };
+
+  it("lasts for the instance and goes when the deployment stops asking", () => {
+    const f = fixture();
+    f.history.learnDemand(laterTurn, PROVIDER, unnamed);
+    expect(f.history.isLearned(PROVIDER)).toBe(true);
+    f.history.unlearn(laterTurn, PROVIDER);
+    expect(f.history.isLearned(PROVIDER)).toBe(false);
+  });
+
+  it("survives a join of two instances of one generation", () => {
+    const old = fixture();
+    const next = fixture();
+    old.history.learnDemand(laterTurn, PROVIDER, unnamed);
+    next.history.join(old.history);
+    expect(next.history.isLearned(PROVIDER)).toBe(true);
+  });
+});
