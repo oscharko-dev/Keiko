@@ -1,5 +1,6 @@
 import { act, render, screen } from "@testing-library/react";
 import { axe } from "jest-axe";
+import type { ReactElement } from "react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import type { SkillDiscoveryResultV1 } from "@oscharko-dev/keiko-contracts";
@@ -116,7 +117,7 @@ describe("ApprovedSkillsDisclosure (#3417)", () => {
 
 describe("ApprovedSkillsReadNotice", () => {
   it("keeps the focus in the Workbench when the focused Retry is withdrawn", () => {
-    const view = (status: "unavailable" | "loading"): JSX.Element => (
+    const view = (status: "unavailable" | "loading"): ReactElement => (
       <>
         <textarea id="coding-workbench-task-intent" aria-label="composer" />
         <ApprovedSkillsReadNotice status={status} retry={vi.fn()} />
