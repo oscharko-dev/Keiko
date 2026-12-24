@@ -1,8 +1,7 @@
 // Window content at the narrowest sizes the workspace allows (#4894).
 //
 // Two windows lost part of their text there: the Relationships inspector kept 80px beside a fixed
-// 280px list, so the panes now stack in a narrow window, and the Workspace Trust heading broke a German word in
-// the middle. Only a real layout shows either, so this journey renders both windows at their minimum
+// 280px list, and the Workspace Trust heading broke a German word in the middle. Only a real layout shows either, so this journey renders both windows at their minimum
 // width with the longest shipped copy (German) and measures them.
 //
 // Tagged @smoke so every engine in the required browser lanes proves the layout.
@@ -33,13 +32,30 @@ const RELATIONSHIP = {
   id: `rel-${ENDPOINT_ID}`,
   type: "reads-context",
   lifecycle: "active",
-  source: { kind: "chat", id: `chat-${ENDPOINT_ID}` },
-  target: { kind: "knowledge-capsule", id: `capsule-${ENDPOINT_ID}` },
+  // A path and an id without a break opportunity: the longest values a real endpoint carries.
+  source: { kind: "workspace-path", id: "src/components/relationship_inspector_panel_helpers.ts" },
+  target: { kind: "knowledge-capsule", id: `capsule_${ENDPOINT_ID.repeat(4)}` },
   schemaVersion: "1",
   workspaceId: "e2e",
   createdAt: "2026-01-01T00:00:00Z",
   updatedAt: "2026-01-01T00:00:00Z",
   etag: 1,
+};
+
+const HEALTH = {
+  checkedAt: 1_760_000_000_000,
+  truncated: false,
+  totals: { active: 1, stale: 1 },
+  findings: {
+    orphanedEndpoints: [RELATIONSHIP.target],
+    orphanedEndpointsTruncated: false,
+    staleRelationships: [{ ...RELATIONSHIP, lifecycle: "stale" }],
+    staleRelationshipsTruncated: false,
+    blockedRelationships: [],
+    failedRelationships: [],
+    invalidReferences: [],
+    cycleParticipants: [],
+  },
 };
 
 // One stored relationship, so the list has a row and the inspector has something to show. Only the
@@ -49,6 +65,8 @@ async function stubRelationships(page: Page): Promise<void> {
     const path = new URL(route.request().url()).pathname;
     if (path === "/api/relationships") {
       await route.fulfill({ json: { entries: [RELATIONSHIP], truncated: false } });
+    } else if (path === "/api/relationships/health") {
+      await route.fulfill({ json: HEALTH });
     } else if (path === `/api/relationships/${RELATIONSHIP.id}`) {
       await route.fulfill({ json: { relationship: RELATIONSHIP } });
     } else if (path.endsWith("/dependencies")) {
@@ -95,7 +113,10 @@ for (const width of [360, 700]) {
 
     await frame.locator(".rel-row").first().click();
     await expect(frame.getByText("Kardinalität")).toBeVisible();
+    expect(await unreadable(frame)).toEqual([]);
 
+    await frame.getByRole("button", { name: /health|integrität|graph/iu }).click();
+    await expect(frame.getByText(/Geprüft am/u)).toBeVisible();
     expect(await unreadable(frame)).toEqual([]);
   });
 }
