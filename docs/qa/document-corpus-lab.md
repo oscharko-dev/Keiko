@@ -20,7 +20,8 @@ npm run lab:document-corpus -- compare <first>/result.json <second>/result.json
 
 The lab folder is `.keiko-lab/document-corpus-lab/` in the checkout (ignored by Git); pass
 `--lab-dir <dir>` to put it elsewhere. `download` writes `cache/<sha256>` and
-`download-report.json`. Every `run` writes a new folder `runs/<run id>/` with `result.json`,
+`download-report.json`. Every `run` whose arguments are valid writes a new folder `runs/<run id>/`, an invalid list
+included, with `result.json`,
 `result.md` (the tables for a pull request) and one folder per job with its spec, its body-free
 result and its peak memory. `--keep-stores` keeps each job's copied documents and store for
 debugging; by default they are deleted after the job.
@@ -250,7 +251,7 @@ own record (product modules, store, capsule or extraction capabilities failed be
 lab's own code failed while tracking the events), exits with code 74 because it could not read its
 spec or write its result (a full disk, a locked file) and said so first over its channel, could not be
 started at all, ended, fell silent or passed the memory limit before it called the product (the
-child says so right before each `runIndexingJob`, so loading the product, the extraction
+child says so right before each `runIndexingJob` and waits until the parent has it, so loading the product, the extraction
 capabilities and the store are the lab's own setup), or left a file the lab
 cannot read afterwards (its result after it said the result was written, or its peak memory; a completed job without a
 peak memory would leave invariant 5 unchecked). A
