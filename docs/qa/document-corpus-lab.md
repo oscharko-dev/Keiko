@@ -53,7 +53,10 @@ A job composes `runIndexingJob` the way `buildIndexingOptions` in
 `packages/keiko-server/src/local-knowledge-handlers.ts` does: `createDefaultParserRegistry`,
 `createProgressivePdfExtractor`, `DEFAULT_LARGE_DOCUMENT_RESOURCE_POLICY`, `nodeWorkspaceFs`
 (`@oscharko-dev/keiko-workspace/internal/fs`, as the server imports it) and an `AbortSignal`. It
-uses only public exports. The differences, stated again in every result's `setup`:
+uses only public exports, from the same entries the server imports them from (the policy from
+`@oscharko-dev/keiko-contracts/runtime/local-knowledge-large-document`, since the package root
+exports it as a type only), and checks before any job that every export it composes is there: a
+missing one is a lab failure, never a job run without it. The differences, stated again in every result's `setup`:
 
 - **OCR is off** (`nullOcrAdapter`, OCR capability `unavailable`). OCR quality is out of scope and a
   run must be the same on every machine. A page without a text layer therefore ends with the
