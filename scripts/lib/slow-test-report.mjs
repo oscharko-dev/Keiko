@@ -1,4 +1,7 @@
-// Names every test that used most of its time limit, before it fails a pull request by chance.
+// Names the tests that used most of their time limit, before they fail a pull request by chance.
+// Only a run that loads a reporter names them: ci.yml's coverage runs and those of its browser
+// journeys whose configuration lists one. The configurations bound by committed evidence list none
+// (update-ui #1696, editor debugging #2348, workspace performance).
 //
 // It reports and never blocks, on measured numbers: across four CI runs of the same tests
 // (2026-12-23) the same test took up to 2.4 times as long (median 1.6 times), and of 18 tests that
@@ -18,6 +21,8 @@ export function isNearLimit(durationMs, limitMs) {
 }
 
 const seconds = (ms) => (ms / 1_000).toFixed(1);
+// Vitest gives one duration for the body and its hooks, although hooks have limits of their own.
+const hooks = ({ withHooks }) => (withHooks ? ", hooks included" : "");
 const share = ({ durationMs, limitMs }) => Math.round((durationMs / limitMs) * 100);
 
 // GitHub workflow commands end at a line break and split properties at `,` and `:`.
@@ -26,15 +31,15 @@ const property = (text) => data(text).replaceAll(":", "%3A").replaceAll(",", "%2
 
 export function slowTestLine(slow) {
   const took = `took ${seconds(slow.durationMs)} s of ${seconds(slow.limitMs)} s (${String(share(slow))} %)`;
-  const message = data(`${slow.name} ${took}`);
+  const message = data(`${slow.name} ${took}${hooks(slow)}`);
   return `::warning file=${property(slow.file)},title=${property(TITLE)}::${message}`;
 }
 
 // A test's name is free text: it must neither add a column nor break the row.
-const cell = (text) => text.replaceAll("|", String.raw`\|`).replaceAll("\n", " ");
+const cell = (text) => text.replaceAll("|", String.raw`\|`).replaceAll(/\r\n?|\n/gu, " ");
 
 function tableRow(slow) {
-  const times = `${seconds(slow.durationMs)} s | ${seconds(slow.limitMs)} s`;
+  const times = `${seconds(slow.durationMs)} s${hooks(slow)} | ${seconds(slow.limitMs)} s`;
   return `| ${String(share(slow))} % | ${times} | ${slow.file} | ${cell(slow.name)} |`;
 }
 
@@ -63,7 +68,7 @@ export function slowVitestTests(modules, root = process.cwd()) {
       const durationMs = test.diagnostic()?.duration ?? 0;
       const limitMs = test.options.timeout ?? 0;
       return isNearLimit(durationMs, limitMs)
-        ? [{ file, name: test.fullName, durationMs, limitMs }]
+        ? [{ file, name: test.fullName, durationMs, limitMs, withHooks: true }]
         : [];
     });
   });

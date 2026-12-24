@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -55,11 +55,12 @@ describe("slow test report", () => {
     const output = vitestRun(`
       it("near its limit", () => new Promise((done) => setTimeout(done, 3200)), 5000);
       it("far from it", () => undefined, 1000);
+      it.skip("never ran", () => undefined);
     `);
     expect(output).toMatch(
-      /::warning file=slow\.test\.mjs,title=Test near its time limit::near its limit took \d\.\d s of 5\.0 s/u,
+      /::warning file=slow\.test\.mjs,title=Test near its time limit::near its limit took \d\.\d s of 5\.0 s \(\d+ %25\), hooks included/u,
     );
-    expect(output).toContain("| slow.test.mjs | near its limit |");
+    expect(output).toMatch(/s, hooks included \| 5\.0 s \| slow\.test\.mjs \| near its limit \|/u);
     expect(output).not.toContain("far from it");
   }, 60_000);
 
@@ -72,19 +73,27 @@ describe("slow test report", () => {
   it("keeps a test name from breaking out of its annotation", () => {
     const line = slowTestLine({
       file: "a,b:c.test.ts",
-      name: "50% done\n::error::forged",
+      name: "50% done\r\n::error::forged",
       durationMs: 14_000,
       limitMs: 15_000,
     });
     expect(line).toBe(
-      "::warning file=a%2Cb%3Ac.test.ts,title=Test near its time limit::50%25 done%0A::error::forged took 14.0 s of 15.0 s (93 %25)",
+      "::warning file=a%2Cb%3Ac.test.ts,title=Test near its time limit::50%25 done%0D%0A::error::forged took 14.0 s of 15.0 s (93 %25)",
     );
   });
 
-  it("writes nothing for a run without slow tests", () => {
+  it("writes nothing for a run without slow tests, not even an empty table", () => {
+    const directory = mkdtempSync(join(tmpdir(), "keiko-slow-none-"));
+    const summary = join(directory, "summary.md");
     const lines = [];
-    publishSlowTests([], { log: (line) => lines.push(line), env: {} });
-    expect(lines).toEqual([]);
+    try {
+      const env = { GITHUB_STEP_SUMMARY: summary };
+      publishSlowTests([], { log: (line) => lines.push(line), env });
+      expect(lines).toEqual([]);
+      expect(existsSync(summary)).toBe(false);
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
   });
 
   it("applies the same rule to a browser journey", () => {
@@ -118,13 +127,13 @@ describe("slow test report", () => {
       publishSlowTests(
         [
           { file: "a.test.ts", name: "slow", durationMs: 7_000, limitMs: 10_000 },
-          { file: "b.test.ts", name: "a|b\nc", durationMs: 9_000, limitMs: 10_000 },
+          { file: "b.test.ts", name: "a|b\nc\rd\r\ne", durationMs: 9_000, limitMs: 10_000 },
         ],
         { log: () => undefined, env: { GITHUB_STEP_SUMMARY: summary } },
       );
       const rows = readFileSync(summary, "utf8").split("\n").slice(4, 6);
       expect(rows).toEqual([
-        "| 90 % | 9.0 s | 10.0 s | b.test.ts | a\\|b c |",
+        "| 90 % | 9.0 s | 10.0 s | b.test.ts | a\\|b c d e |",
         "| 70 % | 7.0 s | 10.0 s | a.test.ts | slow |",
       ]);
     } finally {
@@ -162,11 +171,39 @@ describe("slow test report", () => {
     }
   });
 
-  it("is loaded by the browser journeys in CI", () => {
-    const config = readFileSync(join(ROOT, "tests/e2e/config/playwright.config.ts"), "utf8");
-    // A whole line of the reporter list, so a commented-out entry does not count.
-    expect(config).toMatch(
-      /^[^/\n]*\["\.\.\/\.\.\/\.\.\/scripts\/lib\/slow-test-playwright-reporter\.mjs"\]/m,
-    );
+  // Their runs are bound by committed evidence, which a change to the file would make stale.
+  const WITHOUT_REPORTER = [
+    "playwright.issue-1696-update-ui.config.ts",
+    "playwright.issue-2348-editor-debugging.config.ts",
+    "playwright.workspace-performance.config.ts",
+  ];
+
+  const configSource = (name) =>
+    readFileSync(join(ROOT, "tests/e2e/config", name), "utf8").replaceAll(/^\s*\/\/.*$/gmu, "");
+
+  /** Whether the CI branch of the reporter list holds it, here or in the shared configuration. */
+  function loadsReporter(name) {
+    const source = configSource(name);
+    if (/^\s*reporter:/mu.test(source)) {
+      const listed =
+        /reporter:\s*process\.env\.CI\s*\?\s*\[[^;?]*\["\.\.\/\.\.\/\.\.\/scripts\/lib\/slow-test-playwright-reporter\.mjs"\][^;?]*:\s*"line"/u;
+      return listed.test(source);
+    }
+    const shared = source.includes('from "./playwright.config.js"');
+    return shared && loadsReporter("playwright.config.ts");
+  }
+
+  function journeyConfigsOfCi() {
+    const ci = readFileSync(join(ROOT, ".github/workflows/ci.yml"), "utf8");
+    const { scripts } = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
+    const run = [...ci.matchAll(/npm run (test:e2e:[\w:-]+)/gu)].map((found) => scripts[found[1]]);
+    const configs = run.map((script) => /--config \S*\/(playwright\.\S+\.ts)/u.exec(script)[1]);
+    return [...new Set(configs)];
+  }
+
+  it("is loaded by the browser journeys in CI, but for those evidence binds", () => {
+    const configs = journeyConfigsOfCi();
+    expect(configs).toEqual(expect.arrayContaining(["playwright.config.ts", ...WITHOUT_REPORTER]));
+    expect(configs.filter((name) => !loadsReporter(name)).sort()).toEqual(WITHOUT_REPORTER);
   });
 });

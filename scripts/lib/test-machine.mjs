@@ -80,15 +80,16 @@ function localDockerAnswers(run, env) {
 }
 
 /**
- * Whether a command finds a sandbox here, chosen in the order keiko-sandbox chooses one: bubblewrap on
- * Linux, else Docker when it is installed, else Podman. Keiko can also use Seatbelt on macOS; it does
- * not count here.
+ * Whether a command finds a sandbox here, chosen in the order Keiko chooses one: bubblewrap on Linux,
+ * else Docker when it answers, else Podman. An installed engine that does not answer, or a Docker on
+ * another machine, counts as not installed (keiko-tools container-engines). Keiko can also use
+ * Seatbelt on macOS; it does not count here.
  */
 function sandboxAnswers(run, platform, env) {
   const answers = (command, argument) => run(command, [argument]).status === 0;
   if (platform === "linux" && answers("bwrap", "--version")) return true;
-  if (!answers("docker", "--version")) return answers("podman", "info");
-  return localDockerAnswers(run, env);
+  const docker = answers("docker", "--version") && localDockerAnswers(run, env);
+  return docker || answers("podman", "info");
 }
 
 function gitIsRecent(run) {

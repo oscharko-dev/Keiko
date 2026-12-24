@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, afterEach, vi } from "vitest";
@@ -61,6 +61,12 @@ describe("what the machine must offer before the tests can judge", () => {
   it.each([
     ["bubblewrap on Linux, without a container runtime", { programs: ["bwrap"] }],
     ["Podman where Docker is not installed", { programs: ["podman"] }],
+    // Keiko passes over an engine that does not answer and takes the next one.
+    ["Podman beside a stopped Docker", { programs: ["docker", "podman"], down: ["docker"] }],
+    [
+      "Podman beside a Docker on another machine",
+      { programs: ["docker", "podman"], docker: "tcp://build.example:2376" },
+    ],
     ["Docker on macOS", { on: "darwin" }],
     ["Podman under the name docker, which has no contexts", { contexts: false }],
     // Keiko takes the named context before DOCKER_HOST, and `default` is the local socket.
@@ -76,8 +82,8 @@ describe("what the machine must offer before the tests can judge", () => {
   it.each([
     ["no runtime at all", { programs: [] }],
     ["a stopped Docker", { down: ["docker"] }],
-    // The product takes an installed Docker before Podman, whether it answers or not.
-    ["a stopped Docker beside Podman", { programs: ["docker", "podman"], down: ["docker"] }],
+    ["a stopped Podman", { programs: ["podman"], down: ["podman"] }],
+    ["neither engine answering", { programs: ["docker", "podman"], down: ["docker", "podman"] }],
     ["only bubblewrap on macOS", { programs: ["bwrap"], on: "darwin" }],
     ["a Docker that points at another machine", { docker: "tcp://build.example:2376" }],
     ["a remote DOCKER_HOST", { env: { DOCKER_HOST: "tcp://build.example:2376" } }],
@@ -119,6 +125,7 @@ describe("what the machine must offer before the tests can judge", () => {
 
   it.each([
     ["2.43.0", [OLD_GIT]],
+    ["2.44.0", [OLD_GIT]],
     ["2.45.0", []],
     ["3.0.1", []],
   ])("asks for Git 2.45 or newer (%s)", (version, problems) => {
@@ -135,10 +142,10 @@ describe("what the machine must offer before the tests can judge", () => {
     expect(machineProblems(LINUX, machine({ programs, on }))).toEqual(problems);
   });
 
-  it("has bubblewrap make a namespace, which an installed one may be refused", () => {
+  it("has bubblewrap make the namespaces, which an installed one may be refused", () => {
     const asked = machine({ programs: ["bwrap", "ip"] });
     machineProblems(LINUX, asked);
-    expect(asked.calls[0]).toContain("--unshare-user");
+    expect(asked.calls[0]).toEqual(expect.arrayContaining(["--unshare-user", "--unshare-net"]));
   });
 
   it("asks only for what is going to run", () => {
@@ -160,6 +167,19 @@ describe("what the machine must offer before the tests can judge", () => {
 
     it("finds that it runs a repository's filter", () => {
       expect(machineProblems({ git: true, sandbox: false })).toEqual([]);
+    });
+
+    // Left set, `git add` in the probe would write the index of the commit that is being made.
+    it("leaves the index a hook names untouched", () => {
+      const other = mkdtempSync(join(tmpdir(), "keiko-probe-index-"));
+      const index = join(other, "index");
+      vi.stubEnv("GIT_INDEX_FILE", index);
+      try {
+        expect(machineProblems({ git: true, sandbox: false })).toEqual([]);
+        expect(existsSync(index)).toBe(false);
+      } finally {
+        rmSync(other, { recursive: true, force: true });
+      }
     });
 
     it("leaves the repository a hook names untouched", () => {
