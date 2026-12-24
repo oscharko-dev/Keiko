@@ -894,7 +894,45 @@ describe("central embedding-model migration (#4821)", () => {
         .get({ id: chunk.id }),
     ).toEqual({ k: "key-2", at: 2 });
 
+    // Each changed column alone makes the shadow vector stale.
     persistChunkIndexedText(db, cipher, { ...row, contextPrefix: "moved to another heading" });
     expect(count(store, SHADOW, POD_A)).toBe(embedded - 1);
+    await reembedPodIntoShadow(store, POD_A, options(adapterFor(TARGET)));
+    reopenChangedPods(store, { finalRound: false });
+    await reembedPodIntoShadow(store, POD_A, options(adapterFor(TARGET)));
+    expect(count(store, SHADOW, POD_A)).toBe(embedded);
+    persistChunkIndexedText(db, cipher, {
+      ...row,
+      contextPrefix: "moved to another heading",
+      augmentedText: "a changed passage",
+    });
+    expect(count(store, SHADOW, POD_A)).toBe(embedded - 1);
+  });
+
+  it("overwrites a stored column that can no longer be opened while no shadow vector exists", async () => {
+    const store = await twoPodStore();
+    const { db } = store._internal;
+    const cipher = createEncryptedContentCipher(new Uint8Array(32).fill(7));
+    const chunk = db
+      .prepare("SELECT id FROM chunks WHERE capsule_id = :c ORDER BY document_id, order_index")
+      .get({ c: String(POD_A) }) as { readonly id: ChunkId };
+    db.prepare("UPDATE chunks SET augmented_text = 'not sealed' WHERE id = :id").run({
+      id: chunk.id,
+    });
+
+    persistChunkIndexedText(db, cipher, {
+      capsuleId: POD_A,
+      chunkId: chunk.id,
+      contextualRetrievalKey: "key-1",
+      contextPrefix: null,
+      augmentedText: "the passage",
+      contextStatus: "generated",
+      updatedAt: 1,
+    });
+
+    const stored = db.prepare("SELECT augmented_text AS t FROM chunks WHERE id = :id").get({
+      id: chunk.id,
+    }) as { readonly t: string };
+    expect(cipher.openText(stored.t)).toBe("the passage");
   });
 });

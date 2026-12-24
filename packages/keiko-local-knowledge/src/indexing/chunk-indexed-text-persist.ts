@@ -7,7 +7,8 @@ import type { ContextualRetrievalStatus } from "./contextual-retrieval.js";
 // The text columns are left out while the chunk has a shadow vector and its text is unchanged:
 // naming them fires the trigger that drops that vector, and a sealed column differs byte for byte on
 // every write, so only the writer can tell an unchanged rewrite from a changed one. Without a shadow
-// vector every column is written, which also replaces a value that can no longer be opened.
+// vector every column is written without opening the stored ones, so a value that can no longer be
+// opened is replaced.
 function updateSql(textChanged: boolean): string {
   return [
     "UPDATE chunks SET",

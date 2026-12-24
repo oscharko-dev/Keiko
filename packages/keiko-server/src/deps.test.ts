@@ -12,6 +12,8 @@ import {
 } from "../../../tests/support/activity-log-proof.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  unlinkSync,
+  symlinkSync,
   chmodSync,
   existsSync,
   lstatSync,
@@ -2588,6 +2590,32 @@ describe("buildUiHandlerDeps — UiStore wiring (ADR-0013)", () => {
     try {
       expect(installationDenialCause(data)).toBe("keiko-data-folder");
       expect(installationDenialCause(join(data, "nested"))).toBe("keiko-data-folder");
+    } finally {
+      await deps.dispose?.();
+    }
+  });
+
+  it("keeps refusing what a linked data folder pointed to at startup", async () => {
+    const root = realpathSync(tmp("db-linked-"));
+    const first = join(root, "first");
+    const second = join(root, "second");
+    const link = join(root, "memory-link");
+    for (const folder of [first, second]) mkdirSync(folder);
+    symlinkSync(first, link, "junction");
+    vi.stubEnv("KEIKO_MEMORY_DIR", link);
+    const deps = buildUiHandlerDeps({
+      configPath: undefined,
+      evidenceDir: tmp("ev-db-linked-"),
+      env: { KEIKO_STATE_DIR: tmp("state-db-linked-") },
+      uiDbPath: join(tmp("db-db-linked-"), "keiko-ui.db"),
+    });
+
+    try {
+      // Re-pointed before the first root check: only the composition has seen the first target.
+      unlinkSync(link);
+      symlinkSync(second, link, "junction");
+      expect(installationDenialCause(first)).toBe("keiko-data-folder");
+      expect(installationDenialCause(second)).toBe("keiko-data-folder");
     } finally {
       await deps.dispose?.();
     }

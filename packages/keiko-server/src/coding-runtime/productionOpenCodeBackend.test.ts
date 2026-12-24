@@ -1,4 +1,5 @@
 import { qualifiedWindowsRuntime } from "../test-support/qualified-windows-runtime.js";
+import { keikoDataFolderNames } from "../launch-directory.js";
 import { privateWorkspaceId } from "./runtimeIdentifiers.js";
 import { Script } from "node:vm";
 import { createHash, webcrypto } from "node:crypto";
@@ -12,6 +13,8 @@ import type {
   SecureWorkspaceTextReadPort,
 } from "./secureWorkspaceTextRead.js";
 import {
+  symlinkSync,
+  unlinkSync,
   chmodSync,
   existsSync,
   mkdirSync,
@@ -1166,12 +1169,18 @@ describe("production OpenCode backend composition", () => {
     mkdirSync(join(root, "toolchain", "bin"), { recursive: true });
     const uiData = join(root, "ui-data");
     const memory = join(root, "memory");
-    mkdirSync(uiData);
-    mkdirSync(memory);
+    const firstMemory = join(root, "memory-first");
+    const secondMemory = join(root, "memory-second");
+    for (const folder of [uiData, firstMemory, secondMemory]) mkdirSync(folder);
+    symlinkSync(firstMemory, memory, "junction");
     vi.stubEnv("PATH", join(root, "toolchain", "bin"));
     vi.stubEnv("KEIKO_UI_DATA_DIR", uiData);
     vi.stubEnv("KEIKO_MEMORY_DIR", memory);
     try {
+      // The composition saw the first target; the link moved before this run.
+      keikoDataFolderNames();
+      unlinkSync(memory);
+      symlinkSync(secondMemory, memory, "junction");
       const portable = releaseQualifiedLinuxRuntime(root);
       const request = runInput(root);
       const gatewayFactory = vi.spyOn(gatewayBackend, "createDevLaneRuntimeProcessBackend");
@@ -1181,7 +1190,9 @@ describe("production OpenCode backend composition", () => {
       }).createRun(request);
       const denied =
         gatewayFactory.mock.calls[0]?.[0].gatewayConfinement?.filesystem?.deniedReadRoots;
-      expect(denied).toEqual(expect.arrayContaining([realpathSync(root), uiData, memory]));
+      expect(denied).toEqual(
+        expect.arrayContaining([realpathSync(root), uiData, firstMemory, secondMemory]),
+      );
       expect(new Set(denied).size).toBe(denied?.length);
     } finally {
       vi.unstubAllEnvs();
