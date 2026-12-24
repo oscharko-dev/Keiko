@@ -200,6 +200,14 @@ describe("customer environment verdict", () => {
   it("selects one calibration profile or the complete release set", () => {
     expect(selectedProfiles("all")).toEqual(Object.keys(PROFILES));
     expect(selectedProfiles(windowsProfile)).toEqual([windowsProfile]);
+    expect([...selectedProfiles("windows-and-linux"), ...selectedProfiles("macos")].sort()).toEqual(
+      Object.keys(PROFILES).sort(),
+    );
+    expect(selectedProfiles("macos")).toEqual([
+      "macos-seatbelt",
+      "macos-daily-start",
+      "workbench-recovery",
+    ]);
     for (const selection of [undefined, "", "none", "toString"]) {
       expect(() => selectedProfiles(selection)).toThrow("unknown customer environment profile");
     }
@@ -630,6 +638,8 @@ describe("customer environment release workflow", () => {
       type: "choice",
       options: [
         "all",
+        "windows-and-linux",
+        "macos",
         ...Object.keys(PROFILES),
         "update",
         "update-window",
@@ -755,9 +765,12 @@ describe("customer environment release workflow", () => {
         env: {
           KEIKO_SMOKE_PACK_IGNORE_SCRIPTS: "1",
           CANDIDATE: "${{ inputs.customer_candidate }}",
+          PUBLISHED: "${{ inputs.customer_published_candidate }}",
         },
       }),
     );
+    // Published bytes are taken only for the commit that release was tagged on.
+    expect(candidateRun).toContain('test "$(git rev-list -n 1 "v$release")" = "$CANDIDATE"');
     expect(jobs["customer-candidate"]).toMatchObject({
       name: summaryLane({ ...candidate, stagedSha256: HEX }).caller,
       needs: "stage-customer-candidate",
@@ -821,6 +834,13 @@ describe("customer environment release workflow", () => {
       exercise.strategy.matrix.profile,
     );
     expect(JSON.parse(profiles)).toEqual(Object.keys(PROFILES));
+    // The matrix and the summary must name the same profiles, or a group run reports a missing one.
+    for (const group of ["windows-and-linux", "macos"]) {
+      const [, part] = new RegExp(`inputs\\.profile == '${group}' && '(\\[[^']*\\])'`, "u").exec(
+        exercise.strategy.matrix.profile,
+      );
+      expect(JSON.parse(part)).toEqual(selectedProfiles(group));
+    }
     const [, runners] = /^\$\{\{ fromJSON\('(\{[^']*\})'\)\[matrix\.profile\] \}\}$/u.exec(
       exercise["runs-on"],
     );

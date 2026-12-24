@@ -3,8 +3,9 @@
 A stable tag push starts portable assembly, the published reference controls and npm staging in
 parallel. The staged customer profiles start as soon as the single npm tarball is uploaded.
 They install that exact archive into fresh consumers with npm lifecycle scripts disabled. The
-controls use exact versions from npm. All nine profiles use GitHub standard runners. The three macOS profiles run on an Intel runner:
-what only Apple silicon can show is proven on the team's own Mac and is not part of this gate.
+controls use exact versions from npm. All nine profiles use GitHub standard runners. The three macOS profiles run on an Intel runner,
+so this gate runs no customer case on Apple silicon; there the tag build qualifies the npm runtime
+admission.
 The native runtime qualification and the nine staged customer profiles use the existing
 [stable tag build]'s artifact ID and SHA-256. The publisher verifies both customer matrices and
 the aggregate receipt in the exact authorized tag build before publishing the qualified bytes.

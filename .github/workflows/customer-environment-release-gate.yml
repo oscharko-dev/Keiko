@@ -38,7 +38,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        profile: ${{ fromJSON(inputs.profile == 'all' && '["windows-application-control","windows-daily-start","windows-publish","windows-ordinary-pc","macos-seatbelt","macos-daily-start","workbench-recovery","pod-turns","workbench-memory"]' || format('["{0}"]', inputs.profile)) }}
+        profile: ${{ fromJSON(inputs.profile == 'all' && '["windows-application-control","windows-daily-start","windows-publish","windows-ordinary-pc","macos-seatbelt","macos-daily-start","workbench-recovery","pod-turns","workbench-memory"]' || inputs.profile == 'windows-and-linux' && '["windows-application-control","windows-daily-start","windows-publish","windows-ordinary-pc","pod-turns","workbench-memory"]' || inputs.profile == 'macos' && '["macos-seatbelt","macos-daily-start","workbench-recovery"]' || format('["{0}"]', inputs.profile)) }}
     env:
       CUSTOMER_PROFILE: ${{ matrix.profile }}
       STAGED_SHA256: ${{ inputs.staged_root_sha256 }}
@@ -176,6 +176,8 @@ jobs:
         with:
           node-version: "26.13.1"
           package-manager-cache: false
+      - name: Verify governed Node.js and npm toolchain
+        run: node scripts/check-runtime-toolchain.mjs --exact
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: customer-${{ inputs.qualify_stage && 'staged' || 'controls' }}-${{ github.run_attempt }}-*

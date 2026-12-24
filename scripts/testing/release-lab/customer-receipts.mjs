@@ -149,9 +149,20 @@ export function archiveVersion(archive) {
   return JSON.parse(manifest).version;
 }
 
-/** `all` is the release's complete set; a calibration may dispatch one profile. */
+// A calibration can spare the macOS runners until the others behave as expected.
+const PLATFORM_GROUPS = Object.freeze({
+  "windows-and-linux": ["win32", "linux"],
+  macos: ["darwin"],
+});
+
+/** `all` is the release's complete set; a calibration may dispatch a part of it. */
 export function selectedProfiles(selection) {
   if (selection === "all") return Object.keys(PROFILES);
+  if (Object.hasOwn(PLATFORM_GROUPS, selection)) {
+    return Object.keys(PROFILES).filter((profile) =>
+      PLATFORM_GROUPS[selection].includes(PROFILES[profile].platform),
+    );
+  }
   if (!Object.hasOwn(PROFILES, selection)) throw new Error("unknown customer environment profile");
   return [selection];
 }

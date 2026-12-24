@@ -32,6 +32,8 @@ on:
         type: choice
         options:
           - all
+          - windows-and-linux
+          - macos
           - windows-application-control
           - windows-daily-start
           - windows-publish
@@ -78,6 +80,10 @@ on:
         description: "With calibrate_customer_environment: qualify this unreleased commit instead of the published controls"
         type: string
         default: ""
+      customer_published_candidate:
+        description: "With customer_candidate: qualify the bytes npm published for that release commit, not a new packing of it"
+        type: boolean
+        default: false
       published_install:
         description: "Also verify the published root package with npm, npx and Yarn on Windows x64 and Intel macOS"
         type: boolean
@@ -452,16 +458,26 @@ jobs:
       - name: Verify governed Node.js and npm toolchain
         run: node scripts/check-runtime-toolchain.mjs --exact
       - name: Install dependencies
+        if: ${{ !inputs.customer_published_candidate }}
         run: npm ci --ignore-scripts
       - name: Build and verify the governed package
+        if: ${{ !inputs.customer_published_candidate }}
         run: npm run prepack
       - name: Stage the unreleased root tarball
         id: stage
         env:
           KEIKO_SMOKE_PACK_IGNORE_SCRIPTS: "1"
           CANDIDATE: ${{ inputs.customer_candidate }}
+          PUBLISHED: ${{ inputs.customer_published_candidate }}
         run: |
-          node scripts/installable-package-smoke.mjs --stage-release-root "$RUNNER_TEMP/keiko-root.tgz"
+          if [ "$PUBLISHED" = true ]; then
+            release="$(node -p 'require("./package.json").version')"
+            test "$(git rev-list -n 1 "v$release")" = "$CANDIDATE"
+            packed="$(npm pack "@oscharko-dev/keiko@$release" --ignore-scripts --pack-destination "$RUNNER_TEMP")"
+            mv "$RUNNER_TEMP/$packed" "$RUNNER_TEMP/keiko-root.tgz"
+          else
+            node scripts/installable-package-smoke.mjs --stage-release-root "$RUNNER_TEMP/keiko-root.tgz"
+          fi
           sha256="$(sha256sum "$RUNNER_TEMP/keiko-root.tgz" | cut -d' ' -f1)"
           version="$(node -p 'require("./package.json").version')"
           commit="$(git rev-parse HEAD)"
@@ -521,6 +537,8 @@ jobs:
         with:
           node-version: "26.13.1"
           package-manager-cache: false
+      - name: Verify governed Node.js and npm toolchain
+        run: node scripts/check-runtime-toolchain.mjs --exact
       - name: Build the lab API client
         shell: pwsh
         run: |
@@ -589,6 +607,8 @@ jobs:
         with:
           node-version: "26.13.1"
           package-manager-cache: false
+      - name: Verify governed Node.js and npm toolchain
+        run: node scripts/check-runtime-toolchain.mjs --exact
       - name: Build the lab API client
         shell: pwsh
         run: |
@@ -651,6 +671,8 @@ jobs:
         with:
           node-version: "26.13.1"
           package-manager-cache: false
+      - name: Verify governed Node.js and npm toolchain
+        run: node scripts/check-runtime-toolchain.mjs --exact
       - name: Build the lab API client
         shell: pwsh
         run: |
@@ -713,6 +735,8 @@ jobs:
         with:
           node-version: "26.13.1"
           package-manager-cache: false
+      - name: Verify governed Node.js and npm toolchain
+        run: node scripts/check-runtime-toolchain.mjs --exact
       - name: Build the lab API client
         shell: pwsh
         run: |
@@ -788,6 +812,8 @@ jobs:
         with:
           node-version: "26.13.1"
           package-manager-cache: false
+      - name: Verify governed Node.js and npm toolchain
+        run: node scripts/check-runtime-toolchain.mjs --exact
       - name: Build the lab API client
         shell: pwsh
         run: |
@@ -844,6 +870,8 @@ jobs:
         with:
           node-version: "26.13.1"
           package-manager-cache: false
+      - name: Verify governed Node.js and npm toolchain
+        run: node scripts/check-runtime-toolchain.mjs --exact
       - name: Build the lab API client
         shell: pwsh
         run: |
@@ -896,6 +924,8 @@ jobs:
         with:
           node-version: "26.13.1"
           package-manager-cache: false
+      - name: Verify governed Node.js and npm toolchain
+        run: node scripts/check-runtime-toolchain.mjs --exact
       - name: Build the lab API client
         shell: pwsh
         run: |
@@ -952,6 +982,8 @@ jobs:
         with:
           node-version: "26.13.1"
           package-manager-cache: false
+      - name: Verify governed Node.js and npm toolchain
+        run: node scripts/check-runtime-toolchain.mjs --exact
       - name: Build the lab API client
         shell: pwsh
         run: |
@@ -997,6 +1029,8 @@ jobs:
         with:
           node-version: "26.13.1"
           package-manager-cache: false
+      - name: Verify governed Node.js and npm toolchain
+        run: node scripts/check-runtime-toolchain.mjs --exact
       - name: Build the lab API client
         shell: pwsh
         run: |
@@ -1042,6 +1076,8 @@ jobs:
         with:
           node-version: "26.13.1"
           package-manager-cache: false
+      - name: Verify governed Node.js and npm toolchain
+        run: node scripts/check-runtime-toolchain.mjs --exact
       - name: Ask as a standard account under AppLocker
         shell: powershell
         run: ./scripts/testing/release-lab/customer-applocker.ps1 -HostFacts -OutputPath (Join-Path $env:RUNNER_TEMP 'host-facts')
@@ -1063,6 +1099,8 @@ jobs:
         with:
           node-version: "26.13.1"
           package-manager-cache: false
+      - name: Verify governed Node.js and npm toolchain
+        run: node scripts/check-runtime-toolchain.mjs --exact
       - name: End a program that has the number of an ended parent
         run: node scripts/testing/release-lab/windows-stale-parent.mjs
 
@@ -1090,6 +1128,8 @@ jobs:
         with:
           node-version: "26.13.1"
           package-manager-cache: false
+      - name: Verify governed Node.js and npm toolchain
+        run: node scripts/check-runtime-toolchain.mjs --exact
       - name: Build the lab API client
         run: |
           npm ci --ignore-scripts --no-audit --no-fund

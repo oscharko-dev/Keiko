@@ -10,7 +10,8 @@ import {
 } from "../check-release-pr-evidence.mjs";
 
 // Coverage is derived from workflow text: a pull-request workflow counts even when a `paths:` filter
-// or an `if:` narrows when it runs, and composite actions and reusable workflows are not followed.
+// or an `if:` narrows when it runs. A job whose `if:` can never hold on a pull request does not
+// count, and composite actions and reusable workflows are not followed.
 const root = resolve(import.meta.dirname, "..", "..");
 const workflowsDir = join(root, ".github", "workflows");
 const scripts = JSON.parse(readFileSync(join(root, "package.json"), "utf8")).scripts;
@@ -47,9 +48,34 @@ function npmRuns(text) {
   );
 }
 
-/** A job that only a manual dispatch starts proves nothing about a pull request. */
-function dispatchOnly(job) {
-  return String(job.if ?? "").startsWith("github.event_name == 'workflow_dispatch' &&");
+/** The parts of an expression that `operator` joins outside any parentheses. */
+function splitTopLevel(expression, operator) {
+  const parts = [""];
+  let depth = 0;
+  for (const token of expression.split(/(\(|\)|&&|\|\|)/u)) {
+    if (token === "(") depth += 1;
+    if (token === ")") depth -= 1;
+    if (depth === 0 && token === operator) parts.push("");
+    else parts[parts.length - 1] += token;
+  }
+  return parts.map((part) => part.trim());
+}
+
+/** A pull request has no dispatch event and no input, so such a term can never hold on one. */
+function needsDispatch(term) {
+  if (term.startsWith("(") && term.endsWith(")")) return neverOnPullRequest(term.slice(1, -1));
+  return term === "github.event_name == 'workflow_dispatch'" || /^inputs\.\w+$/u.test(term);
+}
+
+/** A job that no pull request can start proves nothing about one. */
+function neverOnPullRequest(condition) {
+  const expression = condition
+    .replace(/^\s*\$\{\{|\}\}\s*$/gu, "")
+    .replace(/\s+/gu, " ")
+    .trim();
+  return splitTopLevel(expression, "||").every((alternative) =>
+    splitTopLevel(alternative, "&&").some(needsDispatch),
+  );
 }
 
 function jobRuns(jobs) {
@@ -60,7 +86,7 @@ function workflowRuns(file) {
   const workflow = parse(readFileSync(join(workflowsDir, file), "utf8"));
   const jobs = Object.values(workflow.jobs ?? {});
   const runs = jobRuns(jobs);
-  const pullRequestRuns = jobRuns(jobs.filter((job) => !dispatchOnly(job)));
+  const pullRequestRuns = jobRuns(jobs.filter((job) => !neverOnPullRequest(String(job.if ?? ""))));
   const on = workflow.on ?? workflow[true] ?? {};
   const triggers = typeof on === "string" ? [on] : Array.isArray(on) ? on : Object.keys(on);
   return { runs, pullRequestRuns, pullRequest: triggers.includes("pull_request") };
@@ -112,6 +138,26 @@ function releasePathScripts() {
 }
 
 describe("release-only checks are judged on the release-cut pull request", () => {
+  it.each([
+    "github.event_name == 'workflow_dispatch' && inputs.published_install",
+    "${{ !cancelled() && github.event_name == 'workflow_dispatch' && inputs.x == 'y' }}",
+    "${{ github.event_name == 'workflow_dispatch' && needs.stage.result == 'success' }}",
+    "${{ (inputs.qualify || inputs.candidate) && !inputs.calibrate }}",
+  ])("does not count a job that only a dispatch starts: %s", (condition) => {
+    expect(neverOnPullRequest(condition)).toBe(true);
+  });
+
+  it.each([
+    "",
+    "${{ !inputs.qualify && !inputs.calibrate }}",
+    "github.event_name == 'workflow_dispatch' && inputs.x || github.event_name == 'pull_request'",
+    "${{ inputs.x || !cancelled() }}",
+    "${{ !(inputs.x && inputs.y) }}",
+    "startsWith(github.head_ref, 'release/')",
+  ])("still counts a job that a pull request can start: %s", (condition) => {
+    expect(neverOnPullRequest(condition)).toBe(false);
+  });
+
   it("lists exactly the release-path checks no pull-request workflow runs", () => {
     const covered = pullRequestCoveredScripts();
     for (const [alias, name] of Object.entries(RELEASE_ALIASES)) {
