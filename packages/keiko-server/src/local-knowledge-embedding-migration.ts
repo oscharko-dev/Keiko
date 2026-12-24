@@ -450,6 +450,11 @@ async function waitForPodsBeingIndexed(
   return busy.map((pod) => String(pod.capsuleId));
 }
 
+// Whether another process recorded a change of its own over this run's.
+function overtaken(store: KnowledgeStore, runId: string): boolean {
+  return readEmbeddingMigrationTarget(store)?.runId !== runId;
+}
+
 // Returns false when the verified target is no longer the configured endpoint: the run stops, its
 // open pods are settled with that reason, and a new start verifies the endpoint again.
 async function reembedPendingPods(
@@ -464,7 +469,8 @@ async function reembedPendingPods(
   // Re-listed after every pod: a pod created meanwhile joins the migration and is embedded too.
   for (;;) {
     const pod = nextPendingPod(store, attempted);
-    if (pod === undefined || signal.aborted) return true;
+    // An overtaken run stops here: publishing says why.
+    if (pod === undefined || signal.aborted || overtaken(store, runId)) return true;
     if (isPodBeingIndexed(pod.capsuleId)) {
       await /* NOSONAR typescript:S9382 -- one pod at a time. */ waitForPod(
         pod.capsuleId,
@@ -570,6 +576,11 @@ function publishChange(
   correlationId: string,
   runId: string,
 ): RunEndReason | undefined {
+  // Another process recorded a change of its own meanwhile: that one settles and publishes it.
+  if (overtaken(store, runId)) {
+    refuse(correlationId, "run-changed", { status: 409, body: {} });
+    return undefined;
+  }
   // The configuration can move during the last embedding request: a cutover never publishes a
   // model that is no longer the central one on the verified endpoint, which would retire a working
   // index for one no question can use. The embedded passages are kept for a new start.
@@ -577,8 +588,6 @@ function publishChange(
     refuse(correlationId, "target-changed", { status: 409, body: {} });
     return "target-changed";
   }
-  // Another process recorded a change of its own meanwhile: that one publishes it.
-  if (readEmbeddingMigrationTarget(store)?.runId !== runId) return undefined;
   return cutOver(store, correlationId) ? undefined : "unexpected";
 }
 

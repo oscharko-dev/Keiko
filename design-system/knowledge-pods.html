@@ -2244,13 +2244,14 @@
                     interruption of Keiko are amber (messages.html, interrupted); every other reason
                     is red, among them an error of Keiko’s own and the new model failing on the pod.
                     A new try keeps the passages already processed while the model and its
-                    connection are still the ones of the open change. When they changed and the run
-                    was only interrupted, the notice says that processing starts over. In that case,
-                    and when a pod failed after such a change, the person chooses again. With
-                    nothing left to choose no pod list is shown, and the notice names the change
-                    without saying the pods answer when their model is not configured. Discard says
-                    what it drops and is followed by “The change was discarded.”, which can be
-                    closed.
+                    connection are still the ones of the open change. When they changed, another
+                    model is configured and the run was only interrupted, the notice says that
+                    processing starts over; with no model configured it only says that the change
+                    did not finish. In that case, and when a pod failed after such a change, the
+                    person chooses again. With nothing left to choose no pod list is shown, and the
+                    notice names the change without saying the pods answer when their model is not
+                    configured. Discard says what it drops and is followed by “The change was
+                    discarded.”, which can be closed.
                   </td>
                   <td>Try again or choose again, or Discard this change</td>
                 </tr>
@@ -2273,7 +2274,8 @@
                   <td>Stop came too late</td>
                   <td>
                     The change the person saw is over or was replaced: the panel shows the current
-                    one, without an error.
+                    one, without an error. After Discard, a notice says “This change had already
+                    ended.”
                   </td>
                   <td>None</td>
                 </tr>

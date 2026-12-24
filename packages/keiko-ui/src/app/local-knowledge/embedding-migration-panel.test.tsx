@@ -903,6 +903,7 @@ describe("EmbeddingMigrationPanel", () => {
       expect(screen.queryByRole("button", { name: "Discard this change" })).toBeNull(),
     );
     expect(screen.queryByText("The change was discarded.")).toBeNull();
+    expect(screen.getByRole("heading", { name: "This change had already ended." })).toHaveFocus();
   });
 
   it("says it starts over when the model settings changed since the open change", async () => {

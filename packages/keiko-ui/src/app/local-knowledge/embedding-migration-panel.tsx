@@ -613,11 +613,11 @@ function bannerAction(
 function DiscardChange({
   status,
   onDiscarded,
-  onReload,
+  onGone,
 }: {
   readonly status: EmbeddingMigrationStatusResponse;
   readonly onDiscarded: () => void;
-  readonly onReload: () => void;
+  readonly onGone: () => void;
 }): ReactNode {
   const t = useTranslate();
   if (status.run === undefined) return null;
@@ -628,7 +628,7 @@ function DiscardChange({
       runId={status.run.id}
       note={t("localKnowledge.migration.discardNote", runValues(status))}
       onEnded={onDiscarded}
-      onGone={onReload}
+      onGone={onGone}
     />
   );
 }
@@ -661,12 +661,14 @@ function BannerActions({
   onChoose,
   onReload,
   onDiscarded,
+  onGone,
 }: {
   readonly status: EmbeddingMigrationStatusResponse;
   readonly mode: Mode;
   readonly onChoose: () => void;
   readonly onReload: () => void;
   readonly onDiscarded: () => void;
+  readonly onGone: () => void;
 }): ReactNode {
   const t = useTranslate();
   return (
@@ -682,7 +684,7 @@ function BannerActions({
       ) : (
         <>
           <ChooseButton status={status} mode={mode} onChoose={onChoose} />
-          <DiscardChange {...{ status, onDiscarded, onReload }} />
+          <DiscardChange {...{ status, onDiscarded, onGone }} />
         </>
       )}
     </div>
@@ -706,6 +708,7 @@ function MigrationBanner({
   onChoose,
   onReload,
   onDiscarded,
+  onGone,
 }: {
   readonly status: EmbeddingMigrationStatusResponse;
   readonly mode: Mode;
@@ -713,6 +716,7 @@ function MigrationBanner({
   readonly onChoose: () => void;
   readonly onReload: () => void;
   readonly onDiscarded: () => void;
+  readonly onGone: () => void;
 }): ReactNode {
   const t = useTranslate();
   const progressId = useId();
@@ -739,7 +743,7 @@ function MigrationBanner({
             />
           </>
         ) : null}
-        <BannerActions {...{ status, mode, onChoose, onReload, onDiscarded }} />
+        <BannerActions {...{ status, mode, onChoose, onReload, onDiscarded, onGone }} />
       </InlineMessage>
     </div>
   );
@@ -1583,6 +1587,12 @@ function usePanelNotice(status: EmbeddingMigrationStatusResponse | undefined): {
   const noticeRef = useRef<HTMLHeadingElement>(null);
   const bannerRef = useRef<HTMLHeadingElement>(null);
   const shown = status === undefined || (notice?.holds?.(status) ?? true) ? notice : undefined;
+  // A notice that was true and no longer is leaves for good: it never comes back on its own.
+  const held = useRef<PanelNotice | undefined>(undefined);
+  useEffect(() => {
+    if (shown !== undefined) held.current = shown;
+    else if (notice !== undefined && held.current === notice) say(undefined);
+  }, [shown, notice]);
   // After the render: the notice does not exist before it.
   useEffect(() => {
     if (shown?.focus === true) noticeRef.current?.focus();
@@ -1612,6 +1622,7 @@ function panelActions(input: PanelActionsInput): {
   readonly choose: () => void;
   readonly started: (next: EmbeddingMigrationStatusResponse) => void;
   readonly discarded: () => void;
+  readonly gone: () => void;
 } {
   const { state, status, mode, dialog, say, onPodsChanged, focusBanner, t } = input;
   const choose = (): void => {
@@ -1636,7 +1647,11 @@ function panelActions(input: PanelActionsInput): {
     say({ tone: "ok", title: t("localKnowledge.migration.discarded"), focus: true });
     state.reload();
   };
-  return { choose, started, discarded };
+  const gone = (): void => {
+    say({ tone: "warn", title: t("localKnowledge.migration.alreadyEnded"), focus: true });
+    state.reload();
+  };
+  return { choose, started, discarded, gone };
 }
 
 // The open dialog with what it reports back to the panel.
@@ -1694,7 +1709,7 @@ export function EmbeddingMigrationPanel({
       </>
     );
   }
-  const { choose, started, discarded } = panelActions({
+  const { choose, started, discarded, gone } = panelActions({
     state,
     status,
     mode,
@@ -1715,6 +1730,7 @@ export function EmbeddingMigrationPanel({
         onChoose={choose}
         onReload={reload}
         onDiscarded={discarded}
+        onGone={gone}
       />
       <PanelDialog
         {...{ dialog, status, close, reload, refusal, setRefusal, setStarting, say, started }}

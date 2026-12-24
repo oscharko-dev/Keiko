@@ -375,7 +375,7 @@ export interface ReembedPodIntoShadowOptions {
   readonly logSink?: KnowledgeLogSink;
   readonly logContext?: IndexingLogContext;
   // Whether this caller still owns the pod's shadow rows; a vector that arrives afterwards is
-  // dropped. Absent for the migration itself, which owns the shadow table while it runs.
+  // dropped. Absent for the migration itself, which checks the recorded change instead.
   readonly ownsShadow?: () => boolean;
   // The run of the change this caller embeds for.
   readonly runId?: string;
@@ -531,6 +531,15 @@ function targetOfRun(
   return runId === undefined || runId === target.runId ? target : undefined;
 }
 
+// Whether the pod's record is still this run's to write after a round.
+function stillOwns(
+  store: KnowledgeStore,
+  capsuleId: KnowledgeCapsuleId,
+  runId: string | undefined,
+): boolean {
+  return findPod(store, capsuleId) !== undefined && targetOfRun(store, runId) !== undefined;
+}
+
 // Embeds one pod's stored chunks with the target model into `vectors_shadow`. A pod is ready only
 // when every chunk it holds now has a shadow vector. Cancellation leaves it pending for a new start. A pod
 // deleted before or during its re-embed has left the migration with its rows: undefined, no error.
@@ -558,13 +567,13 @@ export async function reembedPodIntoShadow(
   try {
     round = await embedAllStoredChunks(store, target.identity, capsuleId, options);
   } catch (error) {
-    if (findPod(store, capsuleId) === undefined) return undefined;
+    if (!stillOwns(store, capsuleId, options.runId)) return undefined;
     // A pod is never left "reindexing" by a run that died: it is failed, and a new start embeds what
     // is still missing.
     settlePod(store, pod, "failed", "unexpected");
     throw error;
   }
-  if (findPod(store, capsuleId) === undefined) return undefined;
+  if (!stillOwns(store, capsuleId, options.runId)) return undefined;
   return settleRound(store, pod, round, options.signal);
 }
 

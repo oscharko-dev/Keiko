@@ -1025,6 +1025,7 @@ export const DE_LOCAL_KNOWLEDGE_MESSAGES: LocalKnowledgeMessageCatalog = {
     "Diese Pods konnten nicht gelöscht werden und bleiben unverändert: {names}.",
   "localKnowledge.migration.discarded": "Der Wechsel wurde verworfen.",
   "localKnowledge.migration.noticeClose": "Schließen",
+  "localKnowledge.migration.alreadyEnded": "Dieser Wechsel war bereits beendet.",
   "localKnowledge.migration.progress": "Fortschritt",
   "localKnowledge.migration.summary.running": "Einlesen: {done} von {total} Pods fertig.",
   "localKnowledge.migration.summary.failed":

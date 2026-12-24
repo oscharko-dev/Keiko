@@ -1003,6 +1003,7 @@ export const EN_LOCAL_KNOWLEDGE_MESSAGES = {
     "These pods could not be deleted and stay as they are: {names}.",
   "localKnowledge.migration.discarded": "The change was discarded.",
   "localKnowledge.migration.noticeClose": "Close",
+  "localKnowledge.migration.alreadyEnded": "This change had already ended.",
   "localKnowledge.migration.progress": "Progress",
   "localKnowledge.migration.summary.running": "Processing: {done} of {total} pods ready.",
   "localKnowledge.migration.summary.failed": "Knowledge Pods that still need processing: {failed}.",

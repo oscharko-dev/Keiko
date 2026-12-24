@@ -1154,6 +1154,37 @@ describe("central embedding-model migration routes (#4821)", () => {
     ).toHaveLength(2);
   });
 
+  // Two processes can share one store: a change recorded over a running one is not this run's to
+  // publish, and the run says that it stopped.
+  it("publishes nothing once another process recorded its own change", async () => {
+    const tmp = tempWorkspace();
+    const capsuleId = await indexedPod(depsFor(tmp, OLD_MODEL), tmp, "alpha");
+    const request = depsFor(tmp, NEW_MODEL, {
+      takesText: () => {
+        inStore(tmp, (store) => {
+          store._internal.db.exec(
+            "UPDATE schema_meta SET value = json_set(value, '$.runId', 'run-other') " +
+              "WHERE json_extract(value, '$.runId') IS NOT NULL",
+          );
+        });
+        return Promise.resolve(true);
+      },
+    });
+    const sink = capture();
+
+    await handleStartEmbeddingMigration(
+      ctx("POST", { ...(await confirmedTarget(tmp)), pods: [{ capsuleId, choice: "reindex" }] }),
+      request,
+    );
+    await awaitEmbeddingMigrationRun(dbPathOf(tmp));
+
+    expect(podModel(tmp, capsuleId)).toBe(OLD_MODEL);
+    expect(lineFor(sink, "embedding-migration.refused").extra).toMatchObject({
+      reason: "run-changed",
+    });
+    expect(sink.events.map((event) => event.op)).not.toContain("embedding-migration.pod-settled");
+  });
+
   // FU-1218-12.3: the count was written only when a pod settled, so it stayed at 0 for the whole pod.
   it("counts the passages of a pod while it is embedded", async () => {
     const tmp = tempWorkspace();
