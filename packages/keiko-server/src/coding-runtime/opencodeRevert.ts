@@ -1500,6 +1500,9 @@ async function turnImage(
   const files = (await rangeDiff(run, range)).map((diff) => diff.file);
   await images?.work;
   const missing = await unrecordedEdits(run.workspaceRoot, images, files);
+  // The witness comes first: whatever a person writes while the line's facts are gathered must not
+  // count as the turn's result.
+  const witness = await captureWitness(run.workspaceRoot, files);
   if (missing > 0)
     recordTurnNotRecorded(activityLog, run.runId, {
       missingFileCount: missing,
@@ -1507,7 +1510,7 @@ async function turnImage(
       snapshotStepCount: snapshotStepCount(messages, range?.from),
       ...(await undoRecordFacts(run.dataDirectory)),
     });
-  return captureWitness(run.workspaceRoot, files);
+  return witness;
 }
 
 /**

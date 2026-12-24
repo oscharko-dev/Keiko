@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "21dc96388d911044e6305e57c0b1bf0c3818679a5485a04ed519e125d7c4cd93",
+    "catalogDigest": "e037155904f7bb944843e762aa8625514c4138dea3133c26d665e7e056de41e8",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -18083,7 +18083,7 @@
         "proofIds": ["coding-runtime.revert.applied.emitted-line"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/coding-runtime/opencodeRevert.ts:103",
-        "emitterSites": ["packages/keiko-server/src/coding-runtime/opencodeRevert.ts:1658"]
+        "emitterSites": ["packages/keiko-server/src/coding-runtime/opencodeRevert.ts:1661"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -18242,7 +18242,7 @@
             "type": "string",
             "dataClass": "closed-enum",
             "required": false,
-            "values": ["absent", "initialising", "ready"]
+            "values": ["absent", "initialising", "ready", "unreadable"]
           },
           "dataPathLength": {
             "type": "integer",
@@ -18257,7 +18257,7 @@
         "proofIds": ["coding-runtime.revert.refused.emitted-line"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/coding-runtime/opencodeRevert.ts:149",
-        "emitterSites": ["packages/keiko-server/src/coding-runtime/opencodeRevert.ts:1695"]
+        "emitterSites": ["packages/keiko-server/src/coding-runtime/opencodeRevert.ts:1698"]
       },
       {
         "contractKind": "activity-log-operation",

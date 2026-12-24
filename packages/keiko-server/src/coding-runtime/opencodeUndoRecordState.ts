@@ -5,7 +5,7 @@ import { join } from "node:path";
  * Body-free facts about the runtime's own record of a turn, for the line that says an Undo cannot
  * reach the turn's edits (#3897): counts and closed words, never a path.
  */
-export const UNDO_RECORD_STATES = ["absent", "initialising", "ready"] as const;
+export const UNDO_RECORD_STATES = ["absent", "initialising", "ready", "unreadable"] as const;
 
 export type UndoRecordState = (typeof UNDO_RECORD_STATES)[number];
 
@@ -43,7 +43,10 @@ export async function undoRecordFacts(
 ): Promise<Pick<TurnNotRecordedFacts, "undoRecord" | "dataPathLength">> {
   if (dataDirectory === undefined) return {};
   return {
-    undoRecord: await undoRecordState(join(dataDirectory, "snapshot")),
+    // A scan that fails is named on the line; it never costs the turn its image.
+    undoRecord: await undoRecordState(join(dataDirectory, "snapshot")).catch(
+      () => "unreadable" as const,
+    ),
     dataPathLength: dataDirectory.length,
   };
 }

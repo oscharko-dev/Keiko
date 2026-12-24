@@ -8309,6 +8309,91 @@ describe("native tool evidence from the runtime's own history (#3873, #3897 revi
     }
   });
 
+  it("says where the runtime's Undo record is when a turn is not recorded", async () => {
+    const activityLog = createBufferedServerLogSink();
+    const settled: string[] = [];
+    const streams: ReadableStreamDefaultController<Uint8Array>[] = [];
+    const revert = {
+      requests: [] as { method: string; path: string; body?: string }[],
+      diff: [] as unknown[],
+      messages: [] as unknown[],
+      staged: {} as unknown,
+    };
+    const control: StartBridgeControl = {
+      mode: "autonomous-delivery",
+      readToolProfile: () => "native",
+      toolIsolation: "standalone",
+      activityLog,
+      onSseStart: (controller): void => {
+        streams.push(controller);
+      },
+      runControl: { promptBodies: [], abortSessions: [], statusResponses: [{}], revert },
+    };
+    const fixture = await startBridgeFixture(
+      {
+        execute: vi.fn(() => Promise.resolve(completed)),
+        nativeEffect: { admit: () => ({ ok: true, charge: "charged" }) },
+        nativeSettlement: createCodingToolNativeSettlementFacet((action) => {
+          settled.push(String(action));
+        }),
+      },
+      undefined,
+      control,
+    );
+    try {
+      const dataDirectory = join(
+        fixture.stateBaseRoot,
+        stateNameOf(control, FIXTURE_RUN_ID),
+        "d",
+        "opencode",
+      );
+      mkdirSync(join(dataDirectory, "snapshot", "project", "tree"), { recursive: true });
+      const port = fixture.runtime.runPort;
+      await expect(port.submitTask(FIXTURE_RUN_ID, "an edit the diff does not name")).resolves.toBe(
+        true,
+      );
+      const ask = await fixture.runtime.toolBridge.handle({
+        method: "POST",
+        headers: new Headers(authorized),
+        body: JSON.stringify({
+          action: "native-policy",
+          runId: FIXTURE_RUN_ID,
+          sessionID: "ses_tool",
+          permission: "edit",
+          resources: ["a.txt"],
+          source: { type: "tool", messageID: "msg_assistant", id: "call_edit_1" },
+          configured: "allow",
+        }),
+      });
+      expect(ask.body).toBe('{"effect":"allow"}');
+      const workspaceRoot = fixture.preparation.env.KEIKO_CODING_WORKSPACE_ROOT ?? "";
+      writeFileSync(join(workspaceRoot, "a.txt"), "as the native edit wrote it\n");
+      revert.messages = [...history([part("call_edit_1", "edit", "completed")])].reverse();
+      streams[0]?.enqueue(frame("session.step.ended", 1));
+      await vi.waitFor(() => {
+        expect(settled).toEqual(["edit"]);
+      });
+      await port.waitForTerminal(FIXTURE_RUN_ID, AbortSignal.timeout(5_000));
+
+      await vi.waitFor(() => {
+        expect(activityLog.events).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({
+              op: "coding-runtime.revert.refused",
+              extra: expect.objectContaining({
+                reason: "turn-not-recorded",
+                undoRecord: "ready",
+                dataPathLength: dataDirectory.length,
+              }) as unknown,
+            }),
+          ]),
+        );
+      });
+    } finally {
+      await fixture.stop();
+    }
+  });
+
   it("counts each completed native call once, a policy refusal as a refusal, and a running call not at all", async () => {
     const { settled } = await runHistory("native");
     expect(settled).toEqual([

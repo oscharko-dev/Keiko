@@ -17520,7 +17520,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         type: "string",
         dataClass: "closed-enum",
         required: false,
-        values: ["absent", "initialising", "ready"],
+        values: ["absent", "initialising", "ready", "unreadable"],
       },
       dataPathLength: {
         type: "integer",

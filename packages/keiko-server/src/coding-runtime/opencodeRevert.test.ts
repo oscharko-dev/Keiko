@@ -24,6 +24,18 @@ const afterReapply = vi.hoisted(() => ({
   throwOnCalls: [] as number[],
   calls: 0,
 }));
+// Runs as the runtime's Undo record is scanned for the `turn-not-recorded` line.
+const duringScan = vi.hoisted(() => ({ run: undefined as (() => void) | undefined }));
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs/promises")>();
+  return {
+    ...actual,
+    glob: (...args: Parameters<typeof actual.glob>): ReturnType<typeof actual.glob> => {
+      duringScan.run?.();
+      return actual.glob(...args);
+    },
+  };
+});
 vi.mock("./opencodeTurnIndex.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./opencodeTurnIndex.js")>();
   return {
@@ -1028,6 +1040,46 @@ describe("revert state", () => {
       expect(JSON.stringify(log.events)).not.toContain(data);
     },
   );
+
+  it.each([
+    [
+      "a person's edit during the scan is not the turn's result",
+      (root: string): void => {
+        writeFileSync(join(root, "a.txt"), "a person's edit\n");
+      },
+      "ready",
+      { ok: false, reason: "workspace-changed" },
+    ],
+    [
+      "a failing scan is named and keeps the turn's image",
+      (): void => {
+        throw new Error(`scan failed ${SECRET}`);
+      },
+      "unreadable",
+      { ok: true },
+    ],
+  ] as const)("takes the witness before the record's facts: %s", async (_, scan, state, undo) => {
+    const root = workspace({ "a.txt": "turn result\n", "lost.txt": "before\n" });
+    const data = workspace();
+    mkdirSync(join(data, "snapshot", "project", "tree"), { recursive: true });
+    const { run, log, port } = subject({ root, image: false });
+    Object.assign(run, { dataDirectory: data });
+    const key = openCodeNativeCallKey("msg_turn_reply", "call_edit");
+    noteOpenCodeEditTargets(run, key, ["lost.txt"]);
+    writeFileSync(join(root, "lost.txt"), "after\n");
+    recordOpenCodeEditSettled(run, key, undefined);
+    duringScan.run = (): void => {
+      duringScan.run = undefined;
+      scan(root);
+    };
+
+    recordOpenCodeTurnImage(run, log);
+    await expect(run.turnImage).resolves.toBeDefined();
+
+    expect(log.events).toMatchObject([{ extra: { undoRecord: state } }]);
+    expect(JSON.stringify(log.events)).not.toContain(SECRET);
+    await expect(port.revertTurn(RUN_ID, "undo")).resolves.toMatchObject(undo);
+  });
 
   // #3897: on Windows the window offered no Undo after an edit, and no line said why.
   it.each([

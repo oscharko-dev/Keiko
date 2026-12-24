@@ -326,7 +326,7 @@ index bfad9b18..9afa5da0 100644
  export function searchDefect({ answer }) {
    if (answer === undefined) return "search-not-measured";
 diff --git a/scripts/testing/release-lab/customer-replaced-programs.mjs b/scripts/testing/release-lab/customer-replaced-programs.mjs
-index ffdccc70..e877273d 100644
+index ffdccc70..e992f324 100644
 --- a/scripts/testing/release-lab/customer-replaced-programs.mjs
 +++ b/scripts/testing/release-lab/customer-replaced-programs.mjs
 @@ -1,7 +1,7 @@
@@ -454,7 +454,7 @@ index ffdccc70..e877273d 100644
  /** The tests of a Maven project, which the same machine runs without Keiko. */
  async function mavenTests(context, session, way) {
    const repository = createProject(context, `maven-${way.name}`, addMavenProject);
-@@ -251,7 +306,66 @@ async function mavenTests(context, session, way) {
+@@ -251,7 +306,75 @@ async function mavenTests(context, session, way) {
      ...{ repository, text: "Run the tests.", budgetMs: FIRST_TASK_MS },
      plan: () => singleCheckPlan("maven check"),
    });
@@ -478,7 +478,16 @@ index ffdccc70..e877273d 100644
 +const ERROR_CLASS = /\b[A-Z][A-Za-z]{0,60}(?:Error|Exception)\b/gu;
 +
 +/** The runtime's own log below Keiko's state: error class names and their counts, nothing else. */
-+function reportRuntimeErrors({ stateDir }) {
++function reportRuntimeErrors(context) {
++  // A log the runtime holds or removes while it runs must not turn this report into a failed Undo.
++  try {
++    process.stdout.write(`runtime log errors: ${JSON.stringify(runtimeErrors(context))}\n`);
++  } catch {
++    process.stdout.write("runtime log errors: unreadable\n");
++  }
++}
++
++function runtimeErrors({ stateDir }) {
 +  const counts = {};
 +  let files = 0;
 +  for (const name of readdirSync(stateDir, { recursive: true })) {
@@ -488,7 +497,7 @@ index ffdccc70..e877273d 100644
 +    for (const [found] of readFileSync(file, "utf8").matchAll(ERROR_CLASS))
 +      counts[found] = (counts[found] ?? 0) + 1;
 +  }
-+  process.stdout.write(`runtime log errors: ${JSON.stringify({ files, counts })}\n`);
++  return { files, counts };
 +}
 +
 +/** One edit in the window, which the person then takes back. */
@@ -522,7 +531,7 @@ index ffdccc70..e877273d 100644
  }
  
  /** A task without any tool in the window, for what the window itself says after a restart. */
-@@ -294,8 +408,9 @@ function repeatedNoticeDefect(looked) {
+@@ -294,8 +417,9 @@ function repeatedNoticeDefect(looked) {
    return undefined;
  }
  
@@ -534,7 +543,7 @@ index ffdccc70..e877273d 100644
    return noticeDefect(before, guardMissing) ?? noticeDefect([window?.notice], guardMissing);
  }
  
-@@ -425,6 +540,15 @@ export async function qualifyReplacedPrograms(context) {
+@@ -425,6 +549,15 @@ export async function qualifyReplacedPrograms(context) {
  
  async function exerciseReplacedPrograms(context) {
    let session;
@@ -550,7 +559,7 @@ index ffdccc70..e877273d 100644
    await phase("start", async () => {
      session = await prepareWorkbench(context);
    });
-@@ -444,6 +568,9 @@ async function exerciseReplacedPrograms(context) {
+@@ -444,6 +577,9 @@ async function exerciseReplacedPrograms(context) {
    const refused = await phase("refused-approval", () => refusedApproval(context, session));
    const consent = await phase("open-consent", () => openConsent(context, session));
    const found = await phase("search", () => search(context, session));
@@ -560,7 +569,7 @@ index ffdccc70..e877273d 100644
    await phase("restart", async () => {
      context.stop();
      context.start();
-@@ -452,7 +579,8 @@ async function exerciseReplacedPrograms(context) {
+@@ -452,7 +588,8 @@ async function exerciseReplacedPrograms(context) {
    const later = await phase("task-after-restart", () => simple(context, session));
    const window = await phase("window-after-restart", () => windowAfterRestart(context, session));
    const guardMissing = lacksGuard(process.env.KEIKO_CUSTOMER_ANSWER);
@@ -570,7 +579,7 @@ index ffdccc70..e877273d 100644
    return replacedVerdict({ ...answers, guardMissing });
  }
  
-@@ -484,8 +612,9 @@ function mavenDefect(way, maven, index) {
+@@ -484,8 +621,9 @@ function mavenDefect(way, maven, index) {
  
  /** The first thing a person could not do; `works-without-programs` when everything worked. */
  export function replacedVerdict(answers) {
@@ -581,7 +590,7 @@ index ffdccc70..e877273d 100644
      taskDefect("first-task", first),
      taskDefect("second-task", second),
      ...WAYS.map((way, index) => codingDefect(way, coding[index])),
-@@ -493,6 +622,9 @@ export function replacedVerdict(answers) {
+@@ -493,6 +631,9 @@ export function replacedVerdict(answers) {
      refused?.told === undefined ? "refused-approval-broke" : refused.defect,
      consent?.told === undefined ? "open-consent-broke" : consent.defect,
      found?.told === undefined ? "search-broke" : found.defect,

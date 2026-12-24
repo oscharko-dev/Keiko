@@ -3760,12 +3760,8 @@ function heldServiceLock(unreadable: readonly string[]): string | undefined {
 /** Reads the lock the probe could not, once the runtime is gone, for the secrets of the run. */
 async function scanServiceLock(run: Run, held: string): Promise<void> {
   await stopRuntimeTree(run.child);
-  const file = join(run.fixture.root, held);
-  if (!existsSync(file)) {
-    process.stdout.write("secret probe: service.lock was gone after the stop, not scanned\n");
-    return;
-  }
-  const content = readFileSync(file);
+  // A lock that is gone by now fails the read: what was not scanned never passes.
+  const content = readFileSync(join(run.fixture.root, held));
   const found = Object.entries(run.secrets).filter(
     ([, value]) => content.includes(value, 0, "utf8") || content.includes(value, 0, "utf16le"),
   );
