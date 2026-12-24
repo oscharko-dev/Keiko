@@ -17506,6 +17506,27 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         dataClass: "count",
         required: false,
       },
+      diffFileCount: {
+        type: "integer",
+        dataClass: "count",
+        required: false,
+      },
+      snapshotStepCount: {
+        type: "integer",
+        dataClass: "count",
+        required: false,
+      },
+      undoRecord: {
+        type: "string",
+        dataClass: "closed-enum",
+        required: false,
+        values: ["absent", "initialising", "ready"],
+      },
+      dataPathLength: {
+        type: "integer",
+        dataClass: "count",
+        required: false,
+      },
     },
     causal: "correlation",
     lifecycle: "failure",

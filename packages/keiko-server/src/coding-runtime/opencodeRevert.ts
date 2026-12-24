@@ -41,6 +41,12 @@ import {
 } from "./nativeWriteGate.js";
 import { keikoContinuationOrigin } from "./opencodeTurnOrigin.js";
 import {
+  snapshotStepCount,
+  UNDO_RECORD_STATES,
+  undoRecordFacts,
+  type TurnNotRecordedFacts,
+} from "./opencodeUndoRecordState.js";
+import {
   fileSignatureSync,
   guardedNativeWrite,
   provenNotApplied,
@@ -194,6 +200,16 @@ const CODING_RUNTIME_REVERT_REFUSED_OPERATION = defineActivityLogOperation({
     },
     // How many files the turn's own edits changed that the runtime's record of the turn lacks.
     missingFileCount: { type: "integer", dataClass: "count", required: false },
+    // With `turn-not-recorded`: what the runtime's diff named, and how far its own record got.
+    diffFileCount: { type: "integer", dataClass: "count", required: false },
+    snapshotStepCount: { type: "integer", dataClass: "count", required: false },
+    undoRecord: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: UNDO_RECORD_STATES,
+    },
+    dataPathLength: { type: "integer", dataClass: "count", required: false },
   },
   causal: "correlation",
   lifecycle: "failure",
@@ -292,6 +308,8 @@ export interface OpenCodeRevertRun {
   agentImages?: OpenCodeAgentImages | undefined;
   /** The Git index as the human's turn started and settled (`beginOpenCodeTurnImages`). */
   turnIndex?: TurnIndexRecord | undefined;
+  /** The runtime's data directory, which holds its Undo record; only its state is ever logged. */
+  readonly dataDirectory?: string | undefined;
 }
 
 /** What the record-settling helpers need of the ports: only the log. */
@@ -1477,10 +1495,18 @@ async function turnImage(
   activityLog: ServerLogSink | undefined,
 ): Promise<OpenCodeRevertWitness> {
   const images = run.agentImages;
-  const files = (await turnDiff(run)).map((diff) => diff.file);
+  const messages = await run.client.messages(run.sessionId);
+  const range = newestTurnRange(messages);
+  const files = (await rangeDiff(run, range)).map((diff) => diff.file);
   await images?.work;
   const missing = await unrecordedEdits(run.workspaceRoot, images, files);
-  if (missing > 0) recordTurnNotRecorded(activityLog, run.runId, missing);
+  if (missing > 0)
+    recordTurnNotRecorded(activityLog, run.runId, {
+      missingFileCount: missing,
+      diffFileCount: files.length,
+      snapshotStepCount: snapshotStepCount(messages, range?.from),
+      ...(await undoRecordFacts(run.dataDirectory)),
+    });
   return captureWitness(run.workspaceRoot, files);
 }
 
@@ -1514,7 +1540,7 @@ function recordedName(file: string): string {
 function recordTurnNotRecorded(
   activityLog: ServerLogSink | undefined,
   runId: string,
-  missingFileCount: number,
+  facts: TurnNotRecordedFacts,
 ): void {
   recordRevertRefused(activityLog, {
     runId,
@@ -1523,7 +1549,7 @@ function recordTurnNotRecorded(
     correlationId: undefined,
     error: undefined,
     errorKind: "unavailable",
-    missingFileCount,
+    facts,
   });
 }
 
@@ -1659,7 +1685,7 @@ function recordRevertRefused(
     readonly error: unknown;
     readonly uncertainReason?: UncertainReason | undefined;
     readonly waitBucketMs?: number | undefined;
-    readonly missingFileCount?: number | undefined;
+    readonly facts?: TurnNotRecordedFacts | undefined;
     /** A closed kind the caller already knows, instead of one derived from an error. */
     readonly errorKind?: ActivityLogErrorKind | undefined;
   },
@@ -1682,9 +1708,7 @@ function recordRevertRefused(
           : {}),
         ...(input.uncertainReason === undefined ? {} : { uncertainReason: input.uncertainReason }),
         ...(input.waitBucketMs === undefined ? {} : { waitBucketMs: input.waitBucketMs }),
-        ...(input.missingFileCount === undefined
-          ? {}
-          : { missingFileCount: input.missingFileCount }),
+        ...input.facts,
         ...(input.error instanceof TurnIndexStartBoundError
           ? { indexCaptureCause: input.error.bound }
           : {}),

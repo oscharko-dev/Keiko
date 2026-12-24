@@ -1202,6 +1202,8 @@ interface PreparedRun {
   turnImage?: OpenCodeRevertRun["turnImage"];
   /** The Git index as the newest human turn started and settled (`beginOpenCodeTurnImages`). */
   turnIndex?: OpenCodeRevertRun["turnIndex"];
+  /** The runtime's data directory (`openCodeDataDirectory`), which holds its Undo record. */
+  dataDirectory?: string | undefined;
   /** Cuts the wait for the turn's index start when Stop arrives (`armAndPostTurn`). */
   turnStartStop?: AbortController | undefined;
   /** The first prompt's wait for the admitted MCP servers ended (`awaitFirstTurnMcp`). */
@@ -2874,6 +2876,7 @@ async function materializePrepare(
     continuation,
     mcp,
     mappedMcp: input.mappedMcp,
+    dataDirectory: openCodeDataDirectory(runRoot, input.toolIsolation),
     ...preparedFacts(input, agentModels),
   });
   recordNativeFormatterBound(
@@ -3507,6 +3510,7 @@ function persistPreparedRun(
     readonly windowsShell?: boolean | undefined;
     readonly media?: PromptMediaInputs | undefined;
     readonly refusedAgentModels?: number | undefined;
+    readonly dataDirectory?: string | undefined;
   } = {},
 ): void {
   const { continuation, mcp, mappedMcp, media, refusedAgentModels } = extras;
@@ -3529,6 +3533,7 @@ function persistPreparedRun(
   }
   if (media !== undefined) run.media = media;
   run.refusedAgentModels = refusedAgentModels;
+  run.dataDirectory = extras.dataDirectory;
   runs.set(request.runId, run);
 }
 

@@ -980,6 +980,55 @@ describe("revert state", () => {
     expect(JSON.stringify(log.events)).not.toContain(SECRET);
   });
 
+  // The runtime's diff can be empty although the turn edited; the line says how far its record got.
+  it.each([
+    ["no record", [], "absent"],
+    ["a record still being made", ["project/tree.init-12-ab"], "initialising"],
+    ["a finished record", ["project/tree.init-12-ab", "project/other"], "ready"],
+  ] as const)(
+    "says what the runtime recorded of a turn its diff does not name: %s",
+    async (_, records, undoRecord) => {
+      const root = workspace({ "lost.txt": "before\n" });
+      const data = workspace();
+      for (const name of records)
+        mkdirSync(join(data, "snapshot", ...name.split("/")), { recursive: true });
+      const { run, log } = subject({
+        root,
+        image: false,
+        files: [],
+        messages: [
+          { id: "msg_turn_user", type: "user" },
+          { id: "msg_step", type: "assistant", snapshot: { start: "tree-1" } },
+          { id: "msg_text", type: "assistant" },
+        ],
+      });
+      const key = openCodeNativeCallKey("msg_step", "call_edit");
+      noteOpenCodeEditTargets(run, key, ["lost.txt"]);
+      writeFileSync(join(root, "lost.txt"), "after\n");
+      recordOpenCodeEditSettled(run, key, undefined);
+
+      recordOpenCodeTurnImage({ ...run, dataDirectory: data }, log);
+      await vi.waitFor(() => {
+        expect(log.events).toHaveLength(1);
+      });
+
+      expect(log.events[0]).toMatchObject({
+        op: "coding-runtime.revert.refused",
+        correlationId: RUN_ID,
+        errorKind: "unavailable",
+        extra: {
+          reason: "turn-not-recorded",
+          missingFileCount: 1,
+          diffFileCount: 0,
+          snapshotStepCount: 1,
+          undoRecord,
+          dataPathLength: data.length,
+        },
+      });
+      expect(JSON.stringify(log.events)).not.toContain(data);
+    },
+  );
+
   // #3897: on Windows the window offered no Undo after an edit, and no line said why.
   it.each([
     ["a recorded file", "a.txt", "after\n", [], undefined],
