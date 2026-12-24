@@ -8984,6 +8984,8 @@ describe("CodingWorkbenchWindow approved-skills channel state (#3417)", () => {
     // Outside the scrolling transcript, so a long conversation cannot push it out of view.
     expect(notice.closest('[role="log"]')).toBeNull();
     expect(notice).toHaveTextContent("The approved skills could not be read.");
+    // In the place that gives way in a short window, not in the header whose height cannot.
+    expect(notice.parentElement).toBe(screen.getByTestId("coding-head-notices"));
     await userEvent.click(within(notice).getByRole("button", { name: "Try again" }));
     expect(retry).toHaveBeenCalledOnce();
   });

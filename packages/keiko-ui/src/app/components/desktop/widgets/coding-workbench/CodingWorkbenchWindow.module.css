@@ -476,6 +476,24 @@
   min-height: 0;
 }
 
+/* The failed reads that stand below the header. In a short window they give way and scroll here, so
+   the input, Stop and a waiting decision stay in view (design-system/coding-workbench-frame.html). */
+.cmpHeadNotices {
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.cmpHeadNotices:empty {
+  display: none;
+}
+
+/* The notice gives way before the conversation loses its readable rest. */
+.cmpHeadNotices:not(:empty) ~ .sessionStream {
+  min-height: var(--workbench-stream-floor, 3rem);
+}
+
 .sessionStream {
   display: flex;
   width: 100%;

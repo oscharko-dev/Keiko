@@ -170,6 +170,45 @@ test("the task menu stays inside a window whose header wraps @smoke", async ({ p
   await expect(page.getByRole("dialog", { name: "Coding Workbench information" })).toBeVisible();
 });
 
+// A failed read stands below the header. In a short window it gives way: it used to take the header's
+// height and pushed the input out of view (#4947).
+for (const { locale } of MODES) {
+  const german = locale === "de";
+  test(`a failed skills read leaves the input and Stop in view in a short window ${locale} @smoke`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 490 });
+    await page.addInitScript((language) => {
+      localStorage.setItem("keiko.locale", language);
+    }, locale);
+    const fixture = await installLiveCodingWorkbenchRuntime(page, { initialState: "running" });
+    await page.route(`**/api/coding-workbench/runtime/runs/${FIXTURE_RUN_ID}/skills`, (route) =>
+      route.fulfill({ status: 500, json: { error: { code: "INTERNAL" } } }),
+    );
+    const draftRead = savedDraftRead(page);
+    await fixture.open();
+    await draftRead();
+
+    const notice = fixture.workbench.getByTestId("coding-skills-unread");
+    await expect(notice).toBeAttached();
+    const draft = fixture.workbench.getByRole("textbox", {
+      name: german ? "Aufgabenanweisungen" : "Task instructions",
+    });
+    await stateDraft(draft, "Keep the whole document for the next turn.\n".repeat(30).trimEnd());
+    await expect(draft).toBeInViewport({ ratio: 1 });
+    await expect(
+      fixture.workbench.getByRole("button", {
+        name: german ? "Lauf anhalten" : "Stop run",
+        exact: true,
+      }),
+    ).toBeInViewport({ ratio: 1 });
+    // What gave way is still reachable.
+    await notice
+      .getByRole("button", { name: german ? "Erneut versuchen" : "Try again" })
+      .click({ trial: true });
+  });
+}
+
 for (const { locale } of MODES) {
   const german = locale === "de";
   test(`the short Workbench keeps the draft and Stop above the workspace edge ${locale} @smoke`, async ({

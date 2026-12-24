@@ -60,6 +60,7 @@ import { TranscriptFind, TranscriptSearch } from "./CodingWorkbenchTranscriptFin
 import { useWorkbenchStopShortcut } from "./useWorkbenchStopShortcut";
 import { useWorkbenchReviewHandoff } from "./codingWorkbenchReviewHandoff";
 import type { ActionsMenuCount } from "../shared/ActionsMenu";
+import { WorkbenchHeadNoticePlace, WorkbenchHeadNotices } from "./codingWorkbenchHeadNotices";
 import { CodingWorkbenchSchedules } from "./CodingWorkbenchSchedules";
 import { CodingWorkbenchToolCheck, useReadinessFocus } from "./CodingWorkbenchToolCheck";
 import { CodingTaskForkNotice, completedTaskTitle } from "./CodingTaskForkNotice";
@@ -3037,26 +3038,28 @@ function WorkbenchContent({ alert, workbenchLabel, ...columns }: WorkbenchConten
       >
         <h2 className="sr-only">{workbenchLabel}</h2>
         <CodingWorkbenchPairingHold unpaired={state.pairing === "unpaired"}>
-          <WorkbenchHeader
-            columns={columns}
-            onChanges={bound ? reviewChanges : undefined}
-            openPanel={frame.open}
-            schedules={{ open: frame.panel === "schedules", onClose: frame.close }}
-          />
-          {frame.panel === "shortcuts" ? <WorkbenchShortcuts onClose={frame.close} /> : null}
-          <WorkbenchFrameBody
-            frame={frame}
-            columns={columns}
-            alert={alert}
-            notices={
-              <WorkbenchNotices
-                columns={columns}
-                setupStep={setupStep}
-                onChooseRepository={() => openRepositoryPicker(shell, t)}
-              />
-            }
-            onReviewChanges={reviewChanges}
-          />
+          <WorkbenchHeadNotices>
+            <WorkbenchHeader
+              columns={columns}
+              onChanges={bound ? reviewChanges : undefined}
+              openPanel={frame.open}
+              schedules={{ open: frame.panel === "schedules", onClose: frame.close }}
+            />
+            {frame.panel === "shortcuts" ? <WorkbenchShortcuts onClose={frame.close} /> : null}
+            <WorkbenchFrameBody
+              frame={frame}
+              columns={columns}
+              alert={alert}
+              notices={
+                <WorkbenchNotices
+                  columns={columns}
+                  setupStep={setupStep}
+                  onChooseRepository={() => openRepositoryPicker(shell, t)}
+                />
+              }
+              onReviewChanges={reviewChanges}
+            />
+          </WorkbenchHeadNotices>
         </CodingWorkbenchPairingHold>
       </section>
     </WorkbenchModelSetupStepContext.Provider>
@@ -4261,6 +4264,7 @@ function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
           handoff={reviewHandoff}
         />
         <div className={styles.cmpSessionContent}>
+          <WorkbenchHeadNoticePlace />
           {runIsActive ? <WorkbenchCurrentRequest feed={activity.feed} /> : null}
           <div
             ref={streamRegionRef}

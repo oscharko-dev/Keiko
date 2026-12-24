@@ -13,6 +13,7 @@ import {
 import { Button } from "../shared/Button";
 import { Icons } from "../../Icons";
 import { InlineMessage } from "../shared/InlineMessage";
+import { AsWorkbenchHeadNotice } from "./codingWorkbenchHeadNotices";
 import { CodingWorkbenchReadPanel } from "./CodingWorkbenchReadPanel";
 import type {
   CodingWorkbenchSchedule,
@@ -113,13 +114,15 @@ function ClosedScheduleFailure({ view }: { readonly view: ScheduleView }): React
   const keepFocus = useFocusAfterNoticeRetry(shown);
   if (!shown) return null;
   return (
-    <ScheduleFailure
-      onRetryFocus={keepFocus}
-      retry={(): void => {
-        keepFocus();
-        view.retry();
-      }}
-    />
+    <AsWorkbenchHeadNotice>
+      <ScheduleFailure
+        onRetryFocus={keepFocus}
+        retry={(): void => {
+          keepFocus();
+          view.retry();
+        }}
+      />
+    </AsWorkbenchHeadNotice>
   );
 }
 

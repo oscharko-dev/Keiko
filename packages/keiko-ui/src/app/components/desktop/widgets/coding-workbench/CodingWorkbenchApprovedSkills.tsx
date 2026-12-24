@@ -19,6 +19,7 @@ import styles from "./CodingWorkbenchWindow.module.css";
 import { Icons } from "../../Icons";
 import { Button } from "../shared/Button";
 import { InlineMessage } from "../shared/InlineMessage";
+import { AsWorkbenchHeadNotice } from "./codingWorkbenchHeadNotices";
 import { useFocusAfterNoticeRetry } from "./codingWorkbenchNoticeFocus";
 import { useHeldNotice } from "./codingWorkbenchPairingHold";
 
@@ -108,26 +109,28 @@ export function ApprovedSkillsReadNotice({
   const keepFocus = useFocusAfterNoticeRetry(shown);
   if (!shown) return null;
   return (
-    <InlineMessage
-      compact
-      announce
-      tone="danger"
-      data-testid="coding-skills-unread"
-      icon={<ErrorIcon size={16} />}
-      title={t("codingWorkbench.skills.unavailable")}
-      actions={
-        <Button
-          size="sm"
-          onFocus={keepFocus}
-          onClick={() => {
-            keepFocus();
-            retry();
-          }}
-        >
-          {t("codingWorkbench.skills.retry")}
-        </Button>
-      }
-    />
+    <AsWorkbenchHeadNotice>
+      <InlineMessage
+        compact
+        announce
+        tone="danger"
+        data-testid="coding-skills-unread"
+        icon={<ErrorIcon size={16} />}
+        title={t("codingWorkbench.skills.unavailable")}
+        actions={
+          <Button
+            size="sm"
+            onFocus={keepFocus}
+            onClick={() => {
+              keepFocus();
+              retry();
+            }}
+          >
+            {t("codingWorkbench.skills.retry")}
+          </Button>
+        }
+      />
+    </AsWorkbenchHeadNotice>
   );
 }
 
