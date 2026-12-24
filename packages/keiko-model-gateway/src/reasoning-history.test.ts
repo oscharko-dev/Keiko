@@ -6,6 +6,7 @@ import {
   REASONING_HISTORY_OPEN_TURN_MS,
   REASONING_HISTORY_TTL_MS,
 } from "./reasoning-history.js";
+import { noteReasoningRejection } from "./reasoning-fold.js";
 import type { GatewayCallRequest } from "./gateway.js";
 import { gatewayCatalogAdvertisement } from "./__fixtures__/toolCatalog.js";
 import type { ModelGatewayLogEvent } from "./observability.js";
@@ -382,6 +383,16 @@ describe("a reasoning demand the rejection did not name", () => {
     const f = fixture();
     f.history.learnDemand(laterTurn, PROVIDER, unnamed);
     expect(f.history.isLearned(PROVIDER)).toBe(true);
+    f.history.unlearn(laterTurn, PROVIDER);
+    expect(f.history.isLearned(PROVIDER)).toBe(false);
+  });
+
+  it("goes together with a named one at the first unlearn", () => {
+    const f = fixture();
+    f.history.learnDemand(laterTurn, PROVIDER, unnamed);
+    const named = new Error("provider returned HTTP 400");
+    noteReasoningRejection(named, { message: "reasoning_content is required" });
+    f.history.learnDemand(laterTurn, PROVIDER, named);
     f.history.unlearn(laterTurn, PROVIDER);
     expect(f.history.isLearned(PROVIDER)).toBe(false);
   });
