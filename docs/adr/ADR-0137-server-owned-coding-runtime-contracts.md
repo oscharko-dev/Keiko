@@ -3407,7 +3407,7 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
   when the call settles, which is the file as the turn itself wrote it. An undo needs every file the
   turn changed to match its edit's image; a file no edit of the turn wrote (one a shell command
   changed) is proven only by the image recorded when the turn settled, and only when a command, a child
-  session or a Keiko check of that turn could have written it and nobody else was at work in the
+  session or a finished Keiko check of that turn could have written it and nobody else was at work in the
   folder: another turn, a check another turn asked for, or a save through Keiko. So a turn still in flight
   cannot prove such a file and its undo is refused (`workspace-changed`) without stopping it. After
   the interrupt of a turn in flight the files are proven once more. A restore

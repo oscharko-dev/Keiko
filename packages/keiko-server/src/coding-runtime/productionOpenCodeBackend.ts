@@ -2125,7 +2125,8 @@ function joinedChildSignal(
       parent.messageId !== undefined &&
       parent.invalid !== true
     ) {
-      return { ...signal, messageId: parent.messageId, tool: child.tool };
+      // Every remembered signal is Keiko's own, and stays so where it takes the parent's message.
+      return { ...signal, messageId: parent.messageId, tool: child.tool, keikoVerdict: true };
     }
   }
   return undefined;

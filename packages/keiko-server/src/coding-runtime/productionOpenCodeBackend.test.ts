@@ -38,6 +38,7 @@ import { GATEWAY_NATIVE_TOOL_ADVERTISEMENT_LIMITS } from "@oscharko-dev/keiko-co
 import type { CodingToolAuthorityPort } from "./codingToolFacadePorts.js";
 import type { CodingToolResult } from "./codingToolIpc.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { createBufferedServerLogSink } from "../../../../tests/support/buffered-server-log.js";
 import * as gatewayBackend from "./devLaneRuntimeProcessBackend.js";
 import * as nativeBackend from "./nativeRuntimeProcessBackend.js";
 import {
@@ -2339,8 +2340,8 @@ it.each(["failed", "denied", "cancelled"] as const)(
   async (state) => {
     const root = mkdtempSync(join(tmpdir(), "keiko-native-verdict-first-"));
     try {
-      const ops: string[] = [];
-      const f = retryActivityFixture(root, { write: (event) => void ops.push(event.op) });
+      const log = createBufferedServerLogSink();
+      const f = retryActivityFixture(root, log);
       f.activity.arm();
       const occurredAt = "2026-10-07T12:00:01.000Z";
       f.activity.ingest({ kind: "message", messageId: "msg_you", role: "user", occurredAt });
@@ -2369,7 +2370,9 @@ it.each(["failed", "denied", "cancelled"] as const)(
       if (feed?.availability !== "available") throw new Error("Missing tool history");
       expect(feed.turns.flatMap((turn) => turn.tools)).toMatchObject([{ state, presentation }]);
       // Keiko's own refusal is not the runtime's `permission.rejected` (ADR-0137).
-      expect(ops).not.toContain("coding-runtime.native-tool.denied");
+      expect(log.events.map(({ op }) => op)).not.toContain("coding-runtime.native-tool.denied");
+      const failed = log.events.filter(({ op }) => op === "coding-runtime.tool.failed");
+      expect(failed.map(({ extra }) => extra?.failureOrigin)).toEqual([presentation.failureOrigin]);
       await f.dispose();
     } finally {
       rmSync(root, { recursive: true, force: true });
@@ -2812,9 +2815,10 @@ it.each([true, false])(
 
 async function withChildActivity(
   test: (fixture: ReturnType<typeof retryActivityFixture>, actionId: string) => Promise<void>,
+  activityLog?: ProductionOpenCodeBackendInput["activityLog"],
 ): Promise<void> {
   const root = mkdtempSync(join(tmpdir(), "keiko-native-child-controls-"));
-  const fixture = retryActivityFixture(root);
+  const fixture = retryActivityFixture(root, activityLog);
   try {
     fixture.activity.arm("ses_child_projection", "code-mode");
     const actionId = (await capturedChildActions(1))[0];
@@ -2889,6 +2893,25 @@ it("projects genuine admitted cancellation without treating native completed pro
     await Promise.resolve();
     expect(projectedChildren(f)).toEqual([expect.objectContaining({ state: "cancelled" })]);
   });
+});
+
+it("names Keiko as the sender of a child call that a stopped run refuses", async () => {
+  const log = createBufferedServerLogSink();
+  await withChildActivity(async (f, actionId) => {
+    childParent(f);
+    f.projection.interrupt("run-1", "stop");
+    beginChild(f, actionId);
+    await Promise.resolve();
+    expect(projectedChildren(f)).toEqual([]);
+    const dropped = log.events.filter(({ extra }) => extra?.event === "dropped");
+    expect(dropped.map(({ extra }) => extra)).toEqual([
+      expect.objectContaining({
+        rejection: "tool-transition-refused",
+        refusedToState: "running",
+        refusedSignalSource: "keiko",
+      }),
+    ]);
+  }, log);
 });
 
 it("refuses foreign-session, ordinal, parent and uncovered-alias associations", async () => {
