@@ -1738,6 +1738,13 @@ interface WorkspaceLayoutTarget {
   readonly hiddenRef: CurrentRef<WorkspaceLayout>;
 }
 
+function reportKeptWindows(hidden: WorkspaceLayout): void {
+  if (hidden.wins.length === 0) return;
+  reportClientDiagnostic("Stored windows the interface does not offer were kept.", {
+    composerActivity: "workspace-hidden-windows-kept",
+  });
+}
+
 // Applies a persisted layout: its open windows go on the canvas, its parked Chats to the parked
 // list. Returns the layout in its persisted order (open, then parked), the shape every later save
 // of this state serializes, so the echo guards compare like with like. The layout may come from a
@@ -1751,6 +1758,7 @@ function applyPersistedWorkspaceSnapshot(
   const { arranger } = target;
   const { shown, hidden } = splitHiddenWindows(snapshot);
   target.hiddenRef.current = hidden;
+  reportKeptWindows(hidden);
   const fitted = fitSnapshotMaximized({ ...shown, wins: arranger.adopt(shown.wins) }, vp);
   zc.current = fitted.wins.reduce((maxZ, win) => Math.max(maxZ, win.z), 1);
   const { open, parked } = splitParkedWorkspace(fitted);

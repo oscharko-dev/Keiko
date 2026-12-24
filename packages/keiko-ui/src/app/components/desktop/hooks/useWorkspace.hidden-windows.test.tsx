@@ -12,6 +12,9 @@ import type { UseWorkspaceResult } from "./useWorkspace.types";
 
 vi.mock("../WorkspaceShader", () => ({ WorkspaceShader: (): null => null }));
 
+const reports = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/client-diagnostics", () => ({ reportClientDiagnostic: reports }));
+
 const WS_LS = "keiko.workspace.v4";
 const CONN_LS = "keiko.conns.v1";
 
@@ -108,6 +111,9 @@ describe("a restored layout with a window the interface does not offer", () => {
     seed([SHOWN, HIDDEN, win({ id: "agents-2", x: 500 })], [LINK]);
     render(<Harness />);
     expect(shownIds()).toEqual(["agents-1", "agents-2"]);
+    expect(reports).toHaveBeenCalledWith(expect.any(String), {
+      composerActivity: "workspace-hidden-windows-kept",
+    });
 
     await closeWindow("agents-2");
 
