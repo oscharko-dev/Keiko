@@ -183,11 +183,14 @@ describe("accessibility lab focus return targets", () => {
 describe("accessibility lab keyboard opener", () => {
   const step = { action: "click", opens: "surface", scope: "page", role: "button", name: "Open" };
 
-  /** A page whose opener does or does not take focus; every key press is recorded. */
-  function fakePage(takesFocus) {
+  /** A page whose opener takes the focus, refuses it or loses it again; every key press is recorded. */
+  function fakePage(takesFocus, losesFocus = false) {
     const element = {
       focus: vi.fn(() => {
-        if (takesFocus) globalThis.document.activeElement = element;
+        const { document: page } = globalThis;
+        const before = page.activeElement;
+        if (takesFocus) page.activeElement = element;
+        if (losesFocus) globalThis.queueMicrotask(() => (page.activeElement = before));
       }),
     };
     const opener = {
@@ -205,7 +208,10 @@ describe("accessibility lab keyboard opener", () => {
   }
 
   // The default button of the open dialog holds the focus.
-  beforeEach(() => vi.stubGlobal("document", { activeElement: { name: "default button" } }));
+  beforeEach(() => {
+    vi.stubGlobal("document", { activeElement: { name: "default button" } });
+    vi.stubGlobal("requestAnimationFrame", (frame) => globalThis.queueMicrotask(frame));
+  });
   afterEach(() => vi.unstubAllGlobals());
 
   it("clicks unless the step is to use the keyboard", async () => {
@@ -223,6 +229,12 @@ describe("accessibility lab keyboard opener", () => {
     await expect(performStep(elsewhere.page, step, { keyboard: true })).resolves.toBe("unfocused");
     expect(elsewhere.element.focus).toHaveBeenCalledOnce();
     expect(elsewhere.press).not.toHaveBeenCalled();
+  });
+
+  it("does not press Enter when the opener loses the focus a moment later", async () => {
+    const { page, press } = fakePage(true, true);
+    await expect(performStep(page, step, { keyboard: true })).resolves.toBe("unfocused");
+    expect(press).not.toHaveBeenCalled();
   });
 
   it("lists an opener that takes no focus for review instead of pressing a key", async () => {

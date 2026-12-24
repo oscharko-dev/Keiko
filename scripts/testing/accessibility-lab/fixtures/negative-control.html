@@ -212,6 +212,7 @@
       <p><button type="button" class="planted-cut-opener">Open cut panel</button></p>
       <p><button type="button" class="planted-rows-opener">Open rows panel</button></p>
       <p><button type="button" class="planted-guarded-opener">Open guarded panel</button></p>
+      <p><button type="button" class="planted-trapped-opener">Open trapped panel</button></p>
       <div>
         <button type="button" class="tiny planted-target-a" aria-label="Tiny one"></button
         ><button type="button" class="tiny planted-target-b" aria-label="Tiny two"></button>
@@ -263,21 +264,30 @@
           `<div class="rows">${'<button type="button" class="planted-row-action">Row action</button>'.repeat(5)}</div>`,
         );
       });
-      // Its opener cannot take focus while its default button holds it: Enter would press that.
-      document.querySelector(".planted-guarded-opener").addEventListener("click", () => {
+      // A panel whose default button holds the focus: Enter meant for its opener would press that.
+      function openGuarded(label, tabindex) {
         const panel = openPanel(
-          "Guarded panel",
-          '<span role="button" class="planted-unfocusable">Open detail</span> <button type="button">Default action</button>',
+          label,
+          `<span role="button" class="planted-detail" ${tabindex}>Open detail</span> <button type="button">Default action</button>`,
         );
         const button = panel.querySelector("button");
         button.addEventListener("click", () => {
           openPanel("Default pressed", "<p>Default action pressed</p>").className = "wrong";
         });
-        panel.querySelector(".planted-unfocusable").addEventListener("click", () => {
+        const opener = panel.querySelector(".planted-detail");
+        opener.addEventListener("focus", () => setTimeout(() => button.focus()));
+        opener.addEventListener("click", () => {
           openPanel("Detail", '<p>Detail</p><button type="button">Close</button>').className =
             "modal";
         });
         button.focus();
+      }
+      // One opener cannot take the focus, the other one loses it to the default button at once.
+      document.querySelector(".planted-guarded-opener").addEventListener("click", () => {
+        openGuarded("Guarded panel", "");
+      });
+      document.querySelector(".planted-trapped-opener").addEventListener("click", () => {
+        openGuarded("Trapped panel", 'tabindex="0"');
       });
       // A non-modal panel that does not take focus: the first Tab leaves it, so only a walk that
       // starts at its first control sees that this control shows no focus.

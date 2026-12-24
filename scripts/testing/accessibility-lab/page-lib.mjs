@@ -498,7 +498,7 @@ function targetSize(root) {
 
 /** A modal dialog or an open popover: the browser draws it above the page, no ancestor clips it. */
 function inTopLayer(element) {
-  if (element.tagName === "DIALOG") return element.matches(":modal");
+  if (element.tagName === "DIALOG" && element.matches(":modal")) return true;
   return element.hasAttribute("popover") && element.matches(":popover-open");
 }
 
@@ -529,7 +529,7 @@ function leavesBox(element, style) {
 }
 
 function clipsContent(node, style) {
-  if (node === document.body && pageTakesBody()) return false;
+  if (style.display === "contents" || (node === document.body && pageTakesBody())) return false;
   return style.overflowX !== "visible" || style.overflowY !== "visible";
 }
 
@@ -648,6 +648,16 @@ export function centreShift(start, end, from, to) {
   return (start + end - from - to) / 2;
 }
 
+/** How far to scroll so that a box beginning at `start` lies at the start of a port, from `from` on. */
+export function startShift(start, _end, from) {
+  return start - from;
+}
+
+/** How far to scroll so that a box ending at `end` lies at the end of a port, up to `to`. */
+export function endShift(_start, end, _from, to) {
+  return end - to;
+}
+
 function pageScroller() {
   return document.scrollingElement ?? document.documentElement;
 }
@@ -713,11 +723,11 @@ function shows(element) {
 }
 
 /**
- * Whether a person can bring the element into view: at the edge it comes from, or in the middle of its
- * boxes, where no bar that sticks to an edge covers it.
+ * Whether a person can bring the element into view: where it comes in, in the middle of its boxes, or at
+ * their start or end, so a bar that sticks to one edge does not hide it.
  */
 function reachable(element) {
-  return [nearestShift, centreShift].some((shift) => {
+  return [nearestShift, centreShift, startShift, endShift].some((shift) => {
     scrollIntoReach(element, shift);
     return shows(element);
   });
@@ -746,42 +756,74 @@ function pastSides(rect, port) {
 
 function textPastSides(node, port) {
   if (node.textContent.trim() === "") return false;
-  if (getComputedStyle(node.parentElement).visibility !== "visible") return false;
   const range = document.createRange();
   range.selectNodeContents(node);
   return [...range.getClientRects()].some((rect) => pastSides(rect, port));
 }
 
-/** Whether an element of a scroll box shows nothing in it, whatever it contains. */
-function drawsNothingIn(box, element, style) {
+function ownTextPastSides(element, port) {
+  return [...element.childNodes].some(
+    (node) => node.nodeType === Node.TEXT_NODE && textPastSides(node, port),
+  );
+}
+
+/** Whether an element shows nothing, whatever it contains. */
+function drawsNothing(element) {
+  const style = getComputedStyle(element);
   if (style.display === "none" || Number(style.opacity) === 0 || clippedAway(style)) return true;
-  // A popup placed against something outside the box does not scroll with it.
-  const positioned = style.position === "absolute" || style.position === "fixed";
-  return positioned && !clipAncestors(element).includes(box);
+  if (style.display === "contents" || typeof element.checkVisibility !== "function") return false;
+  // Content the browser skips, as in a closed details element.
+  return !element.checkVisibility();
 }
 
 /**
- * Whether drawn text or a drawn element of a scroll box reaches past its sides. Content of an inner
- * box that clips or scrolls on its own does not count for the outer one, nor does the visually-hidden
- * pattern; a box that scrolls only for something undrawn (a hidden tooltip) shows nothing past its
- * sides. A wrapper without a size, a box or visibility of its own can still hold drawn content.
+ * Whether an element of a scroll box is drawn in it and cut off sideways by nothing but that box: an
+ * inner box that clips or scrolls keeps its content to itself, and a popup placed against something
+ * outside the box does not scroll with it.
  */
-function showsPastSides(box, port, parent = box) {
-  return [...parent.childNodes].some((child) => {
-    if (child.nodeType === Node.TEXT_NODE) return textPastSides(child, port);
-    if (!(child instanceof Element)) return false;
-    const style = getComputedStyle(child);
-    if (drawsNothingIn(box, child, style)) return false;
-    if (style.visibility === "visible" && pastSides(child.getBoundingClientRect(), port))
-      return true;
-    return style.overflowX === "visible" && showsPastSides(box, port, child);
-  });
+function drawnIn(box, element) {
+  const clip = clipAncestors(element).find(
+    (node) => getComputedStyle(node).overflowX !== "visible",
+  );
+  if (clip !== box) return false;
+  for (let node = element; node !== box; node = node.parentElement) {
+    if (drawsNothing(node)) return false;
+  }
+  return true;
+}
+
+/** Whether an element, or its own text, reaches past the sides of a scroll port. */
+function reachesPast(element, port) {
+  const style = getComputedStyle(element);
+  if (style.visibility !== "visible") return false;
+  if (pastSides(element.getBoundingClientRect(), port)) return true;
+  return style.overflowX === "visible" && ownTextPastSides(element, port);
+}
+
+/**
+ * Whether drawn text or a drawn element of a scroll box reaches past its sides. The visually-hidden
+ * pattern does not count; a box that scrolls only for something undrawn (a hidden tooltip) shows nothing
+ * past its sides. A wrapper without a size, a box or visibility of its own can still hold drawn content.
+ */
+function showsPastSides(box, port) {
+  if (ownTextPastSides(box, port)) return true;
+  return [...box.querySelectorAll("*")].some(
+    (element) => reachesPast(element, port) && drawnIn(box, element),
+  );
 }
 
 /** Whether a scroll box shows its content past its sides; a text field's own text is no child node. */
 function showsContent(box) {
   if (box.tagName === "TEXTAREA") return true;
   return showsPastSides(box, { ...scrollPort(box), ...sidewaysRoom(box) });
+}
+
+/** Inside a region folded to nothing (a collapsed section), which shows none of it. */
+function foldedAway(element) {
+  return clipAncestors(element).some((node) => {
+    const { width, height } = node.getBoundingClientRect();
+    return width < 1 || height < 1;
+  });
 }
 
 /** Every visible box of the surface, the surface itself included, that scrolls horizontally. */
@@ -791,7 +833,8 @@ function scrollersX(root) {
       (element) =>
         element.scrollWidth > element.clientWidth + 1 &&
         scrollsByHand(element, "overflowX") &&
-        isVisible(element),
+        isVisible(element) &&
+        !foldedAway(element),
     )
     .map((element) => ({
       ...describe(element),
@@ -864,7 +907,7 @@ function layoutFacts(root) {
   const hidden = [];
   const lost = [];
   // Before the controls are scrolled into view: the report frames each box where it is drawn.
-  const scrolling = scrollFacts(root);
+  const drawn = { root: describe(root), ...scrollFacts(root) };
   for (const element of root.querySelectorAll(TARGET_SELECTOR)) {
     if (!isControl(element) && !isVisible(element)) continue;
     if (!isVisible(element)) {
@@ -878,9 +921,8 @@ function layoutFacts(root) {
     laidOut,
     hidden,
     lost,
-    ...scrolling,
+    ...drawn,
     scale: drawnScale(root),
-    root: describe(root),
   };
 }
 
@@ -1072,6 +1114,8 @@ const HELPERS = [
   isControl,
   nearestShift,
   centreShift,
+  startShift,
+  endShift,
   pageScroller,
   scrollsByHand,
   scrollPort,
@@ -1081,9 +1125,13 @@ const HELPERS = [
   sidewaysRoom,
   pastSides,
   textPastSides,
-  drawsNothingIn,
+  ownTextPastSides,
+  drawsNothing,
+  drawnIn,
+  reachesPast,
   showsPastSides,
   showsContent,
+  foldedAway,
   scrollersX,
   scrollFacts,
   drawnScale,

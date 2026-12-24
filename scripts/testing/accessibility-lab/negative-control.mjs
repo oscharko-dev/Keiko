@@ -74,7 +74,13 @@ export const PLANTED = Object.freeze([
     criterion: "2.1.1",
     match: hasClass("planted-drop"),
   },
-  { id: "keyboard-trap", measurement: "keyboard-trap", criterion: "2.1.2", match: () => true },
+  {
+    id: "keyboard-trap",
+    measurement: "keyboard-trap",
+    criterion: "2.1.2",
+    surface: "control-planted",
+    match: () => true,
+  },
   {
     id: "positive-tabindex",
     measurement: "focus-order",
@@ -117,6 +123,13 @@ export const PLANTED = Object.freeze([
     criterion: "2.4.3",
     outcome: "review",
     match: hasAnchor("control-planted>guarded>detail#unfocused"),
+  },
+  {
+    id: "opener-loses-focus",
+    measurement: "focus-return",
+    criterion: "2.4.3",
+    outcome: "review",
+    match: hasAnchor("control-planted>trapped>detail#unfocused"),
   },
   ...lostWhenZoomed("clipped", "control-planted"),
   ...lostWhenZoomed("hidden-overflow", "control-planted>cut-panel"),
@@ -216,6 +229,7 @@ const PLANTED_PANELS = Object.freeze([
   ["cut-panel", "Open cut panel"],
   ["rows-panel", "Open rows panel"],
   ["guarded>detail", "Open guarded panel", "Open detail"],
+  ["trapped>detail", "Open trapped panel", "Open detail"],
 ]);
 
 /** The two control pages as surfaces: the page itself and its panels and dialog. */

@@ -46,9 +46,9 @@ exits 0 or 1 like a full one, but its report says "Partial run": it measures a s
 
 ## What it does
 
-1. **Negative control first.** Two local pages, `fixtures/negative-control.html` with 26 planted
+1. **Negative control first.** Two local pages, `fixtures/negative-control.html` with 27 planted
    defects and its clean twin `fixtures/clean.html`, go through the very same measurements. Each
-   planted defect must be found (two of them as the review item they are), the clean page must have
+   planted defect must be found (three of them as the review item they are), the clean page must have
    none. Otherwise the Keiko measurement is skipped and the run exits 2.
 2. **Fixture data.** A Git repository with one committed and then changed file is registered as a
    project; the mock chat model is activated through the same check Settings > Models sends
@@ -143,7 +143,7 @@ the findings:
   with the magnification its text really gets;
 - controls shown at 100 % and hidden at a zoom level, horizontal scrolling around an editor or a
   table, and a box that scrolls horizontally although the bench finds no text or element that reaches
-  past its sides (a hidden tooltip or generated content widens it);
+  past its sides (a hidden tooltip or generated content may widen it);
 - a surface reached in one language only, endless animations, a Tab walk longer than 150 stops,
   Escape that does not close a dialog.
 
@@ -166,7 +166,7 @@ the finding keys of two runs and exits 2 when they differ or when the earlier ru
 - A control lost at 200 or 400 % counts only when it was reachable at 100 %: a skip link parked off
   screen is no zoom defect. Look-alike controls (the same action in every row) are paired one by one
   with those at 100 %, by name where they have different ones. A control that exists only at a zoom
-  level is not checked for loss.
+  level, or that a script gives another class there, is not checked for loss.
 - The Tab walk puts every scroll position back: focus also scrolls boxes a person cannot scroll.
 - The bench measures chromium only.
 - Entries of a list, such as the command palette's commands, are choices, not openers: discovery

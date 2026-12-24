@@ -183,9 +183,9 @@ export const MEASUREMENTS = Object.freeze({
     title: "Reflow at 400 %",
     criterion: "1.4.10",
     method:
-      "At 400 % (320 by 256 CSS pixels): horizontal scrolling of the page or of any box in the surface, and controls that a person cannot scroll into view or that are covered.",
+      "At 400 % (320 by 256 CSS pixels): horizontal scrolling of the page or of a visible box in the surface, where a person can scroll it, and controls that a person cannot scroll into view or that are covered.",
     limits:
-      "Whether content needs a two-dimensional layout (editor, table, grid, canvas: listed for review); whether a hidden control has an equivalent.",
+      "Whether content needs a two-dimensional layout (editor, table, grid, canvas: listed for review); what widens a box that shows nothing past its sides (listed for review); whether a hidden control has an equivalent.",
   },
   "target-size": {
     title: "Target smaller than 24 by 24",

@@ -2,7 +2,7 @@
 // fresh, paired browser context (workspace windows live in browser storage, so nothing leaks from
 // one surface to the next), seeds language and theme through the app's own storage keys and replays
 // the stored path step by step. The element the last step brought up is marked as the surface root.
-/* global document, window, URL */
+/* global document, window, URL, requestAnimationFrame */
 import { pairBrowserPage } from "../../../tests/e2e/support/browser-pairing.ts";
 import { installPageLibrary } from "./page-lib.mjs";
 
@@ -182,13 +182,15 @@ async function pressShortcut(page) {
 
 /**
  * Focuses the opener and presses Enter. The key goes to whatever holds the focus, which in a dialog
- * can be its default button, so it is pressed only when the opener took the focus; answers whether.
+ * can be its default button, so it is pressed only when the opener took the focus and kept it for two
+ * frames (a focus trap may take it back a moment later); answers whether.
  */
 async function pressEnterOn(page, locator) {
   // One look-up for both: an opener that changes its name on focus is not found a second time.
   const focused = await locator.evaluate(
-    (element) => {
+    async (element) => {
       element.focus();
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
       return element === document.activeElement;
     },
     undefined,

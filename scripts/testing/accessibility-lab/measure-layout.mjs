@@ -57,6 +57,8 @@ export function inventoryOf(facts) {
 /** How a control finds itself again in the inventory among its look-alikes, the surest way first. */
 const SAME_CONTROL = Object.freeze([
   (was, now) => was.label === now.element.label && was.state === now.state,
+  // Of several with its name, the one 100 % reached: a loss is not explained away.
+  (was, now) => was.label === now.element.label && was.state === "reached",
   (was, now) => was.label === now.element.label,
   // A name can change in between ("2 min ago").
   (was, now) => was.state === now.state,
@@ -66,7 +68,8 @@ const SAME_CONTROL = Object.freeze([
 /**
  * The controls that 100 % reached and a zoom level does not. Look-alike controls (row actions) share a
  * signature, so each control is paired with one of the inventory: one that was out of reach at 100 %
- * stands for itself and for no other. A control without a counterpart exists only at the zoom level.
+ * stands for itself and for no other. A control without a counterpart is not checked: it exists only at
+ * the zoom level, or a script gave it another class there.
  */
 function newlyMissed(facts, inventory) {
   const open = [...inventory];

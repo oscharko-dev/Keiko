@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
-// Accessibility lab (#4958): the in-page helpers that need no layout (signatures, roles, names, the
-// 2.5.8 spacing geometry, motion properties), the assembled page script, and the pure verdicts of
-// the layout, motion and negative-control measurements. jsdom has no layout, so everything that
-// reads real geometry is proven by the negative control in a real browser instead.
+// Accessibility lab (#4958): the in-page helpers (signatures, roles, names, the 2.5.8 spacing geometry,
+// motion properties), the layout facts on test pages that give their own geometry, the assembled page
+// script, and the pure verdicts of the layout, motion and negative-control measurements. jsdom has no
+// layout: that the same rules hold for what a browser draws is the negative control's part.
 /* global document, window, Element, Range, getComputedStyle */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { inventoryOf, layoutObservations } from "../testing/accessibility-lab/measure-layout.mjs";
@@ -19,6 +19,7 @@ import {
   centreShift,
   colourAlpha,
   circleHitsRect,
+  endShift,
   implicitRole,
   isUndersized,
   motionProperties,
@@ -27,6 +28,7 @@ import {
   role,
   spacingVerdict,
   stableClasses,
+  startShift,
 } from "../testing/accessibility-lab/page-lib.mjs";
 
 function html(markup) {
@@ -282,14 +284,16 @@ describe("accessibility lab scrolling by hand", () => {
     expect(nearestShift(-50, 150, 0, 100)).toBe(0);
   });
 
-  it("moves a box to the middle of its scroll port", () => {
+  it("moves a box to the middle, the start and the end of its scroll port", () => {
+    expect(startShift(150, 170, 10)).toBe(140);
+    expect(endShift(150, 170, 10, 100)).toBe(70);
     expect(centreShift(40, 60, 0, 100)).toBe(0);
     expect(centreShift(150, 170, 0, 100)).toBe(110);
     expect(centreShift(-30, -10, 0, 100)).toBe(-70);
   });
 });
 
-/** Three numbers or more from a `data-*` attribute of a test element. */
+/** The numbers from a `data-*` attribute of a test element. */
 const numbers = (element, name) => element.getAttribute(name)?.split(",").map(Number);
 
 function ancestors(element) {
@@ -298,68 +302,83 @@ function ancestors(element) {
 }
 
 /**
- * jsdom has no layout, so the test pages give it: `data-rect` (left, top, width, height),
- * `data-client` and `data-scroll` (inner and content width). Scrolling moves the scroll position within
- * that range and is recorded; every point of the page shows the element named by `data-top`.
+ * jsdom has no layout, so the test pages give it: `data-rect` (left, top, width, height), `data-client`
+ * and `data-scroll` (inner and content width and height), `data-border`, `data-skipped` (as in closed
+ * details) and `data-above` ("modal" or "popover": open above the page). Scrolling at once moves the
+ * scroll position within its range; every point of the page shows the `data-cover` elements and below
+ * them the `data-top` ones. Smooth scrolling has not moved anything when the next line runs.
  */
 function installLayout() {
   const proto = Element.prototype;
-  const kept = ["getBoundingClientRect", "matches", "clientWidth", "scrollWidth"].map((name) => [
+  const given = (name, at) => ({
+    configurable: true,
+    get() {
+      return numbers(this, name)?.[at] ?? 0;
+    },
+  });
+  const sizes = {
+    clientWidth: given("data-client", 0),
+    clientHeight: given("data-client", 1),
+    scrollWidth: given("data-scroll", 0),
+    scrollHeight: given("data-scroll", 1),
+    clientLeft: given("data-border", 0),
+    clientTop: given("data-border", 0),
+  };
+  const kept = ["getBoundingClientRect", "matches", ...Object.keys(sizes)].map((name) => [
     name,
     Object.getOwnPropertyDescriptor(proto, name),
   ]);
   const moves = [];
-  const size = (name) => ({
-    configurable: true,
-    get() {
-      return numbers(this, name)?.[0] ?? 0;
-    },
-  });
+  const returns = [];
   const native = proto.matches;
-  Object.defineProperties(proto, {
-    clientWidth: size("data-client"),
-    scrollWidth: size("data-scroll"),
-    matches: {
-      configurable: true,
-      value(selector) {
-        const layer = [":modal", ":popover-open"].includes(selector);
-        return layer ? this.hasAttribute("data-above") : native.call(this, selector);
-      },
-    },
-  });
-  const move = (box, left) => {
-    const room = Math.max(0, box.scrollWidth - box.clientWidth);
-    box.scrollLeft = Math.min(Math.max(0, left), room);
+  Object.defineProperties(proto, sizes);
+  proto.matches = function matches(selector) {
+    const layer = { ":modal": "modal", ":popover-open": "popover" }[selector];
+    return layer === undefined
+      ? native.call(this, selector)
+      : this.getAttribute("data-above") === layer;
+  };
+  const within = (value, content, inner) =>
+    Math.min(Math.max(0, value), Math.max(0, content - inner));
+  const move = (box, left, top, behavior) => {
+    if (behavior !== "instant") return;
+    box.scrollLeft = within(left, box.scrollWidth, box.clientWidth);
+    box.scrollTop = within(top, box.scrollHeight, box.clientHeight);
   };
   proto.getBoundingClientRect = function place() {
     const [left, top, width, height] = numbers(this, "data-rect") ?? [0, 0, 20, 20];
     return { ...rect(left, top, width, height), x: left, y: top };
   };
-  proto.scrollBy = function scrollBy(options) {
-    moves.push({ box: this.className || this.tagName, ...options });
-    move(this, this.scrollLeft + options.left);
+  proto.scrollBy = function scrollBy({ left = 0, top = 0, behavior }) {
+    moves.push({ box: this.className || this.tagName, left, top, behavior });
+    move(this, this.scrollLeft + left, this.scrollTop + top, behavior);
   };
-  proto.scrollTo = function scrollTo(options) {
-    move(this, options.left);
+  proto.scrollTo = function scrollTo({ left = this.scrollLeft, top = this.scrollTop, behavior }) {
+    returns.push({ box: this.className || this.tagName, left, top });
+    move(this, left, top, behavior);
   };
   proto.checkVisibility = function checkVisibility(options = {}) {
-    if (getComputedStyle(this).display === "contents") return false;
-    for (const node of [this, ...ancestors(this)]) {
+    const own = getComputedStyle(this);
+    if (own.display === "contents") return false;
+    if (options.visibilityProperty && own.visibility !== "visible") return false;
+    return [this, ...ancestors(this)].every((node) => {
       const style = getComputedStyle(node);
-      if (style.display === "none") return false;
-      if (options.opacityProperty && style.opacity === "0") return false;
-      if (options.visibilityProperty && style.visibility === "hidden") return false;
-    }
-    return true;
+      if (style.display === "none" || node.hasAttribute("data-skipped")) return false;
+      return !(options.opacityProperty && style.opacity === "0");
+    });
   };
   Range.prototype.getClientRects = function getClientRects() {
     const [left, width] = numbers(this.startContainer.parentElement, "data-text") ?? [0, 900];
     return [rect(left, 0, width, 20)];
   };
-  document.elementsFromPoint = () => [...document.querySelectorAll("[data-top]")];
+  document.elementsFromPoint = () => [
+    ...document.querySelectorAll("[data-cover]"),
+    ...document.querySelectorAll("[data-top]"),
+  ];
   vi.spyOn(window, "scrollTo").mockImplementation(() => undefined);
   return {
     moves,
+    returns,
     remove() {
       for (const [name, descriptor] of kept) Object.defineProperty(proto, name, descriptor);
       delete proto.scrollBy;
@@ -368,10 +387,11 @@ function installLayout() {
       delete Range.prototype.getClientRects;
       delete document.elementsFromPoint;
       vi.restoreAllMocks();
-      document.documentElement.removeAttribute("style");
-      document.documentElement.removeAttribute("data-client");
-      document.documentElement.removeAttribute("data-scroll");
-      document.body.removeAttribute("style");
+      for (const element of [document.documentElement, document.body]) {
+        for (const name of ["style", "data-rect", "data-client", "data-scroll"]) {
+          element.removeAttribute(name);
+        }
+      }
     },
   };
 }
@@ -406,6 +426,7 @@ describe("accessibility lab layout facts", () => {
       <div class="table-box" style="overflow: scroll" ${wide}><table></table></div>
       <div role="grid"><div class="grid-box" style="overflow-x: auto" ${wide}></div></div>
       <div class="cut-box" style="overflow: hidden" ${wide}></div>
+      <div style="overflow: hidden" data-rect="0,0,300,0"><div class="folded-box" style="overflow: auto" ${wide}>A long row</div></div>
       <div class="closed-box" style="overflow: auto; opacity: 0" ${wide}>A long row</div>
       <div class="fitting-box" style="overflow: auto" data-client="300" data-scroll="301"></div>
       <div class="wider-box" style="overflow: auto" data-client="300" data-scroll="302"></div>`;
@@ -420,17 +441,31 @@ describe("accessibility lab layout facts", () => {
     expect(own.map((box) => box.classes)).toEqual([["window"]]);
   });
 
+  /** Whether a 300 pixel wide box with this content and this scroll position shows more past its sides. */
+  function showsMore(content, { style = "", at = 0 } = {}) {
+    document.body.innerHTML = `<section id="root"><div class="box" style="overflow: auto; ${style}"
+      data-rect="0,0,300,50" data-client="300" data-scroll="900">${content}</div></section>`;
+    document.querySelector(".box").scrollLeft = at;
+    const { scrollersX } = window.__a11yLab.layout(document.getElementById("root"));
+    expect(scrollersX).toHaveLength(1);
+    return scrollersX[0].showsContent;
+  }
+
   it.each([
     ["text", "A long row", true],
     ["blank text", "  ", false],
     ["text that ends at the edge", '<p data-text="0,301">Row</p>', false],
     ["an element", '<p data-rect="0,0,900,20"></p>', true],
+    ["an element of one pixel", '<p data-rect="800,0,1,1"></p>', false],
     ["an element beside its start", '<p data-rect="-90,0,120,20"></p>', false],
     ["a transparent tooltip", '<p style="opacity: 0">A long row</p>', false],
     ["a hidden tooltip", '<p style="visibility: hidden">A long row</p>', false],
     ["a tooltip that is not laid out", '<p style="display: none">A long row</p>', false],
     ["text for screen readers", '<p style="clip-path: inset(50%)">A long row</p>', false],
+    ["content the browser skips", "<p data-skipped><b>A long row</b></p>", false],
     ["an inner box that cuts it", '<p style="overflow: hidden">A long row</p>', false],
+    ["content of an inner box", '<p style="overflow: hidden"><b>A long row</b></p>', false],
+    ["text of a wrapper without a box", '<p style="display: contents">A long row</p>', true],
     ["a wrapper without a box", '<p style="display: contents"><b>A long row</b></p>', true],
     ["a wrapper without a size", '<p data-rect="0,0,0,0"><b>A long row</b></p>', true],
     [
@@ -438,33 +473,51 @@ describe("accessibility lab layout facts", () => {
       '<p style="visibility: hidden"><b style="visibility: visible">A long row</b></p>',
       true,
     ],
-    [
-      "a badge placed outside",
-      '<b style="position: absolute" data-rect="310,0,90,9">New</b>',
-      false,
-    ],
-  ])("scrolling horizontally for %s shows content past its sides: %s", (_name, content, shown) => {
-    const box = `<div class="box" style="overflow: auto" data-rect="0,0,300,50" data-client="300" data-scroll="900">${content}</div>`;
-    expect(scrollers(box)).toEqual([["box", false, shown]]);
+    ["a badge placed outside", '<b style="position: absolute">A long badge</b>', false],
+  ])(
+    "a box that scrolls horizontally for %s shows it past its sides: %s",
+    (_name, content, shown) => {
+      expect(showsMore(content)).toBe(shown);
+    },
+  );
+
+  it("follows a placed element to the box it scrolls with", () => {
+    const placed = (position) => `<b style="position: ${position}">A long badge</b>`;
+    const style = "position: relative";
+    expect(showsMore(placed("absolute"), { style })).toBe(true);
+    expect(showsMore(placed("fixed"), { style })).toBe(false);
+    // It leaves the inner box that cuts, not the outer one.
+    const inner = `<p style="overflow: hidden">${placed("absolute")}</p>`;
+    expect(showsMore(inner, { style })).toBe(true);
   });
 
-  it("counts the text of a scrolling text field, and content before a box scrolled to its end", () => {
+  it("counts what lies on a side the box can still scroll to", () => {
+    const row = (left, width) => `<p data-text="${left},${width}">Row</p>`;
+    // Scrolled to its end: content before its start counts, what sticks out behind the end does not.
+    expect(showsMore(row(-600, 900), { at: 600 })).toBe(true);
+    expect(showsMore(row(-1, 301), { at: 600 })).toBe(false);
+    expect(showsMore(row(0, 900), { at: 600 })).toBe(false);
+    // Trying both sides puts the box back to where it was.
+    expect(layout.returns.map(({ left }) => left)).toEqual(Array(layout.returns.length).fill(600));
+    expect(document.querySelector(".box").scrollLeft).toBe(600);
+  });
+
+  it("counts the text of a scrolling text field, which is no child node", () => {
     const field =
       '<textarea class="field" style="overflow: auto" data-client="9" data-scroll="99">';
     expect(scrollers(`${field}</textarea>`)).toEqual([["field", false, true]]);
-    document.body.innerHTML = `<section id="root"><div class="end" style="overflow: auto"
-      data-rect="0,0,300,50" data-client="300" data-scroll="900"><p data-text="-600,900">Row</p></div></section>`;
-    document.querySelector(".end").scrollLeft = 600;
-    const facts = window.__a11yLab.layout(document.getElementById("root"));
-    expect(facts.scrollersX.map((box) => box.showsContent)).toEqual([true]);
-    expect(document.querySelector(".end").scrollLeft).toBe(600);
   });
 
   it("calls the page scrolling only where a person can scroll it", () => {
     document.documentElement.setAttribute("data-client", "320");
     document.documentElement.setAttribute("data-scroll", "900");
     expect(factsOf("").pageScrollsX).toBe(true);
-    document.body.style.overflow = "hidden";
+    document.body.style.overflow = "auto hidden";
+    expect(factsOf("").pageScrollsX).toBe(true);
+    document.body.style.overflow = "hidden auto";
+    expect(factsOf("").pageScrollsX).toBe(false);
+    document.body.style.overflow = "";
+    document.documentElement.setAttribute("data-scroll", "321");
     expect(factsOf("").pageScrollsX).toBe(false);
   });
 
@@ -485,7 +538,7 @@ describe("accessibility lab layout facts", () => {
     document.documentElement.style.overflow = html;
     document.body.style.overflow = body;
     // The control lies right of and below every box and the page, so each one a person can scroll moves:
-    // first to the nearest edge, then to the middle, because the control never comes into view here.
+    // to the nearest edge, the middle, the start and the end, because the control never comes into view.
     // The port of a box starts at its rectangle and has no height, as jsdom reports none.
     const control = '<button data-rect="500,2000,1,1">Far</button>';
     document.body.innerHTML = `<div class="box" style="${own}" data-rect="100,100,0,0">${control}</div>`;
@@ -493,14 +546,26 @@ describe("accessibility lab layout facts", () => {
     layout.moves.length = 0;
     window.__a11yLab.layout(document.body);
     const reach = layout.moves.map(({ box, left, top }) => [box, left, top]);
-    const middle = (shift) => (shift === 0 ? 0 : shift + 0.5);
-    const centred = expected.map(([box, left, top]) => [box, middle(left), middle(top)]);
-    expect(reach).toEqual([...expected, ...centred]);
+    const later = (by) =>
+      expected.map(([box, ...shifts]) => [
+        box,
+        ...shifts.map((shift) => (shift === 0 ? 0 : shift + by)),
+      ]);
+    expect(reach).toEqual([...expected, ...later(0.5), ...expected, ...later(1)]);
     expect(layout.moves.every((move) => move.behavior === "instant")).toBe(true);
+  });
+
+  it("measures the way from inside the border of a box", () => {
+    document.documentElement.style.overflow = "hidden";
+    factsOf(`<div class="box" style="overflow: auto" data-rect="100,100,0,0" data-border="5">
+      <button data-rect="500,2000,1,1">Far</button></div>`);
+    expect(layout.moves[0]).toMatchObject({ box: "box", left: 395, top: 1895 });
   });
 
   const CLIP = 'data-rect="0,0,100,100"';
   const FAR = 'data-rect="500,10,20,20" data-top';
+  // jsdom's own style sheet places dialogs and popovers and hides a popover it does not know as open.
+  const PLAIN = "display: block; position: static; overflow: visible";
   const inBox = (box, control) =>
     `<div style="overflow: hidden; ${box}" ${CLIP}><button style="${control}" ${FAR}>Far</button></div>`;
   it.each([
@@ -522,7 +587,10 @@ describe("accessibility lab layout facts", () => {
       "backdrop-filter: blur(0)",
       "contain: paint",
       "contain: strict",
+      "contain: layout",
+      "contain: content",
       "will-change: transform",
+      "will-change: filter",
     ].map((effect) => [
       `a fixed control in a box with ${effect}`,
       inBox(effect, "position: fixed"),
@@ -540,23 +608,38 @@ describe("accessibility lab layout facts", () => {
     ],
     [
       "a control in an open popover",
-      `<div style="overflow: hidden" ${CLIP}><p popover data-above><button ${FAR}>Far</button></p></div>`,
+      `<div style="overflow: hidden" ${CLIP}><p popover data-above="popover" style="${PLAIN}"><button ${FAR}>Far</button></p></div>`,
+      0,
+    ],
+    [
+      "a control in a popover opened from a dialog element",
+      `<div style="overflow: hidden" ${CLIP}><dialog popover data-above="popover" style="${PLAIN}"><button ${FAR}>Far</button></dialog></div>`,
+      0,
+    ],
+    [
+      "a control that is itself an open popover",
+      `<div style="overflow: hidden" ${CLIP}><button popover data-above="popover" style="${PLAIN}" ${FAR}>Far</button></div>`,
       0,
     ],
     [
       "a control in a closed popover",
-      `<div style="overflow: hidden" ${CLIP}><p popover style="display: block; position: static"><button ${FAR}>Far</button></p></div>`,
+      `<div style="overflow: hidden" ${CLIP}><p popover style="${PLAIN}"><button ${FAR}>Far</button></p></div>`,
       1,
     ],
     [
       "a fixed control in a modal dialog in a transformed box",
-      `<div style="overflow: hidden; transform: scale(1)" ${CLIP}><dialog open data-above><button style="position: fixed" ${FAR}>Far</button></dialog></div>`,
+      `<div style="overflow: hidden; transform: scale(1)" ${CLIP}><dialog open data-above="modal" style="${PLAIN}"><button style="position: fixed" ${FAR}>Far</button></dialog></div>`,
       0,
     ],
     [
       "a control in a dialog that is not modal",
-      `<div style="overflow: hidden" ${CLIP}><dialog open style="position: static"><button ${FAR}>Far</button></dialog></div>`,
+      `<div style="overflow: hidden" ${CLIP}><dialog open style="${PLAIN}"><button ${FAR}>Far</button></dialog></div>`,
       1,
+    ],
+    [
+      "a control in a wrapper without a box",
+      `<div style="display: contents; overflow: hidden" data-rect="0,0,0,0"><button ${FAR}>Far</button></div>`,
+      0,
     ],
     [
       "a control below a box that cuts sideways only",
@@ -564,12 +647,41 @@ describe("accessibility lab layout facts", () => {
       0,
     ],
     [
+      "a control beside a box that cuts up and down only",
+      '<div style="overflow-y: clip" data-rect="0,0,5,900"><button data-rect="40,50,20,20" data-top>Beside</button></div>',
+      0,
+    ],
+    [
+      "a control left of its box",
+      '<div style="overflow: hidden" data-rect="200,200,99,99"><button data-rect="50,210,20,20" data-top>Left</button></div>',
+      1,
+    ],
+    [
+      "a control above its box",
+      '<div style="overflow: hidden" data-rect="200,200,99,99"><button data-rect="210,50,20,20" data-top>Above</button></div>',
+      1,
+    ],
+    [
+      "a control right of the window",
+      '<button data-rect="1100,10,20,20" data-top>Right</button>',
+      1,
+    ],
+    ["a control below the window", '<button data-rect="10,900,20,20" data-top>Below</button>', 1],
+    [
+      "a control under a painted cover",
+      '<button data-top>Covered</button><p data-cover style="background: red"></p>',
+      1,
+    ],
+    ["a control under a clear cover", "<button data-top>Covered</button><p data-cover></p>", 0],
+    [
       "a control below a box that cuts both ways",
       '<div style="overflow: clip" data-rect="0,0,900,5"><button data-rect="50,40,20,20" data-top>Below</button></div>',
       1,
     ],
   ])("cuts off %s: %s lost", (_name, markup, lost) => {
-    expect(factsOf(markup).lost).toHaveLength(lost);
+    const found = factsOf(markup);
+    expect(found.laidOut).toHaveLength(1);
+    expect(found.lost).toHaveLength(lost);
   });
 
   it("lets the page, not the body, cut off what a short body hides", () => {
@@ -581,24 +693,56 @@ describe("accessibility lab layout facts", () => {
     };
     expect(lostWith("visible")).toBe(0);
     expect(lostWith("clip")).toBe(1);
-    document.body.removeAttribute("data-rect");
   });
 
-  it("puts every scroll position back, also of a box that began to overflow in between", () => {
-    document.body.innerHTML = `<div class="old" data-client="100" data-scroll="900"></div>
-      <div class="grown" data-client="100" data-scroll="100"></div>`;
-    const [old, grown] = document.body.children;
-    old.scrollLeft = 40;
+  it("describes the surface and its boxes where they are, before its controls are scrolled into view", () => {
+    document.body.innerHTML = `<section id="root" data-rect="0,10,300,200">
+      <div class="box" style="overflow: auto" data-rect="0,20,300,50" data-client="300" data-scroll="900"></div>
+      <button data-rect="0,2000,20,20">Far</button></section>`;
+    const root = document.getElementById("root");
+    const box = document.querySelector(".box");
+    const scrollBy = Element.prototype.scrollBy;
+    vi.spyOn(Element.prototype, "scrollBy").mockImplementation(function scroll(options) {
+      scrollBy.call(this, options);
+      if (this !== document.documentElement) return;
+      root.setAttribute("data-rect", "0,-1800,300,200");
+      box.setAttribute("data-rect", "0,-1790,300,50");
+    });
+    const found = window.__a11yLab.layout(root);
+    expect([found.root.rect.y, found.scrollersX[0].rect.y]).toEqual([10, 20]);
+    expect(root.getAttribute("data-rect")).toBe("0,-1800,300,200");
+  });
+
+  it("puts every scroll position back after reaching for the controls", () => {
+    document.body.innerHTML = `<section id="root"><div class="box" style="overflow: auto"
+      data-rect="0,0,100,100" data-client="100,100" data-scroll="900,900">
+      <button data-rect="500,600,20,20">Far</button></div></section>`;
+    const box = document.querySelector(".box");
+    [box.scrollLeft, box.scrollTop] = [300, 200];
+    window.__a11yLab.layout(document.getElementById("root"));
+    expect(layout.moves.some((move) => move.top > 0)).toBe(true);
+    expect([box.scrollLeft, box.scrollTop]).toEqual([300, 200]);
+    expect(window.scrollTo).toHaveBeenLastCalledWith({ left: 0, top: 0, behavior: "instant" });
+  });
+
+  it("puts the kept scroll positions back once, also of a box that began to overflow in between", () => {
+    document.body.innerHTML = `<div class="wide" data-client="100,100" data-scroll="900,100"></div>
+      <div class="tall" data-client="100,100" data-scroll="100,900"></div>
+      <div class="widened" data-client="100,100" data-scroll="100,100"></div>
+      <div class="grown" data-client="100,100" data-scroll="100,100"></div>`;
+    const [wide, tall, widened, grown] = document.body.children;
+    const positions = () => [wide.scrollLeft, tall.scrollTop, widened.scrollLeft, grown.scrollTop];
+    [wide.scrollLeft, tall.scrollTop] = [40, 50];
     window.__a11yLab.keepScroll();
-    old.scrollLeft = 300;
-    grown.setAttribute("data-scroll", "900");
-    grown.scrollLeft = 200;
+    widened.setAttribute("data-scroll", "900,100");
+    grown.setAttribute("data-scroll", "100,900");
+    [wide.scrollLeft, tall.scrollTop, widened.scrollLeft, grown.scrollTop] = [300, 310, 200, 210];
     window.__a11yLab.restoreScroll();
-    expect([old.scrollLeft, grown.scrollLeft]).toEqual([40, 0]);
+    expect(positions()).toEqual([40, 50, 0, 0]);
     // Restored once: a second call leaves later scrolling alone.
-    old.scrollLeft = 300;
+    wide.scrollLeft = 300;
     window.__a11yLab.restoreScroll();
-    expect(old.scrollLeft).toBe(300);
+    expect(positions()).toEqual([300, 50, 0, 0]);
   });
 
   it("does not take a control that is not rendered for one that Tab reaches", () => {
@@ -820,6 +964,19 @@ describe("accessibility lab layout verdicts", () => {
       hidden: [never, never],
     });
     expect(layoutObservations(everything, 400, inventory)).toEqual([]);
+    // A control that appears where another one left is not that other one.
+    const more = control("More", ["more"]);
+    const swapped = facts({ laidOut: [never, more], lost: [never, more] });
+    expect(layoutObservations(swapped, 400, inventory)).toEqual([]);
+  });
+
+  it("tells controls of one name but different signatures apart", () => {
+    const both = [control("Delete", ["row"]), control("Delete", ["bar"])];
+    const inventory = inventoryOf(facts({ laidOut: both, lost: [both[1]] }));
+    const out = layoutObservations(facts({ laidOut: both, lost: both }), 200, inventory);
+    expect(out.map((entry) => entry.detail)).toEqual([
+      '1 of 2 controls cannot be brought into view at 200 % (for example "Delete").',
+    ]);
   });
 
   it("does not check a control that exists only at a zoom level", () => {
@@ -871,6 +1028,14 @@ describe("accessibility lab layout verdicts", () => {
         [["#lost", "1 of 1 controls"]],
       ],
       ["hidden at 100 % and lost now", [[D], [], [D]], [[D], [D], []], []],
+      ["the only one left is lost", [[D], [], [D]], [[], [D], []], [["#lost", "1 of 1 controls"]]],
+      [
+        "all renamed, one of them lost now",
+        [["A 1 min"], [], ["B 1 min"]],
+        [[], ["A 2 min"], ["B 2 min"]],
+        [["#lost", "1 of 1 controls"]],
+      ],
+      ["a renamed one that could be the hidden one", [["A"], [], ["B"]], [[], ["C"], []], []],
       [
         "both reached ones gone",
         [["A", "B"], ["C"], ["E"]],
@@ -920,11 +1085,32 @@ describe("accessibility lab layout verdicts", () => {
   });
 });
 
+const CLASSES = {
+  "missing-label": "planted-label",
+  "low-contrast": "planted-contrast",
+  "pointer-only": "planted-pointer",
+  "pointer-only-in-region": "planted-pointer-region",
+  "pointer-only-out-of-tab-order": "planted-minus-one",
+  "clickable-container": "planted-card",
+  "container-of-unrendered-control": "planted-drop",
+  "positive-tabindex": "planted-order",
+  "invisible-focus": "planted-ring",
+  "autofocus-skips-start": "planted-late-ring",
+  "unwalked-surface": "planted-panel-ring",
+  "focus-obscured": "planted-obscured",
+  "focus-not-returned": "modal",
+  "inner-scroller": "planted-scroller",
+  "wrapped-scroller": "planted-wrapped-scroller",
+  "crowded-target": "planted-target-a",
+  motion: "planted-motion",
+};
+
 const ANCHORS = {
   "fixed-width": "page-scroll-x",
   "inner-scroller": "#scroll-x",
   "wrapped-scroller": "#scroll-x",
   "unfocusable-opener": "control-planted>guarded>detail#unfocused",
+  "opener-loses-focus": "control-planted>trapped>detail#unfocused",
 };
 
 describe("accessibility lab negative control verdict", () => {
@@ -935,25 +1121,7 @@ describe("accessibility lab negative control verdict", () => {
     outcome: entry.outcome ?? "finding",
     surface,
     signature: {
-      classes: [
-        "planted-label",
-        "planted-contrast",
-        "planted-pointer",
-        "planted-pointer-region",
-        "planted-minus-one",
-        "planted-order",
-        "planted-ring",
-        "planted-panel-ring",
-        "planted-late-ring",
-        "planted-obscured",
-        "modal",
-        "planted-target-a",
-        "planted-motion",
-        "planted-card",
-        "planted-drop",
-        "planted-scroller",
-        "planted-wrapped-scroller",
-      ],
+      classes: [CLASSES[entry.id] ?? "planted"],
       anchor: ANCHORS[entry.id] ?? "#lost",
     },
   });
@@ -984,7 +1152,7 @@ describe("accessibility lab negative control verdict", () => {
     const uncertain = PLANTED.filter((entry) => entry.outcome === "review").map(
       (entry) => entry.id,
     );
-    expect(uncertain).toEqual(["clickable-container", "unfocusable-opener"]);
+    expect(uncertain).toEqual(["clickable-container", "unfocusable-opener", "opener-loses-focus"]);
     const review = PLANTED.map((entry) => ({ ...finding(entry), outcome: "review" }));
     expect(evaluateControl(review).missed).toHaveLength(PLANTED.length - uncertain.length);
     const sure = PLANTED.map((entry) => ({ ...finding(entry), outcome: "finding" }));
@@ -998,6 +1166,13 @@ describe("accessibility lab negative control verdict", () => {
     expect(evaluateControl([...all, reviewed]).passed).toBe(true);
   });
 
+  it("finds each planted case only by its own observation", () => {
+    for (const left of PLANTED) {
+      const others = PLANTED.filter((entry) => entry !== left).map((entry) => finding(entry));
+      expect(evaluateControl(others).missed).toEqual([left.id]);
+    }
+  });
+
   it("does not let the loss on one planted surface stand in for the loss on another", () => {
     for (const suffix of ["", ">cut-panel", ">rows-panel"]) {
       const surface = `control-planted${suffix}`;
@@ -1005,7 +1180,7 @@ describe("accessibility lab negative control verdict", () => {
         finding(entry),
       );
       const planted = PLANTED.filter((entry) => entry.surface === surface).map((entry) => entry.id);
-      expect(planted).toHaveLength(2);
+      expect(planted.length).toBeGreaterThanOrEqual(2);
       expect(evaluateControl(without).missed).toEqual(planted);
     }
   });
