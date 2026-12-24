@@ -20,8 +20,8 @@ npm run lab:document-corpus -- compare <first>/result.json <second>/result.json
 
 The lab folder is `.keiko-lab/document-corpus-lab/` in the checkout (ignored by Git); pass
 `--lab-dir <dir>` to put it elsewhere. `download` writes `cache/<sha256>` and
-`download-report.json`. Every `run` whose arguments are valid writes a new folder `runs/<run id>/`, an invalid list
-included, with `result.json`,
+`download-report.json`. Every `run` whose arguments are valid writes a new folder `runs/<run id>/`, an invalid or
+unreadable list included, with `result.json`,
 `result.md` (the tables for a pull request) and one folder per job with its spec, its body-free
 result and its peak memory. `--keep-stores` keeps each job's copied documents and store for
 debugging; by default they are deleted after the job.
@@ -84,7 +84,16 @@ uses only public exports. The differences, stated again in every result's `setup
   choice of which interrupted job to resume and without superseding it.
 - **The source** is one folder source with `recursive: false` over copies of the documents named
   `<id>.<extension>`, never the original file names. The corpus is flat, so neither changes an
-  outcome.
+  outcome. Before each run the server resolves a source root to its real path and refuses one in a
+  denied location (`canonicalizeCapsuleSourceRoots`, `isDenied`); the lab does neither. A lab folder
+  inside a location the product denies (a checkout under `.claude`, for example) would be refused
+  by the server, so pass `--lab-dir` with a folder outside it, as the recorded runs do.
+- **The pod** is created with the lab's fixed embedding identity, which carries an
+  embedding-space fingerprint, a fixed id and storage reference, and no audit sink. The server
+  creates a pod with a provisional identity without a fingerprint and a random id, and its first
+  run adopts the identity from the embedding preflight probe (`adoptPreflightIdentity`). The lab's
+  jobs take the identity compatibility check instead, so the adoption path is not exercised; the
+  preflight probe itself still runs in every job.
 
 ## The corpus list
 
@@ -145,7 +154,7 @@ union (a document id or path that is not text, a skip reason, a failure without 
 that is not a whole number, a terminal event whose result status differs from its kind: `succeeded`
 for `job-completed`, `cancelled` for `job-cancelled`, `failed` for `job-failed`) is the job's finding
 `malformed-event:<kind>`, never a fault of the lab; so is any event after the job's end
-(`malformed-event:after-end`), and so is a step or event the lab cannot copy as plain data (a getter
+(`malformed-event:after-end`), which is no progress either, and so is a step or event the lab cannot copy as plain data (a getter
 that throws, a revoked proxy, a function; `malformed-event:unreadable`): the lab checks and tracks only
 its own copy. Only those three terminal kinds end a job. A document's cause is the
 `IndexingJobError.code` the product reports for it; the message is kept only as a SHA-256. The
