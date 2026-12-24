@@ -28,6 +28,7 @@ import {
   main,
   parseArgs,
   readCurrentSnapshot,
+  removeAfterFailure,
   renderSnapshot,
   SNAPSHOT_PATH,
   timeOfDayFactor,
@@ -463,14 +464,18 @@ describe("time-of-day price factors", () => {
 
   it("fails on a condition value it cannot read, so nothing unreadable can apply always", () => {
     const cases = [
-      [{ service_tier: {} }, /compares nothing/u],
-      [{ utc_hours: {} }, /compares nothing/u],
+      [{ service_tier: {} }, /exactly one comparison/u],
+      [{ utc_hours: {} }, /exactly one comparison/u],
       [{ region: { like: "us*" } }, /unknown operator "like"/u],
       [{ utc_days: { in: [] } }, /in is not a valid comparison value/u],
       [{ utc_days: { in: [{ day: "mon" }] } }, /in is not a valid comparison value/u],
       [{ holiday: { equals: ["US"] } }, /equals is not a valid comparison value/u],
       [{ input_images: { min_items: -1 } }, /min_items is not a valid comparison value/u],
       [{ input_images: { min_items: 1.5 } }, /min_items is not a valid comparison value/u],
+      [{ utc_hours: { gte: "01:00", lt: "04:00" } }, /exactly one comparison/u],
+      [{ utc_hours: { gte: true } }, /gte is not a valid comparison value/u],
+      [{ utc_days: { min_items: 2 } }, /which this condition does not allow/u],
+      [{ holiday: { gt: "US" } }, /which this condition does not allow/u],
     ];
     for (const [when, reason] of cases) {
       expect(() => timeOfDayFactor([{ when, factor: 2 }], "t")).toThrow(reason);
@@ -770,6 +775,22 @@ describe("writeAtomically", () => {
     expect(() => writeAtomically(target, Symbol("not text"))).toThrow(TypeError);
     expect(readFileSync(target, "utf8")).toBe("old");
     expect(readdirSync(folder)).toEqual(["snapshot.generated.ts"]);
+  });
+
+  it("keeps both errors together when the original cannot carry the clean-up as its cause", () => {
+    const cleanup = new Error("clean-up refused");
+    const refuse = () => {
+      throw cleanup;
+    };
+    const withCause = new Error("write failed", { cause: new Error("disk") });
+    for (const original of [withCause, "a thrown text"]) {
+      const result = removeAfterFailure("x.tmp", original, refuse);
+      expect(result).toBeInstanceOf(AggregateError);
+      expect(result.errors).toEqual([original, cleanup]);
+    }
+    const plain = new Error("write failed");
+    expect(removeAfterFailure("x.tmp", plain, () => undefined)).toBe(plain);
+    expect(plain.cause).toBeUndefined();
   });
 
   it("keeps the original error and names a failed clean-up as its cause", () => {

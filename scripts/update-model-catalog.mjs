@@ -99,6 +99,9 @@ const CONDITION_COMBINATORS = new Set(["all", "any", "not"]);
 // run: an unreadable condition could apply always.
 // The models.dev v2 schema (CostConditionV2) also allows `min_items` with a whole count.
 const CONDITION_OPERATORS = new Set(["equals", "in", "gt", "gte", "lt", "lte", "min_items"]);
+// Keys the schema lets compare only for equality or membership.
+const EQUALITY_ONLY_KEYS = new Set(["utc_days", "holiday", "service_tier", "search_context_size"]);
+const EQUALITY_OPERATORS = new Set(["equals", "in"]);
 // A factor object names the cost parts it scales (`{ text = 2, audio = 2 }`); inside `text`, only
 // the input and output sides are known. Any other key fails the run rather than be skipped.
 const FACTOR_KEYS = new Set(["text", "image", "audio", "video", "web_search"]);
@@ -358,22 +361,27 @@ function isScalar(value) {
 }
 
 function isValidOperand(operator, operand) {
-  if (operator === "in")
+  if (operator === "in") {
     return Array.isArray(operand) && operand.length > 0 && operand.every(isScalar);
+  }
   if (operator === "min_items") return Number.isInteger(operand) && operand >= 0;
-  return isScalar(operand);
+  if (operator === "equals") return isScalar(operand);
+  return typeof operand === "number" || typeof operand === "string";
 }
 
-function requireConditionValue(value, where) {
-  const comparison = requireRecord(value, where);
-  const operators = Object.keys(comparison);
-  if (operators.length === 0) fail(`${where} compares nothing`);
-  for (const operator of operators) {
-    if (!CONDITION_OPERATORS.has(operator))
-      fail(`${where} uses the unknown operator ${quoted(operator)}`);
-    if (!isValidOperand(operator, comparison[operator])) {
-      fail(`${where}.${operator} is not a valid comparison value`);
-    }
+// One comparison per condition value, as the schema has it, with an operator the key allows.
+function requireConditionValue(key, value, where) {
+  const operators = Object.keys(requireRecord(value, where));
+  if (operators.length !== 1) fail(`${where} must make exactly one comparison`);
+  const [operator] = operators;
+  if (!CONDITION_OPERATORS.has(operator)) {
+    fail(`${where} uses the unknown operator ${quoted(operator)}`);
+  }
+  if (EQUALITY_ONLY_KEYS.has(key) && !EQUALITY_OPERATORS.has(operator)) {
+    fail(`${where} compares with ${operator}, which this condition does not allow`);
+  }
+  if (!isValidOperand(operator, value[operator])) {
+    fail(`${where}.${operator} is not a valid comparison value`);
   }
 }
 
@@ -395,7 +403,7 @@ function collectConditionKeys(value, where, keys, depth = 0) {
     if (CONDITION_COMBINATORS.has(key)) {
       collectCombinator(key, condition, where, keys, depth);
     } else if (KNOWN_CONDITION_KEYS.has(key)) {
-      requireConditionValue(condition, `${where}.${key}`);
+      requireConditionValue(key, condition, `${where}.${key}`);
       keys.add(key);
     } else {
       fail(`${where} names the unknown price condition ${quoted(key)}`);
@@ -697,7 +705,12 @@ export function diffModels(before, after) {
   };
 }
 
-function removeAfterFailure(temporary, error, remove) {
+/**
+ * Removes a temporary file after a failed write. If that fails too, the clean-up error becomes the
+ * original error's cause, or both are returned in an AggregateError when the original is no Error or
+ * already has a cause.
+ */
+export function removeAfterFailure(temporary, error, remove) {
   try {
     remove(temporary, { force: true });
   } catch (cleanup) {
@@ -712,9 +725,9 @@ function removeAfterFailure(temporary, error, remove) {
 
 /**
  * Writes through a fresh temporary file in the same folder, then renames it over the target. A file
- * already at the temporary path is never followed, overwritten or removed; when its own temporary
- * file cannot be removed after a failure, the original error is kept and names the clean-up error.
- * `suffix` and `remove` are injectable for tests.
+ * already at the temporary path is never followed, overwritten or removed; a failed clean-up of its
+ * own temporary file never hides the original error (see removeAfterFailure). `suffix` and `remove`
+ * are injectable for tests.
  */
 export function writeAtomically(target, text, { suffix = randomUUID, remove = rmSync } = {}) {
   const temporary = `${target}.${suffix()}.tmp`;
