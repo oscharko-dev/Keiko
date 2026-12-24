@@ -691,16 +691,22 @@ function ownQuestionOf(
   );
 }
 
-/** Set when the answer, or one of its versions, is recorded as unfinished. */
-function cutFactsOf(
-  messages: readonly ChatMessage[],
-  answer: ChatMessage | undefined,
-): CutFacts | undefined {
-  if (answer?.role !== "assistant") return undefined;
-  const before = messages.slice(0, Math.max(0, messages.indexOf(answer)));
-  const records = before.flatMap((message) => message.toolTranscript?.cutAnswers ?? []);
+/** The records that name the answer or one of its versions; they are used up by it. */
+function takeCutRecords(records: ChatCutAnswer[], answer: ChatMessage): readonly ChatCutAnswer[] {
   const texts = [answer.content, ...(answer.responseVersions ?? []).map((v) => v.content)];
-  if (!texts.some((text) => chatCutAnswerReason(records, text) !== undefined)) return undefined;
+  const taken: ChatCutAnswer[] = [];
+  for (const text of texts) {
+    const index = records.findIndex((record) => chatCutAnswerReason([record], text) !== undefined);
+    if (index >= 0) taken.push(...records.splice(index, 1));
+  }
+  return taken;
+}
+
+function cutFactsOf(
+  before: readonly ChatMessage[],
+  answer: ChatMessage,
+  records: readonly ChatCutAnswer[],
+): CutFacts {
   const own = ownQuestionOf(before, answer);
   return {
     records,
@@ -708,15 +714,22 @@ function cutFactsOf(
   };
 }
 
-/** Once per message list, so a streamed token neither hashes nor re-renders the settled answers. */
+/**
+ * Once per message list, so a streamed token neither hashes nor re-renders the settled answers. A
+ * record marks one answer only, so a later finished answer with the same text stays finished.
+ */
 function useCutFacts(messages: readonly ChatMessage[]): ReadonlyMap<string, CutFacts> {
   return useMemo(() => {
     const found = new Map<string, CutFacts>();
     if (!messages.some((message) => message.toolTranscript?.cutAnswers !== undefined)) return found;
-    for (const answer of messages) {
-      const facts = cutFactsOf(messages, answer);
-      if (facts !== undefined) found.set(answer.id, facts);
-    }
+    const records: ChatCutAnswer[] = [];
+    messages.forEach((message, index) => {
+      records.push(...(message.toolTranscript?.cutAnswers ?? []));
+      if (message.role !== "assistant") return;
+      const taken = takeCutRecords(records, message);
+      if (taken.length > 0)
+        found.set(message.id, cutFactsOf(messages.slice(0, index), message, taken));
+    });
     return found;
   }, [messages]);
 }
@@ -3982,8 +3995,9 @@ function ComposerCoreImpl({
     turnEndOfAnswer(messages, voiceAnswer),
     voiceAnswer?.content ?? "",
   );
+  const voiceCutFacts = useCutFacts(messages);
   const voiceCutText = useCutAnswerText(
-    cutFactsOf(messages, voiceAnswer)?.records,
+    voiceCutFacts.get(voiceAnswer?.id ?? "")?.records,
     voiceAnswer?.content ?? "",
   );
   const playback = useAssistantSpeech({

@@ -565,6 +565,32 @@ describe("memory learning passes", () => {
     expect(sent.join("")).not.toContain("Noted.");
   });
 
+  it("does not read a grounded answer marked incomplete as an answer (#4885)", async () => {
+    const learner = fakeLearner();
+    const sent: string[] = [];
+    const deps = makeDeps({
+      modelPortFactory: () => ({
+        call: (request, signal): Promise<NormalizedResponse> => {
+          sent.push(JSON.stringify(request.messages));
+          return learner.port.call(request, signal);
+        },
+      }),
+    });
+    const chat = makeChat(deps);
+    const { assistantId } = writeTurn(deps, chat, "I write Atlas in Rust.");
+    const marker = { kind: "incomplete-answer", claim: "cut", impactedAtomIds: [], emittedAtMs: 1 };
+    const found = deps.store.findMessageById.bind(deps.store);
+    vi.spyOn(deps.store, "findMessageById").mockImplementation((id) => {
+      const message = found(id);
+      return message === undefined || id !== assistantId
+        ? message
+        : { ...message, groundedAnswer: { uncertainty: [marker] } as never };
+    });
+    await memoryLearningRuntime(deps).runPass("inactivity", undefined);
+    expect(bodies(deps, chat)).toEqual(["I write Atlas in Rust."]);
+    expect(sent.join("")).not.toContain("Noted.");
+  });
+
   it("learns nothing while the person has never decided", async () => {
     const learner = fakeLearner();
     const deps = makeDeps({ modelPortFactory: () => learner.port });

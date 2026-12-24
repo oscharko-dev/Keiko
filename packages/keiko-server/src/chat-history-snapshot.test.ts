@@ -876,6 +876,8 @@ describe("history of an answer cut at the length limit", () => {
       },
     };
     const snapshot = captureChatHistory(store, chatId, current.id, profile(4096), [], checkpoint);
+    // The restored checkpoint brings its own token count along.
+    expect(snapshot.earlierCompaction?.tokensBefore).toBeGreaterThanOrEqual(100);
     expect(JSON.stringify(usableGatewayMessages(snapshot.history))).toContain("is not complete");
   });
 });

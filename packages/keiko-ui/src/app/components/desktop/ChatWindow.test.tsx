@@ -7734,6 +7734,34 @@ describe("The note under an answer cut at the length limit", () => {
     expect(screen.getByRole("textbox")).toHaveFocus();
   });
 
+  it("offers no continuation while a Git comparison is being connected", async () => {
+    await Promise.all([loadLocaleMessages("en"), loadOptionalWidgetMessages("en")]);
+    window.localStorage.setItem(I18N_STORAGE_KEY, "en");
+    render(
+      <I18nProvider>
+        <ChatSessionProvider value={makeSession({ activeChat: makeChat(), messages: turn() })}>
+          <ChatWindow
+            linkedGitChangeComparisons={[
+              { connectionId: "g-1", baseRef: "main", headRef: "topic", pending: true },
+            ]}
+          />
+        </ChatSessionProvider>
+      </I18nProvider>,
+    );
+    expect(await screen.findByText(title)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: continueName })).toBeNull();
+  });
+
+  it("keeps a later finished answer with the same text unmarked", async () => {
+    await Promise.all([loadLocaleMessages("en"), loadOptionalWidgetMessages("en")]);
+    renderChat([
+      ...turn(),
+      makeMessage({ id: "u-next", content: "Again", timestamp: 3 }),
+      makeMessage({ id: "a-next", role: "assistant", content: PART, timestamp: 4 }),
+    ]);
+    expect(await screen.findAllByText(title)).toHaveLength(1);
+  });
+
   it("offers no continuation where sources are connected", async () => {
     await renderCut(turn(), vi.fn(), {
       activeChat: makeChat({
