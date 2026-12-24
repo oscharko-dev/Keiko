@@ -807,22 +807,25 @@ export interface WorkflowVerificationStepScopeDeps {
  */
 export function workflowVerificationStepScope(
   correlationId: string | undefined,
+  signal?: AbortSignal,
 ): <T>(
   workspace: WorkspaceInfo,
   run: (scope: WorkflowVerificationStepScopeDeps | undefined) => Promise<T>,
 ) => Promise<T> {
   return (workspace, run) =>
-    withGovernedWindowsStep({ workspace, correlationId }, (step, host) =>
-      run(
-        step === undefined
-          ? host
-          : {
-              ...step.runDeps,
-              enforcedNetworkAvailable: true,
-              stepWorkspace: step.workspace,
-              prepareStepWorkspace: step.prepare,
-            },
-      ),
+    withGovernedWindowsStep(
+      { workspace, correlationId, ...(signal === undefined ? {} : { signal }) },
+      (step, host) =>
+        run(
+          step === undefined
+            ? host
+            : {
+                ...step.runDeps,
+                enforcedNetworkAvailable: true,
+                stepWorkspace: step.workspace,
+                prepareStepWorkspace: step.prepare,
+              },
+        ),
     );
 }
 
@@ -857,18 +860,14 @@ export async function executeVerificationEnforced(
   args: ExecuteVerificationArgs,
 ): Promise<ExecuteVerificationResult> {
   workspaceAdmission(args, "waiting");
-  return verificationWorkspaces.runExclusive(
-    fileWriteKeys(args.workspace.root),
-    async () => {
-      workspaceAdmission(args, "acquired");
-      try {
-        return await executeExclusiveVerification(args);
-      } finally {
-        workspaceAdmission(args, "released");
-      }
-    },
-    args.signal,
-  );
+  return verificationWorkspaces.runExclusive(fileWriteKeys(args.workspace.root), async () => {
+    workspaceAdmission(args, "acquired");
+    try {
+      return await executeExclusiveVerification(args);
+    } finally {
+      workspaceAdmission(args, "released");
+    }
+  });
 }
 
 // #4496: only a run the probe gave the Windows backend frames its steps to the supervisor, in a

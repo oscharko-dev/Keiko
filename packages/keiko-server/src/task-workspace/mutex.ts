@@ -170,7 +170,11 @@ export function createWorkspaceMutexRegistry(): WorkspaceMutexRegistry {
       try {
         // Without a signal the wait stays a plain await, so `fn` starts no tick later than before.
         if (signal === undefined) await turn;
-        else await abortableTurn(turn, signal);
+        else {
+          await abortableTurn(turn, signal);
+          // A free key settles first even when the caller aborted at once.
+          signal.throwIfAborted();
+        }
       } catch (error) {
         // Left the queue early: the gate opens only once everyone ahead is done.
         void turn.then(release);

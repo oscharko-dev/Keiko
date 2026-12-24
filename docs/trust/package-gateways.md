@@ -23,8 +23,8 @@ in the Activity Log. The update check and governed checks then stop instead of u
 registry.
 
 The dependency install of a governed check leaves `package.json` and the lockfile as they are. It does
-change `node_modules`: npm installs what they name and removes every other package there, also one
-installed by hand without saving it or added with `npm link`.
+change `node_modules`: npm installs what they require, directly or indirectly, and removes every
+other package there, also one installed by hand without saving it or added with `npm link`.
 
 ## 1. Set up the gateway
 

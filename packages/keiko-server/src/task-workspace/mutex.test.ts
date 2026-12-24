@@ -71,6 +71,22 @@ describe("createWorkspaceMutexRegistry", () => {
     await mutex.runExclusive(["ws:x"], () => undefined);
   });
 
+  it("runs nothing when the caller aborts at once, although the key is free", async () => {
+    const mutex = createWorkspaceMutexRegistry();
+    const controller = new AbortController();
+    let ran = false;
+    const waiting = mutex.runExclusive(
+      ["file:a"],
+      () => {
+        ran = true;
+      },
+      controller.signal,
+    );
+    controller.abort(new Error("stop"));
+    await expect(waiting).rejects.toThrow("stop");
+    expect(ran).toBe(false);
+  });
+
   it("serializes two runExclusive calls on the same key (no interleaving)", async () => {
     const mutex = createWorkspaceMutexRegistry();
     const order: string[] = [];

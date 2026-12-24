@@ -2,8 +2,8 @@
 // plan from the detected npm scripts, runs the allowlisted commands through the #6 safe tool layer
 // under per-command resource limits, and prints a redacted human table (or --json of the report).
 // Exit 0 when overall status is `passed` or `skipped`; 1 when a step did not pass or a
-// workspace/runtime error occurred; 2 on a usage error; 3 when a step was refused before it could run
-// (the report then reads "not verified"), so a refusal is never taken for a pass or a failed check.
+// workspace/runtime error occurred; 2 on a usage error; 3 when a check did not run (refused or
+// interrupted), so it is never taken for a pass or a failed check.
 // Mirrors runContextCli's structure (flag parsing, --json, typed error catch at the boundary).
 
 import { randomUUID } from "node:crypto";
@@ -11,6 +11,7 @@ import {
   activityLogEvent,
   defineActivityLogOperation,
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
+import { causeChain, keikoStackFrames } from "@oscharko-dev/keiko-activity-log";
 import type {
   VerificationDeps,
   VerificationKind,
@@ -61,6 +62,20 @@ const CLI_VERIFY_NOT_VERIFIED_OPERATION = defineActivityLogOperation({
       values: ["step-refused", "scope-failed"],
     },
     deniedCount: { type: "integer", dataClass: "count", required: true },
+    frames: {
+      type: "string-array",
+      dataClass: "opaque-id",
+      required: false,
+      maxItems: 8,
+      maxLength: 512,
+    },
+    causeChain: {
+      type: "string-array",
+      dataClass: "error-kind",
+      required: false,
+      maxItems: 5,
+      maxLength: 64,
+    },
   },
   causal: "correlation",
   lifecycle: "state",
@@ -78,7 +93,7 @@ type StepScope = ReturnType<
 /** What the command asks of the host; injectable so a test needs no Windows machine. */
 export interface VerifyHost {
   readonly platform: NodeJS.Platform;
-  readonly stepScope: (correlationId: string) => Promise<StepScope>;
+  readonly stepScope: (correlationId: string, signal: AbortSignal) => Promise<StepScope>;
   readonly activityLog: () => Promise<
     Pick<Awaited<ReturnType<typeof cliActivityLogSink>>, "write">
   >;
@@ -86,8 +101,8 @@ export interface VerifyHost {
 
 const NODE_VERIFY_HOST: VerifyHost = {
   platform: process.platform,
-  stepScope: async (correlationId) =>
-    (await loadServer()).workflowVerificationStepScope(correlationId),
+  stepScope: async (correlationId, signal) =>
+    (await loadServer()).workflowVerificationStepScope(correlationId, signal),
   activityLog: cliActivityLogSink,
 };
 
@@ -202,19 +217,28 @@ async function runInHostScope(
   const { runVerification, VerificationError } = await loadVerification();
   if (host.platform !== "win32") return runVerification(plan, deps);
   try {
-    const scope = await host.stepScope(correlationId);
-    return await scope(deps.workspace, async (stepScope) => {
-      if (stepScope?.containerEngineStopped === true) io.err(CONTAINER_STOPPED_NOTE);
-      const report = await withInterrupt((signal) =>
-        runVerification(plan, { ...deps, ...stepScope, platform: host.platform, signal }),
-      );
-      if (stepScope?.stepWorkspace !== undefined && report.counts.passed > 0) {
-        io.err(PRIVATE_COPY_NOTE);
-      }
-      return report;
+    // The handler also covers the wait for the workspace and the removal of the private copies.
+    return await withInterrupt(async (signal) => {
+      const scope = await host.stepScope(correlationId, signal);
+      return scope(deps.workspace, async (stepScope) => {
+        if (stepScope?.containerEngineStopped === true) io.err(CONTAINER_STOPPED_NOTE);
+        const report = await runVerification(plan, {
+          ...deps,
+          ...stepScope,
+          platform: host.platform,
+          signal,
+        });
+        if (stepScope?.stepWorkspace !== undefined && report.counts.passed > 0) {
+          io.err(PRIVATE_COPY_NOTE);
+        }
+        return report;
+      });
     });
   } catch (error) {
-    if (error instanceof VerificationError) throw error;
+    // The CLI's own typed errors and a programming error keep their ordinary reporting.
+    const { WorkspaceError } = await loadWorkspaceModule();
+    if (error instanceof VerificationError || error instanceof WorkspaceError) throw error;
+    if (error instanceof TypeError || error instanceof ReferenceError) throw error;
     throw new StepScopeError(error instanceof Error ? error.message : "unknown error", {
       cause: error,
     });
@@ -273,19 +297,27 @@ async function logNotVerified(
   correlationId: string,
   stage: "step-refused" | "scope-failed",
   deniedCount: number,
+  failure?: unknown,
 ): Promise<void> {
+  const frames = failure === undefined ? [] : keikoStackFrames(failure);
+  const causes = failure === undefined ? [] : causeChain(failure);
   (await host.activityLog()).write(
     activityLogEvent(
       CLI_VERIFY_NOT_VERIFIED_OPERATION,
       { level: "warn", errorKind: "unavailable", correlationId },
-      { notVerifiedStage: stage, deniedCount },
+      {
+        notVerifiedStage: stage,
+        deniedCount,
+        ...(frames.length === 0 ? {} : { frames }),
+        ...(causes.length === 0 ? {} : { causeChain: causes }),
+      },
     ),
   );
 }
 
 // The planner's "no backend" refusals and the unusable step supervisor.
 const NO_ISOLATION =
-  /no compatible sandbox backend|no enforcing sandbox backend|^isolation unavailable: .*step supervisor/u;
+  /no compatible sandbox backend|no enforcing sandbox backend|could not (?:prepare|start) the step supervisor|step supervisor is (?:missing|unavailable)/u;
 
 // Only a missing or unusable isolation backend is something the helper or the Workbench can solve;
 // any other refusal (a missing `npm`, a command policy) is named in the table's DETAIL column.
@@ -314,14 +346,12 @@ async function reportRefusal(
   );
 }
 
-// "skipped" (every step skipped, nothing executed) is reported as such since #3390 instead of
-// masquerading as "passed"; for the operator's CLI it is still not a failure -- exit 0, with the
-// summary naming what did not run.
+// "skipped" (at least one planned step did not run) is printed as "not fully checked", never as
+// "passed" (#3390); for the operator's CLI it is still not a failure -- exit 0, with the summary
+// naming what did not run.
 function exitCodeFor(status: VerificationReport["overallStatus"]): number {
-  if (status === "denied") return EXIT_NOT_VERIFIED;
-  // "skipped" (at least one planned step did not run) is printed as "not fully checked", never as
-  // "passed" (#3390); for the operator's CLI it is still not a failure -- exit 0, with the summary
-  // naming what did not run.
+  // An interrupted run proved nothing either.
+  if (status === "denied" || status === "cancelled") return EXIT_NOT_VERIFIED;
   return status === "passed" || status === "skipped" ? 0 : 1;
 }
 
@@ -357,7 +387,7 @@ export async function runVerifyCli(
     return exitCodeFor(report.overallStatus);
   } catch (error) {
     if (error instanceof StepScopeError) {
-      await logNotVerified(host, correlationId, "scope-failed", 0);
+      await logNotVerified(host, correlationId, "scope-failed", 0, error.cause);
       io.err(`Not checked: ${error.message}\n`);
       return EXIT_NOT_VERIFIED;
     }

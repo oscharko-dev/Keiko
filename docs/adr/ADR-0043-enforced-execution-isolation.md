@@ -2102,8 +2102,9 @@ Decision (`native/runtime-supervisor/windows/gateway_relay.c`, `--relay-supervis
   script trust (ADR-0147) outside Full access; the run waits for that grant as for any governed
   check.
   `--no-save` does not keep the installed tree: npm still removes every package under
-  `node_modules` that neither the manifest nor the lockfile names, such as one installed by hand
-  without saving it or one added with `npm link` (the link goes, the linked folder stays).
+  `node_modules` that the manifest and lockfile do not require, directly or indirectly, such as
+  one installed by hand without saving it or one added with `npm link` (the link goes, the linked
+  folder stays).
 - **Scope.** D9's file, network, signal and process-info restrictions are unchanged. On Windows
   the same class is closed by D20's governed-command amendment (#4878).
 

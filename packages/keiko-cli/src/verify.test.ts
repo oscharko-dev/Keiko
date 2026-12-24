@@ -414,4 +414,74 @@ describe("runVerifyCli — Windows step scope (#4842)", () => {
     expect(JSON.parse(c.out())).toMatchObject({ overallStatus: "denied" });
     expect(c.err()).toContain("Coding Workbench");
   });
+
+  function scopeThat(scope: Awaited<ReturnType<VerifyHost["stepScope"]>>): VerifyHost {
+    return { ...windowsHost([]), stepScope: () => Promise.resolve(scope) };
+  }
+
+  it("advises neither the helper nor the Workbench for another refusal", async () => {
+    writePackage({ test: 'node -e "process.exit(0)"' });
+    const c = makeIo();
+    const code = await runVerifyCli(
+      ["--dir", dir],
+      c.io,
+      scopeThat(
+        (_workspace, run) =>
+          run({
+            enforcedNetworkAvailable: true,
+            sandboxAvailability: NO_BACKEND,
+            containerEngineStopped: true,
+          }).then((report) => ({
+            ...(report as object),
+            results: [
+              {
+                status: "denied",
+                detail: "command is not allowed",
+                command: "npm",
+                args: [],
+                outputSummary: "",
+              },
+            ],
+          })) as never,
+      ),
+    );
+    expect(code).toBe(3);
+    expect(c.err()).toContain("the DETAIL column says why");
+    expect(c.err()).not.toContain("keiko-runtime-supervisor.exe");
+  });
+
+  it("logs where a step scope failed, without its message", async () => {
+    writePackage({ test: 'node -e "process.exit(0)"' });
+    const stateDir = join(dir, "control");
+    const sink = createActivityLogSink(stateDir);
+    await runVerifyCli(["--dir", dir], makeIo().io, {
+      ...scopeThat(() => Promise.reject(new Error("secret folder name"))),
+      activityLog: () => Promise.resolve(sink),
+    });
+    const raw = readPersistedActivityLog(stateDir);
+    expect(raw).not.toContain("secret folder name");
+    const [line] = persistedActivityLogLines(raw, "cli.verify.not-verified");
+    expect(JSON.parse(line ?? "{}")).toMatchObject({ notVerifiedStage: "scope-failed" });
+  });
+
+  it("leaves a programming error as it is", async () => {
+    writePackage({ test: 'node -e "process.exit(0)"' });
+    const broken = scopeThat(() => Promise.reject(new TypeError("broken")));
+    await expect(runVerifyCli(["--dir", dir], makeIo().io, broken)).rejects.toThrow("broken");
+  });
+
+  it("reads an interrupted run as not checked", async () => {
+    writePackage({ test: 'node -e "process.exit(0)"' });
+    const c = makeIo();
+    const code = await runVerifyCli(
+      ["--dir", dir],
+      c.io,
+      scopeThat((_workspace, run) => {
+        process.emit("SIGINT");
+        return run({ enforcedNetworkAvailable: false, sandboxAvailability: NO_BACKEND });
+      }),
+    );
+    expect(code).toBe(3);
+    expect(c.out()).toContain("cancelled");
+  });
 });
