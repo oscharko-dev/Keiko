@@ -28823,13 +28823,21 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         required: true,
         values: [
           "fits",
+          "already-trusted",
           "does-not-fit",
+          "wrong-name",
           "expired",
           "unreachable",
           "too-large",
           "private-key",
           "not-a-certificate",
         ],
+      },
+      stage: {
+        type: "string",
+        dataClass: "closed-enum",
+        required: true,
+        values: ["handshake-without-file", "handshake-with-file", "result"],
       },
       certificateCount: {
         type: "integer",

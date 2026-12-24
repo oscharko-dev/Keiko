@@ -4,12 +4,13 @@
  * is never switched off: an added certificate is one more authority, not a way around the check.
  */
 import { X509Certificate } from "node:crypto";
-import { existsSync } from "node:fs";
+import { readFileSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
-import type { HostCertificate, OutboundHttpEgressConfig } from "@oscharko-dev/keiko-model-gateway";
+import type { HostCertificate } from "@oscharko-dev/keiko-model-gateway";
 import { writeTrustedCaFile } from "./trusted-ca-file.js";
 
-export const COMPANY_CERTIFICATE_MAX_BYTES = 65_536;
+// The setup request body is capped at 64,000 bytes, and base64 takes four for three.
+export const COMPANY_CERTIFICATE_MAX_BYTES = 40_000;
 const COMPANY_CERTIFICATE_MAX_COUNT = 10;
 const FOLDER = "gateway-certificates";
 
@@ -58,7 +59,10 @@ function parsedCertificates(content: Buffer): readonly X509Certificate[] {
     throw new CompanyCertificateRefusedError("too-large");
   }
   try {
-    return sources.map((source) => new X509Certificate(source));
+    const certificates = sources.map((source) => new X509Certificate(source));
+    // An unreadable end date would otherwise surface later, as a failed request.
+    for (const certificate of certificates) new Date(certificate.validTo).toISOString();
+    return certificates;
   } catch (cause) {
     throw new CompanyCertificateRefusedError("not-a-certificate", { cause });
   }
@@ -93,31 +97,35 @@ export function isCompanyCertificateId(value: unknown): value is string {
   return typeof value === "string" && /^[0-9a-f]{64}$/u.test(value);
 }
 
-/** Keeps the copy and returns its id, the SHA-256 of its content. */
-export function storeCompanyCertificate(configPath: string, pems: readonly string[]): string {
-  const path = writeTrustedCaFile(dirname(configPath), FOLDER, pems);
+// Text outside the PEM blocks is ignored by TLS; it binds the copy, and so its id, to the address
+// it was checked for.
+function boundTo(authority: string): string {
+  return `# for ${authority}`;
+}
+
+/** Keeps the copy for `authority` and returns its id, the SHA-256 of its content. */
+export function storeCompanyCertificate(
+  configPath: string,
+  authority: string,
+  pems: readonly string[],
+): string {
+  const path = writeTrustedCaFile(dirname(configPath), FOLDER, [boundTo(authority), ...pems]);
   return path.slice(path.lastIndexOf("ca-") + "ca-".length, -".pem".length);
 }
 
-/** `entries` with the certificate of `authority` replaced, or removed when there is none. */
-export function withHostCertificate(
-  entries: readonly HostCertificate[] | undefined,
-  authority: string,
-  caPath: string | undefined,
-): readonly HostCertificate[] {
-  const others = (entries ?? []).filter((entry) => entry.authority !== authority);
-  return caPath === undefined ? others : [...others, { authority, caPath }];
+export function discardCompanyCertificate(configPath: string, id: string): void {
+  rmSync(companyCertificatePath(configPath, id), { force: true });
 }
 
-export function egressWithHostCertificate(
-  egress: OutboundHttpEgressConfig | undefined,
-  authority: string,
-  caPath: string | undefined,
-): OutboundHttpEgressConfig {
-  return {
-    ...egress,
-    hostCertificates: withHostCertificate(egress?.hostCertificates, authority, caPath),
-  };
+/** `entries` with the change applied: the certificate of its address replaced, or removed. */
+export function changedCertificates(
+  entries: readonly HostCertificate[] | undefined,
+  change: CompanyCertificateChange | undefined,
+): readonly HostCertificate[] {
+  if (change === undefined) return entries ?? [];
+  const others = (entries ?? []).filter((entry) => entry.authority !== change.authority);
+  const { authority, caPath } = change;
+  return caPath === undefined ? others : [...others, { authority, caPath }];
 }
 
 /** What a setup save does with the certificate of one address: add `caPath`, or remove it. */
@@ -126,18 +134,18 @@ export interface CompanyCertificateChange {
   readonly caPath: string | undefined;
 }
 
-export function egressWithCertificateChange(
-  egress: OutboundHttpEgressConfig | undefined,
-  change: CompanyCertificateChange | undefined,
-): OutboundHttpEgressConfig | undefined {
-  return change === undefined
-    ? egress
-    : egressWithHostCertificate(egress, change.authority, change.caPath);
+function storedFor(caPath: string, authority: string): boolean {
+  try {
+    return readFileSync(caPath, "utf8").startsWith(`${boundTo(authority)}\n`);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    return false;
+  }
 }
 
 /**
- * The `gatewayCertificate` field of a setup request: the id of a checked copy, or `null` to remove
- * the certificate of this address. Anything else, and an id Keiko holds no copy for, is refused.
+ * The `gatewayCertificate` field of a setup request: the id of a copy checked for this address, or
+ * `null` to remove the certificate of this address. Anything else is refused.
  */
 export function readCompanyCertificateChange(
   value: unknown,
@@ -148,5 +156,5 @@ export function readCompanyCertificateChange(
   if (value === null) return { authority, caPath: undefined };
   if (!isCompanyCertificateId(value)) return "refused";
   const caPath = companyCertificatePath(configPath, value);
-  return existsSync(caPath) ? { authority, caPath } : "refused";
+  return storedFor(caPath, authority) ? { authority, caPath } : "refused";
 }

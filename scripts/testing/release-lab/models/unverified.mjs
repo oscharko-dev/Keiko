@@ -1632,15 +1632,15 @@ export async function verifyUntrustedSetup({ desktop, configPath }, gateway, pro
   const requests = gateway.state.tlsRequests.length;
   const result = await submitSetup(page, gateway, `${gateway.origin}/v1`);
   const message =
-    "Credentials could not be verified. candidate 1: This computer does not trust the gateway's certificate. Add your company's CA certificate (egress.caBundlePath in keiko.config.json, or NODE_EXTRA_CA_CERTS), restart Keiko and try again.";
+    "Credentials could not be verified. candidate 1: This computer does not trust the gateway's certificate. Add your company's certificate to connect.";
   check(
-    result.status === 502 && result.body.error?.code === "GATEWAY_SETUP_FAILED",
+    result.status === 502 && result.body.error?.code === "GATEWAY_CERTIFICATE_UNTRUSTED",
     "setup-tls-untrusted-admitted",
   );
   check(result.body.error.message === message, "setup-tls-untrusted-result");
   const alert = setupDialog(page).getByRole("alert");
   await expect(alert).toContainText(message);
-  await expect(alert).toContainText("GATEWAY_SETUP_FAILED");
+  await expect(alert).toContainText("GATEWAY_CERTIFICATE_UNTRUSTED");
   await assertCleanGateway(page, configPath, gateway);
   const credentials = join(dirname(configPath), "credentials");
   check(

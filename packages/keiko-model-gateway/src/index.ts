@@ -138,6 +138,7 @@ export {
   normalizeApiKeyHeaderName,
   parseGatewayConfig,
   resolveOutboundHttpEgressConfig,
+  withHostCertificates,
   resolvePrDescriptionBrandingFromConfig,
   toolCallingConfigurationFingerprint,
   toSafeObject,

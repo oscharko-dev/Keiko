@@ -107,6 +107,15 @@ describe("adding a company certificate in model setup", () => {
     expect(result.body).toMatchObject({ error: { code: "GATEWAY_CERTIFICATE_UNTRUSTED" } });
   });
 
+  function running(): readonly string[] {
+    const provider = deps.gatewayConfig?.current()?.providers[0];
+    return (provider?.egress?.hostCertificates ?? []).map((entry) => entry.authority);
+  }
+
+  async function confirmed(): Promise<string> {
+    return ((await check(TEST_CA_CERT)).body as { certificateId: string }).certificateId;
+  }
+
   it("shows what would be trusted, and for which address, before anything is", async () => {
     const result = await check(TEST_CA_CERT);
     expect(result.body).toMatchObject({
@@ -128,18 +137,21 @@ describe("adding a company certificate in model setup", () => {
     } finally {
       resetServerLogger();
     }
-    const event = events.find((candidate) => candidate.op === "gateway.certificate.checked");
-    const line = formatActivityLogProofLine(event ?? {});
+    const checked = events.filter((candidate) => candidate.op === "gateway.certificate.checked");
+    const line = formatActivityLogProofLine(checked.at(-1) ?? {});
     expect(expectActivityLogProof("gateway.certificate.checked.line", line)).toMatchObject({
+      stage: "result",
       verdict: "fits",
       certificateCount: 1,
     });
-    expect(line).not.toContain("Keiko Test");
-    expect(line).not.toContain(authority);
+    expect(JSON.stringify(checked)).not.toContain("Keiko Test");
+    expect(JSON.stringify(checked)).not.toContain(authority);
   });
 
-  it("says when the file belongs to another chain", async () => {
-    expect((await check(TEST_UNRELATED_CA_CERT)).body).toMatchObject({ verdict: "does-not-fit" });
+  it("says when the file belongs to another chain, and keeps no copy to confirm", async () => {
+    const body = (await check(TEST_UNRELATED_CA_CERT)).body;
+    expect(body).toMatchObject({ verdict: "does-not-fit" });
+    expect(body).not.toHaveProperty("certificateId");
   });
 
   it("refuses a private key and a file that is no certificate", async () => {
@@ -147,19 +159,45 @@ describe("adding a company certificate in model setup", () => {
     expect((await check("not a certificate")).status).toBe(400);
   });
 
-  it("connects with the confirmed certificate and keeps it for this address only", async () => {
-    const checked = (await check(TEST_CA_CERT)).body as { certificateId: string };
-    const result = await setup({ gatewayCertificate: checked.certificateId });
+  it("refuses a certificate that was checked for another address", async () => {
+    const id = await confirmed();
+    const elsewhere = `https://localhost:${authority.split(":")[1] ?? ""}/v1`;
+    const result = await setup({ baseUrl: elsewhere, gatewayCertificate: id });
+    expect(result.status).toBe(400);
+  });
+
+  it("connects with the confirmed certificate and keeps it for model calls only", async () => {
+    const result = await setup({ gatewayCertificate: await confirmed() });
 
     expect(result.status).toBe(200);
     const stored = JSON.parse(readFileSync(deps.gatewayConfig?.storagePath ?? "", "utf8")) as {
-      egress: { hostCertificates: { authority: string }[] };
+      gatewayCertificates: { authority: string }[];
     };
-    expect(stored.egress.hostCertificates).toMatchObject([{ authority }]);
+    expect(stored.gatewayCertificates).toMatchObject([{ authority }]);
+    expect(running()).toEqual([authority]);
+    // Every other outbound tool reads the general egress, which never carries an added certificate.
+    expect(deps.gatewayConfig?.current()?.egress?.hostCertificates).toBeUndefined();
   });
 
-  it("removes it again", async () => {
-    const result = await setup({ gatewayCertificate: null });
-    expect(result.body).toMatchObject({ error: { code: "GATEWAY_CERTIFICATE_UNTRUSTED" } });
+  it("adds it to a running configuration that already has a certificate block", async () => {
+    await setup({ gatewayCertificate: await confirmed() });
+    expect(running()).toEqual([authority]);
+  });
+
+  it("is already trusted once added", async () => {
+    expect((await check(TEST_CA_CERT)).body).toMatchObject({ verdict: "fits" });
+  });
+
+  it("removes it without having to reach the gateway", async () => {
+    const result = await handleGatewaySetup(
+      ctx({ preserveExisting: true, gatewayCertificate: null }),
+      deps,
+    );
+    expect(result.status).toBe(200);
+    expect(running()).toEqual([]);
+    const stored = JSON.parse(readFileSync(deps.gatewayConfig?.storagePath ?? "", "utf8")) as {
+      gatewayCertificates?: unknown[];
+    };
+    expect(stored.gatewayCertificates ?? []).toEqual([]);
   });
 });

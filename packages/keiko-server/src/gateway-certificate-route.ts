@@ -11,9 +11,8 @@ import {
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import { UNKNOWN_CORRELATION_ID } from "./correlation.js";
 import {
-  COMPANY_CERTIFICATE_MAX_BYTES,
   companyCertificatePath,
-  egressWithHostCertificate,
+  discardCompanyCertificate,
   readCompanyCertificate,
   storeCompanyCertificate,
   CompanyCertificateRefusedError,
@@ -31,7 +30,8 @@ import { errorBody, type RouteContext, type RouteResult } from "./routes.js";
 
 const PROBE_TIMEOUT_MS = 30_000;
 
-export type CompanyCertificateVerdict = "fits" | "does-not-fit" | "expired" | "unreachable";
+export type CompanyCertificateVerdict =
+  "fits" | "already-trusted" | "does-not-fit" | "wrong-name" | "expired" | "unreachable";
 
 const CERTIFICATE_CHECKED_OPERATION = defineActivityLogOperation({
   contractKind: "activity-log-operation",
@@ -47,13 +47,21 @@ const CERTIFICATE_CHECKED_OPERATION = defineActivityLogOperation({
       required: true,
       values: [
         "fits",
+        "already-trusted",
         "does-not-fit",
+        "wrong-name",
         "expired",
         "unreachable",
         "too-large",
         "private-key",
         "not-a-certificate",
       ],
+    },
+    stage: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: true,
+      values: ["handshake-without-file", "handshake-with-file", "result"],
     },
     certificateCount: { type: "integer", dataClass: "count", required: true },
     certificateDigest: { type: "string", dataClass: "digest", required: false, maxLength: 64 },
@@ -100,25 +108,27 @@ function readRequest(
   }
   const refused = validateSetupConnection(baseUrl, "certificate-check", "authorization", deps.env);
   if (refused !== undefined) return refused;
-  if (typeof certificate !== "string" || certificate.length > COMPANY_CERTIFICATE_MAX_BYTES * 2) {
-    return badRequest(REFUSALS["too-large"], correlationId);
+  if (typeof certificate !== "string") {
+    return badRequest(REFUSALS["not-a-certificate"], correlationId);
   }
   return { baseUrl: url, content: Buffer.from(certificate, "base64") };
 }
 
-function logCheck(
-  verdict: CompanyCertificateVerdict | CompanyCertificateRefusal,
-  certificateCount: number,
-  certificateDigest: string | undefined,
-  correlationId: string | undefined,
-): void {
+interface CheckLine {
+  readonly stage: "handshake-without-file" | "handshake-with-file" | "result";
+  readonly verdict: CompanyCertificateVerdict | CompanyCertificateRefusal;
+  readonly certificateCount: number;
+  readonly certificateDigest?: string | undefined;
+}
+
+function logCheck(line: CheckLine, correlationId: string | undefined): void {
+  const { certificateDigest, ...fields } = line;
   processServerLogSink().write(
     activityLogEvent(
       CERTIFICATE_CHECKED_OPERATION,
       { correlationId: correlationId ?? UNKNOWN_CORRELATION_ID },
       {
-        verdict,
-        certificateCount,
+        ...fields,
         ...(certificateDigest === undefined ? {} : { certificateDigest }),
         completeness: "complete",
         loss: "none",
@@ -127,66 +137,86 @@ function logCheck(
   );
 }
 
-// Any answer at all means the certificate check passed; only a trust failure means it did not.
-async function probe(
+type Trust = "trusted" | "untrusted" | "wrong-name" | "unreachable";
+
+const CERTIFICATE_ERROR_CODE = /CERT|ISSUER|SIGNATURE|SELF_SIGNED|TLS_CA_FAILURE/u;
+
+function trustFailure(error: unknown): Trust {
+  const failure = error as { code?: unknown; cause?: { code?: unknown } } | undefined;
+  const code = String(failure?.cause?.code ?? failure?.code);
+  if (code === "ERR_TLS_CERT_ALTNAME_INVALID") return "wrong-name";
+  return CERTIFICATE_ERROR_CODE.test(code) ? "untrusted" : "unreachable";
+}
+
+// Any answer at all means the certificate check passed; no credential is sent.
+async function handshake(
   url: URL,
-  egress: OutboundHttpEgressConfig,
-  recordVerdict: (verdict: CompanyCertificateVerdict) => void,
+  egress: OutboundHttpEgressConfig | undefined,
+  recordFailure: (trust: Trust) => void,
   correlationId: string | undefined,
-): Promise<CompanyCertificateVerdict> {
+): Promise<Trust> {
   try {
     const response = await gatewayFetch(`${url.href.replace(/\/+$/u, "")}/models`, {
       method: "GET",
-      egress,
+      ...(egress === undefined ? {} : { egress }),
       signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
       log: processServerLogSink(),
       logContext: { correlationId },
     });
     await response.body?.cancel();
-    recordVerdict("fits");
-    return "fits";
+    return "trusted";
   } catch (error) {
-    const code = (error as { code?: unknown } | undefined)?.code;
-    const verdict = code === "TLS_CA_FAILURE" ? "does-not-fit" : "unreachable";
-    recordVerdict(verdict);
-    return verdict;
+    const trust = trustFailure(error);
+    recordFailure(trust);
+    return trust;
   }
 }
 
+const VERDICT_WITH_FILE: Readonly<Record<Trust, CompanyCertificateVerdict>> = {
+  trusted: "fits",
+  untrusted: "does-not-fit",
+  "wrong-name": "wrong-name",
+  unreachable: "unreachable",
+};
+
+interface Judgement {
+  readonly verdict: CompanyCertificateVerdict;
+  readonly id?: string | undefined;
+}
+
+// First without the file: a certificate that changes nothing must not be taken for the one that
+// helped. Then with it, and only a copy that helped is kept.
 async function judge(
   request: CertificateRequest,
   certificate: CompanyCertificate,
   configPath: string,
   deps: UiHandlerDeps,
   correlationId: string | undefined,
-): Promise<RouteResult> {
+): Promise<Judgement> {
+  if (certificate.expired) return { verdict: "expired" };
+  const note =
+    (stage: CheckLine["stage"]) =>
+    (trust: Trust): void => {
+      logCheck({ stage, verdict: VERDICT_WITH_FILE[trust], certificateCount: 0 }, correlationId);
+    };
   const authority = tlsAuthority(request.baseUrl);
-  const id = certificate.expired
-    ? undefined
-    : storeCompanyCertificate(configPath, certificate.pems);
-  const recordVerdict = (verdict: CompanyCertificateVerdict): void => {
-    logCheck(verdict, certificate.pems.length, id, correlationId);
-  };
-  let verdict: CompanyCertificateVerdict = "expired";
-  if (id === undefined) {
-    recordVerdict(verdict);
-  } else {
-    const egress = egressWithHostCertificate(
-      egressForCandidateValidation(deps),
-      authority,
-      companyCertificatePath(configPath, id),
-    );
-    verdict = await probe(request.baseUrl, egress, recordVerdict, correlationId);
+  const base = egressForCandidateValidation(deps, []);
+  if (
+    (await handshake(request.baseUrl, base, note("handshake-without-file"), correlationId)) ===
+    "trusted"
+  ) {
+    return { verdict: "already-trusted" };
   }
-  return {
-    status: 200,
-    body: {
-      verdict,
-      authority,
-      certificates: certificate.summaries,
-      ...(id === undefined ? {} : { certificateId: id }),
-    },
-  };
+  const id = storeCompanyCertificate(configPath, authority, certificate.pems);
+  const caPath = companyCertificatePath(configPath, id);
+  const egress = egressForCandidateValidation(deps, [{ authority, caPath }]);
+  const verdict =
+    VERDICT_WITH_FILE[
+      await handshake(request.baseUrl, egress, note("handshake-with-file"), correlationId)
+    ];
+  if (verdict === "fits") return { verdict, id };
+  discardCompanyCertificate(configPath, id);
+  return { verdict };
 }
 
 export async function handleGatewayCertificate(
@@ -209,8 +239,21 @@ export async function handleGatewayCertificate(
     certificate = readCompanyCertificate(request.content, Date.now());
   } catch (error) {
     if (!(error instanceof CompanyCertificateRefusedError)) throw error;
-    logCheck(error.reason, 0, undefined, ctx.correlationId);
+    logCheck({ stage: "result", verdict: error.reason, certificateCount: 0 }, ctx.correlationId);
     return badRequest(REFUSALS[error.reason], ctx.correlationId);
   }
-  return judge(request, certificate, configPath, deps, ctx.correlationId);
+  const { verdict, id } = await judge(request, certificate, configPath, deps, ctx.correlationId);
+  logCheck(
+    { stage: "result", verdict, certificateCount: certificate.pems.length, certificateDigest: id },
+    ctx.correlationId,
+  );
+  return {
+    status: 200,
+    body: {
+      verdict,
+      authority: tlsAuthority(request.baseUrl),
+      certificates: certificate.summaries,
+      ...(id === undefined ? {} : { certificateId: id }),
+    },
+  };
 }

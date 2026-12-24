@@ -362,7 +362,7 @@ Node.js TLS error codes:
 - `UNABLE_TO_VERIFY_LEAF_SIGNATURE`
 
 The browser UI shows a Gateway Setup error and the loopback BFF returns
-`GATEWAY_SETUP_FAILED`. The base URL is correct and the API token has
+`GATEWAY_CERTIFICATE_UNTRUSTED`. The base URL is correct and the API token has
 not been rejected.
 
 **Root Cause**
@@ -392,10 +392,14 @@ same base URL, the host trust store is missing the chain.
 
 **Resolution**
 
-- Obtain the gateway's certificate authority bundle from the team that
-  operates the gateway. Concatenate the required intermediates and the
-  root into a single PEM file.
-- Export the path before starting Keiko, then restart the UI:
+- Obtain the gateway's certificate authority from the team that operates the
+  gateway: one `.pem`, `.crt` or `.cer` file with the certificate, never a key.
+- In model setup choose **Add certificate**. Keiko shows who issued it, how
+  long it is valid and for which address it will be trusted. It applies to
+  model calls to exactly that host and port, and it can be removed again under
+  Edit connection.
+- To trust an authority for every outbound tool instead, export its path before
+  starting Keiko, then restart:
 
   ```bash
   export NODE_EXTRA_CA_CERTS=/absolute/path/to/corporate-ca.pem

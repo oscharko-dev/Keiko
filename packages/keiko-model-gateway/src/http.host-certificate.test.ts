@@ -70,6 +70,31 @@ describe("a company certificate added for one gateway address", () => {
     });
   });
 
+  it("is never used for the hop to a proxy", async () => {
+    let tunnels = 0;
+    const proxy = createServer({ cert: TEST_CA_LEAF_CERT, key: TEST_CA_LEAF_KEY });
+    proxy.on("connect", (_req, socket) => {
+      tunnels += 1;
+      socket.destroy();
+    });
+    await new Promise<void>((resolve) => proxy.listen(0, "127.0.0.1", resolve));
+    const { port } = proxy.address() as AddressInfo;
+    try {
+      const request = unloggedGatewayFetch("https://gateway.example.test/v1/models", {
+        egress: {
+          httpsProxy: `https://127.0.0.1:${String(port)}`,
+          hostCertificates: [
+            { authority: "gateway.example.test:443", caPath: join(directory, "company.pem") },
+          ],
+        },
+      });
+      await expect(request).rejects.toThrow();
+      expect(tunnels).toBe(0);
+    } finally {
+      await new Promise((resolve) => proxy.close(resolve));
+    }
+  });
+
   it("stays refused when the certificate belongs to another chain", async () => {
     await expect(fetchWith({ authority, file: "other.pem" })).rejects.toMatchObject({
       code: "TLS_CA_FAILURE",

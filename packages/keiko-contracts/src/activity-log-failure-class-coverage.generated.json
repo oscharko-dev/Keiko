@@ -36052,6 +36052,12 @@
               "required": false
             },
             {
+              "name": "stage",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            },
+            {
               "name": "verdict",
               "type": "string",
               "dataClass": "closed-enum",

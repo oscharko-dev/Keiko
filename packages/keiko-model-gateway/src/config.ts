@@ -353,6 +353,16 @@ function optionalHostCertificates(
   return value.map((item, index) => parseHostCertificate(item, `${path}[${String(index)}]`));
 }
 
+/** The egress of a model connection: the general egress plus the added company certificates. */
+export function withHostCertificates(
+  egress: OutboundHttpEgressConfig | undefined,
+  certificates: readonly HostCertificate[] | undefined,
+): OutboundHttpEgressConfig | undefined {
+  return certificates === undefined || certificates.length === 0
+    ? egress
+    : { ...egress, hostCertificates: certificates };
+}
+
 function normalizeNoProxyItems(values: readonly string[]): readonly string[] {
   return Array.from(
     new Set(
@@ -416,11 +426,6 @@ const EGRESS_FIELDS: readonly EgressField<keyof OutboundHttpEgressConfig>[] = [
     key: "caBundlePath",
     envNames: ["KEIKO_CA_BUNDLE_PATH"],
     parser: optionalCaBundlePath,
-  },
-  {
-    key: "hostCertificates",
-    envNames: [],
-    parser: optionalHostCertificates,
   },
   {
     key: "allowPrivateNetwork",
@@ -2492,8 +2497,13 @@ function buildGatewayConfig(
   egress: OutboundHttpEgressConfig | undefined,
   options: ParseGatewayConfigOptions,
 ): GatewayConfig {
+  const gatewayCertificates = optionalHostCertificates(
+    raw.gatewayCertificates,
+    "gatewayCertificates",
+  );
+  const modelEgress = withHostCertificates(egress, gatewayCertificates);
   const parsed = parseProviders(providersRaw, env, egress, options);
-  const providers = providersWithEgress(parsed, egress);
+  const providers = providersWithEgress(parsed, modelEgress);
   assertUniqueProviderModelIds(providers);
   const merged = mergeCapabilities(inlineCapabilities(parsed), topLevelCapabilities(raw));
   const capabilities = applyToolCallingVerification(
@@ -2501,7 +2511,7 @@ function buildGatewayConfig(
     providers,
   );
   const grounding = parseGroundingLimits(raw);
-  const rerankerSelection = parseRerankerSelection(raw, env, egress, options);
+  const rerankerSelection = parseRerankerSelection(raw, env, modelEgress, options);
   const figma = parseFigmaConnectorConfig(raw);
   const branding = parseGatewayBrandingConfig(raw);
   const groundedAnswers = parseGroundedAnswersConfig(raw);
@@ -2516,6 +2526,7 @@ function buildGatewayConfig(
     ...(grounding !== undefined ? { grounding } : {}),
     ...rerankerSelection,
     ...parseRetrievalModelsConfig(raw, providers, capabilities),
+    ...(gatewayCertificates === undefined ? {} : { gatewayCertificates }),
     ...(egress !== undefined ? { egress } : {}),
     ...(figma !== undefined ? { figma } : {}),
     ...(branding !== undefined ? { branding } : {}),

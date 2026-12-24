@@ -496,17 +496,19 @@ function extraCaCertificates(caBundlePath?: string): readonly string[] {
   const paths = [process.env.NODE_EXTRA_CA_CERTS, caBundlePath].filter(
     (path): path is string => path !== undefined && path.trim().length > 0,
   );
-  return paths.flatMap((path) => {
-    const certs = readCertificateFile(path);
-    // Warn once when a configured path yields no certificates so the operator
-    // can tell the file is missing or unreadable without throwing at startup.
-    if (certs.length === 0 && !warnedCaBundlePaths.has(path)) {
-      warnedCaBundlePaths.add(path);
-      // eslint-disable-next-line no-console
-      console.warn(`[keiko-model-gateway] CA bundle at ${path} could not be read or is empty`);
-    }
-    return certs;
-  });
+  return paths.flatMap(warnedCertificates);
+}
+
+function warnedCertificates(path: string): readonly string[] {
+  const certs = readCertificateFile(path);
+  // Warn once when a configured path yields no certificates so the operator
+  // can tell the file is missing or unreadable without throwing at startup.
+  if (certs.length === 0 && !warnedCaBundlePaths.has(path)) {
+    warnedCaBundlePaths.add(path);
+    // eslint-disable-next-line no-console
+    console.warn(`[keiko-model-gateway] CA bundle at ${path} could not be read or is empty`);
+  }
+  return certs;
 }
 
 type CaCertificateSource = "default" | "system" | "bundled" | "extra";
@@ -567,7 +569,7 @@ function targetCaCertificates(
   const authority = tlsAuthority(target);
   const added = egress?.hostCertificates?.filter((entry) => entry.authority === authority) ?? [];
   if (added.length === 0) return usual;
-  return [...usual, ...added.flatMap((entry) => readCertificateFile(entry.caPath))];
+  return [...usual, ...added.flatMap((entry) => warnedCertificates(entry.caPath))];
 }
 
 // Exposed for tests to reset the one-time warning set between runs.

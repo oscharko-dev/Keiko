@@ -49,6 +49,7 @@ import {
   selectSpeechToTextModel,
   toSafeObject,
   validateBaseUrl,
+  withHostCertificates,
   PROVIDER_ENDPOINT_STYLES,
   REALTIME_AUTH_MODES,
   toolCallingConfigurationFingerprint,
@@ -92,6 +93,7 @@ import {
 import type {
   EnvSource,
   GatewayConfig,
+  HostCertificate,
   ModelCapability,
   ModelReasoningEffort,
   ModelProviderConfig,
@@ -126,11 +128,7 @@ import { CONVERSATION_SYSTEM_PROMPT } from "./conversation-prompt.js";
 import type { ServerLogSink } from "./observability/index.js";
 import { logAutomaticCatalog, type CatalogBackgroundAttempt } from "./gateway-startup-activity.js";
 import { processServerLogSink } from "./process-log-sink.js";
-import {
-  egressWithCertificateChange,
-  readCompanyCertificateChange,
-  type CompanyCertificateChange,
-} from "./gateway-certificate.js";
+import { changedCertificates, readCompanyCertificateChange } from "./gateway-certificate.js";
 import {
   classifyFigmaTransportError,
   FigmaConnectorError,
@@ -576,8 +574,12 @@ function validateLinkLocalGatewayBaseUrl(baseUrl: string, env: EnvSource): Route
 // local-knowledge connectors) would silently inherit the override too.
 export function egressForCandidateValidation(
   deps: Pick<UiHandlerDeps, "config" | "gatewayConfig" | "env" | "egress">,
+  certificates?: readonly HostCertificate[],
 ): GatewayEgressConfig | undefined {
-  const base = currentGatewayEgressConfig(deps);
+  const base = withHostCertificates(
+    currentGatewayEgressConfig(deps),
+    certificates ?? deps.gatewayConfig?.current()?.gatewayCertificates,
+  );
   if (!envFlagEnabled(deps.env, ALLOW_LINK_LOCAL_GATEWAY_ENV)) return base;
   return { ...base, allowLinkLocalAndMetadata: true };
 }
@@ -1556,7 +1558,14 @@ function operatorPolicyBlocks(config: GatewayConfig | undefined): Record<string,
     ...(config?.codingOutageWindowMs === undefined
       ? {}
       : { codingOutageWindowMs: config.codingOutageWindowMs }),
+    ...certificateBlock(config),
   };
+}
+
+function certificateBlock(config: GatewayConfig | undefined): Record<string, unknown> {
+  return config?.gatewayCertificates === undefined
+    ? {}
+    : { gatewayCertificates: config.gatewayCertificates };
 }
 
 function rawCapabilityIsVoice(value: unknown): boolean {
@@ -1692,10 +1701,16 @@ function withInheritedEgress(
   rawConfig: Record<string, unknown>,
   egress: GatewayEgressConfig | undefined,
 ): Record<string, unknown> {
-  if (egress === undefined || Object.hasOwn(rawConfig, "egress")) {
-    return rawConfig;
-  }
-  return { ...rawConfig, egress };
+  if (egress === undefined) return rawConfig;
+  // A model egress names its company certificates; the file keeps those in their own block, which
+  // no other outbound tool reads.
+  const { hostCertificates, ...general } = egress;
+  const raw =
+    hostCertificates === undefined
+      ? rawConfig
+      : { ...rawConfig, gatewayCertificates: hostCertificates };
+  if (Object.hasOwn(raw, "egress") || Object.keys(general).length === 0) return raw;
+  return { ...raw, egress: general };
 }
 
 function modelsEndpoint(baseUrl: string): string {
@@ -2841,7 +2856,7 @@ function discoverConfiguredGatewayCatalog(
       provider.baseUrl,
       provider.apiKey,
       provider.apiKeyHeaderName,
-      config.egress,
+      withHostCertificates(config.egress, config.gatewayCertificates),
       correlationId,
       trace,
       {
@@ -2855,7 +2870,7 @@ function discoverConfiguredGatewayCatalog(
       provider.baseUrl,
       provider.apiKey,
       provider.apiKeyHeaderName,
-      config.egress,
+      withHostCertificates(config.egress, config.gatewayCertificates),
       correlationId,
     ),
     signal,
@@ -2917,6 +2932,7 @@ function discoveredProviderConfig(
     ],
     circuitBreaker: config.circuitBreaker,
     ...(config.egress === undefined ? {} : { egress: config.egress }),
+    ...certificateBlock(config),
   });
   const sourceId = connection.apiKeySourceModelId ?? connection.modelId;
   return id === sourceId
@@ -4062,8 +4078,8 @@ interface SetupRequest {
   readonly figmaAccessToken: string | undefined;
   readonly verifyGateway: boolean;
   readonly verifyFigmaCredential: boolean;
-  /** The company certificate this save adds or removes for its own address (FU-1224-06.15). */
-  readonly companyCertificate?: CompanyCertificateChange | undefined;
+  /** The added company certificates after this save, when it adds or removes one (FU-1224-06.15). */
+  readonly gatewayCertificates?: readonly HostCertificate[] | undefined;
 }
 
 interface SetupModelLists {
@@ -8713,25 +8729,39 @@ function finalizeVerifiedCandidate(
   );
 }
 
-// What a verified setup writes: only the certificate change is added to the egress the file already
-// declares, see withDiskGatewayEgress.
+// A certificate stays only while a connection uses its address: a changed address is asked again.
+function certificatesInUse(
+  config: GatewayConfig,
+  certificates: readonly HostCertificate[],
+): readonly HostCertificate[] {
+  const used = new Set(
+    [...config.providers, ...(config.reranker === undefined ? [] : [config.reranker])]
+      .filter((connection) => connection.baseUrl.startsWith("https://"))
+      .map((connection) => tlsAuthority(new URL(connection.baseUrl))),
+  );
+  return certificates.filter((entry) => used.has(entry.authority));
+}
+
 function verifiedSetupFile(
   verified: VerifiedSetup,
   current: GatewayConfig | undefined,
   deps: UiHandlerDeps,
   storagePath: string,
-  request: SetupRequest,
+  correlationId: string | undefined,
 ): Record<string, unknown> {
   const raw = withDiskGatewayEgress(
     verified.rawConfig,
     storagePath,
     deps,
     current === undefined,
-    request.correlationId,
+    correlationId,
   );
-  if (request.companyCertificate === undefined) return raw;
-  const declared = isRecord(raw.egress) ? (raw.egress as GatewayEgressConfig) : undefined;
-  return { ...raw, egress: egressWithCertificateChange(declared, request.companyCertificate) };
+  const { gatewayCertificates } = verified.config;
+  if (gatewayCertificates === undefined) return raw;
+  return {
+    ...raw,
+    gatewayCertificates: certificatesInUse(verified.config, gatewayCertificates),
+  };
 }
 
 function publishVerifiedCandidate(
@@ -8742,7 +8772,7 @@ function publishVerifiedCandidate(
   request: SetupRequest,
 ): RouteResult {
   persistGatewayConfig(
-    verifiedSetupFile(verified, current, deps, gatewayConfig.storagePath, request),
+    verifiedSetupFile(verified, current, deps, gatewayConfig.storagePath, request.correlationId),
     gatewayConfig.storagePath,
     deps,
     request.correlationId,
@@ -8846,10 +8876,7 @@ async function trySetupCandidate(
     discovery: seams.discovery,
     // The verified and published bindings must resolve against the same operator overrides.
     env: { ...deps.env },
-    egress: egressWithCertificateChange(
-      egressForCandidateValidation(deps),
-      request.companyCertificate,
-    ),
+    egress: egressForCandidateValidation(deps, request.gatewayCertificates),
     figmaAccessToken: request.figmaAccessToken,
     current,
     diagnostics: deps.diagnostics,
@@ -9250,10 +9277,12 @@ function saveExistingConfigUpdate(
 ): RouteResult {
   const workflowEligibilityError = validateWorkflowEligibleModelIds(request, current);
   if (workflowEligibilityError !== undefined) return workflowEligibilityError;
-  const updatedCurrent = withImageFlagPatch(
-    request,
-    withWorkflowEligibilityPatch(request, current),
-  );
+  const updatedCurrent = {
+    ...withImageFlagPatch(request, withWorkflowEligibilityPatch(request, current)),
+    ...(request.gatewayCertificates === undefined
+      ? {}
+      : { gatewayCertificates: request.gatewayCertificates }),
+  };
   const declarations = readMetadataGatewayDeclarations(updatedCurrent, gatewayConfig, deps.env);
   const rawConfig = applyVoiceProviders(
     rawConfigFromCurrent(updatedCurrent, request.figmaAccessToken, request.timeoutMs),
@@ -9506,17 +9535,19 @@ function exhaustedCandidatesResult(
 ): RouteResult {
   return needsAzureDeploymentNames(request, failures)
     ? deploymentNamesRequiredResult(request.correlationId)
-    : unverifiedSetupResult(candidateFailureMessages(failures), request.correlationId);
+    : unverifiedSetupResult(failures, request.correlationId);
 }
 
 // The certificate case has its own code, so that setup can offer to add one.
 function unverifiedSetupResult(
-  errors: readonly string[],
+  failures: readonly SetupCandidateFailure[],
   correlationId: string | undefined,
 ): RouteResult {
-  if (!errors.some((error) => error.includes(SETUP_CANDIDATE_CERTIFICATE_FAILURE))) {
-    return setupFailureResult(errors, correlationId);
-  }
+  const errors = candidateFailureMessages(failures);
+  const untrusted = failures.some(
+    (failure) => candidateErrorMessage(failure.error) === SETUP_CANDIDATE_CERTIFICATE_FAILURE,
+  );
+  if (!untrusted) return setupFailureResult(errors, correlationId);
   return {
     status: 502,
     body: errorBody(
@@ -9556,14 +9587,16 @@ export async function handleGatewaySetup(
   return runGatewaySetup(ctx, deps, gatewayConfig, bodyResult.parsed, action?.revision);
 }
 
-// A changed certificate is only proven by connecting again, so it always verifies the gateway.
+// An added certificate is only proven by connecting with it, so that verifies the gateway. Removing
+// one must not depend on a connection that may only work with it.
 function withCompanyCertificate(
   request: SetupRequest,
   body: unknown,
   configPath: string,
+  current: GatewayConfig | undefined,
 ): SetupRequest | RouteResult {
   if (!isRecord(body) || body.gatewayCertificate === undefined) return request;
-  const change = URL.canParse(request.baseUrl)
+  const change = request.baseUrl.startsWith("https://")
     ? readCompanyCertificateChange(
         body.gatewayCertificate,
         configPath,
@@ -9580,7 +9613,11 @@ function withCompanyCertificate(
       ),
     };
   }
-  return { ...request, companyCertificate: change, verifyGateway: true };
+  return {
+    ...request,
+    gatewayCertificates: changedCertificates(current?.gatewayCertificates, change),
+    verifyGateway: request.verifyGateway || change.caPath !== undefined,
+  };
 }
 
 async function runGatewaySetup(
@@ -9602,7 +9639,7 @@ async function runGatewaySetup(
   if ("status" in read) {
     return read;
   }
-  const request = withCompanyCertificate(read, body, gatewayConfig.storagePath);
+  const request = withCompanyCertificate(read, body, gatewayConfig.storagePath, current);
   if ("status" in request) {
     return request;
   }
