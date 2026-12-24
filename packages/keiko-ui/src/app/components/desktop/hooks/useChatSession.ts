@@ -427,17 +427,15 @@ export function isInFlight(status: SendStatus): boolean {
 // pin the exact string without duplicating it.
 export const CONTEXT_OVERSIZED_USER_MESSAGE =
   "The request exceeds the model's context window. If the provider reports its window, Keiko adopts it.";
-export const GROUNDED_ATTACHMENT_NOTICE =
-  "Attachments are not supported for grounded chats. Remove the attachment or switch to a non-grounded chat.";
-// KEIKO-0793: the voice "admit-and-drop" case (executeSendAttempt's grounded branch, when a
-// spoken turn arrives with staged attachments) is NOT a rejection — ADR-0154 D1 requires a
-// settled final transcript to always be sent, never discarded. It is a materially different
-// outcome from GROUNDED_ATTACHMENT_NOTICE's true pre-admission full-reject (typed path,
-// resolveSendMessageAdmission), which sends nothing at all. Reusing the same string for both
-// described two different outcomes identically, so this is a distinct notice for the
-// admit-and-drop case only.
-export const GROUNDED_ATTACHMENT_DROPPED_NOTICE =
-  "The turn was sent, but its attachments are not supported for grounded chats and were not included.";
+// Why a send left files out. It is a warning at the composer, never a failure (messages.html, "from
+// state to level"): nothing is lost and the person can act. `text` is already in their language; the
+// other two are worded where they are shown.
+export type AttachmentWarning =
+  | { readonly kind: "text"; readonly text: string }
+  // A typed send into a grounded chat with files is not sent at all.
+  | { readonly kind: "grounded-refused" }
+  // A settled spoken turn is always sent (ADR-0154 D1); only its files are left out (KEIKO-0793).
+  | { readonly kind: "grounded-dropped" };
 export const EMPTY_MODEL_RESPONSE_USER_MESSAGE =
   "The model request completed, but the provider did not return any answer text. Retry once; if it happens again, check the selected model deployment in Settings.";
 
@@ -1949,6 +1947,8 @@ export interface UseChatSessionResult {
   regeneratingMessageId: string | undefined;
   error: string | undefined;
   notice?: string | undefined;
+  /** Files the last send left out, shown as a warning at the composer. */
+  attachmentWarning?: AttachmentWarning | undefined;
   clearError?: (() => void) | undefined;
   /** Says calmly in this chat that nothing was sent because the browser is not connected. */
   sayBrowserWait?: (() => void) | undefined;
@@ -3422,7 +3422,11 @@ function canonicalTurnInProgressFailure(error: unknown): FailedSendOutcome {
 type UserPersistenceProof = "persisted" | "missing" | "unknown";
 
 type SendMessageAdmission =
-  | { readonly kind: "rejected"; readonly error?: string }
+  | {
+      readonly kind: "rejected";
+      readonly error?: string;
+      readonly attachmentWarning?: AttachmentWarning;
+    }
   | {
       readonly kind: "accepted";
       readonly canonicalTarget: CanonicalVoiceSendTarget | undefined;
@@ -3474,7 +3478,7 @@ function resolveSendMessageAdmission(input: {
     return { kind: "rejected", error: DESKTOP_CHAT_INPUT_TOO_LARGE_ERROR };
   }
   if (canonicalTarget === undefined && hasGroundingScope(chat) && pendingAttachmentCount > 0) {
-    return { kind: "rejected", error: GROUNDED_ATTACHMENT_NOTICE };
+    return { kind: "rejected", attachmentWarning: { kind: "grounded-refused" } };
   }
   return { kind: "accepted", canonicalTarget, chat, project, content, modelId };
 }
@@ -4245,6 +4249,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
   const error = useChatError(reportedError);
   const [sessionNotice, setSessionNotice] = useState<string | typeof VOICE_ATTACHMENTS_OMITTED>();
   const notice = sessionNoticeText(sessionNotice, uiLanguage);
+  const [attachmentWarning, setAttachmentWarning] = useState<AttachmentWarning>();
   // Issue #185 — most recent grounded answer for the active chat. Cleared when the active
   // chat changes (see openChat) so a stale answer never overhangs into another conversation.
   const [latestGrounded, setLatestGrounded] = useState<GroundedAnswerWire | undefined>();
@@ -4459,6 +4464,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
     setLastSentDocuments([]);
     restoredDraftRef.current = undefined;
     setSubmittedDraft(undefined);
+    setAttachmentWarning(undefined);
     clearPendingAttachments();
   }, [clearPendingAttachments]);
 
@@ -4487,7 +4493,9 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       const extracted = await reader.extractDocumentContext(documents, t, signal);
       const notices = extracted.failures;
       // A cancelled send reads no further file and reports no notice for the one it stopped.
-      if (notices.length > 0 && !signal.aborted) setReportedError(notices.join(" "));
+      if (notices.length > 0 && !signal.aborted) {
+        setAttachmentWarning({ kind: "text", text: notices.join(" ") });
+      }
       return extracted.entries;
     },
     [t],
@@ -5832,7 +5840,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       // GROUNDED_ATTACHMENT_NOTICE — see KEIKO-0793) states that the staged attachments were not
       // part of it. Unconditional on purpose: whichever caller arrives here with staged files,
       // the user is told rather than silently ignored.
-      if (grounded && staged.length > 0) setReportedError(GROUNDED_ATTACHMENT_DROPPED_NOTICE);
+      if (grounded && staged.length > 0) setAttachmentWarning({ kind: "grounded-dropped" });
       const delivery = sendDelivery(request, memory);
       if (hasGroundedRouteScope(chat)) {
         const terminal = await sendGrounded({ ...delivery, correlationId: request.correlationId });
@@ -6396,6 +6404,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         admission.error ??
         (modelRefreshRefusedAt === undefined ? undefined : browserSessionWaitText());
       if (refusal !== undefined) setReportedError(refusal);
+      setAttachmentWarning(admission.attachmentWarning);
     },
     [selectionUnavailable, refuseHeldSelection],
   );
@@ -6439,6 +6448,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       updateSendStatus("queued");
       const clearedDraftRevision = clearAdmittedDraft(options, canonicalTarget);
       setReportedError(undefined);
+      setAttachmentWarning(undefined);
       // AC2 (#2670) — the queue re-attempts a retryable transport failure with the SAME optimistic
       // row, whose id reconciliation already replaced with the durable row it fetched. The id guard
       // alone would therefore project the transcript a second time next to that row, so a
@@ -7159,6 +7169,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       regeneratingMessageId,
       error,
       notice,
+      attachmentWarning,
       clearError,
       sayBrowserWait,
       clearNotice,
@@ -7223,6 +7234,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       regeneratingMessageId,
       error,
       notice,
+      attachmentWarning,
       clearError,
       sayBrowserWait,
       clearNotice,

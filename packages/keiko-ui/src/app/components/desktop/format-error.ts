@@ -440,12 +440,13 @@ function titleForError(message: string, code: string | undefined): string {
     return "Keiko braucht mehr Kontext";
   }
   if (isTooBroadRepositoryQuestion(message, code)) {
-    return "Narrow the connected-source question";
+    return errorTextForSelectedLocale("chat.error.title.tooBroad");
   }
   const gateway = gatewayErrorText(code, "title");
   if (gateway !== undefined) return gateway;
-  if (code !== undefined) return "Request failed";
-  return "Something went wrong";
+  return errorTextForSelectedLocale(
+    code === undefined ? "chat.error.title.unknown" : "chat.error.title.request",
+  );
 }
 
 function remediationForError(message: string, code: string | undefined): string | undefined {
@@ -453,7 +454,7 @@ function remediationForError(message: string, code: string | undefined): string 
     return "Nenne eine konkrete Datei, einen Identifier, eine Fehlermeldung oder eine exakte Phrase.";
   }
   if (isTooBroadRepositoryQuestion(message, code)) {
-    return "Ask about a specific file, folder, symbol, identifier, or exact phrase. For broad questions over large project folders, narrow the Files scope first.";
+    return errorTextForSelectedLocale("chat.error.title.tooBroad.remediation");
   }
   const gateway = gatewayErrorText(code, "remediation");
   if (gateway !== undefined) return gateway;

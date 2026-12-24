@@ -1,6 +1,11 @@
 // #3591: a slow gateway is not a broken gateway, and no gateway timeout text blames the size of the
 // request.
 export const ERROR_TEXT_EN_MESSAGES = {
+  "chat.error.title.unknown": "Something went wrong",
+  "chat.error.title.request": "Request failed",
+  "chat.error.title.tooBroad": "Narrow the connected-source question",
+  "chat.error.title.tooBroad.remediation":
+    "Ask about a specific file, folder, symbol, identifier, or exact phrase. For broad questions over large project folders, narrow the Files scope first.",
   "chat.error.modelNotReady.title": "Model verification needed",
   "chat.error.modelNotReady.message":
     "A readiness check is missing, no longer valid, or failed for the selected model.",

@@ -56,8 +56,6 @@ import { useBrowserReconnect } from "./useBrowserReconnect";
 import {
   CONTEXT_OVERSIZED_USER_MESSAGE,
   DESKTOP_CHAT_INPUT_TOO_LARGE_ERROR,
-  GROUNDED_ATTACHMENT_DROPPED_NOTICE,
-  GROUNDED_ATTACHMENT_NOTICE,
   MAX_ATTACHMENT_BYTES,
   canonicalVoicePageOutboxRetainsPlaintextForTests,
   clearCanonicalVoicePageOutboxForTests,
@@ -5463,7 +5461,8 @@ describe("useChatSession sendMessage — grounded attachment guard", () => {
       await result.current.sendMessage();
     });
 
-    expect(result.current.error).toBe(GROUNDED_ATTACHMENT_NOTICE);
+    expect(result.current.attachmentWarning).toEqual({ kind: "grounded-refused" });
+    expect(result.current.error).toBeUndefined();
     expect(askGrounded).not.toHaveBeenCalled();
     // The optimistic user message must NOT have been appended.
     expect(result.current.messages).toHaveLength(0);
@@ -5532,7 +5531,8 @@ describe("useChatSession sendMessage — grounded attachment guard", () => {
       await result.current.sendMessage();
     });
 
-    expect(result.current.error).toBe(GROUNDED_ATTACHMENT_NOTICE);
+    expect(result.current.attachmentWarning).toEqual({ kind: "grounded-refused" });
+    expect(result.current.error).toBeUndefined();
     expect(askGrounded).not.toHaveBeenCalled();
   });
 
@@ -5991,8 +5991,8 @@ describe("useChatSession sendMessage — grounded attachment guard", () => {
     expect(askGrounded).toHaveBeenCalledTimes(1);
     // KEIKO-0793: the voice admit-and-drop notice must be distinct from the typed path's true
     // pre-admission full-reject notice — they describe materially different outcomes.
-    expect(result.current.error).toBe(GROUNDED_ATTACHMENT_DROPPED_NOTICE);
-    expect(result.current.error).not.toBe(GROUNDED_ATTACHMENT_NOTICE);
+    expect(result.current.attachmentWarning).toEqual({ kind: "grounded-dropped" });
+    expect(result.current.error).toBeUndefined();
     // Nothing was consumed, so the file stays staged and the user can remove it or move it to a
     // non-grounded chat rather than silently losing it.
     expect(result.current.pendingAttachments).toHaveLength(1);

@@ -722,6 +722,33 @@ function captureModuleDeadlines(): AbortController[] {
   return deadlines;
 }
 
+it("warns, and reports no failure, when a file is left out of the send", async () => {
+  const { result } = await prepareDocument();
+  const reader = await vi.importActual<typeof import("./documentContext")>("./documentContext");
+  vi.doMock("./documentContext", () => ({
+    ...reader,
+    extractDocumentContext: vi.fn(async () => ({
+      entries: [],
+      failures: ["entry.txt holds no readable text."],
+    })),
+  }));
+  vi.mocked(sendDesktopChat).mockResolvedValueOnce({
+    chat,
+    messages: [row("question"), row("answer", "assistant")],
+  });
+
+  await act(async () => {
+    await result.current.sendMessage({ forceBuffered: true });
+  });
+
+  expect(sendDesktopChat).toHaveBeenCalledOnce();
+  expect(result.current.attachmentWarning).toEqual({
+    kind: "text",
+    text: "entry.txt holds no readable text.",
+  });
+  expect(result.current.error).toBeUndefined();
+});
+
 it("finishes document extraction even if the UI chunk deadline passes", async () => {
   const { result } = await prepareDocument();
   const deadlines = captureModuleDeadlines();

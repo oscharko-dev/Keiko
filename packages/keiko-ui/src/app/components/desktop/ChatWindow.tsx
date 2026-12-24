@@ -169,6 +169,7 @@ import {
   AttachmentStrip,
   AttachRejectionAlert,
   OmittedDocumentsNote,
+  SendAttachmentWarning,
 } from "./AttachmentStrip";
 import { ChatSentFiles } from "./files/ChatSentFiles";
 import { exceedsAttachmentLimit } from "./hooks/attachment-limits";
@@ -906,7 +907,8 @@ function MessageRegenerateButton({
       <div className="ai-controls" data-live={regenerating ? "true" : "false"}>
         <button
           type="button"
-          className="ai-stop"
+          // A normal action, never the red stop style: red is for failures (messages.html).
+          className="chat-msg-collapse"
           aria-label={regenerating ? t("chat.regenerate.cancel") : t("chat.regenerate.action")}
           aria-busy={regenerating ? "true" : undefined}
           onClick={handleClick}
@@ -6604,6 +6606,7 @@ function ChatWindowComposerFooter({
   clearError,
   notice,
   clearNotice,
+  attachmentWarning,
   canonicalVoiceTurnRequiresRetry,
   retryPendingCanonicalVoiceTurn,
   discardPendingCanonicalVoiceTurn,
@@ -6626,6 +6629,7 @@ function ChatWindowComposerFooter({
   readonly clearError: (() => void) | undefined;
   readonly notice: string | undefined;
   readonly clearNotice: (() => void) | undefined;
+  readonly attachmentWarning: ChatSessionApi["attachmentWarning"];
   readonly canonicalVoiceTurnRequiresRetry: boolean;
   readonly retryPendingCanonicalVoiceTurn: (() => void) | undefined;
   readonly discardPendingCanonicalVoiceTurn: (() => void) | undefined;
@@ -6656,6 +6660,7 @@ function ChatWindowComposerFooter({
               barCompact={effectiveBarCompact}
             />
             <FilesBeingReadNotice shown={files.held} />
+            <SendAttachmentWarning warning={attachmentWarning} />
             <ComposerSkillNotice />
             <ChatSourceTransitionStatus transition={sourceTransition} />
             <ComposerStateNotices
@@ -6720,6 +6725,7 @@ export function ChatWindow({
     regeneratingMessageId,
     error,
     notice,
+    attachmentWarning,
     noEligibleModels,
     sendMessage,
     regenerateMessage,
@@ -6984,6 +6990,7 @@ export function ChatWindow({
             clearError={session.clearError}
             notice={notice}
             clearNotice={session.clearNotice}
+            attachmentWarning={attachmentWarning}
             canonicalVoiceTurnRequiresRetry={canonicalVoiceTurnRequiresRetry === true}
             retryPendingCanonicalVoiceTurn={retryPendingCanonicalVoiceTurn}
             discardPendingCanonicalVoiceTurn={discardPendingCanonicalVoiceTurn}
