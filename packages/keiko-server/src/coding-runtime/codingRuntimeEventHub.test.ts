@@ -881,4 +881,17 @@ describe("CodingRuntimeEventHub once-per-run facts", () => {
       ordinary(3);
     },
   );
+
+  it.each([
+    ["recovery", recovery],
+    ["terminal", terminal],
+  ] as const)("leave no silent gap when a %s frame clears the ordinary ones", (_name, last) => {
+    const hub = new CodingRuntimeEventHub();
+    hub.publish(approval("run-a", 1));
+    hub.publish(fact("run-a"));
+    hub.publish(status("run-a", 2));
+    hub.publish(last("run-a", 3));
+    expectNoSilentGap(hub, 3);
+    expect(hub.replay("run-a", "run-a:0")).toMatchObject({ ok: false, reason: "cursor-evicted" });
+  });
 });
