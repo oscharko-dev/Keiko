@@ -4367,7 +4367,7 @@ function finalize(state: RunState, status: IndexingResult["status"]): IndexingRe
   return result;
 }
 
-// Closes the row of a run that threw outside `runToTerminal`. When the store refuses that too, the
+// Closes the row of a run that ends with a throw. When the store refuses that too, the
 // finished line names why the row stayed open, the caller still gets the first error, and the row is
 // settled when the store is opened again.
 function closeFailedJob(state: RunState, error: unknown): void {
