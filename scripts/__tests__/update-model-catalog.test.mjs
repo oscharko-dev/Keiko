@@ -5,7 +5,15 @@
 // temporary folder.
 
 import { Buffer } from "node:buffer";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { check, resolveConfig } from "prettier";
@@ -23,6 +31,7 @@ import {
   renderSnapshot,
   SNAPSHOT_PATH,
   timeOfDayFactor,
+  writeAtomically,
 } from "../update-model-catalog.mjs";
 
 const PROVIDERS = ["anthropic", "deepseek", "google", "openai"];
@@ -184,7 +193,7 @@ describe("buildCatalog", () => {
         interleaved: true,
         interleavedField: "reasoning_content",
       },
-      inputModalities: ["text", "image"],
+      inputModalities: ["image", "text"],
       outputModalities: ["text"],
       imageInput: true,
       pricing: {
@@ -222,6 +231,8 @@ describe("buildCatalog", () => {
     ["a name that is a number", (m) => (m.name = 7)],
     ["an empty name", (m) => (m.name = " ")],
     ["a control character in the name", (m) => (m.name = "bad\u0007name")],
+    ["a bidi override in the name", (m) => (m.name = "safe\u202Eeman")],
+    ["a line separator in the name", (m) => (m.name = "two\u2028lines")],
     ["tool_call as text", (m) => (m.tool_call = "yes")],
     ["a missing tool_call", (m) => delete m.tool_call],
     ["a negative context window", (m) => (m.limit.context = -1)],
@@ -243,10 +254,22 @@ describe("buildCatalog", () => {
     ],
     ["a status with capitals", (m) => (m.status = "Deprecated")],
     ["a release date in words", (m) => (m.release_date = "yesterday")],
+    ["a release date that is no calendar day", (m) => (m.release_date = "2026-02-30")],
+    [
+      "a reasoning budget whose minimum is above its maximum",
+      (m) => {
+        m.reasoning = true;
+        m.reasoning_options = [{ type: "budget_tokens", min: 2048, max: 1024 }];
+      },
+    ],
+    [
+      "reasoning controls on a model without reasoning",
+      (m) => (m.reasoning_options = [{ type: "toggle" }]),
+    ],
     ["an interleaved field that is a number", (m) => (m.interleaved = { field: 7 })],
     [
       "a tier of an unknown kind",
-      (m) => (m.cost.tiers = [{ input: 1, output: 2, tier: { type: "region" } }]),
+      (m) => (m.cost.tiers = [{ input: 1, output: 2, tier: { type: "region", size: 10 } }]),
     ],
     [
       "two tiers at the same size",
@@ -274,7 +297,7 @@ describe("buildCatalog", () => {
     const documents = fixture();
     const text = JSON.stringify(documents.api);
     expect(() => buildCatalog(sourcesOf(documents, text.slice(0, text.length - 10)))).toThrow(
-      /not complete JSON/u,
+      /not valid JSON/u,
     );
   });
 
@@ -294,14 +317,34 @@ describe("buildCatalog", () => {
     }
   });
 
-  it("fails on a __proto__ key inside an entry", () => {
+  it.each(["__proto__", "constructor", "prototype"])(
+    "fails on a %s key in an entry, the api root, a models map and a cost",
+    (key) => {
+      const documents = fixture();
+      const injected = `"${key}":{"polluted":true}`;
+      const texts = [
+        JSON.stringify(documents.api).replace('"tool_call":true', `"tool_call":true,${injected}`),
+        JSON.stringify(documents.api).replace(/^\{/u, `{${injected},`),
+        JSON.stringify(documents.api).replace('"models":{', `"models":{${injected},`),
+        JSON.stringify(documents.api).replace('"cost":{', `"cost":{${injected},`),
+      ];
+      for (const text of texts) {
+        expect(() => buildCatalog(sourcesOf(documents, text))).toThrow(
+          new RegExp(`forbidden key ${key}`, "u"),
+        );
+      }
+    },
+  );
+
+  it("fails on a forbidden key in a v2 document and in a multiplier", () => {
     const documents = fixture();
-    const text = JSON.stringify(documents.api).replace(
-      '"tool_call":true',
-      '"tool_call":true,"__proto__":{"polluted":true}',
+    const sources = sourcesOf(documents);
+    const v2Text = JSON.stringify(documents.v2.openai).replace(/^\{/u, '{"__proto__":{},');
+    sources.providerBytes.openai = Buffer.from(v2Text);
+    expect(() => buildCatalog(sources)).toThrow(/forbidden key __proto__/u);
+    expect(() => timeOfDayFactor([JSON.parse('{"__proto__":{},"factor":2}')], "t")).toThrow(
+      /forbidden key __proto__/u,
     );
-    expect(() => buildCatalog(sourcesOf(documents, text))).toThrow(/forbidden key __proto__/u);
-    expect({}.polluted).toBeUndefined();
   });
 
   it("fails when a model is missing from its provider's v2 document", () => {
@@ -330,7 +373,7 @@ describe("time-of-day price factors", () => {
     const catalog = withMultipliers([
       { when: { service_tier: { equals: "priority" } }, factor: 2 },
       { when: { region: { equals: "us" } }, factor: { text: 1.1 } },
-      { when: { batch: { equals: true } }, factor: { text: 0.5 } },
+      { when: { batch: { equals: true } }, factor: { text: 2 } },
       { when: { date: { lt: "2027-01-01" } }, factor: 3 },
       { when: { ...PEAK_HOURS, region: { equals: "us" } }, factor: 4 },
       {
@@ -365,15 +408,46 @@ describe("time-of-day price factors", () => {
     expect(timeOfDayFactor(stacked, "t")).toEqual({ input: 3, output: 3 });
   });
 
+  it("fails on a factor shape it does not know instead of skipping it", () => {
+    for (const factor of [
+      { input: 2, output: 2 },
+      { text: { cache_read: 2 } },
+      { text: 2, bogus: "x" },
+    ]) {
+      expect(() => timeOfDayFactor([{ when: PEAK_HOURS, factor }], "t")).toThrow(/unknown key/u);
+    }
+  });
+
+  it("fails on an unknown condition under not, and on nesting without end", () => {
+    expect(() =>
+      timeOfDayFactor([{ when: { not: { moon_phase: { equals: "full" } } }, factor: 2 }], "t"),
+    ).toThrow(/unknown price condition "moon_phase"/u);
+    let when = { utc_hours: { gte: "01:00" } };
+    for (let depth = 0; depth < 200_000; depth += 1) when = { not: when };
+    expect(() => timeOfDayFactor([{ when, factor: 2 }], "t")).toThrow(/nests deeper than 16/u);
+  });
+
+  it("quotes an unknown condition key escaped and short, so it cannot fake output", () => {
+    const key = `\u001b[32mPASS\n${"x".repeat(200)}`;
+    try {
+      timeOfDayFactor([{ when: { [key]: {} }, factor: 2 }], "t");
+      expect.unreachable("an unknown key must fail");
+    } catch (error) {
+      expect(error).toBeInstanceOf(CatalogUpdateError);
+      expect(error.message).not.toMatch(/\p{Cc}/u);
+      expect(error.message.length).toBeLessThan(200);
+    }
+  });
+
   it("fails on a condition it does not know instead of guessing", () => {
     expect(() =>
       withMultipliers([{ when: { moon_phase: { equals: "full" } }, factor: 2 }]),
-    ).toThrow(/unknown price condition moon_phase/u);
+    ).toThrow(/unknown price condition "moon_phase"/u);
     expect(() =>
       withMultipliers([
         { when: { all: [{ utc_hours: { gte: "01:00" } }, { tide: { equals: 1 } }] }, factor: 2 },
       ]),
-    ).toThrow(/unknown price condition tide/u);
+    ).toThrow(/unknown price condition "tide"/u);
   });
 
   it("fails on a malformed multiplier", () => {
@@ -425,10 +499,44 @@ describe("main", () => {
     const modified = statSync(out).mtimeMs;
     const second = await run(args);
     expect(second.lines).toEqual([
+      "update-model-catalog: models anthropic 2, deepseek 2, google 2, openai 2",
       "update-model-catalog: PASS — the snapshot is current, nothing written",
     ]);
     expect(readFileSync(out)).toEqual(bytes);
     expect(statSync(out).mtimeMs).toBe(modified);
+  });
+
+  it("rewrites a snapshot whose data is current but whose text is not what it renders", async () => {
+    const out = join(temporaryFolder(), "snapshot.generated.ts");
+    const args = [
+      "--from-dir",
+      writeSources(fixture()),
+      "--source-date",
+      SOURCE_DATE,
+      "--out",
+      out,
+    ];
+    await run(args);
+    const rendered = readFileSync(out, "utf8");
+    writeFileSync(out, rendered.replace("// GENERATED", "// OLD HEADER, GENERATED"));
+    const again = await run(args);
+    expect(again.lines.at(-1)).toMatch(/PASS — wrote snapshot/u);
+    expect(readFileSync(out, "utf8")).toBe(rendered);
+  });
+
+  it("refuses a target that is not a model catalogue snapshot", async () => {
+    const out = join(temporaryFolder(), "other.mjs");
+    writeFileSync(out, "export const something = 1;\n");
+    const args = [
+      "--from-dir",
+      writeSources(fixture()),
+      "--source-date",
+      SOURCE_DATE,
+      "--out",
+      out,
+    ];
+    await expect(run(args)).rejects.toThrow(/is not a model catalogue snapshot/u);
+    expect(readFileSync(out, "utf8")).toBe("export const something = 1;\n");
   });
 
   it("leaves the snapshot unchanged when the input is malformed or truncated", async () => {
@@ -512,6 +620,27 @@ describe("main", () => {
   });
 });
 
+describe("writeAtomically", () => {
+  it("replaces the target and leaves no temporary file", () => {
+    const folder = temporaryFolder();
+    const target = join(folder, "snapshot.generated.ts");
+    writeFileSync(target, "old");
+    writeAtomically(target, "new");
+    expect(readFileSync(target, "utf8")).toBe("new");
+    expect(readdirSync(folder)).toEqual(["snapshot.generated.ts"]);
+  });
+
+  it("leaves the target intact and no temporary file when the rename fails", () => {
+    const folder = temporaryFolder();
+    const target = join(folder, "snapshot.generated.ts");
+    mkdirSync(target);
+    writeFileSync(join(target, "keep.txt"), "kept");
+    expect(() => writeAtomically(target, "new")).toThrow();
+    expect(readFileSync(join(target, "keep.txt"), "utf8")).toBe("kept");
+    expect(readdirSync(folder)).toEqual(["snapshot.generated.ts"]);
+  });
+});
+
 describe("fetchSources", () => {
   function response(body, { status = 200, headers = {}, redirected = false } = {}) {
     const answer = new globalThis.Response(body, {
@@ -573,6 +702,18 @@ describe("fetchSources", () => {
       return answer;
     });
     await expect(fetchSources(undated.fetchImpl)).rejects.toThrow(/Date header/u);
+  });
+
+  it("dates the source by Last-Modified when the server sends it", async () => {
+    const documents = fixture();
+    const { fetchImpl } = stubFetch(documents, (url) =>
+      url === "https://models.dev/api.json"
+        ? response(JSON.stringify(documents.api), {
+            headers: { "last-modified": "Mon, 21 Dec 2026 08:00:00 GMT" },
+          })
+        : undefined,
+    );
+    expect((await fetchSources(fetchImpl)).sourceDate).toBe("2026-12-21");
   });
 });
 

@@ -10,9 +10,8 @@ modify the Apache License 2.0 that applies to this repository.
 
 This product includes a model catalogue derived from models.dev
 (https://models.dev, https://github.com/anomalyco/models.dev). It is compiled
-into the model gateway package from
-packages/keiko-model-gateway/src/model-catalog/snapshot.generated.ts and is
-licensed under the MIT License:
+into Keiko's model gateway (model-catalog/snapshot.generated) and is licensed
+under the MIT License:
 
 MIT License
 

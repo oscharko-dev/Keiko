@@ -19,8 +19,15 @@ const SNAPSHOT = [
 const SOURCE_FILE = /\.(?:[cm]?[jt]s|tsx|jsx)$/u;
 const TEST_FILE = /\.(?:test|spec)\.[cm]?[jt]sx?$/u;
 const SKIPPED_DIRECTORIES = new Set(["node_modules", "dist", "__tests__", "__fixtures__"]);
-// An address, not the project's name in prose: `//models.dev` or `models.dev/`.
-const MODELS_DEV_ADDRESS = /\/\/models\.dev|models\.dev\//iu;
+// The host in any written form (a URL, a bare host string, a subdomain), but not the project's name
+// in prose, which follows a space.
+const MODELS_DEV_ADDRESS = /["'`/.@]models\.dev\b/iu;
+// Quoted identifiers that only look like a host: OpenCode's service id, which Keiko refuses because
+// it leaves the machine (#3905).
+const NOT_AN_ADDRESS = ['"opencode.models.dev"'];
+// What the catalogue's own sources may import: each other, and types from the contracts package.
+const ALLOWED_CATALOG_IMPORT = /^(?:\.\/[a-z.-]+\.js|@oscharko-dev\/keiko-contracts)$/u;
+const IMPORT_SPECIFIER = /\b(?:from|import)\s*\(?\s*["']([^"']+)["']/gu;
 
 function sourceFiles(directory: string): string[] {
   return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
@@ -49,9 +56,28 @@ describe("model catalogue without network", () => {
     const files = productSourceRoots().flatMap(sourceFiles);
     expect(files.length).toBeGreaterThan(100);
     const offenders = files
-      .filter((file) => MODELS_DEV_ADDRESS.test(readFileSync(file, "utf8")))
+      .filter((file) => {
+        const text = NOT_AN_ADDRESS.reduce(
+          (rest, identifier) => rest.replaceAll(identifier, ""),
+          readFileSync(file, "utf8"),
+        );
+        return MODELS_DEV_ADDRESS.test(text);
+      })
       .map((file) => relative(REPO_ROOT, file).split(sep).join("/"));
     expect(offenders).toEqual([SNAPSHOT.join("/")]);
+  });
+
+  it("lets the catalogue's sources import nothing but each other and contract types", () => {
+    const folder = join(REPO_ROOT, ...SNAPSHOT.slice(0, -1));
+    const files = sourceFiles(folder);
+    expect(files.length).toBeGreaterThanOrEqual(4);
+    const imports = files.flatMap((file) =>
+      [...readFileSync(file, "utf8").matchAll(IMPORT_SPECIFIER)].map((match) => match[1]),
+    );
+    expect(imports.length).toBeGreaterThan(0);
+    expect(imports.filter((specifier) => !ALLOWED_CATALOG_IMPORT.test(specifier ?? ""))).toEqual(
+      [],
+    );
   });
 
   it("loads and answers every lookup while each network request would throw", async () => {

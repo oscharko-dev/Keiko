@@ -13,6 +13,15 @@ import type { CatalogModel, CatalogProviderId } from "./types.js";
 
 const PROVIDERS: readonly CatalogProviderId[] = ["anthropic", "deepseek", "google", "openai"];
 
+function unfrozenPaths(value: unknown, path: string): string[] {
+  if (typeof value !== "object" || value === null) return [];
+  const own = Object.isFrozen(value) ? [] : [path];
+  return [
+    ...own,
+    ...Object.entries(value).flatMap(([key, child]) => unfrozenPaths(child, `${path}.${key}`)),
+  ];
+}
+
 function syntheticModel(pricing: CatalogModel["pricing"]): CatalogModel {
   return {
     provider: "deepseek",
@@ -40,13 +49,7 @@ describe("listCatalogModels", () => {
 
   it("hands out frozen lists and entries, down to nested values", () => {
     for (const provider of PROVIDERS) {
-      const models = listCatalogModels(provider);
-      expect(Object.isFrozen(models)).toBe(true);
-      for (const model of models) {
-        expect(Object.isFrozen(model)).toBe(true);
-        expect(Object.isFrozen(model.reasoning)).toBe(true);
-        if (model.pricing !== undefined) expect(Object.isFrozen(model.pricing)).toBe(true);
-      }
+      expect(unfrozenPaths(listCatalogModels(provider), provider)).toEqual([]);
     }
     const first = listCatalogModels("deepseek")[0];
     expect(() => {
@@ -87,13 +90,18 @@ describe("lookupCatalogModel", () => {
     }
     expect(lookupCatalogModel("mistral" as CatalogProviderId, "anything")).toBeUndefined();
   });
+
+  it("answers nothing for a prototype key used as the provider", () => {
+    for (const provider of ["__proto__", "constructor", "toString", "hasOwnProperty"]) {
+      expect(lookupCatalogModel(provider as CatalogProviderId, "constructor")).toBeUndefined();
+      expect(listCatalogModels(provider as CatalogProviderId)).toEqual([]);
+    }
+  });
 });
 
 describe("MODEL_CATALOG_PROVENANCE", () => {
   it("is frozen, nested records included", () => {
-    expect(Object.isFrozen(MODEL_CATALOG_PROVENANCE)).toBe(true);
-    expect(Object.isFrozen(MODEL_CATALOG_PROVENANCE.modelCounts)).toBe(true);
-    expect(Object.isFrozen(MODEL_CATALOG_PROVENANCE.multiplierSourceSha256)).toBe(true);
+    expect(unfrozenPaths(MODEL_CATALOG_PROVENANCE, "provenance")).toEqual([]);
   });
 });
 
@@ -122,6 +130,24 @@ describe("catalogSpendLimitPricing", () => {
     });
   });
 
+  it("prices prompt tokens at the cache write price when that is higher, in every tier", () => {
+    const base = { input: 10, output: 50, cacheWrite: 12.5 };
+    expect(catalogSpendLimitPricing(syntheticModel(base))).toEqual({
+      inputUsdPerMillionTokens: 12.5,
+      outputUsdPerMillionTokens: 50,
+    });
+    const tiered = {
+      input: 3,
+      output: 15,
+      cacheWrite: 3.75,
+      contextTiers: [{ fromContextTokens: 200_000, input: 6, output: 22.5, cacheWrite: 7.5 }],
+    };
+    expect(catalogSpendLimitPricing(syntheticModel(tiered))).toEqual({
+      inputUsdPerMillionTokens: 7.5,
+      outputUsdPerMillionTokens: 22.5,
+    });
+  });
+
   it("raises each side by its peak-hour factor", () => {
     const pricing = { input: 0.25, output: 1, timeOfDayFactor: { input: 2, output: 3 } };
     const result = catalogSpendLimitPricing(syntheticModel(pricing));
@@ -129,15 +155,39 @@ describe("catalogSpendLimitPricing", () => {
     expect(Object.isFrozen(result)).toBe(true);
   });
 
-  it("never prices a shipped entry below its own base price", () => {
+  it("never prices a shipped entry below any input, cache write, output or reasoning price", () => {
     for (const model of MODEL_CATALOG_MODELS) {
       const result = catalogSpendLimitPricing(model);
       if (model.pricing === undefined) {
         expect(result).toBeUndefined();
         continue;
       }
-      expect(result?.inputUsdPerMillionTokens).toBeGreaterThanOrEqual(model.pricing.input);
-      expect(result?.outputUsdPerMillionTokens).toBeGreaterThanOrEqual(model.pricing.output);
+      const bands = [model.pricing, ...(model.pricing.contextTiers ?? [])];
+      const promptPrices = bands.flatMap((band) => [band.input, band.cacheWrite ?? 0]);
+      const outputPrices = bands.flatMap((band) => [band.output, band.reasoning ?? 0]);
+      expect(result?.inputUsdPerMillionTokens).toBeGreaterThanOrEqual(Math.max(...promptPrices));
+      expect(result?.outputUsdPerMillionTokens).toBeGreaterThanOrEqual(Math.max(...outputPrices));
+    }
+  });
+
+  it("prices every shipped entry with a peak-hour factor above its highest off-peak price", () => {
+    const peaked = MODEL_CATALOG_MODELS.filter((model) => model.pricing?.timeOfDayFactor);
+    expect(peaked.length).toBeGreaterThan(0);
+    for (const model of peaked) {
+      const pricing = model.pricing;
+      if (pricing === undefined) continue;
+      const result = catalogSpendLimitPricing(model);
+      const factor = pricing.timeOfDayFactor ?? { input: 1, output: 1 };
+      const offPeakPricing = { ...pricing };
+      Reflect.deleteProperty(offPeakPricing, "timeOfDayFactor");
+      const offPeak = catalogSpendLimitPricing({ ...model, pricing: offPeakPricing });
+      expect(result?.inputUsdPerMillionTokens).toBeCloseTo(
+        (offPeak?.inputUsdPerMillionTokens ?? 0) * factor.input,
+      );
+      expect(result?.outputUsdPerMillionTokens).toBeCloseTo(
+        (offPeak?.outputUsdPerMillionTokens ?? 0) * factor.output,
+      );
+      expect(Math.max(factor.input, factor.output)).toBeGreaterThan(1);
     }
   });
 });

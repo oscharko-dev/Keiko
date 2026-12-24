@@ -42,8 +42,9 @@ export interface CatalogPriceTier extends CatalogTokenPrices {
 }
 
 /**
- * Factors above 1 that raise the text prices at certain times of day (peak hours). Service tier,
- * batch and regional factors are deliberately not part of the catalogue.
+ * Factors above 1 that raise the text prices at certain times of day (peak hours). `input` applies
+ * to the input-side prices (cache write included), `output` to the output and reasoning prices.
+ * Service tier, batch and regional factors are deliberately not part of the catalogue.
  */
 export interface CatalogTimeOfDayFactor {
   readonly input: number;
@@ -83,7 +84,7 @@ export interface CatalogModel {
 export interface CatalogProvenance {
   readonly sourceUrl: string;
   readonly multiplierSourceUrl: string;
-  /** The date the source served the data (`YYYY-MM-DD`). */
+  /** The day the source served the data (`YYYY-MM-DD`): its `Last-Modified`, else its `Date`. */
   readonly sourceDate: string;
   /** SHA-256 of the bytes of `sourceUrl` as read. */
   readonly sourceSha256: string;

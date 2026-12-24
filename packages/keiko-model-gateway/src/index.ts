@@ -366,4 +366,17 @@ export type { GatewayToolCatalogBridge } from "./toolCatalogBridge.js";
 export { cancellableDelay } from "./resilience.js";
 
 // The public model catalogue that ships with the product (#4980): offline lookups, never a registry.
-export * from "./model-catalog/index.js";
+export {
+  catalogSpendLimitPricing,
+  listCatalogModels,
+  lookupCatalogModel,
+  MODEL_CATALOG_PROVENANCE,
+  type CatalogModel,
+  type CatalogPriceTier,
+  type CatalogPricing,
+  type CatalogProvenance,
+  type CatalogProviderId,
+  type CatalogReasoning,
+  type CatalogTimeOfDayFactor,
+  type CatalogTokenPrices,
+} from "./model-catalog/index.js";

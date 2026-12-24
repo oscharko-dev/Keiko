@@ -56,16 +56,19 @@ export function listCatalogModels(provider: CatalogProviderId): readonly Catalog
 }
 
 /**
- * The highest list price the catalogue knows for a model, for a spend limit that must never count
- * too little: the highest context tier, reasoning billed at the higher of the reasoning and output
- * price, both raised by the peak-hour factor. `undefined` when the source states no price, so a
- * spend limit can fail closed instead of treating the model as free.
+ * The highest text list price the catalogue states for a model, for a spend limit that should not
+ * count too little. Prompt tokens take the higher of the input and the cache write price (a spend
+ * limit prices cache writes as prompt tokens), output tokens the higher of the output and the
+ * reasoning price; both come from the highest context tier and are raised by the peak-hour factor.
+ * Prices the source does not list, such as audio tokens or longer-lived cache writes, are not
+ * covered. `undefined` when the source states no price, so a spend limit can fail closed instead of
+ * treating the model as free.
  */
 export function catalogSpendLimitPricing(model: CatalogModel): ModelCapabilityPricing | undefined {
   const pricing = model.pricing;
   if (pricing === undefined) return undefined;
   const bands = [pricing, ...(pricing.contextTiers ?? [])];
-  const input = Math.max(...bands.map((band) => band.input));
+  const input = Math.max(...bands.map((band) => Math.max(band.input, band.cacheWrite ?? 0)));
   const output = Math.max(...bands.map((band) => Math.max(band.output, band.reasoning ?? 0)));
   const factor = pricing.timeOfDayFactor ?? { input: 1, output: 1 };
   return Object.freeze({

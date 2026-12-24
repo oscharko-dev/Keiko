@@ -8,12 +8,14 @@
 // https://models.dev/api.json (the v1 API) for the facts and, from each provider's v2 document, only
 // the peak-hour price factors that v1 leaves out. `--from-dir` reads `api.json` and
 // `v2-<provider>.json` from a folder instead. Every kept value is checked; malformed or truncated
-// input fails before anything is written. The snapshot is canonical (sorted, fixed field order,
-// formatted with the repository's Prettier) and is left untouched when its data did not change, so
-// two runs on the same input change nothing. `--allow-shrink` permits a provider to lose more than
-// half of its models. `--out <path>` writes elsewhere (tests).
+// input, an unknown price condition or an unknown factor shape fails before anything is written.
+// The snapshot is canonical (sorted, fixed field order, formatted with the repository's Prettier)
+// and is left untouched when its data and its rendering did not change, so two runs on the same
+// input change nothing. `--allow-shrink` permits a provider to lose more than half of its models
+// (the guard compares counts, not ids). `--out <path>` writes elsewhere (tests).
 
 import { Buffer } from "node:buffer";
+import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -39,10 +41,13 @@ const MAX_TOKENS = 100_000_000;
 const MAX_PRICE = 100_000;
 const MAX_FACTOR = 100;
 const MAX_LIST = 64;
+const MAX_CONDITION_DEPTH = 16;
 const ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:@-]{0,127}$/u;
 const WORD_PATTERN = /^[a-z][a-z0-9_-]{0,31}$/u;
-const DATE_PATTERN = /^\d{4}-(?:0[1-9]|1[0-2])(?:-(?:0[1-9]|[12]\d|3[01]))?$/u;
-const SOURCE_DATE_PATTERN = /^\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])$/u;
+const DATE_PATTERN = /^(\d{4})-(0[1-9]|1[0-2])(?:-(0[1-9]|[12]\d|3[01]))?$/u;
+// Control, format (bidi overrides, zero-width) and line or paragraph separator characters: a name
+// lands in a checked-in source file and in the interface, where they could disguise text.
+const UNSAFE_NAME_CHARACTER = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
 const FORBIDDEN_KEYS = Object.freeze(["__proto__", "constructor", "prototype"]);
 
 // Every condition key the v2 schema knows (models.dev packages/core/src/schema-v2.ts). A key outside
@@ -78,11 +83,20 @@ const KNOWN_CONDITION_KEYS = new Set([
 ]);
 const TIME_OF_DAY_KEYS = new Set(["utc_days", "utc_hours", "holiday"]);
 const CONDITION_COMBINATORS = new Set(["all", "any", "not"]);
+// A factor object names the cost parts it scales (`{ text = 2, audio = 2 }`); inside `text`, only
+// the input and output sides are known. Any other key fails the run rather than be skipped.
+const FACTOR_KEYS = new Set(["text", "image", "audio", "video", "web_search"]);
+const TEXT_FACTOR_KEYS = new Set(["input", "output"]);
 
 export class CatalogUpdateError extends Error {}
 
 function fail(reason) {
   throw new CatalogUpdateError(reason);
+}
+
+/** Source text quoted in a message: JSON-escaped and short, so it cannot fake output lines. */
+function quoted(value) {
+  return JSON.stringify(String(value).slice(0, 64));
 }
 
 function withoutUndefined(entries) {
@@ -96,6 +110,11 @@ function requireRecord(value, where) {
   const forbidden = FORBIDDEN_KEYS.find((key) => Object.hasOwn(value, key));
   if (forbidden !== undefined) fail(`${where} carries the forbidden key ${forbidden}`);
   return value;
+}
+
+function requireKnownKeys(record, known, where) {
+  const unknown = Object.keys(record).find((key) => !known.has(key));
+  if (unknown !== undefined) fail(`${where} names the unknown key ${quoted(unknown)}`);
 }
 
 function requireArray(value, where) {
@@ -129,11 +148,14 @@ function requireTokens(value, where) {
   return value;
 }
 
+function optionalTokens(value, where) {
+  return value === undefined ? undefined : requireTokens(value, where);
+}
+
 // models.dev writes 0 where a limit does not apply (an image model has no context window). A zero
 // is no usable statement about a window, so it stays absent rather than look like one.
 function optionalLimit(value, where) {
-  if (value === undefined) return undefined;
-  const tokens = requireTokens(value, where);
+  const tokens = optionalTokens(value, where);
   return tokens === 0 ? undefined : tokens;
 }
 
@@ -154,9 +176,17 @@ function requireWords(value, where) {
   return words;
 }
 
+function isCalendarDate(value) {
+  const match = DATE_PATTERN.exec(value);
+  if (match === null) return false;
+  if (match[3] === undefined) return true;
+  const [year, month, day] = [Number(match[1]), Number(match[2]), Number(match[3])];
+  return new Date(Date.UTC(year, month - 1, day)).getUTCDate() === day;
+}
+
 function optionalDate(value, where) {
   if (value === undefined) return undefined;
-  if (typeof value !== "string" || !DATE_PATTERN.test(value)) fail(`${where} is not a date`);
+  if (typeof value !== "string" || !isCalendarDate(value)) fail(`${where} is not a date`);
   return value;
 }
 
@@ -164,12 +194,7 @@ function requireName(value, where) {
   if (typeof value !== "string" || value.trim() === "" || value.length > 200) {
     fail(`${where} is not a name`);
   }
-  if (/\p{Cc}/u.test(value)) fail(`${where} carries a control character`);
-  return value;
-}
-
-function requireId(value, where) {
-  if (!ID_PATTERN.test(value)) fail(`${where} is not a model id`);
+  if (UNSAFE_NAME_CHARACTER.test(value)) fail(`${where} carries a control or format character`);
   return value;
 }
 
@@ -190,19 +215,24 @@ function limitFields(value, where) {
 
 function budgetTokens(option, where) {
   const budget = withoutUndefined({
-    min: option.min === undefined ? undefined : requireTokens(option.min, `${where}.min`),
-    max: option.max === undefined ? undefined : requireTokens(option.max, `${where}.max`),
+    min: optionalTokens(option.min, `${where}.min`),
+    max: optionalTokens(option.max, `${where}.max`),
   });
+  if (budget.min !== undefined && budget.max !== undefined && budget.min > budget.max) {
+    fail(`${where}.min is above its max`);
+  }
   return Object.keys(budget).length === 0 ? undefined : budget;
 }
 
 function reasoningOption(option, where, fields) {
   if (option.type === "toggle") return { ...fields, toggle: true };
-  if (option.type === "effort")
+  if (option.type === "effort") {
     return { ...fields, efforts: requireWords(option.values, `${where}.values`) };
-  if (option.type === "budget_tokens")
+  }
+  if (option.type === "budget_tokens") {
     return { ...fields, budgetTokens: budgetTokens(option, where) };
-  return fail(`${where}.type is not a known reasoning option`);
+  }
+  return fail(`${where}.type ${quoted(option.type)} is not a known reasoning option`);
 }
 
 function reasoningOptionFields(value, where) {
@@ -211,7 +241,7 @@ function reasoningOptionFields(value, where) {
   let fields = {};
   for (const [index, item] of requireArray(value, where).entries()) {
     const option = requireRecord(item, `${where}[${index}]`);
-    if (seen.has(option.type)) fail(`${where} repeats the option ${String(option.type)}`);
+    if (seen.has(option.type)) fail(`${where} repeats the option ${quoted(option.type)}`);
     seen.add(option.type);
     fields = reasoningOption(option, `${where}[${index}]`, fields);
   }
@@ -226,13 +256,16 @@ function interleavedFields(value, where) {
 }
 
 function reasoningFields(model, where) {
+  const supported = requireBoolean(model.reasoning, `${where}.reasoning`);
   const fields = {
-    supported: requireBoolean(model.reasoning, `${where}.reasoning`),
     ...reasoningOptionFields(model.reasoning_options, `${where}.reasoning_options`),
     ...interleavedFields(model.interleaved, `${where}.interleaved`),
   };
+  if (!supported && Object.values(fields).some((field) => field !== undefined)) {
+    fail(`${where} states reasoning controls for a model without reasoning`);
+  }
   return withoutUndefined({
-    supported: fields.supported,
+    supported,
     toggle: fields.toggle,
     efforts: fields.efforts,
     budgetTokens: fields.budgetTokens,
@@ -241,18 +274,18 @@ function reasoningFields(model, where) {
   });
 }
 
+// Modalities carry no order, so they are sorted; effort values keep the provider's order.
+function optionalModalities(value, where) {
+  return value === undefined ? undefined : requireWords(value, where).toSorted(compareText);
+}
+
 function modalityFields(value, where) {
   if (value === undefined) return {};
   const modalities = requireRecord(value, where);
-  const input =
-    modalities.input === undefined ? undefined : requireWords(modalities.input, `${where}.input`);
-  const output =
-    modalities.output === undefined
-      ? undefined
-      : requireWords(modalities.output, `${where}.output`);
+  const input = optionalModalities(modalities.input, `${where}.input`);
   return {
     inputModalities: input,
-    outputModalities: output,
+    outputModalities: optionalModalities(modalities.output, `${where}.output`),
     imageInput: input === undefined ? undefined : input.includes("image"),
   };
 }
@@ -295,17 +328,26 @@ function pricingField(value, timeOfDayFactor, where) {
   });
 }
 
-function collectConditionKeys(value, where, keys) {
+function collectCombinator(key, condition, where, keys, depth) {
+  const parts = key === "not" ? [condition] : requireArray(condition, `${where}.${key}`);
+  parts.forEach((part, index) =>
+    collectConditionKeys(part, `${where}.${key}[${index}]`, keys, depth + 1),
+  );
+}
+
+function collectConditionKeys(value, where, keys, depth = 0) {
+  if (depth > MAX_CONDITION_DEPTH) {
+    fail(`${where} nests deeper than ${String(MAX_CONDITION_DEPTH)} levels`);
+  }
   const when = requireRecord(value, where);
   for (const [key, condition] of Object.entries(when)) {
     if (CONDITION_COMBINATORS.has(key)) {
-      const parts = key === "not" ? [condition] : requireArray(condition, `${where}.${key}`);
-      parts.forEach((part, index) => collectConditionKeys(part, `${where}.${key}[${index}]`, keys));
+      collectCombinator(key, condition, where, keys, depth);
     } else if (KNOWN_CONDITION_KEYS.has(key)) {
       requireRecord(condition, `${where}.${key}`);
       keys.add(key);
     } else {
-      fail(`${where} names the unknown price condition ${key}`);
+      fail(`${where} names the unknown price condition ${quoted(key)}`);
     }
   }
   return keys;
@@ -316,19 +358,22 @@ function isTimeOfDayCondition(when, where) {
   return keys.size > 0 && [...keys].every((key) => TIME_OF_DAY_KEYS.has(key));
 }
 
-// A plain factor scales every price; an object scales only the prices it names, so a factor
-// without `text` leaves the text prices as they are.
+// A plain factor scales every price; an object scales only the cost parts it names, so a factor
+// without `text` leaves the text prices as they are. The input side also covers the cache write
+// price, the output side the reasoning price.
 function textFactors(value, where) {
   if (typeof value === "number") {
     const factor = requireNumber(value, MAX_FACTOR, where);
     return { input: factor, output: factor };
   }
-  const text = requireRecord(value, where).text;
-  if (text === undefined) return undefined;
-  if (typeof text === "number") return textFactors(text, `${where}.text`);
-  const sides = requireRecord(text, `${where}.text`);
+  const factor = requireRecord(value, where);
+  requireKnownKeys(factor, FACTOR_KEYS, where);
+  if (factor.text === undefined) return undefined;
+  if (typeof factor.text === "number") return textFactors(factor.text, `${where}.text`);
+  const text = requireRecord(factor.text, `${where}.text`);
+  requireKnownKeys(text, TEXT_FACTOR_KEYS, `${where}.text`);
   const side = (name) =>
-    sides[name] === undefined ? 1 : requireNumber(sides[name], MAX_FACTOR, `${where}.text.${name}`);
+    text[name] === undefined ? 1 : requireNumber(text[name], MAX_FACTOR, `${where}.text.${name}`);
   return { input: side("input"), output: side("output") };
 }
 
@@ -377,7 +422,7 @@ function parseJsonBytes(bytes, where) {
   try {
     return JSON.parse(Buffer.from(bytes).toString("utf8"));
   } catch (error) {
-    if (error instanceof SyntaxError) return fail(`${where} is not complete JSON`);
+    if (error instanceof SyntaxError) return fail(`${where} is not valid JSON`);
     throw error;
   }
 }
@@ -396,7 +441,8 @@ function providerModels(provider, api, v2Bytes) {
   const v2 = requireRecord(parseJsonBytes(v2Bytes, `v2-${provider}.json`), `v2-${provider}.json`);
   const v2Models = requireRecord(v2.models, `v2-${provider}.json models`);
   return ids.map((id) => {
-    const where = `${provider}/${requireId(id, `${provider} model id ${JSON.stringify(id)}`)}`;
+    if (!ID_PATTERN.test(id)) fail(`${provider} model id ${quoted(id)} is not a model id`);
+    const where = `${provider}/${id}`;
     const factor = timeOfDayFactor(v2Multipliers(v2Models, id, where), `${where} (v2) multipliers`);
     return toCatalogModel(provider, id, v1[id], factor);
   });
@@ -404,9 +450,10 @@ function providerModels(provider, api, v2Bytes) {
 
 /** Builds the checked catalogue and its provenance from the raw source bytes. */
 export function buildCatalog({ apiBytes, providerBytes, sourceDate }) {
-  if (typeof sourceDate !== "string" || !SOURCE_DATE_PATTERN.test(sourceDate)) {
+  if (typeof sourceDate !== "string" || !/^\d{4}-\d{2}-\d{2}$/u.test(sourceDate)) {
     fail("the source date is not YYYY-MM-DD");
   }
+  if (!isCalendarDate(sourceDate)) fail("the source date is not a calendar day");
   const api = requireRecord(parseJsonBytes(apiBytes, "api.json"), "api.json");
   const models = [];
   const modelCounts = {};
@@ -439,13 +486,13 @@ export async function renderSnapshot({ models, provenance }) {
     "// script and review the diff (#4980).",
     "//",
     "// Data: models.dev (https://models.dev), MIT License, Copyright (c) 2025 models.dev. The full",
-    "// licence notice ships in the repository's NOTICE file.",
+    "// licence notice ships in Keiko's NOTICE file.",
     "",
     'import type { CatalogModel, CatalogProvenance } from "./types.js";',
     "",
     `export const MODEL_CATALOG_PROVENANCE: CatalogProvenance = ${JSON.stringify(provenance)};`,
     "",
-    `export const MODEL_CATALOG_MODELS: CatalogModel[] = ${JSON.stringify(models)};`,
+    `export const MODEL_CATALOG_MODELS: readonly CatalogModel[] = ${JSON.stringify(models)};`,
     "",
   ].join("\n");
   const options = (await resolveConfig(SNAPSHOT_PATH)) ?? {};
@@ -456,22 +503,14 @@ async function boundedBytes(response, maximum, where) {
   const declared = Number(response.headers.get("content-length") ?? "0");
   if (declared > maximum) fail(`${where} declares more than ${String(maximum)} bytes`);
   if (response.body === null) fail(`${where} has no body`);
-  const reader = response.body.getReader();
   const chunks = [];
   let length = 0;
-  try {
-    // NOSONAR javascript:S9382 -- each read consumes the same stream and remaining byte budget.
-    while (true) {
-      const next = await reader.read();
-      if (next.done) break;
-      length += next.value.byteLength;
-      if (length > maximum) fail(`${where} is larger than ${String(maximum)} bytes`);
-      chunks.push(Buffer.from(next.value));
-    }
-    return Buffer.concat(chunks, length);
-  } finally {
-    await reader.cancel();
+  for await (const chunk of response.body) {
+    length += chunk.byteLength;
+    if (length > maximum) fail(`${where} is larger than ${String(maximum)} bytes`);
+    chunks.push(Buffer.from(chunk));
   }
+  return Buffer.concat(chunks, length);
 }
 
 async function download(url, maximum, fetchImpl) {
@@ -481,30 +520,36 @@ async function download(url, maximum, fetchImpl) {
   });
   if (response.redirected === true) fail(`${url} redirected`);
   if (response.status !== 200) fail(`${url} answered HTTP ${String(response.status)}`);
-  return { bytes: await boundedBytes(response, maximum, url), date: response.headers.get("date") };
+  const bytes = await boundedBytes(response, maximum, url);
+  return { bytes, headers: response.headers };
 }
 
-function sourceDateFromHeader(value) {
+// The day the source served its data: `Last-Modified` when sent, otherwise `Date`.
+function sourceDateFromHeaders(headers) {
+  const value = headers.get("last-modified") ?? headers.get("date");
   const time = value === null ? Number.NaN : Date.parse(value);
-  if (Number.isNaN(time)) fail(`${SOURCE_URL} sent no usable Date header`);
+  if (Number.isNaN(time)) fail(`${SOURCE_URL} sent no usable Last-Modified or Date header`);
   return new Date(time).toISOString().slice(0, 10);
 }
 
-/** Reads api.json and the four v2 provider documents from models.dev. */
+/** Reads api.json and the four v2 provider documents from models.dev, in parallel. */
 export async function fetchSources(fetchImpl) {
-  const api = await download(SOURCE_URL, MAX_SOURCE_BYTES, fetchImpl);
-  const providerBytes = {};
-  for (const provider of CATALOG_PROVIDERS) {
-    const url = MULTIPLIER_SOURCE_URL.replace("{provider}", provider);
-    providerBytes[provider] = (await download(url, MAX_PROVIDER_BYTES, fetchImpl)).bytes;
-  }
-  return { apiBytes: api.bytes, providerBytes, sourceDate: sourceDateFromHeader(api.date) };
+  const urls = CATALOG_PROVIDERS.map((p) => MULTIPLIER_SOURCE_URL.replace("{provider}", p));
+  const [api, ...providers] = await Promise.all([
+    download(SOURCE_URL, MAX_SOURCE_BYTES, fetchImpl),
+    ...urls.map((url) => download(url, MAX_PROVIDER_BYTES, fetchImpl)),
+  ]);
+  const providerBytes = Object.fromEntries(
+    CATALOG_PROVIDERS.map((provider, index) => [provider, providers[index].bytes]),
+  );
+  return { apiBytes: api.bytes, providerBytes, sourceDate: sourceDateFromHeaders(api.headers) };
 }
 
 function readBoundedFile(path, maximum) {
-  if (!existsSync(path)) fail(`${path} does not exist`);
-  if (statSync(path).size > maximum) fail(`${path} is larger than ${String(maximum)} bytes`);
-  return readFileSync(path);
+  if (!existsSync(path) || !statSync(path).isFile()) fail(`${path} is not a file`);
+  const bytes = readFileSync(path);
+  if (bytes.length > maximum) fail(`${path} is larger than ${String(maximum)} bytes`);
+  return bytes;
 }
 
 /** Reads the same sources from a folder: `api.json` and `v2-<provider>.json`. */
@@ -536,7 +581,7 @@ export function parseArgs(argv) {
     }
     const name = VALUE_OPTIONS.get(argument);
     const value = argv[index + 1];
-    if (name === undefined) fail(`unknown argument ${argument}`);
+    if (name === undefined) fail(`unknown argument ${quoted(argument)}`);
     if (value === undefined || value.startsWith("--")) fail(`${argument} needs a value`);
     options[name] = value;
     index += 1;
@@ -547,13 +592,27 @@ export function parseArgs(argv) {
   return options;
 }
 
-/** The snapshot currently on disk, or undefined when there is none yet. */
+function requireSnapshotShape(module, target) {
+  const models = module.MODEL_CATALOG_MODELS;
+  const provenance = module.MODEL_CATALOG_PROVENANCE;
+  const shaped =
+    Array.isArray(models) &&
+    typeof provenance === "object" &&
+    provenance !== null &&
+    typeof provenance.snapshotSha256 === "string" &&
+    typeof provenance.modelCounts === "object" &&
+    provenance.modelCounts !== null;
+  if (!shaped) fail(`${target} is not a model catalogue snapshot`);
+  return { models, provenance };
+}
+
+/** The snapshot currently on disk with its text, or undefined when there is none yet. */
 export async function readCurrentSnapshot(target) {
   if (!existsSync(target)) return undefined;
   const bytes = readFileSync(target);
   const url = `${pathToFileURL(target).href}?sha256=${sha256(bytes)}`;
-  const module = await import(url);
-  return { models: module.MODEL_CATALOG_MODELS, provenance: module.MODEL_CATALOG_PROVENANCE };
+  const snapshot = requireSnapshotShape(await import(url), target);
+  return { ...snapshot, text: bytes.toString("utf8") };
 }
 
 function guardShrink(current, next, allowShrink) {
@@ -579,19 +638,30 @@ export function diffModels(before, after) {
   };
 }
 
-function writeAtomically(target, text) {
-  const temporary = `${target}.${String(process.pid)}.tmp`;
+/** Writes through a fresh temporary file in the same folder, then renames it over the target. */
+export function writeAtomically(target, text) {
+  const temporary = `${target}.${randomUUID()}.tmp`;
   try {
-    writeFileSync(temporary, text, "utf8");
+    writeFileSync(temporary, text, { encoding: "utf8", flag: "wx" });
     renameSync(temporary, target);
   } finally {
     rmSync(temporary, { force: true });
   }
 }
 
-function report(log, next, changes) {
+// Current when the data is the same and the file is exactly what this script renders for it, so a
+// change to the rendering itself still reaches the file.
+async function isCurrent(current, next) {
+  if (current?.provenance.snapshotSha256 !== next.provenance.snapshotSha256) return false;
+  return current.text === (await renderSnapshot(current));
+}
+
+function reportCounts(log, next) {
   const counts = CATALOG_PROVIDERS.map((p) => `${p} ${String(next.provenance.modelCounts[p])}`);
   log(`update-model-catalog: models ${counts.join(", ")}`);
+}
+
+function reportChanges(log, changes) {
   for (const [kind, ids] of Object.entries(changes)) {
     if (ids.length > 0) log(`update-model-catalog: ${kind} ${ids.join(", ")}`);
   }
@@ -611,12 +681,13 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
   const target = options.out ?? SNAPSHOT_PATH;
   const current = await readCurrentSnapshot(target);
   guardShrink(current, next, options.allowShrink);
-  if (current?.provenance.snapshotSha256 === next.provenance.snapshotSha256) {
+  reportCounts(log, next);
+  if (await isCurrent(current, next)) {
     log("update-model-catalog: PASS — the snapshot is current, nothing written");
     return 0;
   }
   writeAtomically(target, await renderSnapshot(next));
-  report(log, next, diffModels(current?.models ?? [], next.models));
+  reportChanges(log, diffModels(current?.models ?? [], next.models));
   log(`update-model-catalog: PASS — wrote snapshot ${next.provenance.snapshotSha256}`);
   return 0;
 }
