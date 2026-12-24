@@ -35,6 +35,7 @@
     ".github/workflows/coding-workbench-customer-shape.yml:measure-process-numbers",
     ".github/workflows/coding-workbench-customer-shape.yml:measure-repeated-publish",
     ".github/workflows/coding-workbench-customer-shape.yml:measure-replaced-programs",
+    ".github/workflows/coding-workbench-customer-shape.yml:measure-stop-timing",
     ".github/workflows/coding-workbench-customer-shape.yml:measure-workbench-day",
     ".github/workflows/coding-workbench-customer-shape.yml:published-install",
     ".github/workflows/coding-workbench-customer-shape.yml:qualify",
