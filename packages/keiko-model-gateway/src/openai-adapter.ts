@@ -667,6 +667,7 @@ function chatDispatchFields(
     toolCount: request.tools?.length ?? 0,
     ...(bounds === undefined ? {} : { readBudgetMs: bounds.budgetMs }),
     ...(maxOutputTokens === undefined ? {} : { maxOutputTokens }),
+    ...omittedSamplingField(shape.omittedSampling),
     ...reasoningDispatchFields(shape, reasoningEffort),
   };
 }
@@ -677,7 +678,6 @@ function reasoningDispatchFields(
 ): Pick<ChatDispatchFields, "reasoningEffort" | "reasoningPreference"> {
   return {
     ...(reasoningEffort === undefined ? {} : { reasoningEffort }),
-    ...omittedSamplingField(shape.omittedSampling),
     ...(shape.reasoningPreference === undefined
       ? {}
       : { reasoningPreference: shape.reasoningPreference }),
