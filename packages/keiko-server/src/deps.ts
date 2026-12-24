@@ -224,7 +224,12 @@ import {
   acquireGatewaySpendBudgetForEnv,
   gatewaySpendBudgetForEnv,
 } from "./gateway-spend-budget.js";
-import { gatewayForConfig, gatewayForRuntimeConfig } from "./gateway-instance-cache.js";
+import {
+  configureReasoningDemands,
+  gatewayForConfig,
+  gatewayForRuntimeConfig,
+} from "./gateway-instance-cache.js";
+import { createReasoningDemandStore } from "./reasoning-demand-store.js";
 import { createExpiringConversationAttachmentStore } from "./conversation-attachment-expiry.js";
 import type { ConversationAttachmentStore } from "./conversation-attachment-store.js";
 import { createRunRegistry } from "./runs.js";
@@ -5773,6 +5778,7 @@ function buildMcpServices(args: UiHandlerDepsAssemblyArgs): {
   codingKnowledgePods: CodingKnowledgePods | undefined;
   codingMemoryRecall: CodingMemoryRecall | undefined;
 } {
+  configureReasoningDemands(createReasoningDemandStore(dirname(args.resolvedUiDbPath)));
   const mcpSettings = buildMcpSettings(args);
   const mcpAuthorization = createMcpAuthorization({
     stateDir: dirname(args.resolvedUiDbPath),

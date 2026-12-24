@@ -99,6 +99,10 @@ next, per outcome:
   one retry of that call is sent without it (`reason: reasoning-withhold-repair`); when that succeeds,
   Keiko unlearns the deployment (state `unlearned` on `gateway.reasoning-history`) and the next rounds
   go without reasoning. A second rejection surfaces the original error and changes nothing.
+- A provider that also demands the reasoning of earlier turns rejects the first request of a later
+  turn. Keiko sends the earlier steps once as text (`reason: reasoning-fold-repair`), remembers the
+  demand across restarts (`reasoning-demands.json` in the state directory, fingerprints only) and
+  from then on returns the reasoning of all turns.
 - An explicit `reasoningHistory` or `reasoningContinuation` setting is only needed for a deployment that
   must not be detected (for the native Coding path, see
   [DeepSeek thinking with tool continuations](./litellm-production-gateway.md)). Preserve the

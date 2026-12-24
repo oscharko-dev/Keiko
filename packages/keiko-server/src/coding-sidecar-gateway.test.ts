@@ -14064,9 +14064,20 @@ it("reports a rejection after a live stream has opened when the answer is a sing
   }
 });
 
-it("explains unavailable local continuation without calling or blaming the provider", async () => {
-  const upstream = vi.fn();
-  vi.stubGlobal("fetch", upstream);
+it("goes on with earlier steps as text where their reasoning is gone", async () => {
+  const bodies: string[] = [];
+  vi.stubGlobal("fetch", (_url: unknown, init?: RequestInit) => {
+    bodies.push(typeof init?.body === "string" ? init.body : "");
+    return Promise.resolve(
+      new Response(
+        JSON.stringify({
+          choices: [{ message: { role: "assistant", content: "Next." }, finish_reason: "stop" }],
+          usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      ),
+    );
+  });
   try {
     resetGatewayInstanceCacheForTests();
     const result = await handleCodingSidecarGatewayChatCompletions(
@@ -14083,11 +14094,11 @@ it("explains unavailable local continuation without calling or blaming the provi
         providers: [provider({ reasoningHistory: "required-with-tools" })],
       }),
     );
-    expect(result).toMatchObject({
-      status: 400,
-      body: { error: { message: "Model continuation is unavailable. Start a new coding task." } },
-    });
-    expect(upstream).not.toHaveBeenCalled();
+    expect(result).toMatchObject({ status: 200 });
+    expect(bodies).toHaveLength(1);
+    expect(bodies[0]).toContain("Earlier answer.");
+    expect(bodies[0]).not.toContain("Untrusted echo.");
+    expect(bodies[0]).not.toContain('"role":"assistant"');
   } finally {
     vi.unstubAllGlobals();
     resetGatewayInstanceCacheForTests();
