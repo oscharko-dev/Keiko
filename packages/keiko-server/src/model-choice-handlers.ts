@@ -86,16 +86,6 @@ function chatModelsState(deps: ChoiceDeps, configured: readonly string[]): strin
   return JSON.stringify(configured.map((id) => [id, currentConversationReady(deps, id)]));
 }
 
-// A Chat that started with a stand-in may still send its turn after the choice counts again, so the
-// stand-ins stay known until a choice is saved.
-function noteWithheldChoice(path: string, read: RememberedChoice | undefined): void {
-  const defaults = withheldChatChoices.get(path)?.defaults ?? new Set<string>();
-  const unread = read?.unread === true;
-  if (unread || read?.heldBack === true || defaults.size > 0)
-    withheldChatChoices.set(path, { unread, defaults });
-  else withheldChatChoices.delete(path);
-}
-
 /**
  * The chat model the person chose last while it is still a configured chat model, or undefined.
  * The Chat's default election asks it first (`defaultChatModelId`); readiness stays its own check.
@@ -107,7 +97,13 @@ export function savedChatModelChoice(deps: ChoiceDeps, correlationId: string): s
   // What the file holds now is what the next turn compares against, so a lost or replaced record
   // is written again at the next turn instead of being skipped as unchanged.
   if (deps.uiDbPath !== undefined) {
-    noteWithheldChoice(deps.uiDbPath, read);
+    if (read?.unread === true || read?.heldBack === true)
+      withheldChatChoices.set(deps.uiDbPath, {
+        unread: read.unread,
+        defaults: withheldChatChoices.get(deps.uiDbPath)?.defaults ?? new Set(),
+      });
+    else withheldChatChoices.delete(deps.uiDbPath);
+    choiceFoundByListing.delete(deps.uiDbPath);
     savedChatChoices.set(deps.uiDbPath, saved);
     readAgainst.set(deps.uiDbPath, chatModelsState(deps, configured));
   }
@@ -116,7 +112,7 @@ export function savedChatModelChoice(deps: ChoiceDeps, correlationId: string): s
 
 /**
  * The saved choice for a passive listing: what this process last read or wrote, so that a polled
- * route adds no file read and no Activity Log line. It reads the file on the first call, again
+ * route adds no file read and no Activity Log line. It reads the file on the first call, and again
  * when nothing was restored and the configured chat models or their readiness changed since, and
  * while the last read could not tell what the file holds.
  */
@@ -126,22 +122,31 @@ export function peekSavedChatModelChoice(
 ): string | undefined {
   const path = deps.uiDbPath;
   if (path === undefined) return savedChatModelChoice(deps, correlationId);
-  const known = savedChatChoices.get(path);
+  const known = savedChatChoices.get(path) ?? choiceFoundByListing.get(path);
   if (known !== undefined) return known;
-  // A file another program held is read again at each listing: nothing else would end that state.
-  if (
-    !chatModelChoiceUnread(deps) &&
-    readAgainst.get(path) === chatModelsState(deps, configuredModelIds(deps, "chat"))
-  )
+  if (withheldChatChoices.get(path)?.unread === true)
+    return readForListing(deps, path, correlationId);
+  if (readAgainst.get(path) === chatModelsState(deps, configuredModelIds(deps, "chat")))
     return undefined;
   return savedChatModelChoice(deps, correlationId);
 }
 
+// While another program held the file, only a listing looks again. It answers the listing alone: the
+// guard over the choice (`withheldChatChoices`) follows new Chats and turns, never a poll.
+function readForListing(deps: ChoiceDeps, path: string, correlationId: string): string | undefined {
+  const read = readChoice(deps, "chat", configuredModelIds(deps, "chat"), correlationId);
+  const found = read?.modelId ?? undefined;
+  if (found !== undefined) choiceFoundByListing.set(path, found);
+  return found;
+}
+
+// The choice a listing found once the file was free again, until the next read or save.
+const choiceFoundByListing = new Map<string, string>();
 // The chat model this process last saved per file: a turn with the same model writes nothing.
 const savedChatChoices = new Map<string, string | undefined>();
 // The configured chat models and their readiness the last read was answered against, per file.
 const readAgainst = new Map<string, string>();
-// Files whose stored choice does not count just now, or did not when a Chat started, because another program held the file or the
+// Files whose stored choice does not count just now, because another program held the file or the
 // choice is held back until its model is activated, with every default a Chat then started with: a
 // turn with such a default must not replace the person's choice.
 const withheldChatChoices = new Map<
@@ -161,7 +166,9 @@ function standsInForWithheldChoice(path: string, modelId: string): boolean {
 
 /** True while the person's stored choice exists but could not be read: a listing names no model then. */
 export function chatModelChoiceUnread(deps: ChoiceDeps): boolean {
-  return deps.uiDbPath !== undefined && withheldChatChoices.get(deps.uiDbPath)?.unread === true;
+  const path = deps.uiDbPath;
+  if (path === undefined || choiceFoundByListing.has(path)) return false;
+  return withheldChatChoices.get(path)?.unread === true;
 }
 
 /** Names the default a new Chat starts with, while the person's stored choice does not count. */

@@ -461,6 +461,19 @@ describe.skipIf(process.platform === "win32")("remembered models across a restar
       expect(bytes(MODEL_CHOICE_FILES.chat)).toBe(before);
     });
 
+    it("is replaced by a real switch in a Chat started after a listing read its file again", async () => {
+      const deps = await restart(await picked());
+      host.held = MODEL_CHOICE_FILES.chat;
+      await newChat(deps);
+      host.held = undefined;
+      expect(listedDefaultChatModelId(deps, "corr-poll")).toBe(B);
+      const chat = await newChat(deps);
+      expect(chat.selectedModel).toBe(B);
+      const turn = { chatId: chat.id, content: "Hello", modelId: A };
+      commitChatAfterTurn(deps, chat, turn as Parameters<typeof commitChatAfterTurn>[2], A);
+      expect((await newChat(deps)).selectedModel).toBe(A);
+    });
+
     it("is not replaced by an earlier default after a later Chat started with another", async () => {
       const deps = await restart(await picked());
       const before = bytes(MODEL_CHOICE_FILES.chat);
