@@ -158,7 +158,7 @@ function authorityFacts(product) {
       .map((name) => `${name}=${all[name]}`);
     lines.push(`${String(line.op)} ${words.join(" ")} ${String(line.correlationId).slice(0, 8)}`);
   }
-  return { written: existsSync(join(product.repository, "notes.js")), lines: lines.slice(-60) };
+  return { written: existsSync(join(product.repository, "notes.js")), lines: lines.slice(-90) };
 }
 
 /** A task in Ask for approval that the person leaves at its question and answers after the limit. */
@@ -171,6 +171,7 @@ async function approvalCase({ product, window, workbench, twin }, minutes) {
   const button = page.getByRole("button", { name: APPROVE }).first();
   await button.waitFor({ timeout: TASK_MS }).catch(async (error) => {
     process.stdout.write(`idle-approval-facts ${JSON.stringify(authorityFacts(product))}\n`);
+    process.stdout.write(`idle-approval-result ${JSON.stringify(calls.slice(1))}\n`);
     // What the model was offered and asked for, and everything the window then showed.
     process.stdout.write(`idle-approval-missed ${JSON.stringify({ calls })}\n`);
     process.stdout.write(`idle-approval-window ${JSON.stringify(await said(page))}\n`);
@@ -198,7 +199,9 @@ async function approvalCase({ product, window, workbench, twin }, minutes) {
 function editPlan(calls) {
   let done = false;
   return {
-    next: (_result, { offered = new Set() } = {}) => {
+    next: (_result, { offered = new Set(), content: told } = {}) => {
+      // What Keiko told the model about the edit. Test data only.
+      if (done) calls.push(withoutPaths(String(told)).slice(0, 1_500));
       if (done) return undefined;
       done = true;
       calls.push([...offered].sort().join(" "));
