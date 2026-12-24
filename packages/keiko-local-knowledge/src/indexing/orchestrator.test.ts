@@ -2813,6 +2813,43 @@ describe("runIndexingJob — a discarded update leaves no trace (#4885 FU-1219-1
     }
   });
 
+  it("keeps the first error and logs the failed run when its job cannot be closed", async () => {
+    const { fixture } = await indexedFixture();
+    try {
+      const db = fixture.store._internal.db;
+      const lines: KnowledgeLogEvent[] = [];
+      const failing = drain(
+        runIndexingJob(
+          buildOptions(fixture, {
+            idSource: () => "job-not-closed",
+            logSink: {
+              write: (line): void => {
+                lines.push(line);
+              },
+            },
+            auditSink: {
+              emit: (): void => {
+                db.exec(
+                  "CREATE TRIGGER fail_close BEFORE UPDATE OF status ON indexing_jobs " +
+                    "BEGIN SELECT RAISE(ABORT, 'close refused'); END;",
+                );
+                throw new Error("audit store is busy");
+              },
+            },
+          }),
+        ),
+      );
+
+      await expect(failing).rejects.toThrow("audit store is busy");
+
+      expect(lines.filter((line) => line.op === "indexing.job.finished")).toMatchObject([
+        { correlationId: "job-not-closed", extra: { jobStatus: "failed" } },
+      ]);
+    } finally {
+      fixture.cleanup();
+    }
+  });
+
   it("frees the pod when the consumer left and the previous version cannot be put back", async () => {
     const { fixture } = await indexedFixture();
     try {

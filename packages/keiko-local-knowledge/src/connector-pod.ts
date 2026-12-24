@@ -642,7 +642,7 @@ function buildAppliedChanges(
   };
 }
 
-// A run that fetched nothing has no indexing job that would see the caller's abort.
+// A run that started no indexing job has nothing else that would see the caller's abort.
 function syncOutcome(
   signal: AbortSignal | undefined,
   changes: AppliedChangeInputs,

@@ -4367,14 +4367,15 @@ function finalize(state: RunState, status: IndexingResult["status"]): IndexingRe
   return result;
 }
 
-// Closes the row of a run that ends with a throw. A second failure here must not replace the first.
+// Closes the row of a run that ends with a throw. When the store refuses that too, the log still
+// says how the run ended, and the first error stays the one the caller gets; the row is settled when
+// the store is opened again.
 function closeFailedJob(state: RunState, error: unknown): void {
   try {
     closeOpenJob(state, { error });
-  } catch (closeError) {
-    throw new AggregateError([error, closeError], "indexing failed and its job was not closed", {
-      cause: closeError,
-    });
+  } catch {
+    state.lastError = unexpectedJobFailure(error);
+    logJobFinished(state, buildResult(state, "failed", state.now()));
   }
 }
 

@@ -116,6 +116,26 @@ async function createBasePod(
 }
 
 describe("refreshHtmlManualPod", () => {
+  it("logs a refresh's wait under the caller's id", async () => {
+    await createBasePod();
+    const ids: (string | undefined)[] = [];
+    await Promise.all([
+      refreshHtmlManualPod(refreshDeps(baseManual())),
+      refreshHtmlManualPod(
+        refreshDeps(baseManual(), {
+          correlationId: "manual-job-1",
+          logSink: {
+            write: (event): void => {
+              if (event.op === "indexing.source.refresh-turn") ids.push(event.correlationId);
+            },
+          },
+        }),
+      ),
+    ]);
+
+    expect(ids).toStrictEqual(["manual-job-1", "manual-job-1"]);
+  });
+
   it("keeps the newer crawl when an older refresh was still crawling", async () => {
     await createBasePod();
     const stale = baseManual();
