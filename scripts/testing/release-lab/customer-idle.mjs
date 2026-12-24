@@ -146,10 +146,16 @@ async function runningCase({ window, workbench, twin }, minutes) {
 async function approvalCase({ window, workbench, twin }, minutes) {
   const page = window.page();
   await workbench.chooseOption(page, "Run authority", ASK_FIRST.label);
-  twin.planToolSequence(editPlan());
+  const calls = [];
+  twin.planToolSequence(editPlan(calls));
   await send(window, "Set the state in notes.js to done.");
   const button = page.getByRole("button", { name: APPROVE }).first();
-  await button.waitFor({ timeout: TASK_MS });
+  await button.waitFor({ timeout: TASK_MS }).catch(async (error) => {
+    // What the model was offered and asked for, and everything the window then showed.
+    process.stdout.write(`idle-approval-missed ${JSON.stringify({ calls })}\n`);
+    process.stdout.write(`idle-approval-window ${JSON.stringify(await said(page))}\n`);
+    throw error;
+  });
   const asked = (await button.innerText()).slice(0, 60);
   await idle(minutes);
   const before = await look(page, workbench);
@@ -169,12 +175,13 @@ async function approvalCase({ window, workbench, twin }, minutes) {
 }
 
 /** The model writes one file; in Ask for approval Keiko asks first. */
-function editPlan() {
+function editPlan(calls) {
   let done = false;
   return {
     next: (_result, { offered = new Set() } = {}) => {
       if (done) return undefined;
       done = true;
+      calls.push([...offered].sort().join(" "));
       const content = 'export const state = "done";\n';
       const edit = offered.has("edit")
         ? { name: "write", arguments: { filePath: "notes.js", content } }
