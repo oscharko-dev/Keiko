@@ -37,6 +37,7 @@ import {
 } from "./workbenchWorkPlace";
 import { useDockEnd } from "./useDockEnd";
 import { useBoundSummaryDraft, type SummaryDraft } from "./useBoundSummaryDraft";
+import { useTypedInComposer } from "./useTypedInComposer";
 import { useCodingTaskSession, type CodingTaskSession } from "./useCodingTaskSession";
 import { usePromptDeliveryNotice } from "./usePromptDeliveryNotice";
 import { useActiveRunConflictNotice } from "./useActiveRunConflictNotice";
@@ -1705,6 +1706,7 @@ export function CodingWorkbenchWindow({
     setTaskIntent: setDraftIntent,
   });
   const { taskIntent, onDraftReset: setTaskIntentEmpty } = activeRunConflict;
+  const composer = useTypedInComposer(draftIntent, activeRunConflict.onTaskIntentChange);
   // The draft's owner: leaving the task resets its text and discards the files added to it.
   const [draftOwner, setDraftOwner] = useState(0);
   const onDraftReset = useCallback((): void => {
@@ -1745,7 +1747,7 @@ export function CodingWorkbenchWindow({
       awaitingDraftRun(runtimeState.run.status, draftIntent),
     ),
     draftEmpty,
-    draftWritten: typedOrAdded(draftIntent, composerHasFiles),
+    draftWritten: typedOrAdded(composer.typed, composerHasFiles),
     onDraftHeld: onDraftHoldChange,
     onSelectionHandled: onHistorySelectionHandled,
     onOwnFolderRefused,
@@ -1946,7 +1948,7 @@ export function CodingWorkbenchWindow({
             composerHasFiles={composerHasFiles}
             onComposerFiles={composerFiles.report}
             draftPersistence={draftPersistence}
-            onTaskIntentChange={activeRunConflict.onTaskIntentChange}
+            onTaskIntentChange={composer.change}
             refusedTask={activeRunConflict.superseded}
             taskSeedWaiting={taskSeedWaiting}
             retryHandoffRunStatus={retryHandoffRunStatus}
