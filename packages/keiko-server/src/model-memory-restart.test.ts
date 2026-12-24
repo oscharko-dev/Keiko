@@ -14,6 +14,7 @@ import { MODEL_CHOICE_FILES } from "./model-choice.js";
 import {
   handleGetCodingModelChoice,
   handlePutCodingModelChoice,
+  peekSavedChatModelChoice,
   savedChatModelChoice,
 } from "./model-choice-handlers.js";
 import { createServerLogger, setServerLogger } from "./observability/index.js";
@@ -391,6 +392,21 @@ describe.skipIf(process.platform === "win32")("remembered models across a restar
         outcome: "not-activated",
       });
       expect(files.map(bytes)).toEqual(before);
+    });
+
+    // A listing that is polled keeps its last answer; "not activated" must not outlive the activation.
+    it("is named by a polled listing again once its model is activated", async () => {
+      const deps = await restart(await picked());
+      const peek = (): string | undefined =>
+        withoutOwnerCheck(() => peekSavedChatModelChoice(deps, "corr-poll"));
+      record(deps, B, false);
+      sink.events.length = 0;
+      expect(withoutOwnerCheck(() => savedChatModelChoice(deps, "corr-chat"))).toBeUndefined();
+      expect([peek(), peek()]).toEqual([undefined, undefined]);
+      expect(lines("gateway.model-choice.persistence")).toHaveLength(1);
+      record(deps, B, true);
+      expect([peek(), peek()]).toEqual([B, B]);
+      expect(lines("gateway.model-choice.persistence")).toHaveLength(2);
     });
 
     it("is not replaced by the default while another program holds its file", async () => {

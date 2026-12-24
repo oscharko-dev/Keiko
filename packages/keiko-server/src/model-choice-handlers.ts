@@ -81,6 +81,11 @@ function configuredModels(deps: ChoiceDeps, kind?: "chat"): readonly ModelCapabi
   );
 }
 
+// What a read is answered against: a choice can be refused only because its model is not ready yet.
+function chatModelsState(deps: ChoiceDeps, configured: readonly string[]): string {
+  return JSON.stringify(configured.map((id) => [id, currentConversationReady(deps, id)]));
+}
+
 /**
  * The chat model the person chose last while it is still a configured chat model, or undefined.
  * The Chat's default election asks it first (`defaultChatModelId`); readiness stays its own check.
@@ -96,7 +101,7 @@ export function savedChatModelChoice(deps: ChoiceDeps, correlationId: string): s
       unreadChatDefaults.set(deps.uiDbPath, unreadChatDefaults.get(deps.uiDbPath) ?? new Set());
     else unreadChatDefaults.delete(deps.uiDbPath);
     savedChatChoices.set(deps.uiDbPath, saved);
-    readAgainst.set(deps.uiDbPath, configured.join("\n"));
+    readAgainst.set(deps.uiDbPath, chatModelsState(deps, configured));
   }
   return saved;
 }
@@ -104,7 +109,7 @@ export function savedChatModelChoice(deps: ChoiceDeps, correlationId: string): s
 /**
  * The saved choice for a passive listing: what this process last read or wrote, so that a polled
  * route adds no file read and no Activity Log line. It reads the file on the first call, and again
- * when nothing was restored and the configured chat models have changed since.
+ * when nothing was restored and the configured chat models or their readiness changed since.
  */
 export function peekSavedChatModelChoice(
   deps: ChoiceDeps,
@@ -114,13 +119,14 @@ export function peekSavedChatModelChoice(
   if (path === undefined) return savedChatModelChoice(deps, correlationId);
   const known = savedChatChoices.get(path);
   if (known !== undefined) return known;
-  if (readAgainst.get(path) === configuredModelIds(deps, "chat").join("\n")) return undefined;
+  if (readAgainst.get(path) === chatModelsState(deps, configuredModelIds(deps, "chat")))
+    return undefined;
   return savedChatModelChoice(deps, correlationId);
 }
 
 // The chat model this process last saved per file: a turn with the same model writes nothing.
 const savedChatChoices = new Map<string, string | undefined>();
-// The configured chat models the last read was answered against, per file.
+// The configured chat models and their readiness the last read was answered against, per file.
 const readAgainst = new Map<string, string>();
 // Files whose last read failed because another program held them, with every default a Chat then
 // started with: a turn with such a default must not replace the choice nobody could read.
