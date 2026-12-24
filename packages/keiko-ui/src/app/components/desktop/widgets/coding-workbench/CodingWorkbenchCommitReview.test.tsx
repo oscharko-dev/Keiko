@@ -23,7 +23,7 @@ describe("the commit a person approves (FU-1221-37.1)", () => {
         commit={commit([
           { kind: "test", packageDir: "packages/web" },
           { kind: "test", packageDir: "." },
-          { kind: "lint" },
+          { kind: "lint", packageDir: "packages/api" },
         ])}
         t={t}
       />,
@@ -33,7 +33,7 @@ describe("the commit a person approves (FU-1221-37.1)", () => {
       within(list)
         .getAllByRole("listitem")
         .map((item) => item.textContent),
-    ).toEqual(["Tests (packages/web)", "Tests (project root)", "Lint"]);
+    ).toEqual(["Tests (packages/web)", "Tests (project root)", "Lint (packages/api)"]);
     expect((await axe(container)).violations).toEqual([]);
   });
 

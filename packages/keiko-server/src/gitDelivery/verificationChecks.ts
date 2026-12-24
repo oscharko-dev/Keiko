@@ -15,6 +15,7 @@ import type {
   VerificationReport,
   VerificationStatus,
 } from "@oscharko-dev/keiko-contracts";
+import type { VerifiedCommitCheckPackage } from "@oscharko-dev/keiko-contracts/runtime/verified-commit";
 import { isVerifiedCommitCheckFolder } from "@oscharko-dev/keiko-contracts/runtime/verified-commit";
 
 /** How many verification calls one run's history keeps; older ones are counted as omitted. */
@@ -102,22 +103,45 @@ export function appendVerificationCheck(
   return { records: records.slice(dropped), omitted: history.omitted + dropped };
 }
 
-/** The checks that passed on this exact staged tree, each kind and folder once. */
-export function coveredVerificationChecks(
-  history: VerificationCheckHistory,
-  stagedTreeDigest: string,
-): readonly { readonly kind: VerificationKind; readonly packageDir?: string }[] {
-  const covered = new Map<string, { kind: VerificationKind; packageDir?: string }>();
-  for (const record of history.records) {
-    if (record.stagedTreeDigest !== stagedTreeDigest) continue;
-    const { packageDir } = record;
-    const folder =
-      packageDir !== undefined && isVerifiedCommitCheckFolder(packageDir) ? { packageDir } : {};
-    for (const { kind, status } of record.steps) {
-      if (status === "passed") covered.set(`${kind} ${packageDir ?? ""}`, { kind, ...folder });
+/**
+ * What a commit proposal may say it covers (FU-1221-37.1): checks Keiko ran itself in a folder it
+ * can name, that passed the whole proof verdict on exactly this staged tree and have not failed
+ * since. A check line of the shell names no folder and may run only a part of a check, so it is
+ * never listed.
+ */
+export class CoveredChecks {
+  private readonly passed = new Map<string, VerifiedCommitCheckPackage>();
+  private runId = "";
+  private tree = "";
+
+  public pass(
+    runId: string,
+    tree: string,
+    report: VerificationReport,
+    packageDir: string | undefined,
+  ): void {
+    if (packageDir === undefined || !isVerifiedCommitCheckFolder(packageDir)) return;
+    if (runId !== this.runId || tree !== this.tree) this.passed.clear();
+    this.runId = runId;
+    this.tree = tree;
+    for (const { kind, status } of report.results) {
+      if (status === "passed") this.passed.set(`${kind} ${packageDir}`, { kind, packageDir });
     }
   }
-  return [...covered.values()];
+
+  /** A later result that did not pass takes its kind off the list, in whatever folder it ran. */
+  public fail(report: VerificationReport): void {
+    for (const { kind, status } of report.results) {
+      if (status === "passed" || status === "skipped") continue;
+      for (const [key, check] of this.passed) {
+        if (check.kind === kind) this.passed.delete(key);
+      }
+    }
+  }
+
+  public list(runId: string, tree: string): readonly VerifiedCommitCheckPackage[] {
+    return runId === this.runId && tree === this.tree ? [...this.passed.values()] : [];
+  }
 }
 
 // ─── Reading a history back from evidence: any unexpected shape is refused ─────────────────────

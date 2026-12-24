@@ -87,14 +87,8 @@ export interface VerifiedCommitResult extends VerifiedCommitBinding {
   readonly failedChecks?: readonly VerificationKind[];
   // Beside `failedChecks`: the package folders the red checks ran in, "." for the project root.
   readonly failedCheckPackages?: readonly VerifiedCommitCheckPackage[];
-  // On a proposal: the checks that passed on this staged tree, each kind and folder once.
-  readonly coveredChecks?: readonly VerifiedCommitCoveredCheck[];
-}
-
-export interface VerifiedCommitCoveredCheck {
-  readonly kind: VerificationKind;
-  /** The package folder, "." for the project root; absent when it cannot be named. */
-  readonly packageDir?: string;
+  // On a proposal: the checks Keiko ran itself that passed on this staged tree, with their folders.
+  readonly coveredChecks?: readonly VerifiedCommitCheckPackage[];
 }
 
 export interface VerifiedCommitCheckPackage {
@@ -304,20 +298,12 @@ function validFailedCheckPackages(value: Record<string, unknown>): boolean {
   );
 }
 
-function validCoveredCheck(value: unknown): boolean {
-  if (typeof value !== "object" || value === null) return false;
-  const { kind, packageDir, ...rest } = value as Record<string, unknown>;
-  return (
-    Object.keys(rest).length === 0 &&
-    CHECK_KINDS.has(kind) &&
-    (packageDir === undefined || isVerifiedCommitCheckFolder(packageDir))
-  );
-}
-
 function validCoveredChecks(value: unknown): boolean {
   return (
     value === undefined ||
-    (Array.isArray(value) && value.length > 0 && value.every(validCoveredCheck))
+    (Array.isArray(value) &&
+      value.length > 0 &&
+      value.every((entry) => validCheckPackage(entry, [...CHECK_KINDS])))
   );
 }
 

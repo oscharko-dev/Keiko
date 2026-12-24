@@ -163,7 +163,7 @@ function CoveredChecks({
       <h3 className={styles.approvalResearchTitle}>{title}</h3>
       <ul>
         {checks.map((check) => (
-          <li key={`${check.kind} ${check.packageDir ?? ""}`}>{checkName(t, check)}</li>
+          <li key={`${check.kind} ${check.packageDir}`}>{checkName(t, check)}</li>
         ))}
       </ul>
     </section>
