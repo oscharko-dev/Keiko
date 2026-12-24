@@ -180,6 +180,12 @@ describe("adding a company certificate in model setup", () => {
     expect(deps.gatewayConfig?.current()?.egress?.hostCertificates).toBeUndefined();
   });
 
+  it("connects when the models are discovered, without typed deployment names", async () => {
+    const result = await setup({ deploymentNames: [], gatewayCertificate: await confirmed() });
+    expect(result.status).toBe(200);
+    expect(running()).toEqual([authority]);
+  });
+
   it("adds it to a running configuration that already has a certificate block", async () => {
     await setup({ gatewayCertificate: await confirmed() });
     expect(running()).toEqual([authority]);

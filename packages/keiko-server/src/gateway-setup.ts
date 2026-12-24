@@ -2856,7 +2856,7 @@ function discoverConfiguredGatewayCatalog(
       provider.baseUrl,
       provider.apiKey,
       provider.apiKeyHeaderName,
-      withHostCertificates(config.egress, config.gatewayCertificates),
+      modelEgress(config),
       correlationId,
       trace,
       {
@@ -2870,7 +2870,7 @@ function discoverConfiguredGatewayCatalog(
       provider.baseUrl,
       provider.apiKey,
       provider.apiKeyHeaderName,
-      withHostCertificates(config.egress, config.gatewayCertificates),
+      modelEgress(config),
       correlationId,
     ),
     signal,
@@ -6835,6 +6835,12 @@ function metadataFailureOutcome(
   return discoveryProgrammingFailure(cause) ? "failed" : "unavailable";
 }
 
+// A parsed configuration keeps the company certificates beside its general egress; a call to a
+// model gateway needs both.
+function modelEgress(config: GatewayConfig): GatewayEgressConfig | undefined {
+  return withHostCertificates(config.egress, config.gatewayCertificates);
+}
+
 async function discoverSetupModels(
   input: SetupVerificationInput,
   validationConfig: GatewayConfig,
@@ -6850,7 +6856,7 @@ async function discoverSetupModels(
         input.baseUrl,
         input.apiKey,
         input.apiKeyHeaderName,
-        validationConfig.egress,
+        modelEgress(validationConfig),
         input.correlationId,
         trace,
       ),
