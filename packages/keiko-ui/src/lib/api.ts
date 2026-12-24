@@ -4,6 +4,7 @@
  * Never logs response bodies.
  */
 
+import { trackSourceWrite } from "./pending-source-writes";
 import { codingAppSessionPairingSettled } from "./coding-app-session-client";
 import type { GitMergeConfirmation } from "@oscharko-dev/keiko-contracts/runtime/git-merge";
 import type { GitSyncExecuteRequest } from "@oscharko-dev/keiko-contracts/runtime/git-sync";
@@ -3675,24 +3676,30 @@ export type ConnectGitChangeInput =
  * selection — the server resolves the trusted repository, captures the immutable snapshot and
  * records the relationship; the response carries only server-issued facts.
  */
-export async function connectGitChangeToChat(
+export function connectGitChangeToChat(
   input: ConnectGitChangeInput,
   signal?: AbortSignal,
   correlationId?: string,
 ): Promise<GitChangeConnectResponse> {
-  const api = await loadGitWorkbenchApi("git-sync", correlationId);
-  return api.connectGitChangeToChat(fetchJson, input, signal, correlationId);
+  const write = loadGitWorkbenchApi("git-sync", correlationId).then((api) =>
+    api.connectGitChangeToChat(fetchJson, input, signal, correlationId),
+  );
+  trackSourceWrite(input.chatId, write);
+  return write;
 }
 
 /** Refreshes a connected comparison through the same validated Git request boundary. */
-export async function refreshGitChangeScope(
+export function refreshGitChangeScope(
   chatId: string,
   relationshipId: string,
   signal?: AbortSignal,
   correlationId?: string,
 ): Promise<GitChangeRefreshResponse> {
-  const api = await loadGitWorkbenchApi("git-sync", correlationId);
-  return api.refreshGitChangeScope(fetchJson, chatId, relationshipId, signal, correlationId);
+  const write = loadGitWorkbenchApi("git-sync", correlationId).then((api) =>
+    api.refreshGitChangeScope(fetchJson, chatId, relationshipId, signal, correlationId),
+  );
+  trackSourceWrite(chatId, write);
+  return write;
 }
 
 // ─── Governed PR mark-ready intent (#3389, epic #3384, ADR-0086) ──────────────────────────────────

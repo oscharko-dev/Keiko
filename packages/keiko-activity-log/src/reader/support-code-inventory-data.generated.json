@@ -4103,6 +4103,7 @@
     "keiko-ui/lib/native-file-dialog",
     "keiko-ui/lib/network-failure",
     "keiko-ui/lib/optional-widget-i18n",
+    "keiko-ui/lib/pending-source-writes",
     "keiko-ui/lib/protection-notice-api",
     "keiko-ui/lib/quality-intelligence-api",
     "keiko-ui/lib/run-summary",

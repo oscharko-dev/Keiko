@@ -2,7 +2,7 @@
 
 import { useAskAgainOnSessionReturn } from "./useAskAgainOnSessionReturn";
 import { notifyCompletedChatMemoryChanges } from "@/lib/memory-vault-view-changes";
-import { confirmedSourceChat, hasPendingSourceWrite } from "@/lib/chat-grounding-mutation";
+import { confirmedSourceChat, hasPendingSourceWrite } from "@/lib/pending-source-writes";
 import { isMemoryInterfaceOffered } from "../windows/interfaceOffer";
 import type { LiveCodingSessionMemoryHold } from "@/lib/live-coding-session";
 import {
@@ -5831,12 +5831,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
 
   const executeSendAttempt = useCallback(
     async (request: SendAttemptRequest): Promise<SendAttemptExecution> => {
-      const { canonicalTarget, signal, attachmentSnapshot: staged } = request;
-      // A spoken turn keeps the source state it was queued with; a typed one waits for its own.
-      const chat =
-        canonicalTarget === undefined && hasPendingSourceWrite(request.chat.id)
-          ? await afterSourceChange(request.chat, request.correlationId)
-          : request.chat;
+      const { chat, canonicalTarget, signal, attachmentSnapshot: staged } = request;
       const grounded = hasGroundingScope(chat);
       // ADR-0154 D1/D5: a settled transcript cannot be discarded. A snapshot too large for
       // BFF admission stays staged as a whole. Never read or claim delivery of a subset.
@@ -5862,7 +5857,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       // belongs to: a turn drained while another chat is open warns nobody there.
       if (grounded && staged.length > 0 && isStillActiveChat(chat.id))
         setAttachmentWarning({ kind: "grounded-dropped" });
-      const delivery = sendDelivery({ ...request, chat }, memory);
+      const delivery = sendDelivery(request, memory);
       if (hasGroundedRouteScope(chat)) {
         const terminal = await sendGrounded({ ...delivery, correlationId: request.correlationId });
         return { terminal, consumedAttachmentIds };
@@ -6431,14 +6426,31 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
     [selectionUnavailable, refuseHeldSelection],
   );
 
+  const waitingForSourcesRef = useRef(false);
   const sendMessage = useCallback(
     async (options?: SendMessageOptions): Promise<SendMessageOutcome> => {
       const attachmentSnapshot = attachmentsForSend(options, pendingAttachments);
+      // A typed send waits for its own source change before it is admitted, so that admission
+      // and request see the same sources. A spoken turn keeps the state it was queued with.
+      let activeChat = state.activeChat;
+      if (
+        activeChat !== undefined &&
+        options?.canonicalVoiceTarget === undefined &&
+        hasPendingSourceWrite(activeChat.id)
+      ) {
+        if (waitingForSourcesRef.current) return { status: "not-sent" };
+        waitingForSourcesRef.current = true;
+        activeChat = await afterSourceChange(
+          activeChat,
+          options?.correlationId ?? newClientCorrelationId(),
+        );
+        waitingForSourcesRef.current = false;
+      }
       const admission = admitCurrentSource(
         resolveSendMessageAdmission({
           options,
           draft: draftState,
-          activeChat: state.activeChat,
+          activeChat,
           selectedModel: selectedSessionModelId,
           selectionUnavailable,
           pendingAttachmentCount: attachmentSnapshot.length,

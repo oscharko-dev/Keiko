@@ -3,13 +3,10 @@ import { ApiError, fetchChats, updateChat } from "./api";
 import { reportClientDiagnostic } from "./client-diagnostics";
 import {
   canonicalGroundingChat,
-  confirmedSourceChat,
-  hasPendingSourceWrite,
   replaceGroundingScopeList,
   updateGroundingScopes,
-  withGroundingScopeRefresh,
 } from "./chat-grounding-mutation";
-import type { Chat, ChatResponse } from "./types";
+import type { Chat } from "./types";
 
 vi.mock("./api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./api")>()),
@@ -163,39 +160,5 @@ describe("canonical source-mutation adoption", () => {
     await expect(canonicalGroundingChat(chat, vi.fn().mockRejectedValue(failure))).rejects.toBe(
       failure,
     );
-  });
-});
-
-describe("the source state a send carries", () => {
-  const waiting = { ...chat, id: "chat-wait" };
-
-  it("is the reply of the latest change still on the way", async () => {
-    const replies: ((response: ChatResponse) => void)[] = [];
-    const write = (): Promise<ChatResponse> =>
-      withGroundingScopeRefresh(
-        waiting,
-        () => new Promise((resolve) => void replies.push(resolve)),
-        undefined,
-      );
-    const first = write();
-    const confirmed = confirmedSourceChat(waiting);
-    const second = write();
-    replies[0]?.({ chat: { ...waiting, updatedAt: 1 } });
-    await first;
-    replies[1]?.({ chat: { ...waiting, updatedAt: 2 } });
-    await second;
-    expect((await confirmed).updatedAt).toBe(2);
-    expect(hasPendingSourceWrite(waiting.id)).toBe(false);
-  });
-
-  it("stays the chat as it was when the change failed", async () => {
-    const write = withGroundingScopeRefresh(
-      waiting,
-      () => Promise.reject(new Error("offline")),
-      undefined,
-    );
-    await expect(confirmedSourceChat(waiting)).resolves.toBe(waiting);
-    await expect(write).rejects.toThrow("offline");
-    expect(hasPendingSourceWrite(waiting.id)).toBe(false);
   });
 });

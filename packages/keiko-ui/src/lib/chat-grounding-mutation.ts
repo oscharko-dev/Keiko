@@ -3,6 +3,7 @@ import { newClientCorrelationId } from "./bff-correlation";
 import { clientErrorEvidence } from "./client-error-evidence";
 import { reportClientDiagnostic } from "./client-diagnostics";
 import { bffRequestErrorKind } from "./http";
+import { trackSourceWrite } from "./pending-source-writes";
 import type { Chat, ChatGitChangeScope, ChatResponse } from "./types";
 
 // Source-mutation replies describe the scope; the targeted chat response owns its identity.
@@ -17,37 +18,6 @@ export async function canonicalGroundingChat(
   );
   if (current === undefined || (current.status !== undefined && current.status !== "open")) {
     throw new ApiError("NOT_FOUND", "The connected chat is no longer available.", 404);
-  }
-  return current;
-}
-
-// The source changes of each chat that are still on the way, latest last.
-const pendingSourceWrites = new Map<string, Promise<Chat | undefined>>();
-
-function trackSourceWrite(chatId: string, write: Promise<ChatResponse>): void {
-  const forget = (chat: Chat | undefined): Chat | undefined => {
-    if (pendingSourceWrites.get(chatId) === settled) pendingSourceWrites.delete(chatId);
-    return chat;
-  };
-  const settled: Promise<Chat | undefined> = write.then(
-    (response) => forget(response.chat),
-    () => forget(undefined),
-  );
-  pendingSourceWrites.set(chatId, settled);
-}
-
-export function hasPendingSourceWrite(chatId: string): boolean {
-  return pendingSourceWrites.has(chatId);
-}
-
-// A send carries the source state the person just chose: the reply of the change still on the way.
-// A change that failed leaves the chat as it was, and the server judges it.
-export async function confirmedSourceChat(chat: Chat): Promise<Chat> {
-  let current = chat;
-  let pending = pendingSourceWrites.get(chat.id);
-  while (pending !== undefined) {
-    current = (await pending) ?? current;
-    pending = pendingSourceWrites.get(chat.id);
   }
   return current;
 }
