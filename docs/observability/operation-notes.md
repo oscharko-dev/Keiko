@@ -1561,9 +1561,14 @@ left on their old index (`movedPodCount`, `leftPodCount`). `embedding-migration.
 closed `reason` (`no-central-model`, `migration-not-needed`, `undecided-pods`, `unknown-pod`,
 `target-preflight-failed`, `target-not-configured`, `no-migration`, `pods-not-ready`,
 `pods-being-indexed`, `already-running`, `pod-not-left-behind`, `cancelled-while-starting`,
-`target-changed`, `run-changed`). `embedding-migration.cancelled` counts the dropped shadow vectors, and
+`target-changed`, `run-changed`). `embedding-migration.cancelled` counts the dropped shadow vectors
+and, when it stops a live start or run, carries that start's `parentCorrelationId`.
 `embedding-migration.run-failed` records a run that threw, with its `failureKind`, frames and cause
-chain; the old model stays active. No line carries a model endpoint, a pod name or id, or any text.
+chain; the old model stays active. With a `capsuleIdDigest` it records instead a pod chosen for
+deletion that could not be deleted: the change goes on and the pod stays as it is. A run
+that ends without publishing its change also writes `embedding-migration.pod-settled` for each pod it
+leaves open, under the run's correlation; a status read that finds a change without a run writes the
+same lines under its own request's correlation. No line carries a model endpoint, a pod name or id, or any text.
 
 Processing a single pod that is still on another model writes `indexing.pod.model-replaced` under the
 run's correlation: `outcome` is `reembedded` (the complete new index took the old one's place) or

@@ -488,6 +488,43 @@ describe("central embedding-model migration (#4821)", () => {
     expect(count(store, SHADOW, POD_A)).toBe(0);
   });
 
+  // Two processes can share one store: a request of an earlier target can answer after another one
+  // was recorded, and its rows must neither count nor be published.
+  it("never counts or publishes a shadow vector of another target", async () => {
+    const store = await twoPodStoreWithMigration();
+    store._internal.db.exec("UPDATE vectors_shadow SET embedding_model_revision = 'other'");
+
+    expect(cutOverEmbeddingMigration(store)).toMatchObject({ ok: false, reason: "pods-not-ready" });
+    expect(count(store, SHADOW, POD_A)).toBe(0);
+
+    const settled = await reembedPodIntoShadow(store, POD_A, options(adapterFor(TARGET)));
+    expect(settled).toMatchObject({ state: "ready" });
+  });
+
+  it("drops shadow rows that no migration record explains", async () => {
+    const store = await twoPodStoreWithMigration();
+    store._internal.db.prepare("DELETE FROM schema_meta WHERE key LIKE '%target%'").run();
+    expect(readEmbeddingMigrationTarget(store)).toBeUndefined();
+
+    startEmbeddingMigration(store, TARGET, [
+      { capsuleId: POD_A, choice: "reindex" },
+      { capsuleId: POD_B, choice: "leave" },
+    ]);
+
+    expect(count(store, SHADOW, POD_A)).toBe(0);
+  });
+
+  // Ended between the last pod and the cutover: without a reason nothing would say why the change is
+  // still open.
+  it("gives ready pods the reason when nothing else explains why the change is open", async () => {
+    const store = await twoPodStoreWithMigration();
+
+    expect(settleInterruptedEmbeddingMigration(store, "target-changed")).toEqual([
+      expect.objectContaining({ capsuleId: POD_A, errorCode: "target-changed" }),
+    ]);
+    expect(count(store, SHADOW, POD_A)).toBeGreaterThan(0);
+  });
+
   it("re-indexes a pod left behind by an earlier change onto the active model", async () => {
     const store = await twoPodStore();
     adoptActiveCentralEmbedding(store, DEFAULT_EMBEDDING);

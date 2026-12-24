@@ -518,19 +518,21 @@ Pods until they are processed again with the active model. The action in Chat op
 Pods hub, where the person confirms the repair. A pod that changes
 during its re-embed is re-embedded again (up to three rounds, then it fails with
 `changed-during-migration`); a pod deleted meanwhile leaves the change without ending it; a pod
-created meanwhile joins it. Stopping the change drops the shadow work; a failed or interrupted
-run keeps it until the next start. Retry starts again from the same choices and re-indexes the chosen
-pods from the beginning. Either way the old model and every old index stay in service. A second start
-while one runs is refused. Every run has its own id, and Stop names it, so a stop that arrives late
-never ends the run that followed.
+created meanwhile joins it. Stopping the change drops the shadow work, and so does **Discard this
+change** for a run that ended. A failed or interrupted run keeps it: a new start with the same model
+and connection keeps the finished passages and sends only the rest, while another model or
+connection starts over, and so does leaving a pod as it is for that pod. The hub promises to
+continue only in the first case. Either way the old model and every old index stay in service. A
+second start while one runs is refused. Every run has its own id, and Stop names it, so a stop that
+arrives late never ends the run that followed.
 
 The start is bound to the model the dialog showed: the status names the target with a revision over
 the model and its connection, and a start whose revision no longer matches is refused, so the dialog
 asks again. Stored text goes only to the endpoint
 the start verified; if the configuration moves the model to another endpoint, the run stops and the
 pods wait for a new start. A pod whose settings do not allow sending its content to an embedding
-model is never re-indexed by the change; it fails with that reason, exactly as ordinary indexing
-refuses it.
+model is never re-indexed by the change: the dialog does not offer to process it, and a run that
+meets one fails it with that reason, exactly as ordinary indexing refuses it.
 
 #### Processing one pod
 

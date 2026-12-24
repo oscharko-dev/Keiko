@@ -2200,9 +2200,11 @@
                   <td>Choosing: a pod keeps its content on this computer</td>
                   <td>
                     “Its settings keep its content on this computer, so it cannot be processed with
-                    a new model.” Process again is not offered for that pod.
+                    this search model.” Process again is not offered for that pod, also in a repair,
+                    where it can be left as it is, so nothing has to be deleted to process the
+                    others.
                   </td>
-                  <td>Delete or leave</td>
+                  <td>Leave or delete</td>
                 </tr>
                 <tr>
                   <td>Choosing: the list of pods changed while the dialog was open</td>
@@ -2218,7 +2220,8 @@
                   <td>Starting</td>
                   <td>
                     “Checking {model} before processing starts.” No result of an earlier run is
-                    shown.
+                    shown. The window that pressed Start shows “Starting…” on its dialog; any other
+                    window, or the same one after a reload, shows this notice.
                   </td>
                   <td>Stop processing</td>
                 </tr>
@@ -2237,14 +2240,31 @@
                 <tr>
                   <td>The run ended and the change is still open</td>
                   <td>
-                    Each open pod says why: the search model settings changed, Keiko was
-                    interrupted, or the new model could not process it. Only the last one is red;
-                    the others are amber (messages.html, interrupted). With nothing left to choose
-                    no pod list is shown. A new try keeps the passages already processed. Discard
-                    says what it drops. When the earlier model is configured again, the panel stays
-                    until the change is discarded.
+                    Each open pod says why. A change of the search model settings and an
+                    interruption of Keiko are amber (messages.html, interrupted); every other reason
+                    is red, among them an error of Keiko’s own and the new model failing on the pod.
+                    “Try again to continue where it stopped” appears only while the model and its
+                    connection are still the ones of the open change, and the passages already
+                    processed are kept then. Otherwise the notice says that processing starts over,
+                    and the person chooses again. With nothing left to choose no pod list is shown,
+                    and the notice names the change without saying the pods answer when their model
+                    is not configured. Discard says what it drops and is followed by “The change was
+                    discarded.”, which can be closed.
                   </td>
                   <td>Try again, or Discard this change</td>
+                </tr>
+                <tr>
+                  <td>A pod chosen for deletion could not be deleted</td>
+                  <td>
+                    Amber notice naming the pods: “These pods could not be deleted and stay as they
+                    are.” The change goes on for the others.
+                  </td>
+                  <td>Close</td>
+                </tr>
+                <tr>
+                  <td>The start was refused and there is nothing left to choose</td>
+                  <td>Amber notice with the reason, in the panel, after the dialog closed.</td>
+                  <td>Close</td>
                 </tr>
                 <tr>
                   <td>Stop came too late</td>
@@ -2291,10 +2311,12 @@
                     <span data-copy="mc.pod"
                       >Product sheets · Processing: 620 of 1,840 passages</span
                     >
-                    <div class="kp-prog-bar"><span style="width: 34%"></span></div>
+                    <div class="kp-prog-bar">
+                      <span style="width: 34%; background: var(--feedback-info)"></span>
+                    </div>
                   </div>
                   <div style="margin-top: 14px">
-                    <button class="kp-btn" type="button" data-copy="mc.stop">
+                    <button class="c-btn c-btn--sm" type="button" data-copy="mc.stop">
                       Stop processing
                     </button>
                   </div>
@@ -2302,7 +2324,7 @@
               </div>
               <div class="c-msg c-msg--warn">
                 <span class="c-msg-ico" aria-hidden="true"
-                  ><span class="ico" data-licon="warning" data-size="26"></span
+                  ><span class="ico" data-licon="alert" data-size="26"></span
                 ></span>
                 <div class="c-msg-bd">
                   <b class="c-msg-tt" data-copy="mc.t">Search model change</b>
@@ -2311,7 +2333,7 @@
                     before.
                   </div>
                   <div style="margin-top: 14px">
-                    <button class="kp-btn" type="button" data-copy="mc.discard">
+                    <button class="c-btn c-btn--sm" type="button" data-copy="mc.discard">
                       Discard this change
                     </button>
                   </div>
@@ -2324,7 +2346,7 @@
           </div>
           <p class="kp-cap">
             <b>Model change in the hub</b> · blue while it runs, with a bar only for the pod being
-            processed. Amber when the change waits for the person.
+            processed. Amber when the change waits for the person, red once a pod has failed.
           </p>
         </div>
 
@@ -3117,7 +3139,7 @@
             "mc.stop": "Einlesen anhalten",
             "mc.open":
               "Ein Wechsel zu qwen3-embedding-8b wurde nicht abgeschlossen. Deine Knowledge Pods antworten wie bisher.",
-            "mc.discard": "Umstellung verwerfen",
+            "mc.discard": "Wechsel verwerfen",
             "mc.note": "Verwerfen entfernt, was mit qwen3-embedding-8b schon eingelesen wurde.",
             "tech.last.s": "Heute 17:12 · 0 fehlgeschlagen · 0 übersprungen",
             "tech.ctx": "Kontext beim Einlesen",

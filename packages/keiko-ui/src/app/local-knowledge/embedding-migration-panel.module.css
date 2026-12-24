@@ -174,5 +174,19 @@
 
   .cmpMigrationPodBar {
     border: 1px solid CanvasText;
+    forced-color-adjust: none;
+    background: Canvas;
+  }
+
+  .cmpMigrationPodBar::-webkit-progress-bar {
+    background: Canvas;
+  }
+
+  .cmpMigrationPodBar::-webkit-progress-value {
+    background: Highlight;
+  }
+
+  .cmpMigrationPodBar::-moz-progress-bar {
+    background: Highlight;
   }
 }

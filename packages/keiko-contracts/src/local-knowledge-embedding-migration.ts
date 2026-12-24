@@ -109,6 +109,12 @@ export interface EmbeddingMigrationStatusResponse {
   // True while a start still checks the new model: nothing is processed yet, and the pods carry no
   // result of an earlier run.
   readonly starting?: boolean;
+  // Present while an earlier change is open: whether a new start continues it, because the model and
+  // its connection are still the same, or starts over.
+  readonly keepsWork?: boolean;
+  // Only on the answer to a start: the names of the pods chosen for deletion that could not be
+  // deleted. They stay as they are.
+  readonly notDeleted?: readonly string[];
   readonly pods: readonly EmbeddingMigrationPodStatus[];
 }
 

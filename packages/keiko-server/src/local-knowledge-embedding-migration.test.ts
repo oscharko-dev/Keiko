@@ -27,6 +27,7 @@ import {
   readEmbeddingMigrationTarget,
   resolveKnowledgeStorePath,
   startEmbeddingMigration,
+  updateCapsuleDetails,
   updateCapsuleEmbeddingModelIdentity,
   type KnowledgeStore,
 } from "@oscharko-dev/keiko-local-knowledge";
@@ -38,6 +39,7 @@ import type {
   OpenAIEmbeddingOutcome,
   OpenAIEmbeddingRequest,
 } from "@oscharko-dev/keiko-model-gateway";
+import { sealedLocalPodModelUsePolicy } from "@oscharko-dev/keiko-contracts/runtime/local-knowledge-model-use-policy";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { resetServerLogger } from "../../../tests/support/activity-log-test-support.js";
@@ -1235,9 +1237,10 @@ describe("central embedding-model migration routes (#4821)", () => {
     expect(started.status).toBe(202);
     expect(podModel(tmp, kept)).toBe(OLD_MODEL);
     expect(podModel(tmp, processed)).toBe(NEW_MODEL);
-    expect(lineFor(sink, "embedding-migration.run-failed").correlationId).toBe(
-      "corr-migration-delete-failed",
-    );
+    expect(started.body).toMatchObject({ notDeleted: [podName(tmp, kept)] });
+    const failure = lineFor(sink, "embedding-migration.run-failed");
+    expect(failure.correlationId).toBe("corr-migration-delete-failed");
+    expect(failure.extra).toHaveProperty("capsuleIdDigest");
   });
 
   // Audit of #4821: a cancel that arrived while the start still checked the new model found no run
@@ -1274,6 +1277,24 @@ describe("central embedding-model migration routes (#4821)", () => {
     expect(after).toMatchObject({ running: false, needed: true });
     expect(after.pods[0]?.choice).toBeUndefined();
     expect(podModel(tmp, capsuleId)).toBe(OLD_MODEL);
+  });
+
+  it("says which pods keep their content on this computer", async () => {
+    const tmp = tempWorkspace();
+    const [sealed, open] = await podPair(tmp);
+    inStore(tmp, (store) => {
+      updateCapsuleDetails(store, sealed as KnowledgeCapsuleId, {
+        modelUsePolicy: sealedLocalPodModelUsePolicy(),
+      });
+    });
+    const changed = depsFor(tmp, NEW_MODEL);
+
+    const status = statusOf(await handleGetEmbeddingMigration(ctx("GET"), changed));
+
+    const denied = (id: string): boolean | undefined =>
+      status.pods.find((pod) => pod.capsuleId === id)?.externalEmbeddingsDenied;
+    expect(denied(sealed)).toBe(true);
+    expect(denied(open)).toBeUndefined();
   });
 
   it("cancels a migration and drops its shadow work", async () => {

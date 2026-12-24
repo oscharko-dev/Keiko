@@ -875,15 +875,15 @@
             gives the button back. When the run settles, the pod list reloads.
           </p>
           <p>
-            No state is a dead end. A run that settles with a failed pod adds an error icon to the
-            notice, counts the failed pods, and offers Retry: the dialog opens at the second step
-            with every earlier choice preselected, and every pod chosen for re-index is re-indexed
-            again, so no stale work reaches the cutover. A pod left as it is in an earlier change
-            keeps the notice after the change completed: it names those pods and offers to re-index
-            or delete them, with only those two choices and only those pods in the dialog; the
-            server refuses a repair that would touch any other pod. A failed repair offers Retry the
-            same way. A status that cannot be read hides the notice and is reported as a diagnostic,
-            because each pod's own row still shows whether its index matches.
+            No state is a dead end. A run that ends without publishing its change says why for every
+            open pod, and the states, levels and texts are those of the table in
+            <a href="knowledge-pods.html#search-model-panel">Knowledge Pods, search model panel</a>.
+            A retry opens the dialog at the second step with every earlier choice preselected and
+            keeps the passages already processed, as long as the model and its connection are the
+            same. A pod left as it is in an earlier change keeps the notice after the change
+            completed: it names those pods and offers to re-index or delete them, with only those
+            choices and only those pods in the dialog; the server refuses a repair that would touch
+            any other pod. A status that cannot be read is said in a calm notice with a new check.
           </p>
         </div>
       </section>

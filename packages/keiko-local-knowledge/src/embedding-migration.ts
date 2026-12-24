@@ -211,6 +211,33 @@ function sameTarget(left: EmbeddingModelIdentity, right: EmbeddingModelIdentity)
   );
 }
 
+// A shadow row counts only when it belongs to the recorded target. A second process can record
+// another target while a request of the earlier one is still open, and its answer then arrives in a
+// table that already belongs to the new change.
+const DELETE_FOREIGN_SHADOW_SQL = [
+  "DELETE FROM vectors_shadow WHERE embedding_model_provider IS NOT :provider",
+  "  OR embedding_model_id IS NOT :model OR vector_dimensions IS NOT :dimensions",
+  "  OR vector_metric IS NOT :metric OR embedding_model_revision IS NOT :revision",
+  "  OR embedding_normalization IS NOT :normalization",
+  "  OR embedding_instruction_version IS NOT :instruction",
+  "  OR embedding_space_fingerprint IS NOT :fingerprint",
+  "  OR embedding_dimensions_param IS NOT :dimensionsParam",
+].join(" ");
+
+function dropForeignShadowRows(db: Db, target: EmbeddingModelIdentity): void {
+  db.prepare(DELETE_FOREIGN_SHADOW_SQL).run({
+    provider: target.provider,
+    model: target.modelId,
+    dimensions: target.vectorDimensions,
+    metric: target.vectorMetric,
+    revision: target.modelRevision ?? null,
+    normalization: target.normalization ?? null,
+    instruction: target.instructionVersion ?? null,
+    fingerprint: target.embeddingSpaceFingerprint ?? null,
+    dimensionsParam: target.dimensionsParam ?? null,
+  });
+}
+
 function dropShadowRows(db: Db, capsuleId: KnowledgeCapsuleId): void {
   db.prepare("DELETE FROM vectors_shadow WHERE capsule_id = :c").run({ c: String(capsuleId) });
 }
@@ -532,13 +559,15 @@ export async function reembedPodIntoShadow(
     return settlePod(store, pod, "failed", "policy-denied");
   }
   if (options.sourceRefused === true) return settlePod(store, pod, "failed", "source-refused");
+  dropForeignShadowRows(store._internal.db, target.identity);
   settlePod(store, pod, "reindexing");
   let round: EmbedRound;
   try {
     round = await embedAllStoredChunks(store, target.identity, capsuleId, options);
   } catch (error) {
     if (findPod(store, capsuleId) === undefined) return undefined;
-    // A pod is never left "reindexing" by a run that died: it is failed, and a new start re-embeds it.
+    // A pod is never left "reindexing" by a run that died: it is failed, and a new start embeds what
+    // is still missing.
     settlePod(store, pod, "failed", "unexpected");
     throw error;
   }
@@ -607,18 +636,18 @@ export function reopenChangedPods(
 }
 
 // A run that ended leaves no pod waiting or re-indexing that nothing will finish: each is settled with
-// the reason the run ended, "interrupted" when the run is simply gone (Keiko restarted). The person
-// sees why and can try again or discard the change; the finished shadow rows stay for the retry.
-// Returns the pods it settled.
+// the reason the run ended, "interrupted" when the run is simply gone (Keiko restarted). When the run
+// ended between the last pod and its cutover, every pod is ready and none would say why the change is
+// still open: then the ready pods carry the reason, and keep their finished shadow rows. The person
+// sees why and can try again or discard the change. Returns the pods it settled.
 export function settleInterruptedEmbeddingMigration(
   store: KnowledgeStore,
   reason: EmbeddingMigrationPodErrorCode = "interrupted",
 ): readonly EmbeddingMigrationPod[] {
-  return listEmbeddingMigrationPods(store)
-    .filter(
-      (pod) => pod.choice === "reindex" && (pod.state === "pending" || pod.state === "reindexing"),
-    )
-    .map((pod) => settlePod(store, pod, "failed", reason));
+  const chosen = listEmbeddingMigrationPods(store).filter((pod) => pod.choice === "reindex");
+  const open = chosen.filter((pod) => pod.state === "pending" || pod.state === "reindexing");
+  const unexplained = chosen.every((pod) => pod.state === "ready");
+  return (unexplained ? chosen : open).map((pod) => settlePod(store, pod, "failed", reason));
 }
 
 // A record with no pod left (every pod was deleted before its run could cut over) has nothing to
@@ -679,6 +708,8 @@ export function cutOverEmbeddingMigration(store: KnowledgeStore): EmbeddingMigra
   const db = store._internal.db;
   const now = store._internal.now();
   return inTransaction(db, (): EmbeddingMigrationCutover => {
+    const running = readEmbeddingMigrationTarget(store);
+    if (running !== undefined) dropForeignShadowRows(db, running.identity);
     const checked = precheckCutover(store);
     if (!checked.ok) return checked;
     const pods = listEmbeddingMigrationPods(store);
