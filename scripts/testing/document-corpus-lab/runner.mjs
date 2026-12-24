@@ -3,8 +3,18 @@
 // One job per document, then one job with all documents in one source, then the same all-documents
 // job cancelled in the middle and resumed, then the negative control. Every job runs in its own
 // measured process (job-runner.mjs) against a fresh store under the run folder.
-import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
+
+import { isDenied } from "@oscharko-dev/keiko-workspace";
 
 import { DECIDABLE_OUTCOMES, fileNameFor } from "./corpus.mjs";
 import { cachePathFor, sha256OfFile } from "./download.mjs";
@@ -73,6 +83,14 @@ export async function runJob(ctx, name, documents, extra = {}) {
   const docsDir = join(jobDir, "docs");
   const storeDir = join(jobDir, "store");
   placeDocuments(ctx, docsDir, documents);
+  // The server refuses a source whose real path lies in a denied location before it indexes
+  // (`canonicalizeCapsuleSourceRoots`); a job there would only measure the lab's placement.
+  if (isDenied(realpathSync(docsDir))) {
+    removeJobFolders(ctx, name, [docsDir, storeDir]);
+    throw new BenchFailure(
+      "the lab folder is in a location the server refuses to index; pass --lab-dir outside it",
+    );
+  }
   const job = await ctx.spawn(
     { mode: extra.mode ?? "single", docsDir, storeDir, ...extra },
     { jobDir, memoryLimitBytes: ctx.memoryLimitBytes, noProgressMs: ctx.noProgressMs },

@@ -394,6 +394,21 @@ describe("document corpus lab: run edge cases", () => {
       log: () => undefined,
     };
     await expect(runJob(ctx, "x", [{ entry: pdf }])).rejects.toThrow(/the lab failed inside job x/);
+    // A job folder the server would refuse to index is the lab's failure before the product runs.
+    let spawned = false;
+    const denied = {
+      ...ctx,
+      runDir: join(cacheDir, ".claude", "run"),
+      spawn: async () => {
+        spawned = true;
+        return { status: "bench-error" };
+      },
+    };
+    await expect(runJob(denied, "x", [{ entry: pdf }])).rejects.toThrow(
+      /a location the server refuses to index; pass --lab-dir outside it/,
+    );
+    expect(spawned).toBe(false);
+    expect(existsSync(join(cacheDir, ".claude", "run", "jobs", "x", "docs"))).toBe(false);
     const single = (spec) =>
       completed({
         job: { status: "succeeded", lastErrorCode: null },
