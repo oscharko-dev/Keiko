@@ -573,6 +573,8 @@ describe("ordinary Chat structured tool transcript", () => {
       taskType: undefined,
     });
     expect(store.listCutQuestions(other.id, elsewhere.id)).toEqual([]);
+    // A row of another chat is no anchor either.
+    expect(store.listCutQuestions(chatId, elsewhere.id)).toEqual([]);
     expect(
       logs.events.filter((entry) => entry.op === "chat.tool-transcript.marker-omitted"),
     ).toHaveLength(1);
