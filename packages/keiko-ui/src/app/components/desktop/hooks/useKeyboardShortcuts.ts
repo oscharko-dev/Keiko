@@ -123,7 +123,8 @@ function forwardableFromOptedInField(event: KeyboardEvent): boolean {
 function optsIntoShellChords(target: EventTarget | null): boolean {
   if (!(target instanceof Element)) return false;
   // The code editor forwards the same chords as an opted-in field: Cmd/Ctrl without Alt.
-  return target.closest(`[${SHELL_CHORD_BYPASS_ATTRIBUTE}], .monaco-editor`) !== null;
+  // The editor is marked by its host: the engine's own class name may not reach the first load.
+  return target.closest(`[${SHELL_CHORD_BYPASS_ATTRIBUTE}], [data-code-editor]`) !== null;
 }
 
 function suppressedByEditableTarget(event: KeyboardEvent): boolean {

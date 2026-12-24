@@ -102,7 +102,7 @@ function Harness(options: UseWorkspaceOptions = {}): ReactElement {
       <textarea aria-label="editor text input" />
       {/* The code editor in Chromium: its input is a plain element inside the editor, no form field. */}
       <section className="window" data-window-id="chat-1" tabIndex={-1}>
-        <div className="monaco-editor">
+        <div data-code-editor="">
           <div role="textbox" aria-label="code editor" tabIndex={0} />
         </div>
       </section>

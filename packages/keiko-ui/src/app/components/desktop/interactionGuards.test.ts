@@ -250,7 +250,7 @@ describe("a surface that takes text is left to the person typing (#75)", () => {
 
   it("leaves everything inside a code editor alone", () => {
     const editor = document.createElement("div");
-    editor.className = "monaco-editor";
+    editor.setAttribute("data-code-editor", "");
     const inner = editor.appendChild(document.createElement("div"));
     for (const guard of guards) expect(guard(inner)).toBe(true);
   });

@@ -59,7 +59,7 @@ const TEXT_INPUT_SELECTORS: readonly string[] = [
   "[contenteditable='']",
   "[contenteditable='plaintext-only']",
   // Everything inside a code editor: its input element is no field a selector names.
-  ".monaco-editor",
+  "[data-code-editor]",
 ];
 
 // A surface can take text through an EditContext alone, as the code editor does in Chromium.

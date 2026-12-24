@@ -199,7 +199,7 @@ function EditorSurface(props: EditorSurfaceProps): ReactElement {
   const loadState = resolveLoadState(runtime, languageReady, props.fileLoadState);
 
   return (
-    <div className={`${styles.editorSurface} ${conflictStyles.editorSurface}`}>
+    <div className={`${styles.editorSurface} ${conflictStyles.editorSurface}`} data-code-editor="">
       <KeikoCodeEditor
         buffer={props.buffer}
         fileModel={props.fileModel}
