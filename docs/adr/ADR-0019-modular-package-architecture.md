@@ -4,7 +4,7 @@ Status: Accepted
 
 Date: 2026-06-03
 
-Version: 1.3
+Version: 1.4
 
 ## Decision
 
@@ -50,6 +50,7 @@ The first architecture sprint should converge on the following package map. Name
 | `@oscharko-dev/keiko-security` | Redaction, secret handling, safe error shaping, content hashing, trust-boundary helpers. | Product workflows, provider routing, UI state. |
 | `@oscharko-dev/keiko-activity-log` | Activity Log writer, segmented store, and support reader engine. | HTTP routes, CLI parsing/rendering, domain logging ports, UI code. |
 | `@oscharko-dev/keiko-mcp` | Shared managed MCP protocol host; official SDK client/server imports; injected provider/log ports (ADR-0181). | Credentials, policy, catalog compilation, domain HTTP and conversation storage. |
+| `@oscharko-dev/keiko-ask-human` | Ask Human request rules: validation, one open request, repeats, limits, resume exactly once, credential floor on answers; store, channel and log ports (ADR-0188). | Storage, UI, server routes, MCP transport, any file, process or network capability. |
 | `@oscharko-dev/keiko-connectors` | Host-agnostic connector adapters, ports and Jira provider metadata (ADR-0185). | Host composition, concrete egress, storage, provider SDK imports. |
 | `@oscharko-dev/keiko-connector-runtime` | Governed Atlassian HTTP ports, target admission and request lifecycle on gateway HTTP (ADR-0185). | Credential stores, application authority, UI, model-provider routing. |
 | `@oscharko-dev/keiko-model-gateway` | Provider abstraction, OpenAI-compatible calls, discovery, capability probing, routing, resilience, TLS handling. | UI components, workspace file reads, tool execution, direct persistence of customer UI state. |
@@ -79,6 +80,7 @@ The package graph must be a directed acyclic graph. The intended direction is:
 10. The root product package may compose and bundle internal packages, but should not become a second implementation layer.
 11. `connectors` may depend on `contracts`, `security`, and `tool-catalog` through package exports. Provider and adapter I/O and application policy are supplied through ports (ADR-0185).
 12. `connector-runtime` may depend on `contracts`, `security`, `connectors`, and the exact `model-gateway/internal/http` entry. Server composition consumes the runtime through its package exports. Both connector packages ship in the product bundle (ADR-0185).
+13. `ask-human` may depend only on `contracts` and `security`. Keiko and the standalone MCP server (#4955) will compose its owner through its package exports and supply the store, channel and log ports (ADR-0188; `adr-0188-ask-human-only-contracts-security`).
 
 Any dependency against this direction is an architecture violation unless a later ADR explicitly permits it.
 
@@ -192,6 +194,7 @@ This ADR is the anchor for the architecture sprint. If a package boundary, depen
 
 | Version | Date | Change |
 | --- | --- | --- |
+| 1.4 | 2026-12-22 | Add the contracts/security-only `keiko-ask-human` owner boundary without I/O capabilities (ADR-0188, #4954). |
 | 1.3 | 2026-10-26 | Add the contracts/security-only `keiko-mcp` boundary and official MCP SDK import confinement (ADR-0181, #4089). |
 | 1.2 | 2026-09-04 | Reserve the pure contracts/security-only governed-tool catalog boundary and server-owned runtime binding in ADR-0175 (#3411); runtime package creation remains #3406. |
 | 1.1 | 2026-07-27 | Narrowly permit the statically checked, egress-free USearch ANN worker boundary while preserving the general Local Knowledge worker/network denial. |

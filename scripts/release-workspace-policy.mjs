@@ -13,6 +13,10 @@ export const explicitPrivateWorkspaceExclusions = new Map([
     "@oscharko-dev/keiko-connector-mcp",
     "independent MCP connector distribution; neither entry point is part of the root bundle",
   ],
+  [
+    "@oscharko-dev/keiko-ask-human",
+    "Ask Human owner (ADR-0188); no product composition uses it yet, so it is not part of the root bundle",
+  ],
 ]);
 
 // Platform coding-runtime packages (#3577). They share the scope but are not workspaces: each is

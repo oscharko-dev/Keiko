@@ -110,6 +110,28 @@ const CONNECTORS_FORBIDDEN_PREFIXES = [
   "@oscharko-dev/keiko-model-gateway",
 ];
 
+// ADR-0188 D1: the Ask Human owner reaches storage, the person and the log only through injected
+// ports, so it has no file, database, process or network capability of its own.
+// Network and process modules come from NETWORK_CORE_MODULES (child_process and worker_threads
+// included); cluster, vm, module (createRequire loads any module by a runtime string), inspector and
+// wasi would start another process, run code or reach a capability outside the owner's rules.
+const ASK_HUMAN_FORBIDDEN_EXACT = new Set([
+  "fetch",
+  ...[...NETWORK_CORE_MODULES, "cluster", "vm", "module", "inspector", "wasi"].flatMap((name) => [
+    name,
+    `node:${name}`,
+  ]),
+]);
+const ASK_HUMAN_FORBIDDEN_PREFIXES = [
+  "node:fs",
+  "fs",
+  "node:sqlite",
+  "undici",
+  "node-fetch",
+  "axios",
+  "got",
+];
+
 function matchesSpecifierPrefix(specifier, prefix) {
   return specifier === prefix || specifier.startsWith(`${prefix}/`);
 }
@@ -471,6 +493,16 @@ const IMPORT_POLICY_RULES = [
       CONNECTORS_FORBIDDEN_PREFIXES.slice(2).some((prefix) =>
         matchesSpecifierPrefix(specifier, prefix),
       ),
+  },
+  {
+    name: "adr-0188-ask-human-no-io",
+    matchesFile: (path, mode) =>
+      mode === "fixtures"
+        ? path.startsWith(`${FIXTURE_ROOT}/ask-human/`)
+        : path.startsWith("packages/keiko-ask-human/src/"),
+    matchesSpecifier: (specifier) =>
+      ASK_HUMAN_FORBIDDEN_EXACT.has(specifier) ||
+      ASK_HUMAN_FORBIDDEN_PREFIXES.some((prefix) => matchesSpecifierPrefix(specifier, prefix)),
   },
   {
     name: "gen-arch-coding-runtime-restricted-egress",

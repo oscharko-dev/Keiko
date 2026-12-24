@@ -73,7 +73,7 @@ module.exports = {
         "injected log ports and may not import its implementation.",
       severity: "error",
       from: {
-        path: "^(packages/keiko-(contracts|git|security|mcp|model-gateway|workspace|tools|harness|workflows|verification|evaluations|evidence|quality-intelligence|connectors|connector-runtime|local-knowledge|memory-vault|memory-capture|memory-consolidation|memory-governance|memory-retrieval|sandbox|sdk|tool-catalog|editor)/src/|tests/architecture/fixtures/(activity-log-domain|editor-browser)/)",
+        path: "^(packages/keiko-(contracts|git|security|mcp|model-gateway|workspace|tools|harness|workflows|verification|evaluations|evidence|quality-intelligence|connectors|connector-runtime|local-knowledge|memory-vault|memory-capture|memory-consolidation|memory-governance|memory-retrieval|sandbox|sdk|tool-catalog|editor|ask-human)/src/|tests/architecture/fixtures/(activity-log-domain|editor-browser)/)",
         pathNot: PRODUCTION_SOURCE_PATH_NOT,
       },
       to: {
@@ -253,6 +253,25 @@ module.exports = {
             "security",
             "tool-catalog",
           ]) +
+          ")",
+      },
+    },
+    {
+      name: "adr-0188-ask-human-only-contracts-security",
+      comment:
+        "ADR-0188 D1: the Ask Human owner depends only on keiko-contracts and keiko-security. It " +
+        "never imports the server, the UI, the Activity Log implementation, a database or an MCP " +
+        "SDK; compositions bind its store, channel and log ports.",
+      severity: "error",
+      from: {
+        path: "^(packages/keiko-ask-human/src/|tests/architecture/fixtures/ask-human/)",
+        pathNot: PRODUCTION_SOURCE_PATH_NOT,
+      },
+      to: {
+        path:
+          "^((\\.\\./)*packages/keiko-(?!(ask-human|contracts|security)(/|$))|" +
+          "(node_modules/)?@oscharko-dev/keiko-(?!(ask-human|contracts|security)(/|$))|" +
+          siblingPackageSourcePattern(["contracts", "security"]) +
           ")",
       },
     },

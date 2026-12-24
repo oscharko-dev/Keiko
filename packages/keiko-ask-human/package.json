@@ -1,0 +1,40 @@
+{
+  "name": "@oscharko-dev/keiko-ask-human",
+  "version": "1.8.1",
+  "type": "module",
+  "license": "Apache-2.0",
+  "description": "Internal workspace package: the one owner of Ask Human requests (validation, per-run state machine, limits, log line). Not published independently.",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./testing": {
+      "types": "./dist/testing.d.ts",
+      "import": "./dist/testing.js"
+    },
+    "./scenarios": {
+      "types": "./dist/scenarios.d.ts",
+      "import": "./dist/scenarios.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -b tsconfig.json",
+    "typecheck": "tsc -b tsconfig.json",
+    "test": "vitest run"
+  },
+  "files": [
+    "dist"
+  ],
+  "sideEffects": false,
+  "engines": {
+    "node": ">=26.13.1 <27"
+  },
+  "dependencies": {
+    "@oscharko-dev/keiko-contracts": "1.8.1",
+    "@oscharko-dev/keiko-security": "1.8.1"
+  },
+  "private": true
+}
