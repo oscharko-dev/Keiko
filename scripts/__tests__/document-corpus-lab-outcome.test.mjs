@@ -342,6 +342,11 @@ describe("document corpus lab: result", () => {
     expect(result.summary).toEqual({ "as-expected": 2, finding: 0, undecided: 1 });
     expect(result.exitCode).toBe(EXIT_OK);
     const markdown = toMarkdown(result);
+    // Every document row names its public address, so a finding is listed with it.
+    for (const row of result.documents) {
+      expect(row.url).toMatch(/^https:\/\//);
+      expect(markdown).toContain(`| ${row.id} | ${row.url} | `);
+    }
     expect(markdown).toContain("| encrypted-user-password | 1 | 1 | 0 | 0 |");
     expect(markdown).toContain("| xfa | 1 | 0 | 0 | 1 |");
     expect(markdown).toContain("red at the right place");

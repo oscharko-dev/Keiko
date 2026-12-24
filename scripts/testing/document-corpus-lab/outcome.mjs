@@ -117,15 +117,27 @@ export const TERMINAL_KINDS = new Set(["job-completed", "job-cancelled", "job-fa
 // Every kind of the product's closed IndexingEvent union, with the fields the lab reads and their
 // closed values. Product output is untrusted: an event of another kind, without those fields or with
 // a value outside its union is the job's finding, never a fault of the lab's tracking.
+// The tracker names every document event by its `relativePath` or `documentId`, whichever it carries,
+// so each document kind checks both wherever they appear, also where the union does not declare them.
+const documentShape = (check) => (event) =>
+  optionalText(event.relativePath) && optionalText(event.documentId) && check(event);
+
 const EVENT_SHAPES = {
   "job-started": () => true,
-  "document-discovered": (event) => isText(event.relativePath),
-  "document-extracted": (event) => isText(event.documentId) && isText(event.relativePath),
-  "document-chunked": (event) => isText(event.documentId) && isCount(event.chunkCount),
-  "document-embedded": (event) => isText(event.documentId) && isCount(event.vectorCount),
-  "document-skipped": (event) => isText(event.documentId) && SKIP_REASONS.has(event.reason),
-  "document-failed": (event) =>
-    optionalText(event.documentId) && optionalText(event.relativePath) && isError(event.error),
+  "document-discovered": documentShape((event) => isText(event.relativePath)),
+  "document-extracted": documentShape(
+    (event) => isText(event.documentId) && isText(event.relativePath),
+  ),
+  "document-chunked": documentShape(
+    (event) => isText(event.documentId) && isCount(event.chunkCount),
+  ),
+  "document-embedded": documentShape(
+    (event) => isText(event.documentId) && isCount(event.vectorCount),
+  ),
+  "document-skipped": documentShape(
+    (event) => isText(event.documentId) && SKIP_REASONS.has(event.reason),
+  ),
+  "document-failed": documentShape((event) => isError(event.error)),
   "job-completed": endsWith("succeeded"),
   "job-cancelled": endsWith("cancelled"),
   "job-failed": endsWith("failed"),

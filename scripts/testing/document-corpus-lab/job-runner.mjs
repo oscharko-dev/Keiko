@@ -20,9 +20,6 @@ export const NO_PROGRESS_LIMIT_MS = 10 * 60 * 1000;
 // Store growth counts as progress only up to this size, so a loop that keeps appending to the store
 // without an event still ends as a hang. The largest store of the whole corpus stays far below it.
 export const STORE_PROGRESS_LIMIT_BYTES = 4 * 1024 * 1024 * 1024;
-// Node's exit code for a top-level await that can never settle: the job's iterator waits on a promise
-// nothing will settle, which the server would show as a stall, so it is a hang, not a crash.
-const UNSETTLED_AWAIT_EXIT = 13;
 const BENCH_ERROR_EXIT = 3;
 // The job could not read its spec or write its result: kept equal to LAB_IO_EXIT in job-child.mjs.
 const LAB_IO_EXIT = 74;
@@ -112,7 +109,9 @@ export function classifyExit({
   // `started`: the child said it is about to call the product. Silence, an exit or a memory stop
   // before that is the lab's own setup failing, never the product's.
   if (!started) return "bench-error";
-  if (hung || code === UNSETTLED_AWAIT_EXIT) return "hang";
+  // The child keeps itself alive, so an iterator that waits forever falls silent and ends as `hung`;
+  // any other exit after the product was called, Node's 13 included, is a crash.
+  if (hung) return "hang";
   if (overMemory(memoryMarker, peakRssBytes, memoryLimitBytes)) return "memory-limit";
   if (labFailedInJob(code, result, labIo)) return "bench-error";
   if (code === 0) return cleanExit(result, done, peakRssBytes);

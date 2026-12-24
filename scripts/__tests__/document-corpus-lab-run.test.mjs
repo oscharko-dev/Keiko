@@ -749,9 +749,10 @@ describe("document corpus lab: progress, exits and environment", () => {
     expect(classifyExit({ hung: false, code: null, memoryMarker: true, started: false })).toBe(
       "bench-error",
     );
-    // A top-level await that can never settle: the product's iterator stalled, a hang.
+    // The child keeps itself alive, so only silence is a hang: an exit with 13 (a product calling
+    // process.exit(13)) is a crash like any other.
     expect(classifyExit({ hung: false, code: 13, result: undefined, peakRssBytes: 1 })).toBe(
-      "hang",
+      "crash",
     );
     expect(
       classifyExit({ hung: false, code: 0, result: undefined, started: true, done: true }),
@@ -969,6 +970,8 @@ describe("document corpus lab: cancel and resume judged only in the middle", () 
       },
     );
     expect(run.allDocuments.problems).toEqual(["crash"]);
+    // Nothing was compared with the single jobs, so no difference is claimed.
+    expect(run.allDocuments.differsFromSingle).toBeNull();
     expect(run.cancelResume).toMatchObject({
       status: "succeeded",
       problems: [],
@@ -986,6 +989,9 @@ describe("document corpus lab: cancel and resume judged only in the middle", () 
       "cancel-resume-not-comparable",
     ]);
     expect(toMarkdown(result)).toContain("same state as uninterrupted: not comparable");
+    expect(toMarkdown(result)).toContain(
+      "All documents in one job: crash; differs from single jobs: not comparable",
+    );
     // An all-documents job without an end, or a resumed run without one, is not comparable either.
     for (const [all, resumedStatus] of [
       [indexedSingle(fixture.entries, { job: { status: "no-terminal-event" } }), "succeeded"],
@@ -1539,6 +1545,10 @@ describe("document corpus lab: who a throw belongs to", () => {
         null,
         { kind: "document-failed", relativePath: "x.pdf" },
         { kind: "document-embedded", documentId: "d", vectorCount: "many" },
+        // A field the union does not declare for a kind is still checked where the lab reads it.
+        { kind: "document-chunked", documentId: "d", chunkCount: 1, relativePath: { a: 1 } },
+        { kind: "document-skipped", documentId: "d", reason: "unchanged", relativePath: 5 },
+        { kind: "document-failed", documentId: { a: 1 }, error: { code: "PARSER_FAILED" } },
         { kind: "job-progress", result: { status: "weird" } },
         { kind: "job-completed", result: null },
       ]),
@@ -1546,8 +1556,10 @@ describe("document corpus lab: who a throw belongs to", () => {
       options,
     );
     expect(run.malformedEvents).toEqual([
+      "malformed-event:document-chunked",
       "malformed-event:document-embedded",
       "malformed-event:document-failed",
+      "malformed-event:document-skipped",
       "malformed-event:job-completed",
       "malformed-event:no-kind",
       "malformed-event:unknown-kind",

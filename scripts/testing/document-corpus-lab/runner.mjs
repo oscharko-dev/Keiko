@@ -249,7 +249,9 @@ async function runAllDocuments(ctx, available, records) {
     available.map((entry) => ({ entry })),
     { mode: "all" },
   );
-  if (job.status !== "completed") return { status: job.status, problems: [job.status], job };
+  // Without a result nothing was compared with the single jobs: `differsFromSingle` is null.
+  if (job.status !== "completed")
+    return { status: job.status, problems: [job.status], differsFromSingle: null, job };
   const own = projection(job.result, available);
   return {
     status: job.result.job.status,

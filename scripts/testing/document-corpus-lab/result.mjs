@@ -29,6 +29,7 @@ function documentRow(entry, record) {
   return {
     id: entry.id,
     properties: entry.properties,
+    url: entry.url,
     sha256: entry.sha256,
     sizeBytes: entry.sizeBytes,
     expected: entry.expected,
@@ -163,7 +164,7 @@ function describe(outcome) {
 function documentLines(documents) {
   return documents.map(
     (row) =>
-      `| ${row.id} | ${row.properties.join(", ")} | ${describe(row.expected)} | ${describe(row.observed)} | ${row.problems.join(", ") || "-"} | ${row.verdict} |`,
+      `| ${row.id} | ${row.url} | ${row.properties.join(", ")} | ${describe(row.expected)} | ${describe(row.observed)} | ${row.problems.join(", ") || "-"} | ${row.verdict} |`,
   );
 }
 
@@ -199,13 +200,19 @@ function resumedSameText(cancelResume) {
   );
 }
 
+// `null`: the all-documents job left no result, so nothing was compared with the single jobs.
+function differsText(differsFromSingle) {
+  if (differsFromSingle === null) return "not comparable";
+  return (differsFromSingle ?? []).join(", ") || "none";
+}
+
 function wholeCorpusLines({ allDocuments, cancelResume }) {
   const resumedSame = resumedSameText(cancelResume);
   const where = cancelPointText(cancelResume.cancelledAt);
   const problems = cancelResume.problems ?? [];
   const named = problems.length > 0 ? ` (${problems.join(", ")})` : "";
   return [
-    `- All documents in one job: ${allDocuments.status}; differs from single jobs: ${(allDocuments.differsFromSingle ?? []).join(", ") || "none"}`,
+    `- All documents in one job: ${allDocuments.status}; differs from single jobs: ${differsText(allDocuments.differsFromSingle)}`,
     `- Cancelled in the middle and resumed: ${cancelResume.status}${named}; settled when the cancelled run ended: ${where}; same state as uninterrupted: ${resumedSame}`,
   ];
 }
@@ -271,8 +278,8 @@ export function toMarkdown(result) {
     "",
     `## Documents${counted}`,
     "",
-    "| Id | Properties | Expected | Observed | Problems | Verdict |",
-    "| --- | --- | --- | --- | --- | --- |",
+    "| Id | Address | Properties | Expected | Observed | Problems | Verdict |",
+    "| --- | --- | --- | --- | --- | --- | --- |",
     ...documentLines(result.documents),
     "",
     `## Whole corpus${counted}`,
