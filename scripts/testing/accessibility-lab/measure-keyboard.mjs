@@ -436,14 +436,14 @@ function notOpened(opener, opened) {
   return {
     ...review,
     element: { ...opener, anchor: `${opener.anchor}#unfocused` },
-    detail: "The opener does not take keyboard focus, so the bench did not press Enter.",
+    detail: "The opener does not take or keep keyboard focus, so Enter did not reach it.",
   };
 }
 
 /**
  * Focus return (2.4.3): opens a dialog with the keyboard, closes it with Escape and finds where focus
  * went. Focus on the page body is a finding; Escape that does not close it, a dialog that does not
- * open with Enter, or an opener that takes no focus is a review item.
+ * open with Enter, or an opener that does not take or keep the focus is a review item.
  */
 export async function measureFocusReturn(open, surface, condition, makeCtx) {
   const { context, page } = await open({ ...condition, stopBeforeLast: true });

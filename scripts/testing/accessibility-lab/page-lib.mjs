@@ -643,19 +643,12 @@ export function nearestShift(start, end, from, to) {
   return 0;
 }
 
-/** How far to scroll so that a box from `start` to `end` lies in the middle of `from` to `to`. */
-export function centreShift(start, end, from, to) {
-  return (start + end - from - to) / 2;
-}
-
-/** How far to scroll so that a box beginning at `start` lies at the start of a port, from `from` on. */
-export function startShift(start, _end, from) {
-  return start - from;
-}
-
-/** How far to scroll so that a box ending at `end` lies at the end of a port, up to `to`. */
-export function endShift(_start, end, _from, to) {
-  return end - to;
+/**
+ * How far to scroll so that a box from `start` to `end` lies at a part of the way through `from` to `to`:
+ * 0 at its start, 0.5 in its middle, 1 at its end.
+ */
+export function partShift(start, end, from, to, part) {
+  return start - from - part * (to - from - (end - start));
 }
 
 function pageScroller() {
@@ -723,11 +716,14 @@ function shows(element) {
 }
 
 /**
- * Whether a person can bring the element into view: where it comes in, in the middle of its boxes, or at
- * their start or end, so a bar that sticks to one edge does not hide it.
+ * Whether a person can bring the element into view: where it comes in, or at one of five places from the
+ * middle to the edges of its boxes, so bars that stick to the edges do not hide it.
  */
 function reachable(element) {
-  return [nearestShift, centreShift, startShift, endShift].some((shift) => {
+  const placed = [0.5, 0, 1, 0.25, 0.75].map(
+    (part) => (start, end, from, to) => partShift(start, end, from, to, part),
+  );
+  return [nearestShift, ...placed].some((shift) => {
     scrollIntoReach(element, shift);
     return shows(element);
   });
@@ -797,7 +793,8 @@ function reachesPast(element, port) {
   const style = getComputedStyle(element);
   if (style.visibility !== "visible") return false;
   if (pastSides(element.getBoundingClientRect(), port)) return true;
-  return style.overflowX === "visible" && ownTextPastSides(element, port);
+  const cutsItself = style.overflowX !== "visible" && style.display !== "contents";
+  return !cutsItself && ownTextPastSides(element, port);
 }
 
 /**
@@ -822,7 +819,8 @@ function showsContent(box) {
 function foldedAway(element) {
   return clipAncestors(element).some((node) => {
     const { width, height } = node.getBoundingClientRect();
-    return width < 1 || height < 1;
+    const { overflowX, overflowY } = getComputedStyle(node);
+    return (overflowX !== "visible" && width < 1) || (overflowY !== "visible" && height < 1);
   });
 }
 
@@ -1113,9 +1111,7 @@ const HELPERS = [
   visuallyHidden,
   isControl,
   nearestShift,
-  centreShift,
-  startShift,
-  endShift,
+  partShift,
   pageScroller,
   scrollsByHand,
   scrollPort,

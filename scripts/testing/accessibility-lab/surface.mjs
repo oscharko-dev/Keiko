@@ -181,23 +181,34 @@ async function pressShortcut(page) {
 }
 
 /**
- * Focuses the opener and presses Enter. The key goes to whatever holds the focus, which in a dialog
- * can be its default button, so it is pressed only when the opener took the focus and kept it for two
- * frames (a focus trap may take it back a moment later); answers whether.
+ * Focuses the opener and presses Enter; answers whether the key went to the opener. A key goes to
+ * whatever holds the focus, which in a dialog can be its default button. So it is pressed only when the
+ * opener took the focus and kept it for two frames (a focus trap may take it back), and a guard in the
+ * page swallows it when the focus moves away even after that.
  */
 async function pressEnterOn(page, locator) {
-  // One look-up for both: an opener that changes its name on focus is not found a second time.
+  // One look-up for all of it: an opener that changes its name on focus is not found a second time.
   const focused = await locator.evaluate(
     async (element) => {
       element.focus();
       await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-      return element === document.activeElement;
+      if (element !== document.activeElement) return false;
+      window.__a11yLabStrayKey = false;
+      const guard = (event) => {
+        if (event.target === element) return;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        window.__a11yLabStrayKey = true;
+      };
+      window.addEventListener("keydown", guard, { capture: true, once: true });
+      return true;
     },
     undefined,
     { timeout: OPEN_TIMEOUT_MS },
   );
-  if (focused) await page.keyboard.press("Enter");
-  return focused;
+  if (!focused) return false;
+  await page.keyboard.press("Enter");
+  return !(await page.evaluate(() => window.__a11yLabStrayKey === true));
 }
 
 /** Performs the step on its control; answers false when a keyboard step could not press it. */
@@ -215,7 +226,7 @@ async function act(page, step, locator, keyboard) {
 /**
  * Performs one path step and answers what it brought up ("window", "dialog", "menu", "view"), or
  * undefined. `keyboard` opens with Enter on the focused opener instead of a click (focus return) and
- * answers "unfocused" when the opener takes no focus;
+ * answers "unfocused" when the opener does not take or keep the focus;
  * `timeoutMs` shortens the wait while discovery probes controls that may open nothing.
  */
 export async function performStep(

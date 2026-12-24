@@ -183,33 +183,56 @@ describe("accessibility lab focus return targets", () => {
 describe("accessibility lab keyboard opener", () => {
   const step = { action: "click", opens: "surface", scope: "page", role: "button", name: "Open" };
 
-  /** A page whose opener takes the focus, refuses it or loses it again; every key press is recorded. */
-  function fakePage(takesFocus, losesFocus = false) {
+  const nextFrame = (run) => globalThis.requestAnimationFrame(run);
+
+  /**
+   * A page whose opener takes the focus or refuses it, and may lose it again two frames later ("soon")
+   * or as the key is pressed ("late"). A key goes to whatever holds the focus; the ones that reach an
+   * element unhindered are listed.
+   */
+  function fakePage(takesFocus, losesFocus) {
+    const { document: shown, window: view } = globalThis;
+    const button = shown.activeElement;
+    const back = () => (shown.activeElement = button);
     const element = {
+      name: "opener",
       focus: vi.fn(() => {
-        const { document: page } = globalThis;
-        const before = page.activeElement;
-        if (takesFocus) page.activeElement = element;
-        if (losesFocus) globalThis.queueMicrotask(() => (page.activeElement = before));
+        if (takesFocus) shown.activeElement = element;
+        if (losesFocus === "soon") nextFrame(() => nextFrame(back));
       }),
     };
+    const reached = [];
+    const press = vi.fn(async (key) => {
+      if (losesFocus === "late") back();
+      const event = {
+        target: shown.activeElement,
+        preventDefault: vi.fn(),
+        stopImmediatePropagation: vi.fn(),
+      };
+      for (const [, listener] of view.addEventListener.mock.calls) listener(event);
+      const stopped = event.preventDefault.mock.calls.length > 0;
+      if (!stopped) reached.push([key, event.target.name]);
+    });
     const opener = {
       evaluate: async (inPage) => inPage(element),
       click: vi.fn(async () => undefined),
     };
-    const press = vi.fn(async () => undefined);
     const page = {
-      evaluate: async () => true,
+      evaluate: async (inPage, argument) => inPage(argument),
       locator: () => ({ getByRole: () => ({ nth: () => opener }) }),
       keyboard: { press },
       waitForFunction: async () => ({ jsonValue: async () => "dialog" }),
     };
-    return { page, element, opener, press };
+    return { page, element, opener, press, reached };
   }
 
   // The default button of the open dialog holds the focus.
   beforeEach(() => {
-    vi.stubGlobal("document", { activeElement: { name: "default button" } });
+    vi.stubGlobal("document", {
+      activeElement: { name: "default button" },
+      querySelectorAll: () => [],
+    });
+    vi.stubGlobal("window", { __a11yLab: {}, addEventListener: vi.fn() });
     vi.stubGlobal("requestAnimationFrame", (frame) => globalThis.queueMicrotask(frame));
   });
   afterEach(() => vi.unstubAllGlobals());
@@ -224,17 +247,28 @@ describe("accessibility lab keyboard opener", () => {
   it("presses Enter only when the opener holds the focus", async () => {
     const focused = fakePage(true);
     await expect(performStep(focused.page, step, { keyboard: true })).resolves.toBe("dialog");
-    expect(focused.press.mock.calls).toEqual([["Enter"]]);
+    expect(focused.reached).toEqual([["Enter", "opener"]]);
+    expect(globalThis.window.addEventListener.mock.calls).toEqual([
+      ["keydown", expect.any(Function), { capture: true, once: true }],
+    ]);
+    globalThis.document.activeElement = { name: "default button" };
     const elsewhere = fakePage(false);
     await expect(performStep(elsewhere.page, step, { keyboard: true })).resolves.toBe("unfocused");
     expect(elsewhere.element.focus).toHaveBeenCalledOnce();
     expect(elsewhere.press).not.toHaveBeenCalled();
   });
 
-  it("does not press Enter when the opener loses the focus a moment later", async () => {
-    const { page, press } = fakePage(true, true);
+  it("does not press Enter when the opener loses the focus two frames later", async () => {
+    const { page, press } = fakePage(true, "soon");
     await expect(performStep(page, step, { keyboard: true })).resolves.toBe("unfocused");
     expect(press).not.toHaveBeenCalled();
+  });
+
+  it("lets Enter reach nothing when the focus moves away as the key is pressed", async () => {
+    const { page, press, reached } = fakePage(true, "late");
+    await expect(performStep(page, step, { keyboard: true })).resolves.toBe("unfocused");
+    expect(press).toHaveBeenCalledOnce();
+    expect(reached).toEqual([]);
   });
 
   it("lists an opener that takes no focus for review instead of pressing a key", async () => {
@@ -254,7 +288,7 @@ describe("accessibility lab keyboard opener", () => {
           measurement: "focus-return",
           outcome: "review",
           element: expect.objectContaining({ anchor: "window:files>dialog:x#unfocused" }),
-          detail: "The opener does not take keyboard focus, so the bench did not press Enter.",
+          detail: "The opener does not take or keep keyboard focus, so Enter did not reach it.",
         }),
       ],
     ]);

@@ -16,19 +16,17 @@ import {
   acceptsPointer,
   accessibleName,
   anchor,
-  centreShift,
   colourAlpha,
   circleHitsRect,
-  endShift,
   implicitRole,
   isUndersized,
   motionProperties,
   nearestShift,
+  partShift,
   pointerOnly,
   role,
   spacingVerdict,
   stableClasses,
-  startShift,
 } from "../testing/accessibility-lab/page-lib.mjs";
 
 function html(markup) {
@@ -284,12 +282,13 @@ describe("accessibility lab scrolling by hand", () => {
     expect(nearestShift(-50, 150, 0, 100)).toBe(0);
   });
 
-  it("moves a box to the middle, the start and the end of its scroll port", () => {
-    expect(startShift(150, 170, 10)).toBe(140);
-    expect(endShift(150, 170, 10, 100)).toBe(70);
-    expect(centreShift(40, 60, 0, 100)).toBe(0);
-    expect(centreShift(150, 170, 0, 100)).toBe(110);
-    expect(centreShift(-30, -10, 0, 100)).toBe(-70);
+  it("moves a box to a part of the way through its scroll port", () => {
+    const shifts = (start, end) =>
+      [0, 0.25, 0.5, 1].map((part) => partShift(start, end, 10, 110, part));
+    expect(shifts(150, 170)).toEqual([140, 120, 100, 60]);
+    expect(shifts(50, 70)).toEqual([40, 20, 0, -40]);
+    // Larger than the port: its start, its middle or its end shows.
+    expect(shifts(10, 210)).toEqual([0, 25, 50, 100]);
   });
 });
 
@@ -380,13 +379,14 @@ function installLayout() {
     moves,
     returns,
     remove() {
+      // First, so a spy on one of these stubs does not put the stub back.
+      vi.restoreAllMocks();
       for (const [name, descriptor] of kept) Object.defineProperty(proto, name, descriptor);
       delete proto.scrollBy;
       delete proto.scrollTo;
       delete proto.checkVisibility;
       delete Range.prototype.getClientRects;
       delete document.elementsFromPoint;
-      vi.restoreAllMocks();
       for (const element of [document.documentElement, document.body]) {
         for (const name of ["style", "data-rect", "data-client", "data-scroll"]) {
           element.removeAttribute(name);
@@ -426,7 +426,10 @@ describe("accessibility lab layout facts", () => {
       <div class="table-box" style="overflow: scroll" ${wide}><table></table></div>
       <div role="grid"><div class="grid-box" style="overflow-x: auto" ${wide}></div></div>
       <div class="cut-box" style="overflow: hidden" ${wide}></div>
-      <div style="overflow: hidden" data-rect="0,0,300,0"><div class="folded-box" style="overflow: auto" ${wide}>A long row</div></div>
+      <div style="overflow: hidden" data-rect="0,0,300,0"><p><i class="folded-box" style="overflow: auto" ${wide}>A long row</i></p></div>
+      <div style="overflow: hidden" data-rect="0,0,0,300"><i class="narrowed-box" style="overflow: auto" ${wide}>A long row</i></div>
+      <div style="overflow-x: clip" data-rect="0,0,300,0"><i class="overhanging-box" style="overflow: auto" ${wide}>A long row</i></div>
+      <div style="overflow-y: clip" data-rect="0,0,0,300"><i class="sideways-box" style="overflow: auto" ${wide}>A long row</i></div>
       <div class="closed-box" style="overflow: auto; opacity: 0" ${wide}>A long row</div>
       <div class="fitting-box" style="overflow: auto" data-client="300" data-scroll="301"></div>
       <div class="wider-box" style="overflow: auto" data-client="300" data-scroll="302"></div>`;
@@ -434,6 +437,8 @@ describe("accessibility lab layout facts", () => {
       ["body-box", false, true],
       ["table-box", true, false],
       ["grid-box", true, false],
+      ["overhanging-box", false, true],
+      ["sideways-box", false, true],
       ["wider-box", false, false],
     ]);
     document.body.innerHTML = `<section id="root" class="window" style="overflow-x: auto" ${wide}></section>`;
@@ -465,7 +470,23 @@ describe("accessibility lab layout facts", () => {
     ["content the browser skips", "<p data-skipped><b>A long row</b></p>", false],
     ["an inner box that cuts it", '<p style="overflow: hidden">A long row</p>', false],
     ["content of an inner box", '<p style="overflow: hidden"><b>A long row</b></p>', false],
+    [
+      "content of an inner box that cuts up and down",
+      '<p style="overflow-y: clip"><b>A long row</b></p>',
+      true,
+    ],
+    [
+      "text of an inner box that cuts up and down",
+      '<p style="overflow-y: clip">A long row</p>',
+      true,
+    ],
+    ["content of a transparent wrapper", '<p style="opacity: 0"><b>A long row</b></p>', false],
     ["text of a wrapper without a box", '<p style="display: contents">A long row</p>', true],
+    [
+      "text of a wrapper without a box that would cut it",
+      '<p style="display: contents; overflow: hidden">A long row</p>',
+      true,
+    ],
     ["a wrapper without a box", '<p style="display: contents"><b>A long row</b></p>', true],
     ["a wrapper without a size", '<p data-rect="0,0,0,0"><b>A long row</b></p>', true],
     [
@@ -538,7 +559,7 @@ describe("accessibility lab layout facts", () => {
     document.documentElement.style.overflow = html;
     document.body.style.overflow = body;
     // The control lies right of and below every box and the page, so each one a person can scroll moves:
-    // to the nearest edge, the middle, the start and the end, because the control never comes into view.
+    // once per place the bench tries, because the control never comes into view.
     // The port of a box starts at its rectangle and has no height, as jsdom reports none.
     const control = '<button data-rect="500,2000,1,1">Far</button>';
     document.body.innerHTML = `<div class="box" style="${own}" data-rect="100,100,0,0">${control}</div>`;
@@ -546,12 +567,14 @@ describe("accessibility lab layout facts", () => {
     layout.moves.length = 0;
     window.__a11yLab.layout(document.body);
     const reach = layout.moves.map(({ box, left, top }) => [box, left, top]);
-    const later = (by) =>
+    // Then to the middle, the start, the end and between them: the port is one pixel smaller here.
+    const later = [0.5, 0, 1, 0.25, 0.75].flatMap((by) =>
       expected.map(([box, ...shifts]) => [
         box,
         ...shifts.map((shift) => (shift === 0 ? 0 : shift + by)),
-      ]);
-    expect(reach).toEqual([...expected, ...later(0.5), ...expected, ...later(1)]);
+      ]),
+    );
+    expect(reach).toEqual([...expected, ...later]);
     expect(layout.moves.every((move) => move.behavior === "instant")).toBe(true);
   });
 
@@ -693,6 +716,47 @@ describe("accessibility lab layout facts", () => {
     };
     expect(lostWith("visible")).toBe(0);
     expect(lostWith("clip")).toBe(1);
+  });
+
+  it.each([
+    ["no bar", [0, 0], 0],
+    ["a bar at its end", [40, 100], 0],
+    ["a bar at its start", [0, 60], 0],
+    ["a bar in its middle", [30, 100], 0],
+    [
+      "bars that leave a gap above its middle",
+      [
+        [0, 20],
+        [45, 100],
+      ],
+      0,
+    ],
+    [
+      "bars that leave a gap below its middle",
+      [
+        [0, 55],
+        [80, 100],
+      ],
+      0,
+    ],
+    ["a cover all over it", [0, 100], 1],
+  ])("scrolls a control clear of %s", (_name, bars, lost) => {
+    // The control moves with its box; the bar stays and covers its part of the box.
+    document.documentElement.style.overflow = "hidden";
+    document.body.innerHTML = `<section id="root"><div class="box" style="overflow: auto"
+      data-rect="0,0,100,100" data-client="100,100" data-scroll="100,900">
+      <button>Moving</button></div><p style="background: red"></p></section>`;
+    const [box, button, bar] = ["div", "button", "p"].map((tag) => document.querySelector(tag));
+    const still = Element.prototype.getBoundingClientRect;
+    vi.spyOn(button, "getBoundingClientRect").mockImplementation(() => {
+      button.setAttribute("data-rect", `10,${400 - box.scrollTop},20,20`);
+      return still.call(button);
+    });
+    const covered = (y) =>
+      [bars].flat(typeof bars[0] === "number" ? 0 : 1).some(([from, to]) => y >= from && y < to);
+    document.elementsFromPoint = (_x, y) => (covered(y) ? [bar, button] : [button]);
+    const found = window.__a11yLab.layout(document.getElementById("root"));
+    expect([found.laidOut.length, found.lost.length]).toEqual([1, lost]);
   });
 
   it("describes the surface and its boxes where they are, before its controls are scrolled into view", () => {
@@ -979,6 +1043,15 @@ describe("accessibility lab layout verdicts", () => {
     ]);
   });
 
+  it("names the control that was lost, not one of another name that was hidden before", () => {
+    const row = (label) => control(label, ["row-action"]);
+    const inventory = inventoryOf(facts({ laidOut: [row("Y")], hidden: [row("X")] }));
+    const now = facts({ laidOut: [row("W"), row("X")], lost: [row("W"), row("X")] });
+    expect(layoutObservations(now, 200, inventory).map((entry) => entry.detail)).toEqual([
+      '1 of 2 controls cannot be brought into view at 200 % (for example "W").',
+    ]);
+  });
+
   it("does not check a control that exists only at a zoom level", () => {
     const shown = control("Send", ["send"]);
     const inventory = inventoryOf(facts({ laidOut: [shown] }));
@@ -1171,6 +1244,13 @@ describe("accessibility lab negative control verdict", () => {
       const others = PLANTED.filter((entry) => entry !== left).map((entry) => finding(entry));
       expect(evaluateControl(others).missed).toEqual([left.id]);
     }
+  });
+
+  it("does not let a trap elsewhere stand in for the planted one", () => {
+    const moved = PLANTED.map((entry) =>
+      finding(entry, entry.id === "keyboard-trap" ? "control-planted>panel" : entry.surface),
+    );
+    expect(evaluateControl(moved).missed).toEqual(["keyboard-trap"]);
   });
 
   it("does not let the loss on one planted surface stand in for the loss on another", () => {
