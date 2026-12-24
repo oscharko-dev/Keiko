@@ -226,8 +226,9 @@ the lab does not read them, and it does not judge warnings. Nor does it see whic
    limit, so product text that merely quotes the marker cannot make a job a `memory-limit`. The limit is a constant in
    `job-runner.mjs` and is written into every result; it is never raised silently.
 6. **Consistency**: a document gets the same outcome alone and inside the all-documents job. An
-   all-documents job that left no result (a crash, a hang, the memory limit) is a finding, and its
-   comparison with the single jobs is `null`, shown as "not comparable".
+   all-documents job that left no result (a crash, a hang, the memory limit) or no end is a finding,
+   and its comparison with the single jobs is `null`, shown as "not comparable"; a document whose
+   single job left no result or no end is not compared, so no difference is claimed for it.
 
 A job that makes **no progress for 10 minutes** is classified as `hang` and stopped. Every product
 event before the job's end, readable or not, and every activity-log line of the job counts as
