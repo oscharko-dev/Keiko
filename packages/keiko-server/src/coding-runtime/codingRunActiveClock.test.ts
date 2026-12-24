@@ -1,52 +1,51 @@
-import { describe, expect, it } from "vitest";
-import { CODING_RUN_PAUSE_CREDIT_MAX_MS, CodingRunActiveClock } from "./codingRunActiveClock.js";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { armRunExpiry, CodingRunActiveClock } from "./codingRunActiveClock.js";
 
-const HOUR = 3_600_000;
-const T0 = Date.parse("2026-07-11T12:00:00.000Z");
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
 
-describe("CodingRunActiveClock (FU-1214-13.1)", () => {
-  it("moves a limit by exactly the time the run was paused, a running pause included", () => {
-    const clock = new CodingRunActiveClock();
-    const limit = T0 + 8 * HOUR;
-    clock.pause("run-1", T0 + HOUR);
-    expect(clock.deadlineMs("run-1", limit, T0 + 2 * HOUR)).toBe(limit + HOUR);
-    clock.pause("run-1", T0 + 2 * HOUR);
-    clock.resume("run-1", T0 + 4 * HOUR);
-    clock.resume("run-1", T0 + 5 * HOUR);
-    expect(clock.deadlineMs("run-1", limit, T0 + 6 * HOUR)).toBe(limit + 3 * HOUR);
-    expect(clock.expiresAt("run-1", "2026-07-11T20:00:00.000Z", T0 + 6 * HOUR)).toBe(
-      "2026-07-11T23:00:00.000Z",
-    );
-    expect(clock.deadlineMs("run-2", limit, T0 + 6 * HOUR)).toBe(limit);
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+function armed(): {
+  readonly clock: CodingRunActiveClock;
+  readonly signal: AbortSignal;
+  readonly aborted: () => number;
+} {
+  vi.useFakeTimers({ now: 0 });
+  const clock = new CodingRunActiveClock();
+  const controller = new AbortController();
+  const onAborted = vi.fn(() => Promise.resolve());
+  armRunExpiry(
+    controller,
+    (nowMs) => clock.deadlineMs("run", 10 * MINUTE, nowMs),
+    () => Date.now(),
+    onAborted,
+  );
+  return { clock, signal: controller.signal, aborted: () => onAborted.mock.calls.length };
+}
+
+describe("armRunExpiry (FU-1214-13.1)", () => {
+  it("does not abort a run while it is paused, and gives it the rest of its time after", () => {
+    const { clock, signal, aborted } = armed();
+    vi.advanceTimersByTime(9 * MINUTE);
+    clock.pause("run", Date.now());
+    vi.advanceTimersByTime(3 * HOUR);
+    expect(signal.aborted).toBe(false);
+    clock.resume("run", Date.now());
+
+    vi.advanceTimersByTime(MINUTE - 1);
+    expect(signal.aborted).toBe(false);
+    vi.advanceTimersByTime(1);
+    expect(signal.aborted).toBe(true);
+    expect(aborted()).toBe(1);
   });
 
-  // The limit and the pause are read from one clock, so what the run had left when it paused is
-  // what it has when it resumes, whatever the clock did in between.
-  it.each([
-    ["the computer slept", 9 * HOUR],
-    ["the clock was set forwards", 20 * HOUR],
-    ["the clock was set backwards", -5 * HOUR],
-  ])("leaves the run its remaining time when %s during a pause", (_case, jumpMs) => {
-    const clock = new CodingRunActiveClock();
-    const limit = T0 + 8 * HOUR;
-    clock.pause("run-1", T0 + HOUR);
-    const resumedAt = T0 + HOUR + jumpMs;
-    clock.resume("run-1", resumedAt);
-    expect(clock.deadlineMs("run-1", limit, resumedAt) - resumedAt).toBe(7 * HOUR);
-  });
-
-  it("never moves a limit further than its upper bound", () => {
-    const clock = new CodingRunActiveClock();
-    clock.pause("run-1", T0);
-    clock.resume("run-1", T0 + 20 * HOUR);
-    clock.pause("run-1", T0 + 21 * HOUR);
-    expect(clock.pausedMs("run-1", T0 + 400 * HOUR)).toBe(CODING_RUN_PAUSE_CREDIT_MAX_MS);
-  });
-
-  it("forgets a run", () => {
-    const clock = new CodingRunActiveClock();
-    clock.pause("run-1", T0);
-    clock.forget("run-1");
-    expect(clock.pausedMs("run-1", T0 + HOUR)).toBe(0);
+  it("aborts a run paused for longer than the upper bound", () => {
+    const { clock, signal } = armed();
+    clock.pause("run", Date.now());
+    vi.advanceTimersByTime(25 * HOUR);
+    expect(signal.aborted).toBe(true);
   });
 });

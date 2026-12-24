@@ -54,3 +54,42 @@ export class CodingRunActiveClock {
     return Number.isFinite(deadline) ? new Date(deadline).toISOString() : issuedAt;
   }
 }
+
+// A run whose time is up just as it pauses is looked at again after this long, not at once.
+const RUN_EXPIRY_RECHECK_MIN_MS = 1_000;
+
+/**
+ * Aborts the run's controller when its active time is used up. `deadlineMs` answers as the deadline
+ * stands now, so a timer that comes due after a pause, or during one, waits for what is left.
+ */
+export function armRunExpiry(
+  controller: AbortController,
+  deadlineMs: (nowMs: number) => number,
+  now: () => number,
+  onAborted: () => Promise<void>,
+): void {
+  if (controller.signal.aborted) {
+    void onAborted();
+    return;
+  }
+  let timeout: ReturnType<typeof setTimeout> | undefined;
+  const arm = (delayMs: number): void => {
+    timeout = setTimeout(() => {
+      const nowMs = now();
+      const leftMs = deadlineMs(nowMs) - nowMs;
+      if (leftMs > 0) arm(Math.max(RUN_EXPIRY_RECHECK_MIN_MS, leftMs));
+      else controller.abort();
+    }, delayMs);
+    timeout.unref();
+  };
+  const startMs = now();
+  arm(Number.isFinite(startMs) ? Math.max(0, deadlineMs(startMs) - startMs) : 0);
+  controller.signal.addEventListener(
+    "abort",
+    () => {
+      clearTimeout(timeout);
+      void onAborted();
+    },
+    { once: true },
+  );
+}

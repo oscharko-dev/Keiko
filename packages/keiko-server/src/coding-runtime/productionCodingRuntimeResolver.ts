@@ -1,3 +1,4 @@
+import { armRunExpiry } from "./codingRunActiveClock.js";
 import { projectedWorkspace } from "./runtimeIdentifiers.js";
 import {
   checkoutReservation,
@@ -1551,7 +1552,14 @@ function createRunRecord(args: Omit<RunToolSurfaceInput, "signal">): ResolverRun
   });
   const detachLease = attachedRuntimeMutationLease(input, surface, backend, request.runId);
   const finishJira = runPrivateFinalizer(input, request.runId);
-  armRunExpiry(controller, deadlineMs, runtimeNow(input).getTime(), finishJira);
+  // The accepted run owns this controller and deadline. Idle time must end its private resources
+  // too; no tool call, authority re-query or Jira-specific TTL is required.
+  armRunExpiry(
+    controller,
+    (nowMs) => authority.runtimeDeadline(request.runId, nowMs) ?? deadlineMs,
+    () => runtimeNow(input).getTime(),
+    finishJira,
+  );
   recordConfirmedPodBindings(input, request);
   return {
     manager: backend.manager,
@@ -1580,33 +1588,6 @@ function createRunRecord(args: Omit<RunToolSurfaceInput, "signal">): ResolverRun
     ),
     unavailableOptionalTools: surface.unavailableOptionalTools,
   };
-}
-
-/** The accepted run already owns this controller and deadline. Idle time must end its
- * private resources too; no tool call, authority re-query or Jira-specific TTL is required. */
-function armRunExpiry(
-  controller: AbortController,
-  deadlineMs: number,
-  nowMs: number,
-  finishJira: () => Promise<void>,
-): void {
-  if (controller.signal.aborted) {
-    void finishJira();
-    return;
-  }
-  const delayMs = Number.isFinite(nowMs) ? Math.max(0, deadlineMs - nowMs) : 0;
-  const timeout = setTimeout(() => {
-    controller.abort();
-  }, delayMs);
-  timeout.unref();
-  controller.signal.addEventListener(
-    "abort",
-    () => {
-      clearTimeout(timeout);
-      void finishJira();
-    },
-    { once: true },
-  );
 }
 
 function recordConfirmedPodBindings(
