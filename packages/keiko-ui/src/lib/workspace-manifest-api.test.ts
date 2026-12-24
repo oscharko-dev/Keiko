@@ -22,6 +22,7 @@ const sharedRepair = vi.hoisted(() =>
 );
 
 vi.mock("./coding-app-session-client", () => ({
+  notifyCodingAppSessionActive: vi.fn(),
   codingAppSessionPairingSettled: pairingSettled,
   ensureLocalCodingAppSession: ensureLocalSession,
   notifyCodingAppSessionEstablished: notifySessionChanged,

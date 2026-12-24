@@ -22,6 +22,7 @@ const ensureLocalSession = vi.hoisted(() => vi.fn(() => Promise.resolve(false)))
 const REPAIR_CORRELATION_ID = "ui_session-repair-0001";
 
 vi.mock("./coding-app-session-client", () => ({
+  notifyCodingAppSessionActive: vi.fn(),
   repairLocalCodingAppSessionWithEvidence: async (): Promise<{
     readonly repaired: boolean;
     readonly correlationId: string;
