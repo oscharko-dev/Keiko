@@ -876,15 +876,20 @@ describe("applyConnectorSyncRun — Jira incremental carry-forward (#2243)", () 
          WHERE d.document_path LIKE '%10001.html')`,
     );
     const kept = items.slice(1);
-    await applyConnectorSyncRun(indexingDeps(adapter), {
-      runId: "run-removal",
-      // An incremental sync fetches nothing that did not change; the removal is the sink's own.
-      items: [],
-      carriedItemKeys: keysOf(kept),
-      enumeratedItemKeys: keysOf(kept),
-      deniedItemKeys: [],
-      failedItemKeys: [],
-    });
+    const lines: { readonly op: string; readonly correlationId?: string | undefined }[] = [];
+    const logSink = { write: (event: KnowledgeLogEvent): void => void lines.push(event) };
+    await applyConnectorSyncRun(
+      { ...indexingDeps(adapter), logSink },
+      {
+        runId: "run-removal",
+        // An incremental sync fetches nothing that did not change; the removal is the sink's own.
+        items: [],
+        carriedItemKeys: keysOf(kept),
+        enumeratedItemKeys: keysOf(kept),
+        deniedItemKeys: [],
+        failedItemKeys: [],
+      },
+    );
     expect(getCapsule(store, CAPSULE_ID)?.embeddingModelIdentity.embeddingSpaceFingerprint).toBe(
       "space-later",
     );

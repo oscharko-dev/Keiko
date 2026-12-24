@@ -1,9 +1,11 @@
 // A pod's pin names the embedding space (fingerprint) of its oldest vectors. A refresh that found a
 // drifted fingerprint moves the pin only once no vector of an earlier space remains, so a failed,
-// cancelled or partial refresh never passes for a renewed pod, and the vector index keeps serving
-// the vectors it was built from. Vectors leave at the end of an indexing run and when a connector
-// sync prunes removed items, so the pin is settled there. A run cut off by the process ending is
-// settled by the pod's next run. A pod or a vector without a fingerprint says nothing about a space.
+// cancelled or partial refresh never passes for a renewed pod; where it wrote no newer vector, the
+// pod's vector index stays usable. The pin is settled where an indexing run ends and where a
+// connector sync prunes removed items. The other removals leave no vector under an older pin: a
+// repository prune follows its run's own prune, a disconnect removes every source, and retention has
+// no product caller. A run cut off by the process ending is settled by the pod's next run. A pod or
+// a vector without a fingerprint says nothing about a space.
 
 import type { KnowledgeCapsule, KnowledgeCapsuleId } from "@oscharko-dev/keiko-contracts";
 
