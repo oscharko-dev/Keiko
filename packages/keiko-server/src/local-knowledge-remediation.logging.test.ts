@@ -257,4 +257,51 @@ describe("local knowledge remediation wires the process activity log", () => {
       sink.events.find((event) => event.category === "embedding" && event.status === 503),
     ).toBeDefined();
   });
+
+  // FU-1219-20.2: after an update the central search model may no longer be the pod's. A pod left on
+  // its old model answers no question, so the offered re-index moves it.
+  it("moves a pod left on an older search model onto the central one", async () => {
+    const { runtimeStateDir } = seedWorkspace();
+    const central = "text-embedding-3-large";
+    const base = config();
+    const both: GatewayConfig = {
+      ...base,
+      providers: [
+        ...base.providers,
+        ...base.providers.map((provider) => ({ ...provider, modelId: central })),
+      ],
+      capabilities: [
+        ...(base.capabilities ?? []),
+        ...(base.capabilities ?? []).map((capability) => ({ ...capability, id: central })),
+      ],
+    };
+    inRemediationStore(runtimeStateDir, (store) => {
+      store._internal.db
+        .prepare("INSERT OR REPLACE INTO schema_meta (key, value) VALUES (:k, :v)")
+        .run({
+          k: "central_embedding:active",
+          v: JSON.stringify({ modelId: central, provider: "openai", epoch: 1 }),
+        });
+    });
+    const port = createLocalKnowledgeRemediationPort({
+      runtimeStateDir,
+      currentConfig: () => both,
+      embeddingRequest: (request) =>
+        Promise.resolve({
+          ok: true as const,
+          value: { vector: vectorFor(request.input), modelId: request.modelId },
+        }),
+      embeddingBatchRequest: (request) =>
+        Promise.resolve({
+          ok: true as const,
+          value: request.inputs.map((input) => ({
+            vector: vectorFor(input),
+            modelId: request.modelId,
+          })),
+        }),
+    });
+
+    expect((await port.reindexAll()).status).toBe("completed");
+    expect(remediatedPod(runtimeStateDir)?.modelId).toBe(central);
+  });
 });
