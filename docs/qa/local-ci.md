@@ -70,7 +70,7 @@ After the first stage it says what is red and what is still unchecked.
 
 Before anything runs, it asks the machine for what will be needed, and checks nothing while something is
 missing. For the evaluation and the package tests that is a sandbox: bubblewrap on Linux, else Docker
-when it is installed, else Podman. The runtime must answer, and Docker must be a local one. macOS's
+when it answers, else Podman. The runtime must answer, and Docker must be a local one. macOS's
 Seatbelt does not count here, so a Mac needs Docker or Podman. The package tests other than `keiko-ui`'s also need Git 2.45 or newer, and on Linux those of the sandbox need iproute2 and a bubblewrap that may make its own namespaces (`.github/actions/setup-sandbox-isolation`). For the
 package tests other than `keiko-ui`'s it is also a `git` on `PATH` that runs a repository's own filter on
 `git status`, because the tests that prove Keiko switches such filters off need a Git that would run them.

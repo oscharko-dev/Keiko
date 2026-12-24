@@ -1809,6 +1809,9 @@ describe("the registered coverage jobs", () => {
       );
       expect(fetch.run).toContain("for attempt in 1 2 3; do");
       expect(fetch.run).toContain("--is-shallow-repository");
+      expect(fetch.run).toContain(
+        'git fetch --quiet $depth --tags origin "+refs/heads/*:refs/remotes/origin/*" && exit 0',
+      );
       expect(fetch.run).toContain("exit 1");
     }
   });

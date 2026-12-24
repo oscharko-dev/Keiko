@@ -136,7 +136,8 @@ A change is done only when the gates that apply to it pass. **Heavy checks run o
 end**, when the pull request is complete: while you work, run only the light checks (`typecheck`,
 `lint`, `format:check` and the targeted tests of the files you changed). The full suites, e2e,
 evidence regeneration and anything that needs Docker run once at the end, in GitHub CI or once
-locally, never per step or per push. `gates:sonar` runs once locally, because no workflow runs it.
+locally, never per step or per push; the quick check before a push (`npm run check:before-push`) runs
+the suites of the packages a change reaches. `gates:sonar` runs once locally, because no workflow runs it.
 CI is the final arbiter, never your test loop. The independent review before every push (§11) stays.
 
 > **`npm test` (vitest) does NOT type-check or lint.** Run them separately, every time.

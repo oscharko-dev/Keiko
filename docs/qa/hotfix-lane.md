@@ -75,7 +75,8 @@ this deferral cannot loosen a floor; a hotfix that edits a test is still reviewe
 
 ## Release side
 
-The stable tag build stages the npm root tarball and qualifies it on the three native targets in
+The stable tag build stages the npm root tarball, or takes the one the release pull request built
+(ADR-0178 D10), and qualifies it on the three native targets in
 parallel with the portable assets (`portable-assets.yml`, jobs `stage-npm-root` and
 `qualify-npm-runtime`), after `release-inputs` validated the stable tag. That is every release,
 not only a hotfix. The release run then only authorizes, re-checks and publishes: the publisher

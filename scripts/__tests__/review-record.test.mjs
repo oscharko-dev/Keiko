@@ -1172,7 +1172,7 @@ describe("the runs a later look is made of", () => {
     const digest = createHash("sha256").update(readFileSync(page)).digest("hex");
     expect({ version: DEFINITION.version, digest }).toEqual({
       version: 4,
-      digest: "11213e0ea04737057de7e80362be449d9b5cb54f4b65c12cea44526276a39bae",
+      digest: "5de32eb9ab3fed1cb1b309a16738207ae77b2cde7908d317dc8ed51f9b4b67fb",
     });
   });
 });

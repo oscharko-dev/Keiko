@@ -31,6 +31,8 @@ list `escaped` for what CodeRabbit, CI, a test day or a customer finds later. Ea
 readers had it), `missed` or `wrong`. Tokens and minutes are those of the parts only; what a second reader, the
 verifier and a merge check cost is not recorded. Ten runs on one version come before the next change to it.
 
+## 1. Cutting and running a review
+
 1. **Cut the whole diff into small parts,** so that every changed file is in one part. Keep files together that call
    each other. A single larger file is a part of its own.
    - _Code:_ at most about 400 changed production lines. Workflows and scripts too.
@@ -54,8 +56,8 @@ verifier and a merge check cost is not recorded. Ten runs on one version come be
    small parts that cover the files they change and the affected callers, never a short final look. A merge
    without conflicts needs no part; one reviewer checks the change against the merged tree, and the note says
    so. Repeat until a round confirms nothing that must be fixed. After three rounds in the same place, stop and
-   rethink the design there: when three findings hit the same mechanism, one reader who has seen none of the
-   fixes judges its design before the next patch.
+   rethink the design there. Also when three findings have hit the same mechanism: one reader who has seen
+   none of the fixes judges its design before the next patch.
 7. **Cause, never symptom.** For every fix the author names in one or two sentences the cause, how it was
    proven, and why the change removes the cause and not only its effect. The reviewer of the fix checks exactly
    that: could the same defect appear at another place or in another form? Signs of a symptom fix are a longer
@@ -77,8 +79,8 @@ that steps 1 and 2 would assign, instead of separate parts and reviewers; everyt
 ## The record
 
 `npm run check:before-push` is red unless a review is recorded for exactly the content being pushed. **The record
-proves that a review was recorded, not that it was good.** It demands the form of section 1; what a reader did
-stays a matter of trust.
+proves that a review was recorded, not that it was good.** It demands the parts, roles, sizes and readers of section 1, but not
+how many verifiers there are; what a reader did stays a matter of trust.
 
 The record lies in `.git/keiko-review/<branch>/` (`KEIKO_REVIEW_DIR` names another folder), so it never changes
 the tree it describes.
@@ -95,7 +97,8 @@ the tree it describes.
    `class` (`order`, `failure-state`, `identity`, `input`, `approval`, `sibling-path`, `lost-signal`, `unbounded`,
    `text`, `test`, `other`) and `status`, `confirmed` or `refuted`.
    A refuted one has a `reason`. A confirmed one has `cause`, `proof` and `fix`, the path of the file that fixes
-   it. Where the finding's round read that file, what is pushed has to differ from it. Else a later round of the same
+   it. Where the finding's round read that file, what is pushed has to differ from it by more than what
+   `dev` brought since. Else a later round of the same
    record has to read a change of it, or the file is one the record read and `dev` has again. An imported finding that
    misses this is corrected in its record. The check does not see whether the fix holds. One that was there before has `preExisting: true` and `followUp`. A round with
    findings names a `verifier`.

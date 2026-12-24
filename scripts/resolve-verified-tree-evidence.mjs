@@ -73,8 +73,9 @@ export const REUSABLE_GATES = Object.freeze({
   "ui-journeys": { name: "ui journeys" },
 });
 
-// The one leg a signed proof from the project's Mac can answer, and the step that then asks for it.
-// Such a success is not lent: on `dev` the switch, the key and the signer of that moment decide.
+// The one leg whose success a signed proof from the project's Mac gives, and the step that asks for it.
+// Such a success is not lent: on `dev` the switch, the key and the signer of that moment decide. A
+// coverage leg that restored the Mac's files is lent like any other (docs/qa/local-ci.md).
 export const MAC_PROOF_JOB = "Portable secure-read smoke (macos-arm64)";
 export const MAC_PROOF_STEP = "Require the signed proof of our Mac";
 
