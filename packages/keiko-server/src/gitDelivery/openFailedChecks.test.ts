@@ -138,3 +138,16 @@ describe("a pass of a call admitted before the red result arrived", () => {
     expect(checks.open(at(1))).toEqual([]);
   });
 });
+
+describe("the folders of red checks past the limit", () => {
+  // A forgotten check still holds, so its kind can no longer list its folders as if they were all.
+  it("answers an unknown folder for a kind whose check was dropped", () => {
+    const checks = new OpenFailedChecks(1);
+    checks.recordRed(report("test", "failed"), { packageDir: "packages/a" }, at(1), 1);
+    checks.recordRed(report("test", "failed"), { packageDir: "packages/b" }, at(2), 2);
+    expect(checks.openPackages(at(2))).toEqual([
+      { kind: "test", packageDir: "packages/b" },
+      { kind: "test", packageDir: "" },
+    ]);
+  });
+});

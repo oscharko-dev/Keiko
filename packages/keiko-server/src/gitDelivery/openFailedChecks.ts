@@ -202,7 +202,8 @@ export class OpenFailedChecks {
       .map(({ kind, packageDir = "" }) => {
         return [`${kind} ${packageDir}`, { kind, packageDir }] as const;
       });
-    return [...new Map(named).values()];
+    const forgotten = [...this.dropped].map((kind) => ({ kind, packageDir: "" }));
+    return [...new Map(named).values(), ...forgotten];
   }
 
   /** Which checks are still red for this state: the identities behind `open`. */
