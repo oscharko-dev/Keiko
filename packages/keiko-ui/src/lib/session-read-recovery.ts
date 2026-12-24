@@ -178,12 +178,15 @@ function recovered(
   refusal: Refusal,
   repairCorrelationId: string,
   answer: Promise<Response>,
+  // Readers are told only of a session the server named. One route answering proves no more than
+  // that route, and telling them would restart the reads that are still refused.
+  named: boolean,
 ): Settlement {
   const resumed = ended !== undefined;
   ended = undefined;
   if (resumed) {
     report(refusal.correlationId, "reads-resumed", repairCorrelationId);
-    tellReaders();
+    if (named) tellReaders();
   } else reportReplay(refusal, repairCorrelationId, answer);
   return { live: true, answer };
 }
@@ -234,13 +237,13 @@ async function settleSession(refusal: Refusal, sendFirst: SendFirst): Promise<Se
   // given before it.
   const unlessReceived = (errorKind: ActivityLogErrorKind | undefined): Settlement =>
     appSessionChangedAt() > startedAt
-      ? recovered(refusal, repair.correlationId, sendFirst())
+      ? recovered(refusal, repair.correlationId, sendFirst(), true)
       : endSession(refusal, repair.correlationId, errorKind, startedAt);
   if (!repair.repaired) return unlessReceived(repair.errorKind);
   const answer = sendFirst();
   // A confirmed session that one route still refuses is that route's own answer, so a confirmed
   // repair releases every waiting read at once.
-  if (repair.confirmed === true) return recovered(refusal, repair.correlationId, answer);
+  if (repair.confirmed === true) return recovered(refusal, repair.correlationId, answer, true);
   let refused: boolean;
   try {
     refused = await refusedStill(answer);
@@ -257,7 +260,7 @@ async function settleSession(refusal: Refusal, sendFirst: SendFirst): Promise<Se
   }
   return refused
     ? unlessReceived("authority-denied")
-    : recovered(refusal, repair.correlationId, answer);
+    : recovered(refusal, repair.correlationId, answer, false);
 }
 
 type SendFirst = () => Promise<Response>;

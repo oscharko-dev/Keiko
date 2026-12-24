@@ -12150,3 +12150,54 @@ describe("Chat turn recovery", () => {
     expect(session.restore).not.toHaveBeenCalled();
   });
 });
+
+describe("a first load refused while the session was gone", () => {
+  const refused = new ApiError("BROWSER_SESSION_REQUIRED", "x", 401);
+  const returnSession = async (): Promise<void> => {
+    await act(async () => {
+      notifyCodingAppSessionActive();
+    });
+  };
+  const serve = (): void => {
+    vi.mocked(fetchModels).mockResolvedValue({ models: [model()] });
+    vi.mocked(fetchProjects).mockResolvedValue({ projects: [project()] });
+    vi.mocked(fetchChats).mockResolvedValue({ chats: [chat()] });
+    vi.mocked(fetchChatMessages).mockResolvedValue({ messages: [] });
+  };
+
+  it("is repeated once the window has its session", async () => {
+    serve();
+    vi.mocked(fetchProjects).mockRejectedValueOnce(refused);
+    const rendered = renderHook(() => useChatSession({ autoCreate: false }));
+    await waitFor(() => expect(rendered.result.current.loading).toBe(false));
+
+    await returnSession();
+
+    await waitFor(() => expect(rendered.result.current.activeChat?.id).toBe(chat().id));
+  });
+
+  it("leaves a chat the person has opened since", async () => {
+    serve();
+    vi.mocked(fetchProjects).mockRejectedValueOnce(refused);
+    const rendered = renderHook(() => useChatSession({ autoCreate: false }));
+    await waitFor(() => expect(rendered.result.current.loading).toBe(false));
+    await act(async () => rendered.result.current.openChat(chat({ id: "chosen" })));
+
+    await returnSession();
+
+    expect(fetchProjects).toHaveBeenCalledTimes(1);
+    expect(rendered.result.current.activeChat?.id).toBe("chosen");
+  });
+
+  it("never sends a refused chat creation again by itself", async () => {
+    serve();
+    vi.mocked(fetchChats).mockResolvedValue({ chats: [] });
+    vi.mocked(createDesktopChat).mockRejectedValue(refused);
+    const rendered = renderHook(() => useChatSession({ autoCreate: true }));
+    await waitFor(() => expect(rendered.result.current.loading).toBe(false));
+
+    await returnSession();
+
+    expect(createDesktopChat).toHaveBeenCalledTimes(1);
+  });
+});

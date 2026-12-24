@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { axe } from "jest-axe";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -6,6 +6,7 @@ import { ApiError, fetchFilesPreview } from "@/lib/api";
 import type { FilesPreviewResponse } from "@/lib/types";
 import { resetFilesNavigationEvidenceForTests } from "@/lib/files-navigation-evidence";
 import { setClientDiagnosticWriter, resetClientDiagnosticWriter } from "@/lib/client-diagnostics";
+import { notifyCodingAppSessionActive } from "@/lib/coding-app-session-client";
 import { FilePreview, previewTokenLines } from "./FilePreview";
 
 vi.mock("@/lib/api", async (importOriginal) => ({
@@ -614,4 +615,20 @@ it("records a failed actual reveal with its cause and never claims success", asy
     });
   });
   expect(JSON.stringify(writer.mock.calls)).not.toContain("private viewport failure");
+});
+
+describe("a preview refused while the session was gone", () => {
+  it("is read again once the window has its session", async () => {
+    vi.mocked(fetchFilesPreview)
+      .mockRejectedValueOnce(new ApiError("BROWSER_SESSION_REQUIRED", "x", 401))
+      .mockResolvedValue(textPreview());
+    render(<FilePreview root="/repo" path="manual.html" onClose={() => undefined} />);
+    await waitFor(() => expect(fetchFilesPreview).toHaveBeenCalledTimes(1));
+
+    await act(async () => {
+      notifyCodingAppSessionActive();
+    });
+
+    await waitFor(() => expect(fetchFilesPreview).toHaveBeenCalledTimes(2));
+  });
 });

@@ -75,7 +75,15 @@ async function transports(): Promise<{
   };
 }
 
+// Each test loads fresh modules; an earlier one's window listeners must not act in a later one.
+let listeners: Parameters<typeof window.addEventListener>[] = [];
+
 beforeEach(() => {
+  const add = window.addEventListener.bind(window);
+  vi.spyOn(window, "addEventListener").mockImplementation((...listener) => {
+    listeners.push(listener);
+    add(...listener);
+  });
   vi.resetModules();
   vi.useFakeTimers({ toFake: ["performance", "Date"] });
   paired = false;
@@ -101,6 +109,11 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  for (const [type, listener, options] of listeners) {
+    window.removeEventListener(type, listener, options);
+  }
+  listeners = [];
+  vi.restoreAllMocks();
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
@@ -545,10 +558,14 @@ describe("session-bound reads of a window whose session is gone", () => {
   });
 
   it("tells the window when the person returns after signing in elsewhere", async () => {
-    const { read } = await transports();
+    const { read, client } = await transports();
+    // Loaded with the client's own React, after the module reset.
+    const { renderHook } = await import("@testing-library/react");
+    const { result } = renderHook(() => client.useCodingAppSessionRedemptions());
     const { appSessionChangedAt } = await import("./app-session-state");
     await Promise.allSettled([read(0)]);
     const before = appSessionChangedAt();
+    const told = result.current;
 
     paired = true;
     vi.advanceTimersByTime(10);
@@ -558,12 +575,32 @@ describe("session-bound reads of a window whose session is gone", () => {
       expect(repairReports().at(-1)?.outcome).toBe("reads-resumed");
     });
     expect(appSessionChangedAt()).toBeGreaterThan(before);
+    await vi.waitFor(() => {
+      expect(result.current).toBeGreaterThan(told);
+    });
+  });
+
+  it("does not tell the window of a session only one read has shown", async () => {
+    confirming = false;
+    const { read } = await transports();
+    const { appSessionChangedAt } = await import("./app-session-state");
+    await Promise.allSettled([read(0)]);
+    const before = appSessionChangedAt();
+
+    paired = true;
+    window.dispatchEvent(new Event("click"));
+    await read(2);
+
+    expect(repairReports().at(-1)?.outcome).toBe("reads-resumed");
+    expect(appSessionChangedAt()).toBe(before);
   });
 
   it("asks nothing on a return to a window that was never refused", async () => {
     paired = true;
     const { read } = await transports();
     await read(0);
+    // The recovery loads with the first refusal; here it stands ready without one.
+    await import("./session-read-recovery");
 
     window.dispatchEvent(new Event("focus"));
     await Promise.resolve();
