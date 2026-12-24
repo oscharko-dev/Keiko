@@ -148,11 +148,11 @@ import {
 import {
   CodingWorkbenchNativeActionReview,
   nativeActionLabel,
-  isUnshownEdit,
   nativeActionNamesResource,
   nativeActionTitle,
 } from "./CodingWorkbenchNativeActionReview";
 import { CodingWorkbenchVerificationPreviewReview } from "./CodingWorkbenchVerificationPreview";
+import { isUnshownCodingWorkbenchNativeEdit } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-approval-review";
 import {
   useCodingWorkbenchTranslate,
   type CodingWorkbenchTranslate,
@@ -5055,7 +5055,7 @@ function unboundNoteKey(
 ): CodingWorkbenchMessageKey {
   const action = approvalReview.review?.nativeAction;
   if (!native || action === undefined) return "codingWorkbench.approval.evidenceRequired";
-  return isUnshownEdit(action)
+  return isUnshownCodingWorkbenchNativeEdit(action)
     ? "codingWorkbench.approval.native.edit.notShown"
     : "codingWorkbench.approval.native.nothingNamed";
 }
@@ -5207,7 +5207,7 @@ function PermissionPrompt({
         github={approvalReview.review?.nativeAction?.githubReview}
         busy={state.mutation.status === "pending"}
         evidenceBound={evidenceBound}
-        denyOnly={native && isUnshownEdit(approvalReview.review?.nativeAction)}
+        denyOnly={native && isUnshownCodingWorkbenchNativeEdit(approvalReview.review?.nativeAction)}
         unboundNoteKey={unboundNoteKey(native, approvalReview)}
         onDecision={onDecision}
         t={t}

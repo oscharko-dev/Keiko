@@ -87,6 +87,27 @@ export interface CodingWorkbenchNativeActionReview {
   readonly changes?: readonly CodingWorkbenchNativeActionChange[];
 }
 
+// The native permissions that change files. Such an ask is decided by looking at its change.
+const CODING_WORKBENCH_NATIVE_EDIT_PERMISSIONS: ReadonlySet<string> = new Set([
+  "edit",
+  "write",
+  "patch",
+]);
+
+/** Whether a native ask's review is a file change, which is reviewed as a diff. */
+export function isCodingWorkbenchNativeEdit(
+  action: CodingWorkbenchNativeActionReview | undefined,
+): boolean {
+  return action !== undefined && CODING_WORKBENCH_NATIVE_EDIT_PERMISSIONS.has(action.permission);
+}
+
+/** A file change kept without its change: it can only be denied, by the card and by the server. */
+export function isUnshownCodingWorkbenchNativeEdit(
+  action: CodingWorkbenchNativeActionReview | undefined,
+): boolean {
+  return isCodingWorkbenchNativeEdit(action) && (action?.changes?.length ?? 0) === 0;
+}
+
 export const CODING_WORKBENCH_NATIVE_ACTION_CHANGE_STATUSES = [
   "added",
   "deleted",

@@ -7836,10 +7836,12 @@ it("shows a native edit with the change it would write and keeps the change off 
   const events: CodingWorkbenchRuntimeEvent[] = [];
   let now = "2026-07-07T13:00:00.000Z";
   let ask: ((event: SidecarPermissionEvent) => void) | undefined;
+  const diagnostics = { record: vi.fn<(record: ServerDiagnosticRecord) => void>() };
   const manager = createTestCodingRuntimeManager({
     supervisor: testSupervisor(harness.spawn),
     processEnv: {},
     nowIso: () => now,
+    diagnostics,
     onRuntimeEvent: (event) => {
       events.push(event);
     },
@@ -7931,6 +7933,15 @@ it("shows a native edit with the change it would write and keeps the change off 
     permission: "edit",
     resources: ["src/a.ts"],
   });
+  // A change left out is said in the log, without its path or a line of it.
+  const dropped = diagnostics.record.mock.calls
+    .map(([record]) => record)
+    .filter((record) => record.message === "approval-change-over-budget");
+  expect(dropped.map(({ code }) => code?.split(":")[0])).toEqual([
+    "requestId=permission-4",
+    "requestId=permission-5",
+  ]);
+  expect(JSON.stringify(dropped)).not.toContain("src/a.ts");
   // An answered ask gives its room back.
   manager.releaseApprovalReview("run-9999", "permission-1");
   expect(withChange(["permission-1"])).toHaveLength(1);

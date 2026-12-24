@@ -751,6 +751,7 @@ interface RuntimeEventContext {
 }
 
 interface ActiveRuntime {
+  readonly diagnostics: ServerDiagnosticSink | undefined;
   readonly context: RuntimeEventContext;
   effectiveMode: CodingWorkbenchMode;
   readonly tree: RuntimeProcessTree;
@@ -3269,6 +3270,7 @@ type ActiveRuntimeDeps = Pick<
   | "now"
   | "nowIso"
   | "resolveWorkspaceRootAccess"
+  | "diagnostics"
 >;
 
 function activeRuntimeDeps(
@@ -3281,8 +3283,10 @@ function activeRuntimeDeps(
   | "nowMs"
   | "nowIso"
   | "resolveWorkspaceRootAccess"
+  | "diagnostics"
 > {
   return {
+    diagnostics: deps.diagnostics,
     approvalStore: deps.approvalStore,
     codingToolApprovals: deps.codingToolApprovals,
     verificationPreview: deps.verificationPreview,
@@ -3350,6 +3354,7 @@ function createInactiveRuntime(
     nowMs,
     nowIso,
     resolveWorkspaceRootAccess,
+    diagnostics: undefined,
     openCodeLifecycleAdapter: undefined,
     codexLifecycleAdapter: undefined,
     startupOutput: undefined,
@@ -4166,10 +4171,9 @@ function reviewedChars(review: CodingWorkbenchRuntimePendingApprovalReview): num
  */
 function rememberApprovalReview(
   reviews: Map<string, KeptApprovalReview>,
-  review: CodingWorkbenchRuntimePendingApprovalReview | undefined,
+  review: CodingWorkbenchRuntimePendingApprovalReview,
   { nowIso, ...wait }: Omit<KeptApprovalReview, "review"> & { readonly nowIso: string },
-): void {
-  if (review === undefined) return;
+): boolean {
   reviews.delete(review.requestId);
   for (const [requestId, kept] of reviews) if (!stillWaits(kept, nowIso)) reviews.delete(requestId);
   const [oldest] = reviews.keys();
@@ -4177,6 +4181,23 @@ function rememberApprovalReview(
   const waiting = [...reviews.values()].reduce((sum, kept) => sum + reviewedChars(kept.review), 0);
   const fits = waiting + reviewedChars(review) <= MAX_PENDING_APPROVAL_REVIEW_CHARS;
   reviews.set(review.requestId, { review: fits ? review : withoutChanges(review), ...wait });
+  return fits;
+}
+
+// The card of such an ask can only be denied, so the log says why its change is not there.
+function reportDroppedChange(
+  active: ActiveRuntime,
+  review: CodingWorkbenchRuntimePendingApprovalReview,
+): void {
+  emitServerDiagnostic(active.diagnostics, {
+    correlationId: active.context.runId,
+    timestamp: active.nowIso(),
+    operation: "coding-runtime.tool-bridge",
+    source: "coding-runtime-manager.approval-review",
+    errorClass: "ApprovalChangeDropped",
+    message: "approval-change-over-budget",
+    code: `requestId=${review.requestId}:chars=${String(reviewedChars(review))}`,
+  });
 }
 
 function withoutChanges(
@@ -4547,11 +4568,13 @@ function observeAskWithReview(
   const review = approvalReviewFacts(event, shown);
   if (event.actionKind === "git-branch" && review === undefined) return false;
   if (!observeCodingToolApproval(active, event, actionKind, shown)) return false;
-  rememberApprovalReview(active.pendingApprovalReviews, review, {
+  if (review === undefined) return true;
+  const kept = rememberApprovalReview(active.pendingApprovalReviews, review, {
     expiresAt: event.expiresAt,
     requestingSignal: approvalRequestSignal(event),
     nowIso: active.nowIso(),
   });
+  if (!kept) reportDroppedChange(active, review);
   return true;
 }
 

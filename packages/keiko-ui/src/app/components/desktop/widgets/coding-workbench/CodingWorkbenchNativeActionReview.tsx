@@ -9,6 +9,10 @@ import type {
   CodingWorkbenchNativeJiraWriteReview,
 } from "@oscharko-dev/keiko-contracts";
 import { JIRA_MANAGED_ACTION_TYPES } from "@oscharko-dev/keiko-contracts/runtime/atlassian-connectors";
+import {
+  isCodingWorkbenchNativeEdit,
+  isUnshownCodingWorkbenchNativeEdit,
+} from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-approval-review";
 import { useOptionalWidgetTranslate } from "@/lib/optional-widget-i18n";
 import { jiraActionFacts } from "../../jiraActionFacts";
 import { DraftFields } from "../../JiraDraftPreview";
@@ -108,18 +112,6 @@ export function nativeActionLabel(label: string, t: CodingWorkbenchTranslate): s
   return key === undefined ? label : t(key);
 }
 
-const EDIT_PERMISSIONS: ReadonlySet<string> = new Set(["edit", "write", "patch"]);
-
-/** Whether the ask is a native file change, which is reviewed as a diff. */
-function isNativeEdit(action: CodingWorkbenchNativeActionReview | undefined): boolean {
-  return action !== undefined && EDIT_PERMISSIONS.has(action.permission);
-}
-
-/** A loaded edit without its change: the answers say so and offer Deny only. */
-export function isUnshownEdit(action: CodingWorkbenchNativeActionReview | undefined): boolean {
-  return isNativeEdit(action) && (action?.changes?.length ?? 0) === 0;
-}
-
 /**
  * Whether a native ask's review names anything to approve. A command, path or address that is
  * empty or blank leaves the human nothing to decide about, so Approve must not be offered for it.
@@ -129,7 +121,7 @@ export function nativeActionNamesResource(
 ): boolean {
   if (action?.githubReview !== undefined) return true;
   // A file name is not a change: an edit is decided on the change itself or not at all.
-  if (isNativeEdit(action)) return !isUnshownEdit(action);
+  if (isCodingWorkbenchNativeEdit(action)) return !isUnshownCodingWorkbenchNativeEdit(action);
   return action?.resources.some((resource) => resource.trim().length > 0) ?? false;
 }
 
@@ -165,7 +157,7 @@ export function CodingWorkbenchNativeActionReview({
         <p className={styles.approvalResearchDetail}>{action.permission}</p>
       )}
       <NativeResources resources={action.resources} t={t} />
-      {isNativeEdit(action) ? null : (
+      {isCodingWorkbenchNativeEdit(action) ? null : (
         <p className={styles.approvalResearchDetail}>
           {t(help ?? "codingWorkbench.approval.native.help")}
         </p>

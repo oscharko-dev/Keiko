@@ -57,6 +57,7 @@ import {
   isCodingWorkbenchModeWidening,
   isNativeActionPermissionRequest,
 } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench";
+import { isUnshownCodingWorkbenchNativeEdit } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-approval-review";
 import { taskWorkspaceProvisioningSource } from "@oscharko-dev/keiko-contracts/runtime/task-workspace";
 import { repositoryRootsAreSameFolder } from "./repositoryRootIdentity.js";
 import {
@@ -3873,6 +3874,12 @@ export class CodingRuntimeOrchestrator {
     }
   }
 
+  // Nobody saw what this change does, so it is not approved, whatever the client offers.
+  private editIsUnshown(runId: string, challenge: ApprovalChallenge): boolean {
+    const review = this.deps.manager.pendingApprovalReview(runId, challenge.permission.requestId);
+    return isUnshownCodingWorkbenchNativeEdit(review?.nativeAction);
+  }
+
   private validateApprovalDecision(
     runId: string,
     input: unknown,
@@ -3896,6 +3903,8 @@ export class CodingRuntimeOrchestrator {
       !this.approvalChallengeMatches(challenge, parsed.value) ||
       (!challenge.permission.actionKind && !isNativeActionPermissionRequest(challenge.permission))
     )
+      return undefined;
+    if (parsed.value.decision === "approved" && this.editIsUnshown(runId, challenge))
       return undefined;
     return {
       decision: parsed.value.decision,

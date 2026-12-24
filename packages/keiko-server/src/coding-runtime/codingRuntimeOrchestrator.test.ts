@@ -6581,6 +6581,51 @@ describe("CodingRuntimeOrchestrator", () => {
     expect(f.orchestrator.pendingApprovalReview("run-1")).toBeUndefined();
   });
 
+  it("takes only a denial for a file change nobody could see", async () => {
+    const f = fixture();
+    f.manager.pendingApprovalReview.mockReturnValue({
+      requestId: "permission-1",
+      nativeAction: { permission: "edit", resources: ["src/a.ts"] },
+    });
+    await f.orchestrator.start(start);
+    await f.orchestrator.ingest({
+      schemaVersion: "1",
+      eventId: "event-0",
+      runId: "run-1",
+      occurredAt: "2026-01-01T00:00:00.000Z",
+      kind: "task-submitted",
+    });
+    await f.orchestrator.ingest({
+      schemaVersion: "1",
+      eventId: "event-1",
+      runId: "run-1",
+      occurredAt: "2026-01-01T00:00:00.000Z",
+      kind: "permission-requested",
+      permissionRequest: {
+        requestId: "permission-1",
+        kind: "workspace-write",
+        actionClass: "workspace-write",
+        reasonCode: "approval-required",
+        nativePermission: "edit",
+        expiresAt: "2026-01-01T00:01:00.000Z",
+      },
+    });
+
+    const approved = await f.orchestrator.decideApproval("run-1", {
+      requestId: "permission-1",
+      decision: "approved",
+      expectedRevision: 5,
+    });
+
+    expect(approved.ok).toBe(false);
+    const denied = await f.orchestrator.decideApproval("run-1", {
+      requestId: "permission-1",
+      decision: "denied",
+      expectedRevision: 5,
+    });
+    expect(denied.ok).toBe(true);
+  });
+
   it("fails closed and stops when the managed runtime cannot settle the exact permission", async () => {
     const f = fixture();
     await f.orchestrator.start(start);
