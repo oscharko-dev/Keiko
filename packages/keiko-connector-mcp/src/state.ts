@@ -1,9 +1,9 @@
-import { chmodSync, existsSync, lstatSync, mkdirSync } from "node:fs";
-import { join, toNamespacedPath } from "node:path";
+import { chmodSync, existsSync, mkdirSync } from "node:fs";
+import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import {
   createFileServerLogSink,
-  nullServerLogSink,
+  type ServerLogEvent,
   type ServerLogSink,
 } from "@oscharko-dev/keiko-activity-log";
 import {
@@ -12,15 +12,15 @@ import {
   type ChatToolMutationStore,
   type CurrentMutationConsumer,
 } from "@oscharko-dev/keiko-connector-runtime/journal";
+import { assertSqliteStatePath } from "@oscharko-dev/keiko-security/fs-hardening";
+import { acquireStateGuard } from "@oscharko-dev/keiko-security/owner-private-state";
+import { assertPrivateDirectory, InputError } from "./config.js";
 import {
-  assertSqliteStatePath,
-  chmodIfPresent,
-  FILE_MODE,
-} from "@oscharko-dev/keiko-security/fs-hardening";
-import { acquireSqliteFileGuard } from "@oscharko-dev/keiko-security/sqlite-file-guard";
-import { secureWindowsVaultDirectory } from "@oscharko-dev/keiko-security";
-import { InputError } from "./config.js";
-import { durableJournalEvidence, durableLog, journalEvidence } from "./activity.js";
+  durableJournalEvidence,
+  durableLog,
+  journalEvidence,
+  recordDirectoryInspection,
+} from "./activity.js";
 
 /** Storage for the shared journal. Standalone authority has no Chat or Coding foreign keys. */
 const SCHEMA = `
@@ -80,24 +80,6 @@ export interface ConnectorState {
 }
 type Connector = "jira" | "github";
 
-function sqliteGuard(directory: string, file: string): DatabaseSync | undefined {
-  const path = join(directory, file);
-  assertSqliteStatePath(path);
-  return acquireSqliteFileGuard(toNamespacedPath(path), () => {
-    chmodIfPresent(path, FILE_MODE);
-  });
-}
-
-function assertPrivateDirectory(directory: string, log: ServerLogSink): void {
-  if (process.platform === "win32") {
-    secureWindowsVaultDirectory({ directory, sink: log });
-    return;
-  }
-  const stat = lstatSync(directory);
-  if (!stat.isDirectory() || stat.uid !== process.getuid?.() || (stat.mode & 0o077) !== 0)
-    throw new InputError("Choose an owner-private connector state directory.");
-}
-
 function initialize(db: DatabaseSync): void {
   db.exec("PRAGMA busy_timeout=2500; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON");
   connectorTransaction(db, () => {
@@ -148,7 +130,7 @@ function connectorState(directory: string, db: DatabaseSync, writer: DatabaseSyn
   return {
     db,
     log,
-    guardJiraWrite: () => sqliteGuard(directory, "jira-write.sqlite"),
+    guardJiraWrite: () => acquireStateGuard(directory, "jira-write.sqlite"),
     journal: (current): ChatToolMutationStore =>
       createConnectorMutationStore(
         db,
@@ -267,9 +249,15 @@ export function openConnectorState(
   mode: "serve" | "check" = "serve",
 ): ConnectorState {
   mkdirSync(directory, { recursive: true, mode: 0o700 });
-  assertPrivateDirectory(directory, nullServerLogSink());
+  const inspection: ServerLogEvent[] = [];
+  assertPrivateDirectory(directory, {
+    write: (event): void => {
+      inspection.push(event);
+    },
+  });
+  recordDirectoryInspection(directory, inspection);
   if (mode === "check") return openEphemeralState(directory, connector);
-  const writer = sqliteGuard(directory, "state-writer.sqlite");
+  const writer = acquireStateGuard(directory, "state-writer.sqlite");
   if (writer === undefined)
     throw new InputError("The connector state directory is already in use.");
   try {

@@ -1,6 +1,6 @@
 {
   "name": "@oscharko-dev/keiko-security",
-  "version": "1.8.2",
+  "version": "1.9.0",
   "type": "module",
   "license": "Apache-2.0",
   "description": "Internal workspace package: shared Keiko security primitives (redaction, safe error shaping, secret collection, content hashing, trust-boundary helpers). Not published independently.",
@@ -123,6 +123,10 @@
       "types": "./dist/owner-private-file.d.ts",
       "import": "./dist/owner-private-file.js"
     },
+    "./owner-private-state": {
+      "types": "./dist/owner-private-state.d.ts",
+      "import": "./dist/owner-private-state.js"
+    },
     "./windows-owner-private": {
       "types": "./dist/windows-owner-private.d.ts",
       "import": "./dist/windows-owner-private.js"
@@ -141,7 +145,7 @@
     "node": ">=26.13.1 <27"
   },
   "dependencies": {
-    "@oscharko-dev/keiko-contracts": "1.8.2",
+    "@oscharko-dev/keiko-contracts": "1.9.0",
     "typescript": "~6.0.3",
     "java-parser": "3.0.1",
     "yaml": "2.9.1"
