@@ -1,3 +1,4 @@
+import type { VerificationKind } from "@oscharko-dev/keiko-contracts";
 import type { ReserveCodingCheckout } from "../coding-runtime/codingRunAdmission.js";
 import type { OpenFailedChecks, VerificationCheckScope } from "./openFailedChecks.js";
 import type { WorkspaceInfo } from "@oscharko-dev/keiko-workspace";
@@ -66,6 +67,16 @@ export interface VerifiedCommitProposal {
   readonly command: GitCommitCommand;
   readonly context: VerifiedCommitRunContext;
   readonly expiresAtMs: number;
+  /** The state whose red checks the commit is judged on, up to the ref update. */
+  readonly checked: {
+    readonly runId: string;
+    readonly candidate: VerifiedCommitFacts;
+    readonly editRevision: number | undefined;
+  };
+  /** The red checks the bound evidence names as failed. */
+  readonly namedFailures: readonly VerificationKind[];
+  /** The verification the proposal rests on did not itself pass. */
+  readonly ownRunFailed?: true;
   /** Full access admitted this candidate although its verification ran and failed (#3907). */
   readonly verificationFailed?: true;
   readonly review: import("@oscharko-dev/keiko-contracts").CodingWorkbenchRuntimePendingApprovalReview;
@@ -149,6 +160,12 @@ export interface VerifiedCommitService {
    * Keeps a completed verification that could not become a commit proof (the work was not fully
    * staged) in the run's verification history, for the pull request's check list (F57).
    */
+  /** Holds the red results of a check whose caller lost its authority before completing it. */
+  recordRefusedRun?(
+    ticket: object | undefined,
+    report: VerificationReport,
+    scope?: VerificationCheckScope,
+  ): void;
   observeVerification(report: VerificationReport, scope?: VerificationCheckScope): void;
   /**
    * In Full access, the untracked paths the latest verification ran beside: the staged candidate

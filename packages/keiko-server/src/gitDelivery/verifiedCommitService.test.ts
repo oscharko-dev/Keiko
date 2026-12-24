@@ -1030,6 +1030,14 @@ describe("verified Code-task commit service", () => {
         results: green.results.map((r): VerificationResult => ({ ...r, kind: "lint" })),
       };
     };
+    const passingTests = (): VerificationReport => {
+      const green = report();
+      return {
+        ...green,
+        results: green.results.map((r): VerificationResult => ({ ...r, kind: "test" })),
+      };
+    };
+
     const fullAccess = (): VerifiedCommitService =>
       createVerifiedCommitService({ ...options, policyAllowsWithoutApproval: (): boolean => true });
 
@@ -1063,14 +1071,14 @@ describe("verified Code-task commit service", () => {
       await verify(redReport({ kind: "test" }), { targetOf: () => "tests" });
       await verify(lint(), { targetOf: () => "lint" });
 
-      expect(await verify(report(), { targetOf: () => "tests" })).toBe(true);
+      expect(await verify(passingTests(), { targetOf: () => "tests" })).toBe(true);
       expect(service.heldByEarlierFailure?.()).toBe(false);
     });
 
     it("holds a narrower check of the same kind apart from the red one", async () => {
       await verify(redReport({ kind: "test" }), { targetOf: () => "tests-package-a" });
 
-      expect(await verify(report(), { targetOf: () => "tests-package-b" })).toBe(false);
+      expect(await verify(passingTests(), { targetOf: () => "tests-package-b" })).toBe(false);
     });
 
     it("holds a red check of unstaged work at the same edit revision", async () => {
@@ -1120,14 +1128,6 @@ describe("verified Code-task commit service", () => {
       expect(git(["rev-parse", "HEAD"])).toBe(head);
       expect((await service.propose("feat: x"))?.reason).toBe("earlier-check-failed");
     });
-
-    const passingTests = (): VerificationReport => {
-      const green = report();
-      return {
-        ...green,
-        results: green.results.map((r): VerificationResult => ({ ...r, kind: "test" })),
-      };
-    };
 
     function stage(content: string): void {
       writeFileSync(join(root, "code.js"), content);
@@ -1179,6 +1179,87 @@ describe("verified Code-task commit service", () => {
       expect(git(["rev-parse", "HEAD"])).toBe(head);
     });
 
+    it("lifts the hold by a passing rerun that another check overtook", async () => {
+      await verify(redReport({ kind: "test" }));
+      const tests = await open();
+      const linting = await open();
+
+      await service.completeVerification(tests, passingTests());
+
+      expect(await service.completeVerification(linting, lint())).toBe(true);
+    });
+
+    it("keeps a red result that an older, overlapping pass had not seen", async () => {
+      const older = await open();
+      const newer = await open();
+      now += 10;
+      await service.completeVerification(newer, redReport({ kind: "test" }));
+
+      await service.completeVerification(older, { ...passingTests(), startedAtMs: now - 10 });
+
+      expect(await verify(lint())).toBe(false);
+    });
+
+    it("keeps the candidate of a check overtaken while its facts were still read", async () => {
+      const openFailures = new OpenFailedChecks();
+      service = createVerifiedCommitService({ ...options, openFailures });
+      const first = service.beginVerification();
+      const second = service.beginVerification();
+      const tests = ticketOf(await first);
+      await second;
+      if (tests === undefined) throw new Error("verification ticket unavailable");
+      await service.completeVerification(tests, redReport({ kind: "test" }));
+      service = createVerifiedCommitService({
+        ...options,
+        openFailures,
+        context: () => ({ ...context(), runId: "follow-up-run" }),
+      });
+
+      expect(await verify(lint())).toBe(false);
+    });
+
+    it("holds a red result of a run that lost its authority meanwhile", async () => {
+      const tests = await open();
+      live = false;
+      service.recordRefusedRun?.(tests, redReport({ kind: "test" }));
+      live = true;
+
+      expect(await verify(lint())).toBe(false);
+    });
+
+    it("holds an unstaged red result that arrives while the run is paused", async () => {
+      live = false;
+      service.observeVerification(redReport({ kind: "test" }), { editRevision: 1 });
+      live = true;
+
+      expect(await verify(lint(), { editRevision: 1 })).toBe(false);
+    });
+
+    it.each(["Ask", "Full access"])(
+      "stops the ref update when a check turns red while the commit is written (%s)",
+      async (mode) => {
+        if (mode === "Full access") service = fullAccess();
+        const tests = await open();
+        await verify(lint());
+        const proposalId = (await service.propose("feat: x"))?.proposalId ?? "";
+        const approval = mode === "Ask" ? await claim(proposalId) : undefined;
+        const head = git(["rev-parse", "HEAD"]);
+        const push = events.push.bind(events);
+        vi.spyOn(events, "push").mockImplementation((event) => {
+          if (event.extra?.phase === "write-ahead")
+            void service.completeVerification(tests, redReport({ kind: "test" }));
+          return push(event);
+        });
+
+        const executed = await service.execute(proposalId, approval, { check: () => true });
+
+        expect(executed?.reason).toBe(
+          mode === "Ask" ? "earlier-check-failed" : "verification-stale",
+        );
+        expect(git(["rev-parse", "HEAD"])).toBe(head);
+      },
+    );
+
     it.each(["before", "after"])(
       "never binds passed evidence beside untracked files (red %s the proposal)",
       async (order) => {
@@ -1224,7 +1305,7 @@ describe("verified Code-task commit service", () => {
     it("does not release a staged red by a pass on other files at the same revision", async () => {
       await verify(redReport({ kind: "test" }), { editRevision: 3 });
       writeFileSync(join(root, "code.js"), "export const other = 1;\n");
-      service.observeVerification(report(), { editRevision: 3 });
+      service.observeVerification(passingTests(), { editRevision: 3 });
       git(["checkout", "--", "code.js"]);
 
       expect(await verify(lint(), { editRevision: 3 })).toBe(false);
@@ -1234,7 +1315,7 @@ describe("verified Code-task commit service", () => {
       await verify(redReport({ kind: "test" }));
       const ticket = await open();
       writeFileSync(join(root, "code.js"), "export const drifted = 1;\n");
-      await service.completeVerification(ticket, report());
+      await service.completeVerification(ticket, passingTests());
       git(["checkout", "--", "code.js"]);
 
       expect(await verify(lint())).toBe(false);

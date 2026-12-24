@@ -467,9 +467,9 @@ export function openCodeNativeVerificationScope(command: string, windows = false
 
 // The check calls a line may narrow by naming files, each with the call that runs them all. Nothing
 // else is equated: another script, an option or a package selector is a check of its own.
+// `node --test` and pytest are left out: their whole call can pass without running the named file.
 const NARROWABLE_CALLS: readonly RegExp[] = [
-  /^(?:node --test|npx (?:vitest run|jest|mocha|playwright test))(?= )/u,
-  /^(?:python3? -m )?pytest(?= )/u,
+  /^npx (?:vitest run|jest|mocha|playwright test)(?= )/u,
   /^npm (?:test|t|run(?:-script)? test(?::[\w-]+)?)(?= -- )/u,
 ];
 const CI_PREFIX = /^CI=(?:1|true) /u;

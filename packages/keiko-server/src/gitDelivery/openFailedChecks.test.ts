@@ -1,10 +1,15 @@
 import { describe, expect, it } from "vitest";
-import type { VerificationKind, VerificationReport } from "@oscharko-dev/keiko-contracts";
-import { MAX_OPEN_FAILURES, OpenFailedChecks, type CheckState } from "./openFailedChecks.js";
+import type {
+  VerificationKind,
+  VerificationReport,
+  VerificationStatus,
+} from "@oscharko-dev/keiko-contracts";
+import { OpenFailedChecks, type CheckState } from "./openFailedChecks.js";
 
-function report(kind: VerificationKind, status: "failed" | "passed"): VerificationReport {
+function report(kind: VerificationKind, status: VerificationStatus): VerificationReport {
   return {
     results: [{ kind, status, detail: "" }],
+    startedAtMs: 10,
   } as unknown as VerificationReport;
 }
 
@@ -25,11 +30,12 @@ describe("a red check of another run on the same candidate", () => {
 
   it("leaves the first run's hold on its revision", () => {
     const checks = new OpenFailedChecks();
-    checks.recordRed(report("test", "failed"), {}, { ...at(2), candidate: candidate("a") });
+    checks.recordRed(report("test", "failed"), {}, { ...at(2), candidate: candidate("a") }, 10);
     checks.recordRed(
       report("test", "failed"),
       {},
       { ...at(1, "run-2"), candidate: candidate("a") },
+      10,
     );
 
     expect(checks.open({ ...at(2), candidate: candidate("b") })).toEqual(["test"]);
@@ -37,16 +43,23 @@ describe("a red check of another run on the same candidate", () => {
 });
 
 describe("the bound of the open red checks", () => {
+  const MAX = 16;
+
   function fill(checks: OpenFailedChecks, count: number): void {
     for (let index = 0; index < count; index += 1)
-      checks.recordRed(report("lint", "failed"), { targetOf: () => String(index) }, at(1, "other"));
+      checks.recordRed(
+        report("lint", "failed"),
+        { targetOf: () => String(index) },
+        at(1, "other"),
+        10,
+      );
   }
 
   it("never counts a dropped red check as passed", () => {
-    const checks = new OpenFailedChecks();
-    checks.recordRed(report("test", "failed"), {}, at(1));
+    const checks = new OpenFailedChecks(MAX);
+    checks.recordRed(report("test", "failed"), {}, at(1), 10);
 
-    fill(checks, MAX_OPEN_FAILURES);
+    fill(checks, MAX);
     checks.recordPassed(report("test", "passed"), {}, at(1));
 
     expect(checks.open(at(1))).toEqual(["test"]);
@@ -54,21 +67,57 @@ describe("the bound of the open red checks", () => {
   });
 
   it("holds nothing back below the bound", () => {
-    const checks = new OpenFailedChecks();
-    checks.recordRed(report("test", "failed"), {}, at(1));
+    const checks = new OpenFailedChecks(MAX);
+    checks.recordRed(report("test", "failed"), {}, at(1), 10);
 
-    fill(checks, MAX_OPEN_FAILURES - 1);
+    fill(checks, MAX - 1);
     checks.recordPassed(report("test", "passed"), {}, at(1));
 
     expect(checks.open(at(1))).toEqual([]);
   });
 
   it("forgets the red checks of revisions a run has left, which nothing can match again", () => {
-    const checks = new OpenFailedChecks();
-    for (let revision = 1; revision <= MAX_OPEN_FAILURES + 1; revision += 1)
-      checks.recordRed(report("test", "failed"), {}, at(revision));
+    const checks = new OpenFailedChecks(MAX);
+    for (let revision = 1; revision <= MAX + 1; revision += 1)
+      checks.recordRed(report("test", "failed"), {}, at(revision), 10);
 
-    expect(checks.open(at(MAX_OPEN_FAILURES + 1))).toEqual(["test"]);
+    expect(checks.open(at(MAX + 1))).toEqual(["test"]);
     expect(checks.open(at(1, "run-2"))).toEqual([]);
+  });
+});
+
+describe("what counts as a red check", () => {
+  it.each([
+    ["failed", 1],
+    ["timed-out", 1],
+    ["resource-exceeded", 1],
+    ["denied", 0],
+    ["cancelled", 0],
+    ["skipped", 0],
+  ] as const)("holds a step that ended %s %i time(s)", (status, held) => {
+    const checks = new OpenFailedChecks();
+    checks.recordRed(report("test", status), {}, at(1), 10);
+
+    expect(checks.open(at(1))).toHaveLength(held);
+  });
+});
+
+describe("a candidate's red check", () => {
+  it("is not forgotten when the run moves to a later revision", () => {
+    const checks = new OpenFailedChecks();
+    const staged: CheckState = {
+      ...at(2),
+      candidate: {
+        head: { kind: "unborn", ref: "refs/heads/main" },
+        base: { kind: "unborn", ref: "refs/heads/main" },
+        stagedTreeDigest: "a",
+        repositoryDigest: "repository",
+        clean: true,
+      },
+    };
+    checks.recordRed(report("test", "failed"), {}, staged, 10);
+    checks.recordRed(report("lint", "failed"), {}, at(3), 10);
+
+    expect(checks.open({ ...staged, editRevision: 4 })).toEqual(["test"]);
   });
 });

@@ -650,7 +650,8 @@ describe("production managed worktree tools", () => {
     const completeVerification = vi.fn<VerifiedCommitService["completeVerification"]>(() =>
       Promise.resolve(true),
     );
-    const service = { ...verificationService(), completeVerification };
+    const recordRefusedRun = vi.fn();
+    const service = { ...verificationService(), completeVerification, recordRefusedRun };
     const settle = vi.fn();
     const facade = verificationFacade({
       records,
@@ -680,6 +681,7 @@ describe("production managed worktree tools", () => {
         }),
       }),
     ).toMatchObject({ status: "failed" });
+    expect(recordRefusedRun).toHaveBeenCalledOnce();
     expect(completeVerification).not.toHaveBeenCalled();
     expect(events).toEqual([]);
     expect(executed).not.toHaveBeenCalled();

@@ -2170,7 +2170,12 @@ async function runVerificationAttempt(
       signal ?? new AbortController().signal,
     );
     const afterRun = verificationLivenessRefusal(input, guard, signal);
-    if (afterRun !== undefined) return revoked(afterRun);
+    if (afterRun !== undefined) {
+      // No proof without authority, but a red result of a run just paused is still owed.
+      const ticket = begun?.kind === "ticket" ? begun.ticket : undefined;
+      input.verifiedCommitService?.recordRefusedRun?.(ticket, report, scope);
+      return revoked(afterRun);
+    }
     const commitProof = await completeCandidateVerification(
       input,
       begun,

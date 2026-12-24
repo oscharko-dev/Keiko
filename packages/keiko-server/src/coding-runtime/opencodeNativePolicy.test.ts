@@ -2052,8 +2052,6 @@ describe("which whole run releases a red shell line", () => {
 
   it.each([
     ["npx vitest run src/typo.test.ts", "npx vitest run"],
-    ["pytest tests/typo.py", "pytest"],
-    ["node --test missing.test.js other.test.js", "node --test"],
     ["npm test -- typo", "npm test"],
     ["npm run test:unit -- typo", "npm run test:unit"],
     ["npx vitest run ./src/typo.test.ts 2>&1", "npx vitest run"],
@@ -2066,13 +2064,15 @@ describe("which whole run releases a red shell line", () => {
   });
 
   it("keeps the whole run in the directory the line started in", () => {
-    expect(whole("pytest typo.py", "packages/a")).toBe(
-      openCodeNativeCheckDigest("pytest", "packages/a"),
+    expect(whole("npx jest typo.js", "packages/a")).toBe(
+      openCodeNativeCheckDigest("npx jest", "packages/a"),
     );
   });
 
   it.each([
     "npm test",
+    "node --test spec/check.js",
+    "pytest tests/typo.py",
     "npm run test:e2e",
     "npm run check",
     "npm run build -- web",

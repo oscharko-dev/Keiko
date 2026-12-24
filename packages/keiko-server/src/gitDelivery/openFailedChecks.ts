@@ -36,13 +36,15 @@ interface OpenFailure extends CheckState {
   readonly target: string;
   readonly kind: VerificationKind;
   readonly wholeRun: string | undefined;
+  /** When the red result arrived; only a run that started later can answer it. */
+  readonly arrivedAtMs: number;
   /** Other candidates of the same revision the check has passed on since: not held there. */
   readonly answered: readonly VerifiedCommitFacts[];
 }
 
 // A bound for memory. Reaching it drops a red check, and from then on the dropped kind counts as
 // red everywhere until a restart: capacity never counts as a passing run.
-export const MAX_OPEN_FAILURES = 4096;
+export const MAX_OPEN_FAILURES = 65_536;
 // Forgetting an answered candidate only holds it again.
 const MAX_ANSWERED = 16;
 
@@ -130,19 +132,29 @@ export class OpenFailedChecks {
   private failures: readonly OpenFailure[] = [];
   private readonly dropped = new Set<VerificationKind>();
 
+  public constructor(private readonly limit: number = MAX_OPEN_FAILURES) {}
+
   /** Holds every check of the report that ran red, whether or not the report counts as proof. */
-  recordRed(report: VerificationReport, scope: VerificationCheckScope, state: CheckState): void {
-    for (const result of report.results.filter(ranRed)) {
+  recordRed(
+    report: VerificationReport,
+    scope: VerificationCheckScope,
+    state: CheckState,
+    arrivedAtMs: number,
+  ): boolean {
+    const red = report.results.filter(ranRed);
+    for (const result of red) {
       const target = scope.targetOf?.(result.kind) ?? result.kind;
       const failure = {
         ...state,
         target,
         kind: result.kind,
         wholeRun: scope.wholeRunOf?.(result.kind),
+        arrivedAtMs,
         answered: [],
       };
       this.hold(failure, state);
     }
+    return red.length > 0;
   }
 
   private hold(added: OpenFailure, state: CheckState): void {
@@ -151,17 +163,19 @@ export class OpenFailedChecks {
         !outdated(state, failure) && (failure.target !== added.target || !replaces(state, failure)),
     );
     const next = [...kept, added];
-    const excess = Math.max(0, next.length - MAX_OPEN_FAILURES);
+    const excess = Math.max(0, next.length - this.limit);
     for (const { kind } of next.slice(0, excess)) this.dropped.add(kind);
     this.failures = next.slice(excess);
   }
 
-  /** Releases what the passing checks of a report answer. Only for a report measured as passed. */
+  /** Releases what the passing checks of a report answer. Only for a passed, unchanged run. */
   recordPassed(report: VerificationReport, scope: VerificationCheckScope, state: CheckState): void {
     for (const result of report.results.filter(({ status }) => status === "passed")) {
       const target = scope.targetOf?.(result.kind) ?? result.kind;
       this.failures = this.failures.flatMap((failure) => {
         if (failure.target !== target && failure.wholeRun !== target) return [failure];
+        // A run that started before the red result arrived may have read other files.
+        if (report.startedAtMs < failure.arrivedAtMs) return [failure];
         return afterPass(failure, state) ?? [];
       });
     }
