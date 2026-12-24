@@ -987,6 +987,9 @@ export const EN_LOCAL_KNOWLEDGE_MESSAGES = {
   "localKnowledge.migration.refused.cancelled": "The change was stopped before it started.",
   "localKnowledge.migration.refused.targetChanged":
     "The search model changed since you chose. Check the change again.",
+  "localKnowledge.migration.interrupted":
+    "Processing with {to} did not finish. Try again to continue where it stopped.",
+  "localKnowledge.migration.state.unfinished": "Not finished: {reason}",
   "localKnowledge.migration.progress": "Progress",
   "localKnowledge.migration.summary.running": "Processing: {done} of {total} pods ready.",
   "localKnowledge.migration.summary.failed": "Knowledge Pods that still need processing: {failed}.",

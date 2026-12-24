@@ -941,4 +941,19 @@ describe("EmbeddingMigrationPanel", () => {
     rerender(<EmbeddingMigrationPanel onPodsChanged={vi.fn()} overviewRevision={1} />);
     expect(await screen.findByText(/list of Knowledge Pods changed/)).toBeVisible();
   });
+
+  it("shows a run that was interrupted in amber and says it continues where it stopped", async () => {
+    fetchMock.mockResolvedValue({
+      ...RUNNING,
+      running: false,
+      pods: [{ ...RUNNING.pods[0]!, state: "failed", errorCode: "interrupted" }, RUNNING.pods[1]!],
+    });
+    render(<EmbeddingMigrationPanel onPodsChanged={vi.fn()} />);
+    expect(
+      await screen.findByText(/did not finish. Try again to continue where it stopped/),
+    ).toBeVisible();
+    expect(screen.getByText(/^Not finished: the change was interrupted/)).toBeVisible();
+    expect(screen.queryByText(/failed for/)).toBeNull();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeEnabled();
+  });
 });

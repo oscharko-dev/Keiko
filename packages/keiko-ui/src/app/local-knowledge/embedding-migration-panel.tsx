@@ -87,6 +87,20 @@ function podsToDecide(
   return mode === "change" ? status.pods : reindexRequiredPods(status);
 }
 
+// A run that was ended from outside, not by anything wrong with a pod: amber, never red
+// (design-system/messages.html: interrupted).
+const ENDED_FROM_OUTSIDE = new Set(["interrupted", "target-changed", "target-not-configured"]);
+
+function errorCount(status: EmbeddingMigrationStatusResponse): number {
+  return status.pods.filter(
+    (pod) =>
+      pod.state === "failed" &&
+      pod.errorCode !== "cancelled" &&
+      !ENDED_FROM_OUTSIDE.has(pod.errorCode ?? ""),
+  ).length;
+}
+
+// Every pod that still needs a new attempt, whatever ended the last one.
 function failedPodCount(status: EmbeddingMigrationStatusResponse): number {
   return status.pods.filter((pod) => pod.state === "failed" && pod.errorCode !== "cancelled")
     .length;
@@ -258,6 +272,17 @@ function currentPodText(
     : t("localKnowledge.migration.state.currentUnconfigured", { to });
 }
 
+function failedStateText(
+  pod: EmbeddingMigrationPodStatus,
+  view: ProgressView,
+  t: I18nTranslate,
+): string {
+  const key = ENDED_FROM_OUTSIDE.has(pod.errorCode ?? "")
+    ? "localKnowledge.migration.state.unfinished"
+    : "localKnowledge.migration.state.failed";
+  return t(key, { reason: failureReason(pod.errorCode, view, t) });
+}
+
 function podStateText(
   pod: EmbeddingMigrationPodStatus,
   view: ProgressView,
@@ -277,11 +302,7 @@ function podStateText(
   if (pod.state === "failed" && pod.errorCode === "cancelled") {
     return t("localKnowledge.migration.state.stopped");
   }
-  if (pod.state === "failed") {
-    return t("localKnowledge.migration.state.failed", {
-      reason: failureReason(pod.errorCode, view, t),
-    });
-  }
+  if (pod.state === "failed") return failedStateText(pod, view, t);
   return t("localKnowledge.migration.state.pending");
 }
 
@@ -292,7 +313,9 @@ function podTone(
   if (isCurrentPod(pod, mode)) return "neutral";
   if (pod.choice === "leave") return "warn";
   if (pod.state === "ready") return "ok";
-  if (pod.state === "failed" && pod.errorCode !== "cancelled") return "danger";
+  if (pod.state === "failed" && pod.errorCode !== "cancelled") {
+    return ENDED_FROM_OUTSIDE.has(pod.errorCode ?? "") ? "warn" : "danger";
+  }
   return "neutral";
 }
 
@@ -372,7 +395,10 @@ function changeBannerText(status: EmbeddingMigrationStatusResponse, t: I18nTrans
       ? t("localKnowledge.migration.running", runValues(status))
       : t("localKnowledge.migration.runningUnconfigured", runValues(status));
   }
-  const failed = failedPodCount(status);
+  const failed = errorCount(status);
+  if (failed === 0 && failedPodCount(status) > 0) {
+    return t("localKnowledge.migration.interrupted", runValues(status));
+  }
   if (failed > 0) {
     const counts = {
       ...runValues(status),
@@ -399,7 +425,10 @@ function bannerText(
   if (mode === "change") return changeBannerText(status, t);
   if (mode === "unfinished") return t("localKnowledge.migration.unfinished", runValues(status));
   if (status.running) return t("localKnowledge.migration.runningRepair", runValues(status));
-  const failed = failedPodCount(status);
+  const failed = errorCount(status);
+  if (failed === 0 && failedPodCount(status) > 0) {
+    return t("localKnowledge.migration.interrupted", runValues(status));
+  }
   if (failed > 0) {
     return t("localKnowledge.migration.repairFailed", {
       ...runValues(status),
@@ -613,7 +642,7 @@ function bannerLevel(
   status: EmbeddingMigrationStatusResponse,
   mode: Mode,
 ): "danger" | "info" | "warn" {
-  if (mode !== "unfinished" && failedPodCount(status) > 0) return "danger";
+  if (mode !== "unfinished" && errorCount(status) > 0) return "danger";
   return status.running ? "info" : "warn";
 }
 
@@ -643,7 +672,7 @@ function MigrationBanner({
         icon={<LevelGlyph level={level} />}
       >
         <output className="visually-hidden">{progressSummary(status, t)}</output>
-        {hasPodResults(status) ? (
+        {mode !== "unfinished" && hasPodResults(status) ? (
           <>
             <h3 id={progressId} className="visually-hidden">
               {t("localKnowledge.migration.progress")}

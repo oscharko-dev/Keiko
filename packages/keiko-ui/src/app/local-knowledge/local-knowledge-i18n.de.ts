@@ -1008,6 +1008,9 @@ export const DE_LOCAL_KNOWLEDGE_MESSAGES: LocalKnowledgeMessageCatalog = {
     "Der Wechsel wurde angehalten, bevor er begonnen hat.",
   "localKnowledge.migration.refused.targetChanged":
     "Das Suchmodell hat sich seit deiner Auswahl geändert. Prüfe den Wechsel erneut.",
+  "localKnowledge.migration.interrupted":
+    "Das Einlesen mit {to} wurde nicht abgeschlossen. Versuche es erneut, dann geht es dort weiter.",
+  "localKnowledge.migration.state.unfinished": "Nicht abgeschlossen: {reason}",
   "localKnowledge.migration.progress": "Fortschritt",
   "localKnowledge.migration.summary.running": "Einlesen: {done} von {total} Pods fertig.",
   "localKnowledge.migration.summary.failed":
