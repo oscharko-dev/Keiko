@@ -938,7 +938,7 @@ export const EN_LOCAL_KNOWLEDGE_MESSAGES = {
     "{name} · {documentCount} documents · already on {to}",
   "localKnowledge.migration.choose.podCurrent.one": "{name} · 1 document · already on {to}",
   "localKnowledge.migration.noTarget":
-    "No search model is configured. Choose one in Settings › Models to process these pods.",
+    "No search model is configured. Choose one in Settings › Models to process pods.",
   "localKnowledge.migration.unknown.title": "Keiko could not check the search model",
   "localKnowledge.migration.unknown.body":
     "Check again to see whether one of them needs processing.",

@@ -1151,7 +1151,7 @@ function StartButton({
   readonly enabled: boolean;
   readonly starting: boolean;
   readonly deleteCount: number;
-  /** Whether a pod is processed, not only left as it is. */
+  /** False in a repair that processes no pod. */
   readonly processes: boolean;
   readonly hintId: string;
   readonly errorId: string | undefined;

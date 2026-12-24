@@ -955,7 +955,7 @@ export const DE_LOCAL_KNOWLEDGE_MESSAGES: LocalKnowledgeMessageCatalog = {
   "localKnowledge.migration.choose.podCurrent.one":
     "{name} · 1 Dokument · bereits mit {to} eingelesen",
   "localKnowledge.migration.noTarget":
-    "Es ist kein Suchmodell konfiguriert. Wähle eines unter Einstellungen › Modelle, um diese Pods einzulesen.",
+    "Es ist kein Suchmodell konfiguriert. Wähle eines unter Einstellungen › Modelle, um Pods einzulesen.",
   "localKnowledge.migration.unknown.title": "Keiko konnte das Suchmodell nicht prüfen",
   "localKnowledge.migration.unknown.body":
     "Prüfe erneut, ob einer davon neu eingelesen werden muss.",
