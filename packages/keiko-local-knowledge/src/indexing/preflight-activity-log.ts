@@ -206,7 +206,7 @@ export type PreflightActivity =
       readonly op:
         | "embedding.preflight.identity-adopted"
         | "embedding.preflight.identity-refreshed"
-        | "embedding.preflight.identity-retained";
+        | "embedding.preflight.identity-settled";
       readonly observedDimensions: number;
       readonly providerDigest: string;
     };
@@ -354,10 +354,10 @@ function emitPreflightFailure(
   return false;
 }
 
-const PREFLIGHT_IDENTITY_RETAINED_OPERATION = defineActivityLogOperation({
+const PREFLIGHT_IDENTITY_SETTLED_OPERATION = defineActivityLogOperation({
   contractKind: "activity-log-operation",
   schemaVersion: 1,
-  op: "embedding.preflight.identity-retained",
+  op: "embedding.preflight.identity-settled",
   category: "embedding",
   owner: "keiko-local-knowledge",
   emitter: "indexing/preflight-activity-log.emitPreflightActivity",
@@ -366,7 +366,7 @@ const PREFLIGHT_IDENTITY_RETAINED_OPERATION = defineActivityLogOperation({
   lifecycle: "state",
   analyzerProjection: "capability",
   failureClasses: ["embedding-identity-refresh"],
-  proofIds: ["embedding.preflight.identity-retained.dimensions"],
+  proofIds: ["embedding.preflight.identity-settled.dimensions"],
   releaseImpact: "patch",
 });
 
@@ -378,7 +378,7 @@ function emitIdentityState(
   if (
     event.op !== "embedding.preflight.identity-adopted" &&
     event.op !== "embedding.preflight.identity-refreshed" &&
-    event.op !== "embedding.preflight.identity-retained"
+    event.op !== "embedding.preflight.identity-settled"
   ) {
     return;
   }
@@ -411,7 +411,7 @@ function emitIdentityState(
   }
   emitKnowledgeLogEvent(
     sink,
-    activityLogEvent(PREFLIGHT_IDENTITY_RETAINED_OPERATION, eventEnvelope(context, "info"), fields),
+    activityLogEvent(PREFLIGHT_IDENTITY_SETTLED_OPERATION, eventEnvelope(context, "info"), fields),
   );
 }
 

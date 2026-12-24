@@ -31,7 +31,7 @@ import {
 } from "./connector-source-metadata.js";
 import { buildKnowledgePodSummary } from "./knowledge-pods.js";
 import { capsuleCanAnswer } from "./capsule-answerability.js";
-import { getCapsule } from "./capsule-lifecycle.js";
+import { getCapsule, updateCapsuleEmbeddingModelIdentity } from "./capsule-lifecycle.js";
 import { listCapsuleSources } from "./source-lifecycle.js";
 import { createDefaultParserRegistry } from "./parsers/index.js";
 import { runLocalKnowledgeRetrieval } from "./retrieval/_support.js";
@@ -856,6 +856,39 @@ describe("applyConnectorSyncRun — Jira incremental carry-forward (#2243)", () 
     });
     return items;
   }
+
+  it("moves the pod's pin when a sync removes the last vector of the earlier space", async () => {
+    createJiraShell();
+    const adapter = countingAdapter();
+    const items = await initialJiraSync(adapter);
+    const identity = getCapsule(store, CAPSULE_ID)?.embeddingModelIdentity;
+    if (identity === undefined) throw new Error("capsule missing");
+    updateCapsuleEmbeddingModelIdentity(store, CAPSULE_ID, {
+      ...identity,
+      embeddingSpaceFingerprint: "space-earlier",
+    });
+    store._internal.db.exec(
+      "UPDATE vectors SET embedding_space_fingerprint = 'space-later', created_at = 2",
+    );
+    store._internal.db.exec(
+      `UPDATE vectors SET embedding_space_fingerprint = 'space-earlier', created_at = 1
+       WHERE rowid = (SELECT v.rowid FROM vectors v JOIN documents d ON d.id = v.document_id
+         WHERE d.document_path LIKE '%10001.html')`,
+    );
+    const kept = items.slice(1);
+    await applyConnectorSyncRun(indexingDeps(adapter), {
+      runId: "run-removal",
+      // An incremental sync fetches nothing that did not change; the removal is the sink's own.
+      items: [],
+      carriedItemKeys: keysOf(kept),
+      enumeratedItemKeys: keysOf(kept),
+      deniedItemKeys: [],
+      failedItemKeys: [],
+    });
+    expect(getCapsule(store, CAPSULE_ID)?.embeddingModelIdentity.embeddingSpaceFingerprint).toBe(
+      "space-later",
+    );
+  });
 
   it("persists the approved JQL and advances the provider watermark only on applied runs", async () => {
     createJiraShell();

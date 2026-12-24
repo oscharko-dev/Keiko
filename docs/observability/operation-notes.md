@@ -1569,6 +1569,12 @@ time waited so far. Both lines share the refresh's run id as correlation id wher
 (connector syncs do), else an id of their own. A `queued` line without a `started` line means the
 earlier refresh has not ended.
 
+A pod's embedding-space fingerprint follows its oldest vectors. A refresh that finds a drifted one
+writes `embedding.preflight.identity-refreshed`; while vectors of the earlier space remain, the end
+of the same run takes the pod back and writes `embedding.preflight.identity-settled`, on every such
+run. A connector sync that removes the last earlier vector writes the same line when it moves the pod
+forward.
+
 ## Knowledge Pods, memory recall and signed runtime admission in a Coding run
 
 `coding-runtime.knowledge-pod` records one Knowledge Pod binding of a native run: `action` is `bind`

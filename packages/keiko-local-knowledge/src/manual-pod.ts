@@ -159,10 +159,10 @@ export function pagesToFingerprints(crawl: ManualCrawlResult): readonly ManualPa
 }
 
 // The per-page fingerprint baseline (Epic #1856) is what a later explicit refresh diffs against, so
-// it names only indexed pages. A failed or cancelled index keeps the prior baseline. A job reports
-// "failed" only when EVERY document failed (orchestrator.ts `resolveJobStatus`), so within a
-// "succeeded" run a page whose own document failed gets no entry either: a later refresh would
-// otherwise report its unindexed content as "unchanged". Only an opaque content hash is stored.
+// it names only indexed pages. A failed or cancelled index keeps the prior baseline. A run in which
+// only a minority of documents failed is still "succeeded" (orchestrator.ts `resolveJobStatus`), so
+// there a page whose own document failed gets no entry either: a later refresh would otherwise
+// report its unindexed content as "unchanged". Only an opaque content hash is stored.
 export function publishIndexedManualPages(
   deps: Pick<CreateHtmlManualPodDeps, "store" | "capsuleId" | "sourceId">,
   pages: readonly ManualPageFingerprint[],

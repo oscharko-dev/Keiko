@@ -35,6 +35,7 @@ import {
   updateCapsuleEmbeddingModelIdentity,
   updateCapsuleState,
 } from "../capsule-lifecycle.js";
+import { settleEmbeddingSpacePin } from "./embedding-space-pin.js";
 import {
   createDefaultParserRegistry,
   createParserRegistry,
@@ -1853,35 +1854,56 @@ describe("runIndexingJob — embedding capability preflight", () => {
       const after = spaces();
       expect(after.vectors).toStrictEqual([after.pod]);
       expect(after.pod === before.pod).toBe(refresh !== "full");
-      expect(log.some((line) => line.op === "embedding.preflight.identity-retained")).toBe(
+      expect(log.some((line) => line.op === "embedding.preflight.identity-settled")).toBe(
         refresh !== "full",
       );
     },
   );
 
-  it("keeps the pod's model revision while an earlier vector remains", async () => {
-    const revision = (modelRevision: string): IndexingOptions["embeddingAdapter"] =>
-      scriptedAdapter({
-        responder: (req) => ({
-          ok: true,
-          value: {
-            vector: deterministicVector(req.input, DEFAULT_EMBEDDING.vectorDimensions),
-            modelId: DEFAULT_EMBEDDING.modelId,
-            modelRevision,
-          },
-        }),
-      });
+  it("stays on the space of its oldest vectors when the gateway returns to it", async () => {
+    const pinned: EmbeddingModelIdentity = {
+      ...DEFAULT_EMBEDDING,
+      normalization: "l2",
+      instructionVersion: "keiko-embedding-input-v1",
+      embeddingSpaceFingerprint: "keiko-embedding-space-fingerprint-v1:aaaaaaaaaaaaaaaaaaaaaaaa",
+    };
     fixture.cleanup();
-    fixture = buildFixture(
-      { "alpha.txt": "Lorem ipsum dolor sit amet. ".repeat(8) },
-      provisionalDefaultEmbedding(),
-    );
-    const pin = (): EmbeddingModelIdentity | undefined =>
-      getCapsule(fixture.store, fixture.capsuleId)?.embeddingModelIdentity;
-    await drain(runIndexingJob(buildOptions(fixture, { embeddingAdapter: revision("first") })));
-    const before = pin();
-    await drain(runIndexingJob(buildOptions(fixture, { embeddingAdapter: revision("second") })));
-    expect(pin()).toStrictEqual(before);
+    fixture = buildFixture({ "alpha.txt": "Lorem ipsum dolor sit amet. ".repeat(8) }, pinned);
+    let clock = 1_000;
+    const index = async (salt: string, ...names: string[]): Promise<unknown> => {
+      await drain(
+        runIndexingJob(
+          buildOptions(fixture, {
+            now: () => (clock += 1),
+            workspaceFs: memoryFs(
+              ROOT,
+              names.map((name) => ({ relativePath: name, content: `${name} text. `.repeat(16) })),
+            ),
+            embeddingAdapter: scriptedAdapter({
+              responder: (req) => ({
+                ok: true,
+                value: {
+                  vector: deterministicVector(salt + req.input, pinned.vectorDimensions),
+                  modelId: pinned.modelId,
+                },
+              }),
+            }),
+          }),
+        ),
+      );
+      return getCapsule(fixture.store, fixture.capsuleId)?.embeddingModelIdentity
+        .embeddingSpaceFingerprint;
+    };
+    const first = await index("", "alpha.txt");
+    expect(await index("moved", "alpha.txt", "beta.txt")).toBe(first);
+    expect(await index("", "alpha.txt", "beta.txt")).toBe(first);
+    // The last vector of the first space leaves: the pod follows the vectors it still has.
+    expect(await index("moved", "beta.txt")).not.toBe(first);
+    // A vector without a fingerprint names no space, so it moves nothing.
+    fixture.store._internal.db.exec("UPDATE vectors SET embedding_space_fingerprint = NULL");
+    expect(
+      settleEmbeddingSpacePin(fixture.store, fixture.capsuleId, { jobId: "settle" }),
+    ).toBeUndefined();
   });
 
   it("reuses a recent preflight until the injected clock expires its cache entry", async () => {

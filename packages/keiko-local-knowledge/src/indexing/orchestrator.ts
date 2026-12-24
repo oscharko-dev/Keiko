@@ -70,7 +70,6 @@ import {
 } from "../chunking/index.js";
 import {
   getCapsule,
-  holdEmbeddingSpacePin,
   updateCapsuleEmbeddingModelIdentity,
   updateCapsuleState,
 } from "../capsule-lifecycle.js";
@@ -99,6 +98,7 @@ import type {
 } from "../discovery/types.js";
 import { listCapsuleSources } from "../source-lifecycle.js";
 import { LEXICAL_ANALYZER_KEY } from "../retrieval/lexical-normalization.js";
+import { settleEmbeddingSpacePin } from "./embedding-space-pin.js";
 import {
   BoundedIndexingCancelledError,
   BoundedIndexingPolicyError,
@@ -4346,20 +4346,17 @@ function logJobFinished(state: RunState, result: IndexingResult): void {
   });
 }
 
-// The durable end of a run: the job row, the pod's state and the closing line of the log.
-function holdPinForEarlierVectors(state: RunState): void {
-  const held = holdEmbeddingSpacePin(state.options.store, state.capsule.id);
-  if (held === undefined) return;
-  state.capsule = held;
-  emitPreflightActivity(state.options.logSink, state.logContext, {
-    op: "embedding.preflight.identity-retained",
-    observedDimensions: held.embeddingModelIdentity.vectorDimensions,
-    providerDigest: logDigest(held.embeddingModelIdentity.provider),
+function settlePin(state: RunState): void {
+  const settled = settleEmbeddingSpacePin(state.options.store, state.capsule.id, {
+    jobId: state.logContext.jobId,
+    logSink: state.options.logSink,
   });
+  if (settled !== undefined) state.capsule = settled;
 }
 
+// The durable end of a run: the job row, the pod's state and the closing line of the log.
 function finalize(state: RunState, status: IndexingResult["status"]): IndexingResult {
-  holdPinForEarlierVectors(state);
+  settlePin(state);
   const finishedAt = state.now();
   finalizeJobRow(state.options.store._internal.db, {
     id: state.jobId,

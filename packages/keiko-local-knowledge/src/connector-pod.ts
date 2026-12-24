@@ -67,6 +67,7 @@ import { deleteDocumentRow } from "./discovery/persist.js";
 import { diffFingerprintSets } from "./fingerprint-diff.js";
 import { KnowledgeStoreError } from "./errors.js";
 import { drainIndexingRun, type DrainedIndexing } from "./indexing/drain-indexing.js";
+import { settleEmbeddingSpacePin } from "./indexing/embedding-space-pin.js";
 import { inPodRefreshTurn } from "./indexing/pod-refresh-turn.js";
 import type { SearchModelReader } from "./indexing/active-runs.js";
 import {
@@ -365,7 +366,7 @@ function fetchFailurePriorKeys(
 }
 
 // A document that failed to (re-)index keeps NO baseline entry: otherwise a later sync would see
-// its unindexed content as "unchanged" and never retry it (mirrors `pagesToCommitToBaseline` in
+// its unindexed content as "unchanged" and never retry it (mirrors `publishIndexedManualPages` in
 // manual-pod-refresh.ts). Indexing events report the same scope-relative path the items carry.
 function baselineFingerprints(
   fingerprints: readonly ConnectorItemFingerprint[],
@@ -520,6 +521,7 @@ function persistAppliedBaseline(
   if (carriedMode) {
     pruneRemovedItems(deps, changes.prior, fetchFailurePriorKeys(changes.prior, changes.input));
   }
+  settleEmbeddingSpacePin(deps.store, deps.capsuleId, { jobId: runId, logSink: deps.logSink });
   const persistedSet = baselineFingerprints(changes.fingerprints, artifacts.failedRelativePaths);
   replaceConnectorItemFingerprints(deps.store, deps.capsuleId, deps.sourceId, persistedSet, runId);
   return persistedSet;

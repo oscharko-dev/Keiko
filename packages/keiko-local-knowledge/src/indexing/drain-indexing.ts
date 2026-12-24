@@ -1,6 +1,6 @@
 // Reads one indexing run to its end for a pod refresh: the terminal result and the documents that
-// failed on the way. The status alone cannot say the latter: a job reports "failed" only when every
-// document failed (orchestrator.ts `resolveJobStatus`).
+// failed on the way. The status alone cannot say the latter: a run in which only a minority of the
+// documents failed is still "succeeded" (orchestrator.ts `resolveJobStatus`).
 
 import type { IndexingEvent, IndexingResult } from "./types.js";
 
