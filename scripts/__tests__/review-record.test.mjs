@@ -980,6 +980,17 @@ describe("the runs a later look is made of", () => {
     );
   });
 
+  it("leaves the earlier run whole when the next one cannot be written", () => {
+    reviewed();
+    expect(problems()).toEqual([]);
+    const before = readFileSync(file(), "utf8");
+    // The name the next run is written to first is taken, so that writing it fails.
+    mkdirSync(`${file()}.${String(process.pid)}.tmp`);
+    expect(problems()).toEqual([]);
+    expect(readFileSync(file(), "utf8")).toBe(before);
+    expect(console.log).toHaveBeenCalledWith(expect.stringMatching(/was not written/u));
+  });
+
   it("names the versions the rounds were planned with, none for a round without", () => {
     reviewed();
     problems();
