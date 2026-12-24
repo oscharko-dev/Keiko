@@ -211,6 +211,8 @@ function Write-Final($Parts) {
         $steps += [int]$numbers[0]; $odd += [int]$numbers[1]
     }
     $verdict = if ($missing) { "DAY NOT FULLY MEASURED ($missing parts without a result)" } else { 'DAY DONE' }
+    $written = Join-Path $results '*.json'
+    if (Select-String -Path $written -SimpleMatch 'LAB BROKEN' -Quiet -ErrorAction SilentlyContinue) { $verdict = 'NO VERDICT, LAB BROKEN' }
     Say "${verdict}: $steps steps, $odd not as planned"
     Compress-Archive -Path (Join-Path $results '*') -DestinationPath $packed -Force
     $line = "${verdict}: $steps steps, $odd not as planned; $packed SHA-256 $((Get-FileHash -LiteralPath $packed -Algorithm SHA256).Hash.ToLowerInvariant())"

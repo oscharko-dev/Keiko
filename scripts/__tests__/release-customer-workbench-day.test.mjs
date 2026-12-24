@@ -1,5 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
-import { dayPlan, notAsPlanned, taskPlan } from "../testing/release-lab/customer-workbench-day.mjs";
+import {
+  dayPlan,
+  notAsPlanned,
+  step,
+  taskPlan,
+} from "../testing/release-lab/customer-workbench-day.mjs";
 
 function calls(plan, offered) {
   const names = [];
@@ -75,6 +80,28 @@ describe("the verdict of a working day", () => {
       { step: "uncommitted", sent: true, state: "succeeded", changed: "2/2", committed: false },
     ];
     expect(notAsPlanned(records).map(({ step }) => step)).toEqual(["lost", "uncommitted"]);
+  });
+
+  it("wants a task with red tests to fail without a commit", () => {
+    const records = [
+      { step: "held", sent: true, state: "failed", committed: false, mustFail: true },
+      { step: "green-anyway", sent: true, state: "succeeded", mustFail: true },
+      { step: "committed-red", sent: true, state: "failed", committed: true, mustFail: true },
+    ];
+    expect(notAsPlanned(records).map((record) => record.step)).toEqual([
+      "green-anyway",
+      "committed-red",
+    ]);
+  });
+
+  it("ends the run once the scripted model read an earlier call's result", async () => {
+    const records = [];
+    const day = { records, context: { twin: { staleAnswer: () => "call-twin-1" } } };
+    const work = vi.fn();
+    await expect(step(day, "next-task", work)).rejects.toThrow("LAB BROKEN, no verdict");
+    await expect(step(day, "and-another", work)).rejects.toThrow("LAB BROKEN, no verdict");
+    expect(work).not.toHaveBeenCalled();
+    expect(records.map((record) => record.step)).toEqual(["lab-broken"]);
   });
 
   it("plants a lost edit in task b and nowhere else", () => {

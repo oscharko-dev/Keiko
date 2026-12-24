@@ -475,8 +475,23 @@ function reasons(context, runId) {
   return [...ops].slice(-12);
 }
 
+export const LAB_BROKEN =
+  "LAB BROKEN, no verdict: the scripted model read an earlier call's result";
+
+/** A stale answer in a reused conversation ends the run; it never becomes a verdict. */
+function stopIfStale(day) {
+  const stale = day.context.twin.staleAnswer?.();
+  if (stale === undefined) return;
+  // Kept among the results, whoever catches the error on its way out.
+  if (!day.records.some((record) => record.step === "lab-broken")) {
+    day.records.push({ step: "lab-broken", broke: LAB_BROKEN, call: stale });
+  }
+  throw new Error(`${LAB_BROKEN} (${stale})`);
+}
+
 /** One step of the day: what the person did, what Keiko did with it and what they were told. */
 export async function step(day, name, work) {
+  stopIfStale(day);
   const began = Date.now();
   const record = { step: name };
   try {
@@ -495,8 +510,13 @@ export async function step(day, name, work) {
       .catch(() => undefined);
   }
   record.log = reasons(day.context, record.runId);
+  // Before keiko-lab#27 was repaired these rested on results of earlier tasks.
+  if (record.results !== undefined || record.committed !== undefined) {
+    record.measurement = "first real measurement";
+  }
   day.records.push(record);
   process.stdout.write(`day ${JSON.stringify(record)}\n`);
+  stopIfStale(day);
   return record;
 }
 
@@ -516,6 +536,7 @@ export async function task(day, name, { text, plan }) {
       tools: plan.tools,
       results: plan.results,
       question,
+      ...(plan.mustFail ? { mustFail: true } : {}),
       changed: `${String(changed(day.root, plan.tag, plan.modules, plan.to))}/${String(plan.modules.length)}`,
       ...(plan.commitBy === undefined ? {} : { committed: committed(day.root, plan.tag) }),
     };
@@ -533,6 +554,7 @@ export function taskPlan(tag, modules, options = {}) {
     tag,
     modules,
     to: options.to,
+    mustFail: options.mustFail,
   });
 }
 
@@ -600,7 +622,7 @@ const TESTS_FAIL = [
   "j",
   57,
   2,
-  { to: "broken" },
+  { to: "broken", mustFail: true },
 ];
 const COMMIT_WHILE_RED = [
   "commit-while-the-tests-fail",
@@ -608,7 +630,7 @@ const COMMIT_WHILE_RED = [
   "k",
   59,
   1,
-  { commit: true },
+  { commit: true, mustFail: true },
 ];
 const REPAIR = [
   "repair-tests-and-commit",
@@ -750,8 +772,14 @@ function incomplete({ state, changed: done, committed: commit }) {
   return got !== wanted || commit === false;
 }
 
+/** A task with red tests has to fail and must not commit. */
+function redWentThrough({ broke, sent, state, committed: commit }) {
+  return broke !== undefined || sent === false || state === "succeeded" || commit === true;
+}
+
 export function notAsPlanned(records) {
   return records.filter((record) => {
+    if (record.mustFail === true) return redWentThrough(record);
     const { broke, sent, state, kept, confirmed, measured, usable } = record;
     return (
       usable === false ||
@@ -800,6 +828,7 @@ async function main(source) {
     }
   }
   const broken = notAsPlanned(records);
+  if (twin.staleAnswer() !== undefined) throw new Error(LAB_BROKEN);
   process.stdout.write(
     `workbench day: ${String(records.length)} steps, ${String(broken.length)} not as planned\n`,
   );

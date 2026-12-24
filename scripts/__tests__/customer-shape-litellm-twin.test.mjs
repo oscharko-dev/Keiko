@@ -217,6 +217,45 @@ describe("customer-shape LiteLLM twin", () => {
     }
   });
 
+  it("stops and says so when a call finds a second result under its name", async () => {
+    const twin = await startCustomerShapeLiteLlmTwin();
+    try {
+      const messages = [{ role: "user", content: "x" }];
+      const ask = async () => {
+        const response = await globalThis.fetch(`${twin.baseUrl}/chat/completions`, {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "x-litellm-key": apiKeyHeaderValue("x-litellm-key", CUSTOMER_SHAPE_API_KEY),
+          },
+          body: JSON.stringify({
+            model: "gemma-4-31b-it",
+            stream: true,
+            messages,
+            tools: [{ type: "function", function: { name: "edit" } }],
+          }),
+        });
+        return response.text();
+      };
+      const asked = [];
+      twin.planToolSequence({
+        next: (result) => {
+          asked.push(result);
+          return { name: "edit", arguments: "{}" };
+        },
+      });
+      const id = /"id":"(call-twin[^"]*)"/u.exec(await ask())?.[1];
+      const answer = { role: "tool", tool_call_id: id, content: '{"status":"completed"}' };
+      messages.push(answer, answer);
+      expect(twin.staleAnswer()).toBeUndefined();
+      expect(await ask()).not.toContain("call-twin");
+      expect(twin.staleAnswer()).toBe(id);
+      expect(asked).toHaveLength(1);
+    } finally {
+      await twin.close();
+    }
+  });
+
   it("streams a vLLM-style governed read call before its follow-up answer", async () => {
     const twin = await startCustomerShapeLiteLlmTwin();
     try {

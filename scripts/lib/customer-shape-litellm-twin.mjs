@@ -234,6 +234,7 @@ function plannedSequenceCall(body, behavior) {
   if (sequence.current !== undefined) {
     const content = toolResultContent(body, sequence.current.id);
     if (repeatsStep(sequence, content)) return deliverStep(sequence);
+    if (answeredByAnother(body, sequence.current)) return stopOnStaleAnswer(sequence, behavior);
     const result = content === undefined ? undefined : decodedToolResult(content);
     advanceSequence(sequence, result, { offered, instructions, content }, takenCallIds(body));
   } else advanceSequence(sequence, undefined, { offered, instructions }, takenCallIds(body));
@@ -283,6 +284,23 @@ function takenCallIds({ messages }) {
       ...(entry?.tool_calls ?? []).map((call) => call.id),
     ]),
   );
+}
+
+/**
+ * One call has one result. A second one under its name means that the plan would read what an
+ * earlier call was told, so nothing measured from here on is a verdict. A step that is answered
+ * `times` over is meant to collect several.
+ */
+function answeredByAnother({ messages }, { id, times }) {
+  if (times !== undefined || !Array.isArray(messages)) return false;
+  return messages.filter((entry) => entry?.role === "tool" && entry.tool_call_id === id).length > 1;
+}
+
+function stopOnStaleAnswer(sequence, behavior) {
+  behavior.staleAnswer = sequence.current.id;
+  sequence.ended = true;
+  sequence.current = undefined;
+  return undefined;
 }
 
 function toolResultContent(body, callId) {
@@ -798,6 +816,8 @@ function twinControls(server, requests, behavior, port) {
       behavior.expectedDiscoveryPath = expectedPath;
       behavior.workspaceDiscoveryPending = true;
     },
+    /** The name of a call that found an earlier result, or undefined. It never clears. */
+    staleAnswer: () => behavior.staleAnswer,
     planToolSequence: (plan) => {
       behavior.toolSequence = { plan, step: 0, current: undefined, ended: false };
     },
