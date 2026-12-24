@@ -31,6 +31,7 @@ import {
   createDefaultEmbeddingCapability,
   findConfiguredCapability,
   GatewayError,
+  TimeoutError,
   MODEL_REASONING_EFFORTS,
   isLikelyEmbeddingModelId,
   isVoiceCapability,
@@ -580,7 +581,7 @@ function candidateBaseUrls(baseUrl: string): readonly string[] {
   const candidates = [primary];
   try {
     const url = new URL(primary);
-    if (url.hostname.endsWith(".services.ai.azure.com")) {
+    if (isAzureModelHost(url.hostname)) {
       const openAiV1 = `${url.origin}/openai/v1`;
       if (url.pathname === "" || url.pathname === "/") {
         candidates.push(`${url.origin}/openai/v1`);
@@ -598,6 +599,16 @@ function candidateBaseUrls(baseUrl: string): readonly string[] {
     }
   }
   return Array.from(new Set(candidates));
+}
+
+// Both Azure model hosts serve the OpenAI-compatible routes under /openai/v1, never under /v1. The
+// portal hands out the bare resource address, so that is where setup has to look.
+function isAzureModelHost(hostname: string): boolean {
+  return hostname.endsWith(".services.ai.azure.com") || hostname.endsWith(".openai.azure.com");
+}
+
+function isAzureModelBaseUrl(baseUrl: string): boolean {
+  return URL.canParse(baseUrl) && isAzureModelHost(new URL(baseUrl).hostname);
 }
 
 function isAzureFoundryBaseUrl(baseUrl: string): boolean {
@@ -3262,6 +3273,10 @@ function probeFailureSeverity(evidence: ProbeFailureEvidence): number {
     : codeSeverity;
 }
 
+function isModelRejection({ code, httpStatus }: ProbeFailureEvidence): boolean {
+  return code === ERROR_CODES.UNKNOWN_MODEL || httpStatus === 400 || httpStatus === 404;
+}
+
 function mostSevereProbeFailure(
   failures: readonly ProbeFailureEvidence[],
 ): ProbeFailureEvidence | undefined {
@@ -3331,6 +3346,11 @@ async function passingCandidates(
 function allProbesFailedError(failures: readonly ProbeFailureEvidence[]): Error {
   const error = new Error("no discovered model accepted the chat-completions smoke test");
   const worst = mostSevereProbeFailure(failures);
+  // Every model was answered with "not this one": on Azure that means none of the listed base
+  // models is deployed under its own name.
+  Object.assign(error, {
+    modelsRejected: failures.length > 0 && failures.every(isModelRejection),
+  });
   // Every probe ended without a verdict (an overloaded or unreachable gateway): the aggregate says
   // so, so a walk over the catalog does not take a lone 503 for a rejection (#4351).
   if (worst === undefined)
@@ -3405,7 +3425,7 @@ function isUnverifiedSmokeFailure(evidence: ProbeFailureEvidence): boolean {
 function isModelLevelNoVerdict(evidence: ProbeFailureEvidence): boolean {
   const { code, httpStatus } = evidence;
   if (code === ERROR_CODES.RATE_LIMIT || code === ERROR_CODES.CANCELLED) return true;
-  if (code === ERROR_CODES.TIMEOUT) return true;
+  if (code === ERROR_CODES.TIMEOUT || code === ERROR_CODES.CALLER_DEADLINE) return true;
   if (code !== undefined && SETUP_NETWORK_ERROR_CODES.has(code)) return false;
   return httpStatus !== undefined && transientGatewayStatus(httpStatus);
 }
@@ -6743,10 +6763,7 @@ function discoveryHttpStatus(cause: unknown): number | undefined {
 }
 
 function discoveryTimedOut(cause: unknown): boolean {
-  return (
-    (cause instanceof Error && cause.name === "TimeoutError") ||
-    (cause instanceof GatewayError && cause.code === ERROR_CODES.TIMEOUT)
-  );
+  return (cause instanceof Error && cause.name === "TimeoutError") || cause instanceof TimeoutError;
 }
 
 function discoveryAnswerIsUnusable(cause: unknown): boolean {
@@ -7405,7 +7422,7 @@ async function walkChatCandidates(
   gatewayOrder: readonly string[],
 ): Promise<ChatAdmission> {
   const dropped: string[] = [...wildcardIds];
-  let lastError: unknown;
+  const refusals: unknown[] = [];
   for (const [index, id] of order.entries()) {
     input.signal?.throwIfAborted();
     try {
@@ -7427,13 +7444,21 @@ async function walkChatCandidates(
       // is loaded on that gateway.
       if (setupFailureWithoutVerdict(error))
         return withoutVerdictAdmission(id, order.slice(index + 1), dropped, gatewayOrder);
-      lastError = error;
+      refusals.push(error);
       // The gateway rejected every model of this step, including the ones the request asserted a
       // capability for: they are reported as dropped, and the walk never tests them again.
       dropped.push(id, ...(index === 0 ? asserted : []));
     }
   }
-  throw lastError;
+  throw walkFailure(refusals);
+}
+
+// The last step's error speaks for the walk, but every step must have been a rejection for the
+// walk to count as "no model answered" (see `foundNoModel`).
+function walkFailure(refusals: readonly unknown[]): unknown {
+  const last = refusals.at(-1);
+  if (isRecord(last)) Object.assign(last, { modelsRejected: refusals.every(foundNoModel) });
+  return last;
 }
 
 function setupFailureEvidence(error: unknown): ProbeFailureEvidence {
@@ -8439,6 +8464,8 @@ function setupFailureResult(
 
 const SETUP_CANDIDATE_NETWORK_FAILURE =
   "The local setup service could not reach the provider endpoint. Check internet access, VPN/proxy/firewall, and the base URL.";
+const SETUP_CANDIDATE_CERTIFICATE_FAILURE =
+  "This computer does not trust the gateway's certificate. Add your company's CA certificate (egress.caBundlePath in keiko.config.json, or NODE_EXTRA_CA_CERTS), restart Keiko and try again.";
 const SETUP_CANDIDATE_AUTH_FAILURE =
   "The provider rejected the credential. Check the API key, endpoint URL, and project/model access.";
 const SETUP_CANDIDATE_RATE_LIMIT_FAILURE =
@@ -8460,6 +8487,7 @@ const SETUP_NETWORK_ERROR_CODES: ReadonlySet<string> = new Set([
   "UND_ERR_SOCKET",
   ERROR_CODES.TRANSPORT,
   ERROR_CODES.TIMEOUT,
+  ERROR_CODES.CALLER_DEADLINE,
   ERROR_CODES.PROXY_UNREACHABLE,
   ERROR_CODES.PROXY_AUTH_REQUIRED,
   ERROR_CODES.PROXY_EGRESS_FAILED,
@@ -8478,6 +8506,7 @@ const TEMPORARY_SETUP_ERROR_CODES: ReadonlySet<string> = new Set([
   "UND_ERR_HEADERS_TIMEOUT",
   "UND_ERR_SOCKET",
   ERROR_CODES.TIMEOUT,
+  ERROR_CODES.CALLER_DEADLINE,
   // A whole round that was cancelled is deferred exactly like one that timed out (PR #3602 review).
   ERROR_CODES.CANCELLED,
 ]);
@@ -8599,12 +8628,13 @@ async function verifySubmittedFigmaCredential(
   }
 }
 
-function deploymentNamesRequiredResult(): RouteResult {
+function deploymentNamesRequiredResult(correlationId?: string): RouteResult {
   return {
     status: 400,
     body: errorBody(
       "GATEWAY_DEPLOYMENTS_REQUIRED",
-      "Azure AI Foundry endpoints require deployment names from the Deployments tab.",
+      "Azure endpoints require deployment names from the Deployments tab.",
+      correlationId,
     ),
   };
 }
@@ -9127,31 +9157,32 @@ function validateWorkflowEligibleModelIds(
   };
 }
 
+const SETUP_CODE_FAILURES: ReadonlyMap<string, string> = new Map<string, string>([
+  // The transport layer names it TLS_CA_FAILURE, the gateway adapter GATEWAY_TLS_CA_FAILURE.
+  [ERROR_CODES.TLS_CA_FAILURE, SETUP_CANDIDATE_CERTIFICATE_FAILURE],
+  ["TLS_CA_FAILURE", SETUP_CANDIDATE_CERTIFICATE_FAILURE],
+  [ERROR_CODES.AUTHENTICATION, SETUP_CANDIDATE_AUTH_FAILURE],
+  [ERROR_CODES.RATE_LIMIT, SETUP_CANDIDATE_RATE_LIMIT_FAILURE],
+  [ERROR_CODES.UNKNOWN_MODEL, SETUP_CANDIDATE_MODEL_FAILURE],
+]);
+
+const SETUP_STATUS_FAILURES: ReadonlyMap<number, string> = new Map([
+  [401, SETUP_CANDIDATE_AUTH_FAILURE],
+  [403, SETUP_CANDIDATE_AUTH_FAILURE],
+  [429, SETUP_CANDIDATE_RATE_LIMIT_FAILURE],
+  [404, SETUP_CANDIDATE_MODEL_FAILURE],
+]);
+
 function setupCandidateError(error: unknown): string {
   const code = setupErrorCode(error);
-  if (code === ERROR_CODES.AUTHENTICATION) {
-    return SETUP_CANDIDATE_AUTH_FAILURE;
-  }
-  if (code === ERROR_CODES.RATE_LIMIT) {
-    return SETUP_CANDIDATE_RATE_LIMIT_FAILURE;
-  }
-  if (code === ERROR_CODES.UNKNOWN_MODEL) {
-    return SETUP_CANDIDATE_MODEL_FAILURE;
-  }
+  const named = code === undefined ? undefined : SETUP_CODE_FAILURES.get(code);
+  if (named !== undefined) return named;
   if (code !== undefined && SETUP_NETWORK_ERROR_CODES.has(code)) {
     return SETUP_CANDIDATE_NETWORK_FAILURE;
   }
   const status = setupHttpStatus(error);
-  if (status === 401 || status === 403) {
-    return SETUP_CANDIDATE_AUTH_FAILURE;
-  }
-  if (status === 429) {
-    return SETUP_CANDIDATE_RATE_LIMIT_FAILURE;
-  }
-  if (status === 404) {
-    return SETUP_CANDIDATE_MODEL_FAILURE;
-  }
-  return bodyFreeVerificationFailure();
+  const byStatus = status === undefined ? undefined : SETUP_STATUS_FAILURES.get(status);
+  return byStatus ?? bodyFreeVerificationFailure();
 }
 
 function withWorkflowEligibilityPatch(request: SetupRequest, config: GatewayConfig): GatewayConfig {
@@ -9318,7 +9349,7 @@ async function verifyAndSaveGatewaySetup(
   }
   const baseUrlCandidates = candidateBaseUrls(request.baseUrl);
   if (shouldRequireDeploymentNames(request, baseUrlCandidates, deps.env)) {
-    return deploymentNamesRequiredResult();
+    return deploymentNamesRequiredResult(request.correlationId);
   }
   const attempted = await attemptSetupCandidates(
     baseUrlCandidates,
@@ -9423,7 +9454,33 @@ function temporaryAdmissionOrFailure(
       failures.push({ baseUrl: temporary?.baseUrl ?? request.baseUrl, error });
     }
   }
-  return setupFailureResult(candidateFailureMessages(failures), request.correlationId);
+  return exhaustedCandidatesResult(request, failures);
+}
+
+// An Azure resource lists its base models, never what is deployed. When every
+// candidate ended at "no model answered", the deployment names are what is missing. Any other end,
+// such as a rejected key, a certificate, an outage or a cancellation, is named instead.
+function needsAzureDeploymentNames(
+  request: SetupSubmission,
+  failures: readonly SetupCandidateFailure[],
+): boolean {
+  if (request.deploymentNames.length !== 0 || !isAzureModelBaseUrl(request.baseUrl)) return false;
+  return failures.length > 0 && failures.every(({ error }) => foundNoModel(error));
+}
+
+function foundNoModel(error: unknown): boolean {
+  // A probe round speaks through all its models, not only through the most severe one.
+  if (isRecord(error) && typeof error.modelsRejected === "boolean") return error.modelsRejected;
+  return candidateErrorMessage(error) === SETUP_CANDIDATE_MODEL_FAILURE;
+}
+
+function exhaustedCandidatesResult(
+  request: SetupSubmission,
+  failures: readonly SetupCandidateFailure[],
+): RouteResult {
+  return needsAzureDeploymentNames(request, failures)
+    ? deploymentNamesRequiredResult(request.correlationId)
+    : setupFailureResult(candidateFailureMessages(failures), request.correlationId);
 }
 
 function candidateErrorMessage(error: unknown): string {

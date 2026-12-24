@@ -32,14 +32,20 @@ export interface ProjectConfigItem {
   readonly text: string;
 }
 
+export interface ProjectConfigRefusal {
+  readonly kind: ProjectConfigItemKind;
+  /** The entry's name; absent when the whole section is not an object. */
+  readonly name?: string | undefined;
+  readonly reason: RepositoryItemRefusalReason;
+}
+
 export type ProjectConfigItems =
   | {
       readonly ok: true;
       readonly items: readonly ProjectConfigItem[];
-      readonly refused: readonly {
-        readonly kind: ProjectConfigItemKind;
-        readonly reason: RepositoryItemRefusalReason;
-      }[];
+      readonly refused: readonly ProjectConfigRefusal[];
+      /** Agent names an entry switches off. */
+      readonly disabledAgents: readonly string[];
       readonly strippedAuthorityKeyCount: number;
       readonly strippedOtherKeyCount: number;
     }
@@ -95,7 +101,8 @@ export function projectConfigItems(
   const document = parsedProjectConfigObject(text, format);
   if (document === undefined) return { ok: false, reason: "config-malformed" };
   const items: ProjectConfigItem[] = [];
-  const refused: { kind: ProjectConfigItemKind; reason: RepositoryItemRefusalReason }[] = [];
+  const refused: ProjectConfigRefusal[] = [];
+  const disabledAgents: string[] = [];
   let authority = 0;
   let other = 0;
   for (const [key, value] of Object.entries(document)) {
@@ -109,6 +116,7 @@ export function projectConfigItems(
     const section = sectionEntries(shape, value);
     items.push(...section.items);
     refused.push(...section.refused);
+    disabledAgents.push(...section.disabled);
     authority += section.strippedAuthority;
     other += section.strippedOther;
   }
@@ -116,6 +124,7 @@ export function projectConfigItems(
     ok: true,
     items,
     refused,
+    disabledAgents,
     strippedAuthorityKeyCount: authority,
     strippedOtherKeyCount: other,
   };
@@ -158,14 +167,21 @@ function plainObject(value: unknown): Readonly<Record<string, unknown>> | undefi
 
 interface Section {
   readonly items: ProjectConfigItem[];
-  readonly refused: { kind: ProjectConfigItemKind; reason: RepositoryItemRefusalReason }[];
+  readonly refused: ProjectConfigRefusal[];
+  readonly disabled: string[];
   strippedAuthority: number;
   strippedOther: number;
 }
 
 function sectionEntries(shape: SectionShape, value: unknown): Section {
   const { kind } = shape;
-  const section: Section = { items: [], refused: [], strippedAuthority: 0, strippedOther: 0 };
+  const section: Section = {
+    items: [],
+    refused: [],
+    disabled: [],
+    strippedAuthority: 0,
+    strippedOther: 0,
+  };
   const entries = plainObject(value);
   if (entries === undefined) {
     section.refused.push({ kind, reason: "value-invalid" });
@@ -173,10 +189,34 @@ function sectionEntries(shape: SectionShape, value: unknown): Section {
   }
   for (const [name, entry] of Object.entries(entries)) {
     const fields = plainObject(entry);
-    if (fields === undefined) section.refused.push({ kind, reason: "value-invalid" });
+    if (fields === undefined) section.refused.push({ kind, name, reason: "value-invalid" });
     else entryItem(shape, name, fields, section);
   }
   return section;
+}
+
+// An agent needs no prompt of its own; a command without a template does nothing.
+function entryBody(
+  { kind, body }: SectionShape,
+  fields: Readonly<Record<string, unknown>>,
+): unknown {
+  return fields[body] ?? (kind === "agent" ? "" : undefined);
+}
+
+// An agent entry that no copy may stand for: a restricted one is refused, a switched-off one is none.
+function withheldAgent(
+  name: string,
+  fields: Readonly<Record<string, unknown>>,
+  section: Section,
+): boolean {
+  if (Object.keys(fields).some((key) => RESTRICTION_KEYS.has(key))) {
+    section.refused.push({ kind: "agent", name, reason: "restriction-unrepresentable" });
+    return true;
+  }
+  if (fields.disable !== true && fields.disabled !== true) return false;
+  section.strippedOther += 1;
+  section.disabled.push(name);
+  return true;
 }
 
 // Scalars become JSON-quoted frontmatter the sanitizer reads as YAML double-quoted strings; the
@@ -188,13 +228,10 @@ function entryItem(
   section: Section,
 ): void {
   const { kind } = shape;
-  if (kind === "agent" && Object.keys(fields).some((key) => RESTRICTION_KEYS.has(key))) {
-    section.refused.push({ kind, reason: "restriction-unrepresentable" });
-    return;
-  }
-  const body = fields[shape.body];
+  if (kind === "agent" && withheldAgent(name, fields, section)) return;
+  const body = entryBody(shape, fields);
   if (typeof body !== "string") {
-    section.refused.push({ kind, reason: "body-empty" });
+    section.refused.push({ kind, name, reason: "body-empty" });
     return;
   }
   const frontmatter: string[] = [];

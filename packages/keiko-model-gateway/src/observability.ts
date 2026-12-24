@@ -366,7 +366,7 @@ const ACTIVITY_LOG_ERROR_KIND_RULES: readonly Readonly<{
   pattern: RegExp;
   result: ActivityLogErrorKind;
 }>[] = [
-  { pattern: /timeout|^etimedout$/u, result: "timeout" },
+  { pattern: /timeout|^etimedout$|^gateway_caller_deadline$/u, result: "timeout" },
   { pattern: /cancel|abort/u, result: "cancelled" },
   { pattern: /rate|^429$/u, result: "rate-limited" },
   { pattern: /^gateway_malformed_tool_call$|valid|schema/u, result: "validation-failed" },

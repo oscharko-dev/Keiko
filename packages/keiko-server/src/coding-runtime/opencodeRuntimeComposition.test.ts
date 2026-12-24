@@ -1,4 +1,5 @@
 import { projectRuntimeWorkspace } from "./runtimeAuthorityProjection.js";
+import { beginTurnAtWork, dropTurnAtWork } from "./nativeWriteGate.js";
 import { privateWorkspaceId } from "./runtimeIdentifiers.js";
 import { DatabaseSync } from "node:sqlite";
 import { createBufferedServerLogSink } from "../../../../tests/support/buffered-server-log.js";
@@ -520,6 +521,9 @@ interface OpenCodeRuntimeCompositionModule {
       }) => void;
       readonly clear: () => void;
       readonly observeAgentModels?: (refusedCount: number) => void;
+      readonly observeProjectAgents?: NonNullable<
+        OpenCodeRuntimeCompositionInput["safeActivity"]
+      >["observeProjectAgents"];
       readonly ingest: (signal: CodingSafeActivitySignal) => boolean;
       readonly captureMessages?: (messages: readonly CodingHistoryMessage[]) => boolean;
       readonly recordDrops: (count: number) => void;
@@ -6481,13 +6485,12 @@ describe("native policy asks on the tool bridge (#3897 review)", () => {
   });
 
   // #3903: the native profile admits the workspace's Markdown agents, commands and skills into the
-  // run's private discovery directory, after Keiko's own generated document is there and before the
+  // run's private discovery directory, before Keiko's own generated document is rendered and before the
   // first launch; the mapped profiles never reach the admission.
   describe("repository items admission", () => {
     interface AdmissionCall {
       readonly runId: string;
       readonly discoveryRoot: string;
-      readonly generatedConfigPresent: boolean;
     }
 
     function recordingPort(order: string[]): {
@@ -6498,14 +6501,17 @@ describe("native policy asks on the tool bridge (#3897 review)", () => {
       return {
         calls,
         port: {
-          admitForRun: (request): Promise<void> => {
+          admitForRun: (request): ReturnType<CodingRuntimeRepositoryItemsPort["admitForRun"]> => {
             order.push("admit");
             calls.push({
               runId: request.runId,
               discoveryRoot: request.discoveryRoot,
-              generatedConfigPresent: existsSync(join(request.discoveryRoot, "opencode.json")),
             });
-            return Promise.resolve();
+            return Promise.resolve({
+              agents: new Set<string>(),
+              refusedAgents: [],
+              withheldAgents: new Set<string>(),
+            });
           },
         },
       };
@@ -6525,8 +6531,45 @@ describe("native policy asks on the tool bridge (#3897 review)", () => {
         const [call] = calls;
         expect(call?.runId).toBe(FIXTURE_RUN_ID);
         expect(call?.discoveryRoot.endsWith(join(FIXTURE_RUN_ID, "config", "opencode"))).toBe(true);
-        expect(call?.generatedConfigPresent).toBe(true);
         expect(order).toEqual(["admit", "spawn"]);
+      } finally {
+        await fixture.stop();
+      }
+    });
+
+    it("tells the armed run which of the project's agents it does not offer, and why", async () => {
+      const observeProjectAgents = vi.fn();
+      const port: CodingRuntimeRepositoryItemsPort = {
+        admitForRun: () =>
+          Promise.resolve({
+            agents: new Set<string>(),
+            refusedAgents: [
+              { name: "guarded", reason: "restriction-unrepresentable" },
+              { name: "build", reason: "reserved-name" },
+              { name: "odd", reason: "value-invalid" },
+            ],
+            withheldAgents: new Set<string>(),
+          }),
+      };
+      const fixture = await startBridgeFixture(facadeWith(admitWith(CHARGED)), undefined, {
+        mode: "supervised-coding",
+        readToolProfile: () => "native",
+        repositoryItems: port,
+        safeActivity: {
+          arm: vi.fn(),
+          clear: vi.fn(),
+          ingest: () => true,
+          recordDrops: vi.fn(),
+          settleTool: vi.fn(),
+          observeProjectAgents,
+        },
+      });
+      try {
+        expect(observeProjectAgents).toHaveBeenCalledExactlyOnceWith([
+          { name: "guarded", reason: "restriction" },
+          { name: "build", reason: "reserved-name" },
+          { name: "odd", reason: "unreadable" },
+        ]);
       } finally {
         await fixture.stop();
       }
@@ -11975,6 +12018,24 @@ describe("turn prompt acknowledgement on the run port (#3897 review)", () => {
     }
   });
 
+  // Another turn in the folder is shared while this one is at work, and an undo then refuses files
+  // only a command wrote: a send that may have arrived keeps it at work, a refused one does not.
+  it.each([
+    ["every acknowledgement was lost", ["lose", "lose"], true],
+    ["the runtime refused the prompt", ["refuse"], false],
+  ] as const)("keeps the turn at work only when %s", async (_case, answers, atWork) => {
+    const { control } = acknowledgementControl([...answers]);
+    const fixture = await startBridgeFixture(promptFacade, undefined, control);
+    try {
+      await fixture.runtime.runPort.submitTask(FIXTURE_RUN_ID, "first task");
+      const beside = beginTurnAtWork(fixture.preparation.env.KEIKO_CODING_WORKSPACE_ROOT ?? "");
+      expect(beside.shared).toBe(atWork);
+      dropTurnAtWork(beside);
+    } finally {
+      await fixture.stop();
+    }
+  });
+
   // #4698 review: a Stop that began while the first send was unanswered owns the run. The resend
   // must not start a turn after Stop's interrupt, and Stop waits for the send before interrupting.
   it("never resends a prompt once a Stop began, and Stop waits for the send first", async () => {
@@ -13315,6 +13376,21 @@ describe("prompt inputs on the run port (ADR-0137 D10)", () => {
 
         expect(commands.requests[0]?.body).toBe(JSON.stringify({ name: "review", text: "main" }));
         expect(JSON.stringify([commands.requests, promptBodies])).not.toContain("CANARY");
+      } finally {
+        await fixture.stop();
+      }
+    });
+
+    // As on the prompt path: a command the runtime certainly never took leaves no turn at work.
+    it("leaves no turn at work after a command the runtime would not take", async () => {
+      const { fixture, port, commands } = await commandsFixture();
+      try {
+        commands.commandResponse = (): Response => new Response("{}", { status: 400 });
+        await port.submitTask(FIXTURE_RUN_ID, "main", undefined, undefined, admitted(port));
+        const root = fixture.preparation.env.KEIKO_CODING_WORKSPACE_ROOT ?? "";
+        const beside = beginTurnAtWork(root);
+        expect(beside.shared).toBe(false);
+        dropTurnAtWork(beside);
       } finally {
         await fixture.stop();
       }

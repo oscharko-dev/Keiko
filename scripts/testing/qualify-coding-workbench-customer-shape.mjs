@@ -28,6 +28,7 @@ import {
   seedVendoredRegistry,
 } from "../installable-package-smoke.mjs";
 import { customerShapeRipgrepEnvironment } from "../lib/customer-shape-ripgrep.mjs";
+import { FIRST_WORKBENCH_WINDOW_ID } from "../lib/first-workbench-window-id.mjs";
 import { workspaceStorageArgs } from "../lib/workspace-storage-fixture.mjs";
 import { isMainModule } from "../lib/is-main-module.mjs";
 import {
@@ -77,7 +78,6 @@ const TURN_TIMEOUT_MS = 120_000;
 // Playwright's click waits without a bound for an actionable target. A Start button that something
 // hides or covers hung until the start-response wait timed out as an unhandled rejection.
 const START_CLICK_TIMEOUT_MS = 30_000;
-const WORKBENCH_WINDOW_ID = "qualification-workbench";
 // The Workbench restores its window and then its repository catalog after the reload; a human sees
 // the chooser settle on the repository before they press Start.
 const WORKBENCH_FOLDER_TIMEOUT_MS = 30_000;
@@ -309,7 +309,7 @@ async function pairWorkbench(page, repository, pairingSecret) {
         ]),
       );
     },
-    await workspaceStorageArgs(page, { root: repository, windowId: WORKBENCH_WINDOW_ID }),
+    await workspaceStorageArgs(page, { root: repository, windowId: FIRST_WORKBENCH_WINDOW_ID }),
   );
   await page.goto("/");
   await expect(page.locator('section[aria-label="Coding Workbench"][data-state]')).toBeVisible();
@@ -406,7 +406,7 @@ async function workbenchFolderFacts(page, repository, project) {
           repositoryPath: window?.cfg?.repositoryPath,
         };
       },
-      { key: storageKeys.workspace, windowId: WORKBENCH_WINDOW_ID },
+      { key: storageKeys.workspace, windowId: FIRST_WORKBENCH_WINDOW_ID },
     );
     const label = await repositoryChooser(page).textContent({ timeout: 2_000 });
     return customerShapeWorkbenchFolderFacts({

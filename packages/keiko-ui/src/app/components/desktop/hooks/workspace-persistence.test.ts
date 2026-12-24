@@ -1,6 +1,7 @@
 import { render, screen } from "@testing-library/react";
 import { createElement } from "react";
 import { describe, expect, it, vi } from "vitest";
+import * as diagnostics from "@/lib/client-diagnostics";
 import { listAtlassianConnectors } from "@/lib/atlassian-connectors-api";
 import { fetchCapsules, fetchCapsuleSets } from "@/lib/local-knowledge-api";
 import { ConnectorPickerWidget } from "../widgets/cards/ConnectorPickerWidget";
@@ -2061,5 +2062,114 @@ describe("parallel Coding Workbench windows (owner decision 2026-12-12)", () => 
     const hostile = win({ id: "coding-slot-1", type: "coding", cfg: { workbenchSlot: 42 } });
     const [restored] = sanitizePersistedWindows([hostile]);
     expect(restored?.cfg["workbenchSlot"]).toBeUndefined();
+  });
+});
+
+// A folder path, root or branch is an address. A 13 to 19 digit number in it that passes the card
+// check digit is not a card: replaced by the placeholder, the window lost its chat after a restart.
+describe("saved addresses with a card-shaped number", () => {
+  const folder = "/Users/kim/work/order-1798092053840";
+  const card = "4111111111111111";
+  const cfgOf = (type: AppWindow["type"], cfg: AppWindow["cfg"]): AppWindow["cfg"] | undefined =>
+    sanitizePersistedWindows([win({ id: `${type}-1`, type, cfg })])[0]?.cfg;
+
+  it.each([folder, `C:\\work\\${card}\\app`])("keeps a chat's project path %s", (projectPath) => {
+    expect(cfgOf("chat", { chatId: "chat-1", projectPath })).toMatchObject({ projectPath });
+  });
+
+  it("keeps the folders of the files window and the workbench", () => {
+    expect(cfgOf("files", { root: folder, resolvedRoot: folder })).toMatchObject({
+      root: folder,
+      resolvedRoot: folder,
+    });
+    expect(
+      cfgOf("coding", { repositoryPath: folder, targetBranch: "fix/1798092053840" }),
+    ).toMatchObject({ repositoryPath: folder, targetBranch: "fix/1798092053840" });
+  });
+
+  it("keeps a head branch, an editor file and the files of a saved layout", () => {
+    const branch = "fix/1798092053840";
+    expect(cfgOf("governedPullRequest", { headBranchName: branch })).toEqual({
+      headBranchName: branch,
+    });
+    expect(cfgOf("editor", { file: `orders/${card}.ts` })).toEqual({ file: `orders/${card}.ts` });
+    const file = `orders/${card}.ts`;
+    const layoutJson = JSON.stringify({
+      version: 1,
+      panes: [{ id: "pane-1", file, openFiles: [file] }],
+    });
+    expect(cfgOf("editor", { layoutJson })?.["layoutJson"]).toContain(file);
+  });
+
+  it("keeps the folder a saved editor layout is rooted in", () => {
+    const layoutJson = JSON.stringify({
+      schemaVersion: 2,
+      root: folder,
+      tree: { type: "pane", paneId: "pane-1" },
+      panes: { "pane-1": { activeFile: "a.ts", openFiles: ["a.ts"], tabOrder: ["a.ts"] } },
+    });
+    expect(cfgOf("editor", { layoutJson })?.["layoutJson"]).toContain(folder);
+  });
+
+  // Without a chat id the placeholder stays: a dropped path would let a pending new chat be
+  // created in whichever project is open.
+  it("keeps the placeholder of a chat window that has no chat yet", () => {
+    const cfg = { newChatRequestId: "chat-request-1", projectPath: "[REDACTED]" };
+    expect(cfgOf("chat", cfg)).toEqual(cfg);
+  });
+
+  it("keeps an open editor file named after such a number", () => {
+    expect(cfgOf("editor", { openFiles: [`orders/${card}.ts`] })).toEqual({
+      openFiles: [`orders/${card}.ts`],
+    });
+  });
+
+  it.each([
+    "/srv/AKIAIOSFODNN7EXAMPLE/app",
+    "/home/kim/.ssh/id_ed25519",
+    "https://kim:hunter2hunter2@example.test/repo",
+    "/srv/password=hunter2/app",
+  ])("still redacts a credential in a project path: %s", (projectPath) => {
+    expect(cfgOf("chat", { chatId: "chat-1", projectPath })?.["projectPath"]).toBe("[REDACTED]");
+    expect(
+      cfgOf("chat", { newChatRequestId: "chat-request-1", projectPath })?.["projectPath"],
+    ).toBe("[REDACTED]");
+  });
+
+  it("still redacts a card number that is free text, not an address", () => {
+    expect(cfgOf("chat", { title: card })).toEqual({ title: "[REDACTED]" });
+  });
+
+  it.each([
+    "4111 1111 1111 1111",
+    "card 4111 1111 1111 1111 exp 12/29",
+    "https://pay.example.test/x?card=4111111111111111",
+  ])("still redacts text that is not a folder, typed into a folder field: %s", (value) => {
+    expect(cfgOf("files", { root: value })).toEqual({});
+    expect(cfgOf("chat", { projectPath: value })).toEqual({ projectPath: "[REDACTED]" });
+  });
+
+  it("still refuses card text in a branch field and a URL in a file field", () => {
+    expect(cfgOf("governedPullRequest", { headBranchName: `card ${card}` })).toEqual({});
+    const url = `https://pay.example.test/x#${card}`;
+    expect(cfgOf("editor", { openFiles: [url, "a.ts"] })).toEqual({ openFiles: ["a.ts"] });
+  });
+
+  it("keeps a network share with such a number", () => {
+    const share = `\\\\srv\\share\\${card}`;
+    expect(cfgOf("files", { root: share })).toEqual({ root: share });
+  });
+
+  // Windows saved by an earlier version: the placeholder names no folder. Without it the window
+  // finds its chat by the chat id it still holds.
+  it("drops a project path an earlier version replaced by the placeholder, and says so", () => {
+    const report = vi.spyOn(diagnostics, "reportClientDiagnostic");
+    expect(cfgOf("chat", { chatId: "chat-1", projectPath: "[REDACTED]" })).toEqual({
+      chatId: "chat-1",
+    });
+    expect(report).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({ errorKind: "validation-failed" }),
+    );
   });
 });

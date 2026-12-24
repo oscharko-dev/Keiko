@@ -14,7 +14,10 @@ import type {
   EvidenceAtom,
   RetrievalQuery,
 } from "@oscharko-dev/keiko-contracts/connected-context";
-import { compareStrings } from "@oscharko-dev/keiko-contracts/runtime/comparators";
+import {
+  compareEvidencePosition,
+  compareStrings,
+} from "@oscharko-dev/keiko-contracts/runtime/comparators";
 import {
   isValidScopePath,
   validateRetrievalQuery,
@@ -582,11 +585,7 @@ function absoluteDeadlineReached(nowMs: () => number, deadlineAtMs: number | und
 }
 
 function compareAtoms(a: EvidenceAtom, b: EvidenceAtom): number {
-  return (
-    b.score - a.score ||
-    a.scopePath.localeCompare(b.scopePath) ||
-    a.stableId.localeCompare(b.stableId)
-  );
+  return b.score - a.score || compareEvidencePosition(a, b);
 }
 
 function mergeSearchAtoms(

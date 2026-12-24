@@ -8,6 +8,7 @@ import {
   type WorkspaceDescriptorUtf8Read,
 } from "@oscharko-dev/keiko-workspace/internal/fs";
 
+import { raceAbort } from "../abort-race.js";
 import { correlationIdOrUnknown } from "../correlation.js";
 import { emitServerDiagnostic } from "../diagnostics-log.js";
 import { isWindowsLocalDriveFilePath } from "../windowsHostPath.js";
@@ -168,6 +169,14 @@ export interface SecureWorkspaceNativeFileIO {
 
 export interface SecureWorkspaceTextReadPort {
   readonly forRun?: (runId: string) => SecureWorkspaceTextReadPort;
+  /**
+   * Runs the reader's Windows start check ahead of the first read; reads nothing. While it is
+   * pending, reads wait for it before they take a slot or their time limit starts.
+   */
+  readonly warmStartCheck?: (
+    correlationId: string | undefined,
+    signal?: AbortSignal,
+  ) => Promise<void>;
   readonly nativeFileIO?: SecureWorkspaceNativeFileIO;
   /**
    * The text of one workspace-relative file, or the closed reason it could not be read.
@@ -606,6 +615,49 @@ class SecureWorkspaceTextReadPortImpl implements SecureWorkspaceTextReadPort {
 
   public readonly nativeFileIO: SecureWorkspaceNativeFileIO;
 
+  private warming?: Promise<void> | undefined;
+
+  public async warmStartCheck(
+    correlationId: string | undefined,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    this.warming ??= this.checkStart(correlationId).finally(() => {
+      this.warming = undefined;
+    });
+    await this.warmingSettled(signal);
+  }
+
+  /** False only when the caller ended the wait; a check that could not run is the read's to report. */
+  private async warmingSettled(callerSignal: AbortSignal | undefined): Promise<boolean> {
+    if (this.warming === undefined) return true;
+    if (callerSignal === undefined) await this.warming;
+    else {
+      // Only the caller's own end rejects here: the check itself never does.
+      await raceAbort(this.warming, callerSignal).catch(() => undefined);
+    }
+    return callerSignal?.aborted !== true;
+  }
+
+  // Never rejects: whatever keeps the early check from running, the read itself reports.
+  private async checkStart(correlationId: string | undefined): Promise<void> {
+    const signal = new AbortController().signal;
+    try {
+      const verified = await resolveTextReader(this.deps, signal);
+      if (verified === undefined || verified === "missing") return;
+      await readerStartRefusal(this.deps, verified, signal, correlationId);
+    } catch (error) {
+      emitServerDiagnostic(undefined, {
+        correlationId: correlationIdOrUnknown(correlationId),
+        timestamp: new Date().toISOString(),
+        operation: "coding-runtime.workspace-read",
+        source: "secure-workspace-text-read.early-check",
+        errorClass: "ReaderEarlyCheckFailed",
+        message: "workspace-read-failed",
+        code: `CHECK_FAILED${errorCodeSuffix(error)}`,
+      });
+    }
+  }
+
   public forRun(runId: string): SecureWorkspaceTextReadPort {
     return {
       readText: (request) => this.readText({ ...request, runId }),
@@ -647,6 +699,8 @@ class SecureWorkspaceTextReadPortImpl implements SecureWorkspaceTextReadPort {
     const platform = this.deps.platform ?? { os: process.platform, arch: process.arch };
     if (secureWorkspaceReadTargetFor(platform) === undefined)
       return { ok: false, reason: "unsupported-platform" };
+    if (!(await this.warmingSettled(request.signal)))
+      return processRunFailure(undefined, readSignal(request.signal), request.signal);
     return this.nativeGuarded(request, operation, readSignal(request.signal));
   }
 
@@ -702,14 +756,15 @@ class SecureWorkspaceTextReadPortImpl implements SecureWorkspaceTextReadPort {
     if (verified === undefined) return { ok: false, reason: "artifact-unverified" };
     const refusal = await this.nativePreflight(request, signal, root);
     if (refusal !== undefined) return refusal;
-    const start = await readerStartRefusal(this.deps, verified, signal, request.runId);
-    if (signal.aborted || start === "probe-failed")
-      return processRunFailure(undefined, signal, request.signal);
+    const start = await readerStartRefusal(this.deps, verified, request.signal, request.runId);
+    const budget = readSignal(request.signal);
+    if (budget.aborted || start === "probe-failed")
+      return processRunFailure(undefined, budget, request.signal);
     if (start !== undefined)
-      return this.nativeContainedRead(request, operation, signal, root, verified, start);
+      return this.nativeContainedRead(request, operation, budget, root, verified, start);
     if (verified.nativeProtocol !== "KSR3/KSS3")
       return { ok: false, reason: "native-io-unavailable" };
-    return this.nativeRequest(request, operation, signal, root, verified);
+    return this.nativeRequest(request, operation, budget, root, verified);
   }
 
   private async nativeContainedRead(
@@ -912,6 +967,7 @@ class SecureWorkspaceTextReadPortImpl implements SecureWorkspaceTextReadPort {
     const platform = this.deps.platform ?? { os: process.platform, arch: process.arch };
     if (secureWorkspaceReadTargetFor(platform) === undefined)
       return { ok: false, reason: "unsupported-platform" };
+    if (!(await this.warmingSettled(request.signal))) return { ok: false, reason: "cancelled" };
     if (this.live >= SECURE_WORKSPACE_TEXT_READ_MAX_LIVE) return { ok: false, reason: "busy" };
     this.live += 1;
     try {
@@ -935,15 +991,21 @@ class SecureWorkspaceTextReadPortImpl implements SecureWorkspaceTextReadPort {
     const verifiedArtifact = await resolveTextReader(this.deps, request.signal);
     if (request.signal?.aborted === true) return { ok: false, reason: "cancelled" };
     if (verifiedArtifact === undefined) return { ok: false, reason: "artifact-unverified" };
-    const signal = readSignal(request.signal);
     if (verifiedArtifact === "missing")
       return this.readContained(request, workspaceRoot, {
-        signal,
+        signal: readSignal(request.signal),
         snapshot,
         unavailable: "missing",
       });
+    // The start check has its own limit; the time a read may take begins with its verdict.
+    const refusal = await readerStartRefusal(
+      this.deps,
+      verifiedArtifact,
+      request.signal,
+      request.runId,
+    );
+    const signal = readSignal(request.signal);
     const read = { signal, snapshot };
-    const refusal = await readerStartRefusal(this.deps, verifiedArtifact, signal, request.runId);
     if (signal.aborted || refusal === "probe-failed")
       return processRunFailure(undefined, signal, request.signal);
     if (refusal !== undefined)
@@ -1258,13 +1320,14 @@ async function resolveTextReader(
 async function readerStartRefusal(
   deps: SecureWorkspaceTextReadDeps,
   verified: SecureWorkspaceTextReadArtifact,
-  signal: AbortSignal,
+  callerSignal: AbortSignal | undefined,
   runId: string | undefined,
 ): Promise<WindowsReaderFallback | "probe-failed" | undefined> {
   const factory = deps.processFactory;
   if (deps.allowContainedReadOnLaunchRefusal !== true || verified.target !== "win32-x64")
     return undefined;
   try {
+    const signal = callerSignal ?? new AbortController().signal;
     const verdict = await factory.probeWindowsStart?.(verified, signal, runId);
     if (verdict === "started") return undefined;
     return verdict === "spawn-refused" ? "launch-refused" : verdict;

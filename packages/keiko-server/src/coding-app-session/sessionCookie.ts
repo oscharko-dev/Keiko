@@ -6,6 +6,7 @@
 // marked `Secure` only when the request arrived over TLS, because loopback HTTP — a browser-designated
 // secure context — cannot carry a `Secure` cookie. The value never appears in a URL or any log.
 
+import { isBrowserApprovalOrigin } from "@oscharko-dev/keiko-contracts/runtime/coding-app-session";
 import type { IncomingMessage } from "node:http";
 
 /** Cookie name for the app session. Kept stable so it can be cleared reliably. */
@@ -18,6 +19,8 @@ export const APP_SESSION_COOKIE_MAX_AGE_SECONDS = 12 * 60 * 60;
  */
 export const APP_SESSION_COOKIE_PATH = "/api/coding-workbench";
 export const APP_SESSION_GIT_COOKIE_PATH = "/api/git";
+/** Where a window's renewal cookie is sent: pairing, proving a key and signing out. */
+export const APP_SESSION_RENEWAL_COOKIE_PATH = "/api/coding-workbench/app-session";
 export const APP_SESSION_FILES_COOKIE_PATH = "/api/files";
 export const APP_SESSION_EDITOR_COOKIE_PATH = "/api/editor";
 export const APP_SESSION_RUNTIME_COOKIE_PATH = "/api/runtime";
@@ -43,7 +46,7 @@ export const APP_SESSION_GITHUB_CONNECTOR_COOKIE_PATH = "/api/github-connectors"
  */
 export const APP_SESSION_PROJECTS_COOKIE_PATH = "/api/projects";
 /**
- * Chat review observation (GET) and decision (POST) revalidate the original paired app session.
+ * Chat review observation (GET) and decision (POST) revalidate a paired app session.
  * The route carries the approval id as its last segment, so this prefix contains exactly those two
  * routes (pinned by `chatWriteApprovalCookieScope.test.ts`). The generic connector approval routes
  * get their own projection and are admitted only by the paired human ingress.
@@ -203,10 +206,40 @@ export function readSessionCookie(req: IncomingMessage): string | undefined {
   return readSessionCookieObservation(req).cookieToken;
 }
 
+/** A browser's renewal cookie for one open window; see windowGrants.ts. */
+export function serializeRenewalCookie(
+  cookie: { readonly name: string; readonly token: string },
+  options: SessionCookieOptions,
+): string {
+  const maxAge = Math.max(0, Math.floor(options.maxAgeSeconds));
+  return `${cookie.name}=${cookie.token}; ${baseAttributes(options.secure, APP_SESSION_RENEWAL_COOKIE_PATH)}; Max-Age=${String(maxAge)}`;
+}
+
+/** The value of one cookie by name; a name presented twice proves nothing. */
+export function readNamedCookie(req: IncomingMessage, name: string): string | undefined {
+  const header = req.headers.cookie;
+  if (typeof header !== "string") return undefined;
+  const values = header
+    .split(";")
+    .map((part) => part.trim())
+    .filter((part) => part.startsWith(`${name}=`))
+    .map((part) => part.slice(name.length + 1));
+  return new Set(values).size === 1 ? values[0] : undefined;
+}
+
 /** Whether the request arrived over TLS, gating the `Secure` cookie attribute. */
 export function requestIsSecure(req: IncomingMessage): boolean {
   // A plain (non-TLS) socket has no `encrypted` field; Node types a `TLSSocket`'s as the literal
   // `true`, so read through a widened shape to keep the comparison meaningful for both.
   const socket = req.socket as { readonly encrypted?: boolean };
   return socket.encrypted === true;
+}
+
+/** Bind to the actual transport and Host, never the routing URL's placeholder authority. */
+export function requestOrigin(req: IncomingMessage): string | undefined {
+  const origin = req.headers.origin;
+  const scheme = requestIsSecure(req) ? "https" : "http";
+  return isBrowserApprovalOrigin(origin) && origin === `${scheme}://${req.headers.host ?? ""}`
+    ? origin
+    : undefined;
 }

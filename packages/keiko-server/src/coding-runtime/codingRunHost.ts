@@ -283,6 +283,7 @@ export type CodingWorkbenchRuntimeControl = Omit<CodingRunOperations, Synchronou
     | "getHistory"
     | "hasExecutingRun"
     | "hasLiveRun"
+    | "hasWorkingRun"
     | "pruneRetainedSessions"
     | "refreshHistory"
     | "scheduledWakeHost"

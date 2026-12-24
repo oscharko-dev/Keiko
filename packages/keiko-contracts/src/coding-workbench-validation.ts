@@ -1,3 +1,4 @@
+import { isCodingWorkbenchRefusedProjectAgents } from "./coding-workbench.js";
 import { isCodeTaskChildRunId, isCodeTaskSkillId } from "./code-task-auxiliary.js";
 import { isCodingWorkbenchEvidenceSafeText } from "./coding-workbench-evidence.js";
 import {
@@ -715,6 +716,7 @@ const CODING_WORKBENCH_RUNTIME_EVENT_ALLOWED_KEYS_BY_KIND: Readonly<
   "native-subagents-changed": runtimeEventAllowedKeys("activeSubagentCount"),
   "native-mcp-starting-changed": runtimeEventAllowedKeys("startingMcpServerCount"),
   "native-agent-models-refused": runtimeEventAllowedKeys("refusedAgentModelCount"),
+  "native-project-agents-refused": runtimeEventAllowedKeys("refusedProjectAgents"),
   "permission-requested": runtimeEventAllowedKeys("permissionRequest"),
   "diff-summarized": runtimeEventAllowedKeys("fileCount", "addedLines", "deletedLines"),
   "verification-summarized": runtimeEventAllowedKeys(
@@ -1351,6 +1353,15 @@ function validateNativeAgentModelsEventFields(
   validateRequiredSafeIntegerField(value, "refusedAgentModelCount", "event", errors);
 }
 
+function validateNativeProjectAgentsEventFields(
+  value: Record<string, unknown>,
+  errors: string[],
+): void {
+  if (!isCodingWorkbenchRefusedProjectAgents(value.refusedProjectAgents)) {
+    errors.push("event.refusedProjectAgents is invalid");
+  }
+}
+
 const CODING_WORKBENCH_RUNTIME_EVENT_REQUIRED_FIELD_VALIDATORS: Readonly<
   Record<
     CodingWorkbenchRuntimeEventKind,
@@ -1366,6 +1377,7 @@ const CODING_WORKBENCH_RUNTIME_EVENT_REQUIRED_FIELD_VALIDATORS: Readonly<
   "native-subagents-changed": validateNativeSubagentsEventFields,
   "native-mcp-starting-changed": validateNativeMcpStartingEventFields,
   "native-agent-models-refused": validateNativeAgentModelsEventFields,
+  "native-project-agents-refused": validateNativeProjectAgentsEventFields,
   "permission-requested": validatePermissionRequestedEventFields,
   "diff-summarized": validateDiffSummarizedEventFields,
   "verification-summarized": validateVerificationSummarizedEventFields,

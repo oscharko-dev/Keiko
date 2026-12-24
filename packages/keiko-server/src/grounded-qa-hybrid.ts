@@ -64,10 +64,12 @@ import {
   CONNECTED_CONTEXT_SCHEMA_VERSION,
   type CandidateOmissionReason,
   type ConnectedContextPack,
+  type EvidenceAtom,
   type RetrievalQuery,
   type SelectedScope,
   type ExplorationBudget,
 } from "@oscharko-dev/keiko-contracts/connected-context";
+import { compareEvidencePosition } from "@oscharko-dev/keiko-contracts/runtime/comparators";
 import {
   type MarkdownSkillDocument,
   buildGroundedAnswerContextPackSummary,
@@ -412,6 +414,27 @@ function isConnectorCandidate(
   return candidate.kind === "connector";
 }
 
+// Among equal scores the place in the folder decides, and several folders take turns. The stable id
+// carries the chat, so it must not decide which of several equal passages is read.
+function folderTieKeys(
+  pack: ConnectedContextPack,
+  folderIndex: number,
+): ReadonlyMap<EvidenceAtom, string> {
+  const atoms = pack.files.flatMap((file) => file.excerpts.map((excerpt) => excerpt.atom));
+  const placesPerScore = new Map<number, number>();
+  return new Map(
+    [...atoms].sort(compareEvidencePosition).map((atom) => {
+      const place = placesPerScore.get(atom.score) ?? 0;
+      placesPerScore.set(atom.score, place + 1);
+      return [atom, [place, folderIndex].map(tieKeyPart).join(":")];
+    }),
+  );
+}
+
+function tieKeyPart(value: number): string {
+  return String(value).padStart(10, "0");
+}
+
 function folderRerankInputs(
   folders: readonly RetrievedFolder[],
   redactor: Redactor,
@@ -419,6 +442,7 @@ function folderRerankInputs(
 ): RerankInput<HybridPayload>[] {
   return folders.flatMap((src, index) => {
     const sourceScopeFingerprint = src.sourceScopeFingerprint;
+    const tieKeys = folderTieKeys(src.pack, index);
     const required = new Set(
       assistantReferenceExcerptIds(
         src.pack,
@@ -433,7 +457,7 @@ function folderRerankInputs(
         redactedText: redactString(redactor, excerpt.content),
         engineScore: excerpt.atom.score,
         sourceLabel: redactString(redactor, src.label),
-        tieKey: excerpt.atom.stableId,
+        tieKey: tieKeys.get(excerpt.atom) ?? "",
         ...(required.has(excerpt.atom.stableId)
           ? { continuityReferenceKey: `${sourceScopeFingerprint}:${excerpt.atom.stableId}` }
           : {}),

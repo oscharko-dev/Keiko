@@ -163,9 +163,7 @@ import {
   awaitInitializedConversationReadiness,
   ensureCodingWorkbenchContextWindows,
   joinRunningWorkbenchProof,
-  isAnyCodingWorkbenchProbeUnanswered,
   isCodingWorkbenchProbePending,
-  isCodingWorkbenchProbeUnanswered,
   isConversationReadinessCheckRunning,
   renewConversationReadinessFromAnswer,
   withholdRunningWorkbenchProbesForLiveRun,
@@ -4880,10 +4878,10 @@ function openGatewayStream(
   const stream =
     progress === undefined
       ? call(request)
-      : countModelStream(
-          (generationObserver) => call({ ...request, generationObserver }),
-          progress,
-        );
+      : countModelStream((generationObserver) => call({ ...request, generationObserver }), {
+          ...progress,
+          signal: request.cancellationSignal,
+        });
   return stream[Symbol.asyncIterator]();
 }
 
@@ -6066,7 +6064,7 @@ function passiveCodingProfile(
   modelId: string | undefined,
 ): CodingWorkbenchSidecarGatewayResult {
   const result = withModelVerification(deps, usableCodingProfile(deps, modelId));
-  if (result.status !== "available") return unverifiedWithoutActivation(deps, result);
+  if (result.status !== "available") return unverifiedWithoutActivation(deps, result, modelId);
   if (result.verification === "verified") return result;
   if (isConversationReadinessCheckRunning(deps, result.modelAlias))
     return { status: "unavailable", reason: "model-verification-pending" };
@@ -6077,18 +6075,32 @@ function passiveCodingProfile(
 
 // #4492 finding 8: tool calling can only be checked on a model the person activated, so while no
 // configured model is activated the Workbench names the activation (Settings > Models), not a
-// "Check tool calling" button it cannot offer.
+// "Check tool calling" button it cannot offer. While that activation check runs, it says so.
 function unverifiedWithoutActivation(
   deps: UiHandlerDeps,
   result: Extract<CodingWorkbenchSidecarGatewayResult, { readonly status: "unavailable" }>,
+  modelId: string | undefined,
 ): CodingWorkbenchSidecarGatewayResult {
   if (result.reason !== "tool-calling-unverified" || deps.gatewayConfig === undefined) {
     return result;
   }
-  const activated = currentGatewayConfig(deps)?.providers.some(
-    (provider) => currentConversationReadinessPresentation(deps, provider.modelId) === true,
+  const providers = currentGatewayConfig(deps)?.providers;
+  if (
+    providers === undefined ||
+    providers.some(
+      (provider) => currentConversationReadinessPresentation(deps, provider.modelId) === true,
+    )
+  )
+    return result;
+  const checking = providers.some(
+    (provider) =>
+      (modelId === undefined || provider.modelId === modelId) &&
+      isConversationReadinessCheckRunning(deps, provider.modelId),
   );
-  return activated === false ? { status: "unavailable", reason: "conversation-not-ready" } : result;
+  return {
+    status: "unavailable",
+    reason: checking ? "model-verification-pending" : "conversation-not-ready",
+  };
 }
 
 /**
@@ -6190,7 +6202,7 @@ function gatewayReadinessProjection(
   // Only the model that was asked for counts: a check of another one says nothing about it.
   const asked = result.status === "available" ? result.modelAlias : modelId;
   const pending = readinessProbePending(deps, asked);
-  const reason = settledShortfallReason(deps, asked, shortfall, pending);
+  const reason = settledShortfallReason(shortfall, pending);
   logReadinessShortfall(ctx, result, reason, pending, shortfall);
   // An open verification replaces the stored shortfall for an unavailable projection too (an
   // unverified tool-calling proof whose probe is still running), or the Workbench would stop
@@ -6200,18 +6212,11 @@ function gatewayReadinessProjection(
   return result;
 }
 
-// A probe the gateway never answered refuted nothing (customer 1.3.4): a model nobody proved yet is
-// reported unverified, never as unable to call tools, and is checked again when someone asks.
 function settledShortfallReason(
-  deps: UiHandlerDeps,
-  asked: string | undefined,
   shortfall: "model-context-window-insufficient" | "no-tool-calling" | "tool-calling-unverified",
   pending: boolean,
 ): CodingWorkbenchReadinessShortfall {
-  if (pending) return "model-verification-pending";
-  return shortfall === "no-tool-calling" && readinessProbeUnanswered(deps, asked)
-    ? "tool-calling-unverified"
-    : shortfall;
+  return pending ? "model-verification-pending" : shortfall;
 }
 
 // One owner for the rule a coding run's prompt needs: the readiness projection of the default model
@@ -6317,14 +6322,6 @@ function modelCheckOpen(deps: UiHandlerDeps, config: GatewayConfig, modelId: str
   );
 }
 
-function readinessProbeUnanswered(deps: UiHandlerDeps, asked: string | undefined): boolean {
-  const config = currentGatewayConfig(deps);
-  if (config === undefined) return false;
-  return asked === undefined
-    ? isAnyCodingWorkbenchProbeUnanswered(config)
-    : isCodingWorkbenchProbeUnanswered(config, asked);
-}
-
 // A verification that is still running is a state the Workbench re-reads, not a shortfall, so it is
 // recorded at info. Every settled shortfall (context window, tool calling, conversation not ready)
 // stays a warning.
@@ -6389,7 +6386,7 @@ function profileChecksFor(
   subject: string | undefined,
 ): readonly Promise<unknown>[] {
   if (checkParam === "1") {
-    // A person's pick or Start asks: a probe the gateway never answered runs again. The model
+    // A person's pick or Start asks: a check that ended without a verdict runs again. The model
     // picked is the one proven, even while its own shortfall (a lapsed or missing tool-call proof)
     // keeps it unavailable; without a pick, the model elected now. Only a model the person
     // activated in Settings > Models is proven; the pick never starts its basic-chat check

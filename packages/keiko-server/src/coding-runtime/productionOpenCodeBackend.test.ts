@@ -615,6 +615,24 @@ describe("production OpenCode backend composition", () => {
     }
   });
 
+  it("starts the reader's Windows start check beside the supervisor's", () => {
+    const root = mkdtempSync(join(tmpdir(), "keiko-windows-warm-reader-"));
+    const platform = Object.getOwnPropertyDescriptor(process, "platform");
+    try {
+      const warmStartCheck = vi.fn(() => Promise.resolve());
+      Object.defineProperty(process, "platform", { value: "win32" });
+      const warmed = createProductionOpenCodeBackend({
+        ...backendInput(root, { ...windowsDevLaneRuntime(root), nativeHelperPath: undefined }),
+        secureWorkspaceTextRead: { readText: vi.fn(), warmStartCheck },
+      });
+      warmed.warmWindowsSupervisor?.("warm-open");
+      expect(warmStartCheck).toHaveBeenCalledExactlyOnceWith("warm-open");
+    } finally {
+      if (platform) Object.defineProperty(process, "platform", platform);
+      rmSync(root, { force: true, recursive: true });
+    }
+  });
+
   // Process-tree qualification does not prove gateway-only network enforcement. Composition
   // can prepare the run, but the native backend must receive the policy and refuse an unsafe start.
   it("composes a release-qualified Windows native run", () => {
@@ -2395,6 +2413,25 @@ describe("production native retry projection", () => {
       f.activity.observeAgentModels?.(2);
       expect(f.events).toMatchObject([
         { kind: "native-agent-models-refused", refusedAgentModelCount: 2 },
+      ]);
+      expect(f.events.every((event) => validateCodingWorkbenchRuntimeEvent(event).ok)).toBe(true);
+      await f.dispose();
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("publishes the project agents a run does not offer once, only when armed", async () => {
+    const root = mkdtempSync(join(tmpdir(), "keiko-native-project-agents-"));
+    try {
+      const f = retryActivityFixture(root);
+      const refused = [{ name: "guarded", reason: "restriction" }] as const;
+      f.activity.observeProjectAgents?.(refused);
+      expect(f.events).toEqual([]);
+      f.activity.arm();
+      f.activity.observeProjectAgents?.(refused);
+      expect(f.events).toMatchObject([
+        { kind: "native-project-agents-refused", refusedProjectAgents: refused },
       ]);
       expect(f.events.every((event) => validateCodingWorkbenchRuntimeEvent(event).ok)).toBe(true);
       await f.dispose();

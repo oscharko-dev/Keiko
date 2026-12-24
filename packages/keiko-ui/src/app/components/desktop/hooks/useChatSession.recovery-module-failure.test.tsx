@@ -21,6 +21,7 @@ import {
 import { resetBrowserStreamCapacityForTests } from "@/lib/browser-stream-capacity";
 import { stubFetchWithoutChatPage } from "@/test-utils/chat-page-fixture";
 import { createOriginLocksFixture } from "@/test-utils/origin-locks-fixture";
+import { chatSkillBlocksSend } from "./useChatMarkdownSkill";
 import { ATTACHMENT_CLEANUP_DEFERRED_ERROR } from "@/lib/chat-session-error";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { prepareCanonicalVoiceHasher } from "./canonical-voice-hasher";
@@ -146,8 +147,7 @@ afterEach(() => {
 });
 
 it("returns a provably unsent draft to the composer when the recovery chunk cannot load", async () => {
-  const hook = renderHook(() => useChatSession({ autoCreate: false }));
-  await waitFor(() => expect(hook.result.current.loading).toBe(false));
+  const hook = await renderReadySession();
   vi.mocked(sendDesktopChatStream).mockImplementationOnce(async (_input, _signal, handlers) => {
     handlers.onStarted?.("synthetic-failure");
     handlers.onError({
@@ -209,8 +209,7 @@ function expectUnavailable(correlationId?: string): void {
 }
 
 it("reads the complete post-commit transcript even when the recovery module fails", async () => {
-  const { result } = renderHook(() => useChatSession({ autoCreate: false }));
-  await waitFor(() => expect(result.current.loading).toBe(false));
+  const { result } = await renderReadySession();
   const pair = [row("question"), row("answer", "assistant")];
   const messages = [row("earlier"), ...pair];
   vi.mocked(sendDesktopChatStream).mockImplementationOnce(async (_input, _signal, handlers) => {
@@ -235,8 +234,7 @@ it("reads the complete post-commit transcript even when the recovery module fail
 });
 
 it("retains the send id for a transcript read that fails without a request id", async () => {
-  const { result } = renderHook(() => useChatSession({ autoCreate: false }));
-  await waitFor(() => expect(result.current.loading).toBe(false));
+  const { result } = await renderReadySession();
   const pair = [row("question"), row("answer", "assistant")];
   vi.mocked(sendDesktopChatStream).mockImplementationOnce(async (_input, _signal, handlers) => {
     handlers.onDone({ chat, messages: pair });
@@ -262,8 +260,7 @@ it("retains the send id for a transcript read that fails without a request id", 
 });
 
 it("settles an uncertain question on reconnect without waiting for the missing module", async () => {
-  const { result } = renderHook(() => useChatSession({ autoCreate: false }));
-  await waitFor(() => expect(result.current.loading).toBe(false));
+  const { result } = await renderReadySession();
   const clientTurnId = "synthetic-turn";
   const canonicalTurnRef = await canonicalTurnReferenceForClient(chat.id, clientTurnId);
   const post = await useRealStreamTransport();
@@ -315,8 +312,7 @@ it("releases Stop and reports an unavailable settled-turn read without reviving 
 it.each(["complete", "failed", "deleted"] as const)(
   "reconciles a %s history refresh after New when the module cannot load",
   async (outcome) => {
-    const { result } = renderHook(() => useChatSession({ autoCreate: false }));
-    await waitFor(() => expect(result.current.loading).toBe(false));
+    const { result } = await renderReadySession();
     const created = { ...chat, id: "created", updatedAt: 200 };
     const earlier = Array.from({ length: 102 }, (_, index) => ({
       ...chat,
@@ -365,8 +361,7 @@ it.each(["complete", "failed", "deleted"] as const)(
 it.each(["dismiss", "replace"] as const)(
   "shows a safe fallback at once and ignores late error formatting after %s",
   async (action) => {
-    const { result } = renderHook(() => useChatSession({ autoCreate: false }));
-    await waitFor(() => expect(result.current.loading).toBe(false));
+    const { result } = await renderReadySession();
     const formatter = await vi.importActual<typeof import("../format-error")>("../format-error");
     let resolve!: (value: typeof formatter) => void;
     const loading = new Promise<typeof formatter>((accept) => {
@@ -405,8 +400,7 @@ it.each(["dismiss", "replace"] as const)(
 );
 
 it("keeps the safe error fallback if the formatter throws after loading", async () => {
-  const { result } = renderHook(() => useChatSession({ autoCreate: false }));
-  await waitFor(() => expect(result.current.loading).toBe(false));
+  const { result } = await renderReadySession();
   vi.doMock("../format-error", () => ({
     formatUserError: (): never => {
       throw new TypeError("SYNTHETIC_FORMAT_DETAIL");
@@ -514,11 +508,23 @@ function expectNoSend(): void {
   expect(askGrounded).not.toHaveBeenCalled();
 }
 
-async function prepareDocument(): Promise<
+// A send is refused while the chat's Skill selection is still being read (the composer's button is
+// disabled then), so a session is ready only once that read has settled too, not at loading=false.
+async function renderReadySession(): Promise<
   ReturnType<typeof renderHook<ReturnType<typeof useChatSession>, never>>
 > {
   const hook = renderHook(() => useChatSession({ autoCreate: false }));
-  await waitFor(() => expect(hook.result.current.loading).toBe(false));
+  await waitFor(() => {
+    expect(hook.result.current.loading).toBe(false);
+    expect(chatSkillBlocksSend(hook.result.current.markdownSkill)).toBe(false);
+  });
+  return hook;
+}
+
+async function prepareDocument(): Promise<
+  ReturnType<typeof renderHook<ReturnType<typeof useChatSession>, never>>
+> {
+  const hook = await renderReadySession();
   await act(async () => {
     expect(
       await hook.result.current.addPendingAttachment(
@@ -593,8 +599,7 @@ it.each(["upload", "delete"] as const)(
   "reports a missing image module during %s without claiming success",
   async (action) => {
     vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:synthetic-image");
-    const { result } = renderHook(() => useChatSession({ autoCreate: false }));
-    await waitFor(() => expect(result.current.loading).toBe(false));
+    const { result } = await renderReadySession();
     const file = new File(["image"], "synthetic-image.png", { type: "image/png" });
     if (action === "delete")
       await act(async () => {
@@ -634,8 +639,7 @@ it.each(["buffered", "grounded"] as const)(
   "keeps %s work local if approval observation is unavailable",
   async (route) => {
     if (route === "grounded") stageGroundedChat();
-    const { result } = renderHook(() => useChatSession({ autoCreate: false }));
-    await waitFor(() => expect(result.current.loading).toBe(false));
+    const { result } = await renderReadySession();
     vi.doMock("@/lib/chat-tool-consent", unavailableChunk);
     act(() => result.current.setDraft("Review my file"));
     await act(async () => {
@@ -678,8 +682,7 @@ it.each(["document", "consent"] as const)(
 );
 
 it("keeps live consent reachable during a buffered request if the advisory status chunk fails", async () => {
-  const { result } = renderHook(() => useChatSession({ autoCreate: false }));
-  await waitFor(() => expect(result.current.loading).toBe(false));
+  const { result } = await renderReadySession();
   const clientTurnId = "pending-observation";
   const accepted = pendingApproval(await canonicalTurnReferenceForClient(chat.id, clientTurnId));
   const response = hold<Awaited<ReturnType<typeof sendDesktopChat>>>();
@@ -751,8 +754,7 @@ it("finishes document extraction even if the UI chunk deadline passes", async ()
 });
 
 it("settles a buffered answer before a late advisory module and never starts a stale observer", async () => {
-  const { result } = renderHook(() => useChatSession({ autoCreate: false }));
-  await waitFor(() => expect(result.current.loading).toBe(false));
+  const { result } = await renderReadySession();
   const delayedStatus = hold<{ watchBufferedModelStatus: () => () => void }>();
   const watch = vi.fn(() => vi.fn());
   const loading = vi.fn(() => delayedStatus.promise);
@@ -808,8 +810,7 @@ it.each([
   ["desktop-chat-stream", "deadline"],
   ["desktop-chat-stream-wire", "deadline"],
 ] as const)("returns a local draft when %s cannot load (%s)", async (chunk, phase) => {
-  const { result } = renderHook(() => useChatSession({ autoCreate: false }));
-  await waitFor(() => expect(result.current.loading).toBe(false));
+  const { result } = await renderReadySession();
   const post = await useRealStreamTransport();
   const deadlines = captureModuleDeadlines();
   const gate = hold<unknown>();
@@ -850,8 +851,7 @@ it.each(["grounded", "buffered"] as const)(
   async (route) => {
     if (route === "grounded") stageGroundedChat();
     const send = route === "grounded" ? askGrounded : sendDesktopChat;
-    const { result } = renderHook(() => useChatSession({ autoCreate: false }));
-    await waitFor(() => expect(result.current.loading).toBe(false));
+    const { result } = await renderReadySession();
     const clientTurnId = "stop-live";
     const pending = pendingApproval(await canonicalTurnReferenceForClient(chat.id, clientTurnId));
     vi.mocked(cancelDesktopChatTurn).mockResolvedValueOnce({ cancelled: false });

@@ -6,6 +6,7 @@ import { activityLogSegmentFileName } from "@oscharko-dev/keiko-contracts/runtim
 import { spawn } from "node:child_process";
 import {
   logHasGracefulProcessExit,
+  stopTimeline,
   stopChild,
   trackChildClose,
 } from "../installable-package-smoke.mjs";
@@ -138,4 +139,23 @@ describe("stopChild", () => {
     await stopChild(child);
     expect(stdoutClosed).toBe(true);
   }, 20_000);
+});
+
+describe("stopTimeline", () => {
+  const at = (ms) => new Date(ms).toISOString();
+
+  it("orders the lines in time and keeps only operation and error class", () => {
+    const text = [
+      JSON.stringify({ ts: at(1300), op: "server.runtime.shutdown", errorKind: "timeout" }),
+      JSON.stringify({ ts: at(1100), op: "process.exiting", path: "C:/private" }),
+      '{"ts":"cut off',
+    ].join("\n");
+    expect(stopTimeline(text, 1000)).toBe(
+      "+100ms process.exiting\n+300ms server.runtime.shutdown timeout",
+    );
+  });
+
+  it("is empty when nothing was logged", () => {
+    expect(stopTimeline("", 0)).toBe("");
+  });
 });

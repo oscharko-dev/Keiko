@@ -88,6 +88,41 @@ const SECURITY_WINDOWS_OWNER_PRIVATE_REFUSED_OPERATION = defineActivityLogOperat
   releaseImpact: "patch",
 });
 
+const SECURITY_WINDOWS_OWNER_PRIVATE_INSPECTED_OPERATION = defineActivityLogOperation({
+  contractKind: "activity-log-operation",
+  schemaVersion: 1,
+  op: "security.windows-owner-private.inspected",
+  category: "security",
+  owner: "keiko-security",
+  emitter: "windows-owner-private.recordWindowsOwnerPrivateInspection",
+  fields: {
+    fileCount: { type: "integer", dataClass: "count", required: true },
+    durationMs: { type: "integer", dataClass: "duration", required: true },
+  },
+  causal: "none",
+  lifecycle: "state",
+  analyzerProjection: "timeline",
+  failureClasses: ["windows-owner-private"],
+  proofIds: ["security.windows-owner-private.inspected.line"],
+  releaseImpact: "patch",
+});
+
+/** One answered inspection that held its caller: how many files, and for how long. */
+export function recordWindowsOwnerPrivateInspection(
+  sink: SecurityLogSink,
+  fileCount: number,
+  durationMs: number,
+): void {
+  emitSecurityLogEvent(
+    sink,
+    activityLogEvent(
+      SECURITY_WINDOWS_OWNER_PRIVATE_INSPECTED_OPERATION,
+      {},
+      { fileCount, durationMs: Math.round(durationMs) },
+    ),
+  );
+}
+
 export type {
   WindowsObjectFacts,
   WindowsOwnerPrivateFacts,

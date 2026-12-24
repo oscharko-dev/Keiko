@@ -1,3 +1,4 @@
+import { WINDOWS_PROGRAM_VERDICT_MS } from "./windowsProgramProbe.js";
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import { createHash } from "node:crypto";
 import { EventEmitter } from "node:events";
@@ -17,7 +18,6 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { PassThrough } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { WINDOWS_PROGRAM_START_MS } from "@oscharko-dev/keiko-security";
 import { WORKSPACE_MEMBERSHIP_READ_ATTEMPTS } from "@oscharko-dev/keiko-workspace/internal/fs";
 
 import { deferred } from "../_support.js";
@@ -841,6 +841,14 @@ describe("Windows Workbench reader identification before the request", () => {
 
   it("reads with the checked descriptor while a silent probe stays alive", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    // The read's own time limit runs on the same clock as the start check here.
+    vi.spyOn(AbortSignal, "timeout").mockImplementation((milliseconds) => {
+      const limit = new AbortController();
+      setTimeout(() => {
+        limit.abort(new DOMException("timed out", "TimeoutError"));
+      }, milliseconds);
+      return limit.signal;
+    });
     try {
       const probe = readerProbeChild();
       const spawned = deferred<undefined>();
@@ -852,7 +860,7 @@ describe("Windows Workbench reader identification before the request", () => {
       const port = windowsPort(launchRead, undefined, true, start);
       const pending = port.readText(request);
       await spawned.promise;
-      await vi.advanceTimersByTimeAsync(WINDOWS_PROGRAM_START_MS);
+      await vi.advanceTimersByTimeAsync(WINDOWS_PROGRAM_VERDICT_MS);
       await expect(pending).resolves.toEqual({ ok: true, text: "sample content" });
       await expect(port.readText(request)).resolves.toEqual({
         ok: true,
@@ -873,6 +881,89 @@ describe("Windows Workbench reader identification before the request", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("lets a slow reader start outlast the read's own limit and then reads through it", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    vi.spyOn(AbortSignal, "timeout").mockImplementation((milliseconds) => {
+      const limit = new AbortController();
+      setTimeout(() => {
+        limit.abort(new DOMException("timed out", "TimeoutError"));
+      }, milliseconds);
+      return limit.signal;
+    });
+    try {
+      const probe = readerProbeChild();
+      const spawned = deferred<undefined>();
+      const start = vi.fn(() => {
+        spawned.resolve(undefined);
+        return probe.child;
+      });
+      const launchRead = vi.fn(() => readerClose());
+      const port = windowsPort(launchRead, undefined, true, start);
+      const pending = port.readText(request);
+      await spawned.promise;
+      await vi.advanceTimersByTimeAsync(20_000);
+      (probe.child.stdout as PassThrough).end(
+        Buffer.from(encodeSecureWorkspaceReadResponse({ status: "malformed-request" })),
+      );
+      probe.child.emit("exit", 0);
+      // The answer arrived, so the read went to the reader instead of timing out.
+      await expect(pending).resolves.not.toEqual({ ok: false, reason: "timeout" });
+      expect(launchRead).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps reads out of the slots and off their clock while the early check is pending", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    vi.spyOn(AbortSignal, "timeout").mockImplementation((milliseconds) => {
+      const limit = new AbortController();
+      setTimeout(() => {
+        limit.abort(new DOMException("timed out", "TimeoutError"));
+      }, milliseconds);
+      return limit.signal;
+    });
+    try {
+      const probe = readerProbeChild();
+      const spawned = deferred<undefined>();
+      const start = vi.fn(() => {
+        spawned.resolve(undefined);
+        return probe.child;
+      });
+      const port = windowsPort(
+        vi.fn(() => readerClose()),
+        undefined,
+        true,
+        start,
+      );
+      const early = port.warmStartCheck?.("warm-run");
+      const reads = Array.from({ length: 8 }, () => port.readText(request));
+      await spawned.promise;
+      await vi.advanceTimersByTimeAsync(WINDOWS_PROGRAM_VERDICT_MS);
+      await early;
+      // As many reads as there are slots, waiting four read limits long: none timed out.
+      const results = await Promise.all(reads);
+      expect(results.filter((result) => result.ok)).toHaveLength(8);
+      expect(start).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("records an early check that could not run instead of failing it", async () => {
+    const port = windowsPort(
+      vi.fn(() => readerClose()),
+      () => {
+        throw Object.assign(new Error("private detail"), { code: "EBUSY" });
+      },
+    );
+    await expect(port.warmStartCheck?.("warm-run")).resolves.toBeUndefined();
+    expect(diagnostics.emitServerDiagnostic).toHaveBeenCalledWith(
+      undefined,
+      expect.objectContaining({ correlationId: "warm-run", code: "CHECK_FAILED_EBUSY" }),
+    );
   });
 
   it("keeps a transient probe creation error closed and permits a fresh probe", async () => {

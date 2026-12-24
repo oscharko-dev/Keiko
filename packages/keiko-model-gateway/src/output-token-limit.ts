@@ -76,3 +76,35 @@ export function rejectsReasoningEffortParameter(payload: unknown): boolean {
     )
   );
 }
+
+/** The optional sampling fields a deployment can refuse. */
+export type SamplingField = "temperature" | "top_p";
+
+export const SAMPLING_FIELDS: readonly SamplingField[] = ["temperature", "top_p"];
+
+// Whether the rejection says which parameter it is about; a LiteLLM proxy writes "None" for none.
+function namesParameter(param: unknown): boolean {
+  return typeof param === "string" && param !== "" && param.toLowerCase() !== "none";
+}
+
+/**
+ * Whether a provider rejection names a sampling field a request sent AND says the deployment does
+ * not support it: a GPT-5 class deployment answers `temperature: 0` with code "unsupported_value"
+ * and "Only the default (1) value is supported"; LiteLLM answers "does not support parameters". An
+ * out-of-range value of a supported field ("invalid_value") stays the caller's error.
+ */
+export function rejectsSamplingField(payload: unknown, field: SamplingField): boolean {
+  const error = isRecord(payload) && isRecord(payload.error) ? payload.error : payload;
+  if (!isRecord(error)) return false;
+  const message = typeof error.message === "string" ? error.message.toLowerCase() : "";
+  const code = typeof error.code === "string" ? error.code.toLowerCase() : "";
+  const names =
+    error.param === field ||
+    (!namesParameter(error.param) && new RegExp(String.raw`\b${field}\b`, "u").test(message));
+  return (
+    names &&
+    /unsupported|not supported|does not support|unrecognized|unknown|extra inputs|not permitted/.test(
+      `${code} ${message}`,
+    )
+  );
+}

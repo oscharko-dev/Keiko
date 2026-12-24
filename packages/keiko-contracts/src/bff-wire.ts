@@ -2874,6 +2874,7 @@ export const CHAT_PATH_ERROR_CODES = [
   "GATEWAY_ATTEMPT_ADMISSION_DENIED",
   "GATEWAY_RATE_LIMIT",
   "GATEWAY_TIMEOUT",
+  "GATEWAY_CALLER_DEADLINE",
   "GATEWAY_CANCELLED",
   "GATEWAY_CIRCUIT_OPEN",
   "GATEWAY_PROVIDER_ERROR",
@@ -3461,6 +3462,8 @@ export type GatewayReadinessProbeStatus = "passed" | "failed" | "unsupported" | 
 // browser's activation read them back through `isInconclusiveReadinessProbe`, so neither can drift.
 export const PROBE_TIMED_OUT_WARNING = "The probe timed out before the provider answered.";
 export const PROBE_UNREACHABLE_WARNING = "The provider could not be reached for this probe.";
+// Keiko itself ended the check (a person left, a live run took over, its own time limit ran out).
+export const PROBE_STOPPED_WARNING = "The check was stopped before the provider answered.";
 // 408 and every other 5xx but 501 (not implemented) count the same way (#3591 review).
 export const PROBE_GATEWAY_BUSY_WARNING =
   "The gateway answered with a transient overload or timeout status.";
@@ -3468,6 +3471,7 @@ export const PROBE_GATEWAY_BUSY_WARNING =
 const INCONCLUSIVE_PROBE_WARNINGS: ReadonlySet<string> = new Set([
   PROBE_TIMED_OUT_WARNING,
   PROBE_UNREACHABLE_WARNING,
+  PROBE_STOPPED_WARNING,
   PROBE_GATEWAY_BUSY_WARNING,
 ]);
 

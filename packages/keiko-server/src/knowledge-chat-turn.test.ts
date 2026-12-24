@@ -592,6 +592,100 @@ it("sends the runtime inventory as the same prompt prefix in consecutive turns",
   expect(first.some((message) => message.role === "tool")).toBe(true);
   expect(second).toEqual(first);
 });
+/** Gives the first Pod `total` documents: registered copies of its one seeded document. */
+function growPod(pod: PodFixture, total: number): void {
+  pod.withStore((store) => {
+    const { db } = store._internal;
+    const seeded = db.prepare("SELECT * FROM documents LIMIT 1").get();
+    if (seeded === undefined) throw new Error("Expected a seeded document");
+    const columns = Object.keys(seeded);
+    const insert = db.prepare(
+      `INSERT INTO documents (${columns.join(", ")}) VALUES (${columns.map(() => "?").join(", ")})`,
+    );
+    for (let index = 1; index < total; index += 1) {
+      const row = { ...seeded, id: `copy-${String(index).padStart(4, "0")}` };
+      insert.run(...Object.values(row));
+    }
+  });
+}
+
+/** The one tool exchange of the turn: Keiko's own listing, and whether it has a further page. */
+function onlyListing(
+  deps: UiHandlerDeps,
+  messageId: string,
+): { readonly documentCount: unknown; readonly more: boolean } {
+  const exchanges = deps.store.findMessageById(messageId)?.toolTranscript?.exchanges ?? [];
+  expect(exchanges).toHaveLength(1);
+  const data = exchanges[0]?.result?.data as {
+    readonly totals: { readonly documentCount: number };
+    readonly nextCursor?: string;
+  };
+  return { documentCount: data.totals.documentCount, more: data.nextCursor !== undefined };
+}
+
+it.each([5, 20, 21, 600])(
+  "answers an ordinary question about a Pod of %i documents in one model call",
+  async (documentCount) => {
+    const { pod, deps } = await fixture(1, 1024, 32768);
+    growPod(pod, documentCount);
+    const accepted = deps.store.admitChatTurn("ordinary-question", {
+      chatId: pod.chatId,
+      role: "user",
+      content: "How are claims recorded today?",
+      timestamp: Date.now(),
+      runId: undefined,
+      workflowId: undefined,
+      workflowStatus: undefined,
+      shortResult: undefined,
+      taskType: undefined,
+    });
+    if (accepted.kind !== "admitted") throw new Error("Expected human turn");
+    const turn = await createChatToolTurn(
+      deps,
+      MODEL,
+      accepted.userMessage,
+      new AbortController().signal,
+      "knowledge-ordinary-question",
+    );
+    if (turn === undefined) throw new Error("Expected Knowledge-only turn");
+    let modelCalls = 0;
+    const answering: ModelPort = {
+      call: (request): Promise<NormalizedResponse> => {
+        modelCalls += 1;
+        const usage = {
+          requestId: `ordinary-${String(modelCalls)}`,
+          promptTokens: 100,
+          completionTokens: 10,
+          latencyMs: 1,
+          costClass: "low",
+        } as const;
+        const admission = request.attemptAdmission?.({ promptTokens: 100, maxOutputTokens: 100 });
+        admission?.settle(usage, true, "observed");
+        return Promise.resolve({
+          modelId: MODEL,
+          content: "Claims are recorded by phone.",
+          finishReason: "stop",
+          toolCalls: [],
+          structuredOutput: null,
+          usage,
+        });
+      },
+    };
+    const response = await turn.call(
+      turn.meter(answering),
+      { modelId: MODEL, messages: [{ role: "user", content: "How are claims recorded today?" }] },
+      new AbortController().signal,
+    );
+    expect(onlyListing(deps, accepted.userMessage.id)).toEqual({
+      documentCount,
+      more: documentCount > 20,
+    });
+    expect(response.content).toBe("Claims are recorded by phone.");
+    expect(modelCalls).toBe(1);
+  },
+  REAL_CATALOG_TIMEOUT_MS,
+);
+
 it("accounts for Knowledge tool definitions without admitting a host", async () => {
   const { pod, deps } = await fixture();
   const profile = deriveContextProfile({

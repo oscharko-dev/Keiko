@@ -343,6 +343,16 @@ describe("formatUserError", () => {
     expect(formatted.toLowerCase()).not.toContain("prompt");
   });
 
+  it("names Keiko's own time limit and blames neither the model nor the gateway", () => {
+    const formatted = formatUserError(
+      new ApiError("GATEWAY_CALLER_DEADLINE", "request for 'x' timed out", 503),
+      "Retry",
+    );
+    expect(formatted).toBe(
+      "Keiko stopped waiting at its own time limit for this step. This does not mean the model or the gateway failed. (GATEWAY_CALLER_DEADLINE)",
+    );
+  });
+
   it("maps a provider output-budget exhaustion to its own actionable chat error", () => {
     expect(
       formatUserError(

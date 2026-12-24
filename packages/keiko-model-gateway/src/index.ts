@@ -318,6 +318,7 @@ export {
   ProviderError,
   RateLimitError,
   TimeoutError,
+  CallerDeadlineError,
   TransportError,
   UnknownModelError,
   type ErrorCode,

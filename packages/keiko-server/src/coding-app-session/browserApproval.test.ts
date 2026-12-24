@@ -13,6 +13,7 @@ import {
 import { createInMemoryUiStore } from "../store/index.js";
 import { createBrowserApprovalService, type BrowserApprovalService } from "./browserApproval.js";
 import { createSessionRegistry } from "./sessionRegistry.js";
+import { WINDOW_GRANT_QUIET_LIMIT_MS } from "./windowGrants.js";
 import { APP_SESSION_COOKIE_MAX_AGE_SECONDS } from "./sessionCookie.js";
 
 const ORIGIN = "http://127.0.0.1:1983";
@@ -258,8 +259,12 @@ describe("session-only browser approval management", () => {
     );
     f.setTime(approved.descriptor.requestedAtMs + 30 * 60_000);
     const replacement = f.registry.mint("replacement launcher");
-    expect(f.service.snapshot(replacement.cookieToken)?.approvals).toEqual([]);
+    // The session is gone; the open window may still renew, so it stays listed and revocable.
     expect(f.registry.inspect(approved.completion.mint.cookieToken)).toBeUndefined();
+    expect(f.service.snapshot(replacement.cookieToken)?.approvals).toHaveLength(1);
+    f.setTime(approved.descriptor.requestedAtMs + WINDOW_GRANT_QUIET_LIMIT_MS);
+    const later = f.registry.mint("later launcher");
+    expect(f.service.snapshot(later.cookieToken)?.approvals).toEqual([]);
   });
 
   it("does not restore a revoked session when an older active operation releases", () => {
@@ -294,7 +299,7 @@ describe("session-only browser approval management", () => {
       expect(f.registry.inspect(approved.completion.mint.cookieToken)).toBeDefined();
     f.setTime(1_000_000 + 30 * 60_000);
     const replacement = f.registry.mint("replacement launcher");
-    expect(f.service.snapshot(replacement.cookieToken)?.approvals).toEqual([]);
+    expect(f.service.snapshot(replacement.cookieToken)?.approvals).toHaveLength(live.length);
     expect(f.service.request({ publicKey: key.publicKey, remember: false }, ORIGIN).state).toBe(
       "pending",
     );
@@ -317,7 +322,8 @@ describe("session-only browser approval management", () => {
     expect(f.service.request({ publicKey: key.publicKey, remember: false }, ORIGIN).state).toBe(
       "pending",
     );
-    expect(f.service.snapshot(f.ownerCookie)?.approvals).toHaveLength(live.length - 1);
+    // The evicted window keeps its renewal grant, listed and revocable.
+    expect(f.service.snapshot(f.ownerCookie)?.approvals).toHaveLength(live.length);
     expect(
       f.service.challenge({ purpose: "complete", subjectId: evicted.descriptor.requestId }, ORIGIN),
     ).toEqual({ state: "unavailable" });

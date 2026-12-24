@@ -11,8 +11,20 @@ import { emitServerDiagnostic } from "../diagnostics-log.js";
 import { sha256FileAsync } from "../file-sha256.js";
 import { createCodingRuntimeStderrDrainer } from "./codingRuntimeProcessIo.js";
 import { correlationIdOrUnknown } from "../correlation.js";
+import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
+import { activityLogEvent } from "@oscharko-dev/keiko-contracts/runtime/observability";
+import { processServerLogSink } from "../process-log-sink.js";
+import { RUNTIME_WINDOWS_START_CHECK_OPERATION } from "./codingRuntimeActivityOperations.js";
 import { HelperNotCreated } from "./nativeChildCreation.js";
 
+/**
+ * How long a start check may stay without a verdict. A slow start is no refusal, so no caller is told
+ * anything before this: the same allowance a silent PowerShell host gets. A program that is still
+ * silent then is treated like the message program application control puts in its place.
+ */
+export const WINDOWS_PROGRAM_VERDICT_MS = 60_000;
+
+/** `probe-waiting`: the program gave no answer within {@link WINDOWS_PROGRAM_VERDICT_MS}. */
 export type WindowsLaunchProbeOutcome =
   "started" | "spawn-refused" | "probe-failed" | "probe-waiting" | WindowsLaunchRefusal;
 
@@ -102,11 +114,25 @@ export type WindowsProbeTrigger = "use" | "workbench-open";
 interface ProbeAttempt {
   readonly initial: Promise<WindowsLaunchProbeOutcome>;
   current?: WindowsLaunchProbeOutcome;
+  /** The started program has not ended yet. A second one is never started beside it. */
+  running: boolean;
 }
 
 // Source identity is independent of the private executable path used by one attempt.
 const programProbes = new Map<string, ProbeAttempt>();
+// Programs that stayed silent for the whole allowance, and the refusal that later ended such a wait.
+// Asked again, such a program gets the short start limit to answer; after it the old refusal answers,
+// so nobody waits a minute twice. A genuine answer replaces it.
+const silentPrograms = new Set<string>();
+const standingRefusals = new Map<string, WindowsLaunchProbeOutcome>();
 const runningCopies = new Map<string, Promise<void>>();
+let closing = new AbortController();
+
+/** Keiko is closing: a check still waiting for its program ends and no longer holds the process. */
+export function releaseWindowsProgramProbes(): void {
+  closing.abort();
+  closing = new AbortController();
+}
 
 function definiteProbeRefusal(outcome: WindowsLaunchProbeOutcome | undefined): boolean {
   return outcome === "probe-mismatch" || outcome === "probe-silent-exit";
@@ -114,8 +140,14 @@ function definiteProbeRefusal(outcome: WindowsLaunchProbeOutcome | undefined): b
 
 export function reopenWindowsProgramProbes(): void {
   for (const [key, probe] of programProbes) {
-    if (definiteProbeRefusal(probe.current)) programProbes.delete(key);
+    if (probe.running || !definiteProbeRefusal(probe.current)) continue;
+    keepRefusalWhileAsking(key, probe.current);
+    programProbes.delete(key);
   }
+}
+
+function keepRefusalWhileAsking(key: string, refusal?: WindowsLaunchProbeOutcome): void {
+  if (refusal !== undefined && silentPrograms.has(key)) standingRefusals.set(key, refusal);
 }
 
 function programProbeKey(source: WindowsProbeSource): string {
@@ -126,7 +158,8 @@ export function rememberWindowsProgramRefusal(
   source: WindowsProbeSource,
   reason: WindowsLaunchRefusal,
 ): void {
-  programProbes.set(programProbeKey(source), { initial: Promise.resolve(reason), current: reason });
+  const refused = { initial: Promise.resolve(reason), current: reason, running: false };
+  programProbes.set(programProbeKey(source), refused);
 }
 
 // A caller may discard its copy as soon as it has a foreground outcome. The probe still
@@ -140,7 +173,12 @@ export function releaseAfterWindowsProbe(path: string, remove: () => Promise<voi
   return Promise.resolve();
 }
 
+/** Which shipped program a start check is about; a closed name, never its path. */
+export type WindowsProbedProgram = "runtime-supervisor" | "text-reader" | "step-node";
+
 interface WindowsProbe {
+  readonly program: WindowsProbedProgram;
+  readonly activityLog?: ServerLogSink | undefined;
   readonly spawn: () => ChildProcessWithoutNullStreams;
   readonly expected: readonly Buffer[];
   readonly closeInput?: boolean;
@@ -153,6 +191,18 @@ function stableVerdict(outcome: WindowsLaunchProbeOutcome | undefined): boolean 
   return outcome === "started" || definiteProbeRefusal(outcome);
 }
 
+// A Workbench open asks a refused program again.
+function retriesRefusal(
+  trigger: WindowsProbeTrigger,
+  key: string | undefined,
+  old: ProbeAttempt | undefined,
+): boolean {
+  if (trigger !== "workbench-open" || old?.running !== false) return false;
+  if (!definiteProbeRefusal(old.current)) return false;
+  if (key !== undefined) keepRefusalWhileAsking(key, old.current);
+  return true;
+}
+
 export async function probeWindowsProgram(
   probe: WindowsProbe,
   signal: AbortSignal,
@@ -162,12 +212,22 @@ export async function probeWindowsProgram(
   signal.throwIfAborted();
   const key = source === undefined ? undefined : programProbeKey(source);
   const old = key === undefined ? undefined : programProbes.get(key);
-  const retry = trigger === "workbench-open" && definiteProbeRefusal(old?.current);
+  const retry = retriesRefusal(trigger, key, old);
   const attempt = old === undefined || retry ? startProbe(probe, key, signal) : old;
   return raceAbort(
     attempt.current === undefined ? attempt.initial : Promise.resolve(attempt.current),
     signal,
   );
+}
+
+function answerAfterStartLimit(
+  standing: WindowsLaunchProbeOutcome | undefined,
+  publish: (outcome: WindowsLaunchProbeOutcome) => void,
+): ReturnType<typeof setTimeout> | undefined {
+  if (standing === undefined) return undefined;
+  return setTimeout(() => {
+    publish(standing);
+  }, WINDOWS_PROGRAM_START_MS);
 }
 
 function startProbe(
@@ -181,32 +241,78 @@ function startProbe(
     publish = resolve;
     reject = fail;
   });
-  const attempt: ProbeAttempt = { initial };
+  const standing = key === undefined ? undefined : standingRefusals.get(key);
+  const attempt: ProbeAttempt = { initial, running: true };
+  const fallback = answerAfterStartLimit(standing, publish);
   if (key !== undefined) programProbes.set(key, attempt);
   const forget = (): void => {
     if (key !== undefined && programProbes.get(key) === attempt) programProbes.delete(key);
   };
   const publishVerdict = (outcome: WindowsLaunchProbeOutcome): void => {
+    clearTimeout(fallback);
     attempt.current = outcome;
     publish(outcome);
   };
   // Individual callers cannot abort a probe shared by other windows or tasks.
-  const lifetime = key === undefined ? signal : new AbortController().signal;
-  void probeProgramOnce(probe, lifetime, (): void => {
-    publishVerdict("probe-waiting");
-  }).then(
+  const lifetime = key === undefined ? signal : closing.signal;
+  const unanswered = (): void => {
+    if (key !== undefined) silentPrograms.add(key);
+    recordStartCheckTime(probe, "probe-waiting", WINDOWS_PROGRAM_VERDICT_MS);
+    publishVerdict(standing ?? "probe-waiting");
+  };
+  void probeProgramOnce(probe, lifetime, unanswered).then(
     (outcome) => {
+      attempt.running = false;
+      if (key !== undefined) forgetSilence(key, outcome);
       publishVerdict(outcome);
       if (!stableVerdict(outcome)) forget();
     },
     (error: unknown) => {
+      attempt.running = false;
       forget();
       // A person who ends the read is no failure of the program.
       if (!lifetime.aborted) recordProbeFailure(probe, error);
+      clearTimeout(fallback);
+      // An earlier refusal never stands in for a failure: that would let a run go on unguarded.
       reject(error);
     },
   );
+  // With a standing refusal nobody waits for this verdict. Its failure is recorded above and must
+  // not count as unhandled.
+  initial.catch(() => undefined);
   return attempt;
+}
+
+function recordStartCheckTime(
+  probe: WindowsProbe,
+  outcome: WindowsLaunchProbeOutcome,
+  elapsedMs: number,
+): void {
+  if (outcome === "probe-failed" || outcome === "spawn-refused") return;
+  (probe.activityLog ?? processServerLogSink()).write(
+    activityLogEvent(
+      RUNTIME_WINDOWS_START_CHECK_OPERATION,
+      { level: "info", correlationId: correlationIdOrUnknown(probe.correlationId) },
+      { program: probe.program, outcome, durationMs: Math.round(elapsedMs) },
+    ),
+  );
+}
+
+// The runs that went on without a guard because a start check gave no answer. Their notice says so
+// instead of naming a block. Kept for this Keiko only; after a restart the general words remain.
+const unansweredRuns = new Set<string>();
+
+export function noteWindowsStartCheckUnanswered(runId: string): void {
+  unansweredRuns.add(runId);
+}
+
+export function windowsStartCheckUnanswered(runId: string): boolean {
+  return unansweredRuns.has(runId);
+}
+
+function forgetSilence(key: string, outcome: WindowsLaunchProbeOutcome): void {
+  standingRefusals.delete(key);
+  if (outcome === "started") silentPrograms.delete(key);
 }
 
 function canUnref(pipe: object): pipe is { unref(): void } {
@@ -280,7 +386,8 @@ async function probeProgramOnce(
   signal: AbortSignal,
   waiting: () => void,
 ): Promise<WindowsLaunchProbeOutcome> {
-  const deadlineAt = performance.now() + WINDOWS_PROGRAM_START_MS;
+  const startedAt = performance.now();
+  const deadlineAt = startedAt + WINDOWS_PROGRAM_VERDICT_MS;
   let child: ChildProcessWithoutNullStreams;
   try {
     child = probe.spawn();
@@ -291,7 +398,17 @@ async function probeProgramOnce(
     throw cause;
   }
   trackCopy(probe.copyPath, child);
-  return observeProbe(child, probe, signal, deadlineAt, waiting);
+  const slow = setTimeout(() => {
+    recordProbe(probe, "SLOW");
+  }, WINDOWS_PROGRAM_START_MS);
+  slow.unref();
+  try {
+    const outcome = await observeProbe(child, probe, signal, deadlineAt, waiting);
+    recordStartCheckTime(probe, outcome, performance.now() - startedAt);
+    return outcome;
+  } finally {
+    clearTimeout(slow);
+  }
 }
 
 function drainProbeStderr(stderr: ChildProcessWithoutNullStreams["stderr"]): void {

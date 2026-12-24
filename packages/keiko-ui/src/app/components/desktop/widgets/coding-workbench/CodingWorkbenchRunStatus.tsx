@@ -381,7 +381,8 @@ export function runProtection(
   // waits until the Start settles and that run is shown again.
   const run = state.run.value;
   if (starting || run?.processGuardUnavailable !== true) return undefined;
-  return run.windowsProcessTracking === true ? "windows" : "macos";
+  if (run.windowsProcessTracking !== true) return "macos";
+  return run.processGuardUnanswered === true ? "windows-unanswered" : "windows";
 }
 
 // The notice and the details that keep its words after it is closed. Where the information panel
