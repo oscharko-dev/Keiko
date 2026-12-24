@@ -19,8 +19,8 @@
 // ends it with LAB_IO_EXIT, announced first as `lab-io`. What
 // the product does once a `runIndexingJob` has started, and every store step after it, is a finding
 // of that job: a throw from its iterator as `escaped`, an event the lab cannot read in
-// `malformedEvents`, a later step by name in `afterJobErrors`. Every product event and activity
-// line is a heartbeat to the parent, which classifies a job that sends none for its stated time as a
+// `malformedEvents`, a later step by name in `afterJobErrors`. Every product event before the
+// job's end, readable or not, and every activity line is a heartbeat to the parent, which classifies a job that sends none for its stated time as a
 // hang. Its `indexing` message, sent right before each `runIndexingJob`, tells the parent that the
 // lab's own setup is done, so an exit or silence before the first one is the lab's failure. The result is written to the spec's result file.
 import { createHash } from "node:crypto";
@@ -290,8 +290,8 @@ export async function runOnce(product, store, options) {
   let escaped = null;
   // Only the product's own iterator is guarded: a throw from it is the job's `escaped` finding, and
   // an event the lab cannot read is a `malformed-event` finding, while a fault in the lab's own
-  // tracking ends the child as a lab failure instead of blaming the product. The parent has the
-  // `indexing` message before any product code of the job runs.
+  // tracking ends the child as a lab failure instead of blaming the product. The `indexing`
+  // message is written to the channel before any product code of the job runs.
   await onIndexing();
   const iterator = product.lk.runIndexingJob(jobOptions)[Symbol.asyncIterator]();
   for (;;) {
@@ -304,14 +304,15 @@ export async function runOnce(product, store, options) {
     }
     const read = readStep(step);
     if (read.done) break;
+    // Every event before the job's end is progress, readable or not. Nothing may follow the end: an
+    // event after it is the job's finding too, and no progress, so a product that keeps yielding
+    // after its end stalls into a hang instead of running forever.
+    const ended = watch.terminal !== undefined;
+    if (!ended) heartbeat();
     if (read.event === undefined) {
       malformed.add("malformed-event:unreadable");
       continue;
     }
-    // Nothing may follow the job's end: an event after it is the job's finding too, and no progress,
-    // so a product that keeps yielding after its end stalls into a hang instead of running forever.
-    const ended = watch.terminal !== undefined;
-    if (!ended) heartbeat();
     const flaw = ended ? "malformed-event:after-end" : eventFlaw(read.event);
     if (flaw === null) observeEvent(watch, read.event);
     else malformed.add(flaw);
@@ -415,7 +416,8 @@ export const BENCH_ERROR_EXIT = 3;
 // even though no record could be written. 74 is EX_IOERR; Node and native crashes do not use it.
 export const LAB_IO_EXIT = 74;
 
-// Sends a lifecycle message and waits until the parent has it (at once without a channel).
+// Sends a lifecycle message and waits until it is written to the channel (at once without one); the
+// parent reads it before the child's close event.
 function announce(type) {
   return new Promise((resolve) => (process.send ? process.send({ type }, resolve) : resolve()));
 }
@@ -484,7 +486,7 @@ async function main(specPath) {
     process.exit(BENCH_ERROR_EXIT);
   }
   if (!writeRecord(spec.resultPath, result)) return await exitLabIo();
-  // `done` says the result is written; the exit waits until the parent has it.
+  // `done` says the result is written; the exit waits until the message is on the channel.
   await announce("done");
   process.exit(0);
 }

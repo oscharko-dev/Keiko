@@ -1498,6 +1498,7 @@ describe("document corpus lab: who a throw belongs to", () => {
     };
     const { proxy, revoke } = Proxy.revocable({ kind: "document-discovered" }, {});
     revoke();
+    let beats = 0;
     const run = await runOnce(
       fakeProduct([
         throwing,
@@ -1514,9 +1515,11 @@ describe("document corpus lab: who a throw belongs to", () => {
         },
       ]),
       {},
-      options,
+      { ...options, heartbeat: () => (beats += 1) },
     );
     expect(run.malformedEvents).toEqual(["malformed-event:unreadable"]);
+    // Every event before the end is progress, the unreadable ones included.
+    expect(beats).toBe(3);
     // A readable event after them is still followed.
     expect(run.job.status).toBe("succeeded");
     // A step whose own fields throw is unreadable too; a plain step is copied, not shared.
@@ -1535,7 +1538,7 @@ describe("document corpus lab: who a throw belongs to", () => {
     expect(read.event).not.toBe(value);
   });
 
-  it("waits until the parent has the indexing message before any product code of the job runs", async () => {
+  it("waits until the indexing message is sent before any product code of the job runs", async () => {
     const order = [];
     let deliver;
     const product = fakeProduct([]);
