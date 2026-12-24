@@ -106,11 +106,14 @@ const browserStorageState = join(stateDir, "paired-browser.json");
 // instead of the intentionally-unreachable https://provider.invalid. The gateway egress policy
 // permits loopback and the config schema permits http:// for loopback hosts, so no product code
 // changes. Non-sending smoke specs are unaffected (they never dispatch a model call).
+// The mock model reads pictures. That is set here and not in the shared fixture, because the fixture
+// belongs to the performance measurement and a change there makes its committed evidence stale.
 const prepareRuntimeConfig = [
   "const fs = require('node:fs');",
   `fs.mkdirSync(${JSON.stringify(stateDir)}, { recursive: true });`,
   `const cfg = JSON.parse(fs.readFileSync(${JSON.stringify(fixtureConfigPath)}, 'utf8'));`,
   `for (const provider of cfg.providers ?? []) { provider.baseUrl = ${JSON.stringify(modelBaseUrl)}; }`,
+  "for (const capability of cfg.capabilities ?? []) { capability.supportsImageInput = true; }",
   `fs.writeFileSync(${JSON.stringify(runtimeConfigPath)}, JSON.stringify(cfg, null, 2));`,
 ].join(" ");
 
