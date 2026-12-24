@@ -2869,6 +2869,7 @@
     "keiko-server/store/chat-grounding-scope-identity",
     "keiko-server/store/chatContinuity",
     "keiko-server/store/chatCreationIntents",
+    "keiko-server/store/chatCutAnswers",
     "keiko-server/store/chatDocumentContext",
     "keiko-server/store/chatDrafts",
     "keiko-server/store/chatGitHubBinding",

@@ -1,6 +1,7 @@
+import { CHAT_CUT_ANSWERS_COLUMN } from "./chatCutAnswers.js";
 import { decodeStoredDocumentContext, encodeStoredDocumentContext } from "./chatDocumentContext.js";
 import { projectChatToolMutationHistory } from "./chatToolMutationProjection.js";
-import { decodeChatToolTranscriptForHistory } from "./chatToolTranscript.js";
+import { decodeChatToolTranscriptForHistory, withChatCutAnswers } from "./chatToolTranscript.js";
 import { listedTurnImages } from "./chatTurnImages.js";
 // ADR-0013 — chat_messages CRUD. shortResult is redacted+truncated to ≤ MAX_SHORT_RESULT before persist.
 // Issue #66 adds:
@@ -63,6 +64,7 @@ interface MessageRow {
   readonly client_turn_content_digest: string | null;
   readonly assistant_response_versions_json: string | null;
   readonly tool_transcript_json: string | null;
+  readonly cut_answers_json: string;
   readonly document_context_json: string | null;
   readonly turn_images_json: string | null;
 }
@@ -223,7 +225,10 @@ function rowToMessage(db: DatabaseSync, row: MessageRow): ChatMessage {
     groundedAnswer,
     documentContext,
     attachments: sentAttachments(row, documentContext),
-    toolTranscript: history.transcript,
+    toolTranscript:
+      row.role === "user"
+        ? withChatCutAnswers(row.cut_answers_json, history.transcript)
+        : history.transcript,
   };
   return projectChatToolMutationHistory(
     db,
@@ -235,7 +240,8 @@ function rowToMessage(db: DatabaseSync, row: MessageRow): ChatMessage {
 }
 
 const COLUMNS =
-  "id, chat_id, role, content, timestamp, run_id, workflow_id, workflow_status, short_result, task_type, grounded_answer_json, grounded_preview_citations_json, client_turn_id, client_turn_state, client_turn_content_digest, assistant_response_versions_json, tool_transcript_json, document_context_json, turn_images_json";
+  "id, chat_id, role, content, timestamp, run_id, workflow_id, workflow_status, short_result, task_type, grounded_answer_json, grounded_preview_citations_json, client_turn_id, client_turn_state, client_turn_content_digest, assistant_response_versions_json, tool_transcript_json, document_context_json, turn_images_json, " +
+  CHAT_CUT_ANSWERS_COLUMN;
 
 const SQL_LIST = `SELECT ${COLUMNS} FROM chat_messages WHERE chat_id = ? ORDER BY timestamp ASC, rowid ASC`;
 const SQL_LIST_LIMITED = `

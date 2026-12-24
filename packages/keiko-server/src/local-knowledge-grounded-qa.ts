@@ -55,6 +55,7 @@ import {
   resolveHtmlManualCitationTarget,
   resolveScopeModelUsePolicy,
   runGroundedAnswer,
+  type GroundedCitationRepair,
   type AnswerGenerator,
   type RetrievalDependencies,
   type AnswerGeneratorInput,
@@ -161,6 +162,7 @@ import { buildHtmlManualCitationNavigationTarget } from "./html-manual-citation-
 import {
   buildPackCitationIndex,
   entailmentUnavailableMarker,
+  incompleteAnswerMarker,
   missingCitationMarkerFor,
   reconcileNumericCitations,
   segmentNumericCitedClaims,
@@ -984,6 +986,8 @@ class StoreBackedAnswerGenerator implements AnswerGenerator {
   private measuredPromptTokens = 0;
   private readonly synthesis = createGroundedSynthesisCallBudget();
   private lastComplete = true;
+  // Per answer call: whether the text that call returned was cut at the length limit (#4885).
+  private readonly returnedCuts: boolean[] = [];
   private lastInput: AnswerGeneratorInput | undefined;
   /** The original of this generator's mixed answer, never another turn or persisted history. */
   private lastAnswer: string | undefined;
@@ -1007,7 +1011,17 @@ class StoreBackedAnswerGenerator implements AnswerGenerator {
     assertUsableAssistantContent(content, this.modelId);
     if (input.citationRepair !== true) this.lastAnswer = content;
     const original = this.mixedRepairOriginal(input);
-    return original === undefined ? content : this.validatedRepair(original, content);
+    const returned = original === undefined ? content : this.validatedRepair(original, content);
+    const keptOriginal = original !== undefined && returned === original;
+    this.returnedCuts.push(
+      keptOriginal ? this.returnedCuts[0] === true : response.finishReason === "length",
+    );
+    return returned;
+  }
+
+  /** Whether the text the turn publishes was cut: the repair's if it was applied, else the first. */
+  public publishedAnswerCut(repair: GroundedCitationRepair | undefined): boolean {
+    return (repair === "applied" ? this.returnedCuts.at(-1) : this.returnedCuts[0]) === true;
   }
 
   private mixedRepairOriginal(input: AnswerGeneratorInput): string | undefined {
@@ -3097,6 +3111,7 @@ interface PersistScopedGroundedAnswerInput {
   readonly context: ScopedEvidenceAnswerContext;
   readonly numericEvidence: readonly NumericEntailmentEvidence[];
   readonly promptContext?: GroundedPromptContextWire | undefined;
+  readonly answerCut: boolean;
 }
 
 function withScopedPromptContext(
@@ -3120,7 +3135,12 @@ async function persistScopedGroundedAnswer(
   );
   if (context.signal.aborted) throw new CancelledError("grounded request cancelled");
   context.assertEvidenceCurrent();
-  return publishScopedGroundedAnswer(input, citationUncertainty, elapsedMs);
+  const cutMarker = input.answerCut ? [incompleteAnswerMarker(Date.now())] : [];
+  const uncertainty = [
+    ...citationUncertainty,
+    ...cutMarker.map(({ kind, claim }) => ({ kind, claim })),
+  ];
+  return publishScopedGroundedAnswer(input, uncertainty, elapsedMs);
 }
 
 function publishScopedGroundedAnswer(
@@ -3356,6 +3376,7 @@ async function runScopedGroundedAnswer(
     context: { ...context, modelId, assertEvidenceCurrent: assertCurrent },
     numericEvidence: generator.numericEntailmentEvidence(),
     promptContext: generator.promptContext(),
+    answerCut: generator.publishedAnswerCut(result.citationRepair),
   });
 }
 

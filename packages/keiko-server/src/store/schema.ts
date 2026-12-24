@@ -2,6 +2,7 @@
 // transactional. Each migration is a `.sql` string of one or more CREATE/ALTER statements; the
 // runner applies migrations whose 1-based index > current user_version.
 
+import { ensureChatCutAnswersTable } from "./chatCutAnswers.js";
 import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import type { ServerLogSink } from "../observability/index.js";
@@ -4151,6 +4152,7 @@ export function runMigrations(db: DatabaseSync, activityLog?: ServerLogSink): vo
           },
         };
   if (pending.length > 0) applyPending(db, pending, safeLog);
+  ensureChatCutAnswersTable(db);
   if (start >= LEGACY_MANIFEST_BACKFILL_SCHEMA_VERSION) repairOrphanWorkspaceManifests(db, safeLog);
   // The open that migrates to the purge version scrubs the store files itself. Every later open
   // finishes a scrub that one still owes.

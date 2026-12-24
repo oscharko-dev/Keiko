@@ -5246,7 +5246,7 @@ describe("desktop chat SSE streaming handler", () => {
             },
           };
           const outcome = await handler(routeContext(input, captureRes().res), deps(model));
-          expect(store.findMessageById(user?.id ?? "")?.toolTranscript?.cutAnswers).toEqual([]);
+          expect(store.findMessageById(user?.id ?? "")?.toolTranscript?.cutAnswers).toBeUndefined();
           const { body } = outcome as { body: { messages: readonly ChatMessage[] } };
           expect(body.messages.map(({ id }) => id)).toContain(user?.id);
         },

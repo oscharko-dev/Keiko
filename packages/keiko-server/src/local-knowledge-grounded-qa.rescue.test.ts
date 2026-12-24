@@ -1025,6 +1025,8 @@ interface AskOptions {
   readonly chatToolTurn?: UiHandlerDeps["chatToolTurn"];
   // What the model answers a citation repair with; absent repeats the first answer.
   readonly repair?: { readonly content: string; readonly finishReason: FinishReason };
+  // How the first answer ended; absent is a natural stop.
+  readonly finishReason?: FinishReason;
 }
 
 function lexicalSupports(answer: GroundedAnswer): readonly ("weak" | undefined)[] {
@@ -1075,9 +1077,11 @@ describe("weakly supported citations", () => {
           judgeVerdict,
           repair: answerCalls > 1 ? options.repair : undefined,
         });
+        const cut = kind === "answer" && answerCalls === 1 ? options.finishReason : undefined;
         return Promise.resolve({
           modelId: "chat-model",
           ...reply,
+          ...(cut === undefined ? {} : { finishReason: cut }),
           toolCalls: [],
           structuredOutput: null,
           usage: {
@@ -1459,6 +1463,36 @@ describe("weakly supported citations", () => {
     } finally {
       resetServerLogger();
     }
+  });
+
+  it("marks a Pod answer the model cut at its length limit as cut off", async () => {
+    const answer = await askWith(
+      "The release checklist covers signing, notarization and",
+      "length-cut",
+      undefined,
+      undefined,
+      {
+        finishReason: "length",
+        // The citation repair ran out of tokens as well, so nothing finished replaces the answer.
+        repair: {
+          content: "The release checklist covers signing, notarization and",
+          finishReason: "length",
+        },
+      },
+    );
+    expect(answer.content).toContain("notarization and");
+    expect(answer.uncertainty.map((marker) => marker.kind)).toContain("incomplete-answer");
+  });
+
+  it("adds no cut mark to a Pod answer kept complete over a cut citation repair", async () => {
+    const answer = await askWith(
+      "The release checklist covers signing, notarization and upload, each step in order.",
+      "repair-cut-unmarked",
+      undefined,
+      undefined,
+      { repair: { content: "The release checklist [1", finishReason: "length" } },
+    );
+    expect(answer.uncertainty.map((marker) => marker.kind)).not.toContain("incomplete-answer");
   });
 
   it("adds no caveat when the claim shares its wording with the cited excerpt", async () => {

@@ -496,6 +496,23 @@ describe("ordinary Chat structured tool transcript", () => {
     expect(line).not.toContain("0000000b");
   });
 
+  // 1.9.0 refuses a transcript with a key it does not know, which would cost the whole chat after a
+  // downgrade. A table it does not read costs nothing.
+  it("keeps cut records out of the stored transcript and removes them with their message", () => {
+    const { store, db, id } = fixture();
+    const column = (): unknown =>
+      db.prepare("SELECT tool_transcript_json AS json FROM chat_messages WHERE id = ?").get(id)
+        ?.json;
+    const cut = { reason: "length", answer: "3:0000000a" } as const;
+    store.updateChatToolTranscript(id, { kind: "answer-cut", cut }, "cut");
+    expect(column()).toBeNull();
+    store.updateChatToolTranscript(id, { kind: "started", call }, "keep");
+    expect(column()).not.toContain("cutAnswers");
+    expect(store.findMessageById(id)?.toolTranscript?.cutAnswers).toEqual([cut]);
+    db.prepare("DELETE FROM chat_messages WHERE id = ?").run(id);
+    expect(db.prepare("SELECT COUNT(*) AS n FROM chat_answer_cuts").get()?.n).toBe(0);
+  });
+
   it("never evicts a cut record and withdraws one only for its own text", () => {
     const { store, db, id } = fixture();
     const cuts = Array.from({ length: CHAT_CUT_ANSWERS_MAX }, (_, index) => ({
@@ -576,7 +593,6 @@ describe("ordinary Chat structured tool transcript", () => {
     ["turnEnd", "not an object", "turn-end"],
     ["claimNotice", "Note from Keiko", "claim-notice"],
     ["contextElision", { elidedResultCount: -1 }, "context-elision"],
-    ["cutAnswers", [{ reason: "stop", answer: "1:0000000a" }], "answer-cut"],
   ] as const)("drops an invalid %s on read and keeps the exchanges (#4355)", (key, bad, name) => {
     const { store, db, id, logs } = fixture();
     store.updateChatToolTranscript(id, { kind: "started", call }, "keep");

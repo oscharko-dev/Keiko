@@ -4802,7 +4802,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         type: "string",
         dataClass: "closed-enum",
         required: true,
-        values: ["claim-notice", "turn-end", "context-elision", "answer-cut", "answer-whole"],
+        values: ["claim-notice", "turn-end", "context-elision", "answer-cut"],
       },
     },
     causal: "correlation",

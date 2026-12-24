@@ -1,3 +1,4 @@
+import { deleteChatCutAnswer, insertChatCutAnswer, parseChatCutAnswers } from "./chatCutAnswers.js";
 import {
   isJiraOperationBinding,
   jiraOperationActionDigest,
@@ -16,9 +17,7 @@ import {
   type ChatClaimNotice,
   type ChatCutAnswer,
   type ChatCutAnswerReason,
-  CHAT_CUT_ANSWERS_MAX,
   isChatCutAnswer,
-  isChatCutAnswerList,
   type ChatToolBatchProgress,
   type ChatToolContextElision,
   type ChatToolExchange,
@@ -614,9 +613,8 @@ const OPTIONAL_MARKERS = [
   { key: "claimNotice", name: "claim-notice", valid: isChatClaimNotice },
   { key: "turnEnd", name: "turn-end", valid: isChatToolTurnEnd },
   { key: "contextElision", name: "context-elision", valid: isChatToolContextElision },
-  { key: "cutAnswers", name: "answer-cut", valid: isChatCutAnswerList },
 ] as const;
-type DroppedMarker = (typeof OPTIONAL_MARKERS)[number]["name"];
+type DroppedMarker = (typeof OPTIONAL_MARKERS)[number]["name"] | "answer-cut";
 function dropInvalidMarkers(value: unknown): readonly DroppedMarker[] {
   if (!object(value)) return [];
   const dropped: DroppedMarker[] = [];
@@ -640,7 +638,7 @@ const MARKER_OMITTED = defineActivityLogOperation({
       type: "string",
       dataClass: "closed-enum",
       required: true,
-      values: ["claim-notice", "turn-end", "context-elision", "answer-cut", "answer-whole"],
+      values: ["claim-notice", "turn-end", "context-elision", "answer-cut"],
     },
     completeness: { type: "string", dataClass: "completeness-state", required: true },
     loss: { type: "string", dataClass: "loss-state", required: true },
@@ -677,7 +675,6 @@ function validTranscript(
       "claimNotice",
       "turnEnd",
       "contextElision",
-      "cutAnswers",
     ])
   )
     return false;
@@ -944,41 +941,37 @@ function applyReadConsent(
     : [...grants, update.grant];
   return { ...current, readGrant: update.grant, readGrants };
 }
-/** One record per answer text. A full list refuses: an older answer never loses its record. */
-function applyAnswerCut(current: StoredTranscript, cut: ChatCutAnswer): StoredTranscript {
-  const others = (current.cutAnswers ?? []).filter((entry) => entry.answer !== cut.answer);
-  if (others.length >= CHAT_CUT_ANSWERS_MAX) throw invalidRequest("Too many cut answers.");
-  return { ...current, cutAnswers: [...others, cut] };
-}
-function withdrawAnswerCut(current: StoredTranscript, answer: string): StoredTranscript {
-  const cutAnswers = (current.cutAnswers ?? []).filter((entry) => entry.answer !== answer);
-  return { ...current, cutAnswers };
-}
 /** The closed facts a turn states about its answers, beside its exchanges. */
 type FactUpdate = Extract<
   ChatToolTranscriptUpdate,
-  { kind: "claim-notice" | "turn-end" | "context-elision" | "answer-cut" | "answer-whole" }
+  { kind: "claim-notice" | "turn-end" | "context-elision" }
 >;
 const FACT_KINDS: ReadonlySet<ChatToolTranscriptUpdate["kind"]> = new Set<FactUpdate["kind"]>([
   "claim-notice",
   "turn-end",
   "context-elision",
-  "answer-cut",
-  "answer-whole",
 ]);
 function isFactUpdate(update: ChatToolTranscriptUpdate): update is FactUpdate {
   return FACT_KINDS.has(update.kind);
 }
 function applyFact(current: StoredTranscript, update: FactUpdate): StoredTranscript {
-  if (update.kind === "answer-cut") return applyAnswerCut(current, update.cut);
-  if (update.kind === "answer-whole") return withdrawAnswerCut(current, update.answer);
   if (update.kind === "claim-notice") return { ...current, claimNotice: update.notice };
   if (update.kind === "turn-end") return { ...current, turnEnd: update.end };
   return { ...current, contextElision: update.elision };
 }
+type CutUpdate = Extract<ChatToolTranscriptUpdate, { kind: "answer-cut" | "answer-whole" }>;
+function isCutUpdate(update: ChatToolTranscriptUpdate): update is CutUpdate {
+  return update.kind === "answer-cut" || update.kind === "answer-whole";
+}
+/** A cut record lives beside the transcript; the Chat's history still changed. */
+function storeCutUpdate(db: DatabaseSync, chatId: string, id: string, update: CutUpdate): void {
+  if (update.kind === "answer-cut") insertChatCutAnswer(db, id, update.cut);
+  else deleteChatCutAnswer(db, id, update.answer);
+  db.prepare("UPDATE chats SET history_revision = history_revision + 1 WHERE id = ?").run(chatId);
+}
 function applyUpdate(
   current: StoredTranscript,
-  update: ChatToolTranscriptUpdate,
+  update: Exclude<ChatToolTranscriptUpdate, CutUpdate>,
   chatId: string,
   messageId: string,
 ): StoredTranscript {
@@ -1447,6 +1440,16 @@ function markerLogFields(update: ChatToolTranscriptUpdate): {
     return { elidedResultCount: update.elision.elidedResultCount };
   return {};
 }
+/** The transcript as the Chat reads it: what is stored, with the cut records of the turn. */
+export function withChatCutAnswers(
+  json: string,
+  transcript: ChatToolTranscript | undefined,
+): ChatToolTranscript | undefined {
+  const { records, dropped } = parseChatCutAnswers(json);
+  if (dropped > 0) recordOmittedMarker("answer-cut");
+  if (records.length === 0) return transcript;
+  return { ...(transcript ?? { schemaVersion: 1, exchanges: [] }), cutAnswers: records };
+}
 export function updateChatToolTranscript(
   db: DatabaseSync,
   id: string,
@@ -1463,8 +1466,7 @@ export function updateChatToolTranscript(
     if (row === undefined || typeof row.chat_id !== "string") throw notFound("Message");
     // A regenerated answer of a completed turn may be cut as well.
     const settled = row.client_turn_state !== null && row.client_turn_state !== "pending";
-    if (settled && update.kind !== "answer-cut" && update.kind !== "answer-whole")
-      throw invalidRequest("Tool turn is no longer pending.");
+    if (settled && !isCutUpdate(update)) throw invalidRequest("Tool turn is no longer pending.");
     const current = decodeStoredTranscript(row.tool_transcript_json as string | null, {
       messageId: id,
       chatId: row.chat_id,
@@ -1473,6 +1475,10 @@ export function updateChatToolTranscript(
       exchanges: [],
     };
     const redacted = redactUpdate(update, redact);
+    if (isCutUpdate(redacted)) {
+      storeCutUpdate(db, row.chat_id, id, redacted);
+      return current.exchanges.length;
+    }
     const next = applyUpdate(current, redacted, row.chat_id, id);
     const json = encodeTranscript(next);
     decodeChatToolTranscript(json, { messageId: id, chatId: row.chat_id });

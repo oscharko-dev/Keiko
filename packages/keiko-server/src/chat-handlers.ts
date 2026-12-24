@@ -5133,10 +5133,18 @@ function validateRegenerateCommit(
   return current.assistant;
 }
 
+function statesCutAnswer(message: ChatMessage | undefined): boolean {
+  return message?.toolTranscript?.cutAnswers !== undefined;
+}
+
 // The turn message as it reads now, whenever it states or just withdrew a cut answer.
-function cutRecordMessage(deps: UiHandlerDeps, id: string): readonly ChatMessage[] {
+function cutRecordMessage(
+  deps: UiHandlerDeps,
+  id: string,
+  statedBefore: boolean,
+): readonly ChatMessage[] {
   const stored = deps.store.findMessageById(id);
-  return stored?.toolTranscript?.cutAnswers === undefined ? [] : [stored];
+  return stored !== undefined && (statedBefore || statesCutAnswer(stored)) ? [stored] : [];
 }
 
 function createKeptResponseVersion(
@@ -5165,6 +5173,7 @@ function commitRegeneratedChatTurn(
   const redactedContent = answer.content;
   const currentAssistant = validateRegenerateCommit(deps, prepared);
   if (isRouteResult(currentAssistant)) return currentAssistant;
+  const statedBefore = statesCutAnswer(deps.store.findMessageById(prepared.turn.user.id));
   const assistantMessage = createKeptResponseVersion(deps, prepared, currentAssistant.id, {
     answer,
     correlationId: delivered.correlationId ?? UNKNOWN_CORRELATION_ID,
@@ -5192,7 +5201,7 @@ function commitRegeneratedChatTurn(
       chat: updatedChat,
       messages: browserChatMessages([
         assistantMessage,
-        ...cutRecordMessage(deps, prepared.turn.user.id),
+        ...cutRecordMessage(deps, prepared.turn.user.id, statedBefore),
       ]),
       usage: response.usage,
       memory: { ...memory, actions: [] },
