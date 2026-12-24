@@ -46,7 +46,7 @@ const REPO_ROOT = resolve(LAB_ROOT, "..", "..", "..");
 const DEFAULT_OUT = join(REPO_ROOT, ".keiko-lab", "upgrade");
 // The shared files the verdict also depends on, with the sources of what the model mock and the
 // install import; the source digest covers them. A checkout's own packing is named by its commit.
-const SHARED_SOURCES = Object.freeze(
+export const SHARED_SOURCES = Object.freeze(
   [
     ["tests", "e2e", "support", "model-mock-server.mjs"],
     ["tests", "e2e", "support", "grounding-accounting-witness.mjs"],
@@ -56,7 +56,9 @@ const SHARED_SOURCES = Object.freeze(
     ["packages", "keiko-server", "src", "grounded-answer.ts"],
     ["packages", "keiko-model-gateway", "src", "prompt-token-accounting.ts"],
     ["packages", "keiko-memory-capture", "src", "salience.ts"],
+    ["packages", "keiko-memory-capture", "src", "salience-window.ts"],
     ["scripts", "testing", "release-lab", "prepare-artifact.mjs"],
+    ["scripts", "testing", "release-lab", "entry-point.mjs"],
     ["scripts", "testing", "release-lab", "windows-command.mjs"],
     ["scripts", "lib", "smoke-browser-pairing.mjs"],
     ["scripts", "lib", "is-main-module.mjs"],

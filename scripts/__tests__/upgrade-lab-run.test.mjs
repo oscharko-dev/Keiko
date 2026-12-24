@@ -2,7 +2,8 @@
 // result rendering (scripts/testing/upgrade-lab, #4956). The real runs against published versions
 // are evidence in the pull request; these tests pin the decisions those runs depend on.
 import { EventEmitter } from "node:events";
-import { resolve, sep } from "node:path";
+import { readFileSync } from "node:fs";
+import { dirname, join, resolve, sep } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -22,6 +23,7 @@ import {
 } from "../testing/upgrade-lab/result.mjs";
 import {
   INTERRUPT_SIGNALS,
+  SHARED_SOURCES,
   deniedOutputSegment,
   installExitHandlers,
   interruptHandler,
@@ -379,6 +381,30 @@ describe("result", () => {
     expect(beside.split("\n").find((line) => line.startsWith("| From | Scenario"))).toBe(
       text.split("\n").find((line) => line.startsWith("| From | Scenario")),
     );
+  });
+});
+
+describe("the lab's source digest", () => {
+  it("covers every file the shared scripts import, built ones by their source", () => {
+    const missing = [];
+    for (const file of SHARED_SOURCES.filter((path) => path.endsWith(".mjs"))) {
+      const text = readFileSync(file, "utf8");
+      for (const [, specifier] of text.matchAll(/\bfrom "(\.[^"]+)"/gu)) {
+        const imported = join(dirname(file), specifier);
+        const source = imported
+          .replace(`${sep}dist${sep}`, `${sep}src${sep}`)
+          .replace(/\.js$/u, ".ts");
+        if (!SHARED_SOURCES.includes(source)) missing.push(`${file} -> ${specifier}`);
+      }
+    }
+    expect(missing).toEqual([]);
+  });
+
+  it("covers the file that defines the prompt the model mock answers", () => {
+    const defining = SHARED_SOURCES.filter((path) =>
+      /export const SALIENCE_SYSTEM_PROMPT\b/u.test(readFileSync(path, "utf8")),
+    );
+    expect(defining).toHaveLength(1);
   });
 });
 

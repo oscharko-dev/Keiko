@@ -23,14 +23,23 @@ npm run lab:upgrade -- --from 1.7.2 --to keiko-1.8.0.tgz --out <folder>
 - `--from` names a published version or a package file; repeat it for several start versions,
   each a different one. `checkout` is no start version.
 - `--to` names a published version, a package file or `checkout` (this checkout, packed and
-  installed like a release). The checkout must be built first. The result names it by its commit, so
-  every build output that is packed must be there and at least as new as every source it is made
-  from: `dist/` and the bundled packages' `dist/` (`npm run build`), the UI (`npm run build:ui`),
-  and the installed packages against `package-lock.json` (`npm install`). Otherwise the lab refuses
-  the checkout (`prepare`), and `<out>/bench-error.log` names the older output, the newer source and
-  the commands to run. After a `git pull`, run the three build commands above again. The comparison
-  uses file times: a changed test file asks for a new build too, and build outputs copied in from
-  elsewhere look new.
+  installed like a release). The result names it by its commit, so it must be built from
+  that commit. After every `git pull`, run `npm install` and the three build commands above, in this
+  order. The lab compares file times and refuses the checkout (`prepare`) when an output is missing
+  or older than what it is made from; `<out>/bench-error.log` names it, the newer input and the
+  commands to run:
+  - the installed packages, made from `package-lock.json`;
+  - the entry files of `dist/` and of every shipped package's `dist/`, made from their sources and
+    the installed packages;
+  - the UI, made from its sources, the design system, the installed packages and those built
+    packages. `typecheck`, `lint` and `npm test` build the packages again, so run
+    `npm run build:ui` after them.
+
+  A checkout whose packages were never built fails before that comparison, because the lab loads
+  some of them itself. File times cannot show two things: a build keeps the output of a source that
+  was deleted, and outputs copied in from elsewhere can look new. `npm run clean` before the build
+  removes both.
+
 - `--out` is the output folder, by default `.keiko-lab/upgrade/` (ignored by git). The folder must
   not lie below a folder Keiko refuses as a repository location (`.claude`, `.keiko`, `.git`,
   `node_modules` and the other names in `@oscharko-dev/keiko-contracts/sensitive-path-patterns`):
@@ -187,8 +196,8 @@ throws: read the server log before you call it a lab fault, and never retry it a
 that loses data and also ends as `target-stop` shows both: exit 2 and the losses it had before the
 stop. A port another
 process holds before a start is `port-left`, a lab fault. A model mock that stops during any start,
-old or new, is `service-lost`: every model use after it would fail and read as a loss, so the checks
-of a start that ended without the mock are not reported. Once the
+old or new, is `service-lost`: every model use after it would fail and read as a loss, so checks
+made after the mock stopped are not reported. Once the
 result is written the lab ends its process, at the latest a few seconds later, so a lab service that
 did not stop cannot keep it running. An interrupted run (Ctrl+C, a closed terminal or console, or
 SIGTERM on macOS and Linux) starts no further Keiko server, kills every one it started and every

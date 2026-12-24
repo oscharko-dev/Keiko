@@ -56,6 +56,7 @@ vi.mock("../testing/upgrade-lab/session/keiko-process.mjs", () => ({
       origin: `http://127.0.0.1:${String(port)}`,
       stopClean: async () => {
         fakes.stops.push("clean");
+        fakes.duringCleanStop?.();
         const failing = fakes.stopCleanFailure?.[artifact.productVersion];
         if (failing !== undefined && fakes.label.endsWith(fakes.stopCleanFailsIn)) {
           const { BenchError } = await import("../testing/upgrade-lab/session/bench-error.mjs");
@@ -138,15 +139,21 @@ vi.mock("../testing/upgrade-lab/verify.mjs", async (importOriginal) => {
   };
 });
 
-// Real copies without the Windows access lists: every one of them starts a PowerShell, which the
-// support tests cover and which makes a scenario run here depend on the machine's load.
+// Real copies without the Windows access lists: each list copy starts a PowerShell, which would make
+// a scenario run here depend on the machine's load. upgrade-lab-verify.test.mjs covers that copy;
+// here a scenario that passes options of its own, and so could switch it off, is refused.
 vi.mock("../testing/upgrade-lab/damage.mjs", async (importOriginal) => {
   const original = await importOriginal();
-  const options = { platform: "linux" };
+  const treesOnly =
+    (copy) =>
+    (...args) => {
+      if (args.length !== 2) throw new Error("a scenario leaves the copy options alone");
+      return copy(...args, { platform: "linux" });
+    };
   return {
     ...original,
-    takeSnapshot: (sandbox, dir) => original.takeSnapshot(sandbox, dir, options),
-    restoreSnapshot: (sandbox, dir) => original.restoreSnapshot(sandbox, dir, options),
+    takeSnapshot: treesOnly(original.takeSnapshot),
+    restoreSnapshot: treesOnly(original.restoreSnapshot),
   };
 });
 
@@ -267,6 +274,7 @@ beforeEach(() => {
     verified: [],
     lostIn: {},
     afterVerify: undefined,
+    duringCleanStop: undefined,
     realScenarios: false,
     publishBeforeError: false,
     pairFailAt: 0,
@@ -633,10 +641,51 @@ describe("runStartVersion", () => {
     const published = [];
     context.publish = (section) => published.push(section);
     await expect(runStartVersion(context)).rejects.toMatchObject({ reason: "target-stop" });
-    expect(published[0].negativeControl.map(({ kind, outcome }) => [kind, outcome])).toEqual([
-      ["chat", "red-at-the-right-place"],
-      ["settings-server", "red-at-the-right-place"],
-    ]);
+    const cases = published[0].negativeControl.map(({ checks, ...entry }) => ({
+      ...entry,
+      lost: checks.filter((check) => check.status === "lost").map((check) => check.id),
+    }));
+    expect(cases).toEqual(
+      ["chat", "settings-server"].map((kind) => ({
+        kind,
+        outcome: "red-at-the-right-place",
+        removedRecords: 1,
+        lost: [kind],
+      })),
+    );
+  });
+
+  it("keeps the checks of a start whose model mock stopped only after them", async () => {
+    const { context } = scenarioContext(false);
+    let alive = true;
+    context.mock.alive = () => alive;
+    fakes.lostIn = { clean: "chat" };
+    fakes.duringCleanStop = () => {
+      if (fakes.label.endsWith(": clean")) alive = false;
+    };
+    const published = [];
+    context.publish = (section) => published.push(section);
+    await expect(runStartVersion(context)).rejects.toMatchObject({ reason: "service-lost" });
+    expect(published[0].scenarios.clean.filter((check) => check.status === "lost")).toHaveLength(1);
+  });
+
+  it("keeps the checks when a verify log cannot be written, and shows its lines", async () => {
+    const { context } = scenarioContext(false);
+    // A folder in the place of the log file makes every append fail.
+    fakes.beforeSeed = () =>
+      mkdirSync(join(context.root, "1.6.0-clean", "logs", "verify-clean.log"), { recursive: true });
+    const written = [];
+    const spy = vi.spyOn(process.stderr, "write").mockImplementation((line) => {
+      written.push(String(line));
+      return true;
+    });
+    try {
+      const section = await runStartVersion(context);
+      expect(section.scenarios.clean).toHaveLength(Object.keys(DAMAGE_KINDS).length);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(written).toContain("[upgrade-lab] chat lost: 'missing'\n");
   });
 
   it("publishes no checks of a start during which the model mock stopped", async () => {

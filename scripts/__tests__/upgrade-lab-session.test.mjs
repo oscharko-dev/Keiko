@@ -71,9 +71,9 @@ const BUILD_ALL = "run npm run build, npm run prepare:bin and npm run build:ui";
 const day = (number) => new Date(2026, 0, 1 + number);
 
 /** Writes `path` as of `time`; its folders stay at day 1, as when a file there only changed. */
-function checkoutFile(root, path, time) {
+function checkoutFile(root, path, time, text = "x") {
   mkdirSync(dirname(join(root, path)), { recursive: true });
-  writeFileSync(join(root, path), "x");
+  writeFileSync(join(root, path), text);
   utimesSync(join(root, path), time, time);
   for (let folder = dirname(path); folder !== "."; folder = dirname(folder))
     utimesSync(join(root, folder), day(1), day(1));
@@ -83,10 +83,18 @@ function checkoutFile(root, path, time) {
 function builtCheckout() {
   const root = tempRoot();
   const bundleDependencies = ["@oscharko-dev/keiko-server", "@oscharko-dev/keiko-contracts"];
-  writeFileSync(join(root, "package.json"), JSON.stringify({ bundleDependencies }));
+  checkoutFile(root, "package.json", day(1), JSON.stringify({ bundleDependencies }));
+  const ui = "packages/keiko-ui/package.json";
+  const dependencies = {
+    "@oscharko-dev/keiko-contracts": "1.0.0",
+    "@oscharko-dev/keiko-editor": "1.0.0",
+    react: "1.0.0",
+  };
+  checkoutFile(root, ui, day(1), JSON.stringify({ dependencies }));
   const steps = checkoutBuildSteps(root);
   for (const input of steps.flatMap((step) => step.inputs)) {
-    if (/\.(?:mjs|json)$/u.test(input)) checkoutFile(root, input, day(1));
+    if (input === ui) continue;
+    if (/\.(?:m?js|json)$/u.test(input)) checkoutFile(root, input, day(1));
     else {
       mkdirSync(join(root, input), { recursive: true });
       utimesSync(join(root, input), day(1), day(1));
@@ -880,7 +888,8 @@ describe("prepare", () => {
         `the checkout's dist/cli/index.js is older than ${source}: ${BUILD_ALL}`,
       );
       // Building everything but the one output that holds the source is not enough.
-      const outputs = checkoutBuildSteps(root).flatMap((step) => step.outputs);
+      const [, build, ui] = checkoutBuildSteps(root);
+      const outputs = [...build.outputs, ...ui.outputs];
       for (const other of outputs) if (other !== output) checkoutFile(root, other, day(4));
       expect(checkoutBuildProblem(root)).toBe(
         `the checkout's ${output} is older than ${source}: ${BUILD_ALL}`,
@@ -903,9 +912,29 @@ describe("prepare", () => {
     );
     checkoutFile(root, "dist/ui/csp-hashes.json", day(4));
     expect(checkoutBuildProblem(root)).toBeUndefined();
-    checkoutFile(root, "packages/keiko-contracts/src/index.ts", day(5));
-    for (const output of checkoutBuildSteps(root)[1].outputs) checkoutFile(root, output, day(6));
-    expect(checkoutBuildProblem(root)).toMatch(/keiko-contracts.*: run npm run build:ui$/u);
+    // Building the packages after the UI is too late: the UI holds their earlier build.
+    checkoutFile(root, "packages/keiko-contracts/dist/index.js", day(5));
+    expect(checkoutBuildProblem(root)).toBe(
+      "the checkout's dist/ui/static/index.html is older than packages/keiko-contracts/dist/index.js: run npm run build:ui",
+    );
+  });
+
+  it("refuses a fresh UI build that bundled an old build of a package only the UI uses", () => {
+    const root = builtCheckout();
+    checkoutFile(root, "packages/keiko-editor/src/index.ts", day(3));
+    for (const ui of ["dist/ui/static/index.html", "dist/ui/csp-hashes.json"])
+      checkoutFile(root, ui, day(4));
+    expect(checkoutBuildProblem(root)).toBe(
+      `the checkout's dist/cli/index.js is older than packages/keiko-editor/src/index.ts: ${BUILD_ALL}`,
+    );
+  });
+
+  it("refuses a build made before the packages were installed", () => {
+    const root = builtCheckout();
+    checkoutFile(root, "node_modules/.package-lock.json", day(3));
+    expect(checkoutBuildProblem(root)).toBe(
+      `the checkout's dist/cli/index.js is older than node_modules/.package-lock.json: ${BUILD_ALL}`,
+    );
   });
 
   it("compares every input of every step, and a build as old as its source is current", () => {
@@ -942,13 +971,69 @@ describe("prepare", () => {
   it("names a build input that is gone instead of skipping it", () => {
     const root = builtCheckout();
     rmSync(join(root, "tsconfig.base.json"));
-    expect(checkoutBuildProblem(root)).toBe(`the checkout has no tsconfig.base.json: ${BUILD_ALL}`);
+    expect(checkoutBuildProblem(root)).toBe(
+      "the checkout has no tsconfig.base.json, which its build needs",
+    );
   });
 
-  it("lists build inputs that this repository has", () => {
-    const inputs = checkoutBuildSteps(REPO_ROOT).flatMap((step) => step.inputs);
-    expect(inputs.filter((input) => !existsSync(join(REPO_ROOT, input)))).toEqual([]);
-    expect(inputs).toEqual(expect.arrayContaining(["packages/keiko-server/src", "src"]));
+  it("covers what this repository really packs and builds from", () => {
+    const manifest = (path) => JSON.parse(readFileSync(join(REPO_ROOT, path), "utf8"));
+    const rootManifest = manifest("package.json");
+    const [install, build, ui] = checkoutBuildSteps(REPO_ROOT);
+    const all = [install, build, ui].flatMap((step) => step.inputs);
+    const built = new Set([install, build, ui].flatMap((step) => step.outputs));
+    const sources = all.filter((input) => !built.has(input));
+    expect(sources.filter((input) => !existsSync(join(REPO_ROOT, input)))).toEqual([]);
+    // The CLI and the module entry that the package publishes.
+    expect(build.outputs).toEqual(
+      expect.arrayContaining([
+        rootManifest.bin.keiko,
+        rootManifest.exports["."].import.replace("./", ""),
+      ]),
+    );
+    // Every bundled package and every workspace package of the UI: its sources, and its own build.
+    const uiPackages = Object.keys(manifest("packages/keiko-ui/package.json").dependencies);
+    const shipped = [...rootManifest.bundleDependencies, ...uiPackages]
+      .filter((name) => name.startsWith("@oscharko-dev/"))
+      .map((name) => name.replace("@oscharko-dev/", "packages/"));
+    expect(shipped).toEqual(
+      expect.arrayContaining(["packages/keiko-server", "packages/keiko-editor"]),
+    );
+    for (const folder of shipped) {
+      for (const input of ["src", "package.json", "tsconfig.json"])
+        expect(build.inputs).toContain(`${folder}/${input}`);
+      expect(build.outputs).toContain(`${folder}/dist/index.js`);
+      expect(ui.inputs).toContain(`${folder}/dist/index.js`);
+    }
+    // The configuration each step reads beside the packages.
+    expect(install.inputs).toEqual(["package-lock.json"]);
+    expect(build.inputs).toEqual(
+      expect.arrayContaining([
+        "node_modules/.package-lock.json",
+        "src",
+        ...["base", "build", "packages"].map((name) => `tsconfig.${name}.json`),
+        "tsconfig.json",
+      ]),
+    );
+    expect(ui.inputs).toEqual(
+      expect.arrayContaining([
+        "node_modules/.package-lock.json",
+        "design-system",
+        ...["build-ui", "transpile-ui-static-js", "ui-static-cleanup"].map(
+          (name) => `scripts/${name}.mjs`,
+        ),
+        ...[
+          "src",
+          "public",
+          "package.json",
+          "tsconfig.json",
+          "tsconfig.build.json",
+          "next.config.mjs",
+          "postcss.config.mjs",
+          "design-tokens.mjs",
+        ].map((name) => `packages/keiko-ui/${name}`),
+      ]),
+    );
   });
 
   it("names a package file that cannot be read as a failed install", () => {

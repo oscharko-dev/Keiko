@@ -24,20 +24,24 @@ import { createSandbox } from "./session/sandbox.mjs";
 import { verifyThroughUi } from "./verify.mjs";
 
 /**
+ * Appends to a sandbox log for a person. A log that cannot be written never costs the run its
+ * result or its cleanup: the line then goes to the console.
+ */
+function appendLog(sandbox, name, line) {
+  try {
+    appendFileSync(join(sandbox.logDir, name), line);
+  } catch {
+    process.stderr.write(`[upgrade-lab] ${line}`);
+  }
+}
+
+/**
  * After a failed step: the page as it was, for a person, then the browser and the server stopped.
  * Every cleanup step that fails is written to the sandbox's `logs/failure.log`, never dropped: a
  * process or port left behind must be visible there.
  */
 function failureNote(sandbox, step) {
-  return (error) => {
-    const line = `${step}: ${inspect(error, { depth: 4 })}\n`;
-    try {
-      appendFileSync(join(sandbox.logDir, "failure.log"), line);
-    } catch {
-      // The log folder itself failed: the line still reaches a person, and cleanup goes on.
-      process.stderr.write(`[upgrade-lab] ${line}`);
-    }
-  };
+  return (error) => appendLog(sandbox, "failure.log", `${step}: ${inspect(error, { depth: 4 })}\n`);
 }
 
 async function cleanUpAfterFailure({ browser, server, sandbox }) {
@@ -194,23 +198,17 @@ function verifyStart(context, job) {
       chatAtStart,
       mockBaseUrl: mock.baseUrl,
       report: async (check, phase, detail) => {
-        appendFileSync(
-          join(sandbox.logDir, `verify-${label}.log`),
-          `${check} ${phase}: ${inspect(detail, { depth: 4 })}\n`,
-        );
+        const log = (line) => appendLog(sandbox, `verify-${label}.log`, `${line}\n`);
+        log(`${check} ${phase}: ${inspect(detail, { depth: 4 })}`);
         if (phase !== "lost" && phase !== "before-recovery") return;
         const name = phase === "lost" ? check : `${check}-before-recovery`;
         await page
           .screenshot({ path: join(sandbox.logDir, `verify-${label}-${name}.png`) })
-          .catch((error) =>
-            appendFileSync(
-              join(sandbox.logDir, `verify-${label}.log`),
-              `screenshot: ${String(error)}\n`,
-            ),
-          );
+          .catch((error) => log(`screenshot: ${String(error)}`));
       },
     });
     // Checks made while the model mock was gone prove nothing: `verifyNew` ends as `service-lost`.
+    // A mock that stops only after them leaves them valid.
     if (mockLost(mock, label) === undefined) job.publish(verified.checks);
     return verified;
   });

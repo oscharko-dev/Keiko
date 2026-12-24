@@ -159,9 +159,8 @@ export function prepareKeiko({ target, out }, overrides = {}) {
 const BUILD_ALL = "npm run build, npm run prepare:bin and npm run build:ui";
 const packageInputs = (name) =>
   ["src", "package.json", "tsconfig.json"].map((entry) => `packages/${name}/${entry}`);
-// What `npm run build:ui` reads beside the sources of the packages the CLI and the server ship.
+// What `npm run build:ui` reads beside the installed packages and the built workspace packages.
 const UI_INPUTS = Object.freeze([
-  ...packageInputs("keiko-editor"),
   ...packageInputs("keiko-ui"),
   "packages/keiko-ui/public",
   "packages/keiko-ui/next.config.mjs",
@@ -173,43 +172,48 @@ const UI_INPUTS = Object.freeze([
   "scripts/transpile-ui-static-js.mjs",
   "scripts/ui-static-cleanup.mjs",
 ]);
+const LOCKFILE = "package-lock.json";
+const INSTALLED_LOCKFILE = "node_modules/.package-lock.json";
 
 /**
- * The steps that make what a checkout install packs, in order: each step's outputs, the files and
- * folders they are made from, and the command that makes them again. The packed packages come from
- * the root `bundleDependencies`, so a new one is compared without a change here.
+ * The workspace packages whose build a checkout install carries: the bundled ones, and those the UI
+ * depends on. Both come from the manifests, so a new package is compared without a change here.
+ */
+function shippedPackages(root) {
+  const manifest = (path) => JSON.parse(readFileSync(join(root, path), "utf8"));
+  const bundled = manifest("package.json").bundleDependencies;
+  const ui = Object.keys(manifest("packages/keiko-ui/package.json").dependencies);
+  const scoped = [...bundled, ...ui].filter((name) => name.startsWith("@oscharko-dev/"));
+  return [...new Set(scoped)].map((name) => name.slice("@oscharko-dev/".length));
+}
+
+/**
+ * The steps that make what a checkout install packs, in order: each step's outputs, what they are
+ * made from, and the commands that make them again. A step reads what the step before it made, so
+ * a step that ran too early is older than its inputs too.
  */
 export function checkoutBuildSteps(root) {
-  const manifest = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
-  const bundled = manifest.bundleDependencies.map((name) => name.split("/").at(-1));
-  const inputs = [
-    "src",
-    "tsconfig.base.json",
-    "tsconfig.json",
-    "tsconfig.build.json",
-    "tsconfig.packages.json",
-    "package-lock.json",
-    ...bundled.flatMap(packageInputs),
-  ];
+  const packages = shippedPackages(root);
+  const packageEntries = packages.map((name) => `packages/${name}/dist/index.js`);
   return [
+    { outputs: [INSTALLED_LOCKFILE], inputs: [LOCKFILE], command: `npm install, ${BUILD_ALL}` },
     {
-      outputs: ["node_modules/.package-lock.json"],
-      inputs: ["package-lock.json"],
-      command: `npm install, ${BUILD_ALL}`,
-    },
-    {
-      outputs: [
-        "dist/cli/index.js",
-        "dist/index.js",
-        ...bundled.map((name) => `packages/${name}/dist/index.js`),
+      outputs: ["dist/cli/index.js", "dist/index.js", ...packageEntries],
+      inputs: [
+        INSTALLED_LOCKFILE,
+        "src",
+        "tsconfig.base.json",
+        "tsconfig.json",
+        "tsconfig.build.json",
+        "tsconfig.packages.json",
+        ...packages.flatMap(packageInputs),
       ],
-      inputs,
       command: BUILD_ALL,
     },
     {
       // The hashes are written last, so a UI build that failed half way leaves them old.
       outputs: ["dist/ui/static/index.html", "dist/ui/csp-hashes.json"],
-      inputs: [...inputs, ...UI_INPUTS],
+      inputs: [INSTALLED_LOCKFILE, ...packageEntries, ...UI_INPUTS],
       command: "npm run build:ui",
     },
   ];
@@ -232,8 +236,11 @@ function newestEntry(root, input) {
 }
 
 function stepProblem(root, { outputs, inputs, command }) {
-  const missing = [...outputs, ...inputs].find((path) => !existsSync(join(root, path)));
-  if (missing !== undefined) return `the checkout has no ${missing}: run ${command}`;
+  const missing = (path) => !existsSync(join(root, path));
+  const source = inputs.find(missing);
+  if (source !== undefined) return `the checkout has no ${source}, which its build needs`;
+  const output = outputs.find(missing);
+  if (output !== undefined) return `the checkout has no ${output}: run ${command}`;
   const newest = inputs
     .map((input) => newestEntry(root, input))
     .reduce((left, right) => (right.time > left.time ? right : left));
@@ -244,8 +251,8 @@ function stepProblem(root, { outputs, inputs, command }) {
 
 /**
  * Why the checkout cannot be installed as it stands, or undefined. The result names the checkout by
- * its commit, so every packed build output must be there and at least as new as every source it is
- * made from: an older one holds code of an earlier commit.
+ * its commit, so the entry file of every packed build output must be there and at least as new as
+ * everything it is made from: an older one holds code of an earlier commit.
  */
 export function checkoutBuildProblem(root = REPO_ROOT) {
   for (const step of checkoutBuildSteps(root)) {
