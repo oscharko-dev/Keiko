@@ -488,17 +488,45 @@ describe("central embedding-model migration (#4821)", () => {
     expect(count(store, SHADOW, POD_A)).toBe(0);
   });
 
-  // Two processes can share one store: a request of an earlier target can answer after another one
-  // was recorded, and its rows must neither count nor be published.
-  it("never counts or publishes a shadow vector of another target", async () => {
-    const store = await twoPodStoreWithMigration();
-    store._internal.db.exec("UPDATE vectors_shadow SET embedding_model_revision = 'other'");
+  // Two processes can share one store: another one records its own change while a request of this
+  // run is open, and the late vectors must not land in the table that now belongs to that change.
+  it("writes no vector once another target is recorded", async () => {
+    const store = await twoPodStore();
+    const choices = [
+      { capsuleId: POD_A, choice: "reindex" as const },
+      { capsuleId: POD_B, choice: "leave" as const },
+    ];
+    startEmbeddingMigration(store, TARGET, choices);
+    const overtaken = adapterFor(TARGET, () => {
+      startEmbeddingMigration(store, { ...TARGET, modelRevision: "other" }, choices);
+      return undefined;
+    });
 
-    expect(cutOverEmbeddingMigration(store)).toMatchObject({ ok: false, reason: "pods-not-ready" });
+    await reembedPodIntoShadow(store, POD_A, options(overtaken));
+
     expect(count(store, SHADOW, POD_A)).toBe(0);
+  });
 
-    const settled = await reembedPodIntoShadow(store, POD_A, options(adapterFor(TARGET)));
-    expect(settled).toMatchObject({ state: "ready" });
+  it("embeds nothing for a change another run recorded", async () => {
+    const store = await twoPodStore();
+    startEmbeddingMigration(
+      store,
+      TARGET,
+      [
+        { capsuleId: POD_A, choice: "reindex" },
+        { capsuleId: POD_B, choice: "leave" },
+      ],
+      "run-new",
+    );
+
+    const settled = await reembedPodIntoShadow(
+      store,
+      POD_A,
+      options(adapterFor(TARGET), { runId: "run-old" }),
+    );
+
+    expect(settled).toBeUndefined();
+    expect(count(store, SHADOW, POD_A)).toBe(0);
   });
 
   it("drops shadow rows that no migration record explains", async () => {

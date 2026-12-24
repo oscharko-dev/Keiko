@@ -211,33 +211,6 @@ function sameTarget(left: EmbeddingModelIdentity, right: EmbeddingModelIdentity)
   );
 }
 
-// A shadow row counts only when it belongs to the recorded target. A second process can record
-// another target while a request of the earlier one is still open, and its answer then arrives in a
-// table that already belongs to the new change.
-const DELETE_FOREIGN_SHADOW_SQL = [
-  "DELETE FROM vectors_shadow WHERE embedding_model_provider IS NOT :provider",
-  "  OR embedding_model_id IS NOT :model OR vector_dimensions IS NOT :dimensions",
-  "  OR vector_metric IS NOT :metric OR embedding_model_revision IS NOT :revision",
-  "  OR embedding_normalization IS NOT :normalization",
-  "  OR embedding_instruction_version IS NOT :instruction",
-  "  OR embedding_space_fingerprint IS NOT :fingerprint",
-  "  OR embedding_dimensions_param IS NOT :dimensionsParam",
-].join(" ");
-
-function dropForeignShadowRows(db: Db, target: EmbeddingModelIdentity): void {
-  db.prepare(DELETE_FOREIGN_SHADOW_SQL).run({
-    provider: target.provider,
-    model: target.modelId,
-    dimensions: target.vectorDimensions,
-    metric: target.vectorMetric,
-    revision: target.modelRevision ?? null,
-    normalization: target.normalization ?? null,
-    instruction: target.instructionVersion ?? null,
-    fingerprint: target.embeddingSpaceFingerprint ?? null,
-    dimensionsParam: target.dimensionsParam ?? null,
-  });
-}
-
 function dropShadowRows(db: Db, capsuleId: KnowledgeCapsuleId): void {
   db.prepare("DELETE FROM vectors_shadow WHERE capsule_id = :c").run({ c: String(capsuleId) });
 }
@@ -347,6 +320,13 @@ function storedChunkText(
   );
 }
 
+// Whether the change this vector was requested for is still the recorded one. A second process can
+// record another target while a request is open, and the shadow table then belongs to that change.
+function recordsTarget(store: KnowledgeStore, target: EmbeddingModelIdentity): boolean {
+  const record = readEmbeddingMigrationTarget(store);
+  return record !== undefined && sameTarget(record.identity, target);
+}
+
 // Whether a chunk still holds the text its embedding was requested for. Indexing can rewrite it while
 // the request is open, before any shadow row exists that the schema trigger could drop.
 function holdsText(store: KnowledgeStore, chunk: ChunkToEmbed): boolean {
@@ -397,6 +377,8 @@ export interface ReembedPodIntoShadowOptions {
   // Whether this caller still owns the pod's shadow rows; a vector that arrives afterwards is
   // dropped. Absent for the migration itself, which owns the shadow table while it runs.
   readonly ownsShadow?: () => boolean;
+  // The run of the change this caller embeds for.
+  readonly runId?: string;
   // The caller no longer reads one of the pod's sources: its stored text is not sent either.
   readonly sourceRefused?: boolean;
 }
@@ -454,7 +436,8 @@ async function embedRound(
     now: options.now,
     idSource: options.idSource,
     vectorTable: "vectors_shadow",
-    isCurrent: (chunk) => options.ownsShadow?.() !== false && holdsText(store, chunk),
+    isCurrent: (chunk) =>
+      (options.ownsShadow?.() ?? recordsTarget(store, target)) && holdsText(store, chunk),
     ...(options.maxItemsPerRequest === undefined
       ? {}
       : { maxItemsPerRequest: options.maxItemsPerRequest }),
@@ -537,6 +520,17 @@ function embedRoundLeavingRefused(refused: RefusedTexts): typeof embedRound {
   };
 }
 
+// The recorded change this run embeds for. Undefined once another process recorded a change of its
+// own: its pods are not this run's to embed.
+function targetOfRun(
+  store: KnowledgeStore,
+  runId: string | undefined,
+): ReturnType<typeof readEmbeddingMigrationTarget> {
+  const target = readEmbeddingMigrationTarget(store);
+  if (target === undefined) throw new KnowledgeStoreError("No embedding migration is running.");
+  return runId === undefined || runId === target.runId ? target : undefined;
+}
+
 // Embeds one pod's stored chunks with the target model into `vectors_shadow`. A pod is ready only
 // when every chunk it holds now has a shadow vector. Cancellation leaves it pending for a new start. A pod
 // deleted before or during its re-embed has left the migration with its rows: undefined, no error.
@@ -545,8 +539,8 @@ export async function reembedPodIntoShadow(
   capsuleId: KnowledgeCapsuleId,
   options: ReembedPodIntoShadowOptions,
 ): Promise<EmbeddingMigrationPod | undefined> {
-  const target = readEmbeddingMigrationTarget(store);
-  if (target === undefined) throw new KnowledgeStoreError("No embedding migration is running.");
+  const target = targetOfRun(store, options.runId);
+  if (target === undefined) return undefined;
   const pod = findPod(store, capsuleId);
   if (pod === undefined) return undefined;
   if (pod.choice !== "reindex") return pod;
@@ -559,7 +553,6 @@ export async function reembedPodIntoShadow(
     return settlePod(store, pod, "failed", "policy-denied");
   }
   if (options.sourceRefused === true) return settlePod(store, pod, "failed", "source-refused");
-  dropForeignShadowRows(store._internal.db, target.identity);
   settlePod(store, pod, "reindexing");
   let round: EmbedRound;
   try {
@@ -708,8 +701,6 @@ export function cutOverEmbeddingMigration(store: KnowledgeStore): EmbeddingMigra
   const db = store._internal.db;
   const now = store._internal.now();
   return inTransaction(db, (): EmbeddingMigrationCutover => {
-    const running = readEmbeddingMigrationTarget(store);
-    if (running !== undefined) dropForeignShadowRows(db, running.identity);
     const checked = precheckCutover(store);
     if (!checked.ok) return checked;
     const pods = listEmbeddingMigrationPods(store);

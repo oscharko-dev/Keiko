@@ -570,7 +570,7 @@ describe("EmbeddingMigrationPanel", () => {
     cancelMock.mockRejectedValue(new Error("offline"));
     render(<EmbeddingMigrationPanel onPodsChanged={vi.fn()} />);
     const stop = await screen.findByRole("button", { name: "Stop processing" });
-    expect(screen.getByText(/Pods you chose to delete are already deleted/)).toBeVisible();
+    expect(screen.getByText(/Stopping does not bring deleted pods back/)).toBeVisible();
 
     await userEvent.setup().click(stop);
 
@@ -882,9 +882,27 @@ describe("EmbeddingMigrationPanel", () => {
     expect(cancelMock).toHaveBeenCalledWith("run-7");
     // The banner is gone with the change: the panel says what happened, and the notice closes.
     expect(await screen.findByText("The change was discarded.")).toBeVisible();
+    expect(screen.getByRole("heading", { name: "The change was discarded." })).toHaveFocus();
     expect(screen.queryByRole("button", { name: "Discard this change" })).toBeNull();
     await userEvent.click(screen.getByRole("button", { name: "Close" }));
     expect(container).toBeEmptyDOMElement();
+  });
+
+  it("claims no discard when the change was already over", async () => {
+    fetchMock.mockResolvedValue({
+      ...NEEDED,
+      needed: false,
+      run: { id: "run-9", target: { modelId: TARGET.modelId } },
+    });
+    cancelMock.mockRejectedValue(new ApiError("MIGRATION_RUN_CHANGED", "gone", 409));
+    render(<EmbeddingMigrationPanel onPodsChanged={vi.fn()} />);
+    const discard = await screen.findByRole("button", { name: "Discard this change" });
+    fetchMock.mockResolvedValue({ ...NEEDED, needed: false, pods: [] });
+    await userEvent.click(discard);
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: "Discard this change" })).toBeNull(),
+    );
+    expect(screen.queryByText("The change was discarded.")).toBeNull();
   });
 
   it("says it starts over when the model settings changed since the open change", async () => {
@@ -1049,7 +1067,7 @@ describe("EmbeddingMigrationPanel", () => {
     });
     render(<EmbeddingMigrationPanel onPodsChanged={vi.fn()} />);
     expect(
-      await screen.findByText(/did not finish. Try again to continue where it stopped/),
+      await screen.findByText(/did not finish. Try again: what was already processed is kept/),
     ).toBeVisible();
     expect(screen.getByText(/^Not finished: the change was interrupted/)).toBeVisible();
     expect(screen.queryByText(/failed for/)).toBeNull();

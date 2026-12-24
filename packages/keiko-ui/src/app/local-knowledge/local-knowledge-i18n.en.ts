@@ -921,7 +921,7 @@ export const EN_LOCAL_KNOWLEDGE_MESSAGES = {
   "localKnowledge.migration.stop": "Stop processing",
   "localKnowledge.migration.stopping": "Stopping…",
   "localKnowledge.migration.stopNote":
-    "Stopping keeps {from} for every pod and drops what was already processed with {to}. Pods you chose to delete are already deleted.",
+    "Stopping keeps {from} for every pod and drops what this change already processed with {to}. Stopping does not bring deleted pods back.",
   "localKnowledge.migration.stopFailed": "Processing could not be stopped. Try again.",
   "localKnowledge.migration.confirm.title": "Change the search model?",
   "localKnowledge.migration.confirm.body":
@@ -960,7 +960,7 @@ export const EN_LOCAL_KNOWLEDGE_MESSAGES = {
   "localKnowledge.migration.repairFailed":
     "Processing with {to} failed for {failed} of these Knowledge Pods. They can answer again once they are processed successfully.",
   "localKnowledge.migration.stopNoteUnconfigured":
-    "If you stop, what was already processed with {to} is dropped, and each pod needs to be processed again before it can answer. Pods you chose to delete are already deleted.",
+    "If you stop, what this change already processed with {to} is dropped, and each pod needs to be processed again before it can answer. Stopping does not bring deleted pods back.",
   "localKnowledge.migration.choose.needsAck": "Confirm the deletion to continue.",
   "localKnowledge.migration.starting": "Checking {to} before processing starts.",
   "localKnowledge.migration.unfinished":
@@ -988,17 +988,17 @@ export const EN_LOCAL_KNOWLEDGE_MESSAGES = {
   "localKnowledge.migration.refused.targetChanged":
     "The search model changed since you chose. Check the change again.",
   "localKnowledge.migration.interrupted":
-    "Processing with {to} did not finish. Try again to continue where it stopped.",
+    "Processing with {to} did not finish. Try again: what was already processed is kept while the model stays the same.",
   "localKnowledge.migration.state.unfinished": "Not finished: {reason}",
   "localKnowledge.migration.interruptedStartOver":
     "Processing with {to} did not finish. The search model settings have changed since, so processing starts over.",
   "localKnowledge.migration.unfinishedUnconfigured": "A change to {to} did not finish.",
   "localKnowledge.migration.repairLocalOnly":
-    "The settings of these Knowledge Pods keep their content on this computer, so they cannot be processed with this search model: {names}.",
+    "The settings of these Knowledge Pods keep their content on this computer, so a search model cannot process them: {names}.",
   "localKnowledge.migration.reason.unexpected":
     "processing ended with an error in Keiko. Try again",
   "localKnowledge.migration.refused.preflight":
-    "The new search model could not be checked, so nothing was changed. Check the model connection and start again.",
+    "The search model could not be checked, so nothing was changed. Check the model connection and start again.",
   "localKnowledge.migration.notDeleted":
     "These pods could not be deleted and stay as they are: {names}.",
   "localKnowledge.migration.discarded": "The change was discarded.",

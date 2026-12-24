@@ -290,6 +290,8 @@ function reportRunFailure(
       },
     ),
   );
+  // A pod that could not be deleted is no failed run: the log line above records it.
+  if (keptPod !== undefined) return;
   emitServerDiagnostic(
     deps.diagnostics,
     serverDiagnosticFromError({
@@ -457,6 +459,7 @@ async function reembedPendingPods(
   attempted: Set<string>,
   signal: AbortSignal,
   correlationId: string,
+  runId: string,
 ): Promise<boolean> {
   // Re-listed after every pod: a pod created meanwhile joins the migration and is embedded too.
   for (;;) {
@@ -488,6 +491,7 @@ async function reembedPendingPods(
           now: Date.now,
           idSource: randomUUID,
           signal,
+          runId,
           logSink: processServerLogSink(),
           logContext: { jobId: correlationId, capsuleIdDigest: capsuleLogDigest(pod.capsuleId) },
           sourceRefused: refusesPodSource(store, pod.capsuleId, correlationId),
@@ -530,6 +534,7 @@ async function reembedAndCutOver(
   identity: { readonly modelId: string; readonly provider: string },
   signal: AbortSignal,
   correlationId: string,
+  runId: string,
 ): Promise<RunEndReason | undefined> {
   let round = 0;
   // One attempt per pod and round: waiting for one pod never sends another that failed again.
@@ -542,6 +547,7 @@ async function reembedAndCutOver(
       attempted,
       signal,
       correlationId,
+      runId,
     );
     if (!reachable) return "target-changed";
     if (signal.aborted) return undefined;
@@ -554,6 +560,16 @@ async function reembedAndCutOver(
     if (reopened === 0 || round === MAX_MIGRATION_ROUNDS) break;
     attempted.clear();
   }
+  return publishChange(deps, store, identity, correlationId, runId);
+}
+
+function publishChange(
+  deps: UiHandlerDeps,
+  store: KnowledgeStore,
+  identity: { readonly modelId: string; readonly provider: string },
+  correlationId: string,
+  runId: string,
+): RunEndReason | undefined {
   // The configuration can move during the last embedding request: a cutover never publishes a
   // model that is no longer the central one on the verified endpoint, which would retire a working
   // index for one no question can use. The embedded passages are kept for a new start.
@@ -561,6 +577,8 @@ async function reembedAndCutOver(
     refuse(correlationId, "target-changed", { status: 409, body: {} });
     return "target-changed";
   }
+  // Another process recorded a change of its own meanwhile: that one publishes it.
+  if (readEmbeddingMigrationTarget(store)?.runId !== runId) return undefined;
   return cutOver(store, correlationId) ? undefined : "unexpected";
 }
 
@@ -576,7 +594,7 @@ async function migrateStore(
     refuse(correlationId, "target-not-configured", { status: 409, body: {} });
     return "target-not-configured";
   }
-  return reembedAndCutOver(deps, store, target.identity, signal, correlationId);
+  return reembedAndCutOver(deps, store, target.identity, signal, correlationId, target.runId);
 }
 
 // The pods a run leaves open are settled by the run itself, with its reason. Without this the next

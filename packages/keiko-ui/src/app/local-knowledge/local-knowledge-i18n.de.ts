@@ -936,7 +936,7 @@ export const DE_LOCAL_KNOWLEDGE_MESSAGES: LocalKnowledgeMessageCatalog = {
   "localKnowledge.migration.stop": "Einlesen anhalten",
   "localKnowledge.migration.stopping": "Wird angehalten…",
   "localKnowledge.migration.stopNote":
-    "Beim Anhalten bleibt {from} für jeden Pod erhalten, und das mit {to} bereits Eingelesene wird verworfen. Pods, die du löschen wolltest, sind bereits gelöscht.",
+    "Beim Anhalten bleibt {from} für jeden Pod erhalten, und das bei diesem Wechsel mit {to} Eingelesene wird verworfen. Gelöschte Pods kommen durch das Anhalten nicht zurück.",
   "localKnowledge.migration.stopFailed":
     "Das Einlesen konnte nicht angehalten werden. Versuche es erneut.",
   "localKnowledge.migration.confirm.title": "Suchmodell wechseln?",
@@ -978,7 +978,7 @@ export const DE_LOCAL_KNOWLEDGE_MESSAGES: LocalKnowledgeMessageCatalog = {
   "localKnowledge.migration.repairFailed":
     "Bei {failed} dieser Knowledge Pods ist das Einlesen mit {to} fehlgeschlagen. Sie antworten wieder, sobald sie erfolgreich eingelesen wurden.",
   "localKnowledge.migration.stopNoteUnconfigured":
-    "Beim Anhalten wird das mit {to} bereits Eingelesene verworfen, und jeder Pod muss neu eingelesen werden, bevor er wieder antwortet. Pods, die du löschen wolltest, sind bereits gelöscht.",
+    "Beim Anhalten wird das bei diesem Wechsel mit {to} Eingelesene verworfen, und jeder Pod muss neu eingelesen werden, bevor er wieder antwortet. Gelöschte Pods kommen durch das Anhalten nicht zurück.",
   "localKnowledge.migration.choose.needsAck": "Bestätige das Löschen, um fortzufahren.",
   "localKnowledge.migration.starting": "{to} wird geprüft, bevor das Einlesen beginnt.",
   "localKnowledge.migration.unfinished":
@@ -1009,18 +1009,18 @@ export const DE_LOCAL_KNOWLEDGE_MESSAGES: LocalKnowledgeMessageCatalog = {
   "localKnowledge.migration.refused.targetChanged":
     "Das Suchmodell hat sich seit deiner Auswahl geändert. Prüfe den Wechsel erneut.",
   "localKnowledge.migration.interrupted":
-    "Das Einlesen mit {to} wurde nicht abgeschlossen. Versuche es erneut, dann geht es dort weiter.",
+    "Das Einlesen mit {to} wurde nicht abgeschlossen. Versuche es erneut: Bereits Eingelesenes bleibt erhalten, solange das Modell dasselbe ist.",
   "localKnowledge.migration.state.unfinished": "Nicht abgeschlossen: {reason}",
   "localKnowledge.migration.interruptedStartOver":
     "Das Einlesen mit {to} wurde nicht abgeschlossen. Die Einstellungen zum Suchmodell haben sich seitdem geändert, deshalb beginnt das Einlesen von vorn.",
   "localKnowledge.migration.unfinishedUnconfigured":
     "Ein Wechsel zu {to} wurde nicht abgeschlossen.",
   "localKnowledge.migration.repairLocalOnly":
-    "Die Einstellungen dieser Knowledge Pods halten ihren Inhalt auf diesem Computer, deshalb können sie nicht mit diesem Suchmodell eingelesen werden: {names}.",
+    "Die Einstellungen dieser Knowledge Pods halten ihren Inhalt auf diesem Computer, deshalb kann kein Suchmodell sie einlesen: {names}.",
   "localKnowledge.migration.reason.unexpected":
     "das Einlesen wurde durch einen Fehler in Keiko beendet. Versuche es erneut",
   "localKnowledge.migration.refused.preflight":
-    "Das neue Suchmodell konnte nicht geprüft werden, deshalb wurde nichts geändert. Prüfe die Modellverbindung und starte erneut.",
+    "Das Suchmodell konnte nicht geprüft werden, deshalb wurde nichts geändert. Prüfe die Modellverbindung und starte erneut.",
   "localKnowledge.migration.notDeleted":
     "Diese Pods konnten nicht gelöscht werden und bleiben unverändert: {names}.",
   "localKnowledge.migration.discarded": "Der Wechsel wurde verworfen.",

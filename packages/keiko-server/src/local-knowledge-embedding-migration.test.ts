@@ -1143,6 +1143,8 @@ describe("central embedding-model migration routes (#4821)", () => {
       state: "failed",
       errorCode: "target-changed",
     });
+    // Another model is configured by now: the panel must not promise to continue.
+    expect(after.keepsWork).toBe(false);
     expect(
       sink.events.filter(
         (event) =>

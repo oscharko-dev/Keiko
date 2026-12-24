@@ -2221,7 +2221,7 @@
                   <td>
                     “Checking {model} before processing starts.” No result of an earlier run is
                     shown. The window that pressed Start shows “Starting…” on its dialog; any other
-                    window, or the same one after a reload, shows this notice.
+                    window that reads the status while the start runs shows this notice.
                   </td>
                   <td>Stop processing</td>
                 </tr>
@@ -2243,15 +2243,16 @@
                     Each open pod says why. A change of the search model settings and an
                     interruption of Keiko are amber (messages.html, interrupted); every other reason
                     is red, among them an error of Keiko’s own and the new model failing on the pod.
-                    “Try again to continue where it stopped” appears only while the model and its
-                    connection are still the ones of the open change, and the passages already
-                    processed are kept then. Otherwise the notice says that processing starts over,
-                    and the person chooses again. With nothing left to choose no pod list is shown,
-                    and the notice names the change without saying the pods answer when their model
-                    is not configured. Discard says what it drops and is followed by “The change was
-                    discarded.”, which can be closed.
+                    A new try keeps the passages already processed while the model and its
+                    connection are still the ones of the open change. When they changed and the run
+                    was only interrupted, the notice says that processing starts over. In that case,
+                    and when a pod failed after such a change, the person chooses again. With
+                    nothing left to choose no pod list is shown, and the notice names the change
+                    without saying the pods answer when their model is not configured. Discard says
+                    what it drops and is followed by “The change was discarded.”, which can be
+                    closed.
                   </td>
-                  <td>Try again, or Discard this change</td>
+                  <td>Try again or choose again, or Discard this change</td>
                 </tr>
                 <tr>
                   <td>A pod chosen for deletion could not be deleted</td>
@@ -2262,7 +2263,9 @@
                   <td>Close</td>
                 </tr>
                 <tr>
-                  <td>The start was refused and there is nothing left to choose</td>
+                  <td>
+                    The start was refused because no change is needed or no model is configured
+                  </td>
                   <td>Amber notice with the reason, in the panel, after the dialog closed.</td>
                   <td>Close</td>
                 </tr>
@@ -2346,7 +2349,9 @@
           </div>
           <p class="kp-cap">
             <b>Model change in the hub</b> · blue while it runs, with a bar only for the pod being
-            processed. Amber when the change waits for the person, red once a pod has failed.
+            processed. Amber when the change waits for the person, red once a pod has failed for a
+            reason other than an interruption or a changed setting, while something is left to
+            choose.
           </p>
         </div>
 
