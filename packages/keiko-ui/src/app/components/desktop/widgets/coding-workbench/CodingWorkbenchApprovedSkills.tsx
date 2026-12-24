@@ -19,9 +19,10 @@ import styles from "./CodingWorkbenchWindow.module.css";
 import { Icons } from "../../Icons";
 import { Button } from "../shared/Button";
 import { InlineMessage } from "../shared/InlineMessage";
+import { useFocusAfterNoticeRetry } from "./codingWorkbenchNoticeFocus";
 import { useHeldNotice } from "./codingWorkbenchPairingHold";
 
-const InfoIcon = Icons.info;
+const ErrorIcon = Icons.error;
 const SKILLS_LABEL_ID = "coding-workbench-skills-label";
 
 // One label per closed category and per closed unavailable reason: a vocabulary the contract fixes,
@@ -91,7 +92,8 @@ export function ApprovedSkillsDisclosure({
 
 /**
  * The failed read of the approved skills, told where the person looks: the disclosure above sits in
- * the information popover, which nobody opens to look for a failure (#4947).
+ * the information popover, which nobody opens to look for a failure (#4947). A failed read is an
+ * error (design-system/git-window.html#reads).
  */
 export function ApprovedSkillsReadNotice({
   status,
@@ -102,17 +104,25 @@ export function ApprovedSkillsReadNotice({
 }): ReactNode {
   const t = useCodingWorkbenchTranslate();
   const held = useHeldNotice("skills", status === "unavailable");
-  if (held || status !== "unavailable") return null;
+  const shown = !held && status === "unavailable";
+  const keepFocus = useFocusAfterNoticeRetry(shown);
+  if (!shown) return null;
   return (
     <InlineMessage
       compact
       announce
-      tone="hint"
+      tone="danger"
       data-testid="coding-skills-unread"
-      icon={<InfoIcon size={16} />}
+      icon={<ErrorIcon size={16} />}
       title={t("codingWorkbench.skills.unavailable")}
       actions={
-        <Button size="sm" onClick={retry}>
+        <Button
+          size="sm"
+          onClick={() => {
+            keepFocus();
+            retry();
+          }}
+        >
           {t("codingWorkbench.skills.retry")}
         </Button>
       }

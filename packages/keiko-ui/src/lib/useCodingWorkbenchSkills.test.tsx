@@ -181,3 +181,26 @@ describe("useCodingWorkbenchSkills after a re-pair without a page load (F65)", (
     await waitFor(() => expect(getSkillsMock.mock.calls.length).toBeGreaterThan(before));
   });
 });
+
+// #4947: the failed read stands in the Workbench. A re-read must not blank it and announce it again.
+describe("useCodingWorkbenchSkills after a failed read", () => {
+  it("keeps the failure while the same run is read again, not for another run", async () => {
+    setClientDiagnosticWriter(() => undefined);
+    getSkillsMock.mockRejectedValue(new Error("offline"));
+    const { result, rerender } = renderHook(
+      (input: UseCodingWorkbenchSkillsInput) => useCodingWorkbenchSkills(input),
+      { initialProps: RUN },
+    );
+    await waitFor(() => expect(result.current.status).toBe("unavailable"));
+
+    getSkillsMock.mockReturnValue(new Promise(() => undefined));
+    rerender({ runId: "run-1", revision: 5 });
+    expect(result.current.status).toBe("unavailable");
+    act(() => result.current.retry());
+    expect(result.current.status).toBe("unavailable");
+
+    rerender({ runId: "run-2", revision: 5 });
+    expect(result.current.status).toBe("loading");
+    resetClientDiagnosticWriter();
+  });
+});

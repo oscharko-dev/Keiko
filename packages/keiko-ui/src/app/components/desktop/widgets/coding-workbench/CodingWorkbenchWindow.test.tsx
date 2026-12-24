@@ -20,6 +20,7 @@ import {
   SELECTION_MISMATCH_ERROR_CODE,
 } from "@/lib/coding-workbench-runtime-mutations";
 import userEvent from "@testing-library/user-event";
+import { fetchCodingSchedules } from "@/lib/coding-schedules-api";
 import { WorkbenchSlotProvider } from "@/lib/workbench-slot";
 import { axe } from "jest-axe";
 import * as reportApi from "@/lib/support-report-api";
@@ -356,6 +357,11 @@ function defaultTaskSession(): CodingTaskSession {
     continueIn: vi.fn(() => Promise.resolve()),
   };
 }
+
+vi.mock("@/lib/coding-schedules-api", () => ({
+  controlCodingSchedule: vi.fn(),
+  fetchCodingSchedules: vi.fn(() => Promise.resolve({ taskId: "task-7", schedules: [] })),
+}));
 
 vi.mock("@/lib/useCodingWorkbenchRuntime", () => ({
   useCodingWorkbenchRuntime: runtimeHookMock,
@@ -8885,6 +8891,49 @@ describe("CodingWorkbenchWindow #3389 mark-ready propose control", () => {
   });
 });
 
+describe("CodingWorkbenchWindow planned continuations (#4947)", () => {
+  it("counts them on the task menu and in its entry", async () => {
+    vi.mocked(fetchCodingSchedules).mockResolvedValueOnce({
+      taskId: "task-7",
+      schedules: [{ id: "aut_one", status: "active", cadence: "in", runCount: 0 }],
+    });
+    taskSessionHookMock.mockReturnValue({
+      ...defaultTaskSession(),
+      detail: {
+        task: {
+          id: "task-7",
+          title: "task-7",
+          projectPath: "/repos/keiko-checkout",
+          modelId: "coding",
+          branch: "dev",
+          workspaceId: "workspace-1",
+          taskId: "task-7",
+          status: "active",
+          createdAt: 1,
+          updatedAt: 1,
+        },
+        messages: [],
+        truncated: false,
+      },
+    });
+    renderWorkbench(
+      liveState(),
+      actions(),
+      undefined,
+      activeWorkspaceWithBinding("/repos/keiko-checkout", "/repos/keiko-checkout"),
+    );
+
+    const menu = screen.getByRole("button", { name: "Task actions" });
+    await waitFor(() => {
+      expect(menu).toHaveAccessibleDescription("1 scheduled continuation");
+    });
+    fireEvent.click(menu);
+    expect(
+      screen.getByRole("menuitem", { name: "Scheduled continuations · 1" }),
+    ).toBeInTheDocument();
+  });
+});
+
 // PR #3452 review: the skills channel distinguishes a ready EMPTY listing from a channel it could
 // not read. Passing only the listing collapsed both into "render nothing" and made the hook's retry
 // unreachable — the operator had no way back from a transient failure.
@@ -8931,7 +8980,9 @@ describe("CodingWorkbenchWindow approved-skills channel state (#3417)", () => {
     );
 
     const notice = screen.getByTestId("coding-skills-unread");
-    expect(notice).toHaveAttribute("data-tone", "hint");
+    expect(notice).toHaveAttribute("data-tone", "danger");
+    // Outside the scrolling transcript, so a long conversation cannot push it out of view.
+    expect(notice.closest('[role="log"]')).toBeNull();
     expect(notice).toHaveTextContent("The approved skills could not be read.");
     await userEvent.click(within(notice).getByRole("button", { name: "Try again" }));
     expect(retry).toHaveBeenCalledOnce();

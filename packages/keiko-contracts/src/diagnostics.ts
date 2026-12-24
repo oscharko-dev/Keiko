@@ -2741,6 +2741,7 @@ export const CLIENT_CODING_WORKBENCH_HELD_NOTICES = [
   "task-session",
   "skills",
   "mcp",
+  "schedules",
   "activity",
   "questions",
   "editor-bridge",

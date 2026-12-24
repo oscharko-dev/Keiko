@@ -3149,7 +3149,6 @@ function WorkbenchNotices({
         onOpenSettings={columns.onOpenSettings}
       />
       <CodingWorkbenchToolCheck state={state} onCheck={columns.actions.setSelectedModel} />
-      <ApprovedSkillsReadNotice status={columns.skills.status} retry={columns.skills.retry} />
       {columns.repositoryRoot !== null && workbenchRuntimeDisabled(state) ? (
         <WorkbenchNotice tone="info">{t("codingWorkbench.runtime.disabled")}</WorkbenchNotice>
       ) : null}
@@ -3199,6 +3198,7 @@ function WorkbenchHeader({
         panel={schedules}
         onPlanned={setPlanned}
       />
+      <ApprovedSkillsReadNotice status={columns.skills.status} retry={columns.skills.retry} />
     </header>
   );
 }

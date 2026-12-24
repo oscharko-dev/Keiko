@@ -795,11 +795,18 @@
               the number. With none there is no number. A failed read stands below the header,
               without opening the menu.
             </p>
+            <p
+              data-de="Lassen sich die freigegebenen Skills nicht lesen, steht unter der Kopfzeile eine Fehlermeldung mit „Erneut versuchen“. Sie bleibt stehen, während erneut gelesen wird."
+            >
+              When the approved skills cannot be read, an error message with "Try again" stands
+              below the header. It stays while the read runs again.
+            </p>
             <span class="wf-spec-count-host"
               ><button
                 type="button"
                 class="wf-spec-btn"
                 aria-label="Task actions"
+                data-de-label="Aufgabenaktionen"
                 aria-describedby="wf-menu-count"
               >
                 ⋯</button
@@ -4036,9 +4043,11 @@ received "1.0 s"</pre>
             .forEach(function (n) {
               n.textContent = n.dataset.de;
             });
-          document.querySelectorAll(".wf-win [data-de-label]").forEach(function (n) {
-            n.setAttribute("aria-label", n.dataset.deLabel);
-          });
+          document
+            .querySelectorAll(".wf-win [data-de-label], .wf-approval [data-de-label]")
+            .forEach(function (n) {
+              n.setAttribute("aria-label", n.dataset.deLabel);
+            });
           document.querySelectorAll(".wf-win").forEach(function (n) {
             n.setAttribute("lang", "de");
           });

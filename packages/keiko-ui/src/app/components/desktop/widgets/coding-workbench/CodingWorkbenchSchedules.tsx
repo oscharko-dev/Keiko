@@ -25,6 +25,8 @@ import {
   type CodingWorkbenchTranslate,
 } from "./coding-workbench-i18n";
 import { workbenchNoticeMarks } from "./codingWorkbenchNotice";
+import { useFocusAfterNoticeRetry } from "./codingWorkbenchNoticeFocus";
+import { useHeldNotice } from "./codingWorkbenchPairingHold";
 import noticeStyles from "./CodingWorkbenchNotice.module.css";
 import styles from "./CodingHistory.module.css";
 
@@ -74,9 +76,7 @@ export function CodingWorkbenchSchedules({
   useReportPlanned(view.schedules, onPlanned);
   if (taskId === undefined) return null;
   // A list that could not be read says so without the panel: nobody opens it to look for a failure.
-  if (panel?.open === false) {
-    return view.listFailed ? <ScheduleFailure retry={view.retry} /> : null;
-  }
+  if (panel?.open === false) return <ClosedScheduleFailure view={view} />;
   if (panel === undefined && view.schedules.length === 0) return null;
   const contents = (
     <ScheduleList view={view} runActive={runActive} labelled={panel === undefined} />
@@ -103,6 +103,22 @@ function useReportPlanned(
     onPlanned?.(planned);
     return (): void => onPlanned?.(0);
   }, [planned, onPlanned]);
+}
+
+function ClosedScheduleFailure({ view }: { readonly view: ScheduleView }): ReactNode {
+  // #3880: an unpaired window cannot read the list; the run status sentence says why.
+  const held = useHeldNotice("schedules", view.listFailed);
+  const shown = !held && view.listFailed;
+  const keepFocus = useFocusAfterNoticeRetry(shown);
+  if (!shown) return null;
+  return (
+    <ScheduleFailure
+      retry={(): void => {
+        keepFocus();
+        view.retry();
+      }}
+    />
+  );
 }
 
 function ScheduleFailure({ retry }: { readonly retry: () => void }): ReactNode {

@@ -68,12 +68,21 @@ export function useCodingWorkbenchSkills(
       setScoped(scopeSkillsState(runId, revision, IDLE));
       return;
     }
-    setScoped(scopeSkillsState(runId, revision, LOADING));
+    // A re-read of a run whose last read failed keeps saying so until it has an answer, so the
+    // notice and its Retry stay where they are.
+    setScoped((current) =>
+      scopeSkillsState(runId, revision, failedFor(current, runId) ? UNAVAILABLE : LOADING),
+    );
     return startSkillsRead({ runId, revision }, setScoped);
   }, [runId, revision, epoch, redemptions]);
 
-  const value = sameSkillsInput(scoped, input) ? scoped.value : inputState(input);
+  const held = sameSkillsInput(scoped, input) || failedFor(scoped, runId);
+  const value = held ? scoped.value : inputState(input);
   return { ...value, retry };
+}
+
+function failedFor(state: ScopedSkillsState, runId: string | undefined): boolean {
+  return runId !== undefined && state.runId === runId && state.value.status === "unavailable";
 }
 
 function startSkillsRead(

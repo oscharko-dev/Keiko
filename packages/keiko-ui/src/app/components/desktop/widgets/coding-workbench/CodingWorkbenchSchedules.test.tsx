@@ -12,6 +12,7 @@ import {
 } from "@/lib/i18n";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { controlCodingSchedule, fetchCodingSchedules } from "@/lib/coding-schedules-api";
+import { CodingWorkbenchPairingHold } from "./codingWorkbenchPairingHold";
 import { CodingWorkbenchSchedules } from "./CodingWorkbenchSchedules";
 
 vi.mock("@/lib/coding-schedules-api", () => ({
@@ -292,6 +293,20 @@ describe("CodingWorkbenchSchedules while its panel is closed", () => {
     expect(container).toBeEmptyDOMElement();
     unmount();
     expect(onPlanned).toHaveBeenLastCalledWith(0);
+  });
+
+  it("holds the failed read while the window is unpaired", async () => {
+    vi.mocked(fetchCodingSchedules).mockRejectedValue(new Error("offline"));
+    render(
+      <CodingWorkbenchPairingHold unpaired>
+        <CodingWorkbenchSchedules taskId="task-7" runActive={false} panel={closed} />
+      </CodingWorkbenchPairingHold>,
+    );
+    await waitFor(() => {
+      expect(fetchCodingSchedules).toHaveBeenCalled();
+    });
+    await Promise.resolve();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
   it("shows a failed read with its retry", async () => {
