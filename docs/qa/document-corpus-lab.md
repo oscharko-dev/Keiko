@@ -144,7 +144,9 @@ union (a document id or path that is not text, a skip reason, a failure without 
 that is not a whole number, a terminal event whose result status differs from its kind: `succeeded`
 for `job-completed`, `cancelled` for `job-cancelled`, `failed` for `job-failed`) is the job's finding
 `malformed-event:<kind>`, never a fault of the lab; so is any event after the job's end
-(`malformed-event:after-end`). Only those three terminal kinds end a job. A document's cause is the
+(`malformed-event:after-end`), and so is a step or event the lab cannot copy as plain data (a getter
+that throws, a revoked proxy, a function; `malformed-event:unreadable`): the lab checks and tracks only
+its own copy. Only those three terminal kinds end a job. A document's cause is the
 `IndexingJobError.code` the product reports for it; the message is kept only as a SHA-256. The
 product's parser diagnostics (for example `ENCRYPTED_PDF`) are not on the public event stream, so
 the lab does not read them, and it does not judge warnings. Nor does it see which headings the product detects: the PDF parser finds sections by its own layout heading detection, not the outline, and no public export shows the section paths. For the `repeated-headings` documents the lab therefore judges the outcome, and the section paths property test below checks that repeated paths stay unique.
@@ -201,7 +203,7 @@ the lab does not read them, and it does not judge warnings. Nor does it see whic
    run's own job cause is judged like every other job's. The resumed state (job status, every
    document's outcome and cause, document, chunk and vector counts) must equal the uninterrupted
    all-documents job, on every path with a resumed run. Where the all-documents job or the cancel job
-   has no result, the resumed run never came, or either side has no pod counts, that part is not
+   has no result, the resumed run never came, either side has no end, or either side has no pod counts, that part is not
    comparable (`null`, `cancel-resume-not-comparable`),
    never a difference nobody measured; the missing side is its own job's finding.
 5. **Memory**: peak resident memory per job stays below **2 GiB**. The job process is preloaded
