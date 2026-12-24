@@ -45,6 +45,8 @@ export const EN_LOCAL_KNOWLEDGE_MESSAGES = {
   "localKnowledge.pod.action.more": "More for {name}",
   "localKnowledge.pod.menu.open": "Open",
   "localKnowledge.pod.menu.details": "Details",
+  "localKnowledge.dock.refused":
+    "Pods dock to a chat. In the Coding Workbench, choose them in the connector menu.",
   "localKnowledge.pod.menu.placeOnCanvas": "Place on canvas",
   "localKnowledge.pod.menu.removeDocuments": "Remove documents from pod",
   "localKnowledge.pod.delete.title": "Delete “{name}”?",

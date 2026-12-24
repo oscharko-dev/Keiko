@@ -862,6 +862,7 @@ describe("ConnectorGraph — with capsules", () => {
       },
       clientX: 120,
       clientY: 140,
+      dragged: true,
     });
 
     window.removeEventListener(LOCAL_KNOWLEDGE_CONNECTOR_DROP_EVENT, dropListener);

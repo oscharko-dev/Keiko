@@ -377,6 +377,7 @@ it("shows only owned Live Pods in the Hub without sync or legacy approvals", asy
       payload: { kind: "jira-live", id: "pod-one", label: "Live Jira" },
       clientX: 120,
       clientY: 140,
+      dragged: true,
     });
   } finally {
     window.removeEventListener("keiko:local-knowledge-connector-drop", onDrop);

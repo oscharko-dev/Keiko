@@ -6,8 +6,13 @@
 // connector node, and once the new chat holds its conversation the node is connected to it through
 // `api.connect`, which binds the pod exactly as a drawn connection does. Nothing is bound to a chat
 // the person did not just open.
+//
+// Docking is the same path for a chat that is already open: a pod dropped on a window reuses its
+// node on the canvas (or places one beside the window) and connects it through `api.connect`
+// (design-system/knowledge-pods.html#dock). A window that cannot take the pod says so and nothing
+// changes.
 
-import { useEffect, useRef, type RefObject } from "react";
+import { createElement, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { newClientCorrelationId } from "@/lib/bff-correlation";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import {
@@ -15,14 +20,22 @@ import {
   LOCAL_KNOWLEDGE_USE_IN_CHAT_EVENT,
   type LocalKnowledgeConnectorDragPayload,
 } from "@/app/local-knowledge/connector-drag";
+import { isPodSourceWindow, podDocksTo } from "@/app/local-knowledge/pod-dock";
 import { takeHeldUseInChat } from "@/app/local-knowledge/use-in-chat-request";
 import type { WorkspaceApi } from "./hooks/useWorkspace.types";
+import { PodDockToast } from "./PodDockToast";
 import type { AppWindow } from "./windows/types";
 
 interface PendingConnection {
   readonly nodeId: string;
   readonly chatWindowId: string;
   readonly correlationId: string;
+}
+
+/** A pod a person let go of on a window. A new object is a new request. */
+export interface PodDockRequest {
+  readonly payload: LocalKnowledgeConnectorDragPayload;
+  readonly targetId: string;
 }
 
 export interface KnowledgeUseInChatPorts {
@@ -32,11 +45,18 @@ export interface KnowledgeUseInChatPorts {
   readonly connect: WorkspaceApi["connect"];
   /** Opens a new chat window and returns its id, or null when it was refused. */
   readonly openChat: (() => string | null) | undefined;
-  /** Places the pod on the canvas as a connector node and returns its id. */
-  readonly placeNode: (payload: LocalKnowledgeConnectorDragPayload) => string | null;
+  /** Places the pod on the canvas as a connector node (beside a window if named); returns its id. */
+  readonly placeNode: (
+    payload: LocalKnowledgeConnectorDragPayload,
+    besideWindowId?: string,
+  ) => string | null;
+  /** Brings a minimized pod node back, so a dock is never invisible. */
+  readonly restoreNode?: ((id: string) => void) | undefined;
+  readonly dockRequest?: PodDockRequest | null;
 }
 
 function chatConversationReady(chat: AppWindow): boolean {
+  if (chat.type !== "chat") return true;
   const chatId = chat.cfg["chatId"];
   return typeof chatId === "string" && chatId.length > 0;
 }
@@ -50,22 +70,22 @@ function settle(
   shouldFocus: () => boolean,
 ): boolean {
   if (!liveWindowIds.has(pending.chatWindowId) || !liveWindowIds.has(pending.nodeId)) {
-    reportClientDiagnostic("Knowledge Pod use in chat ended: a window was closed first.", {
+    reportClientDiagnostic("Knowledge Pod connection ended: a window was closed first.", {
       correlationId: pending.correlationId,
     });
     return true;
   }
   const chat = wins.find((win) => win.id === pending.chatWindowId);
   if (chat === undefined || !chatConversationReady(chat)) return false;
-  // The server records the connection (`chat.scope.update`), and one that this window refuses is named
-  // in its notice; here only a handoff that ended early is reported.
+  // For a chat the server records the connection (`chat.scope.update`) and a refusal is named in the
+  // window's notice; here only a handoff that ended early is reported.
   connect(pending.nodeId, pending.chatWindowId, shouldFocus);
   return true;
 }
 
 function discardResetHandoffs(pending: Map<string, PendingConnection>): void {
   for (const { correlationId } of pending.values()) {
-    reportClientDiagnostic("Knowledge Pod use in chat ended: the workspace was reset.", {
+    reportClientDiagnostic("Knowledge Pod connection ended: the workspace was reset.", {
       correlationId,
     });
   }
@@ -107,15 +127,79 @@ function answerUseInChatRequests(
   };
 }
 
-export function useKnowledgeUseInChat({
-  wins,
-  currentWindowStack,
-  connect,
-  openChat,
-  placeNode,
-}: KnowledgeUseInChatPorts): void {
+function podNodeOnCanvas(
+  wins: readonly AppWindow[],
+  payload: LocalKnowledgeConnectorDragPayload,
+): AppWindow | undefined {
+  return wins.find(
+    (win) =>
+      win.type === "connector" &&
+      win.cfg["selectedKind"] === payload.kind &&
+      win.cfg["selectedId"] === payload.id,
+  );
+}
+
+/** The pod's node for a dock: the one on the canvas, brought back if minimized, or a new one. */
+function dockNode(
+  wins: readonly AppWindow[],
+  payload: LocalKnowledgeConnectorDragPayload,
+  targetId: string,
+  { placeNode, restoreNode }: Pick<KnowledgeUseInChatPorts, "placeNode" | "restoreNode">,
+): string | null {
+  const onCanvas = podNodeOnCanvas(wins, payload);
+  if (onCanvas === undefined) return placeNode(payload, targetId);
+  if (onCanvas.minimized === true) restoreNode?.(onCanvas.id);
+  return onCanvas.id;
+}
+
+type PendingRef = RefObject<Map<string, PendingConnection>>;
+
+/**
+ * Queues the dock the person asked for by letting go of a pod on a window. Returns how often a
+ * window could not take the pod, so each refusal shows its own notice.
+ */
+function usePodDockRequests(
+  { wins, placeNode, restoreNode, dockRequest }: KnowledgeUseInChatPorts,
+  pending: PendingRef,
+  focusOwner: RefObject<string | null>,
+): number {
+  const handled = useRef<PodDockRequest | null>(null);
+  const [refusals, setRefusals] = useState(0);
+  useEffect(() => {
+    if (!dockRequest || handled.current === dockRequest || wins === null) return;
+    handled.current = dockRequest;
+    const { payload, targetId } = dockRequest;
+    const target = wins.find((win) => win.id === targetId);
+    if (target === undefined || isPodSourceWindow(target.type)) return;
+    const correlationId = newClientCorrelationId();
+    if (!podDocksTo(payload.kind, target.type)) {
+      setRefusals((count) => count + 1);
+      reportClientDiagnostic("Knowledge Pod dock refused: this window takes no pod.", {
+        correlationId,
+      });
+      return;
+    }
+    const nodeId = dockNode(wins, payload, targetId, { placeNode, restoreNode });
+    if (nodeId === null) {
+      reportClientDiagnostic("Knowledge Pod dock could not place the pod.", { correlationId });
+      return;
+    }
+    focusOwner.current = targetId;
+    pending.current.set(`${nodeId}~${targetId}`, {
+      nodeId,
+      chatWindowId: targetId,
+      correlationId,
+    });
+  }, [dockRequest, wins, placeNode, restoreNode, pending, focusOwner]);
+  return refusals;
+}
+
+export function useKnowledgeUseInChat(ports: KnowledgeUseInChatPorts): number {
+  const { wins, currentWindowStack, connect, openChat, placeNode, dockRequest } = ports;
   const pending = useRef(new Map<string, PendingConnection>());
   const focusOwner = useKnowledgeFocusOwner();
+  // Declared before the settling effect: a node already on the canvas connects in the same pass.
+  const refusals = usePodDockRequests(ports, pending, focusOwner);
 
   useEffect(() => {
     if (openChat === undefined) return;
@@ -132,7 +216,7 @@ export function useKnowledgeUseInChat({
         });
         return;
       }
-      pending.current.set(chatWindowId, { nodeId, chatWindowId, correlationId });
+      pending.current.set(`${nodeId}~${chatWindowId}`, { nodeId, chatWindowId, correlationId });
     };
     return answerUseInChatRequests(answer);
   }, [focusOwner, openChat, placeNode]);
@@ -145,19 +229,20 @@ export function useKnowledgeUseInChat({
     }
     if (pending.current.size === 0) return;
     const liveWindowIds = new Set(currentWindowStack?.() ?? wins.map((win) => win.id));
-    for (const [chatWindowId, current] of pending.current) {
+    for (const [key, current] of pending.current) {
       // The acknowledgement can come back after another activation, even if this bind starts first.
+      const { chatWindowId } = current;
       if (
         settle(current, wins, liveWindowIds, connect, () => focusOwner.current === chatWindowId)
       ) {
-        pending.current.delete(chatWindowId);
+        pending.current.delete(key);
       }
     }
-  }, [focusOwner, wins, currentWindowStack, connect]);
+  }, [focusOwner, wins, currentWindowStack, connect, dockRequest]);
+  return refusals;
 }
 
-/** Mounts the "Use in chat" bridge; the workspace loads it lazily, outside the first-load bundle. */
-export function KnowledgeUseInChatBridge(props: KnowledgeUseInChatPorts): null {
-  useKnowledgeUseInChat(props);
-  return null;
+/** Mounts the bridge; the workspace loads it lazily, outside the first-load bundle. */
+export function KnowledgeUseInChatBridge(props: KnowledgeUseInChatPorts): ReactNode {
+  return createElement(PodDockToast, { refusals: useKnowledgeUseInChat(props) });
 }
