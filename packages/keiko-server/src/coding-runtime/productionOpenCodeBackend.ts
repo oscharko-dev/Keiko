@@ -42,7 +42,7 @@ import type { NativeWebSearch } from "./nativeWebSearch.js";
 import type { CodingRuntimeHistory } from "./codingRuntimeHistory.js";
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, realpathSync } from "node:fs";
-import { keikoDataFolders } from "../keiko-data-folders.js";
+import { keikoDataFolderNames } from "../launch-directory.js";
 import { nativeBuildCacheAdmitted } from "./nativeBuildSettings.js";
 import { homedir, totalmem } from "node:os";
 import { NativeRuntimeStartupMemoryAdmission } from "./nativeRuntimeStartupMemoryAdmission.js";
@@ -2474,7 +2474,7 @@ function macosSandboxBackendOptions(
  * re-allow (#4847); a folder that does not exist yet has nothing to read.
  */
 function nativeDeniedReadRoots(runtimeStateRoot: string): readonly string[] {
-  const data = keikoDataFolders()
+  const data = keikoDataFolderNames()
     .filter((folder) => existsSync(folder))
     .map((folder) => realpathSync(folder));
   return [

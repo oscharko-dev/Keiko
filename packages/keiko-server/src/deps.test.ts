@@ -2574,10 +2574,10 @@ describe("buildUiHandlerDeps — UiStore wiring (ADR-0013)", () => {
   }
 
   // #4847: the UI data folder of an explicit `--ui-db` holds more than the database (the gateway
-  // configuration, memory, managed checkouts), so the folder and everything in it is Keiko's own.
+  // configuration and managed checkouts), so the folder and everything in it is Keiko's own.
   it("names the folder of an explicit UI database as a data folder", async () => {
     const data = realpathSync(tmp("db-folder-"));
-    mkdirSync(join(data, "memory"));
+    mkdirSync(join(data, "nested"));
     const deps = buildUiHandlerDeps({
       configPath: undefined,
       evidenceDir: tmp("ev-db-folder-"),
@@ -2587,7 +2587,7 @@ describe("buildUiHandlerDeps — UiStore wiring (ADR-0013)", () => {
 
     try {
       expect(installationDenialCause(data)).toBe("keiko-data-folder");
-      expect(installationDenialCause(join(data, "memory"))).toBe("keiko-data-folder");
+      expect(installationDenialCause(join(data, "nested"))).toBe("keiko-data-folder");
     } finally {
       await deps.dispose?.();
     }

@@ -299,9 +299,14 @@ import {
   recordWorkspaceRootDenied,
 } from "./workspace-root-denial-log.js";
 import { pathDenialCause, pathDenialReason } from "./files-deny.js";
-import { holdsKeikoDataFolder, insideProgramFolder } from "./launch-directory.js";
+import {
+  holdsKeikoDataFolder,
+  insideProgramFolder,
+  keikoDataFolderNames,
+  uiDatabaseFolder,
+} from "./launch-directory.js";
 import { containsPath } from "@oscharko-dev/keiko-git";
-import { announceKeikoDataFolders, uiDatabaseFolder } from "./keiko-data-folders.js";
+import { announceKeikoDataFolders } from "./keiko-data-folders.js";
 import type { CodexSubscriptionProfileCoordinator } from "./coding-codex-subscription.js";
 import {
   assertUiDbOutsideProject,
@@ -5341,6 +5346,7 @@ function runtimePathFields(options: BuildHandlerDepsOptions): {
     resolveRuntimeStateDir(options.env),
     uiDatabaseFolder(resolvedUiDbPath),
   ]);
+  keikoDataFolderNames();
   return { resolvedUiDbPath, runtimeConfigPath: localGatewayConfigPath(resolvedUiDbPath) };
 }
 

@@ -8,9 +8,8 @@
 // into `installationDenialCause`, the one predicate every root check already passes through (the
 // Files and Git read surface, project registration, the starting-project choice, restore and the
 // Coding Workbench's local binding), so none of them can disagree.
-import { realpathSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { isAbsolute, join, resolve } from "node:path";
 import { resolveRuntimeStateDir } from "@oscharko-dev/keiko-activity-log";
 
 type Env = Readonly<Record<string, string | undefined>>;
@@ -25,28 +24,6 @@ export function announceKeikoDataFolders(folders: readonly (string | undefined)[
   announcedFolders = folders.filter(
     (folder): folder is string => folder !== undefined && folder !== "" && isAbsolute(folder),
   );
-}
-
-// The system's own name of a folder, or its spelling while it does not exist yet.
-function namedFolder(folder: string): string {
-  try {
-    return realpathSync.native(folder);
-  } catch {
-    return resolve(folder);
-  }
-}
-
-/**
- * The folder of the UI database, when it is a data folder of its own: it also holds the gateway
- * configuration, memory and the managed checkouts. The home folder, or a folder that holds it, is
- * the person's and never becomes one, or every folder they own would be refused; the database file
- * itself stays guarded where a project is registered or seeded.
- */
-export function uiDatabaseFolder(uiDbPath: string, home: string = homedir()): string | undefined {
-  const folder = dirname(uiDbPath);
-  const toHome = relative(namedFolder(folder), namedFolder(home));
-  const holdsHome = toHome !== ".." && !toHome.startsWith(`..${sep}`) && !isAbsolute(toHome);
-  return holdsHome ? undefined : folder;
 }
 
 function configuredFolder(value: string | undefined, cwd: string): string | undefined {

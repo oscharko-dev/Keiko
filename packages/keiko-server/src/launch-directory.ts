@@ -3,6 +3,7 @@
 // keiko-cli starts such a Keiko without a default project. Duplicated on purpose (keiko-cli
 // `portable-management.ts`): the server must not depend on the CLI; each side's tests pin the
 // literal.
+import { homedir } from "node:os";
 import { realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { realpath } from "node:fs/promises";
@@ -280,6 +281,26 @@ function folderSystemNames(folder: string): readonly string[] {
 
 async function folderSystemNamesAsync(folder: string): Promise<readonly string[]> {
   return folderNames(folder, await resolveSystemNameAsync(folder));
+}
+
+/**
+ * Every name each data folder has had, resolved now. The composition calls it so a link re-pointed
+ * before the first root check still protects what the server opened at startup.
+ */
+export function keikoDataFolderNames(folders: readonly string[] = keikoDataFolders()): string[] {
+  return [...new Set(folders.flatMap(folderSystemNames))];
+}
+
+/**
+ * The folder of the UI database, when it is a data folder of its own: it also holds the gateway
+ * configuration and the managed checkouts. The home folder, or a folder that holds it, never becomes
+ * one through this rule, or every folder the person owns would be refused; project registration and
+ * seeding still apply their own UI database rule there.
+ */
+export function uiDatabaseFolder(uiDbPath: string, home: string = homedir()): string | undefined {
+  const folder = dirname(uiDbPath);
+  const holdsHome = containsPath(systemName(folder) ?? folder, systemName(home) ?? home);
+  return holdsHome ? undefined : folder;
 }
 
 // A data folder that lies in a `.keiko` folder below a folder is the designed layout of a Keiko

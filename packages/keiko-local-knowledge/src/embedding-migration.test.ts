@@ -856,7 +856,7 @@ describe("central embedding-model migration (#4821)", () => {
 
   // Encryption seals the same text differently every time, so only the writer can tell an unchanged
   // rewrite from a changed one.
-  it("keeps the shadow vector when the same indexed text is persisted again, sealed or not", async () => {
+  it("keeps the shadow vector when the same indexed text is persisted again, although sealing changes its bytes", async () => {
     const store = await twoPodStore();
     const { db } = store._internal;
     const cipher = createEncryptedContentCipher(new Uint8Array(32).fill(7));
@@ -894,7 +894,7 @@ describe("central embedding-model migration (#4821)", () => {
         .get({ id: chunk.id }),
     ).toEqual({ k: "key-2", at: 2 });
 
-    persistChunkIndexedText(db, cipher, { ...row, augmentedText: "a changed passage" });
+    persistChunkIndexedText(db, cipher, { ...row, contextPrefix: "moved to another heading" });
     expect(count(store, SHADOW, POD_A)).toBe(embedded - 1);
   });
 });

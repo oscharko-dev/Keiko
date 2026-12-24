@@ -554,8 +554,8 @@ connection is alive; slowness alone never ends a Chat turn, a Coding run or a to
 
 No surface (Coding Workbench, Chat, Files, Git, tools, defaults, restore) uses Keiko's own program
 folder, an installation payload, its runtime state directory (`KEIKO_STATE_DIR`, else `<launch
-folder>/.keiko`), its UI data folder (`KEIKO_UI_DATA_DIR`, else `~/.keiko`), the folder of its UI
-database (`--ui-db`, unless that is the home folder itself; registration still refuses a project inside it) or a configured
+folder>/.keiko`), its UI data folder (`KEIKO_UI_DATA_DIR`, else `~/.keiko`), the folder of the UI
+database (`--ui-db`; not when it is the home folder or holds it) or a configured
 `KEIKO_MEMORY_DIR` as a workspace root or write target, nor any folder that lies inside one or holds
 one. The one exception is a folder that holds Keiko's data only inside a `.keiko` folder (the
 default of `keiko start` in a project or in a package of a larger repository): the folder stays
