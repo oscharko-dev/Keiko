@@ -75,6 +75,7 @@ import {
 import {
   appendVerificationCheck,
   EMPTY_VERIFICATION_CHECK_HISTORY,
+  coveredVerificationChecks,
   verificationCheckRecord,
   type VerificationCheckHistory,
 } from "./verificationChecks.js";
@@ -711,7 +712,12 @@ interface VerifiedCommitRecordExtras {
   readonly headSha?: string | undefined;
   readonly details?: Pick<
     VerifiedCommitResult,
-    "blockReason" | "preflightFindings" | "violations" | "failedChecks" | "failedCheckPackages"
+    | "blockReason"
+    | "preflightFindings"
+    | "violations"
+    | "failedChecks"
+    | "failedCheckPackages"
+    | "coveredChecks"
   >;
   readonly activity?: Pick<
     VerifiedCommitActivityFields,
@@ -1302,8 +1308,13 @@ class VerifiedCommitController implements VerifiedCommitService {
     signal: AbortSignal | undefined,
   ): VerifiedCommitResult | undefined {
     const { context, binding, review } = proposal;
+    const covered = coveredVerificationChecks(
+      this.historyOf(context.runId),
+      binding.stagedTreeDigest,
+    );
     const recorded = this.record(context, binding, "approval-required", "approval-required", {
       activity: reviewActivity(review, renameCount),
+      ...(covered.length === 0 ? {} : { details: { coveredChecks: covered } }),
     });
     if (signal?.aborted !== true) return recorded;
     this.proposals.delete(binding.proposalId);

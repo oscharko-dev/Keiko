@@ -1636,6 +1636,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.approval.commit.message": "Geprüfte Commit-Nachricht",
   "codingWorkbench.approval.commit.binding": "Exakte Commit-Bindung",
   "codingWorkbench.approval.commit.proposal": "Vorschlag",
+  "codingWorkbench.approval.commit.checks": "Bestandene Prüfungen für diesen vorgemerkten Stand",
   "codingWorkbench.approval.commit.verification": "Verifizierungsnachweis",
   "codingWorkbench.approval.commit.base": "Basis-Commit",
   "codingWorkbench.approval.commit.parent": "Übergeordneter Commit",

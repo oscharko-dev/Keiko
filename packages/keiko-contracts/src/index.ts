@@ -5259,6 +5259,7 @@ export type {
   VerifiedCommitReason,
   VerifiedCommitBinding,
   VerifiedCommitResult,
+  VerifiedCommitCoveredCheck,
   isVerifiedCommitResult,
 } from "./verified-commit.js";
 

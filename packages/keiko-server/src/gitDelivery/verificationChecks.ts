@@ -15,6 +15,7 @@ import type {
   VerificationReport,
   VerificationStatus,
 } from "@oscharko-dev/keiko-contracts";
+import { isVerifiedCommitCheckFolder } from "@oscharko-dev/keiko-contracts/runtime/verified-commit";
 
 /** How many verification calls one run's history keeps; older ones are counted as omitted. */
 export const VERIFICATION_CHECK_HISTORY_MAX = 24;
@@ -99,6 +100,24 @@ export function appendVerificationCheck(
   const records = [...history.records, record];
   const dropped = Math.max(0, records.length - VERIFICATION_CHECK_HISTORY_MAX);
   return { records: records.slice(dropped), omitted: history.omitted + dropped };
+}
+
+/** The checks that passed on this exact staged tree, each kind and folder once. */
+export function coveredVerificationChecks(
+  history: VerificationCheckHistory,
+  stagedTreeDigest: string,
+): readonly { readonly kind: VerificationKind; readonly packageDir?: string }[] {
+  const covered = new Map<string, { kind: VerificationKind; packageDir?: string }>();
+  for (const record of history.records) {
+    if (record.stagedTreeDigest !== stagedTreeDigest) continue;
+    const { packageDir } = record;
+    const folder =
+      packageDir !== undefined && isVerifiedCommitCheckFolder(packageDir) ? { packageDir } : {};
+    for (const { kind, status } of record.steps) {
+      if (status === "passed") covered.set(`${kind} ${packageDir ?? ""}`, { kind, ...folder });
+    }
+  }
+  return [...covered.values()];
 }
 
 // ─── Reading a history back from evidence: any unexpected shape is refused ─────────────────────

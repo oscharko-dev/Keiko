@@ -14,6 +14,7 @@ import { reportCodingWorkbenchInteraction } from "@/lib/coding-workbench-interac
 import type { CodingWorkbenchTranslate } from "./coding-workbench-i18n";
 import { DisclosureChevron } from "./CodingWorkbenchDisclosureChevron";
 import styles from "./CodingWorkbenchWindow.module.css";
+import { checkName } from "./codingWorkbenchCheckName";
 
 type CommitReview = NonNullable<CodingWorkbenchRuntimePendingApprovalReview["verifiedCommit"]>;
 
@@ -141,8 +142,31 @@ export function CodingWorkbenchCommitReview({
           {commit.message}
         </pre>
       </section>
+      <CoveredChecks checks={commit.result.coveredChecks} t={t} />
       <CodingWorkbenchCommitBinding result={commit.result} t={t} />
     </>
+  );
+}
+
+// Which checks, of which packages, passed on exactly the change this commit holds (FU-1221-37.1).
+function CoveredChecks({
+  checks,
+  t,
+}: {
+  readonly checks: CommitReview["result"]["coveredChecks"];
+  readonly t: CodingWorkbenchTranslate;
+}): ReactNode {
+  if (checks === undefined) return null;
+  const title = t("codingWorkbench.approval.commit.checks");
+  return (
+    <section className={styles.approvalResearch} aria-label={title}>
+      <h3 className={styles.approvalResearchTitle}>{title}</h3>
+      <ul>
+        {checks.map((check) => (
+          <li key={`${check.kind} ${check.packageDir ?? ""}`}>{checkName(t, check)}</li>
+        ))}
+      </ul>
+    </section>
   );
 }
 

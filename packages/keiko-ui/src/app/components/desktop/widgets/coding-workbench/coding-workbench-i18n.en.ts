@@ -1570,6 +1570,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.approval.commit.message": "Reviewed commit message",
   "codingWorkbench.approval.commit.binding": "Exact commit binding",
   "codingWorkbench.approval.commit.proposal": "Proposal",
+  "codingWorkbench.approval.commit.checks": "Checks that passed on this staged change",
   "codingWorkbench.approval.commit.verification": "Verification evidence",
   "codingWorkbench.approval.commit.base": "Base commit",
   "codingWorkbench.approval.commit.parent": "Parent commit",
