@@ -2294,6 +2294,41 @@ describe("VerificationRunnerManager — runToReport's dependency-bootstrap and s
     });
   });
 
+  // Whether an install over an existing tree could keep npm's record of the package sources.
+  it.each([true, false])(
+    "says on the dependencies line that the record was kept: %s",
+    async (kept) => {
+      const events: ServerLogEvent[] = [];
+      const reinstalled: VerificationReport = {
+        ...report(["targeted-test"]),
+        dependencies: {
+          state: "installed",
+          lockfile: "present",
+          exitCode: 0,
+          durationMs: 5,
+          recordKept: kept,
+        },
+      };
+      expect(isVerificationDependencySummary(reinstalled.dependencies)).toBe(true);
+      const manager = makeManager({
+        activityLog: { write: (event): void => void events.push(event) },
+        execute: fakePort(reinstalled).port,
+      });
+
+      await manager.runToReport(
+        input({
+          kinds: ["targeted-test"],
+          targetPath: "src/a.test.ts",
+          correlationId: "deps-kept",
+        }),
+        new AbortController().signal,
+      );
+
+      const line = events.find((event) => event.op === "editor.verification.dependencies");
+      expect(formatActivityLogProofLine(line ?? {})).toContain(`"recordKept":${String(kept)}`);
+    },
+  );
+
   it("carries the install's registry egress counts on the dependencies line", async () => {
     const events: ServerLogEvent[] = [];
     const withEgress: VerificationReport = {

@@ -24084,6 +24084,11 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         dataClass: "closed-enum",
         required: false,
       },
+      recordKept: {
+        type: "boolean",
+        dataClass: "closed-enum",
+        required: false,
+      },
       state: {
         type: "string",
         dataClass: "closed-enum",

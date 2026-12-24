@@ -92,6 +92,7 @@ describe("isVerificationDependencySummary", () => {
     { completionReceipt: "current" },
     { completionRecorded: true },
     { completionReceipt: "missing", completionRecorded: "true" },
+    { recordKept: "true" },
   ])("rejects malformed completion evidence %j", (completion) => {
     expect(isVerificationDependencySummary({ ...dependencySummary(), ...completion })).toBe(false);
   });

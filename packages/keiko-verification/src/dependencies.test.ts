@@ -1,6 +1,7 @@
 import { CommandDeniedError } from "@oscharko-dev/keiko-tools";
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -835,6 +836,8 @@ describe("runDependencyBootstrap — install exec outcomes", () => {
       state: "installed",
       completionReceipt: "missing",
       completionRecorded: true,
+      // The faked npm wrote no package, so its record was not renewed.
+      recordKept: false,
       lockfile: "absent",
       exitCode: 0,
       durationMs: expect.any(Number) as number,
@@ -884,6 +887,7 @@ describe("runDependencyBootstrap — install exec outcomes", () => {
       state: "refused",
       completionReceipt: "missing",
       completionRecorded: false,
+      recordKept: false,
       lockfile: "absent",
       exitCode: 0,
       durationMs: expect.any(Number) as number,
@@ -1365,6 +1369,38 @@ describe("runDependencyBootstrap — registry egress", () => {
     });
     expect(planFor(root).kind).toBe("install");
   });
+
+  // A record renewed for an install that did not complete gets its time back.
+  it.each([
+    ["a tool cache only", "node_modules/.vite/results.json", 0, true],
+    ["a package file", "node_modules/left-pad/extra.js", 0, false],
+    ["a tool cache only, and the install failed,", "node_modules/.vite/results.json", 1, true],
+  ])(
+    "reports whether npm's record was kept after %s changed",
+    async (...[, written, exitCode, kept]) => {
+      const root = tempRoot();
+      await completedFixture(root);
+      writeInstalledTree(root); // npm writes its record last, after every package.
+      const record = join(root, "node_modules", ".package-lock.json");
+      const file = join(root, written);
+      mkdirSync(dirname(file), { recursive: true });
+      do writeFileSync(file, "x");
+      while (
+        lstatSync(file, { bigint: true }).ctimeNs <= lstatSync(record, { bigint: true }).mtimeNs
+      );
+      const before = lstatSync(record, { bigint: true }).mtimeNs;
+      const rec = recordingSpawn();
+      scriptChildClose(rec.child, { exitCode });
+      const outcome = await runDependencyBootstrap(planFor(root), {
+        ...bootstrapDepsFor(root, rec.fn),
+        startEgressProxy: () => Promise.resolve(fakeEgressProxy()),
+      });
+      expect(rec.calls()).toHaveLength(1);
+      expect(outcome.summary.recordKept).toBe(kept);
+      const renewed = lstatSync(record, { bigint: true }).mtimeNs - before > 1_000_000n;
+      expect(renewed).toBe(kept && exitCode === 0);
+    },
+  );
 
   it("prevents an actual outside write after a pre-spawn directory symlink swap", async () => {
     const root = tempRoot();

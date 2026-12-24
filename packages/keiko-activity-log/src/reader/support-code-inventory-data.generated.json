@@ -4129,6 +4129,7 @@
     "keiko-verification/failure-location",
     "keiko-verification/hostShellDependencies",
     "keiko-verification/index",
+    "keiko-verification/installedRecord",
     "keiko-verification/limits",
     "keiko-verification/maven",
     "keiko-verification/maven-fetch",

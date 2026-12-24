@@ -55,6 +55,7 @@ import {
 } from "@oscharko-dev/keiko-contracts/runtime/verification";
 import { outputExcerpt } from "./excerpt.js";
 import { hostShellRefusal } from "./hostShellDependencies.js";
+import { keepInstalledRecord } from "./installedRecord.js";
 import {
   proxiedPlainForwarder,
   proxiedUpstreamConnector,
@@ -1342,6 +1343,28 @@ function unfinished(
   return { summary: { state: "failed", lockfile, exitCode: null, durationMs, detail } };
 }
 
+// npm's record of the sources is renewed for the install only while it is still true, and gets its
+// time back when the install does not complete (`installedRecord.ts`).
+async function installKeepingRecord(
+  lockfile: VerificationLockfileState,
+  run: InstallRun,
+  proxy: RegistryEgressProxy,
+  startedAt: number,
+): Promise<DependencyBootstrapOutcome> {
+  const record = keepInstalledRecord(run.workspace.root, (error) => {
+    reportDependencyBootstrapFailure(run, "inspection", error);
+  });
+  let completed = false;
+  try {
+    const outcome = await installWithProxyCredential(lockfile, run, proxy, startedAt);
+    completed = outcome.summary.state === "installed";
+    if (record === undefined) return outcome;
+    return { ...outcome, summary: { ...outcome.summary, recordKept: record.kept } };
+  } finally {
+    record?.settle(completed);
+  }
+}
+
 async function executeDependencyBootstrap(
   plan: DependencyBootstrapPlan,
   deps: DependencyBootstrapDeps,
@@ -1368,7 +1391,7 @@ async function executeDependencyBootstrap(
   }
   try {
     assertInstallDirectory(deps.workspace.root, deps.fs);
-    const outcome = await installWithProxyCredential(plan.lockfile, run, proxy, startedAt);
+    const outcome = await installKeepingRecord(plan.lockfile, run, proxy, startedAt);
     const reached = withRegistryFailure(outcome, registry.failure(), deps);
     const checked = withEgress(reached, proxy);
     if (checked.summary.state === "installed")

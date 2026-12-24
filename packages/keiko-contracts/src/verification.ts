@@ -173,6 +173,11 @@ export interface VerificationDependencySummary {
   /** Private process receipt; workspace files never establish completion provenance. */
   readonly completionReceipt?: "missing" | "changed" | "current";
   readonly completionRecorded?: boolean;
+  /**
+   * For an install over an existing tree: true when Keiko found every package as npm's record of the
+   * sources describes it and renewed that record's time; false when it left the record alone.
+   */
+  readonly recordKept?: boolean;
   readonly state: VerificationDependencyState;
   readonly lockfile: VerificationLockfileState;
   readonly exitCode: number | null;
@@ -729,6 +734,7 @@ function isVerificationDependencyEgress(value: unknown): value is VerificationDe
 const COMPLETION_RECEIPTS: ReadonlySet<unknown> = new Set(["missing", "changed", "current"]);
 
 function hasDependencyCompletion(value: Readonly<Record<string, unknown>>): boolean {
+  if (value.recordKept !== undefined && typeof value.recordKept !== "boolean") return false;
   if (value.completionReceipt === undefined && value.completionRecorded === undefined) return true;
   return (
     COMPLETION_RECEIPTS.has(value.completionReceipt) &&
@@ -750,6 +756,7 @@ export function isVerificationDependencySummary(
       "egress",
       "completionReceipt",
       "completionRecorded",
+      "recordKept",
       "refusalReason",
       "consumer",
     ]) &&

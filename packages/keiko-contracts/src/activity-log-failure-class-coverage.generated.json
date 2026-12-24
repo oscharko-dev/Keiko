@@ -63509,6 +63509,12 @@
               "required": true
             },
             {
+              "name": "recordKept",
+              "type": "boolean",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
               "name": "refusalReason",
               "type": "string",
               "dataClass": "closed-enum",

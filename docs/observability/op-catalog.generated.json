@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "dd57425e9cc7e178b671b5b93efa06ae997c4ce61e3921e818c21b82d0bf77e3",
+    "catalogDigest": "74b558007dc0d1133f83014f04d7711540d9446586158becdbf23324ec8414cf",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -25051,6 +25051,11 @@
             "dataClass": "closed-enum",
             "required": false
           },
+          "recordKept": {
+            "type": "boolean",
+            "dataClass": "closed-enum",
+            "required": false
+          },
           "state": {
             "type": "string",
             "dataClass": "closed-enum",
@@ -25162,7 +25167,7 @@
         "proofIds": ["editor.verification.dependencies.emitted-line"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/editor/verificationRunner.ts:246",
-        "emitterSites": ["packages/keiko-server/src/editor/verificationRunner.ts:1590"]
+        "emitterSites": ["packages/keiko-server/src/editor/verificationRunner.ts:1592"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -25545,9 +25550,9 @@
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/editor/verificationRunner.ts:124",
         "emitterSites": [
-          "packages/keiko-server/src/editor/verificationRunner.ts:1545",
-          "packages/keiko-server/src/editor/verificationRunner.ts:1637",
-          "packages/keiko-server/src/editor/verificationRunner.ts:1683"
+          "packages/keiko-server/src/editor/verificationRunner.ts:1547",
+          "packages/keiko-server/src/editor/verificationRunner.ts:1640",
+          "packages/keiko-server/src/editor/verificationRunner.ts:1686"
         ]
       },
       {
@@ -25616,8 +25621,8 @@
         "failureClasses": ["verification-runner-refusal"],
         "proofIds": ["editor.verification.script-binding.emitted-line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/editor/verificationRunner.ts:339",
-        "emitterSites": ["packages/keiko-server/src/editor/verificationRunner.ts:1666"]
+        "registrationSite": "packages/keiko-server/src/editor/verificationRunner.ts:341",
+        "emitterSites": ["packages/keiko-server/src/editor/verificationRunner.ts:1669"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -144269,6 +144274,12 @@
                   "required": true
                 },
                 {
+                  "name": "recordKept",
+                  "type": "boolean",
+                  "dataClass": "closed-enum",
+                  "required": false
+                },
+                {
                   "name": "refusalReason",
                   "type": "string",
                   "dataClass": "closed-enum",
@@ -152343,27 +152354,27 @@
     {
       "op": "editor.verification.execute",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/editor/verificationRunner.ts:1789",
+      "site": "packages/keiko-server/src/editor/verificationRunner.ts:1792",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "editor.verification.package-probe",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/editor/verificationRunner.ts:2042",
+      "site": "packages/keiko-server/src/editor/verificationRunner.ts:2045",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "editor.verification.script-binding",
       "category": "process",
-      "site": "packages/keiko-server/src/editor/verificationRunner.ts:342",
+      "site": "packages/keiko-server/src/editor/verificationRunner.ts:344",
       "package": "keiko-server"
     },
     {
       "op": "editor.verification.subscriber",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/editor/verificationRunner.ts:2053",
+      "site": "packages/keiko-server/src/editor/verificationRunner.ts:2056",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },

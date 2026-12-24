@@ -928,6 +928,18 @@ work without (esbuild checks its binary there), and refusing them would refuse m
 dependency that needs its script, such as a native addon built from source, is left incomplete; the
 project's check then fails in the shell and nothing is reported as verified.
 
+Keeping npm's record of the sources (2026-12-24, #4967). npm trusts its hidden lockfile only while
+no `node_modules`, package or workspace member folder is newer. A check that writes a tool cache
+beside the packages made the next install read the tree from disk, where an unchanged package has
+neither source nor integrity, so the source check refused a tree that had not changed. Before an
+install over an existing tree Keiko therefore compares it with the record (`installedRecord.ts`):
+every recorded package present, no other one, and nothing inside them changed since npm wrote the
+record. Only then it renews the record's time, and gives the time back when the install does not
+complete. The source check itself is unchanged, and a tree that differs from the record is left to
+npm as before. The dependencies line carries `recordKept`. A server process that is killed during
+such an install cannot give the time back: if a manifest or lockfile had changed since the last
+install, the tree then counts as finished until one of them changes again.
+
 Further limits of this install. Its record of what it installed, and of an install it started that
 did not complete, lives in the server process: after a restart such a tree counts as finished by npm
 when its hidden lockfile is newer than its inputs, and is left alone until its manifest or a lockfile

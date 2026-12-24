@@ -258,6 +258,8 @@ const EDITOR_VERIFICATION_DEPENDENCIES_OPERATION = defineActivityLogOperation({
       values: ["missing", "changed", "current"],
     },
     completionRecorded: { type: "boolean", dataClass: "closed-enum", required: false },
+    // An install over an existing tree: whether npm's record of the sources was still true.
+    recordKept: { type: "boolean", dataClass: "closed-enum", required: false },
     state: {
       type: "string",
       dataClass: "closed-enum",
@@ -1599,6 +1601,7 @@ class VerificationRunnerManagerImpl implements VerificationRunnerManager {
           ...(dependencies.completionRecorded === undefined
             ? {}
             : { completionRecorded: dependencies.completionRecorded }),
+          ...(dependencies.recordKept === undefined ? {} : { recordKept: dependencies.recordKept }),
           state: dependencies.state,
           lockfile: dependencies.lockfile,
           ...(dependencies.exitCode === null ? {} : { exitCode: dependencies.exitCode }),
