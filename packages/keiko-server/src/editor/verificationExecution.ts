@@ -752,7 +752,7 @@ export type HostStepBackends = Pick<
   VerificationDeps,
   "sandboxAvailability" | "stepsShareHostTree" | "enforcedNetworkAvailable"
 > & {
-  /** The host's only isolation is a container engine that is installed and does not answer. */
+  /** An installed engine is passed over and no other engine serves the run (#4947). */
   readonly containerEngineStopped?: true;
 };
 
