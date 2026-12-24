@@ -52,7 +52,7 @@ rules:
       # `actions: write`, and the two attacker-influenced values it reads - the run id and the mode -
       # go through `env:` indirection and are then re-validated against a positive-integer and a
       # two-literal pattern before either reaches an API path. The one privileged call it can make,
-      # `rerun-failed-jobs` (`rerun` for a stable tag build, #4931), re-executes the SAME tree that
+      # `rerun-failed-jobs` or `rerun` (#4931), re-executes the SAME tree that
       # already ran and cannot introduce code.
       # Verified with the pinned scanner version: zizmor 1.26.1 reports this one finding for this
       # file and nothing else.

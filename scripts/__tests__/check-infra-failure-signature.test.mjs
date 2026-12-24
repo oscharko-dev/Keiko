@@ -663,10 +663,18 @@ describe("the stable tag build", () => {
     }
   });
 
-  it("is re-run whole, so its npm root and its portable bundle come from one attempt", () => {
+  it.each([
+    [
+      "a build that keeps its earlier stages re-runs only its failed jobs",
+      true,
+      "rerun-failed-jobs",
+    ],
+    ["a build that cannot keep them is re-run whole", false, "rerun"],
+    ["a build of unknown kind is re-run whole", undefined, "rerun"],
+  ])("%s", (_name, keepsEarlierStages, scope) => {
     const request = vi.fn();
-    requestRerun(5, path, { repository: "o/r", request });
-    expect(request).toHaveBeenCalledExactlyOnceWith("repos/o/r/actions/runs/5/rerun", "POST");
+    requestRerun(5, path, { repository: "o/r", request, keepsEarlierStages });
+    expect(request).toHaveBeenCalledExactlyOnceWith(`repos/o/r/actions/runs/5/${scope}`, "POST");
   });
 });
 
@@ -695,6 +703,15 @@ describe("the dev rehearsal", () => {
   });
 
   // Answers the REST reads of the production collector; an unexpected path fails the test.
+  /** What GitHub answers: the value, or the error its request would throw. */
+  function answered(value) {
+    if (value instanceof Error) throw value;
+    return value;
+  }
+
+  const annotationsOf = (requested) =>
+    ciRunnerNotAcquired.annotations[/check-runs\/(\d+)\//u.exec(requested)[1]] ?? [];
+
   function sweep({
     active = {},
     runs = [own],
@@ -703,18 +720,17 @@ describe("the dev rehearsal", () => {
     listed = jobs,
     target = "rehearsal",
     tagRuns = [],
+    support = { type: "file" },
   } = {}) {
     const request = vi.fn((requested) => {
-      if (requested.includes("/annotations?")) {
-        const id = /check-runs\/(\d+)\//u.exec(requested)[1];
-        return ciRunnerNotAcquired.annotations[id] ?? [];
-      }
+      if (requested.includes("/annotations?")) return annotationsOf(requested);
       if (requested.includes("/jobs?")) return { total_count: listed.length, jobs: listed };
       const status = ACTIVE.exec(requested)?.[1];
       if (status !== undefined) return active[status] ?? { total_count: 0, workflow_runs: [] };
       if (requested.endsWith("event=push&per_page=100")) return { workflow_runs: tagRuns };
       if (requested.includes("/actions/workflows/")) return { workflow_runs: runs };
       if (requested.startsWith("repos/o/r/git/")) return refs(head)[requested];
+      if (requested.startsWith("repos/o/r/contents/")) return answered(support);
       const read = [...runs, ...tagRuns].find(
         ({ id }) => requested === `repos/o/r/actions/runs/${String(id)}`,
       );
@@ -744,7 +760,11 @@ describe("the dev rehearsal", () => {
       "repos/o/r/actions/workflows/portable-assets.yml/runs?event=push&branch=dev&per_page=1",
     );
     expect(decision.classification).toBe(CLASSIFICATION.infra);
-    expect(rerun).toHaveBeenCalledExactlyOnceWith(own.id, path, expect.anything());
+    expect(rerun).toHaveBeenCalledExactlyOnceWith(
+      own.id,
+      path,
+      expect.objectContaining({ keepsEarlierStages: false }),
+    );
   });
 
   it.each([
@@ -812,10 +832,35 @@ describe("the dev rehearsal", () => {
   const release = { ...own, id: 9001, head_branch: "v1.7.3", run_number: 9 };
   const sweepRelease = (run) => sweep({ target: "release", tagRuns: [own, run], runs: [run] });
 
+  it.each([
+    ["accepts stages of earlier attempts", { type: "file" }, true],
+    ["predates that and demands one attempt", new Error("HTTP 404"), false],
+  ])("keeps earlier stages only when the tagged commit %s", (_name, support, keeps) => {
+    const run = { ...release, run_attempt: 3 };
+    const { rerun, paths } = sweep({
+      target: "release",
+      tagRuns: [own, run],
+      runs: [run],
+      support,
+    });
+    expect(paths).toContain(
+      `repos/o/r/contents/scripts/lib/portable-stage-attempt.mjs?ref=${run.head_sha}`,
+    );
+    expect(rerun).toHaveBeenCalledExactlyOnceWith(
+      release.id,
+      path,
+      expect.objectContaining({ keepsEarlierStages: keeps }),
+    );
+  });
+
   it.each([3, 5, 7])("lets the sweep carry a tag build on after attempt %i", (attempt) => {
     const { decision, rerun } = sweepRelease({ ...release, run_attempt: attempt });
     expect(decision.classification).toBe(CLASSIFICATION.infra);
-    expect(rerun).toHaveBeenCalledExactlyOnceWith(release.id, path, expect.anything());
+    expect(rerun).toHaveBeenCalledExactlyOnceWith(
+      release.id,
+      path,
+      expect.objectContaining({ keepsEarlierStages: true }),
+    );
   });
 
   it("stops a tag build at eight attempts, and its completion observer already at three", () => {

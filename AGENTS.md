@@ -322,7 +322,6 @@ Each line is dated; delete it when its cause is gone. Prefer turning a trap into
 - 2026-12-03 — In `keiko-ui`, an import cycle or a function identity in effect dependencies breaks
   only the built bundle: keep constants in leaf modules and read injected readers via
   `useEffectEvent`.
-- 2026-12-04 — Rerun a failed Portable assets run whole, never "Re-run failed jobs".
 
 Reviewers use the [review standards](docs/qa/review-standards.md).
 

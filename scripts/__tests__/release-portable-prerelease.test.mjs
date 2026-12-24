@@ -951,8 +951,8 @@ describe("hermetic end-to-end (scripted gh double)", () => {
     ],
     [
       "is missing",
-      (jobs) => jobs.filter((job) => !job.name.includes("harness (macos-x64)")),
-      /expected 2 secure-read harness jobs, found 1/u,
+      (jobs) => jobs.filter((job) => !job.name.includes("harness (windows-x64)")),
+      /expected 1 secure-read harness job, found 0/u,
     ],
   ])("refuses to publish when a secure-read harness %s", (_label, edit, message) => {
     const recorded = [];

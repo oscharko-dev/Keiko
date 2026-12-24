@@ -143,8 +143,8 @@ jobs:
       - name: Prepare approved sidecar payloads
         run: node scripts/prepare-approved-sidecar-payloads.mjs --target ${{ matrix.platform_target }}
       - name: Run executable secure-read adversarial harness
-        # Only this leg: the other targets run it beside their stage, in secure-read-harness below.
-        if: matrix.platform_target == 'macos-arm64'
+        # Both macOS legs: Windows runs it beside its stage, in secure-read-harness below.
+        if: startsWith(matrix.platform_target, 'macos-')
         run: node native/secure-workspace-read/test-protocol.mjs
       - name: Stage stable unsigned runtime for Keiko release trust
         if: ${{ github.event_name == 'push' }}
@@ -180,10 +180,10 @@ jobs:
           retention-days: 30
 
   # #4931: the adversarial harness compiles the secure-read helper from source and attacks it. It
-  # shares nothing with staging, so on the two slow targets it runs beside the stage instead of ahead
-  # of it (Windows: 4.8 minutes off the tag build's critical path); assemble still needs it. The
-  # macos-arm64 stage runs it itself: that leg ends about ten minutes before the Windows one, and a
-  # job of its own waited 31 minutes for a runner that never came (run 50867012808).
+  # shares nothing with staging, so on Windows it runs beside the stage instead of ahead of it
+  # (4.8 minutes off the tag build's critical path); assemble still needs it. The macOS stages run it
+  # themselves: GitHub often has no macOS runner, and every extra macOS job is one more wait for one
+  # (31 minutes for a runner that never came, run 50867012808).
   secure-read-harness:
     name: Secure-read adversarial harness (${{ matrix.platform_target }})
     needs: rehearsal-readiness
@@ -194,8 +194,6 @@ jobs:
         include:
           - platform_target: windows-x64
             runner: windows-2025
-          - platform_target: macos-x64
-            runner: macos-15-intel
     runs-on: ${{ matrix.runner }}
     permissions:
       contents: read

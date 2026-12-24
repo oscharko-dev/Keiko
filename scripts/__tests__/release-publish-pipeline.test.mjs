@@ -103,6 +103,29 @@ describe.skipIf(RELEASE_VERSION_IS_PRERELEASE)(
       expectNoPublicationSideEffect(lastRun.calls);
     });
 
+    it("publishes targets staged in an earlier attempt of the authorized run", () => {
+      lastRun = runPublish({
+        npmBody: npmStub(passthroughViewBody()),
+        initState: { published: false, tagged: true },
+        npmQualificationOptions: { receiptAttempts: { "windows-x64": 2 } },
+        stageAttempt: 1,
+      });
+      expect(lastRun.stderr).toBe("");
+      expect(lastRun.status).toBe(0);
+      expect(lastRun.stdout).toContain(`PUBLISH ${RELEASE_SPEC}`);
+    });
+
+    it("refuses targets staged in an attempt newer than the authorized one", () => {
+      lastRun = runPublish({
+        npmBody: npmStub("", { failOnPublish: true }),
+        initState: { published: false },
+        stageAttempt: 2,
+      });
+      expect(lastRun.status).toBe(1);
+      expect(lastRun.stderr).toContain("workflow run attempt must be one of the downloaded");
+      expectNoPublicationSideEffect(lastRun.calls);
+    });
+
     it("refuses local root bytes and matching receipts without a verified tagged workflow run", () => {
       lastRun = runPublish({
         npmBody: npmStub("", { failOnPublish: true }),

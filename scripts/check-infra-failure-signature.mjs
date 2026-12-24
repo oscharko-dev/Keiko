@@ -558,14 +558,33 @@ export function sweptRunId(target, io = {}) {
   return age < SWEEP_WINDOW_MS ? newest.id : undefined;
 }
 
+/** A commit that holds this file has release code that accepts stages of earlier attempts. */
+const EARLIER_STAGE_SUPPORT = "scripts/lib/portable-stage-attempt.mjs";
+
 /**
- * Re-runs the failed jobs of a run, except for a portable build: the npm root and the portable
- * bundle of a release must come from one attempt (docs/release/release-publish-workflow.md), so a tag
- * build and a rehearsal are re-run whole.
+ * Whether a re-run may keep what succeeded. The release code runs from the tagged commit, not from
+ * dev, so only a stable tag build of a commit that accepts earlier attempts may. Unreadable means no.
+ */
+function keepsEarlierStages(run, io) {
+  if (!isStableTagBuild(run) || !COMMIT_SHA.test(String(run.head_sha))) return false;
+  const repository = requireRepositorySlug(io.repository ?? process.env.GITHUB_REPOSITORY);
+  const path = `repos/${repository}/contents/${EARLIER_STAGE_SUPPORT}?ref=${run.head_sha}`;
+  try {
+    return requestFor(io)(path)?.type === "file";
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Re-runs the failed jobs of a run. A portable build is re-run whole unless it is a stable tag build
+ * that keeps its earlier stages (docs/release/release-publish-workflow.md), so that a rehearsal
+ * decides again whether it still owns a build.
  */
 export function requestRerun(runId, workflowPath, io = {}) {
   const repository = requireRepositorySlug(io.repository ?? process.env.GITHUB_REPOSITORY);
-  const scope = workflowPath === PORTABLE_ASSETS_WORKFLOW_PATH ? "rerun" : "rerun-failed-jobs";
+  const whole = workflowPath === PORTABLE_ASSETS_WORKFLOW_PATH && io.keepsEarlierStages !== true;
+  const scope = whole ? "rerun" : "rerun-failed-jobs";
   const path = `repos/${repository}/actions/runs/${requireRunId(runId)}/${scope}`;
   return requestFor(io)(path, "POST");
 }
@@ -651,7 +670,11 @@ export function runObserver(options, io = {}) {
       ? decisionFor(GENUINE, "no recent portable build to sweep")
       : classifyRun(observation);
   const acted = decision.decision === RERUN && options.mode === ENFORCE;
-  if (acted) (io.rerun ?? requestRerun)(decision.runId, decision.workflowPath, io);
+  if (acted) {
+    const keeps = keepsEarlierStages(observation.run, io);
+    const rerunIo = { ...io, keepsEarlierStages: keeps };
+    (io.rerun ?? requestRerun)(decision.runId, decision.workflowPath, rerunIo);
+  }
   return { decision, acted };
 }
 
