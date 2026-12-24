@@ -120,13 +120,14 @@ function repairBudgetRefusalReason(budget: CiRepairExecutionBudget): string {
     : "ci-repair-budget-blocked";
 }
 
-// A refusal that asks for a fresh CI observation can be met; only a used-up budget counts.
+// A refusal that asks for a fresh CI observation can be met, and one the budget gives for another
+// cause (authority, storage, a stale record) is no used-up budget: only exhaustion counts.
 function refusedByRepairBudget(
   budget: CiRepairExecutionBudget,
   observeOutcome: ((outcome: CodingToolBudgetOutcome) => void) | undefined,
 ): { readonly outcome: "failed"; readonly reasonCode: string } {
   const reasonCode = repairBudgetRefusalReason(budget);
-  if (reasonCode === "ci-repair-budget-blocked")
+  if (reasonCode === "ci-repair-budget-blocked" && budget.repairBudgetExhausted?.() === true)
     observeOutcome?.({ kind: "budget", source: "ci-repair", refused: true });
   return { outcome: "failed", reasonCode };
 }
