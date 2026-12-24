@@ -150,6 +150,33 @@ describe("external quality integration configuration", () => {
     );
   });
 
+  it("requires every scan to read committed files as text", () => {
+    const finding = "every Gitleaks scan must read every committed file as text";
+    const { ciWorkflow } = sources;
+    expect(findings({ ciWorkflow })).not.toContain(finding);
+    for (const [from, to] of [
+      ['--log-opts="${GITLEAKS_LOG_OPTS} ', '--log-opts="'],
+      ['GITLEAKS_LOG_OPTS: "--text --no-textconv"', 'GITLEAKS_LOG_OPTS: "--no-textconv"'],
+      ["GIT_ATTR_SOURCE:", "OTHER:"],
+      // A step of its own setting would override the job's.
+      ["        run: |\n", '        env:\n          GITLEAKS_LOG_OPTS: "-p"\n        run: |\n'],
+    ]) {
+      expect(findings({ ciWorkflow: ciWorkflow.replace(from, to) })).toContain(finding);
+    }
+    // Moved from the job to one step, it is still there once, and one scan runs without it.
+    const line = '      GITLEAKS_LOG_OPTS: "--text --no-textconv"\n';
+    const step = "      - name: Install the checksum-pinned Gitleaks OSS binary\n";
+    const own = `${step}        env:\n    ${line}`;
+    const moved = ciWorkflow.replace(line, "").replace(step, own);
+    expect(moved).toContain(own);
+    expect(findings({ ciWorkflow: moved })).toContain(finding);
+    // A second job that scans without the job's two settings.
+    const scan =
+      '"${RUNNER_TEMP}/gitleaks" git --redact=100 --log-opts="${GITLEAKS_LOG_OPTS} a..b"';
+    const second = `\n  second-scan:\n    runs-on: ubuntu-latest\n    steps:\n      - run: |\n          ${scan}\n`;
+    expect(findings({ ciWorkflow: `${ciWorkflow}${second}` })).toContain(finding);
+  });
+
   it("does not let a commented invocation satisfy the zero-scan guard", () => {
     // The counting guard closed the "0 of 0 redacted" hole, but counting the RAW source opened a
     // second one: strip every live invocation and leave a commented redacted command behind, and

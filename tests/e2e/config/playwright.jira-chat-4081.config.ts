@@ -22,7 +22,9 @@ export default defineConfig({
   fullyParallel: false,
   timeout: 90_000,
   expect: { timeout: 20_000 },
-  reporter: process.env.CI ? [["github"], ["line"]] : "line",
+  reporter: process.env.CI
+    ? [["github"], ["line"], ["../../../scripts/lib/slow-test-playwright-reporter.mjs"]]
+    : "line",
   // The server's Activity Log of the run is copied beside the traces (#4355).
   globalTeardown: join(root, "tests/e2e/support/jira-chat-4081-teardown.ts"),
   use: {

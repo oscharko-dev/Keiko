@@ -125,6 +125,7 @@ import {
   scriptedTranscript,
   type ScriptState,
 } from "./productionOpenCodeBackend.functional/_support.js";
+import { detachedOutOfGroup } from "./productionOpenCodeBackend.functional/detached-command/_support.js";
 import {
   createFunctionalTaskWorkspaceOwners,
   provisionFunctionalTaskWorkspace,
@@ -1726,7 +1727,12 @@ async function bootDiscoveryPipeline(
     // owner that created it, as the composed server does.
     workspaceProvisioning: fixture.provisioning,
     script: fixture.script,
-    ...(observeGatewayRequest === undefined ? {} : { observeGatewayRequest }),
+    // The script's answer, with the lifecycle fixture's detached command out of its command's
+    // process group (detached-command/_support.ts).
+    respond: (request) => {
+      observeGatewayRequest?.(request);
+      return detachedOutOfGroup(scriptedResponse(fixture.script, scriptedTranscript(request)));
+    },
     ...(operatorEnv === undefined ? {} : { operatorEnv }),
     staticRoot: fixture.root,
     check: assertResponseMetadata,
@@ -2614,6 +2620,8 @@ describe.skipIf(!devLaneDiscoveryFunctionalEnabled())(
       // The detached process belongs to launchd already, in the run's workspace (#3901 AC3).
       const detached = onlyProcess(FUNCTIONAL_LIFECYCLE_DETACHED_COMMAND);
       expect(detached.ppid).toBe(1);
+      // It leads its own group, so only the run's sweep can end it (detached-command/_support.ts).
+      expect(processGroup(detached.pid)).toBe(detached.pid);
       expect(realpathSync(processDirectory(detached.pid))).toBe(
         realpathSync(run.fixture.workspace),
       );
@@ -2922,6 +2930,10 @@ function onlyService(): ProcessRow {
   const [service] = owned;
   if (service === undefined) throw new Error("expected-one-original-service");
   return service;
+}
+
+function processGroup(pid: number): number {
+  return Number(execFileSync("/bin/ps", ["-o", "pgid=", "-p", String(pid)], { encoding: "utf8" }));
 }
 
 function onlyProcess(command: string): ProcessRow {

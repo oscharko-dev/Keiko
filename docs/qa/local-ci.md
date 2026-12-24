@@ -12,6 +12,7 @@ npm run ci:local -- --list                      # the plan, without running anyt
 npm run ci:local -- --job "Core" --job "ui"     # these jobs (whole name or a part of it) and their needs
 npm run ci:local -- --base <commit>             # another base than the current dev
 npm run ci:local -- --max-parallel 2            # fewer jobs at once
+npm run ci:local -- --keep-artifacts            # keep what the Linux jobs uploaded, below the run's folder
 ```
 
 You need Docker with at least 16 GB of memory and, for the macOS jobs, an Apple silicon Mac. The command
@@ -23,17 +24,17 @@ to be pushed, and your repository is only read.
 **Run it only on code you trust.** The macOS jobs execute the branch's code as your user, as
 `npm test` does. The Linux containers give a clean environment, not protection from the branch: the
 jobs have `sudo` there, and those that prepare Keiko's sandbox run without Docker's default system-call
-and `/proc` restrictions. On a Mac that reaches only Docker's virtual machine. On a Linux host it
+and `/proc` restrictions. On a Mac that reaches only Docker's virtual machine and what Docker shares with it. On a Linux host it
 reaches the host's kernel settings, so use a virtual machine there.
 
 The base is `dev` of the remote named `origin`. In a fork, point `origin` at this repository or name
 the base with `--base`.
 
-| Exit | Meaning                                                               |
-| ---: | --------------------------------------------------------------------- |
-|    0 | Every check that ran here passed. Read the `NOT CHECKED` list.        |
-|    1 | A check failed. The report names the job, the step and the log.       |
-|    2 | Nothing was checked: no Docker, a conflict, a dirty tree, no such job |
+| Exit | Meaning                                                                                                                                                      |
+| ---: | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+|    0 | Every check that ran here passed. Read the `NOT CHECKED` list.                                                                                               |
+|    1 | A check failed. The report names the job, the step and the log.                                                                                              |
+|    2 | Nothing was checked: no Docker, a conflict, a dirty tree, no such job. With `--keep-artifacts` also: every check passed, but the uploads could not be copied |
 
 The headline says `PASSED: every job` only when nothing was left unchecked. Otherwise it says
 `PASSED HERE, BUT NOT COMPLETE`. A job with a step that could not be answered is listed under `PARTLY
@@ -42,13 +43,15 @@ the triggered workflows is accounted for. With `--job`, the jobs left out are on
 
 ## The quick check
 
-`npm run check:before-push` runs in this checkout the repository checks of the same workflows that need
-no container, except lint, then their secret scan and the tests that only read the repository. On a
-16-core Mac a run takes a quarter of an hour or more. Those are the test files in
+`npm run check:before-push` is red unless the local review of exactly the pushed content is recorded
+([`pre-push-review.md`](pre-push-review.md), "The record"; a listed contributor's clone gets a hint). It also runs in this checkout the repository checks
+of the same workflows that need no container, except lint, then their secret scan, the tests that only read the repository and the
+tests of every package the change reaches. On a 16-core Mac a run takes a quarter of an hour or more. A caller that runs the complete package and interface tests itself adds `-- --without-suites`: the run then names those tests as not run. The tests that only read the repository are the test files in
 `scripts/__tests__`, `tests/architecture`, `tests/design-system`, `tests/qa` and `tests/scripts` that
 themselves import no socket module and start no program but Git (a helper they import may), so a new guard
 is included by itself, and every test file whose head says `// quick-check: guard`, which a guard does that
-needs a program or lives in a package. The guards of `keiko-ui` are not among them. On Windows these tests are listed as not checked: they are not proven there. It builds the packages and the UI once, because evidence such as
+needs a program or lives in a package. The guards of `keiko-ui` are not among them; they run with its
+package tests. On Windows these tests are listed as not checked: they are not proven there. It builds the packages and the UI once, because evidence such as
 the editor release evidence can only be judged on a fresh build. It finds stale generated files, stale
 evidence, type errors and SonarJS findings. `-- --list` shows what it runs and what it leaves out, with the
 reason. A command added to a step of a Linux job is included without a change here when its name says that it
@@ -60,11 +63,31 @@ holds time limits of its own, so it runs with nothing beside it. The secret scan
 commits and over the one commit a squash merge would add, in a fresh checkout with none of your Git
 settings. Its archive is downloaded once, checked against the pinned SHA-256 and kept in
 `~/.cache/keiko/gitleaks`. A scan that cannot run, reports an error or reads fewer commits than add
-text is red, and so is a shallow clone, which may lack history the job scans. Commit first: it refuses uncommitted
+text or a new binary file is red, and so is a shallow clone, which may lack history the job scans. Commit first: it refuses uncommitted
 work, because that is not what you push. It runs in two stages: first what has turned pull requests red,
 then the slow checks that have not (formatting, the supply chain, the native type check).
-After the first stage it says what is red and what is still unchecked. The result covers your branch as it is, so fetch and merge `dev`
-first; the command warns when the fetched `dev` has commits the branch lacks.
+After the first stage it says what is red and what is still unchecked.
+
+Before anything runs, it asks the machine for what will be needed, and checks nothing while something is
+missing. For the evaluation and the package tests that is a sandbox: bubblewrap on Linux, else Docker
+when it answers, else Podman. The runtime must answer, and Docker must be a local one. macOS's
+Seatbelt does not count here, so a Mac needs Docker or Podman. The package tests other than `keiko-ui`'s also need Git 2.45 or newer, and on Linux those of the sandbox need iproute2 and a bubblewrap that may make its own namespaces (`.github/actions/setup-sandbox-isolation`). For the
+package tests other than `keiko-ui`'s it is also a `git` on `PATH` that runs a repository's own filter on
+`git status`, because the tests that prove Keiko switches such filters off need a Git that would run them.
+A wrapper around Git that holds filters back makes those tests judge nothing; put plain Git first on
+`PATH`. On Windows nothing is asked.
+
+The package tests come last, through the configurations of the pull request's coverage jobs. They
+cover every package with a changed file, `keiko-ui` included, every package that depends on one of
+those, directly or not, and the packages that read without declaring it: a test or test helper that
+names one of these packages as a path or a module, and any file that names a changed file outside
+`packages/` or a script that imports it. A change to the root manifest, the lockfile, a root compiler
+setting, a test configuration, a script those load, `tests/fixtures` or `tests/support` reaches all
+packages. A change to a low package such as `keiko-contracts` therefore
+runs most of the suites and takes correspondingly long. On Windows the package tests are not run either;
+the result names them. A test that reads a folder or a generated result without naming what changed is
+not found this way. Every result ends with what did not run. The result covers your branch as it is, so
+fetch and merge `dev` first; the command warns when the fetched `dev` has commits the branch lacks.
 
 ## Where the checks come from
 
@@ -104,14 +127,16 @@ by name in `scripts/lib/ci-local/plan.mjs`, each with its reason:
 - **No folder of your machine is mounted** into a container. The candidate lives in a Docker volume,
   so a container holds no file of the host open.
 
-All job containers together are bound to the same processors, 12 of 16 on a large machine. The rest of 90 % is
-for what no container limit holds: the macOS jobs, the container engine and other work; building the images and
-the one install before the jobs are not bound either. A job normally needs far less than its 16 GB. Each green Linux job records
+All job containers together are bound to the same processors, 12 of 16 on a large machine, and 10 when macOS
+jobs run beside them. The rest of 90 % is for what no container limit holds: the macOS jobs, the container engine
+and other work; building the images and the one install before the jobs are not bound either. macOS has no such
+limit for a program, so 90 % is a target that each run's peak confirms or not, not a guarantee. A job normally needs far less than its 16 GB. Each green Linux job records
 the most memory it used, and later runs keep that much free for it, with a quarter on top and 4 GB at least. A macOS
 job, a Linux job without a green run on this machine, or one that last ended without an answer, counts with 16 GB. A run you stop records nothing. Another job starts only while the
 Linux jobs fit into 90 % of Docker's memory, its own need is available on the machine on top of a 10 %
 reserve, the processors are less than 70 % busy, and the previous job has had 20 seconds to settle. So the
-first run is the slowest. The report shows the peak of processors, memory and open files, and `result.json`
+first run is the slowest. The report shows the peak of processors with the jobs that ran then, memory and open
+files, and `result.json`
 the memory and processor seconds of each Linux job.
 
 ## What it cannot check
@@ -130,10 +155,10 @@ the memory and processor seconds of each Linux job.
 modules, browser builds and timing-sensitive tests can differ. A Linux job that passes here and fails
 there for that reason is a finding about the job or the product, not noise.
 
-The editor release evidence records compressed sizes, and the same file compresses to another size on
-another processor. The evidence is measured on Linux x64. Elsewhere `check-editor-evidence-origin.mjs`
-compares the built files and the budgets instead, and refuses evidence with exactly the sizes this
-machine measures. Only GitHub proves the compressed sizes.
+The editor release evidence records compressed sizes, and the same file can compress to another size
+on another processor. The evidence is measured on Linux x64. Elsewhere `check-editor-evidence-origin.mjs`
+compares the built files and the budgets and does not judge the sizes: where both processors compress a
+build alike, equal sizes are correct evidence. Only GitHub proves the compressed sizes.
 
 **Software of the hosted image.** This image carries less of it. A job that relies on a missing tool fails
 here. A test that skips itself without its tool passes here without an answer, which is why the image installs
@@ -279,6 +304,105 @@ What stays open:
   or forges its answer is not stopped by the proof, only by the review of `ci.yml`.
 - The guest runs macOS 27, GitHub's runner macOS 26. Each proof states the guest's versions.
 - The `dev` run after the merge reuses, for the identical tree, the successful jobs and matrix legs
-  that ADR-0178 lists, also from a pull request run that failed elsewhere. A leg answered by a proof
-  is not among them: it is checked against the key and the signer of that moment, and after a switch to
+  that ADR-0178 lists, also from a pull request run that failed elsewhere. A secure-read leg answered
+  by a proof is not among them: it is checked against the key and the signer of that moment, and after a switch to
   `off` it runs on a hosted Mac.
+
+## Coverage jobs proven while GitHub runs (built, switched off)
+
+The ten coverage jobs behind the required `ci` check (six package shards, three script shards and
+`keiko-ui`) can be measured by the project's own Mac, in the Linux containers of `ci:local`, while the
+pull request's run does everything else. A proven job keeps its name, puts the Mac's files where it
+would have written them, checks every digest and uploads them as always. `Coverage and SonarCloud` then
+merges and judges them as if they had been measured there: the floors, the 85 % and SonarCloud stay on
+GitHub. It is off: the repository variable `KEIKO_MAC_COVERAGE` is not `on`, and the comparison below
+is still open.
+
+```bash
+node scripts/run-mac-coverage-proof.mjs --head <commit> --key <signing key>
+```
+
+Sign from a clean checkout of the current `dev` with its packages installed (`npm ci --ignore-scripts`)
+and Docker running as described above; unlike the secure-read command it uses them. The head must be the
+tip of a branch of this repository: push it to a branch of its own, start the command, and push it to the
+pull request's branch once the command says that the claim is out. A job that finds no claim at its first
+look ends, and GitHub measures everything.
+
+**For now it signs no pull request.** The runner measures only a tree that a commit of `dev` holds (see
+"What stays open"), and what follows describes a signed run once it has a Docker of its own.
+
+1. The command publishes a signed claim for the tree of head merged onto `dev` and renews it every
+   minute. A claim promises six minutes. It reads only `ci.yml` of the change and runs its jobs only in
+   containers, never on the Mac itself. The jobs run in the usual work directory of
+   `ci:local`, so only one run of either goes at a time. A second signed run of the same tree on that Mac
+   is refused while the first one still runs, because it would end the first one's claim. With its first claim
+   a signed run withdraws every earlier proof of the tree, however it then ends.
+2. The job `Mac coverage proof` looks every 15 seconds. It waits only while such a claim holds, and
+   starts no new wait after 38 minutes. Without a claim it ends at once, and it starts no wait while the
+   lock below is closed. After a wait it hands on only what is still published and still judged good. A Mac that dies costs up to six minutes more. The Mac publishes all proofs together, after its
+   last job. It signs nothing measured on a processor the register does not list as calibrated. When every
+   job the change selects is proven, a signed run removes its copy of the uploads; when one is not, it
+   keeps them in its run folder, so the reason can be found.
+3. The results travel through Git, as packed files under `refs/mac-coverage-files/<day>/`. A signed run
+   removes those of three or more days ago; `scripts/lib/mac-proof/pack.mjs` says how they are packed.
+4. The signed statement under `refs/mac-coverage/<tree>/<check>` names the tree, the definition of the
+   job, the tests the change selects, the processor, each step's result and the digest of each file.
+   Signatures of the secure-read proof above are not accepted here, nor the other way round.
+5. A coverage job restores the files only when its proof was accepted and carries every file the job
+   uploads. When that fails, a digest does not fit or the files cannot be fetched, it measures itself.
+
+The conditions of the secure-read proof hold here too: `dev`'s verifier, register and workflow, the same
+tree, 24 hours, no fork, no `dependabot/` branch, no change of the verification itself. That includes
+`ci-local` and its image, because they decide what a container run means. Unlike that proof, a coverage
+proof also counts for no release and no `hotfix/` branch. A job that is red on the Mac is not a verdict:
+GitHub runs it. While `KEIKO_CI_FULL_TESTS` is set, a change for which `ci:local` would select only some
+packages gets no accepted proof, so do not start the Mac for it.
+
+A coverage proof also obeys [the lock on proof reuse](process-control.md#the-lock-on-proof-reuse). The
+job `Mac coverage proof` asks GitHub for the newest process control of `dev`, with `actions: read`, before
+it waits and again before it accepts what it has. An open stopping alarm, a failed or missing
+measurement, one older than 36 hours or an answer GitHub does not give means no proof, and GitHub runs
+every coverage job. A proof counts only in the attempt that asked for it: after "Re-run failed jobs" the
+coverage jobs measure again.
+
+The variable is set only once the comparisons of Mac and GitHub results reach the workflow of the process
+control, as that lock demands; nothing brings them there yet. Before that, one run of the Mac is compared with GitHub's for the same tree, and the red
+control has to go red. GitHub keeps its uploads for one day; fetch them in time with
+`gh run download <run> --dir <folder>`.
+
+```bash
+# <commit>: a commit of dev whose pull request GitHub measured
+node scripts/run-mac-coverage-proof.mjs --head <commit> --base <its base> --no-sign
+node scripts/compare-mac-coverage.mjs summarize <run folder>/artifacts/ci.yml ours.json.gz
+node scripts/compare-mac-coverage.mjs summarize <folder of GitHub's uploads> github.json.gz
+node scripts/compare-mac-coverage.mjs compare ours.json.gz github.json.gz
+node scripts/run-mac-coverage-proof.mjs --head <commit> --base <its base> --no-sign --red-control
+```
+
+The command names the run's folder. The comparison is equal only when in all nine package and script
+shards the same tests ran with the same outcome and both sides hold the UI job's coverage. That job
+uploads no list of its tests: compare their number in the two logs. The control adds one failing test to
+each of the three suites; exit 0 means that each made its job red and was named. Then record the
+comparison as `calibration` of a new entry in the `coverage.history` of
+[`mac-proof.json`](mac-proof.json): the compared `tree`, `ourMac` and `github` as `green`, and the
+`redControls`. The secure-read check and the coverage jobs accept the same `signers`, so until the
+newest entry holds that record the runner signs no coverage proof and the verifier accepts none,
+whoever signed it. A later change of the coverage entry adds a history entry and needs a new
+comparison. `KEIKO_MAC_COVERAGE` set to `on` lets pull requests use proofs, and `off` stops it for new
+runs. Leave it `off` while the runner measures only what `dev` holds: no pull request
+that brings anything new can get a proof from it.
+
+What stays open:
+
+- The Mac's containers are arm64, GitHub's runners x64. A test that fails only on x64 is seen when a job
+  measures on GitHub: in every release pull request except a hotfix, which runs no coverage job, and in
+  the nightly full run of `dev`. The `dev` run after the merge reuses the pull request's uploads
+  (ADR-0178), also those a job restored from the Mac and whatever the switch and the register say by
+  then, and while they still exist does not see it.
+- A proof is only as good as the head it measured, so only a head that the coordinator or the pull
+  request's thread named is measured there.
+- The runner measures only a tree that a commit of `dev` holds, with `origin` set to this repository,
+  and its local CI starts no job unless it merges to that same tree. Measuring a pull request's head
+  needs a virtual machine of its own, which the runner does not use yet. On that Mac, run `ci:local`
+  only on code you would run there directly.
+- Nothing compares Mac and GitHub regularly after the switch-on.

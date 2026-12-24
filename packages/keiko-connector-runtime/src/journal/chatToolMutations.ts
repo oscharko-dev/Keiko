@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { DatabaseSync } from "node:sqlite";
+import type { DatabaseSync, StatementSync } from "node:sqlite";
 import {
   GITHUB_EVERYDAY_WRITE_OPERATIONS,
   type GitHubCreationReceipt,
@@ -60,6 +60,19 @@ function consumerColumns(intent: ChatToolMutationIntent): readonly (string | nul
 }
 class GuardDenied extends Error {}
 
+// Every write of a draft runs the same few statements; compiling each one again was a large share
+// of what the journal cost per item. Only the compiled statement is kept, never a row. The cache
+// belongs to one store: a statement holds its database, so a cache keyed by database never frees it.
+type Prepare = (sql: string) => StatementSync;
+function statementCache(db: DatabaseSync): Prepare {
+  const known = new Map<string, StatementSync>();
+  return (sql) => {
+    const statement = known.get(sql) ?? db.prepare(sql);
+    known.set(sql, statement);
+    return statement;
+  };
+}
+
 function assertGitHubNativeEffect(
   current: ChatToolMutationRecord,
   success: boolean,
@@ -117,8 +130,8 @@ function rollback(db: DatabaseSync): void {
   if (db.isTransaction) db.exec("ROLLBACK");
 }
 
-function durableWrite<T>(db: DatabaseSync, operation: () => T): T {
-  const setting = db.prepare("PRAGMA synchronous").get();
+function durableWrite<T>(db: DatabaseSync, sql: Prepare, operation: () => T): T {
+  const setting = sql("PRAGMA synchronous").get();
   if (typeof setting?.synchronous !== "number" || setting.synchronous < 2) throw journalConflict();
   try {
     return connectorTransaction(db, operation);
@@ -210,19 +223,16 @@ function hasInflightBarrier(
  * record the turn already holds.
  */
 function turnBarrier(
-  db: DatabaseSync,
+  sql: Prepare,
   intent: TurnKey & Pick<ChatToolMutationIntent, "consumer" | "invocationId">,
 ): "unknown-effect" | "in-flight" | undefined {
-  const unknown = db
-    .prepare(
-      `SELECT 1 FROM chat_tool_mutations WHERE ${TURN} AND outcome IN ('unknown','succeeded-unconfirmed') LIMIT 1`,
-    )
-    .get(intent.chatId, intent.turnRef);
+  const unknown = sql(
+    `SELECT 1 FROM chat_tool_mutations WHERE ${TURN} AND outcome IN ('unknown','succeeded-unconfirmed') LIMIT 1`,
+  ).get(intent.chatId, intent.turnRef);
   if (unknown !== undefined) return "unknown-effect";
-  const open = db
-    .prepare(
-      `SELECT ${COLUMNS} FROM chat_tool_mutations WHERE ${TURN} AND phase IN ('dispatched','acknowledged')`,
-    )
+  const open = sql(
+    `SELECT ${COLUMNS} FROM chat_tool_mutations WHERE ${TURN} AND phase IN ('dispatched','acknowledged')`,
+  )
     .all(intent.chatId, intent.turnRef)
     .map(rowRecord)
     .filter((row): row is ChatToolMutationRecord => row !== undefined);
@@ -267,15 +277,15 @@ const UNCONFIRMED_EARLIER_WRITE = `SELECT 1 FROM chat_tool_mutations AS sent
 const HELD_SINGLE_WRITES = `SELECT COUNT(*) AS held FROM chat_tool_mutations WHERE ${TURN}
   AND batch_digest IS NULL AND NOT (phase = 'settled' AND outcome IN ('not-dispatched','rejected'))`;
 function blockedTurn(
-  db: DatabaseSync,
+  sql: Prepare,
   intent: ChatToolMutationIntent,
 ): ChatToolMutationPreparation | undefined {
-  const barrier = turnBarrier(db, intent);
+  const barrier = turnBarrier(sql, intent);
   if (barrier !== undefined) return { kind: "blocked", reason: barrier };
   // The items of one approved draft are their own batch: the draft authorizes exactly its own
   // items, and its size is bounded in bytes where it is staged, not by this per-turn count (#4178).
   if (intent.batchDigest !== undefined) return undefined;
-  const row = db.prepare(HELD_SINGLE_WRITES).get(intent.chatId, intent.turnRef);
+  const row = sql(HELD_SINGLE_WRITES).get(intent.chatId, intent.turnRef);
   return Number(row?.held ?? 0) >= MAX_MUTATIONS_PER_TURN
     ? { kind: "blocked", reason: "capacity" }
     : undefined;
@@ -394,44 +404,44 @@ export type CurrentMutationConsumer = (
 ) => boolean;
 
 class MutationStore implements ChatToolMutationStore {
+  private readonly sql: Prepare;
   constructor(
     private readonly db: DatabaseSync,
     private readonly now: () => number,
     private readonly recordMutation: RecordConnectorMutation,
     private readonly current: CurrentMutationConsumer,
     private readonly requireEvidence?: RecordConnectorMutation,
-  ) {}
+  ) {
+    this.sql = statementCache(db);
+  }
   find(invocationId: string): ChatToolMutationRecord | undefined {
     return rowRecord(
-      this.db
-        .prepare(`SELECT ${COLUMNS} FROM chat_tool_mutations WHERE invocation_id = ?`)
-        .get(invocationId),
+      this.sql(`SELECT ${COLUMNS} FROM chat_tool_mutations WHERE invocation_id = ?`).get(
+        invocationId,
+      ),
     );
   }
   preparedNative(
     input: Parameters<NonNullable<ChatToolMutationStore["preparedNative"]>>[0],
   ): ChatToolMutationRecord | undefined {
-    const rows = this.db
-      .prepare(
-        `SELECT ${COLUMNS} FROM chat_tool_mutations WHERE consumer_kind='coding'
+    const rows = this.sql(
+      `SELECT ${COLUMNS} FROM chat_tool_mutations WHERE consumer_kind='coding'
       AND coding_run_id=? AND native_session_id=? AND server_name=? AND tool_name=? AND native_arguments_digest=? AND turn_ref=? AND phase='prepared' LIMIT 2`,
-      )
-      .all(
-        input.runId,
-        input.sessionId,
-        input.serverName,
-        input.toolName,
-        input.argumentsDigest,
-        input.turnRef,
-      );
+    ).all(
+      input.runId,
+      input.sessionId,
+      input.serverName,
+      input.toolName,
+      input.argumentsDigest,
+      input.turnRef,
+    );
     return rows.length === 1 ? rowRecord(rows[0]) : undefined;
   }
   unsettledNative(runId: string): readonly ChatToolMutationRecord[] {
-    return this.db
-      .prepare(
-        `SELECT ${COLUMNS} FROM chat_tool_mutations WHERE consumer_kind='coding' AND coding_run_id=?
+    return this.sql(
+      `SELECT ${COLUMNS} FROM chat_tool_mutations WHERE consumer_kind='coding' AND coding_run_id=?
       AND (phase IN ('dispatched','acknowledged') OR outcome IN ('unknown','succeeded-unconfirmed')) LIMIT 257`,
-      )
+    )
       .all(runId)
       .map((row) => rowRecord(row))
       .filter((row): row is ChatToolMutationRecord => row !== undefined);
@@ -465,8 +475,8 @@ class MutationStore implements ChatToolMutationStore {
       effectConflict(prior, intent) ?? competingTurnEffect(this.findTurnEffect(intent), intent);
     if (conflict !== undefined) return conflict;
     if (holdsTurnReservation(prior, intent))
-      return turnBarrier(this.db, intent) === undefined ? undefined : "turn-blocked";
-    const refusal = blockedTurn(this.db, intent);
+      return turnBarrier(this.sql, intent) === undefined ? undefined : "turn-blocked";
+    const refusal = blockedTurn(this.sql, intent);
     if (refusal?.kind !== "blocked") return undefined;
     return refusal.reason === "capacity" ? "turn-capacity" : "turn-blocked";
   }
@@ -485,9 +495,9 @@ class MutationStore implements ChatToolMutationStore {
   }
   private findTurnEffect(intent: ChatToolMutationIntent): ChatToolMutationRecord | undefined {
     return rowRecord(
-      this.db
-        .prepare(`SELECT ${COLUMNS} FROM chat_tool_mutations WHERE ${TURN} AND action_digest = ?`)
-        .get(intent.chatId, intent.turnRef, intent.actionDigest),
+      this.sql(
+        `SELECT ${COLUMNS} FROM chat_tool_mutations WHERE ${TURN} AND action_digest = ?`,
+      ).get(intent.chatId, intent.turnRef, intent.actionDigest),
     );
   }
   private prepareIntent(
@@ -495,7 +505,7 @@ class MutationStore implements ChatToolMutationStore {
     retryAcrossTurns: boolean,
   ): ChatToolMutationPreparation {
     validateMutationIntent(intent);
-    const result = durableWrite(this.db, (): ChatToolMutationPreparation => {
+    const result = durableWrite(this.db, this.sql, (): ChatToolMutationPreparation => {
       const prior = this.findTurnEffect(intent);
       if (prior !== undefined && !retryableAttachment(prior, intent)) {
         if (!sameTurnPreparation(prior, intent, retryAcrossTurns)) throw journalConflict();
@@ -504,7 +514,7 @@ class MutationStore implements ChatToolMutationStore {
       // Reading this exact durable outcome grants no new effect, including after turn recovery.
       // Retiring/retrying an attachment and preparing any new write still require a current turn.
       if (!this.current(intent)) throw journalConflict();
-      const blocked = blockedTurn(this.db, intent);
+      const blocked = blockedTurn(this.sql, intent);
       if (blocked !== undefined) return blocked;
       if (prior !== undefined) this.retire(prior);
       this.reserveInvocation(intent, retryAcrossTurns);
@@ -532,16 +542,14 @@ class MutationStore implements ChatToolMutationStore {
     const archivedId = createHash("sha256")
       .update(JSON.stringify([record.invocationId, record.chatId, record.turnRef]))
       .digest("hex");
-    this.db
-      .prepare(
-        "UPDATE chat_tool_mutations SET invocation_id = ?, phase = 'settled', outcome = ?, updated_at = ? WHERE invocation_id = ?",
-      )
-      .run(
-        archivedId,
-        record.outcome ?? "not-dispatched",
-        timestamp(this.now, record.updatedAt),
-        record.invocationId,
-      );
+    this.sql(
+      "UPDATE chat_tool_mutations SET invocation_id = ?, phase = 'settled', outcome = ?, updated_at = ? WHERE invocation_id = ?",
+    ).run(
+      archivedId,
+      record.outcome ?? "not-dispatched",
+      timestamp(this.now, record.updatedAt),
+      record.invocationId,
+    );
   }
   /**
    * A refused or never-sent attachment left no remote effect, and the model is told to request it
@@ -549,57 +557,49 @@ class MutationStore implements ChatToolMutationStore {
    * old record keeps its identity and outcome under a retired action digest (#4176).
    */
   private retire(record: ChatToolMutationRecord): void {
-    this.db
-      .prepare("UPDATE chat_tool_mutations SET action_digest = ? WHERE invocation_id = ?")
-      .run(
-        createHash("sha256")
-          .update(`${record.actionDigest}:retired:${record.invocationId}`)
-          .digest("hex"),
-        record.invocationId,
-      );
+    this.sql("UPDATE chat_tool_mutations SET action_digest = ? WHERE invocation_id = ?").run(
+      createHash("sha256")
+        .update(`${record.actionDigest}:retired:${record.invocationId}`)
+        .digest("hex"),
+      record.invocationId,
+    );
   }
   private insertPrepared(intent: ChatToolMutationIntent, createdAt: number): void {
-    this.db
-      .prepare(
-        `INSERT INTO chat_tool_mutations (invocation_id, chat_id, user_message_id, turn_ref, actor_id, pod_id, binding_generation, authentication_generation, authority_digest, action_digest, operation, correlation_id, phase, created_at, updated_at, source_kind, configuration_digest, server_name, tool_name, consumer_kind, coding_run_id, native_session_id, native_message_id, native_call_id, native_arguments_digest, native_mcp_action_digest, batch_digest) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,'prepared',?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-      )
-      .run(
-        intent.invocationId,
-        intent.chatId,
-        intent.userMessageId,
-        intent.turnRef,
-        intent.actorId,
-        intent.podId,
-        intent.bindingGeneration,
-        intent.credentialGeneration,
-        intent.authorityDigest,
-        intent.actionDigest,
-        intent.operation,
-        intent.correlationId,
-        createdAt,
-        createdAt,
-        intent.sourceKind ?? "jira",
-        intent.sourceKind === "configured-mcp" ? intent.configurationDigest : null,
-        intent.sourceKind === "configured-mcp" ? intent.serverName : null,
-        intent.sourceKind === "configured-mcp" ? intent.toolName : null,
-        ...consumerColumns(intent),
-        intent.batchDigest ?? null,
-      );
+    this.sql(
+      `INSERT INTO chat_tool_mutations (invocation_id, chat_id, user_message_id, turn_ref, actor_id, pod_id, binding_generation, authentication_generation, authority_digest, action_digest, operation, correlation_id, phase, created_at, updated_at, source_kind, configuration_digest, server_name, tool_name, consumer_kind, coding_run_id, native_session_id, native_message_id, native_call_id, native_arguments_digest, native_mcp_action_digest, batch_digest) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,'prepared',?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+    ).run(
+      intent.invocationId,
+      intent.chatId,
+      intent.userMessageId,
+      intent.turnRef,
+      intent.actorId,
+      intent.podId,
+      intent.bindingGeneration,
+      intent.credentialGeneration,
+      intent.authorityDigest,
+      intent.actionDigest,
+      intent.operation,
+      intent.correlationId,
+      createdAt,
+      createdAt,
+      intent.sourceKind ?? "jira",
+      intent.sourceKind === "configured-mcp" ? intent.configurationDigest : null,
+      intent.sourceKind === "configured-mcp" ? intent.serverName : null,
+      intent.sourceKind === "configured-mcp" ? intent.toolName : null,
+      ...consumerColumns(intent),
+      intent.batchDigest ?? null,
+    );
   }
   gitHubNativeEffectId(invocationId: string): number | undefined {
-    const row = this.db
-      .prepare(
-        "SELECT native_effect_id AS effectId FROM chat_tool_github_receipts WHERE invocation_id = ?",
-      )
-      .get(invocationId);
+    const row = this.sql(
+      "SELECT native_effect_id AS effectId FROM chat_tool_github_receipts WHERE invocation_id = ?",
+    ).get(invocationId);
     return typeof row?.effectId === "number" ? row.effectId : undefined;
   }
   gitHubCreationReceipt(invocationId: string): GitHubCreationReceipt | undefined {
-    const row = this.db
-      .prepare(
-        "SELECT native_effect_id AS id, native_resource_number AS number FROM chat_tool_github_receipts WHERE invocation_id = ?",
-      )
-      .get(invocationId);
+    const row = this.sql(
+      "SELECT native_effect_id AS id, native_resource_number AS number FROM chat_tool_github_receipts WHERE invocation_id = ?",
+    ).get(invocationId);
     return typeof row?.id === "number" && typeof row.number === "number"
       ? { id: row.id, number: row.number }
       : undefined;
@@ -619,18 +619,16 @@ class MutationStore implements ChatToolMutationStore {
   }
   beginDispatch(invocationId: string, guard: () => boolean): boolean {
     try {
-      const record = durableWrite(this.db, (): ChatToolMutationRecord | undefined => {
+      const record = durableWrite(this.db, this.sql, (): ChatToolMutationRecord | undefined => {
         const current = this.requireRecord(invocationId);
         if (current.phase !== "prepared") return undefined;
         if (!this.current(current)) throw journalConflict();
-        if (turnBarrier(this.db, current) !== undefined) return undefined;
+        if (turnBarrier(this.sql, current) !== undefined) return undefined;
         // A synchronous guard may atomically redeem an approval in this same transaction.
         if (!guardApproved(guard())) throw new GuardDenied();
-        this.db
-          .prepare(
-            "UPDATE chat_tool_mutations SET phase = 'dispatched', updated_at = ? WHERE invocation_id = ?",
-          )
-          .run(timestamp(this.now, current.updatedAt), invocationId);
+        this.sql(
+          "UPDATE chat_tool_mutations SET phase = 'dispatched', updated_at = ? WHERE invocation_id = ?",
+        ).run(timestamp(this.now, current.updatedAt), invocationId);
         const dispatched = this.requireRecord(invocationId);
         this.requireEvidence?.(dispatched, "dispatched");
         return dispatched;
@@ -646,7 +644,7 @@ class MutationStore implements ChatToolMutationStore {
   acknowledge(invocationId: string, httpStatus: number): ChatToolMutationRecord {
     if (!Number.isInteger(httpStatus) || httpStatus < 100 || httpStatus > 599)
       throw journalConflict();
-    const change = durableWrite(this.db, (): MutationChange => {
+    const change = durableWrite(this.db, this.sql, (): MutationChange => {
       const current = this.requireRecord(invocationId);
       if (current.sourceKind === "configured-mcp") throw journalConflict();
       if (current.httpStatus !== null) {
@@ -654,16 +652,14 @@ class MutationStore implements ChatToolMutationStore {
         return { record: current, event: "replayed" };
       }
       if (current.phase !== "dispatched") throw journalConflict();
-      this.db
-        .prepare(
-          "UPDATE chat_tool_mutations SET phase = ?, http_status = ?, updated_at = ? WHERE invocation_id = ?",
-        )
-        .run(
-          acknowledgedStatus(httpStatus) ? "acknowledged" : "dispatched",
-          httpStatus,
-          timestamp(this.now, current.updatedAt),
-          invocationId,
-        );
+      this.sql(
+        "UPDATE chat_tool_mutations SET phase = ?, http_status = ?, updated_at = ? WHERE invocation_id = ?",
+      ).run(
+        acknowledgedStatus(httpStatus) ? "acknowledged" : "dispatched",
+        httpStatus,
+        timestamp(this.now, current.updatedAt),
+        invocationId,
+      );
       return { record: this.requireRecord(invocationId), event: "response" };
     });
     this.recordMutation(change.record, change.event);
@@ -676,7 +672,7 @@ class MutationStore implements ChatToolMutationStore {
     nativeResourceNumber?: number,
   ): ChatToolMutationRecord {
     const protocolOutcome = success ? "success" : "error";
-    const change = durableWrite(this.db, (): MutationChange => {
+    const change = durableWrite(this.db, this.sql, (): MutationChange => {
       const current = this.requireRecord(invocationId);
       if (current.sourceKind !== "configured-mcp") throw journalConflict();
       assertGitHubNativeEffect(current, success, gitHubNativeEffectId);
@@ -688,22 +684,18 @@ class MutationStore implements ChatToolMutationStore {
       }
       if (current.phase !== "dispatched") throw journalConflict();
       if (gitHubNativeEffectId !== undefined) {
-        this.db
-          .prepare(
-            "INSERT INTO chat_tool_github_receipts (invocation_id, native_effect_id, native_resource_number) VALUES (?, ?, ?)",
-          )
-          .run(invocationId, gitHubNativeEffectId, nativeResourceNumber ?? null);
+        this.sql(
+          "INSERT INTO chat_tool_github_receipts (invocation_id, native_effect_id, native_resource_number) VALUES (?, ?, ?)",
+        ).run(invocationId, gitHubNativeEffectId, nativeResourceNumber ?? null);
       }
-      this.db
-        .prepare(
-          "UPDATE chat_tool_mutations SET phase = ?, protocol_outcome = ?, updated_at = ? WHERE invocation_id = ?",
-        )
-        .run(
-          success ? "acknowledged" : "dispatched",
-          protocolOutcome,
-          timestamp(this.now, current.updatedAt),
-          invocationId,
-        );
+      this.sql(
+        "UPDATE chat_tool_mutations SET phase = ?, protocol_outcome = ?, updated_at = ? WHERE invocation_id = ?",
+      ).run(
+        success ? "acknowledged" : "dispatched",
+        protocolOutcome,
+        timestamp(this.now, current.updatedAt),
+        invocationId,
+      );
       return { record: this.requireRecord(invocationId), event: "response" };
     });
     this.recordMutation(change.record, change.event);
@@ -716,7 +708,7 @@ class MutationStore implements ChatToolMutationStore {
   ): void {
     if (evidence.kind === "rejected" && !definitiveNativeRefusalStatus(evidence.status))
       throw journalConflict();
-    const record = durableWrite(this.db, (): ChatToolMutationRecord => {
+    const record = durableWrite(this.db, this.sql, (): ChatToolMutationRecord => {
       const current = this.requireRecord(invocationId);
       if (
         current.sourceKind !== "configured-mcp" ||
@@ -725,18 +717,16 @@ class MutationStore implements ChatToolMutationStore {
         current.protocolOutcome !== null
       )
         throw journalConflict();
-      this.db
-        .prepare(
-          "UPDATE chat_tool_mutations SET phase = 'settled', outcome = ?, updated_at = ? WHERE invocation_id = ?",
-        )
-        .run(evidence.kind, timestamp(this.now, current.updatedAt), invocationId);
+      this.sql(
+        "UPDATE chat_tool_mutations SET phase = 'settled', outcome = ?, updated_at = ? WHERE invocation_id = ?",
+      ).run(evidence.kind, timestamp(this.now, current.updatedAt), invocationId);
       return this.requireRecord(invocationId);
     });
     this.recordMutation(record, "settled");
   }
   /** Reconcile an attempted managed write after the provider proves its exact effect. */
   acknowledgeManagedReadback(invocationId: string, receipt?: GitHubCreationReceipt): void {
-    const change = durableWrite(this.db, (): MutationChange => {
+    const change = durableWrite(this.db, this.sql, (): MutationChange => {
       const prior = this.requireRecord(invocationId);
       if (!supportsRetryableEffect(prior) || prior.phase === "prepared") throw journalConflict();
       if (receipt) this.assertCreationReceipt(invocationId, receipt);
@@ -747,11 +737,9 @@ class MutationStore implements ChatToolMutationStore {
         prior.outcome !== "succeeded-unconfirmed"
       )
         throw journalConflict();
-      this.db
-        .prepare(
-          "UPDATE chat_tool_mutations SET phase = 'settled', outcome = 'succeeded', protocol_outcome = 'success', updated_at = ? WHERE invocation_id = ?",
-        )
-        .run(timestamp(this.now, prior.updatedAt), invocationId);
+      this.sql(
+        "UPDATE chat_tool_mutations SET phase = 'settled', outcome = 'succeeded', protocol_outcome = 'success', updated_at = ? WHERE invocation_id = ?",
+      ).run(timestamp(this.now, prior.updatedAt), invocationId);
       return { record: this.requireRecord(invocationId), event: "settled" };
     });
     this.recordMutation(change.record, change.event);
@@ -768,11 +756,9 @@ class MutationStore implements ChatToolMutationStore {
       (outcome !== "succeeded" && outcome !== "not-dispatched")
     )
       throw journalConflict();
-    this.db
-      .prepare(
-        "INSERT INTO chat_tool_jira_draft_receipts(invocation_id, issue_key, issue_id) VALUES (?, ?, ?)",
-      )
-      .run(current.invocationId, issue.issueKey, issue.issueId);
+    this.sql(
+      "INSERT INTO chat_tool_jira_draft_receipts(invocation_id, issue_key, issue_id) VALUES (?, ?, ?)",
+    ).run(current.invocationId, issue.issueKey, issue.issueId);
   }
   settle(
     invocationId: string,
@@ -782,17 +768,15 @@ class MutationStore implements ChatToolMutationStore {
     refusal?: ChatToolMutationLocalRefusal,
     metrics?: ChatToolMutationMetrics,
   ): ChatToolMutationRecord {
-    const change = durableWrite(this.db, (): MutationChange => {
+    const change = durableWrite(this.db, this.sql, (): MutationChange => {
       const current = this.requireRecord(invocationId);
       validateMutationSettlement(current, outcome, evidence?.jiraErrorDocument === true);
       if (current.phase === "settled") return { record: current, event: "replayed" };
       if (evidence?.jiraDraftIssue !== undefined)
         this.bindJiraDraftIssue(current, outcome, evidence.jiraDraftIssue);
-      this.db
-        .prepare(
-          "UPDATE chat_tool_mutations SET phase = 'settled', outcome = ?, updated_at = ? WHERE invocation_id = ?",
-        )
-        .run(outcome, timestamp(this.now, current.updatedAt), invocationId);
+      this.sql(
+        "UPDATE chat_tool_mutations SET phase = 'settled', outcome = ?, updated_at = ? WHERE invocation_id = ?",
+      ).run(outcome, timestamp(this.now, current.updatedAt), invocationId);
       return { record: this.requireRecord(invocationId), event: "settled" };
     });
     const settled = change.event === "settled";

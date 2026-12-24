@@ -73,6 +73,12 @@ A release is cut only when all of these hold:
 4. The release owner account has recorded the catalog approval reference
    ([release-impact runbook](release-impact-runbook.md)) and presses the release button; the
    release workflow's own qualification passes. Neither step chooses the version.
+5. The [macOS native boundary](../../.github/workflows/macos-native-boundary.yml) and the
+   [customer-shape qualification](../../.github/workflows/coding-workbench-customer-shape.yml) are
+   green on the head of the release-cut pull request before it merges. Neither is a required check,
+   so auto-merge is enabled only once both are green, and the release button is pressed before
+   anything else lands on `dev`: the release path then reuses the two runs for the identical tree.
+   A qualification it cannot bind to such a run it runs itself, on a hosted macOS arm64 runner.
 
 A train does not leave while a required check is red, a hard blocker is open, or a security
 finding of severity `high` that the train's changes introduced is unrepaired, whether a reviewer,

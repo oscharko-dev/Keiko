@@ -22,6 +22,7 @@ import {
   requestsHotfixLane,
 } from "../lib/hotfix-lane.mjs";
 import {
+  REUSABLE_GATES,
   REUSED_JOB_NAMES,
   candidateProvedEveryReusedJob,
   runProvedHotfixLane,
@@ -376,7 +377,6 @@ describe("admitHotfixLane against a real Git history", () => {
 
 describe("ci.yml hotfix wiring", () => {
   const jobs = CI.jobs;
-  const nameOf = (id) => jobs[id].name;
 
   it("skips exactly the jobs the lane replaces and nothing that guards the artifact", () => {
     const skipping = Object.entries(jobs)
@@ -394,16 +394,12 @@ describe("ci.yml hotfix wiring", () => {
       "repository-lint",
       "webkit-smoke",
     ]);
-    for (const id of skipping) {
-      const names = HOTFIX_SKIPPED_JOB_NAMES.filter((name) =>
-        name.startsWith(
-          String(nameOf(id))
-            .replace(/\$\{\{.*$/u, "")
-            .trim(),
-        ),
-      );
-      expect(names.length, id).toBeGreaterThan(0);
-    }
+    // Every leg by name: a lane list that lost one would measure that leg again after the merge.
+    const reusable = skipping.flatMap((id) => {
+      const gate = REUSABLE_GATES[id];
+      return (gate.legs ?? [gate]).map(({ name }) => name);
+    });
+    expect([...HOTFIX_SKIPPED_JOB_NAMES].sort()).toEqual(reusable.sort());
     expect(HOTFIX_SKIPPED_JOB_NAMES.every((name) => REUSED_JOB_NAMES.includes(name))).toBe(true);
   });
 
@@ -456,6 +452,7 @@ describe("the ci aggregate under the hotfix lane", () => {
     SEMANTIC_DUPLICATION_RESULT: "success",
     SONAR_RULES_ENGINE_RESULT: "success",
     UI_RESULT: "success",
+    UI_JOURNEYS_RESULT: "success",
     BUILD_SCAN_SBOM_SMOKE_RESULT: "success",
     CROSS_PLATFORM_RESULT: "success",
     PORTABLE_SECURE_READ_RESULT: "success",
@@ -494,6 +491,9 @@ describe("the ci aggregate under the hotfix lane", () => {
     ["the build and SBOM gate skipped", { BUILD_SCAN_SBOM_SMOKE_RESULT: "skipped" }],
     ["the install smokes failed", { CROSS_PLATFORM_RESULT: "failure" }],
     ["Firefox ran and failed", { FIREFOX_RESULT: "failure" }],
+    ["the ui journeys failed", { UI_JOURNEYS_RESULT: "failure" }],
+    ["the ui journeys skipped", { UI_JOURNEYS_RESULT: "skipped" }],
+    ["ui failed", { UI_RESULT: "failure" }],
     ["the whole-repository lint ran", { REPOSITORY_LINT_RESULT: "success" }],
     ["coverage ran", { COVERAGE_SONAR_RESULT: "success" }],
     ["the event is no pull request", { CI_EVENT_NAME: "push" }],

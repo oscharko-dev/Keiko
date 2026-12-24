@@ -3,7 +3,7 @@ import { resolve } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { originProblem } from "../check-editor-evidence-origin.mjs";
+import { originProblem, sizesNote } from "../check-editor-evidence-origin.mjs";
 
 const EVIDENCE = resolve(
   import.meta.dirname,
@@ -31,8 +31,12 @@ describe("the origin of the committed editor evidence", () => {
     expect(originProblem(committed, elsewhere())).toBeUndefined();
   });
 
-  it("refuses evidence measured on this kind of machine", () => {
-    expect(originProblem(committed, structuredClone(committed))).toContain("Linux x64");
+  // Measured 2026-12-23: GitHub's x64 check and an arm64 Mac gave the same sizes for one build.
+  it("does not fail evidence only because this machine compresses it to the same sizes", () => {
+    const measured = structuredClone(committed);
+    expect(originProblem(committed, measured)).toBeUndefined();
+    expect(sizesNote(committed, measured)).toContain("equal this machine's");
+    expect(sizesNote(committed, elsewhere())).toContain("differ from this machine's");
   });
 
   it("refuses a build over a budget, although the evidence describes it", () => {

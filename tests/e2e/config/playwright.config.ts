@@ -177,7 +177,9 @@ export default defineConfig({
   expect: {
     timeout: 15_000,
   },
-  reporter: process.env.CI ? [["github"], ["line"]] : "line",
+  reporter: process.env.CI
+    ? [["github"], ["line"], ["../../../scripts/lib/slow-test-playwright-reporter.mjs"]]
+    : "line",
   use: {
     // Match the dev runner's canonical browser hostname so host-scoped cookies reach the app.
     baseURL: `http://localhost:${String(publicPort)}`,

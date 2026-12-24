@@ -2879,13 +2879,17 @@ it("refuses an original parent restated under another actual assistant message",
   });
 });
 
+// Directories of the fixture's own: whether the machine's /usr/bin holds an `rg` must not decide
+// what a launch without a verified ripgrep leaves on PATH.
+const HOST_PATH = `/keiko-fixture/usr/bin${delimiter}/keiko-fixture/bin`;
+
 // #3897: OpenCode's glob/grep/file finder run ripgrep and would otherwise download it. The launch
 // resolves the one pinned executable, puts ONLY a verified directory on the child PATH, opens
 // exactly that directory in the kernel read allowlist, and records the closed outcome.
 describe("ripgrep on the OpenCode launch", () => {
   const BINARY = "fixture ripgrep for the launch";
   const CONTENT_ENV = {
-    PATH: `/usr/bin${delimiter}/bin`,
+    PATH: HOST_PATH,
     LANG: "C.UTF-8",
     SECRET_TOKEN: "t0k3n-value",
   };
@@ -3001,7 +3005,7 @@ describe("ripgrep on the OpenCode launch", () => {
     "puts only the verified directory in front of the native child PATH and opens exactly it",
     () => {
       const root = tmpRoot();
-      vi.stubEnv("PATH", `/usr/bin${delimiter}/bin`);
+      vi.stubEnv("PATH", HOST_PATH);
       try {
         const directory = stage(join(root, "install", "runtime", "native", "rg"));
         const result = launch(root, releaseQualifiedLinuxRuntime(root), {
@@ -3010,7 +3014,7 @@ describe("ripgrep on the OpenCode launch", () => {
           key: "linux-x64",
         });
 
-        expect(result.processEnv?.PATH).toBe(`${directory}${delimiter}/usr/bin${delimiter}/bin`);
+        expect(result.processEnv?.PATH).toBe(`${directory}${delimiter}${HOST_PATH}`);
         expect(result.allowlist).toContain("PATH");
         // What the manager really hands the child: the allowlisted names of this very environment.
         const child = buildSandboxEnv(result.processEnv ?? {}, result.allowlist);
@@ -3131,7 +3135,7 @@ describe("ripgrep on the OpenCode launch", () => {
         processEnv: { ...CONTENT_ENV, [RIPGREP_OVERRIDE_ENV]: join(named, "rg") },
         key: "linux-x64",
       });
-      expect(result.processEnv?.PATH).toBe(`/usr/bin${delimiter}/bin`);
+      expect(result.processEnv?.PATH).toBe(HOST_PATH);
       expect(result.events[0]).toMatchObject({
         extra: { outcome: "unverified", layout: "portable", reason: "missing" },
       });
@@ -3346,7 +3350,7 @@ describe("ripgrep on the OpenCode launch", () => {
     () => {
       const root = tmpRoot();
       const outside = realpathSync(mkdtempSync(join(tmpdir(), "keiko-external-reference-")));
-      vi.stubEnv("PATH", `/usr/bin${delimiter}/bin`);
+      vi.stubEnv("PATH", HOST_PATH);
       try {
         stage(join(root, "npm-package", "runtime", "native", "rg"));
         const reference = join(outside, "reference", "docs");
@@ -3386,7 +3390,7 @@ describe("ripgrep on the OpenCode launch", () => {
     () => {
       const root = tmpRoot();
       const outside = realpathSync(mkdtempSync(join(tmpdir(), "keiko-linked-launch-")));
-      vi.stubEnv("PATH", `/usr/bin${delimiter}/bin`);
+      vi.stubEnv("PATH", HOST_PATH);
       try {
         stage(join(root, "npm-package", "runtime", "native", "rg"));
         const reference = join(outside, "reference");
@@ -3422,7 +3426,7 @@ describe("ripgrep on the OpenCode launch", () => {
   itWithPosixNativeRoots("names the operator's certificate bundle in the kernel profile", () => {
     const root = tmpRoot();
     const outside = realpathSync(mkdtempSync(join(tmpdir(), "keiko-certificate-launch-")));
-    vi.stubEnv("PATH", `/usr/bin${delimiter}/bin`);
+    vi.stubEnv("PATH", HOST_PATH);
     try {
       stage(join(root, "npm-package", "runtime", "native", "rg"));
       const bundle = join(outside, "corporate-ca.pem");
@@ -3453,7 +3457,7 @@ describe("ripgrep on the OpenCode launch", () => {
     "verifies the ripgrep an npm runtime package ships and opens exactly its directory",
     () => {
       const root = tmpRoot();
-      vi.stubEnv("PATH", `/usr/bin${delimiter}/bin`);
+      vi.stubEnv("PATH", HOST_PATH);
       try {
         const directory = stage(join(root, "npm-package", "runtime", "native", "rg"));
         const result = launch(root, npmLaneMacRuntime(root), {
@@ -3462,7 +3466,7 @@ describe("ripgrep on the OpenCode launch", () => {
           key: "darwin-arm64",
         });
 
-        expect(result.processEnv?.PATH).toBe(`${directory}${delimiter}/usr/bin${delimiter}/bin`);
+        expect(result.processEnv?.PATH).toBe(`${directory}${delimiter}${HOST_PATH}`);
         expect(
           buildSandboxEnv(result.processEnv ?? {}, result.allowlist).PATH?.split(delimiter)[0],
         ).toBe(directory);
@@ -3501,7 +3505,7 @@ describe("ripgrep on the OpenCode launch", () => {
     "starts the run with search degraded when the npm runtime package has no verified ripgrep",
     () => {
       const root = tmpRoot();
-      vi.stubEnv("PATH", `/usr/bin${delimiter}/bin`);
+      vi.stubEnv("PATH", HOST_PATH);
       try {
         const absent = launch(root, npmLaneMacRuntime(root), {
           native: true,

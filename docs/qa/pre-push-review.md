@@ -8,7 +8,30 @@ open pull request is [`reviewer-auditor.md`](reviewer-auditor.md).
 defects that a reviewer of the whole change misses. Defects that an external review still raises after the push are
 the source for better questions here.
 
-## 1. For the author who starts the review
+## Version and measurement
+
+**`keiko-prepush-reviewer`, version 4.** Every reader, the second reader and the verifier are Claude Sonnet 5.6
+(`claude-sonnet-5-6`) at its default effort, also where a part carries security or data risk, so that runs can be
+compared.
+
+This page is the whole definition: cutting (section 1), prompts (sections 2 to 4), input and output (The record).
+It is frozen once it is on `dev`. From then on a change is a new version: its reason goes into the table below, its number into
+`scripts/lib/review-record/measure.mjs`. The record checks neither the model of a reader nor the table of `await`s.
+
+| Version | Reason                                                                                              |
+| ------- | --------------------------------------------------------------------------------------------------- |
+| 1 to 3  | Before this page was versioned: whole-change briefs, then small parts.                              |
+| 4       | Enforced by record; one model; `await` table and rules that judge, after misses; outside last look. |
+
+Each `plan` stamps the version and the page's digest into the round. Each `check` that finds a record writes one
+run file to `.git/keiko-review-runs/<head>.json` (`KEIKO_REVIEW_RUNS` names another folder): the versions the rounds
+were planned with, size and kind of the change, the parts with tokens and minutes, the findings with class and severity, confirmed or refuted, and an empty
+list `escaped` for what CodeRabbit, CI, a test day or a customer finds later. Each such finding is one entry there:
+`source`, `file`, `line`, `severity`, `class`, and `judged`, which an independent reader sets to `known` (our
+readers had it), `missed` or `wrong`. Tokens and minutes are those of the parts only; what a second reader, the
+verifier and a merge check cost is not recorded. Ten runs on one version come before the next change to it.
+
+## 1. Cutting and running a review
 
 1. **Cut the whole diff into small parts,** so that every changed file is in one part. Keep files together that call
    each other. A single larger file is a part of its own.
@@ -23,16 +46,18 @@ the source for better questions here.
    the author's cause (step 7) and, as base, the last reviewed head.
    If no part has the documents role, one reviewer takes it for sentences elsewhere that the change makes untrue.
    If production code, scripts or workflows change and no part has the tests role, one reviewer takes it for them.
-3. **Add a second reviewer for code parts with security or data risk,** preferably on another model.
+3. **Add a second reviewer for code parts with security or data risk,** also of the version's model.
 4. **Verify** (section 4): one fresh reviewer per about 25 findings or open suspicions, at least one if either exists.
 5. **Fix before the push** what `AGENTS.md` §11 names: hard blockers, and every confirmed defect the change
    introduces, whatever its severity, including a text or test it makes wrong. Every other finding the verifier did not
-   refute goes into the daily follow-ups. Fix the class: check the other places the verifier named.
+   refute goes into the daily follow-ups. Fix the class: check the other places the verifier named. Advice of a reader that the author does not take, or takes only in
+   part, stays a finding: the verifier refutes it or it goes into the follow-ups with what is left open.
 6. **Every later commit is new code.** Fixes, late test changes and conflict resolutions get the same roles in
    small parts that cover the files they change and the affected callers, never a short final look. A merge
    without conflicts needs no part; one reviewer checks the change against the merged tree, and the note says
    so. Repeat until a round confirms nothing that must be fixed. After three rounds in the same place, stop and
-   rethink the design there.
+   rethink the design there. Also when three findings have hit the same mechanism: one reader who has seen
+   none of the fixes judges its design before the next patch.
 7. **Cause, never symptom.** For every fix the author names in one or two sentences the cause, how it was
    proven, and why the change removes the cause and not only its effect. The reviewer of the fix checks exactly
    that: could the same defect appear at another place or in another form? Signs of a symptom fix are a longer
@@ -42,9 +67,62 @@ the source for better questions here.
 8. **Run the changed tests** before the review ends; heavy ones follow `AGENTS.md` §3. Reading cannot see what a test
    really prints.
 9. **Write the review note** of `AGENTS.md` §11 and add the parts and the findings confirmed and refuted.
+10. **Last look, after the readers and never instead of them:** the CodeRabbit command line, only on content that a
+    maintainer has cleared to leave the machine; content with a security fix that is not public is never sent. Someone
+    other than the author judges every finding against the code, enters it in `escaped` of the run file, and the
+    review note states per run how many were valid, how many wrong and how many our readers had missed. The record
+    does not check this step.
 
 A change of at most about 400 changed lines, code, tests and documents together, needs one reviewer with every role
 that steps 1 and 2 would assign, instead of separate parts and reviewers; everything else in steps 1 to 9 stays.
+
+## The record
+
+`npm run check:before-push` is red unless a review is recorded for exactly the content being pushed. **The record
+proves that a review was recorded, not that it was good.** It demands the parts, roles, sizes and readers of section 1, but not
+the split of ADRs from runbooks or how many verifiers there are; what a reader did stays a matter of trust.
+
+The record lies in `.git/keiko-review/<branch>/` (`KEIKO_REVIEW_DIR` names another folder), so it never changes
+the tree it describes.
+
+1. Commit, then `npm run review:record -- plan`. It adds a round with every file whose pushed content no step
+   of the record leads to, cut into parts with their sizes. A file is read from what was read at the last round,
+   else from its state on `dev`.
+2. Fill in `record.json`: `author`, one `reader` per part, never used twice and never the author (nor may the
+   author be a verifier or check a merge), and `risk` (`true` or `false`) for a part with code. `true` demands `secondReader` and `secondReport`.
+   Each part names `tokens` and `minutes` as the reader's run reports them.
+3. Each reader writes the report the part names, with a ledger line naming each file of the part by its full
+   repository path.
+4. Enter every finding of the round under `findings`: `part`, `summary`, `severity` (`high`, `medium`, `low`),
+   `class` (`order`, `failure-state`, `identity`, `input`, `approval`, `sibling-path`, `lost-signal`, `unbounded`,
+   `text`, `test`, `other`) and `status`, `confirmed` or `refuted`.
+   A refuted one has a `reason`. A confirmed one has `cause`, `proof` and `fix`, the path of the file that fixes
+   it. Where the finding's round read that file, what is pushed has to differ from it by more than what
+   `dev` brought since. Else a later round of the same
+   record has to read a change of it, or the file is one the record read and `dev` has again. An imported finding that
+   misses this is corrected in its record. The check does not see whether the fix holds. One that was there before has `preExisting: true` and `followUp`. A round with
+   findings names a `verifier`.
+5. Commit the fixes and run `plan` again, until the last round confirms nothing that must be fixed.
+6. When `dev` was merged after a round, `plan` adds a merge check: one reader checks the change against the merged
+   tree and fills in `reader` and the report. A check that came with a bundle counts for the rounds of its own
+   record only. Conflict resolutions are files of a round as well. A file that two
+   joined packages both changed is read once more, as joined.
+7. `npm run review:record -- check` says what is still missing.
+
+Coverage is judged per file content, not per commit: a reworded or re-signed commit keeps its review. Content or
+a file mode that no recorded step leads to is unread; a clean merge of a read file with what `dev` brought counts
+as read, with the merge check. Lockfiles and `*.generated.*` files are listed under `generated`; their
+generator or check proves them.
+
+`.git` travels in no bundle. `npm run review:record -- export <file>` writes the records and reports of the
+checked-out branch into one file that goes with it, and `import <file>` adds them to the checked-out branch of the
+other clone, where they count only for identical content. An import never replaces the record that clone wrote.
+Another copy of an imported record replaces it only with `import --replace <file>`, which takes every copy in the
+file, also an older one.
+
+The record is demanded for content on its way to `dev`. A contributor whose work the maintainers review before it
+gets there is known by the `user.email` of their clone (the list is in `scripts/lib/review-record/check.mjs`); there
+the quick check prints a hint and is not red.
 
 ## 2. Common text for every reviewer
 
@@ -80,7 +158,11 @@ says what you tried. For every call, condition, assignment and returned value in
 1. **It fails.** This call throws, rejects, returns its failure value or is cut off, here and not somewhere else.
    Open the callee and see how it really reports that. Which lines above already had an effect? What stays open,
    locked, half written, still shown? Which reason, status and log line result, and are they true?
-2. **It happens twice or at the same time.** Two calls, two windows, two processes, a retry, a reload, a restart in
+2. **It happens twice or at the same time.** Answer this one as a table: one line for **every** `await` and every
+   callback that runs later in the changed code, naming what was read before it and is used after it, what can change
+   that meanwhile, and the line that checks it again. An order must not rest on equal timestamps or on arrival: say
+   what happens when two times are equal or two answers arrive the other way round. Try to break the assumption with
+   a probe; that a cure does what it intends, or "the sequential case is fine", is not an answer. Two calls, two windows, two processes, a retry, a reload, a restart in
    between. What was read before an `await` and is used after it? Whose answer wins? What is remembered in memory
    only and what in the store?
 3. **It belongs to someone else.** Another project, account, connection, path spelling, session or task with the
@@ -97,6 +179,11 @@ says what you tried. For every call, condition, assignment and returned value in
 9. **The comment and name** above it: exactly true?
 10. **The repository rules.** Read `AGENTS.md` §1, §4, §7 and §8, and for interface code the page in `design-system/`:
     boundaries, secrets and redaction, logging of the change, colours, every function reachable?
+
+11. **It judges.** For every rule that matches, compares, classifies or treats two things as the same (a pattern, a
+    list, an allowance), ask which real cases it wrongly lets through and which it wrongly refuses. Name them and,
+    where the rule speaks about a tool, run that tool: what does this command really execute? Where a comment keeps
+    one entry out for a property, check every entry that stayed for the same property.
 
 Then read the tests of these files: which of your answers has no test that would turn red? Report those too.
 

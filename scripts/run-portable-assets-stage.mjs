@@ -20,6 +20,7 @@ function fail(message) {
 
 function parseArgs(argv) {
   const options = {
+    commitSha: undefined,
     evaluation: false,
     release: false,
     outDir: join(repoRoot, ".portable-runtime", "staging"),
@@ -67,8 +68,14 @@ function applyBooleanOption(arg, options) {
   return true;
 }
 
+function commitShaOption(value) {
+  if (!COMMIT_PATTERN.test(value)) fail("--commit-sha must be a 40-hex commit SHA");
+  return value;
+}
+
 function applyValueOption(arg, value, options) {
   if (arg === "--target") options.target = value;
+  else if (arg === "--commit-sha") options.commitSha = commitShaOption(value);
   else if (arg === "--out-dir") options.outDir = resolve(value);
   else if (arg === "--payload-root") options.payloadRoot = resolve(value);
   else if (arg === "--step-node-package") options.stepNodePackage = resolve(value);
@@ -169,14 +176,20 @@ function stageLane(options) {
   return "unverified-staging";
 }
 
-export function runPortableAssetsStage(argv, env = process.env) {
+/** The options and the commit to stage: the named one, which a pull request's merge run needs. */
+export function stageRequest(argv, env) {
   const options = parseArgs(argv);
+  return { options, commitSha: options.commitSha ?? resolveCommitSha(env) };
+}
+
+export function runPortableAssetsStage(argv, env = process.env) {
+  const { options, commitSha } = stageRequest(argv, env);
   const approvals = loadPortableRuntimeApprovals(repoRoot);
   const packageVersion = JSON.parse(readFileSync(join(repoRoot, "package.json"), "utf8")).version;
   const args = stageArgumentsForTarget(
     options,
     approvals,
-    resolveCommitSha(env),
+    commitSha,
     packageVersion,
     workflowIdentity(env),
     env.APPLE_TEAM_ID,

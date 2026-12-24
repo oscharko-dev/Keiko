@@ -478,11 +478,19 @@ async function expectProcessGone(pid: number): Promise<void> {
   await expect.poll(() => processExists(pid)).toBe(false);
 }
 
+// A killed process stays in the table until its parent reaps it, and how soon that happens is up to
+// the machine's init. It runs nothing any more, so it is not a descendant that was left alive.
 function processExists(pid: number): boolean {
   try {
     process.kill(pid, 0);
-    return true;
+    return !isZombie(pid);
   } catch {
     return false;
   }
+}
+
+function isZombie(pid: number): boolean {
+  if (process.platform !== "linux") return false;
+  const stat = readFileSync(`/proc/${String(pid)}/stat`, "utf8");
+  return stat.slice(stat.lastIndexOf(")") + 2).startsWith("Z");
 }

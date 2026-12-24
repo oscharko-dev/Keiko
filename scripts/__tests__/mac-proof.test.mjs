@@ -2,7 +2,7 @@
 // it says; everything else covers nothing.
 
 import { Buffer } from "node:buffer";
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   chmodSync,
@@ -17,6 +17,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve, posix as posixPath } from "node:path";
+import { pathToFileURL } from "node:url";
 
 import { createRequire } from "node:module";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -27,7 +28,7 @@ import { CLONE, Guest, leaseAddress, macAddress } from "../lib/mac-proof/guest.m
 import { jobPlan } from "../lib/mac-proof/job.mjs";
 import { pinnedParser } from "../lib/mac-proof/yaml.mjs";
 import { main as runProof, publicAddress, stepScript, running } from "../run-mac-proof.mjs";
-import { publish, signText } from "../sign-mac-proof.mjs";
+import { publish, pushRefs, signText, storeCommit } from "../sign-mac-proof.mjs";
 import {
   inspect,
   definitionDigest,
@@ -38,6 +39,7 @@ import {
   REGISTER_PATH,
   WORKFLOW_PATH,
   guardedChange,
+  releasesVersion,
 } from "../verify-mac-proof.mjs";
 
 const ROOT = resolve(import.meta.dirname, "..", "..");
@@ -301,6 +303,48 @@ posix("a proof that answers", () => {
   });
 });
 
+posix("several refs in one push", () => {
+  it("are all taken or none", () => {
+    // A lock left in the repository refuses exactly one of the two refs.
+    const locked = join(root, "origin.git", "refs", "mac-proofs", "no", "b.lock");
+    mkdirSync(dirname(locked), { recursive: true });
+    writeFileSync(locked, "");
+    const stored = storeCommit(work, { x: "x" }, "two refs");
+    const refs = { "refs/mac-proofs/yes/a": stored, "refs/mac-proofs/no/b": stored };
+    expect(() => pushRefs(work, refs)).toThrow();
+    expect(git(work, "ls-remote", "origin", "refs/mac-proofs/*")).toBe("");
+  });
+
+  it("go to the origin of the folder, whatever repository GIT_DIR names", () => {
+    const other = join(root, "other.git");
+    execFileSync("git", ["init", "-q", "--bare", other]);
+    vi.stubEnv("GIT_DIR", other);
+    pushRefs(work, { "refs/mac-proofs/own/a": storeCommit(work, { x: "x" }, "own folder") });
+    vi.unstubAllEnvs();
+    expect(git(work, "ls-remote", "origin", "refs/mac-proofs/*")).toContain(
+      "refs/mac-proofs/own/a",
+    );
+  });
+});
+
+posix("the signer's git", () => {
+  it("stores a proof without advice on the operator's screen", () => {
+    // Its stderr is the operator's terminal, so a process of its own shows what would be read there.
+    const script = `
+      const [work, signer] = process.argv.slice(1);
+      const { pushRefs, storeCommit } = await import(signer);
+      pushRefs(work, { "refs/mac-proofs/quiet/a": storeCommit(work, { x: "x" }, "quiet") });`;
+    const signer = pathToFileURL(join(ROOT, "scripts", "sign-mac-proof.mjs")).href;
+    const run = spawnSync(process.execPath, ["--input-type=module", "-e", script, work, signer], {
+      encoding: "utf8",
+      // A developer's own setting that hides the advice would hide the failure too.
+      env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" },
+    });
+    expect(run.status).toBe(0);
+    expect(run.stderr).not.toMatch(/graft/iu);
+  });
+});
+
 posix("what covers nothing", () => {
   it("no proof, a proof of another tree, and one copied to the ref of this tree", () => {
     const first = pullRequest();
@@ -456,6 +500,29 @@ posix("a release", () => {
     const { code } = await prove(release());
     expect(code).toBe(0);
     expect(proofRefs()).not.toBe("");
+  });
+});
+
+posix("the version of a change", () => {
+  const versioned = (version) => {
+    commit("package.json", JSON.stringify({ version }));
+    return git(work, "rev-parse", "HEAD");
+  };
+
+  it("counts as another one when it cannot be read", () => {
+    expect(releasesVersion("HEAD", "HEAD", work)).toBe(true);
+  });
+
+  it.each([
+    ["the commit", "HEAD"],
+    ["the package.json blob", "HEAD:package.json"],
+  ])("is read as stored, although git replace hides %s", (_name, object) => {
+    const base = versioned("1.0.0");
+    const head = versioned("1.1.0");
+    const before = object.replace("HEAD", base);
+    git(work, "replace", git(work, "rev-parse", object), git(work, "rev-parse", before));
+    expect(git(work, "show", `${head}:package.json`)).toContain("1.0.0");
+    expect(releasesVersion(base, head, work)).toBe(true);
   });
 });
 
@@ -696,7 +763,7 @@ function machine({ ssh, vmtool = "exec sleep 600", release = {} } = {}) {
 }
 
 async function prove(pr, mac = machine(), extra = ["--key", key.path], checkout = "dev") {
-  if (checkout !== undefined) git(work, "checkout", "-q", checkout);
+  if (checkout) git(work, "checkout", "-q", checkout);
   const lines = [];
   vi.spyOn(console, "log").mockImplementation((line) => lines.push(line));
   vi.spyOn(console, "error").mockImplementation((line) => lines.push(line));
@@ -864,6 +931,20 @@ posix("a run in the VM", () => {
     expect(report.redControl).toMatchObject({ step: "compile" });
     expect(text).toContain("went red as registered");
     expect(proofRefs()).toBe("");
+  });
+
+  it("reads the control of its own checkout, whatever repository GIT_DIR names", async () => {
+    registerControl("src/result.txt", "red\n");
+    const pr = pullRequest();
+    // A real VM sees none of this machine's variables.
+    const mac = machine({ ssh: (shell) => `unset GIT_DIR\n${shell}` });
+    const other = join(root, "other.git");
+    execFileSync("git", ["init", "-q", "--bare", other]);
+    // Before the variable is set: this checkout belongs to the test, not to the runner.
+    git(work, "checkout", "-q", "dev");
+    vi.stubEnv("GIT_DIR", other);
+    const { code, report } = await prove(pr, mac, CONTROL, "");
+    expect([code, report?.result]).toEqual([0, "control-red"]);
   });
 
   it.each([

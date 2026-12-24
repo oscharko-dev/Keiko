@@ -149,6 +149,8 @@ export const MACOS_PULL_REQUEST_WORKFLOWS = new Set([
   ".github/workflows/coding-workbench-customer-shape.yml",
   ".github/workflows/macos-native-boundary.yml",
   ".github/workflows/npm-folder-qualify.yml",
+  // A release pull request builds the release files on macOS runners (ADR-0178 D10).
+  PORTABLE_ASSETS_WORKFLOW_PATH,
 ]);
 const ACTIVE_RUN_STATUSES = Object.freeze([
   "requested",

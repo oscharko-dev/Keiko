@@ -129,6 +129,19 @@ describe("the scheduler", () => {
     expect(readFileSync(jobs["Slow suite"].log, "utf8")).toBe("output of slow\n");
   });
 
+  it("tells the load sample which jobs ran, the one that has just ended included", async () => {
+    const sampled = [];
+    const monitor = {
+      admits: (running) => running === 0,
+      sample: (ran) => sampled.push(ran),
+      started: () => undefined,
+    };
+    const jobs = await localRun(recordingLane(), { monitor }).run.run();
+    const ran = sampled.flat();
+    expect(ran).toContain(jobs.find(({ name }) => name === "Slow suite").name);
+    expect(sampled.at(-1)).toHaveLength(1);
+  });
+
   it("starts a job of unknown length before a short one", async () => {
     const lane = recordingLane();
     await localRun(lane, { timings: { "ci.yml/slow": { elapsed: 5 } } }).run.run();
@@ -403,14 +416,21 @@ describe("the report", () => {
     name: "Scan",
     steps: [{ name: "upload", outcome: "skipped", unchecked: "the secret X" }],
   };
-  const render = (jobs) =>
+  const usual = { cpu: 0.812, memory: 0.5, openFiles: 700 };
+  const render = (jobs, peak = usual) =>
     renderReport({
       identity: { head: "h", base: "b", tree: "t" },
       jobs,
       elapsed: 90_000,
-      peak: { cpu: 0.812, memory: 0.5, openFiles: 700 },
+      peak,
       directory: "/logs",
     });
+
+  it("names the jobs of the busiest span beside the peak, when it knows them", () => {
+    const busy = { ...usual, cpuWhile: ["Core quality", "Lint"] };
+    expect(render([passed], busy)).toContain("CPU 81 % (while Core quality, Lint), memory 50 %");
+    expect(render([passed])).toContain("CPU 81 %, memory 50 %");
+  });
 
   it("calls a run complete only when nothing was left unchecked", () => {
     expect(render([passed])).toContain("PASSED: every job of this pull request ran here.");
@@ -489,6 +509,18 @@ describe("the load limits", () => {
     }
   });
 
+  // macOS jobs have no processor limit; beside 12 of 16 they reached 96 % on a real Mac.
+  it("leaves the containers fewer processors while macOS jobs run beside them", () => {
+    const memoryBytes = 40 * GIB;
+    const machine = { cpuCount: 16, memoryBytes };
+    expect(containerBudget(machine, undefined, true)).toMatchObject({
+      processors: 10,
+      parallel: 5,
+    });
+    expect(containerBudget(machine).processors).toBe(12);
+    expect(containerBudget({ cpuCount: 4, memoryBytes }, undefined, true).processors).toBe(3);
+  });
+
   it("limits the number of jobs by processors and by request", () => {
     const memoryBytes = 40 * GIB;
     expect(containerBudget({ cpuCount: 16, memoryBytes })).toEqual({
@@ -565,6 +597,29 @@ describe("the load limits", () => {
     expect(monitor.admits(1, 4, GIB)).toBe(true);
     expect(monitor.peak).toMatchObject({ openFiles: 42 });
     expect(monitor.peak.cpu).toBeCloseTo(0.72);
+  });
+
+  it("says which jobs ran in the busiest span, and no others", () => {
+    const state = { now: 0, busy: 0.5, available: 100 * GIB };
+    const monitor = monitorWith(state);
+    const sampleAt = (now, busy, running) => {
+      Object.assign(state, { now, busy });
+      monitor.sample(running);
+    };
+    sampleAt(5_000, 0.5, ["first"]);
+    sampleAt(10_000, 0.96, ["Core quality", "Cross-platform smoke"]);
+    sampleAt(15_000, 0.7, ["later"]);
+    expect(monitor.peak.cpuWhile).toEqual(["Core quality", "Cross-platform smoke"]);
+  });
+
+  it("keeps the names of a span too short to read for the next reading", () => {
+    const state = { now: 0, busy: 0.5, available: 100 * GIB };
+    const monitor = monitorWith(state);
+    state.now = 500;
+    monitor.sample(["ended at once"]);
+    Object.assign(state, { now: 5_000, busy: 0.96 });
+    monitor.sample(["still there"]);
+    expect(monitor.peak.cpuWhile).toEqual(["ended at once", "still there"]);
   });
 
   it("starts another job only when its memory fits below the reserve", () => {
