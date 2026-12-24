@@ -18,7 +18,8 @@ Workbench lists its coding models, and every attempt to start a run shows:
 `runtimeUnavailableReason: "npm-runtime-package-missing"` on a computer that has an approved
 runtime package (macOS, Windows) and `"platform-unqualified"` elsewhere. With a runtime package the
 Workbench then says that Keiko was installed with npm and names the desktop package for this
-computer. Elsewhere it says that the Coding Workbench runs on Windows and macOS.
+computer. Elsewhere it says that the Coding Workbench runs on Windows (x64)
+and macOS.
 
 **Root Cause**
 
@@ -84,7 +85,7 @@ installs the runtime beside Keiko; after an `--omit=optional` install, install i
 where Keiko is installed at exactly the version Keiko's own `package.json` names under
 `optionalDependencies` (another version is refused), and the supervisor confines each run without any service or
 administrator approval (ADR-0043 D21). Linux has no runtime package and no desktop download
-(ADR-0183), so the Coding Workbench does not run from an installed Keiko there. The Windows
+(ADR-0183), so the Coding Workbench does not run from an npm installation there. The Windows
 desktop package `keiko-windows-x64-setup.exe` from the Keiko release page brings the runtime too.
 
 An npm folder package (the one-folder form for workplaces where nothing may be installed) declares
