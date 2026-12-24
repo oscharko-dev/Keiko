@@ -557,7 +557,7 @@ async function reembedAndCutOver(
     );
     if (!reachable) return "target-changed";
     if (signal.aborted) return undefined;
-    // An overtaken run waits for nothing and reopens no pod of the other change.
+    // An overtaken run starts no new wait and reopens no pod of the other change.
     if (overtaken(store, runId)) break;
     // Waiting for an indexing run is no round of its own: what the run changed is counted below.
     const waitedFor = await waitForPodsBeingIndexed(store, signal, correlationId);
