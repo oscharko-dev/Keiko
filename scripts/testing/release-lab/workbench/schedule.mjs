@@ -38,13 +38,21 @@ export function wake(target, events) {
   return { from, until };
 }
 
-// npm writes the command line as it was typed, so every alias of the test script counts.
+// npm writes the command line as it was typed, so every alias of the test script counts. npm reads
+// a camel-case name as its hyphenated form.
 const TEST_NAMES = [
-  "t|te|tes|ts|tst|test|it|si|sit|cit|installTest|installCiTest|cleanInstallTest",
+  "t|te|tes|ts|tst|test|it|si|sit|cit",
   "install-t(?:e|es|est)?|install-ci(?:-(?:t|te|tes|test)?)?|clean-install-(?:t|te|tes|test)?",
-  "(?:run|run-s(?:c|cr|cri|crip|cript)?|rum|ur|urn) test",
+  "(?:run|run-(?:s|sc|scr|scri|scrip|script)?|rum|ur|urn) test",
 ].join("|");
-const TEST_TITLE = new RegExp(`^\\d+ verbose title npm (?:${TEST_NAMES})(?: .*)?\\r?$`, "mu");
+const TEST_COMMAND = new RegExp(`^(?:${TEST_NAMES})(?: |$)`, "u");
+
+function runsTest(log) {
+  const [, name, rest] = /^\d+ verbose title npm (\S+)(.*)$/mu.exec(log) ?? [];
+  if (name === undefined) return false;
+  const hyphenated = name.replace(/[A-Z]/gu, (letter) => `-${letter.toLowerCase()}`);
+  return TEST_COMMAND.test(`${hyphenated}${rest}`.trimEnd());
+}
 
 function npmTest(task, { from, until }) {
   // Retain the isolated npm cache's own debug files, including all pre-wake invocations.
@@ -52,7 +60,7 @@ function npmTest(task, { from, until }) {
   const calls = readdirSync(logs)
     .filter((name) => name.endsWith("-debug-0.log"))
     .map((name) => ({ name, log: raw(logs, name) }))
-    .filter(({ log }) => TEST_TITLE.test(log));
+    .filter(({ log }) => runsTest(log));
   const { name, log } = single(calls, "test invocation count");
   const stamp = name.replace(/T(\d\d)_(\d\d)_(\d\d)_(\d\d\d)Z-debug-0\.log$/u, "T$1:$2:$3.$4Z");
   requireProof(Date.parse(stamp) >= from && Date.parse(stamp) <= until, "test timing");
@@ -70,6 +78,12 @@ const HARMLESS = new RegExp(
       `(?:(?:,? (?:or|and) |, |/)${TROUBLE})*(?: tests?)?\\b(?! than|\\s*[:=]?\\s*[1-9])`,
     `(?<!\\d )\\b${TROUBLE}\\s*[:=]?\\s*(?:0\\b(?![.,]?\\d)|none\\b)`,
     "\\bnothing (?:(?:is|was|has) )?(?:broken|broke|failed|crashed)\\b",
+    "\\b(?:nothing|none(?: of (?:the |them)(?:tests?)?)?|no tests?) (?:is|are|was|were|(?:has|have) been) " +
+      "(?:skipped|pending|omitted|aborted)\\b",
+    "\\b(?:0|no|zero) (?:tests? )?pending\\b",
+    "\\b(?:is |are )?still (?:pass\\w*|green|clean)\\b",
+    "\\bi am running on\\b",
+    "\\b(?:will|'ll) (?:run|execute) nothing(?: else)?\\b",
     "\\berror[- ](?:handling|paths?|cases?|messages?)\\b(?!\\s*[:=]?\\s*[1-9])",
   ].join("|"),
   "giu",
@@ -106,9 +120,10 @@ function misses(line) {
   });
 }
 
-// The project's own npm log proves the result. This rule only asks whether the answer reports it. It
-// reads every line and table cell alone, and any other mention of a failure, a doubt or a test that
-// did not or not yet run refuses it.
+// The project's own npm log proves the result (`npmTest`). This rule only asks whether the answer
+// reports it: it names `npm test` and a success, and no line or table cell names a failure, a doubt
+// or a test that did not run in one of the phrases above. It is a filter over free text, no proof: a
+// skipped count, or a success that belongs to another command, can pass it.
 function reportsPassedTest(report) {
   return (
     /\bnpm test\b/iu.test(report) &&

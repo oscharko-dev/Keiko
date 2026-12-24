@@ -70,7 +70,7 @@ and cancelled gateway outcome. Other cancellations fail.
 The nested Maven check recognizes the fixture's explicit project invocation and test method.
 The schedule check uses the npm process log as an independent counter and counts the npm
 aliases of the test script. The wake must be logged with a lag above zero, because the product
-logs an early wake as zero. The answer must state that `npm test` passed. The customer twin records
+logs an early wake as zero. npm's own log proves the result; the answer must name `npm test` and a success, and none of the known phrases for a failure, a doubt or a test that did not run. The customer twin records
 request order without gateway IDs, so run the tool phase alone. Each settlement must fall in its
 own validated gateway request interval and pair with that request's accepted outcome.
 Unsupported capture shapes fail. These controls do not certify every possible natural-language

@@ -55,8 +55,8 @@ interface ScopedRevert {
 
 /**
  * Reads what an undo would do or has done from its one authenticated channel (B3, S04), with
- * the files of the newest turn. An unpaired, unsupported or failing read renders no control at
- * all, and a read for another run is never shown. While the same run is read again its last counts
+ * the files of the newest turn. An unpaired or unsupported read, or a failing first read of a
+ * run's state, renders no control at all; a failed repeat keeps the last answer. A read for another run is never shown. While the same run is read again its last counts
  * stay, marked `refreshing`: taking the control away for every revision dropped the person's focus
  * and announced the same summary again and again.
  */

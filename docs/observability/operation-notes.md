@@ -1577,8 +1577,8 @@ A pod whose policy denies external embeddings is never sent to the new model. It
 `embedding-migration.pod-settled` line reads `podState: failed` with `podErrorKind: policy-denied`.
 `target-changed` means that the configured search model or its endpoint no longer matches the one the person chose:
 the start is refused, or the running change stops before the next pod. A status read that finds a change with no running job and no Knowledge Pod left in the store
-completes it, and writes `embedding-migration.cut-over` under the status request's correlation; a
-read inside a start request has none and writes it under the unknown id.
+completes it, and writes `embedding-migration.cut-over` under the correlation of the request that
+read it, a start request included.
 
 Documents can share one embedding request. `indexing.document.embedding-started` then carries
 `flushDocumentCount` and `flushChunkCount`, the documents and chunks in that request. When a shared
@@ -2249,6 +2249,9 @@ transport is ready and the caller grants the send. A refused late grant records 
 attempt and failure. Only an admitted send records the Chat dispatch before its transport outcome.
 `reasoningEffort` on that line is the value sent, not always one a person chose. The server can also send an effort that it merely prefers (memory learning prefers `low`, Jira draft batches prefer no reasoning, sent as
 `none`), and `none` also replaces the selected effort on a model that requires it for tool calls.
+`reasoningPreference` says what became of such a preferred effort: `sent`, `held-back` (the
+deployment has not been seen reasoning yet), `omitted` (the provider rejected the value) or
+`overridden` (an explicit effort or the tool-calling rule decided).
 
 Circuit admission that cannot fit a caller's remaining budget emits `gateway.circuit.wait` with
 `budget-refused`, `remainingMs` and `delayMs`; it does not fabricate a provider attempt or retry.

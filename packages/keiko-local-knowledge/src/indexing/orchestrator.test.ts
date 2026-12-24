@@ -4167,4 +4167,43 @@ describe("runIndexingJob — the error a run keeps", () => {
       fixture.cleanup();
     }
   });
+
+  it("names the search model when a source was only walked up to its limit before", async () => {
+    const fixture = buildFixture({
+      "a/deeper/text.txt": "Text below the depth limit.",
+      "b.txt": "The model refuses this text.",
+      "c.txt": "Readable text with enough words to be embedded.",
+      "d.txt": "More readable text with enough words to be embedded.",
+    });
+    try {
+      const events = await drain(
+        runIndexingJob(
+          buildOptions(fixture, {
+            idSource: () => "job-limited-walk",
+            discoveryOptions: { maxFiles: 100, maxDepth: 1 },
+            embeddingAdapter: scriptedAdapter({
+              responder: ({ input }) =>
+                input.includes("refuses this")
+                  ? { ok: false, kind: "invalid-response" }
+                  : {
+                      ok: true,
+                      value: {
+                        vector: deterministicVector(input, DEFAULT_EMBEDDING.vectorDimensions),
+                        modelId: DEFAULT_EMBEDDING.modelId,
+                      },
+                    },
+            }),
+          }),
+        ),
+      );
+      expect(events.filter((event) => event.kind === "document-failed")).toMatchObject([
+        { error: { code: "DISCOVERY_FAILED:LIMIT_REACHED" } },
+        { relativePath: "b.txt", error: { code: "EMBEDDING_ADAPTER_FAILED" } },
+      ]);
+      const row = selectJobById(fixture.store._internal.db, "job-limited-walk");
+      expect(row?.last_error_code).toBe("EMBEDDING_ADAPTER_FAILED");
+    } finally {
+      fixture.cleanup();
+    }
+  });
 });

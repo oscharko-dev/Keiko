@@ -116,6 +116,11 @@ export interface RememberedChoice {
   readonly modelId: string | null;
   /** The file could not be read just now: the choice is not known, and only a model the person picked may replace it. */
   readonly unread: boolean;
+  /**
+   * A choice is stored, but it counts only once its model is activated: the owner check had no
+   * answer. It is not "none", so nothing older may be written over it.
+   */
+  readonly heldBack: boolean;
 }
 
 export interface ModelChoice {
@@ -254,14 +259,18 @@ export function createModelChoice(options: ModelChoiceOptions): ModelChoice {
       const stored = readDigest(options, correlationId);
       if (stored.kind !== "digest") {
         logChoice(options, "read", stored.kind, correlationId);
-        return { modelId: null, unread: stored.kind === "unread" };
+        return { modelId: null, unread: stored.kind === "unread", heldBack: false };
       }
       const chosen = configuredModelIds.find(
         (modelId) => choiceDigest(options, modelId) === stored.digest,
       );
       const outcome = choiceOutcome(chosen, stored.ownerCheck, activated);
       logChoice(options, "read", outcome, correlationId, stored.ownerCheck);
-      return { modelId: outcome === "restored" ? (chosen ?? null) : null, unread: false };
+      return {
+        modelId: outcome === "restored" ? (chosen ?? null) : null,
+        unread: false,
+        heldBack: outcome === "not-activated",
+      };
     },
     write(modelId, configuredModelIds, correlationId): ModelChoiceOutcome {
       const outcome = saveChoice(options, modelId, configuredModelIds, correlationId);

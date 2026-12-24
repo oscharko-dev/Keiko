@@ -2107,13 +2107,17 @@ const SEARCH_MODEL_ERROR_CODES: ReadonlySet<string> = new Set([
 ]);
 
 // A run keeps one error for all its documents, and a pod page reads from it whether a file is at
-// fault. A later failure of the search model must not overwrite a file's.
+// fault. A later failure of the search model must not overwrite a file's; a source that was walked
+// only up to a limit names no file.
 function documentRunError(
   previous: IndexingJobError | undefined,
   next: IndexingJobError,
 ): IndexingJobError {
   if (previous === undefined || !SEARCH_MODEL_ERROR_CODES.has(next.code)) return next;
-  return SEARCH_MODEL_ERROR_CODES.has(previous.code) ? next : previous;
+  const namesNoFile =
+    SEARCH_MODEL_ERROR_CODES.has(previous.code) ||
+    previous.code === "DISCOVERY_FAILED:LIMIT_REACHED";
+  return namesNoFile ? next : previous;
 }
 
 function appendDocumentFailure(

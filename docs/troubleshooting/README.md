@@ -598,7 +598,8 @@ drive path consistently for the duration of the session.
 | Stable identifier | `COMMAND_DENIED` / `CWD_OUTSIDE_PROJECT` / `TIMEOUT` / `EXECUTION_LIMIT_EXCEEDED` |
 
 `keiko verify` exits 3 when a check was refused before it could run (the report reads "not
-verified") or the run was interrupted; 1 means a check ran and did not pass.
+verified") or, on Windows, the run was interrupted; 1 means a check ran and did not pass, also when
+another one was refused, or the project folder or its plan could not be used.
 
 **Symptom**
 

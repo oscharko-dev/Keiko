@@ -1,5 +1,6 @@
 // The two files that remember a person's models, over real server compositions: what a restart does
 // when Windows has no answer about their owner, and when another program holds one of them.
+import { listedDefaultChatModelId } from "./chat-default-model.js";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import type { IncomingMessage } from "node:http";
 import { tmpdir } from "node:os";
@@ -384,7 +385,10 @@ describe.skipIf(process.platform === "win32")("remembered models across a restar
         { surface: "chat", ...line },
       ]);
       record(deps, B, false);
-      expect(withoutOwnerCheck(() => codingChoice(deps))).toBeNull();
+      // A stored choice that does not count yet is not "none": no older browser copy replaces it.
+      expect(withoutOwnerCheck(() => handleGetCodingModelChoice(context("GET"), deps).status)).toBe(
+        503,
+      );
       expect(withoutOwnerCheck(() => savedChatModelChoice(deps, "corr-chat"))).toBeUndefined();
       expect(lines("gateway.model-choice.persistence")).toContainEqual({
         surface: "chat",
@@ -420,6 +424,16 @@ describe.skipIf(process.platform === "win32")("remembered models across a restar
       expect(bytes(MODEL_CHOICE_FILES.chat)).toBe(before);
       host.held = undefined;
       expect((await newChat(deps)).selectedModel).toBe(B);
+    });
+
+    it("is not guessed by a listing while another program holds its file", async () => {
+      const deps = await restart(await picked());
+      host.held = MODEL_CHOICE_FILES.chat;
+      expect((await newChat(deps)).selectedModel).toBe(A);
+      expect(listedDefaultChatModelId(deps, "corr-poll")).toBeUndefined();
+      host.held = undefined;
+      expect((await newChat(deps)).selectedModel).toBe(B);
+      expect(listedDefaultChatModelId(deps, "corr-poll")).toBe(B);
     });
 
     it("is not replaced by an earlier default after a later Chat started with another", async () => {

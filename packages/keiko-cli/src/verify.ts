@@ -2,8 +2,9 @@
 // plan from the detected npm scripts, runs the allowlisted commands through the #6 safe tool layer
 // under per-command resource limits, and prints a redacted human table (or --json of the report).
 // Exit 0 when overall status is `passed` or `skipped`; 1 when a step did not pass or a
-// workspace/runtime error occurred; 2 on a usage error; 3 when a check did not run (refused or
-// interrupted), so it is never taken for a pass or a failed check.
+// workspace/runtime error occurred; 2 on a usage error; 3 when a check did not run (refused, or on
+// Windows interrupted), so it is never taken for a pass or a failed check. Elsewhere Ctrl+C ends the
+// process itself.
 // Mirrors runContextCli's structure (flag parsing, --json, typed error catch at the boundary).
 
 import { randomUUID } from "node:crypto";
@@ -194,6 +195,12 @@ const CONTAINER_STOPPED_NOTE =
 const PRIVATE_COPY_NOTE =
   "Note: the checks ran in a private copy of the project; files a build writes are not kept.\n";
 
+// A refused or skipped step never started, and a cancelled one may not have: only a verdict proves
+// that a check ran in the private copy.
+function ranInCopy(result: VerificationReport["results"][number]): boolean {
+  return !["denied", "skipped", "cancelled"].includes(result.status);
+}
+
 // Ctrl+C ends the running step, so the scope still removes its private copies.
 async function withInterrupt<T>(run: (signal: AbortSignal) => Promise<T>): Promise<T> {
   const controller = new AbortController();
@@ -233,7 +240,7 @@ async function runInHostScope(
           platform: host.platform,
           signal,
         });
-        if (stepScope?.stepWorkspace !== undefined && report.counts.passed > 0) {
+        if (stepScope?.stepWorkspace !== undefined && report.results.some(ranInCopy)) {
           io.err(PRIVATE_COPY_NOTE);
         }
         return report;
@@ -304,14 +311,19 @@ async function logNotVerified(
   correlationId: string,
   stage: "step-refused" | "scope-failed" | "interrupted",
   deniedCount: number,
-  failure?: unknown,
+  failure?: StepScopeError | InterruptedError,
 ): Promise<void> {
-  const frames = failure === undefined ? [] : keikoStackFrames(failure);
+  const frames = failure === undefined ? [] : keikoStackFrames(failure.cause);
+  // The wrapper's chain starts with the failure itself, so its own class is named as well.
   const causes = failure === undefined ? [] : causeChain(failure);
   (await host.activityLog()).write(
     activityLogEvent(
       CLI_VERIFY_NOT_VERIFIED_OPERATION,
-      { level: "warn", errorKind: "unavailable", correlationId },
+      {
+        level: "warn",
+        errorKind: stage === "interrupted" ? "cancelled" : "unavailable",
+        correlationId,
+      },
       {
         notVerifiedStage: stage,
         deniedCount,
@@ -378,12 +390,12 @@ async function reportFailure(
     loadVerification(),
   ]);
   if (error instanceof InterruptedError) {
-    await logNotVerified(host, correlationId, "interrupted", 0, error.cause);
+    await logNotVerified(host, correlationId, "interrupted", 0, error);
     io.err("Not checked: interrupted.\n");
     return EXIT_NOT_VERIFIED;
   }
   if (error instanceof StepScopeError) {
-    await logNotVerified(host, correlationId, "scope-failed", 0, error.cause);
+    await logNotVerified(host, correlationId, "scope-failed", 0, error);
     io.err(`Not checked: ${error.message}\n`);
     return EXIT_NOT_VERIFIED;
   }

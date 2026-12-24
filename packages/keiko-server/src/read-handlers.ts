@@ -10,8 +10,7 @@ import { logStartupMetadataWait } from "./gateway-startup-activity.js";
 // `config: undefined` rather than throwing).
 
 import { resolve } from "node:path";
-import { defaultChatModelId } from "./chat-default-model.js";
-import { peekSavedChatModelChoice } from "./model-choice-handlers.js";
+import { listedDefaultChatModelId } from "./chat-default-model.js";
 import {
   findConfiguredCapability,
   toSafeObject,
@@ -121,7 +120,7 @@ export function handleModels(
   const embeddingModelId = selectEmbeddingModelId(config);
   // What a new Chat would start with, from the election chat creation uses (#4842).
   // Only a ready model is named: the browser creates no chat with any other.
-  const elected = defaultChatModelId(deps, ctx.correlationId, peekSavedChatModelChoice);
+  const elected = listedDefaultChatModelId(deps, ctx.correlationId);
   const newChatModelId = models.some(
     (model) => model.id === elected && model.kind === "chat" && model.conversationReady === true,
   )

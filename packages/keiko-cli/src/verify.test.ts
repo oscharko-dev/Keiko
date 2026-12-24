@@ -455,14 +455,18 @@ describe("runVerifyCli — Windows step scope (#4842)", () => {
     const stateDir = join(dir, "control");
     const sink = createActivityLogSink(stateDir);
     await runVerifyCli(["--dir", dir], makeIo().io, {
-      ...scopeThat(() => Promise.reject(new Error("secret folder name"))),
+      ...scopeThat(() => Promise.reject(new RangeError("secret folder name"))),
       activityLog: () => Promise.resolve(sink),
     });
     const raw = readPersistedActivityLog(stateDir);
     expect(raw).not.toContain("secret folder name");
     const [line] = persistedActivityLogLines(raw, "cli.verify.not-verified");
     const logged = JSON.parse(line ?? "{}") as { frames?: unknown; causeChain?: unknown };
-    expect(logged).toMatchObject({ notVerifiedStage: "scope-failed" });
+    expect(logged).toMatchObject({
+      notVerifiedStage: "scope-failed",
+      errorKind: "unavailable",
+      causeChain: ["RangeError"],
+    });
     expect(logged.frames).toEqual(expect.arrayContaining([expect.stringContaining("verify")]));
   });
 
@@ -489,7 +493,10 @@ describe("runVerifyCli — Windows step scope (#4842)", () => {
       readPersistedActivityLog(join(dir, "control")),
       "cli.verify.not-verified",
     );
-    expect(JSON.parse(line ?? "{}")).toMatchObject({ notVerifiedStage: "interrupted" });
+    expect(JSON.parse(line ?? "{}")).toMatchObject({
+      notVerifiedStage: "interrupted",
+      errorKind: "cancelled",
+    });
   });
 
   it("keeps a programming error that follows Ctrl+C", async () => {

@@ -141,6 +141,11 @@ function standsInForUnreadChoice(path: string, modelId: string): boolean {
   );
 }
 
+/** True while the person's stored choice exists but could not be read: a listing names no model then. */
+export function chatModelChoiceUnread(deps: ChoiceDeps): boolean {
+  return deps.uiDbPath !== undefined && unreadChatDefaults.has(deps.uiDbPath);
+}
+
 /** Names the default a new Chat starts with, while the person's stored choice could not be read. */
 export function noteDefaultWithoutChoice(deps: ChoiceDeps, modelId: string): void {
   if (deps.uiDbPath !== undefined) unreadChatDefaults.get(deps.uiDbPath)?.add(modelId);
@@ -206,7 +211,7 @@ export function handleGetCodingModelChoice(ctx: RouteContext, deps: UiHandlerDep
   const correlationId = ctx.correlationId ?? newCorrelationId();
   const read = readChoice(deps, "coding-workbench", configuredModelIds(deps), correlationId);
   // Not known is not "none": the page keeps its default and hands no older browser copy over.
-  if (read?.unread === true)
+  if (read?.unread === true || read?.heldBack === true)
     return {
       status: 503,
       body: errorBody("UNAVAILABLE", "Keiko cannot read the model choice right now."),

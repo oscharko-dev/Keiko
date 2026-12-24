@@ -11,11 +11,12 @@ interface CheckTarget {
 export class CheckResultOrder {
   private readonly reds = new Map<string, number>();
 
-  /** A red result arrived, at the instant the commit proof holds it from. */
+  /** A red result arrived, at the instant the commit proof holds it from; reports may overtake each other. */
   red(result: CheckTarget, arrivedAtMs: number): void {
     const key = keyOf(result);
+    const newest = Math.max(this.reds.get(key) ?? arrivedAtMs, arrivedAtMs);
     this.reds.delete(key);
-    this.reds.set(key, arrivedAtMs);
+    this.reds.set(key, newest);
     if (this.reds.size > MAX_RED_TARGETS) this.reds.delete(this.reds.keys().next().value ?? "");
   }
 

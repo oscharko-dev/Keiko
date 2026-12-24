@@ -12,3 +12,9 @@ export function retainedChatStateDatabase(stateDirectory) {
   const current = chatStateDatabase(resolve(stateDirectory));
   return existsSync(current) ? current : join(resolve(stateDirectory), "ui.db");
 }
+
+/** A retained state whose database lies beside its projects cannot be continued by this product. */
+export function requireContinuableChatState(stateDirectory) {
+  if (!existsSync(chatStateDatabase(resolve(stateDirectory))))
+    throw new Error("this Chat state is from an earlier lab version; record a new one");
+}

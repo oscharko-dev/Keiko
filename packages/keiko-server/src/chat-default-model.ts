@@ -15,15 +15,39 @@ import {
   preferActivatedModels,
 } from "./deps.js";
 import { UNKNOWN_CORRELATION_ID } from "./correlation.js";
-import { noteDefaultWithoutChoice, savedChatModelChoice } from "./model-choice-handlers.js";
+import {
+  chatModelChoiceUnread,
+  noteDefaultWithoutChoice,
+  peekSavedChatModelChoice,
+  savedChatModelChoice,
+} from "./model-choice-handlers.js";
 
 const DEFAULT_CHAT_MODEL = "example-chat-model";
 
 /** The model a new Chat starts with when the request names none. */
-export function defaultChatModelId(
+export function defaultChatModelId(deps: UiHandlerDeps, correlationId: string | undefined): string {
+  const modelId = electChatModelId(deps, correlationId, savedChatModelChoice);
+  noteDefaultWithoutChoice(deps, modelId);
+  return modelId;
+}
+
+/**
+ * The same election for a passive listing: no Chat starts with it, so it stands in for nothing. It
+ * is undefined while the person's stored choice could not be read, because the next Chat reads the
+ * file again and may start with that choice.
+ */
+export function listedDefaultChatModelId(
   deps: UiHandlerDeps,
   correlationId: string | undefined,
-  readChoice: typeof savedChatModelChoice = savedChatModelChoice,
+): string | undefined {
+  const modelId = electChatModelId(deps, correlationId, peekSavedChatModelChoice);
+  return chatModelChoiceUnread(deps) ? undefined : modelId;
+}
+
+function electChatModelId(
+  deps: UiHandlerDeps,
+  correlationId: string | undefined,
+  readChoice: typeof savedChatModelChoice,
 ): string {
   const config = currentGatewayConfig(deps);
   if (config === undefined) {
@@ -46,11 +70,10 @@ export function defaultChatModelId(
     chatModels.find((model) => model.id === DEFAULT_CHAT_MODEL && conversationReady(model)) ??
     electConversationDefault(preferActivatedModels(deps, chatModels), readinessObservation);
   const saved = readChoice(deps, correlationId ?? UNKNOWN_CORRELATION_ID);
-  const modelId =
+  return (
     (rememberedChatModel(chatModels, saved, elected, conversationReady) ?? elected)?.id ??
-    DEFAULT_CHAT_MODEL;
-  noteDefaultWithoutChoice(deps, modelId);
-  return modelId;
+    DEFAULT_CHAT_MODEL
+  );
 }
 
 /**

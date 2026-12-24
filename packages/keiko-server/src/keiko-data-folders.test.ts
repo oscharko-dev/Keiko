@@ -259,6 +259,11 @@ describe("the folder of the UI database (#4887)", () => {
     expect(uiDatabaseFolder(join(home, "keiko-ui.db"), home)).toBeUndefined();
   });
 
+  it("is not named when it is a folder around the home folder", () => {
+    const around = join(sep, "home");
+    expect(uiDatabaseFolder(join(around, "keiko-ui.db"), join(around, "a"))).toBeUndefined();
+  });
+
   it("is not named when it is the home folder under another, linked name", () => {
     const root = mkdtempSync(join(tmpdir(), "keiko-linked-home-"));
     roots.push(root);

@@ -42,7 +42,7 @@ import { sessionVerificationPort } from "./product-port.mjs";
 import { establishedReadGrant } from "./read-grant.mjs";
 import { prepareLabRun } from "./run-preflight.mjs";
 import { seedProductBaseline } from "./requirements/baseline-templates.mjs";
-import { chatStateDatabase } from "./chat-state-database.mjs";
+import { chatStateDatabase, requireContinuableChatState } from "./chat-state-database.mjs";
 import { drainLiveChatTurns } from "./chat-lifecycle.mjs";
 import { createOwnedLiveChatProcess, runOwnedLiveChatLifecycle } from "./owned-live-chat.mjs";
 
@@ -628,6 +628,7 @@ function liveStateDirectory(session, retainState, restoreState) {
     !root.startsWith(`${realpathSync(session.directory)}/keiko-jira-live-chat-`)
   )
     throw new TypeError("Reopened state must belong to this synthetic laboratory session");
+  if (restoreState !== undefined) requireContinuableChatState(root);
   return root;
 }
 

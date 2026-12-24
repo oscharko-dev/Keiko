@@ -1550,7 +1550,7 @@ container takes precedence as above. The next execution resolves available backe
   verify stages receive the scope as the `verificationStepScope` port of keiko-workflows. A host
   whose probe selects a served container runtime, or no backend at all, is unchanged. `keiko verify`
   (the CLI on the person's own folder) runs its plan in the workflow stage's scope on Windows
-  (#4842), so where a backend serves, its checks now run without network access. Without a usable supervisor its steps are denied with the D9/D20 reason: it reads
+  (#4842), so where a backend serves, its checks now run without network access. With neither a container runtime nor a usable supervisor its steps are denied with the D9/D20 reason: it reads
   "not verified", names the supervisor and the Coding Workbench as the ways that work, records
   `cli.verify.not-verified` and exits 3, so a refusal is never read as a pass or a failed check. It
   never gets the Workbench's host step. The editor's assured pre-filter still has no supervisor:
