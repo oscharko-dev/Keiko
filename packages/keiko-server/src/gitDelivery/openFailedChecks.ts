@@ -192,13 +192,16 @@ export class OpenFailedChecks {
     return [...this.openByTarget(state).values(), ...this.dropped];
   }
 
-  /** The package folders of the checks still red for this state, each kind and folder once. */
+  /**
+   * The package folders of the checks still red for this state, each kind and folder once; "" for
+   * one whose folder is not known.
+   */
   openPackages(state: CheckState): readonly { kind: VerificationKind; packageDir: string }[] {
     const named = this.failures
       .filter((failure) => sameState(failure, state))
-      .flatMap(({ kind, packageDir }) =>
-        packageDir === undefined ? [] : [[`${kind} ${packageDir}`, { kind, packageDir }] as const],
-      );
+      .map(({ kind, packageDir = "" }) => {
+        return [`${kind} ${packageDir}`, { kind, packageDir }] as const;
+      });
     return [...new Map(named).values()];
   }
 

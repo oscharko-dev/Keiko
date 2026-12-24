@@ -1172,10 +1172,13 @@ class VerifiedCommitController implements VerifiedCommitService {
     packages: readonly VerifiedCommitCheckPackage[],
   ): VerifiedCommitResult {
     // Only what the receipt can carry beside these checks: it must never cost the refusal itself.
-    const named = packages.filter(
-      ({ kind, packageDir }) =>
-        failedChecks.includes(kind) && isVerifiedCommitCheckFolder(packageDir),
+    // And only whole: a kind with one folder that cannot be named is named without folders.
+    const unnamed = new Set(
+      packages
+        .filter(({ packageDir }) => !isVerifiedCommitCheckFolder(packageDir))
+        .map(({ kind }) => kind),
     );
+    const named = packages.filter(({ kind }) => failedChecks.includes(kind) && !unnamed.has(kind));
     return this.record(context, binding, "verification-failed", "earlier-check-failed", {
       details: {
         failedChecks,

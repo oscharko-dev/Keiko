@@ -1400,6 +1400,21 @@ describe("verified Code-task commit service", () => {
       });
     });
 
+    // A list of some folders would read as if no other check of that kind were red.
+    it("names no folder for a kind of which one red check ran in an unknown one", async () => {
+      await verify(redReport({ kind: "test" }), {
+        targetOf: () => "tests-package-web",
+        packageDir: "packages/web",
+      });
+      await verify(redReport({ kind: "test" }), { targetOf: () => "tests-unknown" });
+      await verify(lint());
+
+      const refused = await service.propose("feat: x");
+
+      expect(refused).toMatchObject({ reason: "earlier-check-failed", failedChecks: ["test"] });
+      expect(refused).not.toHaveProperty("failedCheckPackages");
+    });
+
     // A folder name the receipt cannot carry must not cost the person the refusal itself.
     it.each([`packages/${"n".repeat(130)}`, "packages/a\tb"])(
       "refuses for the red check also when its folder cannot be named (%#)",
