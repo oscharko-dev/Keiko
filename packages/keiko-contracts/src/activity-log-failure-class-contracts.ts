@@ -4536,6 +4536,33 @@ export const ACTIVITY_LOG_FAILURE_CLASS_CONTRACTS = [
   {
     contractKind: "activity-log-failure-class",
     schemaVersion: 1,
+    failureClass: "coding-runtime-turn-git-outcome",
+    requiredProductSurfaces: ["keiko-server"],
+    requiredLifecycleOperations: {
+      start: [],
+      state: ["coding-runtime.turn-git-outcome"],
+      end: [],
+      failure: [],
+      loss: [],
+    },
+    requiredCausalOperations: ["coding-runtime.turn-git-outcome"],
+    requiredLossOperations: [],
+    requiredProofOperations: ["coding-runtime.turn-git-outcome"],
+    requiredReplayProofIds: [],
+    requiredResourceOperations: ["coding-runtime.turn-git-outcome"],
+    requiredEvidenceClasses: [
+      "closed-enum",
+      "completeness-state",
+      "count",
+      "loss-state",
+      "opaque-id",
+    ],
+    requiredFrameOperations: [],
+    requiredCauseOperations: [],
+  },
+  {
+    contractKind: "activity-log-failure-class",
+    schemaVersion: 1,
     failureClass: "coding-runtime-undo-window",
     requiredProductSurfaces: ["keiko-server"],
     requiredLifecycleOperations: {

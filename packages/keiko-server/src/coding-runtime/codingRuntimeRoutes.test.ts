@@ -1280,6 +1280,35 @@ describe("coding runtime routes", () => {
       });
     });
 
+    it.each([
+      ["succeeded", 1],
+      ["failed", 1],
+      ["cancelled", 1],
+      ["running", 0],
+      ["paused", 0],
+    ] as const)("asks Git about a %s run %i times", async (state, asked) => {
+      const session = pairedAppSession();
+      const git = {
+        state: "read",
+        changed: true,
+        uncommittedCount: 2,
+        uncommittedBeforeCount: 0,
+      } as const;
+      const outcome = vi.fn(() => Promise.resolve(git));
+      const deps = runtime(
+        { codingAppSessionChannel: session.channel, codingTurnGit: { outcome } },
+        { ...snapshot, state },
+      );
+
+      const answer = await handleCodingRuntimeRevertState(
+        context("", { runId: "run-1" }, runPath, session.cookie),
+        deps,
+      );
+
+      expect(outcome).toHaveBeenCalledTimes(asked);
+      expect((answer.body as { git?: unknown }).git).toEqual(asked === 1 ? git : undefined);
+    });
+
     it("reports no undo for a run the runtime cannot revert", async () => {
       const session = pairedAppSession();
       const deps = runtime({ codingAppSessionChannel: session.channel });

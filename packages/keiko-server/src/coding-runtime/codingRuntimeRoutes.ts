@@ -8,6 +8,7 @@ import {
   CODING_WORKBENCH_SLOT_HOLDS,
   type CodingWorkbenchSlotHold,
 } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
+import type { CodingWorkbenchRuntimeGitOutcome } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 import {
   isSessionReadFailureCode,
   type SessionReadFailureCode,
@@ -376,15 +377,38 @@ async function runChannelRead(
   return { operations: required.operations, runId };
 }
 
+// Git is asked once the run has settled: a running turn has no end state to report yet.
+const SETTLED_STATES: ReadonlySet<string> = new Set([
+  "succeeded",
+  "failed",
+  "cancelled",
+  "taken-over",
+  "recovery-required",
+]);
+
+async function settledTurnGit(
+  operations: CodingRunOperations,
+  deps: UiHandlerDeps,
+  runId: string,
+): Promise<CodingWorkbenchRuntimeGitOutcome | undefined> {
+  const state = (await operations.getSnapshot(runId))?.state;
+  if (state === undefined || !SETTLED_STATES.has(state)) return undefined;
+  return deps.codingTurnGit?.outcome(runId);
+}
+
 function runChannelProjection<Payload extends { readonly session: string }>(
   unpaired: () => Payload,
-  project: (read: RunChannelRead, ctx: RouteContext) => Promise<Omit<NoInfer<Payload>, "session">>,
+  project: (
+    read: RunChannelRead,
+    ctx: RouteContext,
+    deps: UiHandlerDeps,
+  ) => Promise<Omit<NoInfer<Payload>, "session">>,
   options: RunChannelReadOptions = {},
 ): (ctx: RouteContext, deps: UiHandlerDeps) => Promise<RouteResult> {
   return async (ctx, deps): Promise<RouteResult> => {
     const read = await runChannelRead(ctx, deps, unpaired, options);
     if (isRouteResult(read)) return read;
-    const fields: Record<string, unknown> = { ...(await project(read, ctx)) };
+    const fields: Record<string, unknown> = { ...(await project(read, ctx, deps)) };
     const defined = Object.fromEntries(
       Object.entries(fields).filter(([, value]) => value !== undefined),
     );
@@ -1135,7 +1159,10 @@ export const handleCodingRuntimeInbox = runChannelProjection(
  */
 export const handleCodingRuntimeRevertState = runChannelProjection(
   unpairedCodingWorkbenchRuntimeRevertChannelPayload,
-  async ({ operations, runId }) => ({ revert: await operations.revertState(runId) }),
+  async ({ operations, runId }, _ctx, deps) => ({
+    revert: await operations.revertState(runId),
+    git: await settledTurnGit(operations, deps, runId),
+  }),
 );
 
 /**

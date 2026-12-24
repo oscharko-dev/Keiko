@@ -1,7 +1,10 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import type { CodingWorkbenchRuntimeRevertState } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
+import type {
+  CodingWorkbenchRuntimeGitOutcome,
+  CodingWorkbenchRuntimeRevertState,
+} from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 
 import {
   codingAppSessionPairingSettled,
@@ -18,6 +21,8 @@ export interface UseCodingWorkbenchRevertInput {
   readonly runId: string | undefined;
   /** Only a running or paused run holds a session an undo can act on. */
   readonly live: boolean;
+  /** The run is over, so what Git holds after it can be stated, however it ended. */
+  readonly settled?: boolean;
   /** The run revision: every undo and restore advances it, so the counts are read again. */
   readonly revision: number | undefined;
   /** Changes when a settled tool may have changed the worktree (`changesRefreshSignal`). */
@@ -27,6 +32,8 @@ export interface UseCodingWorkbenchRevertInput {
 export interface UseCodingWorkbenchRevertResult {
   /** Counts of the newest turn, or of the staged undo; `null` when the run offers no undo. */
   readonly revert: CodingWorkbenchRuntimeRevertState | null;
+  /** What Git holds after the newest turn; `null` without Git or a turn Keiko saw begin. */
+  readonly git: CodingWorkbenchRuntimeGitOutcome | null;
   readonly scope?: string;
   /** The counts are being read again, so they may be a moment old: nothing may act on them. */
   readonly refreshing: boolean;
@@ -36,6 +43,7 @@ interface ScopedRevert {
   readonly runId: string;
   readonly scope: string;
   readonly value: CodingWorkbenchRuntimeRevertState | null;
+  readonly git: CodingWorkbenchRuntimeGitOutcome | null;
 }
 
 /**
@@ -49,27 +57,39 @@ export function useCodingWorkbenchRevert(
   input: UseCodingWorkbenchRevertInput,
 ): UseCodingWorkbenchRevertResult {
   const { runId, live, revision, changeSignal } = input;
+  const settled = input.settled ?? false;
+  const reads = live || settled;
   const [scoped, setScoped] = useState<ScopedRevert | null>(null);
   // A re-pair without a page load reads the counts again.
   const redemptions = useCodingAppSessionRedemptions();
-  const scope = JSON.stringify([runId, revision, changeSignal, redemptions]);
+  const scope = JSON.stringify([runId, revision, changeSignal, redemptions, settled]);
 
   useEffect(() => {
-    if (runId === undefined || !live) {
+    if (runId === undefined || !reads) {
       setScoped(null);
       return;
     }
-    return startRevertSync(runId, (value) => setScoped({ runId, scope, value }));
-  }, [runId, live, scope]);
+    return startRevertSync(runId, (value, git) => setScoped({ runId, scope, value, git }));
+  }, [runId, reads, scope]);
 
-  if (!live || scoped === null || scoped.runId !== runId)
-    return { revert: null, refreshing: false };
-  return { revert: scoped.value, scope, refreshing: scoped.scope !== scope };
+  if (!reads || scoped === null || scoped.runId !== runId)
+    return { revert: null, git: null, refreshing: false };
+  const refreshing = scoped.scope !== scope;
+  // Git's answer is only shown for the state it was read in: an older one would be a stale claim.
+  return {
+    revert: live ? scoped.value : null,
+    git: settled && !refreshing ? scoped.git : null,
+    scope,
+    refreshing: live && refreshing,
+  };
 }
 
 function startRevertSync(
   runId: string,
-  publish: (value: CodingWorkbenchRuntimeRevertState | null) => void,
+  publish: (
+    value: CodingWorkbenchRuntimeRevertState | null,
+    git: CodingWorkbenchRuntimeGitOutcome | null,
+  ) => void,
 ): () => void {
   const controller = new AbortController();
 
@@ -79,7 +99,8 @@ function startRevertSync(
       if (controller.signal.aborted) return;
       const payload = await getCodingWorkbenchRuntimeRevertState(runId, controller.signal);
       if (controller.signal.aborted) return;
-      publish(payload.session === "active" ? (payload.revert ?? null) : null);
+      const active = payload.session === "active" ? payload : undefined;
+      publish(active?.revert ?? null, active?.git ?? null);
     } catch (error) {
       if (controller.signal.aborted) return;
       reportClientDiagnostic(
@@ -88,7 +109,7 @@ function startRevertSync(
           correlationId: correlationIdOf(error),
         },
       );
-      publish(null);
+      publish(null, null);
     }
   }
 

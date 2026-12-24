@@ -115,6 +115,14 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
     "The pull request was not opened. Try it again.",
   "codingWorkbench.turnSummary.fixPrompt":
     "A check failed. Find the cause, fix it and run the check again.",
+  "codingWorkbench.turnSummary.git.commitOnBranch": "Commit {sha} on {branch}",
+  "codingWorkbench.turnSummary.git.commit": "Commit {sha}",
+  "codingWorkbench.turnSummary.git.noCommit": "No commit from this turn",
+  "codingWorkbench.turnSummary.git.uncommitted.one": "1 file not committed",
+  "codingWorkbench.turnSummary.git.uncommitted": "{count} files not committed",
+  "codingWorkbench.turnSummary.git.uncommittedBefore": "{count} of them from before",
+  "codingWorkbench.turnSummary.git.unreadable":
+    "Git did not answer, so the commit state is unknown.",
   "codingWorkbench.turnSummary.check": "Check",
   "codingWorkbench.turnSummary.checkPassed": "{verifier} passed",
   "codingWorkbench.turnSummary.checkFailed": "{verifier} failed",

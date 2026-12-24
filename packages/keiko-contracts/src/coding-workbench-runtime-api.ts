@@ -32,6 +32,8 @@ import {
   validateSseEventFields,
   validateStrictUtcInstant,
   validateUntrustedDisplayText,
+  channelEnvelopeErrors,
+  boundedListErrors,
 } from "./coding-workbench-runtime-api-validation.js";
 import { EDITOR_VERIFICATION_KINDS } from "./editor-verification.js";
 import {
@@ -642,16 +644,12 @@ export function validateCodingWorkbenchRuntimeCommandsChannelPayload(
 }
 
 function commandListErrors(commands: unknown): string[] {
-  if (!Array.isArray(commands)) return ["commandsChannelPayload.commands must be an array"];
-  const errors: string[] = [];
-  if (commands.length > CODING_WORKBENCH_COMMANDS_MAX) {
-    errors.push(`commands must hold at most ${String(CODING_WORKBENCH_COMMANDS_MAX)} entries`);
-  }
-  const seen = new Set<string>();
-  commands.forEach((entry: unknown, index) => {
-    errors.push(...commandEntryErrors(entry, index, seen));
-  });
-  return errors;
+  return boundedListErrors(
+    commands,
+    "commandsChannelPayload.commands",
+    CODING_WORKBENCH_COMMANDS_MAX,
+    commandEntryErrors,
+  );
 }
 
 export const CODING_WORKBENCH_RUNTIME_API_ID_MAX_CHARS = 128;
@@ -1272,7 +1270,25 @@ export type CodingWorkbenchRuntimeRevertSession =
 export interface CodingWorkbenchRuntimeRevertChannelPayload {
   readonly session: CodingWorkbenchRuntimeRevertSession;
   readonly revert?: CodingWorkbenchRuntimeRevertState | undefined;
+  /** What Git holds after the newest turn; absent without Git or a turn Keiko saw begin. */
+  readonly git?: CodingWorkbenchRuntimeGitOutcome | undefined;
 }
+
+/**
+ * Git's own answer after a turn: the commit Keiko made in it, if any, and the files that are not
+ * committed, with those that already were so before the turn. `unreadable` states that Git did not
+ * answer, so the Workbench never guesses.
+ */
+export type CodingWorkbenchRuntimeGitOutcome =
+  | {
+      readonly state: "read";
+      /** Whether the turn committed or wrote anything; a turn that did neither gets no line. */
+      readonly changed: boolean;
+      readonly commit?: { readonly sha: string; readonly branch?: string } | undefined;
+      readonly uncommittedCount: number;
+      readonly uncommittedBeforeCount: number;
+    }
+  | { readonly state: "unreadable" };
 
 export function unpairedCodingWorkbenchRuntimeRevertChannelPayload(): CodingWorkbenchRuntimeRevertChannelPayload {
   return { session: "unpaired" };
@@ -1370,19 +1386,50 @@ function validateRevertFlags(value: Readonly<Record<string, unknown>>, errors: s
   }
 }
 
+function isGitCommit(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    Object.keys(value).every((key) => key === "sha" || key === "branch") &&
+    typeof value.sha === "string" &&
+    /^[0-9a-f]{7,64}$/u.test(value.sha) &&
+    (value.branch === undefined ||
+      (typeof value.branch === "string" && value.branch.length > 0 && value.branch.length <= 255))
+  );
+}
+
+function isGitCount(value: unknown): boolean {
+  return Number.isSafeInteger(value) && (value as number) >= 0;
+}
+
+function isGitOutcome(value: unknown): boolean {
+  if (!isRecord(value)) return false;
+  if (value.state === "unreadable") return Object.keys(value).length === 1;
+  const keys = ["state", "changed", "commit", "uncommittedCount", "uncommittedBeforeCount"];
+  return (
+    value.state === "read" &&
+    typeof value.changed === "boolean" &&
+    Object.keys(value).every((key) => keys.includes(key)) &&
+    (value.commit === undefined || isGitCommit(value.commit)) &&
+    isGitCount(value.uncommittedCount) &&
+    isGitCount(value.uncommittedBeforeCount)
+  );
+}
+
 /** Exact keys, a valid session facet, bounded counts, and no revert state for an unpaired caller. */
 export function validateCodingWorkbenchRuntimeRevertChannelPayload(
   value: unknown,
 ): CodingWorkbenchValidationResult<CodingWorkbenchRuntimeRevertChannelPayload> {
   if (!isRecord(value)) return invalid("revert channel payload must be an object");
-  const errors = exactKeys(value, ["session", "revert"], "revertChannelPayload");
-  if (!isOneOf(value.session, CODING_WORKBENCH_RUNTIME_REVERT_SESSION_STATES)) {
-    errors.push("revertChannelPayload.session is invalid");
-  }
-  if (value.session === "unpaired" && value.revert !== undefined) {
-    errors.push("revertChannelPayload.revert must be absent when the session is unpaired");
-  }
+  const errors = channelEnvelopeErrors(
+    value,
+    "revertChannelPayload",
+    CODING_WORKBENCH_RUNTIME_REVERT_SESSION_STATES,
+    ["revert", "git"],
+  );
   if (value.revert !== undefined) validateRevertState(value.revert, errors);
+  if (value.git !== undefined && !isGitOutcome(value.git)) {
+    errors.push("revertChannelPayload.git is invalid");
+  }
   return result(value, errors);
 }
 
@@ -1501,18 +1548,12 @@ function inboxItemErrors(entry: unknown, index: number, seen: Set<string>): stri
 }
 
 function inboxListErrors(items: unknown): string[] {
-  if (!Array.isArray(items)) return ["inboxChannelPayload.items must be an array"];
-  const errors: string[] = [];
-  if (items.length > CODING_WORKBENCH_RUNTIME_INBOX_ITEMS_MAX) {
-    errors.push(
-      `items must hold at most ${String(CODING_WORKBENCH_RUNTIME_INBOX_ITEMS_MAX)} entries`,
-    );
-  }
-  const seen = new Set<string>();
-  items.forEach((entry: unknown, index) => {
-    errors.push(...inboxItemErrors(entry, index, seen));
-  });
-  return errors;
+  return boundedListErrors(
+    items,
+    "inboxChannelPayload.items",
+    CODING_WORKBENCH_RUNTIME_INBOX_ITEMS_MAX,
+    inboxItemErrors,
+  );
 }
 
 /** Exact keys, a valid session facet, a bounded duplicate-free listing, none when unpaired. */
@@ -1520,13 +1561,12 @@ export function validateCodingWorkbenchRuntimeInboxChannelPayload(
   value: unknown,
 ): CodingWorkbenchValidationResult<CodingWorkbenchRuntimeInboxChannelPayload> {
   if (!isRecord(value)) return invalid("inbox channel payload must be an object");
-  const errors = exactKeys(value, ["session", "items"], "inboxChannelPayload");
-  if (!isOneOf(value.session, CODING_WORKBENCH_RUNTIME_INBOX_SESSION_STATES)) {
-    errors.push("inboxChannelPayload.session is invalid");
-  }
-  if (value.session === "unpaired" && value.items !== undefined) {
-    errors.push("inboxChannelPayload.items must be absent when the session is unpaired");
-  }
+  const errors = channelEnvelopeErrors(
+    value,
+    "inboxChannelPayload",
+    CODING_WORKBENCH_RUNTIME_INBOX_SESSION_STATES,
+    ["items"],
+  );
   if (value.items !== undefined) errors.push(...inboxListErrors(value.items));
   return result(value, errors);
 }

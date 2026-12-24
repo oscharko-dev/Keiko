@@ -264,6 +264,7 @@ import {
 import { movedTaskBranch, type TaskBranchMove } from "./codingWorkbenchTaskBranch";
 import { CodingWorkbenchRevertBar } from "./CodingWorkbenchRevert";
 import { CodingWorkbenchTurnSummary } from "./CodingWorkbenchTurnSummary";
+import { turnGitLineShown } from "./CodingWorkbenchTurnGit";
 import {
   turnFileList,
   useKeptUndo,
@@ -3558,6 +3559,7 @@ function hasTurnSummary(
   facts: TurnFacts,
   missed: readonly MissedStep[],
   list: TurnFileList,
+  git: ReturnType<typeof useCodingWorkbenchRevert>["git"],
 ): boolean {
   return (
     !active &&
@@ -3565,7 +3567,8 @@ function hasTurnSummary(
       facts.failure !== undefined ||
       facts.checks.length > 0 ||
       missed.length > 0 ||
-      list.kind !== "none")
+      list.kind !== "none" ||
+      turnGitLineShown(git))
   );
 }
 
@@ -4014,6 +4017,7 @@ function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
   const revert = useCodingWorkbenchRevert({
     runId: state.run.value?.runId,
     live: revertAdmitsRunState(state.run.value?.state),
+    settled: state.run.value !== null && !runIsActive,
     revision: state.run.value?.revision,
     changeSignal: changesSignal,
   });
@@ -4038,7 +4042,7 @@ function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
     { closed: undoClosed, kept: undoKept },
     journeyChanges,
   );
-  const showsTurnSummary = hasTurnSummary(runIsActive, facts, missed, turnFiles);
+  const showsTurnSummary = hasTurnSummary(runIsActive, facts, missed, turnFiles, revert.git);
   const outcomeInCard =
     showsTurnSummary && factsStateRunOutcome(state.run.value, facts, missed.length);
   const onProposeReady = useMarkReadyPropose(journey.outcome, repositoryRoot);
@@ -4224,8 +4228,9 @@ function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
       expiredApproval,
     ].includes(true),
     research: research.grant !== null,
-    // An undo the server still offers for a settled run is never hidden behind the welcome.
-    revert: revert.revert !== null,
+    // An undo the server still offers, or what Git holds after a settled run, is never hidden
+    // behind the welcome.
+    revert: revert.revert !== null || turnGitLineShown(revert.git),
   });
   const undo = (
     <WorkbenchTurnUndo state={state} actions={actions} revert={revert} inCard={showsTurnSummary} />
@@ -4377,6 +4382,7 @@ function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
                       stopped={state.run.value?.state === "cancelled"}
                       list={turnFiles}
                       revert={revert.revert}
+                      git={revert.git}
                       changes={journeyChanges}
                       onReview={(path) => {
                         if (path !== undefined) journeyChanges.selectPath(path);

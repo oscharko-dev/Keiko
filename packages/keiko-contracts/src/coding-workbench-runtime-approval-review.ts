@@ -12,6 +12,7 @@ import {
   result,
   validateSafeId,
   validateUntrustedDisplayText,
+  channelEnvelopeErrors,
 } from "./coding-workbench-runtime-api-validation.js";
 import { CODING_WORKBENCH_RUNTIME_API_ID_MAX_CHARS } from "./coding-workbench-runtime-api.js";
 import { isPortableWorkspaceRelativePath } from "./workspace-contract-primitives.js";
@@ -256,13 +257,12 @@ export function validateCodingWorkbenchRuntimeApprovalReviewChannelPayload(
   value: unknown,
 ): CodingWorkbenchValidationResult<CodingWorkbenchRuntimeApprovalReviewChannelPayload> {
   if (!isRecord(value)) return invalid("approval review channel payload must be an object");
-  const errors = exactKeys(value, ["session", "pending"], "approvalReviewChannelPayload");
-  if (!isOneOf(value.session, CODING_WORKBENCH_RUNTIME_APPROVAL_REVIEW_SESSION_STATES)) {
-    errors.push("approvalReviewChannelPayload.session is invalid");
-  }
-  if (value.session === "unpaired" && value.pending !== undefined) {
-    errors.push("approvalReviewChannelPayload.pending must be absent when the session is unpaired");
-  }
+  const errors = channelEnvelopeErrors(
+    value,
+    "approvalReviewChannelPayload",
+    CODING_WORKBENCH_RUNTIME_APPROVAL_REVIEW_SESSION_STATES,
+    ["pending"],
+  );
   if (value.pending !== undefined) validatePendingApprovalReview(value.pending, errors);
   return result(value, errors);
 }

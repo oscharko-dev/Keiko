@@ -76,6 +76,27 @@ describe("useCodingWorkbenchRevert", () => {
     expect(getRevertStateMock).not.toHaveBeenCalled();
   });
 
+  it("reads what Git holds for a settled run without offering an undo", async () => {
+    const git = {
+      state: "read",
+      changed: true,
+      uncommittedCount: 1,
+      uncommittedBeforeCount: 0,
+    } as const;
+    getRevertStateMock.mockResolvedValue({ ...active(), git });
+    const { result, rerender } = renderHook(
+      (input: UseCodingWorkbenchRevertInput) => useCodingWorkbenchRevert(input),
+      { initialProps: { ...LIVE, live: false, settled: true } },
+    );
+    await elapse();
+
+    expect(result.current).toMatchObject({ revert: null, git, refreshing: false });
+
+    // The next state of the run is not described by the answer read for this one.
+    rerender({ ...LIVE, live: false, settled: true, revision: 5 });
+    expect(result.current.git).toBeNull();
+  });
+
   it("coalesces a burst of revisions and settled tools into one read", async () => {
     const { rerender } = renderHook(
       (input: UseCodingWorkbenchRevertInput) => useCodingWorkbenchRevert(input),

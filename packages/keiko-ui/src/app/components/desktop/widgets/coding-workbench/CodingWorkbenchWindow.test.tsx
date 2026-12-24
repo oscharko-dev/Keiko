@@ -11446,6 +11446,32 @@ describe("turn revert (B3, S04)", () => {
     },
   );
 
+  it("states what Git holds after a cancelled run, which offers no undo", () => {
+    revertHookMock.mockReturnValue({
+      revert: null,
+      git: {
+        state: "read",
+        changed: true,
+        uncommittedCount: 2,
+        uncommittedBeforeCount: 0,
+      },
+      refreshing: false,
+    });
+
+    renderWorkbench(
+      liveState({
+        run: {
+          status: "ready",
+          value: snapshot({ state: "cancelled", runId: "run-1" }),
+          error: null,
+        },
+      }),
+    );
+
+    expect(revertHookMock).toHaveBeenCalledWith(expect.objectContaining({ settled: true }));
+    expect(screen.getByText("No commit from this turn · 2 files not committed")).toBeVisible();
+  });
+
   it.each(["cancelled", "awaiting-approval"] as const)(
     "tells the hook a %s run is not live, so no undo is offered for it",
     (state) => {

@@ -190,3 +190,10 @@ button.cmpTurnFile:not(:has(.cmpTurnLines)) > svg:last-child {
     margin-inline-start: calc(14px + var(--space-4));
   }
 }
+
+.cmpTurnGit {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--text-label);
+  overflow-wrap: anywhere;
+}

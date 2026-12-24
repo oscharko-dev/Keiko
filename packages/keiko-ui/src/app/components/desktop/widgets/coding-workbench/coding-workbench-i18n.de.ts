@@ -123,6 +123,14 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
     "Der Pull Request wurde nicht geöffnet. Versuche es noch einmal.",
   "codingWorkbench.turnSummary.fixPrompt":
     "Eine Prüfung ist fehlgeschlagen. Finde die Ursache, behebe sie und führe die Prüfung erneut aus.",
+  "codingWorkbench.turnSummary.git.commitOnBranch": "Commit {sha} auf {branch}",
+  "codingWorkbench.turnSummary.git.commit": "Commit {sha}",
+  "codingWorkbench.turnSummary.git.noCommit": "Kein Commit in diesem Durchgang",
+  "codingWorkbench.turnSummary.git.uncommitted.one": "1 Datei nicht committet",
+  "codingWorkbench.turnSummary.git.uncommitted": "{count} Dateien nicht committet",
+  "codingWorkbench.turnSummary.git.uncommittedBefore": "davon {count} von vorher",
+  "codingWorkbench.turnSummary.git.unreadable":
+    "Git hat nicht geantwortet, der Commit-Stand ist unbekannt.",
   "codingWorkbench.turnSummary.check": "Prüfung",
   "codingWorkbench.turnSummary.checkPassed": "{verifier} bestanden",
   "codingWorkbench.turnSummary.checkFailed": "{verifier} fehlgeschlagen",

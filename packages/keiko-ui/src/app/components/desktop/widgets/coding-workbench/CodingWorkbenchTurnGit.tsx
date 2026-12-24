@@ -1,0 +1,61 @@
+"use client";
+
+import type { ReactNode } from "react";
+import type { CodingWorkbenchRuntimeGitOutcome } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
+import {
+  useCodingWorkbenchTranslate,
+  type CodingWorkbenchTranslate,
+} from "./coding-workbench-i18n";
+import styles from "./CodingWorkbenchTurnSummary.module.css";
+
+/** A turn that committed or wrote nothing gets no line; an unanswered Git is always said. */
+export function turnGitLineShown(
+  git: CodingWorkbenchRuntimeGitOutcome | null | undefined,
+): boolean {
+  if (git === null || git === undefined) return false;
+  return git.state === "unreadable" || git.changed;
+}
+
+/** Git's own answer, as a plain fact: what was committed and what is still uncommitted. */
+export function CodingWorkbenchTurnGit({
+  git,
+}: {
+  readonly git: CodingWorkbenchRuntimeGitOutcome | null | undefined;
+}): ReactNode {
+  const t = useCodingWorkbenchTranslate();
+  if (!git || !turnGitLineShown(git)) return null;
+  if (git.state === "unreadable")
+    return <p className={styles.cmpTurnGit}>{t("codingWorkbench.turnSummary.git.unreadable")}</p>;
+  const { commit, uncommittedCount, uncommittedBeforeCount } = git;
+  const parts = [
+    commitText(commit, t),
+    ...uncommittedText(uncommittedCount, uncommittedBeforeCount, t),
+  ];
+  return <p className={styles.cmpTurnGit}>{parts.join(" · ")}</p>;
+}
+
+function commitText(
+  commit: { readonly sha: string; readonly branch?: string } | undefined,
+  t: CodingWorkbenchTranslate,
+): string {
+  if (commit === undefined) return t("codingWorkbench.turnSummary.git.noCommit");
+  const { sha, branch } = commit;
+  return branch === undefined
+    ? t("codingWorkbench.turnSummary.git.commit", { sha })
+    : t("codingWorkbench.turnSummary.git.commitOnBranch", { sha, branch });
+}
+
+function uncommittedText(
+  count: number,
+  before: number,
+  t: CodingWorkbenchTranslate,
+): readonly string[] {
+  if (count === 0) return [];
+  const files =
+    count === 1
+      ? t("codingWorkbench.turnSummary.git.uncommitted.one")
+      : t("codingWorkbench.turnSummary.git.uncommitted", { count });
+  return before === 0
+    ? [files]
+    : [`${files}, ${t("codingWorkbench.turnSummary.git.uncommittedBefore", { count: before })}`];
+}

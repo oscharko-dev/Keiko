@@ -1103,6 +1103,16 @@
               </li>
               <li>The duration from the run's own start and settle times.</li>
               <li>
+                Under the files, one line with what Git holds, read from the repository and never
+                from the model's words: "Commit 04ba63e1c2a9 on keiko/task/x", or "No commit from
+                this turn", each followed by the files that are not committed and, when some already
+                were so before the turn, how many ("3 files not committed, 1 of them from before").
+                If Git does not answer: "Git did not answer, so the commit state is unknown." A
+                commit on a branch that was switched away from since is named without the branch. A
+                plain fact in secondary text: no icon, no colour, no banner. No line in a folder
+                without Git, or for a turn that changed nothing.
+              </li>
+              <li>
                 One filled button, the next step: Review changes. When a check failed: Let Keiko fix
                 it. Prepare commit stays beside it, Undo is quiet text at the end.
               </li>

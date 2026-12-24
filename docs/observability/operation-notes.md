@@ -3011,3 +3011,11 @@ positive, a file system that gives no file index, another unproven file read in 
 clearing of a full cache.
 An inspection that could not run writes
 `security.windows-owner-private.refused` instead.
+
+## Git state after a turn
+
+`coding-runtime.turn-git-outcome` records what the Workbench states about Git after a run has settled:
+whether Git answered, whether Keiko's commit of that turn exists, how many files are uncommitted and
+how many of them already were before the turn. It carries counts only, never a path, a branch or a
+commit id, and a repeated read with the same answer writes no second line. `unreadable` also covers
+a Git that did not answer before the turn started.

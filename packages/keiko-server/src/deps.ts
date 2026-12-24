@@ -1,4 +1,8 @@
 import {
+  createRunTurnGitLedger,
+  type TurnGitOutcomeLedger,
+} from "./coding-runtime/codingRuntimeTurnGitOutcome.js";
+import {
   installKnowledgeChatCatalogRuntime,
   type KnowledgeChatCatalogRuntime,
 } from "./knowledge-chat-catalog.js";
@@ -1030,6 +1034,8 @@ interface CodingWorkbenchRunDependencies {
   readonly codingRunHost?: CodingRunHost | undefined;
   /** Exact owner and durable scope of a coding run. */
   readonly resolveCodingRun?: RunResolver | undefined;
+  /** What Git held around each run's newest turn; it outlives the run's actor. */
+  readonly codingTurnGit?: TurnGitOutcomeLedger | undefined;
   readonly codingHistory?: ReturnType<CodingWorkbenchRuntimeControl["getHistory"]>;
   readonly codingHistoryCompletionBlocked?: ((taskId: string) => boolean) | undefined;
   readonly hasLiveCodingRun?: (() => boolean) | undefined;
@@ -5707,6 +5713,7 @@ interface UiHandlerRuntimeServices {
     ReturnType<typeof createCodingRuntimeControlPlane> | undefined;
   readonly codingAppSessionChannel: ReturnType<typeof createCodingAppSessionChannel>;
   readonly resolveCodingRun: RunResolver | undefined;
+  readonly codingTurnGit: TurnGitOutcomeLedger;
   readonly runControls: WorkbenchSlotSharedServices["runControls"];
   readonly admission: CodingRunAdmission;
   readonly workspaceLifecycle: WorkspaceLifecycleService | undefined;
@@ -6449,6 +6456,10 @@ function sharedCodingRuntimeServices(
   return {
     ...services,
     projectMemory,
+    turnGit: createRunTurnGitLedger({
+      workspaceRoot: (runId) => readRunWorkspace(args.bundle, runId)?.binding.activeRoot,
+      snapshots: args.bundle.codingRuntimeSnapshotStore,
+    }),
     runtimeHost: localHost,
     admission: args.bundle.codingRunAdmission,
     verificationDebt,
@@ -6475,6 +6486,7 @@ function codingRunWindowFields(
   | "codingAppSessionChannel"
   | "admission"
   | "resolveCodingRun"
+  | "codingTurnGit"
   | "runControls"
   | "workspaceLifecycle"
   | "workbenchSlots"
@@ -6505,6 +6517,7 @@ function codingRunWindowFields(
     codingAppSessionChannel: primary.codingAppSessionChannel,
     admission: shared.admission,
     resolveCodingRun,
+    codingTurnGit: shared.turnGit,
     runControls: shared.runControls,
     workspaceLifecycle: primary.workspaceLifecycle,
     workbenchSlots,
@@ -6568,6 +6581,7 @@ interface WorkbenchSlotSharedServices {
    * recall writes into the same port, so a run's list is complete whichever Workbench shows it.
    */
   readonly projectMemory: CodingRuntimeProjectMemoryPort | undefined;
+  readonly turnGit: TurnGitOutcomeLedger;
   readonly codingRuntimeEvidenceAggregator: ReturnType<
     typeof createCodingRuntimeEvidenceAggregator
   >;
@@ -6716,6 +6730,7 @@ function buildWorkbenchControlPlane(
     shared.runtimeComposition.runtimeVersion,
     {
       workbenchSlot: slot,
+      turnGit: shared.turnGit,
       eventHub: shared.eventHub,
       verificationDebt: shared.verificationDebt,
       settledFacts: shared.settledFacts,
@@ -6960,6 +6975,7 @@ function resolveAssemblyCodingRuntimeHost(
 }
 
 interface ControlPlaneSlot {
+  readonly turnGit: TurnGitOutcomeLedger;
   readonly workbenchSlot: number;
   readonly eventHub: CodingRuntimeEventHub;
   readonly verificationDebt: CodingRuntimeVerificationDebt;
@@ -6998,6 +7014,7 @@ function buildUiCodingRuntimeControlPlane(
     deploymentCeiling: resolveCodingRuntimeDeploymentCeiling(args.options),
     ...(runtimeVersion === undefined ? {} : { runtimeVersion }),
     snapshots: args.bundle.codingRuntimeSnapshotStore,
+    turnGit: slot.turnGit,
     evidence: codingRuntimeEvidenceAggregator,
     workspaceLifecycle: args.bundle.workspaceLifecycle,
     serverPrincipal: args.github.serverPrincipal,
@@ -7452,6 +7469,7 @@ type RuntimeUiHandlerDeps = ReturnType<typeof codingSidecarGatewayModelSourceFie
     UiHandlerDeps,
     | "codingAppSessionChannel"
     | "resolveCodingRun"
+    | "codingTurnGit"
     | "codingHistory"
     | "hasLiveCodingRun"
     | "memoryHeldByLiveCodingRun"
@@ -7480,6 +7498,7 @@ function buildRuntimeUiHandlerDeps(
   return {
     codingAppSessionChannel: services.codingAppSessionChannel,
     resolveCodingRun: services.resolveCodingRun,
+    codingTurnGit: services.codingTurnGit,
     codingHistory: services.codingRuntimeControlPlane?.orchestrator.getHistory(),
     hasLiveCodingRun: () => hasLiveCodingRun(services, args.bundle.codingRuntimeRunStore),
     memoryHeldByLiveCodingRun: (memoryIds) =>
