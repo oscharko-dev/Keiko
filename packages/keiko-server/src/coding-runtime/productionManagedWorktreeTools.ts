@@ -1945,13 +1945,13 @@ async function runVerificationCall(
     }
   }
   noteCheckWrites(input.workspaceRoot, attempt);
+  // The commit proof holds a red result even when the run can no longer be told of it.
+  holdRedResult(run.order, attempt, { target, editRevision }, scope.arrivedAtMs);
   if (attempt.outcome === "refused") return attempt.result;
   if (attempt.outcome === "threw") {
     recordVerificationBlocker(input, target, attempt.error);
     return verificationRefused(input, attempt.error);
   }
-  // The commit proof holds a red result even when the run can no longer be told of it.
-  holdRedResult(run.order, attempt.report, { target, editRevision }, scope.arrivedAtMs);
   const completionRefusal = verificationLivenessRefusal(input, guard, signal);
   if (completionRefusal !== undefined) {
     return verificationPortRefusal(input, "verification-authority-revoked", completionRefusal);
@@ -2123,8 +2123,15 @@ function verificationRanAStep(report: VerificationReport): boolean {
   );
 }
 
+type RefusedAttempt = Extract<VerificationAttempt, { readonly outcome: "refused" }>;
+
 type VerificationAttempt =
-  | { readonly outcome: "refused"; readonly result: VerificationPortResult }
+  | {
+      readonly outcome: "refused";
+      readonly result: VerificationPortResult;
+      /** The report of a run that was refused only after it had run. */
+      readonly report?: VerificationReport;
+    }
   | {
       readonly outcome: "completed";
       readonly report: VerificationReport;
@@ -2166,7 +2173,7 @@ async function runVerificationAttempt(
   // Built on demand, never in advance: `verificationPortRefusal` EMITS the refusal diagnostic as a
   // side effect, so materialising it up front would report a revoked authority on every attempt
   // that then succeeded.
-  const revoked = (condition: VerificationLivenessRefusal): VerificationAttempt => ({
+  const revoked = (condition: VerificationLivenessRefusal): RefusedAttempt => ({
     outcome: "refused",
     result: verificationPortRefusal(input, "verification-authority-revoked", condition),
   });
@@ -2189,7 +2196,7 @@ async function runVerificationAttempt(
       // No proof without authority, but a red result of a run just paused is still owed.
       const ticket = begun?.kind === "ticket" ? begun.ticket : undefined;
       input.verifiedCommitService?.recordRefusedRun?.(ticket, report, scope);
-      return revoked(afterRun);
+      return { ...revoked(afterRun), report };
     }
     const commitProof = await completeCandidateVerification(
       input,
@@ -3390,11 +3397,12 @@ function governedCheckScope(
 
 function holdRedResult(
   order: CheckResultOrder,
-  report: VerificationReport,
+  attempt: VerificationAttempt,
   check: Parameters<CheckResultOrder["counts"]>[0],
   arrivedAtMs: () => number,
 ): void {
-  if (report.results.some(ranRed)) order.red(check, arrivedAtMs());
+  if (attempt.outcome === "threw") return;
+  if (attempt.report?.results.some(ranRed) === true) order.red(check, arrivedAtMs());
 }
 
 // A red report always counts.

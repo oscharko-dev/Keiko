@@ -3995,6 +3995,56 @@ describe("production managed worktree tools", () => {
     );
   });
 
+  // The commit proof holds the red result of a refused run too, so the display order must.
+  it("holds a red result of a refused run against a line admitted before it", async () => {
+    const events: CodingWorkbenchRuntimeEvent[] = [];
+    let repairLive = true;
+    let admit = (): void => undefined;
+    const root = mkdtempSync(join(tmpdir(), "keiko-check-order-"));
+    writeFileSync(join(root, "package.json"), JSON.stringify({ scripts: { test: "vitest run" } }));
+    onTestFinished(() => {
+      rmSync(root, { recursive: true, force: true });
+    });
+    const facade = verificationFacade({
+      workspaceRoot: root,
+      toolProfile: "native",
+      records: [],
+      events,
+      verifiedCommitService: { ...verificationService(), recordRefusedRun: vi.fn() },
+      ciRepairBudget: {
+        admitTool: () => ({ check: (): boolean => repairLive, settle: vi.fn() }),
+        admitModelCall: () => ({ accepted: true }),
+        observed: vi.fn(),
+      },
+      runToReport: () => {
+        admit();
+        repairLive = false;
+        return Promise.resolve(failedVerificationReport());
+      },
+    });
+    admit = (): void => {
+      facade.nativeSettlement?.verificationAdmitted?.(
+        { messageId: "msg_assistant", callId: "call_shell_1" },
+        "test",
+        ["npm test"],
+      );
+    };
+
+    await facade.execute({
+      capability: "opaque-capability",
+      body: JSON.stringify({
+        action: "verification",
+        actionId: "verification-test",
+        idempotencyKey: "verification-test-key",
+        verifierId: "test",
+      }),
+    });
+    repairLive = true;
+    facade.nativeSettlement?.settled(completedShell("call_shell_1", "npm test", 0));
+
+    expect(events).toEqual([]);
+  });
+
   // #3907 AC3 (lab lane T6, 2026-10-31): Gemma ran typecheck, lint and test as three parallel
   // calls. Each one's ticket voided the others' (a new ticket invalidates every older one), so all
   // three answered candidate-not-staged on a fully staged tree and the commit never got its proof.
