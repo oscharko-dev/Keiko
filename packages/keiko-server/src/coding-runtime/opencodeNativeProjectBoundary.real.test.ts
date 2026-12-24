@@ -898,10 +898,10 @@ const REQUIRE_PROBE = [
 
 const LOCAL_MODULE_CANARY = "local-module-canary.js";
 const LOCAL_MODULE_TEXT = "LOCAL-MODULE-CANARY";
-/** A program that loads one module and returns its value, or the interpreter's refusal message. */
 const LOCAL_REFUSAL = "local files can't be imported.";
 const PACKAGE_REFUSAL = "packages can't be installed here.";
 
+/** A program that loads one module and returns its value, or the interpreter's refusal message. */
 function requireMessage(specifier: string): string {
   return `try { return String(require(${JSON.stringify(specifier)})); } catch (e) { return String(e && e.message); }`;
 }

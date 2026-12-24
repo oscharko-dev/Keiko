@@ -47,10 +47,10 @@ index acdaf76f4..4da248941 100644
        ["reads-refused", 1, "The file could not be read"],
        // The answer sounds like success, but the file kept its content.
 diff --git a/scripts/__tests__/release-customer-replaced-programs.test.mjs b/scripts/__tests__/release-customer-replaced-programs.test.mjs
-index 7327875be..7e87735ba 100644
+index 7327875be..4021b5882 100644
 --- a/scripts/__tests__/release-customer-replaced-programs.test.mjs
 +++ b/scripts/__tests__/release-customer-replaced-programs.test.mjs
-@@ -1,18 +1,39 @@
+@@ -1,18 +1,59 @@
  import { readFileSync } from "node:fs";
 -import { describe, expect, it } from "vitest";
 -import { searchDefect, searchPlan } from "../testing/release-lab/customer-coding-task.mjs";
@@ -78,7 +78,8 @@ index 7327875be..7e87735ba 100644
 +
  describe("programs that protection software replaces", () => {
 +  it("accepts failed Maven tests only for a named Java folder outside Program Files", () => {
-+    const windowsNotice = "The sandbox omitted the Java folder (JAVA_HOME).";
++    const windowsNotice =
++      "Windows could not grant all requested access. The sandbox omitted the Java folder (JAVA_HOME).";
 +    const red = { status: "failed", reasonCode: "VERIFICATION_FAILED" };
 +    vi.stubEnv("ProgramFiles", "C:\\Program Files");
 +    vi.stubEnv("JAVA_HOME", "C:\\hostedtoolcache\\java");
@@ -89,10 +90,29 @@ index 7327875be..7e87735ba 100644
 +    expect(mavenAnswerDefect(undefined)).toBe("not-measured");
 +  });
 +
++  it.each([
++    [
++      "a notice that also names an omitted Maven folder",
++      "Windows could not grant all requested access. The sandbox omitted the Java folder (JAVA_HOME) and the Maven folder (MAVEN_HOME).",
++      ["VERIFICATION_NOT_RUN", "VERIFICATION_FAILED"],
++    ],
++    [
++      "the Java notice followed by a script-file refusal",
++      "Windows could not grant all requested access. The sandbox omitted the Java folder (JAVA_HOME).\nWindows did not run a script file (.cmd) this check needs.",
++      ["VERIFICATION_NOT_RUN", "VERIFICATION_FAILED"],
++    ],
++  ])("does not accept %s", (_name, windowsNotice, reasonCodes) => {
++    vi.stubEnv("ProgramFiles", "C:\\Program Files");
++    vi.stubEnv("JAVA_HOME", "C:\\hostedtoolcache\\java");
++    for (const reasonCode of reasonCodes) {
++      expect(mavenAnswerDefect({ status: "failed", reasonCode, windowsNotice })).toBeDefined();
++    }
++  });
++
    it("counts every start by program and neither ends nor torn lines", () => {
      const text = [
        "2026-12-22T14:00:00.0000000Z started keiko-runtime-supervisor.exe",
-@@ -48,9 +69,36 @@ describe("programs that protection software replaces", () => {
+@@ -48,9 +89,36 @@ describe("programs that protection software replaces", () => {
      ...{ first: done, second: done, refused: done, found: done, later: done, window: done },
      coding: [coded, coded, asked, coded, coded, coded],
      maven: [done, done],
@@ -129,7 +149,7 @@ index 7327875be..7e87735ba 100644
    it("names the first thing a person could not do", () => {
      expect(replacedVerdict(all)).toBe("works-without-programs");
      const failed = { state: "failed", told: "{}" };
-@@ -185,6 +233,33 @@ describe("programs that protection software replaces", () => {
+@@ -185,6 +253,33 @@ describe("programs that protection software replaces", () => {
      expect(searchDefect(searchPlan())).toBe("search-not-measured");
    });
  
@@ -306,14 +326,15 @@ index bfad9b189..9afa5da05 100644
  export function searchDefect({ answer }) {
    if (answer === undefined) return "search-not-measured";
 diff --git a/scripts/testing/release-lab/customer-replaced-programs.mjs b/scripts/testing/release-lab/customer-replaced-programs.mjs
-index ffdccc705..c6462fc3c 100644
+index ffdccc705..5b57aaae7 100644
 --- a/scripts/testing/release-lab/customer-replaced-programs.mjs
 +++ b/scripts/testing/release-lab/customer-replaced-programs.mjs
-@@ -16,20 +16,25 @@ import {
+@@ -16,20 +16,26 @@ import {
    CODING_TASK,
    codingTaskPlan,
    codingTaskVerdict,
 +  oneEditPlan,
++  resultCode,
    searchDefect,
    searchPlan,
    singleCheckDefect,
@@ -336,7 +357,7 @@ index ffdccc705..c6462fc3c 100644
    observeRun,
    ownMavenWorks,
    pairCustomerProduct,
-@@ -40,6 +45,7 @@ import {
+@@ -40,6 +46,7 @@ import {
    selectWorktree,
    startSimpleRun,
    startWorkbench,
@@ -344,7 +365,7 @@ index ffdccc705..c6462fc3c 100644
    trustWhenAsked,
    until,
    watchRun,
-@@ -168,6 +174,35 @@ const WAYS = [
+@@ -168,6 +175,35 @@ const WAYS = [
  ];
  const MAVEN_WAYS = WAYS.filter(({ mode }) => mode === FULL_ACCESS);
  
@@ -380,7 +401,7 @@ index ffdccc705..c6462fc3c 100644
  export function createProject(context, name, addProject) {
    const repository = join(dirname(context.repository), name);
    createRepository(repository, `https://code.example.invalid/team/${name}.git`);
-@@ -175,7 +210,11 @@ export function createProject(context, name, addProject) {
+@@ -175,7 +211,11 @@ export function createProject(context, name, addProject) {
    return realpathSync(repository);
  }
  
@@ -393,7 +414,7 @@ index ffdccc705..c6462fc3c 100644
    if (!worktree) {
      await selectRepository(session, repository);
      return repository;
-@@ -207,7 +246,7 @@ export async function runWay(context, session, way, work) {
+@@ -207,7 +247,7 @@ export async function runWay(context, session, way, work) {
      const name = basename(repository);
      const { viewport } = way;
      const place = { name, repository, viewport };
@@ -402,17 +423,29 @@ index ffdccc705..c6462fc3c 100644
      const shown = await runInWindow(context, { ...place, prepare, task, budgetMs, ...watched });
      reportWindow(name, shown.text);
      const { runId, snapshot, buttons } = shown;
-@@ -244,6 +283,9 @@ async function codingTask(context, session, way) {
+@@ -244,6 +284,21 @@ async function codingTask(context, session, way) {
    }
  }
  
-+/** As for a single check: only a Java folder outside Program Files may be left out, and named. */
-+export const mavenAnswerDefect = (answer) => singleCheckDefect(answer, !managedJava());
++const JAVA_ONLY_NOTICE =
++  "Windows could not grant all requested access. The sandbox omitted the Java folder (JAVA_HOME).";
++
++/**
++ * Tests may fail for one cause only: a Java folder outside Program Files was left out, and the
++ * notice names exactly that. Any further folder or refused script file is judged as without it.
++ */
++export function mavenAnswerDefect(answer) {
++  const lacksJavaOnly =
++    !managedJava() &&
++    answer?.windowsNotice === JAVA_ONLY_NOTICE &&
++    resultCode(answer) === "VERIFICATION_FAILED";
++  return lacksJavaOnly ? undefined : singleCheckDefect(answer);
++}
 +
  /** The tests of a Maven project, which the same machine runs without Keiko. */
  async function mavenTests(context, session, way) {
    const repository = createProject(context, `maven-${way.name}`, addMavenProject);
-@@ -251,7 +293,47 @@ async function mavenTests(context, session, way) {
+@@ -251,7 +306,47 @@ async function mavenTests(context, session, way) {
      ...{ repository, text: "Run the tests.", budgetMs: FIRST_TASK_MS },
      plan: () => singleCheckPlan("maven check"),
    });
@@ -461,7 +494,7 @@ index ffdccc705..c6462fc3c 100644
  }
  
  /** A task without any tool in the window, for what the window itself says after a restart. */
-@@ -294,8 +376,9 @@ function repeatedNoticeDefect(looked) {
+@@ -294,8 +389,9 @@ function repeatedNoticeDefect(looked) {
    return undefined;
  }
  
@@ -473,7 +506,7 @@ index ffdccc705..c6462fc3c 100644
    return noticeDefect(before, guardMissing) ?? noticeDefect([window?.notice], guardMissing);
  }
  
-@@ -425,6 +508,15 @@ export async function qualifyReplacedPrograms(context) {
+@@ -425,6 +521,15 @@ export async function qualifyReplacedPrograms(context) {
  
  async function exerciseReplacedPrograms(context) {
    let session;
@@ -489,7 +522,7 @@ index ffdccc705..c6462fc3c 100644
    await phase("start", async () => {
      session = await prepareWorkbench(context);
    });
-@@ -444,6 +536,9 @@ async function exerciseReplacedPrograms(context) {
+@@ -444,6 +549,9 @@ async function exerciseReplacedPrograms(context) {
    const refused = await phase("refused-approval", () => refusedApproval(context, session));
    const consent = await phase("open-consent", () => openConsent(context, session));
    const found = await phase("search", () => search(context, session));
@@ -499,7 +532,7 @@ index ffdccc705..c6462fc3c 100644
    await phase("restart", async () => {
      context.stop();
      context.start();
-@@ -452,7 +547,8 @@ async function exerciseReplacedPrograms(context) {
+@@ -452,7 +560,8 @@ async function exerciseReplacedPrograms(context) {
    const later = await phase("task-after-restart", () => simple(context, session));
    const window = await phase("window-after-restart", () => windowAfterRestart(context, session));
    const guardMissing = lacksGuard(process.env.KEIKO_CUSTOMER_ANSWER);
@@ -509,7 +542,7 @@ index ffdccc705..c6462fc3c 100644
    return replacedVerdict({ ...answers, guardMissing });
  }
  
-@@ -484,8 +580,9 @@ function mavenDefect(way, maven, index) {
+@@ -484,8 +593,9 @@ function mavenDefect(way, maven, index) {
  
  /** The first thing a person could not do; `works-without-programs` when everything worked. */
  export function replacedVerdict(answers) {
@@ -520,7 +553,7 @@ index ffdccc705..c6462fc3c 100644
      taskDefect("first-task", first),
      taskDefect("second-task", second),
      ...WAYS.map((way, index) => codingDefect(way, coding[index])),
-@@ -493,6 +590,9 @@ export function replacedVerdict(answers) {
+@@ -493,6 +603,9 @@ export function replacedVerdict(answers) {
      refused?.told === undefined ? "refused-approval-broke" : refused.defect,
      consent?.told === undefined ? "open-consent-broke" : consent.defect,
      found?.told === undefined ? "search-broke" : found.defect,
