@@ -1760,9 +1760,17 @@ describe("LAB-0183 capture of one scheduled continuation", () => {
     readonly cwd?: string;
     readonly exit?: number;
   }
+  interface Capture {
+    before: { taskId: string; schedules: Record<string, unknown>[] };
+    after: { taskId: string; schedules: Record<string, unknown>[] };
+    log: string[];
+    latestRunId: string;
+    prompt: string;
+  }
   async function judge(
     npmRuns: readonly NpmRun[],
     events: Record<string, unknown>[] = lines(),
+    change: (capture: Capture) => void = () => undefined,
   ): Promise<void> {
     // The package index does not export the whole-capture verdict.
     const workbench = "../../../../scripts/testing/release-lab/workbench/";
@@ -1778,8 +1786,21 @@ describe("LAB-0183 capture of one scheduled continuation", () => {
       };
       const before = { ...schedule, status: "active", runCount: 0, cadence: "in" };
       const after = { ...schedule, status: "done", runCount: 1 };
-      writeFileSync(join(root, "before.json"), JSON.stringify({ taskId, schedules: [before] }));
-      writeFileSync(join(root, "after.json"), JSON.stringify({ taskId, schedules: [after] }));
+      const capture: Capture = {
+        before: { taskId, schedules: [before] },
+        after: { taskId, schedules: [after] },
+        log: [
+          "----- run run-00000001 -----",
+          `10:00:01 scheduled continuation run ${target}`,
+          "10:00:30 wake succeeded rev=3 mode autonomous-delivery",
+          "10:00:31 history marks the scheduled continuation: true",
+        ],
+        latestRunId: target,
+        prompt: "Run npm test.",
+      };
+      change(capture);
+      writeFileSync(join(root, "before.json"), JSON.stringify(capture.before));
+      writeFileSync(join(root, "after.json"), JSON.stringify(capture.after));
       writeFileSync(join(root, "wake-answer.txt"), "npm test passed.");
       mkdirSync(join(root, "npm-logs"));
       npmRuns.forEach(({ title, at = "2026-01-01T10_00_10_000Z", cwd = "/repo", exit = 0 }, n) => {
@@ -1793,16 +1814,11 @@ describe("LAB-0183 capture of one scheduled continuation", () => {
         repo: "/repo",
         runId: "run-00000001",
         driverExit: 0,
-        log: [
-          "----- run run-00000001 -----",
-          `10:00:01 scheduled continuation run ${target}`,
-          "10:00:30 wake succeeded rev=3 mode autonomous-delivery",
-          "10:00:31 history marks the scheduled continuation: true",
-        ].join("\n"),
+        log: capture.log.join("\n"),
         history: {
-          task: { id: taskId, latestRunId: target },
+          task: { id: taskId, latestRunId: capture.latestRunId },
           messages: [
-            { role: "user", taskType: "scheduled-continuation", content: "Run npm test." },
+            { role: "user", taskType: "scheduled-continuation", content: capture.prompt },
             { role: "assistant", content: "npm test passed." },
           ],
         },
@@ -1871,6 +1887,30 @@ describe("LAB-0183 capture of one scheduled continuation", () => {
       "wake time",
     );
     await expect(judge(runs, lines().slice(0, 2))).rejects.toThrow("peer run");
+    const unclean: [string, (capture: Capture) => void][] = [
+      ["wake prompt", (c): void => void (c.prompt = "Run lint.")],
+      ["wake visibility", (c): void => void c.log.pop()],
+      ["task match", (c): void => void (c.after.taskId = "task-2")],
+      ["schedule match", (c): void => void Object.assign(c.after.schedules[0] ?? {}, { id: "s2" })],
+      [
+        "schedule start",
+        (c): void => void Object.assign(c.before.schedules[0] ?? {}, { runCount: 1 }),
+      ],
+      [
+        "schedule done",
+        (c): void => void Object.assign(c.after.schedules[0] ?? {}, { runCount: 2 }),
+      ],
+      ["continuation run", (c): void => void (c.latestRunId = "run-00000009")],
+      ["wake result", (c): void => void c.log.splice(2, 1)],
+      [
+        "history marker",
+        (c): void =>
+          void (c.log[3] = "history marks the scheduled continuation: true (unconfirmed)"),
+      ],
+    ];
+    for (const [reason, change] of unclean) {
+      await expect(judge(runs, lines(), change), reason).rejects.toThrow(reason);
+    }
   });
 });
 
