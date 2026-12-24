@@ -2407,6 +2407,78 @@ describe("buildUiHandlerDeps — UiStore wiring (ADR-0013)", () => {
     await deps.dispose?.();
   });
 
+  // After a restart a new tab takes the project opened last. A start that renewed the time of the
+  // folder Keiko was started in moved every "New chat" there.
+  it("counts a launch folder the person names as opened, even when it is known", async () => {
+    const launchDir = tmp("launch-named-");
+    const options = {
+      configPath: undefined,
+      evidenceDir: tmp("ev-launch-named-"),
+      env: { KEIKO_STATE_DIR: tmp("state-launch-named-") },
+      uiDbPath: join(tmp("db-launch-named-"), "keiko-ui.db"),
+      initialProjectPath: launchDir,
+      initialProjectTrustSource: "explicit-launcher-selection",
+    } as const;
+    const clock = vi.spyOn(Date, "now").mockReturnValue(1_000);
+    const sink = createBufferedServerLogSink();
+    setServerLogger(createServerLogger({ sink, level: "info" }));
+    try {
+      const first = buildUiHandlerDeps(options);
+      await first.dispose?.();
+      clock.mockReturnValue(3_000);
+      const second = buildUiHandlerDeps(options);
+      expect(second.store.listProjects()[0]?.lastOpenedAt).toBe(3_000);
+      await second.dispose?.();
+      expect(
+        sink.events
+          .filter((event) => event.op === "project.launch-directory.seeded")
+          .map((event) => event.extra?.outcome),
+      ).toEqual(["registered", "registered"]);
+    } finally {
+      resetServerLogger();
+      clock.mockRestore();
+    }
+  });
+
+  it("does not count a start as opening an already registered launch directory", async () => {
+    const launchDir = tmp("launch-again-");
+    const workedIn = tmp("launch-worked-in-");
+    const dbPath = join(tmp("db-launch-again-"), "keiko-ui.db");
+    const options = {
+      configPath: undefined,
+      evidenceDir: tmp("ev-launch-again-"),
+      env: { KEIKO_STATE_DIR: tmp("state-launch-again-") },
+      uiDbPath: dbPath,
+      initialProjectPath: launchDir,
+    };
+    const clock = vi.spyOn(Date, "now").mockReturnValue(1_000);
+    const sink = createBufferedServerLogSink();
+    setServerLogger(createServerLogger({ sink, level: "info" }));
+    try {
+      const first = buildUiHandlerDeps(options);
+      expect(first.store.listProjects()[0]?.lastOpenedAt).toBe(1_000);
+      clock.mockReturnValue(2_000);
+      first.store.createProject(workedIn);
+      await first.dispose?.();
+
+      clock.mockReturnValue(3_000);
+      const second = buildUiHandlerDeps(options);
+      const opened = new Map(second.store.listProjects().map((p) => [p.path, p.lastOpenedAt]));
+      expect(opened.get(launchDir)).toBe(1_000);
+      expect(opened.get(workedIn)).toBe(2_000);
+      expect(second.preferredProjectPath).toBe(launchDir);
+      await second.dispose?.();
+      expect(
+        sink.events
+          .filter((event) => event.op === "project.launch-directory.seeded")
+          .map((event) => event.extra?.outcome),
+      ).toEqual(["registered", "kept"]);
+    } finally {
+      resetServerLogger();
+      clock.mockRestore();
+    }
+  });
+
   // #4371 F21: the launch directory is the default project only when the read surface lets the
   // person use it. One inside a tool's own state area (here `.claude`) is refused by every Git and
   // Files read, so seeding it made the first project a refused one.

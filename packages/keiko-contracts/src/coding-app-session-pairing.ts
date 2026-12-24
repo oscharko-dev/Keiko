@@ -96,3 +96,9 @@ export function decodeCodingAppSessionPairingFragment(
     throw error;
   }
 }
+
+/**
+ * Set by the browser on a request made during real input (transient user activation). Only such a
+ * request restarts an open window's quiet time; timers, polling and reports never carry it.
+ */
+export const CODING_APP_SESSION_PERSON_ACTION_HEADER = "x-keiko-person-action" as const;

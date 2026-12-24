@@ -3,7 +3,7 @@
 /**
  * `KeikoCodeEditor` — the reusable, controlled, host-agnostic code editor (Issue #1194).
  *
- * A thin React shell over `@monaco-editor/react`'s `<Editor>`. It is controlled (`value` is the
+ * A thin React shell over `@monaco-editor/react`'s `<Editor>`. It is controlled by Keiko's own model sync (the
  * buffer text), prop-driven, and emits intent (`onContentChange`, `onSaveRequested`,
  * `onSelectionChange`, `onCursorChange`) while rendering host-owned status. All editor fundamentals,
  * coordinate conversion, save-state, view-state, status wording, and mount wiring live in the pure
@@ -303,7 +303,9 @@ function ReadyEditorSurface(props: {
   const editorProps = props.editorProps;
   return (
     <Editor
-      value={editorProps.buffer.content.text}
+      // Only the initial text of a model. Keiko's own sync is the sole writer afterwards: the
+      // library's `value` write-back also wrote a render older than the last key press.
+      defaultValue={editorProps.buffer.content.text}
       language={props.monacoLanguage}
       path={editorProps.fileModel.identity.uri}
       theme={`keiko-editor-${editorProps.themeVariant ?? "dark"}`}

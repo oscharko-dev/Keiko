@@ -152,11 +152,17 @@ export function stripLeadingAndTrailingDashes(value: string): string {
 
 // Content-free, deterministic task id for a workbench-initiated binding. Derived from the target
 // branch so re-binding the same branch idempotently resumes the same managed workspace (#445).
-export function codingWorkbenchSetupTaskId(targetBranch: string): string {
+export function codingWorkbenchSetupTaskId(targetBranch: string, workbenchSlot?: number): string {
   const slug = stripLeadingAndTrailingDashes(
     targetBranch.toLowerCase().replaceAll(/[^a-z0-9]+/gu, "-"),
   );
-  return slug.length === 0 ? "coding-workbench" : `coding-workbench-${slug}`;
+  const branch = slug.length === 0 ? "coding-workbench" : `coding-workbench-${slug}`;
+  // The task id names the worktree. Every Workbench window has its own, by the window's slot, so it
+  // is the same after a reload and a restart. The first window keeps the id it always had, and with
+  // it the worktree people already work in. No slug holds an underscore, so no branch reads as one.
+  return workbenchSlot === undefined || workbenchSlot === PRIMARY_WORKBENCH_SLOT
+    ? branch
+    : `${branch}_w${String(workbenchSlot + 1)}`;
 }
 
 // The server's structured codes that have a distinct operator remedy on this surface. Anything
@@ -344,7 +350,7 @@ async function executeFolderBind(input: BindInput): Promise<SetupStatus> {
 function setupBindRequest(input: BindInput): VerifiedTaskWorkspaceBindInput {
   return {
     root: input.root,
-    taskId: codingWorkbenchSetupTaskId(input.baseBranch),
+    taskId: codingWorkbenchSetupTaskId(input.baseBranch, input.workbenchSlot),
     baseBranch: input.baseBranch,
     requestedBy: STUDIO_OPERATOR,
     workbenchSlot: input.workbenchSlot,

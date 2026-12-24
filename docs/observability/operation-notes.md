@@ -925,7 +925,7 @@ peer's identity.
 
 `git.verified-commit` carries `openFailedCheckCount` on its `verification` and
 `verification-observed` lines (the latter also for a check of a paused run or of a caller that
-lost its authority) and on the `verification-discarded` line of an overtaken check: the checks that ran red on this state of the files and have not
+lost its authority) and on the `verification-discarded` line of an overtaken check: the kinds of checks that ran red (two red test lines count once) on this state of the files and have not
 passed again. A `verification` line of a run whose own verdict was passing, with `passed: false` and a `failedCheckCount` of 0 beside a
 positive count and no `reason` other than `verification-failed` is a green check held by an earlier red one (a run that skipped steps logs the same counts and is
 refused as `verification-failed`). In Ask for approval and Supervised
@@ -1614,8 +1614,8 @@ the operating system refused to create the reader and point-of-use verification 
 The refusal applies to this request only. `ReaderProbeWaiting` means the request used the
 contained descriptor while the Windows probe remained under observation.
 On Windows, `ReaderProbeNoReply` and `ReaderProbeWrongReply` describe the definite verdict
-of the probe that sends no file request. The shared start check records `WAITING` at its foreground
-deadline, `READY` after a valid answer, and a body-free exit code for an unrecognized program.
+of the probe that sends no file request. The shared start check records `SLOW` after 5 seconds without
+an answer, `WAITING` at its 60 second limit, `READY` after a valid answer, and a body-free exit code for an unrecognized program.
 Transport failures and invalid file replies keep the read closed.
 The observation records `TEXT_READ` or `TEXT_REFUSED` for the descriptor attempt; a refusal with a
 known system error carries its code, for example `TEXT_REFUSED_EBUSY`. A
@@ -1728,6 +1728,12 @@ The browser reconciles a timed-out transport against the server's run state. Sto
 client wait of the mutation in flight, drops queued mutations, and stays enabled
 while another mutation is pending. Closed values and one duration only.
 
+`coding-app-session.window-grant.state` records each renewal grant of an open window (ADR-0141 D5):
+`granted`, and its end as `quiet-limit` (with `quietMs`), `invalid-clock`, `capacity`, `revoked`,
+`signed-out` or `replaced` (the browser received another session). It carries the number of grants
+held and no identity, key or cookie. A refused renewal is the `prove` action of
+`coding-app-session.browser-approval.state` with a state other than `active`.
+
 `client.stage.settled` records direct focus on the diff viewport at info on the routine budget. Its
 closed stage is `diff-viewport-focus`. The event carries no path, line number or diff content.
 
@@ -1794,6 +1800,12 @@ leaves out admitted toolchain directories or narrows the grants after an access 
 The count carries no directory names, paths or environment variables. A refusal still has
 its own warning on the same correlation. Retrying with narrower grants requires confirmed
 removal of every drive mapping, including stranded letters.
+
+`runtime.windows-start-check.completed` records, for one Windows start check, the closed
+`program`, its `outcome` and `durationMs`.
+
+`project.launch-directory.seeded` records whether a start counted as opening its launch folder
+(`registered`) or left a known project as it was (`kept`).
 
 `runtime.process-guard.unavailable` identifies the Windows fallback on the run correlation.
 The reason `missing` or `policy-refused` covers discovery or private copy preparation. A refused
@@ -2939,3 +2951,14 @@ when the person later accepts a call's own question; a question still open when 
 a reply or a failure, is `cancelled`. Settlement hears the same reason, so the line and the Chat's
 mutation outcome agree. The line never carries the question's text
 ([ADR-0181](../adr/ADR-0181-shared-managed-mcp-host.md) D2).
+
+## Owner check of operator files (Windows)
+
+`security.windows-owner-private.inspected` is one answered inspection by the server's owner-private
+reader, which held the server for `durationMs` over `fileCount` files. A read answered from the kept
+verdict writes none ([ADR-0182](../adr/ADR-0182-windows-owner-private-files-via-handle-bound-dacl-inspection.md)
+D2). A new line for the same file follows a change of the file, the one-minute limit, a check that was not
+positive, a file system that gives no file index, another unproven file read in the same batch, or the
+clearing of a full cache.
+An inspection that could not run writes
+`security.windows-owner-private.refused` instead.

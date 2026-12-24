@@ -423,6 +423,9 @@ run. Each retirement writes `coding-runtime.approval.retired` with `reason=expir
 is true only when the late ask took the expired one's place (1.1.9 lab: the expired card stayed on
 screen, approving it failed as `invalid-intent`, and the model's next ask expired unseen behind it).
 An approval that is decided, retired, or whose run settles takes its expiry timer with it.
+A change review for which no decision reached Keiko within the editor's review timeout reads the
+same way: the model and the row read an expired approval, not an editor that did not respond. The log keeps the
+closed code `TIMED_OUT` on the refusal line (2026-12-24).
 
 The per-run queue of waiting asks is bounded at 64 (`MAX_QUEUED_APPROVALS_PER_RUN`) to protect
 memory only. The 65th and every later ask is denied through the permission port, like any rejected

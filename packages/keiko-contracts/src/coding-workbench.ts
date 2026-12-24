@@ -262,6 +262,44 @@ export const CODING_WORKBENCH_SUPERVISED_POLICY_REASONS: readonly CodingWorkbenc
     "redacted-failure",
   ] as const satisfies readonly CodingWorkbenchSupervisedPolicyReason[]);
 
+/** Why a run does not offer an agent the project defines: a closed cause, never file text. */
+export const CODING_WORKBENCH_PROJECT_AGENT_REFUSALS = [
+  "restriction",
+  "reserved-name",
+  "invalid-name",
+  "limit",
+  "unreadable",
+] as const;
+export type CodingWorkbenchProjectAgentRefusal =
+  (typeof CODING_WORKBENCH_PROJECT_AGENT_REFUSALS)[number];
+/** The agents one notice names at most, and the characters of each name. */
+export const CODING_WORKBENCH_MAX_REFUSED_PROJECT_AGENTS = 32;
+export const CODING_WORKBENCH_PROJECT_AGENT_NAME_MAX_CHARS = 80;
+
+export interface CodingWorkbenchRefusedProjectAgent {
+  /** A validated mention name: the only text of the project file this carries. */
+  readonly name: string;
+  readonly reason: CodingWorkbenchProjectAgentRefusal;
+}
+
+export function isCodingWorkbenchRefusedProjectAgents(
+  value: unknown,
+): value is readonly CodingWorkbenchRefusedProjectAgent[] {
+  if (!Array.isArray(value) || value.length === 0) return false;
+  if (value.length > CODING_WORKBENCH_MAX_REFUSED_PROJECT_AGENTS) return false;
+  return value.every((entry: unknown) => {
+    if (typeof entry !== "object" || entry === null) return false;
+    const { name, reason, ...rest } = entry as Record<string, unknown>;
+    return (
+      Object.keys(rest).length === 0 &&
+      typeof name === "string" &&
+      name.length <= CODING_WORKBENCH_PROJECT_AGENT_NAME_MAX_CHARS &&
+      /^[A-Za-z0-9][A-Za-z0-9._/:-]*$/u.test(name) &&
+      (CODING_WORKBENCH_PROJECT_AGENT_REFUSALS as readonly unknown[]).includes(reason)
+    );
+  });
+}
+
 export type CodingWorkbenchRuntimeEventKind =
   | "runtime-started"
   | "runtime-stopped"
@@ -272,6 +310,7 @@ export type CodingWorkbenchRuntimeEventKind =
   | "native-subagents-changed"
   | "native-mcp-starting-changed"
   | "native-agent-models-refused"
+  | "native-project-agents-refused"
   | "permission-requested"
   | "diff-summarized"
   | "verification-summarized"
@@ -294,6 +333,7 @@ export const CODING_WORKBENCH_RUNTIME_EVENT_KINDS: readonly CodingWorkbenchRunti
     "native-subagents-changed",
     "native-mcp-starting-changed",
     "native-agent-models-refused",
+    "native-project-agents-refused",
     "permission-requested",
     "diff-summarized",
     "verification-summarized",
@@ -784,7 +824,12 @@ function nativeRetryDataRecord(value: unknown): value is Record<string, unknown>
   );
 }
 
-export interface CodingWorkbenchRuntimeEvent {
+interface CodingWorkbenchProjectAgentFacts {
+  /** Required only on native-project-agents-refused: the project's agents this run does not offer. */
+  readonly refusedProjectAgents?: readonly CodingWorkbenchRefusedProjectAgent[] | undefined;
+}
+
+export interface CodingWorkbenchRuntimeEvent extends CodingWorkbenchProjectAgentFacts {
   readonly schemaVersion: typeof CODING_WORKBENCH_SCHEMA_VERSION;
   readonly eventId: string;
   readonly runId: string;

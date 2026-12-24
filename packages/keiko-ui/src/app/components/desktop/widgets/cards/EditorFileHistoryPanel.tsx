@@ -27,6 +27,7 @@ import {
   setEditorLocalHistoryPinned,
 } from "../../../../../lib/api";
 import { useLocale, useTranslate } from "../../../../../lib/i18n";
+import { useCodingAppSessionRedemptions } from "@/lib/coding-app-session-client";
 import {
   useOptionalWidgetTranslate,
   type OptionalWidgetTranslate,
@@ -128,6 +129,8 @@ interface HistorySnapshot {
   readonly status: "loading" | "ready" | "error";
   readonly session: "active" | "unpaired";
   readonly entries: readonly EditorLocalHistoryEntry[];
+  /** The root and file these entries belong to. */
+  readonly source?: string;
 }
 
 export interface EditorFileHistoryPanelProps {
@@ -207,6 +210,20 @@ function historyErrorMessage(error: unknown, fallback: string): string {
   return error instanceof ApiError && error.code === "ENTRY_NOT_FOUND" ? "pruned" : fallback;
 }
 
+// A list already shown for the same file stays while it is read again.
+function isShown(snapshot: HistorySnapshot, source: string): boolean {
+  return snapshot.source === source && snapshot.status === "ready" && snapshot.session === "active";
+}
+
+function pendingRead(current: HistorySnapshot, source: string): HistorySnapshot {
+  return isShown(current, source) ? current : { ...current, status: "loading" };
+}
+
+function failedRead(current: HistorySnapshot, source: string): HistorySnapshot {
+  return isShown(current, source) ? current : { status: "error", session: "active", entries: [] };
+}
+
+// A history refused without a connected browser is read again once the window has a session.
 function useHistorySnapshot(
   root: string,
   file: string,
@@ -223,20 +240,20 @@ function useHistorySnapshot(
     entries: [],
   });
 
+  const sessions = useCodingAppSessionRedemptions();
   useEffect(() => {
     const controller = new AbortController();
-    setSnapshot((current) => ({ ...current, status: "loading" }));
+    const source = `${root}\n${file}`;
+    setSnapshot((current) => pendingRead(current, source));
     void fetchEditorLocalHistory(root, file, controller.signal)
-      .then((response) => {
-        setSnapshot({ status: "ready", session: response.session, entries: response.entries });
-      })
+      .then(({ session, entries }) => setSnapshot({ status: "ready", session, entries, source }))
       .catch((error: unknown) => {
         if (!(error instanceof DOMException && error.name === "AbortError")) {
-          setSnapshot({ status: "error", session: "active", entries: [] });
+          setSnapshot((current) => failedRead(current, source));
         }
       });
     return () => controller.abort();
-  }, [file, revision, root]);
+  }, [file, revision, root, sessions]);
 
   const replaceEntry = useCallback((entry: EditorLocalHistoryEntry): void => {
     setSnapshot((current) => ({

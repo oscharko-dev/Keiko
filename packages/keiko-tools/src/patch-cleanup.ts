@@ -22,6 +22,8 @@ interface WindowsPatchJournal {
   readonly run: (
     records: readonly WindowsPatchIntent[],
     publish: (afterDurableCommit: (effect: () => void) => void) => void,
+    /** A refused publication whose records could not be revoked. Never replaces its error. */
+    revocationFailed?: (error: unknown) => void,
   ) => void;
   readonly legacy: (scope: string, visit: () => void) => void;
   /** Re-read under the same claim. Only a true result forgets the exact row. */
@@ -53,6 +55,8 @@ export type PatchCleanupReporter = (
   error: unknown,
   reservedName?: string,
   reason?: CleanupNameReason,
+  // Ids of the .keiko-remove names a sweep could not remove, so the Activity Log can name each.
+  retainedCopyIds?: readonly string[],
 ) => void;
 export type CleanupNameReason = "held" | "unproven" | "original";
 
@@ -67,6 +71,7 @@ interface Progress {
   reservedName?: string;
   blockingName?: string;
   reason?: CleanupNameReason;
+  retainedCopyIds?: string[];
 }
 
 function recordFailure(
@@ -189,13 +194,22 @@ function reportCleanup(progress: Progress, report?: PatchCleanupReporter): Count
     return undefined;
   try {
     // Give the observer a copy so it cannot change the receipt or add private fields.
-    if (progress.reservedName === undefined) report?.({ ...counts }, firstError);
+    if (progress.retainedCopyIds !== undefined)
+      report?.({ ...counts }, firstError, undefined, undefined, [...progress.retainedCopyIds]);
+    else if (progress.reservedName === undefined) report?.({ ...counts }, firstError);
     else report?.({ ...counts }, firstError, progress.reservedName, progress.reason);
   } catch (error) {
     // The edit is already durable. A failed observer is a separate loss of evidence.
     recordFailure(progress, "reportFailed", error);
   }
   return counts;
+}
+
+export function storeFailureReporter(report?: PatchCleanupReporter): (error: unknown) => void {
+  return (error): void => {
+    const counts = { pendingCount: 0, recoveredCount: 0, storeFailureCount: 1 };
+    reportCleanup({ counts, firstError: error }, report);
+  };
 }
 
 export function reportPendingTemporary(
@@ -280,6 +294,17 @@ function cleanupReason(cause: unknown): "held" | "unproven" {
   return cause instanceof Error && "code" in cause && cause.code === "EBUSY" ? "held" : "unproven";
 }
 
+// Only a well-formed id may go to the log.
+function noteRetainedCopy(
+  progress: Progress,
+  record: WindowsPatchIntent,
+  nameOf: (record: WindowsPatchIntent) => string | undefined,
+): void {
+  if (record.writePid !== 0 || nameOf(record) === undefined) return;
+  progress.retainedCopyIds ??= [];
+  progress.retainedCopyIds.push(record.token);
+}
+
 export function recoverWindowsRecords(
   store: PatchCleanupStore,
   scope: string | undefined,
@@ -305,7 +330,8 @@ export function recoverWindowsRecords(
           return true;
         } catch (error) {
           recordFailure(progress, "pendingCount", error);
-          if (scope !== undefined) {
+          if (scope === undefined) noteRetainedCopy(progress, record, nameOf);
+          else {
             const name = nameOf(record);
             if (name !== undefined) {
               setPendingName(progress, name, error);

@@ -4,7 +4,7 @@ import { countGatewayPromptTokens } from "@oscharko-dev/keiko-model-gateway/inte
 import {
   ContextOverflowError,
   ProviderError,
-  TimeoutError,
+  CallerDeadlineError,
 } from "@oscharko-dev/keiko-security/errors/gateway";
 import { callChatCompactionModel } from "./chat-compaction-model-call.js";
 import { logChatContextManagement } from "./chat-context-log.js";
@@ -175,7 +175,7 @@ async function compactPromptRound(
     counter.calls += 1;
     const remainingMs = counter.deadline - Date.now();
     if (remainingMs <= 0)
-      throw new TimeoutError("Prompt compaction exceeded its total time budget.");
+      throw new CallerDeadlineError("Prompt compaction exceeded its total time budget.");
     summaries.push(
       await compactPromptChunk(
         input,

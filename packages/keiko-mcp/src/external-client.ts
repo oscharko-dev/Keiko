@@ -416,17 +416,27 @@ async function abortable<T>(wait: Promise<T>, signal: AbortSignal): Promise<T> {
   }
 }
 
+// Each internal timer has a distinct closed reason. AbortSignal.any retains the first
+// one even when the caller cancels during SDK cleanup.
+function deadlineWon(combined: AbortSignal, ...timers: readonly AbortSignal[]): boolean {
+  return (
+    combined.aborted &&
+    timers.some((timer) => timer.aborted && Object.is(combined.reason, timer.reason))
+  );
+}
+
 /** The bounded admission phase of a call: its wait for the declaration checks ahead of it. */
 async function awaitDeclarationTurn(previous: Promise<void>, signal: AbortSignal): Promise<void> {
   const queue = new AbortController();
   const timer = setTimeout(() => {
     queue.abort(new ManagedMcpError("deadline-exceeded"));
   }, DECLARATION_QUEUE_MAX_MS);
+  const waiting = AbortSignal.any([signal, queue.signal]);
   try {
-    await abortable(previous, AbortSignal.any([signal, queue.signal]));
+    await abortable(previous, waiting);
   } catch (error) {
     // The queue's own deadline: the server was never asked, so it is no evidence that it hangs.
-    if (queue.signal.aborted && !signal.aborted) throw localDeadlineError();
+    if (deadlineWon(waiting, queue.signal)) throw localDeadlineError();
     throw error;
   } finally {
     clearTimeout(timer);
@@ -770,7 +780,7 @@ class ExternalClient implements ExternalMcpConnection {
       );
       return capturedResult(result);
     } catch (error) {
-      const expired = (idle.signal.aborted || hard.signal.aborted) && !signal.aborted;
+      const expired = deadlineWon(called, idle.signal, hard.signal);
       throw expired ? new ManagedMcpError("deadline-exceeded") : error;
     } finally {
       hard.clear();
@@ -810,15 +820,16 @@ class ExternalClient implements ExternalMcpConnection {
     const timer = setTimeout(() => {
       deadline.abort(new ManagedMcpError("deadline-exceeded"));
     }, deadlineMs);
+    const listing = AbortSignal.any([signal, deadline.signal]);
     try {
       return await this.#client.listTools(undefined, {
         ...(cacheMode === undefined ? {} : { cacheMode }),
-        signal: AbortSignal.any([signal, deadline.signal]),
+        signal: listing,
         timeout: deadlineMs,
         maxTotalTimeout: deadlineMs,
       });
     } catch (error) {
-      throw deadline.signal.aborted && !signal.aborted
+      throw deadlineWon(listing, deadline.signal)
         ? new ManagedMcpError("deadline-exceeded")
         : error;
     } finally {

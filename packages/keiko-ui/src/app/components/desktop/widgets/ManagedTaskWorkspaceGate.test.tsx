@@ -101,7 +101,9 @@ describe("ManagedTaskWorkspaceGate", () => {
       );
       gate({ ...managed(), activeInstance }, ACTIVE_ROOT);
 
-      expect(screen.getByRole("note", { name: "Browser session not paired" })).toBeInTheDocument();
+      expect(
+        screen.getByRole("note", { name: "This browser is not connected" }),
+      ).toBeInTheDocument();
       expect(screen.queryByTestId("window-content")).toBeNull();
     },
   );
@@ -113,7 +115,9 @@ describe("ManagedTaskWorkspaceGate", () => {
       const activeInstance = instance({ executionLocation: "local", [field]: "/other-instance" });
       gate({ ...managed(), activeInstance }, ACTIVE_ROOT);
 
-      expect(screen.getByRole("note", { name: "Browser session not paired" })).toBeInTheDocument();
+      expect(
+        screen.getByRole("note", { name: "This browser is not connected" }),
+      ).toBeInTheDocument();
       expect(screen.queryByTestId("window-content")).toBeNull();
     },
   );
@@ -122,7 +126,7 @@ describe("ManagedTaskWorkspaceGate", () => {
     access.current = "unpaired";
     gate(managed(), ACTIVE_ROOT);
 
-    expect(screen.getByRole("note", { name: "Browser session not paired" })).toBeInTheDocument();
+    expect(screen.getByRole("note", { name: "This browser is not connected" })).toBeInTheDocument();
     expect(screen.queryByTestId("window-content")).toBeNull();
   });
 

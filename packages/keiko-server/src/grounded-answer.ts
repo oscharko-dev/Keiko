@@ -9,7 +9,7 @@ import {
   CancelledError,
   ContextOverflowError,
   CallerAttemptAdmissionError,
-  TimeoutError,
+  CallerDeadlineError,
   GatewayError,
   ProviderError,
   type GatewayCallRequest,
@@ -297,7 +297,7 @@ function failedSynthesisOutputState(failure: unknown): "observed" | "none" | "un
 function assertSynthesisAttemptActive(options: GroundedSynthesisAttemptOptions): void {
   if (options.signal?.aborted === true) throw new CancelledError("Synthesis request cancelled");
   if (options.deadlineAtMs !== undefined && (options.nowMs ?? Date.now)() >= options.deadlineAtMs)
-    throw new TimeoutError("Synthesis deadline elapsed before provider dispatch");
+    throw new CallerDeadlineError("Synthesis deadline elapsed before provider dispatch");
 }
 
 function ownedCallSlotRelease(budget: GroundedSynthesisCallBudget): () => void {

@@ -170,7 +170,8 @@ export default defineConfig({
   // Issue #2474 — the Code-task journeys (#2385/#2386) boot dedicated TEST-ONLY server entries
   // through their owned configs (playwright.code-task-*.config.ts); collected here they would run
   // against this dev-runner server and fail. Run them via the test:e2e:code-task:* scripts.
-  testIgnore: "code-task-*.spec.ts",
+  // #4977: the first-run journey needs its own unconfigured server.
+  testIgnore: ["code-task-*.spec.ts", "gateway-setup-*.spec.ts"],
   fullyParallel: false,
   workers: 1,
   timeout: 60_000,

@@ -107,7 +107,7 @@ test("a second message in the same window starts while the first run's Undo is o
   const controls = workbench(page);
   const instructions = page.getByLabel("Task instructions");
   const start = page.getByRole("button", { name: "Start coding run" });
-  const undo = page.getByRole("button", { name: "Undo last turn" });
+  const undo = page.getByRole("button", { name: "Undo last request" });
 
   await instructions.fill("Explain the tracer constant");
   // The settled run makes the window verify its task again; only that answer can grey the start.

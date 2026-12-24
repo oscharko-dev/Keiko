@@ -113,28 +113,85 @@ function requireReserved(db: DatabaseSync, records: readonly Intent[]): void {
   }
 }
 
+// A refused publication can leave a new file in place beside its original, and the person is told
+// that the original is kept. Its record must never prove a publication later.
+function revokeProof(db: DatabaseSync, records: readonly Intent[]): void {
+  const update = db.prepare(
+    "UPDATE coding_patch_cleanup_intents SET pair_digest=?,checksum=? WHERE cleanup_id=?",
+  );
+  for (const record of records) {
+    if (record.writePid !== 0) continue;
+    const revoked = { ...record, pairDigest: sha256Hex("refused publication") };
+    update.run(revoked.pairDigest, checksum(revoked), record.token);
+  }
+}
+
+function claimRecords(
+  db: DatabaseSync,
+  scope: Parameters<Journal["claim"]>[0],
+  visit: Parameters<Journal["claim"]>[1],
+  workspaceRoot: Parameters<Journal["claim"]>[2],
+): void {
+  const rows = db
+    .prepare(
+      `SELECT cleanup_id FROM coding_patch_cleanup_intents
+       WHERE (? IS NULL OR scope=?) AND (? IS NULL OR workspace_root=?) ORDER BY write_pid, rowid`,
+    )
+    .all(scope ?? null, scope ?? null, workspaceRoot ?? null, workspaceRoot ?? null);
+  if (!rows.length) return;
+  requireDurability(db);
+  for (const row of rows)
+    withImmediateTransaction(db, () => {
+      const token = field(row, "cleanup_id");
+      const found = readIntent(db, token);
+      if (!found || (scope !== undefined && found.item.scope !== scope)) return;
+      if (workspaceRoot !== undefined && found.item.root !== workspaceRoot) return;
+      if (visit(found.item, found.valid, readReceipt(db, token))) forget(db, token);
+    });
+}
+
 function windowsJournal(db: DatabaseSync): Journal {
   return {
-    run(records, publish): void {
+    run(records, publish, revocationFailed): void {
       // A competing startup can claim a just-flushed reservation. Recheck all of
       // them before any link and serialize until publication or rollback has settled.
       reserve(db, records);
-      const outcome = withImmediateTransaction(db, () => {
-        requireReserved(db, records);
-        try {
-          publish((effect): void => {
-            afterCommit(db, () => {
-              // Publication is durable. Reacquire the same cleanup claim before unlinking.
-              withImmediateTransaction(db, effect);
+      // Kept apart from the commit, so that a store which cannot commit or revoke never replaces
+      // the publication's own error.
+      let refused: { readonly error: unknown } | undefined;
+      let unrevoked: { readonly error: unknown } | undefined;
+      try {
+        withImmediateTransaction(db, () => {
+          requireReserved(db, records);
+          try {
+            publish((effect): void => {
+              afterCommit(db, () => {
+                // Publication is durable. Reacquire the same cleanup claim before unlinking.
+                withImmediateTransaction(db, effect);
+              });
             });
-          });
+          } catch (error) {
+            // Kept outside the transaction: a commit that fails must not replace it.
+            refused = { error };
+            // In a savepoint of its own: what the refused publication recorded still commits.
+            try {
+              withImmediateTransaction(db, () => {
+                revokeProof(db, records);
+              });
+            } catch (error_) {
+              unrevoked = { error: error_ };
+            }
+            return { ok: false, error } as const;
+          }
           return { ok: true } as const;
-        } catch (error) {
-          return { ok: false, error } as const;
-        }
-      });
+        });
+      } catch (error) {
+        if (refused === undefined) throw error;
+        unrevoked ??= { error };
+      }
+      if (unrevoked !== undefined) revocationFailed?.(unrevoked.error);
       // Preserve the receipt of a refused edit, including the result of its rollback.
-      if (!outcome.ok) throw outcome.error;
+      if (refused !== undefined) throw refused.error;
     },
     legacy(scope, visit): void {
       const row = db.prepare("SELECT 1 FROM coding_patch_cleanup WHERE scope=?").get(scope);
@@ -143,22 +200,7 @@ function windowsJournal(db: DatabaseSync): Journal {
       withImmediateTransaction(db, visit);
     },
     claim(scope, visit, workspaceRoot): void {
-      const rows = db
-        .prepare(
-          `SELECT cleanup_id FROM coding_patch_cleanup_intents
-       WHERE (? IS NULL OR scope=?) AND (? IS NULL OR workspace_root=?) ORDER BY write_pid, rowid`,
-        )
-        .all(scope ?? null, scope ?? null, workspaceRoot ?? null, workspaceRoot ?? null);
-      if (!rows.length) return;
-      requireDurability(db);
-      for (const row of rows)
-        withImmediateTransaction(db, () => {
-          const token = field(row, "cleanup_id");
-          const found = readIntent(db, token);
-          if (!found || (scope !== undefined && found.item.scope !== scope)) return;
-          if (workspaceRoot !== undefined && found.item.root !== workspaceRoot) return;
-          if (visit(found.item, found.valid, readReceipt(db, token))) forget(db, token);
-        });
+      claimRecords(db, scope, visit, workspaceRoot);
     },
   };
 }

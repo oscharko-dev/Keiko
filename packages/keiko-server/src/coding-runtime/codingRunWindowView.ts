@@ -20,6 +20,7 @@ import type {
 } from "./codingRuntimeOrchestratorTypes.js";
 import {
   codingRunExecutes,
+  codingRunWorks,
   type CodingRuntimeSnapshot,
   type CodingRuntimeSnapshotStore,
 } from "./codingRuntimeSnapshotStore.js";
@@ -211,6 +212,7 @@ function scopedWorkbenchControl(
     },
     hasLiveRun: () => window.starting() || activeRow(input) !== undefined,
     hasExecutingRun: () => codingRunExecutes(activeRow(input)),
+    hasWorkingRun: () => window.starting() || codingRunWorks(activeRow(input)),
     ...windowSelection(window),
   };
   return withLocalControl(input.fallback, view);

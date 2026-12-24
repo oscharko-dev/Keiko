@@ -731,7 +731,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.composer.blocked.pairing":
     "Keiko is still checking whether this browser session is paired.",
   "codingWorkbench.composer.blocked.unpaired":
-    "This browser session is not paired, so Keiko cannot start a coding run here. Open Keiko through the launcher and try again.",
+    "This browser is not connected, so Keiko cannot start a coding run here. Choose Connect browser, then try again.",
   "codingWorkbench.composer.blocked.modelSource": "Keiko is still checking the model source.",
   "codingWorkbench.composer.blocked.workspace": "Keiko is still checking the task workspace.",
   "codingWorkbench.composer.blocked.runtime": "Keiko is still checking the coding runtime.",
@@ -763,8 +763,9 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.questions.submitting": "Submitting your response…",
   "codingWorkbench.questions.terminal": "The coding run has ended.",
   "codingWorkbench.questions.unpaired":
-    "This window is not paired for question content. Restart Keiko from its launcher to pair a new app session.",
-  "codingWorkbench.pairing.unpaired": "Workbench is not paired. Open Keiko from the launcher.",
+    "This browser is not connected, so the question cannot be shown. Choose Connect browser to continue.",
+  "codingWorkbench.pairing.unpaired":
+    "This browser is not connected. Choose Connect browser to continue.",
   "codingWorkbench.questions.answerFailed":
     "Your answer was not accepted ({code}). The question is still open — send it again.",
   "codingWorkbench.questions.answerRejected":
@@ -846,7 +847,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.repository.removeMultiRoot":
     "This repository is one folder of a workspace with several folders, so it cannot be removed here. Remove it from that workspace in Files first.",
   "codingWorkbench.repository.removeNotPaired":
-    "Deleting Coding History needs this window to be paired with Keiko, so nothing was removed. Open Keiko through the launcher and remove the repository there.",
+    "Deleting Coding History needs a connected browser, so nothing was removed. Close this dialog, choose Connect browser, then remove the repository again.",
   "codingWorkbench.repository.removeRunActive":
     "A Coding run of this repository is still active. Open that run in the Coding Workbench and choose “Stop run”, then remove the repository. If no run is shown, restart Keiko.",
   "codingWorkbench.repository.removeOptionHint": "{path} · choose to remove it from Keiko",
@@ -1064,9 +1065,9 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
     "The run's task-workspace binding is no longer available. No diff is shown.",
   "codingWorkbench.changes.unavailable": "Changes are unavailable",
   "codingWorkbench.changes.unavailableLine":
-    "The app session may need to be paired again; no stale diff is shown.",
+    "This browser may not be connected; no stale diff is shown.",
   "codingWorkbench.changes.unpaired":
-    "Browser window not paired — open Keiko through the launcher to read this run's task workspace. No diff is shown.",
+    "This browser is not connected, so no diff is shown. Choose Connect browser to read this run's task workspace.",
   "codingWorkbench.changes.error": "Changes could not be refreshed",
   "codingWorkbench.changes.asOf": "As of {head}",
   "codingWorkbench.changes.empty": "This run has no workspace changes at this revision.",
@@ -1353,7 +1354,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.approval.research.requestLine": "Requested path and query",
   "codingWorkbench.approval.research.loading": "Loading the destination…",
   "codingWorkbench.approval.research.unavailable":
-    "Destination unavailable. Re-pair this window to see it before deciding.",
+    "Destination unavailable. If this browser is not connected, choose Connect browser to see it before deciding.",
   "codingWorkbench.approval.research.retry": "Retry loading the destination",
   "codingWorkbench.draftDelivery.title": "Repository delivery",
   "codingWorkbench.draftDelivery.phase.push-proposed": "Push awaits approval",
@@ -1578,7 +1579,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
     "Line counts are unavailable because a file is too large to count.",
   "codingWorkbench.approval.changes.loading": "Loading the changed files…",
   "codingWorkbench.approval.changes.unavailable":
-    "Changed files unavailable. Re-pair this window to see them before deciding.",
+    "Changed files unavailable. If this browser is not connected, choose Connect browser to see them before deciding.",
   "codingWorkbench.approval.changes.retry": "Retry loading the changed files",
   "codingWorkbench.approval.help": "Raw commands, prompts, diffs, and file contents remain hidden.",
   "codingWorkbench.approval.verification.title": "What Approve runs",
@@ -1624,7 +1625,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
     "Approval is unavailable because this request names no command, path, or address. Deny it so the agent can continue.",
   "codingWorkbench.approval.native.loading": "Loading the requested action…",
   "codingWorkbench.approval.native.unavailable":
-    "The requested action is unavailable. Re-pair this window to see it before deciding.",
+    "The requested action is unavailable. If this browser is not connected, choose Connect browser to see it before deciding.",
   "codingWorkbench.approval.native.retry": "Retry loading the requested action",
   "codingWorkbench.approval.native.permission.shell": "Shell command",
   "codingWorkbench.approval.native.permission.edit": "File change",
@@ -1741,6 +1742,9 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.protection.windows.body":
     "It has your account’s file and network access, and the mode you chose still applies. If keiko-runtime-supervisor.exe is blocked, your IT team can allow it.",
   "codingWorkbench.protection.windows.detail": String.raw`Keiko’s sandbox helper, keiko-runtime-supervisor.exe, isn’t available on this computer, so the run has the file and network access of your account. Your mode, approvals and the audit trail still apply. You don’t need to do anything. If your organization blocks the helper, your IT team can allow it by the hash of the file, which can change with an update. The file is in the runtime\native folder of the Keiko installation. Keiko starts a checked copy of it from a temporary folder, so a rule for the path isn’t enough.`,
+  "codingWorkbench.protection.unanswered.body":
+    "The check before starting the sandbox helper got no answer within a minute. The run has your account’s file and network access, and the mode you chose still applies.",
+  "codingWorkbench.protection.unanswered.detail": String.raw`Keiko’s check before starting its sandbox helper got no answer within a minute, so the run has the file and network access of your account. Your mode, approvals and the audit trail still apply. You don’t need to do anything: once the helper answers the check correctly, the next run uses the sandbox again. If this stays, ask your IT team whether application control holds back keiko-runtime-supervisor.exe in the runtime\native folder of the Keiko installation, or Windows PowerShell.`,
   "codingWorkbench.protection.macos.title": "The macOS sandbox confines this run",
   "codingWorkbench.protection.macos.body":
     "Keiko can’t independently confirm when the run’s processes end. You don’t need to do anything.",
@@ -1808,10 +1812,21 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.event.native-subagents-changed": "Subagent activity updated",
   "codingWorkbench.event.native-mcp-starting-changed": "MCP server start updated",
   "codingWorkbench.event.native-agent-models-refused": "Agent model settings not used",
+  "codingWorkbench.event.native-project-agents-refused": "Project agents not offered",
+  "codingWorkbench.projectAgents.restriction":
+    "Not offered in this run: {names}. The project's agent sets its own permission or tool rules, which Keiko cannot apply. To use it, remove those settings from the agent; the run's mode then decides what it may do.",
+  "codingWorkbench.projectAgents.reserved-name":
+    "Not used in this run: {names}. The name is reserved. To use your agent, give it another name in the project.",
+  "codingWorkbench.projectAgents.invalid-name":
+    "Not offered in this run: {names}. An agent's name starts with a letter and can use lowercase letters, digits and single hyphens, up to 48 characters. Rename it in the project.",
+  "codingWorkbench.projectAgents.limit":
+    "Not offered in this run: {names}. A run takes only a limited number and size of project agents. Remove ones you do not need.",
+  "codingWorkbench.projectAgents.unreadable":
+    "Not offered in this run: {names}. Keiko could not read the agent's definition. Check its settings in the project, then start a new task.",
   "codingWorkbench.event.agentModelsRefused":
-    "{count} agent model settings in the configuration were not used: either an agent name is invalid, or a setting names a model that Keiko's gateway does not serve. Those agents keep the model another setting or the run gives them.",
+    "{count} agent model settings in the configuration were not used: either an agent name is invalid, or a setting names a model that Keiko's gateway does not serve. Those agents keep the model another setting or the run gives them. A setting for an agent this run does not have is not used either.",
   "codingWorkbench.event.agentModelsRefused.one":
-    "1 agent model setting in the configuration was not used: either the agent name is invalid, or the setting names a model that Keiko's gateway does not serve. That agent keeps the model another setting or the run gives it.",
+    "1 agent model setting in the configuration was not used: either the agent name is invalid, or the setting names a model that Keiko's gateway does not serve. That agent keeps the model another setting or the run gives it. A setting for an agent this run does not have is not used either.",
   "codingWorkbench.event.model-gateway-retrying": "Model gateway unavailable, retrying",
   "codingWorkbench.event.model-gateway-recovered": "Model gateway answered again",
   "codingWorkbench.event.model-gateway-retry-stopped": "Model gateway retry stopped",

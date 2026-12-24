@@ -15,6 +15,7 @@ import {
 import {
   createBrowserApprovalKey,
   signBrowserApprovalChallenge,
+  windowApprovalId,
   type BrowserApprovalKey,
 } from "./browser-approval-crypto";
 import {
@@ -227,13 +228,36 @@ async function proveAttempt(
   return { state: "proved", challenge, approval: result.approval };
 }
 
+// A session-only approval still renews the open window after a break.
+async function keepWindowKey(
+  state: ClientState,
+  key: BrowserApprovalKey,
+  correlationId: string,
+): Promise<void> {
+  try {
+    const approvalId = await windowApprovalId(key.publicKey);
+    const record = { privateKey: key.privateKey, approvalId, origin: state.origin };
+    await state.keyStore.saveWindow(record, correlationId);
+  } catch (error) {
+    // The approval itself stands; without the key the person connects again after a break.
+    reportClientDiagnostic("Window renewal key could not be kept.", {
+      correlationId,
+      errorKind: bffRequestErrorKind(error),
+      errorEvidence: clientErrorEvidence(error),
+    });
+  }
+}
+
 async function rememberAttempt(
   state: ClientState,
   attempt: BrowserApprovalAttempt,
   proof: Extract<CompletedProof, { state: "proved" }>,
 ): Promise<"session" | "stored" | "unconfirmed"> {
   const approval = proof.approval;
-  if (approval === undefined) return "session";
+  if (approval === undefined) {
+    await keepWindowKey(state, attempt.key, attempt.correlationId);
+    return "session";
+  }
   if (approval.publicKeyFingerprint !== attempt.request.publicKeyFingerprint)
     refuseResponseBinding(attempt.correlationId);
   if (!approval.remembered) return "session";
@@ -276,6 +300,47 @@ async function completeApproval(
   return { state: "active", persistence };
 }
 
+interface RenewalKey {
+  readonly privateKey: CryptoKey;
+  readonly approvalId: string;
+  readonly installationId?: string;
+}
+
+async function renewWithKey(
+  state: ClientState,
+  key: RenewalKey,
+  correlationId: string,
+  signal?: AbortSignal,
+): Promise<boolean> {
+  const challenged = await state.api.challenge(
+    { purpose: "renew", subjectId: key.approvalId },
+    signal,
+    correlationId,
+  );
+  if (challenged.state !== "challenge") return false;
+  signal?.throwIfAborted();
+  const binding = {
+    purpose: "renew" as const,
+    subjectId: key.approvalId,
+    origin: state.origin,
+    installationId: key.installationId,
+  };
+  const proof = await signBrowserApprovalChallenge(
+    key.privateKey,
+    challenged.challenge,
+    binding,
+    correlationId,
+  );
+  signal?.throwIfAborted();
+  const result = await state.api.prove(proof, signal, correlationId);
+  if (result.state !== "active" || !(await confirmedSession(state, signal, correlationId)))
+    return false;
+  assertRenewedApproval(result.approval, key.approvalId, correlationId);
+  state.sessionChanged();
+  return true;
+}
+
+// The remembered approval first, then the key of this window's own authorization.
 async function restoreUnderLock(
   state: ClientState,
   correlationId: string,
@@ -284,32 +349,13 @@ async function restoreUnderLock(
   if (await confirmedSession(state, signal, correlationId)) return true;
   const record = await waitForSharedSessionWork(state.keyStore.load(correlationId), signal);
   signal?.throwIfAborted();
-  if (record === undefined) return false;
-  const challenged = await state.api.challenge(
-    { purpose: "renew", subjectId: record.approval.approvalId },
-    signal,
-    correlationId,
-  );
-  if (challenged.state !== "challenge") return false;
+  if (record !== undefined) {
+    const remembered = { ...record, approvalId: record.approval.approvalId };
+    if (await renewWithKey(state, remembered, correlationId, signal)) return true;
+  }
+  const window = await waitForSharedSessionWork(state.keyStore.loadWindow(correlationId), signal);
   signal?.throwIfAborted();
-  const proof = await signBrowserApprovalChallenge(
-    record.privateKey,
-    challenged.challenge,
-    {
-      purpose: "renew",
-      subjectId: record.approval.approvalId,
-      origin: state.origin,
-      installationId: record.installationId,
-    },
-    correlationId,
-  );
-  signal?.throwIfAborted();
-  const result = await state.api.prove(proof, signal, correlationId);
-  if (result.state !== "active" || !(await confirmedSession(state, signal, correlationId)))
-    return false;
-  assertRenewedApproval(result.approval, record.approval.approvalId, correlationId);
-  state.sessionChanged();
-  return true;
+  return window !== undefined && renewWithKey(state, window, correlationId, signal);
 }
 
 async function restoreApproval(state: ClientState, signal?: AbortSignal): Promise<boolean> {
