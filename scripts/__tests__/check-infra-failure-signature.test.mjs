@@ -1402,3 +1402,18 @@ describe("observer workflow wiring", () => {
     expect(RERUN_ELIGIBLE_WORKFLOW_PATHS.has(OBSERVER_WORKFLOW_PATH)).toBe(false);
   });
 });
+
+describe("the observer's concurrency group", () => {
+  // Only the sweep and push observers share "portable": a pull-request build is never re-run, so its
+  // observer in that group could only displace a waiting one.
+  it("keeps a pull-request build's observer out of the shared portable group", () => {
+    const { concurrency } = parse(
+      readFileSync(resolve(repoRoot, ".github/workflows/infra-failure-retry.yml"), "utf8"),
+    );
+    expect(concurrency).toEqual({
+      group:
+        "infra-failure-retry-${{ github.event_name == 'workflow_dispatch' && inputs.run_id || (github.event_name == 'schedule' || github.event.workflow_run.path == '.github/workflows/portable-assets.yml' && github.event.workflow_run.event != 'pull_request') && 'portable' || github.event.workflow_run.id }}",
+      "cancel-in-progress": false,
+    });
+  });
+});

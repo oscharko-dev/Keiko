@@ -44,6 +44,18 @@ describe("resolve-nightly-need", () => {
     ],
     ["only this run itself", [run({ id: 99 })]],
     [
+      "an older run still open beside a newer green one",
+      [
+        run({
+          id: 2,
+          status: "in_progress",
+          conclusion: null,
+          run_started_at: "2026-12-23T08:00:00Z",
+        }),
+        run(),
+      ],
+    ],
+    [
       "a run still in flight beside a green one",
       [
         run(),

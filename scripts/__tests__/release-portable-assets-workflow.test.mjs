@@ -23,7 +23,7 @@ import {
   portableReleaseAuthorityFailures,
 } from "../check-release-required-workflow-names.mjs";
 import { loadPortableRuntimeApprovals } from "../portable-runtime-approvals.mjs";
-import { stageArgumentsForTarget } from "../run-portable-assets-stage.mjs";
+import { stageArgumentsForTarget, stageRequest } from "../run-portable-assets-stage.mjs";
 import { RUNTIME_ACTIVATION_RELATIVE_PATH } from "../runtime-activation-manifest.mjs";
 import {
   redactedWindowsSigningError,
@@ -268,7 +268,9 @@ describe("portable release-trust workflow", () => {
     expect(assemble.if).toContain("needs.secure-read-harness.result == 'success'");
     const harness = workflowJob("secure-read-harness");
     // The harness never runs on a pull request: the pull request's CI attacks the helper itself.
-    expect(harness.if).not.toContain("pull_request");
+    expect(harness.if).toBe(
+      "${{ !cancelled() && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && ((startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-')) || (github.ref == 'refs/heads/dev' && needs.rehearsal-readiness.outputs.ready == 'true')))) }}",
+    );
     // Every staged target is attacked exactly once: the macOS targets inside their stage, Windows
     // beside it.
     const inStage = namedStep(
@@ -324,6 +326,13 @@ describe("portable release-trust workflow", () => {
     expect(evaluation.run).toContain("--evaluation");
     expect(ordinary.if).toContain("!inputs.evaluation_build");
     expect(ordinary.run).not.toContain("--evaluation");
+  });
+
+  it("refuses to stage a commit that is not named in full", () => {
+    for (const named of ["abc1234", "HEAD", "A".repeat(40), `${"a".repeat(40)}0`]) {
+      const argv = ["--target", "macos-arm64", "--commit-sha", named];
+      expect(() => stageRequest(argv, {}), named).toThrow("--commit-sha must be a 40-hex");
+    }
   });
 
   it("keeps the Linux-only isolation action out of the Windows and macOS matrix", () => {
