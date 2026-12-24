@@ -989,10 +989,13 @@ function writerCheck(
     );
 }
 
+// An access list that cannot be read answers nothing, so it refuses like a foreign writer. A stop or
+// an expired deadline during the read stays what it is.
 async function assertTrustedWriters(
   root: string,
   earlier: TreeLook | undefined,
   confirm: PortableTreeKht1Operation["confirmWriters"],
+  operation: PortableTreeKht1Operation,
 ): Promise<void> {
   if (earlier === undefined || confirm === undefined) return;
   const entry =
@@ -1007,7 +1010,9 @@ async function assertTrustedWriters(
     ...earlier.snapshot.directories.map(entry(true)),
     ...earlier.snapshot.files.map(entry(false)),
   ];
-  if (!(await confirm(entries))) failChanged({ differs: ["foreign-writer"] });
+  const trusted = await confirm(entries).catch(() => false);
+  assertAsyncOperation(operation);
+  if (!trusted) failChanged({ differs: ["foreign-writer"] });
 }
 
 function logAttestationRepeat(
@@ -1082,7 +1087,7 @@ export async function attestPortableSidecarTree(
           ),
           operation,
         );
-        await assertTrustedWriters(root, earlier, confirm);
+        await assertTrustedWriters(root, earlier, confirm, operation);
         return attestation;
       } catch (error) {
         earlier = repeatableLook(error);

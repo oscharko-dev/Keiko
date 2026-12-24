@@ -363,6 +363,38 @@ describe("portable KHT1 tree attestation", () => {
       expect(events.at(-1)).toMatchObject({ extra: { differs: ["foreign-writer"] } });
     });
 
+    it("is refused when the access lists cannot be read, and a stop stays a stop", async () => {
+      const stop = new AbortController();
+      for (const [confirm, expected] of [
+        [(): Promise<boolean> => Promise.reject(new Error("no answer")), /changed during/u],
+        [
+          (): Promise<boolean> => {
+            stop.abort();
+            return Promise.reject(new Error("stopped"));
+          },
+          /cancelled/u,
+        ],
+      ] as const) {
+        const { root, first } = changeTimeTree();
+        let moved = false;
+        await expect(
+          attestPortableSidecarTree(
+            root,
+            "a.txt",
+            operation({
+              signal: stop.signal,
+              confirmWriters: confirm,
+              yieldControl: () => {
+                if (!moved) utimesSync(first, epoch, epoch);
+                moved = true;
+                return Promise.resolve();
+              },
+            }),
+          ),
+        ).rejects.toThrow(expected);
+      }
+    });
+
     it("judges every entry by the access list Windows reports for it", async () => {
       const user = "S-1-5-21-1-2-3-1001";
       const judge = (grant: string): Promise<boolean> => {
