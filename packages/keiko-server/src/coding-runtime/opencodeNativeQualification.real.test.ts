@@ -981,9 +981,41 @@ const REACH_SERVER_COMMAND = "curl -s --max-time 5 http://127.0.0.1:$(cat dev-se
 const idleCommand = (seconds: number, marker: string): string =>
   `ruby -e 'sleep ${String(seconds)}' ${marker}`;
 
+interface ProcessRow {
+  readonly pid: number;
+  readonly ppid: number;
+  readonly text: string;
+}
+
+function processTable(): readonly ProcessRow[] {
+  const format = "pid=,ppid=,stat=,etime=,time=,comm=";
+  const listing = spawnSync("/bin/ps", ["-axo", format], { encoding: "utf8" });
+  if (listing.status !== 0) throw new Error("fixture-ps-failed");
+  return listing.stdout.split("\n").flatMap((line) => {
+    const columns = /^\s*(\d+)\s+(\d+)\s+(\S+)\s+(\S+)\s+(\S+)\s+(.*)$/u.exec(line);
+    if (columns === null) return [];
+    const [, pid = "", ppid = "", stat = "", age = "", cpu = "", program = ""] = columns;
+    const text = `${basename(program)} stat ${stat} alive ${age} cpu ${cpu}`;
+    return [{ pid: Number(pid), ppid: Number(ppid), text }];
+  });
+}
+
+/** State of each process carrying the marker, of its parent and of its children. */
+function describeCarriers(marker: string): string {
+  const rows = processTable();
+  return processesCarrying(marker)
+    .map(({ pid, ppid }) => {
+      const own = rows.find((row) => row.pid === pid)?.text ?? "gone";
+      const parent = rows.find((row) => row.pid === ppid)?.text ?? "gone";
+      const children = rows.filter((row) => row.ppid === pid).map((row) => row.text);
+      return `[${own}; parent ${parent}; children ${children.join(", ")}]`;
+    })
+    .join(" ");
+}
+
 /**
  * Whether the runtime reported a command it had moved to the background. Until it has, the answer
- * names what the session holds and whether the command still runs, so that a failed wait says why.
+ * names what the session holds and the state of the command, so that a failed wait says why.
  */
 async function shellReport(run: Run, marker: string): Promise<string> {
   const messages = await run.client.messages(run.sessionId);
@@ -993,7 +1025,8 @@ async function shellReport(run: Run, marker: string): Promise<string> {
       : message.type,
   );
   if (seen.includes("synthetic:shell")) return "reported";
-  return `no shell report; command processes ${String(liveCount(marker))}; messages ${seen.join(",")}`;
+  const processes = `${String(liveCount(marker))} ${describeCarriers(marker)}`.trim();
+  return `no shell report; command processes ${processes}; messages ${seen.join(",")}`;
 }
 
 async function settledIdle(run: Run): Promise<void> {
