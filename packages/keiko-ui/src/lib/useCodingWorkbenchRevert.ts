@@ -40,6 +40,8 @@ export interface UseCodingWorkbenchRevertResult {
   /** What Git holds after the newest turn; `null` without Git or a turn Keiko saw begin. */
   readonly git: CodingWorkbenchRuntimeGitOutcome | null;
   readonly scope?: string;
+  /** Counts the re-reads the person caused, so that other Git views of the card read along. */
+  readonly returns: number;
   /** The counts are being read again, so they may be a moment old: nothing may act on them. */
   readonly refreshing: boolean;
 }
@@ -77,17 +79,25 @@ export function useCodingWorkbenchRevert(
       setScoped(null);
       return;
     }
-    return startRevertSync(runId, (value, git) => setScoped({ runId, scope, value, git }));
+    return startRevertSync(runId, (answer) =>
+      // A failed re-read of the same state keeps what that state already answered.
+      setScoped((last) =>
+        answer === null && last?.scope === scope
+          ? last
+          : { runId, scope, value: answer?.value ?? null, git: answer?.git ?? null },
+      ),
+    );
   }, [runId, reads, scope, returns]);
 
   if (!reads || scoped === null || scoped.runId !== runId)
-    return { revert: null, git: null, refreshing: false };
+    return { revert: null, git: null, returns, refreshing: false };
   const refreshing = scoped.scope !== scope;
   // Git's answer is only shown for the state it was read in: an older one would be a stale claim.
   return {
     revert: live ? scoped.value : null,
     git: settled && !refreshing ? scoped.git : null,
     scope,
+    returns,
     refreshing: live && refreshing,
   };
 }
@@ -115,10 +125,7 @@ function useGitReturns(listening: boolean): number {
 
 function startRevertSync(
   runId: string,
-  publish: (
-    value: CodingWorkbenchRuntimeRevertState | null,
-    git: CodingWorkbenchRuntimeGitOutcome | null,
-  ) => void,
+  publish: (answer: Pick<ScopedRevert, "value" | "git"> | null) => void,
 ): () => void {
   const controller = new AbortController();
 
@@ -129,7 +136,7 @@ function startRevertSync(
       const payload = await getCodingWorkbenchRuntimeRevertState(runId, controller.signal);
       if (controller.signal.aborted) return;
       const active = payload.session === "active" ? payload : undefined;
-      publish(active?.revert ?? null, active?.git ?? null);
+      publish({ value: active?.revert ?? null, git: active?.git ?? null });
     } catch (error) {
       if (controller.signal.aborted) return;
       reportClientDiagnostic(
@@ -138,7 +145,7 @@ function startRevertSync(
           correlationId: correlationIdOf(error),
         },
       );
-      publish(null, null);
+      publish(null);
     }
   }
 

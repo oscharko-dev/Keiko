@@ -96,6 +96,8 @@ interface TurnBaseline {
     | undefined;
   /** The answer last written to the Activity Log, so repeated reads add no lines. */
   logged?: string | undefined;
+  /** Decided by the first answer after the turn: later edits are not the turn's. */
+  changed?: boolean | undefined;
 }
 
 type Unreadable = "no-baseline" | "status" | "commit" | "failed";
@@ -241,8 +243,9 @@ async function turnCommit(
 async function observe(
   ports: TurnGitOutcomePorts,
   runId: string,
-  { root, before }: TurnBaseline,
+  baseline: TurnBaseline,
 ): Promise<Observation> {
+  const { root, before } = baseline;
   if (before === undefined) return unreadable("no-baseline");
   const dirty = await dirtyPaths(ports.git, root);
   if (dirty === undefined) return unreadable("status");
@@ -250,7 +253,8 @@ async function observe(
   const fresh = sha === undefined || sha === before.commitSha ? undefined : sha;
   const commit = fresh === undefined ? undefined : await turnCommit(ports.git, root, fresh);
   if (commit === "unanswered") return unreadable("commit");
-  const changed = commit !== undefined || (await filesChanged(before.top, before.dirty, dirty));
+  baseline.changed ??= await filesChanged(before.top, before.dirty, dirty);
+  const changed = commit !== undefined || baseline.changed;
   return {
     outcome: {
       state: "read",

@@ -283,11 +283,23 @@ describe("TurnGitOutcomeLedger", () => {
     });
   });
 
+  it("does not take a later edit of the person for a change of the turn", async () => {
+    const turns = ledger();
+    await begin(turns);
+    await expect(turns.outcome("run-1")).resolves.toMatchObject({ changed: false });
+
+    write("a.txt", "the person's own\n");
+
+    await expect(turns.outcome("run-1")).resolves.toMatchObject({
+      changed: false,
+      uncommittedCount: 1,
+    });
+  });
+
   it("counts an edit of an already uncommitted file as a change", async () => {
     write("older.txt", "x\n");
     const turns = ledger();
     await begin(turns);
-    await expect(turns.outcome("run-1")).resolves.toMatchObject({ changed: false });
 
     write("older.txt", "edited again\n");
 

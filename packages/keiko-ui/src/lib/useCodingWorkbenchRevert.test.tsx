@@ -119,6 +119,15 @@ describe("useCodingWorkbenchRevert", () => {
 
     expect(result.current.git).toEqual({ ...git, uncommittedCount: 0 });
     expect(getRevertStateMock).toHaveBeenCalledTimes(2);
+    expect(result.current.returns).toBe(1);
+
+    getRevertStateMock.mockRejectedValue(new Error("offline"));
+    act(() => {
+      window.dispatchEvent(new Event("focus"));
+    });
+    await elapse();
+
+    expect(result.current.git).toEqual({ ...git, uncommittedCount: 0 });
   });
 
   it("coalesces a burst of revisions and settled tools into one read", async () => {

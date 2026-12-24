@@ -4028,7 +4028,7 @@ function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
   const journeyChanges = useCodingWorkbenchChanges({
     root: liveWorkspaceRoot,
     runId: state.run.value?.runId,
-    changeSignal: changesSignalWithUndo(changesSignal, revert.revert?.staged),
+    changeSignal: changesSignalWithUndo(changesSignal, revert.revert?.staged, revert.returns),
     bindingPending: workspaceBindingPending,
     runRoot: runBoundRoot,
   });
