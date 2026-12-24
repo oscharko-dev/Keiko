@@ -198,7 +198,11 @@ async function runInto(options) {
   } = options;
   const runDir = join(labDir, "runs", runId);
   const corpus = loadCorpusOrNull(log, corpusPath);
-  if (corpus === null) return EXIT_BENCH_FAILURE;
+  if (corpus === null) {
+    // Every run writes its folder, an invalid list included.
+    const reason = "the corpus list is invalid";
+    return writeResult(runDir, failedResult({ corpus, setup: SETUP, runId, reason }), log);
+  }
   if (!(options.productBuilt ?? productBuilt)()) {
     return writeResult(
       runDir,

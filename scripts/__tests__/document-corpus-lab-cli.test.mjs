@@ -190,7 +190,19 @@ describe("document corpus lab: command line", () => {
       }),
     ).toBe(2);
     expect(lines.some((line) => line.startsWith("FAIL corpus:"))).toBe(true);
-    expect(await commandRun({ labDir: dir, corpusPath, log: () => undefined })).toBe(2);
+    expect(await commandRun({ labDir: dir, corpusPath, runId: "bad", log: () => undefined })).toBe(
+      2,
+    );
+    // The refused run still leaves its result, which says why it does not count.
+    const refused = JSON.parse(readFileSync(join(dir, "runs", "bad", "result.json"), "utf8"));
+    expect(refused).toMatchObject({
+      benchFailure: { reason: "the corpus list is invalid" },
+      corpusDigest: null,
+      exitCode: 2,
+    });
+    expect(readFileSync(join(dir, "runs", "bad", "result.md"), "utf8")).toContain(
+      "Bench failure: the corpus list is invalid",
+    );
   });
 
   it("writes a failed result with exit code 2 when the product is not built or the cache is empty", async () => {

@@ -98,7 +98,8 @@ function capsuleInput(product) {
     displayName: "Document corpus lab",
     tags: [],
     retrievalEffort: "default",
-    outputMode: "answers",
+    // As the server creates a pod (handleCreateLocalKnowledgeCapsule); indexing does not read it.
+    outputMode: "snippets",
     answerGroundingPolicy: "require-citations",
     modelUsePolicy: product.policy.standardPodModelUsePolicy(),
     embeddingModelIdentity: LAB_EMBEDDING_IDENTITY,
@@ -288,8 +289,9 @@ export async function runOnce(product, store, options) {
   let escaped = null;
   // Only the product's own iterator is guarded: a throw from it is the job's `escaped` finding, and
   // an event the lab cannot read is a `malformed-event` finding, while a fault in the lab's own
-  // tracking ends the child as a lab failure instead of blaming the product.
-  onIndexing();
+  // tracking ends the child as a lab failure instead of blaming the product. The parent has the
+  // `indexing` message before any product code of the job runs.
+  await onIndexing();
   const iterator = product.lk.runIndexingJob(jobOptions)[Symbol.asyncIterator]();
   for (;;) {
     let step;
@@ -464,12 +466,12 @@ async function main(specPath) {
   let result;
   try {
     const product = await loadProduct();
-    // `indexing` goes out right before each `runIndexingJob`: an exit or silence before the first
-    // one is the lab's own setup failing, never the product's.
+    // `indexing` reaches the parent right before each `runIndexingJob`: an exit or silence before
+    // the first one is the lab's own setup failing, never the product's.
     const options = {
       product,
       heartbeat: throttledHeartbeat(send),
-      onIndexing: () => send({ type: "indexing" }),
+      onIndexing: () => announce("indexing"),
     };
     result = await runJobSpec(spec, options);
   } catch (error) {

@@ -1526,6 +1526,36 @@ describe("document corpus lab: who a throw belongs to", () => {
     expect(read.event).not.toBe(value);
   });
 
+  it("waits until the parent has the indexing message before any product code of the job runs", async () => {
+    const order = [];
+    let deliver;
+    const product = fakeProduct([]);
+    const runIndexingJob = product.lk.runIndexingJob;
+    product.lk.runIndexingJob = (jobOptions) => {
+      order.push("product");
+      return runIndexingJob(jobOptions);
+    };
+    const pending = runOnce(
+      product,
+      {},
+      {
+        ...options,
+        onIndexing: () =>
+          new Promise((resolve) => {
+            deliver = () => {
+              order.push("delivered");
+              resolve();
+            };
+          }),
+      },
+    );
+    await Promise.resolve();
+    expect(order).toEqual([]);
+    deliver();
+    await pending;
+    expect(order).toEqual(["delivered", "product"]);
+  });
+
   it("lets a fault in the lab's own tracking end the child instead of blaming the product", async () => {
     const failingHeartbeat = () => {
       throw new TypeError("lab");
