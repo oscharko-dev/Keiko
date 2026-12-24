@@ -385,7 +385,7 @@ describe("result", () => {
 });
 
 describe("the lab's source digest", () => {
-  it("covers every file the shared scripts import, built ones by their source", () => {
+  it("covers every file the shared scripts import statically, built ones by their source", () => {
     const missing = [];
     for (const file of SHARED_SOURCES.filter((path) => path.endsWith(".mjs"))) {
       const text = readFileSync(file, "utf8");

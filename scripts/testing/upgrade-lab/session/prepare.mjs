@@ -159,7 +159,8 @@ export function prepareKeiko({ target, out }, overrides = {}) {
 const BUILD_ALL = "npm run build, npm run prepare:bin and npm run build:ui";
 const packageInputs = (name) =>
   ["src", "package.json", "tsconfig.json"].map((entry) => `packages/${name}/${entry}`);
-// What `npm run build:ui` reads beside the installed packages and the built workspace packages.
+// The sources, configuration and scripts of `npm run build:ui`; it also reads the installed packages
+// and the built workspace packages.
 const UI_INPUTS = Object.freeze([
   ...packageInputs("keiko-ui"),
   "packages/keiko-ui/public",
@@ -169,11 +170,14 @@ const UI_INPUTS = Object.freeze([
   "packages/keiko-ui/tsconfig.build.json",
   "design-system",
   "scripts/build-ui.mjs",
+  "scripts/check-ui-static-js-compat.mjs",
+  "scripts/lib/host-executable.mjs",
   "scripts/transpile-ui-static-js.mjs",
   "scripts/ui-static-cleanup.mjs",
 ]);
 const LOCKFILE = "package-lock.json";
 const INSTALLED_LOCKFILE = "node_modules/.package-lock.json";
+const UI_PAGE = "dist/ui/static/index.html";
 
 /**
  * The workspace packages whose build a checkout install carries: the bundled ones, and those the UI
@@ -201,6 +205,8 @@ export function checkoutBuildSteps(root) {
       outputs: ["dist/cli/index.js", "dist/index.js", ...packageEntries],
       inputs: [
         INSTALLED_LOCKFILE,
+        "package.json",
+        "scripts/build-packages.mjs",
         "src",
         "tsconfig.base.json",
         "tsconfig.json",
@@ -211,11 +217,12 @@ export function checkoutBuildSteps(root) {
       command: BUILD_ALL,
     },
     {
-      // The hashes are written last, so a UI build that failed half way leaves them old.
-      outputs: ["dist/ui/static/index.html", "dist/ui/csp-hashes.json"],
+      outputs: [UI_PAGE],
       inputs: [INSTALLED_LOCKFILE, ...packageEntries, ...UI_INPUTS],
       command: "npm run build:ui",
     },
+    // Made from the finished pages and written last: a UI build that ended half way leaves them older.
+    { outputs: ["dist/ui/csp-hashes.json"], inputs: [UI_PAGE], command: "npm run build:ui" },
   ];
 }
 
@@ -252,7 +259,7 @@ function stepProblem(root, { outputs, inputs, command }) {
 /**
  * Why the checkout cannot be installed as it stands, or undefined. The result names the checkout by
  * its commit, so the entry file of every packed build output must be there and at least as new as
- * everything it is made from: an older one holds code of an earlier commit.
+ * the inputs of its step: an older one may hold code of an earlier commit.
  */
 export function checkoutBuildProblem(root = REPO_ROOT) {
   for (const step of checkoutBuildSteps(root)) {

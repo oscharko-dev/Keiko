@@ -26,8 +26,8 @@ npm run lab:upgrade -- --from 1.7.2 --to keiko-1.8.0.tgz --out <folder>
   installed like a release). The result names it by its commit, so it must be built from
   that commit. After every `git pull`, run `npm install` and the three build commands above, in this
   order. The lab compares file times and refuses the checkout (`prepare`) when an output is missing
-  or older than what it is made from; `<out>/bench-error.log` names it, the newer input and the
-  commands to run:
+  or older than what it is made from. `<out>/bench-error.log` names it, the newer input if there is
+  one, and the commands to run. The outputs are:
   - the installed packages, made from `package-lock.json`;
   - the entry files of `dist/` and of every shipped package's `dist/`, made from their sources and
     the installed packages;
@@ -36,9 +36,9 @@ npm run lab:upgrade -- --from 1.7.2 --to keiko-1.8.0.tgz --out <folder>
     `npm run build:ui` after them.
 
   A checkout whose packages were never built fails before that comparison, because the lab loads
-  some of them itself. File times cannot show two things: a build keeps the output of a source that
-  was deleted, and outputs copied in from elsewhere can look new. `npm run clean` before the build
-  removes both.
+  some of them itself. File times do not show everything: a build keeps the output of a source that
+  was deleted, outputs copied in from elsewhere can look new (`npm run clean` before the build
+  removes both), and a source changed while its build runs can be missing from it.
 
 - `--out` is the output folder, by default `.keiko-lab/upgrade/` (ignored by git). The folder must
   not lie below a folder Keiko refuses as a repository location (`.claude`, `.keiko`, `.git`,

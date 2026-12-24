@@ -84,17 +84,16 @@ function builtCheckout() {
   const root = tempRoot();
   const bundleDependencies = ["@oscharko-dev/keiko-server", "@oscharko-dev/keiko-contracts"];
   checkoutFile(root, "package.json", day(1), JSON.stringify({ bundleDependencies }));
-  const ui = "packages/keiko-ui/package.json";
   const dependencies = {
     "@oscharko-dev/keiko-contracts": "1.0.0",
     "@oscharko-dev/keiko-editor": "1.0.0",
     react: "1.0.0",
   };
-  checkoutFile(root, ui, day(1), JSON.stringify({ dependencies }));
+  checkoutFile(root, "packages/keiko-ui/package.json", day(1), JSON.stringify({ dependencies }));
   const steps = checkoutBuildSteps(root);
   for (const input of steps.flatMap((step) => step.inputs)) {
-    if (input === ui) continue;
-    if (/\.(?:m?js|json)$/u.test(input)) checkoutFile(root, input, day(1));
+    if (existsSync(join(root, input))) continue;
+    if (/\.\w+$/u.test(input)) checkoutFile(root, input, day(1));
     else {
       mkdirSync(join(root, input), { recursive: true });
       utimesSync(join(root, input), day(1), day(1));
@@ -888,8 +887,8 @@ describe("prepare", () => {
         `the checkout's dist/cli/index.js is older than ${source}: ${BUILD_ALL}`,
       );
       // Building everything but the one output that holds the source is not enough.
-      const [, build, ui] = checkoutBuildSteps(root);
-      const outputs = [...build.outputs, ...ui.outputs];
+      const [, ...builds] = checkoutBuildSteps(root);
+      const outputs = builds.flatMap((step) => step.outputs);
       for (const other of outputs) if (other !== output) checkoutFile(root, other, day(4));
       expect(checkoutBuildProblem(root)).toBe(
         `the checkout's ${output} is older than ${source}: ${BUILD_ALL}`,
@@ -906,9 +905,8 @@ describe("prepare", () => {
       "the checkout's dist/ui/static/index.html is older than packages/keiko-ui/src/deep/app.tsx: run npm run build:ui",
     );
     checkoutFile(root, "dist/ui/static/index.html", day(4));
-    // The hashes are written last: an old file there is a UI build that failed half way.
-    expect(checkoutBuildProblem(root)).toMatch(
-      /^the checkout's dist\/ui\/csp-hashes\.json is older/u,
+    expect(checkoutBuildProblem(root)).toBe(
+      "the checkout's dist/ui/csp-hashes.json is older than dist/ui/static/index.html: run npm run build:ui",
     );
     checkoutFile(root, "dist/ui/csp-hashes.json", day(4));
     expect(checkoutBuildProblem(root)).toBeUndefined();
@@ -916,6 +914,15 @@ describe("prepare", () => {
     checkoutFile(root, "packages/keiko-contracts/dist/index.js", day(5));
     expect(checkoutBuildProblem(root)).toBe(
       "the checkout's dist/ui/static/index.html is older than packages/keiko-contracts/dist/index.js: run npm run build:ui",
+    );
+  });
+
+  it("refuses a UI build that ended half way, also when no source changed", () => {
+    const root = builtCheckout();
+    // The build replaces the pages first and writes their hashes last.
+    checkoutFile(root, "dist/ui/static/index.html", day(3));
+    expect(checkoutBuildProblem(root)).toBe(
+      "the checkout's dist/ui/csp-hashes.json is older than dist/ui/static/index.html: run npm run build:ui",
     );
   });
 
@@ -976,12 +983,23 @@ describe("prepare", () => {
     );
   });
 
+  /** The scripts of this repository that `script` imports, as paths from its root. */
+  function importedScripts(script) {
+    const text = readFileSync(join(REPO_ROOT, script), "utf8");
+    const imports = [...text.matchAll(/\bfrom "\.\/([^"]+)"/gu)].map(
+      ([, name]) => `scripts/${name}`,
+    );
+    expect(imports.length).toBeGreaterThan(0);
+    return imports;
+  }
+
   it("covers what this repository really packs and builds from", () => {
     const manifest = (path) => JSON.parse(readFileSync(join(REPO_ROOT, path), "utf8"));
     const rootManifest = manifest("package.json");
-    const [install, build, ui] = checkoutBuildSteps(REPO_ROOT);
-    const all = [install, build, ui].flatMap((step) => step.inputs);
-    const built = new Set([install, build, ui].flatMap((step) => step.outputs));
+    const steps = checkoutBuildSteps(REPO_ROOT);
+    const [install, build, ui] = steps;
+    const all = steps.flatMap((step) => step.inputs);
+    const built = new Set(steps.flatMap((step) => step.outputs));
     const sources = all.filter((input) => !built.has(input));
     expect(sources.filter((input) => !existsSync(join(REPO_ROOT, input)))).toEqual([]);
     // The CLI and the module entry that the package publishes.
@@ -1010,6 +1028,8 @@ describe("prepare", () => {
     expect(build.inputs).toEqual(
       expect.arrayContaining([
         "node_modules/.package-lock.json",
+        "package.json",
+        "scripts/build-packages.mjs",
         "src",
         ...["base", "build", "packages"].map((name) => `tsconfig.${name}.json`),
         "tsconfig.json",
@@ -1019,9 +1039,8 @@ describe("prepare", () => {
       expect.arrayContaining([
         "node_modules/.package-lock.json",
         "design-system",
-        ...["build-ui", "transpile-ui-static-js", "ui-static-cleanup"].map(
-          (name) => `scripts/${name}.mjs`,
-        ),
+        "scripts/build-ui.mjs",
+        ...importedScripts("scripts/build-ui.mjs"),
         ...[
           "src",
           "public",
