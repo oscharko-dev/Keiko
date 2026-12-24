@@ -232,15 +232,15 @@ export function SyncControl({
         aria-describedby={descriptionId}
         onClick={onRun}
       >
-        <ResetIcon size={12} /> {busy ? "Syncing" : view.label}
+        <ResetIcon size={12} /> {busy ? t("gitClientWindow.sync.syncingButton") : view.label}
       </Button>
       {/* GEN-UI-A11Y-017: role=status derives no accessible name from its own text, and a
           static aria-label duplicating the announced content is the fragile pattern the finding
           flags. Instead the accessible name is composed from REAL rendered content — an sr-only
-          "Sync:" context label plus this region's own live text — so name and announcement can
+          sync context label plus this region's own live text — so name and announcement can
           never diverge. */}
       <span id={syncLabelId} className="rv-sr-only">
-        Sync:
+        {`${t("gitClientWindow.toolbar.sync")}:`}
       </span>
       <span
         id={descriptionId}

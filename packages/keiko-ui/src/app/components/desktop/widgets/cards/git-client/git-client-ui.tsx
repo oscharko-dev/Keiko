@@ -1,6 +1,9 @@
 "use client";
 
-import { useOptionalWidgetTranslate } from "@/lib/optional-widget-i18n";
+import {
+  useOptionalWidgetTranslate,
+  type OptionalWidgetTranslate,
+} from "@/lib/optional-widget-i18n";
 import type { GitRepositoryStatusResponse } from "@/lib/types";
 
 // Shared presentational primitives for the Git client staging + commit surface (Issue #1575,
@@ -13,7 +16,6 @@ import type { GitRepositoryStatusResponse } from "@/lib/types";
 import type { ReactNode } from "react";
 import { Icons } from "../../../Icons";
 import { InlineMessage } from "../../shared/InlineMessage";
-import { STATUS_LABEL, violationLabel } from "./git-client-seam";
 import type { GitMutationOutcome } from "./git-client-seam";
 import { Button } from "../../shared/Button";
 import styles from "./GitClient.module.css";
@@ -204,13 +206,19 @@ function outcomeTone(status: GitMutationOutcome["status"]): PillTone {
 
 // The local index and branch actions a concurrent Git operation on the same repository can refuse.
 // A delivery or merge `conflict` is a different cause with its own recovery, so it never reads busy.
-const LOCAL_REPOSITORY_ACTIONS: ReadonlySet<string> = new Set([
+const LOCAL_REPOSITORY_ACTIONS = [
   "stage",
   "unstage",
   "commit",
   "branch-create",
   "branch-switch",
-]);
+] as const;
+
+function localRepositoryAction(
+  kind: GitMutationOutcome["actionKind"],
+): (typeof LOCAL_REPOSITORY_ACTIONS)[number] | undefined {
+  return LOCAL_REPOSITORY_ACTIONS.find((action) => action === kind);
+}
 
 // #4444: the existing closed failure code identifies the recovery; never infer it from stderr. A
 // local `conflict` is another Git operation on this repository (a held lock, a moved head or index),
@@ -221,8 +229,32 @@ function failureRecovery(outcome: GitMutationOutcome): "signing" | "busy" | null
   if (outcome.status !== "recovery-required" && outcome.status !== "failed") return null;
   if (outcome.actionKind === "commit" && outcome.executionErrorCode === "signature-failed")
     return "signing";
-  const local = LOCAL_REPOSITORY_ACTIONS.has(outcome.actionKind);
+  const local = localRepositoryAction(outcome.actionKind) !== undefined;
   return local && outcome.executionErrorCode === "conflict" ? "busy" : null;
+}
+
+/** Every typed reason, finding, approver and violation behind an outcome, each as one line. */
+function outcomeCodes(
+  outcome: GitMutationOutcome,
+  recovery: ReturnType<typeof failureRecovery>,
+  t: OptionalWidgetTranslate,
+): readonly string[] {
+  const { blockReason, executionErrorCode } = outcome;
+  return [
+    ...(blockReason !== undefined && recovery !== "busy"
+      ? [t("gitClientWindow.outcome.code.reason", { code: blockReason })]
+      : []),
+    ...(outcome.preflightFindingCodes ?? []).map((code) =>
+      t("gitClientWindow.outcome.code.preflight", { code }),
+    ),
+    ...(outcome.requiredApprovers ?? []).map((code) =>
+      t("gitClientWindow.outcome.code.approver", { code }),
+    ),
+    ...(executionErrorCode !== undefined && recovery !== "signing"
+      ? [t("gitClientWindow.outcome.code.error", { code: executionErrorCode })]
+      : []),
+    ...(outcome.messageViolations ?? []).map((code) => t(`commitComposer.violation.${code}`)),
+  ];
 }
 
 // Renders the result of a stage / unstage / commit mutation (or a transport error). Shows the
@@ -250,18 +282,9 @@ export function MutationOutcome({
   if (outcome === null) return null;
   const tone = outcomeTone(outcome.status);
   const recovery = failureRecovery(outcome);
-  const signingFailure = recovery === "signing";
-  const codes: readonly string[] = [
-    ...(outcome.blockReason !== undefined && recovery !== "busy"
-      ? [`reason: ${outcome.blockReason}`]
-      : []),
-    ...(outcome.preflightFindingCodes ?? []).map((c) => `preflight: ${c}`),
-    ...(outcome.requiredApprovers ?? []).map((a) => `approver: ${a}`),
-    ...(outcome.executionErrorCode !== undefined && !signingFailure
-      ? [`error: ${outcome.executionErrorCode}`]
-      : []),
-    ...(outcome.messageViolations ?? []).map((v) => violationLabel(v)),
-  ];
+  const codes = outcomeCodes(outcome, recovery, tUi);
+  const status = tUi(`gitClientWindow.outcome.status.${outcome.status}`);
+  const action = localRepositoryAction(outcome.actionKind);
   return (
     // The banner is block-level structure (a pill, a headline, a code list), which <output> —
     // phrasing content — may not contain, so the container stays a plain <div>; a bare <div>
@@ -271,15 +294,18 @@ export function MutationOutcome({
     // cmpCard declares display:flex, so the headline stays a blockified flex item.
     <div data-testid={testid} className={styles.cmpCard} data-outcome={tone}>
       <StatusPill tone={tone}>
-        <CheckIcon size={11} /> {STATUS_LABEL[outcome.status]}
+        <CheckIcon size={11} /> {status}
       </StatusPill>
       <output
         data-testid={`${testid}-headline`}
         role={tone === "danger" ? "alert" : undefined}
         className={styles.cmpOutcomeHeadline}
       >
-        {outcome.actionKind}: {STATUS_LABEL[outcome.status]}
-        {signingFailure ? ` ${tUi("gitClientWindow.ui.commitSigningRecovery")}` : null}
+        {action === undefined
+          ? outcome.actionKind
+          : tUi(`gitClientWindow.outcome.action.${action}`)}
+        : {status}
+        {recovery === "signing" ? ` ${tUi("gitClientWindow.ui.commitSigningRecovery")}` : null}
         {recovery === "busy" ? ` ${tUi("gitClientWindow.ui.repositoryBusy")}` : null}
         {outcome.executionNote === "recorded-despite-late-error"
           ? ` ${tUi("gitClientWindow.ui.commitLateError")}`

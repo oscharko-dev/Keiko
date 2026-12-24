@@ -38,14 +38,10 @@ interface DiffState {
 
 const EMPTY_DIFF: DiffState = { loading: false, response: null, error: null };
 
-const SCOPES: readonly { readonly id: GitDiffScope; readonly label: string }[] = [
-  { id: "worktree", label: "Worktree" },
-  { id: "staged", label: "Staged" },
-];
-
-// The truncation notice is English copy, so its numbers use English grouping whatever the host's
-// default locale is (#4068: a de-DE Windows host rendered "524.288 bytes").
-const ENGLISH_NUMBER = new Intl.NumberFormat("en-US");
+const SCOPES = [
+  { id: "worktree", label: "gitClientWindow.diff.scopeWorktree" },
+  { id: "staged", label: "gitClientWindow.diff.scopeStaged" },
+] as const satisfies readonly { readonly id: GitDiffScope; readonly label: string }[];
 
 function structuredScope(scope: GitDiffScope): GitEditorDiffScope {
   return scope === "staged" ? "staged" : "unstaged";
@@ -207,7 +203,7 @@ export function DiffPane({
                   aria-pressed={active}
                   onClick={() => onScopeChange(entry.id)}
                 >
-                  {entry.label}
+                  {t(entry.label)}
                 </button>
               );
             })}
@@ -246,6 +242,7 @@ function DiffPathLabel({ path }: { readonly path: string }): ReactNode {
 
 // Commit-detail header (History view): subject as the pane heading + an author/hash/stats meta row.
 function CommitDetailHeader({ entry }: { readonly entry: GitHistoryEntry }): ReactNode {
+  const t = useTranslate();
   const locale = useLocale();
   return (
     <div className={styles.cmpDetail}>
@@ -257,13 +254,18 @@ function CommitDetailHeader({ entry }: { readonly entry: GitHistoryEntry }): Rea
           {authorInitials(entry.author)}
         </span>
         <span className={styles.cmpMetaStrong}>{entry.author}</span>
-        <span>committed</span>
+        <span>{t("gitClientWindow.history.committed")}</span>
         <span className={styles.cmpHash}>{entry.shortSha}</span>
         <span>·</span>
         <span>{formatMediumDateTime(entry.date, locale)}</span>
         <span>·</span>
         <span>
-          {entry.changedFileCount} {entry.changedFileCount === 1 ? "file changed" : "files changed"}
+          {t(
+            entry.changedFileCount === 1
+              ? "gitClientWindow.history.filesChangedOne"
+              : "gitClientWindow.history.filesChangedMany",
+            { count: entry.changedFileCount },
+          )}
         </span>
       </div>
     </div>
@@ -305,6 +307,7 @@ function DiffBody({
   readonly state: DiffState;
 }): ReactNode {
   const t = useTranslate();
+  const number = new Intl.NumberFormat(useLocale());
   if (selectedCommit !== null) return <CommitDetailMeta entry={selectedCommit} />;
   if (selectedChangePath === null) {
     return (
@@ -335,9 +338,10 @@ function DiffBody({
     <div className="rv-body">
       {state.response.truncated ? (
         <output className={`${styles.cmpText} ${styles.cmpTruncated}`}>
-          This diff is large and has been truncated at{" "}
-          {ENGLISH_NUMBER.format(state.response.maxBytes)} bytes or{" "}
-          {ENGLISH_NUMBER.format(state.response.maxFiles)} files.
+          {t("gitClientWindow.diff.truncated", {
+            bytes: number.format(state.response.maxBytes),
+            files: number.format(state.response.maxFiles),
+          })}
         </output>
       ) : null}
       {state.response.files.map((file, index) => (

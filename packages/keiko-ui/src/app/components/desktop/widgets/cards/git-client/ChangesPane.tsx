@@ -12,6 +12,7 @@ import type {
 import {
   useOptionalWidgetTranslate,
   useOptionalWidgetTranslate as useTranslate,
+  type OptionalWidgetTranslate,
   type WidgetMessageKey,
 } from "@/lib/optional-widget-i18n";
 import { Icons } from "../../../Icons";
@@ -43,28 +44,33 @@ function gitChangeLabel(change: GitChangedFile): string {
   return change.worktreeStatus;
 }
 
-function gitStatusCodeLabel(status: string): string {
-  if (status === "A") return "added";
-  if (status === "C") return "copied";
-  if (status === "D") return "deleted";
-  if (status === "M") return "modified";
-  if (status === "R") return "renamed";
-  if (status === "T") return "type changed";
-  if (status === "U") return "unmerged";
-  return `status ${status}`;
+const STATUS_CODE_KEY: ReadonlyMap<string, WidgetMessageKey> = new Map([
+  ["A", "gitClientWindow.changes.status.added"],
+  ["C", "gitClientWindow.changes.status.copied"],
+  ["D", "gitClientWindow.changes.status.deleted"],
+  ["M", "gitClientWindow.changes.status.modified"],
+  ["R", "gitClientWindow.changes.status.renamed"],
+  ["T", "gitClientWindow.changes.status.typeChanged"],
+  ["U", "gitClientWindow.changes.status.unmerged"],
+]);
+
+function gitStatusCodeLabel(status: string, t: OptionalWidgetTranslate): string | null {
+  if (status === " ") return null;
+  return t(STATUS_CODE_KEY.get(status) ?? "gitClientWindow.changes.status.other", { code: status });
 }
 
 // Spoken status for the changed-file row (carried from the #1574 audit-gap repair). Conveys the
 // staged/worktree state to assistive tech without relying on the single-char glyph alone.
-function gitChangeStatusLabel(change: GitChangedFile): string {
-  if (change.conflicted) return "conflicted";
-  if (change.untracked) return "untracked";
-  const staged = change.indexStatus !== " " ? gitStatusCodeLabel(change.indexStatus) : null;
-  const worktree = change.worktreeStatus !== " " ? gitStatusCodeLabel(change.worktreeStatus) : null;
-  if (staged !== null && worktree !== null) return `staged ${staged}; worktree ${worktree}`;
-  if (staged !== null) return `staged ${staged}`;
-  if (worktree !== null) return worktree;
-  return "changed";
+function gitChangeStatusLabel(change: GitChangedFile, t: OptionalWidgetTranslate): string {
+  if (change.conflicted) return t("gitClientWindow.changes.status.conflicted");
+  if (change.untracked) return t("gitClientWindow.changes.status.untracked");
+  const staged = gitStatusCodeLabel(change.indexStatus, t);
+  const worktree = gitStatusCodeLabel(change.worktreeStatus, t);
+  if (staged !== null && worktree !== null) {
+    return t("gitClientWindow.changes.status.stagedAndWorktree", { staged, worktree });
+  }
+  if (staged !== null) return t("gitClientWindow.changes.status.staged", { staged });
+  return worktree ?? t("gitClientWindow.changes.status.changed");
 }
 
 // Split a repo-relative path into its directory (with trailing slash) and the file name.
@@ -354,8 +360,8 @@ function ChangesList({
       ) : null}
 
       {status.truncated ? (
-        <output className={styles.cmpHint}>
-          Showing the first {status.maxChanges} changes; the list is truncated.
+        <output className={`${styles.cmpText} ${styles.cmpTextSmall} ${styles.cmpInset}`}>
+          {t("gitClientWindow.changes.truncated", { count: status.maxChanges })}
         </output>
       ) : null}
 
@@ -487,10 +493,14 @@ function ChangeRow({
   readonly onSelect: () => void;
   readonly onToggleStage: () => void;
 }): ReactNode {
-  const statusLabel = gitChangeStatusLabel(change);
+  const t = useOptionalWidgetTranslate();
+  const statusLabel = gitChangeStatusLabel(change, t);
   const statusLetter = gitChangeLabel(change);
   const staged = change.staged && !change.conflicted;
-  const toggleLabel = `${staged ? "Unstage" : "Stage"} ${change.path}`;
+  const toggleLabel = t(
+    staged ? "gitClientWindow.changes.unstageFile" : "gitClientWindow.changes.stageFile",
+    { path: change.path },
+  );
   const { dir, name } = splitPath(change.path);
   // The native checkbox is a transparent overlay over an aria-hidden visual box, so the browser's
   // focus ring lands on the invisible input. The box mirrors the input's focus instead, so keyboard

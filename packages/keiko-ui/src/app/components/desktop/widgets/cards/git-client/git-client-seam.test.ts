@@ -41,14 +41,7 @@ import {
   reconnectProject,
 } from "@/lib/api";
 import type { GitDeliveryCommitPreviewResponse } from "@/lib/api";
-import {
-  DEFAULT_GIT_CLIENT,
-  STATUS_LABEL,
-  formatGitError,
-  useGitActions,
-  violationLabel,
-  warningLabel,
-} from "./git-client-seam";
+import { DEFAULT_GIT_CLIENT, formatGitError, useGitActions } from "./git-client-seam";
 import type { GitClientSeam, GitMutationOutcome } from "./git-client-seam";
 import {
   GIT_REPOSITORY_STATE_INVALIDATED_EVENT,
@@ -214,78 +207,6 @@ describe("DEFAULT_GIT_CLIENT — wires correct api functions", () => {
 
   it("prDescriptionStatus is fetchGitDeliveryPrDescriptionStatus", () => {
     expect(DEFAULT_GIT_CLIENT.prDescriptionStatus).toBe(fetchGitDeliveryPrDescriptionStatus);
-  });
-});
-
-// ─── Label maps ───────────────────────────────────────────────────────────────
-
-describe("warningLabel", () => {
-  it("maps mixed-scope", () => {
-    expect(warningLabel("mixed-scope")).toContain("Mixed scope");
-  });
-
-  it("maps wip-marker", () => {
-    expect(warningLabel("wip-marker")).toContain("Work-in-progress");
-  });
-
-  it("maps large-change", () => {
-    expect(warningLabel("large-change")).toContain("Large change");
-  });
-
-  it("maps empty-body", () => {
-    expect(warningLabel("empty-body")).toBeTruthy();
-  });
-
-  it("maps non-conventional-subject", () => {
-    expect(warningLabel("non-conventional-subject")).toBeTruthy();
-  });
-});
-
-describe("violationLabel", () => {
-  it("maps empty-subject", () => {
-    expect(violationLabel("empty-subject")).toContain("empty");
-  });
-
-  it("maps missing-conventional-prefix", () => {
-    expect(violationLabel("missing-conventional-prefix")).toContain("conventional");
-  });
-
-  it("maps disallowed-type", () => {
-    expect(violationLabel("disallowed-type")).toBeTruthy();
-  });
-
-  it("maps message-too-large", () => {
-    expect(violationLabel("message-too-large")).toContain("too large");
-  });
-
-  it("maps subject-too-long", () => {
-    expect(violationLabel("subject-too-long")).toContain("too long");
-  });
-
-  it("maps missing-issue-key", () => {
-    expect(violationLabel("missing-issue-key")).toBeTruthy();
-  });
-
-  it("maps missing-signoff", () => {
-    expect(violationLabel("missing-signoff")).toContain("Signed-off-by");
-  });
-});
-
-describe("STATUS_LABEL", () => {
-  it("covers all five mutation statuses", () => {
-    expect(STATUS_LABEL["succeeded"]).toBeTruthy();
-    expect(STATUS_LABEL["blocked"]).toBeTruthy();
-    expect(STATUS_LABEL["approval-required"]).toBeTruthy();
-    expect(STATUS_LABEL["failed"]).toBeTruthy();
-    expect(STATUS_LABEL["recovery-required"]).toBeTruthy();
-  });
-
-  it("succeeded maps to a readable word", () => {
-    expect(STATUS_LABEL["succeeded"]).toBe("Succeeded");
-  });
-
-  it("blocked maps to a readable word", () => {
-    expect(STATUS_LABEL["blocked"]).toBe("Blocked");
   });
 });
 

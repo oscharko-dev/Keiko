@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useId, useMemo, useRef, useState } from "react";
-import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
+import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
 import type { GitBranchListEntry } from "@/lib/api";
 import { useOptionalWidgetTranslate } from "@/lib/optional-widget-i18n";
 import { Icons } from "../../../Icons";
@@ -254,7 +254,11 @@ export function BranchSelector({
                     <span className="mono" title={branch.name}>
                       {branch.name}
                     </span>
-                    {selected ? <span className={styles.cmpOptionNote}>current</span> : null}
+                    {selected ? (
+                      <span className={styles.cmpOptionNote}>
+                        {t("gitClientWindow.ui.currentBranchNote")}
+                      </span>
+                    ) : null}
                   </button>
                 );
               })
