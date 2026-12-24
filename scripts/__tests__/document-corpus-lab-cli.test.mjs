@@ -358,6 +358,24 @@ describe("document corpus lab: command line", () => {
         throw new Error("not resolvable");
       }),
     ).toBe(false);
+    // Every entry the lab or its jobs import counts, not only the indexing package.
+    expect(
+      productBuilt((name) =>
+        name === "@oscharko-dev/keiko-workspace"
+          ? pathToFileURL(join(tmpdir(), "absent-document-corpus-lab", "index.js")).href
+          : import.meta.resolve(name),
+      ),
+    ).toBe(false);
+  });
+
+  it("loads no product package at import time, so a missing build is the lab's own failure", () => {
+    // The parent's modules import the built packages only where a job needs them: a static import
+    // would fail before any lab code runs, as a crash read as exit code 1, and write no result.
+    const dir = join(import.meta.dirname, "..", "testing", "document-corpus-lab");
+    for (const file of readdirSync(dir).filter((name) => name.endsWith(".mjs"))) {
+      const source = readFileSync(join(dir, file), "utf8");
+      expect(source, file).not.toMatch(/^import[^;]*from "@oscharko-dev\//m);
+    }
   });
 
   it("answers a bad command line with exit code 2", async () => {

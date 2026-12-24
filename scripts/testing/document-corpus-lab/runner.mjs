@@ -14,8 +14,6 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 
-import { isDenied } from "@oscharko-dev/keiko-workspace";
-
 import { DECIDABLE_OUTCOMES, fileNameFor } from "./corpus.mjs";
 import { cachePathFor, sha256OfFile } from "./download.mjs";
 import { MEMORY_LIMIT_BYTES, NO_PROGRESS_LIMIT_MS, spawnJob } from "./job-runner.mjs";
@@ -77,8 +75,23 @@ function removeJobFolders(ctx, name, folders) {
   }
 }
 
+/**
+ * The server's deny-list predicate, loaded only when a job is about to run: the lab's other
+ * commands need no build, and a missing build is the lab's failure, never a crash read as a finding.
+ */
+export async function loadDenyCheck(importImpl = () => import("@oscharko-dev/keiko-workspace")) {
+  try {
+    const { isDenied } = await importImpl();
+    if (typeof isDenied === "function") return isDenied;
+  } catch {
+    // The package cannot be loaded: named below as the lab's failure.
+  }
+  throw new BenchFailure("the product is not built; run npm run build:packages");
+}
+
 /** Runs one job over the given documents in a fresh folder and store; returns its classified end. */
 export async function runJob(ctx, name, documents, extra = {}) {
+  const isDenied = ctx.isDenied ?? (await loadDenyCheck());
   const jobDir = join(ctx.runDir, "jobs", name);
   const docsDir = join(jobDir, "docs");
   const storeDir = join(jobDir, "store");

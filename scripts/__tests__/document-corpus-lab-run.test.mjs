@@ -60,6 +60,7 @@ import {
   observeSingle,
   runCorpus,
   runJob,
+  loadDenyCheck,
 } from "../testing/document-corpus-lab/runner.mjs";
 import {
   buildDocx,
@@ -409,6 +410,18 @@ describe("document corpus lab: run edge cases", () => {
     );
     expect(spawned).toBe(false);
     expect(existsSync(join(cacheDir, ".claude", "run", "jobs", "x", "docs"))).toBe(false);
+    // The deny check is loaded only for a job; a package that cannot be loaded is the lab's failure.
+    expect(typeof (await loadDenyCheck())).toBe("function");
+    for (const importImpl of [
+      async () => {
+        throw new Error("ERR_MODULE_NOT_FOUND");
+      },
+      async () => ({}),
+    ]) {
+      await expect(loadDenyCheck(importImpl)).rejects.toThrow(
+        new BenchFailure("the product is not built; run npm run build:packages"),
+      );
+    }
     const single = (spec) =>
       completed({
         job: { status: "succeeded", lastErrorCode: null },

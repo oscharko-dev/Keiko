@@ -96,10 +96,20 @@ export function parseArgs(argv) {
   return { command, ...options };
 }
 
-/** True when the product package the jobs import has been built. */
+// Every built entry the lab and its jobs import.
+const PRODUCT_ENTRIES = Object.freeze([
+  "@oscharko-dev/keiko-local-knowledge",
+  "@oscharko-dev/keiko-local-knowledge/testing",
+  "@oscharko-dev/keiko-contracts/runtime/local-knowledge-large-document",
+  "@oscharko-dev/keiko-contracts/runtime/local-knowledge-model-use-policy",
+  "@oscharko-dev/keiko-workspace",
+  "@oscharko-dev/keiko-workspace/internal/fs",
+]);
+
+/** True when every product entry the lab and its jobs import has been built. */
 export function productBuilt(resolveImpl = (name) => import.meta.resolve(name)) {
   try {
-    return existsSync(fileURLToPath(resolveImpl("@oscharko-dev/keiko-local-knowledge")));
+    return PRODUCT_ENTRIES.every((name) => existsSync(fileURLToPath(resolveImpl(name))));
   } catch {
     return false;
   }
