@@ -3073,7 +3073,6 @@ type WorkbenchColumnsInput = Omit<WorkbenchContentProps, "alert" | "workbenchLab
 
 function WorkbenchContent({ alert, workbenchLabel, ...columns }: WorkbenchContentProps): ReactNode {
   const { shell, state, repositoryRoot, selectedBranch, history } = columns;
-  const t = useCodingWorkbenchTranslate();
   const bound = repositoryRoot !== null;
   const scope = JSON.stringify([repositoryRoot, selectedBranch, history.detail?.task.id]);
   const frame = useWorkbenchFrameActions(scope, bound);
@@ -3938,6 +3937,10 @@ function freshWorktreeAction({
     : undefined;
 }
 
+function runHasSettled(state: WorkbenchColumnsProps["state"]): boolean {
+  return state.run.value !== null && !runIsActiveFrom(state);
+}
+
 function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
   const {
     history,
@@ -4073,7 +4076,7 @@ function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
   const revert = useCodingWorkbenchRevert({
     runId: state.run.value?.runId,
     live: revertAdmitsRunState(state.run.value?.state),
-    settled: state.run.value !== null && !runIsActive,
+    settled: runHasSettled(state),
     revision: state.run.value?.revision,
     changeSignal: changesSignal,
   });

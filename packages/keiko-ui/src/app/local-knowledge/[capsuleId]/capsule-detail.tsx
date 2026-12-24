@@ -2352,7 +2352,6 @@ function TechSummaryCards({ data }: { readonly data: CapsuleDetailData }): React
   const t = useTranslate();
   const locale = useLocale();
   const job = latestJob(data);
-  const missing = Math.max(0, data.health.chunkCount - data.health.vectorCount);
   return (
     <div className="lkd-metric-grid" data-testid="pod-tech-summary">
       <MetricCard

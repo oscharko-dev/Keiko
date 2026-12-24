@@ -6,9 +6,9 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import {
   CODING_SESSION_READ_FAILURE_CODES,
   CODING_WORKBENCH_SLOT_HOLDS,
+  type CodingWorkbenchRuntimeGitOutcome,
   type CodingWorkbenchSlotHold,
 } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
-import type { CodingWorkbenchRuntimeGitOutcome } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 import {
   isSessionReadFailureCode,
   type SessionReadFailureCode,

@@ -139,12 +139,11 @@ export function readModelMemoryFile(
   let last: unknown;
   let replaced = false;
   for (const wait of waits) {
-    if (wait > 0) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, wait);
+    pauseFor(wait);
     try {
       return readModelMemoryOnce(path, maxBytes);
     } catch (error) {
-      if (error instanceof OwnerPrivateFileRefused && !(error instanceof OwnerPrivateFileReplaced))
-        throw error;
+      if (isFinalRefusal(error)) throw error;
       last = error;
       // Every such try starts a new inspection, so a name that keeps changing gets one more, not all.
       if (error instanceof OwnerPrivateFileReplaced) {
@@ -154,6 +153,15 @@ export function readModelMemoryFile(
     }
   }
   throw new ModelMemoryFileUnread(last);
+}
+
+/** A refusal that reading again cannot change; a file replaced meanwhile is worth another read. */
+function isFinalRefusal(error: unknown): boolean {
+  return error instanceof OwnerPrivateFileRefused && !(error instanceof OwnerPrivateFileReplaced);
+}
+
+function pauseFor(waitMs: number): void {
+  if (waitMs > 0) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, waitMs);
 }
 
 function readModelMemoryOnce(path: string, maxBytes: number): ModelMemoryBytes | undefined {

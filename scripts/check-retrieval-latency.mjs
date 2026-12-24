@@ -206,12 +206,12 @@ async function measureLatency(budget, onFail) {
     }
   };
   for (let i = 0; i < budget.warmupIterations; i += 1) {
-    await run();
+    await run(); // NOSONAR javascript:S9382 -- one search at a time: parallel ones would time each other
   }
   const samples = [];
   for (let i = 0; i < budget.iterations; i += 1) {
     const start = performance.now();
-    await run();
+    await run(); // NOSONAR javascript:S9382 -- one search at a time: parallel ones would time each other
     samples.push(performance.now() - start);
   }
   return samples;

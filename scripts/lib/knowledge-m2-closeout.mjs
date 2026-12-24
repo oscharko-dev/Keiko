@@ -628,16 +628,21 @@ function usearchPersistenceApiReferences() {
   }, 0);
 }
 
+/** The exact and the index search for one query, each timed alone. */
+async function timedSearches(store, capsule, rows, vectorIndex, queryVector) {
+  const exact = measure(() => exactTopK(rows, queryVector));
+  const request = { store, capsule, queryVector, candidateLimit: TOP_K };
+  const ann = await measureAsync(() => searchVectorIndex(request, vectorIndex));
+  return { exact, ann };
+}
+
 async function annMeasurements(store, capsule, rows, vectorIndex) {
   const recalls = [];
   const annLatency = [];
   const exactLatency = [];
   let partitionViolations = 0;
   for (const queryVector of QUERY_VECTORS) {
-    const exact = measure(() => exactTopK(rows, queryVector));
-    const ann = await measureAsync(() =>
-      searchVectorIndex({ store, capsule, queryVector, candidateLimit: TOP_K }, vectorIndex),
-    );
+    const { exact, ann } = await timedSearches(store, capsule, rows, vectorIndex, queryVector); // NOSONAR javascript:S9382 -- one search at a time: parallel ones would time each other
     if (!ann.value.ok) throw new Error(`ANN query failed:${ann.value.diagnostics.reason}`);
     recalls.push(recallAtK(ann.value.candidates, exact.value));
     partitionViolations += ann.value.candidates.filter(
@@ -684,10 +689,8 @@ async function measureDegenerateInjection(store, capsule, rows) {
   const recalls = [];
   for (const queryVector of QUERY_VECTORS) {
     const exact = exactTopK(rows, queryVector);
-    const result = await searchVectorIndex(
-      { store, capsule, queryVector, candidateLimit: TOP_K },
-      { mode: "auto", adapter },
-    );
+    const request = { store, capsule, queryVector, candidateLimit: TOP_K };
+    const result = await searchVectorIndex(request, { mode: "auto", adapter }); // NOSONAR javascript:S9382 -- the proof asks one query after the other, like the healthy path
     if (!result.ok) throw new Error(`degenerate injection failed:${result.diagnostics.reason}`);
     recalls.push(recallAtK(result.candidates, exact));
   }
@@ -748,10 +751,7 @@ async function measureLatencyOnRows(store, capsule, rows, vectorIndex, queryVect
   const recalls = [];
   let examinedCandidateCount = 0;
   for (const queryVector of queryVectors) {
-    const exact = measure(() => exactTopK(rows, queryVector));
-    const ann = await measureAsync(() =>
-      searchVectorIndex({ store, capsule, queryVector, candidateLimit: TOP_K }, vectorIndex),
-    );
+    const { exact, ann } = await timedSearches(store, capsule, rows, vectorIndex, queryVector); // NOSONAR javascript:S9382 -- one search at a time: parallel ones would time each other
     if (!ann.value.ok) throw new Error(`latency ANN query failed:${ann.value.diagnostics.reason}`);
     annLatency.push(ann.elapsedMs);
     exactLatency.push(exact.elapsedMs);
@@ -1369,7 +1369,7 @@ function logProofResult(onLog, result) {
 async function collectProofResults(proofRunners, onLog) {
   const results = [];
   for (let index = 0; index < proofRunners.length; index += 1) {
-    const result = await executeProof(proofRunners[index], index);
+    const result = await executeProof(proofRunners[index], index); // NOSONAR javascript:S9382 -- proofs measure time and memory, so they never overlap
     results.push(result);
     logProofResult(onLog, result);
   }

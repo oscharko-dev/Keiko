@@ -1401,14 +1401,21 @@ function isGitCount(value: unknown): boolean {
   return Number.isSafeInteger(value) && (value as number) >= 0;
 }
 
+const GIT_OUTCOME_KEYS: ReadonlySet<string> = new Set([
+  "state",
+  "changed",
+  "commit",
+  "uncommittedCount",
+  "uncommittedBeforeCount",
+]);
+
 function isGitOutcome(value: unknown): boolean {
   if (!isRecord(value)) return false;
   if (value.state === "unreadable") return Object.keys(value).length === 1;
-  const keys = ["state", "changed", "commit", "uncommittedCount", "uncommittedBeforeCount"];
   return (
     value.state === "read" &&
     typeof value.changed === "boolean" &&
-    Object.keys(value).every((key) => keys.includes(key)) &&
+    Object.keys(value).every((key) => GIT_OUTCOME_KEYS.has(key)) &&
     (value.commit === undefined || isGitCommit(value.commit)) &&
     isGitCount(value.uncommittedCount) &&
     isGitCount(value.uncommittedBeforeCount)

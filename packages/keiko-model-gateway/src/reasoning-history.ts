@@ -135,8 +135,12 @@ function demandsInMemory(): ReasoningDemandStore {
   const deployments = new Set<string>();
   return {
     has: (deployment) => deployments.has(deployment),
-    add: (deployment) => void deployments.add(deployment),
-    delete: (deployment) => void deployments.delete(deployment),
+    add: (deployment): void => {
+      deployments.add(deployment);
+    },
+    delete: (deployment): void => {
+      deployments.delete(deployment);
+    },
   };
 }
 

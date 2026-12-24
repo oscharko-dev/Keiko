@@ -611,7 +611,7 @@ describe("OpenAiAdapter reasoningPreference low", () => {
   // Whatever order the calls come in: "low" goes out only to a deployment seen reasoning that has
   // not rejected it, "none" until it rejected "none", and each value is rejected at most once.
   it("keeps what it saw and what it omits consistent over any call order", async () => {
-    await checkProperty<MemoCase>({
+    const checked = checkProperty<MemoCase>({
       name: "observed and omitted reasoning memo",
       runs: 100,
       generate: (random) => ({
@@ -622,6 +622,7 @@ describe("OpenAiAdapter reasoningPreference low", () => {
       }),
       property: holdsOverCallOrder,
     });
+    await expect(checked).resolves.toBeUndefined();
   });
 
   // A retry chain the omission memo never records: the read must still see what the sends dropped.
