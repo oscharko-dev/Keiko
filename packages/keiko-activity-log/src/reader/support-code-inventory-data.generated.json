@@ -917,6 +917,7 @@
     "keiko-editor/components/breakpoint-gutter-bridge",
     "keiko-editor/components/call-hierarchy-bridge",
     "keiko-editor/components/code-action-bridge",
+    "keiko-editor/components/code-editor-host",
     "keiko-editor/components/command-actions",
     "keiko-editor/components/completion-bridge",
     "keiko-editor/components/conflict-bridge",
