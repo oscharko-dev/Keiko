@@ -29,7 +29,7 @@ const TERMINAL_STATES = new Set<CodingWorkbenchRuntimeStateName>([
   "taken-over",
 ] as const);
 
-// Told once per run and shown for as long as the run is: a long run must not push them out.
+// Told once per run and shown while the run is on display: a long run must not push them out.
 const ONCE_PER_RUN_FACTS: ReadonlySet<string> = new Set([
   "native-project-agents-refused",
   "native-agent-models-refused",

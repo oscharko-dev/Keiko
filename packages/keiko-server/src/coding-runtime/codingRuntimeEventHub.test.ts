@@ -797,3 +797,48 @@ describe("native OpenCode retry replay", () => {
     expect(first?.kind === "runtime-event" && Object.isFrozen(first.nativeRetry)).toBe(true);
   });
 });
+
+describe("CodingRuntimeEventHub once-per-run facts", () => {
+  const fact = (runId: string): CodingRuntimeEventHubInput => ({
+    ...status(runId, 1),
+    kind: "runtime-event",
+    eventKind: "native-agent-models-refused",
+    refusedAgentModelCount: 0,
+    replacedAgentModels: [{ agent: "reviewer", wanted: "lab/gone", used: "gemma-large" }],
+  });
+  const kinds = (hub: CodingRuntimeEventHub): readonly string[] => {
+    const replay = hub.replay("run-a");
+    if (!replay.ok) return [replay.reason];
+    return replay.events.map((event) =>
+      event.kind === "runtime-event" ? event.eventKind : event.state,
+    );
+  };
+
+  it("outlive ordinary frames, never a critical one", () => {
+    const hub = new CodingRuntimeEventHub({ maxEvents: 3 });
+    expect(hub.publish(fact("run-a")).ok).toBe(true);
+    for (let revision = 2; revision < 12; revision += 1) hub.publish(status("run-a", revision));
+    expect(kinds(hub)[0]).toBe("native-agent-models-refused");
+
+    expect(hub.publish(approval("run-a", 12)).ok).toBe(true);
+    expect(hub.publish(approval("run-a", 13)).ok).toBe(true);
+    expect(hub.publish(terminal("run-a", 14)).ok).toBe(true);
+    expect(kinds(hub)).not.toContain("native-agent-models-refused");
+  });
+
+  it("never let a reader resume across the gap behind them", () => {
+    const hub = new CodingRuntimeEventHub({ maxEvents: 3 });
+    hub.publish(fact("run-a"));
+    hub.publish(status("run-a", 2));
+    expect(hub.replay("run-a", "run-a:0")).toMatchObject({ ok: true, events: [{ sequence: 1 }] });
+
+    for (let revision = 3; revision < 8; revision += 1) hub.publish(status("run-a", revision));
+    // Retained now: the fact (0) and the frames 5 and 6.
+    for (const sequence of [0, 2, 4])
+      expect(hub.replay("run-a", `run-a:${String(sequence)}`)).toMatchObject({
+        ok: false,
+        reason: "cursor-evicted",
+      });
+    expect(hub.replay("run-a", "run-a:5")).toMatchObject({ ok: true, events: [{ sequence: 6 }] });
+  });
+});

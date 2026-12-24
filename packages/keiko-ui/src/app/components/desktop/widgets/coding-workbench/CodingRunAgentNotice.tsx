@@ -33,9 +33,10 @@ export function CodingRunAgentNotice({
       event.runId === runId && event.kind === "runtime-event" && event.eventKind === eventKind,
   );
   const text = fact === undefined ? "" : textOf(fact, t);
-  // The region stands before the notice does, so that a screen reader hears the notice arrive.
+  // The region stands before the notice does, so that a screen reader hears the notice arrive;
+  // while it is empty it takes no room in the transcript.
   return (
-    <div role="status">
+    <div role="status" className={text.length === 0 ? "sr-only" : undefined}>
       {text.length === 0 ? null : (
         <InlineMessage
           tone="info"

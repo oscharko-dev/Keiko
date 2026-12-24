@@ -137,6 +137,8 @@ interface ModelCallFailure {
 
 interface RunBuffer {
   nextSequence: number;
+  /** The latest frame evicted from behind the kept once-per-run facts, -1 for none. */
+  evictedThrough: number;
   bytes: number;
   terminal: boolean;
   readonly events: RetainedEvent[];
@@ -329,6 +331,8 @@ export class CodingRuntimeEventHub {
     const earliest = retainedRun.events[0]?.event.sequence;
     // Resume is valid only from a retained event. Treating a gap as replayable risks silently
     // claiming continuity after a lossy eviction, even when all currently retained events follow it.
+    // A once-per-run fact kept at the front does not close the gap behind it.
+    if (parsed.sequence <= retainedRun.evictedThrough) return reset("cursor-evicted");
     if (earliest !== undefined && parsed.sequence < earliest) return reset("cursor-evicted");
     return {
       ok: true,
@@ -373,6 +377,7 @@ export class CodingRuntimeEventHub {
   private newRun(runId: string): RunBuffer {
     const run: RunBuffer = {
       nextSequence: 0,
+      evictedThrough: -1,
       bytes: 0,
       terminal: false,
       events: [],
@@ -406,11 +411,7 @@ export class CodingRuntimeEventHub {
     )
       return false;
     while (run.events.length >= this.maxEvents || run.bytes + incoming.bytes > this.maxBytes) {
-      const lossyIndex = evictionIndex(run, incoming);
-      if (lossyIndex < 0) return false;
-      const removed = run.events.splice(lossyIndex, 1)[0];
-      if (removed === undefined) return false;
-      run.bytes -= removed.bytes;
+      if (!evictOne(run, incoming)) return false;
     }
     return true;
   }
@@ -444,12 +445,37 @@ export class CodingRuntimeEventHub {
   }
 }
 
+function evictOne(run: RunBuffer, incoming: RetainedEvent): boolean {
+  const index = evictionIndex(run, incoming);
+  const removed = index < 0 ? undefined : run.events.splice(index, 1)[0];
+  if (removed === undefined) return false;
+  run.bytes -= removed.bytes;
+  if (run.events.slice(0, index).every(({ event }) => isOncePerRunFact(event)))
+    run.evictedThrough = removed.event.sequence;
+  return true;
+}
+
 // A terminal frame always fits: once no ordinary frame is left to evict, it displaces the oldest
 // retained non-terminal frame, so a subscriber that reconnects still learns how the run ended.
 function evictionIndex(run: RunBuffer, incoming: RetainedEvent): number {
+  const ordinary = run.events.findIndex(
+    ({ critical, event }) => !critical && !isOncePerRunFact(event),
+  );
+  if (ordinary >= 0) return ordinary;
   const lossy = run.events.findIndex(({ critical }) => !critical);
   if (lossy >= 0 || !isTerminal(incoming.event)) return lossy;
   return run.events.findIndex(({ event }) => !isTerminal(event));
+}
+
+// Told once per run and shown for as long as it runs: ordinary frames leave before them, so a reload
+// in a long run still finds them. They are not critical: they never cost a run its capacity, and a
+// terminal projection drops them like every other frame that carries repository text.
+function isOncePerRunFact(event: CodingWorkbenchRuntimeSseEvent): boolean {
+  return (
+    event.kind === "runtime-event" &&
+    (event.eventKind === "native-project-agents-refused" ||
+      event.eventKind === "native-agent-models-refused")
+  );
 }
 
 function validateReplayCursor(

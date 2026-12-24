@@ -122,7 +122,8 @@ function agentExists(name: string, items: OpenCodeAdmittedAgents): boolean {
 }
 
 // Told by the project agents notice, or switched off on purpose. The notice names only a noticeable
-// name and only its first ones; a withheld agent beyond that would otherwise be told nowhere.
+// name and only its first ones; a withheld agent beyond that would otherwise be told nowhere, so
+// its setting is counted, also when an agent of such a name is only switched off.
 function toldElsewhere(name: string, items: OpenCodeAdmittedAgents): boolean {
   const refusedAt = (items.refusedAgents ?? []).findIndex((refused) => refused.name === name);
   if (refusedAt >= 0) return refusedAt < CODING_WORKBENCH_MAX_REFUSED_PROJECT_AGENTS;

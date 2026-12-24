@@ -397,14 +397,20 @@ function agentModelField(
 // YAML spells "no value" as nothing, `~` or `null`; an empty text asks for no model either.
 const NO_MODEL = /^(?:~|null|Null|NULL|""|'')?$/u;
 
+function namesNoModel({ value, continuation }: FrontmatterEntry): boolean {
+  // An empty block scalar (`|`, `>-`) is an empty text.
+  const first = BLOCK_SCALAR_INDICATOR.test(value) ? "" : value;
+  const written = [first, ...continuation].map(stripInlineComment).filter((line) => line !== "");
+  return NO_MODEL.test(written.join(" "));
+}
+
 function repositoryAgentModel(
   entries: readonly FrontmatterEntry[],
   context: RepositoryItemContext,
 ): RepositoryAgentModel | undefined {
   const entry = entryNamed(entries, "model");
   if (entry === undefined || context.agentModel === undefined) return undefined;
-  if (entry.continuation.length === 0 && NO_MODEL.test(stripInlineComment(entry.value)))
-    return undefined;
+  if (namesNoModel(entry)) return undefined;
   const scalar = scalarOf(entry);
   if (!scalar.ok) return {};
   const routed = context.agentModel(scalar.value);

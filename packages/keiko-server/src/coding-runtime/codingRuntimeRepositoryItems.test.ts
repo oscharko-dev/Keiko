@@ -830,7 +830,9 @@ describe("repository item admission", () => {
         ".opencode/agents/none-a.md": agent("null"),
         ".opencode/agents/none-b.md": agent("~ # unset"),
         ".opencode/agents/none-c.md": agent('""'),
-        ".opencode/agents/none-d.md": agent(""),
+        ".opencode/agents/none-d.md": agent("\n  # model: lab/x"),
+        ".opencode/agents/none-e.md": agent("\n  null"),
+        ".opencode/agents/none-f.md": agent(">-"),
         "opencode.json": JSON.stringify({ agent: { bench: { mode: "subagent", model: "x/y" } } }),
       });
       const { port } = portFor(workspace, {
@@ -846,6 +848,8 @@ describe("repository item admission", () => {
         "none-b",
         "none-c",
         "none-d",
+        "none-e",
+        "none-f",
         "odd",
         "own",
         "plain",
