@@ -258,6 +258,7 @@ const GATEWAY_RETRY_SCHEDULED_OPERATION = defineActivityLogOperation({
         "output-exhausted-repair",
         "empty-answer-repair",
         "reasoning-restore-repair",
+        "reasoning-fold-repair",
         "reasoning-withhold-repair",
       ],
     },
@@ -454,6 +455,7 @@ export type RetryRepairReason =
   // #4351: a provider rejected the next tool round for want of the previous assistant reasoning; the
   // one retry restores the current turn's reasoning and sends no correction.
   | "reasoning-restore-repair"
+  | "reasoning-fold-repair"
   // #4351: a deployment learned to want its reasoning back rejected a continuation that carried it;
   // the one retry sends the same request without it, and its success unlearns the deployment.
   | "reasoning-withhold-repair";
@@ -482,7 +484,7 @@ type RetryScheduledReason = "retryable-error" | RetryRepairReason;
 /** The repairs that send a correction to the model (the reasoning repairs of #4351 send none). */
 export type SteeredAnswerRepairReason = Exclude<
   RetryRepairReason,
-  "reasoning-restore-repair" | "reasoning-withhold-repair"
+  "reasoning-restore-repair" | "reasoning-withhold-repair" | "reasoning-fold-repair"
 >;
 
 // The gateway's own repair of an answer the model could not use: one that exhausted its output

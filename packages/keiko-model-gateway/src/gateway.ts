@@ -52,7 +52,7 @@ import { GatewayPromptAdmission, ProviderPromptCounter } from "./gateway-prompt-
 import { knownPromptTokenCount, PromptCalibrationLedger } from "./prompt-calibration.js";
 import { findConfiguredCapability } from "./model-selection.js";
 import { carriedReasoning, SYNTHESIZED_TOOL_CALL_ID_PREFIX } from "./normalize.js";
-import { GatewayReasoningHistory } from "./reasoning-history.js";
+import { GatewayReasoningHistory, type ReasoningDemandStore } from "./reasoning-history.js";
 import {
   activityLogErrorKind,
   logEndpointHost,
@@ -157,6 +157,8 @@ export interface GatewayDeps {
   readonly spendBudget?: GatewaySpendBudget | undefined;
   readonly adapter?: ProviderAdapter | undefined;
   readonly clock?: Clock | undefined;
+  // Deployments learned to demand earlier turns' reasoning, kept beyond a restart by the host.
+  readonly reasoningDemands?: ReasoningDemandStore | undefined;
   // Randomness source for the retry backoff's equal jitter. Injectable so tests
   // that pin exact sleep/budget arithmetic stay deterministic (same philosophy
   // as the injectable Clock). Defaults to Math.random.
@@ -1223,7 +1225,13 @@ function announcementInput(announcement: AttemptAnnouncement): {
 
 // The steered repair of a call, set the moment the repaired attempt starts and absent until then.
 // Shared by the buffered attempt state and the prepared stream, and read once the call settles.
-type ReasoningRepairKind = "restore" | "withhold";
+type ReasoningRepairKind = "restore" | "withhold" | "fold";
+
+const REASONING_REPAIR_REASONS = {
+  restore: "reasoning-restore-repair",
+  withhold: "reasoning-withhold-repair",
+  fold: "reasoning-fold-repair",
+} as const;
 
 interface OutputRepairState {
   steered?: SteeredRepair | undefined;
@@ -1646,7 +1654,7 @@ export class Gateway {
     );
     this.reasoningHistory =
       deps.reasoningHistorySource?.reasoningHistory ??
-      new GatewayReasoningHistory(this.log, this.wallNow);
+      new GatewayReasoningHistory(this.log, this.wallNow, deps.reasoningDemands);
     this.configurationCorrelationId = deps.configurationCorrelationId;
     this.onContextWindowReported = deps.onContextWindowReported;
     this.providers = new Map(config.providers.map((p) => [p.modelId, p]));
@@ -1661,10 +1669,10 @@ export class Gateway {
   ): (error: Error) => RetryRepairReason | undefined {
     return (error): RetryRepairReason | undefined => {
       if (!isUnattributedRejection(error)) return undefined;
-      const kind = this.reasoningRepairKind(request, provider);
+      const kind = this.reasoningRepairKind(request, provider, error);
       if (kind === undefined) return undefined;
       this.reasoningGrants.set(error, kind);
-      return kind === "restore" ? "reasoning-restore-repair" : "reasoning-withhold-repair";
+      return REASONING_REPAIR_REASONS[kind];
     };
   }
 
@@ -1674,8 +1682,10 @@ export class Gateway {
   private reasoningRepairKind(
     request: GatewayCallRequest,
     provider: ModelProviderConfig,
+    rejection: Error,
   ): ReasoningRepairKind | undefined {
     if (this.reasoningHistory.canRestoreCurrentTurn(request, provider)) return "restore";
+    if (this.reasoningHistory.canFold(request, provider, rejection)) return "fold";
     return this.reasoningHistory.canWithholdCurrentTurn(request, provider) ? "withhold" : undefined;
   }
 
@@ -1684,9 +1694,9 @@ export class Gateway {
     request: GatewayCallRequest,
     provider: ModelProviderConfig,
   ): GatewayCallRequest {
-    return kind === "restore"
-      ? this.reasoningHistory.restoreCurrentTurn(request, provider)
-      : this.reasoningHistory.withholdReasoning(request);
+    if (kind === "restore") return this.reasoningHistory.restoreCurrentTurn(request, provider);
+    if (kind === "fold") return this.reasoningHistory.fold(request);
+    return this.reasoningHistory.withholdReasoning(request);
   }
 
   // Only a retry that succeeded teaches anything: the deployment rejected the continuation in one
@@ -1697,6 +1707,8 @@ export class Gateway {
     provider: ModelProviderConfig,
   ): void {
     if (state.reasoningRepair?.kind === "restore") this.reasoningHistory.learn(request, provider);
+    else if (state.reasoningRepair?.kind === "fold")
+      this.reasoningHistory.learnDemand(request, provider);
     else if (state.reasoningRepair?.kind === "withhold")
       this.reasoningHistory.unlearn(request, provider);
   }

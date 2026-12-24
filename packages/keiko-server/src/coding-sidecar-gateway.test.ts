@@ -32,7 +32,6 @@ import {
   ProviderError,
   ProviderResponseInvalidError,
   ResponseRedactionError,
-  ReasoningHistoryUnavailableError,
   resolveCodingSafeSidecarGatewayProfile,
   toolCallingConfigurationFingerprint,
   type GatewayCallRequest,
@@ -13974,13 +13973,13 @@ describe("coding sidecar completed reasoning continuation", () => {
   );
 });
 
-it("explains unavailable continuation after a live stream has opened", async () => {
+it("reports a rejection after a live stream has opened", async () => {
   const sink = captureServerLog("warn");
   const response = mockResponse({ captureBody: true });
   const stream = async function* (): AsyncGenerator<GatewayStreamChunk> {
     await Promise.resolve();
     yield { type: "delta", token: "Visible partial answer.\nMore." };
-    throw new ReasoningHistoryUnavailableError();
+    throw new ProviderError("synthetic rejection", 400);
   };
   try {
     const deps = {
@@ -14009,10 +14008,7 @@ it("explains unavailable continuation after a live stream has opened", async () 
     );
     expect(result).toBe(STREAMING);
     expect(response.body()).toContain("Visible partial answer.");
-    expect(response.body()).toContain(
-      "Model continuation is unavailable. Start a new coding task.",
-    );
-    expect(response.body()).not.toContain("The model provider rejected this turn.");
+    expect(response.body()).toContain("The model provider rejected this turn.");
     expect(response.body()).not.toContain('"finish_reason":"error"');
     expect(
       sink.events.find((event) => event.op === "coding-sidecar.gateway.turn-failed")?.extra,
@@ -14022,13 +14018,13 @@ it("explains unavailable continuation after a live stream has opened", async () 
     resetServerLogger();
   }
 });
-it("explains unavailable continuation after a live stream has opened when the answer is a single line", async () => {
+it("reports a rejection after a live stream has opened when the answer is a single line", async () => {
   const sink = captureServerLog("warn");
   const response = mockResponse({ captureBody: true });
   const stream = async function* (): AsyncGenerator<GatewayStreamChunk> {
     await Promise.resolve();
     yield { type: "delta", token: "Visible partial answer." };
-    throw new ReasoningHistoryUnavailableError();
+    throw new ProviderError("synthetic rejection", 400);
   };
   try {
     const deps = {
@@ -14057,10 +14053,7 @@ it("explains unavailable continuation after a live stream has opened when the an
     );
     expect(result).toBe(STREAMING);
     expect(response.body()).toContain("Visible partial answer.");
-    expect(response.body()).toContain(
-      "Model continuation is unavailable. Start a new coding task.",
-    );
-    expect(response.body()).not.toContain("The model provider rejected this turn.");
+    expect(response.body()).toContain("The model provider rejected this turn.");
     expect(response.body()).not.toContain('"finish_reason":"error"');
     expect(
       sink.events.find((event) => event.op === "coding-sidecar.gateway.turn-failed")?.extra,

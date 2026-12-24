@@ -93,6 +93,11 @@ function fixture(): {
   };
 }
 
+function expectAsText(sent: GatewayCallRequest): void {
+  expect(sent.messages.some((message) => message.reasoningContent !== undefined)).toBe(false);
+  expect(sent.messages.some((message) => message.role === "assistant")).toBe(false);
+}
+
 describe("transient completed reasoning state", () => {
   it("records exact UTF-8 counts through the production log formatter, without content or scope", () => {
     const f = fixture();
@@ -120,28 +125,37 @@ describe("transient completed reasoning state", () => {
   it.each(["length", "content_filter"] as const)("never retains a %s answer", (finishReason) => {
     const f = fixture();
     f.history.remember(INITIAL, PROVIDER, { ...ANSWER, finishReason });
-    expect(() => f.history.prepare(followup(), PROVIDER)).toThrow("reasoning history");
+    expectAsText(f.history.prepare(followup(), PROVIDER));
   });
 
   it("never retains a cancelled answer", () => {
     const f = fixture();
     f.history.remember({ ...INITIAL, cancellationSignal: AbortSignal.abort() }, PROVIDER, ANSWER);
-    expect(() => f.history.prepare(followup(), PROVIDER)).toThrow("reasoning history");
+    expectAsText(f.history.prepare(followup(), PROVIDER));
   });
 
   it("ignores untrusted echoed reasoning and refuses missing scope or state", () => {
     const f = fixture();
     for (const value of [followup(), { ...followup(), reasoningScope: undefined }]) {
-      expect(() => f.history.prepare(value, PROVIDER)).toThrow("reasoning history");
+      expectAsText(f.history.prepare(value, PROVIDER));
     }
-    expect(f.events.every((event) => event.extra?.state === "unavailable")).toBe(true);
+    expect(f.events.every((event) => event.extra?.state === "folded")).toBe(true);
   });
 
-  it("expires idle state and requires fresh history", () => {
+  it("keeps an open turn's reasoning however long the turn waits", () => {
     const f = fixture();
     f.history.remember(INITIAL, PROVIDER, ANSWER);
+    f.advance(48 * REASONING_HISTORY_TTL_MS);
+    const sent = f.history.prepare(followup(), PROVIDER);
+    expect(sent.messages.some((message) => message.reasoningContent !== undefined)).toBe(true);
+  });
+
+  it("expires an ended turn's state and goes on as text", () => {
+    const f = fixture();
+    f.history.remember(INITIAL, PROVIDER, ANSWER);
+    f.history.endTurn(INITIAL, PROVIDER);
     f.advance(REASONING_HISTORY_TTL_MS);
-    expect(() => f.history.prepare(followup(), PROVIDER)).toThrow("reasoning history");
+    expectAsText(f.history.prepare(followup(), PROVIDER));
   });
 
   // Owner decision 2026-11-24: a long run retains up to 16,384 entries and 128 MiB; the TTL is kept.
@@ -159,9 +173,7 @@ describe("transient completed reasoning state", () => {
         ANSWER,
       );
     }
-    expect(() => f.history.prepare({ ...followup(), reasoningScope: "scope-0" }, PROVIDER)).toThrow(
-      "reasoning history",
-    );
+    expectAsText(f.history.prepare({ ...followup(), reasoningScope: "scope-0" }, PROVIDER));
     expect(
       f.history.prepare(
         { ...followup(), reasoningScope: `scope-${String(REASONING_HISTORY_MAX_ENTRIES)}` },
@@ -178,7 +190,7 @@ describe("transient completed reasoning state", () => {
       reasoning: "Different successful reasoning.",
     });
     f.history.remember(INITIAL, PROVIDER, ANSWER);
-    expect(() => f.history.prepare(followup(), PROVIDER)).toThrow("reasoning history");
+    expectAsText(f.history.prepare(followup(), PROVIDER));
   });
 
   it("evicts idle entries before recently restored history at the entry bound", () => {
@@ -195,9 +207,7 @@ describe("transient completed reasoning state", () => {
     expect(f.history.prepare(active, PROVIDER).messages[1]?.reasoningContent).toBe(
       ANSWER.reasoning,
     );
-    expect(() => f.history.prepare({ ...followup(), reasoningScope: "scope-1" }, PROVIDER)).toThrow(
-      "reasoning history",
-    );
+    expectAsText(f.history.prepare({ ...followup(), reasoningScope: "scope-1" }, PROVIDER));
   });
 
   it.each(["baseUrl", "modelId", "deploymentIdentitySha256"] as const)(
@@ -206,9 +216,7 @@ describe("transient completed reasoning state", () => {
       const f = fixture();
       f.history.remember(INITIAL, PROVIDER, ANSWER);
       const value = field === "baseUrl" ? "https://other.example/v1" : "b".repeat(64);
-      expect(() => f.history.prepare(followup(), { ...PROVIDER, [field]: value })).toThrow(
-        "reasoning history",
-      );
+      expectAsText(f.history.prepare(followup(), { ...PROVIDER, [field]: value }));
     },
   );
 
@@ -260,7 +268,7 @@ it("refuses an oversized entry without logging assistant bytes as reasoning byte
     state: "capacity-exceeded",
     reasoningBytes: Buffer.byteLength(ANSWER.reasoning ?? ""),
   });
-  expect(() => f.history.prepare(followup(oversized), PROVIDER)).toThrow("reasoning history");
+  expectAsText(f.history.prepare(followup(oversized), PROVIDER));
 });
 
 it("reapplies the current content policy when an earlier call preserved model content", () => {
@@ -305,8 +313,7 @@ it("refuses conflicts when pre-existing refinement caches join", () => {
     reasoning: "Conflicting successful reasoning.",
   });
   next.history.join(old.history);
-  for (const owner of [old, next])
-    expect(() => owner.history.prepare(followup(), PROVIDER)).toThrow("reasoning history");
+  for (const owner of [old, next]) expectAsText(owner.history.prepare(followup(), PROVIDER));
 });
 
 describe("what an unconfigured deployment keeps for one turn (#4351)", () => {

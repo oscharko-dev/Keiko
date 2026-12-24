@@ -1,3 +1,4 @@
+import { noteReasoningRejection } from "./reasoning-fold.js";
 import type { GatewayCallRequest } from "./gateway.js";
 import { abortError, requestSignal } from "./caller-abort.js";
 import { physicalSendRequest, SendHeldError } from "./gateway-physical-send.js";
@@ -1739,13 +1740,15 @@ function mapProviderFailure(
   const reported = streamed
     ? `reported status ${String(status)} mid-stream`
     : `returned HTTP ${String(status)}`;
-  throw new ProviderError(
+  const failure = new ProviderError(
     `provider ${reported} for '${modelId}'`,
     status,
     secrets,
     retryAfter,
     retryAfterHeader,
   );
+  noteReasoningRejection(failure, payload);
+  throw failure;
 }
 
 // A failure the provider, or a proxy such as LiteLLM, writes into a stream it has already started:

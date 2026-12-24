@@ -260,8 +260,8 @@ describe("a provider that demands its reasoning back, detected from its own reje
     await expect(gateway.chat(request(afterTool(first)))).rejects.toThrow(
       "reasoning_content must be passed back",
     );
-    // One request, no restored retry behind it.
-    expect(calls).toBe(2);
+    // The request and one retry as text; no restored retry.
+    expect(calls).toBe(3);
   });
 
   it("answers a stream rejected before its first chunk the same way", async () => {
@@ -412,11 +412,17 @@ describe("what is kept for the current turn alone is dropped when the turn ENDS"
   // A continuation of the first round, answered by a provider that would demand reasoning back.
   async function endedBy(
     end: (gateway: Gateway, first: NormalizedResponse) => Promise<unknown>,
-  ): Promise<{ readonly calls: () => number; readonly replay: () => Promise<unknown> }> {
+  ): Promise<{
+    readonly calls: () => number;
+    readonly replay: () => Promise<unknown>;
+    readonly restored: () => boolean;
+  }> {
     let calls = 0;
     let rejectAll = false;
-    const gateway = gatewayFor(configuration(), () => {
+    let restored = false;
+    const gateway = gatewayFor(configuration(), (input) => {
       calls += 1;
+      if (rejectAll && hasReasoning(input)) restored = true;
       if (calls === 1) return Promise.resolve(answer(true));
       if (rejectAll) return Promise.reject(new ProviderError("reasoning_content missing", 400));
       return Promise.resolve(answer(false));
@@ -428,14 +434,16 @@ describe("what is kept for the current turn alone is dropped when the turn ENDS"
     return {
       calls: (): number => calls,
       replay: (): Promise<unknown> => gateway.chat(request(afterTool(first))),
+      restored: (): boolean => restored,
     };
   }
 
   it("on a final answer", async () => {
     const turn = await endedBy((gateway, first) => gateway.chat(request(afterTool(first))));
     await expect(turn.replay()).rejects.toThrow("reasoning_content missing");
-    // One request and no restored retry behind it: nothing of the ended turn remains.
-    expect(turn.calls()).toBe(2);
+    // The request and its one retry as text: nothing of the ended turn's reasoning remains.
+    expect(turn.calls()).toBe(3);
+    expect(turn.restored()).toBe(false);
   });
 
   it("on a failure", async () => {
@@ -454,8 +462,8 @@ describe("what is kept for the current turn alone is dropped when the turn ENDS"
     await expect(gateway.chat(request(afterTool(first)))).rejects.toThrow();
     calls = 1;
     await expect(gateway.chat(request(afterTool(first)))).rejects.toThrow();
-    // The failure ended the turn: the replay is one request, with no restore retry behind it.
-    expect(calls).toBe(2);
+    // The failure ended the turn: the replay is retried once, as text.
+    expect(calls).toBe(3);
     expect(gateway.learnedReasoningOnToolTurns(MODEL)).toBe(false);
   });
 
@@ -477,7 +485,7 @@ describe("what is kept for the current turn alone is dropped when the turn ENDS"
     await expect(gateway.chat(request(afterTool(first)))).rejects.toThrow(
       "reasoning_content missing",
     );
-    expect(calls).toBe(2);
+    expect(calls).toBe(3);
   });
 });
 
