@@ -58,6 +58,10 @@ import {
   TimeoutError,
   TransportError,
   UnknownModelError,
+  catalogSpendLimitPricing,
+  listCatalogModels,
+  lookupCatalogModel,
+  MODEL_CATALOG_PROVENANCE,
 } from "./index.js";
 import type {
   CapabilityQuery,
@@ -98,6 +102,14 @@ import type {
   CompletionModelSelection,
   CompletionSelectionOptions,
   ModelGatewayLogContext,
+  CatalogModel,
+  CatalogPriceTier,
+  CatalogPricing,
+  CatalogProvenance,
+  CatalogProviderId,
+  CatalogReasoning,
+  CatalogTimeOfDayFactor,
+  CatalogTokenPrices,
 } from "./index.js";
 
 // The packaged manifest owns the version; a literal here re-states it and goes
@@ -114,6 +126,13 @@ describe("keiko-model-gateway package surface", () => {
   it("exposes the capability registry as a frozen-shaped readonly array", () => {
     expect(Array.isArray(CAPABILITY_REGISTRY)).toBe(true);
     expect(Array.isArray(CAPABILITY_DATA)).toBe(true);
+  });
+
+  it("exposes the shipped model catalogue's lookups and provenance (#4980)", () => {
+    expect(typeof lookupCatalogModel).toBe("function");
+    expect(typeof listCatalogModels).toBe("function");
+    expect(typeof catalogSpendLimitPricing).toBe("function");
+    expect(MODEL_CATALOG_PROVENANCE.sourceUrl).toBe("https://models.dev/api.json");
   });
 
   it("exposes the capability helpers as callable functions", () => {
@@ -325,6 +344,14 @@ describe("keiko-model-gateway package surface", () => {
     pin<CompletionModelSelection>();
     pin<CompletionSelectionOptions>();
     pin<ModelGatewayLogContext>();
+    pin<CatalogModel>();
+    pin<CatalogPriceTier>();
+    pin<CatalogPricing>();
+    pin<CatalogProvenance>();
+    pin<CatalogProviderId>();
+    pin<CatalogReasoning>();
+    pin<CatalogTimeOfDayFactor>();
+    pin<CatalogTokenPrices>();
     // The pins above are compile-time only: `pin<T>()` is erased, so the real check is that
     // `tsc` can resolve each re-export. What IS observable at runtime is whether the barrel
     // loads at all — a circular or broken re-export throws here. The previous

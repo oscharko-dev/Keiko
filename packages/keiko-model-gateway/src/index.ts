@@ -364,3 +364,6 @@ export { ResponseRedactionError } from "./openai-adapter.js";
 export type { GatewayToolCatalogBridge } from "./toolCatalogBridge.js";
 
 export { cancellableDelay } from "./resilience.js";
+
+// The public model catalogue that ships with the product (#4980): offline lookups, never a registry.
+export * from "./model-catalog/index.js";
