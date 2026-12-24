@@ -1,4 +1,4 @@
-// A working day in the Coding Workbench, as a person on a Windows PC has it (#4936): one window,
+// A working day in the Coding Workbench, as a person on a Windows PC or a Mac has it (#4936): one window,
 // many tasks in a row in the same worktree, a question back, the project's tests, a commit, a
 // follow-up question, "New task", Coding History, a second Workbench window and Keiko started again
 // in the middle of the day. The model is the scripted twin, so every answer is the plan's and never a
@@ -628,14 +628,16 @@ async function exercise(context, records) {
 }
 
 async function main(source) {
-  if (process.platform !== "win32") throw new Error("the working day is measured on Windows");
+  if (!["win32", "darwin"].includes(process.platform)) {
+    throw new Error("the working day is measured on Windows and macOS");
+  }
   const root = mkdtempSync(join(realpathSync(homedir()), "keiko-workbench-day-"));
   const twin = await startCustomerShapeLiteLlmTwin();
   let context;
   const records = [];
   try {
     const artifact = installFrom(join(root, "consumer"), source);
-    context = await setupProduct(root, "windows-workbench-day", artifact, twin);
+    context = await setupProduct(root, `${process.platform}-workbench-day`, artifact, twin);
     rmSync(context.repository, { recursive: true, force: true });
     createRepository(context.repository, "https://code.example.invalid/team/workbench-day.git");
     addMediumProject(context.repository);

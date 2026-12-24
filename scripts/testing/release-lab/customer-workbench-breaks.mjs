@@ -25,7 +25,7 @@ import {
 } from "./customer-workbench-day.mjs";
 
 const HELPER = "keiko-runtime-supervisor.exe";
-const RUNTIME = "opencode.exe";
+const RUNTIME = process.platform === "win32" ? "opencode.exe" : "opencode";
 // Longer than the lab needs to end a program while the model is asked.
 const ANSWER_MS = 40_000;
 // Slower than a person likes, faster than any limit of Keiko's.
