@@ -1,10 +1,13 @@
-import { render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import { axe } from "jest-axe";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import type { SkillDiscoveryResultV1 } from "@oscharko-dev/keiko-contracts";
 import { validateSkillDiscoveryResultV1 } from "@oscharko-dev/keiko-contracts/runtime/coding-skill-discovery";
-import { ApprovedSkillsDisclosure } from "./CodingWorkbenchApprovedSkills";
+import {
+  ApprovedSkillsDisclosure,
+  ApprovedSkillsReadNotice,
+} from "./CodingWorkbenchApprovedSkills";
 
 function listing(skills: readonly Record<string, unknown>[]): SkillDiscoveryResultV1 {
   const validated = validateSkillDiscoveryResultV1({
@@ -108,5 +111,24 @@ describe("ApprovedSkillsDisclosure (#3417)", () => {
         ["serious", "critical"].includes(violation.impact ?? ""),
       ),
     ).toEqual([]);
+  });
+});
+
+describe("ApprovedSkillsReadNotice", () => {
+  it("keeps the focus in the Workbench when the focused Retry is withdrawn", () => {
+    const view = (status: "unavailable" | "loading"): JSX.Element => (
+      <>
+        <textarea id="coding-workbench-task-intent" aria-label="composer" />
+        <ApprovedSkillsReadNotice status={status} retry={vi.fn()} />
+      </>
+    );
+    const { rerender } = render(view("unavailable"));
+    act(() => {
+      screen.getByRole("button", { name: "Try again" }).focus();
+    });
+
+    rerender(view("loading"));
+
+    expect(screen.getByRole("textbox", { name: "composer" })).toHaveFocus();
   });
 });

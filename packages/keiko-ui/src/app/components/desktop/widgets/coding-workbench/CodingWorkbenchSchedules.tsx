@@ -12,7 +12,6 @@ import {
 } from "react";
 import { Button } from "../shared/Button";
 import { Icons } from "../../Icons";
-
 import { InlineMessage } from "../shared/InlineMessage";
 import { CodingWorkbenchReadPanel } from "./CodingWorkbenchReadPanel";
 import type {
@@ -32,6 +31,8 @@ import { useFocusAfterNoticeRetry } from "./codingWorkbenchNoticeFocus";
 import { useHeldNotice } from "./codingWorkbenchPairingHold";
 import styles from "./CodingHistory.module.css";
 
+const ErrorIcon = Icons.error;
+
 /**
  * A scheduled wake is started by the server, not by this window, so no run of this window changes
  * when it fires (U-57). The list is therefore read again once the next active wake is due, after
@@ -39,8 +40,6 @@ import styles from "./CodingHistory.module.css";
  * overdue: at most this many times at that pace until the list changes, then at the slower pace,
  * because a wake may wait much longer for an inactive workspace or another task's run.
  */
-const ErrorIcon = Icons.error;
-
 export const SCHEDULE_REREAD_GRACE_MS = 16_000;
 export const SCHEDULE_REREAD_MAX_ATTEMPTS = 20;
 export const SCHEDULE_REREAD_SLOW_MS = 5 * 60 * 1_000;
