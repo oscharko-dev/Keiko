@@ -2273,7 +2273,7 @@ function useCodingModelOffers(
 
 interface CodingModelSelection {
   readonly human: boolean;
-  /** Nothing is selected in its place: the person picks another model (`chosen-model-removed`). */
+  /** The person's choice that was gone, for the evidence (`ChosenCodingModel.lost`). */
   readonly lostChoice: string | undefined;
   readonly asksForModel: boolean;
   readonly onChange: (modelId: string | null) => void;

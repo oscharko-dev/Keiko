@@ -10,7 +10,7 @@ import type { ModelCapability } from "@oscharko-dev/keiko-contracts";
 export interface ChosenCodingModel {
   /** The chosen model that is gone; nothing is elected while there is one. */
   readonly removed: string | undefined;
-  /** The choice that was gone, until it is selected again: the evidence names it all that time. */
+  /** The choice that was gone, until it is selected again or the person picks another model. */
   readonly lost: string | undefined;
   /** Whether the hint asks for another model: there is one to choose, or the list is being read. */
   readonly asks: boolean;
