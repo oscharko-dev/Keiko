@@ -42,6 +42,19 @@ describe("a red check of another run on the same candidate", () => {
   });
 });
 
+describe("two red results recorded in the other order than they arrived", () => {
+  it("are answered only by a run admitted after the newest one", () => {
+    const checks = new OpenFailedChecks();
+    checks.recordRed(report("test", "failed"), {}, at(1), 200);
+    checks.recordRed(report("test", "failed"), {}, at(1), 100);
+
+    checks.recordPassed(report("test", "passed"), { admittedAtMs: 150 }, at(1));
+    expect(checks.open(at(1))).toEqual(["test"]);
+    checks.recordPassed(report("test", "passed"), { admittedAtMs: 250 }, at(1));
+    expect(checks.open(at(1))).toEqual([]);
+  });
+});
+
 describe("the bound of the open red checks", () => {
   const MAX = 16;
 

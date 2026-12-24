@@ -164,11 +164,15 @@ export class OpenFailedChecks {
   }
 
   private hold(added: OpenFailure, state: CheckState): void {
-    const kept = this.failures.filter(
-      (failure) =>
-        !outdated(state, failure) && (failure.target !== added.target || !replaces(state, failure)),
+    const live = this.failures.filter((failure) => !outdated(state, failure));
+    const replaced = (failure: OpenFailure): boolean =>
+      failure.target === added.target && replaces(state, failure);
+    // Two reports may be recorded in the other order than they arrived: the newest instant counts.
+    const arrivedAtMs = Math.max(
+      added.arrivedAtMs,
+      ...live.filter(replaced).map((failure) => failure.arrivedAtMs),
     );
-    const next = [...kept, added];
+    const next = [...live.filter((failure) => !replaced(failure)), { ...added, arrivedAtMs }];
     const excess = Math.max(0, next.length - this.limit);
     for (const { kind } of next.slice(0, excess)) this.dropped.add(kind);
     this.failures = next.slice(excess);
