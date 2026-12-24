@@ -16,6 +16,9 @@ on:
       - "package-lock.json"
       - "packages/keiko-contracts/**"
       - "packages/keiko-sandbox/**"
+      - "packages/keiko-security/src/browser-handoff-page.ts"
+      - "packages/keiko-security/src/loopback-browser-url.ts"
+      - "packages/keiko-security/src/macos-url-opener*.ts"
       - "packages/keiko-server/src/coding-runtime/**"
       - "packages/keiko-tools/src/darwin-step-custody.ts"
       - "packages/keiko-tools/src/exec.darwin-custody.test.ts"
@@ -23,7 +26,9 @@ on:
       - "scripts/check-vitest-report-ran.mjs"
       - "scripts/stage-dev-coding-runtime.mjs"
   schedule:
-    - cron: "40 4 * * *"
+    # Early on purpose: GitHub starts scheduled runs hours late, and this one belongs into the
+    # evening, when the fewest pull-request runs start (docs/qa/process-control.md, "Start times").
+    - cron: "37 13 * * *"
   workflow_dispatch: {}
   workflow_call: {}
 
@@ -32,7 +37,7 @@ permissions: {}
 jobs:
   native-boundary:
     name: macOS native boundary from the model's shell
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 45
     permissions:
       contents: read
@@ -65,6 +70,7 @@ jobs:
       # The functional journeys include the governed verifier, which this Mac without a container
       # runtime runs under Seatbelt with the step's sandbox member (ADR-0043 D22, #4878); a refused
       # or skipped check fails them. The governed step's own kernel proof runs beside them. The
+      # browser opener (ADR-0141) hands its URL to the system's osascript on standard input. The
       # report check judges exactly the tests the filter selected, so a skip among them fails.
       - name: Run the boundary proofs as the standard account
         run: |
@@ -87,6 +93,7 @@ jobs:
             packages/keiko-server/src/coding-runtime/opencodeNativeDelivery.real.test.ts \
             packages/keiko-server/src/coding-runtime/productionOpenCodeBackend.functional.test.ts \
             packages/keiko-tools/src/exec.darwin-custody.test.ts \
+            packages/keiko-security/src/macos-url-opener.darwin.real.test.ts \
             --reporter=default --reporter=json --outputFile="$HOME/boundary-report/boundary.json"
           tests=$?
           node scripts/check-vitest-report-ran.mjs "$HOME/boundary-report/boundary.json" --select "$selected"

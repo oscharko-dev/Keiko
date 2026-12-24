@@ -1,0 +1,157 @@
+{
+  "schemaVersion": 1,
+  "noticeBoardIssue": 4951,
+  "start": "2026-12-20T04:18:00Z",
+  "characteristics": [
+    {
+      "id": "escaped-defects",
+      "title": "Defects that escaped the gates",
+      "model": "poisson",
+      "opportunity": "merged pull request",
+      "accepted": 0.25,
+      "detect": 0.5,
+      "limit": 3.5,
+      "stopsReuse": true,
+      "reaction": "Start no further gate change. Find the gate each defect should have stopped at, add the missing case there, and switch back the newest gate change if it let the defects through."
+    },
+    {
+      "id": "red-pull-request-runs",
+      "title": "Red CI runs of pull requests",
+      "model": "bernoulli",
+      "opportunity": "decided CI run",
+      "accepted": 0.53,
+      "detect": 0.7,
+      "limit": 6,
+      "stopsReuse": false,
+      "reaction": "Name the job that fails most and move its proof before the push."
+    },
+    {
+      "id": "unstable-tests",
+      "title": "Runs that were red, then green without a change",
+      "model": "bernoulli",
+      "opportunity": "decided CI run",
+      "accepted": 0.02,
+      "detect": 0.06,
+      "limit": 3,
+      "stopsReuse": false,
+      "reaction": "Repair the named test at its cause. No retry and no wider threshold.",
+      "basis": "Tightened on 2026-12-22 from 0.06, 0.15 and 3.5, after runs that only lacked a runner were no longer counted. The new values were chosen when the 3 unstable runs in 47 since the start were already known, so the first alarm of this chart is no independent finding."
+    }
+  ],
+  "fullControl": "nightly-test-control.yml",
+  "monitors": [
+    {
+      "workflow": "sonar-dev-analysis.yml",
+      "maxHours": 36,
+      "stopsReuse": false,
+      "alarmsRed": true
+    },
+    {
+      "workflow": "nightly-test-control.yml",
+      "maxHours": 36,
+      "stopsReuse": true
+    },
+    {
+      "workflow": "test-stability.yml",
+      "maxHours": 36,
+      "stopsReuse": false
+    },
+    {
+      "workflow": "e2e-extended.yml",
+      "job": "extended e2e",
+      "maxHours": 36,
+      "stopsReuse": false
+    },
+    {
+      "workflow": "mutation-security.yml",
+      "maxHours": 36,
+      "stopsReuse": false
+    },
+    {
+      "workflow": "macos-native-boundary.yml",
+      "maxHours": 36,
+      "stopsReuse": false
+    },
+    {
+      "workflow": "code-task-real-binary.yml",
+      "maxHours": 36,
+      "stopsReuse": false
+    },
+    {
+      "workflow": "nightly-perf-evidence.yml",
+      "maxHours": 36,
+      "stopsReuse": false
+    },
+    {
+      "workflow": "osv-scanner.yml",
+      "maxHours": 36,
+      "stopsReuse": false
+    },
+    {
+      "workflow": "release-alignment.yml",
+      "maxHours": 36,
+      "stopsReuse": false
+    },
+    {
+      "workflow": "secret-scanning-queue.yml",
+      "maxHours": 36,
+      "stopsReuse": false
+    },
+    {
+      "workflow": "codeql.yml",
+      "maxHours": 192,
+      "stopsReuse": false
+    },
+    {
+      "workflow": "ci-health.yml",
+      "maxHours": 192,
+      "stopsReuse": false
+    }
+  ],
+  "gateChanges": [
+    {
+      "at": "2026-12-20T10:14:49Z",
+      "pullRequest": 4897,
+      "change": "CI selects tests by the workspaces a pull request affects.",
+      "switchBack": "Run the full test matrix on every pull request again (revert the selection of #4897 in ci.yml)."
+    },
+    {
+      "at": "2026-12-21T21:46:40Z",
+      "pullRequest": 4945,
+      "change": "The dev run after a merge reuses the pull request's proof instead of testing again.",
+      "switchBack": "Let the dev push run every job again (revert the reuse of #4945 in ci.yml)."
+    }
+  ],
+  "reviewer": {
+    "login": "coderabbitai[bot]",
+    "since": "2026-12-22T07:30:00Z",
+    "cleanMerges": 10
+  },
+  "flowLimitsSettled": false,
+  "flow": {
+    "lead-hours": {
+      "title": "Hours from opening to merge",
+      "centre": 15.86,
+      "warning": 29.83,
+      "action": 36.82
+    },
+    "ci-runs": {
+      "title": "CI runs until merge",
+      "centre": 20.31,
+      "warning": 38.43,
+      "action": 47.49
+    },
+    "review-threads": {
+      "title": "Review findings after opening",
+      "centre": 30.24,
+      "warning": 61.1,
+      "action": 76.53
+    },
+    "final-head-attempts": {
+      "title": "CI attempts on the merged head",
+      "centre": 1.22,
+      "warning": 1.56,
+      "action": 1.74
+    }
+  }
+}

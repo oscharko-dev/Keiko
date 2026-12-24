@@ -24,4 +24,5 @@ await runCodingRuntimeJourneyServer({
   managedRoot: commitManagedRoot,
   launcherSessionSecret: COMMIT_LAUNCHER_SECRET,
   commit: true,
+  redTestsOnce: true,
 });

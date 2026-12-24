@@ -1413,3 +1413,37 @@ The optional message catalogs gained one text for a failed Git remotes read, and
 passes cancellation and the correlation id to that read, and cancellation to the blame read. No updater text or layout changed. All nine
 Chromium cases passed on Linux x64 with Node 26.15.1, and the three records bind the new sources. The
 captures were not kept; the committed Linux captures stay.
+
+## Connector lists and chat error texts — 2026-12-22 (#4931)
+
+The message catalogs gained texts for connector lists, Jira drafts and voices, and the chat error texts
+moved out of the base catalog into the module that shows them. No updater text or layout changed. All
+nine Chromium cases passed on Linux x64 with Node 26.15.1, and the three records bind the new sources.
+The captures were not kept; the committed captures stay.
+
+## Texts of lazily loaded windows and Windows checks — 2026-12-22 (#4902, #4794, #4923)
+
+80 texts per language moved from the base catalog into the optional one, and the custody notice names the
+new Windows answer. No updater text or layout changed. All nine Chromium cases passed on Linux x64 with
+Node 26.13.1, and the three records bind the new sources. The captures were not kept; the committed
+captures stay.
+
+## Workbench windows, coding history name and PDF preview — 2026-12-22 (#4931, #4905)
+
+The message catalogs name the coding history the same way in every German text and carry the Workbench
+texts of 1.8.0. No updater text or layout changed. All nine Chromium cases passed on Linux x64 with Node
+26.15.1, and the three records bind the new sources. The captures were not kept; the committed captures
+stay.
+
+## Count of a selection — 2026-12-23 (#4931)
+
+The message catalogs changed the text that counts the options of a selection, so that German no longer
+shows the English word. No updater text or layout changed. All nine Chromium cases passed on Linux x64
+with Node 26.13.1, and the three records bind the new sources. The captures were not kept; the
+committed captures stay.
+
+## Ended coding runs — 2026-12-23 (#4944)
+
+The message for a task workspace that a coding run still uses no longer asks to confirm a recovery. No
+updater text or layout changed. All nine Chromium cases passed on Linux x64 with Node 26.15.1, and the
+three records bind the new sources. The captures were not kept; the committed captures stay.

@@ -59,13 +59,7 @@ export function summarizeForAudit(report: VerificationReport): VerificationAudit
 }
 
 function statusMark(status: VerificationStatus): string {
-  if (status === "passed") {
-    return "pass";
-  }
-  if (status === "skipped") {
-    return "skip";
-  }
-  return "FAIL";
+  return status === "passed" ? "pass" : "FAIL";
 }
 
 function markdownRow(result: VerificationResult): string {
@@ -77,7 +71,11 @@ function markdownRow(result: VerificationResult): string {
 
 // A PR/issue Markdown table. Every cell that can carry command-derived text is redacted.
 export function renderMarkdownSummary(report: VerificationReport): string {
-  const header = `### Verification: ${statusMark(report.overallStatus)} (${report.overallStatus})`;
+  const verdict =
+    report.overallStatus === "skipped"
+      ? "not fully checked"
+      : `${statusMark(report.overallStatus)} (${report.overallStatus})`;
+  const header = `### Verification: ${verdict}`;
   const tableHead =
     "| Kind | Status | Exit | ms | Command | Detail |\n| --- | --- | --- | --- | --- | --- |";
   const rows = report.results.map(markdownRow).join("\n");

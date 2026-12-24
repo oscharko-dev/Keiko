@@ -1,3 +1,4 @@
+import { projectedWorkspace } from "./runtimeIdentifiers.js";
 import {
   checkoutReservation,
   type ProductionCheckoutMutationGuard,
@@ -17,7 +18,14 @@ import type { CodingMemoryRecall } from "./codingMemoryRecallMcp.js";
 import type { CodingJiraPods, CodingJiraRunAuthority } from "./codingJiraPodMcp.js";
 import { canonicalise, sha256Hex } from "@oscharko-dev/keiko-security";
 import { compareStrings } from "@oscharko-dev/keiko-contracts/runtime/comparators";
-import { isAgentAdmitted, openCodeSelectableAgents, runtimeServesPods } from "./opencodeAgents.js";
+import {
+  isAgentAdmitted,
+  isWindowsMappedWorkbench,
+  openCodeSelectableAgents,
+  runtimeServesMappedKnowledge,
+  windowsWorkbenchShellEnabled,
+  runtimeServesPods,
+} from "./opencodeAgents.js";
 import { openCodePromptInputs } from "./opencodePromptInputs.js";
 import { openCodeVisibleToolNames, type OpenCodeToolProfile } from "./opencodeToolSchemas.js";
 import {
@@ -61,6 +69,7 @@ import type {
   CodingWorkbenchRuntimeIntent,
   CodingWorkbenchRuntimeReadiness,
   SkillDiscoveryResultV1,
+  UpdatePortableTarget,
 } from "@oscharko-dev/keiko-contracts";
 import { validateCodingWorkbenchRuntimeEvent } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-validation";
 import { CODING_WORKBENCH_RUNTIME_CONTRACT_VERSION } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime";
@@ -216,6 +225,7 @@ export interface ProductionRuntimeBackendInput {
     | "abortInFlightActions"
     | "markRuntimeRecoveryRequired"
     | "releaseRuntimeAfterReap"
+    | "releaseRuntimeAfterRootExit"
     | "revokeRuntime"
   >;
   readonly onRuntimeEvent: (event: CodingWorkbenchRuntimeEvent) => void;
@@ -242,10 +252,15 @@ export interface QualifiedProductionRuntimeRun {
 }
 
 export interface ProductionRuntimeBackendResolver {
+  readonly warmWindowsSupervisor?: ((correlationId: string | undefined) => void) | undefined;
   /** Startup headroom shared by all runs of the native host. */
   readonly startupMemoryAdmission?: RuntimeStartupMemoryAdmission | undefined;
   /** Captured by the server backend; never selected by task or tool input. */
   readonly toolProfile?: OpenCodeToolProfile | undefined;
+  /** Runtime target selected by the server from the activated portable runtime. */
+  readonly portableTarget?: UpdatePortableTarget | undefined;
+  /** A direct Windows backend equipped to bind OpenCode's shell at launch. */
+  readonly windowsMappedShell?: boolean | undefined;
   /** The same configured MCP selection policy this backend enforces at start. */
   readonly configuredMcpSelection?: CodingWorkbenchRuntimeReadiness["configuredMcpSelection"];
   readonly createRun: (input: ProductionRuntimeBackendInput) => QualifiedProductionRuntimeRun;
@@ -297,6 +312,7 @@ export interface ProductionCodingRuntimeResolverInput {
   readonly editorAgentClient: ProductionManagedWorktreeToolInput["editorAgentClient"];
   readonly serverRuntimeChangeset?: ProductionManagedWorktreeToolInput["serverRuntimeChangeset"];
   readonly verificationRunner: ProductionManagedWorktreeToolInput["verificationRunner"];
+  readonly onWindowsWorkbenchHost?: ((runId: string) => void) | undefined;
   readonly commandRunner?: ProductionManagedWorktreeToolInput["commandRunner"];
   readonly confirmationConsumer?: CodingRuntimeStartConfirmationConsumer | undefined;
   readonly authorityRegistry?: EditorAgentAuthorityRegistry | undefined;
@@ -622,6 +638,14 @@ function backendOptionalPorts(
   };
 }
 
+function hasWindowsMappedShell(backend: ProductionRuntimeBackendResolver): boolean {
+  return (
+    windowsWorkbenchShellEnabled() &&
+    backend.windowsMappedShell === true &&
+    isWindowsMappedWorkbench(backend.toolProfile ?? "direct", backend.portableTarget)
+  );
+}
+
 // F9 (#3873): the run-bound facts a run's settlement reports: the cause a failed run names, read
 // from the runtime authority that enforces both bounds on the composition's own clock, and the
 // run's effort roll-up from the shared run composition that counts it. Grouped here so
@@ -636,9 +660,7 @@ function runBoundFacts(
 > {
   return {
     runEffort: { read: runEffort.read },
-    // Only OpenCode's own (native) profile runs a shell; the mapped profiles' sole command runner
-    // is the governed verifier.
-    taskHasShellTool: toolProfile === "native",
+    taskHasShellTool: toolProfile === "native" || hasWindowsMappedShell(input.backend),
     envelopeDurationExhausted: (runId) =>
       authorities.known(runId)?.envelopeDurationExhausted(runId, runtimeNow(input).getTime()) ===
       true,
@@ -861,7 +883,7 @@ function launchResolver(
     const context = launchContext(input, preparation, requested);
     // Before the one-use confirmation is consumed or authority minted: a refused agent leaves
     // nothing to undo, and the operator's confirmation stays valid for the corrected request.
-    refuseUnsupportedAgent(requested.agent, context.runtimeSource, shared.toolProfile);
+    refuseUnsupportedAgent(requested.agent, context.runtimeSource, input.backend);
     refuseUnsupportedPromptInputs(requested, context.runtimeSource, shared.toolProfile);
     // The Pods the human chose are checked here too, and their identity joins the confirmation.
     const bound = withBoundPods(input, unadmitted(requested), context, shared.toolProfile);
@@ -901,19 +923,20 @@ function launchResolver(
   return prepare === undefined ? { resolve } : { prepare, resolve };
 }
 
-/**
- * `plan` is OpenCode's own read-only agent and exists only on the native service. Another profile,
- * or a Codex subscription run that has no agent concept, cannot honour it, and running the request
- * as the default editing agent would break the read-only expectation it carries (#3897).
- */
+/** Refuse an unavailable agent before consuming the start confirmation. */
 function refuseUnsupportedAgent(
   agent: CodingWorkbenchAgent | undefined,
   runtimeSource: CodingRuntimeTrustedContext["runtimeSource"],
-  toolProfile: OpenCodeToolProfile,
+  backend: Pick<ProductionRuntimeBackendResolver, "toolProfile" | "portableTarget">,
 ): void {
   if (agent === undefined) return;
-  const selectable = runtimeSource === "keiko-sidecar" ? openCodeSelectableAgents(toolProfile) : [];
-  if (!isAgentAdmitted(selectable, agent)) throw new CodingRuntimeAgentUnsupportedError(agent);
+  const { toolProfile, portableTarget } = backend;
+  const selectable =
+    runtimeSource === "keiko-sidecar" && toolProfile !== undefined
+      ? openCodeSelectableAgents(toolProfile, portableTarget)
+      : [];
+  if (!isAgentAdmitted(selectable, agent, toolProfile === "native"))
+    throw new CodingRuntimeAgentUnsupportedError(agent);
 }
 
 /**
@@ -1041,7 +1064,15 @@ function withBoundKnowledgePod(
 ): ProductionRuntimeBackendInput["request"] {
   const scopes = request.knowledgeScopes ?? [];
   if (scopes.length === 0) return request;
-  if (!runtimeServesPods(context.runtimeSource, toolProfile)) {
+  if (
+    !runtimeServesPods(context.runtimeSource, toolProfile) &&
+    !runtimeServesMappedKnowledge(
+      context.runtimeSource,
+      toolProfile,
+      input.backend.portableTarget,
+      input.backend.configuredMcpSelection,
+    )
+  ) {
     input.knowledgePods?.recordBind(request.runId, "unsupported-runtime");
     throw new CodingRuntimeKnowledgePodRefusedError("unsupported-runtime");
   }
@@ -1358,13 +1389,10 @@ interface RunToolContextPieces {
 // independent of the git/CI services `runtimeGitServices` builds, only of the invocation registry
 // leases are coordinated against.
 function prepareRunToolContext(
-  input: ProductionCodingRuntimeResolverInput,
-  request: ProductionRuntimeBackendInput["request"],
-  context: CodingRuntimeTrustedContext,
+  { input, request, context, skillCatalog, editOutcomes }: RunToolSurfaceInput,
   invocationRegistry: ReturnType<typeof createCodingToolInvocationRegistry>,
-  skillCatalog: SkillCatalog,
 ): RunToolContextPieces {
-  const leases = createLeaseCoordinator(invocationRegistry);
+  const leases = createLeaseCoordinator(invocationRegistry, editOutcomes);
   const explicitSkills = createExplicitSkillInvocationTracker(skillCatalog);
   const resolveWorkspaceRootAccess = runWorkspaceRootAccessResolver(input, context);
   if (resolveWorkspaceRootAccess() === undefined) throw new Error("runtime-workspace-unqualified");
@@ -1463,7 +1491,7 @@ function composeRunToolPorts(
 }
 
 function createRunToolSurface(args: RunToolSurfaceInput): RunToolSurface {
-  const { input, request, context, minted, authority, skillCatalog } = args;
+  const { input, context, minted, authority, skillCatalog } = args;
   const invocationRegistry = createCodingToolInvocationRegistry();
   const services = runtimeGitServices(
     input,
@@ -1474,7 +1502,7 @@ function createRunToolSurface(args: RunToolSurfaceInput): RunToolSurface {
     args.onRuntimeEvent,
     args.notifyVerifiedHeadAdvanced,
   );
-  const prepared = prepareRunToolContext(input, request, context, invocationRegistry, skillCatalog);
+  const prepared = prepareRunToolContext(args, invocationRegistry);
   const ports = composeRunToolPorts(args, services, invocationRegistry, prepared);
   return {
     invocationRegistry,
@@ -1713,10 +1741,14 @@ function attachRuntimeMutationLease(
 
 function createLeaseCoordinator(
   invocationRegistry: ReturnType<typeof createCodingToolInvocationRegistry>,
+  editOutcomes: RunToolSurfaceInput["editOutcomes"],
 ): ReturnType<typeof createCodingRuntimeEditorMutationLeaseCoordinator> {
   return createCodingRuntimeEditorMutationLeaseCoordinator({
     invocationRegistry,
-    cancelPendingByAuthorityRun: (runId) => editorAgentRegistry.cancelPendingByAuthorityRun(runId),
+    cancelPendingByAuthorityRun: editorAgentRegistry.cancelPendingByAuthorityRun,
+    recordRollbackIncomplete: (runId): void => {
+      editOutcomes.current?.recordRollbackIncomplete?.(runId);
+    },
   });
 }
 
@@ -2137,10 +2169,14 @@ function managedVerificationOptions(
   onRuntimeEvent: (event: CodingWorkbenchRuntimeEvent) => void,
 ): Pick<
   import("./productionManagedWorktreeTools.js").ProductionManagedWorktreeToolInput,
-  "verificationRunner" | "requestOperatorDecision"
+  "verificationRunner" | "requestOperatorDecision" | "onWindowsWorkbenchHost" | "windowsMappedShell"
 > {
   return {
+    windowsMappedShell: hasWindowsMappedShell(input.backend),
     verificationRunner: input.verificationRunner,
+    onWindowsWorkbenchHost: (): void => {
+      input.onWindowsWorkbenchHost?.(minted.authorityRef.runId);
+    },
     requestOperatorDecision: operatorDecisionRequester(
       () => runtimeNow(input),
       input.diagnostics,
@@ -2430,6 +2466,8 @@ function authorityLifecycle({
       authority.markRecoveryRequired(runId, now().toISOString()),
     releaseRuntimeAfterReap: (runId, receipt) =>
       authority.confirmReaped(runId, receipt, now().toISOString()),
+    releaseRuntimeAfterRootExit: (runId, receipt) =>
+      authority.confirmRootExit(runId, receipt, now().toISOString()),
   };
 }
 
@@ -2535,8 +2573,7 @@ export function createProductionAcceptedInitializationAuthority(
   const binding = Object.freeze({
     runId: projection.runId,
     envelopeDigest: projection.envelopeDigest,
-    workspaceId: first.envelope.binding.workspaceId,
-    workspaceRootDigest: first.envelope.binding.workspaceRootDigest,
+    ...projectedWorkspace(first.envelope.binding),
     expiresAt: first.envelope.authority.expiresAt,
   });
   const deadlineAtMs = Math.min(

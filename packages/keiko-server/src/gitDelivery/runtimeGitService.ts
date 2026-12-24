@@ -1,3 +1,8 @@
+import {
+  approvalRequestIsLive,
+  issueApprovalOnce,
+  withdrawApprovalRequest,
+} from "../coding-runtime/approvalRequest.js";
 import type {
   CodingRuntimeGitBranch,
   CodingRuntimeGitResult,
@@ -35,6 +40,7 @@ import {
   type VerifiedCommitRead,
   verifiedBaseObjectId,
   verifiedHeadObjectId,
+  sameVerifiedCheckout,
 } from "./verifiedCommitFacts.js";
 import { mintProposalId } from "./proposalId.js";
 import type {
@@ -664,9 +670,9 @@ export class RuntimeGitService {
     const proposal = this.proposals.get(id);
     const live = this.options.context();
     return proposal !== undefined &&
-      proposal.expiresAtMs > this.now() &&
-      live?.runId === proposal.runId &&
-      live.envelopeDigest === proposal.context.envelopeDigest &&
+      approvalRequestIsLive(proposal.binding, proposal.expiresAtMs, this.now()) &&
+      live !== undefined &&
+      sameVerifiedCheckout(live, proposal.context) &&
       live.stillAuthorized()
       ? proposal
       : undefined;
@@ -674,12 +680,15 @@ export class RuntimeGitService {
   public issueApproval(id: string): GitDeliveryIssuedApproval | undefined {
     const proposal = this.review(id);
     if (proposal === undefined) return undefined;
-    const issued = this.store().issue({
-      binding: proposal.binding,
-      approvedByUserId: GIT_DELIVERY_LOCAL_OPERATOR_ID,
-      nowMs: this.now(),
-      ttlMs: proposal.expiresAtMs - this.now(),
-    });
+    const issued = issueApprovalOnce(proposal.binding, () =>
+      this.store().issue({
+        binding: proposal.binding,
+        approvedByUserId: GIT_DELIVERY_LOCAL_OPERATOR_ID,
+        nowMs: this.now(),
+        ttlMs: proposal.expiresAtMs - this.now(),
+      }),
+    );
+    if (issued === undefined) return undefined;
     this.log(proposal.context, "approval", { state: "issued", proposalId: id });
     return issued;
   }
@@ -700,9 +709,14 @@ export class RuntimeGitService {
     this.log(proposal.context, "approval", { state: "consumed", proposalId: id });
     return lease;
   }
+  private withdrawProposals(): void {
+    for (const proposal of this.proposals.values()) withdrawApprovalRequest(proposal.binding);
+    this.proposals.clear();
+  }
+
   public invalidate(): void {
     this.generation += 1;
-    this.proposals.clear();
+    this.withdrawProposals();
     this.leases = new WeakMap();
   }
   public async execute(
@@ -999,7 +1013,7 @@ export class RuntimeGitService {
   }
   private invalidateAfterBranchChange(): void {
     // Not `invalidate()`: that closes the generation this very call stands on.
-    this.proposals.clear();
+    this.withdrawProposals();
     this.leases = new WeakMap();
     this.options.invalidateVerification();
     this.options.invalidateDelivery?.();
@@ -1030,7 +1044,9 @@ export class RuntimeGitService {
   }
   private pruneExpired(): void {
     for (const [id, proposal] of this.proposals) {
-      if (proposal.expiresAtMs <= this.now()) this.proposals.delete(id);
+      if (approvalRequestIsLive(proposal.binding, proposal.expiresAtMs, this.now())) continue;
+      withdrawApprovalRequest(proposal.binding);
+      this.proposals.delete(id);
     }
   }
   // Every refusal here is a complete Git result under a freshly minted id nothing is stored for:
@@ -1263,6 +1279,20 @@ export class RuntimeGitService {
       digest === proposal.command.worktreeDigest
     );
   }
+  private indexEffectIsCurrent(
+    context: VerifiedCommitRunContext,
+    proposal: RuntimeGitProposal,
+  ): boolean {
+    const live = this.options.context();
+    return (
+      live !== undefined &&
+      sameVerifiedCheckout(live, proposal.context) &&
+      context.stillAuthorized() &&
+      live.stillAuthorized() &&
+      approvalRequestIsLive(proposal.binding, proposal.expiresAtMs, this.now())
+    );
+  }
+
   private async mutateIndex(
     context: VerifiedCommitRunContext,
     proposal: RuntimeGitProposal,
@@ -1289,7 +1319,8 @@ export class RuntimeGitService {
           {
             ...this.options.execution,
             signal: context.signal,
-            beforeIndexUpdate: () => context.stillAuthorized() && buffersSettled(),
+            beforeIndexUpdate: () =>
+              this.indexEffectIsCurrent(context, proposal) && buffersSettled(),
             ...(context.readSession === undefined ? {} : { readSession: context.readSession }),
             snapshotReader: () =>
               readGitRawWorktreeSnapshotAtHead(

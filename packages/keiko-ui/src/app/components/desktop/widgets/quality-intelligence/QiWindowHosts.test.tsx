@@ -37,6 +37,7 @@ function context(): WindowRenderContext {
     openWindow: vi.fn(() => "run-window"),
     focusWindow: vi.fn(),
     updateWindow: vi.fn(),
+    updateWindowCfg: vi.fn(),
     openEditorFile: vi.fn(() => ({ ok: false as const, message: "Unavailable" })),
   };
 }

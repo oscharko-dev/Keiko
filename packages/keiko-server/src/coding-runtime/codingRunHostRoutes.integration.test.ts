@@ -38,13 +38,18 @@ import { UI_HOST } from "../server.js";
 import { createInMemoryUiStore } from "../store/index.js";
 import { runMigrations } from "../store/schema.js";
 import { closeUiTestServer, startUiTestServer } from "../ui-test-server/_support.js";
+import { validateCodingWorkbenchRuntimeSnapshot } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
+import { createInMemoryEvidenceStore } from "@oscharko-dev/keiko-evidence";
+import { createCodingRuntimeEvidenceAggregator } from "./codingRuntimeEvidenceAggregator.js";
+import { createCodingRuntimeControlPlane } from "./codingRuntimeControlPlane.js";
 import { CODING_RUNTIME_ROUTE_GROUP } from "./codingRuntimeRoutes.js";
 import { createCodingRuntimeRunStore } from "./codingRuntimeSnapshotStore.js";
-import type {
-  CodingRunEvents,
-  CodingRunHost,
-  CodingRunOperations,
-  RunResolver,
+import {
+  retainedCodingRunOperations,
+  type CodingRunEvents,
+  type CodingRunHost,
+  type CodingRunOperations,
+  type RunResolver,
 } from "./codingRunHost.js";
 import type { CodingRuntimeAdmissionAuthority } from "./codingRuntimeOrchestratorTypes.js";
 import type {
@@ -222,13 +227,99 @@ const capacityEvents: CodingRunEvents = {
   subscribe: () => ({ ok: false, reason: "subscriber-capacity", snapshotNeeded: true }),
 };
 
-function postRuntimeControl(route: string, cookie: string): Promise<Response> {
+function postRuntimeControl(
+  route: string,
+  cookie: string,
+  body: unknown = { requestId: "test-request" },
+): Promise<Response> {
   return fetch(route, {
     method: "POST",
     headers: { cookie, "Content-Type": "application/json", "X-Keiko-CSRF": "1" },
-    body: JSON.stringify({ requestId: "test-request" }),
+    body: JSON.stringify(body),
   });
 }
+
+async function interruptedWindowsHost(db: DatabaseSync): Promise<CodingRunHost> {
+  runMigrations(db);
+  const ledger = createCodingRuntimeRunStore(db);
+  const owner = ledger.forWorkbench(1);
+  const digest = "a".repeat(64);
+  owner.create({
+    schemaVersion: "1",
+    runId: RUN_ID,
+    state: "running",
+    revision: SNAPSHOT.revision,
+    requestedMode: "supervised-coding",
+    runtimeSource: "keiko-sidecar",
+    modelSource: "keiko-model-gateway",
+    createdAt: SNAPSHOT.updatedAt,
+    updatedAt: SNAPSHOT.updatedAt,
+    taskDigest: digest,
+    workspaceDigest: digest,
+    operatorDigest: digest,
+    authorityDigest: digest,
+    bindingDigest: digest,
+    provenanceDigest: digest,
+    patchByteCount: 0,
+    modelRequestCount: 0,
+  });
+  // Missing first identity yields a real unconfirmed outcome without touching host processes.
+  owner.recordProcessGuardUnavailable?.(RUN_ID, true);
+  db.exec(`CREATE TEMP TRIGGER fail_cleanup BEFORE UPDATE OF cleanup ON coding_windows_runtime_recovery
+    WHEN NEW.cleanup <> 'pending' BEGIN SELECT RAISE(ABORT, 'cleanup write unavailable'); END`);
+  const { orchestrator, eventHub } = createCodingRuntimeControlPlane({
+    snapshots: ledger,
+    startupReconciled: true,
+    evidence: createCodingRuntimeEvidenceAggregator(createInMemoryEvidenceStore()),
+    workspaceLifecycle: {
+      list: () => [],
+      listAll: () => [],
+      getActive: () => undefined,
+      activeWorkspaceId: () => undefined,
+      activeRepositoryRoot: () => undefined,
+      onBindingChange: () => vi.fn(),
+      setActive: vi.fn(),
+      clearActive: vi.fn(),
+      pause: vi.fn(),
+      resume: vi.fn(),
+      prepareHandoff: vi.fn(),
+    },
+    serverPrincipal: () => "test-operator",
+  });
+  await orchestrator.startupReconcile();
+  return {
+    events: eventHub,
+    operations: retainedCodingRunOperations({
+      runId: RUN_ID,
+      read: () => ledger.get(RUN_ID),
+      records: orchestrator.retainedRunRecords(),
+      retry: vi.fn(),
+    }),
+  };
+}
+
+async function displayedInterruption(
+  route: string,
+  cookie: string,
+): Promise<CodingWorkbenchRuntimeSnapshot> {
+  const response = await fetch(route, { headers: { cookie } });
+  expect(response.status).toBe(200);
+  const snapshot = validateCodingWorkbenchRuntimeSnapshot(await response.json());
+  if (!snapshot.ok) throw new Error(snapshot.errors.join(", "));
+  expect(snapshot.value.state).toBe("recovery-required");
+  return snapshot.value;
+}
+
+it("saves a late Windows result on the next HTTP read without a second process query", async () => {
+  using db = new DatabaseSync(":memory:");
+  const host = await interruptedWindowsHost(db);
+  await runThroughBff(host, async (base, cookie) => {
+    const route = `${base}/runs/${RUN_ID}`;
+    const open = await displayedInterruption(route, cookie);
+    expect(open.processEnd).toBe("unconfirmed");
+    expect(createCodingRuntimeRunStore(db).listRecentActive()).toHaveLength(0);
+  });
+});
 
 function retryOwners(): {
   readonly runs: readonly string[];
@@ -464,7 +555,8 @@ it.each(["start", "retry"] as const)(
   async (kind) => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const registry = createSessionRegistry();
-    const sample = vi.fn(() => 1_000);
+    // Below what this one start itself reserves; more than that admits it at once (#4936).
+    const sample = vi.fn(() => 200);
     const queue = new NativeRuntimeStartupMemoryAdmission({
       physicalBytes: 6_400,
       availableBytes: sample,

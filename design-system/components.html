@@ -564,15 +564,15 @@
             blocked, busy and failed sends.
           </p>
           <p>
-            One composer for Chat and the Coding Workbench — a focusable card with the send action
-            as the only filled control. Both surfaces share the same card, type, bar and notices;
-            Chat may add controls, never a second look.
+            Chat and the Coding Workbench share one focusable composer card, with one line of input
+            at rest and a row for controls. The input grows as the draft grows. Both use the same
+            spacing, type, controls and notices. Send is the only filled control.
           </p>
         </div>
         <div class="card demo-card">
           <div class="c-composer" style="max-width: 620px">
             <textarea
-              rows="2"
+              rows="1"
               placeholder="Ask Keiko about your code…"
               aria-label="Ask Keiko about your code"
             ></textarea>
@@ -1240,8 +1240,10 @@
                 <th scope="row" class="fgw">At rest</th>
                 <td>
                   While no answer runs, the dial is grey with the needle at the start. The details
-                  show the last answer's rate in this window, or “No answer measured yet”. The
-                  window keeps that rate in memory only and clears it when the model changes.
+                  show the last measured rate in this window. Until then they say “No answer
+                  measured yet” before any output, or “Output received. Too few samples to estimate
+                  speed.” for short or intermittent streams. The window keeps the reading in memory
+                  only and clears it when the model changes.
                 </td>
               </tr>
               <tr>

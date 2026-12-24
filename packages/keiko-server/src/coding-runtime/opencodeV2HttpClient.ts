@@ -73,7 +73,18 @@ const DEFAULT_EVENT_IDLE_TIMEOUT_MS = 45_000;
 const MAX_DIFF_FILES = 4096;
 const MAX_DIFF_PATH_CHARS = 4096;
 
+export interface OpenCodeSessionReadFailure {
+  readonly phase: "session-list" | "session-messages";
+  readonly elapsedMs: number;
+  readonly httpStatus?: number;
+  readonly error: unknown;
+}
+
 export interface OpenCodeV2HttpClientOptions {
+  /** Applied once per request so a repeated page shares its original cancellation and deadline. */
+  readonly prepareRequest?: (init: RequestInit) => RequestInit;
+  readonly retrySessionRead?: (failure: OpenCodeSessionReadFailure) => boolean;
+  readonly onSessionReadFailure?: (failure: OpenCodeSessionReadFailure) => void;
   readonly endpoint: string;
   readonly password: string;
   readonly fetch?: typeof globalThis.fetch | undefined;
@@ -552,6 +563,20 @@ async function refuseResponse(response: Response, error: Error): Promise<never> 
   throw error;
 }
 
+function verifyResponseLength(response: Response, length: number, actual: number): void {
+  // Fetch returns decoded bytes. Only an identity body must match its wire length.
+  const encoding = response.headers.get("content-encoding");
+  if (
+    response.headers.has("content-length") &&
+    (encoding === null || encoding === "identity") &&
+    Number.isSafeInteger(length) &&
+    length >= 0 &&
+    actual !== length
+  ) {
+    throw new Error("opencode-v2-response-incomplete");
+  }
+}
+
 async function boundedJson(response: Response): Promise<Readonly<Record<string, unknown>>> {
   if (response.status === 204) return {};
   if (!response.ok) return refuseResponse(response, new OpenCodeV2HttpStatusError(response.status));
@@ -564,6 +589,7 @@ async function boundedJson(response: Response): Promise<Readonly<Record<string, 
   }
   if (response.body === null) throw new Error("opencode-v2-response-invalid");
   const bytes = await readBoundedJsonBytes(response.body);
+  verifyResponseLength(response, length, bytes.byteLength);
   const parsed = record(parseJsonBytes(bytes));
   if (parsed === undefined) throw new Error("opencode-v2-response-invalid");
   return parsed;
@@ -1122,6 +1148,7 @@ type V2Request = (
   path: string,
   body?: unknown,
   signal?: AbortSignal,
+  page?: SessionPage,
 ) => Promise<Readonly<Record<string, unknown>>>;
 
 // The WHATWG SSE field rules: a comment line and the id/retry/event fields carry nothing this
@@ -1417,6 +1444,71 @@ async function olderUserMessage(
   return olderUserMessage(older, page + 1, next);
 }
 
+interface SessionPage {
+  readonly phase: OpenCodeSessionReadFailure["phase"];
+  started: number;
+  httpStatus: number | undefined;
+}
+
+function readFailure(page: SessionPage, error: unknown): OpenCodeSessionReadFailure {
+  return {
+    phase: page.phase,
+    elapsedMs: Math.round(performance.now() - page.started),
+    ...(page.httpStatus === undefined ? {} : { httpStatus: page.httpStatus }),
+    error,
+  };
+}
+
+// A full list or message read owns one page observation. Shape and cursor failures after the
+// transport returned still belong to that page. Other methods never carry a page or repeat.
+async function sessionRead<T>(
+  options: OpenCodeV2HttpClientOptions,
+  phase: OpenCodeSessionReadFailure["phase"],
+  request: V2Request,
+  read: (page: V2Request) => Promise<T>,
+): Promise<T> {
+  const page: SessionPage = { phase, started: performance.now(), httpStatus: undefined };
+  try {
+    return await read((method, path, body, signal) => request(method, path, body, signal, page));
+  } catch (error) {
+    options.onSessionReadFailure?.(readFailure(page, error));
+    throw error;
+  }
+}
+
+// Read and validate a page before passing any rows to the accumulator. One additional attempt
+// can only repeat the exact GET, including its cursor. A cancelled request never gets a new clock.
+async function readJsonResponse(
+  options: OpenCodeV2HttpClientOptions,
+  url: URL,
+  init: RequestInit,
+  page: SessionPage | undefined,
+): Promise<Readonly<Record<string, unknown>>> {
+  const attempt = async (): Promise<Readonly<Record<string, unknown>>> => {
+    if (page !== undefined) {
+      page.started = performance.now();
+      page.httpStatus = undefined;
+    }
+    const response = await (options.fetch ?? globalThis.fetch)(url, init);
+    if (page !== undefined) page.httpStatus = response.status;
+    if (response.type === "opaqueredirect")
+      return refuseResponse(response, new Error("opencode-v2-redirect-denied"));
+    return boundedJson(response);
+  };
+  try {
+    return await attempt();
+  } catch (error) {
+    if (
+      page === undefined ||
+      init.method !== "GET" ||
+      init.signal?.aborted !== false ||
+      options.retrySessionRead?.(readFailure(page, error)) !== true
+    )
+      throw error;
+    return attempt();
+  }
+}
+
 /** Only the session API needed by a governed run is reachable from this client. */
 // eslint-disable-next-line max-lines-per-function -- one closed method table makes the admitted V2 API auditable.
 export function createOpenCodeV2HttpClient(
@@ -1433,9 +1525,10 @@ export function createOpenCodeV2HttpClient(
     path: string,
     body?: unknown,
     signal?: AbortSignal,
+    page?: SessionPage,
   ): Promise<Readonly<Record<string, unknown>>> {
     const timeout = AbortSignal.timeout(options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
-    const response = await (options.fetch ?? globalThis.fetch)(new URL(path, endpoint), {
+    const init: RequestInit = {
       method,
       redirect: "manual",
       signal: signal === undefined ? timeout : AbortSignal.any([signal, timeout]),
@@ -1444,11 +1537,13 @@ export function createOpenCodeV2HttpClient(
         ...(body === undefined ? {} : { "Content-Type": "application/json" }),
       },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-    });
-    if (response.type === "opaqueredirect") {
-      return refuseResponse(response, new Error("opencode-v2-redirect-denied"));
-    }
-    return boundedJson(response);
+    };
+    return readJsonResponse(
+      options,
+      new URL(path, endpoint),
+      options.prepareRequest?.(init) ?? init,
+      page,
+    );
   }
   return {
     info: (signal) => request("GET", "/api/info", undefined, signal),
@@ -1457,7 +1552,8 @@ export function createOpenCodeV2HttpClient(
       openEvents(
         endpoint,
         authorization,
-        options.fetch ?? globalThis.fetch,
+        (url, init = {}) =>
+          (options.fetch ?? globalThis.fetch)(url, options.prepareRequest?.(init) ?? init),
         signal,
         options.eventIdleTimeoutMs ?? DEFAULT_EVENT_IDLE_TIMEOUT_MS,
       ),
@@ -1475,9 +1571,15 @@ export function createOpenCodeV2HttpClient(
         ),
       );
     },
-    sessions: (signal) => pagedSessions(request, signal),
-    messages: async (sessionId, signal) =>
-      (await pagedMessages(request, sessionId, signal, "complete")).messages,
+    sessions: (signal) =>
+      sessionRead(options, "session-list", request, (page) => pagedSessions(page, signal)),
+    messages: (sessionId, signal) =>
+      sessionRead(
+        options,
+        "session-messages",
+        request,
+        async (page) => (await pagedMessages(page, sessionId, signal, "complete")).messages,
+      ),
     recentMessages: (sessionId, signal, anchorId) =>
       pagedMessages(request, sessionId, signal, "recent", anchorId),
     prompt: async (sessionId, value, signal, display, inputs): Promise<void> => {

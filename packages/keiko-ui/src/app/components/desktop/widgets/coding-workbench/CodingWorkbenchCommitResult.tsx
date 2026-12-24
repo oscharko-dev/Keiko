@@ -6,8 +6,12 @@ import { isVerifiedCommitResult } from "@oscharko-dev/keiko-contracts/runtime/ve
 import { useOptionalWidgetTranslate } from "@/lib/optional-widget-i18n";
 import { reportCodingWorkbenchInteraction } from "@/lib/coding-workbench-interaction";
 import { useCodingWorkbenchTranslate } from "./coding-workbench-i18n";
+import { Icons } from "../../Icons";
+import { InlineMessage } from "../shared/InlineMessage";
 import { CodingWorkbenchCommitBinding } from "./CodingWorkbenchCommitReview";
 import styles from "./CodingWorkbenchWindow.module.css";
+
+const WarningIcon = Icons.warning;
 
 /** A final receipt explains the completed attempt; it cannot mint or reuse approval authority. */
 export function CodingWorkbenchCommitResult({
@@ -44,9 +48,7 @@ export function CodingWorkbenchCommitResult({
       >
         {t(`codingWorkbench.commitResult.status.${receipt.status}`)}
       </output>
-      <p className={styles.helpText}>
-        {t(`codingWorkbench.commitResult.reason.${receipt.reason}`)}
-      </p>
+      <CommitReason result={receipt} />
       {receipt.headSha === undefined ? null : (
         <dl className={styles.approvalFacts}>
           <div className={styles.approvalFact} data-fact="headSha">
@@ -58,6 +60,30 @@ export function CodingWorkbenchCommitResult({
       <CommitKernelFindings result={receipt} />
       <CodingWorkbenchCommitBinding result={receipt} t={t} />
     </section>
+  );
+}
+
+// A refusal the person has to act on is a warning message (design-system/messages.html#mapping);
+// every other reason is the receipt's plain line.
+function CommitReason({ result }: { readonly result: VerifiedCommitResult }): ReactNode {
+  const t = useCodingWorkbenchTranslate();
+  if (result.reason !== "earlier-check-failed")
+    return (
+      <p className={styles.helpText}>{t(`codingWorkbench.commitResult.reason.${result.reason}`)}</p>
+    );
+  const checks = (result.failedChecks ?? [])
+    .map((kind) => t(`codingWorkbench.verification.verifier.${kind}`))
+    .join(", ");
+  return (
+    <InlineMessage
+      tone="warn"
+      compact
+      announce
+      data-testid="cwb-commit-red-check"
+      icon={<WarningIcon size={18} />}
+      title={t("codingWorkbench.commitResult.redCheck.title", { checks })}
+      body={t("codingWorkbench.commitResult.reason.earlier-check-failed")}
+    />
   );
 }
 

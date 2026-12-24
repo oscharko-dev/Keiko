@@ -15,7 +15,6 @@ import { gitHubPodChoices, useGitHubPodsCatalog } from "../../useGitHubPodChoice
 import { type PodChoice, usePodChoices } from "../../useJiraPodChoices";
 import { useMcpServerChoices, type McpServerChoice } from "../../useMcpServerChoices";
 import { useCodingWorkbenchKnowledgePods } from "./useCodingWorkbenchKnowledgePods";
-import { admitsNewPick } from "../../podPickAdmission";
 
 /**
  * One rule for every Pod pick (#4698): the request carries the person's pick, and only a list read
@@ -50,11 +49,11 @@ function useHeldPick(
   return [held, setPicked];
 }
 
-function useGitHubRunSelection(): {
+function useGitHubRunSelection(enabled: boolean): {
   readonly menu: NonNullable<ConnectorsMenuProps["github"]>;
   readonly reload: () => void;
 } {
-  const catalog = useGitHubPodsCatalog(true);
+  const catalog = useGitHubPodsCatalog(true, undefined, enabled);
   const list: PodList = {
     loading: catalog.loading,
     failed: catalog.failed,
@@ -68,7 +67,7 @@ function useGitHubRunSelection(): {
       loading: catalog.loading,
       failed: catalog.failed,
       onChange: (podId): void => {
-        if (admitsNewPick(list, podId)) setPicked(podId ?? undefined);
+        if (catalog.admitPick(podId)) setPicked(podId ?? undefined);
       },
       onRetry: catalog.reload,
     },
@@ -97,14 +96,17 @@ function useJiraAdministration(
 }
 
 /** The Jira Pod pick and its administration grant, held by the one Pod-pick rule (`heldPick`). */
-function useJiraRunSelection(list: typeof listAtlassianConnectors): {
+function useJiraRunSelection(
+  list: typeof listAtlassianConnectors,
+  enabled: boolean,
+): {
   readonly catalog: ReturnType<typeof usePodChoices>;
   readonly jiraPodId: string | undefined;
   readonly jiraAdministrationEnabled: boolean;
   readonly onJiraAdministrationChange: (enabled: boolean) => void;
   readonly onPodChange: (podId: string | null) => boolean;
 } {
-  const catalog = usePodChoices(list, true);
+  const catalog = usePodChoices(list, true, enabled);
   const [jiraPodId, setPicked] = useHeldPick(catalog);
   const [jiraAdministrationEnabled, setAdministrationPodId] = useJiraAdministration(
     catalog,
@@ -150,6 +152,7 @@ export type CodingWorkbenchConnectors = Pick<
   | "onServersChange"
   | "onOpen"
   | "podsUnsupported"
+  | "knowledgeOnly"
 > & {
   readonly onPodChange: (podId: string | null) => boolean;
 };
@@ -165,14 +168,15 @@ interface WorkbenchConnectorSelection {
 
 /**
  * The one place the runtime's Pod capability meets the selection (#4698 review): only a runtime
- * whose readiness said it serves Pods (`podTools`) sends a picked Pod with the start. One that said
+ * whose readiness offers a Pod sends it with the start. One that said
  * it does not shows a single line in place of the Pod lists; one not read yet offers and sends none.
  */
 export function withPodTools(
   selection: WorkbenchConnectorSelection,
-  podTools: boolean | null,
+  podTools: boolean | "knowledge" | null,
 ): WorkbenchConnectorSelection {
   if (podTools === true) return selection;
+  const knowledgeOnly = podTools === "knowledge";
   return {
     ...selection,
     menu: {
@@ -180,14 +184,15 @@ export function withPodTools(
       pods: [],
       boundPodId: undefined,
       github: undefined,
-      knowledge: undefined,
+      knowledgeOnly,
+      knowledge: knowledgeOnly ? selection.menu.knowledge : undefined,
       jiraAdministrationEnabled: false,
       onPodChange: () => false,
       podsUnsupported: podTools === false,
     },
     jiraPodId: undefined,
     githubPodId: undefined,
-    knowledgeScopes: undefined,
+    knowledgeScopes: knowledgeOnly ? selection.knowledgeScopes : undefined,
     connectorScopes: undefined,
   };
 }
@@ -273,12 +278,13 @@ function configuredMcpChoices(
 export function useCodingWorkbenchConnectors(
   list = listAtlassianConnectors,
   mcpSelectionPolicy: CodingWorkbenchMcpSelectionPolicy = "implicit",
+  issuePodsEnabled = true,
 ): WorkbenchConnectorSelection {
   const servers = useMcpServerChoices();
   useMappedMcpChoiceEvidence(servers, mcpSelectionPolicy);
   const { catalog, jiraPodId, jiraAdministrationEnabled, onJiraAdministrationChange, onPodChange } =
-    useJiraRunSelection(list);
-  const github = useGitHubRunSelection();
+    useJiraRunSelection(list, issuePodsEnabled);
+  const github = useGitHubRunSelection(issuePodsEnabled);
   const knowledge = useCodingWorkbenchKnowledgePods();
   const mcp = useConfiguredMcpPicks(mcpSelectionPolicy, servers.admitMappedPick);
   const mappedCatalog = mcpSelectionPolicy === "explicit" ? servers.catalogStatus : undefined;
@@ -292,7 +298,7 @@ export function useCodingWorkbenchConnectors(
       pods: catalog.pods,
       boundPodId: jiraPodId,
       github: github.menu,
-      knowledge: { ...knowledge.menu, onRetry: knowledge.reload },
+      knowledge: knowledge.menu,
       jiraAdministrationEnabled,
       onJiraAdministrationChange,
       loading: mappedCatalog === undefined ? servers.loading : mappedCatalog === "checking",
@@ -308,7 +314,10 @@ export function useCodingWorkbenchConnectors(
       onPodChange,
       onOpen: (): void => {
         if (mcpSelectionPolicy !== "unavailable") servers.reload();
-        for (const source of [catalog, github, knowledge]) source.reload();
+        knowledge.reload();
+        if (!issuePodsEnabled) return;
+        catalog.reload();
+        github.reload();
       },
     },
     jiraPodId,

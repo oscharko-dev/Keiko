@@ -65,17 +65,37 @@ class FakeEventSource {
   }
 }
 
-function completed(overall: string): Record<string, unknown> {
+// A report carries the steps its verdict came from: the contract refuses a verdict over none.
+function completed(overall: "passed" | "failed"): Record<string, unknown> {
   return {
     report: {
       workspaceRoot: "/ws",
-      results: [],
+      results: [
+        {
+          kind: "typecheck",
+          scriptName: "check",
+          command: "npm",
+          args: ["run", "check"],
+          status: overall,
+          exitCode: overall === "passed" ? 0 : 1,
+          signal: null,
+          durationMs: 2,
+          truncated: false,
+          redacted: true,
+          outputSummary: "",
+          appliedLimits: ["wall-time", "output-size", "memory", "network"].map((dimension) => ({
+            dimension,
+            limit: dimension === "network" ? "none" : 1,
+            enforced: true,
+          })),
+        },
+      ],
       overallStatus: overall,
       startedAtMs: 1,
       durationMs: 2,
       counts: {
-        passed: 0,
-        failed: 0,
+        passed: overall === "passed" ? 1 : 0,
+        failed: overall === "failed" ? 1 : 0,
         skipped: 0,
         denied: 0,
         "timed-out": 0,

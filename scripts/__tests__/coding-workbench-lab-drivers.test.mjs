@@ -774,7 +774,7 @@ describe("wb-run.mjs: the lab copy is registered and selected before a run start
       {
         method: "POST",
         path: "/api/task-workspaces/local",
-        body: { root: real, branch: "main", requestedBy: "studio-operator" },
+        body: { root: real, branch: "main", requestedBy: "studio-operator", placeChosen: true },
       },
     ]);
   });
@@ -789,12 +789,17 @@ describe("wb-run.mjs: the lab copy is registered and selected before a run start
       {
         method: "POST",
         path: "/api/task-workspaces/folder/attempt",
-        body: { root: real, requestedBy: "studio-operator" },
+        body: { root: real, requestedBy: "studio-operator", placeChosen: true },
       },
       {
         method: "POST",
         path: "/api/task-workspaces/folder",
-        body: { root: real, requestedBy: "studio-operator", attemptToken: "a".repeat(43) },
+        body: {
+          root: real,
+          requestedBy: "studio-operator",
+          placeChosen: true,
+          attemptToken: "a".repeat(43),
+        },
       },
     ]);
   });
@@ -917,7 +922,7 @@ describe("wb-ui.mjs: the lab copy is registered and selected before a run starts
         url: "/api/task-workspaces/local",
         options: {
           headers: CSRF_HEADERS,
-          data: { root: real, branch: "main", requestedBy: "studio-operator" },
+          data: { root: real, branch: "main", requestedBy: "studio-operator", placeChosen: true },
         },
       },
     ]);

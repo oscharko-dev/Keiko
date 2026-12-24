@@ -296,6 +296,8 @@ describe("UpdateWindow", () => {
     await waitFor(() => {
       expect(heading).toHaveFocus();
     });
+    expect(heading).toHaveAccessibleDescription(/To go back.*backup.*keys/u);
+    expect(screen.getByText(/To go back.*backup.*keys/u)).toBeVisible();
     expect(screen.getByText("Current 0.2.9 -> target 0.2.10")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Install update" })).toBeEnabled();
     expect(screen.getByText("Patch notes").closest("details")).not.toHaveAttribute("open");
@@ -328,6 +330,7 @@ describe("UpdateWindow", () => {
         "Click Update. Keiko will download, verify, apply, relaunch, and verify the new version.",
       ),
     ).toBeInTheDocument();
+    expect(screen.getByText(/To go back.*backup.*keys/u)).toBeVisible();
     expect(screen.getByRole("button", { name: "Update Keiko" })).toBeEnabled();
     expect(screen.queryByRole("button", { name: "Install update" })).toBeNull();
     expect(screen.queryByText("Manual update path")).toBeNull();
@@ -1050,6 +1053,7 @@ describe("UpdateWindow", () => {
     expect(
       screen.getByText("No update is available. You can check again at any time."),
     ).toBeInTheDocument();
+    expect(screen.queryByText(/To go back.*backup.*keys/u)).toBeNull();
     expect(screen.getByRole("button", { name: "Check again" })).toBeEnabled();
     const patchNotes = screen.getByText("Patch notes").closest("details");
     expect(patchNotes).not.toHaveAttribute("open");
@@ -1344,6 +1348,7 @@ describe("UpdateWindow", () => {
     );
     expect(releaseNotes).toHaveAttribute("target", "_blank");
     expect(releaseNotes).toHaveAttribute("rel", "noopener noreferrer");
+    expect(screen.getByText(/To go back.*backup.*keys/u)).toBeVisible();
     expect(screen.getByText("Manual update path")).toBeInTheDocument();
     expect(
       screen.getByText(

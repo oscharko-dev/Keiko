@@ -6,6 +6,7 @@
 // may touch the filesystem); the pure domain owns splitting + hashing. Oversize and unsupported
 // inputs fail with user-actionable errors (#278 AC) before any model prompt is built.
 
+import { replaceIssuerTokens } from "@oscharko-dev/keiko-contracts/runtime/issuer-token-shapes";
 import { realpathSync } from "node:fs";
 import { basename, dirname, isAbsolute, resolve } from "node:path";
 import type {
@@ -263,7 +264,7 @@ const sanitiseLabel = (label: string): string => {
   // Strip any URL authority — ANY scheme (http, file, s3, ftp, …), not just http(s) — plus the
   // well-known credential token shapes, so a browser-supplied label never carries a URL or secret
   // into the envelope display surface that is streamed back to the client (#277/#278).
-  let cleaned = redactUrlAuthorities(label);
+  let cleaned = replaceIssuerTokens(redactUrlAuthorities(label), " ");
   for (const shape of CREDENTIAL_LABEL_SHAPES) cleaned = cleaned.replace(shape, " ");
   // Map control characters (newline, CR, tab, NUL, DEL, …) to spaces and DROP bidi-override,
   // zero-width, BOM, and C1 spoofing code points so a multi-line, control-laden, or

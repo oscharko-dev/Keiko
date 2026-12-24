@@ -1,3 +1,6 @@
+import { recordChangesetCleanup } from "./changesetCleanupEvidence.js";
+import { resumeWindowsPatchAlias } from "@oscharko-dev/keiko-tools/internal/writer";
+import { ROLLBACK_INCOMPLETE_MESSAGE, WRITE_ROLLED_BACK_MESSAGE } from "./changesetWriteFailure.js";
 // Issue #1392 — BFF routes for the editor-agent control plane: session discovery, snapshot read/write,
 // action queueing, browser result reporting, and the SSE event stream. The durable control-plane state
 // (session registry, live bridge tracking, bounded action queue, timeouts, fan-out) lives in
@@ -43,6 +46,7 @@ import type {
   GitEditorDiffFile,
   GitRepositoryStatusResponse,
   EditorAgentFailureCode,
+  EditorAgentGovernedAuthorityReference,
   EditorAgentSessionSnapshot,
   EditorAgentSessionsRequest,
   EditorAgentSnapshotRequest,
@@ -79,6 +83,7 @@ import {
   EDITOR_AGENT_ACTION_APPROVAL_RISK,
   EDITOR_AGENT_WORKBENCH_ACTION_CLASS,
   classifyEditorAgentAction,
+  editorAgentRootBindingDenyReason,
   composeEditorAgentActionPolicyDecision,
 } from "@oscharko-dev/keiko-contracts/runtime/editor-agent-governance";
 import {
@@ -91,6 +96,8 @@ import {
 } from "@oscharko-dev/keiko-contracts/runtime/git-editor";
 import { validateGitRepositoryStatusResponse } from "@oscharko-dev/keiko-contracts/runtime/git-repository";
 import {
+  type ApplyDeps,
+  CommandCancelledError,
   PatchApplyError,
   PatchValidationError,
   applyPatch,
@@ -126,6 +133,13 @@ import { emitServerDiagnostic, serverDiagnosticFromError } from "../diagnostics-
 import { CODING_RUN_WRITING_MESSAGE, readJsonObject } from "../files.js";
 import { isNativeWorkspaceWriteRunning } from "../coding-runtime/nativeWriteGate.js";
 import { recordWriteGateBusy } from "../coding-runtime/opencodeRevert.js";
+import {
+  recordRuntimeChangesetDenial,
+  editCause,
+  withEditCause,
+  deniedEditResult,
+  type RuntimeChangesetDenialReason,
+} from "./runtimeChangesetDenialEvidence.js";
 import { handleGitStatus, handleGitStructuredDiff, handleGitBlame } from "../gitRoutes.js";
 import type { UiHandlerDeps } from "../deps.js";
 import { handleEditorLanguage } from "./languageRoutes.js";
@@ -133,7 +147,11 @@ import {
   handleEditorWorkspaceSearch,
   handleEditorWorkspaceSymbols,
 } from "./workspaceSearchRoutes.js";
-import type { CodingRuntimeEditorMutationLeaseRequest } from "../coding-runtime/codingRuntimeEditorMutationLeaseCoordinator.js";
+import type {
+  CodingRuntimeEditorMutationLeaseRequest,
+  CodingRuntimeMutationCompletion as RuntimeMutationCompletion,
+  EditRefusal,
+} from "../coding-runtime/codingRuntimeEditorMutationLeaseCoordinator.js";
 import { recordChangesetByteOrderMarks } from "./changesetByteOrderMarkEvidence.js";
 import {
   changesetLineBreakMarkers,
@@ -141,10 +159,8 @@ import {
 } from "./changesetLineBreakProvenance.js";
 
 // How this route ends a runtime mutation: applied, failed, or rejected in its review.
-type RuntimeMutationCompletion = "succeeded" | "failed" | "rejected";
 import {
   editorAgentAuthorityRegistry,
-  editorAgentWorkspaceRootDigest,
   type EditorAgentAuthorityResolution,
 } from "./agentAuthorityRegistry.js";
 import { recordBufferSafetyState } from "./bufferSafetyEvidence.js";
@@ -178,17 +194,28 @@ import {
 } from "./agentRootBoundary.js";
 import { strictRedactor } from "../content-redactor.js";
 import type { BoundWorkspaceView } from "../task-workspace/types.js";
+import { boundSnapshotWorkspace } from "../coding-runtime/codingRuntimeWorkspaceBinding.js";
+import { projectRuntimeAuthorityValue } from "../coding-runtime/runtimeAuthorityProjection.js";
+import {
+  matchesServerEdit,
+  matchesEditWorkspace,
+  reviewedEditIdentity,
+} from "../coding-runtime/runtimeEditIdentity.js";
 
 type EditorAgentRouteDeps = Pick<
   UiHandlerDeps,
   | "autonomousDeliveryDeploymentCeiling"
   | "codingRuntimeSnapshotStore"
+  | "diagnostics"
   | "materializedPatches"
   | "runtimeMutationLease"
-  | "workspaceLifecycle"
   | "workspaceRootAccessResolver"
   | "workspaceScriptTrust"
-> & { readonly store?: UiHandlerDeps["store"] | undefined };
+> & {
+  readonly store?: UiHandlerDeps["store"] | undefined;
+  readonly workspaceLifecycle?:
+    Pick<NonNullable<UiHandlerDeps["workspaceLifecycle"]>, "getBoundWorkspace"> | undefined;
+};
 
 type EditorAgentActionRouteDeps = UiHandlerDeps;
 
@@ -1284,6 +1311,96 @@ function resolveBridgeSessionRoot(
   return resolveEditorAgentSessionRoot(snapshot, store);
 }
 
+// Only a server-bound headless snapshot can supply an omitted action binding. Registry refresh
+// replaces the snapshot, so no prior review can carry this proof over.
+const reviewOwners = new WeakMap<
+  EditorAgentSessionSnapshot,
+  EditorAgentGovernedAuthorityReference
+>();
+
+function headlessReview(snapshot: EditorAgentSessionSnapshot): boolean {
+  return (
+    snapshot.windowId === "coding-workbench" &&
+    snapshot.rootBinding === undefined &&
+    snapshot.activePaneId === null &&
+    snapshot.panes.length === 0 &&
+    snapshot.dirtyFiles.length === 0 &&
+    snapshot.activeFile === null &&
+    snapshot.textMode === "none" &&
+    snapshot.text === undefined
+  );
+}
+
+function liveReviewOwner(
+  snapshot: EditorAgentSessionSnapshot,
+  deps: EditorAgentRouteDeps,
+): EditorAgentGovernedAuthorityReference | undefined {
+  const owner = editorAgentAuthorityRegistry.resolveReviewOwner(
+    snapshot.sessionId,
+    snapshot.workspaceRoot,
+    editorAgentDeploymentCeiling(deps),
+    new Date().toISOString(),
+  );
+  if (!owner || !deps.workspaceLifecycle) return undefined;
+  const run = deps.codingRuntimeSnapshotStore?.get(owner.runId);
+  if (run?.runId !== owner.runId || !run.workspaceId) return undefined;
+  if (!LIVE_REVIEW_STATES.has(run.state)) return undefined;
+  if (projectRuntimeAuthorityValue("workspace", run.workspaceId) !== owner.workspaceId)
+    return undefined;
+  const workspace = boundSnapshotWorkspace(run, deps.workspaceLifecycle);
+  if (!matchesReviewRoot(workspace, run.workspaceId, snapshot.workspaceRoot)) return undefined;
+  return { runId: owner.runId, envelopeDigest: owner.envelopeDigest };
+}
+
+function matchesReviewRoot(
+  workspace: BoundWorkspaceView | undefined,
+  workspaceId: string,
+  root: string,
+): boolean {
+  return workspace?.instance.workspaceId === workspaceId && workspace.binding.activeRoot === root;
+}
+
+const LIVE_REVIEW_STATES: ReadonlySet<string> = new Set([
+  "starting",
+  "ready",
+  "running",
+  "awaiting-approval",
+  "paused",
+]);
+
+function bindReviewSnapshot(
+  snapshot: EditorAgentSessionSnapshot,
+  deps: EditorAgentRouteDeps,
+  correlationId: string | undefined,
+): EditorAgentSessionSnapshot | undefined {
+  if (!headlessReview(snapshot) || !deps.store) return undefined;
+  try {
+    const owner = liveReviewOwner(snapshot, deps);
+    if (!owner) return undefined;
+    const access = workspaceRootAccessOrUndefined(
+      deps.workspaceRootAccessResolver?.(snapshot.workspaceRoot, correlationId),
+    );
+    if (!access) return undefined;
+    const resolved = resolveEditorAgentRuntimeRoot(snapshot, access, deps.store, "review");
+    if (!resolved.ok || !resolved.root.binding) return undefined;
+    const bound = { ...snapshot, rootBinding: resolved.root.binding };
+    reviewOwners.set(bound, owner);
+    return bound;
+  } catch (error) {
+    emitServerDiagnostic(
+      deps.diagnostics,
+      serverDiagnosticFromError({
+        correlationId: correlationId ?? UNKNOWN_CORRELATION_ID,
+        operation: "editor.agent.applyChangeset",
+        source: "editor.agent.reviewRoot",
+        error,
+        redact: () => "The review workspace could not be confirmed.",
+      }),
+    );
+    return undefined;
+  }
+}
+
 // The snapshot bound to its server-resolved root, or the logged refusal of a root that does not
 // own it (#4117).
 function admitBridgeSnapshot(
@@ -1291,20 +1408,28 @@ function admitBridgeSnapshot(
   deps: EditorAgentRouteDeps | undefined,
   correlationId: string | undefined,
 ): { readonly snapshot: EditorAgentSessionSnapshot } | { readonly refused: RouteResult } {
-  const root = resolveBridgeSessionRoot(request.snapshot, deps?.store, correlationId);
+  let { snapshot } = request;
+  let root = resolveBridgeSessionRoot(snapshot, deps?.store, correlationId);
+  if (!root.ok && root.reason === "root-binding-required" && deps) {
+    const review = bindReviewSnapshot(snapshot, deps, correlationId);
+    if (review) {
+      snapshot = review;
+      root = resolveEditorAgentSessionRoot(snapshot, deps.store);
+    }
+  }
   if (!root.ok) return { refused: refusedBridgeRoot(root.reason, correlationId) };
   const pathReason = editorAgentRootContainmentReason(
     root.root,
-    snapshotRootPaths(request.snapshot),
+    snapshotRootPaths(snapshot),
     deps,
-    shapedCorrelationId(request.snapshot.sessionId),
+    shapedCorrelationId(snapshot.sessionId),
   );
   if (pathReason !== null) return { refused: refusedBridgeRoot(pathReason, correlationId) };
   return {
     snapshot:
-      root.root.workspaceRoot === request.snapshot.workspaceRoot
-        ? request.snapshot
-        : { ...request.snapshot, workspaceRoot: root.root.workspaceRoot },
+      root.root.workspaceRoot === snapshot.workspaceRoot
+        ? snapshot
+        : { ...snapshot, workspaceRoot: root.root.workspaceRoot },
   };
 }
 
@@ -1471,7 +1596,7 @@ function authorizeSnapshotRead(
   // Non-consuming validation: bound-session snapshot reads must not increment
   // the authority envelope's toolCalls counter, or repeated polls silently
   // burn maxToolCalls before the first real edit ever runs.
-  const authorityRejection = validateActionAuthority(action, snapshot, decision, deps);
+  const authorityRejection = reserveActionAuthority(action, snapshot, decision, deps, "snapshot");
   return authorityRejection === null
     ? null
     : {
@@ -1758,7 +1883,9 @@ function decideActionPolicy(
   if (action.approvalRef !== undefined) {
     return denyByAuthority(baseline, "approval-reference-invalid");
   }
-  if (runtimeMutation?.kind === "runtime") return baseline;
+  const mutationKind = runtimeMutation?.kind;
+  if (mutationKind === "denied") return denyByAuthority(baseline, "authority-invalid");
+  if (mutationKind === "runtime") return baseline;
   if (EDITOR_AGENT_WORKBENCH_ACTION_CLASS[baseline.effectClass] === null) return baseline;
   if (action.authorityRef === undefined) {
     return denyByAuthority(baseline, "authority-missing");
@@ -1785,6 +1912,7 @@ function reserveActionAuthority(
   snapshot: EditorAgentSessionSnapshot | undefined,
   decision: EditorAgentActionPolicyDecision,
   deps?: EditorAgentRouteDeps,
+  purpose: "action" | "snapshot" = "action",
 ): EditorAgentActionPolicyDecision | null {
   if (EDITOR_AGENT_WORKBENCH_ACTION_CLASS[decision.effectClass] === null) return null;
   if (snapshot === undefined) return denyByAuthority(decision, "authority-invalid");
@@ -1807,47 +1935,9 @@ function reserveActionAuthority(
     editorAgentDeploymentCeiling(deps),
     actionPatchByteLength(action) ?? 0,
     new Date().toISOString(),
+    purpose,
   );
   return reservation.ok ? null : denyByAuthority(decision, authorityDenyReason(reservation));
-}
-
-// Non-consuming twin of `reserveActionAuthority`: mirrors every guard but
-// calls `resolveForAction` instead of `reserveForAction`, so a bound-session
-// poll (snapshot read) validates its authority without incrementing the
-// `toolCalls` usage counter. Without this a governed session that polls N
-// times before its first real edit burns N of maxToolCalls and then hits
-// budget-exceeded on the very first mutation.
-function validateActionAuthority(
-  action: EditorAgentAction,
-  // Bound-session snapshot reads (the only caller — `authorizeSnapshotRead`)
-  // always have a resolved snapshot, so the parameter narrows from the
-  // `reserveActionAuthority` shape here and the snapshot-undefined guard
-  // becomes provably unreachable and is removed.
-  snapshot: EditorAgentSessionSnapshot,
-  decision: EditorAgentActionPolicyDecision,
-  deps?: EditorAgentRouteDeps,
-): EditorAgentActionPolicyDecision | null {
-  if (EDITOR_AGENT_WORKBENCH_ACTION_CLASS[decision.effectClass] === null) return null;
-  if (action.authorityRef === undefined) {
-    return denyByAuthority(decision, "authority-missing");
-  }
-  const rooted = resolveEditorAgentActionRoot(snapshot, action.rootBinding, deps?.store);
-  if (!rooted.ok) return denyByAuthority(decision, rooted.reason);
-  const pathReason = editorAgentRootContainmentReason(
-    rooted.root,
-    actionRootPaths(action, snapshot),
-    deps,
-    actionCorrelationId(action),
-  );
-  if (pathReason !== null) return denyByAuthority(decision, pathReason);
-  const resolution = editorAgentAuthorityRegistry.resolveForAction(
-    action.authorityRef,
-    action,
-    snapshot.workspaceRoot,
-    editorAgentDeploymentCeiling(deps),
-    new Date().toISOString(),
-  );
-  return resolution.ok ? null : denyByAuthority(decision, authorityDenyReason(resolution));
 }
 
 // Issue #1395 (AC1) — record one content-free audit entry for this action at its admission decision.
@@ -1960,11 +2050,12 @@ function emitChangesetDiagnostic(
   source: string,
   error: unknown,
   summary: string,
+  diagnostics?: UiHandlerDeps["diagnostics"],
 ): void {
   emitServerDiagnostic(
-    undefined,
+    diagnostics,
     serverDiagnosticFromError({
-      correlationId: action.actionId,
+      correlationId: actionCorrelationId(action) ?? UNKNOWN_CORRELATION_ID,
       operation: "editor.agent.applyChangeset",
       source,
       error,
@@ -2005,6 +2096,7 @@ function projectChangeset(
   validation: PatchValidation,
   fs: WorkspaceFs = nodeWorkspaceFs,
   lineBreakMarkers: PatchLineBreakMarkers = "reject",
+  diagnostics?: UiHandlerDeps["diagnostics"],
 ): ChangesetProjectionOutcome {
   const selectedPaths = selectedChangesetPaths(action);
   try {
@@ -2024,7 +2116,7 @@ function projectChangeset(
       error instanceof PatchValidationError
         ? "The selected changeset could not be projected."
         : "The selected changeset projection failed.";
-    emitChangesetDiagnostic(action, "editor.agent.projectChangeset", error, message);
+    emitChangesetDiagnostic(action, "editor.agent.projectChangeset", error, message, diagnostics);
     return {
       kind: "conflict",
       result: changesetConflict(action, [{ code: "INVALID_EDITS", message }]),
@@ -2032,14 +2124,144 @@ function projectChangeset(
   }
 }
 
-// Exported for direct regression coverage (Issue #2723): pure, no closures, otherwise only reachable
-// by forcing applyPatch to fail deep inside a queued changeset commit.
-export function applyChangesetErrorMessage(error: unknown): string {
-  if (error instanceof PatchApplyError) return "The changeset write failed and was rolled back.";
-  if (error instanceof PatchValidationError) {
-    return "The selected changeset no longer passes patch validation.";
+interface RuntimeWrite {
+  started?: true;
+  cleanupPending?: true;
+  retainedOriginal?: string;
+  leaseRefused?: boolean;
+  rollback?: Parameters<NonNullable<ApplyDeps["onRollback"]>>[0];
+}
+
+type CommitFailure = readonly [EditRefusal["refused"], string];
+
+function interruptedWrite(write: RuntimeWrite): CommitFailure {
+  if (write.leaseRefused) {
+    return write.rollback === "restored"
+      ? ["EDIT_LEASE_ROLLED_BACK", "Write permission ended. Keiko restored the files."]
+      : ["EDIT_LEASE_REFUSED", "Write permission ended before Keiko wrote any files."];
   }
-  return "The changeset could not be applied atomically.";
+  return write.rollback === "restored"
+    ? ["EDIT_CANCELLED_ROLLED_BACK", "The edit was cancelled. Keiko restored the files."]
+    : ["CANCELLED", "The edit was cancelled."];
+}
+
+function commitFailure(error: unknown, write?: RuntimeWrite): CommitFailure {
+  if (write?.rollback === "incomplete")
+    return ["EDIT_ROLLBACK_INCOMPLETE", ROLLBACK_INCOMPLETE_MESSAGE];
+  if (error instanceof CommandCancelledError && write) return interruptedWrite(write);
+  if (write?.rollback === "not-written")
+    return [
+      "EDIT_WRITE_NOT_APPLIED",
+      "Keiko changed no files. Check folder access and whether another app has a file open.",
+    ];
+  if (error instanceof PatchApplyError) return patchApplyFailure(error, write);
+  if (error instanceof PatchValidationError)
+    return ["EDIT_VALIDATION_FAILED", "The selected changeset no longer passes patch validation."];
+  return ["EDIT_COMMIT_FAILED", "The changeset could not be applied atomically."];
+}
+
+function patchApplyFailure(error: PatchApplyError, write?: RuntimeWrite): CommitFailure {
+  if (error.rollbackIncomplete) return ["EDIT_ROLLBACK_INCOMPLETE", ROLLBACK_INCOMPLETE_MESSAGE];
+  if (!write || write.rollback === "restored")
+    return ["EDIT_WRITE_ROLLED_BACK", WRITE_ROLLED_BACK_MESSAGE];
+  return ["EDIT_COMMIT_FAILED", "The changeset could not be applied atomically."];
+}
+
+// Only the writer's same-name Windows rename probes delete sharing on this exact target.
+// EPERM can also mean missing access. A replacing rename may be blocked at either end.
+function sharingProbeFailed(error: PatchApplyError, root: string): boolean {
+  const cause = error.cause;
+  return (
+    process.platform === "win32" &&
+    isRecord(cause) &&
+    cause.code === "EBUSY" &&
+    cause.syscall === "rename" &&
+    cause.path === cause.dest &&
+    cause.path === resolve(root, error.path)
+  );
+}
+
+function attributedCommitFailure(
+  error: unknown,
+  write: RuntimeWrite | undefined,
+  root: string,
+): readonly [EditRefusal["refused"], string, string?] {
+  const failure = commitFailure(error, write);
+  const [reason] = failure;
+  if (!write || (reason !== "EDIT_WRITE_NOT_APPLIED" && reason !== "EDIT_WRITE_ROLLED_BACK"))
+    return failure;
+  if (!(error instanceof PatchApplyError) || !sharingProbeFailed(error, root)) return failure;
+  const state =
+    reason === "EDIT_WRITE_NOT_APPLIED" ? "Keiko changed no files." : "Keiko restored the files.";
+  // The message also enters diagnostics. Only the private cause may carry the relative path.
+  return [
+    reason,
+    state + " The file is open in another program. Close it there before retrying.",
+    error.path,
+  ];
+}
+
+// The ordinary Editor has no runtime lease. Keep its existing message contract.
+export function applyChangesetErrorMessage(error: unknown): string {
+  return commitFailure(error)[1];
+}
+
+// Timers cannot interrupt synchronous planning or a multi-file commit. Capture the guard
+// that actually refused the write, without consulting the lease again during restoration.
+function changesetGuards(
+  action: EditorAgentAction,
+  mutation: RuntimeMutationClassification,
+  deps: EditorAgentRouteDeps | undefined,
+  write: RuntimeWrite | undefined,
+): Pick<ApplyDeps, "beforeEffect" | "onRollback"> {
+  if (!write) return {};
+  return {
+    beforeEffect: (): boolean => {
+      if (
+        mutation.kind === "runtime" &&
+        deps?.runtimeMutationLease?.allowsEffect(mutation.request) === true
+      )
+        return true;
+      write.leaseRefused = true;
+      return false;
+    },
+    onRollback: (outcome, restorationError): void => {
+      write.rollback = outcome;
+      if (restorationError !== undefined)
+        emitChangesetDiagnostic(
+          action,
+          "editor.agent.restoreChangeset",
+          restorationError,
+          ROLLBACK_INCOMPLETE_MESSAGE,
+          deps?.diagnostics,
+        );
+    },
+  };
+}
+
+function changesetCleanup(
+  action: EditorAgentAction,
+  mutation: RuntimeMutationClassification,
+  deps?: EditorAgentRouteDeps,
+  write?: RuntimeWrite,
+): Pick<ApplyDeps, "cleanupStore" | "onCleanup"> {
+  return {
+    cleanupStore: mutation.kind === "runtime" ? deps?.store?.patchCleanup : undefined,
+    onCleanup(counts, error, reservedName, reason): void {
+      if (write && counts.pendingCount + counts.storeFailureCount > 0) write.cleanupPending = true;
+      if (write && reason === "original" && reservedName !== undefined)
+        write.retainedOriginal = reservedName;
+      recordChangesetCleanup(actionCorrelationId(action), counts, error);
+    },
+  };
+}
+
+/** One attempt to write a changeset: what may end it, and what it did to the workspace. */
+interface ChangesetAttempt {
+  readonly signal: AbortSignal | undefined;
+  readonly write: RuntimeWrite | undefined;
+  /** The runtime mutation is already claimed by an earlier attempt. */
+  readonly retry?: boolean | undefined;
 }
 
 function applyChangeset(
@@ -2047,62 +2269,106 @@ function applyChangeset(
   snapshot: EditorAgentSessionSnapshot,
   projection: ChangesetProjection,
   runtimeMutation: RuntimeMutationClassification,
-  deps?: EditorAgentRouteDeps,
-  signal?: AbortSignal,
+  deps: EditorAgentRouteDeps | undefined,
+  attempt: ChangesetAttempt,
 ): EditorAgentActionResult {
   // The commit writes synchronously, so it cannot wait in the native-write gate: while a runtime
   // revert write of this workspace is queued or running it refuses instead (retryable), and being
   // synchronous it cannot start beside one that begins afterwards.
   if (isNativeWorkspaceWriteRunning(snapshot.workspaceRoot)) {
     recordWriteGateBusy(undefined, actionCorrelationId(action));
-    return {
-      schemaVersion: EDITOR_AGENT_SCHEMA_VERSION,
-      actionId: action.actionId,
-      sessionId: action.sessionId,
-      status: "failed",
-      message: CODING_RUN_WRITING_MESSAGE,
-    };
+    return withEditCause(failedResult(action, CODING_RUN_WRITING_MESSAGE), "EDIT_WRITE_BUSY");
   }
-  if (signal?.aborted === true || !claimRuntimeMutation(runtimeMutation, deps)) {
-    return runtimeMutationLeaseDeniedResult(action);
-  }
-  const fs = changesetWorkspaceFs(snapshot.workspaceRoot, runtimeMutation, deps);
-  if (fs === undefined) return runtimeMutationLeaseDeniedResult(action);
+  if (attempt.signal?.aborted === true) return runtimeMutationLeaseDeniedResult(action, "aborted");
+  const claim =
+    attempt.retry === true ? "claimed" : claimRuntimeMutation(action, runtimeMutation, deps);
+  if (claim !== "claimed") return runtimeMutationLeaseDeniedResult(action, claim);
+  const fs = changesetWorkspaceFs(action, snapshot.workspaceRoot, runtimeMutation, deps);
+  if (!fs.ok) return runtimeMutationLeaseDeniedResult(action, fs.reason);
+  return applyProjectedChangeset(
+    action,
+    snapshot,
+    projection,
+    runtimeMutation,
+    fs.fs,
+    deps,
+    attempt,
+  );
+}
+
+function applyProjectedChangeset(
+  action: EditorAgentAction,
+  snapshot: EditorAgentSessionSnapshot,
+  projection: ChangesetProjection,
+  runtimeMutation: RuntimeMutationClassification,
+  fs: WorkspaceFs,
+  deps: EditorAgentRouteDeps | undefined,
+  { signal, write }: ChangesetAttempt,
+): EditorAgentActionResult {
+  if (write) write.started = true;
   try {
     applyPatch(workspaceInfoFromRoot(snapshot.workspaceRoot), projection.diff, {
       applyEnabled: true,
       signal: signal ?? new AbortController().signal,
       fs,
+      ...changesetGuards(action, runtimeMutation, deps, write),
+      ...changesetCleanup(action, runtimeMutation, deps, write),
       lineBreakMarkers: projection.lineBreakMarkers,
       limits: EDITOR_AGENT_CHANGESET_PROJECTION_PATCH_LIMITS,
-      ...(editorAgentPatchWriterForTests === undefined
-        ? {}
-        : { writer: editorAgentPatchWriterForTests }),
+      writer: editorAgentPatchWriterForTests,
     });
     return changesetTerminalResult(action, projection.selectedPaths, "succeeded");
   } catch (error) {
-    const message = applyChangesetErrorMessage(error);
-    emitChangesetDiagnostic(action, "editor.agent.commitChangeset", error, message);
-    return changesetTerminalResult(action, projection.selectedPaths, "failed", message);
+    const [reason, message, windowsSharingPath] = attributedCommitFailure(
+      error,
+      write,
+      snapshot.workspaceRoot,
+    );
+    emitChangesetDiagnostic(
+      action,
+      "editor.agent.commitChangeset",
+      error,
+      message,
+      deps?.diagnostics,
+    );
+    const result = changesetTerminalResult(action, projection.selectedPaths, "failed", message);
+    const retained = reason === "EDIT_ROLLBACK_INCOMPLETE" ? write?.retainedOriginal : undefined;
+    return withEditCause(result, reason, windowsSharingPath, retained);
   }
 }
 
+type ChangesetWorkspaceFs =
+  | { readonly ok: true; readonly fs: WorkspaceFs }
+  | { readonly ok: false; readonly reason: RuntimeChangesetDenialReason };
+
 function changesetWorkspaceFs(
+  action: EditorAgentAction,
   workspaceRoot: string,
   runtimeMutation: RuntimeMutationClassification,
   deps?: EditorAgentRouteDeps,
-): WorkspaceFs | undefined {
-  if (runtimeMutation.kind !== "runtime") return nodeWorkspaceFs;
-  if (deps === undefined) return undefined;
+): ChangesetWorkspaceFs {
+  if (runtimeMutation.kind !== "runtime") return { ok: true, fs: nodeWorkspaceFs };
+  if (deps === undefined) return { ok: false, reason: "root-access-unavailable" };
   try {
     const access = workspaceRootAccessOrUndefined(
       deps.workspaceRootAccessResolver?.(workspaceRoot),
     );
-    if (access?.canonicalRoot !== workspaceRoot) return undefined;
-    if (access.kind === "managed-task") return access.fs;
-    return localChangesetWorkspaceFs(workspaceRoot, access.fs, runtimeMutation.request, deps);
-  } catch {
-    return undefined;
+    if (access === undefined) return { ok: false, reason: "root-access-unavailable" };
+    if (access.canonicalRoot !== workspaceRoot) return { ok: false, reason: "root-unresolved" };
+    if (access.kind === "managed-task") return { ok: true, fs: access.fs };
+    const fs = localChangesetWorkspaceFs(workspaceRoot, access.fs, runtimeMutation.request, deps);
+    return fs === undefined
+      ? { ok: false, reason: "workspace-binding-unavailable" }
+      : { ok: true, fs };
+  } catch (error) {
+    emitChangesetDiagnostic(
+      action,
+      "editor.agent.runtimeChangesetRoot",
+      error,
+      "The runtime changeset workspace could not be resolved.",
+      deps.diagnostics,
+    );
+    return { ok: false, reason: "workspace-fs-error" };
   }
 }
 
@@ -2112,13 +2378,8 @@ function localChangesetWorkspaceFs(
   request: CodingRuntimeEditorMutationLeaseRequest,
   deps: EditorAgentRouteDeps,
 ): WorkspaceFs | undefined {
-  const { runId } = request.authorityRef;
-  const workspaceId =
-    request.workspaceId ?? deps.codingRuntimeSnapshotStore?.get(runId)?.workspaceId;
-  if (workspaceId === undefined) return undefined;
-  const workspace = boundRuntimeChangesetWorkspace(deps.workspaceLifecycle, workspaceId, runId);
+  const workspace = boundRuntimeChangesetWorkspace(request, deps);
   return workspace?.instance.executionLocation === "local" &&
-    workspace.binding.workspaceId === workspaceId &&
     workspace.instance.repositoryRoot === workspaceRoot &&
     workspace.binding.activeRoot === workspaceRoot
     ? fs
@@ -2126,21 +2387,36 @@ function localChangesetWorkspaceFs(
 }
 
 function boundRuntimeChangesetWorkspace(
-  lifecycle: EditorAgentRouteDeps["workspaceLifecycle"],
-  workspaceId: string,
-  runId: string,
+  request: CodingRuntimeEditorMutationLeaseRequest,
+  deps: EditorAgentRouteDeps,
 ): BoundWorkspaceView | undefined {
-  return lifecycle?.getBoundWorkspace?.(workspaceId, runId);
+  const { runId } = request.authorityRef;
+  const snapshot = deps.codingRuntimeSnapshotStore?.get(runId);
+  const lifecycle = deps.workspaceLifecycle;
+  if (snapshot?.runId !== runId || snapshot.workspaceId === undefined || !lifecycle)
+    return undefined;
+  // Only the run snapshot can select a private key. Its projection must still match
+  // the original lease, including when a browser supplies only a review decision.
+  if (!matchesEditWorkspace(snapshot.workspaceId, request, deps.runtimeMutationLease))
+    return undefined;
+  const workspace = boundSnapshotWorkspace(snapshot, lifecycle);
+  return workspace?.instance.workspaceId === snapshot.workspaceId ? workspace : undefined;
 }
 
-function runtimeMutationLeaseDeniedResult(action: EditorAgentAction): EditorAgentActionResult {
-  return {
-    schemaVersion: EDITOR_AGENT_SCHEMA_VERSION,
-    actionId: action.actionId,
-    sessionId: action.sessionId,
-    status: "failed",
-    message: "The runtime mutation authority is no longer valid.",
-  };
+function runtimeMutationLeaseDeniedResult(
+  action: EditorAgentAction,
+  reason: RuntimeChangesetDenialReason,
+): EditorAgentActionResult {
+  recordRuntimeChangesetDenial(reason, actionCorrelationId(action));
+  return deniedEditResult(
+    {
+      schemaVersion: EDITOR_AGENT_SCHEMA_VERSION,
+      actionId: action.actionId,
+      sessionId: action.sessionId,
+      status: "failed",
+    },
+    reason,
+  );
 }
 
 type RuntimeMutationClassification =
@@ -2160,32 +2436,41 @@ function classifyRuntimeMutation(
   if (editorAgentRegistry.isRuntimeOwnedAction(action)) {
     return runtimeMutationRequest(action, snapshot);
   }
-  if (deps?.runtimeMutationLease === undefined) return { kind: "local" };
+  if (!isEditorAgentWriteActionType(action.type)) return { kind: "local" };
+  const unleased: RuntimeMutationClassification =
+    editorAgentAuthorityRegistry.requiresMutationLease(action.sessionId, action.authorityRef)
+      ? { kind: "denied" }
+      : { kind: "local" };
+  if (!deps?.runtimeMutationLease) return unleased;
   const request = runtimeMutationRequest(action, snapshot);
   if (request.kind !== "runtime") return request;
-  const matched = matchesRuntimeMutationLease(deps.runtimeMutationLease, request);
-  if (matched.kind !== "local") return matched;
-  const authorityRef = action.authorityRef;
-  if (authorityRef === undefined || snapshot === undefined) return { kind: "denied" };
-  const resolution = editorAgentAuthorityRegistry.resolve(
-    authorityRef,
-    snapshot.workspaceRoot,
-    editorAgentDeploymentCeiling(deps),
-    new Date().toISOString(),
+  const matched = matchesRuntimeMutationLease(
+    deps.runtimeMutationLease,
+    request,
+    action,
+    deps.diagnostics,
   );
-  if (!resolution.ok) return { kind: "denied" };
-  return { kind: "local" };
+  return matched.kind === "local" ? unleased : matched;
 }
 
 function matchesRuntimeMutationLease(
   lease: NonNullable<EditorAgentRouteDeps["runtimeMutationLease"]>,
   request: Extract<RuntimeMutationClassification, { readonly kind: "runtime" }>,
+  action: EditorAgentAction,
+  diagnostics: EditorAgentRouteDeps["diagnostics"],
 ): RuntimeMutationClassification {
   try {
     if (!lease.matches(request.request)) return { kind: "local" };
     const requiresReview = lease.requiresReview(request.request);
     return requiresReview === undefined ? { kind: "denied" } : { ...request, requiresReview };
-  } catch {
+  } catch (error) {
+    emitChangesetDiagnostic(
+      action,
+      "editor.agent.runtimeMutationMatch",
+      error,
+      "The runtime changeset lease could not be checked.",
+      diagnostics,
+    );
     return { kind: "denied" };
   }
 }
@@ -2195,30 +2480,35 @@ function runtimeMutationRequest(
   snapshot: EditorAgentSessionSnapshot | undefined,
 ): RuntimeMutationClassification {
   const authorityRef = action.authorityRef;
-  if (authorityRef === undefined || snapshot === undefined) return { kind: "denied" };
+  if (authorityRef === undefined || snapshot?.sessionId !== action.sessionId)
+    return { kind: "denied" };
   return {
     kind: "runtime",
-    request: {
-      authorityRef,
-      runId: authorityRef.runId,
-      envelopeDigest: authorityRef.envelopeDigest,
-      workspaceRootDigest: editorAgentWorkspaceRootDigest(snapshot.workspaceRoot),
-      actionId: action.actionId,
-      idempotencyKey: action.idempotencyKey,
-    },
+    request: reviewedEditIdentity(action, authorityRef, snapshot.workspaceRoot),
   };
 }
 
 function claimRuntimeMutation(
+  action: EditorAgentAction,
   classification: RuntimeMutationClassification,
   deps: EditorAgentRouteDeps | undefined,
-): boolean {
-  if (classification.kind === "local") return true;
-  if (classification.kind === "denied" || deps?.runtimeMutationLease === undefined) return false;
+): "claimed" | RuntimeChangesetDenialReason {
+  if (classification.kind === "local") return "claimed";
+  if (classification.kind === "denied") return "mutation-denied";
+  if (deps?.runtimeMutationLease === undefined) return "lease-port-missing";
   try {
-    return deps.runtimeMutationLease.claim(classification.request);
-  } catch {
-    return false;
+    return deps.runtimeMutationLease.claim(classification.request)
+      ? "claimed"
+      : "lease-claim-refused";
+  } catch (error) {
+    emitChangesetDiagnostic(
+      action,
+      "editor.agent.runtimeMutationClaim",
+      error,
+      "The runtime changeset lease could not be claimed.",
+      deps.diagnostics,
+    );
+    return "lease-claim-error";
   }
 }
 
@@ -2231,6 +2521,9 @@ function finishChangesetResult(
   runtimeOrigin = false,
 ): RouteResult {
   const attributed = resultForAction(result, snapshot);
+  const cause = editCause(result);
+  if (cause)
+    withEditCause(attributed, cause.refused, cause.windowsSharingPath, cause.affectedRelativePath);
   auditAction(action, snapshot, decision, attributed, undefined, runtimeOrigin);
   editorAgentRegistry.reportResult(attributed);
   return { status: 200, body: { result: attributed } };
@@ -2241,7 +2534,7 @@ function handleChangesetResult(
   reported: EditorAgentActionResult,
   deps?: EditorAgentRouteDeps,
   reviewDecision?: EditorAgentActionResultRequest["reviewDecision"],
-): RouteResult {
+): RouteResult | Promise<RouteResult> {
   const snapshot = editorAgentRegistry.snapshotFor(action.sessionId);
   const runtimeMutation = classifyRuntimeMutation(action, snapshot, deps);
   if (reported.status !== "succeeded") {
@@ -2297,7 +2590,7 @@ function handleApprovedChangesetResult(
   snapshot: EditorAgentSessionSnapshot,
   deps: EditorAgentRouteDeps | undefined,
   runtimeMutation: RuntimeMutationClassification,
-): RouteResult {
+): RouteResult | Promise<RouteResult> {
   const rooted = approvedChangesetRoot(action, snapshot, deps, runtimeMutation);
   if (!rooted.ok) return rooted.response;
   return commitApprovedChangeset(rooted.action, snapshot, deps, runtimeMutation);
@@ -2309,7 +2602,7 @@ function commitApprovedChangeset(
   deps: EditorAgentRouteDeps | undefined,
   runtimeMutation: RuntimeMutationClassification,
   signal?: AbortSignal,
-): RouteResult {
+): RouteResult | Promise<RouteResult> {
   const decision = decideActionPolicy(action, snapshot, deps, runtimeMutation);
   const policyConflict = policyAdmissionConflict(action, decision);
   if (policyConflict !== null) {
@@ -2326,18 +2619,204 @@ function commitApprovedChangeset(
     return finishRuntimeChangeset(
       action,
       snapshot,
-      runtimeMutationLeaseDeniedResult(action),
+      runtimeMutationLeaseDeniedResult(action, "mutation-denied"),
       deps,
       runtimeMutation,
       decision,
     );
   }
   const projection = projectApprovedChangeset(action, snapshot, runtimeMutation, deps);
-  const result =
-    projection.kind === "conflict"
-      ? projection.result
-      : applyChangeset(action, snapshot, projection, runtimeMutation, deps, signal);
+  if (projection.kind === "conflict")
+    return finishRuntimeChangeset(
+      action,
+      snapshot,
+      projection.result,
+      deps,
+      runtimeMutation,
+      decision,
+    );
+  return attemptApprovedProjection(
+    action,
+    snapshot,
+    projection,
+    runtimeMutation,
+    decision,
+    deps,
+    signal,
+  );
+}
+
+function attemptApprovedProjection(
+  action: EditorAgentAction,
+  snapshot: EditorAgentSessionSnapshot,
+  projection: ChangesetProjection,
+  runtimeMutation: RuntimeMutationClassification,
+  decision: ReturnType<typeof decideActionPolicy>,
+  deps: EditorAgentRouteDeps | undefined,
+  signal: AbortSignal | undefined,
+): RouteResult | Promise<RouteResult> {
+  const write: RuntimeWrite | undefined = runtimeMutation.kind === "local" ? undefined : {};
+  const until = performance.now() + SHARING_RETRY_WINDOW_MS;
+  const result = applyChangeset(action, snapshot, projection, runtimeMutation, deps, {
+    signal,
+    write,
+  });
+  if (deps && runtimeMutation.kind === "runtime" && retryableSharing(result, write)) {
+    const owner = deps.runtimeMutationLease?.claimedSignal?.(runtimeMutation.request);
+    if (owner)
+      return retrySharingConflict(
+        { action, snapshot, deps, runtimeMutation, decision, owner, signal, until },
+        result,
+      );
+  }
   return finishRuntimeChangeset(action, snapshot, result, deps, runtimeMutation, decision);
+}
+
+// Only between independent synchronous transactions. A pending cleanup, missing receipt or
+// ambiguous rename never earns another attempt. The original lease and its deadlines stand.
+const SHARING_RETRY_WINDOW_MS = 2_000;
+const SHARING_RETRY_DELAY_MS = 100;
+
+interface SharingRetry {
+  readonly action: EditorAgentAction;
+  readonly snapshot: EditorAgentSessionSnapshot;
+  readonly deps: EditorAgentRouteDeps;
+  readonly runtimeMutation: AdmittedRuntimeMutation;
+  readonly decision: EditorAgentActionPolicyDecision;
+  readonly owner: AbortSignal;
+  readonly signal: AbortSignal | undefined;
+  readonly until: number;
+}
+
+function retryableSharing(result: EditorAgentActionResult, write?: RuntimeWrite): boolean {
+  return write?.cleanupPending !== true && editCause(result)?.windowsSharingPath !== undefined;
+}
+
+function waitForSharingRetry(until: number, signal: AbortSignal): Promise<boolean> {
+  const delay = Math.min(SHARING_RETRY_DELAY_MS, until - performance.now());
+  if (delay <= 0 || signal.aborted) return Promise.resolve(false);
+  return new Promise((resolve) => {
+    const stop = (): void => {
+      clearTimeout(timer);
+      resolve(false);
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", stop);
+      resolve(performance.now() < until);
+    }, delay);
+    signal.addEventListener("abort", stop, { once: true });
+  });
+}
+
+function retrySnapshot(retry: SharingRetry): EditorAgentSessionSnapshot | undefined {
+  const { action, snapshot, deps, runtimeMutation, signal } = retry;
+  if (!signal) {
+    const current = editorAgentRegistry.snapshotFor(action.sessionId);
+    if (current?.workspaceRoot !== snapshot.workspaceRoot) return undefined;
+    return bindActionRoot(action, current, deps).ok ? current : undefined;
+  }
+  const rooted = runtimeChangesetRoot(
+    {
+      action,
+      leaseRequest: runtimeMutation.request,
+      workspaceRoot: snapshot.workspaceRoot,
+      signal,
+    },
+    deps,
+  );
+  if (!rooted.ok) return undefined;
+  const mismatch = editorAgentRootBindingDenyReason(
+    snapshot.rootBinding,
+    rooted.snapshot.rootBinding,
+    false,
+  );
+  return mismatch === null ? rooted.snapshot : undefined;
+}
+
+function retryProjection(retry: SharingRetry): ChangesetProjectionOutcome {
+  const { action, deps, runtimeMutation } = retry;
+  try {
+    const snapshot = retrySnapshot(retry);
+    if (snapshot) return projectApprovedChangeset(action, snapshot, runtimeMutation, deps);
+  } catch (error) {
+    emitChangesetDiagnostic(
+      action,
+      "editor.agent.projectChangeset",
+      error,
+      "The workspace could not be checked before retrying.",
+      deps.diagnostics,
+    );
+  }
+  return { kind: "conflict", result: runtimeMutationLeaseDeniedResult(action, "root-unresolved") };
+}
+
+function retryAttempt(
+  retry: SharingRetry,
+  write: RuntimeWrite,
+  signal: AbortSignal,
+): EditorAgentActionResult | undefined {
+  const { action, snapshot, runtimeMutation, deps } = retry;
+  if (signal.aborted) return runtimeMutationLeaseDeniedResult(action, "aborted");
+  if (!deps.runtimeMutationLease?.allowsEffect(runtimeMutation.request))
+    return runtimeMutationLeaseDeniedResult(action, "lease-claim-refused");
+  const projection = retryProjection(retry);
+  if (projection.kind === "conflict") return projection.result;
+  if (performance.now() >= retry.until) return undefined;
+  return applyChangeset(action, snapshot, projection, runtimeMutation, deps, {
+    signal,
+    write,
+    retry: true,
+  });
+}
+
+async function retrySharingConflict(
+  retry: SharingRetry,
+  first: EditorAgentActionResult,
+): Promise<RouteResult> {
+  const { action, snapshot, deps, runtimeMutation, decision, owner, until } = retry;
+  const signal = retry.signal ? AbortSignal.any([owner, retry.signal]) : owner;
+  let result = first;
+  let write: RuntimeWrite = { started: true };
+  do {
+    const due = await waitForSharingRetry(until, signal);
+    // A replacement registration with the same key cannot inherit this claim or its receipt.
+    if (deps.runtimeMutationLease?.claimedSignal?.(runtimeMutation.request) !== owner)
+      return { status: 409, body: errorBody("ACTION_RESULT_NOT_PENDING", "This edit has ended.") };
+    if (!due && !signal.aborted) break;
+    const attempt: RuntimeWrite = {};
+    const response = retryAttempt(retry, attempt, signal);
+    if (!response) break;
+    result = response;
+    write = attempt;
+  } while (retryableSharing(result, write));
+  // Still synchronous with any successful write, even on the final retry.
+  return finishRuntimeChangeset(action, snapshot, result, deps, runtimeMutation, decision, {
+    completion: retriedCommitOutcome(result, write),
+  });
+}
+
+function retriedCommitOutcome(
+  result: EditorAgentActionResult,
+  write: RuntimeWrite,
+): ReturnType<typeof runtimeCommitOutcome> {
+  const settled = runtimeCommitOutcome(result);
+  return !write.started && typeof settled === "object"
+    ? { ...settled, retryDeclined: true }
+    : settled;
+}
+
+function withRetainedDirtyTargets(
+  action: EditorAgentAction,
+  snapshot: EditorAgentSessionSnapshot,
+  deps: EditorAgentRouteDeps | undefined,
+): EditorAgentSessionSnapshot {
+  const retained = retainedDirtyTargets(
+    snapshot.workspaceRoot,
+    normalizedChangesetPaths(action),
+    deps?.store,
+    deps?.workspaceRootAccessResolver,
+  );
+  return { ...snapshot, dirtyFiles: [...new Set([...snapshot.dirtyFiles, ...retained])] };
 }
 
 function projectApprovedChangeset(
@@ -2346,24 +2825,20 @@ function projectApprovedChangeset(
   runtimeMutation: RuntimeMutationClassification,
   deps: EditorAgentRouteDeps | undefined,
 ): ChangesetProjectionOutcome {
-  const inspectionFs = changesetWorkspaceFs(snapshot.workspaceRoot, runtimeMutation, deps);
-  if (inspectionFs === undefined) {
-    return { kind: "conflict", result: runtimeMutationLeaseDeniedResult(action) };
+  const workspace = changesetWorkspaceFs(action, snapshot.workspaceRoot, runtimeMutation, deps);
+  if (!workspace.ok) {
+    return { kind: "conflict", result: runtimeMutationLeaseDeniedResult(action, workspace.reason) };
   }
+  const inspectionFs = workspace.fs;
   try {
-    const retained = retainedDirtyTargets(
-      snapshot.workspaceRoot,
-      normalizedChangesetPaths(action),
-      deps?.store,
-      deps?.workspaceRootAccessResolver,
-    );
-    snapshot = { ...snapshot, dirtyFiles: [...new Set([...snapshot.dirtyFiles, ...retained])] };
+    snapshot = withRetainedDirtyTargets(action, snapshot, deps);
   } catch (error) {
     emitChangesetDiagnostic(
       action,
       "editor.agent.bufferSafety",
       error,
       "Buffer safety state could not be resolved.",
+      deps?.diagnostics,
     );
     return {
       kind: "conflict",
@@ -2384,7 +2859,14 @@ function projectApprovedChangeset(
   if (inspection.result !== null) {
     return { kind: "conflict", result: inspection.result };
   }
-  return projectChangeset(action, snapshot, inspection.validation, inspectionFs, lineBreakMarkers);
+  return projectChangeset(
+    action,
+    snapshot,
+    inspection.validation,
+    inspectionFs,
+    lineBreakMarkers,
+    deps?.diagnostics,
+  );
 }
 
 export interface RuntimeChangesetApplyInput {
@@ -2394,41 +2876,56 @@ export interface RuntimeChangesetApplyInput {
   readonly signal: AbortSignal;
 }
 
-export type RuntimeChangesetApplyPort = (
-  input: RuntimeChangesetApplyInput,
-) => Promise<EditorAgentActionResult>;
+interface PendingAliasAccess {
+  readonly root: string;
+  readonly relativePath: string;
+  readonly runId: string;
+  readonly current: () => boolean;
+}
+
+export interface RuntimeChangesetApplyPort {
+  (input: RuntimeChangesetApplyInput): Promise<EditorAgentActionResult>;
+  /** Only the previous operation's recorded staging name can be removed. */
+  readonly resumeAlias?: (access: PendingAliasAccess) => string | undefined;
+}
 
 export function createRuntimeChangesetApplyPort(
   deps: EditorAgentRouteDeps,
 ): RuntimeChangesetApplyPort {
-  return (input): Promise<EditorAgentActionResult> =>
-    Promise.resolve(applyRuntimeChangeset(input, deps));
+  const apply = (input: RuntimeChangesetApplyInput): Promise<EditorAgentActionResult> =>
+    applyRuntimeChangeset(input, deps);
+  const store = deps.store?.patchCleanup;
+  if (process.platform !== "win32" || !store) return apply;
+  return Object.assign(apply, {
+    resumeAlias({ root, relativePath, runId, current }: PendingAliasAccess): string | undefined {
+      if (isDenied(relativePath)) return;
+      const authorized = (): boolean =>
+        current() &&
+        !isNativeWorkspaceWriteRunning(root) &&
+        workspaceRootAccessOrUndefined(deps.workspaceRootAccessResolver?.(root, runId))
+          ?.canonicalRoot === root;
+      return resumeWindowsPatchAlias(root, relativePath, store, authorized, (counts, error) => {
+        recordChangesetCleanup(runId, counts, error);
+      });
+    },
+  });
 }
 
 /** An internal runtime capability; browser review and its authenticated decision lease stay separate. */
-export function applyRuntimeChangeset(
+export async function applyRuntimeChangeset(
   input: RuntimeChangesetApplyInput,
   deps: EditorAgentRouteDeps,
-): EditorAgentActionResult {
-  const { action, leaseRequest, signal } = input;
-  if (
-    signal.aborted ||
-    !validRuntimeChangesetIdentity(input) ||
-    deps.runtimeMutationLease === undefined
-  )
-    return runtimeMutationLeaseDeniedResult(action);
-  const runtimeMutation = matchesRuntimeMutationLease(deps.runtimeMutationLease, {
-    kind: "runtime",
-    request: leaseRequest,
-  });
-  if (runtimeMutation.kind !== "runtime" || runtimeMutation.requiresReview !== false)
-    return runtimeMutationLeaseDeniedResult(action);
+): Promise<EditorAgentActionResult> {
+  const { action, signal } = input;
+  const runtimeMutation = admittedRuntimeChangeset(input, deps);
+  if (typeof runtimeMutation === "string")
+    return runtimeMutationLeaseDeniedResult(action, runtimeMutation);
   const rooted = runtimeChangesetRoot(input, deps);
   if (!rooted.ok) {
-    completeRuntimeMutation(action, runtimeMutation, deps, "failed");
+    completeRuntimeMutation(action, runtimeMutation, deps, runtimeCommitOutcome(rooted.result));
     return rooted.result;
   }
-  const response = commitApprovedChangeset(
+  const response = await commitApprovedChangeset(
     rooted.action,
     rooted.snapshot,
     deps,
@@ -2437,8 +2934,30 @@ export function applyRuntimeChangeset(
   );
   const body: unknown = response.body;
   if (!isRecord(body) || !isEditorAgentActionResult(body.result))
-    return runtimeMutationLeaseDeniedResult(action);
+    return runtimeMutationLeaseDeniedResult(action, "result-unreadable");
   return body.result;
+}
+
+type AdmittedRuntimeMutation = Extract<RuntimeMutationClassification, { readonly kind: "runtime" }>;
+
+function admittedRuntimeChangeset(
+  input: RuntimeChangesetApplyInput,
+  deps: EditorAgentRouteDeps,
+): AdmittedRuntimeMutation | RuntimeChangesetDenialReason {
+  if (input.signal.aborted) return "aborted";
+  if (!validRuntimeChangesetIdentity(input)) return "identity-mismatch";
+  if (deps.runtimeMutationLease === undefined) return "lease-port-missing";
+  const runtimeMutation = matchesRuntimeMutationLease(
+    deps.runtimeMutationLease,
+    {
+      kind: "runtime",
+      request: input.leaseRequest,
+    },
+    input.action,
+    deps.diagnostics,
+  );
+  if (runtimeMutation.kind !== "runtime") return "lease-mismatch";
+  return runtimeMutation.requiresReview === false ? runtimeMutation : "review-required";
 }
 
 function validRuntimeChangesetIdentity({
@@ -2449,23 +2968,18 @@ function validRuntimeChangesetIdentity({
   return (
     action.type === "applyChangeset" &&
     isEditorAgentAction(action) &&
-    action.authorityRef !== undefined &&
-    action.authorityRef.runId === leaseRequest.runId &&
-    action.authorityRef.envelopeDigest === leaseRequest.envelopeDigest &&
-    runtimeLeaseReferenceMatches(leaseRequest) &&
-    leaseRequest.workspaceId !== undefined &&
-    leaseRequest.workspaceRootDigest === editorAgentWorkspaceRootDigest(workspaceRoot) &&
-    action.actionId === leaseRequest.actionId &&
-    action.idempotencyKey === leaseRequest.idempotencyKey
+    matchesServerEdit(action, leaseRequest, workspaceRoot)
   );
 }
 
-function runtimeLeaseReferenceMatches(request: CodingRuntimeEditorMutationLeaseRequest): boolean {
-  return (
-    request.authorityRef.runId === request.runId &&
-    request.authorityRef.envelopeDigest === request.envelopeDigest
-  );
-}
+const RUNTIME_BOUNDARY_DENIAL: Readonly<
+  Record<EditorAgentRootBoundaryReason, RuntimeChangesetDenialReason>
+> = {
+  "root-binding-required": "root-unresolved",
+  "root-binding-invalid": "root-unresolved",
+  "decompose-per-root": "decompose-per-root",
+  "workspace-boundary-escape": "root-containment",
+};
 
 function runtimeChangesetRoot(
   input: RuntimeChangesetApplyInput,
@@ -2478,11 +2992,12 @@ function runtimeChangesetRoot(
     }
   | { readonly ok: false; readonly result: EditorAgentActionResult } {
   const { action, workspaceRoot } = input;
-  const denied = { ok: false as const, result: runtimeMutationLeaseDeniedResult(action) };
+  const denied = (reason: RuntimeChangesetDenialReason) =>
+    ({ ok: false, result: runtimeMutationLeaseDeniedResult(action, reason) }) as const;
   const access = workspaceRootAccessOrUndefined(
     deps.workspaceRootAccessResolver?.(workspaceRoot, actionCorrelationId(action)),
   );
-  if (access === undefined) return denied;
+  if (access === undefined) return denied("root-access-unavailable");
   const snapshot: EditorAgentSessionSnapshot = {
     schemaVersion: EDITOR_AGENT_SCHEMA_VERSION,
     sessionId: action.sessionId,
@@ -2499,20 +3014,34 @@ function runtimeChangesetRoot(
     updatedAt: Date.now(),
   };
   const root = resolveEditorAgentRuntimeRoot(snapshot, access, deps.store);
-  if (!root.ok) return denied;
+  if (!root.ok) return denied("root-unresolved");
   const reason = editorAgentRootContainmentReason(
     root.root,
     actionRootPaths(action, snapshot),
     deps,
     actionCorrelationId(action),
   );
-  if (reason !== null) return denied;
+  if (reason !== null) return denied(RUNTIME_BOUNDARY_DENIAL[reason]);
   const binding = root.root.binding;
   return {
     ok: true,
     action: binding === undefined ? action : { ...action, rootBinding: binding },
     snapshot: binding === undefined ? snapshot : { ...snapshot, rootBinding: binding },
   };
+}
+
+function runtimeCommitOutcome(result: EditorAgentActionResult): RuntimeMutationCompletion {
+  if (result.status === "succeeded") return "succeeded";
+  const cause = editCause(result);
+  if (cause?.refused === "EDIT_ROLLBACK_INCOMPLETE")
+    return cause.affectedRelativePath === undefined ? "rollback-incomplete" : cause;
+  if (result.message === ROLLBACK_INCOMPLETE_MESSAGE) return "rollback-incomplete";
+  if (cause) return cause;
+  return { refused: runtimeResultDenial(result) };
+}
+
+function runtimeResultDenial(result: EditorAgentActionResult): EditRefusal["refused"] {
+  return result.conflict?.code ?? result.failure?.code ?? "EDIT_RESULT_UNAVAILABLE";
 }
 
 function finishRuntimeChangeset(
@@ -2528,7 +3057,7 @@ function finishRuntimeChangeset(
     action,
     runtimeMutation,
     deps,
-    completion ?? (result.status === "succeeded" ? "succeeded" : "failed"),
+    completion ?? runtimeCommitOutcome(result),
   );
   return finishChangesetResult(
     action,
@@ -2550,6 +3079,8 @@ function completeRuntimeMutation(
   const lease = deps.runtimeMutationLease;
   try {
     if (completion === "rejected") lease.reject(classification.request);
+    else if (typeof completion === "object" || completion === "rollback-incomplete")
+      lease.complete(classification.request, false, completion);
     else lease.complete(classification.request, completion === "succeeded");
   } catch (error) {
     emitChangesetDiagnostic(
@@ -2557,6 +3088,7 @@ function completeRuntimeMutation(
       "editor.agent.completeRuntimeMutation",
       error,
       "The runtime mutation lease could not be settled.",
+      deps.diagnostics,
     );
   }
 }
@@ -2629,7 +3161,7 @@ function handlePatchResult(
 function handleReportedActionResult(
   request: EditorAgentActionResultRequest,
   deps?: EditorAgentRouteDeps,
-): RouteResult {
+): RouteResult | Promise<RouteResult> {
   const lease = validateResultLease(request);
   if (!lease.ok) return lease.response;
   const { result } = request;
@@ -2684,7 +3216,14 @@ function rejectActionRequest(
   result: EditorAgentActionResult,
   requestHash: string,
   status: 403 | 409,
+  deps?: EditorAgentRouteDeps,
 ): RouteResult {
+  // The HTTP client parses a fresh result. Keep the private cause on the server
+  // by settling the exact pending lease before replying to the sender.
+  const cause = editCause(result);
+  if (cause && action.type === "applyChangeset") {
+    completeRuntimeMutation(action, runtimeMutationRequest(action, snapshot), deps, cause);
+  }
   const attributed = resultForAction(result, snapshot);
   rememberIdempotency(action.idempotencyKey, requestHash, attributed);
   auditAction(action, snapshot, decision, attributed);
@@ -3845,9 +4384,25 @@ function boundaryConflictCode(reason: EditorAgentRootBoundaryReason): EditorAgen
 }
 
 function boundaryConflictMessage(reason: EditorAgentRootBoundaryReason): string {
-  return reason === "root-binding-invalid" || reason === "root-binding-required"
+  return reason !== "workspace-boundary-escape"
     ? "The editor action must be authorized and decomposed for one workspace root."
     : "The editor action target is outside its bound workspace root.";
+}
+
+function actionRootConflict(
+  action: EditorAgentAction,
+  snapshot: EditorAgentSessionSnapshot,
+  reason: EditorAgentRootBoundaryReason,
+): RootBoundAction {
+  const result = conflict(action, boundaryConflictCode(reason), boundaryConflictMessage(reason));
+  return {
+    ok: false,
+    decision: rootBoundaryDecision(action, snapshot, reason),
+    result:
+      reason === "root-binding-invalid"
+        ? withEditCause(result, "EDIT_WORKSPACE_UNAVAILABLE")
+        : result,
+  };
 }
 
 function bindActionRoot(
@@ -3856,34 +4411,14 @@ function bindActionRoot(
   deps: EditorAgentEitherRouteDeps | undefined,
 ): RootBoundAction {
   const resolution = resolveEditorAgentActionRoot(snapshot, action.rootBinding, deps?.store);
-  if (!resolution.ok) {
-    return {
-      ok: false,
-      decision: rootBoundaryDecision(action, snapshot, resolution.reason),
-      result: conflict(
-        action,
-        resolution.reason === "decompose-per-root" ? "DECOMPOSE_PER_ROOT" : "POLICY_DENIED",
-        "The editor action must be authorized and decomposed for one workspace root.",
-      ),
-    };
-  }
+  if (!resolution.ok) return actionRootConflict(action, snapshot, resolution.reason);
   const pathReason = editorAgentRootContainmentReason(
     resolution.root,
     actionRootPaths(action, snapshot),
     deps,
     actionCorrelationId(action),
   );
-  if (pathReason !== null) {
-    return {
-      ok: false,
-      decision: rootBoundaryDecision(action, snapshot, pathReason),
-      result: conflict(
-        action,
-        boundaryConflictCode(pathReason),
-        boundaryConflictMessage(pathReason),
-      ),
-    };
-  }
+  if (pathReason !== null) return actionRootConflict(action, snapshot, pathReason);
   const binding = resolution.root.binding;
   return {
     ok: true,
@@ -3905,20 +4440,42 @@ function admissionInspectionFs(
   snapshot: EditorAgentSessionSnapshot | undefined,
   runtimeMutation: RuntimeMutationClassification,
   deps: EditorAgentActionRouteDeps | undefined,
-): WorkspaceFs | undefined {
-  if (snapshot === undefined) return nodeWorkspaceFs;
+): ChangesetWorkspaceFs {
+  if (snapshot === undefined) return { ok: true, fs: nodeWorkspaceFs };
   if (action.type === "applyChangeset") {
-    return changesetWorkspaceFs(snapshot.workspaceRoot, runtimeMutation, deps);
+    return changesetWorkspaceFs(action, snapshot.workspaceRoot, runtimeMutation, deps);
   }
   const port = resolveEditorAgentContainmentPort(
     deps,
     snapshot.workspaceRoot,
     actionCorrelationId(action),
   );
-  return port.ok ? port.fs : undefined;
+  return port.ok ? { ok: true, fs: port.fs } : { ok: false, reason: "root-containment" };
 }
 
-function admitAndReserveAction(
+function rejectUnleasedEdit(
+  action: EditorAgentAction,
+  snapshot: EditorAgentSessionSnapshot | undefined,
+  decision: EditorAgentActionPolicyDecision,
+  requestHash: string,
+  deps: EditorAgentActionRouteDeps | undefined,
+): RouteResult {
+  recordRuntimeChangesetDenial(
+    deps?.runtimeMutationLease ? "lease-mismatch" : "lease-port-missing",
+    actionCorrelationId(action),
+  );
+  return rejectActionRequest(
+    action,
+    snapshot,
+    denyByAuthority(decision, "authority-invalid"),
+    conflict(action, "POLICY_DENIED", "The edit approval is no longer active."),
+    requestHash,
+    403,
+    deps,
+  );
+}
+
+function inspectActionAdmission(
   action: EditorAgentAction,
   snapshot: EditorAgentSessionSnapshot | undefined,
   decision: EditorAgentActionPolicyDecision,
@@ -3926,17 +4483,21 @@ function admitAndReserveAction(
   requestHash: string,
   deps: EditorAgentActionRouteDeps | undefined,
 ): { readonly ok: true; readonly inspection: AdmissionInspection } | RouteResult {
-  const inspectionFs = admissionInspectionFs(action, snapshot, runtimeMutation, deps);
-  if (inspectionFs === undefined) {
+  if (runtimeMutation.kind === "denied")
+    return rejectUnleasedEdit(action, snapshot, decision, requestHash, deps);
+  const workspace = admissionInspectionFs(action, snapshot, runtimeMutation, deps);
+  if (!workspace.ok) {
     return rejectActionRequest(
       action,
       snapshot,
       decision,
-      runtimeMutationLeaseDeniedResult(action),
+      runtimeMutationLeaseDeniedResult(action, workspace.reason),
       requestHash,
       403,
+      deps,
     );
   }
+  const inspectionFs = workspace.fs;
   const lineBreakMarkers = changesetLineBreakMarkers({
     action,
     registry: deps?.materializedPatches,
@@ -3950,14 +4511,6 @@ function admitAndReserveAction(
   const policyConflict = policyAdmissionConflict(action, decision);
   if (policyConflict !== null) {
     return rejectActionRequest(action, snapshot, decision, policyConflict, requestHash, 403);
-  }
-  const reservationDenial =
-    runtimeMutation.kind === "runtime"
-      ? null
-      : reserveActionAuthority(action, snapshot, decision, deps);
-  if (reservationDenial !== null) {
-    const result = conflict(action, "POLICY_DENIED", "The action authority budget is exhausted.");
-    return rejectActionRequest(action, snapshot, reservationDenial, result, requestHash, 403);
   }
   return { ok: true, inspection: admission.inspection };
 }
@@ -3983,6 +4536,21 @@ async function resolveOrRejectServerAction(
   return resolveServerAction(action, requestHash, snapshot, decision, deps, signal);
 }
 
+function bindReviewAction(
+  action: EditorAgentAction,
+  snapshot: EditorAgentSessionSnapshot,
+  mutation: RuntimeMutationClassification,
+): EditorAgentAction {
+  if (action.type !== "applyChangeset" || action.rootBinding || !snapshot.rootBinding)
+    return action;
+  if (mutation.kind !== "runtime" || mutation.requiresReview !== true) return action;
+  const owner = reviewOwners.get(snapshot);
+  const { runId, envelopeDigest } = mutation.request.authorityRef;
+  return owner?.runId === runId && owner.envelopeDigest === envelopeDigest
+    ? { ...action, rootBinding: snapshot.rootBinding }
+    : action;
+}
+
 async function admitEditorAction(
   action: EditorAgentAction,
   requestHash: string,
@@ -3991,20 +4559,21 @@ async function admitEditorAction(
   correlationId: string | undefined,
 ): Promise<RouteResult> {
   const snapshot = editorAgentRegistry.snapshotFor(action.sessionId);
+  const runtimeMutation = classifyRuntimeMutation(action, snapshot, deps);
   if (snapshot !== undefined) {
+    action = bindReviewAction(action, snapshot, runtimeMutation);
     const rooted = bindActionRoot(action, snapshot, deps);
     if (!rooted.ok) {
       const { decision: d, result: r } = rooted;
-      return rejectActionRequest(action, snapshot, d, r, requestHash, 403);
+      return rejectActionRequest(action, snapshot, d, r, requestHash, 403, deps);
     }
     action = rooted.action;
   }
-  const runtimeMutation = classifyRuntimeMutation(action, snapshot, deps);
   const decision = decideActionPolicy(action, snapshot, deps, runtimeMutation);
   if (isServerResolvedAction(action)) {
     return resolveOrRejectServerAction(action, snapshot, decision, requestHash, deps, signal);
   }
-  const admitted = admitAndReserveAction(
+  const admitted = inspectActionAdmission(
     action,
     snapshot,
     decision,
@@ -4016,10 +4585,9 @@ async function admitEditorAction(
   return queueAndEmitAction(
     action,
     requestHash,
-    snapshot,
-    decision,
-    admitted.inspection,
+    { snapshot, decision, inspection: admitted.inspection },
     runtimeMutation,
+    deps,
     correlationId,
   );
 }
@@ -4087,13 +4655,47 @@ function failedResult(action: EditorAgentAction, message: string): EditorAgentAc
   };
 }
 
+// No await or notification separates a rejected enqueue from its rollback.
+function rollbackQueueReservation(
+  action: EditorAgentAction,
+  decision: EditorAgentActionPolicyDecision,
+): void {
+  if (EDITOR_AGENT_WORKBENCH_ACTION_CLASS[decision.effectClass] === null || !action.authorityRef)
+    return;
+  editorAgentAuthorityRegistry.rollbackActionReservation(
+    action.authorityRef,
+    actionPatchByteLength(action) ?? 0,
+  );
+}
+
+function expireRuntimeAction(
+  action: EditorAgentAction,
+  requestHash: string,
+  runtimeMutation: RuntimeMutationClassification,
+  deps: EditorAgentRouteDeps | undefined,
+  result: EditorAgentActionResult,
+): void {
+  if (runtimeMutation.kind !== "runtime") return;
+  const prior = idempotency.get(action.idempotencyKey);
+  if (prior?.requestHash === requestHash && prior.result.status === "queued")
+    rememberIdempotency(action.idempotencyKey, requestHash, result);
+  if (result.failure?.code === "TIMED_OUT")
+    completeRuntimeMutation(action, runtimeMutation, deps, { refused: "TIMED_OUT" });
+}
+
+/** What the policy admitted the action on. */
+interface ActionAdmission {
+  readonly snapshot: EditorAgentSessionSnapshot | undefined;
+  readonly decision: EditorAgentActionPolicyDecision;
+  readonly inspection: AdmissionInspection;
+}
+
 function queueAndEmitAction(
   action: EditorAgentAction,
   requestHash: string,
-  snapshot: EditorAgentSessionSnapshot | undefined,
-  decision: EditorAgentActionPolicyDecision,
-  inspection: AdmissionInspection,
+  { snapshot, decision, inspection }: ActionAdmission,
   runtimeMutation: RuntimeMutationClassification,
+  deps: EditorAgentRouteDeps | undefined,
   correlationId: string | undefined,
 ): RouteResult {
   const boundAction = snapshot === undefined ? action : bindActiveBufferTarget(action, snapshot);
@@ -4112,7 +4714,42 @@ function queueAndEmitAction(
     return { status: 409, body: { result } };
   }
   const runtimeOwned = runtimeMutation.kind === "runtime";
-  const outcome = editorAgentRegistry.queueAction(boundAction, emitAction, { runtimeOwned });
+  const denial = runtimeOwned ? null : reserveActionAuthority(action, snapshot, decision, deps);
+  if (denial !== null) {
+    const result = conflict(action, "POLICY_DENIED", "The action authority could not be reserved.");
+    return rejectActionRequest(action, snapshot, denial, result, requestHash, 403, deps);
+  }
+  return queuePreparedAction(
+    { action: boundAction, emitAction },
+    decision,
+    requestHash,
+    snapshot,
+    runtimeMutation,
+    deps,
+    correlationId,
+  );
+}
+
+function queuePreparedAction(
+  {
+    action,
+    emitAction,
+  }: { readonly action: EditorAgentAction; readonly emitAction: EditorAgentAction },
+  decision: EditorAgentActionPolicyDecision,
+  requestHash: string,
+  snapshot: EditorAgentSessionSnapshot | undefined,
+  runtimeMutation: RuntimeMutationClassification,
+  deps: EditorAgentRouteDeps | undefined,
+  correlationId: string | undefined,
+): RouteResult {
+  const runtimeOwned = runtimeMutation.kind === "runtime";
+  const outcome = editorAgentRegistry.queueAction(action, emitAction, {
+    runtimeOwned,
+    onExpire: (result) => {
+      expireRuntimeAction(action, requestHash, runtimeMutation, deps, result);
+    },
+  });
+  if (outcome.kind === "rejected" && !runtimeOwned) rollbackQueueReservation(action, decision);
   rememberIdempotency(action.idempotencyKey, requestHash, outcome.result);
   auditAction(action, snapshot, decision, outcome.result, undefined, runtimeOwned);
   if (outcome.kind === "rejected") return rejectedQueueResult(outcome, correlationId);

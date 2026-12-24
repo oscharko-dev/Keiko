@@ -280,6 +280,8 @@ interface VerificationTargetState {
    */
   readonly passedBeforeEdit?: boolean;
   readonly notRun?: boolean;
+  /** The check was started and Windows kept it from running; `after-pass` when it had passed before. */
+  readonly owed?: "after-pass" | "never-passed";
   readonly blockedReason?: CodingVerificationBlockedReason;
 }
 
@@ -372,7 +374,13 @@ export class CodingRuntimeRunEffortLedger {
     const run = this.runs.get(runId);
     if (run === undefined) return;
     run.appliedEditCount = boundedSum(run.appliedEditCount, 1);
-    if (!editNeedsVerification(changedPaths)) return;
+    if (editNeedsVerification(changedPaths)) this.invalidateVerification(runId);
+  }
+
+  /** An incomplete rollback invalidates the same evidence without counting as an applied edit. */
+  invalidateVerification(runId: string): void {
+    const run = this.runs.get(runId);
+    if (run === undefined) return;
     run.verificationRequired = true;
     run.editRevision = boundedSum(run.editRevision, 1);
     for (const [target, state] of run.verificationTargets) {
@@ -380,7 +388,7 @@ export class CodingRuntimeRunEffortLedger {
       run.verificationTargets.set(target, {
         ...rest,
         passed: false,
-        ...(state.passed || state.passedBeforeEdit === true ? { passedBeforeEdit: true } : {}),
+        ...(passedOnce(state) ? { passedBeforeEdit: true } : {}),
       });
     }
   }
@@ -427,6 +435,7 @@ export class CodingRuntimeRunEffortLedger {
   ): void {
     const run = this.runs.get(runId);
     if (run === undefined) return;
+    if (scope === "still-owed" && targetDigest !== undefined) oweVerification(run, targetDigest);
     const selected = markVerificationNotRun(run, reason, targetDigest);
     if (scope === "evidence-only" || !verificationBlockerApplies(targetDigest, selected)) return;
     run.blockerRevision = boundedSum(run.blockerRevision, 1);
@@ -451,6 +460,8 @@ export class CodingRuntimeRunEffortLedger {
           passed: selected.passed,
           selected: true,
           ...keptPassedBeforeEdit(selected),
+          // Execution clears a refusal. Only a current verdict can replace a measured failure.
+          ...failedWith(selected.passed, selected.failure),
         });
       }
     };
@@ -462,6 +473,27 @@ export class CodingRuntimeRunEffortLedger {
       run?.verificationBlocker ??
       [...(run?.verificationTargets.values() ?? [])].find(
         (state) => state.selected && !state.passed && state.blockedReason !== undefined,
+      )?.blockedReason
+    );
+  }
+
+  /**
+   * Why the model cannot be sent back to repair. A check that is still owed is no reason while
+   * another one really failed: that one can be repaired and run again.
+   */
+  repairBlockedReason(runId: string): CodingVerificationBlockedReason | undefined {
+    const run = this.runs.get(runId);
+    const failed = this.failedCheckTarget(runId)?.target;
+    if (run === undefined || failed === undefined || isOwed(run, failed))
+      return this.verificationBlockedReason(runId);
+    return (
+      run.verificationBlocker ??
+      [...run.verificationTargets.values()].find(
+        (state) =>
+          state.selected &&
+          !state.passed &&
+          state.owed === undefined &&
+          state.blockedReason !== undefined,
       )?.blockedReason
     );
   }
@@ -479,11 +511,19 @@ export class CodingRuntimeRunEffortLedger {
   failedCheckTarget(runId: string): FailedCheckTarget | undefined {
     const run = this.runs.get(runId);
     if (run === undefined) return undefined;
-    for (const [target, state] of run.verificationTargets) {
-      if (state.selected && !state.passed && state.failure !== undefined)
-        return { target, failure: state.failure, provenOwn: state.passedBeforeEdit === true };
-    }
-    return undefined;
+    const failed = [...run.verificationTargets].flatMap(([target, state]) =>
+      state.selected && !state.passed && state.failure !== undefined
+        ? [{ target, failure: state.failure, provenOwn: state.passedBeforeEdit === true }]
+        : [],
+    );
+    // A check that can be run again after a repair comes before one that Windows keeps from running.
+    return failed.find(({ target }) => !isOwed(run, target)) ?? failed[0];
+  }
+
+  /** Whether Windows kept this check from running, which its target carries by itself. */
+  verificationOwed(runId: string, targetDigest: string | undefined): boolean {
+    const run = this.runs.get(runId);
+    return run !== undefined && targetDigest !== undefined && isOwed(run, targetDigest);
   }
 
   /** Whether the run applied edits and every one of them changed documentation alone. */
@@ -593,6 +633,25 @@ function verificationAtCurrentRevision(
       revision !== Number.MAX_SAFE_INTEGER &&
       revision === run.editRevision)
   );
+}
+
+function isOwed(run: OrchestratorEffortRecord, targetDigest: string): boolean {
+  return run.verificationTargets.get(targetDigest)?.owed !== undefined;
+}
+
+// The started check becomes the run's own, unpassed one, whatever was known about it before.
+function oweVerification(run: OrchestratorEffortRecord, targetDigest: string): void {
+  const known = run.verificationTargets.get(targetDigest);
+  run.verificationTargets.set(targetDigest, {
+    ...known,
+    passed: false,
+    selected: true,
+    owed: known !== undefined && passedOnce(known) ? "after-pass" : "never-passed",
+  });
+}
+
+function passedOnce(state: VerificationTargetState): boolean {
+  return state.passed || state.passedBeforeEdit === true || state.owed === "after-pass";
 }
 
 function markVerificationNotRun(

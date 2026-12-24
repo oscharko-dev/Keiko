@@ -5,12 +5,16 @@
 // opened without following a reparse point — and the decision lives in
 // windows-security-descriptor.ts. The caller binds those facts to its own open descriptor by volume
 // serial and file index, so a file swapped after the inspection is refused, not read.
+//
+// Under PowerShell script rules no program can open a handle (ADR-0182 D8). There
+// windows-owner-private-by-path.ts gathers the facts instead, and also judges the folders above.
 import { spawnSync } from "node:child_process";
 import { win32 as win32Path } from "node:path";
 import {
   activityLogEvent,
   defineActivityLogOperation,
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
+import type { ActivityLogErrorKind } from "@oscharko-dev/keiko-contracts";
 import { emitSecurityLogEvent, securityErrorKind, type SecurityLogSink } from "./log-port.js";
 import {
   evaluateWindowsDirectorySecurityDescriptor,
@@ -26,7 +30,23 @@ import {
 } from "./windows-system-directory.js";
 import type { WindowsLocalVolumeRunner } from "./windows-local-volume.js";
 import {
+  inspectByPath,
+  nodePathReader,
+  type PathInspection,
+  type WindowsPathReader,
+} from "./windows-owner-private-by-path.js";
+import {
+  FILE_ATTRIBUTE_DIRECTORY,
+  FILE_ATTRIBUTE_REPARSE_POINT,
+  OWNER_PRIVATE_OUTPUT_INVALID,
+  unsignedField,
+  type WindowsOwnerPrivateFacts,
+  type WindowsOwnerPrivateInspection,
+} from "./windows-owner-private-facts.js";
+import {
+  announceWindowsProgram,
   commandOutputText,
+  windowsHostNeverAnswered,
   kernel32PInvokePrelude,
   runBoundedPowerShellProgram,
   runBoundedPowerShellProgramAsync,
@@ -40,8 +60,6 @@ export const WINDOWS_OWNER_PRIVATE_MAX_FILES = 4_096;
 const MAX_PATH_CHARS = 32_767;
 // One header line plus, per file, a bounded fact line (attributes, identity, Base64 descriptor).
 const MAX_LINE_BYTES = 96 * 1024;
-const FILE_ATTRIBUTE_DIRECTORY = 0x10;
-const FILE_ATTRIBUTE_REPARSE_POINT = 0x400;
 const SID = /^S-1-\d+(?:-\d+){1,15}$/u;
 
 const SECURITY_WINDOWS_OWNER_PRIVATE_REFUSED_OPERATION = defineActivityLogOperation({
@@ -53,11 +71,13 @@ const SECURITY_WINDOWS_OWNER_PRIVATE_REFUSED_OPERATION = defineActivityLogOperat
   emitter: "windows-owner-private.inspectWindowsOwnerPrivateFiles",
   fields: {
     failureKind: { type: "string", dataClass: "error-kind", required: true, maxLength: 64 },
+    // What Windows or Node reported beneath `failureKind`, for example why `whoami` did not start.
+    causeKind: { type: "string", dataClass: "error-kind", required: false, maxLength: 64 },
     phase: {
       type: "string",
       dataClass: "closed-enum",
       required: true,
-      values: ["input", "resolve", "inspect", "protect"],
+      values: ["input", "resolve", "inspect", "folder", "protect"],
     },
   },
   causal: "none",
@@ -68,23 +88,11 @@ const SECURITY_WINDOWS_OWNER_PRIVATE_REFUSED_OPERATION = defineActivityLogOperat
   releaseImpact: "patch",
 });
 
-/** What one handle reported, or that no handle could be opened and inspected. */
-export type WindowsOwnerPrivateFacts =
-  | {
-      readonly kind: "facts";
-      readonly attributes: number;
-      readonly volumeSerial: bigint;
-      readonly fileIndex: bigint;
-      readonly links: number;
-      readonly descriptor: Uint8Array;
-    }
-  | { readonly kind: "unavailable" };
-
-export interface WindowsOwnerPrivateInspection {
-  readonly principal: WindowsDescriptorPrincipal;
-  /** In the order of the requested paths. */
-  readonly files: readonly WindowsOwnerPrivateFacts[];
-}
+export type {
+  WindowsObjectFacts,
+  WindowsOwnerPrivateFacts,
+  WindowsOwnerPrivateInspection,
+} from "./windows-owner-private-facts.js";
 
 /** Node's own view of the descriptor it opened: `fstatSync(fd, { bigint: true })`. */
 export interface WindowsOpenedFileIdentity {
@@ -107,6 +115,9 @@ export type WindowsOwnerPrivateVerdict =
 export interface WindowsOwnerPrivateOptions {
   readonly runner?: WindowsLocalVolumeRunner | undefined;
   readonly resolvePowerShell?: (() => string) | undefined;
+  /** Hermetic seams of the inspection by path: the account query and what Node reads. */
+  readonly resolveSystemBinary?: ((name: string) => string) | undefined;
+  readonly pathReader?: WindowsPathReader | undefined;
   /** Required: the refusal and slow-run lines of the DACL tools go here. A seam passes the null sink. */
   readonly securityLogSink: SecurityLogSink;
 }
@@ -197,21 +208,12 @@ function assertInspectablePaths(paths: readonly string[]): void {
 function parsePrincipal(line: string | undefined): WindowsDescriptorPrincipal {
   const [tag, userSid, tokenOwnerSid, ...rest] = (line ?? "").split("|");
   if (tag !== "P" || rest.length > 0 || userSid === undefined || tokenOwnerSid === undefined) {
-    throw new Error("windows-owner-private-output-invalid");
+    throw new Error(OWNER_PRIVATE_OUTPUT_INVALID);
   }
   if (!SID.test(userSid) || !SID.test(tokenOwnerSid)) {
-    throw new Error("windows-owner-private-output-invalid");
+    throw new Error(OWNER_PRIVATE_OUTPUT_INVALID);
   }
   return { userSid, tokenOwnerSid };
-}
-
-function unsigned(value: string | undefined): bigint {
-  if (value === undefined || !/^\d{1,10}$/u.test(value)) {
-    throw new Error("windows-owner-private-output-invalid");
-  }
-  const parsed = BigInt(value);
-  if (parsed > 0xffffffffn) throw new Error("windows-owner-private-output-invalid");
-  return parsed;
 }
 
 function parseFacts(line: string | undefined, index: number): WindowsOwnerPrivateFacts {
@@ -221,17 +223,17 @@ function parseFacts(line: string | undefined, index: number): WindowsOwnerPrivat
   }
   const [tag, at, attributes, serial, links, high, low, descriptor, ...rest] = fields;
   if (tag !== "F" || at !== String(index) || rest.length > 0 || descriptor === undefined) {
-    throw new Error("windows-owner-private-output-invalid");
+    throw new Error(OWNER_PRIVATE_OUTPUT_INVALID);
   }
   if (!/^[A-Za-z0-9+/]+={0,2}$/u.test(descriptor)) {
-    throw new Error("windows-owner-private-output-invalid");
+    throw new Error(OWNER_PRIVATE_OUTPUT_INVALID);
   }
   return {
     kind: "facts",
-    attributes: Number(unsigned(attributes)),
-    volumeSerial: unsigned(serial),
-    links: Number(unsigned(links)),
-    fileIndex: (unsigned(high) << 32n) | unsigned(low),
+    attributes: Number(unsignedField(attributes)),
+    volumeSerial: unsignedField(serial),
+    links: Number(unsignedField(links)),
+    fileIndex: (unsignedField(high) << 32n) | unsignedField(low),
     descriptor: new Uint8Array(Buffer.from(descriptor, "base64")),
   };
 }
@@ -239,46 +241,150 @@ function parseFacts(line: string | undefined, index: number): WindowsOwnerPrivat
 function parseInspection(stdout: string, count: number): WindowsOwnerPrivateInspection {
   const lines = stdout.split("\n");
   if (lines.at(-1) !== "" || lines.length !== count + 2) {
-    throw new Error("windows-owner-private-output-invalid");
+    throw new Error(OWNER_PRIVATE_OUTPUT_INVALID);
   }
   const principal = parsePrincipal(lines[0]);
   const files = Array.from({ length: count }, (_, index) => parseFacts(lines[index + 1], index));
   return { principal, files };
 }
 
-function ownerPrivateProgram(
+/** Records the first thing Node could not read during an inspection, with Node's own code. */
+function unreadablePathReporter(options: InspectionOptions): (error: unknown) => void {
+  let recorded = false;
+  return (error) => {
+    if (!recorded) {
+      reportInspectionWarning(options, "inspect", "unavailable", securityErrorKind(error));
+    }
+    recorded = true;
+  };
+}
+
+function reportInspectionWarning(
+  options: InspectionOptions,
+  phase: "inspect" | "folder",
+  errorKind: ActivityLogErrorKind,
+  failureKind: string,
+): void {
+  emitSecurityLogEvent(
+    options.securityLogSink,
+    activityLogEvent(
+      SECURITY_WINDOWS_OWNER_PRIVATE_REFUSED_OPERATION,
+      { level: "warn", errorKind },
+      { failureKind, phase },
+    ),
+  );
+}
+
+function unprovenCause(file: WindowsOwnerPrivateFacts): string | undefined {
+  if (file.kind === "unavailable") return file.cause;
+  return file.kind === "replaced" ? "replaced" : undefined;
+}
+
+/**
+ * Why an inspection by path accepts nothing, once for each cause: a folder above an object is
+ * unreadable or open to others, or the object was replaced meanwhile or cannot be judged. A path without an object is no failure,
+ * and what Node could not read is recorded already.
+ */
+function reportUnprovenFiles(
+  options: InspectionOptions,
+  files: readonly WindowsOwnerPrivateFacts[],
+): void {
+  if (files.some(({ kind }) => kind === "untrusted-folder")) {
+    reportInspectionWarning(options, "folder", "unsafe-target", "untrusted-folder");
+  }
+  const causes = new Set(files.map(unprovenCause));
+  for (const cause of causes) {
+    if (cause === undefined || cause === "missing" || cause === "path-unreadable") continue;
+    reportInspectionWarning(options, "inspect", "unavailable", cause);
+  }
+}
+
+type InspectionOptions = Omit<WindowsOwnerPrivateOptions, "runner">;
+
+interface OwnerPrivateQuestion {
+  readonly run: Omit<BoundedPowerShellRun, "runner">;
+  readonly count: number;
+  readonly byPath: PathInspection;
+}
+
+function ownerPrivateQuestion(
   paths: readonly string[],
   executable: string,
-  securityLogSink: SecurityLogSink | undefined,
-): Omit<BoundedPowerShellRun, "runner"> {
+  options: InspectionOptions,
+): OwnerPrivateQuestion {
   const input = paths.map((path) => `${Buffer.from(path, "utf8").toString("base64")}\n`).join("");
+  const byPath = inspectByPath(
+    paths,
+    options.pathReader ?? nodePathReader,
+    unreadablePathReporter(options),
+    MAX_LINE_BYTES,
+  );
   // The limit bounds the inspection's own work; the host start is bounded separately (#4358).
-  return {
+  const run = {
     program: "owner-private",
     executable,
     source: QUERY,
     input: `${input}\n`,
     workTimeoutMs: WINDOWS_OWNER_PRIVATE_TIMEOUT_MS,
     maxOutputBytes: MAX_LINE_BYTES * (paths.length + 1),
-    securityLogSink,
-  };
+    constrained: byPath.program,
+    securityLogSink: options.securityLogSink,
+  } as const;
+  return { run, count: paths.length, byPath };
 }
 
-function inspectProgramResult(
-  result: BoundedPowerShellResult,
-  count: number,
-): WindowsOwnerPrivateInspection {
+/** A host that never identified itself cannot supply ownership facts, and an optional caller may then
+ * give up what needed them. After its marker a refusal, an invalid answer and a timeout are failed
+ * inspections. */
+export function windowsOwnerInspectionDidNotStart(error: unknown): boolean {
+  return windowsHostNeverAnswered(error);
+}
+
+function acceptProgramResult(result: BoundedPowerShellResult): void {
   const failed = [
     !result.started,
     result.error !== undefined,
     result.status !== 0,
-    result.stderr !== "",
+    // A constrained program is judged by its end marker: the host itself writes to this stream.
+    result.languageMode === "full" && result.stderr !== "",
   ];
-  if (failed.some(Boolean)) throw new Error("windows-owner-private-unavailable");
-  return parseInspection(result.stdout, count);
+  if (failed.some(Boolean)) {
+    throw new Error("windows-owner-private-unavailable", { cause: result.error });
+  }
+}
+
+/** `whoami` names the account: the constrained program cannot ask for its own process token. */
+function whoami(options: InspectionOptions): string {
+  try {
+    return (options.resolveSystemBinary ?? resolveWindowsSystemBinary)("whoami.exe");
+  } catch (error) {
+    // Not the missing-program error itself: PowerShell has run and answered by now.
+    throw new WindowsAccountUnknownError(error);
+  }
+}
+
+function concludeByPath(
+  { byPath }: OwnerPrivateQuestion,
+  stdout: string,
+  userSid: string,
+  options: InspectionOptions,
+): WindowsOwnerPrivateInspection {
+  const inspection = byPath.conclude(stdout, userSid);
+  reportUnprovenFiles(options, inspection.files);
+  return inspection;
 }
 
 type OwnerPrivatePhase = "input" | "resolve" | "inspect" | "protect";
+
+/** The kind of the error at the root of `error`, where that says more than `failureKind`. */
+function rootCauseKind(error: unknown): { readonly causeKind?: string } {
+  let at = error;
+  for (let depth = 0; depth < 8 && at instanceof Error && at.cause !== undefined; depth += 1) {
+    at = at.cause;
+  }
+  const causeKind = securityErrorKind(at);
+  return at === error || causeKind === "Error" ? {} : { causeKind };
+}
 
 function reportPrivateRefusal(
   options: Pick<WindowsOwnerPrivateOptions, "securityLogSink">,
@@ -290,7 +396,7 @@ function reportPrivateRefusal(
     activityLogEvent(
       SECURITY_WINDOWS_OWNER_PRIVATE_REFUSED_OPERATION,
       { level: "error", errorKind: phase === "input" ? "invalid-request" : "unavailable" },
-      { failureKind: securityErrorKind(error), phase },
+      { failureKind: securityErrorKind(error), ...rootCauseKind(error), phase },
     ),
   );
   throw error;
@@ -311,13 +417,13 @@ export function inspectWindowsOwnerPrivateFiles(
     phase = "resolve";
     const executable = options.resolvePowerShell?.() ?? resolveWindowsPowerShellExecutable();
     phase = "inspect";
-    return inspectProgramResult(
-      runBoundedPowerShellProgram({
-        ...ownerPrivateProgram(paths, executable, options.securityLogSink),
-        runner: options.runner ?? spawnSync,
-      }),
-      paths.length,
-    );
+    const question = ownerPrivateQuestion(paths, executable, options);
+    const runner = options.runner ?? spawnSync;
+    const result = runBoundedPowerShellProgram({ ...question.run, runner });
+    acceptProgramResult(result);
+    if (result.languageMode === "full") return parseInspection(result.stdout, question.count);
+    const account = currentUserSid(runner, whoami(options));
+    return concludeByPath(question, result.stdout, account, options);
   } catch (error) {
     return reportPrivateRefusal(options, phase, error);
   }
@@ -325,7 +431,7 @@ export function inspectWindowsOwnerPrivateFiles(
 
 export async function inspectWindowsOwnerPrivateFilesAsync(
   paths: readonly string[],
-  options: Omit<WindowsOwnerPrivateOptions, "runner">,
+  options: InspectionOptions,
   signal: AbortSignal,
 ): Promise<WindowsOwnerPrivateInspection> {
   signal.throwIfAborted();
@@ -335,11 +441,12 @@ export async function inspectWindowsOwnerPrivateFilesAsync(
     phase = "resolve";
     const executable = options.resolvePowerShell?.() ?? resolveWindowsPowerShellExecutable();
     phase = "inspect";
-    const result = await runBoundedPowerShellProgramAsync(
-      ownerPrivateProgram(paths, executable, options.securityLogSink),
-      signal,
-    );
-    return inspectProgramResult(result, paths.length);
+    const question = ownerPrivateQuestion(paths, executable, options);
+    const result = await runBoundedPowerShellProgramAsync(question.run, signal);
+    acceptProgramResult(result);
+    if (result.languageMode === "full") return parseInspection(result.stdout, question.count);
+    const account = await currentUserSidAsync(whoami(options), signal);
+    return concludeByPath(question, result.stdout, account, options);
   } catch (error) {
     signal.throwIfAborted();
     return reportPrivateRefusal(options, phase, error);
@@ -360,7 +467,7 @@ function systemBinaryOptions(executable: string): Parameters<WindowsLocalVolumeR
 
 function acceptedSystemCommand(result: ReturnType<WindowsLocalVolumeRunner>): string {
   if (result.error !== undefined || result.status !== 0) {
-    throw new Error("windows-owner-private-protect-failed");
+    throw new Error("windows-owner-private-protect-failed", { cause: result.error });
   }
   return commandOutputText(result.stdout);
 }
@@ -370,6 +477,7 @@ function runSystemBinary(
   executable: string,
   args: readonly string[],
 ): string {
+  announceWindowsProgram(WINDOWS_OWNER_PRIVATE_TIMEOUT_MS);
   return acceptedSystemCommand(runner(executable, args, systemBinaryOptions(executable)));
 }
 
@@ -390,11 +498,40 @@ async function runSystemBinaryAsync(
 
 const CURRENT_USER_ARGUMENTS = ["/user", "/fo", "csv", "/nh"] as const;
 
+/** `whoami` did not name the account: neither a verdict nor a private DACL is possible without it. */
+class WindowsAccountUnknownError extends Error {
+  public override readonly name = "WindowsAccountUnknownError";
+  public readonly code = "account-unknown";
+  public constructor(cause?: unknown) {
+    super("windows-owner-private-account-unknown", { cause });
+  }
+}
+
 // whoami's CSV row ends with the SID, which is never localized; the account name is ignored.
-function currentUserSid(output: string): string {
+function sidOfAccount(output: string): string {
   const sid = /"(S-1-\d+(?:-\d+){1,15})"$/u.exec(output.trim())?.[1];
-  if (sid === undefined) throw new Error("windows-owner-private-protect-failed");
+  if (sid === undefined) throw new WindowsAccountUnknownError();
   return sid;
+}
+
+function currentUserSid(runner: WindowsLocalVolumeRunner, whoami: string): string {
+  let output: string;
+  try {
+    output = runSystemBinary(runner, whoami, CURRENT_USER_ARGUMENTS);
+  } catch (error) {
+    throw new WindowsAccountUnknownError(error);
+  }
+  return sidOfAccount(output);
+}
+
+async function currentUserSidAsync(whoami: string, signal: AbortSignal): Promise<string> {
+  let output: string;
+  try {
+    output = await runSystemBinaryAsync(whoami, CURRENT_USER_ARGUMENTS, signal);
+  } catch (error) {
+    throw new WindowsAccountUnknownError(error);
+  }
+  return sidOfAccount(output);
 }
 
 function ownerPrivateGrantArguments(
@@ -426,9 +563,7 @@ export function protectWindowsOwnerPrivateFile(
   options: WindowsOwnerPrivateProtectOptions,
 ): void {
   changeWindowsDacl(path, options, ["whoami.exe", "icacls.exe"], (binary, runner) => {
-    const sid = currentUserSid(
-      runSystemBinary(runner, binary("whoami.exe"), CURRENT_USER_ARGUMENTS),
-    );
+    const sid = currentUserSid(runner, binary("whoami.exe"));
     const icacls = binary("icacls.exe");
     // /reset first drops explicit entries, which /grant:r alone would keep for other principals.
     // Between the two calls the path inherits its parent's DACL; callers protect a path they just
@@ -456,7 +591,7 @@ export async function protectWindowsOwnerPrivateFileAsync(
     const whoami = resolve("whoami.exe");
     const icacls = resolve("icacls.exe");
     phase = "protect";
-    const sid = currentUserSid(await runSystemBinaryAsync(whoami, CURRENT_USER_ARGUMENTS, signal));
+    const sid = await currentUserSidAsync(whoami, signal);
     await runSystemBinaryAsync(icacls, [path, "/reset"], signal);
     await runSystemBinaryAsync(
       icacls,
@@ -510,6 +645,12 @@ function changeWindowsDacl(
   }
 }
 
+function unprovenVerdict(
+  facts: Exclude<WindowsOwnerPrivateFacts, { kind: "facts" }>,
+): WindowsOwnerPrivateVerdict {
+  return { kind: "refused", reason: facts.kind === "replaced" ? "replaced" : "unavailable" };
+}
+
 /**
  * The verdict for one file the caller has OPENED: its own descriptor must be the very object that
  * was inspected (same volume serial and file index), a regular file and not a reparse point, and
@@ -522,7 +663,7 @@ export function windowsOwnerPrivateVerdict(
   opened: WindowsOpenedFileIdentity,
   foreignAccess: WindowsForeignAccess = "read",
 ): WindowsOwnerPrivateVerdict {
-  if (facts.kind === "unavailable") return { kind: "refused", reason: "unavailable" };
+  if (facts.kind !== "facts") return unprovenVerdict(facts);
   const linkOrDirectory = FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT;
   if ((facts.attributes & linkOrDirectory) !== 0) {
     return { kind: "refused", reason: "not-regular-file" };
@@ -534,9 +675,9 @@ export function windowsOwnerPrivateVerdict(
 }
 
 /**
- * The verdict for one DIRECTORY (#4358: the secret vault's directory). Node cannot hold a directory
- * descriptor open on Windows, so the caller passes the identity it read from the path with
- * `lstatSync(path, { bigint: true })` AFTER the inspection: the inspected object must still be the
+ * The verdict for one DIRECTORY (#4358: the secret vault's directory). The caller has no descriptor of
+ * it, so it passes the identity it read from the path with `lstatSync(path, { bigint: true })` AFTER the
+ * inspection: the inspected object must still be the
  * one at that path, a real directory and not a reparse point.
  */
 export function windowsOwnerPrivateDirectoryVerdict(
@@ -545,7 +686,7 @@ export function windowsOwnerPrivateDirectoryVerdict(
   current: WindowsOpenedFileIdentity,
   foreignAccess: WindowsDirectoryForeignAccess = "read",
 ): WindowsOwnerPrivateVerdict {
-  if (facts.kind === "unavailable") return { kind: "refused", reason: "unavailable" };
+  if (facts.kind !== "facts") return unprovenVerdict(facts);
   const directory = (facts.attributes & FILE_ATTRIBUTE_DIRECTORY) !== 0;
   if (!directory || (facts.attributes & FILE_ATTRIBUTE_REPARSE_POINT) !== 0) {
     return { kind: "refused", reason: "not-directory" };

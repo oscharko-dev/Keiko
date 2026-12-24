@@ -3,12 +3,9 @@
 // the project's own Vitest through its own `node_modules\.bin\vitest.cmd`, and the root carries a
 // space, a non-ASCII letter and shell metacharacters.
 //
-// Two different things are proved, and they must not be read as one. The governed verifier always
-// requests the execution-root boundary, which Windows offers only through a container runtime
-// (ADR-0043); without one it refuses, which the first group proves with no backend attested, so this
-// suite can never start a container. The red, green and red loop runs below that boundary through
-// `runCommand`, so it qualifies the shell path, not the Workbench's governed verification. That
-// remains an open blocker in docs/qa/opencode-windows-qualification.md.
+// The ordinary verifier refuses when no isolation is available. The explicit Windows Workbench
+// path runs the approved npm script in a private copy and reports inherited network. Separate
+// lower-level cases exercise the Windows command shims. No case starts a container.
 import {
   existsSync,
   mkdirSync,
@@ -25,7 +22,7 @@ import { DEFAULT_SANDBOX_POLICY, runCommand, type CommandResult } from "@oschark
 import { nodeSpawnFn } from "@oscharko-dev/keiko-tools/internal/exec";
 import type { WorkspaceInfo } from "@oscharko-dev/keiko-workspace";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { detectScripts } from "./detect.js";
+import { detectScripts, scriptTableDigest } from "./detect.js";
 import { runVerification, VERIFICATION_COMMAND_RULES } from "./orchestrator.js";
 import { buildVerificationPlan } from "./plan.js";
 import type { VerificationStep } from "./types.js";
@@ -160,6 +157,65 @@ describe.runIf(process.platform === "win32")("real Windows shell behaviour (#406
       expect(existsSync(join(root, "argv.json"))).toBe(false);
     });
   });
+
+  it(
+    "runs the approved project test through npm.cmd on the Windows Workbench host and verifies the repair",
+    async () => {
+      // Only local Node.js built-ins. The Vitest junction of the shell fixture stays out of the copy.
+      write(
+        "package.json",
+        JSON.stringify({
+          name: "w8-project",
+          type: "module",
+          scripts: { test: "node --test src/add.test.js" },
+        }),
+      );
+      write(
+        "src/add.test.js",
+        `import { strictEqual } from "node:assert";
+import { writeFileSync } from "node:fs";
+import { add } from "./add.js";
+writeFileSync("test-ran", "yes");
+strictEqual(add(2, 3), 5);
+`,
+      );
+      const workspace = workspaceAt(root);
+      const catalog = detectScripts(workspace);
+      const plan = buildVerificationPlan(workspace, catalog, { only: ["test"] });
+      for (const [source, status] of [
+        [BROKEN_SOURCE, "failed"],
+        [REPAIRED_SOURCE, "passed"],
+      ] as const) {
+        write("src/add.js", source);
+        const copy = mkdtempSync(join(tmpdir(), "keiko W8 ü (step) & "));
+        try {
+          mkdirSync(join(copy, "src"));
+          for (const file of ["package.json", "src/add.js", "src/add.test.js"]) {
+            writeFileSync(join(copy, file), readFileSync(join(root, file)));
+          }
+          const report = await runVerification(plan, {
+            workspace,
+            stepWorkspace: () => workspaceAt(copy),
+            networkEnforcement: "inherit",
+            windowsWorkbenchHost: () => true,
+            enforcedNetworkAvailable: false,
+            sandboxAvailability: NO_BACKEND,
+            requireApprovedScripts: true,
+            approvedScriptsDigest: scriptTableDigest(catalog.scripts),
+          });
+          expect(report.results[0]?.status).toBe(status);
+          expect(
+            report.results[0]?.appliedLimits.find((row) => row.dimension === "network"),
+          ).toMatchObject({ limit: "inherit", enforced: false });
+          expect(readFileSync(join(copy, "test-ran"), "utf8")).toBe("yes");
+          expect(existsSync(join(root, "test-ran"))).toBe(false);
+        } finally {
+          rmSync(copy, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 });
+        }
+      }
+    },
+    REAL_RUN_TIMEOUT_MS,
+  );
 
   describe("the shell path below the execution-root boundary", () => {
     it.each([

@@ -506,7 +506,11 @@ describe("verification plan bound to the approval that is spent (ADR-0124 D6)", 
   function approve(
     bridge: ReturnType<typeof createCodingToolApprovalBridge>,
     askedAs: string,
-    plan: { readonly planShown?: boolean; readonly planDigest?: string },
+    plan: {
+      readonly planShown?: boolean;
+      readonly planDigest?: string;
+      readonly packageDir?: string;
+    },
     time: { readonly nowMs: number; readonly expiresAt: string } = {
       nowMs: NOW_MS,
       expiresAt: EXPIRES_AT,
@@ -551,6 +555,20 @@ describe("verification plan bound to the approval that is spent (ADR-0124 D6)", 
       approvalId: actionId,
       approvalDigest: codingToolApprovalBindingDigest(RUN_ID, request(actionId)),
     },
+  });
+
+  it("binds the plan handover to the observed package without reopening the wire approval", () => {
+    const bridge = createCodingToolApprovalBridge();
+    const planDigest = "d".repeat(64);
+    const packageDir = "packages/main";
+    const scoped = { ...call("call-1"), packageDir };
+    expect(approve(bridge, "call-1", { planShown: true, planDigest, packageDir })).toBe(true);
+    const later = { nowMs: NOW_MS + 1, expiresAt: EXPIRES_AT };
+    expect(approve(bridge, "call-1", { packageDir: "packages/other" }, later)).toBe(false);
+    expect(bridge.consume({ runId: RUN_ID, request: scoped, nowMs: later.nowMs })).toBe(true);
+    expect(bridge.takeApprovedPlan({ runId: RUN_ID, request: call("call-1") })).toBeUndefined();
+    expect(bridge.takeApprovedPlan({ runId: RUN_ID, request: scoped })).toBe(planDigest);
+    expect(bridge.takeApprovedPlan({ runId: RUN_ID, request: scoped })).toBeUndefined();
   });
 
   it("hands the shown plan's digest to the call that spends the approval, once", () => {

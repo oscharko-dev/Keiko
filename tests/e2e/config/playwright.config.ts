@@ -117,6 +117,7 @@ const prepareRuntimeConfig = [
 // #4857 (all-round release lab, Tier 1): with KEIKO_E2E_ARTIFACT the same journeys run against the
 // installed artifact a customer receives; without it, against the development runner below.
 const artifact = artifactUnderTest();
+const pairingSetup = join(root, "tests", "e2e", "support", "paired-browser-state.ts");
 
 type WebServer = Exclude<NonNullable<PlaywrightTestConfig["webServer"]>, readonly unknown[]>;
 
@@ -138,6 +139,7 @@ function keikoWebServer(): WebServer {
     });
     return {
       ...common,
+      cwd: server.cwd,
       command: `${prepare} && ${server.command}`,
       env: { ...HERMETIC_OUTBOUND_ENV, ...server.env },
     };
@@ -154,7 +156,10 @@ function keikoWebServer(): WebServer {
 }
 
 export default defineConfig({
-  globalSetup: join(root, "tests", "e2e", "support", "paired-browser-state.ts"),
+  globalSetup:
+    artifact === undefined
+      ? pairingSetup
+      : [join(root, "tests", "e2e", "support", "artifact-shell-setup.ts"), pairingSetup],
   testDir: join(root, "tests", "e2e"),
   // Playwright's default testMatch also collects *.test.ts, which are vitest suites here
   // (e.g. the *.static.test.ts source-shape tests) and crash at collection time.

@@ -48,6 +48,8 @@ function jsonResponse(payload) {
   return { json: async () => payload, ok: true, status: 200 };
 }
 
+const STARTED = "2026-12-22T10:30:00Z";
+
 describe("SonarCloud PR quality gate", () => {
   it("parses SonarCloud's periods array without treating metrics as missing", () => {
     expect(
@@ -386,10 +388,17 @@ describe("SonarCloud PR quality gate", () => {
   it("adapts exact-head runtime variables and reports missing variables", async () => {
     const runs = [];
     await runSonarPullRequestGateCli({
-      env: { SONAR_HEAD_SHA: "head", SONAR_PULL_REQUEST: "2316", SONAR_TOKEN: "token" },
+      env: {
+        SONAR_HEAD_SHA: "head",
+        SONAR_PULL_REQUEST: "2316",
+        SONAR_SCAN_STARTED_AT: STARTED,
+        SONAR_TOKEN: "token",
+      },
       run: async (input) => runs.push(input),
     });
-    expect(runs).toEqual([{ headSha: "head", pullRequest: "2316", token: "token" }]);
+    expect(runs).toEqual([
+      { headSha: "head", pullRequest: "2316", scanStartedAt: STARTED, token: "token" },
+    ]);
 
     const errors = [];
     const exitCodes = [];
@@ -419,15 +428,19 @@ describe("SonarCloud PR quality gate", () => {
     const previous = {
       head: process.env.SONAR_HEAD_SHA,
       pullRequest: process.env.SONAR_PULL_REQUEST,
+      scanStartedAt: process.env.SONAR_SCAN_STARTED_AT,
       token: process.env.SONAR_TOKEN,
     };
     const runs = [];
     process.env.SONAR_HEAD_SHA = "head";
     process.env.SONAR_PULL_REQUEST = "2316";
+    process.env.SONAR_SCAN_STARTED_AT = STARTED;
     delete process.env.SONAR_TOKEN;
     try {
       await runSonarPullRequestGateCli({ run: async (input) => runs.push(input) });
-      expect(runs).toEqual([{ headSha: "head", pullRequest: "2316", token: undefined }]);
+      expect(runs).toEqual([
+        { headSha: "head", pullRequest: "2316", scanStartedAt: STARTED, token: undefined },
+      ]);
     } finally {
       restoreEnvironment(previous);
     }
@@ -449,6 +462,8 @@ describe("SonarCloud PR quality gate", () => {
 });
 
 function restoreEnvironment(previous) {
+  if (previous.scanStartedAt === undefined) delete process.env.SONAR_SCAN_STARTED_AT;
+  else process.env.SONAR_SCAN_STARTED_AT = previous.scanStartedAt;
   if (previous.head === undefined) delete process.env.SONAR_HEAD_SHA;
   else process.env.SONAR_HEAD_SHA = previous.head;
   if (previous.pullRequest === undefined) delete process.env.SONAR_PULL_REQUEST;

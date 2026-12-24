@@ -19,7 +19,6 @@ The Git study lacks shared stage, branch, remote review and merge recovery rules
 - [GitDeliveryActionSheetCard.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/cards/GitDeliveryActionSheetCard.tsx)
 - [GovernedMergeCard.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/cards/GovernedMergeCard.tsx)
 - [GovernedPullRequestCard.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/cards/GovernedPullRequestCard.tsx)
-- [ReviewWidget.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/cards/ReviewWidget.tsx)
 - [AddRepositoryDialog.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/cards/git-client/AddRepositoryDialog.tsx)
 - [BranchSelector.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/cards/git-client/BranchSelector.tsx)
 - [ChangesPane.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/cards/git-client/ChangesPane.tsx)
@@ -37,3 +36,4 @@ The Git study lacks shared stage, branch, remote review and merge recovery rules
 - [git-client-styles.ts](../../packages/keiko-ui/src/app/components/desktop/widgets/cards/git-client/git-client-styles.ts)
 - [git-client-ui.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/cards/git-client/git-client-ui.tsx)
 - [governed-delivery-shared.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/cards/governed-delivery-shared.tsx)
+- [InitializeRepositoryAction.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/cards/git-client/InitializeRepositoryAction.tsx)

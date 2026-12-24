@@ -125,7 +125,8 @@ async function runPlan(parsed: VerifyArgs): Promise<VerificationReport> {
 async function renderText(report: VerificationReport, io: CliIo): Promise<void> {
   const { buildVerificationSummary } = await loadVerification();
   const summary = buildVerificationSummary(report);
-  io.out(`Verification: ${summary.overallStatus} (${String(summary.durationMs)}ms)\n`);
+  const verdict = summary.overallStatus === "skipped" ? "not fully checked" : summary.overallStatus;
+  io.out(`Verification: ${verdict} (${String(summary.durationMs)}ms)\n`);
   io.out("KIND\tSTATUS\tEXIT\tMS\tCOMMAND\tDETAIL\n");
   for (const r of summary.results) {
     const exit = r.exitCode === null ? "-" : String(r.exitCode);
@@ -158,9 +159,9 @@ export async function runVerifyCli(args: readonly string[], io: CliIo): Promise<
     } else {
       await renderText(report, io);
     }
-    // "skipped" (every step skipped, nothing executed) is reported as such since #3390 instead of
-    // masquerading as "passed"; for the operator's CLI it is still not a failure -- exit 0, with
-    // the summary naming what did not run.
+    // "skipped" (at least one planned step did not run) is printed as "not fully checked", never as
+    // "passed" (#3390); for the operator's CLI it is still not a failure -- exit 0, with the summary
+    // naming what did not run.
     return report.overallStatus === "passed" || report.overallStatus === "skipped" ? 0 : 1;
   } catch (error) {
     if (error instanceof WorkspaceError) {

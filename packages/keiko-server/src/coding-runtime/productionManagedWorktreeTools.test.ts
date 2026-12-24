@@ -1,7 +1,18 @@
+import {
+  WINDOWS_SCRIPT_REFUSAL,
+  windowsStepRefusal,
+} from "@oscharko-dev/keiko-tools/internal/exec";
+import { privateWorkspaceId } from "./runtimeIdentifiers.js";
+import { projectRuntimeAuthorityValue } from "./runtimeAuthorityProjection.js";
+import { CommandDeniedError } from "@oscharko-dev/keiko-tools";
+import * as tools from "@oscharko-dev/keiko-tools";
+import { executeVerificationEnforced } from "../editor/verificationExecution.js";
 import type { VerificationCommandPreview } from "../editor/verificationRunner.js";
 import { verificationPlanDigest } from "./verificationApprovalPreview.js";
 import { resetServerLogger } from "../../../../tests/support/activity-log-test-support.js";
 import { createBufferedServerLogSink } from "../../../../tests/support/buffered-server-log.js";
+import * as sandbox from "@oscharko-dev/keiko-sandbox";
+import { EventEmitter } from "node:events";
 import { createHash } from "node:crypto";
 import {
   mkdtempSync,
@@ -18,7 +29,8 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { Script } from "node:vm";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import * as agents from "./opencodeAgents.js";
 
 import type {
   CodeTaskGrantId,
@@ -27,7 +39,6 @@ import type {
   CodingWorkbenchMode,
   CodingWorkbenchOperatorDecision,
   CodingWorkbenchRuntimeAuthorityFacts,
-  EditorAgentAction,
   VerificationReport,
   VerificationStatus,
 } from "@oscharko-dev/keiko-contracts";
@@ -50,6 +61,7 @@ import {
   codingToolHumanDecisionPresentation,
   codingToolVerificationPresentation,
 } from "./codingToolFacade.js";
+import { createCodingRuntimeEditorMutationLeaseCoordinator } from "./codingRuntimeEditorMutationLeaseCoordinator.js";
 import { createCodingToolInvocationRegistry } from "./codingToolInvocationRegistry.js";
 import { createMaterializedPatchRegistry } from "./materializedPatchRegistry.js";
 import {
@@ -70,7 +82,11 @@ import {
   type ProductionWorkspaceAuthorityInput,
 } from "./productionRuntimeWorkspaceAuthority.js";
 import type { WorkspaceLifecycleService } from "../task-workspace/types.js";
-import { CODING_TOOL_MAX_READ_BYTES, CODING_TOOL_READ_MAX_WINDOW_LINES } from "./codingToolIpc.js";
+import {
+  CODING_TOOL_MAX_READ_BYTES,
+  CODING_TOOL_READ_MAX_WINDOW_LINES,
+  type CodingToolResult,
+} from "./codingToolIpc.js";
 import {
   PackageSelectionRequiredError,
   VerificationPlanChangedError,
@@ -79,13 +95,13 @@ import {
 } from "../editor/verificationRunnerErrors.js";
 import type { ServerDiagnosticRecord } from "../diagnostics-log.js";
 import { correlationIdOrUnknown } from "../correlation.js";
+import { deferred } from "../_support.js";
 import type {
   RepositorySemanticSearchLease,
   RepositorySemanticSearchResolver,
 } from "./codingRuntimeControlPlane.js";
 import {
   createProductionManagedWorktreeToolFacade,
-  codingVerificationTargetDigest,
   deriveOptionalToolAvailability,
   recordProposalApprovalResolutionFailure,
   resolveChildModelForRun,
@@ -95,8 +111,16 @@ import {
   SCRIPT_TRUST_WAIT_CEILING_MS,
   type ProductionManagedWorktreeToolInput,
 } from "./productionManagedWorktreeTools.js";
+import { codingVerificationTargetDigest } from "./projectCheckTargets.js";
+import {
+  openCodeNativeCheckDigest,
+  openCodeNativeVerificationKind,
+} from "./opencodeNativePolicy.js";
 import { dependencyBootstrapFailureSummary } from "./codingToolIpc.js";
-import { createCodingToolApprovalBridge } from "./codingToolApprovalBridge.js";
+import {
+  codingToolApprovalBindingDigest,
+  createCodingToolApprovalBridge,
+} from "./codingToolApprovalBridge.js";
 import type {
   CodingToolEditOutcome,
   CodingAcceptedInitializationReadPort,
@@ -110,6 +134,8 @@ import type {
   SecureWorkspaceTextReadPort,
 } from "./secureWorkspaceTextRead.js";
 import { humanDecisionToolResult } from "./codingToolFacade.js";
+import { createOpenCodeV2HistoryProjection } from "./opencodeV2History.js";
+import type { CodingToolNativeSettlementInput } from "./codingToolFacadePorts.js";
 import { CodingRuntimeRunEffortLedger } from "./codingRuntimeRunEffort.js";
 import { MAX_APPROVAL_CHALLENGE_TTL_MS } from "./codingRuntimeOrchestrator.js";
 import {
@@ -174,7 +200,7 @@ const FACTS: CodingWorkbenchRuntimeAuthorityFacts = {
     taskId: "task-1",
     projectId: "project-1",
     projectDigest: DIGEST,
-    workspaceId: "workspace-1",
+    workspaceId: projectRuntimeAuthorityValue("workspace", privateWorkspaceId("workspace-1")),
     workspaceRootDigest: DIGEST,
     branchRef: "issue-2376",
     branchHeadDigest: DIGEST,
@@ -624,7 +650,8 @@ describe("production managed worktree tools", () => {
     const completeVerification = vi.fn<VerifiedCommitService["completeVerification"]>(() =>
       Promise.resolve(true),
     );
-    const service = { ...verificationService(), completeVerification };
+    const recordRefusedRun = vi.fn();
+    const service = { ...verificationService(), completeVerification, recordRefusedRun };
     const settle = vi.fn();
     const facade = verificationFacade({
       records,
@@ -654,6 +681,7 @@ describe("production managed worktree tools", () => {
         }),
       }),
     ).toMatchObject({ status: "failed" });
+    expect(recordRefusedRun).toHaveBeenCalledOnce();
     expect(completeVerification).not.toHaveBeenCalled();
     expect(events).toEqual([]);
     expect(executed).not.toHaveBeenCalled();
@@ -668,20 +696,37 @@ describe("production managed worktree tools", () => {
     );
     expect(settle).toHaveBeenCalledOnce();
   });
+  function enableWindowsShellForTest(): void {
+    const offer = vi.spyOn(agents, "windowsWorkbenchShellEnabled").mockReturnValue(true);
+    onTestFinished(() => {
+      offer.mockRestore();
+    });
+  }
+
   // PR #4064 review (6390703192): the verifier's container backend on macOS installed Linux
   // bindings into the tree the native runtime's shell uses. A native run's verification names the
-  // host platform, so the bootstrap refuses an install for another one; a mapped run names none.
+  // host platform, so the bootstrap refuses an install for another one. The Windows mapped
+  // shell shares the same installed dependencies.
   it.each([
-    ["native", { os: process.platform, cpu: process.arch }],
-    [undefined, undefined],
+    ["native", false, { os: process.platform, cpu: process.arch }],
+    ["direct", true, { os: process.platform, cpu: process.arch }],
+    ["direct", false, undefined],
+    ["code-mode", true, undefined],
+    [undefined, false, undefined],
   ] as const)(
-    "hands a %s run's host platform to the verifier's bootstrap",
-    async (profile, host) => {
+    "hands a %s run's host platform to the verifier's bootstrap with mapped shell %s",
+    async (profile, windowsMappedShell, host) => {
+      if (windowsMappedShell) enableWindowsShellForTest();
       const inputs: VerificationRunInput[] = [];
+      const notify = vi.fn();
       const facade = verificationFacade({
         records: [],
+        onWindowsWorkbenchHost: notify,
+        windowsMappedShell,
         ...(profile === undefined ? {} : { toolProfile: profile }),
         runToReport: (input) => {
+          expect(input.beforeEffect?.()).toBe(true);
+          input.onWindowsWorkbenchHost?.();
           inputs.push(input);
           return Promise.resolve(verificationReport("passed"));
         },
@@ -696,7 +741,10 @@ describe("production managed worktree tools", () => {
         }),
       });
       expect(inputs).toHaveLength(1);
+      expect(notify).toHaveBeenCalledOnce();
       expect(inputs[0]?.sharedHostPlatform).toEqual(host);
+      expect(inputs[0]?.windowsWorkbenchHost).toBe(true);
+      expect(inputs[0]?.beforeEffect?.()).toBe(false);
     },
   );
 
@@ -1301,8 +1349,43 @@ describe("production managed worktree tools", () => {
   // nothing (ADR-0147 D3, autonomous-delivery amendment, owner decision 2026-09-10).
   function baseEditAdmissionInput(): Omit<
     ProductionManagedWorktreeToolInput,
-    "editorAgentClient" | "admitRunManifest" | "onRuntimeEvent"
+    "admitRunManifest" | "onRuntimeEvent"
   > {
+    const invocationRegistry = createCodingToolInvocationRegistry();
+    const coordinator = createCodingRuntimeEditorMutationLeaseCoordinator({
+      invocationRegistry,
+      cancelPendingByAuthorityRun: () => 0,
+    });
+    const register = vi.fn(coordinator.register);
+    // Only the editor receiving this exact action can claim and settle its registration.
+    // A refusal before claim leaves the producer to withdraw the pending review.
+    const action = vi.fn<ProductionManagedWorktreeToolInput["editorAgentClient"]["action"]>(
+      (posted) => {
+        const registration = register.mock.calls.at(-1)?.[0];
+        if (
+          registration?.actionId !== posted.actionId ||
+          registration.sessionId !== posted.sessionId ||
+          registration.idempotencyKey !== posted.idempotencyKey
+        )
+          throw new Error("Missing registered edit");
+        if (
+          !coordinator.lease.claim(registration) ||
+          !coordinator.lease.complete(registration, true)
+        )
+          throw new Error("Edit did not settle");
+        return Promise.resolve({
+          ok: true as const,
+          value: {
+            result: {
+              schemaVersion: "1" as const,
+              actionId: posted.actionId,
+              sessionId: posted.sessionId,
+              status: "queued" as const,
+            },
+          },
+        });
+      },
+    );
     return {
       authority: {
         revalidateCapabilityForMutation: () => ({
@@ -1324,15 +1407,9 @@ describe("production managed worktree tools", () => {
       secureWorkspaceTextRead: {
         readText: () => Promise.resolve({ ok: true as const, text: EDITED_TEXT }),
       },
-      // registerMutationLease requires a coordinator once a producer binding is present (it is,
-      // via liveFacts) — its absence is a silent EDIT_PREPARE_FAILED before the mocked editor
-      // action ever runs, never a signal about the edit outcome under test.
-      mutationLeaseCoordinator: {
-        register: () => true,
-        discard: () => true,
-        waitForMutation: () => Promise.resolve("succeeded"),
-      },
-      invocationRegistry: createCodingToolInvocationRegistry(),
+      mutationLeaseCoordinator: { ...coordinator, register },
+      invocationRegistry,
+      editorAgentClient: { action },
       verificationRunner: { runToReport: vi.fn() },
     };
   }
@@ -1344,27 +1421,15 @@ describe("production managed worktree tools", () => {
     "admits the run's manifest after a %s edit in autonomous-delivery (→ %d admission)",
     async (outcome, admissions) => {
       const admitRunManifest = vi.fn();
-      const action = vi.fn(() =>
-        outcome === "completed"
-          ? Promise.resolve({
-              ok: true as const,
-              value: {
-                result: {
-                  schemaVersion: "1" as const,
-                  actionId: "edit-1",
-                  sessionId: "session-1",
-                  status: "queued" as const,
-                },
-              },
-            })
-          : Promise.resolve({
-              ok: false as const,
-              error: { kind: "route" as const, code: "denied", message: "denied" },
-            }),
-      );
+      const input = baseEditAdmissionInput();
+      const action = vi.mocked(input.editorAgentClient.action);
+      if (outcome === "failed")
+        action.mockResolvedValueOnce({
+          ok: false,
+          error: { kind: "route", code: "denied", message: "denied" },
+        });
       const facade = createProductionManagedWorktreeToolFacade({
-        ...baseEditAdmissionInput(),
-        editorAgentClient: { action },
+        ...input,
         admitRunManifest,
         onRuntimeEvent: vi.fn(),
       });
@@ -1388,32 +1453,27 @@ describe("production managed worktree tools", () => {
   // the facade's own projection, as the model received it.
   it("reports each applied or refused edit of the managed facade to the run's observer", async () => {
     const outcomes: CodingToolEditOutcome[] = [];
-    const editorResult = (
-      status: "queued" | "conflict",
-    ): Awaited<ReturnType<ProductionManagedWorktreeToolInput["editorAgentClient"]["action"]>> => ({
-      ok: true as const,
-      value: {
-        result: {
-          schemaVersion: "1" as const,
-          actionId: "edit-1",
-          sessionId: "session-1",
-          status,
-          ...(status === "conflict"
-            ? { conflict: { code: "NO_ACTIVE_SESSION" as const, message: "no live session" } }
-            : {}),
+    const input = baseEditAdmissionInput();
+    const action = vi.mocked(input.editorAgentClient.action);
+    action.mockImplementationOnce((posted) =>
+      Promise.resolve({
+        ok: true as const,
+        value: {
+          result: {
+            schemaVersion: "1" as const,
+            actionId: posted.actionId,
+            sessionId: posted.sessionId,
+            status: "conflict" as const,
+            conflict: { code: "NO_ACTIVE_SESSION" as const, message: "no live session" },
+          },
         },
-      },
-    });
-    const action = vi
-      .fn()
-      .mockResolvedValueOnce(editorResult("conflict"))
-      .mockResolvedValueOnce(editorResult("queued"));
+      }),
+    );
     // The model's edit form (#3873): exact replacements bound to the digest of the governed read.
     const current = "export const value = 1;\n";
     const facade = createProductionManagedWorktreeToolFacade({
-      ...baseEditAdmissionInput(),
+      ...input,
       secureWorkspaceTextRead: { readText: () => Promise.resolve({ ok: true, text: current }) },
-      editorAgentClient: { action },
       onRuntimeEvent: vi.fn(),
       observeEditOutcome: (outcome) => void outcomes.push(outcome),
     });
@@ -1452,6 +1512,7 @@ describe("production managed worktree tools", () => {
       { status: "failed", evidence: [{ kind: "governed-delegate", code: "NO_ACTIVE_SESSION" }] },
       { status: "completed" },
     ]);
+    expect(results[0]).toHaveProperty("guidance", expect.stringContaining("reopen this task"));
     expect(action).toHaveBeenCalledTimes(2);
     // The applied outcome also hands the run's ledger the file the edit changed (#4491); a refused
     // one names no path.
@@ -1466,22 +1527,10 @@ describe("production managed worktree tools", () => {
   // would leave every edit beside a backslash-n to the engine's heuristic again.
   it("registers the diff its edit port posts in the registry the composition supplies", async () => {
     const registry = createMaterializedPatchRegistry();
-    const action = vi.fn((_action: EditorAgentAction) =>
-      Promise.resolve({
-        ok: true as const,
-        value: {
-          result: {
-            schemaVersion: "1" as const,
-            actionId: "edit-1",
-            sessionId: "session-1",
-            status: "queued" as const,
-          },
-        },
-      }),
-    );
+    const input = baseEditAdmissionInput();
+    const action = vi.mocked(input.editorAgentClient.action);
     const facade = createProductionManagedWorktreeToolFacade({
-      ...baseEditAdmissionInput(),
-      editorAgentClient: { action },
+      ...input,
       materializedPatches: registry,
       onRuntimeEvent: vi.fn(),
     });
@@ -1709,6 +1758,48 @@ describe("production managed worktree tools", () => {
       );
     },
   );
+
+  it("binds executed and blocked checks to the verification package directory", async () => {
+    const events: CodingWorkbenchRuntimeEvent[] = [];
+    const executed = vi.fn();
+    const blocked = vi.fn();
+    const facade = verificationFacade({
+      records: [],
+      events,
+      verificationBlocked: blocked,
+      verificationAdmitted: () => executed,
+      runToReport: ({ packageDir }) =>
+        packageDir === "packages/api"
+          ? Promise.reject(new VerificationRunnerError("NO_RUNNABLE_STEPS", "unavailable"))
+          : Promise.resolve(verificationReport("passed")),
+    });
+    const verify = (id: string, packageDir: string): ReturnType<typeof facade.execute> =>
+      facade.execute({
+        capability: "opaque-capability",
+        body: JSON.stringify({
+          action: "verification",
+          actionId: `verification-${id}`,
+          idempotencyKey: `verification-key-${id}`,
+          verifierId: "test",
+          packageDir,
+        }),
+      });
+    await verify("first", "packages/web");
+    await verify("second", "packages/ui");
+    await verify("third", "packages/web");
+    await verify("fourth", "packages/api");
+    const targets = events
+      .filter((event) => event.kind === "verification-summarized")
+      .map((event) => event.verificationTargetDigest);
+    expect(targets).toHaveLength(3);
+    expect(targets[0]).toMatch(/^[a-f0-9]{64}$/u);
+    expect(targets[0]).not.toBe(targets[1]);
+    expect(targets[0]).toBe(targets[2]);
+    expect(executed.mock.calls).toEqual(targets.map((target) => [target]));
+    expect(blocked).toHaveBeenCalledExactlyOnceWith("NO_RUNNABLE_STEPS", expect.any(String));
+    expect(targets).not.toContain(blocked.mock.calls[0]?.[1]);
+    expect(JSON.stringify(events)).not.toContain("packages/");
+  });
 
   it.each(["skipped", "denied", "cancelled"] as const)(
     "keeps an actual %s report blocked without claiming execution",
@@ -2301,14 +2392,14 @@ describe("production managed worktree tools", () => {
 
   // The report the real verifier produces on a host without an enforcing isolation backend: the
   // step is denied and nothing is spawned.
-  async function noBackendReport(): Promise<{
+  async function noBackendReport(probeRoot?: string): Promise<{
     readonly report: VerificationReport;
     readonly spawn: ReturnType<typeof vi.fn>;
   }> {
     const spawn = vi.fn(() => {
       throw new TypeError("verification must not spawn without isolation");
     });
-    const root = "/managed/worktree";
+    const root = probeRoot ?? "/managed/worktree";
     const report = await runVerification(
       {
         workspaceRoot: root,
@@ -2340,56 +2431,140 @@ describe("production managed worktree tools", () => {
           watch: vi.fn((): (() => void) => (): void => undefined),
         },
         networkEnforcement: "enforce-or-fail-closed",
-        enforcedNetworkAvailable: false,
+        enforcedNetworkAvailable: probeRoot !== undefined,
+        ...(probeRoot === undefined
+          ? {}
+          : {
+              dependencyBootstrap: "auto" as const,
+              resolveDependencyInstallTarget: (): Promise<never> =>
+                Promise.reject(
+                  new CommandDeniedError("isolation unavailable: Windows step", "node"),
+                ),
+            }),
         now: () => 1000,
       },
     );
     return { report, spawn };
   }
 
-  // A run whose model has a shell of its own (the native profile) keeps the way it always had on
+  it("carries a denied metadata probe through the verifier and mapped Workbench tool", async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "keiko-denied-target-")));
+    try {
+      writeFileSync(
+        join(root, "package.json"),
+        JSON.stringify({
+          name: "demo",
+          scripts: { test: "node --test" },
+          dependencies: { "left-pad": "1.0.0" },
+        }),
+      );
+      const { report, spawn } = await noBackendReport(root);
+      expect(report.overallStatus).toBe("failed");
+      expect(report.dependencies?.state).toBe("refused");
+      expect(report.results[0]?.status).toBe("denied");
+      const verificationBlocked = vi.fn();
+      const facade = verificationFacade({
+        runToReport: () => Promise.resolve(report),
+        records: [],
+        verificationBlocked,
+      });
+      const result = await executeVerification(facade, "verification-target-probe");
+      expect(result).toMatchObject({
+        status: "failed",
+        reasonCode: "VERIFICATION_ISOLATION_UNAVAILABLE",
+        guidance:
+          "A protected runner was unavailable or could not start. Do not retry verification, switch verifiers or look for another way to run the command. Tell the person which checks did not run and which changes remain unverified. They can verify again when an approved runner such as Docker, Podman or the Windows step supervisor is available.",
+        detail:
+          "These verification steps did not run: test (the verifier could not run this check in a protected environment).",
+      });
+      expect(codingToolVerificationPresentation(result)).toEqual({
+        verificationOutcome: "isolation-unavailable",
+      });
+      expect(spawn).not.toHaveBeenCalled();
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("reports a blocked Windows check without sending the model to an unavailable shell", async () => {
+    const { report, spawn } = await noBackendReport();
+    const verificationBlocked = vi.fn();
+    const facade = verificationFacade({
+      runToReport: () => Promise.resolve(report),
+      records: [],
+      verificationBlocked,
+      toolProfile: "direct",
+      windowsMappedShell: true,
+    });
+    const result = await executeVerification(facade, "verification-windows-no-shell");
+    expect(result).toMatchObject({
+      status: "failed",
+      reasonCode: "VERIFICATION_ISOLATION_UNAVAILABLE",
+    });
+    expect(JSON.stringify(result)).not.toMatch(/shell/iu);
+    expect(verificationBlocked).toHaveBeenCalledWith(
+      "VERIFICATION_NOT_RUN",
+      expect.any(String) as unknown,
+      "blocks-repair",
+    );
+    expect(verificationBlocked).toHaveBeenLastCalledWith("VERIFICATION_ISOLATION_UNAVAILABLE");
+    expect(spawn).not.toHaveBeenCalled();
+  });
+
+  // A run whose model has a shell of its own keeps the way it always had on
   // such a host: the repository's check in that shell counts as the verification. Naming the host
   // condition a blocker for that run told the model to stop and settled the run as not verified,
   // although its shell could have verified it. The step still names the true cause, and nothing
   // runs in the isolated verifier.
-  it("leaves a run with its own shell the shell when the host cannot isolate the verifier", async () => {
-    const { report, spawn } = await noBackendReport();
-    const verificationBlocked = vi.fn();
-    const log: ServerLogEvent[] = [];
-    const facade = verificationFacade({
-      runToReport: () => Promise.resolve(report),
-      records: [],
-      log,
-      verificationBlocked,
-      toolProfile: "native",
-    });
-    const result = await executeVerification(facade, "verification-no-backend-shell");
-    expect(result).toMatchObject({
-      status: "failed",
-      reasonCode: "VERIFICATION_NOT_RUN",
-      detail:
-        "These verification steps did not run: test (the isolated verifier has no isolation on this computer (no running container runtime such as Docker or Podman, and on Windows no verified Keiko runtime supervisor); run this check in your own shell).",
-    });
-    expect(result).toHaveProperty("guidance", expect.stringContaining("in your shell") as unknown);
-    expect(codingToolVerificationPresentation(result)).not.toEqual({
-      verificationOutcome: "isolation-unavailable",
-    });
-    expect(verificationBlocked).toHaveBeenCalledTimes(1);
-    // #4519: the check that ran no step is no evidence either way and blocks no repair.
-    expect(verificationBlocked).toHaveBeenCalledWith(
-      "VERIFICATION_NOT_RUN",
-      expect.any(String) as unknown,
-      "evidence-only",
-    );
-    expect(spawn).not.toHaveBeenCalled();
-    const observed = log.find((entry) => entry.op === "coding-runtime.verification");
-    expect(
-      expectActivityLogProof(
-        "coding-runtime.verification.emitted-line",
-        formatActivityLogProofLine(observed ?? {}),
-      ),
-    ).toMatchObject({ state: "not-run", steps: ["test:isolation-unavailable"] });
-  });
+  it.each([
+    ["native", false],
+    ["direct", true],
+  ] as const)(
+    "leaves a %s run its own shell when the host cannot isolate the verifier",
+    async (toolProfile, windowsMappedShell) => {
+      if (windowsMappedShell) enableWindowsShellForTest();
+      const { report, spawn } = await noBackendReport();
+      const verificationBlocked = vi.fn();
+      const log: ServerLogEvent[] = [];
+      const facade = verificationFacade({
+        runToReport: () => Promise.resolve(report),
+        records: [],
+        log,
+        verificationBlocked,
+        toolProfile,
+        windowsMappedShell,
+      });
+      const result = await executeVerification(facade, "verification-no-backend-shell");
+      expect(result).toMatchObject({
+        status: "failed",
+        reasonCode: "VERIFICATION_NOT_RUN",
+        detail:
+          "These verification steps did not run: test (the verifier could not run this check in a protected environment, so run this check in your own shell).",
+      });
+      expect(result).toHaveProperty(
+        "guidance",
+        expect.stringContaining("in your shell") as unknown,
+      );
+      expect(codingToolVerificationPresentation(result)).not.toEqual({
+        verificationOutcome: "isolation-unavailable",
+      });
+      expect(verificationBlocked).toHaveBeenCalledTimes(1);
+      // #4519: the check that ran no step is no evidence either way and blocks no repair.
+      expect(verificationBlocked).toHaveBeenCalledWith(
+        "VERIFICATION_NOT_RUN",
+        expect.any(String) as unknown,
+        "evidence-only",
+      );
+      expect(spawn).not.toHaveBeenCalled();
+      const observed = log.find((entry) => entry.op === "coding-runtime.verification");
+      expect(
+        expectActivityLogProof(
+          "coding-runtime.verification.emitted-line",
+          formatActivityLogProofLine(observed ?? {}),
+        ),
+      ).toMatchObject({ state: "not-run", steps: ["test:isolation-unavailable"] });
+    },
+  );
 
   // #4530 real-model lab (case 5): Keiko installed the shell's missing dependencies in this call,
   // and the answer said nothing about it. The model, whose shell check had failed for want of them,
@@ -2448,7 +2623,7 @@ describe("production managed worktree tools", () => {
       status: "failed",
       reasonCode: "VERIFICATION_ISOLATION_UNAVAILABLE",
       detail:
-        "These verification steps did not run: test (this computer has no isolation for project commands (no running container runtime such as Docker or Podman, and on Windows no verified Keiko runtime supervisor), so Keiko cannot run them safely here).",
+        "These verification steps did not run: test (the verifier could not run this check in a protected environment).",
     });
   });
 
@@ -2505,7 +2680,7 @@ describe("production managed worktree tools", () => {
       status: "failed",
       reasonCode: "VERIFICATION_ISOLATION_UNAVAILABLE",
       detail:
-        "These verification steps did not run: test (this computer has no isolation for project commands (no running container runtime such as Docker or Podman, and on Windows no verified Keiko runtime supervisor), so Keiko cannot run them safely here).",
+        "These verification steps did not run: test (the verifier could not run this check in a protected environment).",
     });
     expect(result).not.toHaveProperty("verificationFailure");
     expect(codingToolVerificationPresentation(result)).toEqual({
@@ -2542,6 +2717,106 @@ describe("production managed worktree tools", () => {
       steps: ["test:isolation-unavailable"],
     });
     expect(observed?.errorKind).toBe("unavailable");
+  });
+
+  // ADR-0043 D21: Windows did not run the check's script file. The report stays a failed one, which
+  // is what a commit in Full access is decided on; model and person read a check that could not be completed.
+  it("names a check whose script file Windows did not run, and calls it no failure", async () => {
+    const passed = verificationReport("passed");
+    const refused = passed.results.map((step) => ({
+      ...step,
+      status: "failed" as const,
+      exitCode: 1,
+      detail: WINDOWS_SCRIPT_REFUSAL,
+    }));
+    const report: VerificationReport = {
+      ...passed,
+      overallStatus: "failed",
+      results: refused,
+      counts: { ...passed.counts, passed: 0, failed: 1 },
+    };
+    const verificationBlocked = vi.fn();
+    const executed = vi.fn();
+    const run = async (
+      reported: VerificationReport,
+      events: CodingWorkbenchRuntimeEvent[] = [],
+    ): Promise<CodingToolResult> =>
+      executeVerification(
+        verificationFacade({
+          runToReport: () => Promise.resolve(reported),
+          records: [],
+          events,
+          verificationBlocked,
+          verificationAdmitted: () => executed,
+        }),
+        "verification-script-refused",
+      );
+    const events: CodingWorkbenchRuntimeEvent[] = [];
+    const result = await run(report, events);
+    expect(result).toMatchObject({
+      status: "failed",
+      reasonCode: "VERIFICATION_FAILED",
+      windowsNotice: WINDOWS_SCRIPT_REFUSAL,
+    });
+    expect(codingToolVerificationPresentation(result)).toEqual({
+      verificationOutcome: "scripts-refused",
+    });
+    expect(events.find((entry) => entry.kind === "verification-summarized")).toMatchObject({
+      verificationSummary: { status: "failed", failedCount: 1, deniedCount: 1, notRunCount: 1 },
+    });
+    // The end of the run then says that the check could not start, not that nobody asked for one.
+    expect(verificationBlocked).toHaveBeenCalledExactlyOnceWith(
+      "VERIFICATION_NOT_RUN",
+      expect.any(String),
+      "still-owed",
+    );
+    expect(executed).not.toHaveBeenCalled();
+
+    // The Java folder left out as well: both facts reach the model, the person reads the folder too.
+    const omission =
+      "Windows could not grant all requested access. The sandbox omitted the Java folder (JAVA_HOME).";
+    const both = await run({
+      ...report,
+      results: refused.map((step) => ({ ...step, detail: `${omission}\n${step.detail}` })),
+    });
+    expect(both).toMatchObject({ windowsNotice: `${omission}\n${WINDOWS_SCRIPT_REFUSAL}` });
+    expect(codingToolVerificationPresentation(both)).toEqual({
+      verificationOutcome: "scripts-refused",
+      errorText: { text: omission, truncated: false },
+    });
+
+    // A check that did run and fail beside it is the finding, for the model and on the card.
+    verificationBlocked.mockClear();
+    const mixed = await run({
+      ...report,
+      results: [
+        ...refused,
+        ...refused.map((step) => ({ ...step, kind: "lint" as const, detail: undefined })),
+      ],
+      counts: { ...report.counts, failed: 2 },
+    });
+    expect(verificationBlocked).not.toHaveBeenCalled();
+    expect(executed).toHaveBeenCalledOnce();
+    expect(mixed).not.toHaveProperty("windowsNotice");
+    expect(mixed).toMatchObject({
+      verificationFailure: { summary: expect.stringContaining("lint failed") as string },
+    });
+    // A step that passed beside the refused one does not finish the check.
+    executed.mockClear();
+    await run({
+      ...report,
+      results: [...passed.results, ...refused],
+      counts: { ...report.counts, passed: 1 },
+    });
+    expect(executed).not.toHaveBeenCalled();
+    expect(verificationBlocked).toHaveBeenLastCalledWith(
+      "VERIFICATION_NOT_RUN",
+      expect.any(String),
+      "still-owed",
+    );
+    expect(codingToolVerificationPresentation(mixed)).toEqual({
+      verificationOutcome: "failed-check",
+    });
   });
 
   it.each([
@@ -2621,7 +2896,10 @@ describe("production managed worktree tools", () => {
       }),
     ).resolves.toMatchObject({ status: "failed", reasonCode: "VERIFICATION_NOT_RUN" });
     expect(completeVerification).not.toHaveBeenCalled();
-    expect(observeVerification).toHaveBeenCalledExactlyOnceWith(notRun);
+    expect(observeVerification).toHaveBeenCalledExactlyOnceWith(notRun, {
+      targetOf: expect.any(Function) as unknown,
+      editRevision: undefined,
+    });
   });
 
   // Owner decision (2026-11-02): script trust is a mode-dependent disposition. The tool hands the
@@ -2708,6 +2986,7 @@ describe("production managed worktree tools", () => {
     const [template] = failedVerificationReport().results;
     if (template === undefined) throw new TypeError("fixture result missing");
     const facade = verificationFacade({
+      toolProfile: "native",
       runToReport: () =>
         Promise.resolve({
           ...verificationReport("skipped"),
@@ -2869,6 +3148,46 @@ describe("production managed worktree tools", () => {
     });
   });
 
+  it.each([
+    [windowsStepRefusal(2), "Job Object", "not-run"],
+    [windowsStepRefusal(3), "Windows could not start the protected process", "not-run"],
+    [windowsStepRefusal(7), "missing or is a link", "not-run"],
+    [windowsStepRefusal(8), "required folder access", "not-run"],
+    [windowsStepRefusal(14), "AppContainer profile", "not-run"],
+    [windowsStepRefusal(18), "signed-in desktop session", "not-run"],
+    [windowsStepRefusal(99), "refused the launch (99)", "not-run"],
+    ["the user profile folder is unknown", "profile folder is unknown", "not-run"],
+  ] as const)(
+    "names a Windows step refusal in the model and tool row (%s)",
+    async (detail, cause, outcome) => {
+      const log: ServerLogEvent[] = [];
+      const [template] = failedVerificationReport().results;
+      if (template === undefined) throw new TypeError("fixture result missing");
+      const facade = verificationFacade({
+        toolProfile: "direct",
+        runToReport: () =>
+          Promise.resolve({
+            ...verificationReport("denied"),
+            results: [{ ...template, status: "denied", exitCode: null, detail }],
+          }),
+        records: [],
+        log,
+      });
+
+      const result = await executeVerification(facade, "windows-step-refusal");
+      expect(result.status).toBe("failed");
+      expect(result.status === "failed" && result.detail).toContain(cause);
+      const presentation = codingToolVerificationPresentation(result);
+      expect(presentation.verificationOutcome).toBe(outcome);
+      expect(presentation.errorText?.text).toContain(cause);
+      expect(presentation.errorText?.truncated).toBe(false);
+      expect(log).toContainEqual(
+        expect.objectContaining({ op: "coding-runtime.verification", errorKind: "unavailable" }),
+      );
+      expect(JSON.stringify(log)).not.toContain(cause);
+    },
+  );
+
   // Every closed reason for a step that never ran, named to the model and in the activity log
   // (PR #3452 review).
   it.each([
@@ -2896,6 +3215,7 @@ describe("production managed worktree tools", () => {
       const [template] = failedVerificationReport().results;
       if (template === undefined) throw new TypeError("fixture result missing");
       const facade = verificationFacade({
+        toolProfile: "direct",
         runToReport: () =>
           Promise.resolve({
             ...verificationReport(overallStatus),
@@ -2917,9 +3237,10 @@ describe("production managed worktree tools", () => {
         log,
       });
 
-      await expect(
-        executeVerification(facade, `verification-not-run-${reason}`),
-      ).resolves.toMatchObject({
+      const result = await executeVerification(facade, `verification-not-run-${reason}`);
+      expect(result).toHaveProperty("guidance", expect.stringContaining("Do not retry") as unknown);
+      expect(JSON.stringify(result)).not.toMatch(/your (?:own )?shell/iu);
+      expect(result).toMatchObject({
         status: "failed",
         reasonCode: "VERIFICATION_NOT_RUN",
         detail: `These verification steps did not run: typecheck (${word}).`,
@@ -2985,9 +3306,87 @@ describe("production managed worktree tools", () => {
     return report;
   }
 
+  it.each([
+    [windowsStepRefusal(14), "AppContainer profile", "not-run"],
+    [windowsStepRefusal(99), "launch (99)", "not-run"],
+    [
+      "isolation unavailable: Windows could not start the step supervisor",
+      "could not start",
+      "isolation-unavailable",
+    ],
+    ["PRIVATE_SUFFIX", "JAVA_HOME", "not-run"],
+  ] as const)(
+    "preserves only the closed second reason after narrowing (%s)",
+    async (reason, cause, outcome) => {
+      const report = verificationReport("passed");
+      const detail =
+        "Windows could not grant all requested access. The sandbox omitted the Java folder (JAVA_HOME).\n" +
+        reason;
+      const facade = verificationFacade({
+        toolProfile: "direct",
+        runToReport: () =>
+          Promise.resolve({
+            ...verificationReport("denied"),
+            results: report.results.map((step) => ({
+              ...step,
+              command: "mvn",
+              status: "denied" as const,
+              exitCode: null,
+              detail,
+            })),
+          }),
+        records: [],
+      });
+      const result = await executeVerification(facade, "second-windows-refusal");
+      const view = codingToolVerificationPresentation(result);
+      expect(view.verificationOutcome).toBe(outcome);
+      expect(view.errorText?.text).toContain(cause);
+      expect(JSON.stringify(result)).toContain(cause);
+      expect(JSON.stringify([view, result])).not.toContain("PRIVATE_SUFFIX");
+    },
+  );
+
+  it.each(["passed", "failed", "denied", "timed-out", "resource-exceeded"] as const)(
+    "reports omitted Windows toolchain folders to the model and person on %s",
+    async (status) => {
+      const report = status === "failed" ? failedVerificationReport() : verificationReport(status);
+      const note =
+        "Windows could not grant all requested access. The sandbox omitted the Java folder (JAVA_HOME) and the Maven folder (M2_HOME).";
+      const detail = status === "denied" ? note + "\n" + windowsStepRefusal(8) : note;
+      const facade = verificationFacade({
+        toolProfile: "direct",
+        runToReport: () =>
+          Promise.resolve({
+            ...report,
+            results: (status === "failed" ? report : verificationReport("passed")).results.map(
+              (step) => ({
+                ...step,
+                command: "mvn",
+                detail,
+                status,
+                exitCode: status === "denied" ? null : step.exitCode,
+              }),
+            ),
+          }),
+        records: [],
+      });
+      const result = await executeVerification(facade, "windows-maven-omitted");
+      expect(result.status).toBe(status === "passed" ? "completed" : "failed");
+      const presentation = codingToolVerificationPresentation(result);
+      const message =
+        status === "passed" ? presentation.output?.head : presentation.errorText?.text;
+      expect(message).toContain("JAVA_HOME");
+      expect(message).toContain("M2_HOME");
+      expect(JSON.stringify(result)).toContain("JAVA_HOME");
+      expect(JSON.stringify(result)).toContain("M2_HOME");
+      if (status === "denied") expect(message).toContain("required folder access");
+    },
+  );
+
   it("tells the model to run a step behind a foreign install target in its own shell", async () => {
     const log: ServerLogEvent[] = [];
     const facade = verificationFacade({
+      toolProfile: "native",
       runToReport: () => Promise.resolve(refusedBootstrapReport("install-target-foreign")),
       records: [],
       log,
@@ -3098,6 +3497,103 @@ describe("production managed worktree tools", () => {
       loss: "none",
     });
   });
+
+  function windowsProjectCheckPort(copy: string, spawn: SpawnFn): VerificationExecutePort {
+    return async (args) => {
+      const report = await runVerification(args.plan, {
+        workspace: args.workspace,
+        signal: args.signal,
+        stepWorkspace: () => ({ ...args.workspace, root: copy, selectedRoot: copy }),
+        approvedScriptsDigest: args.approvedScriptsDigest,
+        windowsWorkbenchHost: args.windowsWorkbenchHost,
+        platform: "win32",
+        processEnv: { SystemRoot: process.env.SystemRoot ?? String.raw`C:\Windows` },
+        resolveExecutable: (command) => `C:\\tools\\${command}.exe`,
+        networkEnforcement: "inherit",
+        enforcedNetworkAvailable: false,
+        sandboxAvailability: {
+          bubblewrap: false,
+          unshare: false,
+          seatbelt: false,
+          docker: false,
+          podman: false,
+        },
+        monitor: {
+          canEnforceProcessTreeMemory: () => true,
+          watch: (): (() => void) => (): void => undefined,
+        },
+        spawn,
+      });
+      return { report, probe: { available: false, backend: "none" } };
+    };
+  }
+
+  it.each([
+    ["test", ["test"]],
+    ["lint", ["run", "lint"]],
+  ] as const)(
+    "runs the approved Windows npm %s check without restoring a stale shell",
+    async (verifierId, args) => {
+      const root = realpathSync(mkdtempSync(join(tmpdir(), "keiko-project-check-")));
+      const workspaceRoot = join(root, "project");
+      const copy = join(root, "step");
+      const store = createInMemoryUiStore();
+      const platform = vi.spyOn(sandbox, "currentPlatform").mockReturnValue("win32");
+      try {
+        const scripts = { test: "node --test", lint: "node lint.js" };
+        for (const dir of [workspaceRoot, copy]) {
+          mkdirSync(dir);
+          writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "fixture", scripts }));
+        }
+        store.createProject(workspaceRoot, "fixture");
+        const spawn = vi.fn<SpawnFn>(() => {
+          const child = Object.assign(new EventEmitter(), {
+            stdout: new EventEmitter(),
+            stderr: new EventEmitter(),
+            pid: 4242,
+            kill: () => true,
+          });
+          queueMicrotask(() => child.emit("close", 0, null));
+          return child as unknown as ReturnType<SpawnFn>;
+        });
+        const execute = vi.fn(windowsProjectCheckPort(copy, spawn));
+        const manager = createVerificationRunnerManager({
+          store,
+          evidenceStore: createInMemoryEvidenceStore(),
+          isWorkspaceTrustedForPackageScripts: () => true,
+          execute,
+        });
+        const facade = verificationFacade({
+          workspaceRoot,
+          records: [],
+          toolProfile: "direct",
+          windowsMappedShell: true,
+          runToReport: async (input, signal) => (await manager.runToReport(input, signal)).report,
+          scriptTrustFor: manager.scriptTrustFor,
+        });
+        const result = await facade.execute({
+          capability: "opaque-capability",
+          body: JSON.stringify({
+            action: "verification",
+            verifierId,
+            actionId: "project-check",
+            idempotencyKey: "project-check-key",
+          }),
+        });
+        expect(result).toMatchObject({ status: "completed" });
+        expect(spawn).toHaveBeenCalledExactlyOnceWith(
+          String.raw`C:\tools\npm.exe`,
+          args,
+          expect.objectContaining({ cwd: copy, shell: false }),
+        );
+        expect(execute.mock.calls[0]?.[0].sharedHostPlatform).toBeUndefined();
+      } finally {
+        platform.mockRestore();
+        store.close();
+        rmSync(root, { recursive: true, force: true });
+      }
+    },
+  );
 
   it("runs targeted-test against the exact bounded target and logs only its digest", async () => {
     const workspaceRoot = realpathSync(mkdtempSync(join(tmpdir(), "keiko-targeted-tool-")));
@@ -3926,6 +4422,18 @@ describe("production managed worktree tools", () => {
     };
     const commitProposal: VerifiedCommitProposal = {
       binding: approvalRequiredResult,
+      checked: {
+        runId: "run-1",
+        candidate: {
+          head: { kind: "born", sha: approvalRequiredResult.parentSha },
+          base: { kind: "born", sha: approvalRequiredResult.baseSha },
+          stagedTreeDigest: approvalRequiredResult.stagedTreeDigest,
+          repositoryDigest: approvalRequiredResult.repositoryDigest,
+          clean: true,
+        },
+        editRevision: undefined,
+      },
+      namedTargets: [],
       command: {
         kind: "commit",
         message: "feat: approved",
@@ -5027,6 +5535,180 @@ function failedVerificationReport(): VerificationReport {
   };
 }
 
+// Feed actual native shell history into the production settlement and its run ledger. No test
+// constructs a target digest or derives it from the command.
+function completedShell(
+  callId: string,
+  command: string,
+  exit: number,
+  workdir?: string,
+  windows = false,
+): CodingToolNativeSettlementInput {
+  const projection = createOpenCodeV2HistoryProjection({
+    runId: "run-verification-3",
+    activityLog: undefined,
+    toolProfile: windows ? "direct" : "native",
+    windowsShell: windows,
+  });
+  const state = {
+    status: "completed",
+    input: { command, workdir },
+    content: [{ type: "text", text: "output" }],
+    metadata: { status: "completed", truncated: false, exit },
+  };
+  const history = [
+    { id: "msg_user", type: "user", time: { created: 1 }, text: "Check" },
+    {
+      id: "msg_assistant",
+      type: "assistant",
+      time: { created: 2 },
+      content: [{ type: "tool", id: callId, name: "shell", time: { created: 2 }, state }],
+    },
+  ];
+  const signal = projection
+    .project("ses_shell", history, undefined)
+    .map((event) => projection.takeSignal(event))
+    .find((candidate) => candidate?.kind === "tool");
+  if (
+    signal?.kind !== "tool" ||
+    signal.messageId === undefined ||
+    (signal.state !== "succeeded" && signal.state !== "failed")
+  )
+    throw new Error("Missing terminal native shell call");
+  return { ...signal, messageId: signal.messageId, state: signal.state };
+}
+
+function nativeCheckSequence(windows = false): {
+  readonly ledger: CodingRuntimeRunEffortLedger;
+  readonly runId: string;
+  readonly start: (command: string, workdir?: string) => (exit: number) => void;
+} {
+  const runId = "run-verification-3";
+  const ledger = new CodingRuntimeRunEffortLedger();
+  ledger.begin(runId);
+  ledger.edit(runId);
+  const events: CodingWorkbenchRuntimeEvent[] = [];
+  const { nativeSettlement } = verificationFacade({
+    toolProfile: windows ? "direct" : "native",
+    windowsMappedShell: windows,
+    records: [],
+    events,
+    verificationRevision: () => ledger.verificationRevision(runId),
+    verificationAdmitted: () => ledger.verificationAdmitted(runId),
+    runToReport: () => Promise.resolve(verificationReport("passed")),
+  });
+  const admitted = nativeSettlement?.verificationAdmitted;
+  if (nativeSettlement === undefined || admitted === undefined) throw new Error("No settlement");
+  let next = 0;
+  const start = (command: string, workdir?: string): ((exit: number) => void) => {
+    const callId = "call_shell_" + String(++next);
+    const kind = openCodeNativeVerificationKind([command], windows);
+    if (kind === undefined) throw new Error("Expected an admitted check");
+    admitted({ messageId: "msg_assistant", callId }, kind, [command]);
+    return (exit) => {
+      const cursor = events.length;
+      const result = nativeSettlement.settled(
+        completedShell(callId, command, exit, workdir, windows),
+      );
+      expect(result).toBe("counted");
+      expect(events.length).toBeGreaterThan(cursor);
+      for (const event of events.slice(cursor)) {
+        const summary = event.verificationSummary;
+        if (summary === undefined || event.verificationTargetDigest === undefined)
+          throw new Error("Missing native verification target");
+        ledger.verification(
+          event.runId,
+          summary.status === "passed",
+          event.verificationTargetDigest,
+          event.verificationEditRevision,
+          { check: summary.verifierId, failedCount: summary.failedCount },
+        );
+      }
+      expect(JSON.stringify(events)).not.toContain(command);
+    };
+  };
+  return { ledger, runId, start };
+}
+
+describe("native check scope through history, settlement and the run ledger", () => {
+  it.each([
+    ["npm.cmd run test", true],
+    ["NPM.CMD run-script test", true],
+    ["npm.cmd t", true],
+    ["npm test", false],
+    ["npm.cmd test -- test/a.js", false],
+    ["npm.cmd run test:unit", false],
+    ["pnpm.cmd test", false],
+  ] as const)("tracks the full Windows npm.cmd test after %s", (command, replaces) => {
+    const { ledger, runId, start } = nativeCheckSequence(true);
+    start("npm.cmd test", "packages/web")(1);
+    expect(ledger.failedCheck(runId)).toBeDefined();
+    start(command, "packages/web")(0);
+    expect(ledger.failedCheck(runId) === undefined).toBe(replaces);
+  });
+
+  it.each([
+    ["npm test", "CI=1 npm test"],
+    ["npm test", "CI=1 npm run test"],
+    ["npm test", "env CI=true npm test"],
+    ["npm run lint", "CI=1 npm run lint"],
+    ["pnpm run typecheck", "env CI=1 pnpm run typecheck"],
+    ["npm run build", "CI=true npm run build"],
+    ["node --test", "CI=1 node --test"],
+    ["npx vitest run", "env CI=1 npx vitest run"],
+    ["cd app && npm test", "cd app && CI=1 npm test"],
+    ["npm test -- test/a.js", "npm test -- test/a.js"],
+  ])("replaces a failed %s with a pass of %s in the same folder", (failed, passed) => {
+    const { ledger, runId, start } = nativeCheckSequence();
+    start(failed, "packages/web")(1);
+    expect(ledger.failedCheck(runId)).toBeDefined();
+    start(passed, "packages/web")(0);
+    expect(ledger.failedCheck(runId)).toBeUndefined();
+    expect(ledger.needsVerification(runId)).toBe(false);
+  });
+
+  it.each([
+    ["npm test", "CI=0 npm test"],
+    ["npm test", "CI=1 npm test -- --coverage"],
+    ["npm test -- test/a.js", "CI=1 npm test"],
+    ["npm test", "NODE_ENV=production npm test"],
+    ["npm test", "env CI=1 TEST_FILTER=unit npm test"],
+    ["npm test", "npm test -- test/a.js"],
+    ["npm test", "CI=1 npm run test:unit"],
+    ["npm test", "npm test -- --testNamePattern=small"],
+    ["npm test", "npm test --workspace lib"],
+    ["npm test", "npm --prefix lib test"],
+    ["npm test", "CI=1 pnpm test"],
+    ["npm test", "npm run lint"],
+    ["npm test", "npm test && npm run lint"],
+    ["npm run check", "CI=1 npm test"],
+    ["npm test -- test/a.js", "npm test -- test/b.js"],
+    ["npm test -- --coverage", "CI=1 npm test"],
+    ["npm run test:coverage", "npm test"],
+    ["npx vitest run --coverage", "npx vitest run"],
+    ["cd one && npm test", "cd two && CI=1 npm test"],
+    ["npm test", "CI=1 npm test", "packages/other"],
+  ])("keeps %s visible after a different scope passes (%s)", (failed, passed, folder?: string) => {
+    const { ledger, runId, start } = nativeCheckSequence();
+    start(failed, "packages/web")(1);
+    const failure = ledger.failedCheckTarget(runId);
+    expect(failure).toBeDefined();
+    start(passed, folder ?? "packages/web")(0);
+    expect(ledger.failedCheckTarget(runId)).toEqual(failure);
+    expect(ledger.needsVerification(runId)).toBe(true);
+  });
+
+  it("keeps a current failure when an earlier admission finishes after a later edit", () => {
+    const { ledger, runId, start } = nativeCheckSequence();
+    const earlier = start("CI=1 npm test");
+    ledger.edit(runId);
+    start("CI=1 npm test")(1);
+    earlier(0);
+    expect(ledger.failedCheck(runId)).toEqual({ check: "test", failedCount: 1 });
+    expect(ledger.needsVerification(runId)).toBe(true);
+  });
+});
+
 // The minimal live-and-authorized verification wiring: authority granted, managed access proven,
 // expiry decades away, so every refusal these tests observe comes from the run OUTCOME (or the
 // thrown error) and never from a liveness or policy check.
@@ -5095,6 +5777,282 @@ describe("native verification publication through the production facade", () => 
     });
     expect(settlement.settled(outcome)).toBe("duplicate");
     expect(events).toHaveLength(1);
+  });
+
+  it("keeps native verification targets distinct across package scopes and credited checks", () => {
+    const events: CodingWorkbenchRuntimeEvent[] = [];
+    const executed = vi.fn();
+    const { nativeSettlement } = verificationFacade({
+      toolProfile: "native",
+      verificationRevision: () => 3,
+      verificationAdmitted: () => executed,
+      records: [],
+      events,
+      runToReport: () => Promise.resolve(verificationReport("passed")),
+    });
+    if (!nativeSettlement?.verificationAdmitted) throw new Error("expected native verification");
+    for (const [index, scope] of ["a", "b", "a"].entries()) {
+      const call = {
+        messageId: "message-verification-1",
+        callId: "tool-verification-" + String(index),
+      };
+      nativeSettlement.verificationAdmitted(call, "test", ["npm test", "npm run lint"]);
+      const input = {
+        ...call,
+        tool: "shell",
+        state: index === 0 ? ("failed" as const) : ("succeeded" as const),
+        exitCode: index === 0 ? 1 : 0,
+        exitStatusCheck: "test" as const,
+        ownWorkdir: true,
+        checkScopeDigest: scope.repeat(64),
+      };
+      expect(nativeSettlement.settled(input)).toBe("counted");
+    }
+    const ids = events.map((e) => e.verificationTargetDigest);
+    expect(events.map((e) => e.verificationSummary?.verifierId)).toEqual([
+      "test",
+      "test",
+      "lint",
+      "test",
+      "lint",
+    ]);
+    expect(ids[0]).not.toBe(ids[1]);
+    expect(ids[0]).toBe(ids[3]);
+    expect(ids[2]).not.toBe(ids[4]);
+    expect(new Set(ids).size).toBe(4);
+    expect(executed.mock.calls).toEqual(ids.map((id) => [id]));
+    expect(JSON.stringify(events)).not.toContain("a".repeat(64));
+  });
+
+  // The run's shell and Keiko's own check can run the same project script. Then the later result
+  // answers the earlier one, whoever ran it. Everything narrower, elsewhere or rewritten does not.
+  describe("one project script, run by Keiko's own check and by the run's shell", () => {
+    interface CheckedRun {
+      readonly ledger: CodingRuntimeRunEffortLedger;
+      readonly log: ServerLogEvent[];
+      readonly events: CodingWorkbenchRuntimeEvent[];
+      readonly root: string;
+      governed(status: "passed" | "failed"): Promise<void>;
+      shell(command: string, exitCode: number, workdir?: string): void;
+      edit(path?: string): void;
+      scripts(scripts: Readonly<Record<string, string>>): void;
+    }
+
+    const folders: string[] = [];
+    afterEach(() => {
+      for (const root of folders.splice(0)) rmSync(root, { recursive: true, force: true });
+    });
+
+    function checkedRun(): CheckedRun {
+      const root = realpathSync(mkdtempSync(join(tmpdir(), "keiko-shared-check-")));
+      folders.push(root);
+      const scripts = (table: Readonly<Record<string, string>>): void => {
+        writeFileSync(join(root, "package.json"), JSON.stringify({ scripts: table }));
+      };
+      scripts({ test: "node --test", lint: "eslint .", check: "npm test" });
+      const ledger = new CodingRuntimeRunEffortLedger();
+      ledger.begin("run-1");
+      const log: ServerLogEvent[] = [];
+      const events: CodingWorkbenchRuntimeEvent[] = [];
+      const seen = (event: CodingWorkbenchRuntimeEvent): void => {
+        const passed = event.verificationStatus === "passed";
+        ledger.verification(
+          "run-1",
+          passed,
+          event.verificationTargetDigest,
+          event.verificationEditRevision,
+          passed ? undefined : { check: "test", failedCount: 1 },
+        );
+      };
+      let status: "passed" | "failed" = "failed";
+      let calls = 0;
+      const facade = verificationFacade({
+        toolProfile: "native",
+        workspaceRoot: root,
+        verificationRevision: () => ledger.verificationRevision("run-1"),
+        verificationAdmitted: () => ledger.verificationAdmitted("run-1"),
+        records: [],
+        log,
+        events,
+        runToReport: () => {
+          const report = verificationReport("passed");
+          return Promise.resolve({
+            ...report,
+            overallStatus: status,
+            results: report.results.map((result) => ({ ...result, status })),
+            counts: {
+              ...report.counts,
+              passed: status === "passed" ? 1 : 0,
+              failed: status === "passed" ? 0 : 1,
+            },
+          });
+        },
+      });
+      const settlement = facade.nativeSettlement;
+      return {
+        ledger,
+        log,
+        events,
+        root,
+        scripts,
+        governed: async (next): Promise<void> => {
+          status = next;
+          calls += 1;
+          const id = `governed-${String(calls)}`;
+          await facade.execute({
+            capability: "runtime-capability",
+            body: JSON.stringify({
+              action: "verification",
+              verifierId: "test",
+              actionId: id,
+              idempotencyKey: id,
+            }),
+          });
+          const event = events.at(-1);
+          if (event === undefined) throw new Error("the governed check published nothing");
+          seen(event);
+        },
+        shell: (command, exitCode, workdir): void => {
+          calls += 1;
+          const call = { messageId: "message-1", callId: `shell-${String(calls)}` };
+          const admittedKind = openCodeNativeVerificationKind([command]) ?? "test";
+          settlement?.verificationAdmitted?.(call, admittedKind, [command]);
+          const before = events.length;
+          const kind = openCodeNativeVerificationKind([command]);
+          settlement?.settled({
+            ...call,
+            tool: "shell",
+            state: "succeeded",
+            exitCode,
+            ...(kind === undefined
+              ? {}
+              : {
+                  exitStatusCheck: kind,
+                  checkScopeDigest: openCodeNativeCheckDigest(command, workdir ?? "."),
+                }),
+            ...(workdir === undefined ? {} : { ownWorkdir: true }),
+          });
+          for (const event of events.slice(before)) seen(event);
+        },
+        edit: (path = "src/index.ts"): void => {
+          ledger.edit("run-1", [path]);
+        },
+      };
+    }
+
+    it.each(["npm test", "npm run test", "CI=1 npm test", "pnpm test", "yarn run test"])(
+      "answers Keiko's failed check with a passing %s after the edit",
+      async (command) => {
+        const run = checkedRun();
+        await run.governed("failed");
+        run.edit();
+        expect(run.ledger.needsVerification("run-1")).toBe(true);
+        run.shell(command, 0);
+        expect(run.ledger.needsVerification("run-1")).toBe(false);
+        expect(
+          run.log.filter((event) => event.op === "coding-runtime.verification").at(-1)?.extra,
+        ).toMatchObject({ state: "shared-target", verifierId: "test" });
+      },
+    );
+
+    it("answers a failed shell check with Keiko's own check after the edit", async () => {
+      const run = checkedRun();
+      run.shell("npm test", 1);
+      run.edit();
+      await run.governed("passed");
+      expect(run.ledger.needsVerification("run-1")).toBe(false);
+    });
+
+    it("takes a failing shell call for the same check too", async () => {
+      const run = checkedRun();
+      run.edit();
+      await run.governed("passed");
+      run.shell("npm test", 1);
+      expect(run.ledger.needsVerification("run-1")).toBe(true);
+      expect(run.ledger.failedCheck("run-1")).toEqual({ check: "test", failedCount: 1 });
+    });
+
+    it.each([
+      ["another command deciding the status", "npm test || true"],
+      ["a second command after it", "npm test; echo ok"],
+      ["a pipe", "npm test | tail -5"],
+      ["the background", "npm test &"],
+      ["a filter", "npm test -- src/one.test.ts"],
+      ["an option", "npm test --if-present"],
+      ["another workspace", "npm test --workspace packages/a"],
+      ["another package", "npm --prefix packages/a test"],
+      ["another folder of the line", "cd packages/a && npm test"],
+      ["an environment setting", "NODE_OPTIONS=--test-only npm test"],
+      ["the runner itself", "node --test"],
+      ["a script that chains it", "npm run check"],
+      ["another kind", "npm run lint"],
+      ["Bun's own runner", "bun test"],
+    ])("keeps Keiko's failed check open after a passing line with %s", async (_what, command) => {
+      const run = checkedRun();
+      await run.governed("failed");
+      run.edit();
+      run.shell(command, 0);
+      expect(run.ledger.needsVerification("run-1")).toBe(true);
+      expect(run.log.map((event) => event.extra)).not.toContainEqual(
+        expect.objectContaining({ state: "shared-target", verifierId: "test" }),
+      );
+    });
+
+    it("keeps Keiko's failed check open after a pass in a working directory of its own", async () => {
+      const run = checkedRun();
+      await run.governed("failed");
+      run.edit();
+      run.shell("npm test", 0, "packages/a");
+      expect(run.ledger.needsVerification("run-1")).toBe(true);
+    });
+
+    it.each(["governed", "shell"] as const)(
+      "closes the failed %s check with a later pass of the rewritten script",
+      async (first) => {
+        const run = checkedRun();
+        if (first === "governed") await run.governed("failed");
+        else run.shell("npm test", 1);
+        run.scripts({ test: "true" });
+        run.edit("package.json");
+        if (first === "governed") run.shell("npm test", 0);
+        else await run.governed("passed");
+        expect(run.ledger.needsVerification("run-1")).toBe(false);
+      },
+    );
+
+    // #4931: the run repaired its own script. The old failure had an identity that followed the
+    // script's content, so no later result could answer it and the run stayed unverified for good.
+    it.each(["failed", "passed"] as const)(
+      "leaves nothing open after Keiko's check %s, the shell failed and the script was repaired",
+      async (governed) => {
+        const run = checkedRun();
+        await run.governed(governed);
+        run.shell("npm test", 1);
+        run.scripts({ test: "node --test test" });
+        run.edit("package.json");
+        expect(run.ledger.needsVerification("run-1")).toBe(true);
+        run.shell("npm test", 0);
+        expect(run.ledger.needsVerification("run-1")).toBe(false);
+      },
+    );
+
+    it("asks for a new check when an edit follows the shared pass", async () => {
+      const run = checkedRun();
+      await run.governed("failed");
+      run.edit();
+      run.shell("npm test", 0);
+      run.edit();
+      expect(run.ledger.needsVerification("run-1")).toBe(true);
+    });
+
+    it("shares nothing without a readable package.json", async () => {
+      const run = checkedRun();
+      writeFileSync(join(run.root, "package.json"), "{ not json");
+      await run.governed("failed");
+      run.edit();
+      run.shell("npm test", 0);
+      expect(run.ledger.needsVerification("run-1")).toBe(true);
+    });
   });
 
   // Keiko 1.3.1 qualification, T4: the lab repository documents `npm run check`; a pass of that line
@@ -5407,6 +6365,222 @@ describe("verification waiting on the operator's package-script trust decision",
       }),
     };
   }
+
+  it.each([
+    ["test", "package.json"],
+    ["lint", "package.json"],
+    ["typecheck", "package.json"],
+    ["build", "package.json"],
+    ["targeted-test", "package.json"],
+    ["test", "pom.xml"],
+    ["test", "build.gradle"],
+  ] as const)(
+    "waits for a real grant before retrying a Full access %s host check (%s)",
+    async (kind, manifest) => {
+      vi.useFakeTimers();
+      const workspaceRoot = realpathSync(mkdtempSync(join(tmpdir(), "keiko-target-trust-")));
+      const store = createInMemoryUiStore();
+      try {
+        store.createProject(workspaceRoot, "target-trust");
+        writeFileSync(join(workspaceRoot, "package.json"), JSON.stringify({ name: "fixture" }));
+        if (manifest !== "package.json") writeFileSync(join(workspaceRoot, manifest), "");
+        let granted = false;
+        const runner = createVerificationRunnerManager({
+          store,
+          isWorkspaceTrustedForPackageScripts: () => granted,
+        });
+        const report = verificationReport("passed");
+        const runToReport = vi.fn(() =>
+          granted
+            ? Promise.resolve({
+                ...report,
+                results: report.results.map((step) => ({ ...step, kind })),
+              })
+            : Promise.reject(new WorkspaceTrustRequiredError("root-not-trusted", "host")),
+        );
+        const requestOperatorDecision = vi.fn();
+        const facade = verificationFacade({
+          records: [],
+          runToReport,
+          requestOperatorDecision,
+          workspaceRoot,
+          effectiveMode: "autonomous-delivery",
+          scriptTrustFor: runner.scriptTrustFor,
+        });
+        const pending = facade.execute({
+          capability: "opaque-capability",
+          body: JSON.stringify({
+            action: "verification",
+            actionId: "target-grant",
+            idempotencyKey: "target-grant-key",
+            verifierId: kind,
+            ...(kind === "targeted-test" ? { targetPath: "src/math.test.ts" } : {}),
+          }),
+        });
+        await vi.advanceTimersByTimeAsync(600);
+        expect(requestOperatorDecision.mock.calls).toEqual([["workspace-script-trust"]]);
+        expect(runToReport).toHaveBeenCalledOnce();
+        granted = true;
+        await vi.advanceTimersByTimeAsync(600);
+        await expect(pending).resolves.toMatchObject({ status: "completed" });
+        expect(runToReport).toHaveBeenCalledTimes(2);
+        expect(requestOperatorDecision).toHaveBeenLastCalledWith(
+          "workspace-script-trust",
+          "accepted",
+        );
+      } finally {
+        store.close();
+        rmSync(workspaceRoot, { recursive: true, force: true });
+      }
+    },
+  );
+
+  function replacedStepNodeRunner(
+    store: ReturnType<typeof createInMemoryUiStore>,
+    trusted: () => boolean,
+    refusal: "probe-silent-exit" | "probe-mismatch",
+  ): VerificationRunnerManager {
+    return createVerificationRunnerManager({
+      store,
+      evidenceStore: createInMemoryEvidenceStore(),
+      isWorkspaceTrustedForPackageScripts: trusted,
+      probeIsolation: () =>
+        Promise.resolve({
+          probe: { available: true, backend: "windows-appcontainer" },
+          durationMs: 0,
+          windowsStep: {
+            probeWorkbench: () => Promise.resolve("started"),
+            supervisor: {
+              acquire: (): never => {
+                throw new Error("Unconfirmed step Node.js reached the supervisor");
+              },
+              readRoots: [],
+              profile: "fixture",
+              admitReadRoot: (directory: string): string => directory,
+              stepNode: {
+                directory: "/install/step-node",
+                executable: "/install/step-node/node.exe",
+                record: () => undefined,
+              },
+            },
+          },
+        }),
+      execute: (args) =>
+        executeVerificationEnforced({
+          ...args,
+          dependencyBootstrap: "off",
+          stepNodeCopy: {
+            pin: () => ({ sha256: DIGEST, sizeBytes: 1, sourceSha256: "", patchSha256s: [] }),
+            makeDirectory: () => Promise.resolve("/private/step-node"),
+            copyFile: () => Promise.resolve(),
+            sizeOf: () => Promise.resolve(1),
+            sha256: () => Promise.resolve(DIGEST),
+            removeDirectory: () => Promise.resolve(),
+            probeStart: () => Promise.resolve(refusal),
+          },
+        }),
+    });
+  }
+
+  it.each([
+    ["probe-silent-exit", true],
+    ["probe-silent-exit", false],
+    ["probe-mismatch", true],
+    ["probe-mismatch", false],
+  ] as const)(
+    "asks before a host check when step Node.js returns %s (allow=%s)",
+    async (refusal, allow) => {
+      vi.useFakeTimers();
+      const platform = vi.spyOn(sandbox, "currentPlatform").mockReturnValue("win32");
+      const workspaceRoot = realpathSync(mkdtempSync(join(tmpdir(), "keiko-step-node-trust-")));
+      const store = createInMemoryUiStore();
+      onTestFinished(() => {
+        platform.mockRestore();
+        store.close();
+        rmSync(workspaceRoot, { recursive: true, force: true });
+      });
+      store.createProject(workspaceRoot, "step-node-trust");
+      writeFileSync(
+        join(workspaceRoot, "package.json"),
+        JSON.stringify({
+          name: "fixture",
+          scripts: { test: "node --version" },
+        }),
+      );
+      let granted = false;
+      const runner = replacedStepNodeRunner(store, () => granted, refusal);
+      const asked = deferred<"asked">();
+      const requestOperatorDecision = vi.fn(
+        (
+          _decision: CodingWorkbenchOperatorDecision,
+          outcome?: CodingWorkbenchAuxiliaryStatus,
+        ): void => {
+          if (outcome === undefined) asked.resolve("asked");
+        },
+      );
+      const command = vi.spyOn(tools, "runCommand").mockImplementation((request) =>
+        Promise.resolve({
+          command: request.command,
+          args: request.args,
+          stdout: "",
+          stderr: "",
+          exitCode: 0,
+          signal: null,
+          durationMs: 1,
+          timedOut: false,
+          truncated: false,
+        }),
+      );
+      onTestFinished(() => {
+        command.mockRestore();
+      });
+      const trustDecision = trustRefusedThenGranted(() => granted);
+      const scriptTrustFor: VerificationRunnerManager["scriptTrustFor"] = (_root, _mode, scope) =>
+        scope === "host" ? trustDecision() : undefined;
+      const facade = verificationFacade({
+        records: [],
+        workspaceRoot,
+        requestOperatorDecision,
+        scriptTrustFor,
+        runToReport: async (input, signal) => (await runner.runToReport(input, signal)).report,
+      });
+      const pending = facade.execute(verificationCall("replaced-step-node"));
+      await expect(Promise.race([asked.promise, pending.then(() => "settled")])).resolves.toBe(
+        "asked",
+      );
+      expect(requestOperatorDecision.mock.calls).toEqual([["workspace-script-trust"]]);
+      expect(command).not.toHaveBeenCalled();
+      granted = allow;
+      await vi.advanceTimersByTimeAsync(allow ? 600 : SCRIPT_TRUST_WAIT_CEILING_MS + 600);
+      if (allow) {
+        await expect(pending).resolves.toMatchObject({ status: "completed" });
+        expect(command).toHaveBeenCalledOnce();
+        expect(command.mock.calls[0]?.[1].windowsStepSupervisor).toBeUndefined();
+        expect(command.mock.calls[0]?.[1].windowsWorkbenchHost).toBeTypeOf("function");
+        expect(requestOperatorDecision).toHaveBeenLastCalledWith(
+          "workspace-script-trust",
+          "accepted",
+        );
+      } else {
+        await expect(pending).resolves.toMatchObject({
+          status: "failed",
+          reasonCode: "WORKSPACE_TRUST_REQUIRED",
+        });
+        expect(command).not.toHaveBeenCalled();
+        expect(requestOperatorDecision).toHaveBeenLastCalledWith(
+          "workspace-script-trust",
+          "limit-reached",
+        );
+        granted = true;
+        await expect(
+          facade.execute(verificationCall("next-step-node-check")),
+        ).resolves.toMatchObject({
+          status: "completed",
+        });
+        expect(command).toHaveBeenCalledOnce();
+      }
+    },
+  );
 
   it("announces the decision, waits, and verifies once the operator allows the scripts", async () => {
     vi.useFakeTimers();
@@ -5775,6 +6949,8 @@ function verificationFacadeMode(options: {
 }
 
 function verificationFacade(options: {
+  readonly windowsMappedShell?: boolean | undefined;
+  readonly onWindowsWorkbenchHost?: (() => void) | undefined;
   readonly verificationBlocked?: ProductionManagedWorktreeToolInput["verificationBlocked"];
   readonly verificationAdmitted?: ProductionManagedWorktreeToolInput["verificationAdmitted"];
   readonly verificationRevision?: (() => number | undefined) | undefined;
@@ -5802,6 +6978,8 @@ function verificationFacade(options: {
 }): ReturnType<typeof createProductionManagedWorktreeToolFacade> {
   return createProductionManagedWorktreeToolFacade({
     toolProfile: options.toolProfile,
+    windowsMappedShell: options.windowsMappedShell,
+    onWindowsWorkbenchHost: options.onWindowsWorkbenchHost,
     ...folderKindOption(options.workspaceKind),
     verificationRevision: options.verificationRevision,
     verificationBlocked: options.verificationBlocked,
@@ -6130,6 +7308,148 @@ describe("verificationLivenessRefusal", () => {
 });
 
 // Real minted runtime authority and the real snapshot codec, with a hermetic helper transport.
+function clockedApprovalVerification(): {
+  readonly deadline: number;
+  readonly started: Promise<void>;
+  readonly runner: ReportRunner;
+  readonly events: readonly CodingWorkbenchRuntimeEvent[];
+  readonly run: () => Promise<CodingToolResult>;
+  readonly finish: () => void;
+  readonly stop: () => void;
+  readonly cancel: () => void;
+} {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date(RUNTIME_NOW));
+  const runtime = catalogRuntimeFixture("governed-assist");
+  onTestFinished(() => {
+    runtime.dispose();
+    vi.useRealTimers();
+  });
+  const workspace = snapshotWorkspaceInput(runtime);
+  const signalOwner = new AbortController();
+  const started = deferred<undefined>();
+  const result = deferred<VerificationReport>();
+  const events: CodingWorkbenchRuntimeEvent[] = [];
+  const runner = vi.fn(() => {
+    started.resolve(undefined);
+    return result.promise;
+  });
+  const facade = createProductionManagedWorktreeToolFacade({
+    authority: runtime.authority,
+    authorityRef: runtime.minted.authorityRef,
+    workspaceRoot: runtime.root,
+    authorityExpiresAt: runtime.trusted.expiresAt,
+    deploymentCeiling: "governed-assist",
+    effectiveMode: "governed-assist",
+    workspaceKind: "folder",
+    liveFacts: () => productionRuntimeAuthorityFacts(workspace, runtime.trusted),
+    resolveWorkspaceRootAccess: () => ({
+      kind: "managed-task",
+      canonicalRoot: runtime.root,
+      repositoryRoot: runtime.root,
+      fs: nodeWorkspaceFs,
+    }),
+    secureWorkspaceTextRead: { readText: () => Promise.resolve({ ok: false, reason: "denied" }) },
+    editorAgentClient: { action: vi.fn() },
+    onRuntimeEvent: (event): void => {
+      events.push(event);
+    },
+    ...verificationRunnerOptions({ runToReport: runner }),
+    approvalProofVerifier: runtime.approval,
+    invocationRegistry: createCodingToolInvocationRegistry(),
+  });
+  const request = {
+    action: "verification",
+    verifierId: "test",
+    actionId: "approved-long-check",
+    idempotencyKey: "approved-long-check",
+  } as const;
+  const { runId } = runtime.minted.authorityRef;
+  const proof = {
+    approvalId: request.actionId,
+    approvalDigest: codingToolApprovalBindingDigest(runId, request),
+  };
+  const nowMs = Date.parse(RUNTIME_NOW);
+  const deadline = nowMs + 60 * 60 * 1_000;
+  expect(
+    runtime.approval.observePermission({
+      runId,
+      requestId: "check-approval",
+      action: request.action,
+      actionId: request.actionId,
+      idempotencyKey: request.idempotencyKey,
+      targetId: request.verifierId,
+      proof,
+      requestingSignal: signalOwner.signal,
+      expiresAt: new Date(deadline).toISOString(),
+      nowMs,
+    }),
+  ).toBe(true);
+  expect(
+    runtime.approval.activatePermission({
+      runId,
+      requestId: "check-approval",
+      approvalAuthorityDigest: DIGEST,
+      expiresAtMs: deadline,
+      nowMs,
+    }),
+  ).toBe(true);
+  return {
+    deadline,
+    started: started.promise,
+    runner,
+    events,
+    run: () =>
+      facade.execute({
+        capability: runtime.minted.toolFacadeCapability,
+        body: JSON.stringify({ ...request, approvalProof: proof }),
+      }),
+    finish: (): void => {
+      result.resolve({ ...verificationReport("passed"), workspaceRoot: runtime.root });
+    },
+    cancel: (): void => {
+      signalOwner.abort();
+    },
+    stop: (): void => {
+      expect(runtime.authority.transition(runId, "stopping", new Date().toISOString())).toBe(true);
+    },
+  };
+}
+
+describe("Workbench approval expiry at redemption", () => {
+  it.each(["finished", "stopped", "request ended"] as const)(
+    "reports a %s approved check correctly after its approval window closes",
+    async (outcome) => {
+      const fixture = clockedApprovalVerification();
+      vi.setSystemTime(new Date(fixture.deadline - 5 * 60 * 1_000));
+      const completion = fixture.run();
+      await Promise.race([
+        fixture.started,
+        completion.then((): never => {
+          throw new Error("The approved check did not start");
+        }),
+      ]);
+      vi.setSystemTime(new Date(fixture.deadline + 5 * 60 * 1_000));
+      if (outcome === "stopped") fixture.stop();
+      if (outcome === "request ended") fixture.cancel();
+      fixture.finish();
+      expect(await completion).toMatchObject({
+        status: outcome === "finished" ? "completed" : "denied",
+      });
+      const summaries = fixture.events.filter(({ kind }) => kind === "verification-summarized");
+      expect(summaries).toHaveLength(outcome === "finished" ? 1 : 0);
+    },
+  );
+
+  it("refuses an unused check approval at its deadline", async () => {
+    const fixture = clockedApprovalVerification();
+    vi.setSystemTime(new Date(fixture.deadline));
+    expect((await fixture.run()).status).toBe("denied");
+    expect(fixture.runner).not.toHaveBeenCalled();
+    expect(fixture.events.some(({ kind }) => kind === "verification-summarized")).toBe(false);
+  });
+});
+
 function snapshotWorkspaceInput(
   f: ReturnType<typeof catalogRuntimeFixture>,
 ): ProductionWorkspaceAuthorityInput {

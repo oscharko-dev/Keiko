@@ -45,7 +45,7 @@
     },
     {
       "path": "docs/design-system/evidence/1300/browser/capture.mjs",
-      "sha256": "bdd1d8bfe8c3e65b2f0707b6ffbd2e9a5d2605d43a14d24b4916292d2ac7f564"
+      "sha256": "5412a91556c28d394f5cb30a7ca2ea481784b25998a0e434261a53f67e9bf242"
     },
     {
       "path": "docs/design-system/evidence/1300/component-fixture-data.json",
@@ -65,7 +65,7 @@
     },
     {
       "path": "package-lock.json",
-      "sha256": "97576ba94fbfa15b0cf2f9e7ee1bc602b3cb49164a6daf355bc327ccd780b4b3"
+      "sha256": "14e2927a5c55aa1f06f5e0a75b2a96e978fd294dbb50723836dc8125579cef01"
     },
     {
       "path": "packages/keiko-ui/design-tokens.mjs",
@@ -134,8 +134,8 @@
   ],
   "postCssSha256": "d52ececafab284bdd30038631838e2bcfa3351006cd85ceb307424ea711393fe",
   "run": {
-    "generatedAt": "2026-12-18T18:17:52.948Z",
-    "repoHeadSha": "87173312e8f86477d253f0b375c2f7b9306210ac"
+    "generatedAt": "2026-12-22T21:30:23.188Z",
+    "repoHeadSha": "a863e36103e974043c3db2970c5222c94296afb8"
   },
   "gate": "zero serious/critical violations, zero undispositioned axe incomplete rules, and deterministic focus/name/keyboard/motion/forced-colors checks passing in every theme/contrast/motion mode",
   "coverage": "contrast (color-contrast), name/role/value (aria-*, label, button-name, link-name), keyboard semantics (tablist/grid/listbox roles), reduced-motion, forced-colors, prefers-contrast",

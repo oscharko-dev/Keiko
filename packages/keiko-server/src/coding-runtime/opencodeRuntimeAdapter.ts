@@ -9,11 +9,7 @@ import {
 import { isAbsolute } from "node:path";
 import { correlationIdOrUnknown } from "../correlation.js";
 import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
-import {
-  causeChain,
-  contentFreeErrorClass,
-  keikoStackFrames,
-} from "@oscharko-dev/keiko-activity-log";
+import { causeChain, keikoStackFrames } from "@oscharko-dev/keiko-activity-log";
 import {
   describeError,
   emitServerDiagnostic,
@@ -44,7 +40,10 @@ import {
   openCodeRuntimeVersionPin,
 } from "./opencodeRuntimeVersions.js";
 import { OpenCodeV2HistoryError } from "./opencodeV2History.js";
-import { OpenCodeV2HttpStatusError } from "./opencodeV2HttpClient.js";
+import {
+  OPEN_CODE_READINESS_TRANSPORT_CODES,
+  readinessFailureFacts,
+} from "./opencodeReadinessFailure.js";
 import {
   DEFAULT_RUNTIME_MAX_DURATION_MINUTES,
   runtimeMaxDurationMs,
@@ -168,27 +167,6 @@ const OPEN_CODE_READINESS_CAUSE_CHAIN_FIELD = {
   maxLength: 128,
   maxItems: 5,
 } as const;
-
-// The socket condition under a failed readiness request, as Node and undici name it (#4068). A
-// confined runtime that announced its server but cannot be reached leaves no Keiko-code frame,
-// so this code is what tells a refused connection from a reset, a timeout or a denied socket.
-const OPEN_CODE_READINESS_TRANSPORT_CODES = [
-  "ECONNREFUSED",
-  "ECONNRESET",
-  "ECONNABORTED",
-  "ETIMEDOUT",
-  "EACCES",
-  "EPERM",
-  "EADDRNOTAVAIL",
-  "ENETUNREACH",
-  "EHOSTUNREACH",
-  "EPIPE",
-  "UND_ERR_SOCKET",
-  "UND_ERR_CONNECT_TIMEOUT",
-  "UND_ERR_HEADERS_TIMEOUT",
-  "UND_ERR_BODY_TIMEOUT",
-  "other",
-] as const;
 
 const CODING_RUNTIME_READINESS_FAILED_OPERATION = defineActivityLogOperation({
   ...CODING_RUNTIME_OPERATION_BASE,
@@ -1035,39 +1013,6 @@ async function startAdapter(
   }
 }
 
-/** What a thrown readiness failure was, in closed words: its class, socket code and HTTP status. */
-export function readinessFailureFacts(error: unknown): {
-  readonly errorClass: string;
-  readonly transportCode?: (typeof OPEN_CODE_READINESS_TRANSPORT_CODES)[number];
-  readonly httpStatus?: number;
-} {
-  const transportCode = readinessTransportCode(error);
-  const httpStatus = error instanceof OpenCodeV2HttpStatusError ? error.status : undefined;
-  return {
-    errorClass: contentFreeErrorClass(error),
-    ...(transportCode === undefined ? {} : { transportCode }),
-    ...(httpStatus === undefined ? {} : { httpStatus }),
-  };
-}
-
-const TRANSPORT_CODES: ReadonlySet<string> = new Set(OPEN_CODE_READINESS_TRANSPORT_CODES);
-
-// The first `code` on the error or its causes; undici puts the socket's code on `cause`.
-function readinessTransportCode(
-  error: unknown,
-): (typeof OPEN_CODE_READINESS_TRANSPORT_CODES)[number] | undefined {
-  let current: unknown = error;
-  for (let depth = 0; depth < 5 && typeof current === "object" && current !== null; depth += 1) {
-    const code: unknown = Reflect.get(current, "code");
-    if (typeof code === "string")
-      return TRANSPORT_CODES.has(code)
-        ? (code as (typeof OPEN_CODE_READINESS_TRANSPORT_CODES)[number])
-        : "other";
-    current = Reflect.get(current, "cause");
-  }
-  return undefined;
-}
-
 /**
  * The attested service's protocol identity, in order: authenticated health at the verified
  * version, the unauthenticated refusal, the projected protocol digest and, where the profile depends
@@ -1715,9 +1660,11 @@ const cachedV2PluginSources = new Map<OpenCodeToolProfile, Readonly<Record<strin
 export function createGeneratedOpenCodeV2Plugins(
   profile: OpenCodeToolProfile = "direct",
   mappedMcp = false,
+  windowsShell = false,
 ): Readonly<Record<string, string>> {
   openCodeVisibleToolNames(profile);
-  if (mappedMcp && profile === "direct") return mappedMcpV2PluginSources();
+  if (profile === "direct" && (mappedMcp || windowsShell))
+    return mappedV2PluginSources(mappedMcp, windowsShell);
   const cached = cachedV2PluginSources.get(profile);
   if (cached !== undefined) return cached;
   const plugins: Record<string, string> =
@@ -1742,15 +1689,26 @@ export function createGeneratedOpenCodeV2Plugins(
   return sources;
 }
 
-let mappedMcpV2Plugins: Readonly<Record<string, string>> | undefined;
+const mappedPlugins = new Map<string, Readonly<Record<string, string>>>();
 
-function mappedMcpV2PluginSources(): Readonly<Record<string, string>> {
-  mappedMcpV2Plugins ??= Object.freeze({
+function mappedV2PluginSources(
+  mappedMcp: boolean,
+  windowsShell: boolean,
+): Readonly<Record<string, string>> {
+  const shellKey = mappedMcp ? "both" : "shell";
+  const key = windowsShell ? shellKey : "mcp";
+  const cached = mappedPlugins.get(key);
+  if (cached) return cached;
+  const plugins = Object.freeze({
     ...createGeneratedOpenCodeV2Plugins("direct"),
-    keiko_native_policy: createGeneratedOpenCodeNativePolicyPlugin({ mcpOnly: true }),
+    keiko_native_policy: createGeneratedOpenCodeNativePolicyPlugin({
+      mcpOnly: mappedMcp,
+      windowsShell,
+    }),
     [OPENCODE_NATIVE_LAUNCH_SECRETS_PLUGIN_FILE]: createGeneratedOpenCodeLaunchSecretsPlugin(),
   });
-  return mappedMcpV2Plugins;
+  mappedPlugins.set(key, plugins);
+  return plugins;
 }
 
 type OpenCodeToolSourceDefinition = (typeof OPENCODE_TOOL_SOURCE_DEFINITIONS)[number];

@@ -5,7 +5,7 @@ import {
   formatActivityLogProofLine,
 } from "../../../tests/support/activity-log-proof.js";
 import { Buffer } from "node:buffer";
-import { mkdir, mkdtemp, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -49,6 +49,7 @@ import {
   selectedRootPathspecArgs,
   type GitProcessRunner,
 } from "./gitRoutes.js";
+import { parsePorcelainV2Branch } from "./gitPorcelainStatus.js";
 import { handleGitHistory, handleGitRemotes, handleGitSummary } from "./gitRepositoryReads.js";
 
 let root: string;
@@ -473,6 +474,7 @@ describe("GET /api/git/status", () => {
             "R  workspace/src/new-name.ts",
             "workspace/src/old-name.ts",
             "AA workspace/src/conflict.ts",
+            "M  workspace/src/visible.ts",
             "M  other-package/hidden.ts",
           ].join("\0") + "\0",
         ),
@@ -1776,6 +1778,121 @@ describe("GET /api/git/diff", () => {
 });
 
 describe("GET /api/git/diff/structured", () => {
+  it.each(["raw", "structured"])(
+    "renders an untracked LF file with the Windows Git conversion warning (%s)",
+    async (view) => {
+      await runRealGit(["init", "--quiet"]);
+      await writeFile(join(root, "notes.txt"), "added\n", "utf8");
+      const runner: GitProcessRunner = async (args, options) => {
+        if (!args.includes("--no-index")) return defaultGitProcessRunner(args, options);
+        const result = await defaultGitProcessRunner(
+          ["-c", "core.autocrlf=true", ...args],
+          options,
+        );
+        expect(result.exitCode).toBe(1);
+        expect(result.stderr).toMatch(/^warning: .*CRLF/mu);
+        return result;
+      };
+      const path = `root=${encodeURIComponent(root)}&path=notes.txt`;
+      if (view === "structured") {
+        const response = await handleGitStructuredDiff(
+          ctx(`/api/git/diff/structured?${path}&scope=unstaged`),
+          deps(runner),
+        );
+        expect(response.status).toBe(200);
+        expect(response.body).toMatchObject({ files: [{ status: "added", addedLines: 1 }] });
+      } else {
+        const response = await handleGitDiff(ctx(`/api/git/diff?${path}&scope=all`), deps(runner), {
+          runner,
+          maxDiffBytes: 4096,
+          maxStatusBytes: 4096,
+          maxChanges: 10,
+        });
+        expect(response.status).toBe(200);
+        expect(response.body).toHaveProperty("diff", expect.stringContaining("+added"));
+      }
+    },
+  );
+
+  it.each([
+    { stderr: "warning: conversion\nfatal: missing" },
+    { exitCode: 128, truncated: true },
+    { aborted: true },
+    { timedOut: true },
+    { stdout: "malformed" },
+  ])("rejects unsuccessful no-index output with %o", async (failure) => {
+    await writeFile(join(root, "notes.txt"), "added\n", "utf8");
+    const runner = vi
+      .fn<GitProcessRunner>()
+      .mockResolvedValueOnce(ok(`${root}\n`))
+      .mockResolvedValueOnce(ok(""))
+      .mockResolvedValueOnce(ok("notes.txt\0"))
+      .mockResolvedValueOnce({
+        ...ok("diff --git a/notes.txt b/notes.txt\n"),
+        exitCode: 1,
+        ...failure,
+      });
+    const result = await handleGitDiff(
+      ctx(`/api/git/diff?root=${encodeURIComponent(root)}&scope=worktree&path=notes.txt`),
+      deps(runner),
+    );
+    expect(runner.mock.calls.at(-1)?.[0]).toContain("--no-index");
+    expect(result.status).toBe("timedOut" in failure ? 504 : 500);
+  });
+
+  describe.each(["raw", "structured"])("the %s view after a failed diff", (view) => {
+    it.each([
+      { timedOut: true },
+      { aborted: true },
+      { stderr: "warning: conversion\nfatal: missing" },
+    ])("rejects unsuccessful untracked discovery with %o", async (failure) => {
+      for (const names of ["", "notes.txt\0"]) {
+        const runner = vi
+          .fn<GitProcessRunner>()
+          .mockResolvedValueOnce(ok(`${root}\n`))
+          .mockResolvedValueOnce(ok(""))
+          .mockResolvedValueOnce({ ...ok(names), ...failure });
+        const path = "root=" + encodeURIComponent(root) + "&path=notes.txt";
+        const result =
+          view === "raw"
+            ? await handleGitDiff(ctx("/api/git/diff?" + path + "&scope=worktree"), deps(runner))
+            : await handleGitStructuredDiff(
+                ctx("/api/git/diff/structured?" + path + "&scope=unstaged"),
+                deps(runner),
+              );
+        expect(runner.mock.calls.at(-1)?.[0]).toContain("ls-files");
+        expect(result.status).toBe("timedOut" in failure ? 504 : 500);
+      }
+    });
+
+    it.each([
+      { timedOut: true },
+      { aborted: true },
+      { stderr: "warning: conversion\nfatal: missing" },
+    ])("rejects a zero-exit partial answer with %o", async (failure) => {
+      await writeFile(join(root, "notes.txt"), "added\n", "utf8");
+      for (const tracked of [true, false]) {
+        const runner = vi.fn<GitProcessRunner>().mockResolvedValueOnce(ok(`${root}\n`));
+        if (!tracked) runner.mockResolvedValueOnce(ok("")).mockResolvedValueOnce(ok("notes.txt\0"));
+        runner.mockResolvedValueOnce({
+          ...ok("diff --git a/notes.txt b/notes.txt\n"),
+          truncated: true,
+          ...failure,
+        });
+        const path = `root=${encodeURIComponent(root)}&path=notes.txt`;
+        const result =
+          view === "structured"
+            ? await handleGitStructuredDiff(
+                ctx(`/api/git/diff/structured?${path}&scope=unstaged`),
+                deps(runner),
+              )
+            : await handleGitDiff(ctx(`/api/git/diff?${path}&scope=worktree`), deps(runner));
+        expect(runner.mock.calls.at(-1)?.[0].includes("--no-index")).toBe(!tracked);
+        expect.soft(result.status).toBe("timedOut" in failure ? 504 : 500);
+      }
+    });
+  });
+
   it("renders an untracked text file as a complete added-file diff", async (): Promise<void> => {
     await runRealGit(["init", "--quiet"]);
     await writeFile(join(root, "notes.txt"), "first line\nsecond line\n", "utf8");
@@ -2857,6 +2974,103 @@ describe("git route activity log (AGENTS.md §8 Rule 1)", () => {
 
     expect(normalized.runnerIdentity).toBe(raw);
     expect(normalized.runner).not.toBe(raw);
+  });
+});
+
+describe("workspace writer names in Git read views", () => {
+  const token = "e374b1f1-37fc-43bc-9eba-fb9dc33b7aea";
+  const removed = `.keiko-remove.${token}.tmp`;
+  const written = `.file name.md.keiko-write.132.${token}.tmp`;
+
+  it("omits aliases from Changes and summary while retaining raw sync readiness", async () => {
+    await runRealGit(["init", "--quiet"]);
+    await mkdir(join(root, "docs"));
+    await writeFile(join(root, removed), "held");
+    await writeFile(join(root, "docs", written), "pending");
+    const query = `root=${encodeURIComponent(root)}`;
+    const owner = deps(defaultGitProcessRunner);
+    const statusUrl = `/api/git/status?${query}&includeIgnored=true`;
+    const status = await handleGitStatus(ctx(statusUrl), owner);
+    const summary = await handleGitSummary(ctx(`/api/git/summary?${query}`), owner);
+    expect(status.body).toMatchObject({
+      clean: true,
+      changes: [],
+      totalChanges: 0,
+      untrackedCount: 0,
+      truncated: false,
+    });
+    expect(status.body).not.toHaveProperty("untrackedDirectories");
+    expect(summary.body).toMatchObject({ clean: true, untrackedCount: 0 });
+    const raw = await defaultGitProcessRunner(
+      ["status", "--porcelain=v2", "--branch", "-z", "--untracked-files=all"],
+      { cwd: root, maxBytes: 4096, timeoutMs: 60_000 },
+    );
+    expect(parsePorcelainV2Branch(raw.stdout)).toMatchObject({ dirty: true, untrackedCount: 2 });
+  });
+
+  it("skips only untracked previews and leaves the same file visible once tracked", async () => {
+    await runRealGit(["init", "--quiet"]);
+    await writeFile(join(root, removed), "held\n");
+    const query = `/api/git/diff?root=${encodeURIComponent(root)}&scope=worktree&path=${removed}`;
+    const diff = (): Promise<RouteResult> =>
+      handleGitDiff(ctx(query), deps(defaultGitProcessRunner), {
+        runner: defaultGitProcessRunner,
+        maxDiffBytes: 4096,
+      });
+    expect((await diff()).body).toMatchObject({ available: true, truncated: false, diff: "" });
+    expect(await readFile(join(root, removed), "utf8")).toBe("held\n");
+    await runRealGit(["add", "--force", "--", removed]);
+    await writeFile(join(root, removed), "tracked\n");
+    expect((await diff()).body).toHaveProperty("diff", expect.stringContaining("+tracked"));
+  });
+
+  it("filters before the list bound without hiding tracked paths, renames or near matches", () => {
+    const visible = [
+      ` M src/${removed}`,
+      `A  src/${written}`,
+      "?? src/.keiko-remove.notes.tmp",
+      `?? src/.keiko-remove.${token.replace("-43bc-", "-13bc-")}.tmp`,
+      `?? src/.file.keiko-write.0.${token}.tmp`,
+      `?? src/${written}/inside.txt`,
+    ];
+    const records = ["## main", `!! src/a/${written}`, `?? src/b/${removed}`, ...visible];
+    const raw = `${records.join("\0")}\0`;
+    const status = parseStatus(raw, "/repo/src", "/repo", "src", visible.length, false);
+    expect(status).toMatchObject({
+      totalChanges: visible.length,
+      untrackedCount: 4,
+      stagedCount: 1,
+      unstagedCount: 1,
+      truncated: false,
+    });
+    const paths = visible.map((row) => row.slice(7));
+    expect(status.changes.map((change) => change.path)).toEqual(paths);
+    const moved = `## main\0?? nested/${removed}\0R  ${written}\0${removed}\0`;
+    const exact = parseStatus(moved, "/repo", "/repo", "", 1, false);
+    expect(exact).toMatchObject({
+      truncated: false,
+      totalChanges: 1,
+      stagedCount: 1,
+      changes: [{ path: written, oldPath: removed }],
+    });
+    const extra = moved + " M other.ts\0";
+    expect(parseStatus(extra, "/repo", "/repo", "", 1, false)).toMatchObject({
+      truncated: true,
+      totalChanges: 2,
+      changes: [{ path: written, oldPath: removed }],
+    });
+    expect(parseStatus(extra, "/repo", "/repo", "", 1, false, "other.ts")).toMatchObject({
+      truncated: false,
+      totalChanges: 1,
+      changes: [{ path: "other.ts" }],
+    });
+  });
+
+  it("keeps a byte cut unknown even if the only complete record is a staging name", () => {
+    const raw = `## main\0?? ${removed}\0`;
+    const result = parseStatus(raw, "/repo", "/repo", "", 1, true, removed);
+    expect(result).toMatchObject({ clean: false, changes: [], truncated: true, untrackedCount: 0 });
+    expect(result).not.toHaveProperty("totalChanges");
   });
 });
 

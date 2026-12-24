@@ -43,6 +43,7 @@ import {
   CHAT_MINI_W,
   localizedWindowInstanceTitle,
   localizedWindowTitle,
+  WINDOW_FRAME_BORDER_PX,
   WIN_TYPES,
   type WindowCfgByType,
   type WindowRenderContext,
@@ -85,8 +86,6 @@ const HEADER_ZOOM_MIN_WIDTH_PX = 340;
 // 97 layout px.
 const HEADER_ZOOM_RESET_MIN_LAYOUT_PX = 100;
 const AUTO_GROW_EPSILON_PX = 8;
-// .window uses border-box geometry; content zoom must fit its bordered inner frame.
-const WINDOW_FRAME_BORDER_PX = 2;
 
 // The traffic-light cluster is a native <fieldset> (implicit role="group") rather than a div with
 // role="group" (S6819). `.win-traffic` already sets display/gap/padding, but not the UA fieldset
@@ -217,6 +216,7 @@ interface SelectBodyOptions {
   readonly currentWindowStack: (() => readonly string[]) | undefined;
   readonly restoreWindow: ((id: string) => void) | undefined;
   readonly updateWindow: (id: string, patch: Partial<AppWindow>) => void;
+  readonly updateWindowCfg: WindowRenderContext["updateWindowCfg"];
   readonly openEditorFile: WorkspaceApi["openEditorFile"];
   readonly t: I18nTranslate;
 }
@@ -240,6 +240,7 @@ function selectBody({
   currentWindowStack,
   restoreWindow,
   updateWindow,
+  updateWindowCfg,
   openEditorFile,
   t,
 }: SelectBodyOptions): BodySelection {
@@ -275,6 +276,7 @@ function selectBody({
         currentWindowStack,
         restoreWindow,
         updateWindow,
+        updateWindowCfg,
         openEditorFile,
       }),
     };
@@ -307,6 +309,7 @@ function selectBody({
       currentWindowStack,
       restoreWindow,
       updateWindow,
+      updateWindowCfg,
       openEditorFile,
     }),
   };
@@ -1071,6 +1074,10 @@ function WindowFrameImpl({
     (id: string, patch: Partial<AppWindow>): void => api.update(id, patch),
     [api],
   );
+  const updateWindowCfg = useCallback<WindowRenderContext["updateWindowCfg"]>(
+    (id, patch) => api.updateCfgIf?.(id, patch),
+    [api],
+  );
   // Build the body element tree only when an input that actually shapes it changes.
   // `linked` is now a stable object and win.cfg is the content source — so a drag
   // (x/y only) no longer rebuilds the chat/Monaco subtree (issue #1580). ew/eh drive
@@ -1100,6 +1107,7 @@ function WindowFrameImpl({
         currentWindowStack,
         restoreWindow,
         updateWindow,
+        updateWindowCfg,
         openEditorFile,
         t,
       }),
@@ -1122,6 +1130,7 @@ function WindowFrameImpl({
       currentWindowStack,
       restoreWindow,
       updateWindow,
+      updateWindowCfg,
       openEditorFile,
       t,
     ],

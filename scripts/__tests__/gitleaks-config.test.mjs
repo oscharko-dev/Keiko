@@ -290,6 +290,26 @@ describe(".gitleaks.toml allowlists", () => {
     expect(linePattern.test(`${line} // trailing`)).toBe(false);
   });
 
+  it("limits the PR #4970 GitLab look-alikes to their commit, files, rule and plain words", () => {
+    const table = pr4573Exception("counter-examples of the token-shape tests");
+    expect(table.get("condition")).toBe('"AND"');
+    expect(table.get("targetrules")).toBe('["gitlab-pat"]');
+    expect(table.get("regextarget")).toBe('"line"');
+    expect(table.get("commits")).toBe('["20d44c98398bae6c048073c29e0fad8627f60146"]');
+    const pathPattern = literalArrayPattern(table, "paths");
+    const path = "packages/keiko-contracts/src/issuer-token-shapes.ts";
+    expect(pathPattern.test(path)).toBe(true);
+    expect(pathPattern.test(`${path}.bak`)).toBe(false);
+    expect(pathPattern.test(`vendor/${path}`)).toBe(false);
+    const linePattern = literalArrayPattern(table, "regexes");
+    const words = ["glpat", "access-for-build-runners"].join("-");
+    expect(linePattern.test(`  "${words}",`)).toBe(true);
+    // One digit or capital is what a generated token shows; such a line stays a finding.
+    expect(linePattern.test(`  "${words}7",`)).toBe(false);
+    expect(linePattern.test(`  "${words.replace("access", "Access")}",`)).toBe(false);
+    expect(linePattern.test(`  "${["glpat", "a".repeat(20)].join("-")}",`)).toBe(false);
+  });
+
   it("limits the PR #4760 provider key to its commit, path, rule and line shape, no literal", () => {
     const table = pr4573Exception("synthetic provider key of the PDF Pod test");
     expect(table.get("condition")).toBe('"AND"');

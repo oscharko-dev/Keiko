@@ -55,7 +55,7 @@ export function insertFileMention(
   const prefix = draft.slice(0, mention.start);
   const suffix = draft.slice(mention.end);
   const reference = fileMentionText(path);
-  const needsSpace = suffix.length === 0 || !/^[\s.,;:!?)}\]]/u.test(suffix);
+  const needsSpace = suffix.length === 0 || !FILE_MENTION_BOUNDARY.test(suffix);
   const inserted = needsSpace ? `${reference} ` : reference;
   return { value: `${prefix}${inserted}${suffix}`, cursor: prefix.length + inserted.length };
 }
@@ -64,22 +64,59 @@ function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/gu, String.raw`\$&`);
 }
 
-function mentionPattern(path: string): RegExp {
+// What may stand before a mention: whitespace, an opening bracket or an opening quote.
+const FILE_MENTION_OPENING = "[\\s([{\"'`\\u00ab\\u201e\\u201c\\u2018]";
+
+// What may follow a mention: a space, a closing bracket or quote, a line number ("@src/app.ts:42"),
+// or punctuation that ends there. "@README" is not named by "@README.md".
+const FILE_MENTION_BOUNDARY =
+  /^(?:[\s)\]}"'`\u00bb\u2019\u201c\u201d]|:\d|[.,;:!?\u2026]+(?=$|[\s)\]}"'`\u00bb\u2019\u201c\u201d]))/u;
+
+function mentionPattern(tokens: readonly string[]): RegExp {
+  const choices = tokens
+    .toSorted((a, b) => b.length - a.length)
+    .map(escapeRegExp)
+    .join("|");
   return new RegExp(
-    String.raw`(^|[\s([{])${escapeRegExp(fileMentionText(path))}(?=$|[\s.,;:!?)\]}])`,
+    `(^|${FILE_MENTION_OPENING})(${choices})(?=$|${FILE_MENTION_BOUNDARY.source.slice(1)})`,
     "gu",
   );
 }
 
 /** Whether the draft still names the picked file as a whole token. */
 export function draftMentionsPath(draft: string, path: string): boolean {
-  return mentionPattern(path).test(draft);
+  return mentionPattern([fileMentionText(path)]).test(draft);
 }
 
-/** The draft without the token that names `path`, with the whitespace around it collapsed. */
-export function removeFileMention(draft: string, path: string): string {
-  const next = draft.replace(mentionPattern(path), "$1").replace(/[ \t]{2,}/gu, " ");
-  return next.trim().length === 0 ? "" : next;
+const LINE_NUMBER = /^:\d+(?:[-:]\d+)?/u;
+
+/** Remove the exact token, its line number and its adjacent separator, preserving the rest of the draft verbatim. */
+export function removeFileMention(
+  draft: string,
+  path: string,
+  picked: readonly string[] = [path],
+): string {
+  const target = fileMentionText(path);
+  const tokens = [...new Set([target, ...picked.map(fileMentionText)])];
+  const kept: string[] = [];
+  let cursor = 0;
+  for (const match of draft.matchAll(mentionPattern(tokens))) {
+    if (match[2] !== target) continue;
+    const start = match.index + (match[1]?.length ?? 0);
+    const token = match.index + match[0].length;
+    // A line number names a place in the removed file; alone it would name nothing.
+    const end = token + (LINE_NUMBER.exec(draft.slice(token))?.[0].length ?? 0);
+    kept.push(draft.slice(cursor, start));
+    cursor = end + separatorLength(draft, start, end);
+  }
+  kept.push(draft.slice(cursor));
+  return kept.join("");
+}
+
+function separatorLength(draft: string, start: number, end: number): number {
+  const before = draft[start - 1];
+  if (before !== undefined && before !== " " && before !== "\n" && before !== "\r") return 0;
+  return draft[end] === " " && draft[end + 1] !== " " && draft[end + 1] !== "\t" ? 1 : 0;
 }
 
 /**
@@ -91,10 +128,15 @@ export function referencesInDraft(
   draft: string,
   picked: readonly string[],
 ): readonly CodingWorkbenchPromptWorkspaceReference[] {
+  if (picked.length === 0) return [];
+  const tokens = [...new Set(picked.map(fileMentionText))];
+  const mentioned = new Set(
+    Array.from(draft.matchAll(mentionPattern(tokens)), (match) => match[2]),
+  );
   const seen = new Set<string>();
   const references: CodingWorkbenchPromptWorkspaceReference[] = [];
   for (const path of picked) {
-    if (seen.has(path) || !draftMentionsPath(draft, path)) continue;
+    if (seen.has(path) || !mentioned.has(fileMentionText(path))) continue;
     seen.add(path);
     references.push({ path });
     if (references.length === CODING_WORKBENCH_PROMPT_REFERENCES_MAX) break;

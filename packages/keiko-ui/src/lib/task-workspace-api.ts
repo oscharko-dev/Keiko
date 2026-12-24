@@ -191,6 +191,8 @@ export async function selectLocalCheckout(
     readonly root: string;
     readonly branch: string;
     readonly requestedBy: string;
+    /** The person chose this place just now, so it may be their own folder after a worktree. */
+    readonly placeChosen?: true;
     readonly correlationId?: string;
   },
 ): Promise<ActiveWorkspaceView> {

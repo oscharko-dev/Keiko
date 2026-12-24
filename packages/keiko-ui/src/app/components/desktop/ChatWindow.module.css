@@ -161,26 +161,15 @@
   -webkit-line-clamp: 2;
 }
 
-/* The normal layer still sizes the composer during dialogue. Bound both chip lists so
-   wrapped rows cannot bury the controls or the delivery notice below the window. */
-.cmpAttachmentStrip {
-  min-width: 0;
-  max-block-size: 7.5rem;
-  overflow-y: auto;
-}
-
 .voiceDialogBox:has(.cmp-voice-attachments) {
   min-block-size: 17rem;
-}
-
-.cmp-voice-attachments .cmpAttachmentStrip {
-  max-block-size: 4rem;
 }
 
 /* #2843 — staged attachments stay visible and removable while dialogue holds the composer. Absolutely
    positioned below the centred controls for the same reason .cmp-partial-transcript sits above them:
    .cmp-voice-content is a single centred grid cell, so an in-flow child would shift the controls. */
 .cmp-voice-attachments {
+  --composer-attachments-max: var(--space-12);
   position: absolute;
   inset-inline: 0;
   top: calc(50% + 34px);

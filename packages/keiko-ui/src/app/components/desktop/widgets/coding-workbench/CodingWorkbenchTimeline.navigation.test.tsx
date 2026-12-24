@@ -83,12 +83,14 @@ function speedLevel(): string | null {
 
 function TimelineOf({
   feed,
+  modelProgress,
   active = false,
   reasoning,
   events = [],
   modelHeld = false,
 }: {
   readonly feed: AvailableCodingSafeActivityFeed;
+  readonly modelProgress?: TimelineProps["activity"]["modelProgress"];
   readonly active?: boolean;
   readonly reasoning?: CodingWorkbenchAnswers;
   readonly events?: TimelineProps["events"];
@@ -103,6 +105,7 @@ function TimelineOf({
           events={events}
           activity={{
             status: "live",
+            modelProgress,
             feed,
             errorCode: null,
             retry: vi.fn(),
@@ -357,6 +360,148 @@ describe("the model's speed in a run", () => {
     expect(screen.getByRole("status")).toHaveTextContent("slow to answer.42 s");
   });
 
+  it("ends the first-step wait on provider output before a tool appears in the feed", () => {
+    vi.useFakeTimers();
+    const frame = (chars: number, turn = "turn-1"): ReactNode => {
+      const feed = feedOf([], [userMessage("msg-1")]);
+      return (
+        <TimelineOf
+          active
+          feed={{ ...feed, turns: feed.turns.map((entry) => ({ ...entry, turnId: turn })) }}
+          modelProgress={{
+            kind: "model-progress",
+            runId: "run-1",
+            turnId: "turn-1",
+            step: 1,
+            chars,
+          }}
+        />
+      );
+    };
+    const view = render(frame(0));
+    for (let index = 1; index <= 12; index += 1) {
+      act(() => {
+        vi.advanceTimersByTime(1_000);
+      });
+      view.rerender(frame(120 * index));
+    }
+    expect(speedButton()).toHaveAccessibleName(/about 30 tokens per second/u);
+    expect(screen.queryByText(/slow to answer/u)).toBeNull();
+    view.rerender(frame(1440, "turn-2"));
+    act(() => {
+      vi.advanceTimersByTime(11_000);
+    });
+    expect(screen.getByText(/slow to answer/u)).toBeInTheDocument();
+  });
+
+  function providerFrame(step: number, chars: number): ReactNode {
+    return (
+      <TimelineOf
+        active
+        feed={feedOf([], [userMessage("msg-1")])}
+        modelProgress={{ kind: "model-progress", runId: "run-1", step, chars }}
+      />
+    );
+  }
+
+  it("acknowledges tool steps and a short final stream without guessing a rate", () => {
+    vi.useFakeTimers();
+    const view = render(providerFrame(1, 0));
+    for (let step = 1; step <= 12; step += 1) {
+      act(() => {
+        vi.advanceTimersByTime(4_000);
+      });
+      view.rerender(providerFrame(step, 80));
+      view.rerender(providerFrame(step + 1, 0));
+    }
+    // The final step spent 6.899 s waiting, then streamed for at most 1.673 s.
+    for (const [gap, chars] of [
+      [6_899, 8],
+      [800, 88],
+      [873, 184],
+    ] as const) {
+      act(() => {
+        vi.advanceTimersByTime(gap);
+      });
+      view.rerender(providerFrame(13, chars));
+    }
+    view.rerender(<TimelineOf feed={feedOf([], [userMessage("msg-1"), answer("Done.")])} />);
+    act(() => {
+      vi.advanceTimersByTime(15_000);
+    });
+    expect(speedLevel()).toBeNull();
+    expect(speedButton()).toHaveAccessibleName(
+      "Model speed. Output received. Too few samples to estimate speed.",
+    );
+  });
+
+  it("recognises a coalesced provider start without timing from an already positive count", () => {
+    vi.useFakeTimers();
+    const view = render(providerFrame(1, 40));
+    expect(speedButton()).toHaveAccessibleName(/Output received/u);
+    for (let index = 1; index <= 8; index += 1) {
+      act(() => {
+        vi.advanceTimersByTime(500);
+      });
+      view.rerender(providerFrame(1, 40 + 60 * index));
+    }
+    expect(speedButton()).toHaveAccessibleName("Model speed: Fast, about 30 tokens per second.");
+  });
+
+  it("retains a rate that first qualifies between clock ticks just before settlement", () => {
+    vi.useFakeTimers();
+    const view = render(providerFrame(1, 0));
+    for (let index = 1; index <= 6; index += 1) {
+      act(() => {
+        vi.advanceTimersByTime(500);
+      });
+      view.rerender(providerFrame(1, 60 * index));
+    }
+    view.rerender(<TimelineOf feed={feedOf([], [userMessage("msg-1"), answer("Done.")])} />);
+    act(() => {
+      vi.advanceTimersByTime(1_500);
+    });
+    expect(speedButton()).toHaveAccessibleName(
+      "Model speed. Last measured speed: about 30 tokens per second.",
+    );
+  });
+
+  it("measures tool-only output and sparse history without counting a later text batch twice", () => {
+    vi.useFakeTimers();
+    const frame = (chars: number, step = 1): ReactNode => (
+      <TimelineOf
+        active
+        feed={feedOf([], [userMessage("msg-1"), answer(chars >= 360 ? "x".repeat(4_000) : "")])}
+        modelProgress={{ kind: "model-progress", runId: "run-1", step, chars }}
+      />
+    );
+    const view = render(frame(0));
+    for (let index = 1; index <= 10; index += 1) {
+      act(() => {
+        vi.advanceTimersByTime(500);
+      });
+      view.rerender(frame(60 * index));
+    }
+    expect(speedButton()).toHaveAccessibleName(/about 30 tokens per second/u);
+    view.rerender(frame(0, 2));
+    act(() => {
+      vi.advanceTimersByTime(3_000);
+    });
+    view.rerender(frame(48, 2));
+    act(() => {
+      vi.advanceTimersByTime(1_000);
+    });
+    // Between steps the gauge retains the last measurement until a new one is ready.
+    expect(speedButton()).toHaveAccessibleName(/about 30 tokens per second/u);
+    for (let index = 2; index <= 6; index += 1) {
+      view.rerender(frame(48 * index, 2));
+      act(() => {
+        vi.advanceTimersByTime(1_000);
+      });
+    }
+    expect(speedButton()).toHaveAccessibleName(/about 12 tokens per second/u);
+  });
+
   it("shows the speed while the answer streams, holds it through a pause and rests after the run", () => {
     vi.useFakeTimers();
     let text = "";
@@ -384,7 +529,7 @@ describe("the model's speed in a run", () => {
     });
     expect(speedLevel()).toBeNull();
     expect(speedButton()).toHaveAccessibleName(
-      "Model speed. Last answer: about 40 tokens per second.",
+      "Model speed. Last measured speed: about 40 tokens per second.",
     );
   });
 

@@ -64,8 +64,8 @@ the inode and the creation time, so a pointer-only identity still matches. The r
 creation time is the one component that cannot be relocated.
 
 `IDENTITY_PROOF_FAILED` is neither of these. It means the proof itself could not run — an I/O
-failure such as `EIO` or `EACCES` on one of the identity's components — and it is retryable (HTTP
-503). The active-workspace read answers it instead of silently unbinding the application; health and
+failure such as `EIO` or `EACCES` on one of the identity's components, or files created and removed
+beside the pointer during every attempt to read it — and it is retryable (HTTP 503). The active-workspace read answers it instead of silently unbinding the application; health and
 reconciliation carry that one workspace forward unverified (health `unknown`, `recovery-required`,
 not cleanup-eligible) and keep working on the others; governed cleanup and repair fail closed on it;
 provisioning refuses without deleting a worktree it did not create. The activity-log line carries
@@ -75,7 +75,7 @@ Two refusals that look similar are NOT this case, because retrying them can neve
 answer — both are an **unproven** identity and carry the `pointer-stale` marker:
 
 - A deterministic refusal of the pointer file by the descriptor-safe read: a symlink, a hard link,
-  an oversized file, or a lineage that changed under the read.
+  an oversized file, or a lineage that was replaced under the read.
 - A component of the identity that is **absent** (`ENOENT`, or `ENOTDIR` on an ancestor) — the
   partially removed worktree whose `.git` pointer was deleted while the tree stayed. Classifying
   that as a proof failure answered every bind with a retryable 503 that could not succeed, and

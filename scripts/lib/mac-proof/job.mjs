@@ -1,0 +1,129 @@
+// Turns the job of a registered check, as the candidate's workflow defines it, into the scripts the
+// host runs in the VM one after another. Whatever it does not know it refuses: a step that would run
+// differently here than on a hosted runner must not end in a proof.
+
+import { evaluateCondition, expressionScope, interpolate } from "../ci-local/expressions.mjs";
+
+const STEP_KEYS = new Set(["name", "uses", "with", "if", "env", "run", "timeout-minutes"]);
+const JOB_KEYS = new Set([
+  "name",
+  "needs",
+  "if",
+  "strategy",
+  "runs-on",
+  "timeout-minutes",
+  "permissions",
+  "env",
+  "steps",
+]);
+// `defaults` would change how every step runs, so it is unknown like any other key.
+const WORKFLOW_KEYS = new Set([
+  "name",
+  "run-name",
+  "on",
+  "permissions",
+  "concurrency",
+  "env",
+  "jobs",
+]);
+// The VM's checkout and Node.js stand for these two; any other action is unknown here.
+const CHECKOUT = "actions/checkout@";
+const SETUP_NODE = "actions/setup-node@";
+
+function unknownKey(value, known) {
+  return Object.keys(value).find((key) => !known.has(key));
+}
+
+function matrixLeg(definition, wanted) {
+  const found = (definition.strategy?.matrix?.include ?? []).filter((leg) =>
+    Object.entries(wanted).every(([key, value]) => leg[key] === value),
+  );
+  if (found.length !== 1) throw new Error("the job has no single leg for this check");
+  return found[0];
+}
+
+/** What a pull request's run knows while this job runs, when no proof covers the check. */
+function contexts({ base, head, merge, pull }, leg) {
+  return {
+    github: {
+      event_name: "pull_request",
+      sha: merge,
+      ref: `refs/pull/${String(pull)}/merge`,
+      event: { pull_request: { base: { sha: base }, head: { sha: head }, number: pull } },
+    },
+    runner: { os: "macOS", arch: "ARM64" },
+    matrix: leg,
+    needs: { "mac-proof": { result: "skipped", outputs: {} } },
+    env: {},
+  };
+}
+
+function scope(known) {
+  const always = () => true;
+  return expressionScope(known, { success: always, always, failure: () => false });
+}
+
+function textOf(value) {
+  return value === null || value === undefined ? "" : String(value);
+}
+
+function environment(entries, known) {
+  return Object.fromEntries(
+    Object.entries(entries ?? {}).map(([key, value]) => [
+      key,
+      textOf(interpolate(value, scope(known))),
+    ]),
+  );
+}
+
+function nodeVersion(step, known) {
+  return textOf(interpolate(step.with?.["node-version"], scope(known)));
+}
+
+/** The step of an action or a script whose condition holds. */
+function performed(step, name, known) {
+  if (step.uses?.startsWith(CHECKOUT)) return { name, kind: "checkout" };
+  if (step.uses?.startsWith(SETUP_NODE)) {
+    return { name, kind: "node", version: nodeVersion(step, known) };
+  }
+  if (step.uses !== undefined || step.run === undefined) {
+    throw new Error(`step "${name}" cannot run in the VM`);
+  }
+  return {
+    name,
+    kind: "run",
+    minutes: Number(interpolate(step["timeout-minutes"] ?? 360, scope(known))),
+    script: textOf(interpolate(step.run, scope(known))),
+    env: environment(step.env, known),
+  };
+}
+
+function planned(step, known) {
+  const name = step.name ?? step.uses?.split("@")[0] ?? "run";
+  const unknown = unknownKey(step, STEP_KEYS);
+  if (unknown !== undefined) throw new Error(`step "${name}" has the unknown setting ${unknown}`);
+  if (step.if !== undefined && !evaluateCondition(step.if, scope(known))) {
+    return { name, kind: "skip" };
+  }
+  return performed(step, name, known);
+}
+
+/**
+ * The steps of `check` for `identity` (`{ base, head, merge, pull }`), and the job's time limit.
+ * `workflow` is the text of the workflow of the merge commit, `parse` the YAML parser.
+ */
+export function jobPlan(workflow, check, identity, parse) {
+  const document = parse(workflow);
+  const foreign = unknownKey(document, WORKFLOW_KEYS);
+  if (foreign !== undefined) throw new Error(`the workflow has the unknown setting ${foreign}`);
+  const definition = document.jobs?.[check.job];
+  if (definition === undefined) throw new Error("the workflow lacks the job of this check");
+  const unknown = unknownKey(definition, JOB_KEYS);
+  if (unknown !== undefined) throw new Error(`the job has the unknown setting ${unknown}`);
+  const leg = matrixLeg(definition, check.leg);
+  const known = contexts(identity, leg);
+  const env = environment({ ...document.env, ...definition.env }, known);
+  const withEnv = { ...known, env };
+  const minutes = Number(interpolate(definition["timeout-minutes"] ?? 360, scope(withEnv)));
+  return { env, minutes, steps: definition.steps.map((step) => planned(step, withEnv)) };
+}

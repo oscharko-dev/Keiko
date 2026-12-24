@@ -1,10 +1,12 @@
 "use client";
 
-import { useEffect, useState, type ReactNode } from "react";
+import { IncompleteRestorationNotice } from "./CodingRunContextNotice";
+import { useEffect, useRef, useState, type ReactNode, type Ref, type RefObject } from "react";
 import { useLocale } from "@/lib/i18n";
 import type {
   CodingWorkbenchRuntimeResearchGrant,
   CodingWorkbenchRuntimeSseEvent,
+  CodingWorkbenchRuntimeStateName,
 } from "@oscharko-dev/keiko-contracts";
 import type { CodingWorkbenchRuntimeState } from "@/lib/coding-workbench-live-state";
 import { reportCodingWorkbenchSummaryActivated } from "@/lib/coding-workbench-interaction";
@@ -22,13 +24,20 @@ import {
 import {
   activeSubagentCount,
   formatRunDuration,
+  runCanAwaitDecision,
+  verificationDidNotStart,
   startingMcpServerCount,
   nativeRunRetry,
   runSettledAt,
   runStartedAt,
   type CodingWorkbenchRunPhase,
 } from "./codingWorkbenchRunFacts";
-import { Icons } from "../../Icons";
+import {
+  CodingWorkbenchProtectionNotice,
+  RunProtectionFact,
+  type RunProtection,
+} from "./CodingWorkbenchProtectionNotice";
+import { useProtectionNotice } from "./protectionNoticeState";
 import { DisclosureChevron } from "./CodingWorkbenchDisclosureChevron";
 import styles from "./CodingWorkbenchRunStatus.module.css";
 import { useSecondClock } from "./useSecondClock";
@@ -90,6 +99,22 @@ function ElapsedTime({
       )}
     </span>
   );
+}
+
+function RunDuration({
+  state,
+  starting,
+  showSettledDuration,
+  t,
+}: {
+  readonly state: CodingWorkbenchRuntimeState;
+  readonly starting: boolean;
+  readonly showSettledDuration: boolean | undefined;
+  readonly t: CodingWorkbenchTranslate;
+}): ReactNode {
+  const elapsed = useRunElapsed(state);
+  if (starting || (elapsed?.settled === true && showSettledDuration === false)) return null;
+  return <ElapsedTime elapsed={elapsed} t={t} />;
 }
 
 // A phase the live status sentence already states (the model gateway outage) is not shown a second
@@ -195,22 +220,30 @@ function NativeRetry({
   );
 }
 
-function ReadinessDetails({
+export function ReadinessDetails({
   state,
+  protection,
+  summaryRef,
   t,
 }: {
   readonly state: CodingWorkbenchRuntimeState;
+  readonly protection: RunProtection | undefined;
+  readonly summaryRef?: Ref<HTMLElement>;
   readonly t: CodingWorkbenchTranslate;
 }): ReactNode {
   const facts = readinessFacts(state, t);
-  if (facts.length === 0) return null;
+  if (facts.length === 0 && protection === undefined) return null;
   return (
     <details className={styles.cmpRunStatusReadiness}>
-      <summary onClick={(event) => reportCodingWorkbenchSummaryActivated("readiness", event)}>
+      <summary
+        ref={summaryRef}
+        onClick={(event) => reportCodingWorkbenchSummaryActivated("readiness", event)}
+      >
         {t("codingWorkbench.runStatus.readiness")}
         <DisclosureChevron />
       </summary>
-      <p data-testid="coding-runtime-readiness">{facts}</p>
+      {protection === undefined ? null : <RunProtectionFact protection={protection} />}
+      {facts.length === 0 ? null : <p data-testid="coding-runtime-readiness">{facts}</p>}
     </details>
   );
 }
@@ -253,14 +286,6 @@ function VerificationGapDetailNote({
   );
 }
 
-// #4586: the one working indicator of the Workbench. It turns from the moment the start request is
-// sent and while the run works, and stops for a decision, a pause or a settled run; the sentence
-// beside it says which.
-function workingState(state: CodingWorkbenchRuntimeState, starting: boolean): boolean {
-  const name = state.run.value?.state;
-  return starting || name === "starting" || name === "running" || name === "stopping";
-}
-
 export interface CodingWorkbenchRunStatusProps {
   readonly state: CodingWorkbenchRuntimeState;
   readonly researchGrant: CodingWorkbenchRuntimeResearchGrant | null;
@@ -269,6 +294,7 @@ export interface CodingWorkbenchRunStatusProps {
   readonly failedCommandCount?: number;
   /** A Build run settled successfully without one tool call (`answeredWithoutTools`). */
   readonly answeredWithoutTools?: boolean;
+  readonly rollbackHistoryRunId?: string | undefined;
   /** A file change waits for the person's review while the run itself still reads running. */
   readonly awaitingApproval?: boolean;
   /** A question of the model waits for the person's answer while the run itself still reads running. */
@@ -277,29 +303,108 @@ export interface CodingWorkbenchRunStatusProps {
   readonly starting?: boolean;
   /** The way to an open decision, beside the sentence that names it. */
   readonly action?: ReactNode;
+  readonly showSettledDuration?: boolean;
+  readonly showReadiness?: boolean;
 }
 
-function ProcessGuardNotice({
+type RunStatusPresentationInput = Pick<CodingWorkbenchRunStatusProps, "state" | "phase"> & {
+  readonly awaits: { readonly review: boolean; readonly answer: boolean };
+};
+
+function statusAwaitsDecision(
+  name: CodingWorkbenchRuntimeStateName,
+  phase: CodingWorkbenchRunPhase | null,
+  awaits: RunStatusPresentationInput["awaits"],
+): boolean {
+  if (name === "awaiting-approval") return true;
+  if (!runCanAwaitDecision(name)) return false;
+  return phase === "decision" || awaits.review || awaits.answer;
+}
+
+function runStatusPresentation(
+  { state, phase, awaits }: RunStatusPresentationInput,
+  starting: boolean,
+): {
+  readonly "data-run-state": CodingWorkbenchRuntimeStateName;
+  readonly "data-ready": boolean;
+  readonly "data-working": boolean;
+  readonly "data-attention": boolean;
+  readonly "data-unverified": boolean;
+} {
+  const name = starting ? "starting" : (state.run.value?.state ?? "idle");
+  const attention = statusAwaitsDecision(name, phase, awaits);
+  const working = name === "starting" || name === "running" || name === "stopping";
+  return {
+    "data-run-state": name,
+    "data-ready": state.run.status === "ready" && state.canStart,
+    "data-working": working && !attention,
+    "data-attention": attention,
+    "data-unverified": !starting && verificationDidNotStart(state.run.value),
+  };
+}
+
+function RestorationNotice({
   state,
+  history,
   starting,
-  t,
 }: {
   readonly state: CodingWorkbenchRuntimeState;
+  readonly history: string | undefined;
   readonly starting: boolean;
-  readonly t: CodingWorkbenchTranslate;
 }): ReactNode {
-  // The marker belongs to the displayed run. While a new Start is pending that run is not the one
-  // being reported, so its notice waits until the Start settles and that run is shown again.
-  if (starting || state.run.value?.processGuardUnavailable !== true) return null;
-  const InfoIcon = Icons.info;
+  const run = state.run.value;
+  // History can be reopened while the slot's own run is hidden. Never transfer its warning to
+  // a different displayed run, even while the next run's history refresh is pending.
+  const fromHistory = history !== undefined && (!run?.runId || history === run.runId);
+  if (starting || (!run?.rollbackIncomplete && !fromHistory)) return null;
+  return <IncompleteRestorationNotice />;
+}
+
+/** Which protection the displayed run lacks; its marker is the run's own and outlives a close. */
+export function runProtection(
+  state: CodingWorkbenchRuntimeState,
+  starting = false,
+): RunProtection | undefined {
+  // While a new Start is pending the displayed run is not the one being reported, so its notice
+  // waits until the Start settles and that run is shown again.
+  const run = state.run.value;
+  if (starting || run?.processGuardUnavailable !== true) return undefined;
+  return run.windowsProcessTracking === true ? "windows" : "macos";
+}
+
+// The notice and the details that keep its words after it is closed. Where the information panel
+// holds the details, the focus goes to the status line of the run the notice was about.
+function ProtectionAndReadiness({
+  state,
+  protection,
+  showReadiness,
+  statusRef,
+  t,
+  children,
+}: {
+  readonly state: CodingWorkbenchRuntimeState;
+  readonly protection: RunProtection | undefined;
+  readonly showReadiness: boolean;
+  readonly statusRef: RefObject<HTMLElement | null>;
+  readonly t: CodingWorkbenchTranslate;
+  readonly children: ReactNode;
+}): ReactNode {
+  const details = useRef<HTMLElement>(null);
+  const notice = useProtectionNotice(protection === undefined ? undefined : state.run.value?.runId);
   return (
-    <output
-      className={`${styles.cmpRunStatusNote} ${styles.cmpProcessGuardHint}`}
-      data-testid="coding-runtime-process-guard"
-    >
-      <InfoIcon aria-hidden="true" />
-      <span>{t("codingWorkbench.runStatus.processGuardUnavailable")}</span>
-    </output>
+    <>
+      {protection !== undefined && notice.open ? (
+        <CodingWorkbenchProtectionNotice
+          protection={protection}
+          focusAfter={showReadiness ? details : statusRef}
+          onClose={notice.close}
+        />
+      ) : null}
+      {children}
+      {showReadiness ? (
+        <ReadinessDetails state={state} protection={protection} summaryRef={details} t={t} />
+      ) : null}
+    </>
   );
 }
 
@@ -351,47 +456,88 @@ export function CodingWorkbenchRunStatus({
   phase,
   failedCommandCount = 0,
   answeredWithoutTools = false,
+  rollbackHistoryRunId,
   awaitingApproval = false,
   questionPending = false,
   starting = false,
   action = null,
+  showSettledDuration,
+  showReadiness = true,
 }: CodingWorkbenchRunStatusProps): ReactNode {
   const t = useCodingWorkbenchTranslate();
-  const elapsed = useRunElapsed(state);
   const awaits = { review: awaitingApproval, answer: questionPending };
+  const presentation = runStatusPresentation({ state, phase, awaits }, starting);
+  const shownPhase = phase === "decision" ? null : phase;
+  const duration = { state, starting, showSettledDuration, t };
+  const statusRef = useRef<HTMLDivElement>(null);
   // A new turn's start never shows the previous run's duration beside "Starting".
   return (
     <div
+      ref={statusRef}
+      tabIndex={-1}
       className={styles.cmpRunStatus}
       data-testid="coding-runtime-status"
-      data-working={workingState(state, starting)}
-      data-attention={phase === "decision"}
+      {...presentation}
     >
       <p className={styles.cmpRunStatusLine}>
         <span className={styles.cmpRunStatusIndicator} aria-hidden="true" />
-        <RunStatusSummary
-          state={state}
-          researchGrant={researchGrant}
-          phase={phase}
-          awaits={awaits}
-        />
-        <ElapsedTime elapsed={starting ? null : elapsed} t={t} />
+        <RunStatusSummary {...{ state, researchGrant, phase: shownPhase, awaits }} />
+        <RunDuration {...duration} />
         <ActiveAgent state={state} t={t} />
-        <RunPhase phase={phase} state={state} t={t} />
+        <RunPhase phase={shownPhase} state={state} t={t} />
         <FailedCommands count={failedCommandCount} t={t} />
         <NativeRetry state={state} t={t} />
       </p>
       {action}
+      <RunStatusNotes
+        state={state}
+        starting={starting}
+        t={t}
+        answeredWithoutTools={answeredWithoutTools}
+        rollbackHistoryRunId={rollbackHistoryRunId}
+        showReadiness={showReadiness}
+        statusRef={statusRef}
+      />
+    </div>
+  );
+}
+
+function RunStatusNotes({
+  state,
+  starting,
+  t,
+  answeredWithoutTools,
+  rollbackHistoryRunId,
+  showReadiness,
+  statusRef,
+}: {
+  readonly state: CodingWorkbenchRuntimeState;
+  readonly starting: boolean;
+  readonly t: CodingWorkbenchTranslate;
+  readonly answeredWithoutTools: boolean;
+  readonly rollbackHistoryRunId: string | undefined;
+  readonly showReadiness: boolean;
+  readonly statusRef: RefObject<HTMLElement | null>;
+}): ReactNode {
+  return (
+    <>
       {answeredWithoutTools ? (
         <p className={styles.cmpRunStatusNote} data-testid="coding-runtime-answered-without-tools">
           {t("codingWorkbench.runStatus.answeredWithoutTools")}
         </p>
       ) : null}
-      <ProcessGuardNotice state={state} starting={starting} t={t} />
-      <StopCauseNote state={state} t={t} />
-      <VerificationGapDetailNote state={state} t={t} />
-      <ReadinessDetails state={state} t={t} />
-    </div>
+      <RestorationNotice state={state} history={rollbackHistoryRunId} starting={starting} />
+      <ProtectionAndReadiness
+        state={state}
+        protection={runProtection(state, starting)}
+        showReadiness={showReadiness}
+        statusRef={statusRef}
+        t={t}
+      >
+        <StopCauseNote state={state} t={t} />
+        <VerificationGapDetailNote state={state} t={t} />
+      </ProtectionAndReadiness>
+    </>
   );
 }
 

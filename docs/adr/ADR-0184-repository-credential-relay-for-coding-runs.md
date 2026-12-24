@@ -25,6 +25,19 @@ user `~/.npmrc` (D2). The same resolution now also names the npm registry of Kei
 its in-app npm update and the governed verifier's dependency install
 (`packages/keiko-server/src/package-source-resolution.ts`).
 
+The relay, verifier and updater locate npm's global file from the same operator settings.
+The user file may set `globalconfig` or `prefix`, with `npm_config_globalconfig` and
+`npm_config_prefix` taking precedence per key. An explicit global file wins. Otherwise the file
+is `<prefix>/etc/npmrc`. Directory settings in the file follow npm's quote, escape and inline
+comment rules before substitution. npm configuration paths resolve the operator's profile folders
+before a run changes its home. The lookup accepts `HOME`, `USERPROFILE`, `APPDATA`,
+`LOCALAPPDATA` and `XDG_CONFIG_HOME`. An optional reference to an absent folder expands to
+the empty string. A missing required folder, escaped placeholder or recursive reference
+leaves the source unavailable. Credentials and registry URLs do not participate in this path lookup.
+On Windows npm normally uses `%APPDATA%\npm`, including an ordinary
+redirected profile share. The install receives the paths checked by the updater. Its destination
+remains the exact installation reviewed with the candidate, even if the configured prefix differs.
+
 Builds on [ADR-0181](ADR-0181-shared-managed-mcp-host.md) and its MCP credential relay (#3903 AC3).
 On Windows it relies on the loopback relay of [ADR-0043](ADR-0043-enforced-execution-isolation.md)
 D21.
@@ -67,8 +80,8 @@ authenticates the capability itself.
 
 - **Targets.** A relay target is a mirror, or a repository or plugin repository of an active profile,
   from the person's own user-level `~/.m2/settings.xml`, a registry from npm's configuration as the
-  person's own npm reads it (the global config next to npm's installation, then the user
-  `~/.npmrc` or the file `npm_config_userconfig` names, the later one winning per key), or a Python
+  person's own npm reads it (the global config, then `~/.npmrc` or the file `npm_config_userconfig`
+  names, the later one winning per key), or a Python
   package index from pip's and uv's system and user configuration (`pip.conf`/`pip.ini`,
   `PIP_CONFIG_FILE`, `uv.toml`, `UV_CONFIG_FILE`) and their `PIP_*`/`UV_*` index variables. A
   Python credential is taken out of the index URL's user info, or from uv's

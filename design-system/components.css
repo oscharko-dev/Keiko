@@ -1007,6 +1007,21 @@
   font-size: 12px;
   color: var(--text-accent);
 }
+/* the words of a closable notice are one live region, so its lines are block-level spans */
+output > .c-msg-tt,
+output > .c-msg-tx {
+  display: block;
+}
+/* the one quiet way to the explanation; a notice asks for nothing, so it is never a button */
+.c-msg-link {
+  display: inline-block;
+  min-height: 24px;
+  margin-top: 6px;
+  font-size: 12.5px;
+  line-height: 24px;
+  color: var(--text-accent);
+  text-underline-offset: 2px;
+}
 .c-msg-act {
   display: flex;
   flex-wrap: wrap;

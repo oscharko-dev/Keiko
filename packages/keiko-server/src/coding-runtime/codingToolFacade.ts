@@ -1,3 +1,4 @@
+import { toolOutputPreview } from "./codingSafeActivityToolDetail.js";
 import {
   CODING_RUNTIME_DELIVERY_UNAVAILABLE_REASONS,
   isCodingRuntimeDeliveryResult,
@@ -24,13 +25,21 @@ import {
 } from "@oscharko-dev/keiko-contracts/runtime/verified-commit";
 import { isVerificationKind } from "@oscharko-dev/keiko-contracts/runtime/editor-verification";
 import {
+  closedWindowsNotice,
+  closedWindowsStepIssue,
+  windowsScriptRefusal,
+  windowsToolchainNotice,
+} from "@oscharko-dev/keiko-tools/internal/exec";
+import {
   boundedCodingRepositoryResult,
   isCodingRepositoryResult,
 } from "./codingRepositorySearchHandler.js";
 import {
+  NO_ACTIVE_SESSION_MESSAGE,
   WORKSPACE_READ_REFUSAL_CODES,
   WORKSPACE_DISCOVERY_REFUSAL_CODES,
 } from "./codingToolReadEditPorts.js";
+import { FILE_DIRECTORY_TRANSITION_GUIDANCE } from "./codingToolReplacementEdits.js";
 import { isValidScopePath } from "@oscharko-dev/keiko-contracts/connected-context";
 import { WORKSPACE_PATH_DISCOVERY_TRUNCATION_REASONS } from "@oscharko-dev/keiko-contracts/runtime/workspace";
 import { isUtf8 } from "node:buffer";
@@ -46,7 +55,8 @@ import type {
 } from "@oscharko-dev/keiko-contracts";
 import {
   CODING_SAFE_ACTIVITY_EDIT_REFUSAL_REASON_CODES,
-  isCodingSafeActivityPresentationPath,
+  type CodingSafeActivityEditRefusalReason,
+  type CodingSafeActivityToolFailureOrigin,
   type CodingSafeActivityGitAction,
   type CodingSafeActivityGitOutcome,
   type CodingSafeActivityToolPresentation,
@@ -90,18 +100,22 @@ import {
   COMMIT_PROOF_UNAVAILABLE_CAUSES,
 } from "./codingToolIpc.js";
 import { isPermanentCommitProofCause } from "./codingCommitProofCause.js";
-// KEIKO-0695: hoisted from below EDIT_FAILURE_REASON_CODES to the top-of-file import block.
 import {
-  EDIT_PREPARE_CAUSES,
-  EDIT_READ_REASONS,
-  type CodingToolAdmission,
-  type CodingToolEditOutcome,
-  type CodingToolFacade,
-  type CodingToolFacadeInput,
-  type CodingToolFacadeOptions,
-  type CodingToolFacadePorts,
-  type EditPrepareCause,
-  type EditReadReason,
+  patchCleanupPresentationName,
+  WORKSPACE_READ_CLEANUP_PENDING,
+  editRefusalCause,
+  type EditRefusalCause,
+} from "./codingToolGovernedDelegate.js";
+import type {
+  CodingToolAdmission,
+  CodingToolEditOutcome,
+  CodingToolFacade,
+  CodingToolFacadeInput,
+  CodingToolFacadeOptions,
+  CodingToolFacadePorts,
+  CodingToolMutationGuard,
+  EditPrepareCause,
+  EditReadReason,
 } from "./codingToolFacadePorts.js";
 import {
   VERIFICATION_RUNNER_ERROR_CODES,
@@ -175,6 +189,7 @@ const GOVERNED_FAILURE_REASON_CODES: ReadonlySet<string> = new Set<string>([
   // A read the port refused for the model's own request (#3615): named, so the model can act on it
   // and the catalog settles the call as a refusal instead of a handler fault.
   ...Object.values(WORKSPACE_READ_REFUSAL_CODES),
+  WORKSPACE_READ_CLEANUP_PENDING,
   ...Object.values(WORKSPACE_DISCOVERY_REFUSAL_CODES),
   ...GOVERNED_VERIFICATION_REASON_CODES,
   // The verification runner's own closed codes (editor/verificationRunnerErrors.ts), sourced rather
@@ -189,6 +204,8 @@ import type {
   CodingToolInvocationRegistry,
   CodingToolInvocationTakeResult,
 } from "./codingToolInvocationRegistry.js";
+import { windowsWorkbenchShellEnabled } from "./opencodeAgents.js";
+import type { OpenCodeToolProfile } from "./opencodeToolSchemas.js";
 import { SHELL_VERIFICATION_STATUS_RULE } from "./codingRuntimeVerificationContinuation.js";
 import {
   openCodeToolMayAwaitOperator,
@@ -200,6 +217,9 @@ import {
 // this file's own composition function, so every existing caller that passes a plain
 // CodingToolFacadeOptions (no `catalogBridge`) keeps its exact prior behaviour unchanged.
 export interface CodingToolFacadeCreateOptions extends CodingToolFacadeOptions {
+  /** Server-selected catalog and shell capability used for verification and delivery guidance. */
+  readonly toolProfile?: OpenCodeToolProfile | undefined;
+  readonly windowsMappedShell?: boolean | undefined;
   /** Resolves a catalog binding per covered tool call and settles it around the existing handler
    * execution (descriptor, disposition, budget, tool-catalog.* lifecycle log lines). Actions the
    * catalog does not cover dispatch exactly as before -- no behaviour change, no log line. */
@@ -208,12 +228,25 @@ export interface CodingToolFacadeCreateOptions extends CodingToolFacadeOptions {
   readonly diagnostics?: ServerDiagnosticSink | undefined;
 }
 
+/** The facade's guidance, verification evidence and host dependency checks share this decision. */
+export function runHasShell(
+  input: Pick<CodingToolFacadeCreateOptions, "toolProfile" | "windowsMappedShell">,
+): boolean {
+  return (
+    input.toolProfile === "native" ||
+    (input.toolProfile === "direct" &&
+      input.windowsMappedShell === true &&
+      windowsWorkbenchShellEnabled())
+  );
+}
+
 export function createCodingToolFacade(
   ports: CodingToolFacadePorts,
   options: CodingToolFacadeCreateOptions = {},
 ): CodingToolFacade {
   const context: ExecutionContext = {
     ports,
+    hasShell: runHasShell(options),
     maxBodyBytes: boundedOption(options.maxBodyBytes, CODING_TOOL_MAX_REQUEST_BODY_BYTES),
     maxInFlight: boundedOption(options.maxInFlight, CODING_TOOL_MAX_IN_FLIGHT),
     invocationRegistry: options.invocationRegistry,
@@ -231,6 +264,7 @@ export function createCodingToolFacade(
 }
 
 interface ExecutionContext {
+  readonly hasShell: boolean;
   readonly ports: CodingToolFacadePorts;
   readonly maxBodyBytes: number;
   readonly maxInFlight: number;
@@ -246,7 +280,7 @@ interface ExecutionContext {
 
 async function executeCatalogRequest(
   context: ExecutionContext,
-  input: CodingToolFacadeInput,
+  input: DelegateInput,
   request: CodingToolActionRequest,
 ): Promise<CodingToolResult> {
   const bridge = context.catalogBridge;
@@ -256,10 +290,11 @@ async function executeCatalogRequest(
     const result = await bridge.execute(request, input, async (signal, mutationGuard) => {
       input.onDelegateStarted?.();
       try {
-        return project(
-          request,
-          await context.ports.delegate.execute(request, signal, mutationGuard),
-        );
+        const guard =
+          request.action === "edit" ? observedEditGuard(input, mutationGuard) : mutationGuard;
+        const value = await context.ports.delegate.execute(request, signal, guard);
+        if (request.action === "edit") input.recordRollback?.(value);
+        return project(request, value, context.hasShell);
       } catch (error) {
         // The canonical settlement owner needs the original stack and cause for ADR-0173.
         // Preserve only the old opaque failure marker here, after that owner has settled.
@@ -310,20 +345,121 @@ async function executeParsed(
   if (lane.count >= context.maxInFlight) return empty("busy");
   lane.count += 1;
   try {
-    const result = await routeParsed(context, input, request);
-    if (request.action === "edit")
-      observeEditResult(context.observeEditOutcome, result, editChangedPaths(request));
-    return result;
+    if (request.action === "edit") return await executeEdit(context, input, request);
+    return await routeParsed(context, input, request);
   } finally {
     lane.count -= 1;
   }
+}
+
+interface DelegateInput extends CodingToolFacadeInput {
+  readonly onEditCommitted?: (() => void) | undefined;
+  readonly recordRollback?: (value: unknown) => void;
+}
+
+// Cancellation can settle before the write delegate returns. Keep only the closed restoration
+// reason, privately attached to this exact answer, never the late result or its file data.
+const INTERRUPTED_EDIT_REASONS = new WeakMap<
+  CodingToolResult,
+  CodingSafeActivityEditRefusalReason
+>();
+
+function rollbackReason(value: unknown): CodingSafeActivityEditRefusalReason | undefined {
+  const outcome = outcomeRecord(value);
+  if (outcome?.outcome !== "failed") return undefined;
+  switch (outcome.reasonCode) {
+    case "EDIT_ROLLBACK_INCOMPLETE":
+    case "EDIT_CANCELLED_ROLLED_BACK":
+    case "EDIT_LEASE_ROLLED_BACK":
+    case "EDIT_WRITE_ROLLED_BACK":
+      return outcome.reasonCode;
+    default:
+      return undefined;
+  }
+}
+
+function observedEditGuard(
+  input: DelegateInput,
+  guard: CodingToolMutationGuard,
+): CodingToolMutationGuard {
+  return input.onEditCommitted === undefined
+    ? guard
+    : { ...guard, onEditCommitted: input.onEditCommitted };
+}
+
+// Retain only the paths admitted for this call. A late response is never proof of a write.
+function editReceipt(
+  context: ExecutionContext,
+  actionId: string,
+  changedPaths: readonly string[],
+): { readonly applied: () => boolean; readonly record: () => void } | undefined {
+  const { observeEditOutcome, diagnostics } = context;
+  if (!observeEditOutcome) return undefined;
+  let applied = false;
+  return {
+    applied: () => applied,
+    record(): void {
+      if (applied) return;
+      applied = true;
+      try {
+        observeEditOutcome({ kind: "applied", changedPaths });
+      } catch (error) {
+        emitToolHandlerFailure(diagnostics, actionId, error);
+      }
+    },
+  };
+}
+
+// The catalog decides the answer and budget exactly once. The run must also learn whether
+// the workspace was restored, whichever of the two facts arrived first.
+async function executeEdit(
+  context: ExecutionContext,
+  input: CodingToolFacadeInput,
+  request: Extract<CodingToolActionRequest, { readonly action: "edit" }>,
+): Promise<CodingToolResult> {
+  let interrupted: CodingToolResult | undefined;
+  let reason: CodingSafeActivityEditRefusalReason | undefined;
+  const report = (): void => {
+    if (!interrupted || !reason) return;
+    INTERRUPTED_EDIT_REASONS.set(interrupted, reason);
+    try {
+      input.onInterruptedEdit?.(codingToolEditPresentation(interrupted));
+    } catch (error) {
+      emitToolHandlerFailure(context.diagnostics, request.actionId, error);
+    }
+    try {
+      context.observeEditOutcome?.({ kind: "refused", reasonCode: reason });
+    } catch (error) {
+      emitToolHandlerFailure(context.diagnostics, request.actionId, error);
+    }
+  };
+  const recordRollback = (value: unknown): void => {
+    if (reason !== undefined) return;
+    reason = rollbackReason(value);
+    report();
+  };
+  const paths = editChangedPaths(request);
+  const receipt = editReceipt(context, request.actionId, paths);
+  const result = await routeParsed(
+    context,
+    { ...input, recordRollback, onEditCommitted: receipt?.record },
+    request,
+  );
+  if (receipt?.applied()) return result;
+  if (result.status === "cancelled" || result.status === "timeout" || result.status === "denied") {
+    interrupted = result;
+    report();
+  } else {
+    observeEditResult(context.observeEditOutcome, result, paths);
+  }
+  return result;
 }
 
 // An admitted request's one path: the canonical catalog bridge for a covered action, else the
 // governed delegate.
 function routeParsed(
   context: ExecutionContext,
-  input: CodingToolFacadeInput,
+  input: DelegateInput,
   request: CodingToolActionRequest,
 ): Promise<CodingToolResult> {
   if (context.catalogBridge?.covers(request) === true) {
@@ -376,8 +512,7 @@ function editChangedPaths(request: CodingToolActionRequest): readonly string[] {
 function codingToolEditOutcome(result: CodingToolResult): CodingToolEditOutcome | undefined {
   if (result.status === "completed") return { kind: "applied" };
   if (result.status !== "failed") return undefined;
-  const code =
-    result.reasonCode ?? result.evidence.find((item) => item.kind === "governed-delegate")?.code;
+  const code = returnedEditReason(result);
   return {
     kind: "refused",
     reasonCode: code === undefined || code === "failed" ? "UNCLASSIFIED" : code,
@@ -385,12 +520,21 @@ function codingToolEditOutcome(result: CodingToolResult): CodingToolEditOutcome 
   };
 }
 
+function returnedEditReason(
+  result: Extract<CodingToolResult, { status: "failed" }>,
+): string | undefined {
+  return (
+    result.reasonCode ?? result.evidence.find((item) => item.kind === "governed-delegate")?.code
+  );
+}
+
 function bodyFreeEditRefusalCause(
   cause: EditRefusalCause | undefined,
-): Omit<EditRefusalCause, "affectedRelativePath"> {
+): Omit<Extract<CodingToolEditOutcome, { kind: "refused" }>, "kind" | "reasonCode"> {
   return {
     ...(cause?.prepareCause === undefined ? {} : { prepareCause: cause.prepareCause }),
     ...(cause?.readReason === undefined ? {} : { readReason: cause.readReason }),
+    ...(cause?.windowsSharingPath === undefined ? {} : { confirmedSharingLock: true }),
   };
 }
 
@@ -398,23 +542,54 @@ function bodyFreeEditRefusalCause(
 export function codingToolEditPresentation(
   result: CodingToolResult,
 ): CodingSafeActivityToolPresentation {
-  if (result.status !== "failed") return {};
   const candidate =
-    result.reasonCode ?? result.evidence.find((item) => item.kind === "governed-delegate")?.code;
+    result.status === "failed" ? returnedEditReason(result) : INTERRUPTED_EDIT_REASONS.get(result);
   const refusalReason = CODING_SAFE_ACTIVITY_EDIT_REFUSAL_REASON_CODES.find(
     (code) => code === candidate,
   );
   if (refusalReason === undefined) return {};
-  const affectedRelativePath = EDIT_REFUSAL_CAUSES.get(result)?.affectedRelativePath;
+  const cause = EDIT_REFUSAL_CAUSES.get(result);
+  const { prepareCause, readReason } = cause ?? {};
+  const affectedRelativePath = cause?.windowsSharingPath ?? cause?.affectedRelativePath;
   return Object.freeze({
     refusalReason,
+    failureOrigin: editAdvice(refusalReason, cause).origin,
+    ...(prepareCause === undefined ? {} : { editPrepareCause: prepareCause }),
+    ...(readReason === undefined ? {} : { editReadReason: readReason }),
     ...(affectedRelativePath === undefined ? {} : { affectedRelativePath }),
   });
 }
 
+// Only the checked explanation belongs in the live tool row. Never copy a delegate's
+// free-form detail into presentation or the Activity Log.
+const READ_CLEANUP_PATHS = new WeakMap<CodingToolResult, string>();
+
+export function codingToolReadCleanupPresentation(
+  result: CodingToolResult,
+): CodingSafeActivityToolPresentation {
+  const affectedRelativePath = READ_CLEANUP_PATHS.get(result);
+  return affectedRelativePath === undefined
+    ? {}
+    : { affectedRelativePath, failureOrigin: "keiko-refused" };
+}
+
+function rememberReadCleanupPath(
+  request: CodingToolActionRequest,
+  reason: string,
+  result: CodingToolResult,
+  path: unknown,
+): void {
+  if (request.action !== "read" || reason !== WORKSPACE_READ_CLEANUP_PENDING) return;
+  const name = patchCleanupPresentationName(path);
+  if (name !== undefined) READ_CLEANUP_PATHS.set(result, name);
+}
+
+const WINDOWS_STEP_EXPLANATIONS = new WeakMap<CodingToolResult, string>();
+
 // The closed refusal codes of a governed verification that were never a check failing (#3579): the
 // operator's package-script decision, a repository without a runnable step, and a run whose steps
-// were skipped, denied or cancelled. `VERIFICATION_FAILED` alone is a check that ran and went red.
+// were skipped, denied or cancelled. A failed dependency install is distinguished below from a
+// failed check even though both fail the verification report.
 // A timeout, a resource ceiling or a refusal before the runner stay out: they claim no more than
 // the card's generic failure.
 const VERIFICATION_OUTCOME_BY_REASON: ReadonlyMap<string, CodingSafeActivityVerificationOutcome> =
@@ -435,31 +610,71 @@ export function codingToolVerificationPresentation(
   result: CodingToolResult,
 ): CodingSafeActivityToolPresentation {
   if (result.status === "completed") {
-    return "verification" in result ? Object.freeze({ verificationOutcome: "passed" }) : {};
+    if (!("verification" in result)) return {};
+    return passedVerificationPresentation(result.windowsNotice);
   }
   if (result.status !== "failed") return {};
   if (dependenciesUnavailable(result)) {
-    return Object.freeze({ verificationOutcome: "dependencies-unavailable" });
+    const issue = closedWindowsStepIssue(result.verificationFailure?.dependencies?.detail);
+    return verificationIssue("dependencies-unavailable", issue);
   }
-  const verificationOutcome =
-    result.reasonCode === undefined
-      ? undefined
-      : VERIFICATION_OUTCOME_BY_REASON.get(result.reasonCode);
-  return verificationOutcome === undefined ? {} : Object.freeze({ verificationOutcome });
+  const outcome = failedVerificationOutcome(result);
+  if (outcome === undefined) return limitNotice(result);
+  return verificationIssue(
+    outcome,
+    WINDOWS_STEP_EXPLANATIONS.get(result) ?? windowsToolchainNotice(result.windowsNotice),
+  );
 }
 
-// A refused or failed installation for the run's own shell fails the report, but no check ran: the
-// card says so instead of "a check ran and failed" (#4522). An installation for the governed
-// verifier's own steps keeps its existing outcome (ADR-0043 D17). The facade forwards only a
-// validated summary.
+function failedVerificationOutcome(
+  result: Extract<CodingToolResult, { status: "failed" }>,
+): CodingSafeActivityVerificationOutcome | undefined {
+  if (result.reasonCode === undefined) return undefined;
+  const outcome = VERIFICATION_OUTCOME_BY_REASON.get(result.reasonCode);
+  const refused = windowsScriptRefusal(result.windowsNotice) !== undefined;
+  return outcome === "failed-check" && refused ? "scripts-refused" : outcome;
+}
+
+function limitNotice(
+  result: Extract<CodingToolResult, { status: "failed" }>,
+): CodingSafeActivityToolPresentation {
+  const note = windowsToolchainNotice(result.windowsNotice);
+  return note ? { errorText: { text: note, truncated: false } } : {};
+}
+
+function passedVerificationPresentation(
+  notice: string | undefined,
+): CodingSafeActivityToolPresentation {
+  const note = windowsToolchainNotice(notice);
+  const output = note === undefined ? undefined : toolOutputPreview(note);
+  return Object.freeze({
+    verificationOutcome: "passed",
+    ...(output === undefined ? {} : { output }),
+  });
+}
+
+function verificationIssue(
+  verificationOutcome: CodingSafeActivityVerificationOutcome,
+  issue: string | undefined,
+): CodingSafeActivityToolPresentation {
+  return Object.freeze({
+    verificationOutcome,
+    ...(issue === undefined ? {} : { errorText: { text: issue, truncated: false } }),
+  });
+}
+
+// ADR-0043 D17 fails the report when dependency setup fails for either consumer. The validated
+// bootstrap summary says no step ran. Never hide evidence of a failed check behind that label.
 function dependenciesUnavailable(
   result: Extract<CodingToolResult, { readonly status: "failed" }>,
 ): boolean {
   if (result.reasonCode !== "VERIFICATION_FAILED") return false;
-  const dependencies = result.verificationFailure?.dependencies;
+  const failure = result.verificationFailure;
   return (
-    dependencies?.consumer === "host-shell" &&
-    VERIFICATION_DEPENDENCY_FAILURE_STATES.has(dependencies.state)
+    failure?.dependencies !== undefined &&
+    failure.locations.length === 0 &&
+    !failure.truncated &&
+    summaryNamesItsSubject(failure.summary, failure.dependencies)
   );
 }
 
@@ -480,6 +695,7 @@ const GIT_STEP_OUTCOME_BY_STATUS: ReadonlyMap<string, CodingSafeActivityGitOutco
 // its status word.
 const COMMIT_OUTCOME_BY_REASON: ReadonlyMap<string, CodingSafeActivityGitOutcome> = new Map([
   ["verification-failed", "verification-failed"],
+  ["earlier-check-failed", "verification-failed"],
   ["candidate-not-staged", "not-staged"],
   ["buffers-dirty", "unsaved-changes"],
 ]);
@@ -609,11 +825,11 @@ function gitIndexAction(git: CodingRuntimeGitResult): CodingSafeActivityGitActio
 
 async function executeAdmitted(
   ports: CodingToolFacadePorts,
-  input: CodingToolFacadeInput,
+  input: DelegateInput,
   request: CodingToolActionRequest,
   options: Pick<
     ExecutionContext,
-    "invocationRegistry" | "requireInvocationRegistryForEdits" | "diagnostics"
+    "invocationRegistry" | "requireInvocationRegistryForEdits" | "diagnostics" | "hasShell"
   >,
 ): Promise<CodingToolResult> {
   const { invocationRegistry, requireInvocationRegistryForEdits, diagnostics } = options;
@@ -628,7 +844,7 @@ async function executeAdmitted(
     });
   }
   if (request.action === "edit" && requireInvocationRegistryForEdits) return empty("denied");
-  return executePlainAction(ports, input, request, admission, diagnostics);
+  return executePlainAction(ports, input, request, admission, options);
 }
 
 // F8 (#3413): every non-edit action's delegate call, optionally resolved as a catalog binding and
@@ -639,22 +855,22 @@ async function executePlainAction(
   input: CodingToolFacadeInput,
   request: CodingToolActionRequest,
   admission: Extract<CodingToolAdmission, { readonly ok: true }>,
-  diagnostics: ServerDiagnosticSink | undefined,
+  options: Pick<ExecutionContext, "diagnostics" | "hasShell">,
 ): Promise<CodingToolResult> {
   input.onDelegateStarted?.();
   const runDelegate = (): Promise<unknown> =>
     ports.delegate.execute(request, input.signal, admission.mutationGuard);
   try {
     const outcome = await runDelegate();
-    return project(request, outcome);
+    return project(request, outcome, options.hasShell);
   } catch (error) {
-    return recordHandlerThrow(input.signal, request.actionId, error, diagnostics);
+    return recordHandlerThrow(input.signal, request.actionId, error, options.diagnostics);
   }
 }
 
 async function executeStagedEdit(
   ports: CodingToolFacadePorts,
-  input: CodingToolFacadeInput,
+  input: DelegateInput,
   request: Extract<CodingToolActionRequest, { readonly action: "edit" }>,
   admission: Extract<CodingToolAdmission, { readonly ok: true }>,
   staging: {
@@ -698,7 +914,7 @@ async function executeStagedEdit(
 // below are both untouched.
 async function executeClaimedEdit(
   ports: CodingToolFacadePorts,
-  input: CodingToolFacadeInput,
+  input: DelegateInput,
   request: Extract<CodingToolActionRequest, { readonly action: "edit" }>,
   admission: Extract<CodingToolAdmission, { readonly ok: true }>,
   staged: {
@@ -712,10 +928,12 @@ async function executeClaimedEdit(
   if (isAborted(signal)) return empty("cancelled");
   input.onDelegateStarted?.();
   const runDelegate = (): Promise<unknown> =>
-    ports.delegate.execute(request, signal, admission.mutationGuard);
+    ports.delegate.execute(request, signal, observedEditGuard(input, admission.mutationGuard));
   try {
     const result = await runDelegate();
-    return isAborted(signal) ? empty("cancelled") : project(request, result);
+    if (!isAborted(signal)) return project(request, result);
+    input.recordRollback?.(result);
+    return empty("cancelled");
   } catch (error) {
     return recordHandlerThrow(signal, request.actionId, error, diagnostics);
   }
@@ -758,13 +976,17 @@ function outcomeRecord(
     : undefined;
 }
 
-function project(request: CodingToolActionRequest, input: unknown): CodingToolResult {
+function project(
+  request: CodingToolActionRequest,
+  input: unknown,
+  hasShell = false,
+): CodingToolResult {
   const value = outcomeRecord(input);
   if (value === undefined) return projected("failed");
   const editFailure = projectEditFailure(request, value);
   if (editFailure !== undefined) return editFailure;
-  if (value.outcome === "failed") return projectGovernedFailure(request, value);
-  const domain = projectDomainResult(request, value);
+  if (value.outcome === "failed") return projectGovernedFailure(request, value, hasShell);
+  const domain = projectDomainResult(request, value, hasShell);
   if (domain !== undefined) return domain;
   const auxiliary = projectAuxiliary(request, value.auxiliary);
   if (auxiliary !== undefined) {
@@ -808,6 +1030,7 @@ const COMMIT_PROOF_NEXT_ACTIONS: ReadonlyMap<unknown, string> = new Map([
   ["candidate-drift", "verify-again"],
   ["proof-unavailable", "verify-again"],
   ["buffers-dirty", "save-then-verify"],
+  ["earlier-check-failed", "repair-then-verify"],
   ["candidate-not-staged", "stage-then-verify"],
 ]);
 
@@ -875,10 +1098,11 @@ function isBlockingPathList(value: unknown): value is readonly string[] {
 function projectDomainResult(
   request: CodingToolActionRequest,
   value: Record<string, unknown>,
+  hasShell: boolean,
 ): CodingToolResult | undefined {
   return (
     projectRuntimeGit(request, value) ??
-    projectVerifiedCommit(request, value) ??
+    projectVerifiedCommit(request, value, hasShell) ??
     projectSearch(request, value) ??
     projectVerification(request, value) ??
     projectSkillDiscovery(request, value)
@@ -895,6 +1119,7 @@ function projectVerification(
     status: "completed",
     evidence: [{ kind: "governed-delegate", code: "completed" }],
     verification: value.verification,
+    ...validatedToolchainNotice(request, value),
   };
 }
 
@@ -977,6 +1202,7 @@ function approvalDisposition(value: Record<string, unknown>): "ready" | false | 
 function projectVerifiedCommit(
   request: CodingToolActionRequest,
   value: Record<string, unknown>,
+  hasShell: boolean,
 ): CodingToolResult | undefined {
   if (isDraftToolRequest(request)) return projectDraftDelivery(request, value);
   if (request.action === "delivery" && request.intent === "commit") {
@@ -987,7 +1213,7 @@ function projectVerifiedCommit(
           evidence: [{ kind: "governed-delegate", code: value.verifiedCommit.status }],
           verifiedCommit: value.verifiedCommit,
           ...(disposition === undefined ? {} : { approvalDisposition: disposition }),
-          ...commitBlockGuidance(value.verifiedCommit),
+          ...commitBlockGuidance(value.verifiedCommit, hasShell),
         }
       : projected("failed");
   }
@@ -1007,20 +1233,33 @@ const PROTECTED_BRANCH_COMMIT_GUIDANCE =
 // AC3 lab T17 (round I, #3907): the staged candidate had no verification, the governed verifier could
 // not run on the host and named the shell instead, and the model, seeing only `verification-missing`
 // on every commit, restaged and re-proposed until the deadline. The refusal names the model's step.
-const UNVERIFIED_COMMIT_GUIDANCE = `The staged change has no verification yet; it is already staged. Do not stage again and do not retry this commit unchanged. Verify the staged change first: run keiko_verification, or, when it says to run the check in your shell, run the repository's own test command in your shell, where it counts for the staged change. ${SHELL_VERIFICATION_STATUS_RULE} Then propose the commit again.`;
+const STAGED_VERIFICATION_REQUIRED =
+  "No verification covers this commit candidate yet. Do not stage again and do not retry this commit unchanged. Verify the staged change first with keiko_verification";
+const COMMIT_AFTER_VERIFICATION =
+  "If verification cannot run, report the reason and leave the change staged. Once checks have run, report the result including failures and propose the commit again only as the accepted task and the current commit policy permit.";
+const UNVERIFIED_COMMIT_WITHOUT_SHELL = `${STAGED_VERIFICATION_REQUIRED}. ${COMMIT_AFTER_VERIFICATION}`;
+const UNVERIFIED_COMMIT_GUIDANCE = `${STAGED_VERIFICATION_REQUIRED} or, when it says to run the check in your shell, run the repository's own test command in your shell, where it counts for the staged change. ${SHELL_VERIFICATION_STATUS_RULE} ${COMMIT_AFTER_VERIFICATION}`;
 
 // Lab T17 on OpenCode 2.4.1 (#4546): Git could not sign the commit and the model repeated it until
 // the deadline. Nothing was committed and only the person can repair the signing setup.
 const SIGNING_FAILED_COMMIT_GUIDANCE =
-  "Git could not sign this commit, so nothing was committed. Keiko signs every commit with the person's own Git signing setup and never commits unsigned. Do not retry this commit and do not try to change the Git signing configuration. Tell the person that the change is staged and verified, and that committing it needs their Git signing setup (key, agent or signing program) to work.";
+  "Git could not sign this commit, so nothing was committed. Keiko signs every commit with the person's own Git signing setup and never commits unsigned. Do not retry this commit and do not try to change the Git signing configuration. Report the actual verification result. Explain that committing requires a working Git signing setup (key, agent or signing program).";
 
-function commitBlockGuidance(result: VerifiedCommitResult): { readonly guidance?: string } {
+const EARLIER_CHECK_FAILED_COMMIT_GUIDANCE =
+  "A check failed on this staged change, or since the last code edit, and has not passed since; another check passing does not answer it. Run each check named in failedChecks again for this change: the same target, or for a shell command the same command line (for an npx or npm test call that only named files, the same call without them also answers). If it fails, fix the cause, stage the change and verify it, then propose the commit again. Never report the change as verified while such a check is failing.";
+
+function commitBlockGuidance(
+  result: VerifiedCommitResult,
+  hasShell: boolean,
+): { readonly guidance?: string } {
   if (result.status === "blocked" && result.blockReason === "protected-branch")
     return { guidance: PROTECTED_BRANCH_COMMIT_GUIDANCE };
   if (result.status === "failed" && result.reason === "signing-failed")
     return { guidance: SIGNING_FAILED_COMMIT_GUIDANCE };
+  if (result.status === "verification-failed" && result.reason === "earlier-check-failed")
+    return { guidance: EARLIER_CHECK_FAILED_COMMIT_GUIDANCE };
   return result.status === "verification-failed" && result.reason === "verification-missing"
-    ? { guidance: UNVERIFIED_COMMIT_GUIDANCE }
+    ? { guidance: hasShell ? UNVERIFIED_COMMIT_GUIDANCE : UNVERIFIED_COMMIT_WITHOUT_SHELL }
     : {};
 }
 
@@ -1045,9 +1284,21 @@ function projectSearch(
       };
 }
 
+function validatedToolchainNotice(
+  request: CodingToolActionRequest,
+  value: Record<string, unknown>,
+): {
+  readonly windowsNotice?: string;
+} {
+  if (request.action !== "verification") return {};
+  const windowsNotice = closedWindowsNotice(value.windowsNotice);
+  return windowsNotice === undefined ? {} : { windowsNotice };
+}
+
 function projectGovernedFailure(
   request: CodingToolActionRequest,
   value: Record<string, unknown>,
+  hasShell: boolean,
 ): CodingToolResult {
   const reasonCode = value.reasonCode;
   // The operator declined a server-raised ask (a Git stage, commit, push or pull-request proposal):
@@ -1057,13 +1308,22 @@ function projectGovernedFailure(
   if (typeof reasonCode !== "string" || !forwardsReasonCode(request, reasonCode)) {
     return projected("failed");
   }
+  const { windowsIssue, ...notRun } = verificationNotRunDetail(
+    request,
+    reasonCode,
+    value,
+    hasShell,
+  );
   const result = {
     ...projected("failed", reasonCode, true),
-    ...governedFailureCoaching(request, reasonCode),
-    ...verificationNotRunDetail(request, reasonCode, value.notRun, value.shellDependencies),
+    ...governedFailureCoaching(request, reasonCode, hasShell),
+    ...notRun,
+    ...validatedToolchainNotice(request, value),
     ...verificationPackageDetail(request, reasonCode, value.packageCandidates),
     ...verificationResourceLimitDetail(request, reasonCode, value.resourceLimit),
   };
+  if (windowsIssue !== undefined) WINDOWS_STEP_EXPLANATIONS.set(result, windowsIssue);
+  rememberReadCleanupPath(request, reasonCode, result, value.affectedRelativePath);
   const verificationFailure =
     request.action === "verification" && reasonCode === "VERIFICATION_FAILED"
       ? codingToolVerificationFailure(value.verificationFailure)
@@ -1075,7 +1335,8 @@ function projectGovernedFailure(
         reasonCode,
         evidence: [{ kind: "governed-delegate", code: reasonCode }],
         verificationFailure,
-        ...hostShellDependencyGuidance(verificationFailure),
+        ...validatedToolchainNotice(request, value),
+        ...(hasShell ? hostShellDependencyGuidance(verificationFailure) : {}),
       };
 }
 
@@ -1087,18 +1348,18 @@ const HOST_SHELL_DEPENDENCY_GUIDANCE: Readonly<
   Partial<Record<VerificationDependencyRefusalReason, string>>
 > = {
   "install-scripts-required":
-    "Keiko did not install this project's dependencies: the project names an install script (preinstall, install or postinstall) or builds a native addon from binding.gyp, and Keiko's installation never runs one, so the installed dependencies would be incomplete. Nothing was verified. Do not retry keiko_verification unchanged and do not run the install script another way; tell the person that the change is applied but not verified and that the dependencies need their install scripts.",
+    "Keiko did not install this project's dependencies: the project names an install script (preinstall, install or postinstall) or builds a native addon from binding.gyp, and Keiko's installation never runs one, so the installed dependencies would be incomplete. Nothing was verified. Do not retry keiko_verification unchanged and do not run the install script another way. Explain that the dependencies need their install scripts.",
   "package-manager-unsupported":
-    "Keiko did not install this project's dependencies: they belong to Yarn or pnpm, and Keiko installs npm dependencies only. Nothing was verified. Do not retry keiko_verification unchanged and do not convert the project to npm; tell the person that the change is applied but not verified and that the dependencies need the project's own package manager.",
+    "Keiko did not install this project's dependencies: they belong to Yarn or pnpm, and Keiko installs npm dependencies only. Nothing was verified. Do not retry keiko_verification unchanged and do not convert the project to npm. Explain that the dependencies need the project's own package manager.",
   "lockfile-mismatch":
-    "Keiko did not install this project's dependencies: the lockfile no longer records what package.json declares, and Keiko installs only what the lockfile records. Nothing was verified. Do not retry keiko_verification unchanged and do not edit package.json or the lockfile only to make the installation pass; tell the person that the change is applied but not verified and that the lockfile is out of date with package.json.",
+    "Keiko did not install this project's dependencies: the lockfile no longer records what package.json declares, and Keiko installs only what the lockfile records. Nothing was verified. Do not retry keiko_verification unchanged and do not edit package.json or the lockfile only to make the installation pass. Explain that the lockfile is out of date with package.json.",
   // #4491 Nexus lab: the general sentence told the model to stop, although a registry the person
   // configured for npm answers its shell through the repository credential relay (ADR-0184).
   "unapproved-source":
-    "Keiko did not install this project's dependencies: Keiko's own installation reads only the one npm registry configured for this computer (npm's public registry when none is configured), and this project names another source, such as a second registry or a git or URL dependency. Nothing was verified yet. Do not retry keiko_verification unchanged. Keiko relays a registry the person configured for npm on this computer to your shell, so install the dependencies there with the project's own command (npm ci when a lockfile is present, otherwise npm install) and run the project's tests in your shell. If that installation fails too, do not work around it; tell the person that the change is applied but not verified and name the reason.",
+    "Keiko did not install this project's dependencies: Keiko's own installation reads only the one npm registry configured for this computer (npm's public registry when none is configured), and this project names another source, such as a second registry or a git or URL dependency. Nothing was verified yet. Do not retry keiko_verification unchanged. Keiko relays a registry the person configured for npm on this computer to your shell, so install the dependencies there with the project's own command (npm ci when a lockfile is present, otherwise npm install) and run the project's tests in your shell. If that installation fails too, do not work around it. Report the reason.",
 };
 const HOST_SHELL_DEPENDENCY_FALLBACK_GUIDANCE =
-  "Keiko could not install this project's dependencies, so nothing was verified; the dependency summary names the state and, for a refusal, its reason. Do not retry keiko_verification unchanged; report this blocker with its reason and say that the change is applied but not verified.";
+  "Keiko could not install this project's dependencies, so nothing was verified. The dependency summary names the state and, for a refusal, its reason. Do not retry keiko_verification unchanged. Report this blocker and its reason.";
 
 function hostShellDependencyGuidance(failure: CodingToolVerificationFailure): {
   readonly guidance?: string;
@@ -1111,10 +1372,11 @@ function hostShellDependencyGuidance(failure: CodingToolVerificationFailure): {
     return {};
   }
   const reason = dependencies.refusalReason;
+  const guidance =
+    (reason === undefined ? undefined : HOST_SHELL_DEPENDENCY_GUIDANCE[reason]) ??
+    HOST_SHELL_DEPENDENCY_FALLBACK_GUIDANCE;
   return {
-    guidance:
-      (reason === undefined ? undefined : HOST_SHELL_DEPENDENCY_GUIDANCE[reason]) ??
-      HOST_SHELL_DEPENDENCY_FALLBACK_GUIDANCE,
+    guidance: `${guidance} Report only edits confirmed by tool results and say which checks ran.`,
   };
 }
 
@@ -1132,7 +1394,10 @@ function forwardsReasonCode(request: CodingToolActionRequest, reasonCode: string
 // Git service refusals that are the model's to repair (runtimeGitService.ts) — a stale proposal id
 // and a thrown Git failure — which used to reach it as a revoked authority (run 13, 2026-09-10).
 const REPOSITORY_REQUIRED_GUIDANCE =
-  "This workspace is a plain folder, not a Git repository, so Git tools (status, diff, stage, commit, sync, push, pull request) are unavailable here. Keep working with file edits, commands and verification, and report the result; do not try to initialize a repository or run Git another way.";
+  "This workspace is a plain folder, not a Git repository, so Git tools (status, diff, stage, commit, sync, push, pull request) are unavailable here. Keep working with file edits and verification, and report the result; do not try to initialize a repository or run Git another way.";
+
+const VERIFICATION_LIMIT_GUIDANCE =
+  "A verification step was ended because it reached a resource limit before it finished; the detail names the closed limit. This is not a failing test and nothing was verified. Do not retry the same verifier unchanged: for output-limit the command wrote an endless stream of output (a runaway loop, not an ordinary verbose test log), so find and stop what prints without end; for memory-limit narrow the check to the changed code.";
 
 const GOVERNED_FAILURE_GUIDANCE: Readonly<Record<string, Readonly<Record<string, string>>>> = {
   // A window past the read byte bound is cut to whole lines with nextStartLine, so a read refused as
@@ -1146,6 +1411,10 @@ const GOVERNED_FAILURE_GUIDANCE: Readonly<Record<string, Readonly<Record<string,
       "No such file in the allowed workspace. Check the path with keiko_workspace_discover before reading again.",
     "workspace-read-denied":
       "This path is outside what the run may read. Do not retry it or route around the denial.",
+    "workspace-read-changed":
+      "The project changed while this file was read, so nothing was returned. Read it again. If this keeps happening, wait for the command, test or build that writes in this folder to finish.",
+    [WORKSPACE_READ_CLEANUP_PENDING]:
+      "Keiko left the file unchanged while it checks a temporary file from an earlier edit. The Workbench shows its name. Ask the user to close any program using the file, then retry. If this comes back, ask them to save a copy of that file elsewhere and then delete it in its folder; moving it does not help.",
   },
   // #4130 lab: a refused discovery reached the model as a bare code, and it retried the same call.
   discover: {
@@ -1162,24 +1431,24 @@ const GOVERNED_FAILURE_GUIDANCE: Readonly<Record<string, Readonly<Record<string,
     "verification-plan-changed":
       "The project changed after the person approved this verification, so the commands it would run are no longer the ones they saw, and nothing ran. Call the same verifier again so the person can approve the current commands; do not work around it or run the check another way.",
     WORKSPACE_TRUST_REQUIRED:
-      "Package scripts in this workspace may not run yet: either the repository's scripts were never allowed, or this run changed package.json and the operator has to allow the rewritten scripts. Only the operator can allow them, in the Coding Workbench header. Report this blocker, do not retry verification until it has been allowed, and never run the scripts another way.",
+      "Package scripts in this workspace may not run yet: either the repository's scripts were never allowed, or this run changed package.json and the operator has to allow the rewritten scripts. The check that needs approval has not started. Only the operator can allow them, in the Coding Workbench header. Report this blocker, do not retry verification until it has been allowed, and never run the scripts another way.",
     // F74 (Coding Workbench run 24): a verifier with nothing to run answered a bare code, and the
     // model picked another verifier at once without knowing why. A run cancelled after a passing
     // step still checked something, so the guidance claims no more than the named steps (PR #3452).
     // A Python repository read "add the script" as an order and gained a package.json the task
     // forbade (AC3 lab T19, #3907); the shell command is the verification that already counts.
     VERIFICATION_NOT_RUN: `Not every verification step ran; where the detail names a step, it says why. A missing script means package.json defines no script for that verifier, or the repository has no package.json at all: choose a verifier the repository defines, or run the repository's own command for that check in your shell (for example python3 -m unittest or pytest), where its result counts as that verification. Never add a package.json or a script only to satisfy this verifier. A step to run in your own shell cannot run in the isolated verifier on this host: run the repository's own command for that check (its package script, or the tool itself) in your shell, where its result counts as that verification. ${SHELL_VERIFICATION_STATUS_RULE} Dependencies that did not install, a policy denial or a cancellation are blockers to report. Do not retry the same verifier unchanged.`,
-    // Keiko 1.5.3 Windows lab: a host with no enforcing isolation backend answered "denied by policy",
-    // and the model kept asking for a shell the profile does not have. The cause is the computer's,
-    // not the model's or the policy's: no number of retries or other verifiers changes it.
+    // This profile has no shell. Even a verified step supervisor can be refused at launch.
+    // The result alone cannot identify the host policy or establish that a runner is missing.
     VERIFICATION_ISOLATION_UNAVAILABLE:
-      "Verification could not run because this computer has no isolation Keiko can run project commands in safely: no running container runtime (Docker or Podman), and on Windows no verified Keiko runtime supervisor. This is not a failing check and no policy denied it. Do not retry verification, do not try another verifier and do not look for another way to run the command. Tell the person that the change is applied but not verified, and that they can start a container runtime (or, on Windows, repair the Keiko installation) and verify again, or check the change themselves.",
+      "A protected runner was unavailable or could not start. Do not retry verification, switch verifiers or look for another way to run the command. Tell the person which checks did not run and which changes remain unverified. They can verify again when an approved runner such as Docker, Podman or the Windows step supervisor is available.",
     // #4271 lab (T39): a verifier with no step for the package it resolved answered a bare code,
     // and the model gave up instead of running the build tool the repository already uses.
     // A step that ran into a limit settled neither red nor green: its result says what to do next.
     // The runaway ceiling is the only output bound, so a verbose but healthy suite never lands here.
     VERIFICATION_RESOURCE_EXCEEDED:
-      "A verification step was ended because it reached a resource limit before it finished; the detail names the closed limit. This is not a failing test and nothing was verified. Do not retry the same verifier unchanged: for output-limit the command wrote an endless stream of output (a runaway loop, not an ordinary verbose test log), so find and stop what prints without end; for memory-limit narrow the check to the changed code. Where you have a shell of your own, the repository's own command run there counts as the verification.",
+      VERIFICATION_LIMIT_GUIDANCE +
+      " Where you have a shell of your own, the repository's own command run there counts as the verification.",
     VERIFICATION_TIMED_OUT:
       "A verification step ran out of its wall-time limit before it finished; the detail names the closed limit. This is not a failing test and nothing was verified. Do not retry the same verifier unchanged: narrow the check to the changed code (the targeted-test verifier), or look for a test that hangs.",
     NO_RUNNABLE_STEPS: `This verifier has nothing to run for that package. Where the detail names several packages, pass one as packageDir. Otherwise run the repository's own test command for the changed code in your shell (for example mvn test, ./gradlew test, npm test or pytest), where its result counts as that verification. ${SHELL_VERIFICATION_STATUS_RULE} Never add a script or build file only to satisfy this verifier, and do not retry the same verifier unchanged.`,
@@ -1220,11 +1489,24 @@ const GOVERNED_FAILURE_GUIDANCE: Readonly<Record<string, Readonly<Record<string,
   },
 };
 
+const VERIFICATION_WITHOUT_SHELL: Readonly<Record<string, string>> = {
+  VERIFICATION_RESOURCE_EXCEEDED: VERIFICATION_LIMIT_GUIDANCE,
+  VERIFICATION_NOT_RUN:
+    "Not every verification step ran. Report skipped checks and their reasons. For a missing script, choose a verifier the project defines. Never add a package.json or a script only to satisfy this verifier. Do not retry the same verifier unchanged or work around a denial.",
+  NO_RUNNABLE_STEPS:
+    "This verifier has nothing to run for that package. Where the detail names several packages, pass one as packageDir. Otherwise report what could not be checked. Never add a script or build file only to satisfy this verifier. Do not retry the same verifier unchanged.",
+};
+
 function governedFailureCoaching(
   request: CodingToolActionRequest,
   reasonCode: string,
+  hasShell = false,
 ): { readonly guidance?: string } {
-  const guidance = GOVERNED_FAILURE_GUIDANCE[request.action]?.[reasonCode];
+  const withoutShell =
+    request.action === "verification" && !hasShell
+      ? VERIFICATION_WITHOUT_SHELL[reasonCode]
+      : undefined;
+  const guidance = withoutShell ?? GOVERNED_FAILURE_GUIDANCE[request.action]?.[reasonCode];
   return guidance === undefined ? {} : { guidance };
 }
 
@@ -1235,14 +1517,15 @@ const NOT_RUN_WORDS: Readonly<Record<VerificationNotRunReason, string>> = {
   "dependencies-unavailable": "dependencies did not install",
   "native-shell-required":
     "the isolated verifier cannot install dependencies for this host; run this check in your own shell",
-  "isolation-unavailable":
-    "this computer has no isolation for project commands (no running container runtime such as Docker or Podman, and on Windows no verified Keiko runtime supervisor), so Keiko cannot run them safely here",
+  "isolation-unavailable": "the verifier could not run this check in a protected environment",
   denied: "denied by policy",
   cancelled: "cancelled",
   skipped: "skipped",
 };
 
-function isNotRunStep(value: unknown): value is { kind: string; reason: VerificationNotRunReason } {
+function isNotRunStep(
+  value: unknown,
+): value is { kind: string; reason: VerificationNotRunReason; windowsIssue?: unknown } {
   return (
     typeof value === "object" &&
     value !== null &&
@@ -1257,9 +1540,9 @@ function isNotRunStep(value: unknown): value is { kind: string; reason: Verifica
 function verificationNotRunDetail(
   request: CodingToolActionRequest,
   reasonCode: string,
-  notRun: unknown,
-  shellDependencies: unknown,
-): { readonly detail?: string } {
+  { notRun, shellDependencies }: Record<string, unknown>,
+  hasShell: boolean,
+): { readonly detail?: string; readonly windowsIssue?: string } {
   if (
     request.action !== "verification" ||
     (reasonCode !== "VERIFICATION_NOT_RUN" && reasonCode !== "VERIFICATION_ISOLATION_UNAVAILABLE")
@@ -1268,11 +1551,22 @@ function verificationNotRunDetail(
   }
   const steps = Array.isArray(notRun) ? notRun.filter(isNotRunStep).slice(0, 5) : [];
   if (steps.length === 0) return {};
-  const shell = reasonCode === "VERIFICATION_NOT_RUN";
-  const named = steps.map((step) => `${step.kind} (${notRunWords(step.reason, shell)})`);
+  const shell = hasShell && reasonCode === "VERIFICATION_NOT_RUN";
+  let windowsIssue: string | undefined;
+  const named = steps.map((step) => {
+    const issue =
+      step.reason === "denied" || step.reason === "isolation-unavailable"
+        ? closedWindowsStepIssue(step.windowsIssue)
+        : undefined;
+    windowsIssue ??= issue;
+    return step.kind + " (" + (issue ?? notRunWords(step.reason, shell)) + ")";
+  });
   const installed =
     shell && shellDependencies === "installed" ? ` ${SHELL_DEPENDENCIES_INSTALLED}` : "";
-  return { detail: `These verification steps did not run: ${named.join(", ")}.${installed}` };
+  return {
+    ...(windowsIssue === undefined ? {} : { windowsIssue }),
+    detail: `These verification steps did not run: ${named.join(", ")}.${installed}`,
+  };
 }
 
 // #4522, #4530: Keiko's installation for the run's own shell succeeded in this call. The shell's
@@ -1282,14 +1576,13 @@ function verificationNotRunDetail(
 const SHELL_DEPENDENCIES_INSTALLED =
   "Keiko has now installed this project's npm dependencies for your shell, without install scripts: run the project's check in your shell again, where its result counts as the verification. Do not replace, remove or reimplement a dependency to make the check pass.";
 
-// The isolated verifier has no isolation backend on this host. A run that reaches the model as
-// VERIFICATION_NOT_RUN has a shell of its own (the port names a shell-less run
-// VERIFICATION_ISOLATION_UNAVAILABLE instead), and there the same check still counts: the model is
-// told to run it in that shell, as for a step the verifier cannot install for.
-const ISOLATION_UNAVAILABLE_WITH_SHELL =
-  "the isolated verifier has no isolation on this computer (no running container runtime such as Docker or Podman, and on Windows no verified Keiko runtime supervisor); run this check in your own shell";
+// A run with a shell can carry this check under its own command policy.
+const ISOLATION_UNAVAILABLE_WITH_SHELL = `${NOT_RUN_WORDS["isolation-unavailable"]}, so run this check in your own shell`;
 
 function notRunWords(reason: VerificationNotRunReason, shell: boolean): string {
+  if (!shell && reason === "native-shell-required") {
+    return "the verifier cannot prepare this check and the required shell is unavailable";
+  }
   return shell && reason === "isolation-unavailable"
     ? ISOLATION_UNAVAILABLE_WITH_SHELL
     : NOT_RUN_WORDS[reason];
@@ -1522,20 +1815,354 @@ function validVerificationFailureLocations(
 // ended its run without delivering (#3390).
 // #3873: the model sees one edit form, exact replacements plus deletions and renames, so these
 // sentences name that form and never a patch the schema does not offer.
-const EDIT_FAILURE_GUIDANCE: Readonly<Record<string, string>> = {
-  CONTENT_HASH_MISMATCH:
-    "The file changed after the read that produced expectedContentHash; an earlier successful edit of yours changes it too. Re-read the file with keiko_workspace_read, copy its current text and digest, and submit a fresh edit. Do not resend the same edit.",
-  INVALID_EDITS:
-    "The edit does not apply to the file as it is now: an oldString is missing or not unique, or a path is named twice, addressed after being renamed away, or missing from files or selectedFiles. Re-read the file, copy its exact current text into oldString, and submit one fresh call that declares every path it touches.",
-  PRECONDITION_REQUIRED:
-    "Read the file with keiko_workspace_read first and bind the edit to the digest that read returns.",
-  LIMIT_EXCEEDED:
-    "The edit is larger than the run or one changeset allows. Narrow replaceAll, split the call into smaller changesets, or finish with the changes already applied; do not resend it unchanged.",
-  OUT_OF_SCOPE:
-    "The path is outside the workspace or protected by policy. This is a decision, not a transient error; do not retry it.",
+interface EditAdvice {
+  readonly origin: CodingSafeActivityToolFailureOrigin;
+  readonly guidance: string;
+}
+
+const EDIT_FAILURE_ADVICE: Readonly<Record<CodingSafeActivityEditRefusalReason, EditAdvice>> = {
+  DIRTY: {
+    origin: "keiko-refused",
+    guidance: "The file has unsaved changes. Ask the user to save it, then read the file again.",
+  },
+  VERSION_MISMATCH: {
+    origin: "keiko-refused",
+    guidance: "The file changed. Read the current version before proposing a new edit.",
+  },
+  CONTENT_HASH_MISMATCH: {
+    origin: "keiko-refused",
+    guidance:
+      "The file changed after the read that produced expectedContentHash; an earlier successful edit of yours changes it too. Re-read the file with keiko_workspace_read, copy its current text and digest, and submit a fresh edit. Do not resend the same edit.",
+  },
+  NO_ACTIVE_SESSION: { origin: "keiko-refused", guidance: NO_ACTIVE_SESSION_MESSAGE },
+  NO_ACTIVE_BRIDGE: {
+    origin: "keiko-refused",
+    guidance: "The Workbench disconnected. Ask the user to reopen this task and keep it open.",
+  },
+  OUT_OF_SCOPE: {
+    origin: "keiko-refused",
+    guidance:
+      "The path is outside the workspace or protected by policy. This is a decision, not a transient error; do not retry it.",
+  },
+  POLICY_DENIED: {
+    origin: "keiko-refused",
+    guidance: "Policy blocks this edit. Stop editing and report the restriction.",
+  },
+  APPROVAL_REQUIRED: {
+    origin: "keiko-refused",
+    guidance: "This edit requires approval. Ask the user to review a fresh proposal.",
+  },
+  QUEUE_FULL: {
+    origin: "keiko-refused",
+    guidance:
+      "The review queue is full. Wait for pending reviews to finish before proposing changes.",
+  },
+  LIMIT_EXCEEDED: {
+    origin: "keiko-refused",
+    guidance:
+      "The edit is larger than the run or one changeset allows. Narrow replaceAll, split the call into smaller changesets, or finish with the changes already applied; do not resend it unchanged.",
+  },
+  DUPLICATE_ACTION: {
+    origin: "keiko-refused",
+    guidance: "The edit was already requested. Check the original result before continuing.",
+  },
+  MUTATION_IN_FLIGHT: {
+    origin: "keiko-refused",
+    guidance: "An earlier edit is still pending. Wait for the result, then read the files again.",
+  },
+  REDIRECT_BLOCKED: {
+    origin: "keiko-refused",
+    guidance: "Keiko blocked a redirect from the editor. Check the files before continuing.",
+  },
+  WORKSPACE_ACCESS_LOST: {
+    origin: "keiko-refused",
+    guidance: "Workspace access was lost. Ask the user to reconnect the folder.",
+  },
+  FILE_NOT_UTF8: {
+    origin: "keiko-refused",
+    guidance: "The file is not UTF-8 text. Leave it unchanged and tell the user.",
+  },
+  "ci-observation-required": {
+    origin: "keiko-refused",
+    guidance: "Check the latest CI result before proposing another edit.",
+  },
+  INVALID_EDITS: {
+    origin: "invalid-arguments",
+    guidance:
+      "The edit does not apply to the file as it is now: an oldString is missing or not unique, or a path is named twice, addressed after being renamed away, or missing from files or selectedFiles. Re-read the file, copy its exact current text into oldString, and submit one fresh call that declares every path it touches.",
+  },
+  PRECONDITION_REQUIRED: {
+    origin: "invalid-arguments",
+    guidance:
+      "Read the file with keiko_workspace_read first and bind the edit to the digest that read returns.",
+  },
+  DECOMPOSE_PER_ROOT: {
+    origin: "invalid-arguments",
+    guidance: "The edit spans multiple workspace roots. Propose a separate edit for each root.",
+  },
+  UNSUPPORTED_OPERATION: {
+    origin: "invalid-arguments",
+    guidance: "The editor cannot perform this change. Leave the file unchanged and tell the user.",
+  },
+  PROVIDER_UNAVAILABLE: {
+    origin: "tool-error",
+    guidance:
+      "The editor service is unavailable. Check the files and ask the user to reopen this task.",
+  },
+  RESPONSE_TOO_LARGE: {
+    origin: "tool-error",
+    guidance: "The editor response was too large. Check the files before continuing.",
+  },
+  TRANSPORT_FAILURE: {
+    origin: "tool-error",
+    guidance: "The connection to the editor failed. Check the files before continuing.",
+  },
+  EDIT_SESSION_LOOKUP_FAILED: {
+    origin: "tool-error",
+    guidance:
+      "Keiko could not check the editor session. No edit was submitted. Ask the user to reopen this task.",
+  },
+  EDIT_TRANSPORT_ERROR: {
+    origin: "tool-error",
+    guidance: "Keiko could not reach the editor. Check the files before continuing.",
+  },
+  EDIT_PREPARE_FAILED: {
+    origin: "tool-error",
+    guidance:
+      "The edit could not be prepared. Read the files again and check the proposed changes.",
+  },
+  EDIT_MUTATION_FAILED: {
+    origin: "tool-error",
+    guidance: "The edit failed. Check the files before continuing.",
+  },
+  EDIT_ROLLBACK_INCOMPLETE: {
+    origin: "tool-error",
+    guidance:
+      "Some files could not be restored. Stop editing and ask the user to review the workspace.",
+  },
+  TIMED_OUT: {
+    origin: "timed-out",
+    guidance: "The editor did not respond in time. Check the files before continuing.",
+  },
+  CANCELLED: {
+    origin: "cancelled",
+    guidance: "The edit was cancelled. Check the files before continuing.",
+  },
+  EDIT_IDENTITY_MISMATCH: {
+    origin: "keiko-refused",
+    guidance:
+      "The session, run or action did not match this edit. Stop editing and ask the user to reopen the task.",
+  },
+  EDIT_LEASE_REFUSED: {
+    origin: "keiko-refused",
+    guidance:
+      "The edit had no current write permission. Ask the user to check access before continuing.",
+  },
+  EDIT_WORKSPACE_UNAVAILABLE: {
+    origin: "keiko-refused",
+    guidance: "The workspace folder is unavailable. Ask the user to reconnect the folder.",
+  },
+  EDIT_OUTSIDE_WORKSPACE: {
+    origin: "keiko-refused",
+    guidance: "The edit targets a path outside the workspace. Leave it unchanged.",
+  },
+  EDIT_REVIEW_REQUIRED: {
+    origin: "keiko-refused",
+    guidance: "This change needs approval and was not queued. Submit a fresh proposal for review.",
+  },
+  EDIT_WRITE_BUSY: {
+    origin: "keiko-refused",
+    guidance:
+      "A native write is in progress. Wait for it to finish and read the files again before editing.",
+  },
+  EDIT_VALIDATION_FAILED: {
+    origin: "keiko-refused",
+    guidance:
+      "The final check rejected the edit. Review the current files and requirements before proposing another change.",
+  },
+  EDIT_WRITE_NOT_APPLIED: {
+    origin: "tool-error",
+    guidance:
+      "Keiko changed no files. Ask the user to check folder access and whether another app has a file open. Read the files again before editing.",
+  },
+  EDIT_LEASE_ROLLED_BACK: {
+    origin: "keiko-refused",
+    guidance: "Write permission ended. Keiko restored the files. Ask the user to check access.",
+  },
+  EDIT_CANCELLED_ROLLED_BACK: {
+    origin: "cancelled",
+    guidance: "The edit was cancelled. Keiko restored the files. Wait for the user to continue.",
+  },
+  EDIT_WRITE_ROLLED_BACK: {
+    origin: "tool-error",
+    guidance:
+      "The write failed and was rolled back. Read the current files before proposing another change.",
+  },
+  EDIT_COMMIT_FAILED: {
+    origin: "tool-error",
+    guidance:
+      "The file changes could not be committed atomically. Check the files before making another edit.",
+  },
+  EDIT_RESULT_UNAVAILABLE: {
+    origin: "tool-error",
+    guidance:
+      "The edit result is unknown. Check the files before continuing. Do not repeat the edit.",
+  },
+  EDIT_REVIEW_FAILED: {
+    origin: "tool-error",
+    guidance:
+      "The queued review failed without a clear result. Ask the user to check the review and the files before continuing.",
+  },
 };
+
+const EDIT_PREPARE_ADVICE: Readonly<Record<EditPrepareCause, EditAdvice>> = {
+  "workspace-access-lost": {
+    origin: "keiko-refused",
+    guidance: "Workspace access was lost. Ask the user to reconnect the folder.",
+  },
+  cancelled: {
+    origin: "cancelled",
+    guidance: "Edit preparation was cancelled. Leave the files unchanged.",
+  },
+  "guard-denied": {
+    origin: "keiko-refused",
+    guidance: "The run no longer has permission to edit. Stop editing and report the restriction.",
+  },
+  "changeset-invalid": {
+    origin: "invalid-arguments",
+    guidance:
+      "The proposed changes are invalid. Check the edit format and file list before submitting a corrected change.",
+  },
+  "binding-unavailable": {
+    origin: "keiko-refused",
+    guidance:
+      "Keiko could not verify the edit belongs to this run and workspace. Stop editing and ask the user to reopen the task.",
+  },
+  "editor-context-unavailable": {
+    origin: "keiko-refused",
+    guidance:
+      "Keiko could not verify the edit belongs to this run and workspace. Stop editing and ask the user to reopen the task.",
+  },
+  "lease-unavailable": {
+    origin: "keiko-refused",
+    guidance:
+      "Keiko could not obtain write permission for this edit. Wait for the user to check access.",
+  },
+  "replacement-read-failed": {
+    origin: "tool-error",
+    guidance:
+      "The file could not be read before the edit. Leave it unchanged and report the failed read.",
+  },
+};
+
+const EDIT_READ_ADVICE: Readonly<Record<EditReadReason, EditAdvice>> = {
+  "unsupported-platform": {
+    origin: "keiko-refused",
+    guidance:
+      "The file reader does not support this platform. Leave it unchanged and report the failed read.",
+  },
+  "workspace-unavailable": {
+    origin: "keiko-refused",
+    guidance:
+      "The workspace was unavailable for reading. Leave it unchanged and report the failed read.",
+  },
+  "artifact-unverified": {
+    origin: "keiko-refused",
+    guidance:
+      "Keiko could not verify the file reader. Leave it unchanged and report the failed read.",
+  },
+  busy: {
+    origin: "keiko-refused",
+    guidance: "The file reader was busy. Leave it unchanged and report the failed read.",
+  },
+  cancelled: { origin: "cancelled", guidance: "The file read was cancelled. Leave it unchanged." },
+  timeout: {
+    origin: "timed-out",
+    guidance: "The file read timed out. Leave it unchanged and report the failed read.",
+  },
+  "process-failed": {
+    origin: "tool-error",
+    guidance:
+      "The file reader stopped unexpectedly. Leave it unchanged and report the failed read.",
+  },
+  "protocol-invalid": {
+    origin: "tool-error",
+    guidance:
+      "The file reader returned an invalid response. Leave it unchanged and report the failed read.",
+  },
+  denied: {
+    origin: "keiko-refused",
+    guidance: "Read access to the file was denied. Leave it unchanged and report the failed read.",
+  },
+  "not-found": {
+    origin: "tool-error",
+    guidance: "The file could not be found. Leave it unchanged and report the failed read.",
+  },
+  "not-text": {
+    origin: "keiko-refused",
+    guidance: "The file is not UTF-8 text. Leave it unchanged and report the failed read.",
+  },
+  "too-large": {
+    origin: "keiko-refused",
+    guidance: "The file exceeds the read limit. Leave it unchanged and report the failed read.",
+  },
+  unstable: {
+    origin: "keiko-refused",
+    guidance:
+      "The project changed while the file was read. Leave it unchanged, read it again, then retry the edit.",
+  },
+  exception: {
+    origin: "tool-error",
+    guidance: "An error interrupted the file read. Leave it unchanged and report the failed read.",
+  },
+  "postflight-refused": {
+    origin: "keiko-refused",
+    guidance:
+      "The file failed the check after reading. Leave it unchanged and report the failed read.",
+  },
+  "preflight-refused": {
+    origin: "keiko-refused",
+    guidance:
+      "The file failed the check before reading. Leave it unchanged and report the failed read.",
+  },
+  "response-too-large": {
+    origin: "tool-error",
+    guidance:
+      "The file reader returned too much data. Leave it unchanged and report the failed read.",
+  },
+};
+
+function editAdvice(
+  code: CodingSafeActivityEditRefusalReason,
+  cause: EditRefusalCause | undefined,
+): EditAdvice {
+  if (cause === undefined) return EDIT_FAILURE_ADVICE[code];
+  if (cause.fileDirectoryTransition === true)
+    return { origin: "keiko-refused", guidance: FILE_DIRECTORY_TRANSITION_GUIDANCE };
+  if (cause.windowsSharingPath !== undefined) {
+    const state =
+      code === "EDIT_WRITE_NOT_APPLIED" ? "Keiko changed no files." : "Keiko restored the files.";
+    return {
+      origin: "tool-error",
+      guidance:
+        state +
+        " The file is open in another program. Ask the user to close it there before retrying. Read the files again before editing.",
+    };
+  }
+  if (code === "EDIT_WRITE_NOT_APPLIED" && cause.affectedRelativePath !== undefined) {
+    return {
+      origin: "keiko-refused",
+      guidance:
+        "Keiko kept the files as they were. A temporary file from an earlier edit still needs cleanup. The Workbench shows its name. Ask the user to close any program using the file, then retry. If this comes back, ask them to save a copy of that file elsewhere and then delete it in its folder; moving it does not help.",
+    };
+  }
+  if (cause.readReason !== undefined) return EDIT_READ_ADVICE[cause.readReason];
+  if (cause.prepareCause !== undefined) return EDIT_PREPARE_ADVICE[cause.prepareCause];
+  return EDIT_FAILURE_ADVICE[code];
+}
+
 // The refusals whose route sentence is structural (paths, hunk indexes, line numbers, sizes) and
-// therefore safe to show; every other code keeps the code alone.
+// therefore safe to show. All other refusals use only fixed guidance.
 const EDIT_FAILURE_DETAIL_REASON_CODES: ReadonlySet<string> = new Set([
   "CONTENT_HASH_MISMATCH",
   "INVALID_EDITS",
@@ -1543,6 +2170,9 @@ const EDIT_FAILURE_DETAIL_REASON_CODES: ReadonlySet<string> = new Set([
   "LIMIT_EXCEEDED",
   "OUT_OF_SCOPE",
 ]);
+// EditorAgentHttpClient replaces conflict and failure messages with this marker. It fits
+// the structural text bounds but tells the model nothing about how to repair the edit.
+const REDACTED_EDITOR_DETAIL = "Editor agent route detail redacted.";
 // One printable ASCII line, bounded: anything else is not a route sentence and is dropped.
 const EDIT_FAILURE_DETAIL = /^[\x20-\x7e]{1,240}$/u;
 
@@ -1551,18 +2181,26 @@ function projectEditFailure(
   value: Record<string, unknown>,
 ): CodingToolResult | undefined {
   if (request.action !== "edit" || value.outcome !== "failed") return undefined;
-  const reasonCode = value.reasonCode;
+  const reasonCode =
+    value.reasonCode === "EDIT_MUTATION_FAILED" ? "EDIT_RESULT_UNAVAILABLE" : value.reasonCode;
   // The human rejected the change in its review, the only approval an edit asks for: the same
   // decision as a declined step, so the model reads why and goes on without it (ADR-0124 D6).
   if (reasonCode === "CHANGE_REJECTED") return humanDecisionToolResult("denied");
-  const safeReasonCode =
-    typeof reasonCode === "string" && EDIT_FAILURE_REASON_CODES.has(reasonCode)
-      ? reasonCode
-      : undefined;
+  const safeReasonCode = CODING_SAFE_ACTIVITY_EDIT_REFUSAL_REASON_CODES.find(
+    (code) => code === reasonCode,
+  );
   const base = projected("failed", safeReasonCode, safeReasonCode === "ci-observation-required");
   if (safeReasonCode === undefined) return base;
-  const result = { ...base, ...editFailureCoaching(safeReasonCode, value.message) };
-  const cause = safeReasonCode === "EDIT_PREPARE_FAILED" ? editRefusalCause(value) : undefined;
+  if (value.stage === "session-list") {
+    return {
+      status: "failed",
+      evidence: base.evidence,
+      reasonCode: "EDIT_SESSION_LOOKUP_FAILED",
+      guidance: EDIT_FAILURE_ADVICE.EDIT_SESSION_LOOKUP_FAILED.guidance,
+    };
+  }
+  const cause = editRefusalCause(value);
+  const result = { ...base, ...editFailureCoaching(safeReasonCode, value.message, cause) };
   if (cause !== undefined) EDIT_REFUSAL_CAUSES.set(result, cause);
   return result;
 }
@@ -1577,59 +2215,21 @@ function projectEditFailure(
 // the key survives both. A word outside the closed vocabularies is dropped, and the refusal then
 // reads as the code alone, exactly as before.
 const EDIT_REFUSAL_CAUSES = new WeakMap<CodingToolResult, EditRefusalCause>();
-const EDIT_PREPARE_CAUSE_SET: ReadonlySet<unknown> = new Set(EDIT_PREPARE_CAUSES);
-const EDIT_READ_REASON_SET: ReadonlySet<unknown> = new Set(EDIT_READ_REASONS);
-
-interface EditRefusalCause {
-  readonly prepareCause?: EditPrepareCause;
-  readonly readReason?: EditReadReason;
-  readonly affectedRelativePath?: string;
-}
-
-function isEditPrepareCause(value: unknown): value is EditPrepareCause {
-  return EDIT_PREPARE_CAUSE_SET.has(value);
-}
-
-function isEditReadReason(value: unknown): value is EditReadReason {
-  return EDIT_READ_REASON_SET.has(value);
-}
-
-function editRefusalCause(value: Record<string, unknown>): EditRefusalCause | undefined {
-  const { prepareCause, readReason } = value;
-  const affectedRelativePath = authoritativeAffectedPath(value);
-  const cause = {
-    ...(isEditPrepareCause(prepareCause) ? { prepareCause } : {}),
-    ...(isEditReadReason(readReason) ? { readReason } : {}),
-    ...(affectedRelativePath === undefined ? {} : { affectedRelativePath }),
-  };
-  return Object.keys(cause).length === 0 ? undefined : cause;
-}
-
-function authoritativeAffectedPath(value: Record<string, unknown>): string | undefined {
-  if (
-    !isEditReadReason(value.readReason) ||
-    (value.prepareCause !== "replacement-read-failed" && value.prepareCause !== "cancelled")
-  )
-    return undefined;
-  const path = value.affectedRelativePath;
-  return isCodingSafeActivityPresentationPath(path) && !isDenied(path) ? path : undefined;
-}
 
 function editFailureCoaching(
-  reasonCode: string,
+  reasonCode: CodingSafeActivityEditRefusalReason,
   message: unknown,
-): { readonly detail?: string; readonly guidance?: string } {
-  const guidance = EDIT_FAILURE_GUIDANCE[reasonCode];
+  cause: EditRefusalCause | undefined,
+): { readonly detail?: string; readonly guidance: string } {
+  const { guidance } = editAdvice(reasonCode, cause);
   const detail =
     EDIT_FAILURE_DETAIL_REASON_CODES.has(reasonCode) &&
     typeof message === "string" &&
+    message !== REDACTED_EDITOR_DETAIL &&
     EDIT_FAILURE_DETAIL.test(message)
       ? message
       : undefined;
-  return {
-    ...(detail === undefined ? {} : { detail }),
-    ...(guidance === undefined ? {} : { guidance }),
-  };
+  return { guidance, ...(detail === undefined ? {} : { detail }) };
 }
 
 // Owner decision 2026-09-26 (ADR-0124 D6): a human's "no" rejects one step, not the run. The model

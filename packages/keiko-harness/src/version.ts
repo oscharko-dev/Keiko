@@ -3,4 +3,4 @@
 // from HARNESS_VERSION (the runtime/event-schema version that lives in @oscharko-dev/keiko-contracts
 // — re-exported from the package barrel so consumers see a single import source).
 
-export const KEIKO_HARNESS_VERSION = "1.7.2" as const;
+export const KEIKO_HARNESS_VERSION = "1.8.1" as const;

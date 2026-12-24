@@ -1,0 +1,99 @@
+.cmpFind {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  padding: var(--space-2) var(--space-4);
+  border-block-end: 1px solid var(--border-subtle);
+}
+
+.cmpFindInput {
+  min-width: 0;
+  padding: var(--space-2);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-control);
+  background: var(--surface-primary);
+  color: var(--text-primary);
+  font: inherit;
+}
+
+.cmpFindInput:focus-visible {
+  outline: var(--focus-w) solid var(--focus-ring);
+}
+
+.cmpFind p {
+  grid-column: 1 / -1;
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--text-caption);
+}
+
+.cmpShortcutList {
+  margin: 0;
+  min-block-size: 0;
+  overflow: auto;
+  padding: var(--space-4) var(--space-5);
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--space-3) var(--space-8);
+}
+
+/* The list takes the focus so the keys scroll it; nothing in it can be operated. */
+.cmpShortcutList:focus {
+  outline: none;
+}
+
+.cmpShortcutList > div {
+  display: contents;
+}
+
+.cmpShortcutList dd {
+  margin: 0;
+}
+
+.cmpCurrentRequest {
+  inline-size: min(100%, var(--workbench-column, 70rem));
+  align-self: center;
+  max-block-size: 30%;
+  overflow: auto;
+  padding: var(--space-2) var(--space-5);
+  border-block-end: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+  font-size: var(--text-body-sm);
+}
+
+.cmpCurrentRequest summary {
+  list-style-position: inside;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.cmpCurrentRequest:focus-within {
+  outline: var(--focus-w) solid var(--focus-ring);
+  outline-offset: calc(-1 * var(--focus-w));
+}
+
+.cmpCurrentRequest[open] .cmpRequestPreview {
+  display: none;
+}
+
+.cmpCurrentRequest > p {
+  max-inline-size: 72ch;
+  margin: var(--space-2) 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.cmpStopConfirmation {
+  padding: var(--space-4);
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.cmpStopConfirmation p {
+  flex-basis: 100%;
+  margin: 0;
+}

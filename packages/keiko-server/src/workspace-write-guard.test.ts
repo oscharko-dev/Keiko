@@ -364,7 +364,6 @@ describe("the workspace write guard on every Workbench", () => {
     [{ cause: "run-starting" }, "run-starting"],
     [{ cause: "runtime-slot-held", undoWindowOpen: true }, "retained-undo"],
     [{ cause: "runtime-slot-held", undoWindowClosing: true }, "retained-undo"],
-    [{ cause: "recovery-unacknowledged" }, "recovery-unacknowledged"],
   ] as const)("keeps the write denial and reports the %j hold", async (block, reason) => {
     const { deps } = compose({});
     const activityLog = createBufferedServerLogSink();

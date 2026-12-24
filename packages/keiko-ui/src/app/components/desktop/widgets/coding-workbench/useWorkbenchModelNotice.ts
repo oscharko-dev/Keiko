@@ -4,7 +4,7 @@ import { useModelActivation, type ModelActivation } from "@/lib/useModelActivati
 import { catalogVerdicts, classifySetup, type SetupCondition } from "@/lib/setup-condition";
 import type { CodingWorkbenchTranslate } from "./coding-workbench-i18n";
 import { useSavedCodingModel } from "./codingModelPreference";
-import { visibleAlert } from "./codingWorkbenchLabels";
+import { visibleWorkbenchNotice, type WorkbenchAlertNotice } from "./codingWorkbenchLabels";
 import {
   configuredCatalogModels,
   workbenchModelReadiness,
@@ -12,8 +12,8 @@ import {
 } from "./codingWorkbenchModelReadiness";
 
 export interface WorkbenchModelNotice {
-  /** The one alert sentence, or null; its wording follows the model's readiness fact. */
-  readonly alert: string | null;
+  /** The visible sentence and severity selected from the same readiness or failure fact. */
+  readonly alert: WorkbenchAlertNotice | null;
   readonly modelReadiness: WorkbenchModelReadiness | null;
   readonly modelActivation: ModelActivation;
   /** Whether what is missing is a setup step (a calm hint) or a real failure (#4848). */
@@ -60,7 +60,7 @@ export function useWorkbenchModelNotice(input: {
   const alert =
     modelActivation.state.status === "running"
       ? null
-      : visibleAlert(
+      : visibleWorkbenchNotice(
           state,
           t,
           input.setupVisible,

@@ -120,7 +120,9 @@ different workspace and the bound pointer fails closed. A paired Workbench first
 folder intent through `POST /api/task-workspaces/folder/attempt`. The server binds the one-use receipt
 to its installation, originating paired session and chosen slot. `POST /api/task-workspaces/folder`
 claims it before admission, checks the claim before closing Undo and before changing the pointer,
-and refuses a folder that is a Git repository (a `.git` entry or a readable HEAD). The selection is
+and refuses a folder that is a Git repository (a `.git` entry or a readable HEAD) with the closed code
+`FOLDER_IS_REPOSITORY`. The reserved intent includes the person's choice of the own folder
+(`placeChosen`, ADR-0090), so a claim cannot add it later. The selection is
 logged on `task-workspace.lifecycle` with `workspaceKind: "folder"`.
 
 After losing the response, a currently paired session of the same installation can use the exact

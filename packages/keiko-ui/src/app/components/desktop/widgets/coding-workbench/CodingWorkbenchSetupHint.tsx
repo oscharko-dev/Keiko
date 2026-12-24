@@ -22,6 +22,7 @@ interface HintInput {
   readonly activation: ModelActivation;
   readonly onOpenSettings: (() => void) | undefined;
   readonly onChooseRepository: () => void;
+  readonly modelContextTooSmall: boolean;
 }
 
 /** The model this window can activate in place, or null. */
@@ -97,12 +98,23 @@ export function CodingWorkbenchSetupHint({
       mark="model"
       testId="coding-workbench-setup-hint"
       title={t(`codingWorkbench.setupHint.${step}.title`)}
-      body={
-        model === null
-          ? t(`codingWorkbench.setupHint.${step}.body`)
-          : t("codingWorkbench.source.unavailableReason.conversation-not-activated", { model })
-      }
+      body={modelSetupBody(step, model, input.modelContextTooSmall, t)}
       actions={hintActions(steps, input, t)}
     />
   );
+}
+
+function modelSetupBody(
+  step: NonNullable<ReturnType<typeof modelSetupStep>>,
+  model: string | null,
+  contextTooSmall: boolean,
+  t: CodingWorkbenchTranslate,
+): string {
+  if (model !== null) {
+    return t("codingWorkbench.source.unavailableReason.conversation-not-activated", { model });
+  }
+  if (step === "choose-model" && contextTooSmall) {
+    return t("codingWorkbench.source.unavailableReason.model-context-window-insufficient");
+  }
+  return t(`codingWorkbench.setupHint.${step}.body`);
 }

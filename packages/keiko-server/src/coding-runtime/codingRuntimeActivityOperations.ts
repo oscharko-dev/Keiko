@@ -150,6 +150,12 @@ const RUNTIME_CONFINEMENT_FAILED_BASE = {
 } as const;
 
 const RUNTIME_CONFINEMENT_FAILED_FIELDS = {
+  windowsRuntimeSpawn: {
+    type: "string",
+    dataClass: "closed-enum",
+    required: false,
+    values: ["missing", "access-denied", "resources-exhausted", "unknown", "other"],
+  },
   launchPhase: {
     type: "string",
     dataClass: "closed-enum",
@@ -162,9 +168,16 @@ const RUNTIME_CONFINEMENT_FAILED_FIELDS = {
       "git-attestation",
       "sandbox-plan",
       "process-spawn",
+      "supervisor-start-proof",
       "launcher-diagnostics",
       "tree-ownership",
     ],
+  },
+  windowsStartupReason: {
+    type: "string",
+    dataClass: "closed-enum",
+    required: false,
+    values: ["probe-timeout", "probe-silent-exit", "probe-mismatch"],
   },
   backend: {
     type: "string",
@@ -592,7 +605,17 @@ export const RUNTIME_PROCESS_GUARD_UNAVAILABLE_OPERATION = defineActivityLogOper
       type: "string",
       dataClass: "closed-enum",
       required: true,
-      values: ["spawn-refused", "probe-failed", "probe-timeout", "probe-mismatch"],
+      values: [
+        "missing",
+        "policy-refused",
+        "spawn-refused",
+        "stopped-before-start",
+        "probe-failed",
+        "probe-waiting",
+        "probe-timeout",
+        "probe-mismatch",
+        "probe-silent-exit",
+      ],
     },
   },
   causal: "correlation",
@@ -616,7 +639,13 @@ export const RUNTIME_UNGUARDED_TREE_REAPED_OPERATION = defineActivityLogOperatio
       type: "string",
       dataClass: "closed-enum",
       required: true,
-      values: ["proven", "unproven"],
+      values: ["proven", "root-only", "unproven"],
+    },
+    rootOnlyReason: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: ["early-exit", "table-denied"],
     },
     trackedDescendantCount: { type: "integer", dataClass: "count", required: true },
     killedDescendantCount: { type: "integer", dataClass: "count", required: true },
@@ -626,5 +655,41 @@ export const RUNTIME_UNGUARDED_TREE_REAPED_OPERATION = defineActivityLogOperatio
   analyzerProjection: "process-lifecycle",
   failureClasses: ["runtime-confinement-unavailable"],
   proofIds: ["runtime.process-guard.unguarded-reap.emitted-line"],
+  releaseImpact: "patch",
+});
+
+// A cleanup check on the original Windows job cannot supply a root exit code.
+export const RUNTIME_WINDOWS_JOB_RECONCILED_OPERATION = defineActivityLogOperation({
+  contractKind: "activity-log-operation",
+  schemaVersion: 1,
+  op: "runtime.confinement.job-reconciled",
+  category: "process",
+  owner: "keiko-server",
+  emitter: "coding-runtime.nativeRuntimeProcessBackend.reconcileWindowsJob",
+  fields: {
+    proofSource: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: true,
+      values: ["helper", "process-table"],
+    },
+    timeoutPhase: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: ["before-dispatch", "after-dispatch", "process-table"],
+    },
+    outcome: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: true,
+      values: ["proven", "root-only", "unproven"],
+    },
+  },
+  causal: "correlation",
+  lifecycle: "state",
+  analyzerProjection: "process-lifecycle",
+  failureClasses: ["runtime-confinement"],
+  proofIds: ["runtime.confinement.job-reconciled.emitted-line"],
   releaseImpact: "patch",
 });

@@ -1,3 +1,4 @@
+import { MODEL_MISTAKE_ROUND_BOUND } from "./coding-sidecar-model-mistakes.js";
 import {
   boundGatewayToolCatalog,
   GATEWAY_NATIVE_TOOL_ADVERTISEMENT_LIMITS,
@@ -24,6 +25,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { PassThrough, Writable } from "node:stream";
+import * as agents from "./coding-runtime/opencodeAgents.js";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import {
   Gateway,
@@ -32,6 +34,7 @@ import {
   ResponseRedactionError,
   ReasoningHistoryUnavailableError,
   resolveCodingSafeSidecarGatewayProfile,
+  toolCallingConfigurationFingerprint,
   type GatewayCallRequest,
   type GatewayConfig,
   type GatewayRequest,
@@ -147,6 +150,7 @@ import {
 import { observeGatewayPromptTokens } from "./coding-runtime/codingRuntimeContextUsageObservation.js";
 import { codingJiraCatalogAccounting } from "./coding-runtime/codingJiraCatalogBudget.js";
 import { CodingRuntimeEventHub } from "./coding-runtime/codingRuntimeEventHub.js";
+import { createCodingSafeActivityProjection } from "./coding-runtime/codingSafeActivityProjection.js";
 import type { CodingRunEvents, ResolvedCodingRun } from "./coding-runtime/codingRunHost.js";
 import {
   expectActivityLogProof,
@@ -474,6 +478,16 @@ const PINNED_MODEL_VISIBLE_TOOLS = JSON.parse(
   ),
 ) as readonly { readonly name: string; readonly parameters: Readonly<Record<string, unknown>> }[];
 
+const PINNED_NATIVE_TOOLS = JSON.parse(
+  readFileSync(
+    new URL(
+      `./coding-runtime/opencodeToolSchemas.opencode-${OPENCODE_PINNED_VERSION}-advertised.fixture.json`,
+      import.meta.url,
+    ),
+    "utf8",
+  ),
+) as readonly { readonly name: string; readonly parameters: unknown }[];
+
 function pinnedToolSchema(name: string): Readonly<Record<string, unknown>> {
   const tool = PINNED_MODEL_VISIBLE_TOOLS.find((candidate) => candidate.name === name);
   if (tool === undefined) throw new TypeError(`Missing captured OpenCode tool: ${name}`);
@@ -600,6 +614,31 @@ describe("coding-sidecar gateway", () => {
   afterEach(() => {
     resetServerLogger();
     vi.unstubAllEnvs();
+  });
+
+  it("publishes provider counts for the authenticated run even when tool text is held", async () => {
+    const write = vi.fn();
+    const beginCodingModelStep = vi.fn(() => ({ step: 3, write }));
+    const result = await handleCodingSidecarGatewayChatCompletions(
+      authenticatedContext({
+        model: "azure-coding-model",
+        stream: true,
+        messages: [{ role: "user", content: "continue" }],
+        tools: [],
+      }),
+      {
+        ...depsValue(configValue(provider(), capability())),
+        beginCodingModelStep,
+        codingSidecarGatewayChatStreamFactory: () =>
+          async function* (request: GatewayCallRequest): AsyncGenerator<GatewayStreamChunk> {
+            request.generationObserver?.(384);
+            yield* streamedResponse(assistantResponse("azure-coding-model"));
+          },
+      },
+    );
+    expect(result).toBe(STREAMING);
+    expect(beginCodingModelStep).toHaveBeenCalledWith("run-gateway-test");
+    expect(write.mock.calls).toEqual([[{ step: 3, chars: 0 }], [{ step: 3, chars: 384 }]]);
   });
 
   // #3873 review: the outage window is an explicit request signal that only this route sets, on its
@@ -6495,6 +6534,9 @@ describe("coding sidecar gateway turn failure projection", () => {
   it.each([
     [new ProviderError("synthetic unavailable", 503), "provider-failed", 503],
     [new ProviderError("empty assistant stream", 200), "stream-incomplete", 503],
+    // One damaged data line is retried like a cut stream; an oversized answer stays a final rejection.
+    [new ProviderResponseInvalidError("coding", "json-invalid"), "stream-incomplete", 503],
+    [new ProviderResponseInvalidError("coding", "size-exceeded"), "provider-failed", 400],
     // #3591 (1.1.7): the budget ran out before any content — a budget to raise, not a broken stream.
     [new ProviderOutputExhaustedError("coding"), "output-exhausted", 503],
     // #3610: the provider answered with neither content nor a tool call — not a broken stream.
@@ -9162,38 +9204,44 @@ describe("coding sidecar gateway model reasoning (#3878)", () => {
     expect(response.body()).not.toContain("partial");
   });
 
-  // An oversized or unparseable provider answer is the same answer on every attempt: the runtime
-  // must not retry it as a dropped connection.
-  it("ends a live turn whose provider answer was unusable as a final rejection, not a stream interruption", async () => {
-    const sink = captureServerLog("info");
-    const response = mockResponse({ captureBody: true });
-    const deps = {
-      ...runtimeGatewayDeps(
-        () => ({ ok: true, binding: { runId: "run-invalid-answer" } }),
-        undefined,
-        createOpenCodeGatewayReadinessRegistry(),
-        (): (() => AsyncIterable<GatewayStreamChunk>) =>
-          async function* (): AsyncGenerator<GatewayStreamChunk> {
-            await Promise.resolve();
-            yield { type: "delta", token: "partial" };
-            throw new ProviderResponseInvalidError("azure-coding-model", "size-exceeded");
-          },
-      ),
-      codingRuntimeOrchestrator: {
-        getSnapshot: () => ({ state: "running", revision: 3 }),
-      } as unknown as UiHandlerDeps["codingRuntimeOrchestrator"],
-    } as UiHandlerDeps;
+  // An oversized answer is the same answer on every attempt, so the runtime must not retry it. One
+  // damaged data line is a fault of that one answer: the runtime retries it like a cut stream.
+  it.each([
+    ["size-exceeded", "provider-failed", "refused"],
+    ["json-invalid", "stream-incomplete", "allowed"],
+  ] as const)(
+    "settles a live turn whose provider answer was %s as %s, retry %s",
+    async (reason, failureCode, runtimeRetry) => {
+      const sink = captureServerLog("info");
+      const response = mockResponse({ captureBody: true });
+      const deps = {
+        ...runtimeGatewayDeps(
+          () => ({ ok: true, binding: { runId: "run-invalid-answer" } }),
+          undefined,
+          createOpenCodeGatewayReadinessRegistry(),
+          (): (() => AsyncIterable<GatewayStreamChunk>) =>
+            async function* (): AsyncGenerator<GatewayStreamChunk> {
+              await Promise.resolve();
+              yield { type: "delta", token: "partial" };
+              throw new ProviderResponseInvalidError("azure-coding-model", reason);
+            },
+        ),
+        codingRuntimeOrchestrator: {
+          getSnapshot: () => ({ state: "running", revision: 3 }),
+        } as unknown as UiHandlerDeps["codingRuntimeOrchestrator"],
+      } as UiHandlerDeps;
 
-    await handleCodingSidecarGatewayChatCompletions(liveTurnContext(response), deps);
+      await handleCodingSidecarGatewayChatCompletions(liveTurnContext(response), deps);
 
-    expect(
-      sink.events.find((event) => event.op === "coding-sidecar.gateway.turn-failed")?.extra,
-    ).toMatchObject({
-      runId: "run-invalid-answer",
-      failureCode: "provider-failed",
-      runtimeRetry: "refused",
-    });
-  });
+      expect(
+        sink.events.find((event) => event.op === "coding-sidecar.gateway.turn-failed")?.extra,
+      ).toMatchObject({
+        runId: "run-invalid-answer",
+        failureCode,
+        runtimeRetry,
+      });
+    },
+  );
 });
 
 // #3873 (F17): the allowance a coding turn actually sends, derived from the production entry points
@@ -11168,6 +11216,227 @@ function nativeCodeModeRequestTools(): ModelVisibleRequestTool[] {
   return modelVisibleTools(fixture.tools);
 }
 
+it.each([false, true])(
+  "admits direct readiness without shell and rejects an unexpected shell before forwarding (MCP %s)",
+  async (withMcp) => {
+    const runId = "run-without-shell";
+    const readiness = createOpenCodeGatewayReadinessRegistry("direct");
+    expect(readiness.bindWindowsShell).toBeUndefined();
+    const mcp = modelVisibleTools([{ name: "docs_lookup", parameters: { type: "object" } }]);
+    if (withMcp) readiness.bindMappedMcpTools?.(runId, [["docs_lookup"]]);
+    const chat = vi.fn(() => Promise.resolve(assistantResponse("azure-coding-model")));
+    const deps = runtimeGatewayDeps(
+      () => ({ ok: true, binding: { runId } }),
+      () => chat,
+      readiness,
+    );
+    const tools = [...modelVisibleTools(), ...(withMcp ? mcp : [])];
+    const pending = readiness.waitForObservedRequest(runId, new AbortController().signal);
+    const send = (content: string): Promise<RouteResult | typeof STREAMING> =>
+      handleCodingSidecarGatewayChatCompletions(
+        authenticatedContext({ model: "coding", messages: [{ role: "user", content }], tools }),
+        deps,
+      );
+    expect(await send(OPENCODE_RUNTIME_READINESS_PROMPT)).toMatchObject({ status: 200 });
+    expect(await pending).toBe(true);
+    tools.push(...modelVisibleTools(PINNED_NATIVE_TOOLS.filter(({ name }) => name === "shell")));
+    expect(await send("continue")).toMatchObject({ status: 403 });
+    expect(chat).not.toHaveBeenCalled();
+  },
+);
+
+describe("direct Windows Workbench shell contract when enabled", () => {
+  beforeEach(() => {
+    const offer = vi.spyOn(agents, "windowsWorkbenchShellEnabled").mockReturnValue(true);
+    return (): void => {
+      offer.mockRestore();
+    };
+  });
+
+  const RUN = "run-with-windows-shell";
+  const SHELL = modelVisibleTools(PINNED_NATIVE_TOOLS.filter(({ name }) => name === "shell"));
+  const MCP = modelVisibleTools([{ name: "docs_lookup", parameters: { type: "object" } }]);
+  const send = (
+    deps: UiHandlerDeps,
+    tools: ModelVisibleRequestTool[],
+    content = "continue",
+  ): Promise<RouteResult | typeof STREAMING> =>
+    handleCodingSidecarGatewayChatCompletions(
+      authenticatedContext({ model: "coding", messages: [{ role: "user", content }], tools }),
+      deps,
+    );
+
+  it("sends the pinned shell, selected MCP and entire mapped catalog through the provider adapter", async () => {
+    resetGatewayInstanceCacheForTests();
+    const readiness = createOpenCodeGatewayReadinessRegistry();
+    readiness.bindWindowsShell?.(RUN);
+    readiness.bindMappedMcpTools?.(RUN, [["docs_lookup"]]);
+    const deps = runtimeGatewayDeps(
+      () => ({ ok: true, binding: { runId: RUN } }),
+      undefined,
+      readiness,
+    );
+    const tools = [...modelVisibleTools(), ...SHELL, ...MCP];
+    const sent: ModelVisibleRequestTool[][] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((_input: string | URL | Request, init?: RequestInit): Promise<Response> => {
+        if (typeof init?.body !== "string")
+          throw new TypeError("Expected serialized provider request");
+        sent.push((JSON.parse(init.body) as { tools: ModelVisibleRequestTool[] }).tools);
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({ choices: [{ finish_reason: "stop", message: { content: "ok" } }] }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          ),
+        );
+      }),
+    );
+    try {
+      const partial = readiness.waitForObservedRequest(RUN, new AbortController().signal);
+      expect(
+        await send(deps, [...modelVisibleTools(), ...SHELL], OPENCODE_RUNTIME_READINESS_PROMPT),
+      ).toMatchObject({ status: 403 });
+      expect(await partial).toBe(false);
+      const full = readiness.waitForObservedRequest(RUN, new AbortController().signal);
+      expect(await send(deps, tools, OPENCODE_RUNTIME_READINESS_PROMPT)).toMatchObject({
+        status: 200,
+      });
+      expect(await full).toBe(true);
+      expect(sent).toHaveLength(0);
+      expect(await send(deps, tools)).toMatchObject({ status: 200 });
+      expect(sent).toHaveLength(1);
+      expect(sent[0]?.map((tool) => tool.function.name).sort()).toEqual(
+        [...OPENCODE_MODEL_VISIBLE_TOOL_NAMES, "shell", "docs_lookup"].sort(),
+      );
+      expect(sent[0]?.find((tool) => tool.function.name === "shell")?.function.parameters).toEqual(
+        SHELL[0]?.function.parameters,
+      );
+    } finally {
+      vi.unstubAllGlobals();
+      resetGatewayInstanceCacheForTests();
+    }
+  });
+
+  it.each([false, true])(
+    "requires a shell for the armed Windows Build challenge with MCP %s",
+    async (withMcp) => {
+      const sink = captureServerLog("warn");
+      const readiness = createOpenCodeGatewayReadinessRegistry();
+      readiness.bindWindowsShell?.(RUN);
+      if (withMcp) readiness.bindMappedMcpTools?.(RUN, [["docs_lookup"]]);
+      const deps = runtimeGatewayDeps(
+        () => ({ ok: true, binding: { runId: RUN } }),
+        undefined,
+        readiness,
+      );
+      const tools = [...modelVisibleTools(), ...(withMcp ? MCP : [])];
+      const pending = readiness.waitForObservedRequest(RUN, new AbortController().signal);
+      expect(await send(deps, tools, OPENCODE_RUNTIME_READINESS_PROMPT)).toMatchObject({
+        status: 403,
+      });
+      expect(await pending).toBe(false);
+      expect(readiness.isVerified(RUN)).toBe(false);
+      expect(readiness.mappedMcpReadinessRejected?.(RUN)).toBe(false);
+      expect(
+        sink.events.find((event) => event.op === "coding-sidecar.gateway.rejected")?.extra,
+      ).toMatchObject({
+        expectedToolCount: modelVisibleTools().length + 1 + (withMcp ? 1 : 0),
+        receivedToolCount: tools.length,
+        missingToolCount: 1,
+        unexpectedToolCount: 0,
+      });
+      const complete = readiness.waitForObservedRequest(RUN, new AbortController().signal);
+      expect(
+        await send(deps, [...tools, ...SHELL], OPENCODE_RUNTIME_READINESS_PROMPT),
+      ).toMatchObject({ status: 200 });
+      expect(await complete).toBe(true);
+    },
+  );
+
+  it("accepts a mapped Plan turn without shell and advertises shell only on a turn that supplies it", async () => {
+    const readiness = createOpenCodeGatewayReadinessRegistry();
+    readiness.bindWindowsShell?.(RUN);
+    const chat = vi.fn((_request: GatewayRequest) =>
+      Promise.resolve(assistantResponse("azure-coding-model")),
+    );
+    const deps = runtimeGatewayDeps(
+      () => ({ ok: true, binding: { runId: RUN } }),
+      () => chat,
+      readiness,
+    );
+    expect(await send(deps, modelVisibleTools())).toMatchObject({ status: 200 });
+    expect(await send(deps, [...modelVisibleTools(), ...SHELL])).toMatchObject({ status: 200 });
+    const offers = chat.mock.calls.map(([request]) => boundGatewayToolCatalog(request.toolCatalog));
+    expect(offers[0]).not.toHaveProperty("runtimeWindowsShell");
+    expect(offers[1]).not.toHaveProperty("runtimeMcpTools");
+    expect(offers[1]?.runtimeWindowsShell?.tools.map(({ name }) => name)).toEqual(["shell"]);
+  });
+
+  it("binds once per direct run, independently of MCP aliases", () => {
+    for (const profile of ["native", "code-mode"] as const) {
+      expect(() => createOpenCodeGatewayReadinessRegistry(profile).bindWindowsShell?.(RUN)).toThrow(
+        TypeError,
+      );
+    }
+    const readiness = createOpenCodeGatewayReadinessRegistry();
+    expect(() => readiness.bindMappedMcpTools?.(RUN, [["shell"]])).toThrow(TypeError);
+    expect(() => readiness.bindWindowsShell?.("")).toThrow(TypeError);
+    readiness.bindWindowsShell?.(RUN);
+    expect(() => readiness.bindWindowsShell?.(RUN)).toThrow(TypeError);
+    readiness.clear(RUN, true);
+    expect(readiness.windowsShellBound?.(RUN)).toBe(true);
+    readiness.clear(RUN);
+    expect(readiness.windowsShellBound?.(RUN)).toBe(false);
+  });
+
+  function previousBinding(
+    kind: string,
+  ): ReturnType<typeof createOpenCodeGatewayReadinessRegistry> {
+    const readiness = createOpenCodeGatewayReadinessRegistry();
+    if (kind !== "unbound")
+      readiness.bindWindowsShell?.(kind === "wrong-run" ? "another-run" : RUN);
+    if (kind === "retired") readiness.clear(RUN);
+    return readiness;
+  }
+
+  it.each([
+    "unbound",
+    "wrong-run",
+    "retired",
+    "duplicate",
+    "schema",
+    "renamed",
+    "missing-mapped",
+    "oversize",
+  ])("refuses a %s shell offer before provider admission", async (kind) => {
+    const readiness = previousBinding(kind);
+    const chat = vi.fn(() => Promise.resolve(assistantResponse("azure-coding-model")));
+    const deps = runtimeGatewayDeps(
+      () => ({ ok: true, binding: { runId: RUN } }),
+      () => chat,
+      readiness,
+    );
+    const tools = modelVisibleTools();
+    if (kind === "missing-mapped") tools.pop();
+    if (kind === "duplicate") tools.push(...SHELL);
+    for (const tool of SHELL) {
+      const definition = tool.function;
+      const parameters =
+        kind === "schema" ? { type: "object", properties: {} } : definition.parameters;
+      const name = kind === "renamed" ? "bash" : definition.name;
+      const description =
+        kind === "oversize"
+          ? "x".repeat(GATEWAY_NATIVE_TOOL_ADVERTISEMENT_LIMITS.maxDescriptionChars + 1)
+          : "";
+      const advertised = { name, parameters, description };
+      tools.push({ type: "function", function: advertised });
+    }
+    expect(await send(deps, tools)).toMatchObject({ status: 403 });
+    expect(chat).not.toHaveBeenCalled();
+  });
+});
+
 describe("mapped OpenCode MCP offers", () => {
   const ALIAS = "selected_probe";
   const RUN = "run-with-selected-mcp";
@@ -11555,6 +11824,249 @@ describe("configuration-bound chat serving for new coding tasks", () => {
       deps.gatewayConfig,
     );
   }
+
+  const firstProofMs = Date.parse("2026-09-11T00:00:00.000Z");
+  const admittedMs = firstProofMs + TOOL_CALLING_VERIFICATION_MAX_AGE_MS - 300_000;
+  const recheckedMs = firstProofMs + TOOL_CALLING_VERIFICATION_MAX_AGE_MS + 1;
+  const primary = "azure-coding-model";
+  const alternate = "small-coding-model";
+
+  function provenModel(
+    served: ModelProviderConfig,
+    checkedAtMs: number,
+    status: "verified" | "unsupported" = "verified",
+  ): ModelCapability {
+    return capability({
+      id: served.modelId,
+      toolCalling: status === "verified",
+      toolCallingVerification: {
+        status,
+        checkedAt: new Date(checkedAtMs).toISOString(),
+        configurationFingerprint: toolCallingConfigurationFingerprint(served),
+        probe: "gateway-tool-calling-v1",
+      },
+    });
+  }
+
+  function renewedCatalog(
+    changed = provider(),
+    proof = provenModel(changed, recheckedMs),
+  ): GatewayConfig {
+    const secondary = provider({ modelId: alternate });
+    return {
+      ...configValue(changed, proof),
+      providers: [changed, secondary],
+      capabilities: [proof, provenModel(secondary, recheckedMs)],
+    };
+  }
+
+  function admittedProofRoute(): {
+    readonly ask: (model?: string) => Promise<RouteResult | typeof STREAMING>;
+    readonly dispatched: string[];
+    readonly readiness: ReturnType<typeof createOpenCodeGatewayReadinessRegistry>;
+    readonly deps: UiHandlerDeps;
+    readonly publish: (config: GatewayConfig) => void;
+  } {
+    vi.useFakeTimers({ toFake: ["Date"], now: admittedMs });
+    const providers = [provider(), provider({ modelId: alternate })];
+    let active: GatewayConfig = {
+      ...configValue(provider(), capability()),
+      providers,
+      capabilities: providers.map((entry) => provenModel(entry, firstProofMs)),
+    };
+    const holder = { ...freshServingHolder(active), current: (): GatewayConfig => active };
+    const readiness = createOpenCodeGatewayReadinessRegistry("native", holder);
+    const dispatched: string[] = [];
+    const deps = {
+      ...runtimeGatewayDeps(
+        () => ({
+          ok: true,
+          binding: { runId: "run-tool-proof", modelProfileId: primary },
+          issuedAtMs: admittedMs,
+        }),
+        () =>
+          (request: GatewayRequest): Promise<NormalizedResponse> => {
+            dispatched.push(request.modelId);
+            return Promise.resolve(assistantResponse(request.modelId));
+          },
+        readiness,
+      ),
+      gatewayConfig: holder,
+    };
+    expect(liveAdmission(deps)).toEqual({ profileId: primary });
+    readiness.bindContinuationRoute("run-tool-proof", undefined);
+    return {
+      deps,
+      dispatched,
+      readiness,
+      publish: (config): void => {
+        active = config;
+      },
+      ask: (model = "coding") =>
+        handleCodingSidecarGatewayChatCompletions(
+          authenticatedContext({
+            model,
+            messages: [{ role: "user", content: "continue" }],
+            tools: modelVisibleTools(),
+          }),
+          deps,
+        ),
+    };
+  }
+
+  it("keeps the primary model's live step when a native agent streams on another model", async () => {
+    const route = admittedProofRoute();
+    const sink = captureServerLog("info");
+    const runId = "run-tool-proof";
+    const projection = createCodingSafeActivityProjection();
+    projection.open({
+      runId,
+      workspaceId: "workspace-proof",
+      workspaceIsCurrent: () => true,
+      authorityExpiresAt: new Date(recheckedMs).toISOString(),
+    });
+    const counts = vi.fn();
+    const subscription = projection.subscribeContent(vi.fn(), counts);
+    const dispatched: string[] = [];
+    const settled: (RouteResult | typeof STREAMING)[] = [];
+    const deps: UiHandlerDeps = {
+      ...route.deps,
+      beginCodingModelStep: (id) => projection.beginModelStep?.(id),
+      codingSidecarGatewayChatStreamFactory: () =>
+        async function* (request: GatewayCallRequest): AsyncGenerator<GatewayStreamChunk> {
+          dispatched.push(request.modelId);
+          if (dispatched.length === 1) {
+            request.generationObserver?.(128);
+            settled.push(await ask(alternate));
+            request.generationObserver?.(384);
+          } else request.generationObserver?.(4096);
+          yield* streamedResponse(assistantResponse(request.modelId));
+        },
+    };
+    function ask(model: string): Promise<RouteResult | typeof STREAMING> {
+      const messages = [{ role: "user", content: "continue" }];
+      const ctx = authenticatedContext({
+        model,
+        stream: true,
+        messages,
+        tools: modelVisibleTools(),
+      });
+      return handleCodingSidecarGatewayChatCompletions(ctx, deps);
+    }
+    try {
+      settled.push(await ask("coding"));
+      expect(dispatched).toEqual([primary, alternate]);
+      expect(settled).toEqual([STREAMING, STREAMING]);
+      const usage = sink.events.filter((e) => e.op === "coding-sidecar.gateway.usage-settled");
+      expect(usage.map((e) => e.extra?.completionTokens)).toEqual([8, 8]);
+      expect(counts.mock.calls).toEqual([
+        [{ kind: "model-progress", runId, step: 1, chars: 0 }],
+        [{ kind: "model-progress", runId, step: 1, chars: 128 }],
+        [{ kind: "model-progress", runId, step: 1, chars: 384 }],
+      ]);
+    } finally {
+      subscription.detach();
+      projection.purgeAll("shutdown");
+    }
+  });
+
+  it.each(["coding", alternate])(
+    "keeps the admitted tool proof through a fresh recheck for %s",
+    async (model) => {
+      const route = admittedProofRoute();
+      const log = captureServerLog("info");
+      const source = model === "coding" ? primary : alternate;
+      const generation = route.deps.gatewayConfig?.generation();
+      expect(await route.ask(model)).toMatchObject({ status: 200 });
+      vi.setSystemTime(recheckedMs);
+      expect(() => liveAdmission(route.deps)).toThrow(
+        expect.objectContaining({
+          failureCode: "model-unavailable",
+          reason: "tool-calling-unverified",
+        }) as Error,
+      );
+      expect(await route.ask(model)).toMatchObject({ status: 200 });
+      route.publish(
+        model === "coding"
+          ? renewedCatalog()
+          : renewedCatalog(provider(), provenModel(provider(), firstProofMs)),
+      );
+      expect(route.deps.gatewayConfig?.generation()).toBe(generation);
+      expect(await route.ask(model)).toMatchObject({ status: 200 });
+      expect(route.dispatched).toEqual([source, source, source]);
+      const validated = log.events.filter(
+        (entry) => entry.op === "coding-sidecar.gateway.request-validated",
+      );
+      expect(validated).toHaveLength(3);
+      expect(validated.at(-1)?.extra).toMatchObject({ completeness: "complete", loss: "none" });
+      expect(JSON.stringify(log.events)).not.toContain(provider().apiKey);
+    },
+  );
+
+  it("uses the admitted tool proof through a manual recheck before expiry", async () => {
+    const route = admittedProofRoute();
+    vi.setSystemTime(admittedMs + 1);
+    route.publish(renewedCatalog(provider(), provenModel(provider(), admittedMs + 1)));
+    expect(await route.ask()).toMatchObject({ status: 200 });
+    expect(route.dispatched).toEqual([primary]);
+  });
+
+  it("refuses a different native agent deployment for the admitted tool proof", async () => {
+    const route = admittedProofRoute();
+    vi.setSystemTime(recheckedMs);
+    const replacement = provider({ modelId: alternate, deploymentIdentitySha256: "f".repeat(64) });
+    route.publish({
+      ...renewedCatalog(),
+      providers: [provider(), replacement],
+      capabilities: [provenModel(provider(), firstProofMs), provenModel(replacement, recheckedMs)],
+    });
+    expect(await route.ask(alternate)).toMatchObject({
+      status: 400,
+      body: { error: { code: "INVALID_MODEL" } },
+    });
+    expect(route.dispatched).toEqual([]);
+  });
+
+  it.each([
+    "future",
+    "expired",
+    "unsupported",
+    "deployment",
+    "fingerprint",
+    "generation",
+    "cleared",
+  ])("keeps the admitted tool proof closed on %s replacement", async (change) => {
+    const route = admittedProofRoute();
+    vi.setSystemTime(recheckedMs);
+    const other = provider({ deploymentIdentitySha256: "f".repeat(64) });
+    route.publish(renewedCatalog());
+    if (change === "future")
+      route.publish(renewedCatalog(provider(), provenModel(provider(), recheckedMs + 1)));
+    if (change === "expired")
+      vi.setSystemTime(recheckedMs + TOOL_CALLING_VERIFICATION_MAX_AGE_MS + 1);
+    if (change === "unsupported")
+      route.publish(
+        renewedCatalog(provider(), provenModel(provider(), recheckedMs, "unsupported")),
+      );
+    if (change === "deployment") route.publish(renewedCatalog(other));
+    if (change === "fingerprint")
+      route.publish(renewedCatalog(provider(), provenModel(other, recheckedMs)));
+    if (change === "generation") {
+      const rotated = renewedCatalog(provider({ apiKey: "test-rotated" }));
+      route.publish(rotated);
+      route.deps.gatewayConfig?.set(rotated, true);
+      route.deps.gatewayConfig?.recordVerifiedCapability(
+        primary,
+        { conversationReady: true },
+        new Date(recheckedMs).toISOString(),
+        route.deps.gatewayConfig.generation(),
+      );
+      route.readiness.bindContinuationRoute("run-tool-proof", undefined);
+    }
+    if (change === "cleared") route.readiness.clear("run-tool-proof");
+    expect(await route.ask()).toMatchObject({ status: 503 });
+    expect(route.dispatched).toEqual([]);
+  });
 
   // #4492 finding 8: with models configured but none activated the Workbench said "Choose Check
   // tool calling" while it hides that button until an activated model is chosen.
@@ -13700,22 +14212,12 @@ describe("coding sidecar gateway textual tool-call recovery (M-1)", () => {
 
   // The REAL native catalog the sidecar sees: the pinned OpenCode advertisement, with its own tool
   // names (`todowrite`, `shell`, …) and parameter schemas.
-  const NATIVE_RECOVERY_TOOLS = (
-    JSON.parse(
-      readFileSync(
-        new URL(
-          `./coding-runtime/opencodeToolSchemas.opencode-${OPENCODE_PINNED_VERSION}-advertised.fixture.json`,
-          import.meta.url,
-        ),
-        "utf8",
-      ),
-    ) as readonly { readonly name: string; readonly parameters: unknown }[]
-  )
-    .filter((tool) => !tool.name.startsWith("keiko_"))
-    .map((tool) => ({
-      type: "function" as const,
-      function: { name: tool.name, description: "", parameters: tool.parameters },
-    }));
+  const NATIVE_RECOVERY_TOOLS = PINNED_NATIVE_TOOLS.filter(
+    (tool) => !tool.name.startsWith("keiko_"),
+  ).map((tool) => ({
+    type: "function" as const,
+    function: { name: tool.name, description: "", parameters: tool.parameters },
+  }));
   // The answer observed live (M-1, Gemma 4 31B): a plan written as `<todo>` elements, then the call.
   const GEMMA_MARKUP = `<todo> <todo content="Verify the fix by running npm test" status="in_progress"/> <todo content="Commit the fix" status="pending"/> </todo>\n<shell command="npm test | tail -n 1" />`;
   const QWEN_MARKUP = `<tool_call>\n{"name": "shell", "arguments": {"command": "git commit -am fix"}}\n</tool_call>`;
@@ -13946,6 +14448,198 @@ describe("coding sidecar gateway textual tool-call recovery (M-1)", () => {
         },
       ]);
       expect(JSON.stringify(sink.events)).not.toContain("synthetic-provider-terminal");
+    },
+  );
+
+  // A model that names a tool it was not offered, or sends arguments the tool does not take, gets a
+  // refused result from the runtime; the next request tells it what was wrong (ADR-0003, #4944).
+  const UNOFFERED_RESULT =
+    '{"error":{"type":"tool.execution","message":"No tool named \\"shell\\" is currently available. Please use a tool from the available tool list."},"content":[]}';
+
+  function mistakenRound(
+    id: string,
+    name = "bash",
+    args = '{"command":"PRIVATE_ARGUMENT"}',
+    result = UNOFFERED_RESULT,
+  ): readonly Record<string, unknown>[] {
+    return [
+      {
+        role: "assistant",
+        content: "Let me look.",
+        tool_calls: [{ id, type: "function", function: { name, arguments: args } }],
+      },
+      { role: "tool", tool_call_id: id, content: result },
+    ];
+  }
+
+  interface MistakeCase {
+    readonly profile: "direct" | "native";
+    readonly stream: boolean;
+  }
+  const MISTAKE_CASES: readonly MistakeCase[] = [
+    { profile: "direct", stream: false },
+    { profile: "direct", stream: true },
+    { profile: "native", stream: false },
+    { profile: "native", stream: true },
+  ];
+
+  /** One request through the production route and gateway; only the provider's answer is fixed. */
+  async function askAfterMistakes(
+    { profile, stream }: MistakeCase,
+    history: readonly Record<string, unknown>[],
+    answer: () => Response = () => textualProviderAnswer(stream, "Done.", { completion_tokens: 2 }),
+  ): Promise<{
+    readonly sent: readonly string[];
+    readonly body: string;
+    readonly result: Awaited<ReturnType<typeof handleCodingSidecarGatewayChatCompletions>>;
+    readonly sink: BufferedServerLogSink;
+  }> {
+    const sink = captureServerLog("info");
+    const sent: string[] = [];
+    const gateway = new Gateway(
+      configValue(provider({ maxRetries: 0 }), capability({ streaming: stream })),
+      {
+        log: sink,
+        clock: { now: Date.now, sleep: (): Promise<void> => Promise.resolve() },
+        fetchImpl: (_url, init): Promise<Response> => {
+          if (typeof init?.body !== "string") throw new TypeError("Expected a JSON request body.");
+          sent.push(init.body);
+          return Promise.resolve(answer());
+        },
+      },
+    );
+    const response = mockResponse({ captureBody: true });
+    const result = await handleCodingSidecarGatewayChatCompletions(
+      {
+        ...authenticatedContext({
+          model: "coding",
+          stream,
+          messages: [...TASK_MESSAGES, ...history],
+          tools: profile === "native" ? NATIVE_RECOVERY_TOOLS : modelVisibleTools(),
+        }),
+        res: response.res,
+      },
+      recoveryDeps(
+        (request) => gateway.chat(request),
+        (request) => gateway.chatStream(request),
+        createOpenCodeGatewayReadinessRegistry(profile),
+      ),
+    );
+    return { sent, body: response.body(), result, sink };
+  }
+
+  function sentToolResults(body: string | undefined): readonly string[] {
+    const { messages } = JSON.parse(body ?? "{}") as {
+      readonly messages: readonly { readonly role: string; readonly content: string }[];
+    };
+    return messages.filter((message) => message.role === "tool").map((message) => message.content);
+  }
+
+  it.each(MISTAKE_CASES)(
+    "tells the model what is offered after an unoffered call ($profile, stream $stream)",
+    async (mistake) => {
+      const first = await askAfterMistakes(mistake, mistakenRound("call-1"));
+      const [corrected] = sentToolResults(first.sent[0]);
+
+      expect(corrected?.startsWith(UNOFFERED_RESULT)).toBe(true);
+      expect(corrected).toMatch(/not offered/u);
+      expect(corrected).toContain(mistake.profile === "native" ? "shell" : "keiko_workspace_read");
+      expect(corrected).not.toContain("PRIVATE_ARGUMENT");
+      expect(
+        lineOf(first.sink.events, "coding-sidecar.gateway.request-validated")?.extra,
+      ).toMatchObject({ correctedToolCallCount: 1, mistakenToolRoundCount: 1 });
+      expect(lineOf(first.sink.events, "coding-sidecar.gateway.turn-failed")).toBeUndefined();
+
+      // The earlier round keeps its text, so a provider's prompt cache stays valid.
+      const second = await askAfterMistakes(mistake, [
+        ...mistakenRound("call-1"),
+        ...mistakenRound("call-2"),
+      ]);
+      expect(sentToolResults(second.sent[0])[0]).toBe(corrected);
+    },
+  );
+
+  it("counts the added text in the prompt it admits", async () => {
+    const [native] = MISTAKE_CASES.filter((entry) => entry.profile === "native");
+    if (native === undefined) throw new TypeError("missing case");
+    const estimate = async (result: string): Promise<number> => {
+      const { sink } = await askAfterMistakes(native, mistakenRound("c", "bash", "{}", result));
+      const line = lineOf(sink.events, "coding-sidecar.gateway.request-validated");
+      return line?.extra?.estimatedPromptTokens as number;
+    };
+    // The same bytes, once as a refusal and once as a tool's ordinary output.
+    const plain = UNOFFERED_RESULT.replace('"error"', '"other"');
+    expect(await estimate(UNOFFERED_RESULT)).toBeGreaterThan(await estimate(plain));
+  });
+
+  it.each(MISTAKE_CASES)(
+    "ends a turn that only repeats its mistakes, and not one round earlier ($profile, stream $stream)",
+    async (mistake) => {
+      const rounds = (count: number): readonly Record<string, unknown>[] =>
+        Array.from({ length: count }, (_, index) => mistakenRound(`call-${String(index)}`)).flat();
+      const below = await askAfterMistakes(mistake, rounds(MODEL_MISTAKE_ROUND_BOUND - 1));
+      expect(below.sent).toHaveLength(1);
+
+      const reached = await askAfterMistakes(mistake, rounds(MODEL_MISTAKE_ROUND_BOUND));
+      expect(reached.sent).toEqual([]);
+      expect(
+        lineOf(reached.sink.events, "coding-sidecar.gateway.turn-failed")?.extra,
+      ).toMatchObject({ failureCode: "invalid-tool-call" });
+
+      // A message of the person starts the count again, so the conversation goes on.
+      const resumed = await askAfterMistakes(mistake, [
+        ...rounds(MODEL_MISTAKE_ROUND_BOUND),
+        { role: "user", content: "Please go on." },
+      ]);
+      expect(resumed.sent).toHaveLength(1);
+    },
+  );
+
+  function mistakenProviderAnswer(stream: boolean, name: string, args: string): Response {
+    const message = {
+      content: "Let me look.",
+      tool_calls: [
+        { index: 0, id: "mistake", type: "function", function: { name, arguments: args } },
+      ],
+    };
+    const usage = { prompt_tokens: 10, completion_tokens: 5 };
+    if (!stream) {
+      return Response.json({ choices: [{ message, finish_reason: "tool_calls" }], usage });
+    }
+    const chunks = [
+      { choices: [{ delta: { content: message.content }, finish_reason: null }] },
+      { choices: [{ delta: { tool_calls: message.tool_calls }, finish_reason: "tool_calls" }] },
+      { choices: [], usage },
+    ];
+    return new Response(
+      chunks.map((chunk) => `data: ${JSON.stringify(chunk)}\n\n`).join("") + "data: [DONE]\n\n",
+      { headers: { "content-type": "text/event-stream" } },
+    );
+  }
+
+  it.each(
+    MISTAKE_CASES.flatMap((mistake) => [
+      { ...mistake, name: "bash", args: '{"command":"ls"}' },
+      { ...mistake, name: "UNREADABLE", args: '{"path": "a.txt' },
+      { ...mistake, name: "INCOMPLETE", args: "{}" },
+    ]),
+  )(
+    "hands the mistaken call $name to the runtime as the model wrote it ($profile, stream $stream)",
+    async ({ profile, stream, name, args }) => {
+      const offered = profile === "native" ? "read" : "keiko_workspace_read";
+      const called = name === "bash" ? name : offered;
+      const { result, body, sink } = await askAfterMistakes({ profile, stream }, [], () =>
+        mistakenProviderAnswer(stream, called, args),
+      );
+
+      const answer = stream ? body : JSON.stringify(result);
+      expect(answer).toContain(JSON.stringify({ name: called, arguments: args }));
+      // The native transport forwards every readable call by name and has nothing to hand back.
+      const forwarded = profile === "native" && name !== "UNREADABLE";
+      expect(
+        sink.events.filter((event) => event.op === "gateway.tool-catalog.handed-back"),
+      ).toHaveLength(forwarded ? 0 : 1);
+      expect(lineOf(sink.events, "coding-sidecar.gateway.turn-failed")).toBeUndefined();
     },
   );
 

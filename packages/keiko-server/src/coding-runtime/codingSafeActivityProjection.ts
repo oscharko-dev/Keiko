@@ -1,3 +1,5 @@
+import type { CodingAppSessionModelProgress } from "@oscharko-dev/keiko-contracts/runtime/coding-app-session";
+import type { ModelProgressStep } from "../chat-model-progress.js";
 import { createHash } from "node:crypto";
 import type {
   CodingSafeActivityFeed,
@@ -64,6 +66,7 @@ import {
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
 
 import {
+  describeError,
   emitServerDiagnostic,
   type ServerDiagnosticSink,
   type ServerDiagnosticSummary,
@@ -451,6 +454,8 @@ export type CodingSafeActivitySignal =
       readonly exitStatusCheck?: VerificationKind | undefined;
       /** The finished call ran in a working directory it named itself, not the session's. */
       readonly ownWorkdir?: boolean | undefined;
+      /** In-memory identity of the check scope and its working directory. */
+      readonly checkScopeDigest?: string | undefined;
       /**
        * Where the timeline places the row when that is not this signal's own instant: a subagent's
        * report settles its launch call after later prompts, and the row stays where the call was
@@ -535,7 +540,10 @@ export interface CodingSafeActivitySubscription {
   readonly detach: () => void;
 }
 
+type ProgressListener = (progress: CodingAppSessionModelProgress) => void;
+
 export interface CodingSafeActivityProjection {
+  readonly beginModelStep?: (runId: string) => ModelProgressStep | undefined;
   readonly open: (input: CodingSafeActivityOpenInput) => void;
   readonly ingest: (runId: string, signal: CodingSafeActivitySignal) => boolean;
   readonly recordDrop: (runId: string, reason: CodingSafeActivityDropReason) => void;
@@ -561,6 +569,7 @@ export interface CodingSafeActivityProjection {
   readonly toolDetail: (runId: string, callId: string) => CodingSafeActivityToolDetail | null;
   readonly subscribeContent: (
     listener: (content: CodingSafeActivityContent | null) => void,
+    progress?: ProgressListener,
   ) => CodingSafeActivitySubscription;
 }
 
@@ -667,6 +676,7 @@ interface ProjectionEntry {
   /** The run's failed tool calls: repeated-failure counts and which failures were logged. */
   readonly toolFailures: ToolFailureLedger;
   feed: StoredFeed;
+  modelStep: number;
   /** The run ended and its open calls were settled; no new open call is admitted after it. */
   interrupted: boolean;
 }
@@ -723,7 +733,10 @@ class SafeActivityProjection implements CodingSafeActivityProjection {
   private readonly maxDroppedEventCount: number;
   private readonly maxSubscribers: number;
   private readonly maxSignalIdentities: number;
-  private readonly subscribers = new Set<(content: CodingSafeActivityContent | null) => void>();
+  private readonly subscribers = new Map<
+    (content: CodingSafeActivityContent | null) => void,
+    ProgressListener | undefined
+  >();
   private entry: ProjectionEntry | undefined;
   private subscriberRunId: string | undefined;
   private expiryTimer: ReturnType<typeof setTimeout> | undefined;
@@ -762,6 +775,7 @@ class SafeActivityProjection implements CodingSafeActivityProjection {
       toolFailures: createToolFailureLedger(),
       feed: emptyFeed(input.runId, instant(now)),
       interrupted: false,
+      modelStep: 0,
     };
     if (this.subscribers.size > 0) this.subscriberRunId = input.runId;
     if (!validOpenInput(input, expiresAtMs, now)) this.expireCurrent();
@@ -1034,6 +1048,7 @@ class SafeActivityProjection implements CodingSafeActivityProjection {
       toolFailures: createToolFailureLedger(),
       feed,
       interrupted: false,
+      modelStep: 0,
     };
     if (this.subscribers.size > 0) this.subscriberRunId = runId;
     this.scheduleExpiry(this.entry);
@@ -1078,14 +1093,65 @@ class SafeActivityProjection implements CodingSafeActivityProjection {
     return { kind: "safe-activity", feed: cloneFeed(entry.feed) };
   }
 
+  // Keep the gauge off the history path. A late chunk after a retry, Stop, a workspace change
+  // or a new turn must never affect the next reading. Recheck authority before every delivery.
+  public beginModelStep(runId: string): ModelProgressStep | undefined {
+    const entry = this.liveEntry(runId);
+    if (entry === undefined || entry.interrupted || entry.feed.availability !== "available")
+      return undefined;
+    entry.modelStep += 1;
+    const step = entry.modelStep;
+    const turnId = entry.feed.turns.at(-1)?.turnId;
+    return {
+      step,
+      write: ({ chars }): void => {
+        if (this.liveEntry(runId) !== entry || entry.interrupted || entry.modelStep !== step)
+          return;
+        this.publishProgress({
+          kind: "model-progress",
+          runId,
+          step,
+          chars,
+          ...(turnId === undefined ? {} : { turnId }),
+        });
+      },
+    };
+  }
+
+  private publishProgress(progress: CodingAppSessionModelProgress): void {
+    // A listener can attach a new subscriber during delivery. It starts on the next frame.
+    const recipients = [...this.subscribers];
+    for (const [listener, write] of recipients) {
+      try {
+        write?.(progress);
+      } catch (error) {
+        this.subscribers.delete(listener);
+        // Progress lives outside the feed. Recording a history drop would notify it again.
+        const { errorClass, frames, causeChain } = describeError(error);
+        emitServerDiagnostic(this.diagnostics, {
+          correlationId: correlationIdOrUnknown(progress.runId),
+          timestamp: instant(this.now()),
+          operation: "coding-runtime.safe-activity",
+          source: "coding-runtime.progress-subscriber",
+          errorClass,
+          frames,
+          causeChain,
+          message: "safe-activity-dropped-subscriber-rejected",
+        });
+      }
+    }
+    if (this.subscribers.size === 0) this.subscriberRunId = undefined;
+  }
+
   public subscribeContent(
     listener: (content: CodingSafeActivityContent | null) => void,
+    progress?: ProgressListener,
   ): CodingSafeActivitySubscription {
     if (this.subscribers.size >= this.maxSubscribers) {
       this.recordDrop(this.entry?.runId ?? "unavailable", "subscriber-rejected");
       return { admitted: false, detach: (): void => undefined };
     }
-    this.subscribers.add(listener);
+    this.subscribers.set(listener, progress);
     if (this.entry !== undefined) this.subscriberRunId = this.entry.runId;
     return {
       admitted: true,
@@ -1122,7 +1188,7 @@ class SafeActivityProjection implements CodingSafeActivityProjection {
   }
 
   private expireCurrent(): void {
-    const subscribers = [...this.subscribers];
+    const subscribers = [...this.subscribers.keys()];
     this.clearCurrentEntry();
     this.notifySubscribers(subscribers, null);
   }
@@ -1136,7 +1202,7 @@ class SafeActivityProjection implements CodingSafeActivityProjection {
       this.entry?.runId ?? this.subscriberRunId ?? operationCorrelationId,
     );
     const notify = this.entry !== undefined;
-    const subscribers = [...this.subscribers];
+    const subscribers = [...this.subscribers.keys()];
     this.clearCurrentEntry();
     this.subscribers.clear();
     this.subscriberRunId = undefined;
@@ -1165,7 +1231,7 @@ class SafeActivityProjection implements CodingSafeActivityProjection {
   }
 
   private notify(): void {
-    this.notifySubscribers([...this.subscribers], this.liveUpdateContent());
+    this.notifySubscribers([...this.subscribers.keys()], this.liveUpdateContent());
   }
 
   // A live update carries what every model text gained since the previous update, within what the

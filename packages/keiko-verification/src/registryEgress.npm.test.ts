@@ -91,7 +91,7 @@ interface Installed {
   readonly workspace: string;
 }
 
-// Installs a fresh workspace made of `files`, each a JSON document at its relative path, and returns
+// Installs a fresh workspace made of `files`, a raw string or a JSON document at its relative path, and returns
 // npm's exit code and output. `env` overrides the lane's configuration for this one install, and
 // `args` the install's own argument vector.
 async function npmInstallTree(
@@ -103,7 +103,10 @@ async function npmInstallTree(
   const workspace = mkdtempSync(join(lane.root, "workspace-"));
   for (const [path, content] of Object.entries(files)) {
     mkdirSync(dirname(join(workspace, path)), { recursive: true });
-    writeFileSync(join(workspace, path), JSON.stringify(content));
+    writeFileSync(
+      join(workspace, path),
+      typeof content === "string" ? content : JSON.stringify(content),
+    );
   }
   const child = spawn("npm", [...args], {
     cwd: workspace,
@@ -218,43 +221,49 @@ describe.skipIf(process.platform === "win32")("npm under the registry egress con
   // #4522, #4878 canary: a governed install, for the run's own shell or for the governed steps, runs no
   // lifecycle script, neither a package's in the tree nor the project's own, and with `--no-save`
   // writes no lockfile the project did not have.
-  it("runs no lifecycle script and writes no lockfile (#4522, #4878)", async () => {
-    const before = lane.proxy.counts();
-    const marker = (name: string): string => `node -e "require('fs').writeFileSync('${name}', '')"`;
-    const lifecycle = (prefix: string): Readonly<Record<string, string>> => ({
-      preinstall: marker(`${prefix}-preinstall`),
-      install: marker(`${prefix}-install`),
-      postinstall: marker(`${prefix}-postinstall`),
-      prepare: marker(`${prefix}-prepare`),
-    });
+  it.each(["", "package-lock=false"])(
+    "runs no lifecycle script and writes no lockfile (#4522, #4878) %s",
+    async (setting) => {
+      const before = lane.proxy.counts();
+      const marker = (name: string): string =>
+        `node -e "require('fs').writeFileSync('${name}', '')"`;
+      const lifecycle = (prefix: string): Readonly<Record<string, string>> => ({
+        preinstall: marker(`${prefix}-preinstall`),
+        install: marker(`${prefix}-install`),
+        postinstall: marker(`${prefix}-postinstall`),
+        prepare: marker(`${prefix}-prepare`),
+      });
 
-    const { code, output, workspace } = await npmInstallTree(
-      lane,
-      {
-        "package.json": {
-          name: "egress-probe",
-          private: true,
-          workspaces: ["packages/*"],
-          scripts: lifecycle("root"),
-          dependencies: { a: "1.0.0" },
+      const { code, output, workspace } = await npmInstallTree(
+        lane,
+        {
+          "package.json": {
+            name: "egress-probe",
+            private: true,
+            workspaces: ["packages/*"],
+            scripts: lifecycle("root"),
+            dependencies: { a: "1.0.0" },
+          },
+          ...(setting ? { ".npmrc": setting + "\n" } : {}),
+          "packages/a/package.json": { name: "a", version: "1.0.0", scripts: lifecycle("member") },
         },
-        "packages/a/package.json": { name: "a", version: "1.0.0", scripts: lifecycle("member") },
-      },
-      {},
-      DEPENDENCY_INSTALL_ARGS,
-    );
+        {},
+        DEPENDENCY_INSTALL_ARGS,
+      );
 
-    expect({ code, output }).toMatchObject({ code: 0 });
-    expect(lstatSync(join(workspace, "node_modules", "a")).isSymbolicLink()).toBe(true);
-    for (const stage of ["preinstall", "install", "postinstall", "prepare"]) {
-      expect(existsSync(join(workspace, `root-${stage}`))).toBe(false);
-      expect(existsSync(join(workspace, "packages", "a", `member-${stage}`))).toBe(false);
-    }
-    expect(existsSync(join(workspace, "package-lock.json"))).toBe(false);
-    expect(existsSync(join(workspace, "node_modules", ".package-lock.json"))).toBe(true);
-    expect(lane.proxy.counts()).toEqual(before);
-    expect(lane.dialled()).toBe(0);
-  }, 60_000);
+      expect({ code, output }).toMatchObject({ code: 0 });
+      expect(lstatSync(join(workspace, "node_modules", "a")).isSymbolicLink()).toBe(true);
+      for (const stage of ["preinstall", "install", "postinstall", "prepare"]) {
+        expect(existsSync(join(workspace, `root-${stage}`))).toBe(false);
+        expect(existsSync(join(workspace, "packages", "a", `member-${stage}`))).toBe(false);
+      }
+      expect(existsSync(join(workspace, "package-lock.json"))).toBe(false);
+      expect(existsSync(join(workspace, "node_modules", ".package-lock.json"))).toBe(true);
+      expect(lane.proxy.counts()).toEqual(before);
+      expect(lane.dialled()).toBe(0);
+    },
+    60_000,
+  );
 
   it.each([
     ["git+https", (loopback: string): string => `git+https://${loopback}/probe.git`],

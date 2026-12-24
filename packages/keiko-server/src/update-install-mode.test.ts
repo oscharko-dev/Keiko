@@ -247,6 +247,21 @@ describe("detectUpdateInstallMode", () => {
     expect(detectUpdateInstallMode(facts({ installScope: "local" })).reason).toBe("local-install");
   });
 
+  it.each([
+    "relative/lib/node_modules/@oscharko-dev/keiko",
+    "/Users/alice/npm/node_modules/@oscharko-dev/keiko",
+    "/Users/${HOME}/lib/node_modules/@oscharko-dev/keiko",
+    "/Users/alice /lib/node_modules/@oscharko-dev/keiko",
+    `${ROOT}/node_modules/@oscharko-dev/keiko`,
+    `${WINDOWS_NPM_ROOT}\\node_modules\\@oscharko-dev\\keiko`,
+    `${ROOT}-copy`,
+  ])("refuses an npm update without an exact global target at %s", (packageRoot) => {
+    expect(detectUpdateInstallMode(facts({ packageRoot }))).toMatchObject({
+      status: "unsupported",
+      reason: "unknown-path",
+    });
+  });
+
   it("fails closed when the package manager is ambiguous", () => {
     expect(detectUpdateInstallMode(facts({ packageManagerHint: undefined })).reason).toBe(
       "package-manager-ambiguous",
@@ -273,6 +288,33 @@ describe("detectUpdateInstallMode", () => {
     expect(runtimeFacts.packageManagerHint).toBe("npm");
     expect(runtimeFacts.installScope).toBeUndefined();
     expect(detectUpdateInstallMode(runtimeFacts, {}).packageManager).toBe("npm");
+  });
+
+  it("recognizes the running global npm install on a redirected Windows profile", () => {
+    const root = String.raw`\\profiles\staff\p\Roaming\npm\node_modules\@oscharko-dev\keiko`;
+    const fs = fakeDetectorFs(`${root}\\package.json`);
+    const runtimeFacts = productionUpdateFacts(
+      { KEIKO_CLI_BIN_PATH: `${root}\\dist\\cli\\index.js` },
+      fs,
+    );
+    expect(detectUpdateInstallMode(runtimeFacts, {}, fs)).toMatchObject({
+      status: "supported",
+      packageManager: "npm",
+      installRoot: root,
+    });
+  });
+
+  it.each([
+    String.raw`\\?\C:\profiles\npm`,
+    String.raw`\\.\pipe\npm`,
+    String.raw`\\profiles\staff\..\npm`,
+    String.raw`\\profiles\staff\node_modules\npm`,
+  ])("refuses a noncanonical global target at %s", (prefix) => {
+    const packageRoot = `${prefix}\\node_modules\\@oscharko-dev\\keiko`;
+    expect(detectUpdateInstallMode(facts({ packageRoot }), {}, fakeFiles({}))).toMatchObject({
+      status: "unsupported",
+      reason: "unknown-path",
+    });
   });
 
   it("infers Yarn from an env-free Yarn global bin path", () => {

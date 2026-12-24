@@ -24,6 +24,7 @@ import {
 import { loadTools } from "./lazy-modules.js";
 import { liveProcessHasLaunchId, type LiveLaunchIdentityReaders } from "./ui-process-identity.js";
 import { clearShutdownRequest, readPidRecord, writeShutdownRequest } from "./state-paths.js";
+import { launchWitnessAddress, launchWitnessHeld } from "./ui-launch-witness.js";
 import { nativeUiGenerationOwned, nativeUiGenerationReaped } from "./native-ui-reap.js";
 import { emitNativeUiOwnership } from "./lifecycle-native-activity.js";
 
@@ -84,6 +85,13 @@ const STOP_ESCALATED_OPERATION = defineActivityLogOperation({
         "root-not-found",
         "not-attempted",
       ],
+    },
+    // What proved that the process id still names this Keiko before it was ended.
+    identitySource: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: true,
+      values: ["launch-witness", "process-query"],
     },
   },
   causal: "none",
@@ -170,6 +178,8 @@ export interface TerminateUiProcessInput {
   readonly parentPid?: number | undefined;
   readonly launchId?: string | undefined;
   readonly verifyLaunchIdentity?: ((pid: number, launchId: string) => boolean) | undefined;
+  /** Windows: whether this launch still holds its own named pipe (ui-launch-witness.ts). */
+  readonly launchWitnessHeld?: ((address: string) => Promise<boolean>) | undefined;
   readonly readProcessEnviron?: LiveLaunchIdentityReaders["readEnviron"];
   readonly readProcessCommandLine?: LiveLaunchIdentityReaders["readCommandLine"];
 }
@@ -237,7 +247,8 @@ async function terminateTrackedUiProcess(
   if (!input.escalate) {
     return finishWithoutEscalation(input);
   }
-  if (!targetIdentityVerified(input)) {
+  const identitySource = await proveTargetIdentity(input);
+  if (identitySource === undefined) {
     // Never kill an unverified pid; but one that is exiting is a finished stop, not a failure.
     if (await exitedWhileUnverified(input)) {
       emitStopExitedUnverified(input);
@@ -246,7 +257,21 @@ async function terminateTrackedUiProcess(
     emitStopRequestFailed(input, "unverified-pid");
     return { confirmed: false, escalated: false };
   }
-  return forceStopAfterGrace(input);
+  return forceStopAfterGrace(input, identitySource);
+}
+
+type TargetIdentitySource = "launch-witness" | "process-query";
+
+// The witness first: it needs no program, so it also answers where PowerShell is refused or slow.
+async function proveTargetIdentity(
+  input: TerminateUiProcessInput,
+): Promise<TargetIdentitySource | undefined> {
+  const launchId = trackedLaunchId(input);
+  if (launchId === undefined) return undefined;
+  const held = input.launchWitnessHeld ?? launchWitnessHeld;
+  if (input.platform === "win32" && (await held(launchWitnessAddress(input.pid, launchId))))
+    return "launch-witness";
+  return verifyLiveLaunchId(input, launchId) ? "process-query" : undefined;
 }
 
 async function exitedWhileUnverified(input: TerminateUiProcessInput): Promise<boolean> {
@@ -345,9 +370,10 @@ function tryWriteShutdownRequest(input: TerminateUiProcessInput): boolean {
 
 async function forceStopAfterGrace(
   input: TerminateUiProcessInput,
+  identitySource: TargetIdentitySource,
 ): Promise<TerminateUiProcessResult> {
   input.onEscalate?.();
-  await escalateForcedStop(input);
+  await escalateForcedStop(input, identitySource);
   const confirmed = await pollUntilDead(
     input.pid,
     input.isProcessAlive,
@@ -360,7 +386,10 @@ async function forceStopAfterGrace(
   return { confirmed, escalated: true };
 }
 
-async function escalateForcedStop(input: TerminateUiProcessInput): Promise<void> {
+async function escalateForcedStop(
+  input: TerminateUiProcessInput,
+  identitySource: TargetIdentitySource,
+): Promise<void> {
   const windowsTreeKill =
     input.platform === "win32" ? await runWindowsTreeKill(input) : "not-attempted";
   if (shouldSignalAfterTreeKill(windowsTreeKill)) {
@@ -368,7 +397,11 @@ async function escalateForcedStop(input: TerminateUiProcessInput): Promise<void>
   }
   emitSecurityLogEvent(
     input.securityLogSink,
-    activityLogEvent(STOP_ESCALATED_OPERATION, { level: "info" }, { windowsTreeKill }),
+    activityLogEvent(
+      STOP_ESCALATED_OPERATION,
+      { level: "info" },
+      { windowsTreeKill, identitySource },
+    ),
   );
 }
 
@@ -411,12 +444,14 @@ function isForbiddenTarget(input: TerminateUiProcessInput): boolean {
   return input.pid === currentPid || input.pid === parentPid;
 }
 
-function targetIdentityVerified(input: TerminateUiProcessInput): boolean {
+function trackedLaunchId(input: TerminateUiProcessInput): string | undefined {
   const record = readPidRecord(join(input.stateDir, UI_PID_FILE));
-  if (record?.pid !== input.pid) return false;
-  const launchId = input.launchId ?? record.launchId;
-  if (launchId === undefined) return false;
-  return verifyLiveLaunchId(input, launchId);
+  return record?.pid === input.pid ? (input.launchId ?? record.launchId) : undefined;
+}
+
+function targetIdentityVerified(input: TerminateUiProcessInput): boolean {
+  const launchId = trackedLaunchId(input);
+  return launchId !== undefined && verifyLiveLaunchId(input, launchId);
 }
 
 function verifyLiveLaunchId(input: TerminateUiProcessInput, launchId: string): boolean {

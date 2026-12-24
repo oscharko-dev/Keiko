@@ -1,3 +1,4 @@
+import { withWorkbenchInformation } from "./workbench-frame-actions.js";
 // #3390 — the qualification lane's observations, read from the interface the operator sees.
 //
 // The five flows only count as a real user's experience if BOTH halves hold: every action goes
@@ -367,11 +368,13 @@ export async function observedJourney(page: Page): Promise<ObservedJourney | und
  * a run to start on. `Runtime unavailable.` and `Runtime refresh failed.` are neither.
  */
 export async function assertObservedRuntimeReady(page: Page): Promise<void> {
-  const readiness = page.locator(WORKBENCH).locator(RUN_READINESS);
-  await expect(readiness, "coding runtime must report ready before a run may start").toContainText(
-    /Runtime ready\.|unverified evaluation runtime/u,
-    { timeout: 60_000 },
-  );
+  await withWorkbenchInformation(page.locator(WORKBENCH), async (panel) => {
+    const readiness = panel.locator(RUN_READINESS);
+    await expect(
+      readiness,
+      "coding runtime must report ready before a run may start",
+    ).toContainText(/Runtime ready\.|unverified evaluation runtime/u, { timeout: 60_000 });
+  });
 }
 
 export interface ObservedCommitReceipt {

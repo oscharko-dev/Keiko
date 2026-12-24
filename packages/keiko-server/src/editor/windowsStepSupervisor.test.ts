@@ -9,8 +9,19 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { dirname, join } from "node:path";
+import { qualifiedWindowsRuntime } from "../test-support/qualified-windows-runtime.js";
+import {
+  preparationResults,
+  withHelperPreparationFailure,
+} from "../test-support/windows-helper-preparation.js";
+import type { QualifiedPortableOpenCodeRuntime } from "../coding-runtime/productionPortableCodingRuntime.js";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import * as tools from "@oscharko-dev/keiko-tools";
+import * as sandbox from "@oscharko-dev/keiko-sandbox";
+import { detectWorkspaceAt } from "@oscharko-dev/keiko-workspace";
+import type { ServerLogEvent } from "@oscharko-dev/keiko-activity-log";
+import { executeVerificationEnforced } from "./verificationExecution.js";
 import { closeFileServerLogSinks, createActivityLogSink } from "../observability/index.js";
 import type { ResolvedPortableOpenCodeRuntime } from "../coding-runtime/productionOpenCodeBackend.js";
 import {
@@ -19,12 +30,19 @@ import {
   readPersistedActivityLog,
 } from "../../../../tests/support/activity-log-proof.js";
 import { CommandDeniedError } from "@oscharko-dev/keiko-security";
-import { ISOLATION_UNAVAILABLE_DENIAL_PREFIX } from "@oscharko-dev/keiko-verification";
 import {
+  ISOLATION_UNAVAILABLE_DENIAL_PREFIX,
+  buildVerificationPlan,
+  detectScripts,
+  scriptTableDigest,
+} from "@oscharko-dev/keiko-verification";
+import {
+  attestWindowsStepSupervisor,
   isRealDirectory,
   realDirectory,
   realLocation,
   resolveWindowsStepSupervisor,
+  resolveWindowsStepSupervisorSync,
   windowsMavenRepository,
   windowsReadRootAdmission,
   windowsStepReadRoots,
@@ -46,13 +64,8 @@ function temporary(prefix: string): string {
 }
 
 /** A released Windows runtime whose supervisor bytes match (or miss) its pin. */
-function releasedRuntime(helperPath: string, sha256: string): ResolvedPortableOpenCodeRuntime {
-  return {
-    target: "windows-x64",
-    platformAssurance: "release-qualified",
-    nativeHelperPath: helperPath,
-    nativeHelperSha256: sha256,
-  } as unknown as ResolvedPortableOpenCodeRuntime;
+function releasedRuntime(helperPath: string, sha256: string): QualifiedPortableOpenCodeRuntime {
+  return qualifiedWindowsRuntime(dirname(helperPath), helperPath, sha256);
 }
 
 function persistedOutcomes(stateRoot: string): readonly Record<string, unknown>[] {
@@ -115,6 +128,7 @@ describe("resolveWindowsStepSupervisor (#4496)", () => {
       { root: String.raw`C:\Program Files\Java\jdk-21`, drive: "Y:" },
     ]);
     expect(supervisor.readRoots).toEqual([]);
+    expect(supervisor).not.toHaveProperty("toolchainHomes");
     expect(supervisor.mavenRepository).toBeUndefined();
     const outcomes = persistedOutcomes(stateRoot);
     expect(outcomes).toHaveLength(1);
@@ -130,11 +144,48 @@ describe("resolveWindowsStepSupervisor (#4496)", () => {
       mavenRepository: false,
       stepNodeMismatch: "none",
     });
+    const beforeRelease = copy.drivesReleased?.();
     copy.release();
-    expect(defined.size).toBe(0);
     await prepared.discard();
+    expect(beforeRelease).toBe(false);
+    expect(copy.drivesReleased?.()).toBe(true);
+    expect(defined.size).toBe(0);
     expect(existsSync(copy.path)).toBe(false);
   });
+
+  it.each(["empty", "refused", "threw", "stranded", "recovered"] as const)(
+    "reports drive release only after every letter was removed (%s)",
+    async (kind) => {
+      const install = temporary("keiko-drive-proof-");
+      const helper = join(install, "keiko-runtime-supervisor.exe");
+      writeFileSync(helper, "verified");
+      const pin = createHash("sha256").update("verified").digest("hex");
+      const supervisor = await resolveWindowsStepSupervisor({
+        platform: "win32",
+        env: {},
+        activityLog: createActivityLogSink(temporary("keiko-drive-log-")),
+        runtime: () => releasedRuntime(helper, pin),
+        driveHost: {
+          define: (drive) =>
+            drive === "Z:" && (kind === "stranded" || kind === "recovered")
+              ? "stranded"
+              : "defined",
+          remove: (drive) => {
+            if (kind === "threw") throw new Error("PRIVATE_subst");
+            return drive !== "Z:" || (kind !== "refused" && kind !== "stranded");
+          },
+        },
+      });
+      if (!supervisor) throw new Error("Missing step supervisor");
+      const copy = supervisor.acquire(kind === "empty" ? [] : ["D:\\work"]);
+      try {
+        expect(copy.drivesReleased?.()).toBe(false);
+      } finally {
+        copy.release();
+      }
+      expect(copy.drivesReleased?.()).toBe(kind === "empty" || kind === "recovered");
+    },
+  );
 
   // #4492: a refused step names the supervisor's closed code, and whether the step had started.
   it("records the supervisor's refusal code on the step's correlation", async () => {
@@ -154,6 +205,7 @@ describe("resolveWindowsStepSupervisor (#4496)", () => {
     const copy = supervisor?.acquire([String.raw`C:\Users\dev\keiko-step-1`]);
     copy?.refused(12, false);
     copy?.refused(10, true);
+    copy?.refused(0, false);
     copy?.release();
     closeFileServerLogSinks();
     const lines = persistedActivityLogLines(
@@ -162,14 +214,21 @@ describe("resolveWindowsStepSupervisor (#4496)", () => {
     ).map((line) =>
       expectActivityLogProof("editor.verification.windows-step-refused.emitted-line", line),
     );
-    expect(lines).toHaveLength(2);
+    expect(lines).toHaveLength(3);
     expect(lines[0]).toMatchObject({
       op: "editor.verification.windows-step-refused",
       correlationId: "step-refused-proof",
+      level: "warn",
+      errorKind: "unavailable",
       phase: "before-launch",
       refusalCode: 12,
     });
-    expect(lines[1]).toMatchObject({ phase: "after-launch", refusalCode: 10 });
+    expect(lines[1]).toMatchObject({ level: "warn", phase: "after-launch", refusalCode: 10 });
+    expect(lines[2]).toMatchObject({
+      correlationId: "step-refused-proof",
+      phase: "before-launch",
+      refusalCode: 0,
+    });
   });
 
   it("refuses a step that gets no drive letters as isolation unavailable", async () => {
@@ -296,6 +355,97 @@ describe("windowsStepReadRoots", () => {
         const names = entries[directory];
         return names === null ? undefined : (names ?? []);
       },
+    });
+
+    it.each(["distinct", "shared", "refused", "unset"] as const)(
+      "preserves each name only for admitted real toolchain roots (%s)",
+      async (kind) => {
+        const install = temporary("keiko-toolchain-install-");
+        const helper = join(install, "keiko-runtime-supervisor.exe");
+        writeFileSync(helper, "verified");
+        const pin = createHash("sha256").update("verified").digest("hex");
+        const alias = "C:\\JAVA~1";
+        const jdk = "D:\\PRIVATE_jdk";
+        const maven = kind === "shared" ? jdk : "D:\\PRIVATE_maven";
+        const config = {
+          platform: "win32" as const,
+          env: {
+            USERPROFILE: profile,
+            MAVEN_HOME: maven,
+            M2_HOME: "D:\\MAVEN~1",
+            ...(kind === "unset" ? {} : { JAVA_HOME: alias }),
+          },
+          activityLog: createActivityLogSink(temporary("keiko-toolchain-log-")),
+          runtime: (): QualifiedPortableOpenCodeRuntime => releasedRuntime(helper, pin),
+          readRootHost: host(kind === "refused" ? { [jdk]: [".npmrc"] } : {}, {
+            [alias]: jdk,
+            "D:\\MAVEN~1": maven,
+          }),
+        };
+        for (const supervisor of [
+          await resolveWindowsStepSupervisor(config),
+          resolveWindowsStepSupervisorSync(config),
+        ]) {
+          if (!supervisor) throw new Error("Missing step supervisor");
+          expect(supervisor.readRoots).toEqual(kind === "distinct" ? [jdk, maven] : [maven]);
+          const homes = { MAVEN_HOME: maven, M2_HOME: maven };
+          if (kind === "distinct" || kind === "shared") {
+            expect(supervisor.toolchainHomes).toStrictEqual({ ...homes, JAVA_HOME: jdk });
+            expect(supervisor.admitReadRoot(alias)).toBe(supervisor.toolchainHomes?.JAVA_HOME);
+          } else expect(supervisor.toolchainHomes).toStrictEqual(homes);
+          expect(Object.isFrozen(supervisor.toolchainHomes)).toBe(true);
+        }
+      },
+    );
+
+    it("records ordinary and narrowed toolchain omissions as counts on the step correlation", async () => {
+      const stateRoot = temporary("keiko-step-omissions-");
+      const helper = join(temporary("keiko-toolchain-"), "keiko-runtime-supervisor.exe");
+      writeFileSync(helper, "verified");
+      const pin = createHash("sha256").update("verified").digest("hex");
+      const supervisor = await resolveWindowsStepSupervisor({
+        platform: "win32",
+        env: {
+          USERPROFILE: profile,
+          JAVA_HOME: "D:\\PRIVATE_jdk",
+          MAVEN_HOME: "D:\\PRIVATE_maven",
+        },
+        readRootHost: host(),
+        activityLog: createActivityLogSink(stateRoot),
+        runtime: () => releasedRuntime(helper, pin),
+        correlationId: "step-toolchain-proof",
+        driveHost: { define: () => "defined", remove: () => true },
+      });
+      if (!supervisor?.omittedToolchainRoots) throw new Error("Missing toolchain reporter");
+      supervisor.omittedToolchainRoots(0);
+      supervisor.omittedToolchainRoots(2);
+      const copy = supervisor.acquire(["D:\\work", ...supervisor.readRoots]);
+      try {
+        copy.refused(8, false);
+      } finally {
+        copy.release();
+      }
+      supervisor.omittedToolchainRoots(1);
+      closeFileServerLogSinks();
+      const log = readPersistedActivityLog(stateRoot);
+      const omissions = persistedActivityLogLines(
+        log,
+        "editor.verification.windows-step-toolchain-roots",
+      ).map((line) =>
+        expectActivityLogProof(
+          "editor.verification.windows-step-toolchain-roots.emitted-line",
+          line,
+        ),
+      );
+      expect(omissions).toHaveLength(2);
+      expect(omissions.map((event) => event.omittedCount)).toEqual([2, 1]);
+      for (const event of omissions)
+        expect(event).toMatchObject({ level: "info", correlationId: "step-toolchain-proof" });
+      expect(
+        persistedActivityLogLines(log, "editor.verification.windows-step-refused"),
+      ).toHaveLength(1);
+      for (const value of ["PRIVATE_", profile, helper, "JAVA_HOME", "MAVEN_HOME"])
+        expect(JSON.stringify(omissions)).not.toContain(value);
     });
 
     it.each([
@@ -455,7 +605,12 @@ describe("windowsStepReadRoots", () => {
         { JAVA_HOME: String.raw`C:\PROGRA~1\jdk`, MAVEN_HOME: maven, USERPROFILE: profile },
         host({ [maven]: ["bin", "conf", "lib"] }, { [String.raw`C:\PROGRA~1\jdk`]: jdk }),
       );
-      expect(result).toEqual({ roots: [jdk, maven], profile, refused: none });
+      expect(result).toEqual({
+        roots: [jdk, maven],
+        toolchainHomes: { JAVA_HOME: jdk, MAVEN_HOME: maven },
+        profile,
+        refused: none,
+      });
     });
 
     it("admits a step's own toolchain folder by the same rules", () => {
@@ -601,5 +756,274 @@ describe("windowsMavenRepository (#4492)", () => {
       mavenRepository: true,
     });
     expect(JSON.stringify(outcomes)).not.toContain(".m2");
+  });
+});
+
+describe("Windows Workbench step availability", () => {
+  it.each(["started", "spawn-refused", "probe-failed"] as const)(
+    "asks Windows to launch only the attested private copy (%s)",
+    async (outcome) => {
+      const install = temporary("keiko-probe-");
+      const source = join(install, "keiko-runtime-supervisor.exe");
+      writeFileSync(source, "verified");
+      const pin = createHash("sha256").update("verified").digest("hex");
+      const paths: string[] = [];
+      const resolved = await attestWindowsStepSupervisor({
+        platform: "win32",
+        activityLog: createActivityLogSink(temporary("keiko-probe-log-")),
+        runtime: () => releasedRuntime(source, pin),
+        probeHelperLaunch: (path, signal) => {
+          expect(path).not.toBe(source);
+          expect(existsSync(path)).toBe(true);
+          signal.throwIfAborted();
+          paths.push(path);
+          return Promise.resolve(outcome);
+        },
+      });
+      expect(paths).toEqual([]);
+      expect(await resolved.probeWorkbench?.(new AbortController().signal)).toBe(outcome);
+      expect(paths).toHaveLength(1);
+      expect(paths.some((path) => existsSync(path))).toBe(false);
+    },
+  );
+
+  it("recognizes verified absence but never substitutes for an unverified runtime or wrong bytes", async () => {
+    const source = join(temporary("keiko-probe-"), "keiko-runtime-supervisor.exe");
+    writeFileSync(source, "wrong");
+    const wrong = releasedRuntime(source, "f".repeat(64));
+    const { nativeHelperPath: _path, nativeHelperSha256: _pin, ...runtime } = wrong;
+    const activityLog = createActivityLogSink(temporary("keiko-probe-log-"));
+    const probe = async (value?: ResolvedPortableOpenCodeRuntime): Promise<unknown> => {
+      const resolved = await attestWindowsStepSupervisor({
+        platform: "win32",
+        activityLog,
+        runtime: () => value,
+        probeHelperLaunch: () => {
+          throw new Error("unexpected launch");
+        },
+      });
+      return resolved.probeWorkbench?.(new AbortController().signal);
+    };
+    expect(await probe({ ...runtime, windowsSupervisorUnavailable: "missing" })).toBe("missing");
+    expect(await probe({ ...runtime, windowsSupervisorUnavailable: "policy-refused" })).toBe(
+      "policy-refused",
+    );
+    expect(await probe()).toBeUndefined();
+    expect(await probe(wrong)).toBeUndefined();
+    expect(await probe(runtime)).toBeUndefined();
+  });
+
+  it.each(["missing", "policy-refused"] as const)(
+    "records the copy refusal and honors Stop between host selection and launch (%s)",
+    async (reason) => {
+      const source = join(temporary("keiko-probe-"), "keiko-runtime-supervisor.exe");
+      writeFileSync(source, "verified");
+      const pin = createHash("sha256").update("verified").digest("hex");
+      const windowsStep = await attestWindowsStepSupervisor({
+        platform: "win32",
+        activityLog: createActivityLogSink(temporary("keiko-probe-log-")),
+        runtime: () => releasedRuntime(source, pin),
+        probeHelperLaunch: () => {
+          rmSync(source);
+          return Promise.resolve("started");
+        },
+      });
+      const probe = windowsStep.probeWorkbench;
+      if (!probe) throw new Error("expected an attested probe");
+      const root = temporary("keiko-probe-step-");
+      const scripts = { test: "node --version" };
+      writeFileSync(join(root, "package.json"), JSON.stringify({ scripts }));
+      const workspace = detectWorkspaceAt(root);
+      const stop = new AbortController();
+      const records: ServerLogEvent[] = [];
+      const platform = vi.spyOn(sandbox, "currentPlatform").mockReturnValue("win32");
+      try {
+        const result = await executeVerificationEnforced({
+          plan: buildVerificationPlan(workspace, detectScripts(workspace), { only: ["test"] }),
+          workspace,
+          signal: stop.signal,
+          correlationId: "late-copy",
+          approvedScriptsDigest: scriptTableDigest(scripts),
+          activityLog: { write: (event): void => void records.push(event) },
+          windowsWorkbenchHost: () => true,
+          onWindowsWorkbenchHost: (): void => {
+            stop.abort();
+          },
+          isolation: {
+            probe: { available: true, backend: "windows-appcontainer" },
+            durationMs: 1,
+            windowsStep: {
+              ...windowsStep,
+              probeWorkbench: (signal) =>
+                reason === "missing"
+                  ? probe(signal)
+                  : withHelperPreparationFailure("launch-refused", () => probe(signal)),
+            },
+          },
+        });
+        expect(result.networkEnforcement).toBe("inherit");
+        expect(result.probe).toEqual({ available: false, backend: "none" });
+        expect(result.report.results[0]?.status).toBe("cancelled");
+        expect(records).toContainEqual(
+          expect.objectContaining({
+            op: "runtime.process-guard.unavailable",
+            correlationId: "late-copy",
+            extra: expect.objectContaining({ reason }) as unknown,
+          }),
+        );
+        expect(
+          records.filter((event) => event.extra?.state === "windows-workbench-host"),
+        ).toHaveLength(1);
+      } finally {
+        platform.mockRestore();
+      }
+    },
+  );
+
+  it("reselects the host after the actual metadata copy disappears before npm", async () => {
+    const source = join(temporary("keiko-probe-"), "keiko-runtime-supervisor.exe");
+    writeFileSync(source, "verified");
+    const pin = createHash("sha256").update("verified").digest("hex");
+    const windowsStep = await attestWindowsStepSupervisor({
+      platform: "win32",
+      activityLog: createActivityLogSink(temporary("keiko-probe-log-")),
+      runtime: () => releasedRuntime(source, pin),
+      probeHelperLaunch: () => {
+        rmSync(source);
+        return Promise.resolve("started");
+      },
+    });
+    const root = temporary("keiko-probe-deps-");
+    const scripts = { test: "node --version" };
+    const dependencies = { "left-pad": "1.0.0" };
+    writeFileSync(join(root, "package.json"), JSON.stringify({ scripts, dependencies }));
+    const workspace = detectWorkspaceAt(root);
+    const records: ServerLogEvent[] = [];
+    const platform = vi.spyOn(sandbox, "currentPlatform").mockReturnValue("win32");
+    const original = tools.runCommand;
+    const spawn = vi.fn((): never => {
+      throw new Error("unexpected executable");
+    });
+    const command = vi.spyOn(tools, "runCommand").mockImplementation((input, deps) =>
+      original(input, {
+        ...deps,
+        platform: "win32",
+        resolveExecutable: () => String.raw`C:\tools\node.exe`,
+        spawn,
+      }),
+    );
+    try {
+      const result = await executeVerificationEnforced({
+        plan: buildVerificationPlan(workspace, detectScripts(workspace), { only: ["test"] }),
+        workspace,
+        signal: new AbortController().signal,
+        correlationId: "metadata-copy",
+        dependencyBootstrap: "auto",
+        approvedScriptsDigest: scriptTableDigest(scripts),
+        activityLog: { write: (event): void => void records.push(event) },
+        windowsWorkbenchHost: () => true,
+        onWindowsWorkbenchHost: (): void => {
+          // A fresh project restriction must still stop npm after host selection.
+          writeFileSync(join(root, ".npmrc"), "registry=https://example.invalid");
+        },
+        isolation: {
+          probe: { available: true, backend: "windows-appcontainer" },
+          durationMs: 1,
+          windowsStep,
+        },
+      });
+      expect(command).toHaveBeenCalledOnce();
+      expect(command.mock.calls[0]?.[0].command).toBe("node");
+      expect(command.mock.calls[0]?.[1].windowsStepSupervisor).toBe(windowsStep.supervisor);
+      expect(spawn).not.toHaveBeenCalled();
+      expect(result.networkEnforcement).toBe("inherit");
+      expect(result.report.dependencies?.refusalReason).toBe("project-npm-config");
+      const target = records.find((event) => event.extra?.state === "runtime-target");
+      expect(target?.extra?.runtimeTargetOutcome).toBe("refused");
+      const refusal = records.find((event) => event.op === "runtime.process-guard.unavailable");
+      expect(refusal).toMatchObject({
+        correlationId: "metadata-copy",
+        extra: { reason: "missing" },
+      });
+      expect(
+        records.filter((event) => event.extra?.state === "windows-workbench-host"),
+      ).toHaveLength(1);
+    } finally {
+      command.mockRestore();
+      platform.mockRestore();
+    }
+  });
+
+  it.each(preparationResults)(
+    "offers the Workbench host only for a step copy check that could not run (%s)",
+    async (verdict, canRun) => {
+      const source = join(temporary("keiko-probe-"), "keiko-runtime-supervisor.exe");
+      writeFileSync(source, "verified");
+      const pin = createHash("sha256").update("verified").digest("hex");
+      const probeHelperLaunch = vi.fn(() => Promise.resolve("started" as const));
+      const { probeWorkbench, supervisor } = await attestWindowsStepSupervisor({
+        platform: "win32",
+        activityLog: createActivityLogSink(temporary("keiko-probe-log-")),
+        runtime: () => releasedRuntime(source, pin),
+        probeHelperLaunch,
+      });
+      const prepare = supervisor?.prepare;
+      if (!prepare || !probeWorkbench) throw new Error("missing attested step");
+      const signal = new AbortController().signal;
+      await withHelperPreparationFailure(verdict, async () => {
+        if (canRun) {
+          await expect(probeWorkbench(signal)).resolves.toBe("policy-refused");
+          await expect(prepare(signal)).rejects.toMatchObject({
+            name: "WindowsStepUnavailableError",
+            reason: "policy-refused",
+          });
+        } else {
+          await expect(probeWorkbench(signal)).rejects.toThrow();
+          await expect(prepare(signal)).rejects.toMatchObject({ name: "CommandDeniedError" });
+        }
+      });
+      expect(probeHelperLaunch).not.toHaveBeenCalled();
+    },
+  );
+
+  it("distinguishes a missing real step copy from a bad pin after a positive probe", async () => {
+    const source = join(temporary("keiko-probe-"), "keiko-runtime-supervisor.exe");
+    writeFileSync(source, "verified");
+    const pin = createHash("sha256").update("verified").digest("hex");
+    const resolved = await attestWindowsStepSupervisor({
+      platform: "win32",
+      activityLog: createActivityLogSink(temporary("keiko-probe-log-")),
+      runtime: () => releasedRuntime(source, pin),
+      probeHelperLaunch: () => Promise.resolve("started"),
+    });
+    const signal = new AbortController().signal;
+    expect(await resolved.probeWorkbench?.(signal)).toBe("started");
+    const prepare = resolved.supervisor?.prepare;
+    if (prepare === undefined) throw new Error("missing supervisor preparation");
+    writeFileSync(source, "different contents");
+    await expect(prepare(signal)).rejects.toMatchObject({ name: "CommandDeniedError" });
+    rmSync(source);
+    await expect(prepare(signal)).rejects.toMatchObject({
+      name: "WindowsStepUnavailableError",
+      reason: "missing",
+    });
+  });
+
+  it("detects removal or changed bytes between resolution and launch", async () => {
+    const source = join(temporary("keiko-probe-"), "keiko-runtime-supervisor.exe");
+    writeFileSync(source, "verified");
+    const pin = createHash("sha256").update("verified").digest("hex");
+    const resolved = await attestWindowsStepSupervisor({
+      platform: "win32",
+      activityLog: createActivityLogSink(temporary("keiko-probe-log-")),
+      runtime: () => releasedRuntime(source, pin),
+      probeHelperLaunch: () => {
+        throw new Error("unexpected launch");
+      },
+    });
+    writeFileSync(source, "modified");
+    await expect(resolved.probeWorkbench?.(new AbortController().signal)).rejects.toThrow();
+    rmSync(source);
+    expect(await resolved.probeWorkbench?.(new AbortController().signal)).toBe("missing");
   });
 });

@@ -1,4 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
+import type { DraftDeliveryProposal } from "../gitDelivery/draftDeliveryTypes.js";
+import { withdrawnBeforeApproval } from "./approvalRequest.js";
 import {
   isDraftDeliveryIssueBinding,
   isDraftDeliveryRecord,
@@ -76,6 +78,35 @@ function stableTarget(value: DraftDeliveryRecord): string {
   );
 }
 
+// A fresh card for an unchanged, withdrawn proposal is the only same-phase proposal write.
+// This one-use proof belongs to the exact new row. A stored row alone cannot authorize it.
+const renewals = new WeakMap<DraftDeliveryRecord, string>();
+
+export function bindDraftRenewal(
+  proposal: DraftDeliveryProposal,
+  next: DraftDeliveryRecord,
+): boolean {
+  const { record, approvalBinding } = proposal;
+  if (
+    (record.phase !== "push-proposed" && record.phase !== "pr-proposed") ||
+    approvalBinding.proposalId !== record.proposalId ||
+    !withdrawnBeforeApproval(approvalBinding) ||
+    next.proposalId === record.proposalId
+  )
+    return false;
+  const { proposalId, revision, recordedAt } = next;
+  if (canonicalise({ ...record, proposalId, revision, recordedAt }) !== canonicalise(next))
+    return false;
+  renewals.set(next, canonicalise([record, next]));
+  return true;
+}
+
+function consumeDraftRenewal(current: DraftDeliveryRecord, next: DraftDeliveryRecord): boolean {
+  const renewed = renewals.get(next);
+  renewals.delete(next);
+  return renewed !== undefined && renewed === canonicalise([current, next]);
+}
+
 function assertTransition(
   current: DraftDeliveryRecord | undefined,
   next: DraftDeliveryRecord,
@@ -85,7 +116,7 @@ function assertTransition(
       throw new TypeError("draft delivery must start with a push proposal");
     return;
   }
-  if (!NEXT[current.phase].has(next.phase))
+  if (!NEXT[current.phase].has(next.phase) && !consumeDraftRenewal(current, next))
     throw new TypeError("invalid draft delivery phase transition");
   assertTransitionTarget(current, next);
   assertTransitionPayload(current, next);
@@ -200,13 +231,9 @@ function assertRecoveryStart(snapshot: CodingRuntimeSnapshot, value: DraftDelive
     );
 }
 
-function assertAcknowledgedPredecessor(prior: CodingRuntimeSnapshot): void {
-  if (
-    prior.state !== "recovery-required" ||
-    prior.terminalAt === undefined ||
-    prior.recoveryAcknowledgedAt === undefined
-  )
-    throw new TypeError("draft recovery predecessor was not acknowledged and released");
+function assertInterruptedPredecessor(prior: CodingRuntimeSnapshot): void {
+  if (prior.state !== "recovery-required" || prior.terminalAt === undefined)
+    throw new TypeError("draft recovery predecessor was not interrupted and closed");
 }
 
 function assertRecoveryPredecessor(
@@ -218,7 +245,7 @@ function assertRecoveryPredecessor(
   const source = lineage?.record;
   if (lineage === undefined || source === undefined)
     throw new TypeError("draft recovery predecessor does not match the accepted task");
-  assertAcknowledgedPredecessor(lineage.snapshot);
+  assertInterruptedPredecessor(lineage.snapshot);
   if (
     draftRecoveryTarget(source) !== draftRecoveryTarget(value) ||
     canonicalise(source.pullRequest) !== canonicalise(value.pullRequest)

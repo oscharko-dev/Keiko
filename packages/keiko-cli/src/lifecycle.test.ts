@@ -24,18 +24,30 @@ import {
 } from "@oscharko-dev/keiko-contracts/runtime/coding-app-session";
 import { computeLauncherPairingClaim } from "@oscharko-dev/keiko-server";
 import {
+  BrowserOpenerError,
   WindowsSystemBinaryMissingError,
   type SecurityLogEvent,
+  resolveMacUrlOpener,
 } from "@oscharko-dev/keiko-security";
 import { SDK_VERSION } from "@oscharko-dev/keiko-sdk";
 
-import { resolveExternalOpener, runLifecycleCli, safeKillProcess } from "./lifecycle.js";
+import {
+  performBrowserHandoff,
+  resolveExternalOpener,
+  runLifecycleCli,
+  safeKillProcess,
+} from "./lifecycle.js";
 import {
   INSTALL_LAYOUT_CORRELATION_ID_ENV,
   INSTALL_LAYOUT_OVERRIDES_ENV,
 } from "./install-layout.js";
 import type { CliIo } from "./runner.js";
-import { readPidRecord, UI_LAUNCH_ID_FLAG, writeExclusivePidFile } from "./state-paths.js";
+import {
+  readPidRecord,
+  UI_LAUNCH_ID_FLAG,
+  writeExclusivePidFile,
+  writeOpenPrograms,
+} from "./state-paths.js";
 
 const TEST_LAUNCH_ID = "ab".repeat(16);
 
@@ -355,6 +367,42 @@ describe("runLifecycleCli", () => {
     expect(c.err()).toBe("");
   });
 
+  it.each([
+    {
+      noted: [777],
+      alive: true,
+      says: "A program of a coding run may still be running (process id 777).",
+    },
+    {
+      noted: [],
+      alive: false,
+      says: "A program of a coding run may still be running. It does not keep",
+    },
+    { noted: [777], alive: false, says: undefined },
+  ])(
+    "names what the last server left open: $noted, alive $alive",
+    async ({ noted, alive, says }) => {
+      const root = makeRoot();
+      mkdirSync(join(root, ".keiko"), { recursive: true });
+      writeOpenPrograms(join(root, ".keiko"), noted);
+      const c = makeIo();
+
+      const code = await runLifecycle(
+        "stop",
+        [],
+        c.io,
+        {},
+        { cwd: root, isProcessAlive: () => alive },
+      );
+
+      expect(code).toBe(0);
+      expect(c.out()).toContain("Keiko UI is not running.");
+      if (says === undefined) expect(c.out()).not.toContain("may still be running");
+      else expect(c.out()).toContain(says);
+      expect(existsSync(join(root, ".keiko", "ui.open-programs"))).toBe(alive);
+    },
+  );
+
   it("stops cleanly when no process is running", async () => {
     const root = makeRoot();
     const c = makeIo();
@@ -592,7 +640,7 @@ describe("runLifecycleCli", () => {
     );
   });
 
-  it("prefers the active published CLI entry when KEIKO_CLI_BIN_PATH is set", async () => {
+  it("prefers the active published CLI entry when KEIKO_CLI_BIN_PATH is set, even beside an older local package", async () => {
     const root = makeRoot();
     // #KEIKO-0285: the env override must be an ABSOLUTE, EXISTING file — the value is
     // validated through `absoluteExistingPath` (the same guard install-layout.ts applies)
@@ -600,12 +648,19 @@ describe("runLifecycleCli", () => {
     // so the "env override is honored when valid" behavior is exercised without conflating
     // it with the unvalidated pass-through that #KEIKO-0285 removed.
     //
-    // KEIKO-0553: cliEntryPath now reads KEIKO_CLI_BIN_PATH from the caller-supplied
+    // KEIKO-0553: the launcher reads KEIKO_CLI_BIN_PATH from the caller-supplied
     // EnvSource only (no per-key process.env fallback). Pass the value through the env
     // argument rather than by stubbing process.env — that ambient value is the exact
     // leak the fix closes.
     const binPath = join(root, "published-keiko-bin.js");
+    const staticRoot = join(root, "published-ui");
+    mkdirSync(staticRoot);
     writeFileSync(binPath, "#!/usr/bin/env node\n", "utf8");
+    const localDist = join(root, "node_modules", "@oscharko-dev", "keiko", "dist");
+    mkdirSync(join(localDist, "cli"), { recursive: true });
+    mkdirSync(join(localDist, "ui", "static"), { recursive: true });
+    writeFileSync(join(localDist, "cli", "index.js"), "", "utf8");
+    writeFileSync(join(localDist, "ui", "static", "index.html"), "", "utf8");
     const c = makeIo();
     const spawned: { command: string; args: readonly string[]; opts: SpawnOptions }[] = [];
     const child = { pid: 12345, unref: vi.fn(), once: vi.fn() } as unknown as ChildProcess;
@@ -614,7 +669,7 @@ describe("runLifecycleCli", () => {
       "start",
       [],
       c.io,
-      { KEIKO_CLI_BIN_PATH: binPath },
+      { KEIKO_CLI_BIN_PATH: binPath, KEIKO_UI_STATIC_ROOT: staticRoot },
       {
         cwd: root,
         spawnFn: (command, args, opts) => {
@@ -638,6 +693,10 @@ describe("runLifecycleCli", () => {
     expect(code).toBe(0);
     expect(spawned).toHaveLength(1);
     expect(spawned[0]?.args[0]).toBe(binPath);
+    expect(spawned[0]?.opts.env).toMatchObject({
+      KEIKO_CLI_BIN_PATH: binPath,
+      KEIKO_UI_STATIC_ROOT: staticRoot,
+    });
   });
 
   it("refuses a KEIKO_STATE_DIR that resolves outside the user's home with STATE_DIR_ESCAPE", async (ctx) => {
@@ -855,7 +914,7 @@ describe("runLifecycleCli", () => {
     // #KEIKO-0285 must-fail-before-fix: cliEntryPath used to return
     // process.env.KEIKO_CLI_BIN_PATH verbatim, so a relative value was spawned as
     // the child script. After the fix, `absoluteExistingPath` refuses non-absolute
-    // values and cliEntryPath falls through to the packaged import.meta.url entry.
+    // values and the launcher falls through to the packaged import.meta.url entry.
     // The injected EnvSource is the primary source, matching the rest of this file's
     // `optionOrEnv` pattern.
     const root = makeRoot();
@@ -1089,18 +1148,29 @@ describe("runLifecycleCli", () => {
     // pinned: nothing but these statements may reach PowerShell, and none of them names the URL.
     expect(Buffer.from(win.args.at(-1) ?? "", "base64").toString("utf16le")).toBe(
       [
+        "$PSModuleAutoLoadingPreference = 'None'",
+        String.raw`Import-Module "$PSHOME\Modules\Microsoft.PowerShell.Management\Microsoft.PowerShell.Management.psd1" -ErrorAction Stop`,
+        "if ($ExecutionContext.SessionState.LanguageMode -eq 'FullLanguage') {",
         "[Console]::Out.Write('KEIKO_PROGRAM_STARTED' + [char]10); [Console]::Out.Flush()",
         "$keikoWatchdog = [Threading.CancellationTokenSource]::new(5000)",
         "$null = $keikoWatchdog.Token.Register([Action][Delegate]::CreateDelegate([Action], [Diagnostics.Process]::GetCurrentProcess(), 'Kill'))",
-        "$keikoUrl = [Console]::In.ReadLine()",
-        "if ([string]::IsNullOrEmpty($keikoUrl)) { exit 3 }",
+        "}",
+        "$ErrorActionPreference = 'Stop'",
+        "$keikoUrl = ''",
+        "foreach ($line in $input) { $keikoUrl = $line; break }",
+        "if ($keikoUrl -eq '') { exit 3 }",
         "Start-Process -FilePath $keikoUrl",
+        "exit 86",
       ].join("\n"),
     );
     expect(win.args.slice(0, 3)).toEqual(["-NoProfile", "-NonInteractive", "-EncodedCommand"]);
     expect(win.args).toHaveLength(4);
     expect(win.timeoutMs).toBe(65_000);
-    expect(resolveExternalOpener(url, "darwin")).toEqual({ command: "open", args: [url] });
+    // ADR-0141: macOS too reads the URL from standard input; no argument names it.
+    const mac = resolveExternalOpener(url, "darwin");
+    expect(mac).toEqual(resolveMacUrlOpener(url));
+    expect(mac.stdin).toBe(`${url}\n`);
+    expect(mac.args.join(" ")).not.toContain("keiko-app-session");
     expect(resolveExternalOpener(url, "linux")).toEqual({ command: "xdg-open", args: [url] });
   });
 
@@ -1792,6 +1862,23 @@ describe("runLifecycleCli", () => {
     expect(c.err()).toContain("failed to open http://127.0.0.1:1983");
   });
 
+  it("does not call a browser that did not answer in time a failure to the person", async () => {
+    const c = makeIo();
+    const events: SecurityLogEvent[] = [];
+    await performBrowserHandoff(
+      "http://127.0.0.1:1983",
+      c.io,
+      () => Promise.reject(new BrowserOpenerError("timeout")),
+      { write: (event): void => void events.push(event) },
+    );
+    expect(c.err()).toBe(
+      "keiko start: the browser did not confirm in time that it opened Keiko. Its window may still appear; if it does not, open http://127.0.0.1:1983 yourself.\n",
+    );
+    expect(events.find((event) => event.op === "cli.lifecycle.browser-handoff")).toMatchObject({
+      extra: { outcome: "failed", failureKind: "browser-opener-timeout" },
+    });
+  });
+
   it.each([
     [
       "hostile root",
@@ -1962,7 +2049,8 @@ describe("runLifecycleCli", () => {
       expect(code).toBe(1);
       expect(killProcess).toHaveBeenNthCalledWith(1, 12345, "SIGTERM");
       expect(killProcess).toHaveBeenNthCalledWith(2, 12345, "SIGKILL");
-      expect(c.err()).toContain("failed to stop pid 12345");
+      expect(c.err()).toContain("keiko stop: Keiko UI is still running.");
+      expect(c.err()).toContain("End the process with the id 12345 in the system's process list");
       expect(readFileSync(join(root, ".keiko", "ui.pid"), "utf8")).toBe(
         `12345\n${TEST_LAUNCH_ID}\n`,
       );
@@ -1971,20 +2059,13 @@ describe("runLifecycleCli", () => {
     }
   });
 
-  it("escalates to SIGKILL and keeps the pid file when the UI did not become healthy and SIGKILL fails", async () => {
-    // #KEIKO-0437 must-fail-before-fix: cmdStart used to send a single SIGTERM and
-    // unconditionally remove the pid file, orphaning the UI when it survived SIGTERM.
-    // After the fix, the unhealthy branch runs the shared terminateAndConfirm helper
-    // (SIGTERM -> poll -> SIGKILL -> re-poll) and only removes the pid file when the
-    // process is confirmed dead. When it survives SIGKILL too, the pid file MUST
-    // remain so `keiko stop` can still find and finish the orphan.
+  it("ends no living UI process that did not become healthy, and keeps its pid file", async () => {
+    // #KEIKO-0437: a UI process that outlives its start is never orphaned; its pid file MUST remain
+    // so `keiko stop` can still find and finish it. The start itself does not end it (#4966).
     const root = makeRoot();
     const c = makeIo();
     const child = { pid: 45678, unref: vi.fn(), once: vi.fn() } as unknown as ChildProcess;
     const killProcess = vi.fn();
-    // isProcessAlive stays true forever: SIGTERM never terminates the child; SIGKILL
-    // also fails to kill (simulates a stuck kernel or another user's process the
-    // uninstaller cannot signal).
     const nowSpy = vi.spyOn(performance, "now");
     let now = 0;
     nowSpy.mockImplementation(() => {
@@ -2013,13 +2094,9 @@ describe("runLifecycleCli", () => {
       );
 
       expect(code).toBe(1);
-      // SIGTERM AND SIGKILL were both attempted — no more single-SIGTERM-and-forget.
-      expect(killProcess).toHaveBeenNthCalledWith(1, 45678, "SIGTERM");
-      expect(killProcess).toHaveBeenNthCalledWith(2, 45678, "SIGKILL");
-      // Pid file survives so `keiko stop` can still find and finish the orphan.
+      expect(killProcess).not.toHaveBeenCalled();
       expect(existsSync(join(root, ".keiko", "ui.pid"))).toBe(true);
-      expect(c.err()).toContain("did not become healthy");
-      expect(c.err()).toContain("did not exit under SIGKILL");
+      expect(c.err()).toContain("was left running");
     } finally {
       nowSpy.mockRestore();
     }

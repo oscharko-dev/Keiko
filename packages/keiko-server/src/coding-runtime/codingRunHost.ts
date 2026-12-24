@@ -39,7 +39,7 @@ type RunMutation = (
   correlationId?: string,
 ) => Promise<CodingRuntimeOrchestratorResult>;
 
-type PauseControlMutation = (
+type PairedControlMutation = (
   runId: string,
   input: unknown,
   authority?: CodingRuntimeAdmissionAuthority,
@@ -61,7 +61,7 @@ export interface CodingRunOperations {
     runId: string,
     signal?: AbortSignal,
   ) => RunRead<CodingWorkbenchRuntimeSnapshot | undefined>;
-  readonly decideApproval: RunMutation;
+  readonly decideApproval: PairedControlMutation;
   readonly stop: RunMutation;
   readonly takeover: RunMutation;
   readonly retry: (
@@ -71,9 +71,8 @@ export interface CodingRunOperations {
     abandoned?: AbortSignal,
     authority?: CodingRuntimeAdmissionAuthority,
   ) => Promise<CodingRuntimeStartResult>;
-  readonly acknowledgeRecovery: RunMutation;
-  readonly pause: PauseControlMutation;
-  readonly resume: PauseControlMutation;
+  readonly pause: PairedControlMutation;
+  readonly resume: PairedControlMutation;
   readonly revokeResearch: RunMutation;
   readonly submitFollowUp: RunMutation;
   readonly submitRevert: RunMutation;
@@ -238,12 +237,6 @@ export function retainedCodingRunOperations({
     },
     retry: (...invocation) =>
       recordFor(invocation[0]) === undefined ? unavailableRunMutation() : retry(...invocation),
-    acknowledgeRecovery: (requestedId, input): Promise<CodingRuntimeOrchestratorResult> => {
-      const record = recordFor(requestedId);
-      return Promise.resolve(
-        record === undefined ? ACTOR_REQUIRED : records.acknowledgeRecovery(record, input),
-      );
-    },
     reviewDescriptionDraft: (
       requestedId,
       proposalId,

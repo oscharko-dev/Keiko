@@ -5,6 +5,7 @@ import {
   checkProperty,
   createRandom,
   LINEAR_RATIO_MAX,
+  SCALING_FACTOR,
   MIN_RUNS_FOR_ANY_FLOOR,
   measureScaling,
   scalingRatio,
@@ -237,6 +238,35 @@ describe("measureScaling", () => {
     expect(scaling.measurable).toBe(false);
     expect(scaling.size).toBe(4);
     expect(scaling.repetitions).toBe(1 << 20);
+  });
+
+  // CI, 2026-12-22: three ticks of 4 ms against 24 made a linear rule look eight times slower.
+  describe.each([0.001, 4])("with a clock that advances every %d ms", (tickMs) => {
+    const measured = (workMs: (size: number) => number): number => {
+      let workedMs = 0;
+      const scaling = measureScaling({
+        build: (size) => size,
+        run: (size: number) => (workedMs += workMs(size)),
+        size: 1,
+        maximumSize: 16,
+        cpuMs: () => {
+          workedMs += 0.0001;
+          return Math.floor(workedMs / tickMs) * tickMs;
+        },
+      });
+      expect(scaling.measurable).toBe(true);
+      return scalingRatio(scaling);
+    };
+
+    it.each([0.01, 0.26, 0.93, 0.99, 1, 1.49, 3.7])("reads linear work of %d ms", (unitMs) => {
+      const ratio = measured((size) => size * unitMs);
+      expect(ratio).toBeGreaterThan(SCALING_FACTOR * 0.8);
+      expect(ratio).toBeLessThan(SCALING_FACTOR * 1.2);
+    });
+
+    it.each([0.01, 0.06, 0.26, 0.99, 3.7])("reads quadratic work of %d ms", (unitMs) => {
+      expect(measured((size) => size * size * unitMs)).toBeGreaterThan(SCALING_FACTOR ** 2 * 0.8);
+    });
   });
 
   it("does not count a pause of the thread as work of the rule", () => {

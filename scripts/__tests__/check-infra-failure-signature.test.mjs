@@ -3,6 +3,7 @@ import { dirname, resolve } from "node:path";
 import { URL, fileURLToPath } from "node:url";
 
 import { describe, expect, it, vi } from "vitest";
+import { parse } from "yaml";
 
 import {
   CLASSIFICATION,
@@ -13,6 +14,7 @@ import {
   classifyRun,
   classifyRunJobs,
   collectObservation,
+  MACOS_PULL_REQUEST_WORKFLOWS,
   executeInfraFailureCli,
   ghApi,
   isFailedJob,
@@ -41,6 +43,7 @@ const observedInfraRun = fixture("infra-run-observed");
 const genuineRun = fixture("genuine-run");
 const mixedRun = fixture("mixed-run");
 const zeroStepWithoutAnnotation = fixture("zero-step-without-annotation");
+const ciRunnerNotAcquired = fixture("ci-runner-not-acquired");
 const concurrencyCancelledRun = fixture("concurrency-cancelled-run");
 
 function withRun(observation, run) {
@@ -92,13 +95,42 @@ describe("infrastructure-failure signature classification", () => {
     });
   });
 
-  it("never re-runs a run that already carries a second attempt", () => {
-    for (const attempt of [2, 3, 17]) {
+  it("re-runs at most twice, so a persistent shortage ends red", () => {
+    expect(classifyRun(withRun(infraRun, { run_attempt: 2 })).decision).toBe("rerun");
+    for (const attempt of [3, 4, 17]) {
       expect(classifyRun(withRun(infraRun, { run_attempt: attempt }))).toMatchObject({
         classification: CLASSIFICATION.alreadyAttempted,
         decision: "no-action",
       });
     }
+  });
+
+  it("leaves a run alone that somebody re-ran before the observer read it", () => {
+    for (const status of ["queued", "in_progress", undefined]) {
+      expect(classifyRun(withRun(infraRun, { run_attempt: 2, status }))).toMatchObject({
+        classification: CLASSIFICATION.alreadyAttempted,
+        decision: "no-action",
+      });
+    }
+  });
+
+  it("never brings back a run that somebody cancelled, even with a job that got no runner", () => {
+    expect(classifyRun(ciRunnerNotAcquired).decision).toBe("rerun");
+    expect(classifyRun(withRun(ciRunnerNotAcquired, { conclusion: "cancelled" }))).toMatchObject({
+      classification: CLASSIFICATION.genuine,
+      decision: "no-action",
+    });
+  });
+
+  it("leaves a failed run alone in which somebody cancelled one job beside the shortage", () => {
+    const stopped = { id: 9, name: "Core quality", conclusion: "cancelled", steps: [] };
+    const jobs = [...ciRunnerNotAcquired.jobs, stopped];
+    const annotations = {
+      ...ciRunnerNotAcquired.annotations,
+      9: [{ annotation_level: "failure", message: "The run was canceled by @someone." }],
+    };
+    const observation = { ...ciRunnerNotAcquired, jobs, jobsTotal: jobs.length, annotations };
+    expect(classifyRun(observation).decision).toBe("no-action");
   });
 
   it("takes no action on its own workflow_run payload", () => {
@@ -370,6 +402,485 @@ describe("a job GitHub never assigned a runner", () => {
   });
 });
 
+describe("the ci aggregate of a run that lacked a runner", () => {
+  const lane = ".github/workflows/ci.yml";
+  const macos = ciRunnerNotAcquired.jobs.find((job) => job.conclusion === "cancelled");
+  const aggregate = ciRunnerNotAcquired.jobs.find((job) => job.name === "ci");
+
+  function withJobs(jobs) {
+    return { ...ciRunnerNotAcquired, jobs, jobsTotal: jobs.length };
+  }
+
+  it("re-runs the recorded run although its aggregate executed a step and failed", () => {
+    expect(isFailedJob(aggregate)).toBe(true);
+    expect(classifyRun(ciRunnerNotAcquired)).toMatchObject({
+      classification: CLASSIFICATION.infra,
+      decision: "rerun",
+      failedJobCount: 2,
+      infraJobCount: 1,
+      signatures: ["runner-not-acquired"],
+    });
+  });
+
+  it("never re-runs a run in which only the aggregate failed", () => {
+    expect(classifyRun(withJobs([aggregate]))).toMatchObject({
+      classification: CLASSIFICATION.genuine,
+      decision: "no-action",
+    });
+  });
+
+  it("judges an aggregate that got no runner itself like every other job", () => {
+    const starved = { ...aggregate, conclusion: "cancelled", steps: [] };
+    const annotations = {
+      ...ciRunnerNotAcquired.annotations,
+      [String(aggregate.id)]: ciRunnerNotAcquired.annotations[String(macos.id)],
+    };
+    expect(classifyRun({ ...withJobs([starved]), annotations }).classification).toBe(
+      CLASSIFICATION.infra,
+    );
+    expect(classifyRun({ ...withJobs([macos, starved]), annotations: {} }).classification).toBe(
+      CLASSIFICATION.genuine,
+    );
+    const unannotated = { [String(macos.id)]: annotations[String(macos.id)] };
+    expect(
+      classifyRun({ ...withJobs([macos, starved]), annotations: unannotated }).classification,
+    ).toBe(CLASSIFICATION.genuine);
+  });
+
+  it("never re-runs a run in which a measuring job failed beside the shortage", () => {
+    const red = { id: 7, name: "Core quality", conclusion: "failure", steps: aggregate.steps };
+    expect(classifyRun(withJobs([macos, aggregate, red])).classification).toBe(
+      CLASSIFICATION.genuine,
+    );
+  });
+
+  it("excuses the aggregate only by its exact name and only on its own workflow", () => {
+    const renamed = { ...aggregate, name: "ci lint" };
+    expect(classifyRun(withJobs([macos, renamed])).decision).toBe("no-action");
+    const elsewhere = withRun(ciRunnerNotAcquired, {
+      path: ".github/workflows/workflow-hygiene.yml",
+    });
+    expect(classifyRun(elsewhere).decision).toBe("no-action");
+  });
+
+  it("names a job that really exists, joins other jobs and executes nothing else", () => {
+    const { jobs } = parse(readFileSync(resolve(repoRoot, lane), "utf8"));
+    expect(jobs.ci.name).toContain("&& 'ci' ||");
+    expect(jobs.ci.needs.length).toBeGreaterThan(1);
+    expect(jobs.ci.steps.map((step) => step.name)).toEqual([
+      "Aggregate required CI results fail closed",
+    ]);
+  });
+
+  it("never re-runs a head the pull request has left, because that would cancel the newer run", () => {
+    for (const isCurrent of [false, undefined]) {
+      expect(classifyRun({ ...ciRunnerNotAcquired, isCurrent })).toMatchObject({
+        classification: CLASSIFICATION.superseded,
+        decision: "no-action",
+      });
+    }
+  });
+});
+
+describe("a run that a newer one replaced", () => {
+  const head = "a".repeat(40);
+  const pull = { state: "open", head: { sha: head } };
+  const own = { ...ciRunnerNotAcquired.run, head_sha: head, head_branch: "fix/a&b", run_number: 7 };
+  own.head_repository = { full_name: "o/r" };
+
+  // Answers the REST reads of the production collector; an unexpected path fails the test.
+  function observe({
+    run = {},
+    pulls = [pull],
+    runs,
+    jobs = ciRunnerNotAcquired.jobs,
+    now,
+    tagged = [{ ref: "refs/tags/v1.7.2", object: { type: "commit", sha: head } }],
+  } = {}) {
+    const observed = { ...own, ...run };
+    let reads = 0;
+    const request = vi.fn((path) => {
+      if (path.includes("/annotations?")) {
+        const id = /check-runs\/(\d+)\//u.exec(path)[1];
+        return ciRunnerNotAcquired.annotations[id] ?? [];
+      }
+      if (path.includes("/jobs?")) return { total_count: jobs.length, jobs };
+      if (path.endsWith("/pulls?per_page=100")) return pulls;
+      if (path === "repos/o/r/git/matching-refs/tags/v1.7.2") return tagged;
+      if (path === "repos/o/r/git/tags/annotated") return { object: { sha: head } };
+      if (path.includes("/actions/workflows/")) return { workflow_runs: runs ?? [observed] };
+      expect(path).toBe(`repos/o/r/actions/runs/${String(own.id)}`);
+      reads += 1;
+      return reads === 1 ? observed : { ...observed, ...now };
+    });
+    const decision = classifyRun(collectObservation(own.id, { repository: "o/r", request }));
+    return { decision, paths: request.mock.calls.map(([path]) => path) };
+  }
+
+  it("re-runs the newest run of an open pull request", () => {
+    const { decision, paths } = observe();
+    expect(decision.classification).toBe(CLASSIFICATION.infra);
+    expect(paths).toContain(
+      "repos/o/r/actions/workflows/ci.yml/runs?event=pull_request&branch=fix%2Fa%26b&per_page=100",
+    );
+  });
+
+  it("leaves a run alone whose head is no longer the head of an open pull request", () => {
+    for (const pulls of [
+      [],
+      [{ ...pull, state: "closed" }],
+      [{ ...pull, head: { sha: "b".repeat(40) } }],
+      [{ state: "open" }, null],
+      { message: "unexpected" },
+    ]) {
+      expect(observe({ pulls }).decision.classification).toBe(CLASSIFICATION.superseded);
+    }
+    const hostile = observe({ run: { head_sha: "../../x" } });
+    expect(hostile.decision.classification).toBe(CLASSIFICATION.superseded);
+    expect(hostile.paths.some((path) => path.includes("/pulls"))).toBe(false);
+  });
+
+  // A reopen, or an edit in workflow-hygiene.yml, starts a newer run on the SAME head. The re-run
+  // would cancel it and answer for the old event.
+  it.each(["queued", "in_progress", "completed"])(
+    "never cancels or outlives a newer %s run of the same head",
+    (status) => {
+      const edited = { ...own, id: own.id + 1, run_number: 8, status };
+      const { decision } = observe({ runs: [edited, own] });
+      expect(decision).toMatchObject({
+        classification: CLASSIFICATION.superseded,
+        decision: "no-action",
+      });
+    },
+  );
+
+  it("ignores a same-named branch of another repository and fails closed without its own run", () => {
+    const fork = { ...own, id: 1, run_number: 9, head_repository: { full_name: "fork/r" } };
+    expect(observe({ runs: [fork, own] }).decision.classification).toBe(CLASSIFICATION.infra);
+    for (const runs of [[], [fork]]) {
+      expect(observe({ runs }).decision.classification).toBe(CLASSIFICATION.superseded);
+    }
+  });
+
+  // A person can act while the observer still reads jobs and annotations.
+  it.each([
+    ["re-ran it and that attempt failed too", { run_attempt: 2 }],
+    ["re-ran it", { status: "queued" }],
+    ["cancelled it", { conclusion: "cancelled" }],
+  ])("does not act on a run after somebody %s", (_label, now) => {
+    for (const run of [{}, { event: "push", head_branch: "dev" }]) {
+      expect(observe({ run }).decision.classification).toBe(CLASSIFICATION.infra);
+      expect(observe({ run, now }).decision.classification).toBe(CLASSIFICATION.superseded);
+    }
+  });
+
+  it("does not repeat a tag build after the tag was moved, and looks no pull request up for it", () => {
+    const run = {
+      path: ".github/workflows/portable-assets.yml",
+      event: "push",
+      head_branch: "v1.7.2",
+    };
+    const moved = { ...own, ...run, id: own.id + 1, run_number: 8 };
+    const jobs = ciRunnerNotAcquired.jobs.filter(({ name }) => name !== "ci");
+    const current = observe({ run, jobs });
+    expect(current.decision.classification).toBe(CLASSIFICATION.infra);
+    expect(current.paths.some((path) => path.includes("/pulls"))).toBe(false);
+    expect(observe({ run, jobs, runs: [moved, { ...own, ...run }] }).decision.classification).toBe(
+      CLASSIFICATION.superseded,
+    );
+  });
+
+  it("does not repeat a tag build whose tag was deleted or names another commit", () => {
+    const run = {
+      path: ".github/workflows/portable-assets.yml",
+      event: "push",
+      head_branch: "v1.7.2",
+    };
+    const jobs = ciRunnerNotAcquired.jobs.filter(({ name }) => name !== "ci");
+    const at = (object, ref = "refs/tags/v1.7.2") => [{ ref, object }];
+    const annotated = at({ type: "tag", sha: "annotated" });
+    expect(observe({ run, jobs, tagged: annotated }).decision.classification).toBe(
+      CLASSIFICATION.infra,
+    );
+    for (const tagged of [
+      [],
+      { message: "Not Found" },
+      at({ type: "commit", sha: "b".repeat(40) }),
+      at({ type: "commit", sha: head }, "refs/tags/v1.7.20"),
+    ]) {
+      expect(observe({ run, jobs, tagged }).decision.classification).toBe(
+        CLASSIFICATION.superseded,
+      );
+    }
+  });
+
+  it("asks only for a run whose jobs qualify", () => {
+    for (const { decision, paths } of [
+      observe({ jobs: genuineRun.jobs }),
+      observe({ run: { path: ".github/workflows/osv-scanner.yml" } }),
+    ]) {
+      expect(decision.decision).toBe("no-action");
+      expect(paths.some((path) => /\/pulls|\/workflows\//u.test(path))).toBe(false);
+    }
+  });
+});
+
+it("re-runs exactly these lanes", () => {
+  expect([...RERUN_ELIGIBLE_WORKFLOW_PATHS].sort()).toEqual([
+    ".github/workflows/ci.yml",
+    ".github/workflows/coding-workbench-customer-shape.yml",
+    ".github/workflows/macos-native-boundary.yml",
+    ".github/workflows/portable-assets.yml",
+    ".github/workflows/workflow-hygiene.yml",
+  ]);
+});
+
+it("never re-runs what somebody dispatched, on any lane", () => {
+  for (const path of RERUN_ELIGIBLE_WORKFLOW_PATHS) {
+    const dispatched = withRun(ciRunnerNotAcquired, { path, event: "workflow_dispatch" });
+    expect(classifyRun(dispatched).classification).toBe(CLASSIFICATION.excludedLane);
+  }
+});
+
+describe("the stable tag build", () => {
+  const path = ".github/workflows/portable-assets.yml";
+  const tagBuild = {
+    ...withRun(infraRun, { path, event: "push", head_branch: "v1.7.2" }),
+    isCurrent: true,
+  };
+
+  it("is re-run, another branch, a beta tag and a dispatch are not", () => {
+    expect(classifyRun(tagBuild).decision).toBe("rerun");
+    for (const run of [
+      { head_branch: "feat/x" },
+      { head_branch: "v1.7.2-beta.1" },
+      { head_branch: undefined },
+      { event: "workflow_dispatch" },
+      { event: "schedule" },
+    ]) {
+      expect(classifyRun(withRun(tagBuild, run)).classification).toBe(CLASSIFICATION.excludedLane);
+    }
+  });
+
+  it("is re-run whole, so its npm root and its portable bundle come from one attempt", () => {
+    const request = vi.fn();
+    requestRerun(5, path, { repository: "o/r", request });
+    expect(request).toHaveBeenCalledExactlyOnceWith("repos/o/r/actions/runs/5/rerun", "POST");
+  });
+});
+
+describe("the dev rehearsal", () => {
+  const path = ".github/workflows/portable-assets.yml";
+  const own = {
+    ...ciRunnerNotAcquired.run,
+    path,
+    event: "push",
+    head_branch: "dev",
+    run_number: 7,
+    head_repository: { full_name: "o/r" },
+    head_sha: "a".repeat(40),
+    created_at: "2026-12-22T11:03:26Z",
+  };
+  const today = Date.parse("2026-12-22T12:00:00Z");
+  const jobs = ciRunnerNotAcquired.jobs.filter(({ name }) => name !== "ci");
+  const ACTIVE =
+    /actions\/runs\?event=pull_request&status=(requested|waiting|queued|pending|in_progress)&/u;
+
+  const refs = (head) => ({
+    "repos/o/r/git/ref/heads/dev": { object: { sha: head } },
+    "repos/o/r/git/matching-refs/tags/v1.7.3": [
+      { ref: "refs/tags/v1.7.3", object: { type: "commit", sha: own.head_sha } },
+    ],
+  });
+
+  // Answers the REST reads of the production collector; an unexpected path fails the test.
+  function sweep({
+    active = {},
+    runs = [own],
+    head = own.head_sha,
+    now = today,
+    listed = jobs,
+    target = "rehearsal",
+    tagRuns = [],
+  } = {}) {
+    const request = vi.fn((requested) => {
+      if (requested.includes("/annotations?")) {
+        const id = /check-runs\/(\d+)\//u.exec(requested)[1];
+        return ciRunnerNotAcquired.annotations[id] ?? [];
+      }
+      if (requested.includes("/jobs?")) return { total_count: listed.length, jobs: listed };
+      const status = ACTIVE.exec(requested)?.[1];
+      if (status !== undefined) return active[status] ?? { total_count: 0, workflow_runs: [] };
+      if (requested.endsWith("event=push&per_page=100")) return { workflow_runs: tagRuns };
+      if (requested.includes("/actions/workflows/")) return { workflow_runs: runs };
+      if (requested.startsWith("repos/o/r/git/")) return refs(head)[requested];
+      const read = [...runs, ...tagRuns].find(
+        ({ id }) => requested === `repos/o/r/actions/runs/${String(id)}`,
+      );
+      expect(read, requested).toBeDefined();
+      return read;
+    });
+    const rerun = vi.fn();
+    const { decision } = runObserver(
+      parseObserverOptions(["--sweep", target, "--mode", "enforce"]),
+      {
+        repository: "o/r",
+        request,
+        rerun,
+        now,
+      },
+    );
+    return { decision, rerun, paths: request.mock.calls.map(([requested]) => requested) };
+  }
+
+  const running = (workflowPath) => ({ total_count: 1, workflow_runs: [{ path: workflowPath }] });
+
+  it("is taken up by the sweep and re-run whole while no pull request wants a macOS runner", () => {
+    const { decision, rerun, paths } = sweep({
+      active: { in_progress: running(".github/workflows/workflow-hygiene.yml") },
+    });
+    expect(paths[0]).toBe(
+      "repos/o/r/actions/workflows/portable-assets.yml/runs?event=push&branch=dev&per_page=1",
+    );
+    expect(decision.classification).toBe(CLASSIFICATION.infra);
+    expect(rerun).toHaveBeenCalledExactlyOnceWith(own.id, path, expect.anything());
+  });
+
+  it.each([
+    ["requested", ".github/workflows/ci.yml"],
+    ["waiting", ".github/workflows/npm-folder-qualify.yml"],
+    ["queued", ".github/workflows/ci.yml"],
+    ["pending", ".github/workflows/coding-workbench-customer-shape.yml"],
+    ["in_progress", ".github/workflows/macos-native-boundary.yml"],
+  ])("waits while a %s pull request run of %s needs the runners", (status, workflowPath) => {
+    const { decision, rerun } = sweep({ active: { [status]: running(workflowPath) } });
+    expect(decision).toMatchObject({
+      classification: CLASSIFICATION.deferred,
+      decision: "no-action",
+    });
+    expect(rerun).not.toHaveBeenCalled();
+  });
+
+  it("waits when the active runs cannot be read completely", () => {
+    for (const page of [
+      { message: "unexpected" },
+      { total_count: 101, workflow_runs: [] },
+      { workflow_runs: [] },
+    ]) {
+      const { decision } = sweep({ active: { queued: page } });
+      expect(decision.classification).toBe(CLASSIFICATION.deferred);
+    }
+  });
+
+  it("is left alone once dev moved on, whether or not the new head has a run", () => {
+    const newer = { ...own, id: own.id + 1, run_number: 8, status: "queued" };
+    expect(sweep({ runs: [newer, own] }).decision.classification).toBe(
+      CLASSIFICATION.alreadyAttempted,
+    );
+    // A newer commit without a portable run of its own: a re-run would find no build to own.
+    const { decision, rerun } = sweep({ head: "b".repeat(40) });
+    expect(decision.classification).toBe(CLASSIFICATION.superseded);
+    expect(rerun).not.toHaveBeenCalled();
+  });
+
+  it("stops at the third attempt and does nothing for a cancelled or a green rehearsal", () => {
+    const green = jobs.map((job) => ({ ...job, conclusion: "success" }));
+    for (const input of [
+      { runs: [{ ...own, run_attempt: 3 }] },
+      { runs: [{ ...own, conclusion: "cancelled" }] },
+      { runs: [{ ...own, conclusion: "success" }], listed: green },
+    ]) {
+      expect(sweep(input).rerun).not.toHaveBeenCalled();
+    }
+  });
+
+  it("has nothing to do without a rehearsal GitHub would still re-run", () => {
+    for (const input of [
+      { runs: [] },
+      { now: Date.parse("2027-01-21T00:00:00Z") },
+      { runs: [{ ...own, created_at: undefined }] },
+    ]) {
+      const { decision, rerun, paths } = sweep(input);
+      expect(decision).toMatchObject({ classification: "genuine", runId: null });
+      expect(paths).toHaveLength(1);
+      expect(paths[0]).toContain("branch=dev&per_page=1");
+      expect(rerun).not.toHaveBeenCalled();
+    }
+  });
+
+  const release = { ...own, id: 9001, head_branch: "v1.7.3", run_number: 9 };
+  const sweepRelease = (run) => sweep({ target: "release", tagRuns: [own, run], runs: [run] });
+
+  it.each([3, 5, 7])("lets the sweep carry a tag build on after attempt %i", (attempt) => {
+    const { decision, rerun } = sweepRelease({ ...release, run_attempt: attempt });
+    expect(decision.classification).toBe(CLASSIFICATION.infra);
+    expect(rerun).toHaveBeenCalledExactlyOnceWith(release.id, path, expect.anything());
+  });
+
+  it("stops a tag build at eight attempts, and its completion observer already at three", () => {
+    expect(sweepRelease({ ...release, run_attempt: 8 }).rerun).not.toHaveBeenCalled();
+    const observed = { ...ciRunnerNotAcquired, jobs, jobsTotal: jobs.length, isCurrent: true };
+    expect(classifyRun({ ...observed, run: { ...release, run_attempt: 3 } }).classification).toBe(
+      CLASSIFICATION.alreadyAttempted,
+    );
+  });
+
+  it("carries no tag build on whose failure is real", () => {
+    const real = jobs.map((job) => ({
+      ...job,
+      steps: [{ name: "Stage", conclusion: "failure" }],
+    }));
+    const { decision, rerun } = sweep({
+      target: "release",
+      tagRuns: [release],
+      runs: [release],
+      listed: real,
+    });
+    expect(decision.classification).toBe(CLASSIFICATION.genuine);
+    expect(rerun).not.toHaveBeenCalled();
+  });
+
+  it("keeps a rehearsal waiting while a tag build is not finished", () => {
+    const { decision } = sweep({ tagRuns: [{ ...release, status: "queued" }] });
+    expect(decision.classification).toBe(CLASSIFICATION.deferred);
+  });
+
+  it("rejects a sweep without a known target", () => {
+    for (const argv of [["--sweep"], ["--sweep", "everything"]]) {
+      expect(() => parseObserverOptions(argv)).toThrow(/--sweep must be/u);
+    }
+  });
+
+  it("waits for every workflow that can take a macOS runner for a pull request", () => {
+    const directory = resolve(repoRoot, ".github", "workflows");
+    const macosPullRequest = readdirSync(directory)
+      .filter((file) => {
+        const source = readFileSync(resolve(directory, file), "utf8");
+        return /^ {2}pull_request:/mu.test(source) && /\bmacos-(?:\d|latest)/u.test(source);
+      })
+      .map((file) => `.github/workflows/${file}`);
+    expect([...MACOS_PULL_REQUEST_WORKFLOWS].sort()).toEqual(macosPullRequest.sort());
+  });
+
+  it("never waits for runners as a tag build: a release goes first", () => {
+    const tag = { ...ciRunnerNotAcquired, jobs, jobsTotal: jobs.length, isCurrent: true };
+    const run = { ...own, head_branch: "v1.7.2" };
+    expect(classifyRun({ ...tag, run }).classification).toBe(CLASSIFICATION.infra);
+    expect(classifyRun({ ...tag, run: own }).classification).toBe(CLASSIFICATION.deferred);
+  });
+});
+
+describe("a re-run of the dev rehearsal", () => {
+  const workflow = readFileSync(resolve(repoRoot, ".github/workflows/portable-assets.yml"), "utf8");
+
+  it("fails when the plan no longer gives it the build, so it never turns green unmeasured", () => {
+    expect(workflow).toContain(
+      "if: ${{ github.run_attempt != '1' && steps.plan.outputs.portable-build != 'dev-rehearsal' }}",
+    );
+    expect(workflow).toMatch(/cannot measure this commit\." >&2\n {10}exit 1\n/u);
+  });
+});
+
 describe("input validation", () => {
   it("requires a repository slug of the form owner/name", () => {
     expect(requireRepositorySlug("oscharko-dev/Keiko")).toBe("oscharko-dev/Keiko");
@@ -509,7 +1020,7 @@ describe("GitHub REST access", () => {
   it("posts the run-granular re-run request exactly once", () => {
     const request = vi.fn().mockReturnValue(undefined);
 
-    requestRerun(30157827347, { repository: "oscharko-dev/Keiko", request });
+    requestRerun(30157827347, ALLOWLISTED_LANE, { repository: "oscharko-dev/Keiko", request });
 
     expect(request).toHaveBeenCalledTimes(1);
     expect(request).toHaveBeenCalledWith(
@@ -519,7 +1030,9 @@ describe("GitHub REST access", () => {
   });
 
   it("refuses to build an api path from an unvalidated repository or run id", () => {
-    expect(() => requestRerun(1, { repository: "../../evil", request: vi.fn() })).toThrow();
+    expect(() =>
+      requestRerun(1, ALLOWLISTED_LANE, { repository: "../../evil", request: vi.fn() }),
+    ).toThrow();
     expect(() => collectObservation("1;rm", { repository: "o/r", request: vi.fn() })).toThrow();
   });
 });
@@ -540,7 +1053,7 @@ describe("observer bounds", () => {
 
     expect(acted).toBe(true);
     expect(rerun).toHaveBeenCalledTimes(1);
-    expect(rerun.mock.calls[0][0]).toBe(30157827347);
+    expect(rerun.mock.calls[0].slice(0, 2)).toEqual([30157827347, ALLOWLISTED_LANE]);
   });
 
   it("never calls the re-run api in dry-run mode", () => {
@@ -556,7 +1069,8 @@ describe("observer bounds", () => {
       genuineRun,
       mixedRun,
       observedInfraRun,
-      withRun(infraRun, { run_attempt: 2 }),
+      withRun(infraRun, { run_attempt: 3 }),
+      { ...ciRunnerNotAcquired, isCurrent: false },
       withRun(infraRun, { path: OBSERVER_WORKFLOW_PATH }),
     ]) {
       const { acted, rerun } = observe(enforce, observation);
@@ -682,7 +1196,7 @@ describe("decision evidence redaction", () => {
     expect(summary).toContain("- run id: 30157827347");
     expect(summary).toContain("- failed jobs: 1");
     expect(summary).toContain("- matched signatures: runner-internal-error");
-    expect(summary).toContain("- action: re-run requested for the failed jobs");
+    expect(summary).toContain("- action: re-run requested");
     expect(summary).not.toContain("internal error when running your job");
     expect(summary).not.toContain("Evaluate quality aggregate");
   });
@@ -712,7 +1226,7 @@ describe("decision evidence redaction", () => {
     for (const run of [
       { path: ".github/workflows/nightly-perf-evidence.yml" },
       { path: OBSERVER_WORKFLOW_PATH },
-      { run_attempt: 2 },
+      { run_attempt: 3 },
     ]) {
       const decision = classifyRun(withRun(infraRun, run));
       expect(decision).toMatchObject({
@@ -761,7 +1275,12 @@ describe("observer workflow wiring", () => {
     // which `actions: *` does not reach. Without it every job classifies `genuine` for want of a
     // signature it could not see - fail-closed, and still a defect. `actions: write` stays the only
     // write grant.
-    expect(grants).toEqual(["      actions: write", "      checks: read", "      contents: read"]);
+    expect(grants).toEqual([
+      "      actions: write",
+      "      checks: read",
+      "      contents: read",
+      "      pull-requests: read",
+    ]);
     expect(grants.filter((line) => line.endsWith(": write"))).toHaveLength(1);
   });
 

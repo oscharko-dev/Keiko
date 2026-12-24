@@ -92,6 +92,12 @@ dependency. Component and editor fidelity passed with zero gated differences. Al
 and 14 editor reference captures completed. The seven accessibility modes reported zero violations
 and zero unresolved incomplete findings.
 
+The four producers ran again on 2026-12-22 (Linux x64, Node 26.13.1) after `es-toolkit`, which Mermaid
+loads, moved to 1.53.1 for GHSA-mc5p-3gj7-h877. The app fixture now answers the read of the embedding
+model migration, which the interface has sent since #4888. Component and editor fidelity passed with
+zero gated differences, all 108 running-app and 14 editor reference captures completed, and the seven
+accessibility modes reported zero serious or critical and zero unresolved incomplete findings.
+
 ## Artifact index
 
 | File                                                                                         | What                                                                                              |

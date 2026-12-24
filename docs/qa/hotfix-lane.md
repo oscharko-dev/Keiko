@@ -35,18 +35,19 @@ request, which runs the full matrix.
 
 ## What runs
 
-| Check                                                                                                                                                          | Hotfix lane                       | Why                                                          |
-| -------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------- | ------------------------------------------------------------ |
-| Change scope, protected branch, verified tree, secret scan                                                                                                     | runs                              | admission and security                                       |
-| Core quality: typecheck, `verify:generated`, version and release-impact checks, format, every repository gate (Activity Log, retrieval, context, ADR index, …) | runs                              | finishes beside CodeQL once the whole-repository lint is out |
-| Whole-repository `npm run lint` (about 27 min)                                                                                                                 | replaced                          | the Hotfix lane job lints the changed files                  |
-| Hotfix lane job: lint of the changed files, `vitest related` for the changed files                                                                             | runs                              | see the limit below                                          |
-| Build, scan, SBOM, smoke; CodeQL; Dependency Review; Socket                                                                                                    | runs                              | they protect the published artifact                          |
-| `ui`, SonarJS rules, semantic duplication, portable secure-read smoke                                                                                          | runs                              | shorter than CodeQL, no time to win                          |
-| Cross-platform smoke                                                                                                                                           | macOS proof + Windows install leg | the install smokes on both customer platforms                |
-| Windows full leg and Windows optional-install leg                                                                                                              | skipped                           | about 25 and 19 min, longer than CodeQL                      |
-| Coverage shards, Coverage suite (keiko-ui), Coverage and SonarCloud                                                                                            | skipped                           | replaced by the related tests                                |
-| Firefox and WebKit smokes                                                                                                                                      | skipped                           | Chromium (`ui`) stays; engine parity is no hotfix concern    |
+| Check                                                                                                                                                          | Hotfix lane                       | Why                                                                |
+| -------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------- | ------------------------------------------------------------------ |
+| Change scope, protected branch, verified tree, secret scan                                                                                                     | runs                              | admission and security                                             |
+| Core quality: typecheck, `verify:generated`, version and release-impact checks, format, every repository gate (Activity Log, retrieval, context, ADR index, …) | runs                              | finishes beside CodeQL                                             |
+| Repository lint: whole-repository `npm run lint` (19 to 27 min)                                                                                                | skipped                           | the Hotfix lane job lints the changed files                        |
+| Hotfix lane job: lint of the changed files, `vitest related` for the changed files                                                                             | runs                              | see the limit below                                                |
+| Build, scan, SBOM, smoke; CodeQL; Dependency Review; Socket                                                                                                    | runs                              | they protect the published artifact                                |
+| `ui`, SonarJS rules, semantic duplication, portable secure-read smoke                                                                                          | runs                              | shorter than CodeQL, no time to win                                |
+| Windows native quality gate, a step of the Windows secure-read job                                                                                             | skipped                           | it was part of the Windows full leg until #4931                    |
+| Cross-platform smoke                                                                                                                                           | macOS proof + Windows install leg | the install smokes on both customer platforms                      |
+| Windows full leg and Windows optional-install leg                                                                                                              | skipped                           | took about 25 and 19 min when this was decided, longer than CodeQL |
+| Coverage shards, Coverage suite (keiko-ui), Coverage and SonarCloud                                                                                            | skipped                           | replaced by the related tests                                      |
+| Firefox and WebKit smokes                                                                                                                                      | skipped                           | Chromium (`ui`) stays; engine parity is no hotfix concern          |
 
 `vitest related` follows imports inside the root suite. Workspace packages import each other
 through their built `dist/`, so it selects the changed package's own tests and the root tests that
@@ -65,11 +66,11 @@ reuse and ran the full matrix, and the publish waited about 45 minutes for it. T
 the hotfix pull request's proof (ADR-0178): the resolver accepts that run on a `dev` push only, names it
 `evidence-lane=hotfix`, and the coverage chain and the browser engines are not measured a
 second time. The dev run therefore takes about 4 minutes, and `release-advance.yml` dispatches the
-publish as soon as the stable tag build is green. The whole-project SonarCloud analysis skips that
-one dev push (it has no coverage to analyze); the next dev push analyzes the hotfix with it.
+publish as soon as the stable tag build is green. That dev push merges no coverage, so the nightly
+SonarCloud analysis takes the hotfix with the next dev push that does.
 
-The coverage floors and the whole-project SonarCloud analysis of a hotfix are first measured on the
-next `dev` push, after the hotfix shipped. The lane refuses gate data and test deletions so that
+The coverage floors and the whole-project SonarCloud analysis of a hotfix are first measured with the
+next `dev` push that merges coverage (the analysis that night), after the hotfix shipped. The lane refuses gate data and test deletions so that
 this deferral cannot loosen a floor; a hotfix that edits a test is still reviewed like any change.
 
 ## Release side
@@ -110,4 +111,6 @@ Push to npm accepted: about 57 minutes (25 + 1 + 24 + 7), about 72 until npm ser
 The lane takes about 25 minutes out of the pull request and keeps the dev run at the reuse time;
 moving the npm qualification into the tag build takes about 12 minutes out of the release run. A
 release run that has to execute the customer-shape journey or the macOS native boundary itself
-takes that job's time on top.
+takes that job's time on top. An attempt that publishes the version and succeeds reports the measured minutes from
+the merge to the publish time npm records in the run summary (`scripts/report-release-timing.mjs`), to compare with the rows
+after the merge.

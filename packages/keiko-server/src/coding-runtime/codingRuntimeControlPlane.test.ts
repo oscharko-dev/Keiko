@@ -30,9 +30,7 @@ describe("coding runtime control plane", () => {
       get: vi.fn(),
       listRecentActive: vi.fn(() => []),
       listAll: vi.fn(() => []),
-      markNonterminalRecoveryRequired: vi.fn(() => []),
-      acknowledgeRecovery: vi.fn(),
-      releaseRecoveryForRetry: vi.fn(),
+      closeInterruptedRuns: vi.fn(() => []),
       delete: vi.fn(),
       listPrunableSettled: vi.fn(() => []),
       deletePruned: vi.fn(),
@@ -142,9 +140,7 @@ describe("coding runtime control plane", () => {
         get: vi.fn(),
         listRecentActive: vi.fn(() => []),
         listAll: vi.fn(() => []),
-        markNonterminalRecoveryRequired: vi.fn(() => []),
-        acknowledgeRecovery: vi.fn(),
-        releaseRecoveryForRetry: vi.fn(),
+        closeInterruptedRuns: vi.fn(() => []),
         delete: vi.fn(),
         listPrunableSettled: vi.fn(() => []),
         deletePruned: vi.fn(),
@@ -222,13 +218,13 @@ describe("coding runtime control plane", () => {
       });
       expect(restore).not.toHaveBeenCalled();
       expect(sweep).not.toHaveBeenCalled();
-      expect(snapshots.markNonterminalRecoveryRequired).not.toHaveBeenCalled();
+      expect(snapshots.closeInterruptedRuns).not.toHaveBeenCalled();
     } finally {
       restore.mockRestore();
     }
   });
 
-  it("asks the runtime host to sweep orphaned run state, keeping only unsettled runs", () => {
+  it("asks the runtime host to sweep the state of every run an earlier process left", () => {
     const db = new DatabaseSync(":memory:");
     runMigrations(db);
     const snapshots = createCodingRuntimeSnapshotStore(db);
@@ -268,9 +264,11 @@ describe("coding runtime control plane", () => {
 
     expect(sweep).toHaveBeenCalledOnce();
     const isRetained = sweep.mock.calls[0]?.[0];
-    expect(isRetained?.("run-recoverable")).toBe(true);
+    expect(isRetained?.("run-recoverable")).toBe(false);
     expect(isRetained?.("run-settled")).toBe(false);
     expect(isRetained?.("run-unknown")).toBe(false);
+    snapshots.create(row("run-new", "running"));
+    expect(isRetained?.("run-new")).toBe(true);
     db.close();
   });
 
@@ -310,14 +308,13 @@ describe("coding runtime control plane", () => {
         workbenchSlot: slot,
       });
     };
-    const further = vi.fn<(isRetained: (runId: string) => boolean) => void>();
-    plane(1, further);
-    expect(further).not.toHaveBeenCalled();
-
     const primary = vi.fn<(isRetained: (runId: string) => boolean) => void>();
     plane(0, primary);
     expect(primary).toHaveBeenCalledOnce();
     expect(primary.mock.calls[0]?.[0]("run-other-workbench")).toBe(true);
+    const further = vi.fn<(isRetained: (runId: string) => boolean) => void>();
+    plane(1, further);
+    expect(further).not.toHaveBeenCalled();
     db.close();
   });
 
@@ -361,7 +358,8 @@ describe("coding runtime control plane", () => {
     expect(() => createCodingRuntimeControlPlane({ ...common, evidence: failingEvidence })).toThrow(
       "evidence store unavailable",
     );
-    expect(snapshots.get("run-restart")?.state).toBe("recovery-required");
+    // Nothing is closed without its evidence; the next start tries both again.
+    expect(snapshots.get("run-restart")?.state).toBe("running");
 
     const manifests = new Map<string, string>();
     const evidence = createCodingRuntimeEvidenceAggregator({
@@ -427,9 +425,7 @@ describe("coding runtime control plane", () => {
         get: vi.fn(),
         listRecentActive: vi.fn(() => []),
         listAll: vi.fn(() => []),
-        markNonterminalRecoveryRequired: vi.fn(() => []),
-        acknowledgeRecovery: vi.fn(),
-        releaseRecoveryForRetry: vi.fn(),
+        closeInterruptedRuns: vi.fn(() => []),
         delete: vi.fn(),
         listPrunableSettled: vi.fn(() => []),
         deletePruned: vi.fn(),
@@ -560,9 +556,7 @@ function minimalControlPlaneSnapshots(): {
       get: vi.fn(),
       listRecentActive: vi.fn(() => []),
       listAll: vi.fn(() => []),
-      markNonterminalRecoveryRequired: vi.fn(() => []),
-      acknowledgeRecovery: vi.fn(),
-      releaseRecoveryForRetry: vi.fn(),
+      closeInterruptedRuns: vi.fn(() => []),
       delete: vi.fn(),
       listPrunableSettled: vi.fn(() => []),
       deletePruned: vi.fn(),

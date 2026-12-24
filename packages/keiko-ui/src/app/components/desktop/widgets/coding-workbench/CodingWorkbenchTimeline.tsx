@@ -13,6 +13,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type ComponentProps,
   type ReactNode,
   type SyntheticEvent,
   type RefCallback,
@@ -56,24 +57,41 @@ import { useLocale, type Locale } from "@/lib/i18n";
 import { isActivityLogCorrelationId } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import { AnswerCopyButton, type AnswerCopyButtonLabels } from "../../AnswerCopyButton";
 import { SupportReportButton } from "../../SupportReportButton";
+import { CodingWorkbenchReadPanel } from "./CodingWorkbenchReadPanel";
 import { SafeMarkdownBoundary } from "../../SafeMarkdown";
 import {
   useCodingWorkbenchTranslate,
   type CodingWorkbenchTranslate,
 } from "./coding-workbench-i18n";
 import type { CodingWorkbenchMessageKey } from "./coding-workbench-i18n.en";
-import { eventDetail, eventOffersErrorReport, eventTitle } from "./codingWorkbenchLabels";
 import {
+  eventDetail,
+  eventOffersErrorReport,
+  eventTitle,
+  shownVerificationStatus,
+  verificationResultLabel,
+  type VerificationSummary,
+} from "./codingWorkbenchLabels";
+import {
+  awaitedFirstStep,
   formatRunDuration,
   modelGatewayRetrying,
   runStartingMcpServers,
   settledRunState,
+  verificationCounts,
+  verificationDidNotStart,
 } from "./codingWorkbenchRunFacts";
 import { CodingWorkbenchQuestionsSurface } from "./CodingWorkbenchQuestions";
+import {
+  matchesTranscript,
+  TranscriptQuery,
+  useTranscriptMatches,
+} from "./CodingWorkbenchTranscriptFind";
 import { CODING_WORKBENCH_RICH_CONTENT } from "./CodingWorkbenchRichContent";
 import { useHeldNotice } from "./codingWorkbenchPairingHold";
 import { Icons } from "../../Icons";
 import { DisclosureChevron } from "./CodingWorkbenchDisclosureChevron";
+import { workbenchNoticeMarks } from "./codingWorkbenchNotice";
 import styles from "./CodingWorkbenchWindow.module.css";
 import { useSecondClock } from "./useSecondClock";
 import { useReportModelSpeed } from "../../model-speed/ModelSpeedReadingContext";
@@ -82,6 +100,7 @@ import { formatWaitDuration } from "@/lib/model-speed";
 import {
   fileChangeStats,
   isFileChangeTool,
+  changesetFiles,
   toolArgumentSubject,
 } from "./codingWorkbenchToolSubject";
 import {
@@ -91,6 +110,8 @@ import {
   opensWithFailure,
   ToolDuration,
   ToolFailureExplanation,
+  heldUpByLeftover,
+  namesItsFile,
   ToolFailureLabel,
   ToolTextDetail,
   toolFailureOrigin,
@@ -227,6 +248,7 @@ type TimelineItem =
 
 export interface CodingWorkbenchTimelineProps {
   readonly active?: boolean;
+  readonly technical?: { readonly open: boolean; readonly onClose: () => void };
   /**
    * True while the run's model may still be producing text: the run is starting, running or
    * paused, not waiting for a decision or stopping. A paused run stays generating because pausing
@@ -242,6 +264,8 @@ export interface CodingWorkbenchTimelineProps {
    * the run resumes, when their clocks start afresh.
    */
   readonly modelHeld?: boolean;
+  /** A gateway retry or a human decision already explains the wait in the dock. */
+  readonly hideFirstStepWait?: boolean;
   readonly events: readonly CodingWorkbenchRuntimeSseEvent[];
   readonly activity: UseCodingWorkbenchSafeActivityResult;
   readonly questions: UseCodingWorkbenchQuestionsResult;
@@ -370,7 +394,7 @@ interface ModelTextsView {
   readonly reasoning: CodingWorkbenchAnswers;
   readonly readReasoning: (messageId: string) => void;
   readonly retryText: (part: CodingSafeActivityTextPart, messageId: string) => void;
-  readonly openReasoning: Set<string>;
+  readonly openRows: Set<string>;
 }
 
 const NO_ANSWERS: CodingWorkbenchAnswers = new Map();
@@ -380,12 +404,12 @@ const NO_MODEL_TEXTS: ModelTextsView = {
   reasoning: NO_ANSWERS,
   readReasoning: () => undefined,
   retryText: () => undefined,
-  openReasoning: new Set(),
+  openRows: new Set(),
 };
 const ModelTextsContext = createContext<ModelTextsView>(NO_MODEL_TEXTS);
 
 function useModelTextsView(activity: UseCodingWorkbenchSafeActivityResult): ModelTextsView {
-  const openReasoning = useRef(new Set<string>()).current;
+  const openRows = useRef(new Set<string>()).current;
   const { answers, reasoning, readReasoning, retryText } = activity;
   const runId = activity.feed?.runId;
   return useMemo(
@@ -395,9 +419,9 @@ function useModelTextsView(activity: UseCodingWorkbenchSafeActivityResult): Mode
       reasoning: reasoning ?? NO_ANSWERS,
       readReasoning: readReasoning ?? NO_MODEL_TEXTS.readReasoning,
       retryText: retryText ?? NO_MODEL_TEXTS.retryText,
-      openReasoning,
+      openRows,
     }),
-    [runId, answers, reasoning, readReasoning, retryText, openReasoning],
+    [runId, answers, reasoning, readReasoning, retryText, openRows],
   );
 }
 
@@ -420,15 +444,32 @@ function useTimelineView(
   readonly toolDetails: ReturnType<typeof useToolDetailsView>;
 } {
   const allItems = useTimelineItems(run.events, run.activity, run.generating, run.active);
-  const items = useShownItems(allItems, showEvents);
+  const query = useDeferredValue(useContext(TranscriptQuery));
+  const modelTexts = useModelTextsView(run.activity);
+  const shown = useShownItems(allItems, showEvents);
+  const items = useMemo(
+    () =>
+      query === ""
+        ? shown
+        : shown.filter((item) => timelineMessageMatches(item, modelTexts, query)),
+    [shown, query, modelTexts],
+  );
+  useTranscriptMatches(query, items.length);
   return {
     allItems,
     items,
     timeline: useTimelineWindow(items),
     attention: useShownActivityAttention(run.activity),
-    modelTexts: useModelTextsView(run.activity),
+    modelTexts,
     toolDetails: useToolDetailsView(run.activity.feed?.runId),
   };
+}
+
+function timelineMessageMatches(item: TimelineItem, texts: ModelTextsView, query: string): boolean {
+  if (item.kind !== "message") return false;
+  const held = item.runId === texts.runId ? texts.answers.get(item.message.messageId) : undefined;
+  const source = item.message.segments.map((segment) => segment.text).join("");
+  return matchesTranscript(held?.text ?? source, query);
 }
 
 // The heading the run's focus returns to: the window's own when it passes one, else this timeline's.
@@ -449,6 +490,8 @@ export function Timeline({
   awaitingApprovalCallId,
   pausedForTrust = false,
   modelHeld = false,
+  hideFirstStepWait,
+  technical,
 }: CodingWorkbenchTimelineProps): ReactNode {
   const t = useCodingWorkbenchTranslate();
   const titleRef = useTitleRef(focusRef);
@@ -457,8 +500,6 @@ export function Timeline({
     { events, activity, generating, active },
     showEvents,
   );
-  // A paused run's next model call is held by Keiko: its wait is not measured as the model's.
-  const measuring = generating && !modelHeld;
   if (!active && allItems.length + questions.questions.length === 0 && !attention) return null;
   return (
     <TimelineContexts
@@ -471,23 +512,66 @@ export function Timeline({
       <WorkbenchSection labelledBy="timeline-title" className={styles.cmpConversation}>
         <TimelineHeading titleRef={titleRef} t={t} />
         <ActivityStatus activity={activity} attention={attention} t={t} />
-        <RunDetailsToggle
+        <TimelineDetails
+          technical={technical}
+          allItems={allItems}
           visible={events.length > 0}
           expanded={showEvents}
           onToggle={() => setShowEvents(!showEvents)}
-          t={t}
         />
         <QuestionSummary questions={questions} />
-        <TimelineContent
-          items={items}
-          timeline={timeline}
-          questions={questions}
-          restoreFocusRef={titleRef}
-          t={t}
+        <TimelineMessages items={items} timeline={timeline} t={t} />
+        <RunModelProgress
+          {...{ activity, events, t }}
+          generating={generating && !modelHeld}
+          hideWait={hideFirstStepWait}
         />
-        <RunModelProgress activity={activity} events={events} generating={measuring} t={t} />
       </WorkbenchSection>
     </TimelineContexts>
+  );
+}
+
+function TimelineMessages({ items, timeline, t }: TimelineListProps): ReactNode {
+  if (items.length > 0) return <TimelineList items={items} timeline={timeline} t={t} />;
+  return null;
+}
+
+function TimelineDetails({
+  technical,
+  allItems,
+  ...toggle
+}: Omit<ComponentProps<typeof RunDetailsToggle>, "t"> & {
+  readonly technical: CodingWorkbenchTimelineProps["technical"];
+  readonly allItems: readonly TimelineItem[];
+}): ReactNode {
+  const t = useCodingWorkbenchTranslate();
+  if (technical === undefined) return <RunDetailsToggle {...toggle} t={t} />;
+  return technical.open ? (
+    <TechnicalEventsViewer allItems={allItems} onClose={technical.onClose} t={t} />
+  ) : null;
+}
+
+function TechnicalEventsViewer({
+  allItems,
+  onClose,
+  t,
+}: {
+  readonly allItems: readonly TimelineItem[];
+  readonly onClose: () => void;
+  readonly t: CodingWorkbenchTranslate;
+}): ReactNode {
+  const title = t("codingWorkbench.timeline.technicalEvents");
+  const items = useMemo(() => allItems.filter((item) => item.kind === "event"), [allItems]);
+  const timeline = useTimelineWindow(items);
+  return (
+    <CodingWorkbenchReadPanel
+      title={title}
+      closeLabel={t("codingWorkbench.timeline.closeTechnicalEvents")}
+      onClose={onClose}
+      log
+    >
+      <TimelineList items={items} timeline={timeline} t={t} />
+    </CodingWorkbenchReadPanel>
   );
 }
 
@@ -525,20 +609,7 @@ function TimelineContexts({
 
 /** After this long without the model's first step, the wait says the model is slow. */
 const SLOW_FIRST_STEP_MS = 10_000;
-
-// The turn whose first step the run still waits for: a generating run whose newest turn holds no
-// answer and no tool call yet. Undefined once the model did something, or when nothing generates.
-function awaitedFirstStep(
-  feed: UseCodingWorkbenchSafeActivityResult["feed"],
-  generating: boolean,
-): string | undefined {
-  if (!generating) return undefined;
-  const turn = feed?.turns.at(-1);
-  if (turn === undefined) return "run-start";
-  const answered =
-    turn.tools.length > 0 || turn.messages.some((message) => message.role === "assistant");
-  return answered ? undefined : turn.turnId;
-}
+const WaitIcon = Icons.clock;
 
 // A run between the person's request and the model's first step says it waits, and after ten
 // seconds that the model is slow, so a quiet stream never reads as a stuck Workbench. It follows the
@@ -567,7 +638,7 @@ function FirstStepWait({
   if (waitKey === undefined) return null;
   return (
     <output className={styles.cmpFirstStepWait}>
-      <span className={styles.cmpFirstStepPulse} aria-hidden="true" />
+      <WaitIcon size={14} aria-hidden="true" />
       {slowKey === waitKey
         ? t("codingWorkbench.activity.firstStep.slow")
         : t("codingWorkbench.activity.firstStep.waiting")}
@@ -630,20 +701,38 @@ function modelStepKey(
   return `${feed?.runId ?? "run"}:${turn.turnId}:${String(settled.length)}`;
 }
 
+function firstStepWaitKey(
+  { feed, modelProgress }: UseCodingWorkbenchSafeActivityResult,
+  generating: boolean,
+): string | undefined {
+  const firstStep = awaitedFirstStep(feed, generating);
+  return modelProgress !== undefined &&
+    modelProgress.chars > 0 &&
+    (modelProgress.turnId === firstStep ||
+      (modelProgress.turnId === undefined && (feed?.turns.length ?? 0) <= 1))
+    ? undefined
+    : firstStep;
+}
+
 // While the first prompt waits for its MCP servers to start, the model has not been asked yet, so
 // its measurement (the slow notice's clock and the first-token time) starts only once they started.
 function useRunModelSpeed(
-  feed: UseCodingWorkbenchSafeActivityResult["feed"],
+  activity: UseCodingWorkbenchSafeActivityResult,
   texts: ModelTextsView,
   generating: boolean,
   mcpStarting: boolean,
 ): { readonly waitKey: string | undefined; readonly modelSpeed: ModelSpeedView | undefined } {
-  const waitKey = awaitedFirstStep(feed, generating);
-  const stepKey = modelStepKey(feed, generating);
+  const { feed, modelProgress } = activity;
+  const waitKey = firstStepWaitKey(activity, generating);
+  const stepKey =
+    generating && modelProgress !== undefined
+      ? modelProgress.runId + ":provider:" + String(modelProgress.step)
+      : modelStepKey(feed, generating);
   const modelSpeed = useModelSpeed({
     active: stepKey !== undefined && !(mcpStarting && waitKey !== undefined),
     answerKey: stepKey,
-    chars: openMessageChars(feed, openMessageId(feed, generating), texts),
+    providerCount: modelProgress !== undefined,
+    chars: modelProgress?.chars ?? openMessageChars(feed, openMessageId(feed, generating), texts),
   });
   // The run's speed shows on the composer's gauge (owner decision 2026-12-18).
   useReportModelSpeed(generating ? (feed?.runId ?? "run") : undefined, modelSpeed);
@@ -655,22 +744,20 @@ function RunModelProgress({
   activity,
   events,
   generating,
+  hideWait,
   t,
 }: {
   readonly activity: UseCodingWorkbenchSafeActivityResult;
   readonly events: CodingWorkbenchTimelineProps["events"];
   readonly generating: boolean;
+  readonly hideWait?: boolean | undefined;
   readonly t: CodingWorkbenchTranslate;
 }): ReactNode {
   const texts = useContext(ModelTextsContext);
   // Selected MCP servers still starting: the first prompt waits for them, not for the model.
   const startingMcp = generating ? runStartingMcpServers(events, events.at(-1)?.runId) : 0;
-  const { waitKey, modelSpeed } = useRunModelSpeed(
-    activity.feed,
-    texts,
-    generating,
-    startingMcp > 0,
-  );
+  const { waitKey, modelSpeed } = useRunModelSpeed(activity, texts, generating, startingMcp > 0);
+  if (hideWait) return null;
   if (waitKey !== undefined && startingMcp > 0)
     return <StartingMcpWait count={startingMcp} t={t} />;
   return <FirstStepWait waitKey={waitKey} speed={modelSpeed} t={t} />;
@@ -687,7 +774,7 @@ function StartingMcpWait({
 }): ReactNode {
   return (
     <output className={styles.cmpFirstStepWait} data-testid="coding-runtime-mcp-starting">
-      <span className={styles.cmpFirstStepPulse} aria-hidden="true" />
+      <WaitIcon size={14} aria-hidden="true" />
       {count === 1
         ? t("codingWorkbench.runStatus.phase.mcp.one")
         : t("codingWorkbench.runStatus.phase.mcp", { count })}
@@ -1459,52 +1546,14 @@ function QuestionSummary({
   return <CodingWorkbenchQuestionsSurface result={questions} variant="inline" />;
 }
 
-function TimelineContent({
-  items,
-  timeline,
-  questions,
-  restoreFocusRef,
-  t,
-}: {
-  readonly items: readonly TimelineItem[];
-  readonly timeline: TimelineWindow;
-  readonly questions: UseCodingWorkbenchQuestionsResult;
-  readonly restoreFocusRef: RefObject<HTMLHeadingElement | null>;
-  readonly t: CodingWorkbenchTranslate;
-}): ReactNode {
-  const hasQuestion = questions.questions.length > 0;
-  if (items.length === 0 && !hasQuestion) {
-    return null;
-  }
-  return (
-    <TimelineList
-      items={items}
-      timeline={timeline}
-      questions={questions}
-      restoreFocusRef={restoreFocusRef}
-      t={t}
-    />
-  );
-}
-
 interface TimelineListProps {
   readonly items: readonly TimelineItem[];
   readonly timeline: TimelineWindow;
-  readonly questions: UseCodingWorkbenchQuestionsResult;
-  readonly restoreFocusRef: RefObject<HTMLHeadingElement | null>;
   readonly t: CodingWorkbenchTranslate;
 }
 
-function TimelineList({
-  items,
-  timeline,
-  questions,
-  restoreFocusRef,
-  t,
-}: TimelineListProps): ReactNode {
+function TimelineList({ items, timeline, t }: TimelineListProps): ReactNode {
   const { virtual, end, listRef, spacerBefore, spacerAfter } = timeline;
-  const questionCount = questions.questions.length > 0 ? 1 : 0;
-  const total = items.length + questionCount;
   return (
     <ol
       ref={listRef}
@@ -1514,17 +1563,9 @@ function TimelineList({
       data-timeline-rows=""
     >
       {virtual && spacerBefore > 0 ? <TimelineSpacer size={spacerBefore} /> : null}
-      <TimelineRows timeline={timeline} total={total} t={t} />
+      <TimelineRows timeline={timeline} total={items.length} t={t} />
       {virtual && end < items.length && spacerAfter > 0 ? (
         <TimelineSpacer size={spacerAfter} />
-      ) : null}
-      {questionCount > 0 ? (
-        <QuestionRow
-          result={questions}
-          position={items.length + 1}
-          total={total}
-          restoreFocusRef={restoreFocusRef}
-        />
       ) : null}
     </ol>
   );
@@ -1682,7 +1723,7 @@ function MessageRow({
       data-timeline-kind="message"
     >
       {item.message.origin === "keiko" ? (
-        <KeikoNote message={item.message} t={t} />
+        <KeikoNote message={item.message} runId={item.runId} t={t} />
       ) : (
         <article className={styles.timelineBody} data-message-role={item.message.role}>
           {/* The agent's role is announced, not drawn above every step: repeated on each message
@@ -1735,14 +1776,25 @@ function SentFilesNote({
 // the reader opens it, and it is told apart by the message's own origin, never by its text.
 function KeikoNote({
   message,
+  runId,
   t,
 }: {
   readonly message: CodingSafeActivityMessage;
+  readonly runId: string;
   readonly t: CodingWorkbenchTranslate;
 }): ReactNode {
+  const [opened, setOpened] = useRowOpened(`note\u0000${runId}\u0000${message.messageId}`);
+  // A note is listed in a search because its text matches, so it shows that text.
+  const searching = useContext(TranscriptQuery) !== "";
   return (
     <article className={styles.timelineBody} data-message-role="user" data-message-origin="keiko">
-      <details className={styles.cmpKeikoNote}>
+      <details
+        className={styles.cmpKeikoNote}
+        open={opened || searching}
+        onToggle={(event) => {
+          if (!searching) setOpened(event.currentTarget.open);
+        }}
+      >
         <summary className={styles.cmpActivitySummary}>
           <span>{t("codingWorkbench.activity.role.keiko")}</span>
           <DisclosureChevron />
@@ -1783,7 +1835,7 @@ function ModelReasoning({
   const { messageId } = message;
   // The texts belong to the shown run; an earlier run's row keeps its retained excerpt, settled.
   const own = texts.runId === runId;
-  const openKey = `${runId}\u0000${messageId}`;
+  const openKey = `reasoning\u0000${runId}\u0000${messageId}`;
   const shown = shownText(
     message.reasoning?.text ?? "",
     message.reasoning?.truncated === true,
@@ -1798,7 +1850,7 @@ function ModelReasoning({
     <details
       className={styles.cmpReasoning}
       aria-live="off"
-      open={texts.openReasoning.has(openKey)}
+      open={texts.openRows.has(openKey)}
       onToggle={onToggle}
     >
       <ReasoningSummary title={title} source={shown.source} t={t} />
@@ -1875,10 +1927,10 @@ function toggleReasoning(
   readMessageId: string | undefined,
 ): void {
   if (!open) {
-    texts.openReasoning.delete(openKey);
+    texts.openRows.delete(openKey);
     return;
   }
-  texts.openReasoning.add(openKey);
+  texts.openRows.add(openKey);
   if (readMessageId !== undefined) texts.readReasoning(readMessageId);
 }
 
@@ -1980,6 +2032,47 @@ function shownAnswer(
   );
 }
 
+/**
+ * Whether the reader opened a row, remembered for the run: a row that leaves the rendered part of a
+ * long timeline and comes back is as the reader left it.
+ */
+function useRowOpened(key: string): readonly [boolean, (opened: boolean) => void] {
+  const { openRows } = useContext(ModelTextsContext);
+  const [opened, setOpened] = useState(() => openRows.has(key));
+  return [
+    opened,
+    (next): void => {
+      if (next) openRows.add(key);
+      else openRows.delete(key);
+      setOpened(next);
+    },
+  ];
+}
+
+interface AnswerFold {
+  readonly source: string;
+  readonly lineCount: number;
+  readonly foldable: boolean;
+  readonly expanded: boolean;
+  readonly setExpanded: (expanded: boolean) => void;
+}
+
+function useAnswerFold(source: string, live: boolean, key: string): AnswerFold {
+  const [expanded, setExpanded] = useRowOpened(`answer\u0000${key}`);
+  // While the reader searches, only matching answers are listed, and the match can be anywhere in
+  // the text: a folded answer would be a result that does not show what was found.
+  const searching = useContext(TranscriptQuery) !== "";
+  const lines = useMemo(() => (live ? [] : source.split(/\r?\n/u)), [live, source]);
+  const long = lines.length > 40;
+  return {
+    source: long && !expanded && !searching ? lines.slice(0, 24).join("\n") : source,
+    lineCount: lines.length,
+    foldable: long && !searching,
+    expanded,
+    setExpanded,
+  };
+}
+
 function AssistantAnswer({
   message,
   runId,
@@ -1998,15 +2091,18 @@ function AssistantAnswer({
   // 100 KB), but a long answer's deltas can arrive faster than it renders: the deferred source lets
   // React skip the stale ones and keep the window responsive, and always settles on the newest.
   const deferredSource = useDeferredValue(shown.source);
-  const source = live ? deferredSource : shown.source;
+  const fold = useAnswerFold(
+    live ? deferredSource : shown.source,
+    live,
+    `${runId}\u0000${message.messageId}`,
+  );
   if (shown.state === "cut" && shown.source.trim() === "") return <MessageShedNote t={t} />;
-  // While the answer still streams, SafeMarkdown renders its code without highlighting or list
-  // evidence on every update; the finished answer renders in full as soon as it is finished — also
-  // while the run waits for the operator's decision.
+  // SafeMarkdown defers code highlighting and list evidence while the answer streams. Once the
+  // answer settles, those features are available and long answers can be expanded.
   return (
     <>
       <SafeMarkdownBoundary
-        source={source}
+        source={fold.source}
         streaming={live}
         diagnosticCorrelationId={runId}
         diagnosticMessageId={message.messageId}
@@ -2021,18 +2117,60 @@ function AssistantAnswer({
         }
         richContent={CODING_WORKBENCH_RICH_CONTENT}
       />
+      {fold.foldable ? <AnswerFoldControl fold={fold} runId={runId} t={t} /> : null}
       <OutputLimitNote message={message} t={t} />
-      {live || shown.source.trim().length === 0 ? null : (
-        <div className={styles.cmpMessageActions}>
-          <WorkbenchAnswerCopyButton
-            text={shown.source}
-            partial={shown.state !== "whole"}
-            runId={runId}
-            t={t}
-          />
-        </div>
-      )}
+      {live ? null : <AnswerActions shown={shown} runId={runId} t={t} />}
     </>
+  );
+}
+
+function AnswerActions({
+  shown,
+  runId,
+  t,
+}: {
+  readonly shown: ShownAnswer;
+  readonly runId: string;
+  readonly t: CodingWorkbenchTranslate;
+}): ReactNode {
+  if (shown.source.trim().length === 0) return null;
+  return (
+    <div className={styles.cmpMessageActions}>
+      <WorkbenchAnswerCopyButton
+        text={shown.source}
+        partial={shown.state !== "whole"}
+        runId={runId}
+        t={t}
+      />
+    </div>
+  );
+}
+
+function AnswerFoldControl({
+  fold,
+  runId,
+  t,
+}: {
+  readonly fold: AnswerFold;
+  readonly runId: string;
+  readonly t: CodingWorkbenchTranslate;
+}): ReactNode {
+  return (
+    <button
+      type="button"
+      className={styles.button}
+      aria-expanded={fold.expanded}
+      onClick={() => {
+        fold.setExpanded(!fold.expanded);
+        reportClientDiagnostic("Coding Workbench answer disclosure changed.", {
+          correlationId: runId,
+        });
+      }}
+    >
+      {fold.expanded
+        ? t("codingWorkbench.activity.foldAnswer")
+        : t("codingWorkbench.activity.expandAnswer", { count: fold.lineCount })}
+    </button>
   );
 }
 
@@ -2212,6 +2350,7 @@ function StepRow(props: ToolRowProps): ReactNode {
         className={styles.toolCard}
         data-tool-state={shownState}
         {...failureOriginAttribute(origin)}
+        data-held-up={heldUpByLeftover(item.tool)}
         open={open}
         onToggle={onToggle}
       >
@@ -2288,6 +2427,7 @@ function CommandRow(props: ToolRowProps): ReactNode {
         className={styles.cmpCmdCard}
         data-tool-state={shownState}
         {...failureOriginAttribute(origin)}
+        data-held-up={heldUpByLeftover(item.tool)}
         open={opens}
       >
         <summary
@@ -2734,6 +2874,7 @@ type UnrunVerificationOutcome = Extract<
   | "no-runnable-steps"
   | "not-run"
   | "isolation-unavailable"
+  | "scripts-refused"
   | "dependencies-unavailable"
 >;
 //
@@ -2771,6 +2912,7 @@ const UNRUN_VERIFICATION_OUTCOMES: ReadonlySet<CodingSafeActivityVerificationOut
   "no-runnable-steps",
   "not-run",
   "isolation-unavailable",
+  "scripts-refused",
   "dependencies-unavailable",
 ]);
 
@@ -2783,6 +2925,7 @@ const OPEN_WITH_REASON_STATES: ReadonlySet<ShownToolState> = new Set([
   "no-runnable-steps",
   "not-run",
   "isolation-unavailable",
+  "scripts-refused",
   "dependencies-unavailable",
   "not-done",
   "waiting-for-approval",
@@ -2956,10 +3099,7 @@ function ToolPresentationDetails({
       {facts.memoryRecallCount === undefined ? null : (
         <MemoryRecallCount count={facts.memoryRecallCount} />
       )}
-      {facts.refusalReason === undefined || facts.refusalReason === "FILE_NOT_UTF8" ? null : (
-        <p>{t(`codingWorkbench.activity.editRefusal.${facts.refusalReason}`)}</p>
-      )}
-      {facts.affectedRelativePath === undefined ? null : (
+      {facts.affectedRelativePath === undefined || namesItsFile(tool) ? null : (
         <p>{t("codingWorkbench.activity.affectedFile", { path: facts.affectedRelativePath })}</p>
       )}
     </div>
@@ -3047,6 +3187,11 @@ export function toolLabelKey(tool: string): CodingWorkbenchMessageKey | undefine
   return Object.hasOwn(KNOWN_TOOL_LABEL_KEYS, tool) ? KNOWN_TOOL_LABEL_KEYS[tool] : undefined;
 }
 
+/** A tool call's name in words, as its row shows it. */
+export function toolName(tool: CodingSafeActivityTool, t: CodingWorkbenchTranslate): string {
+  return humanizeToolName(tool, toolLabelKey(tool.tool), t);
+}
+
 // A tool Keiko has no name for (an MCP server's, a newer runtime's) is a "Tool"; its raw id stays
 // in the row's tooltip, never in the row's text.
 function humanizeToolName(
@@ -3054,6 +3199,8 @@ function humanizeToolName(
   redeemed: CodingWorkbenchMessageKey | undefined,
   t: CodingWorkbenchTranslate,
 ): string {
+  const files = changesetFiles(tool).length;
+  if (files > 1) return t("codingWorkbench.timeline.tool.changeset_edit.many", { count: files });
   const key = redeemed ?? proposalLabelKey(tool);
   return t(key ?? "codingWorkbench.timeline.tool.unknown");
 }
@@ -3133,6 +3280,8 @@ function EventRow({
 }: RowProps<Extract<TimelineItem, { kind: "event" }>>): ReactNode {
   const rowRef = useRowMeasurement(item.id, measureRow, hasMeasured, measure);
   const tone = itemTone(item);
+  const severity = tone === "attention" ? eventAttentionSeverity(item.event) : undefined;
+  const Mark = severity === undefined ? undefined : workbenchNoticeMarks[severity];
   const detail = timelineEventDetail(item, t);
   return (
     <li
@@ -3142,12 +3291,16 @@ function EventRow({
       aria-setsize={total}
       data-timeline-kind="event"
       data-event-tone={tone}
+      data-severity={severity}
     >
       <details className={styles.eventCard} open={tone === "attention"}>
         <summary
           className={styles.cmpActivitySummary}
           onClick={(event) => reportCodingWorkbenchSummaryActivated("event", event)}
         >
+          {Mark === undefined ? null : (
+            <Mark className={styles.cmpEventAttentionMark ?? ""} size={16} aria-hidden="true" />
+          )}
           {eventTitle(item.event, t)}
           <DisclosureChevron />
         </summary>
@@ -3206,40 +3359,23 @@ function timelineEventDetail(
   return `${cause} ${progress}`;
 }
 
-type VerificationSummary = NonNullable<
-  Extract<CodingWorkbenchRuntimeSseEvent, { kind: "runtime-event" }>["verificationSummary"]
->;
-
-// The canonical failed count includes denials. Only an explicit denied subset can distinguish
-// those blocked steps from executed failures; historical summaries retain their original facts.
-function shownVerificationStatus(
-  summary: VerificationSummary,
-): VerificationSummary["status"] | "notRun" {
-  if (summary.status === "passed") return "passed";
-  const deniedCount = summary.deniedCount ?? 0;
-  if (summary.failedCount === deniedCount) {
-    if (summary.passedCount === 0) return "notRun";
-    if (deniedCount > 0) return "partial";
-  }
-  return summary.status;
-}
-
 function verificationCheckCounts(
   summary: VerificationSummary,
   number: Intl.NumberFormat,
   t: CodingWorkbenchTranslate,
 ): string {
-  if (summary.deniedCount === undefined) {
+  const { failed, unrun } = verificationCounts(summary);
+  if (summary.notRunCount === undefined && summary.deniedCount === undefined) {
     return t("codingWorkbench.verification.checks", {
       passed: number.format(summary.passedCount),
-      failed: number.format(summary.failedCount),
+      failed: number.format(failed),
       skipped: number.format(summary.skippedCount),
     });
   }
   return t("codingWorkbench.verification.checksWithBlocked", {
     passed: number.format(summary.passedCount),
-    failed: number.format(summary.failedCount - summary.deniedCount),
-    blocked: number.format(summary.deniedCount),
+    failed: number.format(failed),
+    blocked: number.format(unrun),
     skipped: number.format(summary.skippedCount),
   });
 }
@@ -3271,12 +3407,7 @@ function VerificationDetail({
   if (summary === undefined) return null;
   return (
     <div className={`${styles.timelineDetail} ${styles.cmpVerificationFacts}`}>
-      <p>
-        {t("codingWorkbench.verification.result", {
-          verifier: t(`codingWorkbench.verification.verifier.${summary.verifierId}`),
-          status: t(`codingWorkbench.verification.status.${shownVerificationStatus(summary)}`),
-        })}
-      </p>
+      <p>{verificationResultLabel(summary, t)}</p>
       <p>{verificationCheckCounts(summary, number, t)}</p>
       <p>
         {t("codingWorkbench.verification.duration", {
@@ -3306,31 +3437,11 @@ function eventTone(event: CodingWorkbenchRuntimeSseEvent): "attention" | "routin
   return "routine";
 }
 
-function QuestionRow({
-  result,
-  position,
-  total,
-  restoreFocusRef,
-}: {
-  readonly result: UseCodingWorkbenchQuestionsResult;
-  readonly position: number;
-  readonly total: number;
-  readonly restoreFocusRef: RefObject<HTMLHeadingElement | null>;
-}): ReactNode {
-  return (
-    <li
-      className={styles.timelineItem}
-      aria-posinset={position}
-      aria-setsize={total}
-      data-timeline-kind="question"
-    >
-      <CodingWorkbenchQuestionsSurface
-        result={result}
-        variant="inline"
-        restoreFocusRef={restoreFocusRef}
-      />
-    </li>
-  );
+function eventAttentionSeverity(event: CodingWorkbenchRuntimeSseEvent): "warning" | "error" {
+  // #4878: a governed check that did not start remains an actionable verification gap.
+  if (event.kind === "status" && verificationDidNotStart(event)) return "warning";
+  const summary = event.kind === "runtime-event" ? event.verificationSummary : undefined;
+  return summary !== undefined && verificationCounts(summary).failed === 0 ? "warning" : "error";
 }
 
 function TruncationMark({ t }: { readonly t: CodingWorkbenchTranslate }): ReactNode {

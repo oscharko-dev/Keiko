@@ -62,6 +62,7 @@ function runProjection(
     open: (input): void => {
       lookup(input.runId)?.open(input);
     },
+    beginModelStep: (runId) => lookup(runId)?.beginModelStep?.(runId),
     ingest: (runId, signal) => lookup(runId)?.ingest(runId, signal) ?? false,
     recordDrop: (runId, reason): void => {
       lookup(runId)?.recordDrop(runId, reason);

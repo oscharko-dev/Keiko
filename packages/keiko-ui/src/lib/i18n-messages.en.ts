@@ -2,53 +2,6 @@ export const EN_MESSAGES = {
   "chat.pendingCancellation.unconfirmed": "Cancellation could not be confirmed. Try Stop again.",
   "chat.pendingObservation.unknown":
     "The status of this review is unknown. Reload the page to check it again.",
-  "grounded.uncertainty.memoryKind": "Memory context",
-  "grounded.files.capabilityUnattached":
-    "This model does not reliably add citations itself. No evidence citations were attached to this answer.",
-  "grounded.promptCounters.one":
-    "{citations} citation · {inPrompt} files in prompt · {ranking} omitted for relevance or budget · {eligibility} ineligible",
-  "grounded.promptCounters.other":
-    "{citations} citations · {inPrompt} files in prompt · {ranking} omitted for relevance or budget · {eligibility} ineligible",
-  "grounded.promptCounters.unrecorded": "not recorded",
-  "grounded.retrieval.semantic": "Semantic retrieval was used.",
-  "grounded.retrieval.lexical": "Retrieval used text matching only.",
-  "grounded.retrieval.reranker":
-    "Relevance refinement was unavailable; the initial ranking was used.",
-  "grounded.retrieval.scopeApplied": "Folder context was included.",
-  "grounded.retrieval.scopeOverflow": "The folder context exceeded the request capacity.",
-  "grounded.retrieval.scopeRefused":
-    "Additional whole-folder context was not used for this request.",
-  "grounded.retrieval.scopeIncomplete": "The folder could not be fully inspected.",
-  "grounded.retrieval.lowConfidence": "No confident evidence match was found.",
-  "grounded.files.inspection": "Connected evidence inspection",
-  "grounded.files.inspect": "Inspect files",
-  "grounded.files.assembled": "Files assembled for this answer",
-  "grounded.files.omitted": "Omitted files",
-  "grounded.files.path": "Scope-relative file",
-  "grounded.files.lines": "Lines",
-  "grounded.files.bytes": "Excerpt bytes",
-  "grounded.files.reason": "Reason",
-  "grounded.files.scope": "Scope: {scope}",
-  "grounded.files.root": "Connected root folder",
-  "grounded.files.loading": "Loading evidence…",
-  "grounded.files.failed": "Unable to load evidence. Close and reopen this section to retry.",
-  "grounded.files.manifestBoundary":
-    "These are the files recorded by retrieval before prompt fitting. The prompt counter above records how many files actually reached the model.",
-  "grounded.files.boundedDetail":
-    "The manifest retains a bounded list of omissions. The summary reports the full recorded total.",
-  "grounded.files.capability": "This model does not add citations itself; Keiko attaches evidence.",
-  "grounded.files.copy": "Copy",
-  "grounded.files.copyPath": "Copy path: {path}",
-  "grounded.files.copied": "Path copied.",
-  "grounded.files.copyFailed": "Copy failed. Select the path and copy it manually.",
-  "grounded.uncertainty.warningReference": "See the citation warning above.",
-  "grounded.uncertainty.memoryContext": "The answer used memory context without citing it.",
-  "grounded.coverage.file":
-    "This answer covers the connected file. It could not be fully searched (recorded exclusions: {detail}).",
-  "grounded.reference.cited": "Cited evidence",
-  "grounded.reference.readUncited": "Read, not cited",
-  "grounded.reference.unknown": "Read status unknown",
-  "grounded.reference.unread": "Not read",
   "editor.taskWorkspaceAccess.checking": "Connecting to the task workspace…",
   "editor.taskWorkspaceAccess.checkingDescription":
     "Keiko is checking this browser's local workspace access.",
@@ -100,7 +53,7 @@ export const EN_MESSAGES = {
   "credentialCustody.exposed":
     "The key that protects your stored credentials was readable by another account on this computer. Keiko has now made it private, but the credentials may have been read. Replace them: create a new Jira token and reconnect the Jira Pod, and replace the gateway key in Settings > Models.",
   "credentialCustody.unattested":
-    "Keiko could not check whether your stored credentials are protected from other accounts on this computer. They keep working. Ask your administrator to allow Windows PowerShell for your account, then restart Keiko.",
+    "Keiko could not confirm that your stored credentials are protected from other accounts on this computer. They keep working. This usually helps: ask your administrator to allow Windows PowerShell for your account, or, if Keiko keeps its data outside your user folder, move it there. Then restart Keiko.",
   "supportReport.create": "Create error report",
   "supportReport.creating": "Creating report…",
   "supportReport.download": "Download report",
@@ -130,13 +83,8 @@ export const EN_MESSAGES = {
   "boundRoot.pickerLabel": "{surface} root",
   "boundRoot.surface.problems": "Problems",
   "boundRoot.surface.debug": "Debug",
-  "boundRoot.surface.terminal": "Terminal",
-  "boundRoot.surface.commands": "Commands",
-  "boundRoot.surface.runtime": "Runtime",
   "boundRoot.surface.governedGit": "Git",
   "boundRoot.surface.governedPullRequest": "Pull request",
-  "boundRoot.surface.governedMerge": "Merge",
-  "boundRoot.surface.containerStatus": "Containers",
   "boundRoot.denied.title": "Choose a workspace root",
   "boundRoot.denied.rootBindingRequired":
     "This window acts on one workspace root and none was chosen. The focused root is never used automatically, so choose a root above to continue.",
@@ -162,22 +110,11 @@ export const EN_MESSAGES = {
   "common.working": "Working…",
   "common.tryAgain": "Try again",
   "common.dismiss": "Dismiss",
-  "common.on": "on",
-  "common.off": "off",
   "common.close": "Close",
-  "common.advanced": "advanced",
   "gatewaySetup.loading.title": "Preparing model gateway setup",
   "gatewaySetup.loading.description":
     "Loading the local setup controls. No provider request has been started.",
   "gatewaySetup.loading.error": "The setup controls could not be loaded.",
-  "gatewaySetup.workflowEligibleModels": "Coding-safe workflow models",
-  "gatewaySetup.workflowEligibleModelsPlaceholder":
-    "Paste explicitly approved coding model names, one per line",
-  "gatewaySetup.unusable.unsupported": " Not used (mode declared by the gateway): {models}.",
-  "gatewaySetup.unusable.dropped": " Embedding verification failed, not stored: {models}.",
-  "gatewaySetup.unusable.unverified": " Kept but unverified as embedding models: {models}.",
-  "gatewaySetup.unusable.unverifiedChat":
-    " Kept, but not verified as chat models: {models}. Choose one in Chat or the Coding Workbench to check it, or verify it in Settings > Models.",
   // The shell undo stack records panel toggles only — no window move/resize/maximize/close reaches
   // it — so the empty-stack labels name that scope instead of promising window changes.
   "shell.command.undo.target": "Undo: {target}",
@@ -251,21 +188,9 @@ export const EN_MESSAGES = {
   "window.type.files.desc": "Browse a folder",
   "window.type.editor.title": "Editor",
   "window.type.editor.desc": "Open a folder or file",
-  "window.type.browser.title": "Browser",
-  "window.type.browser.desc": "Open a URL",
-  "window.type.terminal.title": "Terminal",
-  "window.type.terminal.desc": "Run commands",
-  "window.type.commands.title": "Tasks",
-  "window.type.commands.desc": "Run test/build/run tasks",
-  "window.type.runtime.title": "Runtime",
-  "window.type.runtime.desc": "Runtime, Git, tasks, and audit",
   "window.type.coding.title": "Coding Workbench",
   "window.type.coding.numbered": "Coding Workbench {number}",
   "window.type.coding.desc": "Govern coding agents",
-  "window.type.containerStatus.title": "Containers",
-  "window.type.containerStatus.desc": "Container engine status & diagnostics",
-  "window.type.review.title": "Review",
-  "window.type.review.desc": "Review a proposed diff",
   "window.type.agents.title": "Agents",
   "window.type.agents.desc": "Choose a coding agent",
   "window.type.integ.title": "Connector Management",
@@ -276,18 +201,8 @@ export const EN_MESSAGES = {
   "window.type.workspaceTrust.desc": "Manage Restricted Mode per workspace",
   "window.type.updates.title": "Updates",
   "window.type.updates.desc": "Review available updates",
-  "window.type.project.title": "Project",
-  "window.type.project.desc": "Project tree",
   "window.type.search.title": "Search",
   "window.type.search.desc": "Search the workspace",
-  "window.type.plugins.title": "Plugins",
-  "window.type.plugins.desc": "Plugins & tools",
-  "window.type.automations.title": "Automations",
-  "window.type.automations.desc": "Workflow automations",
-  "window.type.mobile.title": "Keiko Mobile",
-  "window.type.mobile.desc": "Mobile companion",
-  "mobile.previewNotice": "Preview — no pairing is wired yet",
-  "mobile.subtitle": "Mobile companion — not yet available.",
 
   "window.type.inspector.title": "Inspector",
   "window.type.inspector.desc": "Inspect the workspace",
@@ -329,13 +244,6 @@ export const EN_MESSAGES = {
   "activity.kind.open": "Opened",
   "activity.kind.run": "Run",
   "activity.kind.delivery": "Delivery",
-  "window.type.notifications.title": "Notifications",
-  "window.type.notifications.desc": "Review alerts & updates",
-  "notifications.empty": "No notifications yet.",
-  "notifications.previewNotice": "Preview — no notification source is wired yet",
-  "automations.status.preview": "Preview",
-  "plugins.mcp.previewHeader": "Preview — no server wired",
-  "plugins.mcp.rowStatusPreview": "Preview",
   "voiceDialog.interrupt.action": "Interrupt",
   "voiceDialog.interrupt.ariaLabel": "Interrupt the assistant",
   "voiceDialog.interrupt.unavailableHint": "Available only while the assistant is speaking",
@@ -345,8 +253,6 @@ export const EN_MESSAGES = {
   // localized too, or a German-locale screen-reader user gets a German accessible name with no
   // German text printed anywhere on the button (WCAG 2.5.3 Label in Name).
 
-  "window.type.resources.title": "Resources",
-  "window.type.resources.desc": "Shared assets & references — coming soon.",
   "window.type.connector.title": "Knowledge Pod",
   "window.type.connector.desc": "Pick a Knowledge Pod source",
   "window.type.localKnowledge.title": "Knowledge Pods",
@@ -378,22 +284,16 @@ export const EN_MESSAGES = {
   "window.type.governedGit.desc": "Branch, stage, commit, and publish",
   "window.type.governedPullRequest.title": "Pull Request",
   "window.type.governedPullRequest.desc": "Open a review-ready PR under policy",
-  "window.type.governedMerge.title": "Merge",
-  "window.type.governedMerge.desc": "Merge a review-ready PR under policy",
   "window.field.title": "Title",
   "window.field.folder": "Folder",
   "window.field.filePath": "File path",
-  "window.field.url": "URL",
   "window.field.projectPath": "Project path",
-  "window.field.workingDirectory": "Working directory",
   "window.field.previewState": "Preview state",
   "window.field.runId": "Run ID",
   "window.field.headBranch": "Head branch",
   "window.placeholder.chatTitle": "Name this conversation",
   "window.placeholder.folderPath": "/absolute/folder/path",
   "window.placeholder.relativeFilePath": "optional relative file path",
-  "window.placeholder.url": "https://…",
-  "window.placeholder.runId": "e.g. r-2026-06-01-…",
   "window.default.chatTitle": "New chat",
   "window.zoomOut": "Zoom {label} content out",
   "window.zoomReset": "{percent}% — reset {label} content zoom",
@@ -431,168 +331,10 @@ export const EN_MESSAGES = {
   "command.toggleTheme": "Toggle light / dark theme",
   "command.undoLabelled": "Undo: {label}",
 
-  // #3591: gateway failures on the desktop chat surfaces (format-error.ts). A slow gateway is not a
-  // broken gateway, and neither text blames the size of the request.
   "chat.modelSelectionUnavailable":
     "The selected model is temporarily unavailable. Choose another available model or wait for it to recover.",
-  "chat.error.modelNotReady.title": "Model verification needed",
-  "chat.error.modelNotReady.message":
-    "A readiness check is missing, no longer valid, or failed for the selected model.",
-  "chat.error.modelNotReady.remediation":
-    "Open Settings > Models, run the readiness check for the selected model, then send your message again.",
   "chat.error.modelNotReady.action": "Open model verification",
-  "chat.error.capabilityUnavailable.title": "Model capability unavailable",
-  "chat.error.capabilityUnavailable.message":
-    "The selected model cannot currently run the required Chat capabilities.",
-  "chat.error.capabilityUnavailable.remediation":
-    "Choose an available Chat model that supports the required capabilities.",
-  "chat.error.scopeChanged.title": "Connected sources changed",
-  "chat.error.scopeChanged.message":
-    "The connected sources changed in the meantime. The request was not run with an outdated source list.",
-  "chat.error.scopeChanged.remediation":
-    "Check the Chat's current sources, then send your request again.",
-  "chat.error.jiraAuthentication.title": "Jira authentication failed",
-  "chat.error.jiraAuthentication.message":
-    "Jira rejected the token of this connection. It may have expired or been revoked.",
-  "chat.error.jiraAuthentication.remediation":
-    "Open the Knowledge Pods window, replace the token on the Jira Pod and verify the connection. This Chat and its draft stay as they are. Before requesting another change, check its outcome in Jira.",
-  "chat.error.knowledgePodUnavailable.title": "Knowledge Pod unavailable",
-  "chat.error.knowledgePodUnavailable.message":
-    "The selected Knowledge Pod no longer exists or is being deleted. Choose another Knowledge Pod.",
-  "chat.error.knowledgePodUnavailable.remediation":
-    "The list has been refreshed. Pick a Knowledge Pod from it.",
-  "chat.error.knowledgeStoreUnavailable.title": "Knowledge Pods cannot be checked",
-  "chat.error.knowledgeStoreUnavailable.message":
-    "The Knowledge Pod store is unavailable, so the selection could not be checked. Try again in a moment.",
-  "chat.error.knowledgeStoreUnavailable.remediation": "If this keeps happening, restart Keiko.",
-  "chat.error.jiraPodUnavailable.title": "Jira Pod no longer available",
-  "chat.error.jiraPodUnavailable.message":
-    "The Jira Pod bound to this chat is no longer available. Choose a Jira Pod again.",
-  "chat.error.jiraPodUnavailable.remediation":
-    "Open the Connectors menu above the conversation and switch on a Jira Pod, then send your message again.",
-  "chat.error.jiraPodVerification.title": "Jira Pod needs verification",
-  "chat.error.jiraPodVerification.message":
-    "The Jira Pod must be verified again before this chat can use it. Verify it in the Knowledge Pods window.",
-  "chat.error.jiraPodVerification.remediation":
-    "Open the Knowledge Pods window, verify the Jira connection, then send your message again.",
-  "chat.error.jiraPodConnectionChanged.title": "Jira connection changed",
-  "chat.error.jiraPodConnectionChanged.message":
-    "The Jira connection changed after this chat chose its Jira Pod. Choose the Jira Pod again.",
-  "chat.error.jiraPodConnectionChanged.remediation":
-    "Open the Connectors menu above the conversation and switch the Jira Pod on again, then send your message again.",
-  "chat.error.jiraPodUnsupportedVersion.title": "This Jira release is not supported",
-  "chat.error.jiraPodUnsupportedVersion.message":
-    "The Jira Pod runs a release Keiko cannot work with: Keiko requires Jira Data Center 10.3.0 or later.",
-  "chat.error.jiraPodUnsupportedVersion.remediation": "Upgrade Jira, or choose another Jira Pod.",
-  "chat.error.gatewayTimeout.title": "Model gateway did not answer in time",
-  "chat.error.gatewayTimeout.message":
-    "The model gateway did not complete the request within Keiko's wait limit. Keiko keeps waiting for minutes on a slow gateway, so this usually means the gateway or the model stalled — not that the request was too large.",
-  "chat.error.gatewayTimeout.remediation":
-    "Retry, or check gateway URL, proxy, and deployment in Settings if it keeps happening.",
-  "chat.error.gatewayOutputExhausted.title": "Model ran out of output budget",
-  "chat.error.gatewayOutputExhausted.message":
-    "The model used its whole output budget before producing an answer, usually on reasoning. Have the gateway declare a larger max_output_tokens for this model, or choose a model with a smaller reasoning share, then retry.",
-  "chat.error.gatewayOutputExhausted.remediation":
-    "Raise the model's max output tokens in Settings, or switch to a model with a smaller reasoning share, then retry.",
-  "chat.error.streamStalled.title": "Connection to the answer interrupted",
-  "chat.error.streamStalled.message":
-    "The connection to Keiko delivered nothing for a minute. The answer was stopped.",
-  "chat.error.streamStalled.remediation":
-    "Send the message again. If it keeps happening, check the network, the proxy, or whether Keiko restarted.",
-  "chat.error.contextOverflow.title": "Request larger than the context window",
-  "chat.error.contextOverflow.message":
-    "The request exceeds the model's context window. If the provider reports its window, Keiko adopts it.",
-  "chat.error.contextOverflow.remediation":
-    "Shorten the message or choose a model with a larger context window.",
-  "chat.error.attemptAdmission.title": "Request attempt limit reached",
-  "chat.error.attemptAdmission.message":
-    "Keiko stopped further model attempts to stay within this request's limits. An earlier attempt may have used tokens even though no answer was received.",
-  "chat.error.attemptAdmission.remediation":
-    "Check the model gateway before sending a new request.",
-  "chat.error.attachmentOversized.message": "Attached content is too large. Shorten or remove it.",
-  "chat.error.group.retry.title": "Please try again",
   "chat.error.group.retry.message": "That did not go through just now. This is usually temporary.",
-  "chat.error.group.retry.remediation":
-    "Send your message again in a moment. If it keeps happening, give the Support ID to whoever runs Keiko.",
-  "chat.error.group.stopped.title": "Stopped",
-  "chat.error.group.stopped.message": "This answer was stopped.",
-  "chat.error.group.stopped.remediation": "Send your message again if you still want an answer.",
-  "chat.error.group.inProgress.title": "An answer is still being written",
-  "chat.error.group.inProgress.message": "This chat is still working on the previous message.",
-  "chat.error.group.inProgress.remediation":
-    "Wait for the answer to finish, or stop it, then send your message.",
-  "chat.error.group.modelDeclined.title": "The model declined this request",
-  "chat.error.group.modelDeclined.message":
-    "The model chose not to answer this request. Sending it again unchanged gets the same result.",
-  "chat.error.group.modelDeclined.remediation": "Rephrase the request or ask in a different way.",
-  "chat.error.group.gatewaySignIn.title": "The model gateway refused the sign-in",
-  "chat.error.group.gatewaySignIn.message":
-    "Keiko's access key for the model gateway was not accepted.",
-  "chat.error.group.gatewaySignIn.remediation":
-    "Only the person who runs the model gateway can fix this: the sign-in (API key) has to be renewed in Settings.",
-  "chat.error.group.proxyUnreachable.title": "The proxy cannot be reached",
-  "chat.error.group.proxyUnreachable.message":
-    "Keiko cannot reach the proxy that leads to the model gateway.",
-  "chat.error.group.proxyUnreachable.remediation":
-    "Ask the person who runs the network to check the proxy address and that the proxy is running.",
-  "chat.error.group.proxySignIn.title": "The proxy asks for a sign-in",
-  "chat.error.group.proxySignIn.message":
-    "The proxy in front of the model gateway rejected Keiko's sign-in or needs one.",
-  "chat.error.group.proxySignIn.remediation":
-    "Ask the person who runs the network for the proxy credentials and enter them in Settings.",
-  "chat.error.group.proxyFailed.title": "The connection through the proxy failed",
-  "chat.error.group.proxyFailed.message":
-    "The proxy could not set up the connection to the model gateway.",
-  "chat.error.group.proxyFailed.remediation":
-    "Try again. If it keeps happening, ask the person who runs the network to check the proxy and the gateway address.",
-  "chat.error.group.proxyBlocked.title": "The proxy blocks the model gateway",
-  "chat.error.group.proxyBlocked.message":
-    "A rule of the proxy blocks the connection to the model gateway.",
-  "chat.error.group.proxyBlocked.remediation":
-    "The network team has to allow this connection; changing Keiko's settings does not help.",
-  "chat.error.group.gatewayCertificate.title": "The gateway's certificate is not trusted",
-  "chat.error.group.gatewayCertificate.message":
-    "The secure connection to the model gateway failed because its certificate is not accepted.",
-  "chat.error.group.gatewayCertificate.remediation":
-    "Ask the person who runs the model gateway to add the right certificate authority in the gateway settings.",
-  "chat.error.group.configChanged.title": "The model settings changed",
-  "chat.error.group.configChanged.message":
-    "The model gateway settings changed while your message was being sent.",
-  "chat.error.group.configChanged.remediation": "Send your message again.",
-  "chat.error.group.configInvalid.title": "The model gateway configuration is invalid",
-  "chat.error.group.configInvalid.message":
-    "Keiko cannot use the configured model gateway settings.",
-  "chat.error.group.configInvalid.remediation":
-    "Ask the person who runs the model gateway to correct the configuration in Settings > Models.",
-  "chat.error.group.modelUnavailable.title": "This model is not available",
-  "chat.error.group.modelUnavailable.message": "The model gateway does not know the chosen model.",
-  "chat.error.group.modelUnavailable.remediation": "Choose another model in the model picker.",
-  "chat.error.group.noModel.title": "No model is set up",
-  "chat.error.group.noModel.message": "Keiko has no model to answer with.",
-  "chat.error.group.noModel.remediation": "Set one up in Settings > Models.",
-  "chat.error.group.tooLarge.title": "The request is too large",
-  "chat.error.group.tooLarge.remediation":
-    "Reduce the selected scope or remove large attachments, then send it again.",
-  "chat.error.group.unsupported.title": "That cannot be used here",
-  "chat.error.group.unsupported.remediation":
-    "Remove the attachment, or choose another model or option.",
-  "chat.error.group.invalidPath.title": "The folder or file cannot be used",
-  "chat.error.group.invalidPath.remediation": "Choose another folder or file in Files.",
-  "chat.error.group.reload.title": "Something changed — reload",
-  "chat.error.group.reload.message":
-    "The chat, the project or a selection changed while you were working.",
-  "chat.error.group.reload.remediation": "Reload the chat view and send your message again.",
-  "chat.error.group.chatClosed.title": "This chat is in the trash",
-  "chat.error.group.chatClosed.message": "A chat in the trash cannot receive messages.",
-  "chat.error.group.chatClosed.remediation": "Restore the chat or open another one.",
-  "chat.error.group.regenerateRefused.title": "This answer cannot be regenerated",
-  "chat.error.group.regenerateRefused.message":
-    "Regenerating is not possible while a folder, a Knowledge Pod, Jira or Git changes are connected.",
-  "chat.error.group.regenerateRefused.remediation": "Send the question again as a new message.",
-  "chat.error.group.other.title": "That did not work",
-  "chat.error.group.other.remediation":
-    "Try again. If it keeps happening, give the Support ID to whoever runs Keiko.",
-
   // Editor-agent surface messages live in the lazy `editor-agent-i18n.ts` namespace so opening the
   // workspace shell does not preload editor-only translations. Issue #2120 added the localized
   // agent-presence-indicator labels to that lazy namespace (EN/DE) rather than this shell catalog.
@@ -632,9 +374,6 @@ export const EN_MESSAGES = {
     "Chat grounding is blocked after a timeout. Reload the chat before trying again.",
   "chat.grounding.connectSourceFailed":
     "Keiko could not connect that source. Check that it is still available and try again.",
-  "chat.grounding.sourceUpdatePending": "Updating connected sources. Your draft is preserved.",
-  "chat.grounding.sourceUpdateFailed":
-    "Could not update connected sources. Reconnect the source before sending; your draft is preserved.",
   "chat.grounding.connectKnowledgeFailed":
     "Keiko could not connect that knowledge source. Check that it is still available and try again.",
   "chat.grounding.gitChangeSavedRefreshUnavailable":
@@ -657,47 +396,19 @@ export const EN_MESSAGES = {
   "footer.windowAction": "{action} {title} window{suffix}",
   "settings.title": "Settings",
   "updates.notice.loadFailed": "The update notice could not be loaded. Open Updates to check.",
-  "updates.versionUnknown": "unknown",
 
   "updates.status.current": "Keiko is up to date",
-  "updates.status.available": "Update available",
-  "updates.status.critical": "Critical update available",
-  "updates.status.unavailable": "Update status unavailable",
-  "updates.status.releaseUnavailable": "Update check unavailable",
-  "updates.status.installing": "Installing update",
-  "updates.status.restart": "Restart required",
-  "updates.status.success": "Update installed",
-  "updates.status.failed": "Update failed",
 
   "updates.remediation.none": "No action required",
-  "updates.remediation.restart": "Restart required",
-  "updates.remediation.repair": "Local state repair",
-  "updates.remediation.reindex": "Local Knowledge Reindex",
-  "updates.remediation.migration": "Migration required",
-  "updates.remediation.manualReview": "Review required",
 
   "updates.manual.copySelected": "Text selected. Use your system copy shortcut.",
 
   "updates.manual.copyFailed": "Copy failed. Select the text and copy it manually.",
 
   "updates.actionStatus.notNeeded": "Not needed",
-  "updates.actionStatus.pending": "Pending",
-  "updates.actionStatus.running": "Running",
-  "updates.actionStatus.completed": "Completed",
-  "updates.actionStatus.failed": "Failed",
-  "updates.actionStatus.deferred": "Deferred",
-  "updates.actionStatus.manualReview": "Review required",
-  "updates.featureState.ready": "Ready",
-  "updates.featureState.degraded": "Degraded",
-  "updates.featureState.unavailable": "Unavailable",
-  "updates.featureState.manualReview": "Review required",
-  "updates.phase.preparing": "Preparing update",
-  "updates.phase.running": "Installing update",
-  "updates.phase.restartRequired": "Restart required",
-  "updates.phase.succeeded": "Update installed",
-  "updates.phase.failed": "Update failed",
-  "updates.phase.cancelled": "Update cancelled",
   "select.placeholder": "Select an option",
+  "select.optionCount.one": "1 option",
+  "select.optionCount.other": "{count} options",
   "workspace.empty.newChat": "Start a new chat",
   "workspace.notice.dismiss": "Dismiss workspace notice",
   "workspace.windowLimitReached":
@@ -718,10 +429,7 @@ export const EN_MESSAGES = {
   "connection.usesImage": "uses image",
   "connection.usesView": "uses view",
   "connection.usesSnapshot": "uses snapshot",
-  "connection.runsIn": "runs in",
   "connection.usesTools": "uses tools",
-  "connection.reviews": "reviews",
-  "connection.browses": "browses",
   "connection.delegates": "delegates",
   "connection.connected": "connected",
   "connection.metadata": "Connection: {label}",
@@ -819,7 +527,6 @@ export const EN_MESSAGES = {
   // Accessible names for the named <section> landmarks the #2721 wave introduced. They were
   // hardcoded English on the role="region" elements these sections replace; a screen reader
   // announces them, so they belong in the catalog like any other user-facing string.
-  "runtimeHubWidget.auditMetadataAria": "Runtime audit metadata",
   "installBanner.regionAria": "Install Keiko",
   "markdown.codeBlock.regionAria": "{language} code block",
   "markdown.codeBlock.languageText": "text",

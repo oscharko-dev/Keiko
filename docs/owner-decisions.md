@@ -182,8 +182,8 @@ required check or review rule. Publishing a release and dismissing a review stay
 (ADR-0135).
 
 Integration goes through native auto-merge only (2026-12-21, #4931): a head merged before its
-required checks concluded leaves `dev` no proof to reuse, so `dev` runs the full matrix and the
-release waits for it (Keiko 1.7.2: more than 60 minutes). Auto-merge merges the moment the checks
+required checks concluded leaves jobs without a result, so `dev` runs those (ADR-0178 D9) and the
+release waits for them (Keiko 1.7.2, before D9: more than 60 minutes). Auto-merge merges the moment the checks
 succeed on the exact head (ADR-0178 D8).
 
 ## Pods are configured in one place (2026-12-03)
@@ -279,7 +279,7 @@ the running Node.js is outside the `engines` range of the package's own manifest
 closed `nodeSupport` value on `process.started`; it never refuses the start.
 It is no product release asset (its lockfile needs the integrity npm reports for the published
 version), so a release owner runs `npm-folder-publish.yml` after a release: it starts every
-package on its own platform (`scripts/testing/qualify-npm-folder-package.mjs` on `macos-15`,
+package on its own platform (`scripts/testing/qualify-npm-folder-package.mjs` on `macos-26`,
 `macos-15-intel`, `windows-2025`) and only then publishes the exact tested ZIPs as the attested
 GitHub prerelease `npm-folder-<version>`. That prerelease is a transport, never latest, and grants
 no update trust; keep the dot before the form in the asset names.

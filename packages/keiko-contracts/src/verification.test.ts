@@ -239,8 +239,12 @@ describe("matchesOverallStatus (KEIKO-0159, shared with editor-agent-verificatio
     ["cancelled", ["passed"], true],
     ["cancelled", [], true],
     ["cancelled", ["cancelled"], true],
-    ["passed", ["passed", "skipped"], true],
-    ["passed", [], true],
+    // Passed means every planned step ran: a skipped one leaves the report "skipped".
+    ["passed", ["passed", "skipped"], false],
+    ["skipped", ["passed", "skipped"], true],
+    ["skipped", ["skipped"], true],
+    ["passed", [], false],
+    ["failed", [], true],
     ["failed", ["passed", "failed"], true],
     ["passed", ["passed", "failed"], false],
     ["failed", ["cancelled"], false],
@@ -252,7 +256,7 @@ describe("matchesOverallStatus (KEIKO-0159, shared with editor-agent-verificatio
   it("accepts the minimal { status } projection RedactedVerificationStep also satisfies", () => {
     // A bare { status } object -- not a full VerificationResult -- must be accepted: this is exactly
     // the shape editor-agent-verification.ts's RedactedVerificationStep passes through.
-    expect(matchesOverallStatus("passed", [{ status: "passed" }, { status: "skipped" }])).toBe(
+    expect(matchesOverallStatus("skipped", [{ status: "passed" }, { status: "skipped" }])).toBe(
       true,
     );
   });

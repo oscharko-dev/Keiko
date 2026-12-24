@@ -6,6 +6,7 @@ import type {
   CodingWorkbenchRuntimeAuthorityEnvelope,
 } from "./index.js";
 import { CODING_WORKBENCH_ACTION_CLASSES } from "./coding-workbench.js";
+import { CODING_SESSION_READ_FAILURE_CODES } from "./coding-workbench-runtime-constants.js";
 import {
   CODING_WORKBENCH_RUNTIME_STATE_NAMES,
   isLegalCodingWorkbenchRuntimeTransition,
@@ -19,14 +20,14 @@ import {
 
 const DIGEST = "a".repeat(64);
 
-// F9 (#3873): the closed causes a failed run settles with instead of `runtime-failed` (an internal
-// error): its own bounds, a repeated output exhaustion, an unreachable provider, a failed model call.
+// Closed terminal causes for the run's bounds, model calls and session resumption.
 const TERMINAL_RUN_CAUSES = [
   "prompt-allowance-exhausted",
   "envelope-duration-exhausted",
   "output-exhausted-repeated",
   "provider-unavailable",
   "model-turn-failed",
+  ...CODING_SESSION_READ_FAILURE_CODES,
 ] as const;
 
 function authority(): CodingWorkbenchAuthorityEnvelope {

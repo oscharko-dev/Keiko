@@ -1,4 +1,5 @@
 import { isGitDeliveryBlockReason, type GitDeliveryBlockReason } from "./git-delivery.js";
+import type { VerificationKind } from "./verification.js";
 import { isGitPreflightFindingCode, type GitPreflightFinding } from "./git-preflight.js";
 import {
   GIT_COMMIT_MESSAGE_VIOLATION_CODES,
@@ -29,6 +30,9 @@ export const VERIFIED_COMMIT_REASONS = [
   // #3610: part of the change is still unstaged, so no verification can prove the commit yet; the
   // model must stage it and verify the staged change — never re-verify the unstaged working tree.
   "candidate-not-staged",
+  // A check is still red on exactly this change and only another one passed since. `failedChecks`
+  // names it; running it again until it passes lifts the refusal.
+  "earlier-check-failed",
   // #3610 review: open editor files hold unsaved changes. Staging cannot resolve that, so it is not
   // candidate-not-staged: the files have to be saved before a verification can prove the commit.
   "buffers-dirty",
@@ -79,6 +83,8 @@ export interface VerifiedCommitResult extends VerifiedCommitBinding {
   // Present only when reason === "message-policy": the closed, content-free violation codes the
   // pure git-commit-policy validator computed for the rejected draft (never the message itself).
   readonly violations?: readonly GitCommitMessageViolationCode[];
+  // Present only when reason === "earlier-check-failed": the closed kinds of the checks still red.
+  readonly failedChecks?: readonly VerificationKind[];
 }
 
 const DIGEST = /^[a-f0-9]{64}$/u;
@@ -106,6 +112,7 @@ const KEYS = new Set([
   "blockReason",
   "preflightFindings",
   "violations",
+  "failedChecks",
 ]);
 const STATUSES = new Set<string>(VERIFIED_COMMIT_STATUSES);
 const REASONS = new Set<string>(VERIFIED_COMMIT_REASONS);
@@ -126,7 +133,12 @@ const STATUS_REASONS: Readonly<Record<VerifiedCommitStatus, readonly VerifiedCom
   ],
   failed: ["execution-failed", "signing-failed"],
   "recovery-required": ["execution-uncertain", "restart-reconciliation"],
-  "verification-failed": ["verification-missing", "candidate-not-staged", "verification-failed"],
+  "verification-failed": [
+    "verification-missing",
+    "candidate-not-staged",
+    "verification-failed",
+    "earlier-check-failed",
+  ],
   drift: ["verification-stale", "candidate-drift", "repository-drift"],
 };
 function validStatusReason(value: Record<string, unknown>): boolean {
@@ -241,6 +253,26 @@ function validBlockedDetails(value: Record<string, unknown>): boolean {
   return validOtherBlock(value);
 }
 
+const CHECK_KINDS: ReadonlySet<unknown> = new Set<VerificationKind>([
+  "test",
+  "targeted-test",
+  "typecheck",
+  "lint",
+  "build",
+]);
+
+// Named exactly for the one reason that holds a commit on them: closed kinds, each once.
+function validFailedChecks(value: Record<string, unknown>): boolean {
+  const checks = value.failedChecks;
+  if (value.reason !== "earlier-check-failed") return checks === undefined;
+  return (
+    Array.isArray(checks) &&
+    checks.length > 0 &&
+    new Set(checks).size === checks.length &&
+    checks.every((kind) => CHECK_KINDS.has(kind))
+  );
+}
+
 /** Strict persisted/wire validator: unknown fields (including live claims) fail closed. */
 export function isVerifiedCommitResult(value: unknown): value is VerifiedCommitResult {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
@@ -269,6 +301,7 @@ export function isVerifiedCommitResult(value: unknown): value is VerifiedCommitR
     optionalDigest(record, "issueBindingDigest", DIGEST),
     validResultState(record),
     validBlockedDetails(record),
+    validFailedChecks(record),
   ];
   return conditions.every(Boolean);
 }

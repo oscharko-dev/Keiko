@@ -26,18 +26,23 @@ import {
 } from "../../context/ActiveWorkspaceContext";
 import { CodingWorkbenchWindowHost } from "./CodingWorkbenchWindowHost";
 import type { CodingWorkbenchGitTarget } from "./CodingWorkbenchWindow";
+import type { WorkPlaceRecord } from "./workbenchWorkPlace";
 
 interface WindowProps {
   readonly windowFrontmost?: boolean | undefined;
   readonly selectedRoot?: string | undefined;
   readonly selectedBranch?: string | undefined;
   readonly selectedLocation?: "local" | "worktree" | undefined;
+  readonly workPlaces?: WorkPlaceRecord | undefined;
+  readonly onRecordWorkPlace?: (record: WorkPlaceRecord) => void;
+  readonly onOwnFolderRefused?: (root: string) => void;
   readonly historySelection?: string | undefined;
   readonly onHistorySelectionHandled?: () => void;
   readonly onOpenHistory?: () => void;
   readonly onOpenGit?: (target: CodingWorkbenchGitTarget) => void;
   readonly onSelectRepository?: (root: string) => void;
   readonly onSelectBranch?: (branch: string, repositoryRoot: string | null) => void;
+  readonly onSelectLocation?: (location: "local" | "worktree") => void;
   readonly onPinRepository?: (root: string) => void;
   readonly activationTrigger?: string | undefined;
   readonly leftRun?: string | undefined;
@@ -86,6 +91,7 @@ function contextFixture(overrides: Partial<WindowRenderContext> = {}): WindowRen
     openWindow: vi.fn(() => "opened-window-id"),
     focusWindow: vi.fn(),
     updateWindow: vi.fn(),
+    updateWindowCfg: vi.fn(),
     openEditorFile: vi.fn(() => ({ kind: "opened", windowId: "editor-1" })),
     ...overrides,
   } as WindowRenderContext;
@@ -644,9 +650,250 @@ describe("CodingWorkbenchWindowHost", () => {
     expect(context.updateCfg).toHaveBeenCalledWith({ leftRunId: "run-8" });
   });
 
-  it("clears saved location and branch when consuming a history selection", () => {
+  it("keeps where the window worked, by repository", () => {
     windowRendered.mockClear();
     const context = renderHost({
+      repositoryPath: "/repos/a",
+      workPlacesRecorded: true,
+      followedWorktreeRoots: ["/repos/a", "/repos/b"],
+      localWorkRoots: ["/repos/c"],
+      openWorkRoots: ["/repos/d"],
+    });
+    const props = windowRendered.mock.calls.at(-1)?.[0];
+    expect(props?.workPlaces).toEqual({
+      complete: true,
+      worktreeRoots: ["/repos/a", "/repos/b"],
+      localRoots: ["/repos/c"],
+      openRoots: ["/repos/d"],
+    });
+    props?.onRecordWorkPlace?.({
+      complete: false,
+      worktreeRoots: ["/repos/c"],
+      localRoots: [],
+      openRoots: [],
+    });
+    expect(context.updateCfg).toHaveBeenLastCalledWith({
+      workPlacesRecorded: undefined,
+      followedWorktreeRoots: ["/repos/c"],
+      localWorkRoots: [],
+      openWorkRoots: [],
+    });
+  });
+
+  // #4931: the server knew of a worktree this window did not. A saved Local would be refused again.
+  it.each([
+    ["/repos/a", { executionLocation: undefined, executionLocationRoot: undefined }],
+    ["/repos/b", {}],
+  ])("asks where to work after the server refused the own folder of %s", (root, choice) => {
+    const context = renderHost({
+      repositoryPath: "/repos/a",
+      workPlacesRecorded: true,
+      openWorkRoots: [],
+      followedWorktreeRoots: [],
+      localWorkRoots: ["/repos/a", "/repos/b"],
+      executionLocation: "local",
+      executionLocationRoot: "/repos/a",
+    });
+    windowRendered.mock.calls.at(-1)?.[0].onOwnFolderRefused?.(root);
+    // Strict: a key that clears the saved choice differs from one that is not sent.
+    expect(vi.mocked(context.updateCfg).mock.lastCall?.[0]).toStrictEqual({
+      workPlacesRecorded: true,
+      followedWorktreeRoots: [],
+      localWorkRoots: ["/repos/a", "/repos/b"].filter((entry) => entry !== root),
+      openWorkRoots: [root],
+      ...choice,
+    });
+  });
+
+  // Without it the window lost its repository with the worktree, and took the shell's folder for
+  // its own after a reload (#4931).
+  describe("a window that follows a worktree", () => {
+    const instance = (root: string, executionLocation: "local" | "worktree"): object => ({
+      workspaceId: `${executionLocation}:${root}`,
+      repositoryRoot: root,
+      executionLocation,
+    });
+    function mounted(
+      saved: WindowCfgRecord,
+      shell: Partial<WindowRenderContext> = {},
+    ): {
+      readonly show: (active: object | null) => void;
+      readonly cfg: () => WindowCfgRecord;
+      readonly props: () => WindowProps | undefined;
+    } {
+      windowRendered.mockClear();
+      let cfg = saved;
+      let active: object | null = null;
+      const context = { ...contextFixture(), ...shell };
+      const tree = (): ReactElement => (
+        <ActiveWorkspaceProvider
+          value={{ ...workspaceState({}), activeInstance: active } as unknown as ActiveWorkspaceApi}
+        >
+          <CodingWorkbenchWindowHost cfg={cfg} context={context} />
+        </ActiveWorkspaceProvider>
+      );
+      vi.mocked(context.updateCfg).mockImplementation((patch, accepts) => {
+        if (accepts?.(cfg) !== false) cfg = { ...cfg, ...patch };
+      });
+      const view = render(tree());
+      return {
+        show: (next): void => {
+          active = next;
+          view.rerender(tree());
+          view.rerender(tree());
+        },
+        cfg: () => cfg,
+        props: () => windowRendered.mock.calls.at(-1)?.[0],
+      };
+    }
+
+    // The repository was kept only when the list of worktrees changed, so the way back to A left B
+    // pinned: once A's worktree was gone, B's own folder opened unasked.
+    it("keeps the repository of the worktree it shows, also on the way back to it", () => {
+      const view = mounted({});
+      view.show(instance("/repos/a", "worktree"));
+      expect(view.cfg()).toMatchObject({ repositoryPath: "/repos/a", repositoryPinned: true });
+      view.show(instance("/repos/b", "worktree"));
+      expect(view.cfg()).toMatchObject({ repositoryPath: "/repos/b" });
+      view.show(instance("/repos/b", "local"));
+      view.show(instance("/repos/a", "worktree"));
+      view.show(null);
+      expect(view.cfg()).toMatchObject({ repositoryPath: "/repos/a", repositoryPinned: true });
+      expect(view.props()?.selectedRoot).toBe("/repos/a");
+    });
+
+    // While a run is active the window itself remembers nothing; the pin alone would then open that
+    // repository's own folder once its worktree is gone.
+    it("remembers the worktree together with its repository", () => {
+      const view = mounted({ followedWorktreeRoots: ["/repos/a"] });
+      view.show(instance("/repos/b", "worktree"));
+      expect(view.cfg().followedWorktreeRoots).toEqual(["/repos/b", "/repos/a"]);
+    });
+
+    // The absence of a record says nothing, also after the person picked other repositories.
+    it("never takes a layout without a record for a new window", () => {
+      const view = mounted({ repositoryPath: "/repos/a", repositoryPinned: true });
+      expect(view.props()?.workPlaces?.complete).toBe(false);
+      view.props()?.onSelectRepository?.("/repos/b");
+      view.props()?.onSelectRepository?.("/repos/a");
+      view.show(null);
+      expect(view.props()?.workPlaces).toEqual({
+        complete: false,
+        worktreeRoots: [],
+        localRoots: [],
+        openRoots: [],
+      });
+    });
+
+    it("leaves the person's own pick and a checkout in place alone", () => {
+      const picked = mounted({ repositoryPath: "/repos/a" });
+      picked.show(instance("/repos/b", "worktree"));
+      expect(picked.cfg()).toEqual({ repositoryPath: "/repos/a" });
+      const following = mounted({});
+      following.show(instance("/repos/b", "local"));
+      expect(following.cfg()).toEqual({});
+    });
+
+    it("does not bring back a repository the person removed", () => {
+      const view = mounted({});
+      view.show(instance("/repos/a", "worktree"));
+      view.props()?.onSelectRepository?.("");
+      view.show(instance("/repos/a", "worktree"));
+      expect(view.cfg().repositoryPath).toBeUndefined();
+      view.show(instance("/repos/b", "worktree"));
+      expect(view.cfg().repositoryPath).toBe("/repos/b");
+    });
+
+    // "Local" was chosen for A. Carried to B it would open B's own folder once its worktree is gone.
+    it.each([
+      ["stored with its repository", { repositoryPinned: true, executionLocationRoot: "/repos/a" }],
+      ["from a layout saved before", {}],
+    ])("does not carry a place to work over to another repository: %s", (_what, saved) => {
+      const view = mounted({
+        repositoryPath: "/repos/a",
+        executionLocation: "local",
+        ...saved,
+      });
+      expect(view.props()?.selectedLocation).toBe("local");
+      view.props()?.onPinRepository?.("/repos/a");
+      view.show(instance("/repos/b", "local"));
+      expect(view.props()?.selectedLocation).toBeUndefined();
+      view.show(instance("/repos/b", "worktree"));
+      expect(view.props()?.selectedLocation).toBeUndefined();
+      view.show(null);
+      expect(view.props()?.selectedRoot).toBe("/repos/b");
+      expect(view.props()?.selectedLocation).toBeUndefined();
+    });
+
+    // 1.7.2 stored the choice alone. Dropped, the next run would work in the person's own folder.
+    it("keeps an older worktree choice with the workspace it follows, but not Local", () => {
+      const worktree = mounted({ executionLocation: "worktree" });
+      worktree.show(instance("/repos/b", "local"));
+      expect(worktree.props()?.selectedLocation).toBe("worktree");
+      const local = mounted({ executionLocation: "local" });
+      local.show(instance("/repos/b", "worktree"));
+      expect(local.props()?.selectedLocation).toBeUndefined();
+    });
+
+    // The window followed a project whose worktree is gone. What it shows now is the folder Keiko was
+    // started from, and "Worktree" was never chosen for that one.
+    it("does not carry an older worktree choice into the folder Keiko was started from", () => {
+      const older = mounted({ executionLocation: "worktree" }, { selectedRoot: "/started/here" });
+      older.show(null);
+      expect(older.props()?.selectedRoot).toBe("/started/here");
+      expect(older.props()?.selectedLocation).toBeUndefined();
+    });
+
+    it("does not turn an older Local into a choice when a branch is picked", () => {
+      const view = mounted({ executionLocation: "local" });
+      view.show(instance("/repos/a", "worktree"));
+      view.props()?.onSelectBranch?.("release", "/repos/a");
+      view.show(null);
+      expect(view.props()?.selectedRoot).toBe("/repos/a");
+      expect(view.props()?.selectedLocation).toBeUndefined();
+    });
+
+    it("asks once: a chosen Local is remembered through a visit to another repository", () => {
+      const view = mounted({ repositoryPath: "/repos/a", followedWorktreeRoots: ["/repos/a"] });
+      view.show(null);
+      view.props()?.onSelectLocation?.("local");
+      view.props()?.onSelectRepository?.("/repos/b");
+      view.show(null);
+      view.props()?.onSelectRepository?.("/repos/a");
+      view.show(null);
+      expect(view.props()?.selectedLocation).toBeUndefined();
+      expect(view.props()?.workPlaces).toMatchObject({
+        worktreeRoots: [],
+        localRoots: ["/repos/a"],
+      });
+    });
+
+    it("stores a place to work with the repository on screen", () => {
+      const view = mounted({});
+      view.show(instance("/repos/a", "local"));
+      view.props()?.onSelectLocation?.("local");
+      expect(view.cfg()).toEqual({
+        executionLocation: "local",
+        executionLocationRoot: "/repos/a",
+        followedWorktreeRoots: [],
+        localWorkRoots: ["/repos/a"],
+        openWorkRoots: [],
+      });
+      view.props()?.onPinRepository?.("/repos/a");
+      view.show(instance("/repos/a", "local"));
+      expect(view.props()?.selectedLocation).toBe("local");
+    });
+  });
+
+  it.each([
+    ["a new window", true],
+    ["an older window", undefined],
+  ])("clears location and branch for a history selection: %s", (_window, mark) => {
+    windowRendered.mockClear();
+    const context = renderHost({
+      workPlacesRecorded: mark,
+      openWorkRoots: [],
+      followedWorktreeRoots: [],
       repositoryPath: "/repos/a",
       targetBranch: "main",
       targetBranchRoot: "/repos/a",
@@ -657,8 +904,13 @@ describe("CodingWorkbenchWindowHost", () => {
     expect(props?.selectedLocation).toBeUndefined();
     expect(props?.selectedBranch).toBeUndefined();
     props?.onHistorySelectionHandled?.();
+    // The task worked somewhere before: unless its workspace opens with it, the window asks.
     expect(context.updateCfg).toHaveBeenCalledWith({
       historySelection: undefined,
+      workPlacesRecorded: mark,
+      followedWorktreeRoots: [],
+      localWorkRoots: [],
+      openWorkRoots: ["/repos/a"],
       executionLocation: undefined,
       targetBranch: undefined,
       targetBranchRoot: undefined,

@@ -1,6 +1,6 @@
 {
   "name": "@oscharko-dev/keiko-ask-human",
-  "version": "1.7.2",
+  "version": "1.8.1",
   "type": "module",
   "license": "Apache-2.0",
   "description": "Internal workspace package: the one owner of Ask Human requests (validation, per-run state machine, limits, log line). Not published independently.",
@@ -33,8 +33,8 @@
     "node": ">=26.13.1 <27"
   },
   "dependencies": {
-    "@oscharko-dev/keiko-contracts": "1.7.2",
-    "@oscharko-dev/keiko-security": "1.7.2"
+    "@oscharko-dev/keiko-contracts": "1.8.1",
+    "@oscharko-dev/keiko-security": "1.8.1"
   },
   "private": true
 }

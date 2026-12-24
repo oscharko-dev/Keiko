@@ -177,6 +177,8 @@ export interface CodingRuntimeJourneyServerConfig {
   readonly requireVerificationScriptTrust?: boolean;
   /** Actual runtime search result must determine the model boundary's subsequent read. */
   readonly proveRepositorySearch?: boolean;
+  /** The repository's tests are red once and green afterwards (commit journeys). */
+  readonly redTestsOnce?: boolean;
   /** #3417: the runtime's own skill discovery must determine the skill the model invokes. */
   readonly proveSkillDiscovery?: boolean;
   readonly defaultPort: number;
@@ -255,6 +257,20 @@ function writeRepositorySkillFixture(repository: string): void {
   writeFileSync(join(directory, "SKILL.md"), functionalRepositorySkillText());
 }
 
+// Tests that are red on their first run in a workspace and green on every later one, without a
+// change to the files under commit: the marker is ignored by Git.
+function writeRedOnceTests(repository: string): void {
+  writeFileSync(join(repository, ".gitignore"), ".red-once\n");
+  writeFileSync(
+    join(repository, "red-once.cjs"),
+    'const fs = require("node:fs");\n' +
+      'if (!fs.existsSync(".red-once")) {\n' +
+      '  fs.writeFileSync(".red-once", "");\n' +
+      "  process.exit(1);\n" +
+      "}\n",
+  );
+}
+
 function createRepositoryFixture(config: CodingRuntimeJourneyServerConfig, stateDir: string): void {
   const repository = config.repositoryRoot(stateDir);
   mkdirSync(dirname(join(repository, config.targetRelativePath)), { recursive: true });
@@ -269,10 +285,12 @@ function createRepositoryFixture(config: CodingRuntimeJourneyServerConfig, state
       scripts: {
         typecheck:
           config.commit === true ? "node --check src/example.ts" : 'node -e "process.exit(0)"',
+        ...(config.redTestsOnce === true ? { test: "node red-once.cjs" } : {}),
       },
     }),
   );
   if (config.proveSkillDiscovery === true) writeRepositorySkillFixture(repository);
+  if (config.redTestsOnce === true) writeRedOnceTests(repository);
   git(repository, ["add", "."]);
   git(repository, ["commit", "-q", "-m", `${config.fixtureId} fixture`]);
   if (config.commit === true) {

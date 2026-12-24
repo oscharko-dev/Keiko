@@ -77,7 +77,7 @@ be enforced deterministically at PR time through the committed D12 evidence docu
 measured under the controlled environment with the full sample count.
 
 Separately, focused developer pre-flight regression pins run in the version-pinned local Linux
-gate container, outside every required CI context. The mandatory local `fast` suite runs the
+gate container, outside every required CI context. `npm run gates:local:performance` runs the
 workspace-pattern algorithm pin and the physical-line public-handler pin sequentially, setting
 `KEIKO_ENFORCE_WALL_CLOCK_BUDGETS=1` only for those child processes. The latter measures the actual
 handler, workspace file reads and Activity Log with a bounded provider fixture; it is not a
@@ -154,8 +154,9 @@ CI admits `pull_request` events only while the event's pull request is `open`. M
 after closure or merge have no live merge candidate: GitHub may check out the signed squash
 commit on `dev` while retaining the old PR base/head. Every CI candidate job, including the
 aggregate, rejects that lifecycle before checkout. The strict merge-candidate verifier is unchanged.
-Open title/body edits and base retargets still run fresh required checks, as do open/synchronize/
-reopen/ready events, merge groups, protected pushes and manual dispatch. The e2e wiring inventory
+Open/synchronize/reopen/ready events, merge groups, protected pushes and manual dispatch run fresh
+required checks. Since #4931 an edit of an open pull request runs `workflow hygiene` only, which
+judges the title, the description and the base branch (ADR-0178 D6). The e2e wiring inventory
 models a live PR explicitly; unknown conditions continue to fail closed (#4042).
 
 ### D5 — Static guards prefer precision to suppression

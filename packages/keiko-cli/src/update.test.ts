@@ -234,14 +234,20 @@ function baseStatus(patch: Partial<UpdateSessionStatus> = {}): UpdateSessionStat
   };
 }
 
-function defaultRuntimeInstallMode(installRoot: string): UpdateInstallMode {
+function defaultRuntimeInstallMode(prefix: string): UpdateInstallMode {
   return {
     schemaVersion: "1",
     status: "supported",
     packageName: "@oscharko-dev/keiko",
     installKind: "package-manager",
     packageManager: "npm",
-    installRoot,
+    installRoot: join(
+      prefix,
+      process.platform === "win32" ? "" : "lib",
+      "node_modules",
+      "@oscharko-dev",
+      "keiko",
+    ),
     recommendedAction: "package-manager-maintenance",
     commandPreview: {
       executable: "npm",
@@ -558,6 +564,7 @@ describe("keiko update CLI", () => {
 
     expect(code).toBe(0);
     expect(preflight.calls).toEqual({ startup: 1, manual: 0 });
+    expect(c.out()).toMatch(/To go back.*backup.*keys/u);
     expect(c.out()).toContain("Affected state: local-knowledge");
     expect(c.out()).toContain("Action: local-knowledge-reindex-required");
     expect(output(c)).not.toContain("/Users/private");
@@ -580,6 +587,25 @@ describe("keiko update CLI", () => {
     expect(c.out()).toContain("Manual instructions: not required");
     expect(output(c)).not.toContain("Use your package manager outside Keiko");
     expect(output(c)).not.toContain("unknown package manager");
+  });
+
+  it("omits backup guidance when already on the current release", async () => {
+    const c = makeIo();
+    const current = baseReport({
+      updateAvailable: false,
+      targetVersion: "0.2.10",
+      severity: "none",
+      status: "current",
+      availabilityState: "current",
+    });
+    const code = await runUpdate(["check"], c, {
+      preflight: fakePreflight(current).preflight,
+      session: fakeSessionManager(baseStatus()).manager,
+      remediation: fakeRemediation(),
+    });
+    expect(code).toBe(0);
+    expect(c.out()).toContain("Update available: no");
+    expect(c.out()).not.toMatch(/To go back.*backup.*keys/u);
   });
 
   it("uses a fresh manual check for update check", async () => {
@@ -748,8 +774,14 @@ describe("keiko update CLI", () => {
     const c = makeIo();
     const session = fakeSessionManager(baseStatus(), updateSession());
     const code = await runUpdate(["apply"], c, {
-      preflight: fakePreflight(baseReport()).preflight,
-      session: session.manager,
+      preflight: fakePreflight(baseReport({ affectedStateStores: ["ui-store-schema"] })).preflight,
+      session: {
+        ...session.manager,
+        start: (input, report) => {
+          expect(c.out()).toMatch(/To go back.*backup.*keys/u);
+          return session.manager.start(input, report);
+        },
+      },
       remediation: fakeRemediation(),
       sleep: () => Promise.resolve(),
       pollIntervalMs: 1,
