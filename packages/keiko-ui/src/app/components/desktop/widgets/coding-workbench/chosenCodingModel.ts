@@ -46,6 +46,8 @@ interface ElectedDefault {
   readonly modelId: string;
   /** The saved choice could not be read yet, so this default only stands in for it. */
   readonly standsIn: boolean;
+  /** The choice it stood in for, taken as soon as no run works with the default. */
+  readonly owedId: string | null;
 }
 
 function chosenModelId(
@@ -56,7 +58,7 @@ function chosenModelId(
   if (input.selectedId === null) return lostId ?? input.savedId;
   if (input.selectedId !== elected?.modelId) return input.selectedId;
   // A choice saved later, in another window, is for windows opened from then on.
-  return elected.standsIn && input.savedKnown && !input.running ? input.savedId : null;
+  return input.running ? null : elected.owedId;
 }
 
 function lostModelId(
@@ -70,12 +72,16 @@ function lostModelId(
   return chosenId;
 }
 
-/** The server has no choice, so the default no longer stands in for one. */
-function standsInForNothing(
+/**
+ * The first answer about the saved choice settles what the default stood in for: nothing, another
+ * model, or the default itself, which then is the person's choice.
+ */
+function settledDefault(
   elected: ElectedDefault | null,
-  input: ChosenCodingModelInput,
-): elected is ElectedDefault {
-  return elected?.standsIn === true && input.savedKnown && input.savedId === null;
+  { savedKnown, savedId }: ChosenCodingModelInput,
+): ElectedDefault | null {
+  if (elected?.standsIn !== true || !savedKnown) return elected;
+  return savedId === elected.modelId ? null : { ...elected, standsIn: false, owedId: savedId };
 }
 
 /** Another model can be picked, or the list that would name one is being read. */
@@ -91,10 +97,15 @@ export function useChosenCodingModel(input: ChosenCodingModelInput): ChosenCodin
   const lost = lostModelId(input, chosenId, isListed, lostId);
   if (lost !== lostId) setLostId(lost);
   const { savedKnown } = input;
-  if (standsInForNothing(elected, input)) setElected({ ...elected, standsIn: false });
+  const settled = settledDefault(elected, input);
+  if (settled !== elected) setElected(settled);
   const adopted = useCallback(
     (modelId: string | null, byDefault: boolean): void => {
-      setElected(byDefault && modelId !== null ? { modelId, standsIn: !savedKnown } : null);
+      setElected((previous) =>
+        byDefault && modelId !== null
+          ? { modelId, standsIn: !savedKnown, owedId: previous?.owedId ?? null }
+          : null,
+      );
     },
     [savedKnown],
   );

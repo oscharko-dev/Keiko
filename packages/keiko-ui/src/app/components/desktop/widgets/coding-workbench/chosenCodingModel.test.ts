@@ -94,6 +94,26 @@ describe("useChosenCodingModel", () => {
       expect(result.current).toMatchObject({ lost: "b", asks: true });
     });
 
+    it("is the person's choice once the late answer names it, whatever another window saves", () => {
+      const { result, rerender } = electedA({ savedKnown: false });
+      const listed = { selectedId: "a", configured: models("a", "b") };
+      rerender(input({ ...listed, savedId: "a" }));
+      expect(result.current).toMatchObject({ listed: "a", elected: false });
+      rerender(input({ ...listed, savedId: "b" }));
+      expect(result.current.listed).toBe("a");
+      rerender(input({ ...listed, savedId: "b", offered: models("b") }));
+      expect(result.current.listed).toBe("a");
+    });
+
+    it("owes the choice that arrived during a run, not one another window saves meanwhile", () => {
+      const { result, rerender } = electedA({ savedKnown: false });
+      const listed = { selectedId: "a", offered: models("a", "b", "c") };
+      rerender(input({ ...listed, savedId: "b", running: true }));
+      rerender(input({ ...listed, savedId: "c", running: true }));
+      rerender(input({ ...listed, savedId: "c" }));
+      expect(result.current.listed).toBe("b");
+    });
+
     it("stands in for no choice once the server said there is none", () => {
       const { result, rerender } = electedA({ savedKnown: false });
       rerender(input({ selectedId: "a" }));
