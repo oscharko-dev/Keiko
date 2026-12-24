@@ -115,6 +115,10 @@ import {
 import { parseOpenCodeNativeResultPaths } from "./opencodeNativeExcludedResults.js";
 import { createBufferedServerLogSink } from "../../../../tests/support/buffered-server-log.js";
 import {
+  parseProcessListing,
+  type ProcessEntry,
+} from "../../../../tests/support/process-listing.js";
+import {
   CodingScheduledWakes,
   type ScheduledWakeHost,
   type ScheduledWakePlan,
@@ -1006,11 +1010,6 @@ function listedEntries(result: string): readonly string[] {
 
 // ─── processes the agent starts ────────────────────────────────────────────────────────────────
 
-interface ProcessEntry {
-  readonly pid: number;
-  readonly ppid: number;
-}
-
 /** One `pid ppid command` line per live process. */
 function listProcesses(): { readonly status: number | null; readonly stdout: string } {
   if (!WINDOWS) {
@@ -1041,12 +1040,9 @@ const WINDOWS_SHELL = /^"?[^"]*?(?:powershell|pwsh)(?:\.exe)?"?(?:\s|$)/iu;
 function processesCarrying(marker: string): readonly ProcessEntry[] {
   const listing = listProcesses();
   if (listing.status !== 0) throw new Error("fixture-ps-failed");
-  return listing.stdout.split("\n").flatMap((line) => {
-    const [, pid, ppid, command] = /^\s*(\d+)\s+(\d+)\s+(.*)$/u.exec(line) ?? [];
-    const carries = command?.includes(marker) === true && !(WINDOWS && WINDOWS_SHELL.test(command));
-    return pid !== undefined && ppid !== undefined && carries
-      ? [{ pid: Number(pid), ppid: Number(ppid) }]
-      : [];
+  return parseProcessListing(listing.stdout).flatMap(({ pid, ppid, command }) => {
+    const carries = command.includes(marker) && !(WINDOWS && WINDOWS_SHELL.test(command));
+    return carries ? [{ pid, ppid }] : [];
   });
 }
 
@@ -1167,12 +1163,7 @@ function orphanedFrom(orphans: readonly ProcessEntry[], runtimePid: number | und
 /** Whether a chain of parents leads from `pid` to `root`, through the shells in between. */
 function descendsFrom(pid: number, root: number | undefined): boolean {
   const parents = new Map(
-    listProcesses()
-      .stdout.split("\n")
-      .flatMap((line) => {
-        const [, child, parent] = /^\s*(\d+)\s+(\d+)\s/u.exec(line) ?? [];
-        return parent === undefined ? [] : [[Number(child), Number(parent)] as const];
-      }),
+    parseProcessListing(listProcesses().stdout).map(({ pid: child, ppid }) => [child, ppid]),
   );
   let at = parents.get(pid);
   for (let depth = 0; at !== undefined && depth < 8; depth += 1) {
@@ -3756,6 +3747,32 @@ function writeSecretProbeInput(run: Run, control: string): void {
   );
 }
 
+/** The runtime holds its own lock file of a shell's terminal service open while it runs (Windows). */
+const SERVICE_LOCK = /^EBUSY (.+[\\/]opencode[\\/]pty[\\/][^\\/]+[\\/]service\.lock)$/u;
+
+/** The one unreadable entry a Windows run may report, as a path below the probed root. */
+function heldServiceLock(unreadable: readonly string[]): string | undefined {
+  const held = WINDOWS ? SERVICE_LOCK.exec(unreadable[0] ?? "")?.[1] : undefined;
+  expect(unreadable.slice(held === undefined ? 0 : 1)).toEqual([]);
+  return held;
+}
+
+/** Reads the lock the probe could not, once the runtime is gone, for the secrets of the run. */
+async function scanServiceLock(run: Run, held: string): Promise<void> {
+  await stopRuntimeTree(run.child);
+  const file = join(run.fixture.root, held);
+  if (!existsSync(file)) {
+    process.stdout.write("secret probe: service.lock was gone after the stop, not scanned\n");
+    return;
+  }
+  const content = readFileSync(file);
+  const found = Object.entries(run.secrets).filter(
+    ([, value]) => content.includes(value, 0, "utf8") || content.includes(value, 0, "utf16le"),
+  );
+  expect(found.map(([label]) => label)).toEqual([]);
+  process.stdout.write("secret probe: service.lock scanned after the stop, no secret\n");
+}
+
 function probeAnswer(output: string): SecretProbe {
   const line = output.split(/\r?\n/u).find((entry) => entry.startsWith('{"child"'));
   if (line === undefined) throw new Error(`fixture-probe-silent: ${output.slice(0, 2_000)}`);
@@ -3926,8 +3943,8 @@ describe("pinned native OpenCode shell processes (T13)", () => {
               shell: ["CONTROL"],
               commandLines: ["CONTROL"],
               files: ["CONTROL in workspace/control.txt"],
-              unreadable: [],
             });
+            const held = heldServiceLock(answer.unreadable);
             for (const count of Object.values(answer.read)) expect(count).toBeGreaterThan(1);
             // The same probe where the secrets are: it reports every one of them by name and value.
             const outside = execFileSync(process.execPath, ["secret-probe.cjs"], {
@@ -3939,6 +3956,7 @@ describe("pinned native OpenCode shell processes (T13)", () => {
             expect(probeAnswer(outside).child).toEqual(
               [...LAUNCH_SECRET_NAMES.flatMap((name) => [name, `name:${name}`])].sort(),
             );
+            if (held !== undefined) await scanServiceLock(run, held);
           },
         );
       } finally {
