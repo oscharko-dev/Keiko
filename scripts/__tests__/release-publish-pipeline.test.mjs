@@ -115,6 +115,56 @@ describe.skipIf(RELEASE_VERSION_IS_PRERELEASE)(
       expect(lastRun.stdout).toContain(`PUBLISH ${RELEASE_SPEC}`);
     });
 
+    // "Re-run failed jobs" stages only the failed target again, so one release holds two attempts.
+    it("publishes targets of which one was staged again in a later attempt", () => {
+      lastRun = runPublish({
+        npmBody: npmStub(passthroughViewBody()),
+        initState: { published: false, tagged: true },
+        npmQualificationOptions: { receiptAttempts: { "windows-x64": 2 } },
+        stageAttempt: 1,
+        restagedAttempts: { "windows-x64": 2 },
+      });
+      expect(lastRun.stderr).toBe("");
+      expect(lastRun.status).toBe(0);
+      expect(lastRun.stdout).toContain(`PUBLISH ${RELEASE_SPEC}`);
+    });
+
+    it("publishes portable files a release pull request built", () => {
+      lastRun = runPublish({
+        npmBody: npmStub(passthroughViewBody()),
+        initState: { published: false, tagged: true },
+        pullRequestBuild: { runAttempt: 1 },
+        stageAttempt: 1,
+      });
+      expect(lastRun.stderr).toBe("");
+      expect(lastRun.status).toBe(0);
+    });
+
+    it("refuses pull-request files that name an attempt their run never had", () => {
+      lastRun = runPublish({
+        npmBody: npmStub("", { failOnPublish: true }),
+        initState: { published: false },
+        pullRequestBuild: { runAttempt: 1 },
+        stageAttempt: 2,
+      });
+      expect(lastRun.status).toBe(1);
+      expect(lastRun.stderr).toContain("workflow run attempt must be one of the downloaded");
+      expectNoPublicationSideEffect(lastRun.calls);
+    });
+
+    it("refuses files of which some come from the tag build and some from the pull request", () => {
+      lastRun = runPublish({
+        npmBody: npmStub("", { failOnPublish: true }),
+        initState: { published: false },
+        pullRequestBuild: {},
+        tagBuiltTargets: ["windows-x64"],
+        stageAttempt: 1,
+      });
+      expect(lastRun.status).toBe(1);
+      expect(lastRun.stderr).toContain("every portable target must come from one build");
+      expectNoPublicationSideEffect(lastRun.calls);
+    });
+
     it("refuses targets staged in an attempt newer than the authorized one", () => {
       lastRun = runPublish({
         npmBody: npmStub("", { failOnPublish: true }),

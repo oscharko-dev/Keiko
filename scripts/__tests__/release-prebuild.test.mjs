@@ -195,7 +195,8 @@ describe("the publisher binding the build its manifests name", () => {
       data.artifacts = [];
       data.runs[0].status = "in_progress";
     };
-    expect(named(later)).toEqual({ found: true, commitSha: HEAD, runId: RUN_ID });
+    const read = { found: true, commitSha: HEAD, runId: RUN_ID, runAttempt: 1 };
+    expect(named(later)).toEqual(read);
   });
 
   it.each([

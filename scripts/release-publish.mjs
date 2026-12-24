@@ -768,7 +768,7 @@ function expectedBuild(manifest, qualification) {
     ...qualification,
     sourceSha: built.commitSha,
     runId: built.runId,
-    runAttempt: manifest.provenance?.buildWorkflowAttempt,
+    runAttempt: built.runAttempt,
   };
 }
 
@@ -857,14 +857,12 @@ function normalizePortableAssets(artifacts, baseDir, rootManifest, qualification
   return assets;
 }
 
+// One build is one commit and one run. Its targets may come from different attempts of that run:
+// "Re-run failed jobs" stages only what failed. Each attempt is judged per target.
 function requireOneBuild(assets, failures) {
   const builds = new Set(
     assets.map(({ manifest }) =>
-      [
-        manifest.release?.commitSha,
-        manifest.provenance?.buildWorkflowRunId,
-        manifest.provenance?.buildWorkflowAttempt,
-      ].join(" "),
+      [manifest.release?.commitSha, manifest.provenance?.buildWorkflowRunId].join(" "),
     ),
   );
   if (builds.size > 1) failures.push("every portable target must come from one build.");

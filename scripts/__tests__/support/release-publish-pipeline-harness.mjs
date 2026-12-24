@@ -121,6 +121,21 @@ function targetSupportLaunchers(target) {
 // The stable tag build attempt authorize names: the portable assets and, since #4931, the npm root
 // come from that one attempt. runPublish sets it from the npm qualification fixture.
 let fixtureBuildAttempt = 1;
+// The commit and run the portable manifests name: the tag build's, unless a test says otherwise.
+const tagBuildNamed = Object.freeze({ commitSha: HEAD_SHA, runId: 123456789 });
+export const PULL_REQUEST_BUILD = Object.freeze({ commitSha: "b".repeat(40), runId: 900 });
+let fixtureBuild = tagBuildNamed;
+let fixtureTagBuiltTargets = [];
+// Targets a later attempt staged again, by platform target.
+let fixtureRestagedAttempts = {};
+
+function buildNamedBy(target) {
+  return fixtureTagBuiltTargets.includes(target.platformTarget) ? tagBuildNamed : fixtureBuild;
+}
+
+function buildAttemptOf(target) {
+  return fixtureRestagedAttempts[target.platformTarget] ?? fixtureBuildAttempt;
+}
 
 function authorizedBuildAttempt(env) {
   const attempt = Number(env.KEIKO_PORTABLE_ASSETS_RUN_ATTEMPT);
@@ -142,10 +157,10 @@ function portableManifest(target, archivePath, assetId) {
   ];
   const provenanceText = `${JSON.stringify({
     artifact: target.assetName,
-    buildWorkflowAttempt: fixtureBuildAttempt,
-    buildWorkflowRunId: 123456789,
+    buildWorkflowAttempt: buildAttemptOf(target),
+    buildWorkflowRunId: buildNamedBy(target).runId,
     packageVersion: RELEASE_VERSION,
-    sourceCommitSha: HEAD_SHA,
+    sourceCommitSha: buildNamedBy(target).commitSha,
     subjectDigest: archiveSha256,
     target: target.platformTarget,
     nativeHelpers: nativeHelpers.map(nativeHelperProvenance),
@@ -206,12 +221,12 @@ function portableManifestObject(
   return {
     schemaVersion: 1,
     product: portableProduct(),
-    release: { releaseId: 0, releaseTag, stable: true, commitSha: HEAD_SHA },
+    release: { releaseId: 0, releaseTag, stable: true, commitSha: buildNamedBy(target).commitSha },
     artifact: {
       ...portableArtifact(target, assetId, archiveSize, archiveSha256),
       uncompressedSizeBytes,
     },
-    provenance: portableProvenance(provenanceSha256),
+    provenance: portableProvenance(target, provenanceSha256),
     runtime: portableRuntime(target),
     runtimeActivation,
     ...(runtimeAttestation === undefined ? {} : { runtimeAttestation }),
@@ -268,7 +283,7 @@ function portableNativeHelper(target, name) {
       responseMagic: supervisor ? "KRS1" : "KSS1",
     },
     source: {
-      commitSha: HEAD_SHA,
+      commitSha: buildNamedBy(target).commitSha,
       path: supervisor
         ? target.nodePlatform === "linux"
           ? "native/runtime-supervisor"
@@ -361,14 +376,14 @@ function portableArtifact(target, assetId, archiveSize, archiveSha256) {
   };
 }
 
-function portableProvenance(provenanceSha256) {
+function portableProvenance(target, provenanceSha256) {
   return {
-    sourceCommitSha: HEAD_SHA,
+    sourceCommitSha: buildNamedBy(target).commitSha,
     rootPackageVersion: RELEASE_VERSION,
     rootPackageTarballSha256: DIGEST_B,
     packagedAppTreeSha256: DIGEST_C,
-    buildWorkflowRunId: 123456789,
-    buildWorkflowAttempt: fixtureBuildAttempt,
+    buildWorkflowRunId: buildNamedBy(target).runId,
+    buildWorkflowAttempt: buildAttemptOf(target),
     provenanceStatementPath: "evidence/provenance.intoto.jsonl",
     provenanceStatementSha256: provenanceSha256,
   };
@@ -1835,6 +1850,40 @@ function qualifiedNpmRootFixture(directory, receiptOverrides, qualificationOptio
 // Run the real scripts/release-publish.mjs with stub npm/gh/git prepended to PATH.
 // `npmBody` is the stub-`npm` behaviour under test; `initState` seeds the publish state.
 // Returns the exit status, stdout/stderr, and the ordered list of intercepted calls.
+// What GitHub answers about a merged release pull request whose head carries the tag's tree.
+function addPullRequestBuildFacts(env, { runAttempt = 1 } = {}) {
+  const path = env.KEIKO_TEST_NPM_QUALIFICATION_FIXTURE;
+  const qualification = JSON.parse(readFileSync(path, "utf8"));
+  const repository = "oscharko-dev/Keiko";
+  const api = `repos/${repository}`;
+  const { commitSha, runId } = PULL_REQUEST_BUILD;
+  const tree = { commit: { tree: { sha: "c".repeat(40) } } };
+  Object.assign(qualification.api, {
+    [`${api}/commits/${HEAD_SHA}/pulls`]: [
+      {
+        number: 7,
+        merged_at: "2026-12-23T11:00:00Z",
+        merge_commit_sha: HEAD_SHA,
+        base: { ref: "dev" },
+        head: { sha: commitSha, repo: { full_name: repository } },
+      },
+    ],
+    [`${api}/commits/${HEAD_SHA}`]: tree,
+    [`${api}/commits/${commitSha}`]: tree,
+    [`${api}/actions/runs/${String(runId)}`]: {
+      id: runId,
+      run_attempt: runAttempt,
+      event: "pull_request",
+      head_sha: commitSha,
+      path: ".github/workflows/portable-assets.yml",
+      display_title: "PR 7 into dev: release",
+      repository: { full_name: repository },
+      head_repository: { full_name: repository },
+    },
+  });
+  writeFileSync(path, JSON.stringify(qualification));
+}
+
 export function runPublish({
   npmBody,
   initState,
@@ -1848,6 +1897,11 @@ export function runPublish({
   signingKeyPair = generateKeyPairSync("ed25519"),
   // The attempt that staged the portable targets; by default the one authorize names.
   stageAttempt,
+  restagedAttempts = {},
+  // A release pull request built the portable files; `runAttempt` is that run's latest attempt.
+  pullRequestBuild,
+  // Targets the tag build made although a pull-request build supplied the rest.
+  tagBuiltTargets = [],
 }) {
   const { binDir, logFile, stateFile, catalogFile, runtimeReleasesFile } = prepareStubDirectory({
     npmBody,
@@ -1866,6 +1920,12 @@ export function runPublish({
     },
   });
   fixtureBuildAttempt = fixtureStageAttempt(stageAttempt, env);
+  fixtureRestagedAttempts = restagedAttempts;
+  if (pullRequestBuild !== undefined) {
+    fixtureBuild = PULL_REQUEST_BUILD;
+    addPullRequestBuildFacts(env, pullRequestBuild);
+  }
+  fixtureTagBuiltTargets = tagBuiltTargets;
   if (portableAssets) {
     env.KEIKO_PORTABLE_ASSETS_MANIFEST = writePortableAssetsFixture(
       portableDir,
@@ -1877,6 +1937,9 @@ export function runPublish({
     return runOrchestrator(env, extraArgs, logFile, stateFile);
   } finally {
     fixtureBuildAttempt = 1;
+    fixtureRestagedAttempts = {};
+    fixtureBuild = tagBuildNamed;
+    fixtureTagBuiltTargets = [];
     rmSync(binDir, { recursive: true, force: true });
     rmSync(portableDir, { recursive: true, force: true });
   }

@@ -217,7 +217,7 @@ export function namedReleaseBuild({ runGh, repository, sha, runId }) {
     const path = `repos/${repository}/actions/runs/${String(runId)}`;
     const run = readFound(runGh, path, "the build run the manifests name");
     if (!measuredRun(run, repository, pull)) refuse(`run ${String(runId)} did not build it`);
-    return { found: true, commitSha: pull.head.sha, runId };
+    return { found: true, commitSha: pull.head.sha, runId, runAttempt: run.run_attempt };
   } catch (error) {
     return refusal(error);
   }
