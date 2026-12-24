@@ -444,8 +444,9 @@ describe.skipIf(process.platform === "win32")("remembered models across a restar
       expect((await newChat(deps)).selectedModel).toBe(A);
       expect(listedDefaultChatModelId(deps, "corr-poll")).toBeUndefined();
       host.held = undefined;
-      expect((await newChat(deps)).selectedModel).toBe(B);
+      // The listing finds out by itself: no new Chat and no changed model has to come first.
       expect(listedDefaultChatModelId(deps, "corr-poll")).toBe(B);
+      expect((await newChat(deps)).selectedModel).toBe(B);
     });
 
     it("is not replaced by an earlier default after a later Chat started with another", async () => {

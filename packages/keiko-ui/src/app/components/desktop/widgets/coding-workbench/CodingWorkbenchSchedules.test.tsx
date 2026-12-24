@@ -315,6 +315,24 @@ describe("CodingWorkbenchSchedules while its panel is closed", () => {
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
+  it("does not call a browser that has to connect again a failure", async () => {
+    const lost = new ApiError("BROWSER_SESSION_REQUIRED", "connect again", 401);
+    vi.mocked(fetchCodingSchedules).mockRejectedValue(lost);
+    const view = (open: boolean): JSX.Element => (
+      <CodingWorkbenchSchedules
+        taskId="task-7"
+        runActive={false}
+        panel={{ open, onClose: (): void => undefined }}
+      />
+    );
+    const { container, rerender } = render(view(true));
+    expect(await screen.findByText(/not connected/u)).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
+    rerender(view(false));
+    expect(container).toBeEmptyDOMElement();
+  });
+
   it("hands the focus of a Retry that worked to the composer", async () => {
     vi.mocked(fetchCodingSchedules).mockRejectedValueOnce(new Error("offline"));
     listed([]);

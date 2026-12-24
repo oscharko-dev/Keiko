@@ -206,6 +206,22 @@ describe("useCodingWorkbenchSkills after a failed read", () => {
 });
 
 describe("useCodingWorkbenchSkills after a re-pair that followed a failed read", () => {
+  it("waits for a browser that has to connect again instead of calling it a failure", async () => {
+    setClientDiagnosticWriter(() => undefined);
+    getSkillsMock.mockRejectedValue(new ApiError("BROWSER_SESSION_REQUIRED", "connect again", 401));
+    const { result } = renderHook(() => useCodingWorkbenchSkills(RUN));
+    await waitFor(() => expect(getSkillsMock).toHaveBeenCalled());
+    await act(async () => Promise.resolve());
+    expect(result.current.status).toBe("loading");
+
+    getSkillsMock.mockResolvedValue(active());
+    await act(async () => {
+      await redeemCodingAppSessionPairingNavigation(REPAIR_SEAMS);
+    });
+    await waitFor(() => expect(result.current.status).toBe("ready"));
+    resetClientDiagnosticWriter();
+  });
+
   it("does not keep the unpaired failure while the paired read is under way", async () => {
     getSkillsMock.mockResolvedValue({ session: "unpaired" });
     const { result } = renderHook(() => useCodingWorkbenchSkills(RUN));

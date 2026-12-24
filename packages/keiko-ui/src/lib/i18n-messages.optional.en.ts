@@ -3540,7 +3540,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "updates.portableArchiveRetired.body":
     "Keiko is no longer published as a Linux archive, so this installation receives no more updates.",
   "updates.portableArchiveRetired.guidance":
-    "Install Keiko from npm to keep receiving updates. Until then you can keep using this version.",
+    "Install Keiko from npm to keep receiving updates; on Linux it has no Coding Workbench. Until then you can keep using this version.",
   "updates.check.portableArchiveRetired":
     "Checked just now. Linux archives are no longer published; install Keiko from npm to receive updates.",
   "updates.status.portableExternallyManaged": "Updates managed by your organization",

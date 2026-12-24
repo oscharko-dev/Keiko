@@ -10,6 +10,7 @@ import {
   codingAppSessionPairingSettled,
   useCodingAppSessionRedemptions,
 } from "./coding-app-session-client";
+import { isBrowserSessionWait } from "./browser-session-wait";
 import { getCodingWorkbenchRuntimeSkills } from "./coding-workbench-runtime-api";
 import { reportClientDiagnostic } from "./client-diagnostics";
 import { clientErrorSummary, correlationIdOf } from "./client-error-summary";
@@ -111,7 +112,10 @@ function startSkillsRead(
       reportClientDiagnostic(`[keiko] skills channel read failed: ${clientErrorSummary(error)}`, {
         correlationId: correlationIdOf(error),
       });
-      publish(scopeSkillsState(input.runId, input.revision, UNAVAILABLE));
+      // A browser that has to connect again is no failure: the header says so, and the connection
+      // reads the channel anew.
+      const state = isBrowserSessionWait(error) ? LOADING : UNAVAILABLE;
+      publish(scopeSkillsState(input.runId, input.revision, state));
     }
   }
 

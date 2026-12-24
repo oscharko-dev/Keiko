@@ -13,6 +13,7 @@ import {
 import { Button } from "../shared/Button";
 import { Icons } from "../../Icons";
 import { InlineMessage } from "../shared/InlineMessage";
+import { BrowserSessionWait } from "../../BrowserSessionWait";
 import { AsWorkbenchHeadNotice } from "./codingWorkbenchHeadNotices";
 import { CodingWorkbenchReadPanel } from "./CodingWorkbenchReadPanel";
 import type {
@@ -20,6 +21,7 @@ import type {
   CodingWorkbenchScheduleAction,
 } from "@oscharko-dev/keiko-contracts";
 import { ApiError } from "@/lib/api-shared-primitives";
+import { isBrowserSessionWait } from "@/lib/browser-session-wait";
 import { controlCodingSchedule, fetchCodingSchedules } from "@/lib/coding-schedules-api";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { useCodingAppSessionRedemptions } from "@/lib/coding-app-session-client";
@@ -169,7 +171,7 @@ function ScheduleList({
   readonly runActive: boolean;
   readonly labelled: boolean;
 }): ReactNode {
-  const { schedules, failed, waiting, busy, loading, act, retry } = view;
+  const { schedules, failed, sessionWait, waiting, busy, loading, act, retry } = view;
   const t = useCodingWorkbenchTranslate();
   const locale = useLocale();
   return (
@@ -179,7 +181,7 @@ function ScheduleList({
       aria-label={t("codingWorkbench.schedules.title")}
     >
       {labelled ? <strong>{t("codingWorkbench.schedules.title")}</strong> : null}
-      {!failed && schedules.length === 0 ? <NoSchedules loading={loading} /> : null}
+      {!failed && !sessionWait && schedules.length === 0 ? <NoSchedules loading={loading} /> : null}
       <ul>
         {schedules.map((schedule) => (
           <li key={schedule.id}>
@@ -196,6 +198,7 @@ function ScheduleList({
         ))}
       </ul>
       {failed ? <ScheduleFailure retry={retry} /> : null}
+      {!failed && sessionWait ? <BrowserSessionWait /> : null}
       {!failed && waiting !== undefined ? (
         <output>{t(`codingWorkbench.schedules.waitsFor.${waiting}`)}</output>
       ) : null}
@@ -223,6 +226,8 @@ interface ScheduleView {
   readonly failed: boolean;
   /** The read alone failed; a failed change is only met inside the open panel. */
   readonly listFailed: boolean;
+  /** The browser has to connect again before the list can be read. */
+  readonly sessionWait: boolean;
   readonly waiting: ScheduleHold | undefined;
   readonly busy: boolean;
   readonly loading: boolean;
@@ -230,22 +235,39 @@ interface ScheduleView {
   readonly act: (scheduleId: string, action: CodingWorkbenchScheduleAction) => Promise<void>;
 }
 
+interface ListFailure {
+  readonly current: boolean;
+  readonly standing: boolean;
+  readonly sessionWait: boolean;
+  /** Takes the outcome of a read: its error, or undefined once it answered. */
+  readonly settle: (error: unknown) => void;
+}
+
 /**
  * A failed list read, told twice. `current` is a failure of this pairing: the closed panel shows
  * only that one. `standing` lasts until a read answers, so the open panel never calls a list it
- * could not read empty.
+ * could not read empty. `sessionWait`: the browser is only not connected, which is no failure.
  */
-function useListFailure(redemptions: number): {
-  readonly current: boolean;
-  readonly standing: boolean;
-  readonly setFailed: (failed: boolean) => void;
-} {
-  const [failedUnder, setFailedUnder] = useState<number | undefined>(undefined);
-  const setFailed = useCallback(
-    (failed: boolean): void => setFailedUnder(failed ? redemptions : undefined),
+function useListFailure(redemptions: number): ListFailure {
+  const [failure, setFailure] = useState<
+    { readonly under: number; readonly sessionWait: boolean } | undefined
+  >(undefined);
+  const settle = useCallback(
+    (error: unknown): void =>
+      setFailure(
+        error === undefined
+          ? undefined
+          : { under: redemptions, sessionWait: isBrowserSessionWait(error) },
+      ),
     [redemptions],
   );
-  return { current: failedUnder === redemptions, standing: failedUnder !== undefined, setFailed };
+  const sessionWait = failure?.sessionWait === true;
+  return {
+    current: failure?.under === redemptions && !sessionWait,
+    standing: failure !== undefined && !sessionWait,
+    sessionWait,
+    settle,
+  };
 }
 
 function useTaskSchedules(
@@ -264,7 +286,7 @@ function useTaskSchedules(
     setRevision((current) => current + 1);
   }, []);
   const redemptions = useCodingAppSessionRedemptions();
-  const { current, standing, setFailed: setListFailed } = useListFailure(redemptions);
+  const { current, standing, sessionWait, settle: settleList } = useListFailure(redemptions);
   const { followRun, runReads } = useFollowRun(onWakeMayHaveRun);
   const listed = useWakeFollow(followRun);
   const showSchedules = useCallback(
@@ -279,7 +301,7 @@ function useTaskSchedules(
     // A pairing opens the channel a held read could not use.
     `${String(runActive)}:${String(revision)}:${String(redemptions)}`,
     showSchedules,
-    setListFailed,
+    settleList,
     markSettled,
   );
   const rereadDue = useCallback((): void => {
@@ -294,6 +316,7 @@ function useTaskSchedules(
     loading: settledReads === 0,
     failed: standing || action.failed,
     listFailed: current,
+    sessionWait,
   };
 }
 
@@ -351,7 +374,7 @@ function useScheduleAction(
   runActive: boolean,
   { followRun, runReads }: RunFollow,
   reread: () => void,
-): Omit<ScheduleView, "schedules" | "loading" | "listFailed"> {
+): Omit<ScheduleView, "schedules" | "loading" | "listFailed" | "sessionWait"> {
   const [failedFor, setFailedFor] = useState<string | undefined>(undefined);
   // `reads` is the count of shown run reads when the change was held: a later one settles it.
   const [heldFor, setHeldFor] = useState<HeldChange | undefined>(undefined);
@@ -402,7 +425,7 @@ function useScheduleList(
   taskId: string | undefined,
   refresh: string,
   setSchedules: (schedules: readonly CodingWorkbenchSchedule[]) => void,
-  setFailed: (failed: boolean) => void,
+  settle: (error: unknown) => void,
   onSettled: () => void,
 ): void {
   useEffect(() => {
@@ -414,12 +437,12 @@ function useScheduleList(
     fetchCodingSchedules(taskId, abort.signal).then(
       (result) => {
         setSchedules(result.schedules);
-        setFailed(false);
+        settle(undefined);
         onSettled();
       },
       (error: unknown) => {
         if (abort.signal.aborted) return;
-        setFailed(true);
+        settle(error);
         reportScheduleFailure("list", error);
         onSettled();
       },
@@ -427,7 +450,7 @@ function useScheduleList(
     return (): void => {
       abort.abort();
     };
-  }, [taskId, refresh, setSchedules, setFailed, onSettled]);
+  }, [taskId, refresh, setSchedules, settle, onSettled]);
 }
 
 const NO_SCHEDULES: readonly CodingWorkbenchSchedule[] = [];

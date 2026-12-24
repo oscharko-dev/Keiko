@@ -111,8 +111,9 @@ export function savedChatModelChoice(deps: ChoiceDeps, correlationId: string): s
 
 /**
  * The saved choice for a passive listing: what this process last read or wrote, so that a polled
- * route adds no file read and no Activity Log line. It reads the file on the first call, and again
- * when nothing was restored and the configured chat models or their readiness changed since.
+ * route adds no file read and no Activity Log line. It reads the file on the first call, again
+ * when nothing was restored and the configured chat models or their readiness changed since, and
+ * while the last read could not tell what the file holds.
  */
 export function peekSavedChatModelChoice(
   deps: ChoiceDeps,
@@ -122,7 +123,11 @@ export function peekSavedChatModelChoice(
   if (path === undefined) return savedChatModelChoice(deps, correlationId);
   const known = savedChatChoices.get(path);
   if (known !== undefined) return known;
-  if (readAgainst.get(path) === chatModelsState(deps, configuredModelIds(deps, "chat")))
+  // A file another program held is read again at each listing: nothing else would end that state.
+  if (
+    !chatModelChoiceUnread(deps) &&
+    readAgainst.get(path) === chatModelsState(deps, configuredModelIds(deps, "chat"))
+  )
     return undefined;
   return savedChatModelChoice(deps, correlationId);
 }
