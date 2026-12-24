@@ -12,6 +12,7 @@ import {
   expectActivityLogProof,
   formatActivityLogProofLine,
 } from "../../../tests/support/activity-log-proof.js";
+import { checkProperty } from "../../../tests/support/property-testing.js";
 
 const CONFIG: ModelProviderConfig = {
   modelId: "gemma-4-31b-it",
@@ -67,7 +68,10 @@ interface Harness {
   readonly adapter: OpenAiAdapter;
 }
 
-function harness(respond: (body: Record<string, unknown>) => Response | Error): Harness {
+function harness(
+  respond: (body: Record<string, unknown>) => Response | Error,
+  compatibilityMemoScope?: object,
+): Harness {
   const bodies: Record<string, unknown>[] = [];
   const events: ModelGatewayLogEvent[] = [];
   const adapter = new OpenAiAdapter({
@@ -85,6 +89,7 @@ function harness(respond: (body: Record<string, unknown>) => Response | Error): 
       },
     },
     logContext: { correlationId: "run-reasoning-preference" },
+    ...(compatibilityMemoScope === undefined ? {} : { compatibilityMemoScope }),
   });
   return { bodies, events, adapter };
 }
@@ -422,5 +427,181 @@ describe("OpenAiAdapter reasoningPreference low", () => {
     await ask(h, PLAIN);
     await ask(h, { ...LOW, reasoningEffort: "medium" });
     expect(sentEfforts(h)).toEqual([undefined, "medium"]);
+  });
+
+  const outcomes = (h: Harness): unknown[] =>
+    h.events
+      .filter((event) => event.op === "chat.request.dispatch")
+      .map((event) => event.extra?.reasoningPreference);
+
+  const rejectsLow = (body: Record<string, unknown>): Response =>
+    body.reasoning_effort === "low"
+      ? rejection(
+          "Unsupported value: 'reasoning_effort' does not support 'low'",
+          "reasoning_effort",
+        )
+      : reasoned("tokens");
+
+  // A model that spends its whole output budget reasoning answers with no content, which fails
+  // normalization; the reasoning it showed is still the deployment's default (FU-1218-18.2).
+  function spentOnReasoning(streamed: boolean): Response {
+    const usage = {
+      completion_tokens: 40,
+      completion_tokens_details: { reasoning_tokens: 40 },
+    };
+    if (!streamed) {
+      return Response.json({
+        choices: [{ message: { role: "assistant", content: "" }, finish_reason: "length" }],
+        usage,
+      });
+    }
+    const frames = [
+      'data: {"choices":[{"index":0,"delta":{},"finish_reason":"length"}]}',
+      `data: ${JSON.stringify({ choices: [], usage })}`,
+      "data: [DONE]",
+      "",
+    ];
+    return new Response(frames.join("\n\n"), { headers: { "content-type": "text/event-stream" } });
+  }
+
+  async function drain(h: Harness, request: GatewayRequest = PLAIN): Promise<void> {
+    for await (const chunk of h.adapter.callStream(request, CONFIG)) void chunk;
+  }
+
+  it.each([
+    ["read whole", false, (h: Harness): Promise<unknown> => ask(h, PLAIN)],
+    ["streamed", true, (h: Harness): Promise<unknown> => drain(h)],
+    ["a whole body answering a stream", false, (h: Harness): Promise<unknown> => drain(h)],
+  ] as const)("learns from an empty answer that spent its budget, %s", async (_, streamed, run) => {
+    let first = true;
+    const h = harness(() => {
+      if (!first) return reasoned("none");
+      first = false;
+      return spentOnReasoning(streamed);
+    });
+    await expect(run(h)).rejects.toThrow();
+    await ask(h, LOW);
+    expect(h.bodies.at(-1)?.reasoning_effort).toBe("low");
+  });
+
+  it("learns from a whole body that answers a streamed request", async () => {
+    const h = harness(() => reasoned("text"));
+    await drain(h);
+    await ask(h, LOW);
+    expect(sentEfforts(h)).toEqual([undefined, "low"]);
+  });
+
+  it("lets the GPT-5.6 tool override win over low", async () => {
+    const h = harness(() => reasoned("tokens"));
+    const config = { ...CONFIG, modelId: "gpt-5.6" };
+    await h.adapter.call({ ...PLAIN, modelId: config.modelId }, config);
+    await h.adapter.call(
+      {
+        ...LOW,
+        modelId: config.modelId,
+        toolCatalog: gatewayCatalogAdvertisement(Date.now(), ["read_file"]),
+      },
+      config,
+    );
+    expect(sentEfforts(h)).toEqual([undefined, "none"]);
+    expect(outcomes(h)).toEqual([undefined, "overridden"]);
+  });
+
+  it("keeps what it learned inside its memo scope", async () => {
+    const seen = harness(() => reasoned("tokens"), {});
+    const other = harness(() => reasoned("tokens"), {});
+    await ask(seen, PLAIN);
+    await ask(other, LOW);
+    await ask(seen, LOW);
+    expect(sentEfforts(other)).toEqual([undefined]);
+    expect(sentEfforts(seen)).toEqual([undefined, "low"]);
+  });
+
+  it("forgets the longest-unused deployment once the memo is full", async () => {
+    const scope = {};
+    const h = harness(() => reasoned("tokens"), scope);
+    const askModel = (modelId: string, request: GatewayRequest): Promise<unknown> =>
+      h.adapter.call({ ...request, modelId }, { ...CONFIG, modelId });
+    // One more than the bound of 256, so only the first one is evicted.
+    for (let index = 0; index <= 256; index += 1) await askModel(`model-${String(index)}`, PLAIN);
+    await askModel("model-0", LOW);
+    await askModel("model-256", LOW);
+    expect(sentEfforts(h).slice(-2)).toEqual([undefined, "low"]);
+  });
+
+  it("observes reasoning after a streamed rejection and its retry", async () => {
+    const h = harness((body) => {
+      if (body.reasoning_effort === "none") {
+        return rejection("Unknown parameter", "reasoning_effort");
+      }
+      return body.stream === true ? streamedWithReasoningTokens() : reasoned("none");
+    });
+    await drain(h, REQUEST);
+    expect(sentEfforts(h)).toEqual(["none", undefined]);
+    await drain(h);
+    await ask(h, LOW);
+    expect(sentEfforts(h).slice(-2)).toEqual([undefined, "low"]);
+  });
+
+  it("leaves none available after the deployment rejected low", async () => {
+    const h = harness(rejectsLow);
+    await ask(h, PLAIN);
+    await ask(h, LOW);
+    await ask(h, REQUEST);
+    expect(sentEfforts(h)).toEqual([undefined, "low", undefined, "none"]);
+  });
+
+  it("still sends none to a deployment already seen reasoning", async () => {
+    const h = harness(() => reasoned("tokens"));
+    await ask(h, PLAIN);
+    await ask(h, REQUEST);
+    expect(sentEfforts(h)).toEqual([undefined, "none"]);
+  });
+
+  it("names on the dispatch line what became of the preference", async () => {
+    const h = harness(rejectsLow);
+    await ask(h, LOW);
+    await ask(h, LOW);
+    await ask(h, LOW);
+    await ask(h, { ...LOW, reasoningEffort: "medium" });
+    // held back, sent and rejected, retried without, then omitted from memory, then overridden.
+    expect(outcomes(h)).toEqual(["held-back", "sent", "omitted", "omitted", "overridden"]);
+  });
+
+  // Whatever order the calls come in: "low" goes out only to a deployment seen reasoning that has
+  // not rejected it, "none" until it rejected "none", and each value is rejected at most once.
+  it("keeps what it saw and what it omits consistent over any call order", async () => {
+    type Step = "plain" | "off" | "low";
+    await checkProperty<{ steps: readonly Step[]; rejects: readonly string[] }>({
+      name: "observed and omitted reasoning memo",
+      runs: 100,
+      generate: (random) => ({
+        steps: Array.from({ length: random.integer(1, 8) }, () =>
+          random.pick<Step>(["plain", "off", "low"]),
+        ),
+        rejects: ["none", "low"].filter(() => random.chance(0.4)),
+      }),
+      property: async ({ steps, rejects }) => {
+        resetChatCompatibilityMemoForTests();
+        const h = harness((body) =>
+          rejects.includes(String(body.reasoning_effort))
+            ? rejection("Unknown parameter", "reasoning_effort")
+            : reasoned("tokens"),
+        );
+        let seen = false;
+        const omitted = new Set<string>();
+        for (const step of steps) {
+          const wire = step === "off" ? "none" : step === "low" && seen ? "low" : undefined;
+          const sent = wire === undefined || omitted.has(wire) ? undefined : wire;
+          const rejected = sent !== undefined && rejects.includes(sent);
+          const before = h.bodies.length;
+          await ask(h, step === "plain" ? PLAIN : step === "off" ? REQUEST : LOW);
+          expect(sentEfforts(h).slice(before)).toEqual(rejected ? [sent, undefined] : [sent]);
+          if (rejected) omitted.add(sent);
+          // Only an answer to a request without a reasoning level shows the model's default.
+          if (sent === undefined || rejected) seen = true;
+        }
+      },
+    });
   });
 });

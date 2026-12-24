@@ -191,6 +191,16 @@ const CHAT_REQUEST_DISPATCH_OPERATION = defineActivityLogOperation({
     },
     // Sampling fields left out because the deployment refused them before; absent when none.
     omittedSamplingFieldCount: { type: "integer", dataClass: "count", required: false },
+    // What became of a preference the server only asked for (`reasoningPreference`): `sent`;
+    // `held-back` ("low" for a deployment not yet seen reasoning); `omitted` (the provider rejected
+    // the value); `overridden` (an explicit effort or the tool-calling rule decided). Absent when
+    // the request preferred nothing.
+    reasoningPreference: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: ["sent", "held-back", "omitted", "overridden"],
+    },
   },
   causal: "correlation",
   lifecycle: "start",
@@ -594,7 +604,10 @@ interface ChatDispatchFields {
   readonly reasoningEffort?: DispatchedReasoningEffort;
   // Sampling fields the caller asked for and the deployment had refused, so they were not sent.
   readonly omittedSamplingFieldCount?: number;
+  readonly reasoningPreference?: ReasoningPreferenceOutcome;
 }
+
+type ReasoningPreferenceOutcome = "sent" | "held-back" | "omitted" | "overridden";
 
 // `info`, not `debug`: a line that only appears once the operator has already reproduced the hang
 // under a raised threshold is not evidence of the hang.
@@ -656,6 +669,9 @@ function chatDispatchFields(
     ...(maxOutputTokens === undefined ? {} : { maxOutputTokens }),
     ...(reasoningEffort === undefined ? {} : { reasoningEffort }),
     ...omittedSamplingField(shape.omittedSampling),
+    ...(shape.reasoningPreference === undefined
+      ? {}
+      : { reasoningPreference: shape.reasoningPreference }),
   };
 }
 
@@ -1781,6 +1797,8 @@ interface WireRequest {
   readonly request: ProviderGatewayRequest;
   /** How many sampling fields were left out because the deployment refused them before. */
   readonly omittedSampling: number;
+  /** What became of the caller's reasoning preference, decided on the request as it came in. */
+  readonly reasoningPreference: ReasoningPreferenceOutcome | undefined;
 }
 
 interface LateSendShape {
@@ -1790,6 +1808,7 @@ interface LateSendShape {
   readonly stream: boolean;
   readonly includeUsage: boolean;
   readonly readBounds: ReturnType<typeof dispatchedReadBounds>;
+  readonly reasoningPreference: ReasoningPreferenceOutcome | undefined;
 }
 
 interface LateSend {
@@ -2224,8 +2243,10 @@ export class OpenAiAdapter implements ProviderAdapter {
         mapHttpError(response, config.modelId, secrets, errorPayload);
       }
       const payload = await this.readBody(response, config, secrets, dispatched.signal);
-      const answer = this.finishedResponse(payload, request, config, secrets, catalog, start);
+      // Before normalization: an answer that spent its budget reasoning is refused as empty, and
+      // still shows that the model reasons.
       this.noteReasoningOf(toolRequest, config, payload);
+      const answer = this.finishedResponse(payload, request, config, secrets, catalog, start);
       settleCallerAttempt(dispatched.reservation, answer.usage, true);
       return answer;
     } catch (error_) {
@@ -2404,6 +2425,12 @@ export class OpenAiAdapter implements ProviderAdapter {
     outcome: "completed" | "whole-body",
     payload: unknown,
   ): NormalizedResponse {
+    this.noteReasoning(
+      read.request,
+      read.config,
+      report.providerUsage?.reasoningTokens,
+      report.reasoningBytes,
+    );
     let answer: NormalizedResponse;
     try {
       answer = this.finishedResponse(
@@ -2420,12 +2447,6 @@ export class OpenAiAdapter implements ProviderAdapter {
       throw error;
     }
     this.logStreamRead(read, report, outcome);
-    this.noteReasoning(
-      read.request,
-      read.config,
-      report.providerUsage?.reasoningTokens,
-      report.reasoningBytes,
-    );
     return answer;
   }
 
@@ -2661,11 +2682,12 @@ export class OpenAiAdapter implements ProviderAdapter {
   private wireRequest(request: ProviderGatewayRequest, config: ModelProviderConfig): WireRequest {
     const url = chatCompletionsUrl(config);
     const current = this.withRememberedReasoningOmission(request, config, url);
+    const reasoningPreference = this.reasoningPreferenceOutcome(request, config, url);
     const endpoints = samplingOmittedEndpoints.get(this.deps.compatibilityMemoScope ?? config);
     const omitted = sentSamplingFields(current).filter(
       (field) => endpoints?.has(samplingMemoKey(url, config, current, field)) === true,
     );
-    if (omitted.length === 0) return { request: current, omittedSampling: 0 };
+    if (omitted.length === 0) return { request: current, omittedSampling: 0, reasoningPreference };
     return {
       request: {
         ...current,
@@ -2673,6 +2695,7 @@ export class OpenAiAdapter implements ProviderAdapter {
         ...(omitted.includes("top_p") ? { topP: undefined } : {}),
       },
       omittedSampling: omitted.length,
+      reasoningPreference,
     };
   }
 
@@ -2716,9 +2739,16 @@ export class OpenAiAdapter implements ProviderAdapter {
   ): Promise<DispatchedResponse> {
     const url = chatCompletionsUrl(config);
     const readBounds = dispatchedReadBounds(stream, bounds);
-    const { omittedSampling } = wire;
-    const shape = { omittedSampling, config, url, stream, includeUsage, readBounds };
-    const late = this.lateSend(wire.request, shape);
+    const { omittedSampling, reasoningPreference } = wire;
+    const late = this.lateSend(wire.request, {
+      omittedSampling,
+      config,
+      url,
+      stream,
+      includeUsage,
+      readBounds,
+      reasoningPreference,
+    });
     const deadline = requestDeadline(config.timeoutMs, readBounds, wire.request.cancellationSignal);
     try {
       const response = await gatewayFetch(url, {
@@ -3066,6 +3096,23 @@ export class OpenAiAdapter implements ProviderAdapter {
     );
   }
 
+  // What the dispatch line says about the request's reasoning preference.
+  private reasoningPreferenceOutcome(
+    request: ProviderGatewayRequest,
+    config: ModelProviderConfig,
+    url: string,
+  ): ReasoningPreferenceOutcome | undefined {
+    const preference = request.reasoningPreference;
+    if (preference === undefined) return undefined;
+    if (!sendsReasoningPreference(request, config)) return "overridden";
+    if (this.mayPreferReasoning(request, preference, config, url)) return "sent";
+    const scope = this.deps.compatibilityMemoScope ?? config;
+    const omitted =
+      reasoningDroppedRequests.has(request) ||
+      reasoningOmitted(scope, reasoningMemoKey(url, config.modelId, preference));
+    return omitted ? "omitted" : "held-back";
+  }
+
   // The preference this request puts on the wire, decided before the call.
   private sentReasoningPreference(
     request: ProviderGatewayRequest,
@@ -3099,7 +3146,7 @@ export class OpenAiAdapter implements ProviderAdapter {
     return this.mayPreferReasoning(request, preference, config, chatCompletionsUrl(config));
   }
 
-  // Notes a deployment that reasoned in a settled answer to a request that put no reasoning level on
+  // Notes a deployment that reasoned in a completed answer to a request that put no reasoning level on
   // the wire (#4844): only the model's own default counts, so an effort a caller chose (a Workbench
   // turn's "high" that switches a model's reasoning on) never makes "low" look like a reduction.
   private noteReasoning(
