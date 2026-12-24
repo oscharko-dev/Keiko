@@ -6505,7 +6505,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "gitChangeScope.connect.chatLabel": "Chat",
   "gitChangeScope.connect.chatPlaceholder": "Chat auswählen",
   "gitChangeScope.connect.modeLabel": "Vergleich",
-  "gitChangeScope.connect.modeComparison": "Exakter Vergleich Basis…Head",
+  "gitChangeScope.connect.modeComparison": "Exakter Vergleich von Basis und Head",
   "gitChangeScope.connect.modePullRequest": "Offener Pull Request für diesen Branch",
   "gitChangeScope.connect.baseLabel": "Basis-Branch",
   "gitChangeScope.connect.headLabel": "Head-Branch",

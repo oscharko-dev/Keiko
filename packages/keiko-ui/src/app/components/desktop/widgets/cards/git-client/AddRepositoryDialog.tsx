@@ -701,7 +701,14 @@ export function AddRepositoryDialog({
           {!addedNotice && (
             <>
               <fieldset
-                style={{ display: "flex", gap: "var(--space-3)", margin: 0, padding: 0, border: 0 }}
+                style={{
+                  display: "flex",
+                  flexWrap: "wrap",
+                  gap: "var(--space-3)",
+                  margin: 0,
+                  padding: 0,
+                  border: 0,
+                }}
                 aria-label={t("gitClientWindow.addRepository.mode")}
               >
                 <Button
@@ -784,7 +791,14 @@ export function AddRepositoryDialog({
                 </p>
               ) : null}
 
-              <div style={{ display: "flex", justifyContent: "flex-end", gap: "var(--space-4)" }}>
+              <div
+                style={{
+                  display: "flex",
+                  flexWrap: "wrap",
+                  justifyContent: "flex-end",
+                  gap: "var(--space-4)",
+                }}
+              >
                 <Button onClick={onClose}>{t("gitClientWindow.addRepository.cancel")}</Button>
                 <Button type="submit" variant="primary" disabled={submitDisabled}>
                   {submitButtonLabel(busy, mode, t)}

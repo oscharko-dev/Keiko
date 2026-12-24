@@ -107,6 +107,14 @@ describe("Git window toolbar (U-35, GEN-UI-LAYOUT-003)", () => {
     });
   });
 
+  it("lets the two comparison buttons wrap, label and row, instead of leaving the dialog", () => {
+    expect(declarations(".cmpModes")).toMatchObject({ "flex-wrap": "wrap" });
+    expect(declarations(".cmpModes button")).toMatchObject({
+      height: "auto",
+      "white-space": "normal",
+    });
+  });
+
   it("marks both branch controls with the accent icon", () => {
     expect(declarations(".cmpBranchTrigger svg")).toMatchObject({ color: "var(--text-accent)" });
     expect(declarations(".cmpBranchNew svg")).toMatchObject({ color: "var(--text-accent)" });

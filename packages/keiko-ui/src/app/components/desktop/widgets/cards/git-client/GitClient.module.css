@@ -901,10 +901,23 @@
 .cmpFlow > button {
   flex: 1 1 140px;
 }
+/* The connect dialog's two comparisons: side by side in its width, a row each in a narrow browser. */
+.cmpModes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.cmpModes > button {
+  flex: 1 1 240px;
+}
 /* A long label in a narrow column takes a second line instead of leaving its button. */
 .cmpComposer button,
 .cmpConnectActions button,
-.cmpBulk button {
+.cmpBulk button,
+.cmpModes button {
   height: auto;
   min-height: var(--control-height);
   padding-block: var(--space-2);
@@ -1005,7 +1018,7 @@
 .cmpConnectTitle {
   margin: var(--space-7) 0 0;
   color: var(--text-primary);
-  font-size: 19px;
+  font-size: var(--text-heading);
   font-weight: var(--weight-semibold);
 }
 .cmpConnectHint {

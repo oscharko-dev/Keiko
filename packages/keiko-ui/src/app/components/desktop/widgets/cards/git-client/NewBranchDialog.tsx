@@ -203,7 +203,14 @@ export function NewBranchDialog({
         {error !== null || (outcome !== null && outcome.status !== "succeeded") ? (
           <MutationOutcome outcome={outcome} error={error} testid="git-branch-outcome" />
         ) : null}
-        <div style={{ display: "flex", justifyContent: "flex-end", gap: "var(--space-3)" }}>
+        <div
+          style={{
+            display: "flex",
+            flexWrap: "wrap",
+            justifyContent: "flex-end",
+            gap: "var(--space-3)",
+          }}
+        >
           <Button onClick={onClose}>{t("common.cancel")}</Button>
           <Button type="submit" disabled={!canSubmit} variant="primary">
             {t("gitClientWindow.ui.createBranch")}
