@@ -8,10 +8,10 @@
 // https://models.dev/api.json (the v1 API) for the facts and, from each provider's v2 document, only
 // the peak-hour price factors that v1 leaves out. `--from-dir` reads `api.json` and
 // `v2-<provider>.json` from a folder instead. Every kept value is checked; malformed, truncated or
-// unreachable input fails before anything is written, including an unknown or empty price
-// condition, an unknown factor shape on a peak-hour multiplier, a context_over_200k price that
-// repeats no context tier, a model missing from its provider's v2 document and a target that is not
-// a snapshot.
+// unreachable input fails before anything is written, including an unknown, empty or unreadable
+// price condition, an unknown factor shape on a peak-hour multiplier, a context_over_200k price that
+// repeats no context tier and a model missing from its provider's v2 document; so does a target
+// that is not a snapshot.
 // The snapshot is canonical (sorted, fixed field order, formatted with the repository's Prettier)
 // and is left untouched when its data and its rendering did not change, so two runs on the same
 // input change nothing. `--allow-shrink` permits a provider to lose more than half of its models
@@ -97,7 +97,8 @@ const TIME_OF_DAY_KEYS = new Set(["utc_days", "utc_hours", "holiday"]);
 const CONDITION_COMBINATORS = new Set(["all", "any", "not"]);
 // The comparisons a condition value may make. Anything else, an empty value included, fails the
 // run: an unreadable condition could apply always.
-const CONDITION_OPERATORS = new Set(["equals", "in", "gt", "gte", "lt", "lte"]);
+// The models.dev v2 schema (CostConditionV2) also allows `min_items` with a whole count.
+const CONDITION_OPERATORS = new Set(["equals", "in", "gt", "gte", "lt", "lte", "min_items"]);
 // A factor object names the cost parts it scales (`{ text = 2, audio = 2 }`); inside `text`, only
 // the input and output sides are known. Any other key fails the run rather than be skipped.
 const FACTOR_KEYS = new Set(["text", "image", "audio", "video", "web_search"]);
@@ -356,6 +357,13 @@ function isScalar(value) {
   return ["string", "number", "boolean"].includes(typeof value);
 }
 
+function isValidOperand(operator, operand) {
+  if (operator === "in")
+    return Array.isArray(operand) && operand.length > 0 && operand.every(isScalar);
+  if (operator === "min_items") return Number.isInteger(operand) && operand >= 0;
+  return isScalar(operand);
+}
+
 function requireConditionValue(value, where) {
   const comparison = requireRecord(value, where);
   const operators = Object.keys(comparison);
@@ -363,12 +371,9 @@ function requireConditionValue(value, where) {
   for (const operator of operators) {
     if (!CONDITION_OPERATORS.has(operator))
       fail(`${where} uses the unknown operator ${quoted(operator)}`);
-    const operand = comparison[operator];
-    const valid =
-      operator === "in"
-        ? Array.isArray(operand) && operand.length > 0 && operand.every(isScalar)
-        : isScalar(operand);
-    if (!valid) fail(`${where}.${operator} is not a valid comparison value`);
+    if (!isValidOperand(operator, comparison[operator])) {
+      fail(`${where}.${operator} is not a valid comparison value`);
+    }
   }
 }
 
@@ -692,11 +697,26 @@ export function diffModels(before, after) {
   };
 }
 
+function removeAfterFailure(temporary, error, remove) {
+  try {
+    remove(temporary, { force: true });
+  } catch (cleanup) {
+    if (error instanceof Error && error.cause === undefined) {
+      error.cause = cleanup;
+      return error;
+    }
+    return new AggregateError([error, cleanup], "the write failed and its clean-up failed too");
+  }
+  return error;
+}
+
 /**
  * Writes through a fresh temporary file in the same folder, then renames it over the target. A file
- * already at the temporary path is never followed, overwritten or removed.
+ * already at the temporary path is never followed, overwritten or removed; when its own temporary
+ * file cannot be removed after a failure, the original error is kept and names the clean-up error.
+ * `suffix` and `remove` are injectable for tests.
  */
-export function writeAtomically(target, text, suffix = randomUUID) {
+export function writeAtomically(target, text, { suffix = randomUUID, remove = rmSync } = {}) {
   const temporary = `${target}.${suffix()}.tmp`;
   const descriptor = openSync(temporary, "wx");
   try {
@@ -707,12 +727,7 @@ export function writeAtomically(target, text, suffix = randomUUID) {
     }
     renameSync(temporary, target);
   } catch (error) {
-    try {
-      rmSync(temporary, { force: true });
-    } catch (cleanup) {
-      error.cause ??= cleanup;
-    }
-    throw error;
+    throw removeAfterFailure(temporary, error, remove);
   }
 }
 

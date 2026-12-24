@@ -469,10 +469,17 @@ describe("time-of-day price factors", () => {
       [{ utc_days: { in: [] } }, /in is not a valid comparison value/u],
       [{ utc_days: { in: [{ day: "mon" }] } }, /in is not a valid comparison value/u],
       [{ holiday: { equals: ["US"] } }, /equals is not a valid comparison value/u],
+      [{ input_images: { min_items: -1 } }, /min_items is not a valid comparison value/u],
+      [{ input_images: { min_items: 1.5 } }, /min_items is not a valid comparison value/u],
     ];
     for (const [when, reason] of cases) {
       expect(() => timeOfDayFactor([{ when, factor: 2 }], "t")).toThrow(reason);
     }
+  });
+
+  it("reads a min_items comparison the v2 schema allows", () => {
+    const when = { input_images: { min_items: 2 } };
+    expect(timeOfDayFactor([{ when, factor: 2 }], "t")).toBeUndefined();
   });
 
   it("fails on an unknown condition under not, and on nesting without end", () => {
@@ -750,7 +757,7 @@ describe("writeAtomically", () => {
     const planted = `${target}.fixed.tmp`;
     writeFileSync(target, "old");
     writeFileSync(planted, "planted");
-    expect(() => writeAtomically(target, "new", () => "fixed")).toThrow(/EEXIST/u);
+    expect(() => writeAtomically(target, "new", { suffix: () => "fixed" })).toThrow(/EEXIST/u);
     expect(readFileSync(planted, "utf8")).toBe("planted");
     expect(readFileSync(target, "utf8")).toBe("old");
   });
@@ -763,6 +770,24 @@ describe("writeAtomically", () => {
     expect(() => writeAtomically(target, Symbol("not text"))).toThrow(TypeError);
     expect(readFileSync(target, "utf8")).toBe("old");
     expect(readdirSync(folder)).toEqual(["snapshot.generated.ts"]);
+  });
+
+  it("keeps the original error and names a failed clean-up as its cause", () => {
+    const folder = temporaryFolder();
+    const target = join(folder, "snapshot.generated.ts");
+    writeFileSync(target, "old");
+    const cleanupError = new Error("clean-up refused");
+    const remove = () => {
+      throw cleanupError;
+    };
+    try {
+      writeAtomically(target, Symbol("not text"), { suffix: () => "fixed", remove });
+      expect.unreachable("the write must fail");
+    } catch (error) {
+      expect(error).toBeInstanceOf(TypeError);
+      expect(error.cause).toBe(cleanupError);
+    }
+    expect(readFileSync(target, "utf8")).toBe("old");
   });
 
   it("leaves the target intact and no temporary file when the rename fails", () => {
