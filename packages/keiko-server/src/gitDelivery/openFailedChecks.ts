@@ -19,6 +19,8 @@ import type { VerifiedCommitFacts } from "./verifiedCommitTypes.js";
 
 /** What a caller knows about the check of one report beyond the report itself. */
 export interface VerificationCheckScope {
+  /** The package folder the check ran in, as `VerificationCheckRecord.packageDir` names it. */
+  readonly packageDir?: string | undefined;
   /** Which check a result of this report is; absent, its kind names it. */
   readonly targetOf?: ((kind: VerificationKind) => string) | undefined;
   /** The run's code-edit revision when the check started. */

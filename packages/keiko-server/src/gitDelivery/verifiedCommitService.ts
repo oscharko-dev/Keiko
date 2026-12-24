@@ -918,7 +918,7 @@ class VerifiedCommitController implements VerifiedCommitService {
     const red = this.openFailures.recordRed(report, scope, state, arrivedAtMs);
     // The check list keeps every red result of the run, and the green ones of a live run.
     if (this.options.context()?.runId === state.runId && (red || this.context() !== undefined))
-      this.recordCheck(state.runId, report, stagedTreeDigest);
+      this.recordCheck(state.runId, report, stagedTreeDigest, scope.packageDir);
     return red;
   }
 
@@ -1093,10 +1093,15 @@ class VerifiedCommitController implements VerifiedCommitService {
     return this.checks?.runId === runId ? this.checks.history : EMPTY_VERIFICATION_CHECK_HISTORY;
   }
 
-  private recordCheck(runId: string, report: VerificationReport, stagedTreeDigest?: string): void {
+  private recordCheck(
+    runId: string,
+    report: VerificationReport,
+    stagedTreeDigest?: string,
+    packageDir?: string,
+  ): void {
     const history = appendVerificationCheck(
       this.historyOf(runId),
-      verificationCheckRecord(report, stagedTreeDigest),
+      verificationCheckRecord(report, stagedTreeDigest, packageDir),
     );
     this.checks = { runId, history };
   }

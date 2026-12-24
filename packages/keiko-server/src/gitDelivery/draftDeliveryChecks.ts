@@ -314,8 +314,22 @@ const INTRO =
   "Keiko ran these checks through its verification tool in the task workspace. The results come " +
   "from its verification evidence, not from model output; commands run by other means are not " +
   "listed.";
-const TABLE_HEAD =
-  "| Check | Result | Exit code | Duration | Ran on |\n| --- | --- | --- | --- | --- |";
+const TABLE_COLUMNS = ["Check", "Result", "Exit code", "Duration", "Ran on"];
+
+// The package column appears only when some check is known to have run in one.
+function tableHead(packages: boolean): string {
+  const columns = packages ? withPackage(TABLE_COLUMNS, "Package") : TABLE_COLUMNS;
+  return `${tableRow(columns)}\n${tableRow(columns.map(() => "---"))}`;
+}
+
+function withPackage(cells: readonly string[], name: string): readonly string[] {
+  return [...cells.slice(0, 1), name, ...cells.slice(1)];
+}
+
+function packageName(packageDir: string | undefined): string {
+  if (packageDir === undefined) return "not named";
+  return packageDir === "." ? "project root" : `\`${packageDir}\``;
+}
 const UNAVAILABLE =
   "Keiko could not read its verification evidence for this commit, so no checks are listed here.";
 const NO_STEPS = "Keiko recorded no verification step for this commit.";
@@ -354,13 +368,19 @@ function tableRow(cells: readonly string[]): string {
   return `| ${cells.join(" | ")} |`;
 }
 
-function recordRows(record: VerificationCheckRecord, committedTreeDigest: string): string[] {
+function recordRows(
+  record: VerificationCheckRecord,
+  committedTreeDigest: string,
+  packages: boolean,
+): string[] {
+  const row = (cells: readonly string[]): string =>
+    tableRow(packages ? withPackage(cells, packageName(record.packageDir)) : cells);
   const where = ranOn(record, committedTreeDigest);
   const install = record.install;
   const rows: string[] =
     install !== undefined && INSTALL_ROW_STATES.has(install.state)
       ? [
-          tableRow([
+          row([
             "dependency install",
             installResult(install),
             formatExitCode(install.exitCode),
@@ -371,7 +391,7 @@ function recordRows(record: VerificationCheckRecord, committedTreeDigest: string
       : [];
   for (const step of record.steps)
     rows.push(
-      tableRow([
+      row([
         KIND_LABEL[step.kind],
         STATUS_LABEL[step.status],
         formatExitCode(step.exitCode),
@@ -440,10 +460,12 @@ export function renderDraftDeliveryChecks(
 ): RenderedDraftDeliveryChecks {
   if (checks.status === "unavailable")
     return { markdown: `${HEADING}\n\n${UNAVAILABLE}`, rowCount: 0 };
+  const packages = checks.history.records.some(({ packageDir }) => packageDir !== undefined);
   const rows = checks.history.records.flatMap((record) =>
-    recordRows(record, checks.committedTreeDigest),
+    recordRows(record, checks.committedTreeDigest, packages),
   );
-  const table = rows.length === 0 ? NO_STEPS : `${TABLE_HEAD}\n${rows.join("\n")}\n\n${LEGEND}`;
+  const table =
+    rows.length === 0 ? NO_STEPS : `${tableHead(packages)}\n${rows.join("\n")}\n\n${LEGEND}`;
   return {
     markdown: `${HEADING}\n\n${INTRO}\n\n${table}${omittedLine(checks.history.omitted)}\n\n${evidenceLine(checks)}`,
     rowCount: rows.length,

@@ -1937,7 +1937,7 @@ async function runVerificationCall(
   const editRevision = input.verificationRevision?.();
   const executed = input.verificationAdmitted?.();
   const target = run.checkTargets.governed(request);
-  const scope = governedCheckScope(target, editRevision);
+  const scope = governedCheckScope(target, editRevision, request.packageDir);
   let attempt = await runVerificationAttempt(input, request, kind, guard, signal, bound, scope);
   if (attempt.outcome === "threw" && attempt.error instanceof WorkspaceTrustRequiredError) {
     if (await settleWorkspaceScriptTrust(input, signal, enteredAtMs, attempt.error.trustScope)) {
@@ -3386,11 +3386,13 @@ function recordSharedVerificationTarget(
 function governedCheckScope(
   target: string,
   editRevision: number | undefined,
+  packageDir: string | undefined,
 ): VerificationCheckScope & { readonly arrivedAtMs: () => number } {
   let landedAtMs: number | undefined;
   return {
     targetOf: (): string => target,
     editRevision,
+    packageDir: packageDir ?? ".",
     arrivedAtMs: (): number => (landedAtMs ??= checkOrderNowMs()),
   };
 }
