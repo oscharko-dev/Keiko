@@ -41,6 +41,8 @@ export {
   containsCredentialShape,
   createAuditRedactor,
   deepRedactStrings,
+  distinctiveSecrets,
+  type DeepRedactOptions,
   isCredentialKeyName,
   objectContainsCredentialKey,
   REDACTION_PLACEHOLDER,

@@ -64,7 +64,9 @@ export function redactedDiffViewBody(
       },
     },
   );
-  const redacted = deepRedactStrings({ ...body, diff }, redactString) as GitRepositoryDiffResponse;
+  const redacted = deepRedactStrings({ ...body, diff }, redactString, {
+    keepFixedValues: true,
+  }) as GitRepositoryDiffResponse;
   if (body.truncated || credentialFloorFileCount > 0) {
     log.sink.write(
       activityLogEvent(

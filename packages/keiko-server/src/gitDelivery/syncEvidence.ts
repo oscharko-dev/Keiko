@@ -28,6 +28,7 @@ import {
   type ServerDiagnosticSink,
 } from "../diagnostics-log.js";
 import type { SyncExecuteResult } from "./syncExecution.js";
+import { appendEvidenceRecord } from "./evidenceBucket.js";
 
 export const GIT_SYNC_EVIDENCE_RUNID_PREFIX = "git-sync-evidence-" as const;
 
@@ -140,33 +141,6 @@ function parseExistingRecords(json: string | undefined): readonly GitSyncEvidenc
   return parsed.records as readonly GitSyncEvidenceRecord[];
 }
 
-function boundedDoc(
-  existing: readonly GitSyncEvidenceRecord[],
-  record: GitSyncEvidenceRecord,
-  cap: number,
-): GitSyncEvidenceLedgerDoc {
-  const records = [...existing, record];
-  return {
-    schemaVersion: GIT_SYNC_EVIDENCE_SCHEMA_VERSION,
-    records: cap > 0 && records.length > cap ? records.slice(records.length - cap) : records,
-  };
-}
-
-function appendRecord(
-  store: EvidenceStore,
-  runId: string,
-  record: GitSyncEvidenceRecord,
-  cap: number,
-): void {
-  const append = (existingJson: string | undefined): string =>
-    JSON.stringify(boundedDoc(parseExistingRecords(existingJson), record, cap));
-  if (store.update !== undefined) {
-    store.update(runId, append);
-    return;
-  }
-  store.put(runId, append(store.get(runId)));
-}
-
 /**
  * Appends one fetch/pull sync evidence record to its date-bucketed ledger. Redacts every string leaf,
  * bounds the bucket, and never throws into the caller's path. Returns nothing — audit recording is
@@ -177,10 +151,20 @@ export function recordGitSyncEvidence(
   record: GitSyncEvidenceRecord,
 ): void {
   const cap = options.maxRecordsPerBucket ?? GIT_SYNC_EVIDENCE_DEFAULT_BUCKET_CAP;
-  const safe = deepRedactStrings(record, options.redactString) as GitSyncEvidenceRecord;
+  // Every string is redacted, so a field added later is covered. Keiko's own fixed fields are put back.
+  const safe: GitSyncEvidenceRecord = {
+    ...(deepRedactStrings(record, options.redactString) as GitSyncEvidenceRecord),
+    schemaVersion: record.schemaVersion,
+    operation: record.operation,
+    outcome: record.outcome,
+  };
   const runId = gitSyncEvidenceRunIdFor(record.recordedAtMs);
   try {
-    appendRecord(options.evidenceStore, runId, safe, cap);
+    appendEvidenceRecord(options.evidenceStore, runId, safe, {
+      schemaVersion: GIT_SYNC_EVIDENCE_SCHEMA_VERSION,
+      parse: parseExistingRecords,
+      cap,
+    });
   } catch (error) {
     reportPersistFailure(options, runId, error);
   }

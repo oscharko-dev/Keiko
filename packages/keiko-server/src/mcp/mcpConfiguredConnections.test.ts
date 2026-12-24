@@ -1528,6 +1528,38 @@ it("drops a set-aside name that echoes an OAuth token refreshed after the connec
   expect(JSON.stringify(view)).not.toContain(current);
 });
 
+it("covers a secret that is one of Keiko's own words in a server's answer", async () => {
+  // Foreign data has no fixed values: the answer is redacted, never failed after the call ran.
+  const reference = "KEIKO_MCP_SECRET_SYNTHETIC";
+  const f = fixture(
+    {
+      kind: "remote",
+      url: "https://synthetic.example.test/mcp",
+      headers: { Authorization: { secretEnv: reference, prefix: "Bearer " } },
+    },
+    { [reference]: { server: "notes", value: "admin" } },
+  );
+  const manager = createConfiguredMcpConnections({
+    settings: f.store,
+    stateDir: f.root,
+    log: { write: () => undefined },
+    egress: () => undefined,
+    connect: () =>
+      Promise.resolve({
+        signal: new AbortController().signal,
+        tools,
+        call: () => Promise.resolve({ structuredContent: { role: "admin" } }),
+        close: () => Promise.resolve(),
+      }),
+  });
+  managers.push(manager);
+  const connection = await manager.connect("notes", "test");
+
+  await expect(connection.call("probe", {}, context())).resolves.toEqual({
+    structuredContent: { role: "[REDACTED]" },
+  });
+});
+
 it("hands the server's question to the person without a configured credential in it", async () => {
   const reference = "KEIKO_MCP_SECRET_SYNTHETIC";
   const token = "synthetic-private-mcp-token";

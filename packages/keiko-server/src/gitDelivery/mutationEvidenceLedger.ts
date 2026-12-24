@@ -32,6 +32,7 @@ import {
   serverDiagnosticFromError,
   type ServerDiagnosticSink,
 } from "../diagnostics-log.js";
+import { appendEvidenceRecord } from "./evidenceBucket.js";
 
 export const GIT_DELIVERY_EVIDENCE_RUNID_PREFIX = "git-delivery-evidence-" as const;
 
@@ -134,33 +135,6 @@ function parseExistingRecords(json: string | undefined): readonly GitDeliveryEvi
   return parsed.records;
 }
 
-function boundedDoc(
-  existing: readonly GitDeliveryEvidenceRecord[],
-  record: GitDeliveryEvidenceRecord,
-  cap: number,
-): GitDeliveryEvidenceLedgerDoc {
-  const records = [...existing, record];
-  return {
-    schemaVersion: GIT_DELIVERY_EVIDENCE_SCHEMA_VERSION,
-    records: cap > 0 && records.length > cap ? records.slice(records.length - cap) : records,
-  };
-}
-
-function appendRecord(
-  store: EvidenceStore,
-  runId: string,
-  record: GitDeliveryEvidenceRecord,
-  cap: number,
-): void {
-  const append = (existingJson: string | undefined): string =>
-    JSON.stringify(boundedDoc(parseExistingRecords(existingJson), record, cap));
-  if (store.update !== undefined) {
-    store.update(runId, append);
-    return;
-  }
-  store.put(runId, append(store.get(runId)));
-}
-
 /**
  * Appends one governed Git mutation evidence record to its date-bucketed ledger. Redacts every string
  * leaf, bounds the bucket, and never throws into the caller's path. Returns nothing — audit recording
@@ -171,10 +145,16 @@ export function recordGitDeliveryMutationEvidence(
   record: GitDeliveryEvidenceRecord,
 ): void {
   const cap = options.maxRecordsPerBucket ?? GIT_DELIVERY_EVIDENCE_DEFAULT_BUCKET_CAP;
-  const safe = deepRedactStrings(record, options.redactString) as GitDeliveryEvidenceRecord;
+  const safe = deepRedactStrings(record, options.redactString, {
+    keepFixedValues: true,
+  }) as GitDeliveryEvidenceRecord;
   const runId = gitDeliveryEvidenceRunIdFor(record.recordedAtMs);
   try {
-    appendRecord(options.evidenceStore, runId, safe, cap);
+    appendEvidenceRecord(options.evidenceStore, runId, safe, {
+      schemaVersion: GIT_DELIVERY_EVIDENCE_SCHEMA_VERSION,
+      parse: parseExistingRecords,
+      cap,
+    });
   } catch (error) {
     reportPersistFailure(options, evidenceCorrelationId(record), error);
   }
