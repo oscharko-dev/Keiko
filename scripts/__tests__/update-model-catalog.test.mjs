@@ -442,10 +442,16 @@ describe("time-of-day price factors", () => {
   });
 
   it("fails on a multiplier without any condition, and on an object factor side", () => {
-    for (const when of [{}, { all: [] }, { any: [{}, { service_tier: { equals: "flex" } }] }]) {
-      expect(() => timeOfDayFactor([{ when, factor: 2 }], "t")).toThrow(
-        /names no price condition|lists no condition/u,
-      );
+    const cases = [
+      [{}, /t\[0\]\.when names no price condition/u],
+      [{ all: [] }, /t\[0\]\.when\.all lists no condition/u],
+      [
+        { any: [{}, { service_tier: { equals: "flex" } }] },
+        /t\[0\]\.when\.any\[0\] names no price condition/u,
+      ],
+    ];
+    for (const [when, reason] of cases) {
+      expect(() => timeOfDayFactor([{ when, factor: 2 }], "t")).toThrow(reason);
     }
     expect(() =>
       timeOfDayFactor(
@@ -453,6 +459,20 @@ describe("time-of-day price factors", () => {
         "t",
       ),
     ).toThrow(/unsupported factor side shape/u);
+  });
+
+  it("fails on a condition value it cannot read, so nothing unreadable can apply always", () => {
+    const cases = [
+      [{ service_tier: {} }, /compares nothing/u],
+      [{ utc_hours: {} }, /compares nothing/u],
+      [{ region: { like: "us*" } }, /unknown operator "like"/u],
+      [{ utc_days: { in: [] } }, /in is not a valid comparison value/u],
+      [{ utc_days: { in: [{ day: "mon" }] } }, /in is not a valid comparison value/u],
+      [{ holiday: { equals: ["US"] } }, /equals is not a valid comparison value/u],
+    ];
+    for (const [when, reason] of cases) {
+      expect(() => timeOfDayFactor([{ when, factor: 2 }], "t")).toThrow(reason);
+    }
   });
 
   it("fails on an unknown condition under not, and on nesting without end", () => {
@@ -599,6 +619,25 @@ describe("main", () => {
     expect(readFileSync(out, "utf8")).toBe(rendered);
   });
 
+  it("rewrites a snapshot whose recorded source address was edited by hand", async () => {
+    const out = join(temporaryFolder(), "snapshot.generated.ts");
+    const args = [
+      "--from-dir",
+      writeSources(fixture()),
+      "--source-date",
+      SOURCE_DATE,
+      "--out",
+      out,
+    ];
+    await run(args);
+    const rendered = readFileSync(out, "utf8");
+    writeFileSync(out, rendered.replace("{provider}.json", "{provider}.jsonc"));
+    expect(readFileSync(out, "utf8")).not.toBe(rendered);
+    const again = await run(args);
+    expect(again.lines.at(-1)).toMatch(/PASS — wrote snapshot/u);
+    expect(readFileSync(out, "utf8")).toBe(rendered);
+  });
+
   it("refuses a target that is not a model catalogue snapshot", async () => {
     const out = join(temporaryFolder(), "other.mjs");
     writeFileSync(out, "export const something = 1;\n");
@@ -716,6 +755,7 @@ describe("writeAtomically", () => {
     expect(readFileSync(target, "utf8")).toBe("old");
   });
 
+  // Node rejects the Symbol after the exclusive open, so this proves the catch path's clean-up.
   it("removes its own temporary file when writing it fails", () => {
     const folder = temporaryFolder();
     const target = join(folder, "snapshot.generated.ts");

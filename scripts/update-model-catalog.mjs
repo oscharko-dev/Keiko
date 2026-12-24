@@ -7,10 +7,11 @@
 // A maintainer runs it; the product never does and never reaches models.dev. It reads
 // https://models.dev/api.json (the v1 API) for the facts and, from each provider's v2 document, only
 // the peak-hour price factors that v1 leaves out. `--from-dir` reads `api.json` and
-// `v2-<provider>.json` from a folder instead. Every kept value is checked; malformed or truncated
-// input, an unknown price condition, an empty condition, an unknown factor shape on a peak-hour
-// multiplier or a context_over_200k price that repeats no context tier fails before anything is
-// written.
+// `v2-<provider>.json` from a folder instead. Every kept value is checked; malformed, truncated or
+// unreachable input fails before anything is written, including an unknown or empty price
+// condition, an unknown factor shape on a peak-hour multiplier, a context_over_200k price that
+// repeats no context tier, a model missing from its provider's v2 document and a target that is not
+// a snapshot.
 // The snapshot is canonical (sorted, fixed field order, formatted with the repository's Prettier)
 // and is left untouched when its data and its rendering did not change, so two runs on the same
 // input change nothing. `--allow-shrink` permits a provider to lose more than half of its models
@@ -94,6 +95,9 @@ const KNOWN_CONDITION_KEYS = new Set([
 ]);
 const TIME_OF_DAY_KEYS = new Set(["utc_days", "utc_hours", "holiday"]);
 const CONDITION_COMBINATORS = new Set(["all", "any", "not"]);
+// The comparisons a condition value may make. Anything else, an empty value included, fails the
+// run: an unreadable condition could apply always.
+const CONDITION_OPERATORS = new Set(["equals", "in", "gt", "gte", "lt", "lte"]);
 // A factor object names the cost parts it scales (`{ text = 2, audio = 2 }`); inside `text`, only
 // the input and output sides are known. Any other key fails the run rather than be skipped.
 const FACTOR_KEYS = new Set(["text", "image", "audio", "video", "web_search"]);
@@ -348,6 +352,26 @@ function pricingField(value, timeOfDayFactor, where) {
   return withoutUndefined({ ...tokenPrices(cost, where), contextTiers: tiers, timeOfDayFactor });
 }
 
+function isScalar(value) {
+  return ["string", "number", "boolean"].includes(typeof value);
+}
+
+function requireConditionValue(value, where) {
+  const comparison = requireRecord(value, where);
+  const operators = Object.keys(comparison);
+  if (operators.length === 0) fail(`${where} compares nothing`);
+  for (const operator of operators) {
+    if (!CONDITION_OPERATORS.has(operator))
+      fail(`${where} uses the unknown operator ${quoted(operator)}`);
+    const operand = comparison[operator];
+    const valid =
+      operator === "in"
+        ? Array.isArray(operand) && operand.length > 0 && operand.every(isScalar)
+        : isScalar(operand);
+    if (!valid) fail(`${where}.${operator} is not a valid comparison value`);
+  }
+}
+
 function collectCombinator(key, condition, where, keys, depth) {
   const parts = key === "not" ? [condition] : requireArray(condition, `${where}.${key}`);
   if (parts.length === 0) fail(`${where}.${key} lists no condition`);
@@ -366,7 +390,7 @@ function collectConditionKeys(value, where, keys, depth = 0) {
     if (CONDITION_COMBINATORS.has(key)) {
       collectCombinator(key, condition, where, keys, depth);
     } else if (KNOWN_CONDITION_KEYS.has(key)) {
-      requireRecord(condition, `${where}.${key}`);
+      requireConditionValue(condition, `${where}.${key}`);
       keys.add(key);
     } else {
       fail(`${where} names the unknown price condition ${quoted(key)}`);
@@ -683,14 +707,19 @@ export function writeAtomically(target, text, suffix = randomUUID) {
     }
     renameSync(temporary, target);
   } catch (error) {
-    rmSync(temporary, { force: true });
+    try {
+      rmSync(temporary, { force: true });
+    } catch (cleanup) {
+      error.cause ??= cleanup;
+    }
     throw error;
   }
 }
 
-// Current when the file's own models match its recorded digest and the new data, and the file is
-// exactly what this script renders for it, so a hand edit or a change to the rendering still gets
-// rewritten. A run on another day over the same data keeps the recorded source date and digests.
+// Current when the file's own models match its recorded digest and the new data, its source URLs and
+// counts match, and the file is exactly what this script renders for it, so a hand edit to the
+// models, URLs or counts or a change to the rendering still gets rewritten. The recorded source date
+// and source digests are kept on purpose: a run on another day over the same data changes nothing.
 async function isCurrent(current, next) {
   if (current?.provenance.snapshotSha256 !== next.provenance.snapshotSha256) return false;
   if (sha256(JSON.stringify(current.models)) !== current.provenance.snapshotSha256) return false;
