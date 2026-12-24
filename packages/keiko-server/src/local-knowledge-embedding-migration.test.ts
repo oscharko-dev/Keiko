@@ -60,6 +60,7 @@ import {
   handleGetEmbeddingMigration,
   handleStartEmbeddingMigration,
 } from "./local-knowledge-embedding-migration.js";
+import { analyzeLogText } from "@oscharko-dev/keiko-activity-log/reader";
 import {
   activeCentralEmbeddingModel,
   capsuleLogDigest,
@@ -818,6 +819,17 @@ describe("central embedding-model migration routes (#4821)", () => {
       ),
     ).toMatchObject({ movedPodCount: 1, leftPodCount: 1 });
     expect(lineFor(sink, "embedding-migration.cut-over").correlationId).toBe("corr-migration");
+    // #4887: `keiko support analyze` rebuilds the whole change as one timeline of the start request.
+    const persisted = sink.events.map((event) => formatActivityLogProofLine(event)).join("\n");
+    const timeline = analyzeLogText(persisted).timelines.find(
+      (entry) => entry.correlationId === "corr-migration",
+    );
+    const migration = timeline?.lines.map((line) => line.op) ?? [];
+    expect(migration.filter((op) => op?.startsWith("embedding-migration."))).toEqual([
+      "embedding-migration.started",
+      "embedding-migration.pod-settled",
+      "embedding-migration.cut-over",
+    ]);
   });
 
   it("offers and runs the re-index of a pod left behind after the change completed", async () => {
