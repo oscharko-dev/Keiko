@@ -1,0 +1,121 @@
+From 9f289556de5d69a8592118cfbc21bdc0d6565aaf Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 24 Dec 2026 08:41:31 +0000
+Subject: [PATCH 1/2] fix: name reranker importers with forward slashes in the
+ M2 closeout check
+
+On Windows the source scan returned backslash paths, so the facade, the only
+importer of the rerank transport, did not match its expected path.
+
+Co-Authored-By: Claude Sonnet 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_016P2M3iXQC7yx4d6GyCuQxL
+---
+ scripts/__tests__/knowledge-m2-closeout.test.mjs | 11 +++++++++++
+ scripts/lib/knowledge-m2-closeout.mjs            |  3 ++-
+ 2 files changed, 13 insertions(+), 1 deletion(-)
+
+diff --git a/scripts/__tests__/knowledge-m2-closeout.test.mjs b/scripts/__tests__/knowledge-m2-closeout.test.mjs
+index 33d922079f..068a9339fe 100644
+--- a/scripts/__tests__/knowledge-m2-closeout.test.mjs
++++ b/scripts/__tests__/knowledge-m2-closeout.test.mjs
+@@ -292,6 +292,17 @@ describe("Knowledge M2 closeout proof evaluators", () => {
+     );
+   });
+ 
++  it("names importers with forward slashes when the scan ran on Windows", () => {
++    const scanned = rerankerImportProofFromEntries([
++      {
++        path: FACADE.replaceAll("/", "\\"),
++        source: 'import { requestLiteLLMRerank } from "@oscharko-dev/keiko-model-gateway";',
++      },
++    ]);
++    expect(scanned.importers).toEqual([FACADE]);
++    expect(evaluateFacadeProof({ ...facadeInput(), ...scanned }).ok).toBe(true);
++  });
++
+   it("counts only real transport importers, never a prose mention", () => {
+     const entries = [
+       {
+diff --git a/scripts/lib/knowledge-m2-closeout.mjs b/scripts/lib/knowledge-m2-closeout.mjs
+index 6e130d5b68..f256a68e8f 100644
+--- a/scripts/lib/knowledge-m2-closeout.mjs
++++ b/scripts/lib/knowledge-m2-closeout.mjs
+@@ -1022,7 +1022,8 @@ export function rerankerImportProofFromEntries(entries) {
+     /import\s*\{[^}]*\brequestLiteLLMRerank\b[^}]*\}\s*from\s*["']@oscharko-dev\/keiko-model-gateway["']/su;
+   const importers = entries
+     .filter((entry) => transportImport.test(entry.source))
+-    .map((entry) => entry.path)
++    // The scan yields "\\" on Windows; the facade path and the evidence hash use "/".
++    .map((entry) => entry.path.replaceAll("\\", "/"))
+     .sort();
+   return { importers };
+ }
+-- 
+2.43.0
+
+
+From a409c4df6f3cb245c5fb35fce22b4fd565d8ca5c Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 24 Dec 2026 08:47:55 +0000
+Subject: [PATCH 2/2] fix: let the Windows native quality check run outside
+ GitHub Actions
+
+The gate built its scratch paths from RUNNER_TEMP, which only a GitHub runner
+sets, so it stopped on a developer machine before compiling anything. It now
+falls back to the system temporary directory.
+
+Co-Authored-By: Claude Sonnet 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_016P2M3iXQC7yx4d6GyCuQxL
+---
+ .../__tests__/check-windows-native-quality.test.mjs    |  6 ++++++
+ scripts/native-quality/windows-native-quality.ps1      | 10 ++++++++--
+ 2 files changed, 14 insertions(+), 2 deletions(-)
+
+diff --git a/scripts/__tests__/check-windows-native-quality.test.mjs b/scripts/__tests__/check-windows-native-quality.test.mjs
+index 06de918640..a953a4e8b3 100644
+--- a/scripts/__tests__/check-windows-native-quality.test.mjs
++++ b/scripts/__tests__/check-windows-native-quality.test.mjs
+@@ -80,6 +80,12 @@ it("runs both shipped helper analyses through the pinned Windows compiler", () =
+   expect(gate).not.toContain("& cl.exe");
+ });
+ 
++it("uses the system temporary directory when no GitHub runner provides one", () => {
++  const gate = readFileSync(GATE, "utf8");
++  expect(gate).toContain("[System.IO.Path]::GetTempPath()");
++  expect(gate).not.toMatch(/Join-Path \$env:RUNNER_TEMP/u);
++});
++
+ describe("Windows native quality launcher", () => {
+   afterEach(() => {
+     vi.resetAllMocks();
+diff --git a/scripts/native-quality/windows-native-quality.ps1 b/scripts/native-quality/windows-native-quality.ps1
+index 47257c6f4a..b1364614b7 100644
+--- a/scripts/native-quality/windows-native-quality.ps1
++++ b/scripts/native-quality/windows-native-quality.ps1
+@@ -121,7 +121,13 @@ $root = Split-Path -Parent $scriptsRoot
+ if (-not [System.IO.Path]::IsPathFullyQualified($CompilerPath)) {
+   throw "Windows native quality analysis requires an absolute MSVC compiler path"
+ }
+-$scratch = Join-Path $env:RUNNER_TEMP ("keiko-native-quality-" + [Guid]::NewGuid().ToString("N"))
++# Only a GitHub runner sets RUNNER_TEMP; a developer machine has the system directory.
++$temporaryRoot = if ([string]::IsNullOrWhiteSpace($env:RUNNER_TEMP)) {
++  [System.IO.Path]::GetTempPath()
++} else {
++  $env:RUNNER_TEMP
++}
++$scratch = Join-Path $temporaryRoot ("keiko-native-quality-" + [Guid]::NewGuid().ToString("N"))
+ New-Item -ItemType Directory -Path $scratch | Out-Null
+ 
+ try {
+@@ -521,7 +527,7 @@ static const size_t KEIKO_RUNTIME_ATTESTATION_LENGTH = 20u;
+ 
+   $standardTokenSource = Join-Path $root `
+     "scripts/windows-portable-authenticode-standard-token-loader.test.cs"
+-  $standardTokenHelper = Join-Path $env:RUNNER_TEMP `
++  $standardTokenHelper = Join-Path $temporaryRoot `
+     "windows-portable-authenticode-standard-token-loader.exe"
+   $standardTokenReferences = @(
+     "mscorlib.dll", "System.dll", "System.Core.dll", "System.Security.dll" |
+-- 
+2.43.0
+

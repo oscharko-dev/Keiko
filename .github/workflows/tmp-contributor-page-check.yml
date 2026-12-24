@@ -32,6 +32,7 @@ jobs:
           Assert-DisposableWindowsRunner
           New-Item -ItemType Directory -Force C:\pagecheck\logs | Out-Null
           Copy-Item tmp-page-check\page.ps1 C:\pagecheck\page.ps1
+          Copy-Item tmp-page-check\fix.patch C:\pagecheck\fix.patch
           & icacls.exe C:\pagecheck /grant '*S-1-5-32-545:(OI)(CI)M' | Out-Null
           Set-ExecutionPolicy -Scope LocalMachine -ExecutionPolicy RemoteSigned -Force
           $password = [guid]::NewGuid().ToString('N') + '!aA1'

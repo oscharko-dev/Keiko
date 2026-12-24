@@ -32,10 +32,21 @@ Run 'npm run provision:ripgrep'
 Run 'npm run build'
 Run 'npm run dev:start'
 Run 'npm run dev:stop'
-Run 'npm run check:native:windows'
+# The page's block for every push, as written there.
+$env:NODE_OPTIONS = '--max-old-space-size=8192'
+$env:RUNNER_TEMP = $env:TEMP
+Run 'git fetch --tags'
+Run 'npm run typecheck'
+Run 'npm run lint'
+Run 'npm run format:check'
 Run 'npx vitest run packages/keiko-security/src/redaction.test.ts'
 Run 'npm test --workspace @oscharko-dev/keiko-ui -- src/app/components/desktop/AttachmentIntake'
-Run 'npm run check:grounded-retrieval-quality'
+Run 'npm run check:before-push'
+# The two repairs, not yet in contrib: does each one do its job on Windows?
+Note ("changed files before the repairs: " + @(git status --porcelain).Count)
+Run 'git apply C:\pagecheck\fix.patch'
+Remove-Item Env:RUNNER_TEMP
+Run 'npm run check:native:windows'
 Run 'npm run check:knowledge-m2-closeout'
 Note ("changed files after the run: " + ((git status --short | Measure-Object).Count))
 Note 'ALL-DONE'
