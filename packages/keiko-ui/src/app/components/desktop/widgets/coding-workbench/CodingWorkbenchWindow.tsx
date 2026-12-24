@@ -1537,6 +1537,10 @@ function usePersistedDraftTask(
   }, [next, persistedTaskId, publish]);
 }
 
+function typedOrAdded(text: string, hasFiles: boolean): boolean {
+  return text !== "" || hasFiles;
+}
+
 function nothingDrafted(
   text: string,
   hasFiles: boolean,
@@ -1741,6 +1745,7 @@ export function CodingWorkbenchWindow({
       awaitingDraftRun(runtimeState.run.status, draftIntent),
     ),
     draftEmpty,
+    draftWritten: typedOrAdded(draftIntent, composerHasFiles),
     onDraftHeld: onDraftHoldChange,
     onSelectionHandled: onHistorySelectionHandled,
     onOwnFolderRefused,
