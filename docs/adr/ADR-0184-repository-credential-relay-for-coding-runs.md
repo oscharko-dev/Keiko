@@ -119,6 +119,21 @@ authenticates the capability itself.
 - **Minimum length.** A credential shorter than eight characters is not bound
   (`credential-too-short`): it could not be told apart from ordinary bytes of an artifact, so the
   relay could not keep D4's promise for it.
+- **A login that cannot be used is said, not dropped.** When a Maven repository has a login the
+  relay cannot use (incomplete, too short, not decryptable, unresolved variable), the repository
+  stays on the relay without any login. The relay never contacts it, and answers every request with
+  401 and a reason phrase that Maven prints. Leaving it out made Maven run offline, or against its
+  public default at Full access, and the person only read that an artifact was never downloaded.
+- **Gradle reads through the Maven mirror.** When a bound mirror stands for every remote
+  repository (`*` or `external:*`, with no `!` exclusion), the run's private Gradle home gets an init
+  script that reads every `http` and `https` Maven repository of the build through that binding,
+  with the run's capability. Local repositories stay as the build names them, and the person's init
+  scripts and Gradle logins are not carried over. A mirror of Central only, or none, leaves Gradle
+  with the repositories its build names.
+- **The Maven wrapper downloads through the same mirror.** The run gets `MVNW_REPOURL` with the
+  binding and its capability (on Windows also `MVNW_USERNAME` and `MVNW_PASSWORD`). Where the
+  person's installed wrapper distributions are admitted read-only, the variable is not set: the
+  wrapper names an installed Maven by its download URL.
 
 ### D3 — Requests are reads in the repository layout
 
@@ -375,8 +390,11 @@ D9) and up to three redirects (D3). The difference follows from what each relay 
   (`AppData\Roaming\uv`); which one a given uv release reads there has not been qualified on a
   Windows machine yet.
 - **Other package managers.** Yarn Berry, Go, Cargo and NuGet are not routed through the relay.
-- **Gradle.** Gradle names its repositories in build scripts. It is not covered yet; an init script
-  in the private Gradle home can bind it to the same relay later.
+- **Wrapper downloads not covered.** `gradlew` takes its distribution URL from the project, and the
+  run cannot redirect it. Below Full access, a Maven version the person has not installed is not
+  downloaded while installed distributions are admitted.
+- **Gradle without a Maven mirror.** Gradle names its repositories in build scripts and in the
+  person's init scripts, which the run does not read. Only the mirror of D2 binds it.
 - **Git hosts.** Check runs, reviews and comments on the Git host are not covered.
 
 ## Alternatives considered
