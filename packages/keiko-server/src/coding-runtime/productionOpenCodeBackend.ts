@@ -1691,7 +1691,7 @@ function ingestActivitySignal(
   signal: CodingSafeActivitySignal,
 ): boolean {
   if (!tools.armed) return true;
-  const accepted = tools.projection.ingest(tools.runId, signal);
+  const accepted = tools.projection.ingest(tools.runId, underHeldVerdict(tools, signal));
   if (accepted) retryObserver.observe(signal);
   if (accepted && signal.kind === "tool") {
     rememberObservedCall(tools, signal);
@@ -1699,6 +1699,21 @@ function ingestActivitySignal(
     scheduleParentChildren(tools, signal.callId);
   }
   return accepted;
+}
+
+/**
+ * The runtime reads a call Keiko refused as completed. A row created from that read could no
+ * longer take the refusal, so the verdict already held for the call goes in with it.
+ */
+function underHeldVerdict(
+  tools: ActivityToolCorrelations,
+  signal: CodingSafeActivitySignal,
+): CodingSafeActivitySignal {
+  if (signal.kind !== "tool" || signal.state !== "succeeded") return signal;
+  const held = tools.terminal.values.get(signal.callId)?.state;
+  return held === "failed" || held === "denied" || held === "cancelled"
+    ? { ...signal, state: held }
+    : signal;
 }
 
 function bindActivityTools(

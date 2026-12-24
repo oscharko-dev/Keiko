@@ -7050,13 +7050,15 @@ async function executeToolRequest(
   try {
     const result = await raceAbort(work, admission.controller.signal);
     const reason = abortReason(admission.controller.signal);
-    if (reason !== undefined) return abortedToolResponse(deps, service, admission, reason);
+    if (reason !== undefined)
+      return abortedToolResponse(deps, service, admission, reason, actionId);
     return responseForToolResult(result, deps, service, actionId);
   } catch (error) {
     const reason = abortReason(admission.controller.signal);
     // A cancellation is an expected outcome, not a facade fault, so only a genuine failure is
     // surfaced to the operator.
-    if (reason !== undefined) return abortedToolResponse(deps, service, admission, reason);
+    if (reason !== undefined)
+      return abortedToolResponse(deps, service, admission, reason, actionId);
     emitFacadeFailureDiagnostic(diagnostics, actionId, error);
     settleSafeTool(
       settleTool,
@@ -7078,8 +7080,8 @@ function abortedToolResponse(
   service: ToolService,
   admission: AdmittedToolRequest,
   reason: string,
+  actionId: string | undefined,
 ): { readonly status: number; readonly body: string } {
-  const actionId = service.request?.actionId;
   settleSafeTool(
     deps.settleTool,
     actionId,

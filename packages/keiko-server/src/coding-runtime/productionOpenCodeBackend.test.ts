@@ -2327,6 +2327,45 @@ it.each([
   }
 });
 
+// A refusal answered at once can reach the history first as a completed call.
+it.each(["failed", "denied"] as const)(
+  "keeps Keiko's %s verdict over a history that first reads the call as done",
+  async (state) => {
+    const root = mkdtempSync(join(tmpdir(), "keiko-native-verdict-first-"));
+    try {
+      const f = retryActivityFixture(root);
+      f.activity.arm();
+      const occurredAt = "2026-10-07T12:00:01.000Z";
+      f.activity.ingest({ kind: "message", messageId: "msg_you", role: "user", occurredAt });
+      f.activity.ingest({
+        kind: "message",
+        messageId: "msg_bot",
+        parentMessageId: "msg_you",
+        role: "assistant",
+        occurredAt,
+      });
+      f.activity.settleTool({ actionId: "session:call_edit", state, occurredAt });
+      await Promise.resolve();
+      f.activity.ingest({
+        kind: "tool",
+        tool: "keiko_changeset_edit",
+        callId: "call_edit",
+        messageId: "msg_bot",
+        state: "succeeded",
+        occurredAt,
+      });
+      await Promise.resolve();
+
+      const feed = f.projection.currentContent()?.feed;
+      if (feed?.availability !== "available") throw new Error("Missing tool history");
+      expect(feed.turns.flatMap((turn) => turn.tools).map((tool) => tool.state)).toEqual([state]);
+      await f.dispose();
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  },
+);
+
 describe("production native retry projection", () => {
   it("rejects accessor facts without invoking them at the real backend projection", async () => {
     const root = mkdtempSync(join(tmpdir(), "keiko-native-retry-record-"));
