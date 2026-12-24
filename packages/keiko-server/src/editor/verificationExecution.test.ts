@@ -395,7 +395,8 @@ describe("executeVerificationEnforced — the real governed spawn boundary", () 
       docker: true,
       podman: true,
     });
-    const docker = vi.spyOn(CONTAINER_ENGINE_QUESTIONS, "docker").mockResolvedValue("refused");
+    // Docker is asked at its own endpoint: none answers there, whatever this machine runs.
+    vi.stubEnv("DOCKER_HOST", "unix:///keiko-no-engine/docker.sock");
     const podman = vi.spyOn(CONTAINER_ENGINE_QUESTIONS, "podman").mockResolvedValue("answered");
     try {
       expect(await probeNetworkIsolationServed(process.cwd())).toEqual({
@@ -410,7 +411,7 @@ describe("executeVerificationEnforced — the real governed spawn boundary", () 
         engine: "refused",
       });
     } finally {
-      docker.mockRestore();
+      vi.unstubAllEnvs();
       podman.mockRestore();
       availability.mockRestore();
     }
