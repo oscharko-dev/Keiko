@@ -1192,11 +1192,11 @@ scope transfer of 2026-10-24, pending repository-owner approval). A fresh per-tr
 host now sends the tree's grants to the supervisor as one closed `KGG1` frame, after the launch
 packet and before the broker open (`native/runtime-supervisor/windows/gateway_grants.c`):
 
-- **What.** The per-tree SID gets read on the runtime root and modify on the run's private state
-  directory. It also gets read on the verified ripgrep directory when that directory lies outside
-  the runtime root, as a checkout's `.ripgrep` does: that directory is the only entry on the
-  runtime's `PATH`. A managed task worktree gets read through the capability
-  `keiko.workspace.<32 hex>`, derived from the worktree's canonical path. The mapped tool profile
+- **What.** The per-tree SID gets modify on the run's private state directory. The runtime root is
+  read through a capability, and so is the verified ripgrep directory when that directory lies
+  outside the runtime root, as a checkout's `.ripgrep` does: that directory is the only entry on the
+  runtime's `PATH`. A managed task worktree is read the same way. Each capability is
+  `keiko.workspace.<32 hex>`, derived from the directory's canonical path. The mapped tool profile
   changes files through Keiko's facade, so the confined runtime never writes the worktree itself.
   No other path is granted. The state directory is owner-private with inheritable entries, and a
   resumed run's database copy is handed back to that inherited DACL (ADR-0182), so the tree's grant
@@ -1223,8 +1223,11 @@ packet and before the broker open (`native/runtime-supervisor/windows/gateway_gr
   can drop another run's fresh entry. A grant that cannot take the lock refuses the launch as a
   grants ACL failure. A revoke that cannot take it leaves the tree's own entry for a later sweep
   rather than racing another run's write.
-- **Worktree capability.** The worktree
-  capability is set once, inheritable, and kept, so no per-run change touches the worktree's ACL. It
+- **Kept capabilities.** A capability entry is set once, inheritable, and kept, so no per-run
+  change touches the ACL of a worktree or of the runtime. Until 2026-12-24 the runtime root and the
+  ripgrep directory were granted to each tree and revoked again; every such edit moves the change
+  time of each file below, and a start that attested the runtime at that moment refused it as
+  changed. Only the first grant after an installation or update still writes. It
   admits only AppContainer tokens that carry the capability, and the ordinary access check still
   applies, so it grants nothing the user does not already hold.
 - **Refusals.** The frame is limited to eight grants, all on absolute paths. Write access through a

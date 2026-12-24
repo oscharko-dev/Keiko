@@ -2603,7 +2603,7 @@ export function windowsFilesystemGrants(
 ): readonly WindowsFilesystemGrant[] {
   const runtimeRoot = join(portable.installRoot, portable.sidecar.payloadRootPath);
   const grants: WindowsFilesystemGrant[] = [
-    { path: runtimeRoot, access: "read", principal: "tree" },
+    keptReadGrant(runtimeRoot),
     { path: nativePrivateStateRoot(input, run), access: "modify", principal: "tree" },
   ];
   // Only the verified ripgrep directory can get a PATH-derived grant. A checkout keeps it
@@ -2617,17 +2617,24 @@ export function windowsFilesystemGrants(
     input.ripgrep.layout !== "override" &&
     !pathIsContained(runtimeRoot, input.ripgrep.directory)
   )
-    grants.push({ path: input.ripgrep.directory, access: "read", principal: "tree" });
+    grants.push(keptReadGrant(input.ripgrep.directory));
   // The native launch adds a read grant once it owns the relayed tree's exact supervisor copy.
-  if (grantableWindowsWorkspace(input, run)) {
-    grants.push({
-      path: run.context.workspaceRoot,
-      access: "read",
-      principal: "capability",
-      capability: windowsWorkspaceCapability(run.context.workspaceRoot),
-    });
-  }
+  if (grantableWindowsWorkspace(input, run)) grants.push(keptReadGrant(run.context.workspaceRoot));
   return grants;
+}
+
+/**
+ * A directory many runs share is read through its own capability, set once and kept. A per-run
+ * entry would be set and revoked while other starts attest the same files, and every such edit
+ * moves the change time of the whole tree (ADR-0043 D18).
+ */
+function keptReadGrant(path: string): WindowsFilesystemGrant {
+  return {
+    path,
+    access: "read",
+    principal: "capability",
+    capability: windowsWorkspaceCapability(path),
+  };
 }
 
 /** A managed worktree, or the operator's own folder outside the protected locations (ADR-0043 D21). */
@@ -2642,7 +2649,7 @@ function grantableWindowsWorkspace(
   );
 }
 
-/** One capability per managed worktree, so only that worktree's runs can read it. */
+/** One capability per directory, so only runs that are granted that directory can read it. */
 export function windowsWorkspaceCapability(workspaceRoot: string): string {
   const identity = createHash("sha256").update(workspaceRoot.toLowerCase()).digest("hex");
   return `keiko.workspace.${identity.slice(0, 32)}`;

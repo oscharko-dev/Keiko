@@ -766,10 +766,14 @@ describe("production OpenCode backend composition", () => {
             expectedHelperSha256: portable.nativeHelperSha256,
             // A user's own checkout: the tree gets its runtime and private state, and no worktree.
             windowsFilesystemGrants: [
+              // Kept through a capability: no run edits the ACL of files other starts attest.
               {
                 path: join(portable.installRoot, portable.sidecar.payloadRootPath),
                 access: "read",
-                principal: "tree",
+                principal: "capability",
+                capability: windowsWorkspaceCapability(
+                  join(portable.installRoot, portable.sidecar.payloadRootPath),
+                ),
               },
               expect.objectContaining({ access: "modify", principal: "tree" }),
             ],
@@ -842,6 +846,11 @@ describe("production OpenCode backend composition", () => {
       expect(
         windowsFilesystemGrants(portable, profile, ordinary).some(
           (grant) => grant.principal === "capability",
+        ),
+      ).toBe(true);
+      expect(
+        windowsFilesystemGrants(portable, profile, ordinary).some(
+          (grant) => grant.path === run.context.workspaceRoot,
         ),
       ).toBe(false);
     } finally {
@@ -982,7 +991,7 @@ describe("production OpenCode backend composition", () => {
   // #4068: the verified ripgrep directory is the only entry on the runtime's PATH. A checkout keeps
   // it in its own `.ripgrep`, outside the runtime root, so the tree must be able to run it there;
   // one inside the runtime root is already covered by that root's grant.
-  it("grants the tree read access to a verified ripgrep outside its runtime root", () => {
+  it("grants read access to a verified ripgrep outside its runtime root, set once and kept", () => {
     const root = mkdtempSync(join(tmpdir(), "keiko-windows-ripgrep-grants-"));
     try {
       const portable = windowsDevLaneRuntime(root);
@@ -995,7 +1004,14 @@ describe("production OpenCode backend composition", () => {
         run,
       );
 
-      expect(grants).toContainEqual({ path: outside, access: "read", principal: "tree" });
+      expect(grants).toContainEqual({
+        path: outside,
+        access: "read",
+        principal: "capability",
+        capability: windowsWorkspaceCapability(outside),
+      });
+      // Only the run's own private state is still granted to the tree, and revoked with it.
+      expect(grants.filter((grant) => grant.principal === "tree")).toHaveLength(1);
       expect(
         windowsFilesystemGrants(
           portable,
