@@ -133,8 +133,8 @@
 }
 .c-btn--quiet-destructive:hover,
 .c-btn--quiet-destructive:focus-visible,
-.c-iconbtn--destructive:hover,
-.c-iconbtn--destructive:focus-visible {
+.c-iconbtn.c-iconbtn--destructive:hover,
+.c-iconbtn.c-iconbtn--destructive:focus-visible {
   color: var(--feedback-danger);
   background: color-mix(in oklch, var(--feedback-danger) 10%, transparent);
 }

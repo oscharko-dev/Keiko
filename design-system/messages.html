@@ -319,6 +319,7 @@
       }
       .lang-switch button {
         border: 0;
+        min-height: 24px;
         padding: 4px 11px;
         border-radius: 7px;
         background: transparent;
@@ -1763,7 +1764,8 @@
           </div>
           <p class="muted-cap" style="margin-top: 18px">
             <span class="cls">.c-toast--ok / --info / --warn / --danger</span> — the chip stays
-            neutral and the glyph carries the level; only an error tints its chip.
+            neutral and the glyph carries the level; only an error tints its chip. “Retry now” is a
+            shortcut, not a task: Keiko retries by itself, so nothing is asked of the person.
           </p>
         </div>
       </section>
@@ -2054,6 +2056,9 @@
         buttons.forEach(function (b) {
           b.addEventListener("click", function () {
             apply(b.dataset.langSet);
+            var url = new URL(location.href);
+            url.searchParams.set("lang", b.dataset.langSet);
+            history.replaceState(null, "", url);
           });
         });
         apply(new URLSearchParams(location.search).get("lang") === "de" ? "de" : "en");
