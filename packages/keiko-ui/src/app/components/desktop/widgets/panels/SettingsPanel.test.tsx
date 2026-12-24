@@ -1500,6 +1500,16 @@ describe("SettingsPanel gateway readiness checks", () => {
 });
 
 describe("SettingsPanel load-error handling (uiux-fix C287/C285)", () => {
+  it.each([
+    ["", "did not respond"],
+    ["Failed to fetch", "did not respond"],
+    ["The session has expired.", "The session has expired."],
+  ])("words the load error for %j", async (message, expected) => {
+    fetchConfigMock.mockRejectedValueOnce(new Error(message));
+    render(<SettingsPanel />);
+    expect((await screen.findByRole("alert")).textContent).toContain(expected);
+  });
+
   it("maps raw transport errors to a readable alert and recovers via Retry", async () => {
     fetchConfigMock.mockRejectedValueOnce(new Error("HTTP 500"));
     fetchModelsMock.mockRejectedValueOnce(new Error("HTTP 500"));
