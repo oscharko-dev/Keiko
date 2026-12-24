@@ -1405,6 +1405,7 @@ describe("verified Code-task commit service", () => {
     it("does not release a staged red by a pass on other files at the same revision", async () => {
       await verify(redReport({ kind: "test" }), { editRevision: 3 });
       writeFileSync(join(root, "code.js"), "export const other = 1;\n");
+      now += 1;
       service.observeVerification(passingTests(), { editRevision: 3 });
       git(["checkout", "--", "code.js"]);
 

@@ -60,7 +60,7 @@ describe("the bound of the open red checks", () => {
     checks.recordRed(report("test", "failed"), {}, at(1), 10);
 
     fill(checks, MAX);
-    checks.recordPassed(report("test", "passed"), {}, at(1));
+    checks.recordPassed(report("test", "passed"), { admittedAtMs: 11 }, at(1));
 
     expect(checks.open(at(1))).toEqual(["test"]);
     expect(checks.open(at(2, "run-2"))).toEqual(["test"]);
@@ -71,7 +71,7 @@ describe("the bound of the open red checks", () => {
     checks.recordRed(report("test", "failed"), {}, at(1), 10);
 
     fill(checks, MAX - 1);
-    checks.recordPassed(report("test", "passed"), {}, at(1));
+    checks.recordPassed(report("test", "passed"), { admittedAtMs: 11 }, at(1));
 
     expect(checks.open(at(1))).toEqual([]);
   });
