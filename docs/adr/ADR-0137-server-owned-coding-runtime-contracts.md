@@ -1519,8 +1519,9 @@ the reasoning that providers return beside the answer (LiteLLM's `reasoning_cont
   cancelled and output-truncated attempts do not supply continuation. Its state is memory-only,
   bounded to 16,384 entries and 128 MiB (reasoning plus assistant payloads; 2,048 and 32 MiB until
   the 2026-11-24 owner decision). A successful restore
-  refreshes both expiry and eviction priority; idle entries expire
-  after 30 minutes on the next lookup. Keys bind the trusted session/run, provider configuration,
+  refreshes both expiry and eviction priority; idle entries of an ended turn expire
+  after 30 minutes on the next lookup. The turn that is still running does not expire while it waits
+  (at most 24 hours, for a turn abandoned outside the gateway). Keys bind the trusted session/run, provider configuration,
   most recent human message and exact assistant payload. Conflicting successful reasoning for
   an identical payload is ambiguous and refused. Chat's split persisted tool pairs may be restored
   only against the exact saved group, including its original prose and parallel calls; fitting old
@@ -1547,7 +1548,7 @@ the reasoning that providers return beside the answer (LiteLLM's `reasoning_cont
   of a gateway call) and by a request of a new turn, and it is kept beyond the turn only for a
   configured or learned deployment. A turn that ends outside the gateway (a Chat round cap, a tool
   error with no further model call) makes no more requests, so its entries wait for the session's
-  next turn or, at the latest, the 30-minute idle TTL and the entry and byte caps. The learned fact is one content-free flag per deployment fingerprint, lives with the
+  next turn or, at the latest, the open-turn ceiling and the entry and byte caps. The learned fact is one content-free flag per deployment fingerprint, lives with the
   gateway instance (so it is gone with a configuration generation change), is never persisted and is
   never logged beyond the closed `gateway.reasoning-history` states `learned` and `unlearned`. An explicit provider
   setting always wins. Settings > Models shows the fact as "Returns its reasoning on tool turns:
@@ -1555,11 +1556,15 @@ the reasoning that providers return beside the answer (LiteLLM's `reasoning_cont
   says otherwise; no alias name decides anything.
   Provider prompt admission and the token counter include the same reasoning projection as transport.
   Same-generation context-window refinements join state, including in-flight writers; actual
-  generation changes start independent state (old admitted references stay pinned). Missing required
-  state after restart, expiry or capacity eviction requires a fresh session rather
-  than an invented reasoning placeholder. Full-history providers therefore use the existing fresh
-  Coding session/history replay path for native resume and fork requests; current-turn providers
-  can resume after a new human message. This is a deliberate continuity limit of transient state.
+  generation changes start independent state (old admitted references stay pinned). Required state
+  that is missing after a restart, expiry or capacity eviction is not replaced by an invented
+  placeholder: the steps up to the gap go on as one marked record in a user message, one JSON line
+  per entry, without reasoning (state `folded`). A deployment without a setting whose rejection
+  names reasoning is answered once that way (`reasoning-fold-repair`); when that happens at the start
+  of a later turn and succeeds, the demand for earlier turns' reasoning is remembered beyond a
+  restart as a configuration fingerprint, and the deployment behaves as `"required-with-tools"`.
+  Full-history providers still use the existing fresh Coding session/history replay path for native
+  resume and fork requests.
   A full-history provider's startup handshake also uses a scratch session on a fresh run, so a
   synthetic readiness reply never becomes an uncached historical assistant message.
   The Activity Log records `gateway.reasoning-history` states and byte/message counts only.

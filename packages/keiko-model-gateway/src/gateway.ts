@@ -1708,7 +1708,7 @@ export class Gateway {
   ): void {
     if (state.reasoningRepair?.kind === "restore") this.reasoningHistory.learn(request, provider);
     else if (state.reasoningRepair?.kind === "fold")
-      this.reasoningHistory.learnDemand(request, provider);
+      this.reasoningHistory.learnDemand(request, provider, state.reasoningRepair.failure);
     else if (state.reasoningRepair?.kind === "withhold")
       this.reasoningHistory.unlearn(request, provider);
   }

@@ -5778,7 +5778,6 @@ function buildMcpServices(args: UiHandlerDepsAssemblyArgs): {
   codingKnowledgePods: CodingKnowledgePods | undefined;
   codingMemoryRecall: CodingMemoryRecall | undefined;
 } {
-  configureReasoningDemands(createReasoningDemandStore(dirname(args.resolvedUiDbPath)));
   const mcpSettings = buildMcpSettings(args);
   const mcpAuthorization = createMcpAuthorization({
     stateDir: dirname(args.resolvedUiDbPath),
@@ -5819,7 +5818,14 @@ function buildMcpServices(args: UiHandlerDepsAssemblyArgs): {
   };
 }
 
+// The learned demands live beside the UI database; an in-memory database keeps them in memory.
+function keepReasoningDemands(resolvedUiDbPath: string): void {
+  if (resolvedUiDbPath !== ":memory:")
+    configureReasoningDemands(createReasoningDemandStore(dirname(resolvedUiDbPath)));
+}
+
 function assembleUiHandlerDeps(args: UiHandlerDepsAssemblyArgs): UiHandlerDeps {
+  keepReasoningDemands(args.resolvedUiDbPath);
   const { mcpSettings, mcpAuthorization, ...codingConnectors } = buildMcpServices(args);
   const { mcpConnections } = codingConnectors;
   const dapRuntime = createDapRuntimeReference(args.options);

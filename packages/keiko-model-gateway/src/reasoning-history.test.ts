@@ -3,6 +3,7 @@ import {
   GatewayReasoningHistory,
   REASONING_HISTORY_MAX_ENTRIES,
   REASONING_HISTORY_MAX_BYTES,
+  REASONING_HISTORY_OPEN_TURN_MS,
   REASONING_HISTORY_TTL_MS,
 } from "./reasoning-history.js";
 import type { GatewayCallRequest } from "./gateway.js";
@@ -145,9 +146,16 @@ describe("transient completed reasoning state", () => {
   it("keeps an open turn's reasoning however long the turn waits", () => {
     const f = fixture();
     f.history.remember(INITIAL, PROVIDER, ANSWER);
-    f.advance(48 * REASONING_HISTORY_TTL_MS);
+    f.advance(40 * REASONING_HISTORY_TTL_MS);
     const sent = f.history.prepare(followup(), PROVIDER);
     expect(sent.messages.some((message) => message.reasoningContent !== undefined)).toBe(true);
+  });
+
+  it("lets an abandoned turn's reasoning go", () => {
+    const f = fixture();
+    f.history.remember(INITIAL, PROVIDER, ANSWER);
+    f.advance(REASONING_HISTORY_OPEN_TURN_MS);
+    expectAsText(f.history.prepare(followup(), PROVIDER));
   });
 
   it("expires an ended turn's state and goes on as text", () => {

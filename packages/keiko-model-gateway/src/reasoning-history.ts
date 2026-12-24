@@ -14,6 +14,8 @@ import type { ChatMessage, ModelProviderConfig, NormalizedResponse } from "./typ
 export const REASONING_HISTORY_MAX_BYTES = 128 * 1024 * 1024;
 export const REASONING_HISTORY_MAX_ENTRIES = 16_384;
 export const REASONING_HISTORY_TTL_MS = 30 * 60_000;
+// A turn nobody ends (abandoned outside the gateway) keeps its reasoning no longer than this.
+export const REASONING_HISTORY_OPEN_TURN_MS = 24 * 60 * 60_000;
 
 const HISTORY_OPERATION = defineActivityLogOperation({
   contractKind: "activity-log-operation",
@@ -271,8 +273,9 @@ function completedForRetention(request: GatewayCallRequest, response: Normalized
 // once. Nothing else is kept for such a deployment. The gateway ends the turn on a final answer, a
 // failed or a cancelled call (`endTurn`). A turn that ends outside the gateway (a Chat round cap, a
 // tool error with no further model call) makes no further request, so its entries go when the
-// session's next turn begins (`dropEndedTurns`) or, at the latest, after REASONING_HISTORY_TTL_MS
-// (30 minutes) or by the entry and byte caps; they are never persisted.
+// session's next turn begins (`dropEndedTurns`) or, at the latest, after
+// REASONING_HISTORY_OPEN_TURN_MS plus the idle time, or by the entry and byte caps; they are never
+// persisted.
 function keptForCurrentTurn(request: GatewayCallRequest, response: NormalizedResponse): boolean {
   return (
     request.toolCatalog !== undefined &&
@@ -300,8 +303,8 @@ export class GatewayReasoningHistory {
   private readonly entries = new Map<string, RetainedReasoning>();
   private readonly calls = new Map<string, Set<string>>();
   // Deployments that rejected a continuation for want of their reasoning and accepted it restored
-  // (#4351): a content-free fact bound to this instance, so to the configuration generation. Never
-  // persisted, never logged beyond the closed state.
+  // (#4351): a content-free fact bound to this instance, so to the configuration generation. A
+  // demand for EARLIER turns' reasoning is kept by `demands` instead.
   private readonly learned = new Set<string>();
   // Deployments that completed an actual model call through this gateway generation (#4351): the
   // content-free fact the passive context-window probe is gated on. Same lifecycle as `learned`.
@@ -311,7 +314,7 @@ export class GatewayReasoningHistory {
   // rejection names reasoning, is a rejected request worth repeating as text.
   private readonly reasoned = new Set<string>();
   // The turn that is still running in each scope; its reasoning does not expire while it waits.
-  private readonly openTurns = new Map<string, string>();
+  private readonly openTurns = new Map<string, { turn: string; since: number }>();
   // A folded request's original messages: keys are always taken from the original conversation.
   private readonly origins = new WeakMap<readonly ChatMessage[], readonly ChatMessage[]>();
 
@@ -433,13 +436,14 @@ export class GatewayReasoningHistory {
    * The folded retry succeeded. Where only earlier turns could have been the cause, the deployment
    * demands their reasoning too, and that is remembered beyond a restart.
    */
-  learnDemand(request: GatewayCallRequest, provider: ModelProviderConfig): void {
+  learnDemand(request: GatewayCallRequest, provider: ModelProviderConfig, rejection: Error): void {
     const root = this.root();
     if (root !== this) {
-      root.learnDemand(request, provider);
+      root.learnDemand(request, provider, rejection);
       return;
     }
-    if (!atStartOfLaterTurn(request.messages)) return;
+    // Folding also cures unrelated rejections; only one that names reasoning is remembered.
+    if (!namesReasoning(rejection) || !atStartOfLaterTurn(request.messages)) return;
     this.demands.add(toolCallingConfigurationFingerprint(provider));
     this.record(request, "learned", 0, 0);
   }
@@ -611,8 +615,16 @@ export class GatewayReasoningHistory {
   ): void {
     const current = this.currentTurnOnly(request, provider);
     if (current === undefined) return;
-    if (response.finishReason === "tool_calls") this.openTurns.set(current.scope, current.turn);
-    else this.openTurns.delete(current.scope);
+    if (response.finishReason !== "tool_calls") this.openTurns.delete(current.scope);
+    else this.openTurn(current);
+  }
+
+  private openTurn(current: TurnIdentity): void {
+    this.openTurns.delete(current.scope);
+    this.openTurns.set(current.scope, { turn: current.turn, since: this.now() });
+    const [oldest] = this.openTurns.keys();
+    if (this.openTurns.size > REASONING_HISTORY_MAX_ENTRIES && oldest !== undefined)
+      this.openTurns.delete(oldest);
   }
 
   /** The turn an unconfigured deployment's reasoning is kept for; a request of a new turn ends the old one. */
@@ -698,7 +710,7 @@ export class GatewayReasoningHistory {
     for (const deployment of other.learned) target.learned.add(deployment);
     for (const deployment of other.served) target.served.add(deployment);
     for (const deployment of other.reasoned) target.reasoned.add(deployment);
-    for (const [scope, turn] of other.openTurns) target.openTurns.set(scope, turn);
+    for (const [scope, open] of other.openTurns) target.openTurns.set(scope, open);
     other.entries.clear();
     other.calls.clear();
     other.bytes = 0;
@@ -778,10 +790,16 @@ export class GatewayReasoningHistory {
 
   private prune(): void {
     for (const [key, retained] of this.entries) {
-      const { owner } = retained;
-      if (owner !== undefined && this.openTurns.get(owner.scope) === owner.turn) continue;
-      if (retained.expiresAt <= this.now()) this.remove(key);
+      if (retained.expiresAt > this.now()) continue;
+      if (!this.turnStillOpen(retained.owner)) this.remove(key);
     }
+  }
+
+  private turnStillOpen(owner: TurnIdentity | undefined): boolean {
+    if (owner === undefined) return false;
+    const open = this.openTurns.get(owner.scope);
+    if (open?.turn !== owner.turn) return false;
+    return open.since + REASONING_HISTORY_OPEN_TURN_MS > this.now();
   }
 
   private remove(key: string): void {

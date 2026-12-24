@@ -72,12 +72,20 @@ function rejected(): ProviderError {
 interface Harness {
   readonly sent: (readonly ChatMessage[])[];
   readonly demands: Set<string>;
+  readonly states: unknown[];
   now: number;
+  refuseReasoning: () => void;
+  stream: (text: string) => Promise<void>;
   restart: () => void;
   turn: (text: string, waitInside?: () => void) => Promise<void>;
 }
 
-function harness(demand: Demand, setting: Setting, scope: string): Harness {
+function harness(
+  demand: Demand,
+  setting: Setting,
+  scope: string,
+  refusal: () => Error = rejected,
+): Harness {
   const sent: (readonly ChatMessage[])[] = [];
   const demands = new Set<string>();
   const store: ReasoningDemandStore = {
@@ -86,9 +94,13 @@ function harness(demand: Demand, setting: Setting, scope: string): Harness {
     delete: (key) => void demands.delete(key),
   };
   let step = 0;
+  let refusing = false;
+  const states: unknown[] = [];
   const call: ProviderAdapter["call"] = (input) => {
     sent.push(input.messages);
-    if (missing(input.messages, demand)) return Promise.reject(rejected());
+    if (refusing && input.messages.some((message) => message.reasoningContent !== undefined))
+      return Promise.reject(refusal());
+    if (!refusing && missing(input.messages, demand)) return Promise.reject(refusal());
     const tool = input.messages.at(-1)?.role === "user";
     step += 1;
     return Promise.resolve({
@@ -113,23 +125,32 @@ function harness(demand: Demand, setting: Setting, scope: string): Harness {
       clock: { now: () => state.now, sleep: () => Promise.resolve() },
       random: () => 0.5,
       reasoningDemands: store,
+      log: { write: (event) => void states.push(event.extra?.state) },
     });
   const messages: ChatMessage[] = [{ role: "system", content: "Be brief." }];
   let gateway: Gateway;
-  const send = (): ReturnType<Gateway["chat"]> => {
-    const request: GatewayCallRequest = {
+  const prepared = (): GatewayCallRequest => {
+    return {
       modelId: MODEL,
       messages: [...messages],
       toolCatalog: gatewayCatalogAdvertisement(state.now),
       reasoningScope: scope,
       answerRepair: "steered",
     };
-    return gateway.chat(request);
   };
+  const send = (): ReturnType<Gateway["chat"]> => gateway.chat(prepared());
   const state: Harness = {
     sent,
     demands,
+    states,
     now: 1_700_000_000_000,
+    refuseReasoning: () => {
+      refusing = true;
+    },
+    stream: async (text) => {
+      messages.push({ role: "user", content: text });
+      for await (const chunk of gateway.chatStream(prepared())) void chunk;
+    },
     restart: () => {
       gateway = create();
     },
@@ -195,7 +216,7 @@ describe.each(["chat:one", "coding:one"])(
     it("keeps the open turn's reasoning while the turn waits", async () => {
       const h = harness("current-turn", "current-turn", scope);
       await h.turn("one", () => {
-        h.now += 24 * 60 * MINUTE;
+        h.now += 20 * 60 * MINUTE;
       });
       expect(h.sent.at(-1)?.some((message) => message.reasoningContent === "thought 1")).toBe(true);
     });
@@ -219,6 +240,33 @@ describe.each(["chat:one", "coding:one"])(
       await h.turn("two");
       expect([...h.demands].join()).not.toContain("thought");
       expect([...h.demands]).toEqual([expect.stringMatching(/^[0-9a-f]{64}$/u)]);
+    });
+
+    it("does not remember a demand from a rejection that does not name reasoning", async () => {
+      const h = harness("all-turns", undefined, scope, () => {
+        return new ProviderError("provider returned HTTP 400", 400);
+      });
+      await h.turn("one");
+      await h.stream("two");
+      expect(h.demands.size).toBe(0);
+    });
+
+    it("repairs a streamed call the same way", async () => {
+      const h = harness("all-turns", undefined, scope);
+      await h.turn("one");
+      await h.stream("two");
+      expect(h.demands.size).toBe(1);
+      expect(h.states).toContain("folded");
+      expect(h.states).toContain("learned");
+    });
+
+    it("forgets a demand the deployment no longer makes", async () => {
+      const h = harness("all-turns", undefined, scope);
+      await h.turn("one");
+      await h.turn("two");
+      h.refuseReasoning();
+      await h.turn("three");
+      expect(h.demands.size).toBe(0);
     });
 
     it("hands earlier tool results on as marked data, not as an instruction", async () => {
