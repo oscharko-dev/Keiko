@@ -92,7 +92,9 @@ function resolveConnection(
   scope: ChatConnectedScope | null | undefined,
   t: I18nTranslate,
 ): ResolvedConn {
-  const path = connPath(a, b);
+  // A data channel is drawn from its source to Keiko's end, so whatever moves along it moves
+  // towards Keiko, from whichever end the person drew it.
+  const path = dataSink(a, b) === a ? connPath(b, a) : connPath(a, b);
   return {
     c,
     d: path.d,
@@ -115,12 +117,17 @@ const DATA_SOURCE_TYPES: ReadonlySet<string> = new Set([
   "quality",
 ]);
 
+// The window kinds that are Keiko's end of a data channel: a chat or a Coding Workbench.
+const DATA_SINK_TYPES: ReadonlySet<string> = new Set(["chat", "coding"]);
+
 function isDataChannel(a: AppWindow, b: AppWindow): boolean {
-  const types = [a.type, b.type];
-  const chatSide = types.includes("chat");
-  const sourceSide =
-    a.type === "chat" ? DATA_SOURCE_TYPES.has(b.type) : DATA_SOURCE_TYPES.has(a.type);
-  return chatSide && sourceSide;
+  return dataSink(a, b) !== undefined;
+}
+
+// The chat or Workbench end of a source edge, undefined for every other pair.
+function dataSink(a: AppWindow, b: AppWindow): AppWindow | undefined {
+  if (DATA_SINK_TYPES.has(a.type) && DATA_SOURCE_TYPES.has(b.type)) return a;
+  return DATA_SINK_TYPES.has(b.type) && DATA_SOURCE_TYPES.has(a.type) ? b : undefined;
 }
 
 function chatWindowId(a: AppWindow, b: AppWindow): string | undefined {

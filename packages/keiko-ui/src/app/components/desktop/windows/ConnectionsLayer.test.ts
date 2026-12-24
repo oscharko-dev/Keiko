@@ -8,6 +8,7 @@ import {
 } from "./ConnectionsLayer";
 import type { AppWindow, Connection } from "./types";
 import { groundingIntensity } from "./chatWindowActivity";
+import { connPath } from "./connectionUtils";
 
 function appWindow(patch: Partial<AppWindow> & Pick<AppWindow, "id" | "type">): AppWindow {
   return {
@@ -206,4 +207,36 @@ describe("canonical scope cache invalidation", () => {
     expect(second[0]?.label).toBe("uses validation.ts");
     expect(second[0]).not.toBe(first[0]);
   });
+});
+
+// The line carries data from the source to Keiko, so its path starts at the source however the
+// person drew the connection and wherever the two windows stand.
+describe("data-channel path direction", () => {
+  const conn = (id: string, a: string, b: string): Connection => ({ id, a, b });
+  const places = [
+    ["source left of the chat", { x: 0, y: 0 }, { x: 900, y: 40 }],
+    ["source right of the chat", { x: 900, y: 40 }, { x: 0, y: 0 }],
+    ["source above the chat", { x: 40, y: 0 }, { x: 0, y: 900 }],
+    ["source below the chat", { x: 0, y: 900 }, { x: 40, y: 0 }],
+  ] as const;
+
+  it.each(places)(
+    "starts at the %s for both ways of drawing, chat and Workbench",
+    (_name, from, to) => {
+      for (const [sourceType, sinkType] of [
+        ["connector", "chat"],
+        ["files", "chat"],
+        ["connector", "coding"],
+      ] as const) {
+        const source = appWindow({ id: "source-1", type: sourceType, ...from });
+        const chat = appWindow({ id: "chat-1", type: sinkType, ...to });
+        const wins = [source, chat];
+        const [drawnFromSource] = resolveConnections(wins, [conn("c-1", source.id, chat.id)]);
+        const [drawnFromChat] = resolveConnections(wins, [conn("c-1", chat.id, source.id)]);
+        const expected = connPath(source, chat).d;
+        expect(drawnFromSource?.d).toBe(expected);
+        expect(drawnFromChat?.d).toBe(expected);
+      }
+    },
+  );
 });
