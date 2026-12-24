@@ -461,9 +461,12 @@ describe("useCodingWorkbenchChanges", () => {
     await flush();
     expect(view.result.current.status).toBe("ready");
     expect(view.result.current.diffStatus).toBe("error");
+    expect(view.result.current.diffTimedOut).toBe(true);
     act(() => view.result.current.retryDiff());
     await flush();
     expect(view.result.current.diffStatus).toBe("ready");
+    // A diff that arrived did not time out, and the next file chosen must not inherit that it did.
+    expect(view.result.current.diffTimedOut).toBe(false);
     // The same read again, with the correlation id of the person's retry.
     expect(stub.getDiff.mock.calls[1]).toEqual([
       ...(stub.getDiff.mock.calls[0] ?? []),
