@@ -360,7 +360,7 @@ function writeRecord(run) {
     steps: job.steps,
   }));
   const { identity, elapsed, peak, limits, image } = run;
-  const record = { version: 1, identity, elapsed, peak, limits, image, jobs };
+  const record = { version: 1, identity, elapsed, peak, limits, image, lost: run.lost, jobs };
   writeFileSync(join(run.directory, "result.json"), JSON.stringify(record, null, 2));
 }
 

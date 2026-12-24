@@ -221,6 +221,8 @@ export function placement(job, leg, host) {
       ? { reason: "needs an x64 processor" }
       : { lane };
   }
+  // With --containers-only the platform is "containers": no job runs on the machine itself.
+  if (host.platform === "containers") return { reason: "left out by --containers-only" };
   if (host.platform !== "darwin" || host.arch !== "arm64") {
     return { reason: "needs an Apple silicon Mac" };
   }

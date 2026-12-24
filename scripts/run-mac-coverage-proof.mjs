@@ -394,6 +394,8 @@ async function statementsOf(cwd, prepared, { folder, at, requireGoingOn }) {
   if (prepared.processors !== undefined && !prepared.processors.includes(arch)) {
     throw new NotCheckedError(`measured on ${arch}, which is not calibrated: run with --no-sign`);
   }
+  // A copy that broke off can leave a report that is complete to read and not complete.
+  if (record.lost !== undefined) throw new NotCheckedError(record.lost);
   const scope = scopeIn(record);
   const waiting = prepared.checks.filter((check) => recordOf(record, check)?.result === "success");
   const statements = [];

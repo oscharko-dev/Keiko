@@ -431,6 +431,9 @@ describe("placement", () => {
     expect(placement(job("macos-15"), null, linuxHost).reason).toContain("Apple silicon");
     const intel = { ...MAC, arch: "x64" };
     expect(placement(job("macos-15"), null, intel).reason).toContain("Apple silicon");
+    // On an Apple silicon Mac too: the reason is the option, not the machine.
+    const without = { ...MAC, platform: "containers" };
+    expect(placement(job("macos-15"), null, without).reason).toBe("left out by --containers-only");
   });
 
   it("runs the x64 leg only where containers are x64", () => {

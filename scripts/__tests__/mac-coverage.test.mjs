@@ -719,7 +719,7 @@ if (plan.leftover) {
 }
 writeFileSync(join(run, "result.json"), JSON.stringify({
   identity: { base, tree: plan.tree ?? git("merge-tree", "--write-tree", base, "HEAD") },
-  image: "sha256:x", limits: { arch: plan.arch ?? "arm64" },
+  image: "sha256:x", limits: { arch: plan.arch ?? "arm64" }, lost: plan.lost,
   jobs: [
     ...jobs,
     { key: "ci.yml/change-scope", name: "scope", result: plan.scope.result ?? "success",
@@ -978,6 +978,15 @@ posix("a run on the Mac", () => {
     const { code, text } = await run(signing(pr), { arch: "x64" });
     expect(code).toBe(2);
     expect(text).toContain("x64, which is not calibrated");
+    expect(refs()).toEqual([coverageRef(pr.tree, CLAIM)]);
+  });
+
+  it("proves nothing from uploads that could not all be copied", async () => {
+    const pr = pullRequest();
+    const lost = "The uploads could not be kept: no space";
+    const { code, text } = await run(signing(pr), { lost });
+    expect(code).toBe(2);
+    expect(text).toContain(lost);
     expect(refs()).toEqual([coverageRef(pr.tree, CLAIM)]);
   });
 
