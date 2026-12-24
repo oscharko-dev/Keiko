@@ -248,7 +248,8 @@ describe.each(["chat:one", "coding:one"])(
         return new ProviderError("provider returned HTTP 400", 400);
       });
       await h.turn("one");
-      await h.stream("two");
+      await h.turn("two");
+      await h.turn("three");
       expect(h.demands.size).toBe(0);
     });
 

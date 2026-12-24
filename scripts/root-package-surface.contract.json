@@ -528,6 +528,7 @@
     "RealtimeSessionType",
     "RealtimeTranscriptionDelay",
     "RealtimeVoice",
+    "ReasoningDemandStore",
     "ReasoningTraceEvent",
     "RecordedToolCall",
     "redact",

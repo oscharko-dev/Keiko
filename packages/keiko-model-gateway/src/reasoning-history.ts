@@ -305,6 +305,8 @@ export class GatewayReasoningHistory {
   // Deployments that rejected a continuation for want of their reasoning and accepted it restored
   // (#4351): a content-free fact bound to this instance, so to the configuration generation. A
   // demand for EARLIER turns' reasoning is kept by `demands` instead.
+  // A demand the rejection did not name: honoured by this instance, never written to `demands`.
+  private readonly assumed = new Set<string>();
   private readonly learned = new Set<string>();
   // Deployments that completed an actual model call through this gateway generation (#4351): the
   // content-free fact the passive context-window probe is gated on. Same lifecycle as `learned`.
@@ -324,10 +326,16 @@ export class GatewayReasoningHistory {
     private readonly demands: ReasoningDemandStore = demandsInMemory(),
   ) {}
 
+  private modeOf(provider: ModelProviderConfig): ReturnType<typeof historyModeOf> {
+    if (this.assumed.has(toolCallingConfigurationFingerprint(provider)))
+      return "required-with-tools";
+    return historyModeOf(provider, this.learned, this.demands);
+  }
+
   prepare(request: GatewayCallRequest, provider: ModelProviderConfig): GatewayCallRequest {
     const root = this.root();
     if (root !== this) return root.prepare(request, provider);
-    const mode = historyModeOf(provider, this.learned, this.demands);
+    const mode = this.modeOf(provider);
     if (mode === undefined) this.endEndedTurn(request, provider);
     if (mode === undefined || !needsHistory(request, mode))
       return { ...request, messages: request.messages.map(withoutReasoning) };
@@ -343,7 +351,7 @@ export class GatewayReasoningHistory {
   canRestoreCurrentTurn(request: GatewayCallRequest, provider: ModelProviderConfig): boolean {
     const root = this.root();
     if (root !== this) return root.canRestoreCurrentTurn(request, provider);
-    if (historyModeOf(provider, this.learned, this.demands) !== undefined) return false;
+    if (this.modeOf(provider) !== undefined) return false;
     if (request.toolCatalog === undefined || request.reasoningScope === undefined) return false;
     this.prune();
     const restored = this.restore(request, provider, "current-turn");
@@ -381,7 +389,7 @@ export class GatewayReasoningHistory {
     if (root !== this) return root.canWithholdCurrentTurn(request, provider);
     return (
       provider.reasoningHistory === undefined &&
-      historyModeOf(provider, root.learned, root.demands) !== undefined &&
+      root.modeOf(provider) !== undefined &&
       request.toolCatalog !== undefined &&
       request.messages.some(
         (message) => message.role === "assistant" && message.reasoningContent !== undefined,
@@ -402,7 +410,7 @@ export class GatewayReasoningHistory {
       return;
     }
     const deployment = toolCallingConfigurationFingerprint(provider);
-    const demanded = this.demands.has(deployment);
+    const demanded = this.demands.has(deployment) || this.assumed.delete(deployment);
     this.demands.delete(deployment);
     if (this.learned.delete(deployment) || demanded) this.record(request, "unlearned", 0, 0);
   }
@@ -442,9 +450,11 @@ export class GatewayReasoningHistory {
       root.learnDemand(request, provider, rejection);
       return;
     }
-    // Folding also cures unrelated rejections; only one that names reasoning is remembered.
-    if (!namesReasoning(rejection) || !atStartOfLaterTurn(request.messages)) return;
-    this.demands.add(toolCallingConfigurationFingerprint(provider));
+    // Folding also cures unrelated rejections; only one that names reasoning is persisted.
+    if (!atStartOfLaterTurn(request.messages)) return;
+    const deployment = toolCallingConfigurationFingerprint(provider);
+    if (namesReasoning(rejection)) this.demands.add(deployment);
+    else this.assumed.add(deployment);
     this.record(request, "learned", 0, 0);
   }
 
@@ -484,7 +494,9 @@ export class GatewayReasoningHistory {
   isLearned(provider: ModelProviderConfig): boolean {
     const deployment = toolCallingConfigurationFingerprint(provider);
     const root = this.root();
-    return root.learned.has(deployment) || root.demands.has(deployment);
+    return (
+      root.learned.has(deployment) || root.demands.has(deployment) || root.assumed.has(deployment)
+    );
   }
 
   // The request with all required reasoning restored; where some is gone, with the steps up to the
@@ -556,7 +568,7 @@ export class GatewayReasoningHistory {
       root.remember(request, provider, response);
       return;
     }
-    const mode = historyModeOf(provider, this.learned, this.demands);
+    const mode = this.modeOf(provider);
     this.noteResponse(request, provider, response);
     if (!retainable(request, mode, response)) return;
     const message = completedAssistant(response);
@@ -710,6 +722,7 @@ export class GatewayReasoningHistory {
     for (const deployment of other.learned) target.learned.add(deployment);
     for (const deployment of other.served) target.served.add(deployment);
     for (const deployment of other.reasoned) target.reasoned.add(deployment);
+    for (const deployment of other.assumed) target.assumed.add(deployment);
     for (const [scope, open] of other.openTurns) target.openTurns.set(scope, open);
     other.entries.clear();
     other.calls.clear();

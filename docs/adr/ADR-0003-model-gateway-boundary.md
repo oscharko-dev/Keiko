@@ -951,9 +951,9 @@ opt-out does not disable this transport requirement. Missing or ambiguous requir
 longer ends the task: the steps up to the gap are sent as one user message marked as data, without
 reasoning. The running turn's reasoning does not expire while the turn waits. Where a provider
 without a setting rejects a request and its earlier steps sent as text are accepted at the start of a
-later turn, Keiko records that the deployment demands the reasoning of all turns, keeps a
-configuration fingerprint of it in the state directory (never reasoning), and from then on treats it
-as `required-with-tools`. No reasoning enters evidence or exports. ADR-0137 D8 defines bounds, scope, refinement
+later turn, Keiko treats the deployment as `required-with-tools` from then on. Where the rejection
+names reasoning, it also keeps a configuration fingerprint of that demand in the state directory
+(never reasoning); otherwise the demand lasts until the restart. No reasoning enters evidence or exports. ADR-0137 D8 defines bounds, scope, refinement
 and the fresh native-session fallback for full-history providers. The selected wire projection is
 also used by prompt admission and provider token counting.
 
