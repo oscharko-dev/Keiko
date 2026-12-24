@@ -37,8 +37,7 @@ import { createCapsuleSet } from "../capsule-set-lifecycle.js";
 import { freshStore, sampleCapsuleInput, sampleSourceInput } from "../_support.js";
 import { createCapsule } from "../capsule-lifecycle.js";
 import { addSourceToCapsule } from "../source-lifecycle.js";
-import { runLocalKnowledgeRetrieval } from "./retrieval-runner.js";
-import { scriptedAdapter, seedCapsuleWithVectors } from "./_support.js";
+import { runLocalKnowledgeRetrieval, scriptedAdapter, seedCapsuleWithVectors } from "./_support.js";
 import type { KnowledgeStore } from "../store.js";
 
 interface Fixture {

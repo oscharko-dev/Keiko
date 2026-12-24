@@ -29,6 +29,18 @@ let current: SavedCodingModelState = UNLOADED;
 let loading: Promise<void> | null = null;
 const listeners = new Set<() => void>();
 
+/**
+ * Other tabs of this origin learn that the choice changed, never which model: the message is a
+ * constant and each receiving tab reads the server again, which stays the one owner of the choice.
+ */
+export const CODING_MODEL_CHANNEL = "keiko-coding-model-choice";
+const CHOICE_CHANGED = "changed";
+let crossTab: BroadcastChannel | undefined;
+/** Counts this page's own picks, so a read that started before one never undoes it. */
+let picks = 0;
+let writesInFlight = 0;
+let refreshDue = false;
+
 function publish(next: SavedCodingModelState): void {
   current = next;
   for (const listener of listeners) listener();
@@ -97,6 +109,48 @@ async function migrateLegacyChoice(serverChoice: string | null): Promise<string 
   }
 }
 
+function crossTabChannel(): BroadcastChannel | undefined {
+  if (crossTab !== undefined || typeof BroadcastChannel === "undefined") return crossTab;
+  crossTab = new BroadcastChannel(CODING_MODEL_CHANNEL);
+  // Node's channel (tests, server rendering) would otherwise hold its process open.
+  (crossTab as BroadcastChannel & { readonly unref?: () => void }).unref?.();
+  crossTab.onmessage = (event: MessageEvent<unknown>): void => {
+    if (event.data === CHOICE_CHANGED) void refreshChoice();
+  };
+  return crossTab;
+}
+
+// Another tab saved a pick. While this page's own pick is still on its way the server's answer may
+// be older than it, so the read waits until that write has settled.
+async function refreshChoice(): Promise<void> {
+  if (writesInFlight > 0) {
+    refreshDue = true;
+    return;
+  }
+  const picksBefore = picks;
+  try {
+    const modelId = plainModelId(await fetchCodingModelChoice());
+    if (picks === picksBefore && modelId !== null) publish({ loaded: true, modelId });
+  } catch (error) {
+    reportPreferenceFailure("read", error);
+  }
+}
+
+async function saveChoice(modelId: string): Promise<void> {
+  writesInFlight += 1;
+  try {
+    await saveCodingModelChoice(modelId);
+    crossTabChannel()?.postMessage(CHOICE_CHANGED);
+  } catch (error) {
+    reportPreferenceFailure("write", error);
+  } finally {
+    writesInFlight -= 1;
+  }
+  if (!refreshDue || writesInFlight > 0) return;
+  refreshDue = false;
+  await refreshChoice();
+}
+
 async function load(): Promise<void> {
   let serverChoice: string | null;
   try {
@@ -116,8 +170,12 @@ async function load(): Promise<void> {
   publish({ loaded: true, modelId: current.loaded ? current.modelId : modelId });
 }
 
-/** Reads the saved choice from the server once per page; later calls share that read. */
+/**
+ * Reads the saved choice from the server once per page; later calls share that read. From then on
+ * the page also follows a pick made in another tab.
+ */
 export function loadSavedCodingModel(): Promise<void> {
+  crossTabChannel();
   loading ??= load();
   return loading;
 }
@@ -149,10 +207,9 @@ export function savedCodingModel(): string | null {
 export function rememberCodingModel(modelId: string | null): void {
   const accepted = plainModelId(modelId);
   if (accepted === null) return;
+  picks += 1;
   publish({ loaded: true, modelId: accepted });
-  saveCodingModelChoice(accepted).catch((error: unknown) => {
-    reportPreferenceFailure("write", error);
-  });
+  void saveChoice(accepted);
 }
 
 /** The saved model while the gateway still offers it; otherwise nothing, and the default stands. */
@@ -167,5 +224,10 @@ export function offeredSavedCodingModel(
 export function resetSavedCodingModelForTests(): void {
   current = UNLOADED;
   loading = null;
+  crossTab?.close();
+  crossTab = undefined;
+  picks = 0;
+  writesInFlight = 0;
+  refreshDue = false;
   listeners.clear();
 }

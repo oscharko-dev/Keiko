@@ -1,3 +1,5 @@
+import { DatabaseSync } from "node:sqlite";
+
 import { describe, expect, it } from "vitest";
 
 import {
@@ -116,6 +118,40 @@ describe("lexicalGroupCoverage", () => {
     expect(lexicalGroupCoverage("Set rollout.config before deploying.", groups)).toBe(0.5);
     expect(lexicalGroupCoverage("Set rollout config before deploying.", groups)).toBe(0.5);
     expect(lexicalGroupCoverage("Nothing related here.", groups)).toBe(0);
+  });
+
+  // The index folds one code point at a time, JavaScript lower-cases by its own rules. Every letter
+  // the index files under one term must count as one here too, whatever the script.
+  it("treats every letter form as one that the keyword index files under one term", () => {
+    const db = new DatabaseSync(":memory:");
+    try {
+      db.exec(`CREATE VIRTUAL TABLE letters USING fts5(t, tokenize="unicode61 remove_diacritics 0");
+        CREATE VIRTUAL TABLE terms USING fts5vocab(letters, 'instance');`);
+      const insert = db.prepare("INSERT INTO letters(rowid, t) VALUES (?, ?)");
+      db.exec("BEGIN");
+      for (let code = 0x41; code <= 0x1ffff; code += 1) {
+        const letter = String.fromCodePoint(code);
+        // Text is compared in its composed form, so only letters that are one are asked for.
+        if (/\p{L}/u.test(letter) && letter.normalize("NFC") === letter) insert.run(code, letter);
+      }
+      db.exec("COMMIT");
+      const filed = db.prepare("SELECT doc, term FROM terms").all();
+      const apart = filed.flatMap(({ doc, term }) => {
+        const letter = String.fromCodePoint(Number(doc));
+        const covered = lexicalGroupCoverage(letter, [{ terms: [String(term).toLowerCase()] }]);
+        return covered === 1 ? [] : [letter];
+      });
+      expect(filed.length).toBeGreaterThan(50_000);
+      expect(apart).toEqual([]);
+    } finally {
+      db.close();
+    }
+  });
+
+  it("counts a unit written with the micro sign as the one written with a Greek mu", () => {
+    expect(lexicalGroupCoverage("Toleranz 5 \u00b5m", [{ terms: ["\u03bcm"] }])).toBe(1);
+    // Turkish dotless i is a letter of its own in the index and stays one here.
+    expect(lexicalGroupCoverage("kız", [{ terms: ["kiz"] }])).toBe(0);
   });
 
   // CodeRabbit on #4831: the keyword index folds Greek final sigma, so `μαιοσ` matched `ΜΑΙΟΣ`

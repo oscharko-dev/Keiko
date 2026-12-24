@@ -34,6 +34,31 @@ test.afterEach(() => {
   cleanupEditorWorkspaces();
 });
 
+// The seeded windows name a folder nobody connected, which has no Local History by design; a person
+// connects the repository first, so the journeys that save do the same.
+async function connectRepository(
+  request: APIRequestContext,
+  fixture: GitEditorWorkspace,
+): Promise<void> {
+  const response = await request.post("/api/projects", {
+    headers: MUTATION_HEADERS,
+    data: { path: fixture.root, name: "Editor source control 2235" },
+  });
+  expect(response.ok(), await response.text()).toBe(true);
+}
+
+/** Runs a save and expects the server to have kept the earlier text in Local History. */
+async function saveProtected(page: Page, save: () => Promise<void>): Promise<void> {
+  const answered = page.waitForResponse(
+    (response) =>
+      new URL(response.url()).pathname === "/api/files/content" &&
+      response.request().method() !== "GET",
+  );
+  await save();
+  const body = (await (await answered).json()) as { readonly localHistoryProtection?: unknown };
+  expect(body.localHistoryProtection).toEqual({ status: "protected" });
+}
+
 async function openFixtureEditor(
   page: Page,
   fixture: GitEditorWorkspace,
@@ -202,8 +227,10 @@ test("on-demand blame opens its commit in the internal Git history", async ({ pa
 
 test("conflict actions are navigable, undoable, and remain buffer-only until save", async ({
   page,
+  request,
 }) => {
   const fixture = createGitEditorWorkspace();
+  await connectRepository(request, fixture);
   const errors = collectPageErrors(page);
   const workspace = await openFixtureEditor(page, fixture, fixture.conflictPath);
   const tab = workspace.getByRole("tab", { name: /merge conflicts/u });
@@ -227,7 +254,9 @@ test("conflict actions are navigable, undoable, and remain buffer-only until sav
     fixture.conflictDiskContent,
   );
 
-  await workspace.getByRole("button", { name: "Save", exact: true }).click();
+  await saveProtected(page, () =>
+    workspace.getByRole("button", { name: "Save", exact: true }).click(),
+  );
   await expect(workspace.locator(EDITOR_SELECTORS.saveField)).toHaveText("Saved");
   await expect
     .poll(() => readFileSync(join(fixture.root, fixture.conflictPath), "utf8"))
@@ -238,13 +267,17 @@ test("conflict actions are navigable, undoable, and remain buffer-only until sav
   expect(errors).toEqual([]);
 });
 
-test("Files reflects conflict, folder, ignored, and post-save status", async ({ page }) => {
+test("Files reflects conflict, folder, ignored, and post-save status", async ({
+  page,
+  request,
+}) => {
   const fixture = createGitEditorWorkspace();
+  await connectRepository(request, fixture);
   await seedFilesAndEditorWindows(page, fixture);
   const errors = collectPageErrors(page);
   let statusReads = 0;
-  page.on("request", (request) => {
-    if (new URL(request.url()).pathname === "/api/git/status") statusReads += 1;
+  page.on("request", (sent) => {
+    if (new URL(sent.url()).pathname === "/api/git/status") statusReads += 1;
   });
   await page.goto("/");
   const files = page.getByRole("region", { name: /^Files/u });
@@ -269,7 +302,7 @@ test("Files reflects conflict, folder, ignored, and post-save status", async ({ 
   const workspace = page.locator(EDITOR_SELECTORS.workspace).first();
   const pane = workspace.locator(EDITOR_SELECTORS.pane).first();
   await replaceEditorBuffer(page, pane, "export const nested = 2235;\n", fixture.root);
-  await page.keyboard.press("Control+KeyS");
+  await saveProtected(page, () => page.keyboard.press("Control+KeyS"));
   await expect(workspace.locator(EDITOR_SELECTORS.saveField)).toHaveText("Saved");
   await expect.poll(() => statusReads).toBeGreaterThan(beforeSave);
   await expect(nested.getByTitle(/Git change/u)).toBeVisible();

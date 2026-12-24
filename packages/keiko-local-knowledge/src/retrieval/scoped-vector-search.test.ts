@@ -36,15 +36,12 @@ import { updateCapsuleDetails } from "../capsule-lifecycle.js";
 import type { ComposedRetrievalScope } from "../composition.js";
 import type { KnowledgeLogEvent } from "../knowledge-log.js";
 import { DEFAULT_EMBEDDING, freshStore } from "../_support.js";
-import {
-  searchVectorsForScope,
-  toScopeInput,
-  type RetrievalScopeInput,
-} from "./scoped-vector-search.js";
+import { toScopeInput, type RetrievalScopeInput } from "./scoped-vector-search.js";
 import type { VectorIndexAdapter } from "./vector-index.js";
 import { embeddingIdentityMatchesCentralModel } from "./central-embedding-model.js";
 import { QWEN3_QUERY_INSTRUCTION_TASK } from "./embedding-query-shaping.js";
 import {
+  searchVectorsForScope,
   deterministicVector,
   scriptedAdapter,
   seedCapsuleWithVectors,
@@ -2453,9 +2450,8 @@ describe("searchVectorsForScope — citation fields", () => {
     );
 
     expect(outcome.diagnostics.lexicalCandidateBudget).toBeLessThan(45);
-    expect(outcome.references.map((ref) => String(ref.chunkId))).toContain(
-      String(procedure.chunkIds[0]),
-    );
+    // It holds the question's rare word, so no passage with only the common phrase precedes it.
+    expect(String(outcome.references[0]?.chunkId)).toBe(String(procedure.chunkIds[0]));
   });
 
   it("keeps weak OR fallback overlap from overriding dense rank order", async () => {
@@ -2932,9 +2928,11 @@ describe("searchVectorsForScope — citation fields", () => {
     expect(outcome.diagnostics.strategy).toBe("exact");
     // The 53 passages holding "TechCrunch" overflow the keyword lane, or the test proves nothing.
     expect(outcome.diagnostics.lexicalCandidateBudget).toBeLessThan(53);
-    expect(outcome.references.map((reference) => reference.citation.documentId)).toContain(
-      "doc-answer",
-    );
+    // The dense lane's best passage never falls below the second place, so at most one of the three
+    // passages that resemble the question stands before it.
+    const ranked = outcome.references.map((reference) => String(reference.citation.documentId));
+    expect(ranked.indexOf("doc-answer")).toBeGreaterThanOrEqual(0);
+    expect(ranked.indexOf("doc-answer")).toBeLessThanOrEqual(1);
   });
 
   // #4882: passages that resemble the question rank high in both lanes and collect credit twice.
