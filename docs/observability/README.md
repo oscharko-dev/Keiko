@@ -826,7 +826,7 @@ its own document is hidden. A replayable holder also yields to a waiting stream 
 a non-replayable one of any visible document, or the waiting document's own, or a replayable one of
 a higher rank, lowest rank first. The ranks are run events (lowest), activity, then the run stream,
 because the run stream carries the run state and pending approvals and loses the most when it is
-late; equal ranks never displace each other. A holder looks for a waiter at once when one a person can see announces itself, in its own document or, through a constant and body-free `BroadcastChannel` notice, in another one; a missed notice costs one five-second check. A stream that yields shows the reconnecting state at once, reopens when a slot frees and shows the waiting status
+late; equal ranks never displace each other. A holder looks for a waiter at once when one announces itself in its own document or, through a constant and body-free `BroadcastChannel` notice of an essential waiter a person can see, in another one; a missed notice costs one five-second check. A stream that yields shows the reconnecting state at once, reopens when a slot frees and shows the waiting status
 meanwhile, with a hint when another Keiko window holds connections. The editor verification stream
 and the editor agent bridge never yield, because their servers keep no replay. The four slots are
 shared by every document of the origin, so what a visible tab can hold shrinks with every

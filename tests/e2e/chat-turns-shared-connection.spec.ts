@@ -13,6 +13,8 @@ import { workspaceStorageArgs } from "./support/workspace-storage.js";
 const MUTATION_HEADERS = { "X-Keiko-CSRF": "1" };
 const PARALLEL_CHATS = 5;
 const PARALLEL_TABS = 4;
+// Measured 0.3 to 0.8 s; the margin is for a slow runner. A tab that waits for a connection took up to 9 s.
+const FIRST_WORD_MS = 5_000;
 const TURN_PAGE_PATH = "/api/desktop/chat/turns";
 const TURN_PATH = "/api/desktop/chat/stream";
 const projects: string[] = [];
@@ -126,7 +128,7 @@ test("five parallel answers share one connection and leave the page responsive @
   for (const chat of chats)
     await send(chat, "KEIKO_E2E_PACED delay=200 cps=60 chars=900 Summarize the release notes.");
   for (const chat of chats)
-    await expect(chat.getByText("Keiko waits.").first()).toBeVisible({ timeout: 3_000 });
+    await expect(chat.getByText("Keiko waits.").first()).toBeVisible({ timeout: FIRST_WORD_MS });
   await keepScreenshot(page, "five-parallel-answers");
 
   // Every answer is still open here. On connections of their own they left one of the six.
@@ -170,7 +172,7 @@ test("four tabs answer at the same time, and none waits for another @smoke", asy
     await chat.page().bringToFront();
     await send(chat, "KEIKO_E2E_PACED delay=200 cps=60 chars=2400 Summarize the release notes.");
     // The other answers are still running for half a minute; the first word comes all the same.
-    await expect(chat.getByText("Keiko waits.").first()).toBeVisible({ timeout: 3_000 });
+    await expect(chat.getByText("Keiko waits.").first()).toBeVisible({ timeout: FIRST_WORD_MS });
   }
   for (const chat of chats) await expect(chat.getByText("Receiving response")).toBeVisible();
 });

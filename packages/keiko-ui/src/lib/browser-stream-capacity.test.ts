@@ -1137,6 +1137,47 @@ describe("a waiter in another document", () => {
     });
   });
 
+  // As `sharedEventSource` does: a stream that gave its connection up asks for one again at once.
+  function poolStream(capacity: Capacity, closed: () => void): () => void {
+    let cancelled = false;
+    let release = (): void => undefined;
+    const ask = (): void => {
+      release = capacity.acquirePersistentBrowserStreamCapacity(vi.fn(), (reason) => {
+        if (cancelled || reason === "cancelled") return;
+        closed();
+        queueMicrotask(ask);
+      });
+    };
+    ask();
+    return () => {
+      cancelled = true;
+      release();
+    };
+  }
+
+  it.each(["another tab", "its own tab"])(
+    "closes one shared-pool stream of %s, though that one asks again at once",
+    async (place) => {
+      const [other, own] = await twoDocuments();
+      const closed = vi.fn();
+      const direct = own.admitDirectBrowserStream(vi.fn(), { nonReplayable: true });
+      const holder = place === "its own tab" ? own : other;
+      const pool = Array.from({ length: 3 }, () => poolStream(holder, closed));
+      await vi.advanceTimersByTimeAsync(1_000);
+      const admitted = vi.fn();
+      const waiter = own.admitDirectBrowserStream(admitted, { nonReplayable: true });
+      await vi.advanceTimersByTimeAsync(500);
+      expect(admitted).toHaveBeenCalledOnce();
+      expect(closed).toHaveBeenCalledOnce();
+      [direct, waiter].forEach((admission) => {
+        admission.release();
+      });
+      pool.forEach((stop) => {
+        stop();
+      });
+    },
+  );
+
   it("is served before the shared-pool streams that queued ahead of it", async () => {
     const [other, own] = await twoDocuments();
     const direct = other.admitDirectBrowserStream(vi.fn(), { nonReplayable: true });
