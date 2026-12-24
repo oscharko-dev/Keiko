@@ -445,9 +445,10 @@ const GEAR_PATH_ORDER = ["cx", "cy", "rOut", "rIn", "teeth", "half", "slope", "g
 function gearPathTuple(args) {
   const object = /^\{(.*)\}$/su.exec(args.length === 1 ? args[0].trim() : "");
   const fields = new Map();
-  for (const field of object ? splitTopLevelArgs(object[1]) : []) {
+  const body = (object?.[1] ?? "").replace(/\/\*[\s\S]*?\*\//gu, "").replace(/\/\/[^\n]*/gu, "");
+  for (const field of splitTopLevelArgs(body)) {
     if (field.trim() === "") continue;
-    const property = /^\s*(\w+)\s*:([^:]+)$/su.exec(field);
+    const property = /^\s*(\w+)\s*:(.+)$/su.exec(field);
     if (!property || fields.has(property[1]) || !GEAR_PATH_ORDER.includes(property[1])) {
       throw new Error(`unreadable gearPath option: ${field.trim().slice(0, 80)}`);
     }
