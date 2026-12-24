@@ -368,7 +368,7 @@ async function refusedSend(window, names, blockedMs) {
   const why = await arrow
     .evaluate((button) => {
       const id = button.getAttribute("aria-describedby");
-      return id === null ? "" : (document.getElementById(id)?.textContent ?? "");
+      return id === null ? "" : (button.ownerDocument.getElementById(id)?.textContent ?? "");
     })
     .catch(() => "unread");
   const began = Date.now();
