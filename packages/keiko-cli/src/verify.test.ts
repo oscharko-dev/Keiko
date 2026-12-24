@@ -492,6 +492,15 @@ describe("runVerifyCli — Windows step scope (#4842)", () => {
     expect(JSON.parse(line ?? "{}")).toMatchObject({ notVerifiedStage: "interrupted" });
   });
 
+  it("keeps a programming error that follows Ctrl+C", async () => {
+    writePackage({ test: 'node -e "process.exit(0)"' });
+    const broken = scopeThat(() => {
+      process.emit("SIGINT");
+      return Promise.reject(new TypeError("broken"));
+    });
+    await expect(runVerifyCli(["--dir", dir], makeIo().io, broken)).rejects.toThrow("broken");
+  });
+
   it("reads an interrupted run as not checked", async () => {
     writePackage({ test: 'node -e "process.exit(0)"' });
     const c = makeIo();
@@ -505,5 +514,10 @@ describe("runVerifyCli — Windows step scope (#4842)", () => {
     );
     expect(code).toBe(3);
     expect(c.out()).toContain("cancelled");
+    const lines = persistedActivityLogLines(
+      readPersistedActivityLog(join(dir, "control")),
+      "cli.verify.not-verified",
+    );
+    expect(JSON.parse(lines[0] ?? "{}")).toMatchObject({ notVerifiedStage: "interrupted" });
   });
 });

@@ -54,7 +54,7 @@ const CLI_VERIFY_NOT_VERIFIED_OPERATION = defineActivityLogOperation({
   emitter: "verify.reportRefusal",
   fields: {
     // `step-refused`: a planned step was denied. `scope-failed`: the Windows step scope could not
-    // be set up, so no step ran at all.
+    // be set up, so no step ran. `interrupted`: the run was left on Ctrl+C.
     notVerifiedStage: {
       type: "string",
       dataClass: "closed-enum",
@@ -184,7 +184,7 @@ function parseArgs(args: readonly string[]): VerifyArgs | null {
 // Node.js: no step ran, which is neither a pass nor a failed check.
 class StepScopeError extends Error {}
 
-// Ctrl+C before the first step: nothing ran, and nothing about the scope failed.
+// The run was left on Ctrl+C: nothing about the scope failed.
 class InterruptedError extends Error {}
 
 const CONTAINER_STOPPED_NOTE =
@@ -219,13 +219,12 @@ async function runInHostScope(
 ): Promise<VerificationReport> {
   const { runVerification, VerificationError } = await loadVerification();
   if (host.platform !== "win32") return runVerification(plan, deps);
+  let interrupt: AbortSignal | undefined;
   try {
     // The handler also covers the wait for the workspace and the removal of the private copies.
     return await withInterrupt(async (signal) => {
+      interrupt = signal;
       const scope = await host.stepScope(correlationId, signal);
-      const interrupted = (error: unknown): never => {
-        throw signal.aborted ? new InterruptedError("interrupted", { cause: error }) : error;
-      };
       return scope(deps.workspace, async (stepScope) => {
         if (stepScope?.containerEngineStopped === true) io.err(CONTAINER_STOPPED_NOTE);
         const report = await runVerification(plan, {
@@ -238,14 +237,14 @@ async function runInHostScope(
           io.err(PRIVATE_COPY_NOTE);
         }
         return report;
-      }).catch(interrupted);
+      });
     });
   } catch (error) {
     // The CLI's own typed errors and a programming error keep their ordinary reporting.
     const { WorkspaceError } = await loadWorkspaceModule();
     if (error instanceof VerificationError || error instanceof WorkspaceError) throw error;
-    if (error instanceof InterruptedError) throw error;
     if (error instanceof TypeError || error instanceof ReferenceError) throw error;
+    if (interrupt?.aborted === true) throw new InterruptedError("interrupted", { cause: error });
     throw new StepScopeError(error instanceof Error ? error.message : "unknown error", {
       cause: error,
     });
@@ -342,6 +341,9 @@ async function reportRefusal(
   host: VerifyHost,
   correlationId: string,
 ): Promise<void> {
+  if (report.overallStatus === "cancelled") {
+    await logNotVerified(host, correlationId, "interrupted", 0);
+  }
   if (report.overallStatus !== "denied") return;
   await logNotVerified(host, correlationId, "step-refused", report.counts.denied);
   if (host.platform !== "win32") return;
@@ -376,7 +378,7 @@ async function reportFailure(
     loadVerification(),
   ]);
   if (error instanceof InterruptedError) {
-    await logNotVerified(host, correlationId, "interrupted", 0);
+    await logNotVerified(host, correlationId, "interrupted", 0, error.cause);
     io.err("Not checked: interrupted.\n");
     return EXIT_NOT_VERIFIED;
   }
