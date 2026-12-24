@@ -24,6 +24,7 @@ import {
   INTERRUPT_SIGNALS,
   deniedOutputSegment,
   installExitHandlers,
+  interruptHandler,
   parseArgs,
   stopAndExit,
 } from "../testing/upgrade-lab/run.mjs";
@@ -91,7 +92,17 @@ describe("parseArgs", () => {
 });
 
 describe("deniedOutputSegment", () => {
-  const patterns = [".claude", ".keiko", ".git", "node_modules", "**/*.pem", "secrets/**"];
+  const patterns = [
+    ".claude",
+    ".keiko",
+    ".git",
+    "node_modules",
+    ".env.*",
+    "*.key",
+    "id_rsa?",
+    "**/*.pem",
+    "secrets/**",
+  ];
 
   it("names the segment Keiko would refuse, case-insensitively", () => {
     expect(deniedOutputSegment(resolve("/work", ".Claude", "worktrees", "x"), patterns)).toBe(
@@ -100,7 +111,19 @@ describe("deniedOutputSegment", () => {
     expect(deniedOutputSegment(resolve("/a", "node_modules", "b"), patterns)).toBe("node_modules");
   });
 
-  it("accepts a folder without such a segment and ignores glob patterns", () => {
+  it("matches a one-segment glob against a whole segment, case-insensitively", () => {
+    expect(deniedOutputSegment(resolve("/bench", ".ENV.local", "run"), patterns)).toBe(
+      ".ENV.local",
+    );
+    expect(deniedOutputSegment(resolve("/bench", "lab.key"), patterns)).toBe("lab.key");
+    expect(deniedOutputSegment(resolve("/bench", "id_rsa2"), patterns)).toBe("id_rsa2");
+    // A glob matches the whole segment, never a part of it, and regex characters stay literal.
+    expect(deniedOutputSegment(resolve("/bench", "lab.keys"), patterns)).toBeUndefined();
+    expect(deniedOutputSegment(resolve("/bench", "xenv.local"), patterns)).toBeUndefined();
+    expect(deniedOutputSegment(resolve("/bench", "id_rsa"), patterns)).toBeUndefined();
+  });
+
+  it("accepts a folder without such a segment and ignores patterns over several segments", () => {
     expect(deniedOutputSegment(resolve("/bench", "run1"), patterns)).toBeUndefined();
     expect(deniedOutputSegment(resolve("/bench", "secrets", "x.pem"), patterns)).toBeUndefined();
   });
@@ -137,12 +160,15 @@ describe("adapter ranges", () => {
   it("covers the edges of each half-open range", () => {
     expect(adapterFor("1.5.15").id).toBe("v1.5-unpaired");
     expect(adapterFor("1.5.16").id).toBe("v1.5-paired");
+    expect(adapterFor("1.5.19").id).toBe("v1.5-paired");
+    expect(adapterFor("1.6.0").id).toBe("v1.6");
     expect(adapterFor("1.6.0").secretChannel).toBe("stdin");
-    expect(adapterFor("1.6.99").id).toBe("v1.5-paired");
+    expect(adapterFor("1.6.99").id).toBe("v1.6");
     expect(adapterFor("1.7.0").id).toBe("v1.7");
     expect(adapterFor("1.99.99").id).toBe("v1.7");
-    expect(inRange("1.7.0", ADAPTERS[1].range)).toBe(false);
-    expect(inRange("2.0.0", ADAPTERS[2].range)).toBe(false);
+    expect(inRange("1.6.0", ADAPTERS[1].range)).toBe(false);
+    expect(inRange("1.7.0", ADAPTERS[2].range)).toBe(false);
+    expect(inRange("2.0.0", ADAPTERS[3].range)).toBe(false);
   });
 
   it("refuses a version no adapter covers, and an overlap", () => {
@@ -276,6 +302,17 @@ describe("result", () => {
     expect(negativeControlFailure([section()], true)).toBeUndefined();
     const wrong = section({ negativeControl: [{ kind: "pod", outcome: "wrong", checks: [] }] });
     expect(negativeControlFailure([wrong], true)).toMatchObject({ reason: "negative-control" });
+    // One damage seen at its place does not make up for another one the bench missed.
+    const wrongBesideRed = section({
+      negativeControl: [
+        { kind: "chat", outcome: "red-at-the-right-place", checks: [] },
+        { kind: "pod", outcome: "wrong", checks: [] },
+      ],
+    });
+    expect(negativeControlFailure([wrongBesideRed], true)).toMatchObject({
+      reason: "negative-control",
+      message: "the negative control missed its damage: 1.6.0/pod",
+    });
     expect(negativeControlFailure([section({ negativeControl: [] })], true)).toMatchObject({
       reason: "negative-control",
     });
@@ -394,10 +431,45 @@ describe("stopAndExit", () => {
 describe("installExitHandlers", () => {
   it("ends the run on a crash and on Ctrl+C, a stop request and a closed terminal", () => {
     const proc = new EventEmitter();
-    installExitHandlers(proc);
+    const signals = [];
+    installExitHandlers(proc, (signal) => signals.push(signal));
     expect(INTERRUPT_SIGNALS).toEqual(["SIGINT", "SIGTERM", "SIGHUP"]);
     for (const event of ["unhandledRejection", "uncaughtException", ...INTERRUPT_SIGNALS]) {
       expect(proc.listenerCount(event)).toBe(1);
     }
+    // Every signal reaches the one handler, also after the first one.
+    proc.emit("SIGINT", "SIGINT");
+    proc.emit("SIGINT", "SIGINT");
+    proc.emit("SIGHUP", "SIGHUP");
+    expect(signals).toEqual(["SIGINT", "SIGINT", "SIGHUP"]);
+  });
+
+  it("stops the run on the first signal and ends it at once on the next one", async () => {
+    const events = [];
+    let release;
+    const deps = {
+      refuse: () => events.push("refuse"),
+      kill: () => events.push("kill"),
+      killMocks: () => events.push("kill mocks"),
+      services: { mock: { stop: () => new Promise((resolveStop) => (release = resolveStop)) } },
+      exit: (code) => events.push(`exit ${String(code)}`),
+      write: (line) => events.push(line.trim()),
+      waitMs: 60_000,
+    };
+    const handle = interruptHandler(deps);
+    const first = handle("SIGINT");
+    // The mock's stop hangs: a second Ctrl+C must not wait for it.
+    handle("SIGINT");
+    expect(events).toEqual([
+      "[upgrade-lab] bench failure (interrupted by SIGINT)",
+      "refuse",
+      "kill",
+      "[upgrade-lab] interrupted again by SIGINT: ending now",
+      "kill",
+      "kill mocks",
+      "exit 2",
+    ]);
+    release();
+    await first;
   });
 });

@@ -17,7 +17,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { STORE_DAMAGE } from "../testing/upgrade-lab/adapters/store-damage.mjs";
+import { STORE_DAMAGE, changeOne } from "../testing/upgrade-lab/adapters/store-damage.mjs";
 import {
   copyProtectedAcls,
   plantDamage,
@@ -64,9 +64,13 @@ const RECORDS = Object.freeze({
   "knowledge-pod": { name: SEED.podName, documents: 3 },
 });
 
-/** A fake adapter: reads answer from `records`, uses succeed unless named in `broken`. */
+/**
+ * A fake adapter: reads answer from `records`, uses succeed unless named in `broken`. A continued
+ * chat carries the attachment to the model (`marked.count`) unless `broken` names "attachment".
+ */
 function fakeAdapter({ records = RECORDS, broken = [], throwing = [], references = 3 } = {}) {
   const calls = [];
+  const marked = { count: 0 };
   const read = (check) => async () => {
     calls.push(`read:${check}`);
     if (throwing.includes(check)) throw new Error("window did not open");
@@ -83,14 +87,15 @@ function fakeAdapter({ records = RECORDS, broken = [], throwing = [], references
     useModelConnection: async () => !broken.includes("model-connection"),
     useServerSettings: async () => !broken.includes("settings-server"),
     useBrowserSettings: async () => !broken.includes("settings-browser"),
-    useChat: async (_page, { text }) =>
-      broken.includes("chat")
-        ? undefined
-        : { ...records.chat, turns: [...records.chat.turns, text, "answer"] },
+    useChat: async (_page, { text }) => {
+      if (broken.includes("chat")) return undefined;
+      if (!broken.includes("attachment")) marked.count += 1;
+      return { ...records.chat, turns: [...records.chat.turns, text, "answer"] };
+    },
     useRepository: async () => !broken.includes("repository"),
     usePod: async () => ({ answered: !broken.includes("knowledge-pod"), references }),
   };
-  return { adapter: { ui, missing: {} }, calls };
+  return { adapter: { ui, missing: {}, marked }, calls };
 }
 
 function context(adapter, overrides = {}) {
@@ -101,6 +106,9 @@ function context(adapter, overrides = {}) {
     expected: structuredClone(RECORDS),
     readinessRequests: () => 5,
     readinessAtStart: 5,
+    chatRequests: () => 7,
+    chatAtStart: 7,
+    markedRequests: () => adapter.marked?.count ?? 0,
     now: () => (clock += 10),
     ...overrides,
   };
@@ -380,6 +388,110 @@ describe("verifyThroughUi", () => {
     ]);
   });
 
+  it("loses a chat whose continuation no longer carries its attachment, and keeps its new turn", async () => {
+    const { adapter } = fakeAdapter({ broken: ["attachment"] });
+    const heard = [];
+    const report = async (check, phase, detail) =>
+      heard.push(`${check} ${phase} ${String(detail)}`);
+    const { checks, nextExpected } = await verifyThroughUi(context(adapter, { report }));
+    expect(statusOf(checks)).toMatchObject({ chat: "lost:unusable", repository: "kept" });
+    // The chat shows the continued turn either way: a later start must show it again.
+    expect(nextExpected.chat.turns.slice(-2)).toEqual([SEED.continueText, "answer"]);
+    expect(heard).toContain("chat use the continuation did not carry the attachment");
+    const carried = fakeAdapter();
+    const kept = await verifyThroughUi(context(carried.adapter));
+    expect(statusOf(kept.checks).chat).toBe("kept");
+    expect(carried.adapter.marked.count).toBe(1);
+  });
+
+  it("keeps the checks body-free: no record, text or name of an item reaches them", async () => {
+    const records = {
+      ...RECORDS,
+      chat: { title: "Changed title", turns: ["a changed turn"] },
+      repository: undefined,
+    };
+    const { adapter } = fakeAdapter({
+      records,
+      broken: ["knowledge-pod"],
+      throwing: ["settings-browser"],
+    });
+    const { checks } = await verifyThroughUi(context(adapter));
+    const text = JSON.stringify(checks);
+    for (const body of [
+      SEED.chatTitle,
+      ...SEED.turns,
+      "Changed title",
+      "a changed turn",
+      SEED.podName,
+      "sample-repo",
+      "e2e-chat-model",
+      "window did not open",
+    ]) {
+      expect(text).not.toContain(body);
+    }
+    const allowed = new Set([
+      "id",
+      "status",
+      "part",
+      "reason",
+      "recovery",
+      "expectedDigest",
+      "observedDigest",
+      "durationMs",
+    ]);
+    for (const check of checks)
+      for (const key of Object.keys(check)) expect(allowed.has(key)).toBe(true);
+  });
+
+  it("loses a chat that no longer answers, and keeps the seeded record as the next expectation", async () => {
+    const { adapter } = fakeAdapter({ broken: ["chat"] });
+    const { checks, nextExpected } = await verifyThroughUi(context(adapter));
+    expect(statusOf(checks).chat).toBe("lost:unusable");
+    expect(nextExpected.chat).toEqual(RECORDS.chat);
+  });
+
+  it("counts any model request before the first use as asked again, but not the uses' own", async () => {
+    let chats = 7;
+    const { adapter } = fakeAdapter();
+    const send = adapter.ui.useModelConnection;
+    adapter.ui.useModelConnection = async (...args) => {
+      chats += 2;
+      return send(...args);
+    };
+    const quiet = await verifyThroughUi(context(adapter, { chatRequests: () => chats }));
+    expect(quiet.checks[0]).toMatchObject({ status: "kept" });
+    expect(quiet.checks[0].reason).toBeUndefined();
+    // A request without the readiness tool while the new version restores, before any use.
+    const restore = fakeAdapter().adapter;
+    restore.ui.readModelConnection = async () => {
+      chats += 1;
+      return structuredClone(RECORDS["model-connection"]);
+    };
+    const asked = await verifyThroughUi(
+      context(restore, { chatRequests: () => chats, chatAtStart: chats }),
+    );
+    expect(asked.checks[0]).toMatchObject({
+      status: "lost",
+      part: "changed",
+      reason: "model-asked-again",
+    });
+  });
+
+  it("counts the model requests only until the first repair, which makes requests of its own", async () => {
+    let chats = 7;
+    const records = {
+      ...RECORDS,
+      "model-connection": { ...RECORDS["model-connection"], active: false },
+    };
+    const { adapter } = fakeAdapter({ records });
+    adapter.ui.activateModel = async () => {
+      chats += 3;
+    };
+    const { checks } = await verifyThroughUi(context(adapter, { chatRequests: () => chats }));
+    expect(checks[0]).toMatchObject({ status: "lost", recovery: "activated-again" });
+    expect(checks[0].reason).toBeUndefined();
+  });
+
   it("marks a function the start version did not have as not applicable, without reading it", async () => {
     const { adapter, calls } = fakeAdapter();
     const { checks, nextExpected } = await verifyThroughUi(
@@ -398,13 +510,26 @@ describe("verifyThroughUi", () => {
 describe("seed", () => {
   it("drives every seeding step in order, and only the applicable ones", async () => {
     const calls = [];
-    const ui = new Proxy({}, { get: (_target, name) => async () => calls.push(name) });
+    let marked = 0;
+    const ui = new Proxy(
+      {
+        seedChat: async (_page, { afterTurn }) => {
+          calls.push("seedChat");
+          for (const _turn of SEED.turns) {
+            marked += 1;
+            await afterTurn();
+          }
+        },
+      },
+      { get: (target, name) => target[name] ?? (async () => calls.push(name)) },
+    );
     const adapter = { ui, missing: {} };
     await seedThroughUi({
       page: {},
       adapter,
       mockBaseUrl: "http://127.0.0.1:1/v1",
       fixtures: { attachment: "a", repositoryPath: "r", podFiles: [] },
+      markedRequests: () => marked,
     });
     expect(calls).toEqual([
       "setupGateway",
@@ -436,6 +561,51 @@ describe("seed", () => {
       fixtures: {},
     });
     expect(calls).toEqual(["setupGateway", "waitForWorkspace", "closeAllWindows"]);
+  });
+
+  it("fails the seed when the first turn or a later turn does not carry the attachment", async () => {
+    const seed = (carriedBy) => {
+      let marked = 0;
+      const seen = [];
+      const ui = new Proxy(
+        {
+          seedChat: async (_page, options) => {
+            seen.push(options);
+            for (const [index] of SEED.turns.entries()) {
+              if (carriedBy.includes(index)) marked += 1;
+              await options.afterTurn();
+            }
+          },
+        },
+        { get: (target, name) => target[name] ?? (async () => undefined) },
+      );
+      const missing = {
+        repository: "x",
+        "knowledge-pod": "x",
+        "settings-server": "x",
+        "settings-browser": "x",
+      };
+      return {
+        seen,
+        done: seedThroughUi({
+          page: {},
+          adapter: { ui, missing },
+          mockBaseUrl: "",
+          fixtures: { attachment: "notes.txt" },
+          markedRequests: () => marked,
+        }),
+      };
+    };
+    const carried = seed([0, 1, 2]);
+    await carried.done;
+    expect(carried.seen[0]).toMatchObject({
+      title: SEED.chatTitle,
+      attachment: "notes.txt",
+      turns: SEED.turns,
+    });
+    await expect(seed([1, 2]).done).rejects.toThrow(/with the first turn/u);
+    await expect(seed([0, 1]).done).rejects.toThrow(/with a later turn/u);
+    await expect(seed([0]).done).rejects.toMatchObject({ reason: "seed" });
   });
 
   it("keeps browser settings that survive a reload, and fails the seed when they do not", async () => {
@@ -564,6 +734,17 @@ describe("seed", () => {
         windowsHide: true,
       }).trim();
     expect(head(one.repositoryPath)).toBe(head(two.repositoryPath));
+    // The id is the same because author, committer and both dates are fixed, not by chance.
+    expect(
+      execFileSync("git", ["log", "-1", "--format=%an <%ae> %at | %cn <%ce> %ct"], {
+        cwd: one.repositoryPath,
+        encoding: "utf8",
+        windowsHide: true,
+      }).trim(),
+    ).toBe(
+      `Upgrade Lab <upgrade-lab@example.invalid> ${String(Date.UTC(2026, 0, 1) / 1000)} | ` +
+        `Upgrade Lab <upgrade-lab@example.invalid> ${String(Date.UTC(2026, 0, 1) / 1000)}`,
+    );
     expect(readFileSync(join(one.repositoryPath, "src", "marker.txt"), "utf8")).toContain(
       SEED.repositoryMarker,
     );
@@ -672,6 +853,56 @@ describe("planted damage", () => {
     sqlite(join(ui, "keiko-ui.db"), "DROP TABLE workspace_manifest_roots;");
     expect(() => plantDamage({ kind: "repository", adapter, sandbox, seeded })).toThrow();
     expect(count(join(ui, "keiko-ui.db"), "SELECT count(*) AS n FROM projects")).toBe(2);
+    // A statement that already removed rows is undone when a later one fails.
+    expect(() =>
+      changeOne(join(ui, "keiko-ui.db"), [["DELETE FROM projects"], ["DELETE FROM no_such_table"]]),
+    ).toThrow(/no_such_table/u);
+    expect(count(join(ui, "keiko-ui.db"), "SELECT count(*) AS n FROM projects")).toBe(2);
+    expect(
+      changeOne(join(ui, "keiko-ui.db"), [
+        ["DELETE FROM projects WHERE rowid = (SELECT min(rowid) FROM projects)"],
+      ]),
+    ).toBe(1);
+  });
+
+  it("keeps a locked database's own error, and a failed rollback beside the first error", () => {
+    const fakeDatabase = (fail) => {
+      const calls = [];
+      return {
+        calls,
+        open: () => ({
+          isTransaction: true,
+          exec: (sql) => {
+            calls.push(sql);
+            if (fail[sql] !== undefined) throw fail[sql];
+          },
+          prepare: () => ({
+            run: () => {
+              throw new Error("disk I/O error");
+            },
+          }),
+          close: () => calls.push("close"),
+        }),
+      };
+    };
+    const locked = fakeDatabase({ "BEGIN IMMEDIATE": new Error("database is locked") });
+    expect(() => changeOne("x.db", [["DELETE FROM projects"]], locked.open)).toThrow(
+      "database is locked",
+    );
+    expect(locked.calls).toEqual(["BEGIN IMMEDIATE", "close"]);
+    const stuck = fakeDatabase({ ROLLBACK: new Error("cannot rollback") });
+    let thrown;
+    try {
+      changeOne("x.db", [["DELETE FROM projects"]], stuck.open);
+    } catch (error) {
+      thrown = error;
+    }
+    expect(thrown).toBeInstanceOf(AggregateError);
+    expect(thrown.errors.map((error) => error.message)).toEqual([
+      "disk I/O error",
+      "cannot rollback",
+    ]);
+    expect(stuck.calls).toEqual(["BEGIN IMMEDIATE", "ROLLBACK", "close"]);
   });
 });
 

@@ -23,6 +23,8 @@ export const SEED = Object.freeze({
   token: "upgrade-lab-token",
   chatTitle: "Upgrade lab chat",
   attachmentName: "upgrade-lab-notes.txt",
+  // The attachment's own text: a chat request that holds it carried the attachment to the model.
+  attachmentMarker: "UPGRADE_LAB_ATTACHMENT_7F3A",
   turns: Object.freeze([
     "Upgrade lab turn one: please read the attached notes.",
     "Upgrade lab turn two.",
@@ -124,8 +126,37 @@ async function seedBrowserSettings(ui, page) {
   }
 }
 
-/** Creates every item the old version has, through its interface. */
-export async function seedThroughUi({ page, adapter, mockBaseUrl, fixtures }) {
+/**
+ * The chat with its attachment and turns. The reopened chat shows no attachment, so the attachment is
+ * proven by use: the first turn must carry it to the model, and so must a later turn, from the
+ * stored chat. A version that never sends it again is a failed seed, never a later loss.
+ */
+async function seedChat(ui, page, { attachment, markedRequests }) {
+  const marked = [markedRequests()];
+  await ui.seedChat(page, {
+    title: SEED.chatTitle,
+    attachment,
+    turns: SEED.turns,
+    afterTurn: () => {
+      marked.push(markedRequests());
+    },
+  });
+  if (marked.length !== SEED.turns.length + 1 || marked[1] <= marked[0]) {
+    throw new BenchError("seed", "the old version did not send the attachment with the first turn");
+  }
+  if (marked.at(-1) <= marked.at(-2)) {
+    throw new BenchError(
+      "seed",
+      "the old version did not send the stored attachment with a later turn",
+    );
+  }
+}
+
+/**
+ * Creates every item the old version has, through its interface. `markedRequests()` counts the chat
+ * requests that carried the attachment's marker.
+ */
+export async function seedThroughUi({ page, adapter, mockBaseUrl, fixtures, markedRequests }) {
   const { ui } = adapter;
   await ui.setupGateway(page, { baseUrl: mockBaseUrl, token: SEED.token });
   await ui.waitForWorkspace(page);
@@ -137,11 +168,7 @@ export async function seedThroughUi({ page, adapter, mockBaseUrl, fixtures }) {
   // The chat is created before the repository is added, so it belongs to the start folder's project
   // and the repository's damage cannot reach it.
   if (applicable(adapter, "chat")) {
-    await ui.seedChat(page, {
-      title: SEED.chatTitle,
-      attachment: fixtures.attachment,
-      turns: SEED.turns,
-    });
+    await seedChat(ui, page, { attachment: fixtures.attachment, markedRequests });
   }
   if (applicable(adapter, "repository"))
     await ui.seedRepository(page, { path: fixtures.repositoryPath });

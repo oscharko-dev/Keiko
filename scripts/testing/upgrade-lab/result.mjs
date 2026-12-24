@@ -98,10 +98,23 @@ function controlRows(sections) {
   );
 }
 
+/** The check ids of the first scenario any start version finished: a failed run may have fewer. */
+function checkIds(sections) {
+  for (const section of sections) {
+    const first = Object.values(section.scenarios)[0];
+    if (first !== undefined) return first.map((check) => check.id);
+  }
+  return [];
+}
+
+function lossLine(loss) {
+  return `- ${loss.check}: ${loss.part}${loss.reason === undefined ? "" : ` (${loss.reason})`}`;
+}
+
 /** `summary.md`: the verdict, the table of checks and the negative control, for a person. */
 export function renderSummary(document) {
   const sections = document.startVersions;
-  const ids = sections[0]?.scenarios.clean.map((check) => check.id) ?? [];
+  const ids = checkIds(sections);
   const lines = [
     document.to === null
       ? "# Upgrade lab"
@@ -122,9 +135,7 @@ export function renderSummary(document) {
     "",
     "## Losses",
     "",
-    ...(document.losses.length === 0
-      ? ["None."]
-      : document.losses.map((loss) => `- ${loss.check}: ${loss.part}`)),
+    ...(document.losses.length === 0 ? ["None."] : document.losses.map(lossLine)),
     "",
   ];
   return lines.join("\n");

@@ -98,7 +98,13 @@ function startRecord(label, run) {
 
 async function seedAndRead({ from, mock }, page, fixtures) {
   try {
-    await seedThroughUi({ page, adapter: from.adapter, mockBaseUrl: mock.baseUrl, fixtures });
+    await seedThroughUi({
+      page,
+      adapter: from.adapter,
+      mockBaseUrl: mock.baseUrl,
+      fixtures,
+      markedRequests: mock.markedRequests,
+    });
     return await readExpected({ page, adapter: from.adapter });
   } catch (error) {
     throw new BenchError("seed", `seeding ${from.label} through its interface failed`, {
@@ -155,10 +161,10 @@ function targetFailure({ to, from }, label, error) {
 async function verifyNew(context, job) {
   const { to, from, mock } = context;
   context.progress(`${from.label} -> ${to.label}: ${job.label}`);
-  const readinessAtStart = mock.readinessRequests();
+  const counted = { readinessAtStart: mock.readinessRequests(), chatAtStart: mock.chatRequests() };
   let run;
   try {
-    run = await verifyStart(context, { ...job, readinessAtStart });
+    run = await verifyStart(context, { ...job, ...counted });
   } catch (error) {
     throw mockLost(mock, job.label, error) ?? targetFailure(context, job.label, error);
   }
@@ -167,7 +173,8 @@ async function verifyNew(context, job) {
   return { ...run.value, record: startRecord(`${to.label}:${job.label}`, run) };
 }
 
-function verifyStart(context, { sandbox, port, fixtures, expected, label, readinessAtStart }) {
+function verifyStart(context, job) {
+  const { sandbox, port, fixtures, expected, label, readinessAtStart, chatAtStart } = job;
   const { to, from, mock } = context;
   return withKeiko({ side: to, sandbox, port, fixtures, stop: "clean" }, (page) =>
     verifyThroughUi({
@@ -176,7 +183,10 @@ function verifyStart(context, { sandbox, port, fixtures, expected, label, readin
       expected,
       missing: from.adapter.missing,
       readinessRequests: mock.readinessRequests,
+      chatRequests: mock.chatRequests,
+      markedRequests: mock.markedRequests,
       readinessAtStart,
+      chatAtStart,
       mockBaseUrl: mock.baseUrl,
       report: async (check, phase, detail) => {
         appendFileSync(
@@ -198,8 +208,8 @@ function verifyStart(context, { sandbox, port, fixtures, expected, label, readin
   );
 }
 
-async function damageCases(context, clean) {
-  const cases = [];
+/** Runs the negative control into `cases`, one planted damage after the other. */
+async function damageCases(context, clean, cases) {
   for (const kind of Object.keys(DAMAGE_KINDS)) {
     if (context.from.adapter.missing[kind] !== undefined) {
       // The start version never had this item: nothing to damage, nothing to prove.
@@ -217,53 +227,77 @@ async function damageCases(context, clean) {
     const outcome = evaluateCase({ kind, clean: clean.checks, damaged: damaged.checks });
     cases.push({ kind, outcome, removedRecords: removed, checks: damaged.checks });
   }
-  return cases;
 }
 
-/** Runs every scenario of one start version and returns its section of the result. */
-export async function runStartVersion(context) {
-  const { from, root, negativeControl } = context;
-  const cleanPort = await context.reservePort();
+/** The clean sandbox: seed, clean stop, snapshot, then the new version twice and the damages. */
+async function cleanScenarios(context, section) {
+  const { from, root } = context;
+  const port = await context.reservePort();
   const sandbox = createSandbox({ root, label: `${from.label}-clean`, proxyUrl: context.proxyUrl });
-  const seeded = await seedOld(context, sandbox, cleanPort, "clean");
+  const seeded = await seedOld(context, sandbox, port, "clean");
+  section.starts.push(seeded.record);
   const snapshotDir = join(root, `${from.label}-snapshot`);
   takeSnapshot(sandbox, snapshotDir);
-  const base = { sandbox, port: cleanPort, fixtures: seeded.fixtures };
+  const base = { sandbox, port, fixtures: seeded.fixtures };
   const clean = await verifyNew(context, { ...base, expected: seeded.expected, label: "clean" });
+  section.scenarios.clean = clean.checks;
+  section.starts.push(clean.record);
   const second = await verifyNew(context, {
     ...base,
     expected: clean.nextExpected,
     label: "second-start",
   });
-  const cases = negativeControl
-    ? await damageCases(context, {
-        ...base,
-        snapshotDir,
-        checks: clean.checks,
-        expected: seeded.expected,
-        seeded: seededNames(seeded.fixtures),
-      })
-    : [];
-  const uncleanBox = createSandbox({
+  section.scenarios["second-start"] = second.checks;
+  section.starts.push(second.record);
+  if (!context.negativeControl) return;
+  const damage = { ...base, snapshotDir, checks: clean.checks, expected: seeded.expected };
+  await damageCases(
+    context,
+    { ...damage, seeded: seededNames(seeded.fixtures) },
+    section.negativeControl,
+  );
+}
+
+/** A second sandbox: the old version is killed after its seed, then the new version starts once. */
+async function uncleanScenario(context, section) {
+  const { from, root } = context;
+  const sandbox = createSandbox({
     root,
     label: `${from.label}-unclean`,
     proxyUrl: context.proxyUrl,
   });
-  const uncleanPort = await context.reservePort();
-  const killed = await seedOld(context, uncleanBox, uncleanPort, "unclean");
+  const port = await context.reservePort();
+  const killed = await seedOld(context, sandbox, port, "unclean");
+  section.starts.push(killed.record);
   const unclean = await verifyNew(context, {
-    sandbox: uncleanBox,
-    port: uncleanPort,
+    sandbox,
+    port,
     fixtures: killed.fixtures,
     expected: killed.expected,
     label: "unclean",
   });
-  return {
+  section.scenarios.unclean = unclean.checks;
+  section.starts.push(unclean.record);
+}
+
+/**
+ * Runs every scenario of one start version and returns its section of the result. The section is
+ * handed to `publish(section)` before the first step and filled as the steps finish, so a later
+ * failure keeps every scenario and damage case that was already verified, its losses included.
+ */
+export async function runStartVersion(context) {
+  const { from } = context;
+  const section = {
     from: from.label,
     productVersion: from.artifact.productVersion,
     adapter: from.adapter.id,
-    scenarios: { clean: clean.checks, "second-start": second.checks, unclean: unclean.checks },
-    negativeControl: cases,
-    starts: [seeded.record, clean.record, second.record, killed.record, unclean.record],
+    build: from.artifact.build,
+    scenarios: {},
+    negativeControl: [],
+    starts: [],
   };
+  context.publish?.(section);
+  await cleanScenarios(context, section);
+  await uncleanScenario(context, section);
+  return section;
 }

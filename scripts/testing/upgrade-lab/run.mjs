@@ -25,15 +25,17 @@ import {
   renderSummary,
 } from "./result.mjs";
 import { runStartVersion } from "./scenario.mjs";
+import { SEED } from "./seed.mjs";
 import { BenchError, benchFailureReason } from "./session/bench-error.mjs";
 import { startDenyProxy } from "./session/deny-proxy.mjs";
 import { killLiveServers, refuseNewServers } from "./session/keiko-process.mjs";
 import { killMockProcesses, startModelMock } from "./session/model-mock.mjs";
 import { parseTarget, prepareKeiko } from "./session/prepare.mjs";
-import { listingDigest, realKeikoFolders } from "./session/real-folders.mjs";
+import { listingDigest, realFolderHolding, realKeikoFolders } from "./session/real-folders.mjs";
 import {
   claimLabOutput,
   labSourceDigest,
+  lockLabOutput,
   resetLabFolder,
   writeLabResult,
 } from "./session/result-file.mjs";
@@ -42,12 +44,22 @@ import { FAILING_STATUSES, STATUSES } from "./verify.mjs";
 const LAB_ROOT = fileURLToPath(new URL(".", import.meta.url));
 const REPO_ROOT = resolve(LAB_ROOT, "..", "..", "..");
 const DEFAULT_OUT = join(REPO_ROOT, ".keiko-lab", "upgrade");
-// The shared files the verdict also depends on; the source digest covers them.
+// The shared files the verdict also depends on, with the sources of what the model mock and the
+// install import; the source digest covers them. A checkout's own packing is named by its commit.
 const SHARED_SOURCES = Object.freeze(
   [
     ["tests", "e2e", "support", "model-mock-server.mjs"],
+    ["tests", "e2e", "support", "grounding-accounting-witness.mjs"],
+    ["tests", "e2e", "support", "salience-model-mock.mjs"],
+    ["packages", "keiko-server", "src", "grounded-prompt.ts"],
+    ["packages", "keiko-server", "src", "conversation-prompt.ts"],
+    ["packages", "keiko-server", "src", "grounded-answer.ts"],
+    ["packages", "keiko-model-gateway", "src", "prompt-token-accounting.ts"],
+    ["packages", "keiko-memory-capture", "src", "salience.ts"],
     ["scripts", "testing", "release-lab", "prepare-artifact.mjs"],
+    ["scripts", "testing", "release-lab", "windows-command.mjs"],
     ["scripts", "lib", "smoke-browser-pairing.mjs"],
+    ["scripts", "lib", "is-main-module.mjs"],
   ].map((parts) => join(REPO_ROOT, ...parts)),
 );
 const USAGE =
@@ -97,20 +109,28 @@ export function parseArgs(argv) {
   return options;
 }
 
+/** A one-segment pattern (`.env`, `*.key`, `.env.*`) as a whole-segment, case-blind regex. */
+function segmentPattern(pattern) {
+  const source = [...pattern]
+    .map((character) => {
+      if (character === "*") return ".*";
+      if (character === "?") return ".";
+      return /[$()+.[\\\]^{|}]/u.test(character) ? `\\${character}` : character;
+    })
+    .join("");
+  return new RegExp(`^${source}$`, "iu");
+}
+
 /**
- * Keiko refuses a folder under a tool-state or credential segment (`.claude`, `.keiko`, `.git`, …)
- * as a repository. The bench's repository lives in its output folder, so such an output folder
- * could never prove the repository check: it is refused before anything starts.
+ * Keiko refuses a folder under a tool-state or credential segment (`.claude`, `.keiko`, `.git`,
+ * `*.key`, …) as a repository. The bench's repository lives in its output folder, so such an output
+ * folder could never prove the repository check: it is refused before anything starts.
  */
 export function deniedOutputSegment(out, patterns) {
-  const names = new Set(
-    patterns
-      .filter((pattern) => !/[*?[\]{}/\\]/u.test(pattern))
-      .map((pattern) => pattern.toLowerCase()),
-  );
+  const matchers = patterns.filter((pattern) => !/[/\\]/u.test(pattern)).map(segmentPattern);
   return resolve(out)
     .split(sep)
-    .find((segment) => names.has(segment.toLowerCase()));
+    .find((segment) => matchers.some((matcher) => matcher.test(segment)));
 }
 
 async function deniedPatterns() {
@@ -174,7 +194,8 @@ async function runAll(options, out, services, state) {
       negativeControl: options.negativeControl,
       progress: services.progress,
     };
-    state.sections.push(await runStartVersion(context)); // NOSONAR typescript:S9382 -- start versions run one after another
+    context.publish = (section) => state.sections.push(section);
+    await runStartVersion(context); // NOSONAR typescript:S9382 -- start versions run one after another
   }
 }
 
@@ -183,7 +204,12 @@ function resultBody({ to, sections, options, realBefore, realAfter, services, st
     to:
       to === undefined
         ? null
-        : { label: to.label, productVersion: to.artifact.productVersion, adapter: to.adapter.id },
+        : {
+            label: to.label,
+            productVersion: to.artifact.productVersion,
+            adapter: to.adapter.id,
+            build: to.artifact.build,
+          },
     negativeControlRequired: options.negativeControl,
     startVersions: sections,
     losses: realLosses(sections),
@@ -201,11 +227,37 @@ function resultBody({ to, sections, options, realBefore, realAfter, services, st
   };
 }
 
-function bodyFailure(body, sections, options) {
-  if (!body.isolation.realKeikoFolders.unchanged) {
+/** A real Keiko folder that changed, or that could not be listed whole, voids any other verdict. */
+function realFolderFailure(body) {
+  const real = body.isolation.realKeikoFolders;
+  if (!real.unchanged) {
     return new BenchError("real-folder-touched", "a real Keiko folder changed during the run");
   }
-  return unreadableFailure(sections) ?? negativeControlFailure(sections, options.negativeControl);
+  if (real.truncated) {
+    return new BenchError(
+      "real-folder-unlisted",
+      "a real Keiko folder is too large to list whole, so the lab cannot prove it unchanged",
+    );
+  }
+  return undefined;
+}
+
+/** The run's failure: a touched real folder first, then a failed step, then the verdict's own. */
+function verdictFailure(failure, body, sections, options) {
+  return (
+    realFolderFailure(body) ??
+    failure ??
+    unreadableFailure(sections) ??
+    negativeControlFailure(sections, options.negativeControl)
+  );
+}
+
+function noteFailure(out, error) {
+  try {
+    appendFileSync(join(out, "bench-error.log"), `${inspect(error, { depth: 6 })}\n`);
+  } catch (logError) {
+    process.stderr.write(`[upgrade-lab] ${String(error)}\n${String(logError)}\n`);
+  }
 }
 
 function writeResult(out, { checks, body, failure }) {
@@ -298,11 +350,23 @@ export async function main(
       "output-folder",
       `the output folder lies under "${segment}", which Keiko refuses as a repository`,
     );
+  const realFolders = realKeikoFolders();
+  if (realFolderHolding(options.out, realFolders) !== undefined)
+    throw new BenchError("output-folder", "the output folder lies inside a real Keiko folder");
   const out = claimLabOutput(options.out, BENCH);
+  const release = lockLabOutput(out, BENCH);
+  try {
+    return await runLocked({ options, out, log, serviceStopMs, startedAt, realFolders });
+  } finally {
+    release();
+  }
+}
+
+/** The run once its output folder is claimed and marked as in use. */
+async function runLocked({ options, out, log, serviceStopMs, startedAt, realFolders }) {
   // A reused output folder keeps its npm artifacts, never an earlier run's verdict or error.
   for (const stale of ["result.json", "summary.md", "bench-error.log"])
     rmSync(join(out, stale), { force: true });
-  const realFolders = realKeikoFolders();
   const realBefore = listingDigest(realFolders);
   const services = {
     proxy: undefined,
@@ -314,7 +378,7 @@ export async function main(
   running.services = services;
   try {
     services.proxy = await startDenyProxy();
-    services.mock = await startModelMock();
+    services.mock = await startModelMock({ token: SEED.token, marker: SEED.attachmentMarker });
     await runAll(options, out, services, run);
   } catch (error) {
     failure = error;
@@ -326,8 +390,11 @@ export async function main(
   }
   const realAfter = listingDigest(realFolders);
   const body = resultBody({ ...run, options, realBefore, realAfter, services, startedAt });
-  failure ??= bodyFailure(body, run.sections, options);
-  const { exitCode } = writeResult(out, { checks: flatChecks(run.sections), body, failure });
+  const verdict = verdictFailure(failure, body, run.sections, options);
+  // The verdict's own failure, and a touched real folder behind an earlier one, reach the log too.
+  if (verdict !== undefined && verdict !== failure) noteFailure(out, verdict);
+  const checks = flatChecks(run.sections);
+  const { exitCode } = writeResult(out, { checks, body, failure: verdict });
   log(`[upgrade-lab] exit ${String(exitCode)}: ${join(out, "summary.md")}`);
   return exitCode;
 }
@@ -357,9 +424,23 @@ function benchCrash(error) {
 /**
  * An interrupted run (Ctrl+C, or a stop request) proves nothing: exit 2. On macOS and Linux the
  * Keiko server runs in its own process group and never hears the signal, so the lab kills it here.
+ * A second interrupt while the first one stops the services ends at once, after the kills, still
+ * with exit 2. `deps` replaces the process-wide parts in tests.
  */
-function benchInterrupted(signal) {
-  return stopAndExit(`bench failure (interrupted by ${signal})`);
+export function interruptHandler(deps = {}) {
+  let stopping = false;
+  return (signal) => {
+    if (!stopping) {
+      stopping = true;
+      return stopAndExit(`bench failure (interrupted by ${signal})`, deps);
+    }
+    const { kill, killMocks, exit, write } = { ...stopDefaults(), ...deps };
+    write(`[upgrade-lab] interrupted again by ${signal}: ending now\n`);
+    killNoted(kill, write);
+    killNoted(killMocks, write);
+    exit(2);
+    return undefined;
+  };
 }
 
 /**
@@ -410,11 +491,11 @@ function killNoted(kill, write) {
 /** The signals that end a run early: Ctrl+C, a stop request and a closed terminal or console. */
 export const INTERRUPT_SIGNALS = Object.freeze(["SIGINT", "SIGTERM", "SIGHUP"]);
 
-/** Every crash and every interrupt of `proc` ends the run through `stopAndExit`. */
-export function installExitHandlers(proc = process) {
+/** Every crash and every interrupt of `proc` ends the run with exit 2, a repeated interrupt too. */
+export function installExitHandlers(proc = process, interrupted = interruptHandler()) {
   proc.on("unhandledRejection", benchCrash);
   proc.on("uncaughtException", benchCrash);
-  for (const signal of INTERRUPT_SIGNALS) proc.once(signal, benchInterrupted);
+  for (const signal of INTERRUPT_SIGNALS) proc.on(signal, interrupted);
 }
 
 if (isMainModule(import.meta.url, process.argv[1])) {

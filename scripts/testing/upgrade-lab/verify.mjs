@@ -45,9 +45,15 @@ const USES = Object.freeze({
   "settings-browser": (ui, page, expected) =>
     ui.useBrowserSettings(page, { theme: expected.theme }),
   // A continued chat returns the conversation it now shows, which a later start must show again.
-  chat: async (ui, page) => {
+  // The reopened chat shows no attachment, so the continuation must carry it to the model.
+  chat: async (ui, page, _expected, context) => {
+    const before = context.markedRequests();
     const record = await ui.useChat(page, { title: SEED.chatTitle, text: SEED.continueText });
-    return record === undefined ? false : { ok: true, next: record };
+    if (record === undefined) return false;
+    const carried = context.markedRequests() > before;
+    if (!carried)
+      await context.report("chat", "use", "the continuation did not carry the attachment");
+    return { ok: carried, next: record };
   },
   repository: (ui, page) =>
     ui.useRepository(page, {
@@ -71,16 +77,24 @@ export function pageGone(page, error) {
   return /Target crashed|has been closed/u.test(String(error?.message ?? ""));
 }
 
-/** A use answers `true`, `false` or `{ ok, next }` when it changed what a later start must show. */
+/**
+ * A use answers `true`, `false` or `{ ok, next }` when it changed what a later start must show,
+ * also when it did not work: a continued chat shows its new turn either way.
+ */
 function useOutcome(use, expected) {
   if (use.error !== undefined) return { usable: false, next: expected };
   if (typeof use.value === "object" && use.value !== null) {
-    return {
-      usable: use.value.ok === true,
-      next: use.value.ok === true ? use.value.next : expected,
-    };
+    return { usable: use.value.ok === true, next: use.value.next ?? expected };
   }
   return { usable: use.value === true, next: expected };
+}
+
+/** The model requests until the lab's first repair: only those can be the start's own. */
+function noteBeforeRecovery(context) {
+  context.readiness.beforeRecovery ??= {
+    readiness: context.readinessRequests(),
+    chat: context.chatRequests(),
+  };
 }
 
 /**
@@ -91,7 +105,7 @@ function useOutcome(use, expected) {
  */
 async function modelConnectionFollowUp(observed, context) {
   if (observed === undefined || observed.active) return {};
-  context.readiness.beforeRecovery = context.readinessRequests();
+  noteBeforeRecovery(context);
   await context.report("model-connection", "before-recovery", "the model is not active");
   const activated = await attempt(
     () => context.adapter.ui.activateModel(context.page),
@@ -114,7 +128,7 @@ async function gatewayFollowUp(context) {
     (error) => context.report("model-connection", "read", error),
   );
   if (shown.value !== true) return undefined;
-  context.readiness.beforeRecovery = context.readinessRequests();
+  noteBeforeRecovery(context);
   await context.report("model-connection", "before-recovery", "the gateway setup is shown");
   const repaired = await attempt(
     async () => {
@@ -153,6 +167,18 @@ async function gatewayLoss(check, readable, context, started) {
   return recovery === undefined ? undefined : gatewayLostCheck(context, recovery, started);
 }
 
+/** Uses an item whose record is the expected one; any other record is not used at all. */
+async function useCheck(check, observed, context) {
+  const { adapter, page, expected } = context;
+  if (!sameRecord(observed, expected[check])) return { value: false };
+  // Every model request before the first use, and before any repair, is the start's own.
+  context.readiness.chatBeforeUse ??= context.chatRequests();
+  return attempt(
+    () => USES[check](adapter.ui, page, expected[check], context),
+    (error) => context.report(check, "use", error),
+  );
+}
+
 async function verifyOne(check, context) {
   const { adapter, page, expected, now } = context;
   const started = now();
@@ -166,12 +192,7 @@ async function verifyOne(check, context) {
   const observed = readable ? read.value : undefined;
   const extra =
     check === "model-connection" ? await modelConnectionFollowUp(observed, context) : {};
-  const use = sameRecord(observed, expected[check])
-    ? await attempt(
-        () => USES[check](adapter.ui, page, expected[check]),
-        (error) => context.report(check, "use", error),
-      )
-    : { value: false };
+  const use = await useCheck(check, observed, context);
   const { usable, next } = useOutcome(use, expected[check]);
   const gone = use.error !== undefined && pageGone(page, use.error);
   const verdict = judge({
@@ -196,12 +217,23 @@ async function verifyOne(check, context) {
 
 /**
  * Owner decision ADR-0171 D2: a restored model is active without any model request. A readiness
- * check anywhere in the start, before an explicit recovery, loses the model connection with the
- * reason `model-asked-again`.
+ * check anywhere in the start before the lab's first repair, or any other model request before the
+ * first use and that repair, loses the model connection with the reason `model-asked-again`.
  */
+function modelAskedAgain({
+  readiness,
+  readinessRequests,
+  chatRequests,
+  readinessAtStart,
+  chatAtStart,
+}) {
+  const readinessUntil = readiness.beforeRecovery?.readiness ?? readinessRequests();
+  const chatUntil = readiness.beforeRecovery?.chat ?? readiness.chatBeforeUse ?? chatRequests();
+  return readinessUntil > readinessAtStart || chatUntil > chatAtStart;
+}
+
 async function askedAgain(checks, context) {
-  const until = context.readiness.beforeRecovery ?? context.readinessRequests();
-  if (until <= context.readinessAtStart) return;
+  if (!modelAskedAgain(context)) return;
   const index = checks.findIndex((check) => check.id === "model-connection");
   if (index < 0 || checks[index].status === "not-applicable") return;
   if (checks[index].status === "kept") {
@@ -216,8 +248,9 @@ async function askedAgain(checks, context) {
  * later start must show (the uses added turns to the chat). `missing` names the checks the start
  * version did not have, with the reason. `report(check, phase, detail)` hears every read or use that
  * threw and every lost check (phase `lost`, detail the part), for a person's log; the result keeps
- * only the status. `readinessRequests()` counts the model's readiness checks, `readinessAtStart`
- * its value when the start began. Phase `before-recovery` comes right before the lab repairs a
+ * only the status. `readinessRequests()` counts the model's readiness checks, `chatRequests()` all
+ * its chat requests, `readinessAtStart` and `chatAtStart` their values when the start began, and
+ * `markedRequests()` the chat requests that carried the attachment. Phase `before-recovery` comes right before the lab repairs a
  * lost model connection, so a person still sees the page that showed the loss. `mockBaseUrl` is
  * the gateway a lost setup is repaired with.
  */
