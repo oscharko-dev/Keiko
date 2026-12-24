@@ -1,7 +1,16 @@
 // ADR-0178 D10: the release takes the files a release pull request built only when the released tree
 // is byte-identical and every fact binds them to that build. Each red control below changes one fact
 // of an otherwise proven release and expects the tag build to build itself.
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -18,7 +27,7 @@ import {
   assertListAttested,
   writeFileDigestList,
 } from "../lib/release-prebuild-files.mjs";
-import { releasePrebuildPlan } from "../release-prebuild.mjs";
+import { main, releasePrebuildPlan, verifyReleasePrebuild } from "../release-prebuild.mjs";
 
 const REPOSITORY = "oscharko-dev/Keiko";
 const RELEASED = "a".repeat(40);
@@ -85,9 +94,11 @@ function answer(data, path) {
       : data.pulls;
   }
   if (path.includes("/workflows/portable-assets.yml/runs?")) return { workflow_runs: data.runs };
-  if (path.includes("/jobs?")) return { total_count: data.jobs.length, jobs: data.jobs };
+  if (path.includes("/jobs?")) {
+    return { total_count: data.jobTotal ?? data.jobs.length, jobs: data.jobs };
+  }
   if (path.includes("/artifacts?")) {
-    return { total_count: data.artifacts.length, artifacts: data.artifacts };
+    return { total_count: data.artifactTotal ?? data.artifacts.length, artifacts: data.artifacts };
   }
   throw new Error(`unexpected read ${path}`);
 }
@@ -98,6 +109,12 @@ function ghOf(data) {
 
 function unchanged(data) {
   return data;
+}
+
+// Runs of another pull request on the same head: listed, never judged.
+function addForeignRuns(data, count) {
+  const foreign = { ...data.runs[0], display_title: "PR 8 into dev: x" };
+  data.runs.push(...Array.from({ length: count }, () => foreign));
 }
 
 function resolveWith(change = unchanged, options = {}) {
@@ -152,10 +169,40 @@ describe("resolving the release pull request's build", () => {
       /missing/u,
     ],
     ["a file no build job names", (d) => d.artifacts.push(artifact("extra", 9)), /no build job/u],
+    ["an unmerged pull request", (d) => (d.pulls[0].merged_at = null), /no single merged/u],
+    ["two merged pull requests", (d) => d.pulls.push({ ...d.pulls[0] }), /no single merged/u],
+    ["a pull request without a number", (d) => (d.pulls[0].number = 0), /no single merged/u],
+    ["a malformed head commit", (d) => (d.pulls[0].head.sha = "HEAD"), /no single merged/u],
+    ["unreadable trees", (d) => (d.trees = {}), /no readable tree/u],
+    [
+      "a run of another head",
+      (d) => {
+        d.runs[0].head_sha = "e".repeat(40);
+        for (const entry of d.artifacts) entry.workflow_run.head_sha = d.runs[0].head_sha;
+      },
+      /no build run/u,
+    ],
+    ["a run of another repository", (d) => (d.runs[0].repository.full_name = "x/K"), /no build/u],
+    ["a run without an attempt", (d) => delete d.runs[0].run_attempt, /no build run/u],
+    ["an unreadable run list", (d) => delete d.runs, /cannot be judged/u],
+    ["a full page of runs", (d) => addForeignRuns(d, 99), /cannot be judged/u],
+    ["a job list cut short", (d) => (d.jobTotal = 101), /cannot be read completely/u],
+    ["an artifact list cut short", (d) => (d.artifactTotal = 101), /cannot be read completely/u],
+    ["a build job listed twice", (d) => d.jobs.push({ ...d.jobs[0] }), /did not succeed/u],
+    [
+      "an artifact of another head",
+      (d) => (d.artifacts[0].workflow_run.head_sha = "e".repeat(40)),
+      /missing, expired/u,
+    ],
+    ["an artifact without an id", (d) => (d.artifacts[0].id = "1"), /missing, expired/u],
   ])("builds on the tag instead for %s", (_label, change, reason) => {
     const result = resolveWith(change);
     expect(result.found).toBe(false);
     expect(result.reason).toMatch(reason);
+  });
+
+  it("judges a run list one short of a full page", () => {
+    expect(resolveWith((data) => addForeignRuns(data, 98))).toMatchObject({ found: true });
   });
 
   it("reads the current attempt of a fully re-run build", () => {
@@ -166,8 +213,10 @@ describe("resolving the release pull request's build", () => {
         created_at: "2026-12-23T09:00:00Z",
       }));
       data.artifacts.push(...earlier);
+      data.runs[0].run_attempt = 2;
+      data.artifacts[3].name = "npm-root-release-2";
     };
-    expect(resolveWith(rerun)).toMatchObject({ found: true, npmArtifactId: 4 });
+    expect(resolveWith(rerun)).toMatchObject({ found: true, runAttempt: 2, npmArtifactId: 4 });
   });
 
   it("treats an unreadable answer as no build", () => {
@@ -203,6 +252,8 @@ describe("the publisher binding the build its manifests name", () => {
     ["a different tree", (d) => (d.trees[HEAD] = "e".repeat(40))],
     ["another workflow", (d) => (d.runs[0].path = ".github/workflows/ci.yml")],
     ["another pull request", (d) => (d.runs[0].display_title = "PR 8 into dev: x")],
+    ["a run of another head", (d) => (d.runs[0].head_sha = "e".repeat(40))],
+    ["a run of another repository", (d) => (d.runs[0].repository.full_name = "x/Keiko")],
   ])("refuses %s", (_label, change) => {
     expect(named(change).found).toBe(false);
   });
@@ -216,14 +267,12 @@ describe("the attested file list", () => {
   const MERGE = "f".repeat(40);
   const BASE = "9".repeat(40);
 
-  function attest(change = unchanged) {
-    const data = { status: 0, parents: [BASE, HEAD], mergeBase: BASE, calls: [] };
-    change(data);
+  function attestationGh(data) {
     const certificate = {
-      sourceRepositoryDigest: MERGE,
-      runInvocationURI: `https://github.com/${REPOSITORY}/actions/runs/${String(RUN_ID)}/attempts/1`,
+      sourceRepositoryDigest: data.mergeSha ?? MERGE,
+      runInvocationURI: `https://github.com/${REPOSITORY}/actions/runs/${String(RUN_ID)}/attempts/${String(data.signedAttempt ?? 1)}`,
     };
-    const runGh = (args) => {
+    return (args) => {
       data.calls.push(args);
       if (args[0] === "attestation") {
         const entries = [{ verificationResult: { signature: { certificate } } }];
@@ -234,8 +283,17 @@ describe("the attested file list", () => {
         : { parents: data.parents.map((sha) => ({ sha })) };
       return { status: 0, stdout: JSON.stringify(value) };
     };
+  }
+
+  function attestationFacts() {
+    return { status: 0, parents: [BASE, HEAD], mergeBase: BASE, calls: [] };
+  }
+
+  function attest(change = unchanged) {
+    const data = attestationFacts();
+    change(data);
     assertListAttested({
-      runGh,
+      runGh: attestationGh(data),
       repository: REPOSITORY,
       listPath: "list",
       number: 7,
@@ -262,6 +320,9 @@ describe("the attested file list", () => {
     ["another head", (d) => (d.parents = [BASE, RELEASED]), /did not merge/u],
     ["no merge commit", (d) => (d.parents = [HEAD]), /did not merge/u],
     ["a prepared base branch", (d) => (d.mergeBase = "8".repeat(40)), /did not merge/u],
+    ["a third parent", (d) => (d.parents = [BASE, HEAD, "7".repeat(40)]), /did not merge/u],
+    ["a malformed merge commit", (d) => (d.mergeSha = "refs/pull/7/merge"), /did not merge/u],
+    ["a malformed base", (d) => ((d.parents = ["dev", HEAD]), (d.mergeBase = "dev")), /did not/u],
   ])("refuses %s", (_label, change, reason) => {
     expect(() => attest(change)).toThrow(reason);
   });
@@ -278,6 +339,7 @@ describe("the attested file list", () => {
     } finally {
       rmSync(root, { recursive: true, force: true });
       rmSync(list, { force: true });
+      rmSync(`${root}.copy`, { force: true });
     }
   }
 
@@ -292,6 +354,111 @@ describe("the attested file list", () => {
     ["a link", (root) => symlinkSync(join(root, "stage", "keiko.zip"), join(root, "link"))],
   ])("refuses %s", async (_label, change) => {
     await expect(checked(change)).rejects.toThrow();
+  });
+
+  it("refuses a listed file replaced by a link to the same bytes", async () => {
+    const linked = (root) => {
+      const file = join(root, "stage", "keiko.zip");
+      renameSync(file, `${root}.copy`);
+      symlinkSync(`${root}.copy`, file);
+    };
+    await expect(checked(linked)).rejects.toThrow(/not a regular file/u);
+  });
+
+  it("lists nothing when there is no release file", async () => {
+    await expect(checked((root) => rmSync(join(root, "stage", "keiko.zip")))).rejects.toThrow(
+      /no release file/u,
+    );
+  });
+
+  const verifyEnv = {
+    GITHUB_REPOSITORY: REPOSITORY,
+    GITHUB_SHA: RELEASED,
+    KEIKO_PREBUILD_NUMBER: "7",
+    KEIKO_PREBUILD_COMMIT: HEAD,
+    KEIKO_PREBUILD_RUN_ID: String(RUN_ID),
+    KEIKO_PREBUILD_RUN_ATTEMPT: "2",
+  };
+
+  async function verifying(change, verify) {
+    const root = mkdtempSync(join(tmpdir(), "keiko-prebuild-"));
+    const listPath = `${root}.sha256`;
+    const data = { ...attestationFacts(), signedAttempt: 2 };
+    try {
+      writeFileSync(join(root, "keiko.zip"), "built");
+      await writeFileDigestList(root, listPath);
+      change(data, root);
+      await verify({ env: verifyEnv, runGh: attestationGh(data), root, listPath });
+      return data.calls.map((args) => args.join(" "));
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+      rmSync(listPath, { force: true });
+    }
+  }
+
+  it("verifies on the tag against what the workflow's step names", async () => {
+    const calls = await verifying(unchanged, async (selected) => {
+      await expect(verifyReleasePrebuild(selected)).resolves.toMatchObject({
+        line: expect.stringContaining("attested"),
+      });
+    });
+    expect(calls[0]).toContain("--source-ref refs/pull/7/merge");
+    expect(calls.at(-1)).toContain(`/compare/${BASE}...${RELEASED}`);
+  });
+
+  it.each([
+    ["an unattested list", (data) => (data.status = 1), /no attestation/u],
+    ["a changed file", (_data, root) => writeFileSync(join(root, "keiko.zip"), "x"), /not the/u],
+  ])("fails the verification step for %s", async (_label, change, reason) => {
+    await verifying(change, async ({ env, runGh, root, listPath }) => {
+      const run = main(["--verify", root, listPath], { env, runGh });
+      await expect(run).rejects.toThrow(reason);
+    });
+  });
+});
+
+describe("the release-prebuild command line", () => {
+  // As on a pull request that moves no version: a run that falls through to the plan exits 0.
+  const env = {
+    PATH: process.env.PATH,
+    GITHUB_EVENT_NAME: "pull_request",
+    GITHUB_REPOSITORY: REPOSITORY,
+    KEIKO_HEAD_REPOSITORY: REPOSITORY,
+    KEIKO_BASE_SHA: "HEAD",
+    KEIKO_BUILD_SHA: "HEAD",
+  };
+  const command = (...args) =>
+    spawnSync(process.execPath, ["scripts/release-prebuild.mjs", ...args], {
+      env,
+      encoding: "utf8",
+    });
+
+  it("plans without an argument", () => {
+    expect(command()).toMatchObject({ status: 0, stderr: "" });
+  });
+
+  it.each([
+    ["a misspelled mode", ["--verfy", "prebuilt", "list"], "--verfy"],
+    ["a mode without its dashes", ["verify"], "verify"],
+    ["an empty argument", [""], ""],
+    ["one argument too many", ["--verify", "prebuilt", "list", "--force"], "--force"],
+  ])("fails on %s", (_label, args, named) => {
+    const result = command(...args);
+    expect(result.status).toBe(1);
+    expect(result.stdout).toBe("");
+    expect(result.stderr).toBe(`release-prebuild: unsupported argument ${named}\n`);
+  });
+
+  it("writes the digest list in --list mode", () => {
+    const root = mkdtempSync(join(tmpdir(), "keiko-prebuild-"));
+    try {
+      writeFileSync(join(root, "keiko.zip"), "built");
+      expect(command("--list", root, `${root}.sha256`).status).toBe(0);
+      expect(readFileSync(`${root}.sha256`, "utf8")).toMatch(/^[0-9a-f]{64} {2}keiko\.zip\n$/u);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+      rmSync(`${root}.sha256`, { force: true });
+    }
   });
 });
 

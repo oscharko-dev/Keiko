@@ -496,7 +496,8 @@ export function downloadPortableReleaseAsset(seams, releaseInfo, assetName) {
  *
  * Seams: `verifyReleaseTrust(manifest, { now, trustedKeys }) → { ok, reason? }`, and `now: Date`
  * plus `trustedKeys: readonly key[]` for that call.
- * Expected: `{ commitSha, releaseTag }` — the checked-out HEAD and this run's tag.
+ * Expected: `{ commitSha, releaseTag }` — the commit this release binds the manifest to (the
+ * checked-out HEAD, or the pull-request commit that built the files) and this run's tag.
  */
 export function checkPublishedManifestBinding(manifest, expected, seams) {
   const verification = seams.verifyReleaseTrust(manifest, {
@@ -505,13 +506,13 @@ export function checkPublishedManifestBinding(manifest, expected, seams) {
   });
   if (!verification.ok) return `release-trust signature invalid (${verification.reason})`;
   if (manifest.release?.commitSha !== expected.commitSha) {
-    return "release.commitSha does not match the checked-out HEAD";
+    return "release.commitSha does not match the commit this release binds";
   }
   if (manifest.release?.releaseTag !== expected.releaseTag) {
     return `release.releaseTag does not match ${expected.releaseTag}`;
   }
   if (manifest.provenance?.sourceCommitSha !== expected.commitSha) {
-    return "provenance.sourceCommitSha does not match the checked-out HEAD";
+    return "provenance.sourceCommitSha does not match the commit this release binds";
   }
   const idFailures = signedIdFailures(manifest, expected);
   return idFailures.length === 0 ? undefined : idFailures.join("; ");

@@ -7,6 +7,8 @@
 //   --verify <root> <list> on the stable tag: the list is attested by that pull request's run and
 //                          the downloaded files are the listed ones
 //
+// Any other argument is refused: the workflow reads exit 0 of --verify as "the files verified".
+//
 // The decisions live in scripts/lib/release-prebuild.mjs and release-prebuild-files.mjs.
 
 import { resolve } from "node:path";
@@ -86,16 +88,24 @@ export async function verifyReleasePrebuild({ env, runGh, root, listPath }) {
   return { line: "Taking the release files the release pull request built: they are attested." };
 }
 
-async function main([mode, root, listPath]) {
+const MODES = new Set([undefined, "--list", "--verify"]);
+
+function tokenGh(env) {
+  const ghEnv = { ...env, GH_TOKEN: env.GITHUB_TOKEN };
+  return (args) => spawnHostExecutable("gh", args, { env: ghEnv });
+}
+
+export async function main(argv, { env = process.env, runGh = tokenGh(env) } = {}) {
+  const [mode, root, listPath, extra] = argv;
+  if (!MODES.has(mode) || extra !== undefined) {
+    throw new TypeError(`unsupported argument ${String(MODES.has(mode) ? extra : mode)}`);
+  }
   if (mode === "--list") {
     await writeFileDigestList(root, listPath);
     return 0;
   }
   if (mode === "--verify") {
     // The file check is asynchronous; the reporter below is not.
-    const env = process.env;
-    const ghEnv = { ...env, GH_TOKEN: env.GITHUB_TOKEN };
-    const runGh = (args) => spawnHostExecutable("gh", args, { env: ghEnv });
     const report = await verifyReleasePrebuild({ env, runGh, root, listPath });
     process.stdout.write(`${report.line}\n`);
     return 0;
