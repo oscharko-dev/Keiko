@@ -213,12 +213,13 @@ describe("model speed trace", () => {
       trace = observeModelText(trace, ((at - 1_000) / 1000) * 30 * 4 + 40, at);
     }
     // Seven seconds of silence, still inside the retention window, then 5 tok/s in the same slices.
+    // The first count after the pause is no base, so the span starts with the second one.
     const resumedAt = 12_000;
     const before = trace.samples.at(-1)?.chars ?? 0;
-    for (let at = resumedAt; at <= resumedAt + 2_000; at += 1_000) {
+    for (let at = resumedAt; at <= resumedAt + 3_000; at += 1_000) {
       trace = observeModelText(trace, before + 4 + ((at - resumedAt) / 1000) * 5 * 4, at);
     }
-    expect(rawTokensPerSecond(trace, resumedAt + 2_000)).toBeCloseTo(5, 6);
+    expect(rawTokensPerSecond(trace, resumedAt + 3_000)).toBeCloseTo(5, 6);
   });
 
   it("takes a gap for a pause only beyond three times the usual interval", () => {
