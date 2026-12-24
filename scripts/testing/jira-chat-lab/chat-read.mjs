@@ -544,7 +544,7 @@ function createLiveDeps(root, session, secret, retainState, restoring = false, m
   return buildUiHandlerDeps({
     configPath: join(root, "keiko.config.json"),
     evidenceDir: join(root, "evidence"),
-    uiDbPath: join(root, "ui.db"),
+    uiDbPath: join(root, "ui-db", "ui.db"),
     env: {
       ...modelEnv,
       KEIKO_OS_KEYCHAIN: "off",

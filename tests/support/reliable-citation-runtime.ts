@@ -10,7 +10,8 @@ export function reliableCitationRuntime(root: string, modelId: string): UiHandle
   const deps = buildUiHandlerDeps({
     configPath: join(canonicalRoot, "citation-repair-gateway.json"),
     evidenceDir: join(canonicalRoot, "citation-repair-evidence"),
-    uiDbPath: join(canonicalRoot, "citation-repair-ui.db"),
+    // Its own folder: the folder of the UI database is never a workspace, and the root here is one.
+    uiDbPath: join(canonicalRoot, "citation-repair-ui", "keiko-ui.db"),
     env: {},
   });
   deps.gatewayConfig?.set(

@@ -350,7 +350,7 @@ async function setUpFieldGateway(port: number, tmp: string): Promise<FieldFixtur
   const deps = buildUiHandlerDeps({
     configPath: undefined,
     evidenceDir,
-    uiDbPath: join(tmp, "keiko-ui.db"),
+    uiDbPath: join(tmp, "ui-db", "keiko-ui.db"),
     env: { ...VAULT_ENV, KEIKO_ALLOW_PRIVATE_EGRESS: "true" },
   });
   deps.store.createProject(projectDir, "repo");
@@ -633,7 +633,7 @@ describe("strict LiteLLM field twin", () => {
       deps = buildUiHandlerDeps({
         configPath: undefined,
         evidenceDir,
-        uiDbPath: join(tmp, "keiko-ui.db"),
+        uiDbPath: join(tmp, "ui-db", "keiko-ui.db"),
         env: { ...VAULT_ENV, KEIKO_ALLOW_PRIVATE_EGRESS: "true" },
       });
       deps.store.createProject(projectDir, "repo");
@@ -732,7 +732,7 @@ describe("strict LiteLLM field twin", () => {
       deps = buildUiHandlerDeps({
         configPath: undefined,
         evidenceDir: tmp,
-        uiDbPath: join(tmp, "keiko-ui.db"),
+        uiDbPath: join(tmp, "ui-db", "keiko-ui.db"),
         env: { ...VAULT_ENV, KEIKO_ALLOW_PRIVATE_EGRESS: "true" },
       });
       const setup = await handleGatewaySetup(
@@ -809,7 +809,7 @@ describe("strict LiteLLM field twin", () => {
       deps = buildUiHandlerDeps({
         configPath: undefined,
         evidenceDir: tmp,
-        uiDbPath: join(tmp, "keiko-ui.db"),
+        uiDbPath: join(tmp, "ui-db", "keiko-ui.db"),
         env: { ...VAULT_ENV, KEIKO_ALLOW_PRIVATE_EGRESS: "true" },
       });
       const setup = await handleGatewaySetup(
@@ -885,7 +885,7 @@ describe("strict LiteLLM field twin", () => {
       deps = buildUiHandlerDeps({
         configPath: undefined,
         evidenceDir: tmp,
-        uiDbPath: join(tmp, "keiko-ui.db"),
+        uiDbPath: join(tmp, "ui-db", "keiko-ui.db"),
         env: { ...VAULT_ENV, KEIKO_ALLOW_PRIVATE_EGRESS: "true" },
       });
       const setup = await handleGatewaySetup(
@@ -945,7 +945,7 @@ describe("strict LiteLLM field twin", () => {
     const options = {
       configPath: undefined,
       evidenceDir: tmp,
-      uiDbPath: join(tmp, "keiko-ui.db"),
+      uiDbPath: join(tmp, "ui-db", "keiko-ui.db"),
       env: { ...VAULT_ENV, KEIKO_ALLOW_PRIVATE_EGRESS: "true" },
     };
 
@@ -1030,7 +1030,7 @@ describe("strict LiteLLM field twin", () => {
       deps = buildUiHandlerDeps({
         configPath: undefined,
         evidenceDir: tmp,
-        uiDbPath: join(tmp, "keiko-ui.db"),
+        uiDbPath: join(tmp, "ui-db", "keiko-ui.db"),
         env: { ...VAULT_ENV, KEIKO_ALLOW_PRIVATE_EGRESS: "true" },
       });
       const setup = await handleGatewaySetup(
@@ -1151,7 +1151,7 @@ describe("strict LiteLLM field twin", () => {
       deps = buildUiHandlerDeps({
         configPath: undefined,
         evidenceDir: join(tmp, "evidence"),
-        uiDbPath: join(tmp, "keiko-ui.db"),
+        uiDbPath: join(tmp, "ui-db", "keiko-ui.db"),
         env: { ...VAULT_ENV, KEIKO_ALLOW_PRIVATE_EGRESS: "true" },
       });
       expect(deps.gatewayConfig?.present()).toBe(true);
