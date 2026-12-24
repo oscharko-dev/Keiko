@@ -1128,6 +1128,65 @@ function sourceBoundary(source: readonly ChatMessage[]): string {
   return last.id;
 }
 
+// The messages rebuilt from a record's source spans carry the cut record of their question.
+it("sends the cut note for a turn rebuilt from durable coverage (#4885)", async () => {
+  const history = createInMemoryUiStore();
+  const path = mkdtempSync(join(tmpdir(), "keiko-summary-cut-"));
+  history.createProject(path, "Summary fixture");
+  const chatId = history.createChat(path, "Summary fixture", MODEL_ID).id;
+  const said = "Decision: drop table Q7-42.";
+  const rows = [
+    ["user", "What now?"],
+    ["assistant", said],
+  ] as const;
+  const source = rows.map(([role, content], index) =>
+    history.createMessage({
+      chatId,
+      role,
+      content,
+      timestamp: index + 1,
+      runId: undefined,
+      workflowId: undefined,
+      workflowStatus: undefined,
+      shortResult: undefined,
+      taskType: undefined,
+    }),
+  );
+  history.updateChatToolTranscript(
+    source[0]?.id ?? "",
+    { kind: "answer-cut", cut: { reason: "length", answer: chatTurnEndAnswerFingerprint(said) } },
+    "cut",
+  );
+  const calls: GatewayRequest[] = [];
+  try {
+    await enrichChatCompactionWithModelSummary(
+      { ...deps(createInMemoryEvidenceStore(), structuredSummaryModel(calls)), store: history },
+      {
+        ...defaultEnrichmentInput(2),
+        chatId,
+        historyPrefix: [],
+        compaction: {
+          ...compactionRecord(),
+          itemsBefore: 2,
+          sourceSpans: source.map(({ id }) => ({ kind: "message" as const, stableId: id })),
+          conversationCoverage: {
+            version: 1,
+            throughMessageId: sourceBoundary(source),
+            historyRevision: history.chatHistoryRevision(chatId),
+            contextWindowTokens: 4096,
+          },
+        },
+      },
+    );
+    const prompt = requireSummaryPrompt(requireFirstRequest(calls));
+    expect(prompt).toContain("is not complete");
+    expect(prompt).not.toContain("drop table");
+  } finally {
+    history.close();
+    rmSync(path, { recursive: true, force: true });
+  }
+});
+
 // #4885: an unfinished answer gives the summary model nothing to take for a fact.
 it("sends the summary model the cut note instead of an unfinished answer", async () => {
   const calls: GatewayRequest[] = [];

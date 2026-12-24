@@ -591,6 +591,33 @@ describe("memory learning passes", () => {
     expect(sent.join("")).not.toContain("Noted.");
   });
 
+  it("joins only the finished answers of a turn, with no gap for the cut one (#4885)", async () => {
+    const learner = fakeLearner();
+    const sent: string[] = [];
+    const deps = makeDeps({
+      modelPortFactory: () => ({
+        call: (request, signal): Promise<NormalizedResponse> => {
+          sent.push(request.messages.map((message) => message.content).join("\n"));
+          return learner.port.call(request, signal);
+        },
+      }),
+    });
+    const chat = makeChat(deps);
+    const { userId } = writeTurn(deps, chat, "I write Atlas in Rust.");
+    deps.store.createMessage({
+      ...NO_RUN,
+      chatId: chat.chatId,
+      role: "assistant",
+      content: "Done.",
+      timestamp: clock + 2,
+    });
+    const cut = { reason: "length" as const, answer: chatTurnEndAnswerFingerprint("Noted.") };
+    deps.store.updateChatToolTranscript(userId, { kind: "answer-cut", cut }, "cut");
+    await memoryLearningRuntime(deps).runPass("inactivity", undefined);
+    expect(sent.join("")).toContain("Done.");
+    expect(sent.join("")).not.toContain("\n\nDone.");
+  });
+
   it("learns nothing while the person has never decided", async () => {
     const learner = fakeLearner();
     const deps = makeDeps({ modelPortFactory: () => learner.port });

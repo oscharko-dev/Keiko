@@ -846,6 +846,14 @@ describe("history of an answer cut at the length limit", () => {
     expect(rehydrateChatHistory(store, chatId, "Keiko limit?", new Set(), [])).toBeUndefined();
   });
 
+  it("recalls a cut answer and the same finished text once", () => {
+    const { store, chatId, add, said } = cutTurn();
+    add("user", "Say it again.");
+    add("assistant", said);
+    const recalled = rehydrateChatHistory(store, chatId, "Q7-42 drop table?", new Set(), []);
+    expect(recalled?.match(/assistant \[/gu)).toHaveLength(1);
+  });
+
   it("keeps the cut answer out of the summary of older turns", () => {
     const { store, chatId, add } = cutTurn();
     add("user", "Unrelated later question. ".repeat(100));

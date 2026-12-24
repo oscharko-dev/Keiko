@@ -5122,6 +5122,20 @@ describe("local-knowledge prompt-only follow-up search (#4799)", () => {
     });
   });
 
+  // The notice that replaces a spent search is Keiko's own text, so the cut does not mark it.
+  it("does not mark the not-found notice that replaces a cut search line", async () => {
+    const asked = await askPod({
+      slug: "follow-up-cut-spent",
+      text: "The notice period is three months.",
+      answer: () => "SEARCH: termination period",
+      finishReason: "length",
+    });
+    expect(asked.answer.content).not.toContain("SEARCH:");
+    expect(asked.answer.uncertainty.map((marker) => marker.kind)).not.toContain(
+      "incomplete-answer",
+    );
+  });
+
   it("offers no plain-text search to a model that searches with its tools", async () => {
     const asked = await askPod({
       slug: "follow-up-tool-turn",
