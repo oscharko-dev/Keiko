@@ -63,12 +63,13 @@ async function timedStop(pid) {
   );
   let programs;
   const ended = new globalThis.AbortController();
-  const sample = delay(SLOW_MS, undefined, { signal: ended.signal }).then(
-    async () => {
+  const sample = delay(SLOW_MS, undefined, { signal: ended.signal })
+    .then(async () => {
       programs = await programsBelow(pid);
-    },
-    () => undefined,
-  );
+    })
+    .catch((error) => {
+      if (error.name !== "AbortError") programs = ["sample failed"];
+    });
   const { stdout } = await stopping;
   const stopMs = Date.now() - startedAt;
   ended.abort();

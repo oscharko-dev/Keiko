@@ -1101,7 +1101,7 @@ jobs:
     name: Time keiko stop of the published package
     if: github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.calibrate_customer_environment && inputs.customer_profile == 'stop-timing' && inputs.customer_candidate == ''
     runs-on: windows-latest
-    timeout-minutes: 40
+    timeout-minutes: 55
     permissions:
       contents: read
     steps:
