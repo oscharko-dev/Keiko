@@ -1227,7 +1227,9 @@ packet and before the broker open (`native/runtime-supervisor/windows/gateway_gr
   change touches the ACL of a worktree or of the runtime. Until 2026-12-24 the runtime root and the
   ripgrep directory were granted to each tree and revoked again; every such edit moves the change
   time of each file below, and a start that attested the runtime at that moment refused it as
-  changed. Only the first grant after an installation or update still writes. It
+  changed. Only the first grant after an installation or update still writes; starts that happen
+  together at that point can each write it. The stale sweep covers tree grants only, so it no
+  longer touches the runtime root; entries older versions left there grant nothing. It
   admits only AppContainer tokens that carry the capability, and the ordinary access check still
   applies, so it grants nothing the user does not already hold.
 - **Refusals.** The frame is limited to eight grants, all on absolute paths. Write access through a

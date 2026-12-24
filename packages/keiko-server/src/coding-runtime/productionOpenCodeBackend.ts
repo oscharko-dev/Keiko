@@ -2591,9 +2591,9 @@ function nativeFilesystemFields(
 }
 
 /**
- * What a confined Windows tree may reach on disk (#4068, ADR-0043 D18). Its runtime and its private
- * state are granted to the tree alone. The workspace, a Keiko-managed worktree or the operator's own
- * admitted folder, is readable through that workspace's capability. The mapped profile's tools act
+ * What a confined Windows tree may reach on disk (#4068, ADR-0043 D18). Its private state is
+ * granted to the tree alone. The runtime, the verified ripgrep and the workspace, a Keiko-managed
+ * worktree or the operator's own admitted folder, are readable through a capability per directory. The mapped profile's tools act
  * through Keiko's facade, so the private state is the only writable grant.
  */
 export function windowsFilesystemGrants(
@@ -2619,7 +2619,12 @@ export function windowsFilesystemGrants(
   )
     grants.push(keptReadGrant(input.ripgrep.directory));
   // The native launch adds a read grant once it owns the relayed tree's exact supervisor copy.
-  if (grantableWindowsWorkspace(input, run)) grants.push(keptReadGrant(run.context.workspaceRoot));
+  // One capability names one directory: a workspace that is the runtime itself is listed once.
+  if (
+    grantableWindowsWorkspace(input, run) &&
+    !grants.some((grant) => grant.path === run.context.workspaceRoot)
+  )
+    grants.push(keptReadGrant(run.context.workspaceRoot));
   return grants;
 }
 

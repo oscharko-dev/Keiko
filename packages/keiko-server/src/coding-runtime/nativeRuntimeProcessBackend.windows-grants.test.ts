@@ -29,6 +29,7 @@ import {
   createNativeRuntimeProcessBackend,
   type NativeRuntimeHelperProcess,
 } from "./nativeRuntimeProcessBackend.js";
+import { recordWindowsGatewayConfinementSpawned } from "./runtimeGatewayProcessSandbox.js";
 import {
   encodeLaunchPacket,
   encodeWindowsGatewayGrants,
@@ -328,6 +329,7 @@ describe("a confined Windows launch", () => {
       windowsTreeGrantCount: 3,
       windowsWorktreeAccess: "capability-read",
     });
+
     const serialized = JSON.stringify(activityLog.events);
     expect(serialized).not.toContain("keiko-windows-grants-");
     expect(serialized).not.toContain(CAPABILITY);
@@ -565,4 +567,32 @@ describe("a confined Windows launch", () => {
       expect(JSON.stringify(activityLog.events)).not.toContain(paths.root);
     },
   );
+});
+
+describe("recordWindowsGatewayConfinementSpawned", () => {
+  it("reports worktree access only for the workspace, not for a kept runtime capability", () => {
+    const written: Record<string, unknown>[] = [];
+    const record = (workspaceRoot: string): unknown => {
+      recordWindowsGatewayConfinementSpawned(
+        { write: (event) => written.push(event) },
+        "run-4931",
+        createRuntimeGatewayConfinement({
+          gatewayUrl: "http://127.0.0.1:1983/api/coding-sidecar/gateway",
+          runId: "run-4931",
+          treeBindingId: "a".repeat(64),
+          envelopeDigest: "b".repeat(64),
+          runtimeArtifactDigest: "c".repeat(64),
+          modelProfileDigest: "d".repeat(64),
+          profile: "keiko-native",
+        }),
+        [{ principal: "capability", path: "C:\\keiko\\payload" }],
+        workspaceRoot,
+      );
+      return written.at(-1)?.extra;
+    };
+    expect(record("C:\\work")).toMatchObject({ windowsWorktreeAccess: "none" });
+    expect(record("C:\\keiko\\payload")).toMatchObject({
+      windowsWorktreeAccess: "capability-read",
+    });
+  });
 });

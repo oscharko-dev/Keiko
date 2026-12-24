@@ -570,6 +570,16 @@ function preparedNativeHelper(
   };
 }
 
+function recordSpawnedTree(
+  options: ValidatedBackendOptions,
+  runId: string,
+  policy: RuntimeGatewayConfinement,
+  grants: readonly WindowsFilesystemGrant[],
+  paths: ValidatedLaunchPacketPaths,
+): void {
+  recordWindowsGatewayConfinementSpawned(options.activityLog, runId, policy, grants, paths.cwd);
+}
+
 function spawnWindowsGateway(
   options: ValidatedBackendOptions,
   policy: RuntimeGatewayConfinement,
@@ -606,7 +616,7 @@ function spawnWindowsGateway(
     launched: (): void => {
       observation.launched();
       if (options.spawnHelper === spawnNativeHelper)
-        recordWindowsGatewayConfinementSpawned(options.activityLog, runId, policy, grants);
+        recordSpawnedTree(options, runId, policy, grants, paths);
     },
     observeJob: (deadlineAtMs): Promise<NativeJobObservation> =>
       checkObservedJob(options, runId, observation, deadlineAtMs),
@@ -622,7 +632,7 @@ function spawnWindowsGateway(
   });
   child.controlInput.write(packet);
   if (options.spawnHelper !== spawnNativeHelper)
-    recordWindowsGatewayConfinementSpawned(options.activityLog, request.runId, policy, grants);
+    recordSpawnedTree(options, request.runId, policy, grants, paths);
   return tree;
 }
 
@@ -1019,8 +1029,8 @@ function validateBackendOptions(
 }
 
 /**
- * Write access only ever goes to the tree's own SID, and a capability names a managed worktree's
- * identity, nothing else (#4068). The directories may not exist yet: a run's private state is
+ * Write access only ever goes to the tree's own SID, and a capability names one directory's
+ * identity and grants read only (#4068). The directories may not exist yet: a run's private state is
  * created after its backend, so each path resolves to its real directory at spawn.
  */
 function validWindowsFilesystemGrants(
