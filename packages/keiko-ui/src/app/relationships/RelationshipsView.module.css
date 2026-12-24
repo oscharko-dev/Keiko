@@ -29,6 +29,10 @@
   overflow-wrap: anywhere;
 }
 
+.cmpDetailPane :global(.rb-row) {
+  gap: var(--space-3);
+}
+
 /* Beside the 280px list a narrower window leaves the detail pane too little for its words, so the
    panes stack and each scrolls on its own (#4894). */
 @container (max-width: 559px) {
@@ -36,17 +40,16 @@
     flex-direction: column;
   }
 
-  /* The list takes what the detail leaves, so the one-line hint does not cost half a window. */
+  /* A fixed share each: a split that follows the content moves the clicked row out of sight. */
   .cmpListPane {
-    flex: 1 1 0;
+    flex: 3 1 0;
     min-block-size: 0;
     border-inline-end: 0;
     border-block-end: 1px solid var(--line);
   }
 
   .cmpDetailPane {
-    flex: 0 1 auto;
+    flex: 2 1 0;
     min-block-size: 0;
-    max-block-size: 60%;
   }
 }

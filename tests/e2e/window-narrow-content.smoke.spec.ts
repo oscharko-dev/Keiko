@@ -111,8 +111,13 @@ for (const width of [360, 700]) {
     await expect(frame.getByText(/eine Beziehung aus der Liste/u)).toBeVisible();
     expect(await unreadable(frame)).toEqual([]);
 
-    await frame.locator(".rel-row").first().click();
+    const row = frame.locator(".rel-row").first();
+    const listPane = row.locator('xpath=ancestor::div[contains(@class, "cmpListPane")]');
+    const before = await listPane.boundingBox();
+    await row.click();
     await expect(frame.getByText("Kardinalität")).toBeVisible();
+    // The clicked row stays where it was: selecting never resizes the list.
+    expect(await listPane.boundingBox()).toEqual(before);
     expect(await unreadable(frame)).toEqual([]);
 
     await frame.getByRole("button", { name: /health|integrität|graph/iu }).click();
