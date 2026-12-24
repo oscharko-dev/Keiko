@@ -1,5 +1,5 @@
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { readSourceDeliveries } from "./chat-source-delivery.js";
+import { readSourceDeliveries } from "./chat-source-delivery-store.js";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -366,7 +366,7 @@ describe("default grounded pod embedding activity", () => {
       expect((await ask(deps, chatIds[0], "pod-embedding-warm", DELIVERY_KEY)).status).toBe(200);
       // The pod's search reaches the window that follows this request.
       expect(
-        readSourceDeliveries(deps.store, DELIVERY_KEY).deliveries.map((entry) => entry.source),
+        readSourceDeliveries(deps.store, DELIVERY_KEY).map((entry) => entry.source),
       ).toContainEqual({ kind: "capsule", id: "cap-alpha" });
       expect(dispatches).toBe(6);
       expect(

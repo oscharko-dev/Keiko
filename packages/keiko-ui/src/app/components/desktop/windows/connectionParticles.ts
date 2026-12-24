@@ -15,6 +15,11 @@ export interface Emission {
 }
 
 const SAMPLES = 32;
+// A long line is crossed in this time at most, so the movement ends soon after the delivery.
+const MAX_TRAVEL_MS = 2200;
+// Each moving point is its own compositor layer; many delivering lines share this budget.
+export const MAX_LIVE_POINTS = 180;
+let livePoints = 0;
 
 // More passages send more points, closer together and faster; both ends are bounded so a very
 // large search stays calm to watch and a very small one stays visible.
@@ -107,6 +112,10 @@ function keyframes(points: readonly PathPoint[]): Keyframe[] {
   }));
 }
 
+function travelMs(points: readonly PathPoint[], speedPxPerSecond: number): number {
+  return Math.min(MAX_TRAVEL_MS, (pathLength(points) / speedPxPerSecond) * 1000);
+}
+
 /** Sends one delivery's points from the start of `d` to its end. */
 export function emitParticles(
   layer: HTMLElement,
@@ -117,20 +126,30 @@ export function emitParticles(
   const points = samplePath(d);
   if (points.length === 0 || document.hidden) return;
   const { count, gapMs, speedPxPerSecond } = emissionFor(passages);
-  const duration = (pathLength(points) / speedPxPerSecond) * 1000;
+  const duration = travelMs(points, speedPxPerSecond);
   const frames = keyframes(points);
-  for (let i = 0; i < count; i += 1) {
+  for (let i = 0; i < count && livePoints < MAX_LIVE_POINTS; i += 1) {
     const particle = document.createElement("span");
     particle.className = className;
     if (typeof particle.animate !== "function") return;
     layer.append(particle);
     const animation = particle.animate(frames, { duration, delay: i * gapMs });
-    animation.onfinish = (): void => particle.remove();
+    livePoints += 1;
+    animation.onfinish = (): void => {
+      livePoints -= 1;
+      particle.remove();
+    };
   }
 }
 
-/** How long a delivery of this size is on its way, for the still sign and the line's active state. */
-export function deliveryMs(passages: number): number {
-  const { count, gapMs } = emissionFor(passages);
-  return Math.max(2500, count * gapMs + 1200);
+/** Removes the points of a line that moved or left, and returns their share of the budget. */
+export function clearParticles(layer: HTMLElement): void {
+  livePoints -= layer.childElementCount;
+  layer.replaceChildren();
+}
+
+/** How long a delivery is on its way along `d`: until its last point has arrived. */
+export function deliveryMs(d: string, passages: number): number {
+  const { count, gapMs, speedPxPerSecond } = emissionFor(passages);
+  return Math.round((count - 1) * gapMs + travelMs(samplePath(d), speedPxPerSecond));
 }

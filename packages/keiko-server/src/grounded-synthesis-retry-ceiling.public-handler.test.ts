@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { readSourceDeliveries } from "./chat-source-delivery.js";
+import { readSourceDeliveries } from "./chat-source-delivery-store.js";
 import { EventEmitter } from "node:events";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -814,7 +814,7 @@ describe("the shared two-call ceiling across actual configured gateway synthesis
     expect(statusAtRequest).toContain("retrying");
     expect(readBufferedChatModelStatus(deps.store, statusKey).state).toBe("waiting");
     expect(readPersistedActivityLog(stateDir)).toContain('"delivery":"polled-status"');
-    expect(readSourceDeliveries(deps.store, statusKey).deliveries).toMatchObject([
+    expect(readSourceDeliveries(deps.store, statusKey)).toMatchObject([
       { sequence: 1, source: { kind: "folder" } },
     ]);
     expect(readPersistedActivityLog(stateDir)).toContain('"op":"search.grounded.source-delivered"');

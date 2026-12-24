@@ -5,14 +5,28 @@ import type { ConnectedContextPack } from "@oscharko-dev/keiko-contracts/connect
 import {
   folderDeliveryObserver,
   knowledgeSourceRef,
-  readSourceDeliveries,
   recordSourceDelivery,
   reportKnowledgeDelivery,
   withSourceDeliveryRequest,
   type SourceDeliveryReporter,
 } from "./chat-source-delivery.js";
-import { CHAT_MODEL_STATUS_KEY_HEADER } from "./chat-buffered-model-status.js";
+import {
+  CHAT_MODEL_STATUS_KEY_HEADER,
+  handleReadDesktopChatModelStatus,
+} from "./chat-buffered-model-status.js";
+import { readSourceDeliveries } from "./chat-source-delivery-store.js";
 import type { UiHandlerDeps } from "./deps.js";
+import type { RouteContext } from "./routes.js";
+import { createCodingAppSessionChannel } from "./coding-app-session/sessionChannel.js";
+import { createSessionRegistry } from "./coding-app-session/sessionRegistry.js";
+import {
+  APP_SESSION_COOKIE_NAME,
+} from "./coding-app-session/sessionCookie.js";
+import {
+  createFakeSessionPairingPort,
+  fakePairingRequestBody,
+} from "./coding-app-session/_support.js";
+
 import { createBufferedServerLogSink } from "../../../tests/support/buffered-server-log.js";
 import {
   expectActivityLogProof,
@@ -53,13 +67,11 @@ describe("source deliveries of a buffered grounded request", () => {
       5,
     );
 
-    expect(
-      readSourceDeliveries(owner, KEY).deliveries.map((d) => [d.sequence, d.passages]),
-    ).toEqual([
+    expect(readSourceDeliveries(owner, KEY).map((d) => [d.sequence, d.passages])).toEqual([
       [1, 3],
       [2, 5],
     ]);
-    expect(readSourceDeliveries(owner, "status-0000000000000002").deliveries).toEqual([]);
+    expect(readSourceDeliveries(owner, "status-0000000000000002")).toEqual([]);
     for (const event of sink.events) {
       expectActivityLogProof(
         "search.grounded.source-delivered.line",
@@ -75,14 +87,14 @@ describe("source deliveries of a buffered grounded request", () => {
   it("bounds the deliveries of one request and the requests of one store", () => {
     const owner = {};
     for (let i = 0; i < 70; i += 1) recordSourceDelivery(owner, KEY, undefined, POD, 1);
-    const { deliveries } = readSourceDeliveries(owner, KEY);
+    const deliveries = readSourceDeliveries(owner, KEY);
     expect(deliveries).toHaveLength(64);
     expect(deliveries.at(-1)?.sequence).toBe(70);
 
     for (let i = 0; i < 64; i += 1) {
       recordSourceDelivery(owner, `status-other-${String(i).padStart(10, "0")}`, undefined, POD, 1);
     }
-    expect(readSourceDeliveries(owner, KEY).deliveries).toEqual([]);
+    expect(readSourceDeliveries(owner, KEY)).toEqual([]);
   });
 
   it("reports only what a search returned", () => {
@@ -118,6 +130,40 @@ describe("source deliveries of a buffered grounded request", () => {
     });
     expect(withSourceDeliveryRequest(deps, request())).toBe(deps);
     withSourceDeliveryRequest(deps, request(KEY)).sourceDelivery?.(POD, 2);
-    expect(readSourceDeliveries(deps.store, KEY).deliveries).toHaveLength(1);
+    expect(readSourceDeliveries(deps.store, KEY)).toHaveLength(1);
+  });
+});
+
+describe("the status read of an open request", () => {
+  const ask = (
+    key: string,
+    paired: boolean,
+  ): ReturnType<typeof handleReadDesktopChatModelStatus> => {
+    const channel = createCodingAppSessionChannel({
+      registry: createSessionRegistry(),
+      pairingPort: createFakeSessionPairingPort(),
+    });
+    const session = channel.pair(fakePairingRequestBody());
+    if (!session.paired) throw new TypeError("pairing fixture failed");
+    const store = {} as UiHandlerDeps["store"];
+    recordSourceDelivery(store, KEY, undefined, POD, 2);
+    const cookie = paired ? `${APP_SESSION_COOKIE_NAME}=${session.cookieToken}` : "";
+    return handleReadDesktopChatModelStatus(
+      {
+        req: { headers: { cookie } } as IncomingMessage,
+        url: new URL(`http://localhost/api/desktop/chat/model-status?statusKey=${key}`),
+      } as RouteContext,
+      { store, codingAppSessionChannel: channel },
+    );
+  };
+
+  it("adds the deliveries to the model status for the app session only", () => {
+    expect(ask(KEY, true)).toMatchObject({
+      status: 200,
+      body: { state: "waiting", deliveries: [{ sequence: 1, passages: 2 }] },
+    });
+    expect(ask("status-0000000000000009", true).body).toEqual({ state: "waiting" });
+    expect(ask(KEY, false).status).toBe(404);
+    expect(ask("short", true).status).toBe(400);
   });
 });

@@ -4,19 +4,16 @@ import {
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import type {
   ChatLocalKnowledgeScope,
-  DesktopChatSourceDelivery,
-  DesktopChatSourceDeliveryView,
   DesktopChatSourceRef,
 } from "@oscharko-dev/keiko-contracts/bff-wire";
 import type { ConnectedContextPack } from "@oscharko-dev/keiko-contracts/connected-context";
-import { resolveAppSessionReadAuthority } from "./coding-app-session/appSessionReadAuthority.js";
 import { chatModelStatusKey } from "./chat-buffered-model-status.js";
+import { keepSourceDelivery } from "./chat-source-delivery-store.js";
 import { correlationIdOrUnknown } from "./correlation.js";
 import type { UiHandlerDeps } from "./deps.js";
 import { getServerLogger } from "./observability/index.js";
 import { bindDepsRoot } from "./request-deps-root.js";
-import { errorBody } from "./route-error.js";
-import type { RouteContext, RouteResult } from "./routes.js";
+import type { RouteContext } from "./routes.js";
 
 // A grounded answer returns only when it ends, while its sources are searched at the start. The
 // window polls what each source delivered so far, under the random status key of its request, and
@@ -79,30 +76,6 @@ export function reportKnowledgeDelivery(
   if (passages > 0) deps.sourceDelivery?.(source, passages);
 }
 
-// Bounds what one store holds: the oldest request goes first, and a request keeps its newest
-// deliveries. A window that polls late misses only movement, never content.
-const MAX_REQUESTS = 64;
-const MAX_DELIVERIES_PER_REQUEST = 64;
-
-interface RequestDeliveries {
-  sequence: number;
-  readonly deliveries: DesktopChatSourceDelivery[];
-}
-
-const requestsByOwner = new WeakMap<object, Map<string, RequestDeliveries>>();
-
-function requestDeliveries(owner: object, statusKey: string): RequestDeliveries {
-  const requests = requestsByOwner.get(owner) ?? new Map<string, RequestDeliveries>();
-  requestsByOwner.set(owner, requests);
-  const existing = requests.get(statusKey);
-  if (existing !== undefined) return existing;
-  const oldest = requests.keys().next().value;
-  if (requests.size >= MAX_REQUESTS && oldest !== undefined) requests.delete(oldest);
-  const created: RequestDeliveries = { sequence: 0, deliveries: [] };
-  requests.set(statusKey, created);
-  return created;
-}
-
 export function recordSourceDelivery(
   owner: object,
   statusKey: string,
@@ -110,10 +83,7 @@ export function recordSourceDelivery(
   source: DesktopChatSourceRef,
   passages: number,
 ): void {
-  const entry = requestDeliveries(owner, statusKey);
-  entry.sequence += 1;
-  entry.deliveries.push({ sequence: entry.sequence, source, passages });
-  if (entry.deliveries.length > MAX_DELIVERIES_PER_REQUEST) entry.deliveries.shift();
+  const sequence = keepSourceDelivery(owner, statusKey, source, passages);
   getServerLogger().info(
     activityLogEvent(
       SOURCE_DELIVERED_OPERATION,
@@ -121,7 +91,7 @@ export function recordSourceDelivery(
       {
         sourceKind: source.kind,
         passages,
-        sequence: entry.sequence,
+        sequence,
         completeness: "complete",
         loss: "none",
       },
@@ -140,24 +110,4 @@ export function withSourceDeliveryRequest(
     recordSourceDelivery(deps.store, statusKey, ctx.correlationId, source, passages);
   };
   return bindDepsRoot({ ...deps, sourceDelivery }, deps);
-}
-
-export function readSourceDeliveries(
-  owner: object,
-  statusKey: string,
-): DesktopChatSourceDeliveryView {
-  return { deliveries: [...(requestsByOwner.get(owner)?.get(statusKey)?.deliveries ?? [])] };
-}
-
-/** `GET /api/desktop/chat/source-delivery?statusKey=` for the app session's own Chat window. */
-export function handleReadDesktopChatSourceDelivery(
-  ctx: RouteContext,
-  deps: Pick<UiHandlerDeps, "store" | "codingAppSessionChannel">,
-): RouteResult {
-  if (resolveAppSessionReadAuthority(deps, ctx.req) === undefined)
-    return { status: 404, body: errorBody("NOT_FOUND", "Chat not found.") };
-  const statusKey = ctx.url.searchParams.get("statusKey");
-  if (statusKey === null)
-    return { status: 400, body: errorBody("BAD_REQUEST", "Provide the request's status key.") };
-  return { status: 200, body: readSourceDeliveries(deps.store, statusKey) };
 }

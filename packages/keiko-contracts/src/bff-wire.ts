@@ -1659,6 +1659,8 @@ export type DesktopChatModelStatusState = (typeof DESKTOP_CHAT_MODEL_STATUS_STAT
  */
 export interface DesktopChatModelStatusView {
   readonly state: "retrying" | "waiting";
+  /** What the sources of a grounded request delivered so far; absent while nothing did. */
+  readonly deliveries?: readonly DesktopChatSourceDelivery[];
 }
 
 /**
@@ -1679,10 +1681,6 @@ export interface DesktopChatSourceDelivery {
   readonly sequence: number;
   readonly source: DesktopChatSourceRef;
   readonly passages: number;
-}
-
-export interface DesktopChatSourceDeliveryView {
-  readonly deliveries: readonly DesktopChatSourceDelivery[];
 }
 
 export interface DesktopChatStreamModelStatusEvent {

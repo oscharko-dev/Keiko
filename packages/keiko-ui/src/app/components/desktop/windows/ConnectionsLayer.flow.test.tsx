@@ -3,9 +3,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { publishChatSourceDelivery } from "@/lib/chat-source-flow";
 import type { WorkspaceApi } from "../hooks/useWorkspace.types";
 import { registerChatWindowRuntime } from "./chatWindowActivity";
-import { deliveryMs, emissionFor, samplePath } from "./connectionParticles";
+import { deliveryMs, emissionFor, MAX_LIVE_POINTS, samplePath } from "./connectionParticles";
 import { ConnectionsLayer } from "./ConnectionsLayer";
 import type { AppWindow, Connection } from "./types";
+import { deliveryEdgeIds } from "./useConnectionDeliveries";
 
 function appWindow(id: string, type: AppWindow["type"], x: number, y: number): AppWindow {
   return { id, type, x, y, w: 320, h: 260, z: 1, cfg: {}, max: false };
@@ -91,9 +92,63 @@ describe("a connection moves only while its source delivers", () => {
     expect(String(frames?.at(-1)?.["transform"])).toContain("translate(320.0px");
 
     act(() => {
-      vi.advanceTimersByTime(deliveryMs(8));
+      vi.advanceTimersByTime(Math.max(2000, deliveryMs(line("c-a")?.getAttribute("d") ?? "", 8)));
     });
     expect(line("c-a")).not.toHaveAttribute("data-delivering");
+  });
+
+  it("sends every delivery of one tick, not only the last", () => {
+    renderLayer();
+    act(() => {
+      for (const [sequence, passages] of [
+        [1, 24],
+        [2, 1],
+      ] as const) {
+        publishChatSourceDelivery("conversation-1", {
+          sequence,
+          source: { kind: "capsule", id: "cap-a" },
+          passages,
+        });
+      }
+    });
+
+    expect(animate).toHaveBeenCalledTimes(emissionFor(24).count + emissionFor(1).count);
+  });
+
+  it("stays active until the last point has arrived, however long the line is", () => {
+    const long = "M0,0 C2000,0 2000,0 4000,0";
+    const { count, gapMs } = emissionFor(1);
+    const lastArrival = (count - 1) * gapMs + 2200;
+
+    expect(deliveryMs(long, 1)).toBe(lastArrival);
+  });
+
+  it("drops the points of a window that moved", () => {
+    const view = render(<ConnectionsLayer wins={wins} conns={conns} connecting={null} api={api} />);
+    deliver("conversation-1", "cap-a", 3);
+    expect(document.querySelector('[aria-hidden="true"] > span')).not.toBeNull();
+
+    view.rerender(
+      <ConnectionsLayer
+        wins={[
+          appWindow("chat-1", "chat", 0, 0),
+          appWindow("pod-a", "connector", 900, 100),
+          appWindow("pod-b", "connector", 900, 500),
+        ]}
+        conns={conns}
+        connecting={null}
+        api={api}
+      />,
+    );
+
+    expect(document.querySelector('[aria-hidden="true"] > span')).toBeNull();
+  });
+
+  it("caps the moving points across all lines", () => {
+    renderLayer();
+    for (let i = 0; i < 12; i += 1) deliver("conversation-1", "cap-a", 24);
+
+    expect(animate.mock.calls.length).toBeLessThanOrEqual(MAX_LIVE_POINTS);
   });
 
   it("shows a still direction instead of movement when motion is reduced", () => {
@@ -121,5 +176,25 @@ describe("delivery size", () => {
     const points = samplePath("M0,0 C50,0 50,0 100,0");
     expect(points[0]).toMatchObject({ x: 0, angle: 0 });
     expect(points.at(-1)?.x).toBeCloseTo(100);
+  });
+});
+
+describe("a folder delivery finds its own connection", () => {
+  const scope = { kind: "directory", root: "/work", relativePaths: ["docs"], connectedAtMs: 1 };
+  const edge = {
+    c: { id: "c-f", a: "chat-1", b: "files-1" },
+    chatWindowId: "chat-1",
+    d: "",
+    scope: scope as never,
+  };
+  const runtimes = new Map([["chat-1", { conversationId: "conversation-1", projectPath: "/p" }]]);
+
+  it.each([
+    [["docs"], ["c-f"]],
+    [["src"], []],
+  ])("matches root and paths %j", (relativePaths, expected) => {
+    const source = { kind: "folder", root: "/work", relativePaths } as const;
+
+    expect(deliveryEdgeIds([edge], runtimes, "conversation-1", source)).toEqual(expected);
   });
 });

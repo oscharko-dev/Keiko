@@ -10,7 +10,7 @@ import { connPath, relLabel, englishConnectionTranslate } from "./connectionUtil
 import type { AppWindow, Connection, ConnectingState } from "./types";
 import type { WorkspaceApi } from "../hooks/useWorkspace.types";
 import { useChatWindowRuntimes, type ChatWindowRuntimeTarget } from "./chatWindowActivity";
-import { emitParticles, samplePath } from "./connectionParticles";
+import { clearParticles, emitParticles, samplePath } from "./connectionParticles";
 import { useConnectionDeliveries, type DeliveringEdge } from "./useConnectionDeliveries";
 import styles from "./ConnectionFlow.module.css";
 
@@ -29,7 +29,7 @@ type FlowIntensity = "light" | "heavy";
 const HEAVY_PASSAGES = 4;
 
 function intensityOf(delivery: DeliveringEdge | undefined): FlowIntensity {
-  return delivery !== undefined && delivery.passages >= HEAVY_PASSAGES ? "heavy" : "light";
+  return (delivery?.at(-1)?.passages ?? 0) >= HEAVY_PASSAGES ? "heavy" : "light";
 }
 
 export interface ResolvedConn {
@@ -350,13 +350,17 @@ const FlowStream = memo(function FlowStream({
   const sent = useRef(0);
   useEffect(() => {
     const element = layer.current;
-    return (): void => element?.replaceChildren();
+    return (): void => {
+      if (element !== null) clearParticles(element);
+    };
   }, [d]);
   useEffect(() => {
-    if (layer.current === null || delivery === undefined || delivery.sequence === sent.current)
-      return;
-    sent.current = delivery.sequence;
-    emitParticles(layer.current, styles["cmpFlowPoint"] ?? "", d, delivery.passages);
+    if (layer.current === null || delivery === undefined) return;
+    for (const { sequence, passages } of delivery) {
+      if (sequence <= sent.current) continue;
+      sent.current = sequence;
+      emitParticles(layer.current, styles["cmpFlowPoint"] ?? "", d, passages);
+    }
   }, [d, delivery]);
   return <div ref={layer} className={styles["cmpFlowStream"]} aria-hidden="true" />;
 });

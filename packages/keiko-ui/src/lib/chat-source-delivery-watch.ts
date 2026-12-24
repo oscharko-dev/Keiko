@@ -11,7 +11,7 @@ import { bffFetchJson, bffRequestErrorKind } from "./http";
 // Searches run at the start of a grounded request and are over within seconds, so the window asks
 // often then and calmly afterwards, while the answer is written.
 const FAST_POLL_MS = 300;
-const FAST_POLLS = 40;
+const FAST_POLLS = 20;
 const SLOW_POLL_MS = 2000;
 
 function isSourceRef(value: unknown): value is DesktopChatSourceRef {
@@ -36,7 +36,7 @@ function isDelivery(value: unknown): value is DesktopChatSourceDelivery {
 
 async function readDeliveries(statusKey: string): Promise<readonly DesktopChatSourceDelivery[]> {
   const value = await bffFetchJson<unknown>(
-    `/api/desktop/chat/source-delivery?statusKey=${encodeURIComponent(statusKey)}`,
+    `/api/desktop/chat/model-status?statusKey=${encodeURIComponent(statusKey)}`,
   );
   const list =
     typeof value === "object" && value !== null
@@ -68,6 +68,8 @@ export function watchChatSourceDeliveries(signal: AbortSignal, chatId: string): 
   const read = async (): Promise<void> => {
     try {
       for (const delivery of await readDeliveries(statusKey)) {
+        // A person's Stop ends the movement too, also for a read that was already under way.
+        if (signal.aborted) return;
         if (delivery.sequence <= seen) continue;
         seen = delivery.sequence;
         publishChatSourceDelivery(chatId, delivery);
@@ -88,7 +90,8 @@ export function watchChatSourceDeliveries(signal: AbortSignal, chatId: string): 
       () => {
         void poll();
       },
-      polls <= FAST_POLLS ? FAST_POLL_MS : SLOW_POLL_MS,
+      // Once the sources have answered, only a further search can follow.
+      polls <= FAST_POLLS && seen === 0 ? FAST_POLL_MS : SLOW_POLL_MS,
     );
   }
   schedule();

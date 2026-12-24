@@ -108,7 +108,6 @@ import {
   handleSaveCodingWorkbenchDraft,
 } from "./chat-draft-routes.js";
 import { handleReadDesktopChatModelStatus } from "./chat-buffered-model-status.js";
-import { handleReadDesktopChatSourceDelivery } from "./chat-source-delivery.js";
 import {
   handleGetMcpSettings,
   handleImportMcpSettings,
@@ -940,11 +939,6 @@ export const API_ROUTES: readonly RouteDefinition[] = humanRouteTable([
     method: "GET",
     pattern: "/api/desktop/chat/model-status",
     handler: handleReadDesktopChatModelStatus,
-  },
-  {
-    method: "GET",
-    pattern: "/api/desktop/chat/source-delivery",
-    handler: handleReadDesktopChatSourceDelivery,
   },
   { method: "POST", pattern: "/api/desktop/chat/stream", handler: handleSendDesktopChatStream },
   { method: "POST", pattern: "/api/desktop/chat/cancel", handler: handleCancelDesktopChat },
