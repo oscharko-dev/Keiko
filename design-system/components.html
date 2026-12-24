@@ -844,7 +844,7 @@
                       class="c-speed-face"
                       aria-label="Model speed: Fast, about 23 tokens per second."
                       data-copy-label="sp.aria.fast"
-                      aria-describedby="sp-t1"
+                      aria-describedby="sp-t1-foot"
                     >
                       <svg
                         width="20"
@@ -871,7 +871,7 @@
                         >23<small data-copy="sp.unit">tokens/s</small></span
                       ><span class="row" style="display: block" data-copy="sp.fast.first"
                         >First output after 1.2 s</span
-                      ><span class="ft" style="display: block" data-copy="sp.ft"
+                      ><span id="sp-t1-foot" class="ft" style="display: block" data-copy="sp.ft"
                         >Fast from 20 tokens/s, moderate from 5, slow below 5. Estimated from the
                         text the model streams.</span
                       ></span
@@ -930,7 +930,7 @@
                       class="c-speed-face"
                       aria-label="Model speed: Moderate, about 11 tokens per second."
                       data-copy-label="sp.aria.moderate"
-                      aria-describedby="sp-t2"
+                      aria-describedby="sp-t2-foot"
                     >
                       <svg
                         width="20"
@@ -957,7 +957,7 @@
                         >11<small data-copy="sp.unit">tokens/s</small></span
                       ><span class="row" style="display: block" data-copy="sp.moderate.first"
                         >First output after 2.4 s</span
-                      ><span class="ft" style="display: block" data-copy="sp.ft"
+                      ><span id="sp-t2-foot" class="ft" style="display: block" data-copy="sp.ft"
                         >Fast from 20 tokens/s, moderate from 5, slow below 5. Estimated from the
                         text the model streams.</span
                       ></span
@@ -996,7 +996,7 @@
                       class="c-speed-face"
                       aria-label="Model speed: Slow, about 3 tokens per second."
                       data-copy-label="sp.aria.slow"
-                      aria-describedby="sp-t3"
+                      aria-describedby="sp-t3-foot"
                     >
                       <svg
                         width="20"
@@ -1023,7 +1023,7 @@
                         >3<small data-copy="sp.unit">tokens/s</small></span
                       ><span class="row" style="display: block" data-copy="sp.slow.first"
                         >First output after 9.8 s</span
-                      ><span class="ft" style="display: block" data-copy="sp.ft"
+                      ><span id="sp-t3-foot" class="ft" style="display: block" data-copy="sp.ft"
                         >Fast from 20 tokens/s, moderate from 5, slow below 5. Estimated from the
                         text the model streams.</span
                       ></span
@@ -1082,7 +1082,7 @@
                       class="c-speed-face"
                       aria-label="Model speed. Last answer: about 31 tokens per second."
                       data-copy-label="sp.aria.rest"
-                      aria-describedby="sp-t4"
+                      aria-describedby="sp-t4-foot"
                     >
                       <svg
                         width="20"
@@ -1108,7 +1108,11 @@
                         style="display: block; margin-top: 6px"
                         data-copy="sp.rest.last"
                         >Last answer: 31 tokens/s</span
-                      ><span class="ft" style="display: block" data-copy="sp.rest.ft"
+                      ><span
+                        id="sp-t4-foot"
+                        class="ft"
+                        style="display: block"
+                        data-copy="sp.rest.ft"
                         >Shown live while the model answers.</span
                       ></span
                     >
@@ -1202,11 +1206,13 @@
                 <th scope="row" class="fgw">Details</th>
                 <td>
                   Level as a word, the rate with its unit, the time to the first output, and the
-                  bounds. Opens on hover and on keyboard focus, closes on leave, blur or Escape with
-                  focus kept; the pointer can move onto the details. Opens above the composer,
-                  aligned to the gauge's start. Place it below when space above runs out. Keep the
-                  entire reading in the viewport. On touch, a tap opens and a second tap or a tap
-                  elsewhere closes. Never opens by itself.
+                  bounds. The accessible name says the level, the rate and the first output; the
+                  description adds only the bounds, so nothing is read twice. Opens on hover and on
+                  keyboard focus, closes on leave, blur or Escape with focus kept; the pointer can
+                  move onto the details. Opens above the composer, aligned to the gauge's start.
+                  Place it below when space above runs out. Keep the entire reading in the viewport.
+                  On touch, a tap opens and a second tap or a tap elsewhere closes. Never opens by
+                  itself.
                 </td>
               </tr>
               <tr>
