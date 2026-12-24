@@ -2683,6 +2683,60 @@
         </div>
       </section>
 
+      <!-- 08B DOCKING -->
+      <section class="sec" id="dock">
+        <div class="sec-head">
+          <div class="num">08B — DOCKING</div>
+          <h2>Drag a pod to where it is needed</h2>
+          <p>
+            A pod row can be dragged onto free canvas or onto a Chat. Dropped on a Chat it docks:
+            the pod node is placed beside the window (the node already on the canvas is reused) and
+            the connector line runs from the pod to Keiko, the same line a drawn connection has. A
+            Knowledge Pod also docks to an editor the same way. While the pointer is over a window
+            that can take the pod, that window shows the valid-target border (foundations.html). A
+            drop that cannot dock says so in one neutral toast (messages.html#toasts) and changes
+            nothing. A Coding Workbench takes its pods from its connector menu, not from the canvas.
+            Without a pointer the same is done with <b>Place on canvas</b> in the pod's menu and the
+            connect buttons on the node.
+          </p>
+        </div>
+        <div class="kp-pair">
+          <div>
+            <div
+              class="kp-win kp-chat mock"
+              lang="en"
+              style="outline: 2px solid var(--accent); outline-offset: 2px"
+            >
+              <div class="kp-bar">
+                <span class="ico" data-licon="compose" data-size="14"></span
+                ><span data-copy="win.chat">Chat</span>
+              </div>
+              <div class="kp-body">
+                <div style="min-height: 96px"></div>
+              </div>
+            </div>
+            <p class="kp-cap"><b>Drop target</b> · accent border only while a pod is over it.</p>
+          </div>
+          <div>
+            <div class="kp-win mock" lang="en">
+              <div class="kp-body">
+                <div style="min-height: 72px"></div>
+                <output class="c-toast c-toast--info">
+                  <span class="ic"><span class="ico" data-licon="info" data-size="15"></span></span>
+                  <span class="tx"
+                    ><span class="tt" data-copy="dock.no"
+                      >Pods dock to a chat. In the Coding Workbench, choose them in the connector
+                      menu.</span
+                    ></span
+                  >
+                </output>
+              </div>
+            </div>
+            <p class="kp-cap"><b>Nothing to dock to</b> · neutral, gone by itself.</p>
+          </div>
+        </div>
+      </section>
+
       <!-- 09 JIRA & GITHUB -->
       <section class="sec" id="connect">
         <div class="sec-head">
@@ -3200,6 +3254,8 @@
             "del.jira.kept": "In Jira selbst ändert sich nichts.",
             "chat.ph": "Frag etwas zu „Kreditrichtlinien“ …",
             "chat.ph2": "Frag etwas zu „Produktblätter 2026“ …",
+            "dock.no":
+              "Pods docken an Chats an. In der Coding Workbench wählst du sie im Konnektoren-Menü.",
             "reread.tx":
               "Produktblätter 2026 muss mit dem aktuellen Suchmodell neu eingelesen werden, bevor der Pod antworten kann.",
             "reread.more": "2 weitere Knowledge Pods müssen neu eingelesen werden.",
