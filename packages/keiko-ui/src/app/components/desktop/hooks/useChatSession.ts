@@ -2944,12 +2944,14 @@ async function bootstrapSession(autoCreate: boolean): Promise<Partial<SessionSta
       messages: [],
     };
   }
-  const created = await completeCreatedHistory(
-    await createDesktopChat(
-      createChatInput(defaultModel, true, DEFAULT_CHAT_TITLE, availableProjectPath(project)),
-    ),
-    sortedChats,
-  );
+  const creation = createDesktopChat(
+    createChatInput(defaultModel, true, DEFAULT_CHAT_TITLE, availableProjectPath(project)),
+  ).catch((error: unknown) => {
+    // A refused change is never sent again on its own (ADR-0141 D5).
+    if (error instanceof Error) refusedCreations.add(error);
+    throw error;
+  });
+  const created = await completeCreatedHistory(await creation, sortedChats);
   if (created.removed === true)
     return {
       ...catalog,
@@ -3139,6 +3141,9 @@ function refreshSessionModels(
     ...selectSessionModel(remembered.id, remembered.elected, catalog.models),
   };
 }
+
+/** Failed chat creations: a first load that stopped at one is not repeated by itself. */
+const refusedCreations = new WeakSet<object>();
 
 function hydrateBootstrapChats(
   previous: SessionState,
@@ -4777,8 +4782,11 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
 
   // The window's first read is repeated once a refused session is back.
   const [bootAttempt, setBootAttempt] = useState(0);
+  // Whether the person has not moved on since the failed read; their choice is never overridden.
+  const bootStillWantedRef = useRef<() => boolean>(() => false);
   const noteBootRefusal = useAskAgainOnSessionReturn(() => {
-    setBootAttempt((attempt) => attempt + 1);
+    if (bootStillWantedRef.current() && activeChatIdRef.current === undefined)
+      setBootAttempt((attempt) => attempt + 1);
   });
 
   useEffect(() => {
@@ -4809,7 +4817,8 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         }
       } catch (error_) {
         if (!cancelled) {
-          noteBootRefusal(error_);
+          bootStillWantedRef.current = current;
+          if (!(error_ instanceof Error && refusedCreations.has(error_))) noteBootRefusal(error_);
           if (current()) setReportedError(errorMessage(error_));
           else reportSupersededChatNavigation();
         }

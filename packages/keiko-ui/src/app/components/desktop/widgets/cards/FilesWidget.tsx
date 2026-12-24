@@ -1299,6 +1299,11 @@ export function FilesWidget({
     [clearTreeTooltipTimer],
   );
 
+  const [startingFolderAttempt, setStartingFolderAttempt] = useState(0);
+  const noteStartingFolderRefusal = useAskAgainOnSessionReturn(() => {
+    setStartingFolderAttempt((attempt) => attempt + 1);
+  });
+
   useEffect(() => {
     if (configuredRoot !== null) return;
     let cancelled = false;
@@ -1308,14 +1313,16 @@ export function FilesWidget({
         const first = startingProjectPaths(payload.projects)[0];
         setFallbackRoot(first ?? null);
       })
-      .catch(() => {
+      .catch((error: unknown) => {
+        noteStartingFolderRefusal(error);
         if (!cancelled) setFallbackRoot(null);
       });
     return () => {
       cancelled = true;
     };
-  }, [configuredRoot]);
+  }, [configuredRoot, noteStartingFolderRefusal, startingFolderAttempt]);
 
+  const refusedForSessionRef = useRef(new Set<string>());
   const resetVisibleFiles = useCallback((): void => {
     setSelectedPath(null);
     closeGitDiff();
@@ -1324,6 +1331,7 @@ export function FilesWidget({
     setDirectories({});
     setDirectoryRenderLimits({});
     directoryAccessOrderRef.current = [];
+    refusedForSessionRef.current.clear();
   }, [closeGitDiff]);
 
   const observeRoot = useCallback(
@@ -1402,7 +1410,6 @@ export function FilesWidget({
     },
     [touchDirectoryAccess],
   );
-  const refusedForSessionRef = useRef(new Set<string>());
   const askDirectoriesAgainRef = useRef<() => void>(() => undefined);
   const noteSessionRefusal = useAskAgainOnSessionReturn(() => {
     askDirectoriesAgainRef.current();

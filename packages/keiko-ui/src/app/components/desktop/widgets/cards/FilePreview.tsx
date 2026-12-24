@@ -1,5 +1,6 @@
 "use client";
 
+import { useAskAgainOnSessionReturn } from "../../hooks/useAskAgainOnSessionReturn";
 import { formatMediumDateTime } from "@/lib/format";
 import { useLocale } from "@/lib/i18n";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -1000,6 +1001,11 @@ export function FilePreview({
     onClose();
   };
 
+  const [sessionAttempt, setSessionAttempt] = useState(0);
+  const noteSessionRefusal = useAskAgainOnSessionReturn(() => {
+    setSessionAttempt((attempt) => attempt + 1);
+  });
+
   useEffect(() => {
     let cancelled = false;
     const controller = new AbortController();
@@ -1031,6 +1037,7 @@ export function FilePreview({
       .catch((err: unknown) => {
         if (cancelled) return;
         settle(undefined, "failed");
+        noteSessionRefusal(err);
         if (previewFailureInvalidatesResponse(err)) setPreview(null);
         setError(classifyError(err, correlationId));
         updateManualRefreshStatus(isManualRefresh, "failed", setRefreshStatus);
@@ -1043,7 +1050,7 @@ export function FilePreview({
       controller.abort();
       settle(undefined, "cancelled");
     };
-  }, [path, root, refreshKey, parentCorrelationId]);
+  }, [path, root, refreshKey, parentCorrelationId, sessionAttempt, noteSessionRefusal]);
 
   useEffect(() => {
     if (refreshStatus !== "refreshed") return undefined;

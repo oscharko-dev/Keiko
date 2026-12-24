@@ -337,6 +337,7 @@ export async function heldRead(send: SendRead, signal: AbortSignal | undefined):
   if (appSessionChangedAt() > session.refusedAt) {
     ended = undefined;
     report(session.refusal.correlationId, "reads-resumed", session.repairCorrelationId);
+    tellReaders();
     return read.send();
   }
   return startAttempt(session.refusal, read);
