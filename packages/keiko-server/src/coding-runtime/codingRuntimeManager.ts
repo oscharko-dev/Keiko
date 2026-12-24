@@ -168,6 +168,7 @@ export type CodingRuntimeFailureCode =
   // #4068: a confined Windows run outside a Keiko-managed worktree, or one on another volume.
   | "workspace-location-unsupported"
   | "workspace-volume-unsupported"
+  | "unprotected-choice-required"
   // #4068: the Windows runtime supervisor refused the launch and named the step (see
   // supervisorRefusal.ts); the start settles with that cause instead of the internal error.
   | SupervisorRefusalFailureCode

@@ -12,6 +12,7 @@ import {
   CodingRuntimeLaunchRejectedError,
   CodingRuntimeRetryBindingChangedError,
 } from "./launchFailure.js";
+import type { ConfirmRunProtection } from "./unguardedRunChoice.js";
 import type { CodingGitHubPods } from "./codingGitHubPodMcp.js";
 import { type CodingKnowledgePods, withKnowledgeSearchTurns } from "./codingKnowledgePodMcp.js";
 import type { CodingMemoryRecall } from "./codingMemoryRecallMcp.js";
@@ -64,7 +65,7 @@ import { isAbsolute } from "node:path";
 import type {
   CodingWorkbenchAgent,
   CodingWorkbenchAuxiliaryStatus,
-  CodingWorkbenchOperatorDecision,
+  CodingWorkbenchEventDecision,
   CodingWorkbenchRuntimeEvent,
   CodingWorkbenchRuntimeIntent,
   CodingWorkbenchRuntimeReadiness,
@@ -253,6 +254,8 @@ export interface QualifiedProductionRuntimeRun {
 
 export interface ProductionRuntimeBackendResolver {
   readonly warmWindowsSupervisor?: ((correlationId: string | undefined) => void) | undefined;
+  /** Refuses a start that would work without the Windows sandbox before the person allowed it. */
+  readonly confirmRunProtection?: ConfirmRunProtection | undefined;
   /** Startup headroom shared by all runs of the native host. */
   readonly startupMemoryAdmission?: RuntimeStartupMemoryAdmission | undefined;
   /** Captured by the server backend; never selected by task or tool input. */
@@ -628,10 +631,14 @@ function backendOptionalPorts(
   backend: ProductionRuntimeBackendResolver,
 ): Pick<
   QualifiedProductionCodingRuntime,
-  "safeActivityProjection" | "scopeSafeActivityProjection" | "sweepOrphanedRunState"
+  | "safeActivityProjection"
+  | "scopeSafeActivityProjection"
+  | "sweepOrphanedRunState"
+  | "confirmRunProtection"
 > {
   return {
     scopeSafeActivityProjection: backend.scopeSafeActivityProjection,
+    confirmRunProtection: backend.confirmRunProtection,
     ...(backend.safeActivityProjection
       ? { safeActivityProjection: backend.safeActivityProjection }
       : {}),
@@ -2205,7 +2212,7 @@ export function operatorDecisionRequester(
   diagnostics: ServerDiagnosticSink | undefined,
   runId: string,
   onRuntimeEvent: (event: CodingWorkbenchRuntimeEvent) => void,
-): (decision: CodingWorkbenchOperatorDecision, outcome?: CodingWorkbenchAuxiliaryStatus) => void {
+): (decision: CodingWorkbenchEventDecision, outcome?: CodingWorkbenchAuxiliaryStatus) => void {
   let sequence = 0;
   return (decision, outcome): void => {
     sequence += 1;

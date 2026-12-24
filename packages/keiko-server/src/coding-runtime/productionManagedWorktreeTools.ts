@@ -23,7 +23,7 @@ import type {
 import type {
   CodingWorkbenchAuxiliaryStatus,
   CodingWorkbenchMode,
-  CodingWorkbenchOperatorDecision,
+  CodingWorkbenchEventDecision,
   CodingWorkbenchRuntimeAdapterKind,
   CodingWorkbenchRuntimeAuthorityFacts,
   CodingWorkbenchRuntimeEvent,
@@ -63,10 +63,17 @@ import type {
 } from "../editor/verificationRunner.js";
 import {
   PackageSelectionRequiredError,
+  UnguardedCheckChoiceError,
   VerificationRunnerError,
   VerificationPlanChangedError,
   WorkspaceTrustRequiredError,
 } from "../editor/verificationRunnerErrors.js";
+import {
+  closeUnguardedCheckQuestion,
+  openUnguardedCheckQuestion,
+  unguardedCheckAnswer,
+  type UnguardedOutcome,
+} from "./unguardedRunChoice.js";
 import {
   contentFreeErrorClass,
   describeError,
@@ -359,13 +366,13 @@ const CODING_RUNTIME_OPERATOR_DECISION_OPERATION = defineActivityLogOperation({
   ...CODING_WORKTREE_OPERATION_BASE,
   op: "coding-runtime.operator-decision",
   category: "process",
-  emitter: "coding-runtime.productionManagedWorktreeTools.recordScriptTrustWait",
+  emitter: "coding-runtime.productionManagedWorktreeTools.recordOperatorDecisionWait",
   fields: {
     decision: {
       type: "string",
       dataClass: "closed-enum",
       required: true,
-      values: ["workspace-script-trust"],
+      values: ["workspace-script-trust", "run-without-sandbox"],
     },
     state: {
       type: "string",
@@ -377,7 +384,7 @@ const CODING_RUNTIME_OPERATOR_DECISION_OPERATION = defineActivityLogOperation({
       type: "string",
       dataClass: "closed-enum",
       required: true,
-      values: ["granted", "cancelled", "expired", "unavailable"],
+      values: ["granted", "declined", "cancelled", "expired", "unavailable"],
     },
     waitCeilingMs: { type: "integer", dataClass: "duration", required: true },
     pollIntervalMs: { type: "integer", dataClass: "duration", required: true },
@@ -525,7 +532,7 @@ interface BoundedWaitInput<Outcome extends string> {
    */
   readonly threw: Outcome;
   readonly signal?: AbortSignal | undefined;
-  /** Probed once at once and then every interval; a value settles the wait, `undefined` keeps it. */
+  /** Probed at once, every interval and when the ceiling passes; a value settles the wait, `undefined` keeps it. */
   readonly inspect: () => Outcome | undefined;
 }
 
@@ -540,6 +547,8 @@ function boundedWait<Outcome extends string>(input: BoundedWaitInput<Outcome>): 
   return new Promise((resolve) => {
     let interval: ReturnType<typeof setInterval> | undefined;
     const timeout = setTimeout((): void => {
+      // An answer given since the last look still counts.
+      tick();
       finish(input.expired);
     }, input.ceilingMs);
     const finish = (outcome: Outcome): void => {
@@ -635,7 +644,7 @@ export interface ProductionManagedWorktreeToolInput {
    * in a composition without a runtime event sink — the tool then fails closed exactly as before.
    */
   readonly requestOperatorDecision?: (
-    decision: CodingWorkbenchOperatorDecision,
+    decision: CodingWorkbenchEventDecision,
     outcome?: CodingWorkbenchAuxiliaryStatus,
   ) => void;
   readonly commandRunner?: Pick<CommandRunnerManager, "execute"> | undefined;
@@ -1946,10 +1955,9 @@ async function runVerificationCall(
   const { askedIn, checkTargets } = run;
   const scope = { ...governedCheckScope(target, editRevision), askedIn, checkTargets };
   let attempt = await runVerificationAttempt(input, request, kind, guard, signal, bound, scope);
-  if (attempt.outcome === "threw" && attempt.error instanceof WorkspaceTrustRequiredError) {
-    if (await settleWorkspaceScriptTrust(input, signal, enteredAtMs, attempt.error.trustScope)) {
-      attempt = await runVerificationAttempt(input, request, kind, guard, signal, bound, scope);
-    }
+  for (let asked = 0; asked < MAX_DECISIONS_PER_CHECK && attempt.outcome === "threw"; asked += 1) {
+    if (!(await settleHumanDecision(input, signal, enteredAtMs, attempt.error))) break;
+    attempt = await runVerificationAttempt(input, request, kind, guard, signal, bound, scope);
   }
   // The commit proof holds a red result even when the run can no longer be told of it.
   holdRedResult(run.order, attempt, { target, editRevision }, scope.arrivedAtMs);
@@ -2319,11 +2327,13 @@ const SCRIPT_TRUST_POLL_MS = 500;
 export const SCRIPT_TRUST_WAIT_CEILING_MS = VERIFICATION_TOOL_OPERATOR_DECISION_WAIT_MS;
 
 type ScriptTrustWaitOutcome = "granted" | "cancelled" | "expired" | "unavailable";
+type OperatorDecisionWaitOutcome = ScriptTrustWaitOutcome | "declined";
 
-const SCRIPT_TRUST_WAIT_OUTCOMES: Readonly<
-  Record<ScriptTrustWaitOutcome, CodingWorkbenchAuxiliaryStatus>
+const OPERATOR_DECISION_WAIT_OUTCOMES: Readonly<
+  Record<OperatorDecisionWaitOutcome, CodingWorkbenchAuxiliaryStatus>
 > = Object.freeze({
   granted: "accepted",
+  declined: "denied",
   cancelled: "stopped",
   expired: "limit-reached",
   unavailable: "unavailable",
@@ -2351,6 +2361,77 @@ export function waitForWorkspaceScriptTrust(
   });
 }
 
+// What is LEFT of the wait once the first attempt has spent its share: the verification budget
+// carries one wait from admission, so a wait that always took the full window after a slow first
+// attempt would leave the retry it enables no room inside that budget.
+function decisionWaitLeft(enteredAtMs: number): number {
+  return Math.max(0, SCRIPT_TRUST_WAIT_CEILING_MS - (Date.now() - enteredAtMs));
+}
+
+// Trust in the package scripts, working without the Windows sandbox, and trust in the scripts on the
+// Windows host: one check can meet each of them once. All of them share the one wait of the call.
+const MAX_DECISIONS_PER_CHECK = 3;
+
+/** Whether a person decided what stopped this attempt in a way that makes another one worthwhile. */
+async function settleHumanDecision(
+  input: ProductionManagedWorktreeToolInput,
+  signal: AbortSignal | undefined,
+  enteredAtMs: number,
+  error: unknown,
+): Promise<boolean> {
+  if (error instanceof WorkspaceTrustRequiredError)
+    return settleWorkspaceScriptTrust(input, signal, enteredAtMs, error.trustScope);
+  return error instanceof UnguardedCheckChoiceError
+    ? settleUnguardedCheck(input, signal, enteredAtMs, error.outcome)
+    : false;
+}
+
+function waitForUnguardedCheckAnswer(
+  runId: string,
+  signal: AbortSignal | undefined,
+  ceilingMs: number,
+): Promise<OperatorDecisionWaitOutcome> {
+  return boundedWait<OperatorDecisionWaitOutcome>({
+    ceilingMs,
+    intervalMs: SCRIPT_TRUST_POLL_MS,
+    expired: "expired",
+    cancelled: "cancelled",
+    threw: "unavailable",
+    signal,
+    inspect: () => {
+      const answer = unguardedCheckAnswer(runId);
+      if (answer === undefined) return undefined;
+      return answer === "allow" ? "granted" : "declined";
+    },
+  });
+}
+
+/** Asks the person whether checks may run without the Windows sandbox (ADR-0043 D21). */
+async function settleUnguardedCheck(
+  input: ProductionManagedWorktreeToolInput,
+  signal: AbortSignal | undefined,
+  enteredAtMs: number,
+  unguarded: UnguardedOutcome,
+): Promise<boolean> {
+  const { requestOperatorDecision } = input;
+  const { runId } = input.authorityRef;
+  if (requestOperatorDecision === undefined) return false;
+  // Another run's yes arrived since this attempt was refused: there is nothing left to ask.
+  if (unguardedCheckAnswer(runId) === "allow") return true;
+  if (!openUnguardedCheckQuestion(runId, unguarded, input.activityLog)) return false;
+  const ceilingMs = decisionWaitLeft(enteredAtMs);
+  let outcome: OperatorDecisionWaitOutcome;
+  try {
+    requestOperatorDecision("run-without-sandbox");
+    outcome = await waitForUnguardedCheckAnswer(runId, signal, ceilingMs);
+  } finally {
+    closeUnguardedCheckQuestion(runId);
+  }
+  requestOperatorDecision("run-without-sandbox", OPERATOR_DECISION_WAIT_OUTCOMES[outcome]);
+  recordOperatorDecisionWait(input, "run-without-sandbox", outcome, ceilingMs);
+  return outcome === "granted";
+}
+
 /**
  * Announces the open decision, waits for it, announces how it settled, and reports whether the
  * caller may try the effect again. The decision is announced BEFORE the wait's first probe, so the
@@ -2365,24 +2446,22 @@ async function settleWorkspaceScriptTrust(
   const { requestOperatorDecision } = input;
   const scriptTrustFor = input.verificationRunner.scriptTrustFor;
   if (requestOperatorDecision === undefined || scriptTrustFor === undefined) return false;
-  // What is LEFT of the wait once the first attempt has spent its share: the verification budget
-  // carries one wait from admission, so a wait that always took the full window after a slow first
-  // attempt would leave the retry it enables no room inside that budget.
-  const ceilingMs = Math.max(0, SCRIPT_TRUST_WAIT_CEILING_MS - (Date.now() - enteredAtMs));
+  const ceilingMs = decisionWaitLeft(enteredAtMs);
   requestOperatorDecision("workspace-script-trust");
   const outcome = await waitForWorkspaceScriptTrust(
     () => scriptTrustFor(input.workspaceRoot, effectiveModeOf(input), scope),
     signal,
     ceilingMs,
   );
-  requestOperatorDecision("workspace-script-trust", SCRIPT_TRUST_WAIT_OUTCOMES[outcome]);
-  recordScriptTrustWait(input, outcome, ceilingMs);
+  requestOperatorDecision("workspace-script-trust", OPERATOR_DECISION_WAIT_OUTCOMES[outcome]);
+  recordOperatorDecisionWait(input, "workspace-script-trust", outcome, ceilingMs);
   return outcome === "granted";
 }
 
-function recordScriptTrustWait(
+function recordOperatorDecisionWait(
   input: ProductionManagedWorktreeToolInput,
-  outcome: ScriptTrustWaitOutcome,
+  decision: CodingWorkbenchEventDecision,
+  outcome: OperatorDecisionWaitOutcome,
   waitCeilingMs: number,
 ): void {
   (input.activityLog ?? processServerLogSink()).write(
@@ -2391,10 +2470,10 @@ function recordScriptTrustWait(
       {
         level: outcome === "granted" ? "info" : "warn",
         correlationId: toolRunCorrelationId(input) ?? UNKNOWN_CORRELATION_ID,
-        ...(outcome === "granted" ? {} : { errorKind: scriptTrustErrorKind(outcome) }),
+        ...(outcome === "granted" ? {} : { errorKind: decisionWaitErrorKind(outcome) }),
       },
       {
-        decision: "workspace-script-trust",
+        decision,
         state: "settled",
         reason: outcome,
         waitCeilingMs,
@@ -2404,7 +2483,8 @@ function recordScriptTrustWait(
   );
 }
 
-function scriptTrustErrorKind(outcome: ScriptTrustWaitOutcome): ActivityLogErrorKind {
+function decisionWaitErrorKind(outcome: OperatorDecisionWaitOutcome): ActivityLogErrorKind {
+  if (outcome === "declined") return "permission-denied";
   if (outcome === "cancelled") return "cancelled";
   if (outcome === "expired") return "timeout";
   return outcome === "unavailable" ? "unavailable" : "internal";

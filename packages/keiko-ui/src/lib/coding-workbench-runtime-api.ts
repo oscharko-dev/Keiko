@@ -37,6 +37,8 @@ import {
 import {
   CODING_WORKBENCH_RETRY_WIDENED_FIELDS,
   CODING_WORKBENCH_SLOT_HOLDS,
+  CODING_WORKBENCH_UNPROTECTED_REASONS,
+  type CodingWorkbenchUnprotectedReason,
   type CodingWorkbenchSlotHold,
   parseCodingWorkbenchRunMemoriesChannelPayload,
   unpairedCodingWorkbenchRunMemoriesChannelPayload,
@@ -181,6 +183,8 @@ export interface CodingWorkbenchRuntimeApiError {
   readonly modelRefusalReason?: CodingWorkbenchModelRefusalReason;
   readonly widenedSelectionField?: CodingWorkbenchRetryWidenedField;
   readonly slotHold?: CodingWorkbenchSlotHold;
+  /** The start waits for the person's word on working without the Windows sandbox, and why. */
+  readonly unprotectedReason?: CodingWorkbenchUnprotectedReason;
 }
 
 /** Only the closed Retry-field vocabulary (#4698) can cross the browser's boundary. */
@@ -193,13 +197,29 @@ function runtimeWidenedSelectionField(
   return CODING_WORKBENCH_RETRY_WIDENED_FIELDS.find((known) => known === field);
 }
 
+const UNPROTECTED_CHOICE_REQUIRED_CODE = "CODING_RUNTIME_UNPROTECTED_CHOICE_REQUIRED";
+
+function runtimeUnprotectedReason(
+  error: unknown,
+  code: string,
+): CodingWorkbenchUnprotectedReason | undefined {
+  if (code !== UNPROTECTED_CHOICE_REQUIRED_CODE) return undefined;
+  if (typeof error !== "object" || error === null || !("unprotectedReason" in error))
+    return undefined;
+  return CODING_WORKBENCH_UNPROTECTED_REASONS.find((reason) => reason === error.unprotectedReason);
+}
+
 /** The closed refusal facts a refused runtime request may name; each crosses only when known. */
 function runtimeRefusalFacts(
   error: unknown,
   code: string,
 ): Pick<
   CodingWorkbenchRuntimeApiError,
-  "issueBindingFailure" | "modelRefusalReason" | "widenedSelectionField" | "slotHold"
+  | "issueBindingFailure"
+  | "modelRefusalReason"
+  | "widenedSelectionField"
+  | "slotHold"
+  | "unprotectedReason"
 > {
   const issueBindingFailure = runtimeIssueFailure(error);
   const modelRefusalReason = runtimeModelRefusal(error);
@@ -211,8 +231,10 @@ function runtimeRefusalFacts(
     "slotHold" in error
       ? CODING_WORKBENCH_SLOT_HOLDS.find((hold) => hold === error.slotHold)
       : undefined;
+  const unprotectedReason = runtimeUnprotectedReason(error, code);
   return {
     ...(slotHold === undefined ? {} : { slotHold }),
+    ...(unprotectedReason === undefined ? {} : { unprotectedReason }),
     ...(issueBindingFailure === undefined ? {} : { issueBindingFailure }),
     ...(modelRefusalReason === undefined ? {} : { modelRefusalReason }),
     ...(widenedSelectionField === undefined ? {} : { widenedSelectionField }),

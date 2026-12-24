@@ -1,3 +1,4 @@
+import { allowUnguardedForTest } from "../test-support/unguarded-choice.js";
 import { observedFailureQuery } from "../../../../tests/support/observed-failure-query.js";
 // Issue #2211 — VerificationRunnerManager unit tests. The execution port is injected (a canned
 // report/probe), so the manager exercises the real discovery + trust gate + plan composition +
@@ -76,6 +77,11 @@ import {
   expectActivityLogProof,
   formatActivityLogProofLine,
 } from "../../../../tests/support/activity-log-proof.js";
+
+// The person allowed checks without the Windows sandbox, unless a test asks first.
+beforeEach(() => {
+  allowUnguardedForTest("check");
+});
 
 const PACKAGE_JSON = JSON.stringify({
   name: "fixture",
@@ -1541,6 +1547,54 @@ describe("targeted Workbench tests on the Windows host", () => {
       },
     };
   }
+
+  // ADR-0043 D21: the report of the steps that ran is kept before the person is asked.
+  it.each([
+    ["failed", "did not finish"],
+    ["denied", "did not run"],
+  ] as const)(
+    "settles the report before it asks about a step that lost its sandbox (%s)",
+    async (status, text) => {
+      const stream: EditorVerificationEvent[] = [];
+      const seen: (string | undefined)[] = [];
+      const log: ServerLogEvent[] = [];
+      const settled = report(["targeted-test"]);
+      const results = settled.results.map((step) => ({ ...step, status }));
+      const manager = makeManager({
+        activityLog: { write: (event): void => void log.push(event) },
+        isWorkspaceTrustedForPackageScripts: () => true,
+        execute: (args) => {
+          seen.push(args.codingRunId);
+          return Promise.resolve({
+            report: { ...settled, results },
+            probe: DEFAULT_EXECUTION.probe,
+            heldUnguarded: "spawn-refused",
+          });
+        },
+      });
+      const unsubscribe = manager.subscribe((event) => void stream.push(event));
+      const checked = manager.runToReport(target(), new AbortController().signal);
+      await expect(checked).rejects.toMatchObject({
+        code: "VERIFICATION_RUNNER_UNAVAILABLE",
+        outcome: "spawn-refused",
+        unprotectedReason: "blocked",
+        message: expect.stringContaining(text) as string,
+      });
+      unsubscribe();
+      expect(seen).toEqual(["run-targeted"]);
+      const terminal = stream.at(-1);
+      if (terminal?.kind !== "run-completed") throw new Error("expected a settled report");
+      expect(evidenceStore.get(terminal.runId)).toContain(`"${status}"`);
+      // The log keeps what ran before the sandbox was lost, and that the check was refused.
+      const executed = log.filter((event) => event.op === "editor.verification.execute");
+      expect(executed.map((event) => event.extra?.state)).toEqual([
+        "selected",
+        "completed",
+        "refused",
+      ]);
+      expect(executed[1]?.extra).toMatchObject({ stepCount: 1 });
+    },
+  );
 
   it("rechecks the human grant and authority at spawn without retrying a revoked admission", async () => {
     const platform = vi.spyOn(sandbox, "currentPlatform").mockReturnValue("win32");

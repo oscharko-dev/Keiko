@@ -1414,39 +1414,41 @@ record scheduled continuations (#4271, ADR-0137). The scheduler inspects retaine
 Workbenches and re-proves the task's workspace from its prior run. Controls resolve the task's
 owning run, and pending wake observations use the exact run whose first dispatch was accepted.
 A refused dispatch records `refused` with `start-failed`, counts as a missed start and leaves no
-pending retention wait.
+pending retention wait. A wake `refused` with `active-run-conflict` is no miss: the schedule stays
+due and is tried again. Neither is `unprotected-choice-required` without a run id: the schedules
+wait with `unprotected-choice` until the person allows runs without the sandbox, and look again
+after an hour. With a run id it counts as a missed start.
 The wake line records `started`, `waiting` (closed `wait`:
-`run-active`, `workspace-inactive`, `retrying`; never for the task whose own wake run holds the
-slot, since that run fires its due schedules), `refused`, `fired`, `missed`, `auto-paused`,
-`removed`, `retain-lost` or `failed`, with the task and schedule digests, the wake run's id and mode,
-counts and the due lag; the control line records a human's pause, resume, delete or list, or the
-pause after three missed wakes (`initiator` `missed-wakes`) or at once after a wake whose retained
-session cannot be continued (`refusal` `session-blocked`, `initiator` `blocked-wake`; the session
-continuity line then records `outcome` `blocked` and its closed reason; a copy that failed on a
-filesystem or database fault records `outcome` `failed` with `copy-failed` and the wake counts as a
-missed `start-failed` instead; either way the run's retention
-records `skipped` with `wake-blocked` and keeps the entry), and a listing names its closed
-`scheduleSource`: `live` when the task's run held its session and the rows came from that run's
-database, `retained` otherwise. Controls for retained schedules remain available while all open
-Workbenches are admitting or running other tasks. A due schedule waits with `run-active` when
-execution capacity is unavailable or its own task is held by admission, an unresolved retention,
-or a recovery that requires acknowledgement. The lease line records Keiko's hold on
-the runtime's scheduler, its release in the wake run and the re-hold once the schedule fired.
-When a wake stops before handoff or a zero-row write confirms Keiko still holds the lease, the
-retention line records `skipped` with `wake-blocked` and keeps the original entry. If the lease
-write cannot confirm Keiko's hold or a release, it records `refused` with
-`wake-handoff-uncertain`. The predecessor's marker was synced before releasing the lease and
-keeps it ineligible after an interruption. Checkout records `wake-predecessor-fenced` for the
-task's marked canonical entry or separate fenced copy. A scheduled checkout stays `blocked` and
-does not retry the handoff. An explicit continuation refuses the earlier session and can start
-fresh from Coding History with the corresponding Workbench notice. After a confirmed release or
-an unconfirmed handoff, the fenced copy stays through settlement and successor publication. The store removes it once a
-durably published successor verifies and identifies that exact fence through its confirmed handoff,
-or the usual retention rules remove it. If successor retention fails, its existing closed refusal
-or failure outcome describes that attempt. A failed durability check counts the pending deletion as
-blocked while the store continues to prune other entries.
-Lines of one wake run carry its run id as correlation; lines that belong to no run carry a correlation
-derived from the schedule's digest. Never a schedule id, name, cadence or prompt.
+`run-active`, `workspace-inactive`, `retrying`, `unprotected-choice`; never for the task whose own
+wake run holds the slot, since that run fires its due schedules), `refused`, `fired`, `missed`,
+`auto-paused`, `removed`, `retain-lost` or `failed`, with the task and schedule digests, the wake
+run's id and mode, counts and the due lag; the control line records a human's pause, resume, delete
+or list, or the pause after three missed wakes (`initiator` `missed-wakes`) or at once after a wake
+whose retained session cannot be continued (`refusal` `session-blocked`, `initiator` `blocked-wake`;
+the session continuity line then records `outcome` `blocked` and its closed reason; a copy that
+failed on a filesystem or database fault records `outcome` `failed` with `copy-failed` and the wake
+counts as a missed `start-failed` instead; either way the run's retention records `skipped` with
+`wake-blocked` and keeps the entry), and a listing names its closed `scheduleSource`: `live` when
+the task's run held its session and the rows came from that run's database, `retained` otherwise.
+Controls for retained schedules remain available while all open Workbenches are admitting or running
+other tasks. A due schedule waits with `run-active` when execution capacity is unavailable or its
+own task is held by admission, an unresolved retention, or a recovery that requires acknowledgement.
+The lease line records Keiko's hold on the runtime's scheduler, its release in the wake run and the
+re-hold once the schedule fired. When a wake stops before handoff or a zero-row write confirms Keiko
+still holds the lease, the retention line records `skipped` with `wake-blocked` and keeps the
+original entry. If the lease write cannot confirm Keiko's hold or a release, it records `refused`
+with `wake-handoff-uncertain`. The predecessor's marker was synced before releasing the lease and
+keeps it ineligible after an interruption. Checkout records `wake-predecessor-fenced` for the task's
+marked canonical entry or separate fenced copy. A scheduled checkout stays `blocked` and does not
+retry the handoff. An explicit continuation refuses the earlier session and can start fresh from
+Coding History with the corresponding Workbench notice. After a confirmed release or an unconfirmed
+handoff, the fenced copy stays through settlement and successor publication. The store removes it
+once a durably published successor verifies and identifies that exact fence through its confirmed
+handoff, or the usual retention rules remove it. If successor retention fails, its existing closed
+refusal or failure outcome describes that attempt. A failed durability check counts the pending
+deletion as blocked while the store continues to prune other entries. Lines of one wake run carry
+its run id as correlation; lines that belong to no run carry a correlation derived from the
+schedule's digest. Never a schedule id, name, cadence or prompt.
 
 `client.coding-workbench.interaction` records, at info and on the routine budget, what the human
 did on the Coding Workbench page (#3897): a disclosure opened or closed (`section`, `expanded`), the
@@ -1842,9 +1844,13 @@ appear for it under its own correlation id. When it cannot verify it records
 `editor.verification.windows-step-refused` records a warning with the closed refusal code
 and launch phase. Code zero with `before-launch` records refusal to start the supervisor
 or loss of the supervisor before START. A reply or a missing acknowledgement from a running
-supervisor never authorizes switching to the host. A launch probe that ran without a valid
-answer leaves the isolated backend selected. `editor.verification.workspace` records
-`probe-failed`, `probe-timeout` or `probe-mismatch` on that correlation.
+supervisor never authorizes switching to the host. A launch probe that failed for
+another reason than Windows, the program or its silence leaves the isolated backend selected, and
+`editor.verification.workspace` records `probe-failed` on that correlation. A supervisor that is
+refused, exits without its answer or stays silent for 60 seconds leads to the person's question
+(`runtime.process-guard.choice-asked`, subject `check`) unless they have already allowed it. After a
+yes the same line records `windows-workbench-host`, and `runtime.process-guard.unavailable` names
+the reason.
 
 `editor.verification.windows-step-toolchain-roots` records `omittedCount` when the launcher
 leaves out admitted toolchain directories or narrows the grants after an access refusal.
@@ -1862,6 +1868,17 @@ removal of every drive mapping, including stranded letters.
 The reason `missing` or `policy-refused` covers discovery or private copy preparation. A refused
 creation after preparation records `spawn-refused`. The lane event carries digests only for
 the native images actually verified.
+
+`runtime.process-guard.choice-asked` records that Keiko held back a run or its project checks
+(`subject`), because they would have worked without the Windows sandbox, whether the program
+did not start or its start check got no answer (`reason`) and what the check found (`outcome`). `runtime.process-guard.choice-answered`
+records the person's `decision`. A question and its answer share one
+correlation id. For checks it is the run's. A question about a run is normally asked before the run
+exists and carries the start request's id; where only the launch met the refused program, it carries
+the run's. Each held start writes its own asked line and an answer belongs to the newest of them,
+and a yes lets every start of the same page go on. An asked line without an answer therefore does
+not show that nothing started: look for the run. A yes from earlier in the same Keiko process is not
+recorded again.
 
 `runtime.process-guard.notice-closed` records that a person closed the notice about such a run, under
 the request correlation. Its closed `outcome` is `closed`, or `already-closed` when the notice was

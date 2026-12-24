@@ -509,6 +509,30 @@ describe("Coding Workbench runtime API", () => {
   );
 
   it.each([
+    ["UNPROTECTED_CHOICE_REQUIRED", "blocked", "blocked"],
+    ["UNPROTECTED_CHOICE_REQUIRED", "unanswered", "unanswered"],
+    ["UNPROTECTED_CHOICE_REQUIRED", "allowed", undefined],
+    ["UNPROTECTED_CHOICE_REQUIRED", ["blocked"], undefined],
+    ["ACTIVE_RUN_CONFLICT", "blocked", undefined],
+  ] as const)("asks only for a known reason (%s, %s)", async (reason, sent, kept) => {
+    const code = `CODING_RUNTIME_${reason}`;
+    const response = jsonResponse(
+      { error: { code, message: "Refused" }, unprotectedReason: sent },
+      409,
+    );
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response));
+    const failed = await retryCodingWorkbenchRuntime("previous-run", {
+      requestId: "retry-asked",
+      taskIntent: "retry the task",
+      requestedMode: "supervised-coding",
+      expectedWorkspace: { root: EXPECTED_ROOT },
+    }).catch(codingWorkbenchRuntimeApiError);
+    expect(failed).toMatchObject({ code });
+    if (kept === undefined) expect(failed).not.toHaveProperty("unprotectedReason");
+    else expect(failed).toMatchObject({ unprotectedReason: kept });
+  });
+
+  it.each([
     ["requestedMode", "requestedMode"],
     ["mcpServers", undefined],
     [42, undefined],

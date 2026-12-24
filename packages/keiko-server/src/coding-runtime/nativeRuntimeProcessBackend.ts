@@ -8,6 +8,7 @@ import {
   type HelperUnavailable,
 } from "./windowsHelperAvailability.js";
 import { HelperNotCreated, requireCreatedChild } from "./nativeChildCreation.js";
+import { requireUnguardedRunChoice, UnguardedChoiceRequiredError } from "./unguardedRunChoice.js";
 import {
   noteWindowsStartCheckUnanswered,
   releaseAfterWindowsProbe,
@@ -115,6 +116,7 @@ import {
 
 import {
   probeWindowsHelperLaunch,
+  forgetWindowsProgramStart,
   rememberWindowsProgramRefusal,
   isCreationRefusal,
   recordProcessGuardUnavailable,
@@ -269,6 +271,8 @@ class NativeRuntimeProcessBackend implements RuntimeProcessBackend {
       return await this.launchProbedTree(request, sandbox, prepared, admission);
     } catch (error) {
       prepared?.discard();
+      // A question to the person, already logged where it was asked, is no failure of the sandbox.
+      if (error instanceof UnguardedChoiceRequiredError) throw error;
       const runtimeFailure = error instanceof WindowsRuntimeCreationFailure;
       const original = runtimeFailure ? error.cause : error;
       const cause = original instanceof HelperNotCreated ? await original.creationError : original;
@@ -296,6 +300,7 @@ class NativeRuntimeProcessBackend implements RuntimeProcessBackend {
       if (!(error instanceof HelperNotCreated)) throw error;
       const failure = await error.creationError;
       if (!windowsCreationUnavailable(failure, "no-pid")) throw failure;
+      if (prepared.copy !== undefined) forgetWindowsProgramStart(prepared.copy.source);
       return this.unguardedFallback(request, "spawn-refused", admission);
     }
     // Existing injected protocol fixtures drive the tree directly. The real Node spawn
@@ -350,6 +355,8 @@ class NativeRuntimeProcessBackend implements RuntimeProcessBackend {
     admission: RuntimeSpawnAdmission,
   ): WindowsUnguardedRuntimeTree {
     admission.signal.throwIfAborted();
+    // Every path without the sandbox ends here, so nothing gets past the person's answer.
+    requireUnguardedRunChoice(outcome, request.runId, this.options.activityLog);
     assertNativeGatewaySupported(this.options.gatewayConfinement, request, this.options);
     const paths = validateLaunchPacketRequest(request, {
       ...this.options,

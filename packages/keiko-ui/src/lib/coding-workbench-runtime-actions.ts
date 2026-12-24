@@ -81,7 +81,7 @@ export type CodingWorkbenchRunContextSelection = Pick<
 >;
 
 /** The public action surface: the run's mutations plus the profile, source and preference controls. */
-export interface CodingWorkbenchRuntimeActions extends RuntimeMutationActions {
+export interface CodingWorkbenchRuntimeActions extends Omit<RuntimeMutationActions, "leaveStart"> {
   readonly setRequestedMode: (mode: CodingWorkbenchMode) => void;
   readonly setAgent: (agent: CodingWorkbenchAgent) => void;
   readonly setRuntimePreference: (preference: CodingWorkbenchRuntimePreference) => void;
@@ -98,7 +98,8 @@ export interface CodingWorkbenchRuntimeActions extends RuntimeMutationActions {
   /**
    * Ends the alert of a refused or failed action that belongs to the task the person leaves (New
    * task, another task or repository): the next task starts without it (U-42). It never touches a
-   * pending action or a live failure of the run.
+   * live failure of the run, and of the pending actions only a start the server holds for the
+   * person's answer about the Windows sandbox: that one is given up.
    */
   readonly dismissRefusal: () => void;
   readonly refreshProfile: () => Promise<void>;
@@ -294,6 +295,7 @@ function createCodingWorkbenchRuntimeActions({
   const {
     cancelStart,
     decideApproval,
+    leaveStart,
     pause,
     resume,
     inboxAction,
@@ -341,6 +343,8 @@ function createCodingWorkbenchRuntimeActions({
     },
     setReasoningEffort: (effort) => dispatch({ kind: "select-reasoning-effort", effort }),
     dismissRefusal: (): void => {
+      // The question about the Windows sandbox leaves with its task.
+      leaveStart();
       dispatch({ kind: "refusal-dismissed" });
       dispatch({ kind: "pending-start-left" });
     },
@@ -387,6 +391,7 @@ export function useCodingWorkbenchRuntimeActions(
   const {
     cancelStart,
     decideApproval,
+    leaveStart,
     pause,
     resume,
     inboxAction,
@@ -417,6 +422,7 @@ export function useCodingWorkbenchRuntimeActions(
         mutations: {
           cancelStart,
           decideApproval,
+          leaveStart,
           pause,
           resume,
           retry,
@@ -435,6 +441,7 @@ export function useCodingWorkbenchRuntimeActions(
       dispatch,
       inboxAction,
       intent,
+      leaveStart,
       pause,
       prepareCodexSetup,
       profileSequence,

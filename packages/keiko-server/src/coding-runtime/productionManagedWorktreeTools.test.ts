@@ -1,4 +1,11 @@
 import {
+  answerUnguardedChoice,
+  openUnguardedCheckReason,
+  resetUnguardedChoice,
+  unguardedAllowed,
+} from "./unguardedRunChoice.js";
+import { allowUnguardedForTest } from "../test-support/unguarded-choice.js";
+import {
   WINDOWS_SCRIPT_REFUSAL,
   windowsStepRefusal,
 } from "@oscharko-dev/keiko-tools/internal/exec";
@@ -30,7 +37,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { Script } from "node:vm";
-import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import * as agents from "./opencodeAgents.js";
 
 import type {
@@ -38,7 +45,7 @@ import type {
   CommandTaskRunResult,
   CodingWorkbenchAuxiliaryStatus,
   CodingWorkbenchMode,
-  CodingWorkbenchOperatorDecision,
+  CodingWorkbenchEventDecision,
   CodingWorkbenchRuntimeAuthorityFacts,
   VerificationReport,
   VerificationStatus,
@@ -89,6 +96,7 @@ import {
   type CodingToolResult,
 } from "./codingToolIpc.js";
 import {
+  UnguardedCheckChoiceError,
   PackageSelectionRequiredError,
   VerificationPlanChangedError,
   VerificationRunnerError,
@@ -173,6 +181,11 @@ import { createInMemoryEvidenceStore } from "@oscharko-dev/keiko-evidence";
 import { createGeneratedOpenCodeV2Plugins } from "./opencodeRuntimeAdapter.js";
 import { createServerLogger, setServerLogger } from "../observability/index.js";
 import { WINDOWS_HOST } from "../../../../tests/support/symlink-fixture.js";
+
+// The person allowed checks without the Windows sandbox, unless a test asks first.
+beforeEach(() => {
+  allowUnguardedForTest("check");
+});
 
 const WINDOWS_PRE_EPOCH_MTIME_SKIP =
   "Windows utimes cannot plant a pre-epoch mtime on this host; the case runs on POSIX hosts";
@@ -6870,7 +6883,7 @@ describe("verification waiting on the operator's package-script trust decision",
       const asked = deferred<"asked">();
       const requestOperatorDecision = vi.fn(
         (
-          _decision: CodingWorkbenchOperatorDecision,
+          _decision: CodingWorkbenchEventDecision,
           outcome?: CodingWorkbenchAuxiliaryStatus,
         ): void => {
           if (outcome === undefined) asked.resolve("asked");
@@ -6991,6 +7004,176 @@ describe("verification waiting on the operator's package-script trust decision",
       decision: "workspace-script-trust",
       state: "settled",
       reason: "granted",
+    });
+  });
+
+  describe("checks that could only run without the Windows sandbox", () => {
+    beforeEach(resetUnguardedChoice);
+    const RUN = "run-verification-3";
+
+    function waitingCheck(answer: "allow" | "decline" | undefined): {
+      readonly announced: { decision: string; outcome?: string }[];
+      readonly log: ServerLogEvent[];
+      readonly runToReport: ReturnType<typeof vi.fn>;
+      readonly facade: ReturnType<typeof verificationFacade>;
+    } {
+      vi.useFakeTimers();
+      const announced: { decision: string; outcome?: string }[] = [];
+      const log: ServerLogEvent[] = [];
+      const runToReport = vi.fn(() =>
+        unguardedAllowed("check")
+          ? Promise.resolve(verificationReport("passed"))
+          : Promise.reject(new UnguardedCheckChoiceError("spawn-refused")),
+      );
+      const facade = verificationFacade({
+        runToReport,
+        requestOperatorDecision: (decision, outcome): void => {
+          announced.push({ decision, ...(outcome === undefined ? {} : { outcome }) });
+          if (outcome !== undefined || answer === undefined) return;
+          expect(openUnguardedCheckReason(RUN)).toBe("blocked");
+          answerUnguardedChoice({ subject: "check", decision: answer, runId: RUN });
+        },
+        records: [],
+        log,
+      });
+      return { announced, log, runToReport, facade };
+    }
+
+    it("asks, waits and runs the check after a yes", async () => {
+      const f = waitingCheck("allow");
+      const pending = f.facade.execute(verificationCall("unguarded-allowed"));
+      await vi.advanceTimersByTimeAsync(600);
+      await expect(pending).resolves.toMatchObject({ status: "completed" });
+      expect(f.runToReport).toHaveBeenCalledTimes(2);
+      expect(f.announced).toEqual([
+        { decision: "run-without-sandbox" },
+        { decision: "run-without-sandbox", outcome: "accepted" },
+      ]);
+      expect(openUnguardedCheckReason(RUN)).toBeUndefined();
+      expect(f.log.find((event) => event.op === "coding-runtime.operator-decision")).toMatchObject({
+        level: "info",
+        extra: { decision: "run-without-sandbox", reason: "granted" },
+      });
+    });
+
+    it("runs nothing after a no and does not ask the same run again", async () => {
+      const f = waitingCheck("decline");
+      const first = f.facade.execute(verificationCall("unguarded-declined"));
+      await vi.advanceTimersByTimeAsync(600);
+      await expect(first).resolves.toMatchObject({ status: "failed" });
+      await expect(
+        f.facade.execute(verificationCall("unguarded-declined-again")),
+      ).resolves.toMatchObject({ status: "failed" });
+      // One attempt each: a declined check is never tried again behind the person's back.
+      expect(f.runToReport).toHaveBeenCalledTimes(2);
+      expect(f.announced).toEqual([
+        { decision: "run-without-sandbox" },
+        { decision: "run-without-sandbox", outcome: "denied" },
+      ]);
+      expect(f.log.find((event) => event.op === "coding-runtime.operator-decision")).toMatchObject({
+        level: "warn",
+        errorKind: "permission-denied",
+        extra: { decision: "run-without-sandbox", reason: "declined" },
+      });
+    });
+
+    it("runs nothing without an answer and takes the question away", async () => {
+      const f = waitingCheck(undefined);
+      const pending = f.facade.execute(verificationCall("unguarded-unanswered"));
+      await vi.advanceTimersByTimeAsync(SCRIPT_TRUST_WAIT_CEILING_MS + 600);
+      await expect(pending).resolves.toMatchObject({ status: "failed" });
+      expect(f.runToReport).toHaveBeenCalledOnce();
+      expect(f.announced.at(-1)).toEqual({
+        decision: "run-without-sandbox",
+        outcome: "limit-reached",
+      });
+      expect(openUnguardedCheckReason(RUN)).toBeUndefined();
+    });
+
+    it("takes an answer given just before the wait ends", async () => {
+      const f = waitingCheck(undefined);
+      const pending = f.facade.execute(verificationCall("unguarded-last-look"));
+      await vi.advanceTimersByTimeAsync(SCRIPT_TRUST_WAIT_CEILING_MS - 1);
+      answerUnguardedChoice({ subject: "check", decision: "allow", runId: RUN });
+      await vi.advanceTimersByTimeAsync(1);
+      await expect(pending).resolves.toMatchObject({ status: "completed" });
+      expect(f.announced.at(-1)).toMatchObject({ outcome: "accepted" });
+    });
+
+    it("takes the question away when the run stops while it is open", async () => {
+      const f = waitingCheck(undefined);
+      const stop = new AbortController();
+      const pending = f.facade.execute({
+        ...verificationCall("unguarded-stopped"),
+        signal: stop.signal,
+      });
+      await vi.advanceTimersByTimeAsync(600);
+      stop.abort();
+      await vi.advanceTimersByTimeAsync(600);
+      await expect(pending).resolves.not.toMatchObject({ status: "completed" });
+      expect(f.runToReport).toHaveBeenCalledOnce();
+      expect(f.announced.at(-1)).toMatchObject({ outcome: "stopped" });
+      expect(openUnguardedCheckReason(RUN)).toBeUndefined();
+    });
+
+    it("does not ask when another run's yes arrived meanwhile", async () => {
+      vi.useFakeTimers();
+      const asked = vi.fn();
+      const runToReport = vi
+        .fn(() => Promise.resolve(verificationReport("passed")))
+        .mockImplementationOnce(() => {
+          allowUnguardedForTest("check");
+          return Promise.reject(new UnguardedCheckChoiceError("spawn-refused"));
+        });
+      const facade = verificationFacade({
+        runToReport,
+        requestOperatorDecision: asked,
+        records: [],
+      });
+      await expect(
+        facade.execute(verificationCall("unguarded-answered-elsewhere")),
+      ).resolves.toMatchObject({ status: "completed" });
+      expect(asked).not.toHaveBeenCalled();
+    });
+
+    it("can ask for script trust, the sandbox and script trust on the host in one check", async () => {
+      vi.useFakeTimers();
+      let granted = false;
+      let worktreeTrusted = false;
+      const asked: string[] = [];
+      const runToReport = vi.fn(() => {
+        if (!worktreeTrusted)
+          return Promise.reject(new WorkspaceTrustRequiredError("worktree-manifest-drift"));
+        if (!unguardedAllowed("check"))
+          return Promise.reject(new UnguardedCheckChoiceError("spawn-refused"));
+        return granted
+          ? Promise.resolve(verificationReport("passed"))
+          : Promise.reject(new WorkspaceTrustRequiredError("root-not-trusted", "host"));
+      });
+      const facade = verificationFacade({
+        runToReport,
+        scriptTrustFor: trustRefusedThenGranted(
+          () => granted || (worktreeTrusted && asked.length < 3),
+        ),
+        requestOperatorDecision: (decision, outcome): void => {
+          if (outcome !== undefined) return;
+          asked.push(decision);
+          if (decision === "run-without-sandbox")
+            answerUnguardedChoice({ subject: "check", decision: "allow", runId: RUN });
+          else if (worktreeTrusted) granted = true;
+          else worktreeTrusted = true;
+        },
+        records: [],
+      });
+      const pending = facade.execute(verificationCall("unguarded-then-trust"));
+      await vi.advanceTimersByTimeAsync(1_200);
+      await expect(pending).resolves.toMatchObject({ status: "completed" });
+      expect(asked).toEqual([
+        "workspace-script-trust",
+        "run-without-sandbox",
+        "workspace-script-trust",
+      ]);
+      expect(runToReport).toHaveBeenCalledTimes(4);
     });
   });
 
@@ -7265,7 +7448,7 @@ function verificationRunnerOptions(options: {
   readonly runToReport: ReportRunner;
   readonly scriptTrustFor?: VerificationRunnerManager["scriptTrustFor"];
   readonly requestOperatorDecision?: (
-    decision: CodingWorkbenchOperatorDecision,
+    decision: CodingWorkbenchEventDecision,
     outcome?: CodingWorkbenchAuxiliaryStatus,
   ) => void;
   // #3452: the orchestrator's redacted output tail(s) the port hands back beside the report
@@ -7329,7 +7512,7 @@ function verificationFacade(options: {
   readonly runToReport: ReportRunner;
   readonly scriptTrustFor?: VerificationRunnerManager["scriptTrustFor"];
   readonly requestOperatorDecision?: (
-    decision: CodingWorkbenchOperatorDecision,
+    decision: CodingWorkbenchEventDecision,
     outcome?: CodingWorkbenchAuxiliaryStatus,
   ) => void;
   readonly failureOutput?: readonly VerificationStepOutput[];

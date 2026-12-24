@@ -85,6 +85,53 @@ for (const refusal of [
   });
 }
 
+test("asks before a run works without the Windows sandbox and keeps the draft after a no @smoke", async ({
+  page,
+}) => {
+  const fixture = await installLiveCodingWorkbenchRuntime(page);
+  const answers: unknown[] = [];
+  await page.route("**/api/coding-workbench/unprotected-choice", async (route) => {
+    answers.push(route.request().postDataJSON());
+    await route.fulfill({ json: { answered: true } });
+  });
+  // The server holds the start back until a yes arrived, and hands it to the runtime after that.
+  await page.route("**/api/coding-workbench/runtime/runs", async (route) => {
+    if (JSON.stringify(answers.at(-1))?.includes("allow") === true) return route.fallback();
+    return route.fulfill({
+      status: 409,
+      json: {
+        error: { code: "CODING_RUNTIME_UNPROTECTED_CHOICE_REQUIRED", message: "Refused" },
+        unprotectedReason: "blocked",
+      },
+    });
+  });
+  const firstRead = page.waitForResponse((response) => isDraftResponse(response, "GET"));
+  await fixture.open();
+  expect((await firstRead).status()).toBe(200);
+  const instructions = page.getByLabel("Task instructions");
+  await instructions.fill("Investigate a failing test");
+  const start = page.getByRole("button", { name: "Start coding run" });
+  const question = page.getByTestId("coding-runtime-unprotected-choice");
+
+  await start.click();
+  await expect(question).toBeInViewport({ ratio: 1 });
+  await expect(fixture.workbench).toHaveAttribute("data-state", "idle");
+  await question.getByRole("button", { name: "Don’t start" }).click();
+  await expect(question).toBeHidden();
+  await expect(fixture.workbench).toHaveAttribute("data-state", "idle");
+  await expect(instructions).toHaveValue("Investigate a failing test");
+
+  await start.click();
+  await question.getByRole("button", { name: "Run without sandbox" }).click();
+  await expect(question).toBeHidden();
+  await expect(fixture.workbench).toHaveAttribute("data-state", "awaiting-approval");
+  expect(answers).toEqual([
+    { subject: "run", decision: "decline" },
+    { subject: "run", decision: "allow" },
+  ]);
+  fixture.assertValidRequests();
+});
+
 test("restores the unsent task text after a reload through the real draft route @smoke", async ({
   page,
 }, testInfo) => {

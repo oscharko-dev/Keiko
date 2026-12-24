@@ -1,3 +1,10 @@
+import * as unguardedRuntime from "./windowsUnguardedRuntime.js";
+import {
+  requireUnguardedRunChoice,
+  resetUnguardedChoice,
+  unguardedRunQuestion,
+} from "./unguardedRunChoice.js";
+import { allowUnguardedForTest } from "../test-support/unguarded-choice.js";
 import { qualifiedWindowsRuntime } from "../test-support/qualified-windows-runtime.js";
 import { keikoDataFolderNames } from "../launch-directory.js";
 import { privateWorkspaceId } from "./runtimeIdentifiers.js";
@@ -37,7 +44,7 @@ import { GATEWAY_NATIVE_TOOL_ADVERTISEMENT_LIMITS } from "@oscharko-dev/keiko-co
 
 import type { CodingToolAuthorityPort } from "./codingToolFacadePorts.js";
 import type { CodingToolResult } from "./codingToolIpc.js";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 import { createBufferedServerLogSink } from "../../../../tests/support/buffered-server-log.js";
 import * as gatewayBackend from "./devLaneRuntimeProcessBackend.js";
 import * as nativeBackend from "./nativeRuntimeProcessBackend.js";
@@ -636,6 +643,134 @@ describe("production OpenCode backend composition", () => {
       if (platform) Object.defineProperty(process, "platform", platform);
       rmSync(root, { force: true, recursive: true });
     }
+  });
+
+  describe("the question before a run without the Windows sandbox", () => {
+    beforeEach(resetUnguardedChoice);
+
+    async function confirming(
+      check: (context: {
+        readonly confirm: NonNullable<
+          ReturnType<typeof createProductionOpenCodeBackend>["confirmRunProtection"]
+        >;
+        readonly probe: MockInstance<typeof unguardedRuntime.probeWindowsHelperLaunch>;
+        readonly copy: MockInstance<typeof nativeBackend.prepareVerifiedHelperExecutionCopy>;
+        readonly diagnostics: ReturnType<typeof vi.fn>;
+      }) => Promise<void>,
+      portable: Partial<ResolvedPortableOpenCodeRuntime> = {},
+    ): Promise<void> {
+      const root = mkdtempSync(join(tmpdir(), "keiko-windows-confirm-"));
+      const platform = Object.getOwnPropertyDescriptor(process, "platform");
+      const probe = vi.spyOn(unguardedRuntime, "probeWindowsHelperLaunch");
+      const copy = vi.spyOn(nativeBackend, "prepareVerifiedHelperExecutionCopy").mockResolvedValue({
+        path: "copy",
+        source: { path: "helper", identity: "confirm" },
+      } as Awaited<ReturnType<typeof nativeBackend.prepareVerifiedHelperExecutionCopy>>);
+      const discard = vi
+        .spyOn(nativeBackend, "discardVerifiedHelperCopy")
+        .mockResolvedValue(undefined);
+      try {
+        const runtime = { ...windowsDevLaneRuntime(root), ...portable };
+        const diagnostics = vi.fn();
+        const input = {
+          ...backendInput(root, runtime as ResolvedPortableOpenCodeRuntime),
+          diagnostics: { record: diagnostics },
+        };
+        expect(createProductionOpenCodeBackend(input).confirmRunProtection).toBeUndefined();
+        Object.defineProperty(process, "platform", { value: "win32" });
+        const confirm = createProductionOpenCodeBackend(input).confirmRunProtection;
+        if (confirm === undefined) throw new Error("a Windows backend must confirm");
+        await check({ confirm, probe, copy, diagnostics });
+      } finally {
+        if (platform) Object.defineProperty(process, "platform", platform);
+        for (const spy of [probe, copy, discard]) spy.mockRestore();
+        rmSync(root, { force: true, recursive: true });
+      }
+    }
+
+    it.each([
+      ["spawn-refused", "blocked"],
+      ["probe-silent-exit", "blocked"],
+      ["probe-waiting", "unanswered"],
+    ] as const)("refuses the start when the check says %s", async (outcome, reason) => {
+      await confirming(async ({ confirm, probe }) => {
+        probe.mockResolvedValue(outcome);
+        await expect(confirm(undefined, "corr")).rejects.toMatchObject({ reason });
+        // The next start is asked again: the person may have allowed the file meanwhile.
+        await expect(confirm(undefined, "corr")).rejects.toMatchObject({ reason });
+        expect(probe).toHaveBeenCalledTimes(2);
+      });
+    });
+
+    it("checks a helper that starts only once and a permitted run not at all", async () => {
+      await confirming(async ({ confirm, probe }) => {
+        probe.mockResolvedValue("started");
+        await confirm(undefined, "corr");
+        await confirm(undefined, "corr");
+        expect(probe).toHaveBeenCalledOnce();
+      });
+      allowUnguardedForTest("run");
+      await confirming(async ({ confirm, probe }) => {
+        await confirm(undefined, "corr");
+        expect(probe).not.toHaveBeenCalled();
+      });
+    });
+
+    it("checks a started helper again once a launch found it blocked", async () => {
+      await confirming(async ({ confirm, probe }) => {
+        probe.mockResolvedValue("started");
+        await confirm(undefined, "corr");
+        expect(() => {
+          requireUnguardedRunChoice("spawn-refused", "launch");
+        }).toThrow();
+        probe.mockResolvedValue("spawn-refused");
+        await expect(confirm(undefined, "corr")).rejects.toMatchObject({ reason: "blocked" });
+        expect(probe).toHaveBeenCalledTimes(2);
+      });
+    });
+
+    it("ends the question once Windows starts the helper", async () => {
+      await confirming(async ({ confirm, probe }) => {
+        probe.mockResolvedValueOnce("spawn-refused").mockResolvedValue("started");
+        await expect(confirm(undefined, "corr")).rejects.toMatchObject({ reason: "blocked" });
+        expect(unguardedRunQuestion()).toBe("blocked");
+        await confirm(undefined, "corr");
+        expect(unguardedRunQuestion()).toBeUndefined();
+      });
+    });
+
+    it("asks without a check when the package came without its helper", async () => {
+      await confirming(
+        async ({ confirm, probe }) => {
+          await expect(confirm(undefined, "corr")).rejects.toMatchObject({ reason: "blocked" });
+          expect(probe).not.toHaveBeenCalled();
+        },
+        {
+          nativeHelperPath: undefined,
+          nativeHelperSha256: undefined,
+          windowsSupervisorUnavailable: "missing",
+        },
+      );
+    });
+
+    it("asks when the copy was refused and leaves any other failure to the launch", async () => {
+      await confirming(async ({ confirm, copy, diagnostics }) => {
+        copy.mockRejectedValueOnce(Object.assign(new Error("denied"), { code: "EPERM" }));
+        await expect(confirm(undefined, "corr")).rejects.toMatchObject({ reason: "blocked" });
+        copy.mockRejectedValueOnce(new Error("native-helper-verification-failed"));
+        await expect(confirm(undefined, "corr-confirm")).resolves.toBeUndefined();
+        expect(diagnostics).toHaveBeenCalledExactlyOnceWith(
+          expect.objectContaining({
+            operation: "coding-runtime.windows-program-probe",
+            source: "use",
+            correlationId: "corr-confirm",
+          }),
+        );
+        const left = AbortSignal.abort();
+        copy.mockRejectedValueOnce(Object.assign(new Error("denied"), { code: "EPERM" }));
+        await expect(confirm(left, "corr")).resolves.toBeUndefined();
+      });
+    });
   });
 
   // Process-tree qualification does not prove gateway-only network enforcement. Composition

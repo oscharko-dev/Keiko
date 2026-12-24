@@ -1,4 +1,10 @@
 /* eslint-disable @typescript-eslint/explicit-function-return-type -- Local test fixture callbacks are contextually typed. */
+import {
+  requireUnguardedRunChoice,
+  resetUnguardedChoice,
+  settleUnguardedRunQuestion,
+  UnguardedChoiceRequiredError,
+} from "./unguardedRunChoice.js";
 import { windowsPowerShellHost } from "@oscharko-dev/keiko-security";
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
@@ -726,6 +732,44 @@ describe("coding runtime routes", () => {
       "coding-runtime.operation.refused.emitted-line",
       formatActivityLogProofLine(line ?? {}),
     );
+  });
+
+  // The Workbench asks the person with the reason the refusal carries.
+  it.each([
+    ["spawn-refused", "blocked"],
+    ["probe-waiting", "unanswered"],
+    ["settled by another start", "unanswered"],
+  ] as const)("names why a held start needs the person (%s)", async (outcome, reason) => {
+    const session = pairedAppSession();
+    const records: { readonly op: string }[] = [];
+    const activityLog = { write: (event: { readonly op: string }) => void records.push(event) };
+    const deps = runtime({ codingAppSessionChannel: session.channel, activityLog });
+    const host = deps.codingRuntimeOrchestrator;
+    if (host === undefined) throw new Error("Missing runtime host");
+    resetUnguardedChoice();
+    vi.spyOn(host, "start").mockImplementationOnce(() => {
+      const settled = outcome === "settled by another start";
+      expect(() => {
+        requireUnguardedRunChoice(settled ? "probe-waiting" : outcome, "start-corr-1", activityLog);
+      }).toThrow(UnguardedChoiceRequiredError);
+      if (settled) settleUnguardedRunQuestion();
+      return Promise.resolve({ ok: false, failureCode: "unprotected-choice-required" });
+    });
+    const refused = await handleCreateCodingRuntimeRun(
+      context("{}", {}, "/api/coding-workbench/runtime/runs", session.cookie, "start-corr-1"),
+      deps,
+    );
+    resetUnguardedChoice();
+    expect(refused.status).toBe(409);
+    expect(refused.body).toMatchObject({
+      error: { code: "CODING_RUNTIME_UNPROTECTED_CHOICE_REQUIRED" },
+      unprotectedReason: reason,
+    });
+    expect(records.find((event) => event.op === "coding-runtime.operation.refused")).toMatchObject({
+      correlationId: "start-corr-1",
+      errorKind: "conflict",
+      extra: { operation: "start", reason: "unprotected-choice-required" },
+    });
   });
 
   // #3603: a start refused because of the chosen model's window names that reason in the body the

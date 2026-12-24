@@ -31,6 +31,7 @@ export const CODING_WORKBENCH_SCHEDULE_WAITS = [
   "run-active",
   "workspace-inactive",
   "retrying",
+  "unprotected-choice",
 ] as const;
 export type CodingWorkbenchScheduleWait = (typeof CODING_WORKBENCH_SCHEDULE_WAITS)[number];
 

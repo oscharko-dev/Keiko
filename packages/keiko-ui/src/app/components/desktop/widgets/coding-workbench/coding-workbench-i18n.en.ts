@@ -51,6 +51,8 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.schedules.wait.workspace-inactive":
     "{label} · due, waits for this task's workspace",
   "codingWorkbench.schedules.wait.retrying": "{label} · due, tries again shortly",
+  "codingWorkbench.schedules.wait.unprotected-choice":
+    "{label} · due, waits for the sandbox or your OK to start without it",
   "codingWorkbench.schedules.pause": "Pause",
   "codingWorkbench.schedules.resume": "Resume",
   "codingWorkbench.schedules.delete": "Delete",
@@ -1756,6 +1758,21 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.runStatus.phase.decision": "Waiting for your decision",
   "codingWorkbench.runStatus.readiness": "Readiness details",
   "codingWorkbench.runStatus.agent.plan": "Plan agent",
+  "codingWorkbench.unprotectedChoice.run.title": "Run without the Windows sandbox?",
+  "codingWorkbench.unprotectedChoice.run.blocked":
+    "keiko-runtime-supervisor.exe doesn’t start on this computer, so the run would have your account’s file and network access. Your mode still applies. If the file is blocked, your IT team can allow it.",
+  "codingWorkbench.unprotectedChoice.run.unanswered":
+    "The check of keiko-runtime-supervisor.exe got no answer within a minute, so the run would have your account’s file and network access. Your mode still applies. If the program still answers correctly, later starts use the sandbox.",
+  "codingWorkbench.unprotectedChoice.check.title":
+    "Run project checks without the Windows sandbox?",
+  "codingWorkbench.unprotectedChoice.check.blocked":
+    "This computer doesn’t start the program that isolates project checks, so they would have your account’s file and network access. The run waits for your answer.",
+  "codingWorkbench.unprotectedChoice.check.unanswered":
+    "The start check of the program that isolates project checks got no answer within a minute, so they would have your account’s file and network access. The run waits for your answer.",
+  "codingWorkbench.unprotectedChoice.lost": "Your answer didn’t reach Keiko. Please answer again.",
+  "codingWorkbench.unprotectedChoice.allow": "Run without sandbox",
+  "codingWorkbench.unprotectedChoice.run.decline": "Don’t start",
+  "codingWorkbench.unprotectedChoice.check.decline": "Don’t run",
   "codingWorkbench.protection.windows.title": "This run works without the Windows sandbox",
   "codingWorkbench.protection.windows.body":
     "It has your account’s file and network access, and the mode you chose still applies. If keiko-runtime-supervisor.exe is blocked, your IT team can allow it.",
@@ -2303,6 +2320,8 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
     "The model changed while it was being checked, so no run was started ({code}). Choose the model you want and press Start again.",
   "codingWorkbench.alert.startRefusedWorkspaceLocation":
     "On Windows, Keiko does not run a coding task in a drive, your user folder itself or a folder of Keiko's own data, because the task could read everything below it ({code}). Choose a project folder inside them, or New local worktree, then start again.",
+  "codingWorkbench.alert.startHeldUnprotected":
+    "Without the Windows sandbox, Keiko needs your answer before it starts ({code}). Start again and choose.",
   "codingWorkbench.alert.startRefusedWorkspaceVolume":
     "Keiko keeps its worktrees on another drive than Windows, where the Windows sandbox cannot run a coding task ({code}). An operator must set KEIKO_STATE_DIR to a folder on the Windows drive, usually C:, and restart Keiko.",
   "codingWorkbench.alert.startRefusedWorkspaceUnqualified":

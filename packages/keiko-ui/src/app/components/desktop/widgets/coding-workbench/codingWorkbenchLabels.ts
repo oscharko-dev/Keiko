@@ -1,4 +1,5 @@
 import { refusedProjectAgentsText } from "./CodingRunProjectAgentsNotice";
+import { openUnprotectedQuestion } from "@/lib/unprotected-choice";
 import { gatewayVerificationContradictsReadiness } from "@oscharko-dev/keiko-contracts/runtime/gateway-verification";
 import {
   CODING_SESSION_READ_FAILURE_CODES,
@@ -225,6 +226,8 @@ function pendingStateLabel(
   awaits: CodingWorkbenchAwaitedDecision,
   t: CodingWorkbenchTranslate,
 ): string | undefined {
+  if (openUnprotectedQuestion(state) !== undefined)
+    return t("codingWorkbench.announcement.answerNeeded");
   const runState = state.run.value?.state;
   const starting = state.mutation.kind === "start" && state.mutation.status === "pending";
   if (starting && !activeRunState(runState)) return runStateLabel("starting", t);
@@ -1170,6 +1173,7 @@ const START_REFUSAL_SUMMARY_KEYS: ReadonlyMap<string, CodingWorkbenchMessageKey>
     "CODING_RUNTIME_WORKSPACE_VOLUME_UNSUPPORTED",
     "codingWorkbench.alert.startRefusedWorkspaceVolume",
   ],
+  ["CODING_RUNTIME_UNPROTECTED_CHOICE_REQUIRED", "codingWorkbench.alert.startHeldUnprotected"],
   // #4351: a Start belongs to the model it was pressed for.
   ["CODING_RUNTIME_MODEL_CHANGED_DURING_CHECK", "codingWorkbench.alert.startEndedModelChanged"],
   // #4491: the run failed before Keiko could record its task, so nothing of it can be opened.

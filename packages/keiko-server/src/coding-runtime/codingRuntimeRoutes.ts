@@ -94,6 +94,7 @@ import {
   runtimeServesMappedKnowledge,
   runtimeServesPods,
 } from "./opencodeAgents.js";
+import { lastUnguardedRunReason } from "./unguardedRunChoice.js";
 import { openCodePromptInputs } from "./opencodePromptInputs.js";
 
 const MAX_BODY_BYTES = 64 * 1024;
@@ -155,6 +156,7 @@ const RUNTIME_REFUSAL_REASONS = [
   "expected-workspace-missing",
   "workspace-location-unsupported",
   "workspace-volume-unsupported",
+  "unprotected-choice-required",
   "knowledge-pod-unavailable",
   "pod-runtime-unsupported",
   "jira-pod-unavailable",
@@ -256,6 +258,7 @@ const RUNTIME_REFUSAL_ERROR_KINDS: Partial<
   "expected-workspace-missing": "conflict",
   "workspace-location-unsupported": "conflict",
   "workspace-volume-unsupported": "conflict",
+  "unprotected-choice-required": "conflict",
   "knowledge-pod-unavailable": "unavailable",
   "pod-runtime-unsupported": "conflict",
   "jira-pod-unavailable": "unavailable",
@@ -427,6 +430,7 @@ const CONFLICT_START_FAILURES: ReadonlySet<CodingWorkbenchRuntimeStartFailureCod
   "expected-workspace-missing",
   "workspace-location-unsupported",
   "workspace-volume-unsupported",
+  "unprotected-choice-required",
   "knowledge-pod-unavailable",
   "pod-runtime-unsupported",
   "jira-pod-unavailable",
@@ -453,6 +457,8 @@ function failureResult(
   slotHold?: CodingWorkbenchSlotHold,
 ): RouteResult {
   const status = failureStatus(failureCode);
+  const unprotectedReason =
+    failureCode === "unprotected-choice-required" ? lastUnguardedRunReason() : undefined;
   return {
     status,
     body: {
@@ -467,6 +473,7 @@ function failureResult(
       ...(issueBindingFailure === undefined ? {} : { issueBindingFailure }),
       ...(modelRefusalReason === undefined ? {} : { modelRefusalReason }),
       ...(slotHold === undefined ? {} : { slotHold }),
+      ...(unprotectedReason === undefined ? {} : { unprotectedReason }),
       ...(widenedSelectionField === undefined ? {} : { widenedSelectionField }),
     },
   };

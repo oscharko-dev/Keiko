@@ -9,6 +9,7 @@ import type {
   CodingWorkbenchRuntimeStateName,
 } from "@oscharko-dev/keiko-contracts";
 import type { CodingWorkbenchRuntimeState } from "@/lib/coding-workbench-live-state";
+import { openUnprotectedQuestion } from "@/lib/unprotected-choice";
 import { reportCodingWorkbenchSummaryActivated } from "@/lib/coding-workbench-interaction";
 import {
   useCodingWorkbenchTranslate,
@@ -38,6 +39,7 @@ import {
   RunProtectionFact,
   type RunProtection,
 } from "./CodingWorkbenchProtectionNotice";
+import { CodingWorkbenchUnprotectedChoice } from "./CodingWorkbenchUnprotectedChoice";
 import { useProtectionNotice } from "./protectionNoticeState";
 import { DisclosureChevron } from "./CodingWorkbenchDisclosureChevron";
 import styles from "./CodingWorkbenchRunStatus.module.css";
@@ -344,7 +346,8 @@ function runStatusPresentation(
   readonly "data-unverified": boolean;
 } {
   const name = starting ? "starting" : (state.run.value?.state ?? "idle");
-  const attention = statusAwaitsDecision(name, phase, awaits);
+  const attention =
+    openUnprotectedQuestion(state) !== undefined || statusAwaitsDecision(name, phase, awaits);
   const working = name === "starting" || name === "running" || name === "stopping";
   return {
     "data-run-state": name,
@@ -404,9 +407,17 @@ function ProtectionAndReadiness({
 }): ReactNode {
   const details = useRef<HTMLElement>(null);
   const notice = useProtectionNotice(protection === undefined ? undefined : state.run.value?.runId);
+  const question = openUnprotectedQuestion(state);
   return (
     <>
-      {protection !== undefined && notice.open ? (
+      {question === undefined ? null : (
+        <CodingWorkbenchUnprotectedChoice
+          key={question.subject === "run" ? question.requestId : question.runId}
+          question={question}
+          focusAfter={statusRef}
+        />
+      )}
+      {protection !== undefined && notice.open && question === undefined ? (
         <CodingWorkbenchProtectionNotice
           protection={protection}
           focusAfter={showReadiness ? details : statusRef}

@@ -162,6 +162,12 @@ export function rememberWindowsProgramRefusal(
   programProbes.set(programProbeKey(source), refused);
 }
 
+/** A launch met a refusal after a good check: the next check asks the program anew. */
+export function forgetWindowsProgramStart(source: WindowsProbeSource): void {
+  const key = programProbeKey(source);
+  if (programProbes.get(key)?.current === "started") programProbes.delete(key);
+}
+
 // A caller may discard its copy as soon as it has a foreground outcome. The probe still
 // owns that copy until the child and its pipes have closed.
 export function releaseAfterWindowsProbe(path: string, remove: () => Promise<void>): Promise<void> {

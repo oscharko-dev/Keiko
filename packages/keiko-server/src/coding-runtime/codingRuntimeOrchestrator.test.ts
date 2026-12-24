@@ -1,3 +1,11 @@
+import {
+  answerUnguardedChoice,
+  openUnguardedCheckQuestion,
+  requireUnguardedRunChoice,
+  resetUnguardedChoice,
+  type ConfirmRunProtection,
+  UnguardedChoiceRequiredError,
+} from "./unguardedRunChoice.js";
 import { bindApprovalRequest } from "./approvalRequest.js";
 import { buildUiStoreOverDatabase, createInMemoryUiStore } from "../store/index.js";
 import { deferred } from "../_support.js";
@@ -19,7 +27,16 @@ import { sha256Hex } from "@oscharko-dev/keiko-security/hashing";
 import { renderInitialTurnContext } from "./productionCodingRuntimePorts.js";
 import { codingVerificationTargetDigest } from "./projectCheckTargets.js";
 /* eslint-disable @typescript-eslint/explicit-function-return-type -- Local test fixture callbacks are contextually typed. */
-import { afterAll, afterEach, describe, expect, it, vi, type MockInstance } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+  type MockInstance,
+} from "vitest";
 import {
   createCodingRuntimeRunStore,
   createCodingRuntimeSnapshotStore,
@@ -233,6 +250,8 @@ function optionalOrchestratorDeps(input: {
   readonly runtimeVersion?: CodingWorkbenchRuntimeVersion | undefined;
   readonly taskHasShellTool?: boolean | undefined;
   readonly toolBudgetExhausted?: ((runId: string) => boolean) | undefined;
+  readonly confirmRunProtection?: ConfirmRunProtection | undefined;
+  readonly retireRunControl?: ((runId: string) => void) | undefined;
 }): Partial<OptionalOrchestratorDeps> {
   return {
     ...(input.diagnostics ? { diagnostics: input.diagnostics } : {}),
@@ -254,10 +273,16 @@ function optionalOrchestratorDeps(input: {
 function runFactDeps(input: {
   readonly taskHasShellTool?: boolean | undefined;
   readonly toolBudgetExhausted?: ((runId: string) => boolean) | undefined;
+  readonly confirmRunProtection?: ConfirmRunProtection | undefined;
+  readonly retireRunControl?: ((runId: string) => void) | undefined;
   readonly claimContinuingTask?: CodingRunAdmission["claim"] | undefined;
   readonly checkoutHeld?: ((repositoryRoot: string) => boolean) | undefined;
 }): Partial<OptionalOrchestratorDeps> {
   return {
+    ...(input.confirmRunProtection === undefined
+      ? {}
+      : { confirmRunProtection: input.confirmRunProtection }),
+    ...(input.retireRunControl === undefined ? {} : { retireRunControl: input.retireRunControl }),
     ...(input.checkoutHeld === undefined ? {} : { checkoutHeld: input.checkoutHeld }),
     ...(input.claimContinuingTask === undefined
       ? {}
@@ -380,6 +405,8 @@ interface FixtureOptions {
   readonly taskHasShellTool?: boolean | undefined;
   // Whether the run's tool-call or patch budget is used up (#4491); unset reads as not.
   readonly toolBudgetExhausted?: ((runId: string) => boolean) | undefined;
+  readonly confirmRunProtection?: ConfirmRunProtection | undefined;
+  readonly retireRunControl?: ((runId: string) => void) | undefined;
   readonly claimContinuingTask?: CodingRunAdmission["claim"] | undefined;
   readonly checkoutHeld?: ((repositoryRoot: string) => boolean) | undefined;
   // The fresh-session reasons the run rows hold (V102); one map, so a test can share it with its
@@ -554,6 +581,8 @@ function freshReasonStore(
 }
 
 function fixtureFrom({
+  confirmRunProtection,
+  retireRunControl,
   settledFacts,
   activityProjection,
   clock,
@@ -815,7 +844,7 @@ function fixtureFrom({
       }),
       ...(history === undefined ? {} : { history }),
       ...(sessionContinuity === undefined ? {} : { sessionContinuity }),
-      ...runFactDeps({ claimContinuingTask, checkoutHeld }),
+      ...runFactDeps({ claimContinuingTask, checkoutHeld, confirmRunProtection, retireRunControl }),
       now: clock ?? ((): Date => new Date("2026-01-01T00:00:00.000Z")),
       newRunId: newRunId ?? ((): string => `run-${String(rows.size + 1)}`),
     },
@@ -1039,8 +1068,8 @@ function taskSubmitted() {
 }
 
 function operatorDecisionEvent(
-  outcome?: "accepted" | "stopped" | "limit-reached" | "unavailable",
-  decision: "workspace-script-trust" = "workspace-script-trust",
+  outcome?: "accepted" | "denied" | "stopped" | "limit-reached" | "unavailable",
+  decision: "workspace-script-trust" | "run-without-sandbox" = "workspace-script-trust",
 ) {
   return {
     schemaVersion: "1" as const,
@@ -4093,6 +4122,175 @@ describe("CodingRuntimeOrchestrator", () => {
     const finalRevision = f.orchestrator.getSnapshot("run-1")?.revision;
     if (finalRevision === undefined) throw new Error("run snapshot missing");
     expect(lines.map((line) => line.extra?.revision)).toEqual([finalRevision - 1, finalRevision]);
+  });
+
+  describe("a start that would work without the Windows sandbox", () => {
+    beforeEach(resetUnguardedChoice);
+
+    it("asks before the start becomes a run and takes the same request after the yes", async () => {
+      const confirmRunProtection = vi.fn((): Promise<void> =>
+        Promise.resolve().then(() => {
+          requireUnguardedRunChoice("spawn-refused", "corr");
+        }),
+      );
+      const f = fixtureFrom({ confirmRunProtection });
+      await expect(f.orchestrator.start(start)).resolves.toEqual({
+        ok: false,
+        failureCode: "unprotected-choice-required",
+      });
+      expect(f.rows.size).toBe(0);
+      expect(f.manager.start).not.toHaveBeenCalled();
+      answerUnguardedChoice({ subject: "run", decision: "allow" });
+      await expect(f.orchestrator.start(start)).resolves.toMatchObject({ ok: true });
+      expect(f.manager.start).toHaveBeenCalledOnce();
+    });
+
+    it("waits for a check still going on and starts nothing meanwhile", async () => {
+      const verdict = deferred<undefined>();
+      const confirm = vi.fn(async () => {
+        await verdict.promise;
+      });
+      const f = fixtureFrom({ confirmRunProtection: confirm });
+      const pending = f.orchestrator.start(start);
+      await vi.waitFor(() => {
+        expect(confirm).toHaveBeenCalledOnce();
+      });
+      expect(f.manager.start).not.toHaveBeenCalled();
+      expect(f.rows.size).toBe(0);
+      verdict.resolve(undefined);
+      await expect(pending).resolves.toMatchObject({ ok: true });
+    });
+
+    it("starts nothing when the person leaves while the check goes on", async () => {
+      const left = new AbortController();
+      const f = fixtureFrom({
+        confirmRunProtection: () => {
+          left.abort();
+          return Promise.resolve();
+        },
+      });
+      await expect(f.orchestrator.start(start, undefined, left.signal)).resolves.toMatchObject({
+        ok: false,
+        startAbandoned: true,
+      });
+      expect(f.manager.start).not.toHaveBeenCalled();
+      expect(f.rows.size).toBe(0);
+    });
+
+    it("names the question when only the launch itself met the refused helper", async () => {
+      const f = fixture();
+      f.manager.start.mockResolvedValueOnce({
+        ok: false,
+        retryable: false,
+        failureCode: "unprotected-choice-required",
+      });
+      await expect(f.orchestrator.start(start)).resolves.toMatchObject({
+        ok: false,
+        failureCode: "unprotected-choice-required",
+        runId: "run-1",
+      });
+      // The person is asked, so the run that never worked must not read as a failed one.
+      const row = f.orchestrator.getSnapshot("run-1");
+      expect(row?.state).toBe("cancelled");
+      expect(row?.failureCode).toBeUndefined();
+    });
+
+    describe("whose launch met the refusal behind an interrupted run", () => {
+      async function interrupted(
+        retireRunControl?: (runId: string) => void,
+      ): Promise<ReturnType<typeof fixture>> {
+        const f = fixtureFrom({ retireRunControl });
+        await f.orchestrator.start(start);
+        await f.orchestrator.startupReconcile();
+        f.manager.start.mockResolvedValueOnce({
+          ok: false,
+          retryable: false,
+          failureCode: "unprotected-choice-required",
+        });
+        await expect(f.orchestrator.start(start)).resolves.toMatchObject({
+          ok: false,
+          failureCode: "unprotected-choice-required",
+          runId: "run-2",
+        });
+        return f;
+      }
+
+      it("shows the interrupted run again, with its Retry, after a no", async () => {
+        const retired = vi.fn();
+        const f = await interrupted(retired);
+        expect(f.orchestrator.status()).toMatchObject({
+          runId: "run-1",
+          state: "recovery-required",
+        });
+        // The run that never worked keeps no control behind.
+        expect(retired.mock.calls.filter(([runId]) => runId === "run-2")).toHaveLength(1);
+      });
+
+      it("follows the interrupted run after a yes", async () => {
+        const f = await interrupted();
+        const { runId } = successfulSnapshot(await f.orchestrator.start(start));
+        expect(runId).not.toBe("run-2");
+        expect(f.rows.get(runId ?? "")?.predecessorRunId).toBe("run-1");
+      });
+    });
+
+    it("asks before a Retry gives up the run before it, and takes the Retry after the yes", async () => {
+      const asks = vi.fn((): Promise<void> => Promise.resolve());
+      const f = fixtureFrom({ confirmRunProtection: asks });
+      await f.orchestrator.start(start);
+      await f.orchestrator.startupReconcile();
+      asks.mockRejectedValueOnce(new UnguardedChoiceRequiredError("blocked"));
+      const preparePrevious = vi.fn(() => Promise.resolve(true));
+      const retry = (): ReturnType<typeof f.orchestrator.retry> =>
+        f.orchestrator.retry(
+          "run-1",
+          { ...start, requestId: "request-2" },
+          undefined,
+          undefined,
+          undefined,
+          preparePrevious,
+        );
+      await expect(retry()).resolves.toMatchObject({ failureCode: "unprotected-choice-required" });
+      expect(preparePrevious).not.toHaveBeenCalled();
+      expect(f.rows.size).toBe(1);
+
+      await expect(retry()).resolves.toMatchObject({ ok: true });
+      expect(preparePrevious).toHaveBeenCalledOnce();
+    });
+
+    it("hands on an error that is not the question", async () => {
+      const broken = new Error("probe-broken");
+      const f = fixtureFrom({ confirmRunProtection: () => Promise.reject(broken) });
+      await expect(f.orchestrator.start(start)).rejects.toBe(broken);
+      expect(f.manager.start).not.toHaveBeenCalled();
+    });
+
+    it("shows the question about a run's checks while it is open, without pausing the run", async () => {
+      const captured = captureActivityLog();
+      const f = fixture(undefined, undefined, [], undefined, captured.activityLog);
+      await f.orchestrator.start(start);
+      await f.orchestrator.ingest(taskSubmitted());
+      openUnguardedCheckQuestion("run-1", "probe-waiting", captured.activityLog);
+      await f.orchestrator.ingest(operatorDecisionEvent(undefined, "run-without-sandbox"));
+      const asking = f.orchestrator.getSnapshot("run-1");
+      expect(asking).toMatchObject({ state: "running", unprotectedCheck: "unanswered" });
+      expect(asking?.pauseReason).toBeUndefined();
+      answerUnguardedChoice(
+        { subject: "check", decision: "decline", runId: "run-1" },
+        captured.activityLog,
+      );
+      await f.orchestrator.ingest(operatorDecisionEvent("denied", "run-without-sandbox"));
+      const after = f.orchestrator.getSnapshot("run-1");
+      expect(after?.unprotectedCheck).toBeUndefined();
+      expect(
+        captured.records
+          .filter((line) => line.op === "coding-runtime.run.operator-decision")
+          .map((line) => [line.extra?.decision, line.extra?.state, line.extra?.outcome]),
+      ).toEqual([
+        ["run-without-sandbox", "waiting", undefined],
+        ["run-without-sandbox", "settled", "denied"],
+      ]);
+    });
   });
 
   // A refused decision ends the wait exactly as an accepted one does. The DIFFERENCE is what the
@@ -12710,6 +12908,26 @@ describe("run effort roll-up (#3873)", () => {
     });
   });
 
+  it("counts the wait for an answer about checks without the sandbox", async () => {
+    resetUnguardedChoice();
+    const clock = controlledClock();
+    const log = captureActivityLog();
+    const f = fixture(undefined, () => new Date(clock.now()), [], undefined, log.activityLog);
+    const finish = deferredTask(f);
+    await f.orchestrator.start(start);
+    openUnguardedCheckQuestion("run-1", "spawn-refused", log.activityLog);
+    await f.orchestrator.ingest(operatorDecisionEvent(undefined, "run-without-sandbox"));
+    clock.advance(15_000);
+    const decline = { subject: "check", decision: "decline", runId: "run-1" } as const;
+    answerUnguardedChoice(decline, log.activityLog);
+    await f.orchestrator.ingest(operatorDecisionEvent("denied", "run-without-sandbox"));
+    clock.advance(5_000);
+    finish("succeeded");
+
+    const settled = await settledRunLine(f, log.records, "succeeded");
+    expect(settled.extra).toMatchObject({ operatorDecisionCount: 1, operatorWaitMs: 15_000 });
+  });
+
   it("does not count a decision wait that ended without a person deciding", async () => {
     const clock = controlledClock();
     const log = captureActivityLog();
@@ -12812,6 +13030,25 @@ describe("verification truth at task settlement", () => {
     await f.orchestrator.start({ ...start, conversationId: "task-prior" });
     return { f, finish: (): void => finish?.("succeeded") };
   }
+
+  // A run whose launch met the refused helper is the task's only run here.
+  it("continues a task whose first run ended in the question about the sandbox", async () => {
+    const history = new CodingRuntimeHistory(createInMemoryUiStore(), () => "operator", undefined);
+    vi.spyOn(history, "admits").mockReturnValue(true);
+    vi.spyOn(history, "begin").mockImplementation(() => undefined);
+    vi.spyOn(history, "initialContext").mockReturnValue("HISTORY-CONTEXT");
+    vi.spyOn(history, "previousRunId").mockReturnValue("run-1");
+    const f = fixtureFrom({ seededRows: [], history });
+    f.manager.start.mockResolvedValueOnce({
+      ok: false,
+      retryable: false,
+      failureCode: "unprotected-choice-required",
+    });
+    await expect(f.orchestrator.start(start)).resolves.toMatchObject({ runId: "run-1" });
+    await expect(
+      f.orchestrator.start({ ...start, conversationId: "task-prior" }),
+    ).resolves.toMatchObject({ ok: true });
+  });
 
   it("keeps a failed rerun of an unverified change from settling as succeeded", async () => {
     const { f, finish } = await followUpOf({
@@ -14377,6 +14614,8 @@ describe("native session continuity requested by a start", () => {
       withoutSelection?: boolean;
       claimContinuingTask?: CodingRunAdmission["claim"];
       activityLog?: ServerLogSink | undefined;
+      confirmRunProtection?: ConfirmRunProtection;
+      newRunId?: (() => string) | undefined;
     } = {},
   ): World {
     const store = createInMemoryUiStore();
@@ -14405,6 +14644,8 @@ describe("native session continuity requested by a start", () => {
     if (workspace === undefined) throw new Error("expected a workspace fixture");
     const f = fixtureFrom({
       activityLog: options.activityLog,
+      confirmRunProtection: options.confirmRunProtection,
+      newRunId: options.newRunId,
       freshSessionReasons,
       seededRows: [
         {
@@ -14682,9 +14923,13 @@ describe("native session continuity requested by a start", () => {
     expect(w.continuity.take("run-2")).toEqual({ kind: "resume", taskId: "task-prior" });
   });
 
-  async function continuationRecoveryWorld(ledger: CodingRuntimeRunStore, originSlot: number) {
+  async function continuationRecoveryWorld(
+    ledger: CodingRuntimeRunStore,
+    originSlot: number,
+    newRunId?: () => string,
+  ) {
     const peerStore = ledger.forWorkbench(0);
-    const w = world({ snapshotStore: peerStore });
+    const w = world({ snapshotStore: peerStore, newRunId });
     vi.spyOn(w.history, "forRun").mockImplementation((runId) =>
       runId === "run-prior" ? { ...FORKED_TASK, id: "task-prior" } : undefined,
     );
@@ -14710,6 +14955,41 @@ describe("native session continuity requested by a start", () => {
   }
 
   describe("continuation with a durable recovery", () => {
+    // The run whose launch met the refused helper never worked.
+    it("follows the interrupted run past a run that ended in the sandbox question", async () => {
+      using db = new DatabaseSync(":memory:");
+      runMigrations(db);
+      const ledger = createCodingRuntimeRunStore(db);
+      let runs = 1;
+      const { origin, peer, history } = await continuationRecoveryWorld(
+        ledger,
+        0,
+        () => `run-${String((runs += 1))}`,
+      );
+      peer.manager.start.mockResolvedValueOnce({
+        ok: false,
+        retryable: false,
+        failureCode: "unprotected-choice-required",
+      });
+      const again = { ...start, conversationId: "task-prior" };
+      const held = await peer.orchestrator.start(again);
+      if (!("runId" in held) || held.runId === undefined) throw new Error("expected the held run");
+      expect(ledger.get(held.runId)).toMatchObject({
+        state: "cancelled",
+        predecessorRunId: "run-prior",
+      });
+      vi.spyOn(history, "previousRunId").mockReturnValue(held.runId);
+
+      // Nothing goes on by itself meanwhile: the task still waits for the person.
+      expect(peer.orchestrator.scheduledWakeHost().recoveryPending?.("task-prior")).toBe(true);
+      expect(peer.orchestrator.status()).toMatchObject({ runId: "run-prior" });
+      // Every start makes its own orchestrator and wakes read another one: all of them know.
+      expect(origin.scheduledWakeHost().recoveryPending?.("task-prior")).toBe(true);
+      const resumed = successfulSnapshot(await peer.orchestrator.start(again));
+      expect(resumed.runId).not.toBe(held.runId);
+      expect(ledger.get(resumed.runId ?? "")?.predecessorRunId).toBe("run-prior");
+    });
+
     it.each([
       ["manual", "open", 1],
       ["manual", "retired", 15],
@@ -14969,6 +15249,17 @@ describe("native session continuity requested by a start", () => {
       expect(w.f.launchResolver.resolve).toHaveBeenCalledWith(
         expect.objectContaining({ workspaceId: "workspace-1", workspaceRoot: "/workspace" }),
       );
+    });
+
+    it("starts no wake that would need the person's yes to go without the sandbox", async () => {
+      const w = world({
+        confirmRunProtection: () => Promise.reject(new UnguardedChoiceRequiredError("blocked")),
+      });
+      await expect(
+        w.f.orchestrator.scheduledWakeHost().start(plan("supervised-coding")),
+      ).resolves.toEqual({ ok: false, refusal: "unprotected-choice-required" });
+      expect(w.f.manager.start).not.toHaveBeenCalled();
+      expect(w.f.rows.size).toBe(1);
     });
 
     it("waits after an interrupted run until the person goes on with the task", async () => {
@@ -15348,12 +15639,12 @@ describe("post-completion undo window", () => {
     readonly finish: (outcome: "succeeded" | "failed") => void;
   }
 
-  function heldRun(changed = 1): HeldRun {
+  function heldRun(changed = 1, confirmRunProtection?: ConfirmRunProtection): HeldRun {
     const log = captureActivityLog();
     // Every reading of the clock is one second later, so a rewritten settlement time would show.
     let tick = 0;
     const clock = (): Date => new Date(Date.parse("2026-01-01T00:00:00.000Z") + 1_000 * tick++);
-    const f = fixture(undefined, clock, [], undefined, log.activityLog);
+    const f = fixtureFrom({ clock, activityLog: log.activityLog, confirmRunProtection });
     let finish: (outcome: "succeeded" | "failed") => void = () => undefined;
     f.taskDispatcher.dispatch.mockResolvedValueOnce({
       ok: true,
@@ -15788,6 +16079,106 @@ describe("post-completion undo window", () => {
       stopped: true,
     });
     await expect(run.f.orchestrator.revertState("run-1")).resolves.toBeUndefined();
+  });
+
+  // ADR-0043 D21: a person who answers "Don't start" must find everything as it was.
+  it("keeps the window open while the next start waits for the person's choice", async () => {
+    const asks = vi.fn((): Promise<void> => Promise.resolve());
+    const run = heldRun(1, asks);
+    await run.f.orchestrator.start(start);
+    run.finish("succeeded");
+    await settled(run, "succeeded");
+    asks.mockRejectedValue(new UnguardedChoiceRequiredError("blocked"));
+
+    await expect(run.f.orchestrator.start(start)).resolves.toMatchObject({
+      failureCode: "unprotected-choice-required",
+    });
+    expect(run.f.manager.stop).not.toHaveBeenCalled();
+    await expect(run.f.orchestrator.revertState("run-1")).resolves.toMatchObject(COUNTS);
+
+    asks.mockResolvedValue(undefined);
+    await expect(run.f.orchestrator.start(start)).resolves.toMatchObject({ ok: true });
+    expect(run.f.manager.stop).toHaveBeenCalledWith("run-1", "succeeded");
+  });
+
+  it("keeps the window when the start is given up while the question is checked", async () => {
+    const left = new AbortController();
+    const asks = vi.fn((): Promise<void> => Promise.resolve());
+    const run = heldRun(1, asks);
+    await run.f.orchestrator.start(start);
+    run.finish("succeeded");
+    await settled(run, "succeeded");
+    asks.mockImplementation(() => {
+      left.abort();
+      return Promise.resolve();
+    });
+
+    await expect(run.f.orchestrator.start(start, undefined, left.signal)).resolves.toMatchObject({
+      ok: false,
+      startAbandoned: true,
+    });
+    expect(run.f.manager.stop).not.toHaveBeenCalled();
+    await expect(run.f.orchestrator.revertState("run-1")).resolves.toMatchObject(COUNTS);
+  });
+
+  it("asks before the next actor ends the window of the run before it", async () => {
+    using db = new DatabaseSync(":memory:");
+    runMigrations(db);
+    const snapshots = createCodingRuntimeRunStore(db).forWorkbench(0);
+    let runs = 0;
+    const actors: ReturnType<typeof fixtureFrom>[] = [];
+    const newRunId = (): string => `run-0000000${String((runs += 1))}`;
+    const asks = vi.fn((): Promise<void> => Promise.resolve());
+    const hold = vi.fn(() => Promise.resolve({ ok: true as const, status: "held" as const }));
+    const makeActor = (durable?: () => void): ReturnType<typeof fixtureFrom> => {
+      const actor = fixtureFrom({
+        newRunId,
+        confirmRunProtection: asks,
+        snapshotStore: {
+          ...snapshots,
+          create: (initial) => {
+            const row = snapshots.create(initial);
+            durable?.();
+            return row;
+          },
+        },
+      });
+      actor.taskDispatcher.dispatch.mockResolvedValue({
+        ok: true,
+        completion: Promise.resolve("succeeded" as const),
+      });
+      Object.assign(actor.manager, { hold });
+      Object.assign(actor.taskDispatcher, {
+        commitRevert: () => Promise.resolve("none"),
+        revertState: () => Promise.resolve({ staged: false, ...COUNTS }),
+      });
+      actors.push(actor);
+      return actor;
+    };
+    // The bootstrap actor holds no run; the first start makes the second actor.
+    const undo = (runId: string): Promise<unknown> =>
+      actors[1]?.orchestrator.revertState(runId) ?? Promise.resolve(undefined);
+    const { control } = createCodingRunWindowView({
+      fallback: makeActor().orchestrator,
+      snapshots,
+      createActor: (durable) => ({ actor: makeActor(durable).orchestrator }),
+    });
+    const { runId } = successfulSnapshot(await control.start(start));
+    if (runId === undefined) throw new Error("expected a started run");
+    await vi.waitFor(async () => {
+      expect(hold).toHaveBeenCalledOnce();
+      await expect(undo(runId)).resolves.toMatchObject(COUNTS);
+    });
+
+    asks.mockRejectedValue(new UnguardedChoiceRequiredError("blocked"));
+    const next = { ...start, requestId: "request-next" };
+    await expect(control.start(next)).resolves.toMatchObject({
+      failureCode: "unprotected-choice-required",
+    });
+    await expect(undo(runId)).resolves.toMatchObject(COUNTS);
+
+    asks.mockResolvedValue(undefined);
+    await expect(control.start(next)).resolves.toMatchObject({ ok: true });
   });
 
   it("holds the workspace until the Undo owner finishes the staged write", async () => {

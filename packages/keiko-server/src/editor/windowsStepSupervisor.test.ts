@@ -1,3 +1,5 @@
+import { resetUnguardedChoice } from "../coding-runtime/unguardedRunChoice.js";
+import { allowUnguardedForTest } from "../test-support/unguarded-choice.js";
 import { createHash } from "node:crypto";
 import {
   existsSync,
@@ -16,7 +18,7 @@ import {
   withHelperPreparationFailure,
 } from "../test-support/windows-helper-preparation.js";
 import type { QualifiedPortableOpenCodeRuntime } from "../coding-runtime/productionPortableCodingRuntime.js";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as tools from "@oscharko-dev/keiko-tools";
 import * as sandbox from "@oscharko-dev/keiko-sandbox";
 import { detectWorkspaceAt } from "@oscharko-dev/keiko-workspace";
@@ -49,6 +51,11 @@ import {
   type RealDirectoryFs,
   type WindowsReadRootHost,
 } from "./windowsStepSupervisor.js";
+
+// The person allowed checks without the Windows sandbox, unless a test asks first.
+beforeEach(() => {
+  allowUnguardedForTest("check");
+});
 
 const roots: string[] = [];
 
@@ -879,6 +886,67 @@ describe("Windows Workbench step availability", () => {
       }
     },
   );
+
+  it("asks when the supervisor disappears after a good check, and runs nothing meanwhile", async () => {
+    resetUnguardedChoice();
+    const source = join(temporary("keiko-probe-"), "keiko-runtime-supervisor.exe");
+    writeFileSync(source, "verified");
+    const windowsStep = await attestWindowsStepSupervisor({
+      platform: "win32",
+      activityLog: createActivityLogSink(temporary("keiko-probe-log-")),
+      runtime: () => releasedRuntime(source, createHash("sha256").update("verified").digest("hex")),
+      probeHelperLaunch: () => {
+        rmSync(source);
+        return Promise.resolve("started");
+      },
+    });
+    const root = temporary("keiko-probe-late-");
+    const scripts = { test: "node --version" };
+    writeFileSync(join(root, "package.json"), JSON.stringify({ scripts }));
+    const workspace = detectWorkspaceAt(root);
+    const selected = vi.fn();
+    const run = (admitted: boolean): ReturnType<typeof executeVerificationEnforced> =>
+      executeVerificationEnforced({
+        plan: buildVerificationPlan(workspace, detectScripts(workspace), { only: ["test"] }),
+        workspace,
+        signal: new AbortController().signal,
+        approvedScriptsDigest: scriptTableDigest(scripts),
+        windowsWorkbenchHost: () => admitted,
+        onWindowsWorkbenchHost: selected,
+        isolation: {
+          probe: { available: true, backend: "windows-appcontainer" },
+          durationMs: 1,
+          windowsStep: { ...windowsStep, probeWorkbench: () => Promise.resolve("started") },
+        },
+      });
+    rmSync(source);
+    const platform = vi.spyOn(sandbox, "currentPlatform").mockReturnValue("win32");
+    const original = tools.runCommand;
+    const spawn = vi.fn((): never => {
+      throw new Error("unexpected executable");
+    });
+    const command = vi.spyOn(tools, "runCommand").mockImplementation((input, deps) =>
+      original(input, {
+        ...deps,
+        platform: "win32",
+        resolveExecutable: () => String.raw`C:\tools\node.exe`,
+        spawn,
+      }),
+    );
+    try {
+      await expect(run(true)).resolves.toMatchObject({
+        heldUnguarded: "missing",
+        report: { results: [{ status: "denied" }] },
+      });
+      expect(selected).not.toHaveBeenCalled();
+      expect(spawn).not.toHaveBeenCalled();
+      // A run that may not use the host at all has nothing to ask.
+      await expect(run(false)).resolves.toMatchObject({ report: { overallStatus: "denied" } });
+    } finally {
+      command.mockRestore();
+      platform.mockRestore();
+    }
+  });
 
   it("reselects the host after the actual metadata copy disappears before npm", async () => {
     const source = join(temporary("keiko-probe-"), "keiko-runtime-supervisor.exe");

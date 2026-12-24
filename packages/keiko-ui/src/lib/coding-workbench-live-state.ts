@@ -5,6 +5,7 @@ import {
 import {
   DEFAULT_CODING_WORKBENCH_AGENT,
   type CodingWorkbenchSlotHold,
+  type CodingWorkbenchUnprotectedReason,
   isCodingWorkbenchAgent,
   isCodingWorkbenchBuiltInAgent,
 } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
@@ -158,6 +159,11 @@ export interface CodingWorkbenchMutationState {
    */
   readonly acknowledgedRunId?: string;
   /**
+   * The server holds this pending start back until the person has said whether it may work without
+   * the Windows sandbox, and why it would have to.
+   */
+  readonly unprotectedReason?: CodingWorkbenchUnprotectedReason;
+  /**
    * A newer snapshot superseded this failed action: the mutation is idle again without having
    * succeeded. Like `cancelled`, it must never read as "pending → idle" success, and it keeps the
    * refused kind and code, so a window that never rendered the failure (the re-read came back
@@ -298,6 +304,12 @@ export type CodingWorkbenchRuntimeStateAction =
       readonly kind: "mutation-start";
       readonly mutation: CodingWorkbenchMutationKind;
       readonly requestId: string;
+    }
+  | {
+      /** The pending start asks the person; without a reason they have answered and it goes on. */
+      readonly kind: "mutation-unprotected";
+      readonly requestId: string;
+      readonly reason?: CodingWorkbenchUnprotectedReason;
     }
   | { readonly kind: "mutation-complete"; readonly acknowledgedRunId?: string }
   | { readonly kind: "session-renewed" }
@@ -1054,6 +1066,16 @@ const runtimeActionHandlers = {
         error: null,
       },
     }),
+  "mutation-unprotected": (state, action): CodingWorkbenchRuntimeState => {
+    if (state.mutation.status !== "pending" || state.mutation.requestId !== action.requestId)
+      return state;
+    const { unprotectedReason: _answered, ...mutation } = state.mutation;
+    return {
+      ...state,
+      mutation:
+        action.reason === undefined ? mutation : { ...mutation, unprotectedReason: action.reason },
+    };
+  },
   "mutation-complete": (state, action): CodingWorkbenchRuntimeState =>
     projectReadiness({
       ...state,

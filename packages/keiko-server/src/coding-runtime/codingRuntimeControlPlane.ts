@@ -1,5 +1,6 @@
 import type { McpRelayPauseEntry } from "../mcp/mcpCredentialRelay.js";
 import { withTurnGitOutcome, type TurnGitOutcomeLedger } from "./codingRuntimeTurnGitOutcome.js";
+import type { ConfirmRunProtection } from "./unguardedRunChoice.js";
 import type { CodingRunPauseEnter } from "./codingRunPauseHold.js";
 import type { CodingRunLivenessWatch } from "./codingRunLiveness.js";
 import type { CodingSessionContinuity } from "./codingSessionContinuity.js";
@@ -99,6 +100,8 @@ export interface CodingRuntimeHost {
    * finding 8). The control plane answers which runs those are; the host owns the directory.
    */
   readonly sweepOrphanedRunState?: ((isRetained: (runId: string) => boolean) => void) | undefined;
+  /** Asks the person before a start would work without the Windows sandbox (ADR-0043 D21). */
+  readonly confirmRunProtection?: ConfirmRunProtection | undefined;
   // The one secure workspace read the governed `keiko_workspace_read` tool answers through, exposed
   // so `deps.ts` can compose the repository-instructions loader (ADR-0137 D1) over the SAME helper
   // instead of a second filesystem path. Present once a qualified runtime host is composed.
@@ -455,12 +458,13 @@ function hostRunFacts(
   runtimeHost: CodingRuntimeHost | undefined,
 ): Pick<
   Parameters<typeof createCodingRuntimeOrchestrator>[0],
-  "runEffort" | "taskHasShellTool" | "toolBudgetExhausted"
+  "runEffort" | "taskHasShellTool" | "toolBudgetExhausted" | "confirmRunProtection"
 > {
   return {
     runEffort: runtimeHost?.runEffort?.read,
     taskHasShellTool: runtimeHost?.taskHasShellTool,
     toolBudgetExhausted: runtimeHost?.toolBudgetExhausted,
+    confirmRunProtection: runtimeHost?.confirmRunProtection,
   };
 }
 

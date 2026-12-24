@@ -17,6 +17,7 @@ own state, including a project's `.keiko`, remains outside the workspace.
 Windows x64 can run a verified OpenCode package when the optional process supervisor is missing
 or the operating system refuses to create it. In this case OpenCode runs under the signed-in
 account without the supervisor's AppContainer and Job Object. The host's network policy applies.
+The Workbench asks first and starts nothing without a yes. A yes holds until Keiko exits.
 The Workbench keeps its modes, approvals and audit trail.
 
 ## Diagnostic steps
@@ -26,7 +27,9 @@ The Workbench keeps its modes, approvals and audit trail.
 2. Check runtime availability in the Workbench. A failed sidecar or native image verification
    blocks startup. A missing runtime and an optional helper that could not start have different
    remedies.
-3. For an admitted run, look for `runtime.process-guard.unavailable` and the run ID.
+3. If a start waits for an answer, `runtime.process-guard.choice-asked` names the reason
+   (`blocked` or `unanswered`) and `runtime.process-guard.choice-answered` the decision.
+4. For an admitted run, look for `runtime.process-guard.unavailable` and the run ID.
    `missing`, `policy-refused` and `spawn-refused` identify the point at which the supervisor
    became unavailable. A failed preparation can mean that Windows PowerShell never reached
    the private copy check. Check the volume and owner inspection events for the same run.
@@ -34,12 +37,12 @@ The Workbench keeps its modes, approvals and audit trail.
    logs can confirm an application control decision. The secure text reader is a separate component. Its contained descriptor
    reads record `coding-runtime.workspace-read` without any file name or content.
 
-4. If Start still fails, check `runtime.confinement.failed` for the same run ID.
+5. If Start still fails, check `runtime.confinement.failed` for the same run ID.
    A `windowsRuntimeSpawn` value means Windows could not start OpenCode itself.
    `unknown` alone does not identify a policy decision. Ask the team that manages the
    machine to check application control events for the installed runtime at that time.
 
-5. After an interruption, look up `coding-runtime.run.recovery-pending` for the run.
+6. After an interruption, look up `coding-runtime.run.recovery-pending` for the run.
    The first entry identifies the interrupted run. The result entry names `windowsCleanupReason`.
    A `coding-runtime.lifecycle` diagnostic with `reconcile-failed` can mean Keiko could not
    save the result. Refresh the run to retry the write.
@@ -88,7 +91,9 @@ not appear as error messages in the Workbench.
 Choose a regular project checkout. If the Workbench reports a missing or damaged runtime,
 restore the approved package using the installation method for that machine. In a managed
 installation, contact the team that supplies the package. Keep application control enabled.
-The notice about the missing Windows sandbox alone needs no action. A person can close it until
+The question before a run without the Windows sandbox needs an answer: **Run without sandbox**, or
+**Don’t start** until the IT team allows the supervisor. The later notice about the missing Windows
+sandbox alone needs no action. A person can close it until
 Keiko is started again.
 
 An interrupted run blocks nothing. Open its task in Coding History and check the saved work.

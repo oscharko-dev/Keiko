@@ -1,0 +1,158 @@
+import { beforeEach, describe, expect, it } from "vitest";
+import {
+  expectActivityLogProof,
+  formatActivityLogProofLine,
+} from "../../../../tests/support/activity-log-proof.js";
+import { createBufferedServerLogSink } from "../../../../tests/support/buffered-server-log.js";
+import {
+  answerUnguardedChoice,
+  closeUnguardedCheckQuestion,
+  openUnguardedCheckQuestion,
+  openUnguardedCheckReason,
+  requireUnguardedRunChoice,
+  resetUnguardedChoice,
+  unguardedAllowed,
+  unguardedCheckAnswer,
+  unguardedRunQuestion,
+  UnguardedChoiceRequiredError,
+  type UnguardedOutcome,
+} from "./unguardedRunChoice.js";
+
+const log = createBufferedServerLogSink();
+
+function ask(outcome: UnguardedOutcome = "spawn-refused"): void {
+  expect(() => {
+    requireUnguardedRunChoice(outcome, "corr-choice", log);
+  }).toThrow(UnguardedChoiceRequiredError);
+}
+
+function lines(op: string): string[] {
+  return log.events.filter((event) => event.op === op).map(formatActivityLogProofLine);
+}
+
+describe("the answer to working without the Windows sandbox (ADR-0043 D21)", () => {
+  beforeEach(() => {
+    resetUnguardedChoice();
+    log.events.length = 0;
+  });
+
+  it("allows nothing until a person was asked and said yes", () => {
+    expect(unguardedAllowed("run")).toBe(false);
+    expect(answerUnguardedChoice({ subject: "run", decision: "allow" }, log)).toBe(false);
+    expect(unguardedAllowed("run")).toBe(false);
+    ask();
+    expect(answerUnguardedChoice({ subject: "run", decision: "allow" }, log)).toBe(true);
+    expect(unguardedAllowed("run")).toBe(true);
+    expect(() => {
+      requireUnguardedRunChoice("spawn-refused", "corr", log);
+    }).not.toThrow();
+  });
+
+  it("asks again after a no and after Keiko was started again", () => {
+    ask();
+    answerUnguardedChoice({ subject: "run", decision: "decline" }, log);
+    ask();
+    answerUnguardedChoice({ subject: "run", decision: "allow" }, log);
+    resetUnguardedChoice();
+    ask();
+  });
+
+  it.each([
+    ["probe-waiting", "unanswered"],
+    ["probe-timeout", "unanswered"],
+    ["missing", "blocked"],
+    ["policy-refused", "blocked"],
+    ["probe-mismatch", "blocked"],
+  ] as const)("tells a check without an answer from a refused program (%s)", (outcome, reason) => {
+    ask(outcome);
+    expect(unguardedRunQuestion()).toBe(reason);
+  });
+
+  it("lets a yes to runs cover their checks, never the other way round", () => {
+    openUnguardedCheckQuestion("run-1", "spawn-refused", log);
+    answerUnguardedChoice({ subject: "check", decision: "allow", runId: "run-1" }, log);
+    expect(unguardedAllowed("check")).toBe(true);
+    expect(unguardedAllowed("run")).toBe(false);
+    ask();
+    answerUnguardedChoice({ subject: "run", decision: "allow" }, log);
+    expect(unguardedAllowed("check")).toBe(true);
+    openUnguardedCheckQuestion("run-2", "spawn-refused", log);
+    answerUnguardedChoice({ subject: "check", decision: "allow", runId: "run-2" }, log);
+    expect(unguardedAllowed("run")).toBe(true);
+  });
+
+  it("keeps a no to checks for that run and shows the question only while it is open", () => {
+    expect(openUnguardedCheckQuestion("run-1", "probe-waiting", log)).toBe(true);
+    expect(openUnguardedCheckReason("run-1")).toBe("unanswered");
+    expect(unguardedCheckAnswer("run-1")).toBeUndefined();
+    answerUnguardedChoice({ subject: "check", decision: "decline", runId: "run-1" }, log);
+    expect(unguardedCheckAnswer("run-1")).toBe("decline");
+    expect(openUnguardedCheckReason("run-1")).toBeUndefined();
+    closeUnguardedCheckQuestion("run-1");
+    expect(openUnguardedCheckQuestion("run-1", "spawn-refused", log)).toBe(false);
+    // Another run asks for itself, and one answer reaches every run that waits.
+    expect(openUnguardedCheckQuestion("run-2", "spawn-refused", log)).toBe(true);
+    expect(openUnguardedCheckQuestion("run-3", "spawn-refused", log)).toBe(true);
+    answerUnguardedChoice({ subject: "check", decision: "allow", runId: "run-2" }, log);
+    expect(unguardedCheckAnswer("run-3")).toBe("allow");
+    expect(openUnguardedCheckReason("run-3")).toBeUndefined();
+  });
+
+  it("takes no answer to a check question that ended or belongs to another run", () => {
+    openUnguardedCheckQuestion("run-1", "spawn-refused", log);
+    const answer = { subject: "check", decision: "allow" } as const;
+    expect(answerUnguardedChoice({ ...answer, runId: "run-9" }, log)).toBe(false);
+    closeUnguardedCheckQuestion("run-1");
+    expect(answerUnguardedChoice({ ...answer, runId: "run-1" }, log)).toBe(false);
+    expect(unguardedAllowed("check")).toBe(false);
+  });
+
+  it("tells a no that came after another window's yes that it changed nothing", () => {
+    ask();
+    expect(answerUnguardedChoice({ subject: "run", decision: "allow" }, log)).toBe(true);
+    expect(answerUnguardedChoice({ subject: "run", decision: "decline" }, log)).toBe(false);
+    expect(unguardedAllowed("run")).toBe(true);
+    expect(lines("runtime.process-guard.choice-answered")).toHaveLength(1);
+  });
+
+  it("keeps a no to one run's checks beside another run's yes, in either order", () => {
+    openUnguardedCheckQuestion("run-1", "spawn-refused", log);
+    openUnguardedCheckQuestion("run-2", "spawn-refused", log);
+    openUnguardedCheckQuestion("run-3", "spawn-refused", log);
+    const no = { subject: "check", decision: "decline" } as const;
+    expect(answerUnguardedChoice({ ...no, runId: "run-1" }, log)).toBe(true);
+    answerUnguardedChoice({ subject: "check", decision: "allow", runId: "run-2" }, log);
+    expect(answerUnguardedChoice({ ...no, runId: "run-3" }, log)).toBe(true);
+    expect(["run-1", "run-2", "run-3"].map(unguardedCheckAnswer)).toEqual([
+      "decline",
+      "allow",
+      "decline",
+    ]);
+    // A no that was taken cannot be turned into a yes by answering the same question again.
+    const again = { subject: "check", decision: "allow", runId: "run-1" } as const;
+    expect(answerUnguardedChoice(again, log)).toBe(false);
+    expect(unguardedCheckAnswer("run-1")).toBe("decline");
+    // Checks without a run of their own follow the process-wide answer.
+    expect(unguardedCheckAnswer(undefined)).toBe("allow");
+  });
+
+  it("writes one line per question and answer, without content", () => {
+    ask("probe-waiting");
+    answerUnguardedChoice({ subject: "run", decision: "decline" }, log);
+    const asked = lines("runtime.process-guard.choice-asked");
+    const answered = lines("runtime.process-guard.choice-answered");
+    expect(asked).toHaveLength(1);
+    expect(answered).toHaveLength(1);
+    expect(
+      expectActivityLogProof("runtime.process-guard.choice-asked.line", asked[0] ?? ""),
+    ).toMatchObject({
+      subject: "run",
+      reason: "unanswered",
+      outcome: "probe-waiting",
+      correlationId: "corr-choice",
+    });
+    expect(
+      expectActivityLogProof("runtime.process-guard.choice-answered.line", answered[0] ?? ""),
+    ).toMatchObject({ subject: "run", decision: "decline", correlationId: "corr-choice" });
+  });
+});

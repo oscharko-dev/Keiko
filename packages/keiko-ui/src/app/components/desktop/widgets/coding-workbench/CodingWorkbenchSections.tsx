@@ -223,6 +223,8 @@ interface TaskStartSectionProps {
    */
   readonly stopPending: boolean;
   readonly startBusy: boolean;
+  /** The pending start waits for the person's answer, so nothing is starting yet. */
+  readonly startAwaitsAnswer?: boolean | undefined;
   /** A start is on its way and has no run yet, so it can still be given up. */
   readonly startCancellable: boolean;
   readonly startBlockedReason: string | null;
@@ -1487,9 +1489,10 @@ function StartControl({ input, controller, t }: ComposerViewProps): ReactNode {
       </button>
     );
   }
-  const label = input.startBusy
-    ? t("codingWorkbench.task.starting")
-    : t("codingWorkbench.task.start");
+  const label =
+    input.startBusy && input.startAwaitsAnswer !== true
+      ? t("codingWorkbench.task.starting")
+      : t("codingWorkbench.task.start");
   return (
     <button
       className={`cmp-send cmp-tip-end ${COMPOSER_SEND_CLASS}`}

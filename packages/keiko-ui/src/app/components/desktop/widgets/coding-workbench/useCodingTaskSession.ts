@@ -114,6 +114,8 @@ interface SessionInput {
   readonly onDraftReset?: (() => void) | undefined;
   /** The workspace a pending fork continues in, while it is the active one. */
   readonly forkTarget?: string | undefined;
+  /** The person opens a task from Coding History, or a new one, which has no id yet. */
+  readonly onTaskPicked?: ((taskId: string | undefined) => void) | undefined;
   /** The run the person left with New task in this window; a reload does not follow it again. */
   readonly leftRun?: string | undefined;
   readonly onLeftRun?: ((runId: string | undefined) => void) | undefined;
@@ -1499,6 +1501,7 @@ function useNewTask(
     forgetDraftOwner();
     reportTaskLeft(current);
     ignoredRun.current = current.snapshot?.runId;
+    current.onTaskPicked?.(undefined);
     current.onLeftRun?.(ignoredRun.current);
     if (current.root !== undefined) scopeTasks.current.delete(current.root);
     awaitingRun.current = current.snapshot === null ? {} : undefined;
@@ -1610,6 +1613,7 @@ function useSessionSelection(
     host.current.onSelectionHandled?.();
     if (selection.startsWith("new:")) void newTask();
     else {
+      host.current.onTaskPicked?.(selection);
       returnToRun(ignoredRun, awaitingRun, { taskId: selection, leftRun }, host);
       void switchTo(selection, true);
     }

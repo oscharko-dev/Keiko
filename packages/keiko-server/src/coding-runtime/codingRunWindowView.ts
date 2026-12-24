@@ -164,8 +164,13 @@ function interactiveWindowStarts(
       window.admit<CodingRuntimeStartResult>(
         CLOSED_START,
         async (actor, previous) => {
-          if (abandoned?.aborted === true || authority?.isCurrent() === false)
-            return actor.start(body, correlationId, abandoned, authority);
+          const gone = (): boolean =>
+            abandoned?.aborted === true || authority?.isCurrent() === false;
+          if (gone()) return actor.start(body, correlationId, abandoned, authority);
+          const unprotected = await actor.unprotectedBeforeUndoEnds(correlationId, previous);
+          if (unprotected !== undefined) return unprotected;
+          // Given up while the question was checked: the actor answers so and Undo stays open.
+          if (gone()) return actor.start(body, correlationId, abandoned, authority);
           if (!(await preparePrecedingActor(previous)))
             return {
               ...CONFLICTING_START,

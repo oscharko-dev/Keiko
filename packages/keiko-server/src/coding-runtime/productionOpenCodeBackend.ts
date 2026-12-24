@@ -1,4 +1,8 @@
-import { unavailableWindowsSupervisor } from "./windowsHelperAvailability.js";
+import {
+  unavailableHelperPreparation,
+  unavailableWindowsSupervisor,
+  type HelperUnavailable,
+} from "./windowsHelperAvailability.js";
 import type { RuntimeSandboxObservation } from "./runtimeSandboxObservation.js";
 import { codingToolCallIdFromActionId } from "./codingToolIpc.js";
 import {
@@ -94,8 +98,17 @@ import {
   type ServerDiagnosticSink,
 } from "../diagnostics-log.js";
 import { correlationIdOrUnknown } from "../correlation.js";
-import { probeWindowsHelperLaunch } from "./windowsUnguardedRuntime.js";
-import { reopenWindowsProgramProbes } from "./windowsProgramProbe.js";
+import {
+  probeWindowsHelperLaunch,
+  type HelperLaunchProbeOutcome,
+} from "./windowsUnguardedRuntime.js";
+import {
+  requireUnguardedRunChoice,
+  settleUnguardedRunQuestion,
+  unguardedAllowed,
+  unguardedRunQuestion,
+} from "./unguardedRunChoice.js";
+import { reopenWindowsProgramProbes, type WindowsProbeTrigger } from "./windowsProgramProbe.js";
 import type { PortableSidecarRuntimeVerification } from "../update-portable-sidecar-verification.js";
 import type { CodingRuntimeEvidenceAggregator } from "./codingRuntimeEvidenceAggregator.js";
 import { openCodeNativeEgress } from "./opencodeNativeEgress.js";
@@ -401,6 +414,7 @@ export function createProductionOpenCodeBackend(
     configuredMcpSelection,
     startupMemoryAdmission: nativeHostMemoryAdmission(input),
     warmWindowsSupervisor: windowsSupervisorWarmup(input),
+    confirmRunProtection: windowsRunProtection(input),
     safeActivityProjection,
     scopeSafeActivityProjection: directory?.forWorkbench,
     createRun: (run: ProductionRuntimeBackendInput): QualifiedProductionRuntimeRun =>
@@ -429,12 +443,7 @@ function windowsSupervisorWarmup(
 ): ProductionRuntimeBackendResolver["warmWindowsSupervisor"] {
   const { nativeHelperPath } = input.portable;
   const pin = windowsGatewayHelperPin(input.portable);
-  if (
-    process.platform !== "win32" ||
-    input.portable.target !== "windows-x64" ||
-    input.createSupervisor
-  )
-    return undefined;
+  if (!runsWindowsSupervisor(input)) return undefined;
   let opening = false;
   return (correlationId): void => {
     if (opening) return;
@@ -445,7 +454,7 @@ function windowsSupervisorWarmup(
     });
     if (!nativeHelperPath || !pin) return;
     opening = true;
-    void warmPinnedWindowsSupervisor(nativeHelperPath, pin, correlationId)
+    void checkPinnedWindowsSupervisor(nativeHelperPath, pin, "workbench-open", correlationId)
       .catch((error: unknown) => {
         recordStartCheckFailure(input, correlationId, error, "supervisor");
       })
@@ -460,34 +469,90 @@ function recordStartCheckFailure(
   correlationId: string | undefined,
   error: unknown,
   program: "supervisor" | "reader",
+  trigger: WindowsProbeTrigger = "workbench-open",
 ): void {
   emitServerDiagnostic(
     input.diagnostics,
     serverDiagnosticFromError({
       correlationId: correlationIdOrUnknown(correlationId),
       operation: "coding-runtime.windows-program-probe",
-      source: "workbench-open",
+      // Written out: the support reader's inventory admits only the literals it finds here.
+      ...(trigger === "use" ? { source: "use" } : { source: "workbench-open" }),
       error,
       redact: () => `The Windows ${program} start check could not run.`,
     }),
   );
 }
 
-async function warmPinnedWindowsSupervisor(
+async function checkPinnedWindowsSupervisor(
   executable: string,
   pin: string,
+  trigger: WindowsProbeTrigger,
   correlationId: string | undefined,
-): Promise<void> {
-  const signal = AbortSignal.timeout(WINDOWS_SUPERVISOR_LAUNCH_MS);
+  caller?: AbortSignal,
+): Promise<HelperLaunchProbeOutcome> {
+  const limit = AbortSignal.timeout(WINDOWS_SUPERVISOR_LAUNCH_MS);
+  const signal = caller === undefined ? limit : AbortSignal.any([limit, caller]);
   const copy = await prepareVerifiedHelperExecutionCopy(executable, pin, { signal, correlationId });
   try {
-    await probeWindowsHelperLaunch(copy.path, signal, copy.source, "workbench-open", correlationId);
+    return await probeWindowsHelperLaunch(copy.path, signal, copy.source, trigger, correlationId);
   } finally {
     await discardVerifiedHelperCopy(copy, {
       operation: "coding.runtime.native-helper.cleanup",
-      source: "workbench-open",
+      source: trigger,
       correlationId,
     });
+  }
+}
+
+function runsWindowsSupervisor(input: ProductionOpenCodeBackendInput): boolean {
+  return (
+    process.platform === "win32" &&
+    input.portable.target === "windows-x64" &&
+    input.createSupervisor === undefined
+  );
+}
+
+/**
+ * The question of ADR-0043 D21 belongs before the run, not into a failed one. A verdict that could
+ * not be reached here lets the start go on: the launch checks the helper itself and asks there.
+ */
+function windowsRunProtection(
+  input: ProductionOpenCodeBackendInput,
+): ProductionRuntimeBackendResolver["confirmRunProtection"] {
+  if (!runsWindowsSupervisor(input)) return undefined;
+  let started = false;
+  return async (signal, correlationId): Promise<void> => {
+    if (unguardedAllowed("run")) return;
+    // A helper that started once is not checked again, unless a launch found it blocked since.
+    if (started && unguardedRunQuestion() === undefined) return;
+    const outcome = await windowsSupervisorOutcome(input, signal, correlationId);
+    if (outcome === "started") {
+      started = true;
+      settleUnguardedRunQuestion();
+    } else if (outcome !== undefined)
+      requireUnguardedRunChoice(outcome, correlationId, input.activityLog);
+  };
+}
+
+async function windowsSupervisorOutcome(
+  input: ProductionOpenCodeBackendInput,
+  signal: AbortSignal | undefined,
+  correlationId: string | undefined,
+): Promise<HelperLaunchProbeOutcome | HelperUnavailable | undefined> {
+  const { nativeHelperPath } = input.portable;
+  const unavailable = unavailableWindowsSupervisor(input.portable);
+  if (unavailable !== undefined) return unavailable;
+  const pin = windowsGatewayHelperPin(input.portable);
+  if (!nativeHelperPath || !pin) return undefined;
+  try {
+    return await checkPinnedWindowsSupervisor(nativeHelperPath, pin, "use", correlationId, signal);
+  } catch (error) {
+    if (signal?.aborted === true) return undefined;
+    const refused = unavailableHelperPreparation(error);
+    if (refused === undefined)
+      recordStartCheckFailure(input, correlationId, error, "supervisor", "use");
+    return refused;
   }
 }
 

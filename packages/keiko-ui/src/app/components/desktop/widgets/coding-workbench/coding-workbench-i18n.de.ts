@@ -53,6 +53,8 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.schedules.wait.workspace-inactive":
     "{label} · fällig, wartet auf den Workspace dieser Aufgabe",
   "codingWorkbench.schedules.wait.retrying": "{label} · fällig, versucht es gleich erneut",
+  "codingWorkbench.schedules.wait.unprotected-choice":
+    "{label} · fällig, wartet auf die Sandbox oder dein Ja zu einem Start ohne sie",
   "codingWorkbench.schedules.pause": "Pausieren",
   "codingWorkbench.schedules.resume": "Fortsetzen",
   "codingWorkbench.schedules.delete": "Löschen",
@@ -1829,6 +1831,22 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.runStatus.phase.decision": "Wartet auf deine Entscheidung",
   "codingWorkbench.runStatus.readiness": "Bereitschaftsdetails",
   "codingWorkbench.runStatus.agent.plan": "Plan-Agent",
+  "codingWorkbench.unprotectedChoice.run.title": "Ohne Windows-Sandbox ausführen?",
+  "codingWorkbench.unprotectedChoice.run.blocked":
+    "keiko-runtime-supervisor.exe startet auf diesem Rechner nicht, der Lauf hätte deshalb die Datei- und Netzwerkrechte deines Kontos. Dein Modus gilt weiter. Ist die Datei blockiert, kann deine IT sie erlauben.",
+  "codingWorkbench.unprotectedChoice.run.unanswered":
+    "Die Prüfung von keiko-runtime-supervisor.exe bekam innerhalb einer Minute keine Antwort, der Lauf hätte deshalb die Datei- und Netzwerkrechte deines Kontos. Dein Modus gilt weiter. Antwortet das Programm noch richtig, nutzen spätere Starts die Sandbox.",
+  "codingWorkbench.unprotectedChoice.check.title":
+    "Projektprüfungen ohne Windows-Sandbox ausführen?",
+  "codingWorkbench.unprotectedChoice.check.blocked":
+    "Dieser Rechner startet das Programm nicht, das Projektprüfungen abschirmt. Sie hätten deshalb die Datei- und Netzwerkrechte deines Kontos. Der Lauf wartet auf deine Antwort.",
+  "codingWorkbench.unprotectedChoice.check.unanswered":
+    "Die Startprüfung des Programms, das Projektprüfungen abschirmt, bekam innerhalb einer Minute keine Antwort. Die Projektprüfungen hätten deshalb die Datei- und Netzwerkrechte deines Kontos. Der Lauf wartet auf deine Antwort.",
+  "codingWorkbench.unprotectedChoice.lost":
+    "Deine Antwort kam nicht bei Keiko an. Bitte antworte noch einmal.",
+  "codingWorkbench.unprotectedChoice.allow": "Ohne Sandbox ausführen",
+  "codingWorkbench.unprotectedChoice.run.decline": "Nicht starten",
+  "codingWorkbench.unprotectedChoice.check.decline": "Nicht ausführen",
   "codingWorkbench.protection.windows.title": "Dieser Lauf arbeitet ohne Windows-Sandbox",
   "codingWorkbench.protection.windows.body":
     "Er hat die Datei- und Netzwerkrechte deines Kontos, der gewählte Modus gilt weiter. Ist keiko-runtime-supervisor.exe blockiert, kann deine IT das erlauben.",
@@ -2390,6 +2408,8 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
     "Das Modell hat gewechselt, während es geprüft wurde, deshalb wurde kein Lauf gestartet ({code}). Wähle das gewünschte Modell und starte erneut.",
   "codingWorkbench.alert.startRefusedWorkspaceLocation":
     "Unter Windows führt Keiko keine Coding-Aufgabe in einem ganzen Laufwerk, deinem Benutzerordner selbst oder einem Ordner mit Keikos eigenen Daten aus, weil die Aufgabe sonst alles darunter lesen könnte ({code}). Wähle einen Projektordner darin oder „Neuer lokaler Worktree“ und starte erneut.",
+  "codingWorkbench.alert.startHeldUnprotected":
+    "Ohne Windows-Sandbox braucht Keiko vor dem Start deine Antwort ({code}). Starte erneut und wähle.",
   "codingWorkbench.alert.startRefusedWorkspaceVolume":
     "Keiko legt seine Worktrees auf einem anderen Laufwerk als Windows ab, auf dem die Windows-Sandbox keine Coding-Aufgabe ausführen kann ({code}). Ein Betreiber muss KEIKO_STATE_DIR auf einen Ordner auf dem Windows-Laufwerk, meist C:, setzen und Keiko neu starten.",
   "codingWorkbench.alert.startRefusedWorkspaceUnqualified":

@@ -1240,6 +1240,22 @@ export function useDismissRefusalOnTaskSwitch(
   }, [dismissRefusal, root, taskId]);
 }
 
+/**
+ * New task and another task leave the previous task's refused or failed action behind (U-42). That
+ * holds for an unsaved new task too, which has no id to compare; the task on screen is not left.
+ */
+function useTaskPick(
+  shown: { readonly current: CodingTaskSession["detail"] },
+  dismissRefusal: () => void,
+): (taskId: string | undefined) => void {
+  return useCallback(
+    (taskId: string | undefined): void => {
+      if (taskId === undefined || shown.current?.task.id !== taskId) dismissRefusal();
+    },
+    [dismissRefusal, shown],
+  );
+}
+
 function historyRuntimeState(
   state: CodingWorkbenchRuntimeState,
   history: CodingTaskSession,
@@ -1728,15 +1744,8 @@ export function CodingWorkbenchWindow({
     // Text typed before the emptied draft is saved must not inherit the left task as its owner.
     onDraftHoldChange?.(undefined);
   }, [onDraftHoldChange, setTaskIntentEmpty]);
-  // New task leaves the previous task's refused or failed action behind with the task (U-42).
-  const { dismissRefusal } = actions;
-  const leaveRun = useCallback(
-    (runId: string | undefined): void => {
-      dismissRefusal();
-      onLeftRun?.(runId);
-    },
-    [dismissRefusal, onLeftRun],
-  );
+  const shownDetail = useRef<CodingTaskSession["detail"]>(null);
+  const pickTask = useTaskPick(shownDetail, actions.dismissRefusal);
   const composerFiles = useComposerFiles();
   const composerHasFiles = composerFiles.present;
   const draftEmpty = nothingDrafted(draftIntent, composerHasFiles, draftPersistence);
@@ -1766,8 +1775,10 @@ export function CodingWorkbenchWindow({
     onOwnFolderRefused,
     onDraftReset,
     leftRun,
-    onLeftRun: leaveRun,
+    onLeftRun,
+    onTaskPicked: pickTask,
   });
+  shownDetail.current = selectedHistory.detail;
   usePersistedDraftTask(
     heldDraftTaskId,
     selectedHistory,
@@ -4178,6 +4189,7 @@ function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
       draftHeld={history.draftHeld}
       stopPending={pendingMutation === "stop"}
       startBusy={issuePending || isCodingWorkbenchRunAdmission(pendingMutation)}
+      startAwaitsAnswer={state.mutation.unprotectedReason !== undefined}
       startCancellable={pendingMutation === "start"}
       startBlockedReason={startBlocker}
       onStartBlocked={(): void =>

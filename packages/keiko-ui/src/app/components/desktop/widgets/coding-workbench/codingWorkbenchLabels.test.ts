@@ -1307,6 +1307,8 @@ describe("visibleAlert mutation failures (F-09a)", () => {
       "CODING_RUNTIME_WORKSPACE_VOLUME_UNSUPPORTED",
       "codingWorkbench.alert.startRefusedWorkspaceVolume",
     ],
+    // A server that names no reason this page knows still says what to do.
+    ["CODING_RUNTIME_UNPROTECTED_CHOICE_REQUIRED", "codingWorkbench.alert.startHeldUnprotected"],
     // #4491: the run failed before Keiko recorded its task, so the window has nothing to open.
     ["CODING_RUNTIME_TASK_HISTORY_FAILED", "codingWorkbench.alert.startFailedTaskHistory"],
     ["CODING_RUNTIME_RUNTIME_UNAVAILABLE", "codingWorkbench.alert.actionFailedCode"],

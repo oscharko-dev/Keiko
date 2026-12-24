@@ -184,6 +184,23 @@ registry's scheme, and ends npm early with a named reason when the registry cann
 installed container engine that does not answer, or does not run Linux containers, counts as not
 installed for every caller.
 
+1.25 — D21 is amended (2026-12-24, owner decision): the unguarded fallback of 1.23 no longer
+selects itself. Before a run is created Keiko settles the supervisor's start check, and where the run
+would have to work without it, the start is refused as `unprotected-choice-required` with the closed
+reason `blocked` or `unanswered`, and the Workbench asks the person. The refusal creates no run, and
+the previous run's undo window stays open. A check that reaches no verdict lets the start go on; if
+the launch then finds the supervisor refused, the run it created ends as cancelled, not failed, and
+the person is asked. A scheduled wake asks nobody: it stays due, counts as no miss and starts once
+the supervisor starts or the person has allowed runs; one that had already created its run counts as
+a missed start. The answer is taken only from a paired app session, only for a question this process
+has asked and still asks, and is held in memory until Keiko exits. The launch path keeps its own
+gate, so a supervisor refused after the check also starts nothing unguarded. A verification step of
+a confined run that would fall back to the host asks for the checks alone and waits, within the
+run's decision wait. If steps of that check already ran, their report is kept as a failed attempt
+and a yes runs the whole check again. A yes to runs covers their checks; a yes to checks covers no
+run; a no to checks holds for that run, also when another run allows them. macOS is unchanged:
+its Seatbelt confinement stays in place without the process guard.
+
 ## Context
 
 The Keiko Editor epic's wave-2 surface (Issue #1202) generates unit tests and, before surfacing a
@@ -1475,7 +1492,7 @@ execution-root boundary (D9) in this order:
    daemon permits reselection. A policy denial or inconclusive probe does not.
 2. without one, the pinned runtime supervisor's step backend (`windows-appcontainer`, D21);
 3. without a usable supervisor, only a live Windows Coding Workbench may use an approved
-   host step. The editor, workflow checks and other callers retain the strict refusal.
+   host step, and only after the person allowed checks without the sandbox (D21, 1.25). The editor, workflow checks and other callers retain the strict refusal.
 
 The Workbench probes a verified private copy before executing the plan. A missing or
 policy-refused optional image requires a verified runtime discovery. A bad pin never permits
@@ -1590,7 +1607,8 @@ every helper change and its loopback exemption each need an administrator.
 The Workbench verifies the sidecar, approval and declared native pins before deciding whether
 Windows can use its optional supervisor. On Windows x64, a missing or policy-refused supervisor
 leaves no executable binding for that image. If the private copy cannot be created or started
-for the same reasons, the Workbench uses the same governed plain-child path. This includes
+for the same reasons, the Workbench asks the person, and only their yes selects the same governed
+plain-child path (1.25). This includes
 a prerequisite volume or owner inspection whose PowerShell host never identified itself with
 Keiko's start marker (ADR-0182 D7). The runtime and Workbench checks share this rule. Neither may
 execute the unverified copy. A refusal, a malformed answer or a timeout after that marker still
@@ -1866,12 +1884,14 @@ Decision (`native/runtime-supervisor/windows/gateway_relay.c`, `--relay-supervis
   input. A slow start is no refusal: no caller receives a verdict, and no run goes
   on without its guard, until the program has answered or has stayed silent for 60 seconds. A
   program silent that long is treated like the message program application control puts in its
-  place: the run keeps the governed plain-child path, its notice says that the check gave no
-  answer, and later callers are told at once. Asked again after a refusal, it gets 5 seconds
+  place: Keiko asks the person first (1.25), after a yes the run takes the governed plain-child
+  path, and later callers are told at once. Asked again after a refusal, it gets 5 seconds
   before that refusal answers. Keiko keeps watching that one program and accepts a
   late reply for later runs after rechecking the installed file. The time each verdict took is
-  recorded (`runtime.windows-start-check.completed`). A project check leaves both execution paths
-  idle while its supervisor probe has no answer. Creation and transport errors apply to the
+  recorded (`runtime.windows-start-check.completed`). A project check waits for the same verdict:
+  no execution path starts before it, and a supervisor silent for 60 seconds takes the check to the
+  governed host route only after the person's yes (1.25). A late reply brings the next check back
+  into its boundary. Creation and transport errors apply to the
   current attempt. The shared probe takes its verdict from stdout and process exit. It drains
   stderr within the inspection budget and discards the rest without retaining its contents.
   A definite refusal can be checked again when a Workbench opens. The probe holds its private

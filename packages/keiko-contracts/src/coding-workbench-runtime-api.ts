@@ -46,11 +46,13 @@ import {
 } from "./coding-workbench-runtime.js";
 import {
   CODING_WORKBENCH_STOP_CAUSES,
+  CODING_WORKBENCH_UNPROTECTED_REASONS,
   CODING_WORKBENCH_VERIFICATION_GAP_DETAILS,
   CODING_WORKBENCH_VERIFICATION_GAPS,
   type CodingWorkbenchGatewayEventKind,
   type CodingWorkbenchStopCause,
   type CodingWorkbenchTurnFailureCode,
+  type CodingWorkbenchUnprotectedReason,
   type CodingWorkbenchVerificationGap,
   type CodingWorkbenchVerificationGapDetail,
 } from "./coding-workbench-runtime-constants.js";
@@ -61,11 +63,13 @@ export {
   CODING_SESSION_READ_FAILURE_CODES,
   CODING_WORKBENCH_GATEWAY_EVENT_KINDS,
   CODING_WORKBENCH_STOP_CAUSES,
+  CODING_WORKBENCH_UNPROTECTED_REASONS,
   CODING_WORKBENCH_VERIFICATION_GAP_DETAILS,
   CODING_WORKBENCH_VERIFICATION_GAPS,
   type CodingWorkbenchGatewayEventKind,
   type CodingWorkbenchStopCause,
   type CodingWorkbenchTurnFailureCode,
+  type CodingWorkbenchUnprotectedReason,
   type CodingWorkbenchVerificationGap,
   type CodingWorkbenchVerificationGapDetail,
 } from "./coding-workbench-runtime-constants.js";
@@ -1749,6 +1753,8 @@ export interface CodingWorkbenchRuntimeSnapshot {
   readonly windowsProcessTracking?: true | undefined;
   /** The guard is missing because its start check gave no answer, not because a start was refused. */
   readonly processGuardUnanswered?: true | undefined;
+  /** The run's project checks wait for the person: they could only run without the sandbox. */
+  readonly unprotectedCheck?: CodingWorkbenchUnprotectedReason | undefined;
   /** Set when the run asked to continue its task's session and started a fresh one instead. */
   readonly freshSessionReason?: CodingWorkbenchFreshSessionReason | undefined;
   /** The native runtime acknowledged a prompt carrying an excerpt of the earlier conversation. */
@@ -2533,6 +2539,7 @@ const CODING_WORKBENCH_RUNTIME_SNAPSHOT_KEYS = [
   "rollbackIncomplete",
   "windowsProcessTracking",
   "processGuardUnanswered",
+  "unprotectedCheck",
   "freshSessionReason",
   "freshSessionHistoryDispatched",
   "runId",
@@ -2586,6 +2593,14 @@ function validateGuardStatus(value: Record<string, unknown>, errors: string[]): 
     errors.push("processGuardUnavailable must be true and bound to a run");
   validateGuardMarker(value, "windowsProcessTracking", errors);
   validateGuardMarker(value, "processGuardUnanswered", errors);
+  validateOptionalEnum(
+    value.unprotectedCheck,
+    CODING_WORKBENCH_UNPROTECTED_REASONS,
+    "unprotectedCheck",
+    errors,
+  );
+  if (value.unprotectedCheck !== undefined && value.runId === undefined)
+    errors.push("unprotectedCheck must be bound to a run");
 }
 
 /** The snapshot's closed reason fields: each absent or one of its own vocabulary. */

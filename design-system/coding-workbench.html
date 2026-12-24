@@ -296,6 +296,20 @@
           <b>Run finished</b>. Starting the next run clears the previous results.
         </p>
         <p>
+          On Windows, a run that would have to work without the sandbox does not start by itself.
+          Until the person has said yes since Keiko started, a
+          <a href="messages.html#in-product">warning with two buttons</a> asks:
+          <b>Run without sandbox</b> or <b>Don’t start</b>. It says whether Keiko’s helper doesn’t
+          start or its check got no answer. Without an answer nothing runs, and
+          <b>Don’t start</b> keeps the prompt in the composer. Leaving the task gives the waiting
+          start up. If only the project checks of a protected run would lose their sandbox, the same
+          warning asks for them while the run waits: <b>Run without sandbox</b> or <b>Don’t run</b>.
+          The answer to run holds for every window until Keiko is started again. While the warning
+          is open, the status line reads <b>Your answer is needed</b>. If an answer does not reach
+          Keiko, the warning stays, says so and can be answered again. The question sits where the
+          notice below sits.
+        </p>
+        <p>
           A run without its process guard shows a <a href="messages.html#notices">notice</a> that a
           person can close: <b>This run works without the Windows sandbox</b> on Windows,
           <b>The macOS sandbox confines this run</b> on macOS. It appears in the run status, belongs

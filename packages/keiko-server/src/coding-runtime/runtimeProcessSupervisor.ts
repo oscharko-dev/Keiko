@@ -33,6 +33,7 @@ import {
 import { causeChain, keikoStackFrames, type ServerLogSink } from "@oscharko-dev/keiko-activity-log";
 import { correlationIdOrUnknown } from "../correlation.js";
 import { processServerLogSink } from "../process-log-sink.js";
+import { UnguardedChoiceRequiredError } from "./unguardedRunChoice.js";
 import { RUNTIME_CONFINEMENT_FAILED_OPERATION } from "./codingRuntimeActivityOperations.js";
 
 export type RuntimeConfinementPlatform = LongLivedRuntimePlatform;
@@ -155,6 +156,7 @@ export type RuntimeSupervisorSpawnResult =
         | "runtime-unqualified"
         | "runtime-egress-unenforceable"
         | "workspace-volume-unsupported"
+        | "unprotected-choice-required"
         | "spawn-failed";
     };
 
@@ -466,6 +468,8 @@ function recordSpawnFailure(
   // The backend logged this admission refusal before attempting the runtime launch.
   if (error instanceof WindowsWorkspaceVolumeUnsupported)
     return { ok: false, failureCode: "workspace-volume-unsupported" };
+  if (error instanceof UnguardedChoiceRequiredError)
+    return { ok: false, failureCode: "unprotected-choice-required" };
   const errorKind: ActivityLogErrorKind =
     error instanceof TypeError ? "validation-failed" : "internal";
   sink.write(

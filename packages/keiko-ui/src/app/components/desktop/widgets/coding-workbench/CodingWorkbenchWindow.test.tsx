@@ -6535,6 +6535,42 @@ describe("CodingWorkbenchWindow", () => {
       expect(await axe(document.body)).toHaveNoViolations();
     });
 
+    // A held start leaves with its task, also from a new one that has no id yet.
+    it.each([
+      ["another task", "task-other", 1],
+      ["the task on screen", "task-shown", 0],
+      ["a new task", undefined, 1],
+    ] as const)("tells the held start when the person opens %s", (_name, picked, leaves) => {
+      const session = defaultTaskSession();
+      const shown = {
+        task: {
+          id: "task-shown",
+          title: "Shown",
+          projectPath: "/repo",
+          modelId: "coding",
+          branch: "dev",
+          workspaceId: "workspace-1",
+          taskId: "task-1",
+          status: "active",
+          createdAt: 1,
+          updatedAt: 1,
+        },
+        messages: [],
+        truncated: false,
+      } as const;
+      taskSessionHookMock.mockReturnValue(leaves === 0 ? { ...session, detail: shown } : session);
+      const liveActions = renderWorkbench(recoveryState());
+      const { onTaskPicked, onLeftRun } = taskSessionHookMock.mock.lastCall?.[0] as {
+        readonly onTaskPicked: (taskId: string | undefined) => void;
+        readonly onLeftRun?: (runId: string | undefined) => void;
+      };
+      // The report of a run left earlier is no leaving now.
+      act(() => onLeftRun?.(undefined));
+      expect(liveActions.dismissRefusal).not.toHaveBeenCalled();
+      act(() => onTaskPicked(picked));
+      expect(liveActions.dismissRefusal).toHaveBeenCalledTimes(leaves);
+    });
+
     it("explains why Retry waits and still offers a new task", async () => {
       const user = userEvent.setup();
       const newTask = vi.fn(() => Promise.resolve());
@@ -6581,6 +6617,25 @@ describe("CodingWorkbenchWindow", () => {
       expect(screen.getByText(/Start a new task to change the selection/u)).toBeVisible();
       await user.click(retry);
       expect(liveActions.retry).toHaveBeenCalledOnce();
+    });
+
+    // ADR-0043 D21: nothing starts before the person has answered, so nothing says it does.
+    it("asks instead of announcing a start while a Retry waits for the person's answer", () => {
+      const state = recoveryState();
+      const mutation = {
+        ...state.mutation,
+        kind: "retry",
+        status: "pending",
+        requestId: "retry-1",
+      } as const;
+      renderWorkbench({ ...state, mutation });
+      expect(screen.getByText("Starting a fresh run…")).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Starting…" })).toBeInTheDocument();
+      cleanup();
+      renderWorkbench({ ...state, mutation: { ...mutation, unprotectedReason: "blocked" } });
+      expect(screen.getByTestId("coding-runtime-unprotected-choice")).toBeVisible();
+      expect(screen.queryByText("Starting a fresh run…")).toBeNull();
+      expect(screen.queryByRole("button", { name: "Starting…" })).toBeNull();
     });
 
     // #4698 review: a run with nothing to inherit offers no Retry and points at a new task.
@@ -9384,7 +9439,7 @@ describe("CodingWorkbenchWindow model selection stability (#3642)", () => {
             stateRef,
             dispatch,
             resources,
-            mutations,
+            mutations: { ...mutations, leaveStart: vi.fn() },
             intent: useRef({ pickedModelId: null, startWait: null }),
           });
           return { state, actions: live };

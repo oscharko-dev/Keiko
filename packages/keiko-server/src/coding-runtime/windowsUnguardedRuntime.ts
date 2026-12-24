@@ -49,7 +49,7 @@ export type RuntimeTreeIsolation = typeof PROCESS_GUARD_UNAVAILABLE;
 
 export type HelperLaunchProbeOutcome = WindowsLaunchProbeOutcome;
 export type HelperProbeSource = WindowsProbeSource;
-export { rememberWindowsProgramRefusal } from "./windowsProgramProbe.js";
+export { forgetWindowsProgramStart, rememberWindowsProgramRefusal } from "./windowsProgramProbe.js";
 
 export type HelperLaunchProbe = (
   helperPath: string,

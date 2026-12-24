@@ -534,7 +534,8 @@
                 <td class="ex">
                   An approval to give, a change that may already have been made, a merge conflict, a
                   check that could not start, the context almost full, a worktree that is gone and
-                  needs a new place to work.
+                  needs a new place to work, a run that would have to start without the Windows
+                  sandbox.
                 </td>
               </tr>
               <tr>
@@ -1204,6 +1205,252 @@
               </div>
             </div>
             <figcaption class="mock-cap"><b>Info</b> · worth knowing, nothing required.</figcaption>
+          </figure>
+
+          <figure class="mock-fig">
+            <div class="mock" lang="en" id="mock-wb-choice">
+              <div class="mock-hd">
+                <span data-mark="workbench" data-size="15"></span
+                ><span data-copy="win.wb">Coding Workbench</span>
+              </div>
+              <div class="mock-bd">
+                <div class="c-msg c-msg--warn c-msg--compact">
+                  <span class="c-msg-ico"
+                    ><span class="ico" data-licon="alert" data-size="18"></span
+                  ></span>
+                  <div class="c-msg-bd">
+                    <output>
+                      <span class="c-msg-tt" data-copy="warn.guard.tt"
+                        >Run without the Windows sandbox?</span
+                      >
+                      <span class="c-msg-tx" data-copy="warn.guard.tx"
+                        >keiko-runtime-supervisor.exe doesn’t start on this computer, so the run
+                        would have your account’s file and network access. Your mode still applies.
+                        If the file is blocked, your IT team can allow it.</span
+                      >
+                    </output>
+                    <div class="c-msg-act">
+                      <button class="c-btn c-btn--sm c-btn--primary" data-copy="act.unguarded">
+                        Run without sandbox
+                      </button>
+                      <button class="c-btn c-btn--sm" data-copy="act.nostart">Don’t start</button>
+                    </div>
+                  </div>
+                </div>
+                <div class="mock-comp">
+                  <span class="ph" data-copy="wb.ph"
+                    >Ask Keiko to check something in this project…</span
+                  ><span class="chip"
+                    ><span class="ico" data-licon="llm" data-size="13"></span
+                    ><span data-copy="chip.model">Model</span></span
+                  ><span class="send"
+                    ><span class="ico" data-licon="send" data-size="13"></span
+                  ></span>
+                </div>
+              </div>
+            </div>
+            <figcaption class="mock-cap">
+              <b>Choice</b> · a warning before the first run without protection. A yes holds until
+              Keiko is started again; without an answer nothing runs.
+            </figcaption>
+          </figure>
+
+          <figure class="mock-fig">
+            <div class="mock" lang="en" id="mock-wb-choice-unanswered">
+              <div class="mock-hd">
+                <span data-mark="workbench" data-size="15"></span
+                ><span data-copy="win.wb">Coding Workbench</span>
+              </div>
+              <div class="mock-bd">
+                <div class="c-msg c-msg--warn c-msg--compact">
+                  <span class="c-msg-ico"
+                    ><span class="ico" data-licon="alert" data-size="18"></span
+                  ></span>
+                  <div class="c-msg-bd">
+                    <output>
+                      <span class="c-msg-tt" data-copy="warn.guard.tt"
+                        >Run without the Windows sandbox?</span
+                      >
+                      <span class="c-msg-tx" data-copy="warn.guard.wait.tx"
+                        >The check of keiko-runtime-supervisor.exe got no answer within a minute, so
+                        the run would have your account’s file and network access. Your mode still
+                        applies. If the program still answers correctly, later starts use the
+                        sandbox.</span
+                      >
+                    </output>
+                    <div class="c-msg-act">
+                      <button class="c-btn c-btn--sm c-btn--primary" data-copy="act.unguarded">
+                        Run without sandbox
+                      </button>
+                      <button class="c-btn c-btn--sm" data-copy="act.nostart">Don’t start</button>
+                    </div>
+                  </div>
+                </div>
+                <div class="mock-comp">
+                  <span class="ph" data-copy="wb.ph"
+                    >Ask Keiko to check something in this project…</span
+                  ><span class="chip"
+                    ><span class="ico" data-licon="llm" data-size="13"></span
+                    ><span data-copy="chip.model">Model</span></span
+                  ><span class="send"
+                    ><span class="ico" data-licon="send" data-size="13"></span
+                  ></span>
+                </div>
+              </div>
+            </div>
+            <figcaption class="mock-cap">
+              <b>Choice, no answer</b> · nothing refused the file, it only stayed silent. The text
+              says so and names no block.
+            </figcaption>
+          </figure>
+
+          <figure class="mock-fig">
+            <div class="mock" lang="en" id="mock-wb-choice-checks">
+              <div class="mock-hd">
+                <span data-mark="workbench" data-size="15"></span
+                ><span data-copy="win.wb">Coding Workbench</span>
+              </div>
+              <div class="mock-bd">
+                <div class="c-msg c-msg--warn c-msg--compact">
+                  <span class="c-msg-ico"
+                    ><span class="ico" data-licon="alert" data-size="18"></span
+                  ></span>
+                  <div class="c-msg-bd">
+                    <output>
+                      <span class="c-msg-tt" data-copy="warn.checks.tt"
+                        >Run project checks without the Windows sandbox?</span
+                      >
+                      <span class="c-msg-tx" data-copy="warn.checks.tx"
+                        >This computer doesn’t start the program that isolates project checks, so
+                        they would have your account’s file and network access. The run waits for
+                        your answer.</span
+                      >
+                    </output>
+                    <div class="c-msg-act">
+                      <button class="c-btn c-btn--sm c-btn--primary" data-copy="act.unguarded">
+                        Run without sandbox
+                      </button>
+                      <button class="c-btn c-btn--sm" data-copy="act.norun">Don’t run</button>
+                    </div>
+                  </div>
+                </div>
+                <div class="mock-comp">
+                  <span class="ph" data-copy="wb.ph"
+                    >Ask Keiko to check something in this project…</span
+                  ><span class="chip"
+                    ><span class="ico" data-licon="llm" data-size="13"></span
+                    ><span data-copy="chip.model">Model</span></span
+                  ><span class="send"
+                    ><span class="ico" data-licon="send" data-size="13"></span
+                  ></span>
+                </div>
+              </div>
+            </div>
+            <figcaption class="mock-cap">
+              <b>Choice during a run</b> · the run has its sandbox, only its project checks would
+              not. “Don’t run” holds for this run.
+            </figcaption>
+          </figure>
+
+          <figure class="mock-fig">
+            <div class="mock" lang="en" id="mock-wb-choice-checks-unanswered">
+              <div class="mock-hd">
+                <span data-mark="workbench" data-size="15"></span
+                ><span data-copy="win.wb">Coding Workbench</span>
+              </div>
+              <div class="mock-bd">
+                <div class="c-msg c-msg--warn c-msg--compact">
+                  <span class="c-msg-ico"
+                    ><span class="ico" data-licon="alert" data-size="18"></span
+                  ></span>
+                  <div class="c-msg-bd">
+                    <output>
+                      <span class="c-msg-tt" data-copy="warn.checks.tt"
+                        >Run project checks without the Windows sandbox?</span
+                      >
+                      <span class="c-msg-tx" data-copy="warn.checks.wait.tx"
+                        >The start check of the program that isolates project checks got no answer
+                        within a minute, so they would have your account’s file and network access.
+                        The run waits for your answer.</span
+                      >
+                    </output>
+                    <div class="c-msg-act">
+                      <button class="c-btn c-btn--sm c-btn--primary" data-copy="act.unguarded">
+                        Run without sandbox
+                      </button>
+                      <button class="c-btn c-btn--sm" data-copy="act.norun">Don’t run</button>
+                    </div>
+                  </div>
+                </div>
+                <div class="mock-comp">
+                  <span class="ph" data-copy="wb.ph"
+                    >Ask Keiko to check something in this project…</span
+                  ><span class="chip"
+                    ><span class="ico" data-licon="llm" data-size="13"></span
+                    ><span data-copy="chip.model">Model</span></span
+                  ><span class="send"
+                    ><span class="ico" data-licon="send" data-size="13"></span
+                  ></span>
+                </div>
+              </div>
+            </div>
+            <figcaption class="mock-cap">
+              <b>Choice during a run, no answer</b> · the start check got no answer, so the text
+              names no block.
+            </figcaption>
+          </figure>
+
+          <figure class="mock-fig">
+            <div class="mock" lang="en" id="mock-wb-choice-lost">
+              <div class="mock-hd">
+                <span data-mark="workbench" data-size="15"></span
+                ><span data-copy="win.wb">Coding Workbench</span>
+              </div>
+              <div class="mock-bd">
+                <div class="c-msg c-msg--warn c-msg--compact">
+                  <span class="c-msg-ico"
+                    ><span class="ico" data-licon="alert" data-size="18"></span
+                  ></span>
+                  <div class="c-msg-bd">
+                    <output>
+                      <span class="c-msg-tt" data-copy="warn.guard.tt"
+                        >Run without the Windows sandbox?</span
+                      >
+                      <span class="c-msg-tx"
+                        ><span data-copy="warn.guard.tx"
+                          >keiko-runtime-supervisor.exe doesn’t start on this computer, so the run
+                          would have your account’s file and network access. Your mode still
+                          applies. If the file is blocked, your IT team can allow it.</span
+                        >
+                        <span data-copy="warn.answer.lost"
+                          >Your answer didn’t reach Keiko. Please answer again.</span
+                        ></span
+                      >
+                    </output>
+                    <div class="c-msg-act">
+                      <button class="c-btn c-btn--sm c-btn--primary" data-copy="act.unguarded">
+                        Run without sandbox
+                      </button>
+                      <button class="c-btn c-btn--sm" data-copy="act.nostart">Don’t start</button>
+                    </div>
+                  </div>
+                </div>
+                <div class="mock-comp">
+                  <span class="ph" data-copy="wb.ph"
+                    >Ask Keiko to check something in this project…</span
+                  ><span class="chip"
+                    ><span class="ico" data-licon="llm" data-size="13"></span
+                    ><span data-copy="chip.model">Model</span></span
+                  ><span class="send"
+                    ><span class="ico" data-licon="send" data-size="13"></span
+                  ></span>
+                </div>
+              </div>
+            </div>
+            <figcaption class="mock-cap">
+              <b>Answer not received</b> · the question stays, says so in one more sentence and can
+              be answered again.
+            </figcaption>
           </figure>
 
           <figure class="mock-fig">
@@ -1995,6 +2242,20 @@
             "info.guard.tx":
               "Er hat die Datei- und Netzwerkrechte deines Kontos, der gewählte Modus gilt weiter. Ist keiko-runtime-supervisor.exe blockiert, kann deine IT das erlauben.",
             "info.guard.link": "So schützt Keiko Läufe",
+            "warn.guard.tt": "Ohne Windows-Sandbox ausführen?",
+            "warn.guard.tx":
+              "keiko-runtime-supervisor.exe startet auf diesem Rechner nicht, der Lauf hätte deshalb die Datei- und Netzwerkrechte deines Kontos. Dein Modus gilt weiter. Ist die Datei blockiert, kann deine IT sie erlauben.",
+            "warn.guard.wait.tx":
+              "Die Prüfung von keiko-runtime-supervisor.exe bekam innerhalb einer Minute keine Antwort, der Lauf hätte deshalb die Datei- und Netzwerkrechte deines Kontos. Dein Modus gilt weiter. Antwortet das Programm noch richtig, nutzen spätere Starts die Sandbox.",
+            "warn.checks.tt": "Projektprüfungen ohne Windows-Sandbox ausführen?",
+            "warn.checks.tx":
+              "Dieser Rechner startet das Programm nicht, das Projektprüfungen abschirmt. Sie hätten deshalb die Datei- und Netzwerkrechte deines Kontos. Der Lauf wartet auf deine Antwort.",
+            "warn.checks.wait.tx":
+              "Die Startprüfung des Programms, das Projektprüfungen abschirmt, bekam innerhalb einer Minute keine Antwort. Die Projektprüfungen hätten deshalb die Datei- und Netzwerkrechte deines Kontos. Der Lauf wartet auf deine Antwort.",
+            "warn.answer.lost": "Deine Antwort kam nicht bei Keiko an. Bitte antworte noch einmal.",
+            "act.unguarded": "Ohne Sandbox ausführen",
+            "act.nostart": "Nicht starten",
+            "act.norun": "Nicht ausführen",
             "act.close": "Hinweis schließen",
             "warn.ctx.tt": "Kontext fast voll",
             "warn.ctx.tx":

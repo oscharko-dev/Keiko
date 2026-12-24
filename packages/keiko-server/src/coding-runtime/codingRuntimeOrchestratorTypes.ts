@@ -1,3 +1,4 @@
+import type { ConfirmRunProtection } from "./unguardedRunChoice.js";
 import type { reconcileInterruptedWindowsRoot } from "./windowsRuntimeReconciliation.js";
 import type { CodingWorkbenchSlotHold } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 import type { CodingGitHubPodBinding } from "./codingGitHubPodMcp.js";
@@ -267,6 +268,8 @@ export interface CodingRuntimeOrchestratorDeps {
   readonly taskHasShellTool?: boolean | undefined;
   /** Whether the run's tool-call or patch budget is used up (#4491); absent reads as not. */
   readonly toolBudgetExhausted?: ((runId: string) => boolean) | undefined;
+  /** Refuses a start that would work without the Windows sandbox before the person allowed it. */
+  readonly confirmRunProtection?: ConfirmRunProtection | undefined;
   readonly safeActivityProjection?: CodingSafeActivityProjection | undefined;
   readonly contextUsage?: ((runId: string) => CodingWorkbenchContextUsage | undefined) | undefined;
   /**

@@ -776,6 +776,7 @@ describe("coding task selection", () => {
     }
     function renderCompletion(
       onLeftRun: (runId: string | undefined) => void,
+      onTaskPicked?: (taskId: string | undefined) => void,
     ): RenderHookResult<ReturnType<typeof useCodingTaskSession>, Props> {
       return renderHook(
         ({ root, selection }: Props) =>
@@ -786,10 +787,23 @@ describe("coding task selection", () => {
             workspace,
             selection,
             onLeftRun,
+            onTaskPicked,
           }),
         { initialProps: { root: "/repo", selection: "chat-one" } as Props },
       );
     }
+
+    it("names the task the person opened from History, once per pick", async () => {
+      const picked = vi.fn();
+      const { result, rerender } = renderCompletion(vi.fn(), picked);
+      await waitFor(() => expect(picked).toHaveBeenCalledExactlyOnceWith("chat-one"));
+      rerender({ root: "/repo", selection: "chat-one" });
+      expect(picked).toHaveBeenCalledOnce();
+      await act(async () => {
+        await result.current.newTask();
+      });
+      expect(picked).toHaveBeenLastCalledWith(undefined);
+    });
 
     it("replays the completion on retry in the same repository", async () => {
       const onLeftRun = vi.fn();
