@@ -1281,14 +1281,14 @@ function useDialogChoices(
   /** False in a repair that processes no pod. */
   readonly processes: boolean;
 } {
-  const [chosen, setChoices] = useState<Choices>(() => initialChoices(pods, mode));
+  const [chosen, setChosen] = useState<Choices>(() => initialChoices(pods, mode));
   const choices = allowedChoices(pods, chosen, modeOptions(mode));
   const [acknowledgedKey, setAcknowledgedKey] = useState<string | null>(null);
   const toDelete = podsToDelete(pods, choices);
   const acknowledged = acknowledgedKey === toDelete.key;
   return {
     choices,
-    setChoices,
+    setChoices: setChosen,
     toDelete,
     processes: mode !== "repair" || Object.values(choices).includes("reindex"),
     startEnabled:
@@ -1614,7 +1614,7 @@ function usePanelNotice(status: EmbeddingMigrationStatusResponse | undefined): {
   readonly bannerRef: RefObject<HTMLHeadingElement | null>;
   readonly say: (next: PanelNotice | undefined) => void;
 } {
-  const [notice, say] = useState<PanelNotice | undefined>(undefined);
+  const [notice, setNotice] = useState<PanelNotice | undefined>(undefined);
   const noticeRef = useRef<HTMLHeadingElement>(null);
   const bannerRef = useRef<HTMLHeadingElement>(null);
   const shown = status === undefined || (notice?.holds?.(status) ?? true) ? notice : undefined;
@@ -1622,16 +1622,16 @@ function usePanelNotice(status: EmbeddingMigrationStatusResponse | undefined): {
   const held = useRef<PanelNotice | undefined>(undefined);
   useEffect(() => {
     if (shown !== undefined) held.current = shown;
-    else if (notice !== undefined && held.current === notice) say(undefined);
+    else if (notice !== undefined && held.current === notice) setNotice(undefined);
   }, [shown, notice]);
   // After the render: the notice does not exist before it.
   useEffect(() => {
     if (shown?.focus === true) noticeRef.current?.focus();
   }, [shown]);
   const noticeElement = (
-    <Notice notice={shown} headingRef={noticeRef} onClose={() => say(undefined)} />
+    <Notice notice={shown} headingRef={noticeRef} onClose={() => setNotice(undefined)} />
   );
-  return { noticeElement, bannerRef, say };
+  return { noticeElement, bannerRef, say: setNotice };
 }
 
 interface PanelActionsInput {
