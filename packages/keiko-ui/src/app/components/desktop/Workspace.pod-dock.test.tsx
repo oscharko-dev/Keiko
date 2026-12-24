@@ -139,6 +139,8 @@ describe("the drop target border", () => {
       });
     });
     expect(Object.fromEntries(declarations)).toMatchObject({
+      content: '""',
+      border: "2px solid var(--accent)",
       position: "absolute",
       inset: "0",
       "pointer-events": "none",
