@@ -186,7 +186,12 @@ async function collect(checks, context, { now, sleep, log }) {
   const again = async () => {
     const goOn = mayGoOn(checks, { ...context, now: now() }, state);
     const missing = checks.filter(({ id }) => state.proofs[id] === undefined);
-    if (missing.length === 0 || !goOn || now() >= end) return state.proofs;
+    if (missing.length === 0) return state.proofs;
+    if (!goOn || now() >= end) {
+      const why = goOn ? "the longest wait is over" : "no claim of the Mac holds this tree";
+      log(`Not waiting any longer, ${why}: GitHub runs ${String(missing.length)} coverage jobs.`);
+      return state.proofs;
+    }
     await sleep(POLL_MS);
     return again();
   };

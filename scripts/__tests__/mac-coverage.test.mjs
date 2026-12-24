@@ -340,14 +340,18 @@ const claimFor = (pr, change = {}) => ({
 });
 
 /** Verifies with a clock that only the waiting moves; `onSleep` is what happens meanwhile. */
-async function verify(pr, { scope = SCOPE, onSleep = () => undefined, start = NOW } = {}) {
+// `pace` lets one sleep stand for several: a long wait then needs fewer looks, each of which runs git.
+async function verify(
+  pr,
+  { scope = SCOPE, onSleep = () => undefined, start = NOW, pace = 1 } = {},
+) {
   let clock = start;
   const lines = [];
   const timers = {
     now: () => clock,
     log: (line) => lines.push(line),
     sleep: async (ms) => {
-      clock += ms;
+      clock += ms * pace;
       onSleep(clock);
     },
   };
@@ -475,7 +479,9 @@ posix("a proof of a coverage job", () => {
   it("stops waiting when a claim runs out, or says that the Mac has finished", async () => {
     const pr = pullRequest();
     publish(pr, CLAIM, claimFor(pr));
-    expect(await verify(pr)).toMatchObject({ proofs: {}, waited: 6 * MINUTE });
+    const ran = await verify(pr);
+    expect(ran).toMatchObject({ proofs: {}, waited: 6 * MINUTE });
+    expect(ran.text).toContain("no claim of the Mac holds this tree: GitHub runs 2 coverage jobs");
     const finish = (clock) => {
       if (clock - NOW === 45_000) publish(pr, CLAIM, claimFor(pr, { done: true }));
     };
@@ -489,7 +495,9 @@ posix("a proof of a coverage job", () => {
       if ((clock - NOW) % (5 * MINUTE) !== 0) return;
       publish(pr, CLAIM, claimFor(pr, { aliveUntil: new Date(clock + 6 * MINUTE).toISOString() }));
     };
-    expect((await verify(pr, { onSleep })).waited).toBe(38 * MINUTE);
+    const { waited, text } = await verify(pr, { onSleep, pace: 4 });
+    expect(waited).toBe(38 * MINUTE);
+    expect(text).toContain("the longest wait is over: GitHub runs 2 coverage jobs");
   });
 
   it.each([
