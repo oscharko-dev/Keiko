@@ -4970,6 +4970,7 @@ describe("local-knowledge prompt-only follow-up search (#4799)", () => {
     readonly window?: () => number;
     readonly chatToolTurn?: UiHandlerDeps["chatToolTurn"];
     readonly policy?: KnowledgePodModelUsePolicy;
+    readonly finishReason?: "stop" | "length";
   }): Promise<{
     readonly answer: GroundedAnswer;
     readonly prompts: readonly string[];
@@ -5011,7 +5012,7 @@ describe("local-knowledge prompt-only follow-up search (#4799)", () => {
         return Promise.resolve({
           modelId: "chat-model",
           content,
-          finishReason: "stop" as const,
+          finishReason: rewrites ? "stop" : (input.finishReason ?? "stop"),
           toolCalls: [],
           structuredOutput: null,
           usage: {
@@ -5130,6 +5131,18 @@ describe("local-knowledge prompt-only follow-up search (#4799)", () => {
     });
     expect(asked.prompts[0]).not.toContain("SEARCH: <search words>");
     expect(asked.reconciled?.extra).not.toHaveProperty("followUpSearchOutcome");
+  });
+
+  // #4885: only a search that was offered makes a cut SEARCH line a request instead of an answer.
+  it("marks a cut line that looks like a search as unfinished where no search was offered", async () => {
+    const asked = await askPod({
+      slug: "follow-up-cut-tool-turn",
+      text: "The notice period is three months.",
+      answer: () => "SEARCH: termination",
+      chatToolTurn: answeringToolTurn(),
+      finishReason: "length",
+    });
+    expect(asked.answer.uncertainty.map((marker) => marker.kind)).toContain("incomplete-answer");
   });
 
   // FU-1218-73.1: the model's words are embedding input like the question, under the same policies.

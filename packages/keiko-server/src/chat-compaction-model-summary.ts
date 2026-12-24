@@ -993,17 +993,7 @@ function compactionSourceMessages(
     const message = deps.store.findMessageById(source.stableId);
     return message?.chatId === input.chatId ? [message] : [];
   });
-  return sampled.filter(followsItsQuestion);
-}
-
-// A sample can start a block on an answer whose question, with the record that it was cut, is not in
-// it (#4885). Such an answer is left out rather than read as a finished one.
-function followsItsQuestion(
-  message: ChatMessage,
-  index: number,
-  sampled: readonly ChatMessage[],
-): boolean {
-  return message.role !== "assistant" || sampled[index - 1]?.role === "user";
+  return sampled;
 }
 
 function persistSummaryEnrichment(
