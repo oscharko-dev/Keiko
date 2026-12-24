@@ -11,6 +11,9 @@ import {
   type SetStateAction,
 } from "react";
 import { Button } from "../shared/Button";
+import { Icons } from "../../Icons";
+
+import { InlineMessage } from "../shared/InlineMessage";
 import { CodingWorkbenchReadPanel } from "./CodingWorkbenchReadPanel";
 import type {
   CodingWorkbenchSchedule,
@@ -25,13 +28,9 @@ import {
   useCodingWorkbenchTranslate,
   type CodingWorkbenchTranslate,
 } from "./coding-workbench-i18n";
-import { workbenchNoticeMarks } from "./codingWorkbenchNotice";
 import { useFocusAfterNoticeRetry } from "./codingWorkbenchNoticeFocus";
 import { useHeldNotice } from "./codingWorkbenchPairingHold";
-import noticeStyles from "./CodingWorkbenchNotice.module.css";
 import styles from "./CodingHistory.module.css";
-
-const ErrorMark = workbenchNoticeMarks.error;
 
 /**
  * A scheduled wake is started by the server, not by this window, so no run of this window changes
@@ -40,6 +39,8 @@ const ErrorMark = workbenchNoticeMarks.error;
  * overdue: at most this many times at that pace until the list changes, then at the slower pace,
  * because a wake may wait much longer for an inactive workspace or another task's run.
  */
+const ErrorIcon = Icons.error;
+
 export const SCHEDULE_REREAD_GRACE_MS = 16_000;
 export const SCHEDULE_REREAD_MAX_ATTEMPTS = 20;
 export const SCHEDULE_REREAD_SLOW_MS = 5 * 60 * 1_000;
@@ -133,13 +134,18 @@ function ScheduleFailure({
 }): ReactNode {
   const t = useCodingWorkbenchTranslate();
   return (
-    <div className={noticeStyles.cmpNotice} data-tone="error" role="alert">
-      <ErrorMark size={16} aria-hidden="true" />
-      <span>{t("codingWorkbench.schedules.error")}</span>
-      <Button onClick={retry} onFocus={onRetryFocus}>
-        {t("codingWorkbench.schedules.retry")}
-      </Button>
-    </div>
+    <InlineMessage
+      compact
+      announce="now"
+      tone="danger"
+      icon={<ErrorIcon size={16} />}
+      title={t("codingWorkbench.schedules.error")}
+      actions={
+        <Button size="sm" onClick={retry} onFocus={onRetryFocus}>
+          {t("codingWorkbench.schedules.retry")}
+        </Button>
+      }
+    />
   );
 }
 

@@ -246,9 +246,9 @@ describe("CodingWorkbenchSchedules", () => {
     vi.mocked(controlCodingSchedule).mockRejectedValue(new Error("down"));
     render(<CodingWorkbenchSchedules taskId="task-7" runActive={false} />);
     fireEvent.click(await screen.findByRole("button", { name: /^Delete: /u }));
-    const alert = await screen.findByRole("alert");
+    await screen.findByRole("alert");
     const reads = vi.mocked(fetchCodingSchedules).mock.calls.length;
-    fireEvent.click(within(alert).getByRole("button", { name: "Retry" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
     await waitFor(() => expect(fetchCodingSchedules).toHaveBeenCalledTimes(reads + 1));
   });
@@ -417,7 +417,7 @@ describe("CodingWorkbenchSchedules while its panel is closed", () => {
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent("The schedules could not be read");
     listed([]);
-    fireEvent.click(within(alert).getByRole("button", { name: "Retry" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     await waitFor(() => {
       expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     });
