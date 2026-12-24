@@ -1343,7 +1343,7 @@ describe("CodingWorkbenchWindow", () => {
 
     // Follows the 2026-11-28 owner decision: a stored run of an older version (failed,
     // verification-not-evidenced, no-check-run) carries no "Changes not checked" notice and no "Run
-    // the check now" button any more; it reads as the ordinary failed run with its gap sentence.
+    // the check now" button any more; its result card alone says what is missing.
     it("renders an older stored not-checked run without the notice and without a check button", () => {
       taskSessionHookMock.mockReturnValue(restoredSession());
       activityHookMock.mockReturnValue({ ...IDLE_ACTIVITY, status: "ended" });
@@ -1366,13 +1366,12 @@ describe("CodingWorkbenchWindow", () => {
         }),
       );
 
-      const [card] = settledRows("Coding run failed");
-      expect(card).toHaveTextContent("no check ran after the last change");
+      expect(settledRows("Done, not fully checked")).toEqual([]);
+      const card = screen.getByRole("region", { name: "Result" });
+      expect(card).toHaveTextContent("Keiko ran no check after the last change.");
       expect(screen.queryByText("Changes not checked")).toBeNull();
       expect(screen.queryByRole("button", { name: "Run the check now" })).toBeNull();
-      expect(
-        within(card as HTMLElement).queryByRole("button", { name: "Create error report" }),
-      ).toBeNull();
+      expect(within(card).queryByRole("button", { name: "Create error report" })).toBeNull();
     });
 
     it("keeps the server's own activity projection while it is still held", () => {
@@ -1533,7 +1532,7 @@ describe("CodingWorkbenchWindow", () => {
         expect(endShown(timelineText(), "A1")).toBe(true);
         expect(screen.queryByText(/Text shortened/u)).not.toBeInTheDocument();
         expect(screen.queryByText("Activity truncated.")).not.toBeInTheDocument();
-        expect(screen.getByRole("button", { name: "Copy answer as Markdown" })).toBeInTheDocument();
+        expect(screen.getByRole("button", { name: "Copy answer" })).toBeInTheDocument();
       });
 
       it("says the activity is truncated when Coding History itself cut the task's messages", () => {
@@ -2614,6 +2613,53 @@ describe("CodingWorkbenchWindow", () => {
     );
     expect(within(dialog).queryByText("idle")).not.toBeInTheDocument();
     expect(within(dialog).queryByText("verified")).not.toBeInTheDocument();
+  });
+
+  // Lab 2026-12-22: after a refused push the last visible lines were "Ran 3 Git steps" and a green
+  // "Run finished", so the person took the push for done.
+  it("names a refused push in the result card, the status line and the panel", () => {
+    const feed = activityFeed();
+    const [turn] = feed.turns;
+    if (turn === undefined) throw new Error("expected a turn");
+    const push = {
+      callId: "call-push",
+      tool: "keiko_git_push",
+      state: "succeeded",
+      occurredAt: AT,
+      presentation: { gitOutcome: "blocked" },
+    } as const;
+    const request = {
+      messageId: "message-0",
+      role: "user",
+      occurredAt: AT,
+      segments: [{ kind: "text", text: "Push the branch", truncated: false }],
+      truncated: false,
+    } as const;
+    activityHookMock.mockReturnValue({
+      ...IDLE_ACTIVITY,
+      status: "ended",
+      feed: {
+        ...feed,
+        turns: [{ ...turn, messages: [request, ...turn.messages], tools: [push] }],
+      },
+    });
+    renderWorkbench(
+      liveState({
+        run: {
+          status: "ready",
+          error: null,
+          value: snapshot({ state: "succeeded", runId: "run-1", revision: 4 }),
+        },
+      }),
+    );
+
+    const card = screen.getByRole("region", { name: "Result" });
+    expect(card).toHaveTextContent("Not pushed");
+    expect(card).toHaveTextContent("This run was not allowed to do it.");
+    const missing = "Done, one step is still open";
+    expect(screen.getByTestId("coding-runtime-status")).toHaveTextContent(missing);
+    const dialog = openWorkbenchInformation();
+    expect(within(dialog).getByText("Run state").nextElementSibling).toHaveTextContent(missing);
   });
 
   // #4667: "Ready to start" stood in the panel while the status line said Keiko could not start.
@@ -5012,7 +5058,7 @@ describe("CodingWorkbenchWindow", () => {
           }),
         );
         view.rerender(<CodingWorkbenchWindow selectedRoot="/repo" />);
-        expect(screen.getByText(notice)).toHaveRole("status");
+        expect(screen.getByText(notice).closest("output")).toHaveRole("status");
         expect(editorBridgeHookMock).toHaveBeenLastCalledWith(
           expect.objectContaining({ active: false }),
         );
@@ -5098,11 +5144,11 @@ describe("CodingWorkbenchWindow", () => {
         bridgeUnavailable: false,
       });
       render(<CodingWorkbenchWindow selectedRoot="/repo" />);
-      expect(
-        screen.getByText(
-          "This review is closed. Keiko could not confirm the result. Check the files before asking Keiko to try again.",
-        ),
-      ).toHaveRole("status");
+      const words = screen.getByText("This review is closed.").closest("output");
+      expect(words).toHaveRole("status");
+      expect(words).toHaveTextContent(
+        "Keiko could not confirm the result. Check the files before asking Keiko to try again.",
+      );
       expect(screen.queryByRole("button", { name: "Reject change" })).toBeNull();
     });
 
@@ -5132,11 +5178,13 @@ describe("CodingWorkbenchWindow", () => {
             <CodingWorkbenchWindow selectedRoot="/repo" />
           </I18nProvider>,
         );
-        expect(
-          screen.getByText(
-            "Die Anfrage für diese Dateiänderung ist abgelaufen. Prüfe die Dateien, bevor du Keiko um einen neuen Versuch bittest.",
-          ),
-        ).toHaveRole("status");
+        const words = screen
+          .getByText("Die Anfrage für diese Dateiänderung ist abgelaufen.")
+          .closest("output");
+        expect(words).toHaveRole("status");
+        expect(words).toHaveTextContent(
+          "Prüfe die Dateien, bevor du Keiko um einen neuen Versuch bittest.",
+        );
       } finally {
         window.localStorage.removeItem(I18N_STORAGE_KEY);
         resetLoadedMessageCatalogs();
@@ -7701,7 +7749,7 @@ describe("CodingWorkbenchWindow #3390 verification trust affordance", () => {
       const notice = screen.queryByText(
         "The request to trust build files for this run has expired.",
       );
-      if (decision === "open") expect(notice).toHaveRole("status");
+      if (decision === "open") expect(notice?.closest("output")).toHaveRole("status");
       else expect(notice).toBeNull();
       expect(trustMutateMock).toHaveBeenCalledTimes(decision === "open" ? 0 : 1);
     },
@@ -9884,7 +9932,7 @@ describe("CodingWorkbenchWindow model selection stability (#3642)", () => {
 
       expect(screen.queryByRole("alert")).not.toBeInTheDocument();
       const hint = screen.getByTestId("coding-workbench-setup-hint");
-      expect(within(hint).getByRole("status")).toHaveTextContent(scenario.title);
+      expect(hint).toHaveTextContent(scenario.title);
       const announcement = screen.getByTestId("coding-runtime-announcement");
       expect(announcement).toHaveTextContent(/^No active coding run\.$/u);
       expect(announcement).not.toHaveTextContent(/unavailable/iu);
@@ -10000,9 +10048,8 @@ describe("CodingWorkbenchWindow model selection stability (#3642)", () => {
       renderNotReady(NOT_ACTIVATED);
       expect(screen.queryByRole("alert")).not.toBeInTheDocument();
       const hint = screen.getByTestId("coding-workbench-setup-hint");
-      const status = within(hint).getByRole("status");
-      expect(status).toHaveTextContent("Activate a model to get started");
-      expect(status).toHaveTextContent("model-a is not activated yet in this session.");
+      expect(hint).toHaveTextContent("Activate a model to get started");
+      expect(hint).toHaveTextContent("model-a is not activated yet in this session.");
       expect(screen.getByRole("button", { name: "Activate model-a" })).toBeEnabled();
       expect(screen.queryByRole("button", { name: /Settings > Models/u })).not.toBeInTheDocument();
       expect(await axe(document.body)).toHaveNoViolations();
@@ -10023,6 +10070,35 @@ describe("CodingWorkbenchWindow model selection stability (#3642)", () => {
       expect(columns?.contains(hint)).toBe(false);
       expect(hint.getAttribute("style")).toBeNull();
       expect(activation.getAttribute("style")).toBeNull();
+    });
+
+    // FU-1218-38.1: before the saved choice has arrived, the elected default is not the person's model.
+    it("names no model until the saved choice has arrived, then names the saved one", async () => {
+      let answer: (modelId: string) => void = () => undefined;
+      resetSavedCodingModelForTests();
+      // The mocked read adopts this promise, so the choice stays unread until the test answers.
+      codingModelServer.choice = new Promise<string>((resolve) => (answer = resolve)) as never;
+      publishCatalog([NOT_ACTIVATED, { ...NOT_ACTIVATED, id: "model-b" }]);
+      runtimeHookMock.mockReturnValue({
+        state: liveState({ canStart: false, selectedModelId: null, source: notReadySource() }),
+        actions: actions(),
+      });
+      render(<CodingWorkbenchWindow selectedRoot="/repo" />);
+      expect(screen.queryByText(/is not activated yet/u)).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: /^Activate /u })).not.toBeInTheDocument();
+      const diagnostic = vi.fn();
+      setClientDiagnosticWriter(diagnostic);
+      const user = userEvent.setup();
+      await user.type(screen.getByRole("textbox"), "Explain the build");
+      expect(screen.queryByText(/did not pass its readiness check/u)).not.toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: /^Start/u }));
+      expect(
+        diagnostic.mock.calls.map(([, meta]) => meta?.codingWorkbenchInteraction),
+      ).toContainEqual({ interaction: "start-blocked", startBlocker: "source-checking" });
+      await act(async () => answer("model-b"));
+      expect(
+        await screen.findByText("model-b is not activated yet in this session."),
+      ).toBeInTheDocument();
     });
 
     it("says a failed check is a failure and offers no activation, only the details", async () => {
@@ -10916,7 +10992,7 @@ describe("CodingWorkbenchWindow finished answers", () => {
   function copyButtons(): readonly HTMLElement[] {
     return within(screen.getByRole("list", { name: "Coding run event timeline" })).queryAllByRole(
       "button",
-      { name: "Copy code block" },
+      { name: "Copy code" },
     );
   }
 
@@ -11227,8 +11303,8 @@ describe("turn revert (B3, S04)", () => {
     expect(revertHookMock).toHaveBeenCalledWith(
       expect.objectContaining({ runId: "run-1", live: true, revision: 4 }),
     );
-    expect(screen.queryByRole("region", { name: "Last turn" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Undo last turn" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Last request" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Undo last request" })).not.toBeInTheDocument();
   });
 
   // #3904 AC3: the server may still hold a healthy settled run's runtime for the undo window, so its
@@ -11241,7 +11317,7 @@ describe("turn revert (B3, S04)", () => {
       expect(revertHookMock).toHaveBeenCalledWith(
         expect.objectContaining({ runId: "run-1", live: true, revision: 4 }),
       );
-      expect(screen.queryByRole("button", { name: "Undo last turn" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Undo last request" })).not.toBeInTheDocument();
     },
   );
 
@@ -11267,9 +11343,9 @@ describe("turn revert (B3, S04)", () => {
       revertHookMock.mockReturnValue({ revert: NEWEST });
       const liveActions = renderWorkbench(runningState(state));
 
-      await user.click(screen.getByRole("button", { name: "Undo last turn" }));
+      await user.click(screen.getByRole("button", { name: "Undo last request" }));
       expect(liveActions.revert).not.toHaveBeenCalled();
-      await user.click(screen.getByRole("button", { name: "Confirm undo" }));
+      await user.click(screen.getByRole("button", { name: "Undo now" }));
 
       expect(liveActions.revert).toHaveBeenCalledExactlyOnceWith("undo", {
         runId: "run-1",
@@ -11283,9 +11359,9 @@ describe("turn revert (B3, S04)", () => {
     revertHookMock.mockReturnValue({ revert: { ...NEWEST, staged: true } });
     const liveActions = renderWorkbench(runningState());
 
-    expect(screen.queryByRole("button", { name: "Undo last turn" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Undo last request" })).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Restore changes" }));
-    await user.click(screen.getByRole("button", { name: "Confirm restore" }));
+    await user.click(screen.getByRole("button", { name: "Restore now" }));
 
     expect(liveActions.revert).toHaveBeenCalledExactlyOnceWith("restore", {
       runId: "run-1",
@@ -11302,7 +11378,7 @@ describe("turn revert (B3, S04)", () => {
       }),
     );
 
-    expect(screen.getByRole("button", { name: "Undo last turn" })).toHaveAttribute(
+    expect(screen.getByRole("button", { name: "Undo last request" })).toHaveAttribute(
       "aria-disabled",
       "true",
     );
@@ -11319,9 +11395,9 @@ describe("turn revert (B3, S04)", () => {
           <CodingWorkbenchWindow selectedRoot="/repo" />
         </I18nProvider>,
       );
-      expect(screen.getByRole("region", { name: "Letzter Durchgang" })).toBeInTheDocument();
+      expect(screen.getByRole("region", { name: "Letzte Anfrage" })).toBeInTheDocument();
       expect(
-        screen.getByRole("button", { name: "Letzten Durchgang rückgängig machen" }),
+        screen.getByRole("button", { name: "Letzte Anfrage rückgängig machen" }),
       ).toBeInTheDocument();
     } finally {
       window.localStorage.removeItem(I18N_STORAGE_KEY);
@@ -12414,5 +12490,235 @@ describe("CodingWorkbenchWindow in an ordinary folder", () => {
     renderWorkbench();
     await screen.findByRole("button", { name: "Start coding run" });
     expect(locationInputs.at(-1)?.folderMode).toBe(false);
+  });
+});
+
+describe("the result card of the window", () => {
+  const RUN = "run-7";
+  const UNDO = {
+    staged: false,
+    fileCount: 1,
+    additions: 4,
+    deletions: 0,
+    files: [{ path: "src/parser.ts", additions: 4, deletions: 0 }],
+  } as const;
+
+  function askedFeed(gitOutcome?: "blocked"): AvailableCodingSafeActivityFeed {
+    const feed = activityFeed();
+    const [turn] = feed.turns;
+    if (turn === undefined) throw new Error("expected a turn");
+    const request = {
+      messageId: "message-0",
+      role: "user",
+      occurredAt: AT,
+      segments: [{ kind: "text", text: "Repair the parser", truncated: false }],
+      truncated: false,
+    } as const;
+    const push = {
+      callId: "call-push",
+      tool: "keiko_git_push",
+      state: "succeeded",
+      occurredAt: AT,
+      presentation: { gitOutcome: "blocked" },
+    } as const;
+    return {
+      ...feed,
+      runId: RUN,
+      turns: [
+        {
+          ...turn,
+          messages: [request, ...turn.messages],
+          tools: gitOutcome === undefined ? turn.tools : [push],
+        },
+      ],
+    };
+  }
+
+  function boundSession(): CodingTaskSession {
+    const task = {
+      id: "task-7",
+      title: "Repair the parser",
+      projectPath: "/repo",
+      modelId: "gemma-4-31b-it",
+      branch: "issue/7",
+      workspaceId: "workspace-1",
+      taskId: "task-1",
+      status: "active",
+      createdAt: Date.parse(AT),
+      updatedAt: Date.parse(AT),
+      latestRunId: RUN,
+    } as const;
+    return {
+      ...defaultTaskSession(),
+      conversationId: "task-7",
+      detail: { task, messages: [], truncated: false },
+    };
+  }
+
+  function settled(
+    state: CodingWorkbenchRuntimeSnapshot["state"],
+    facts: Partial<CodingWorkbenchRuntimeSnapshot> = {},
+  ): CodingWorkbenchRuntimeState {
+    return liveState({
+      canStart: true,
+      run: {
+        status: "ready",
+        error: null,
+        value: snapshot({
+          state,
+          runId: RUN,
+          revision: 4,
+          workspaceId: "workspace-1",
+          conversationId: "task-7",
+          ...facts,
+        }),
+      },
+    });
+  }
+
+  interface Shown {
+    readonly state?: CodingWorkbenchRuntimeState;
+    readonly root?: string;
+    readonly feed?: AvailableCodingSafeActivityFeed;
+  }
+
+  function show({
+    state = settled("succeeded"),
+    root = "/worktrees/task-1",
+    feed = askedFeed(),
+  }: Shown = {}): {
+    readonly onOpenGit: ReturnType<typeof vi.fn<(target: CodingWorkbenchGitTarget) => void>>;
+    readonly rerender: (next: CodingWorkbenchRuntimeState) => void;
+  } {
+    const paths = ["src/other.ts", "src/parser.ts"];
+    gitStatusMock.mockResolvedValue({
+      schemaVersion: "1",
+      root,
+      state: "available",
+      available: true,
+      detached: false,
+      clean: false,
+      stagedCount: 0,
+      unstagedCount: paths.length,
+      untrackedCount: 0,
+      conflictedCount: 0,
+      changes: paths.map((path) => ({
+        path,
+        indexStatus: " ",
+        worktreeStatus: "M",
+        staged: false,
+        unstaged: true,
+        untracked: false,
+        conflicted: false,
+      })),
+      truncated: false,
+      maxChanges: 500,
+    });
+    gitHistoryMock.mockResolvedValue({ available: false, entries: [] });
+    taskSessionHookMock.mockReturnValue(boundSession());
+    activityHookMock.mockReturnValue({ ...IDLE_ACTIVITY, status: "ended", feed });
+    const binding = activeWorkspaceWithBinding("/repo", root, { taskBranch: "issue/7" });
+    const onOpenGit = vi.fn<(target: CodingWorkbenchGitTarget) => void>();
+    const ui = (current: CodingWorkbenchRuntimeState): ReactElement => {
+      runtimeHookMock.mockReturnValue({ state: current, actions: actions() });
+      return (
+        <ActiveWorkspaceProvider value={binding}>
+          <CodingWorkbenchWindow onOpenGit={onOpenGit} />
+        </ActiveWorkspaceProvider>
+      );
+    };
+    const view = render(ui(state));
+    return {
+      onOpenGit,
+      rerender: (next): void => {
+        view.rerender(ui(next));
+      },
+    };
+  }
+
+  const card = (): HTMLElement => screen.getByRole("region", { name: "Result" });
+  const changesList = (): HTMLElement | null =>
+    screen.queryByText(/changed files?$/u, { selector: "summary" });
+
+  it("lists the files itself, and opens the review on the one that was chosen", async () => {
+    revertHookMock.mockReturnValue({ revert: UNDO, refreshing: false });
+    show();
+    const file = await within(card()).findByRole("button", { name: /parser\.ts/u });
+    expect(within(card()).getByRole("heading", { name: "1 file changed" })).toBeVisible();
+    expect(changesList()).toBeNull();
+    fireEvent.click(file);
+    const review = await screen.findByRole("dialog", { name: "Changes" });
+    // The review would open on the first file of the folder.
+    expect(within(review).getByRole("button", { name: /parser\.ts/u })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+  });
+
+  it("drafts the commit into the message field, and says while text of the person is in it", async () => {
+    const user = userEvent.setup();
+    show();
+    await user.click(await within(card()).findByRole("button", { name: "Prepare commit" }));
+    const field = screen.getByRole("textbox", { name: "Task instructions" });
+    await waitFor(() => {
+      expect(field).toHaveTextContent(/^Prepare a commit proposal/u);
+    });
+    expect(within(card()).getByRole("button", { name: "Prepare commit" })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
+  });
+
+  it("prepares the commit of the person's own checkout in the Git window", async () => {
+    const { onOpenGit } = show({ root: "/repo" });
+    fireEvent.click(await within(card()).findByRole("button", { name: "Prepare commit" }));
+    expect(onOpenGit).toHaveBeenCalledExactlyOnceWith({ root: "/repo", binding: "repository" });
+  });
+
+  it("opens Git on the run's own folder for a step only Git can settle", async () => {
+    const { onOpenGit } = show({ feed: askedFeed("blocked") });
+    fireEvent.click(await within(card()).findByRole("button", { name: "Open Git" }));
+    expect(onOpenGit).toHaveBeenCalledExactlyOnceWith({
+      root: "/worktrees/task-1",
+      binding: "task-workspace",
+    });
+  });
+
+  // A refused commit settles the run as failed. The person asked for more than happened, but nothing broke.
+  it("does not call a run failed that only lacks its delivery", async () => {
+    show({
+      state: settled("failed", { failureCode: "delivery-not-evidenced" }),
+      feed: askedFeed("blocked"),
+    });
+    expect(await within(card()).findByText("Not pushed")).toBeVisible();
+    expect(within(card()).queryByText("Run failed")).toBeNull();
+    expect(screen.getByTestId("coding-runtime-status")).toHaveTextContent(
+      "Done, one step is still open",
+    );
+  });
+
+  it("holds the undo of a settled run, and none of its own while the run goes on", async () => {
+    revertHookMock.mockReturnValue({ revert: UNDO, refreshing: false });
+    const { rerender } = show({ state: settled("running") });
+    expect(screen.queryByRole("region", { name: "Result" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Undo last request" })).toBeVisible();
+    rerender(settled("succeeded"));
+    expect(await within(card()).findByRole("button", { name: "Undo last request" })).toBeVisible();
+    expect(screen.getAllByRole("button", { name: "Undo last request" })).toHaveLength(1);
+  });
+
+  // Stop makes an undo final, and the server then no longer tells of it.
+  it("still says undone when the run is stopped after an undo", async () => {
+    revertHookMock.mockReturnValue({ revert: { ...UNDO, staged: true }, refreshing: false });
+    const { rerender } = show({ state: settled("running") });
+    revertHookMock.mockReturnValue({ revert: null, refreshing: false });
+    rerender(settled("cancelled"));
+    expect(await within(card()).findByRole("heading", { name: "Undone" })).toBeVisible();
+  });
+
+  it("names the open changes of the folder once a stopped run has no undo to offer", async () => {
+    show({ state: settled("cancelled") });
+    expect(await within(card()).findByRole("heading", { name: "2 open changes" })).toBeVisible();
+    expect(within(card()).getByText(/^Stopped after/u)).toBeVisible();
   });
 });

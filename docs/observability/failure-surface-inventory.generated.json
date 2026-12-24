@@ -4,7 +4,7 @@
   "joinsWith": "docs/observability/op-catalog.generated.json",
   "registry": {
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "a7973bf0733c7a9c0ac3d1e8503be1ffefd053f33d7d5dd6425c0ba459b694b5"
+    "catalogDigest": "dd57425e9cc7e178b671b5b93efa06ae997c4ce61e3921e818c21b82d0bf77e3"
   },
   "autonomyContext": {
     "role": "closed-context",
@@ -75,10 +75,10 @@
   },
   "failureModes": ["rejection", "dependency-failure", "crash", "loss"],
   "summary": {
-    "operationCount": 861,
-    "proofCount": 887,
-    "resolvedProofCount": 887,
-    "failureClassCount": 452,
+    "operationCount": 873,
+    "proofCount": 899,
+    "resolvedProofCount": 899,
+    "failureClassCount": 455,
     "scenarioCount": 30,
     "resolvedScenarioCount": 30
   },
@@ -126,6 +126,7 @@
         "bff.route-authority.internal-dispatch",
         "bff.route-authority.operator-capability",
         "bff.route-authority.refused",
+        "chat.attachments.removed",
         "chat.compaction.facts.classified",
         "chat.compaction.summary.work",
         "chat.context.failed",
@@ -157,6 +158,9 @@
         "chat.tool-turn.corrected",
         "chat.tool-turn.ended",
         "chat.tool-turn.result-condensed",
+        "chat.turn.carried",
+        "chat.turn.image.read",
+        "chat.turn.page-refused",
         "chat.turn.started",
         "coding-runtime.workbench-checkout.refused",
         "coding-runtime.workbench-slot.refused",
@@ -461,6 +465,7 @@
         "coding-app-session.proof.refused",
         "coding-app-session.rotated",
         "coding-app-session.rotation.state",
+        "coding-app-session.sent-picture.read",
         "coding-app-session.signed-out",
         "coding-app-session.tool-detail.read",
         "coding-context.github-authorization.changed",
@@ -667,6 +672,7 @@
         "embedding-migration.refused",
         "embedding-migration.run-failed",
         "embedding-migration.started",
+        "embedding-migration.waiting",
         "embedding.batch.budgeting-failed",
         "embedding.batch.cancelled",
         "embedding.batch.completed",
@@ -714,6 +720,7 @@
         "indexing.job.finished",
         "indexing.job.received",
         "indexing.job.started",
+        "indexing.pod.model-replaced",
         "indexing.source.completed",
         "indexing.source.started",
         "indexing.start.accepted",
@@ -772,6 +779,7 @@
         "search.connected-context.started",
         "search.entailment.judged",
         "search.index-invalidated-for-capsule",
+        "search.knowledge-pod.ranked",
         "search.native-runtime-resolved",
         "search.prompt.window-fitted",
         "search.rerank.completed",
@@ -808,6 +816,7 @@
         "editor.local-history.rekey.failed",
         "editor.producer-turn.completed",
         "editor.runtime-changeset.denied",
+        "editor.verification.container-engine",
         "editor.verification.dependencies",
         "editor.verification.execute",
         "editor.verification.script-binding",
@@ -1036,6 +1045,9 @@
         "update.candidate.issued",
         "update.candidate.rejected",
         "update.install-mode.detected",
+        "update.package.activation",
+        "update.package.review",
+        "update.package.stage",
         "update.portable-asset.redirect-refused",
         "update.portable-fetch.failed",
         "update.portable.native-control",
@@ -1355,6 +1367,7 @@
     "indexing-cancellation": ["memory-knowledge.crash"],
     "indexing-detached-run": ["memory-knowledge.dependency-failure"],
     "central-embedding-index-mismatch": ["memory-knowledge.rejection"],
+    "knowledge-pod-keyword-query": ["memory-knowledge.dependency-failure"],
     "embedding-migration": ["memory-knowledge.crash"],
     "indexing-job-cancelled": ["memory-knowledge.dependency-failure"],
     "indexing-job-failed": ["memory-knowledge.dependency-failure"],
@@ -1384,6 +1397,7 @@
     "coding-runtime-workbench-slot-refused": ["bff.rejection"],
     "coding-runtime-workbench-checkout-refused": ["bff.rejection"],
     "coding-workbench-stream-multiplex": ["bff.dependency-failure"],
+    "chat-turn-page": ["bff.rejection"],
     "memory-vault-selection": ["memory-knowledge.dependency-failure"],
     "memory-edit-conflict": ["memory-knowledge.dependency-failure"],
     "memory-audit-state-cache": ["lifecycle-crash.dependency-failure"],
@@ -1481,6 +1495,7 @@
     "sqlite-state-path": ["runtime-packages.rejection"],
     "ui-store-open": ["bff.dependency-failure"],
     "update-candidate-authority": ["runtime-packages.rejection"],
+    "update-package": ["runtime-packages.dependency-failure"],
     "update-runtime": ["runtime-packages.dependency-failure"],
     "update-runtime-legacy-import": ["runtime-packages.dependency-failure"],
     "update-session-lifecycle": ["runtime-packages.dependency-failure"],
@@ -1622,6 +1637,9 @@
     "chat.approval-continuation.state.line": [
       "packages/keiko-server/src/atlassian/jiraChatToolTurn.test.ts"
     ],
+    "chat.attachments.removed.line": [
+      "packages/keiko-server/src/conversation-attachment-expiry.test.ts"
+    ],
     "chat.compaction.facts.classified.line": [
       "packages/keiko-server/src/chat-compaction-model-summary.test.ts"
     ],
@@ -1661,6 +1679,7 @@
       "packages/keiko-server/src/chat-activity.test.ts"
     ],
     "chat.messages.projected.document-context": [
+      "packages/keiko-server/src/chat-earlier-messages.test.ts",
       "packages/keiko-server/src/chat-message-projection.test.ts"
     ],
     "chat.regeneration.rejected.reason": ["packages/keiko-server/src/chat-activity.test.ts"],
@@ -1744,6 +1763,11 @@
     "chat.tool-turn.result-condensed.line": [
       "packages/keiko-server/src/chat-tool-turn-ending.test.ts"
     ],
+    "chat.turn.carried.line": ["packages/keiko-server/src/chat-turn-page.e2e.test.ts"],
+    "chat.turn.image.read.emitted-line": [
+      "packages/keiko-server/src/chat-turn-image-route.test.ts"
+    ],
+    "chat.turn.page-refused.line": ["packages/keiko-server/src/chat-turn-page.test.ts"],
     "chat.turn.started.shape": ["packages/keiko-server/src/chat-activity.test.ts"],
     "cli.audit.completed.real-sink-line": ["packages/keiko-cli/src/audit.test.ts"],
     "cli.audit.failed.real-sink-line": ["packages/keiko-cli/src/audit.test.ts"],
@@ -1970,6 +1994,9 @@
     ],
     "coding-app-session.rotation.state.observation": [
       "packages/keiko-server/src/coding-app-session/sessionRegistry.test.ts"
+    ],
+    "coding-app-session.sent-picture.read.outcome": [
+      "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.test.ts"
     ],
     "coding-app-session.signed-out.request": [
       "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.test.ts"
@@ -2483,6 +2510,9 @@
     "editor.runtime-changeset.denied.reason": [
       "packages/keiko-server/src/editor/agentRoutes.test.ts"
     ],
+    "editor.verification.container-engine.answer-recorded": [
+      "packages/keiko-server/src/editor/containerEngineEvidence.test.ts"
+    ],
     "editor.verification.dependencies.emitted-line": [
       "packages/keiko-server/src/editor/verificationExecution.bootstrap.test.ts",
       "packages/keiko-server/src/editor/verificationRunner.test.ts"
@@ -2546,6 +2576,9 @@
       "packages/keiko-server/src/local-knowledge-embedding-migration.test.ts"
     ],
     "embedding-migration.started.line": [
+      "packages/keiko-server/src/local-knowledge-embedding-migration.test.ts"
+    ],
+    "embedding-migration.waiting.line": [
       "packages/keiko-server/src/local-knowledge-embedding-migration.test.ts"
     ],
     "embedding.batch.array-unsupported.emitted-line": [
@@ -3312,6 +3345,9 @@
     "indexing.job.started.profile": [
       "packages/keiko-local-knowledge/src/indexing/orchestrator-activity-log.test.ts"
     ],
+    "indexing.pod.model-replaced.outcome": [
+      "packages/keiko-local-knowledge/src/indexing/orchestrator-activity-log.test.ts"
+    ],
     "indexing.source.completed.counts": [
       "packages/keiko-local-knowledge/src/indexing/orchestrator-activity-log.test.ts"
     ],
@@ -3742,6 +3778,9 @@
     "search.index-invalidated-for-capsule.digest": [
       "packages/keiko-local-knowledge/src/retrieval/local-vector-index-port.test.ts"
     ],
+    "search.knowledge-pod.ranked.line": [
+      "packages/keiko-local-knowledge/src/retrieval/ranking-activity-log.test.ts"
+    ],
     "search.native-runtime-resolved.state": [
       "packages/keiko-local-knowledge/src/retrieval/usearch-runtime-resolved-logging.test.ts"
     ],
@@ -4058,6 +4097,11 @@
     "update.install-mode.detected.body-free": [
       "packages/keiko-server/src/update-preflight-activity.test.ts"
     ],
+    "update.package.activation.outcome": [
+      "packages/keiko-server/src/update-package-journey.test.ts"
+    ],
+    "update.package.review.outcome": ["packages/keiko-server/src/update-package-journey.test.ts"],
+    "update.package.stage.outcome": ["packages/keiko-server/src/update-package-journey.test.ts"],
     "update.portable-asset.redirect-refused.reason": [
       "packages/keiko-server/src/update-preflight-activity.test.ts"
     ],

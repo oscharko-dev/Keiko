@@ -5,6 +5,30 @@ The GitHub Release of each version carries the same text. Earlier releases keep 
 [GitHub Releases](https://github.com/oscharko-dev/Keiko/releases). How versions are numbered is
 described in the [release policy](docs/release/release-policy.md).
 
+## 1.9.0
+
+### Before you update
+
+- Copy your data folder before you update. The first start of this version upgrades the chat
+  database, and Keiko 1.8.x cannot open it afterwards. To go back, restore the copy.
+
+### Security
+
+- Several security gaps of the earlier version are closed. Update.
+
+### Added
+
+- Project checks for Python and Maven work behind a company package registry, and updates are more
+  robust.
+
+### Improved
+
+- Chat and Coding Workbench have clearer views. The result of a run is stated once, in one card,
+  and files and pictures are easier to work with.
+- The Files and Git windows stay usable at small widths, and a read that failed can be retried.
+- Knowledge Pods and Jira: an answer that was searched by keywords only says so, a sync survives
+  single broken documents, and Jira reports and drafts are more reliable.
+
 ## 1.8.2
 
 ### Fixed

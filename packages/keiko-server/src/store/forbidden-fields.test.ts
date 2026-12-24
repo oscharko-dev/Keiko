@@ -99,6 +99,9 @@ const ALLOWED_CHAT_MESSAGES_COLUMNS = new Set([
   // V59 retains validated/redacted user attachment context under the same private Chat owner.
   // It follows chat deletion and is omitted from browser rows; no provider/credential metadata.
   "document_context_json",
+  // V109 retains body-free descriptors (id, sealed reference, type, size, digest) of the images a
+  // user turn gave the model. Never bytes or names; omitted from browser rows.
+  "turn_images_json",
   // V62 (#4213) records only whether memory was on when the message was written: the closed
   // capture surface and autonomy mode. No text, provider or credential metadata.
   "memory_learning",

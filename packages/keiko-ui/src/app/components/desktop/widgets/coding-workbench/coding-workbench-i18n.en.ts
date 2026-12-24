@@ -9,6 +9,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.progress.answer": "Answer question",
   "codingWorkbench.attach.preparing":
     "Your files are still being prepared. Send again in a moment.",
+  "codingWorkbench.attach.rejected.empty": "Empty file. Add a file with content to attach.",
   "codingWorkbench.attach.rejected.unsupported":
     "No text could be read from this file. Attach it in another format, or reference a workspace file with @.",
   "codingWorkbench.attach.rejected.model":
@@ -53,7 +54,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.schedules.actionFor": "{action}: {label}",
   "codingWorkbench.schedules.waitsFor.run": "Waits until the current run finishes.",
   "codingWorkbench.schedules.waitsFor.undo":
-    "The change was held back while the last turn could still be undone. Try again once Undo last turn is no longer offered, for example when the next run starts.",
+    "The change was held back while the last request could still be undone. Try again once Undo is no longer offered, for example when the next run starts.",
   "codingWorkbench.schedules.error": "The schedules could not be read or changed. Try again.",
   "codingWorkbench.history.scheduled": "Scheduled continuation",
   "codingWorkbench.history.runNote": "Note about a run",
@@ -78,31 +79,136 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.shortcuts.confirmStop": "File changes may be in progress. Stop this run?",
   "codingWorkbench.shortcuts.cancelStop": "Keep running",
   "codingWorkbench.history.actionLabel": "Coding History",
-  "codingWorkbench.turnSummary.title": "Turn summary",
+  "codingWorkbench.turnSummary.title": "Result",
+  "codingWorkbench.turnSummary.files.one": "1 file changed",
+  "codingWorkbench.turnSummary.files": "{count} files changed",
+  "codingWorkbench.turnSummary.open.one": "1 open change",
+  "codingWorkbench.turnSummary.open": "{count} open changes",
+  "codingWorkbench.turnSummary.undone": "Undone",
+  "codingWorkbench.turnSummary.stoppedAfter": "Stopped after {duration}",
+  "codingWorkbench.turnSummary.lines.added": "Lines added: {count}",
+  "codingWorkbench.turnSummary.lines.removed": "Lines removed: {count}",
+  "codingWorkbench.turnSummary.files.more": "Show {count} more",
+  "codingWorkbench.turnSummary.files.fewer": "Show fewer",
+  "codingWorkbench.turnSummary.files.unlisted":
+    "Not listed here: {count}. The review shows every open change.",
   "codingWorkbench.turnSummary.review": "Review changes",
-  "codingWorkbench.turnSummary.files.one": "1 changed file · +{additions} −{deletions}",
-  "codingWorkbench.turnSummary.files": "{count} changed files · +{additions} −{deletions}",
-  "codingWorkbench.turnSummary.files.undone": "The changes of this turn are undone.",
   "codingWorkbench.turnSummary.prepareCommit": "Prepare commit",
   "codingWorkbench.turnSummary.prepareCommitPrompt":
     "Prepare a commit proposal for these changes. Stop for my review before committing.",
   "codingWorkbench.turnSummary.temporaryDraft":
     "This request belongs to this repository and branch. Clear it to return to your saved draft.",
   "codingWorkbench.turnSummary.draftBlocked": "Send or clear the text in the message field first.",
+  "codingWorkbench.turnSummary.draftTitle": "Puts the request into the message field",
+  "codingWorkbench.turnSummary.help": "What to do",
+  "codingWorkbench.turnSummary.retry": "Try again",
+  "codingWorkbench.turnSummary.fix": "Let Keiko fix it",
+  "codingWorkbench.turnSummary.openGit": "Open Git",
+  "codingWorkbench.turnSummary.retryPrompt.run":
+    "The last run ended before it was done. Continue my last request from the current state of the files.",
+  "codingWorkbench.turnSummary.retryPrompt.commit": "The commit did not happen. Try it again.",
+  "codingWorkbench.turnSummary.retryPrompt.push": "The push did not happen. Try it again.",
+  "codingWorkbench.turnSummary.retryPrompt.pullRequest":
+    "The pull request was not opened. Try it again.",
+  "codingWorkbench.turnSummary.fixPrompt":
+    "A check failed. Find the cause, fix it and run the check again.",
   "codingWorkbench.turnSummary.check": "Check",
-  "codingWorkbench.turnSummary.checkPassed": "passed",
-  "codingWorkbench.turnSummary.checkFailed": "failed",
-  "codingWorkbench.turnSummary.checks.passed": "{count} passed",
-  "codingWorkbench.turnSummary.checks.failed": "{count} failed",
-  "codingWorkbench.turnSummary.checks.unchecked": "{count} not checked",
-  "codingWorkbench.verification.incomplete": "Done, not fully verified",
-  "codingWorkbench.verification.notChecked":
-    "Not checked: {verifier} – this change is not verified",
+  "codingWorkbench.turnSummary.checkPassed": "{verifier} passed",
+  "codingWorkbench.turnSummary.checkFailed": "{verifier} failed",
+  "codingWorkbench.turnSummary.checkPartial": "{verifier} ran only in part",
+  "codingWorkbench.turnSummary.checkNotRun": "{verifier} did not run",
+  "codingWorkbench.turnSummary.checkNotRun.plural": "{verifier} did not run",
+  "codingWorkbench.turnSummary.checksNotRun": "These checks did not run: {verifiers}",
+  "codingWorkbench.turnSummary.noCheck": "No automatic check",
+  "codingWorkbench.turnSummary.checkWhy.waiting-for-trust":
+    "You have not allowed this project's build files yet.",
+  "codingWorkbench.turnSummary.checkWhy.no-runnable-steps": "Keiko found none for this change.",
+  "codingWorkbench.turnSummary.checkWhy.not-run": "A step was skipped, denied or stopped.",
+  "codingWorkbench.turnSummary.checkWhy.isolation-unavailable":
+    "Keiko could not start the check on this computer.",
+  "codingWorkbench.turnSummary.checkWhy.scripts-refused":
+    "Windows did not run a script file this check needs.",
+  "codingWorkbench.turnSummary.checkWhy.dependencies-unavailable":
+    "The project's dependencies could not be installed.",
+  "codingWorkbench.turnSummary.checkWhy.check-not-started": "The check could not be carried out.",
+  "codingWorkbench.turnSummary.checkWhy.no-check-run": "Keiko ran no check after the last change.",
+  "codingWorkbench.turnSummary.checkWhy.budget-exhausted":
+    "The run used up its budget before the check.",
+  "codingWorkbench.turnSummary.checkHelp.waiting-for-trust":
+    "Check again. Keiko asks once more when the check starts; allow the build files there.",
+  "codingWorkbench.turnSummary.checkHelp.isolation-unavailable":
+    "Ask your IT to allow Keiko's helper program. Then check again.",
+  "codingWorkbench.turnSummary.checkHelp.scripts-refused":
+    "Usually a rule of your organization prevents that. Run the check where script files are allowed, for example in your build pipeline.",
+  "codingWorkbench.turnSummary.checkHelp.dependencies-unavailable":
+    "Check the package source in Settings. Then check again.",
+  "codingWorkbench.turnSummary.missed.commit": "Not committed",
+  "codingWorkbench.turnSummary.missed.push": "Not pushed",
+  "codingWorkbench.turnSummary.missed.pullRequest": "Pull request not opened",
+  "codingWorkbench.turnSummary.unconfirmed.commit": "Commit not confirmed",
+  "codingWorkbench.turnSummary.unconfirmed.push": "Push not confirmed",
+  "codingWorkbench.turnSummary.unconfirmed.pullRequest": "Pull request not confirmed",
+  "codingWorkbench.turnSummary.missedWhy.approval-lapsed": "The approval no longer applied.",
+  "codingWorkbench.turnSummary.missedWhy.changed":
+    "The files or the branch changed in the meantime.",
+  "codingWorkbench.turnSummary.missedWhy.check-failed": "A check failed.",
+  "codingWorkbench.turnSummary.missedWhy.conflicts": "Files still hold merge conflicts.",
+  "codingWorkbench.turnSummary.missedWhy.failed": "Git reported an error.",
+  "codingWorkbench.turnSummary.missedWhy.git-busy":
+    "Another run or Git step was using this folder.",
+  "codingWorkbench.turnSummary.missedWhy.git-refused":
+    "Git or a rule of this project did not allow it.",
+  "codingWorkbench.turnSummary.missedWhy.github-access":
+    "Keiko has no access to GitHub for this project.",
+  "codingWorkbench.turnSummary.missedWhy.message-rules":
+    "The commit message does not follow the rules of this project.",
+  "codingWorkbench.turnSummary.missedWhy.not-allowed": "This run was not allowed to do it.",
+  "codingWorkbench.turnSummary.missedWhy.not-approved": "It was not approved.",
+  "codingWorkbench.turnSummary.missedWhy.not-reviewable":
+    "The change could not be shown in full for approval.",
+  "codingWorkbench.turnSummary.missedWhy.prepared": "Keiko prepared it but did not carry it out.",
+  "codingWorkbench.turnSummary.missedWhy.protected-branch":
+    "Keiko does not commit to a protected branch.",
+  "codingWorkbench.turnSummary.missedWhy.signing": "Git could not sign the commit.",
+  "codingWorkbench.turnSummary.missedWhy.unchecked": "No passed check covers the change yet.",
+  "codingWorkbench.turnSummary.missedWhy.unconfirmed": "There is no confirmation that it happened.",
+  "codingWorkbench.turnSummary.missedWhy.unknown": "Keiko could not carry it out.",
+  "codingWorkbench.turnSummary.missedWhy.unsaved": "The editor holds unsaved changes.",
+  "codingWorkbench.turnSummary.missedHelp.git-refused": "Look at the branch in the Git window.",
+  "codingWorkbench.turnSummary.missedHelp.not-allowed": "Do it yourself in the Git window.",
+  "codingWorkbench.turnSummary.missedHelp.not-reviewable":
+    "Review and commit it in the Git window.",
+  "codingWorkbench.turnSummary.missedHelp.unsaved": "Save the files in the editor. Then try again.",
+  "codingWorkbench.turnSummary.missedHelp.protected-branch":
+    "Use a branch of its own for the task.",
+  "codingWorkbench.turnSummary.missedHelp.signing":
+    "Check the signing setup of Git. Then try again.",
+  "codingWorkbench.turnSummary.missedHelp.github-access":
+    "Check the GitHub connection in Knowledge Pods and in Settings. Then try again.",
+  "codingWorkbench.turnSummary.missedHelp.unconfirmed":
+    "Look in the Git window before you try again.",
+  "codingWorkbench.turnSummary.runFailed": "Run failed",
+  "codingWorkbench.turnSummary.failureWhy.provider-failed":
+    "The model service did not complete the answer.",
+  "codingWorkbench.turnSummary.failureWhy.stream-incomplete":
+    "The connection to the model broke during the answer.",
+  "codingWorkbench.turnSummary.failureWhy.turn-rejected": "The model did not accept the request.",
+  "codingWorkbench.turnSummary.failureWhy.output-exhausted":
+    "The model used up its answer length before it was done.",
+  "codingWorkbench.turnSummary.failureWhy.empty-answer": "The model sent an empty answer.",
+  "codingWorkbench.turnSummary.failureWhy.invalid-tool-call":
+    "The model sent a step Keiko cannot carry out.",
+  "codingWorkbench.turnSummary.failureWhy.provider-unavailable": "The model could not be reached.",
+  "codingWorkbench.turnSummary.failureWhy.time-limit": "The run reached its time limit.",
+  "codingWorkbench.turnSummary.failureWhy.edits-refused":
+    "The model's changes did not fit the files.",
+  "codingWorkbench.verification.incomplete": "Done, not fully checked",
   "codingWorkbench.verification.recheckPrompt":
     "Run this check again for these changes: {verifier}.",
-  "codingWorkbench.verification.recheckDraft": "Add the check request to the composer",
+  "codingWorkbench.verification.recheckAllPrompt": "Run the project's check for these changes.",
   "codingWorkbench.verification.recheck": "Check again",
-  "codingWorkbench.verification.details": "Details",
+  "codingWorkbench.verification.checkNow": "Check now",
+  "codingWorkbench.verification.continue": "Continue",
   "codingWorkbench.activity.technicalDetails": "Technical details",
   "codingWorkbench.activity.expandAnswer": "Show all ({count} lines)",
   "codingWorkbench.activity.foldAnswer": "Show fewer lines",
@@ -956,12 +1062,12 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.changes.loading": "Loading the latest bounded changes…",
   "codingWorkbench.changes.bindingLost":
     "The run's task-workspace binding is no longer available. No diff is shown.",
-  "codingWorkbench.changes.unavailable":
-    "Changes are unavailable. The app session may need to be paired again; no stale diff is shown.",
+  "codingWorkbench.changes.unavailable": "Changes are unavailable",
+  "codingWorkbench.changes.unavailableLine":
+    "The app session may need to be paired again; no stale diff is shown.",
   "codingWorkbench.changes.unpaired":
     "Browser window not paired — open Keiko through the launcher to read this run's task workspace. No diff is shown.",
-  "codingWorkbench.changes.error": "Changes could not be refreshed. No stale diff is shown.",
-  "codingWorkbench.changes.retry": "Refresh changes",
+  "codingWorkbench.changes.error": "Changes could not be refreshed",
   "codingWorkbench.changes.asOf": "As of {head}",
   "codingWorkbench.changes.empty": "This run has no workspace changes at this revision.",
   "codingWorkbench.changes.changedFiles": "{count} changed files",
@@ -983,9 +1089,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.changes.diff.region": "Run-scoped file diff",
   "codingWorkbench.changes.diff.loading": "Loading the selected file diff…",
   "codingWorkbench.changes.diff.empty": "No text diff is available for this changed file.",
-  "codingWorkbench.changes.diff.error":
-    "The selected file diff is unavailable. No stale diff is shown.",
-  "codingWorkbench.changes.diff.retry": "Retry diff",
+  "codingWorkbench.changes.diff.error": "The selected file diff is unavailable",
   "codingWorkbench.changes.diff.truncated":
     "This bounded file diff is incomplete because it reached the server limit.",
   "codingWorkbench.diffWindow.notice":
@@ -1043,11 +1147,6 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.activity.answerLoading": "Loading the rest…",
   "codingWorkbench.activity.textReadFailed": "The rest could not be loaded.",
   "codingWorkbench.activity.textRetry": "Retry",
-  "codingWorkbench.activity.copy.answer": "Copy answer as Markdown",
-  "codingWorkbench.activity.copy.copied": "Copied",
-  "codingWorkbench.activity.copy.copiedStatus": "Answer copied as Markdown",
-  "codingWorkbench.activity.copy.failedStatus":
-    "Clipboard access failed. Select the answer manually and copy it.",
   "codingWorkbench.activity.role.user": "You",
   "codingWorkbench.activity.role.assistant": "Coding agent",
   "codingWorkbench.activity.role.keiko": "Keiko",
@@ -1172,10 +1271,11 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.controls.resumeMode.help":
     "Resume with the server-confirmed current mode or a stricter mode. Widening is unavailable.",
   "codingWorkbench.approval.expired": "This approval request has expired.",
+  "codingWorkbench.approval.editUnconfirmedTitle": "This review is closed.",
   "codingWorkbench.approval.editUnconfirmed":
-    "This review is closed. Keiko could not confirm the result. Check the files before asking Keiko to try again.",
-  "codingWorkbench.approval.editExpired":
-    "This file change request has expired. Check the files before asking Keiko to try again.",
+    "Keiko could not confirm the result. Check the files before asking Keiko to try again.",
+  "codingWorkbench.approval.editExpiredTitle": "This file change request has expired.",
+  "codingWorkbench.approval.editExpired": "Check the files before asking Keiko to try again.",
   "codingWorkbench.trust.expired": "The request to trust build files for this run has expired.",
   "codingWorkbench.approval.eyebrow": "Approval required",
   "codingWorkbench.approval.details": "Details",
@@ -1608,6 +1708,8 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.runState.stopping": "Stopping",
   "codingWorkbench.runState.succeeded": "Succeeded",
   "codingWorkbench.runStatus.finished": "Run finished",
+  "codingWorkbench.runStatus.missedStep": "Done, one step is still open",
+  "codingWorkbench.runStatus.missedSteps": "Done, {count} steps are still open",
   "codingWorkbench.runState.failed": "Failed",
   "codingWorkbench.runState.cancelled": "Stopped",
   "codingWorkbench.runState.taken-over": "Taken over",
@@ -1769,19 +1871,19 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.event.stopped":
     "This run was stopped. Nothing failed, and your changes so far stay in the task workspace.",
   "codingWorkbench.event.failure.provider-unavailable":
-    "The run ended because the model provider could not be reached or stopped answering, even after Keiko waited and retried. Nothing was rejected. Check that the model gateway and its provider are running, then start the task again; your changes so far stay in the task workspace. An operator can lengthen the wait with the gateway setting codingOutageWindowMs.",
+    "The model could not be reached, even after several tries. Check that the model gateway is running, then start the task again. Your changes are kept. An administrator can lengthen the wait with the gateway setting codingOutageWindowMs.",
   "codingWorkbench.event.failure.model-turn-failed":
-    "The run ended because its last model step failed, for the reason shown on that step above. Address that reason, then start the task again; your changes so far stay in the task workspace.",
+    "The run ended because its last model step failed. Start the task again; your changes so far stay in the task workspace.",
   "codingWorkbench.event.failure.verification-not-evidenced":
-    "The task is not verified: its checks failed, did not run, or preceded the final edit. Your changes remain in the task workspace. Inspect the latest verification result, resolve its cause, and rerun the relevant checks before completing the task.",
+    "The change is not fully checked: a check failed, did not run, or ran before the last change. Look at the latest check, then check again.",
   "codingWorkbench.event.failure.verificationGap.no-check-run":
-    "The changes to the project's code were not checked: no check ran after the last change, so nothing shows they work. Your changes stay in the task workspace. Ask Keiko to run the project's check and repair what it finds, or say in the box below which check to run.",
+    "No check ran after the last change. Let Keiko check it, or say in the message field which check to run.",
   "codingWorkbench.event.failure.verificationGap.check-failed":
-    "A check failed after the last change and the run ended before it was repaired. Your changes stay in the task workspace. Ask Keiko to run it again and repair the cause, or describe the fix in the box below.",
+    "A check failed after the last change. Let Keiko fix the cause, or describe the fix in the message field.",
   "codingWorkbench.event.failure.verificationGap.check-not-started":
-    "The check could not be carried out, so the changes were not fully checked. The step above names the reason, for example a refused permission or a tool this computer lacks. Your changes stay in the task workspace. Remove that reason, then ask Keiko to run the check again.",
+    "The check could not be carried out. The step above names the reason. Once it is solved, check again.",
   "codingWorkbench.event.failure.verificationGap.budget-exhausted":
-    "The run used up its budget of tool calls or changed bytes before a check could run, so the changes were not checked. Your changes stay in the task workspace. Start a new run to check them with a fresh budget.",
+    "The run used up its budget before the check. Start again to check the change.",
   "codingWorkbench.event.runFailed": "Coding run failed",
   "codingWorkbench.event.turnFailure.provider-failed":
     "The model provider rejected this turn. Check the selected model's gateway configuration and readiness, then retry.",
@@ -2026,6 +2128,9 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.activity.commandRow.readFailed":
     "The command and its output could not be loaded.",
   "codingWorkbench.activity.commandRow.retry": "Load again",
+  "codingWorkbench.activity.stepRow.unavailable":
+    "This step\u2019s details are no longer available.",
+  "codingWorkbench.activity.stepRow.readFailed": "This step\u2019s details could not be loaded.",
   "codingWorkbench.activity.commandRow.noOutput": "No output",
   "codingWorkbench.activity.commandRow.error": "Error message",
   "codingWorkbench.activity.commandRow.modelSaw": "Model received {kept} of {total} lines",
@@ -2033,7 +2138,6 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.activity.prompt": "Prompt",
   "codingWorkbench.activity.input": "Input",
   "codingWorkbench.activity.agentMessage": "Message to the agent",
-  "codingWorkbench.activity.attachments": "Sent with this message",
   "codingWorkbench.activity.subagentReport": "Report",
   "codingWorkbench.activity.output": "Output",
   "codingWorkbench.activity.changeStat": "Lines added: {added}, removed: {removed}",
@@ -2047,20 +2151,8 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
     "The model saw only the start of this result; the rest was kept out of its context.",
   "codingWorkbench.activity.outputShortened.hintLines":
     "The model saw the first {kept} of {total} lines of this result; the rest was kept out of its context.",
-  "codingWorkbench.activity.verification.passed": "Every requested verification check passed.",
-  "codingWorkbench.activity.verification.failed-check": "A verification check ran and failed.",
-  "codingWorkbench.activity.verification.waiting-for-trust":
-    "Verification has not run: you have not yet trusted this repository's build files. Choose \u201cTrust this repository's build files\u201d at the top of the Coding Workbench, then verify again.",
-  "codingWorkbench.activity.verification.no-runnable-steps":
-    "Verification has not run: the verifier found nothing it can run for this request, for example because the selected package has no test, lint or build script. That is not a failing check.",
-  "codingWorkbench.activity.verification.not-run":
-    "Verification did not run to completion: a step was skipped, denied or cancelled. That is not a failing check.",
-  "codingWorkbench.activity.verification.isolation-unavailable":
-    "Keiko could not start a protected environment for this check. Any edits are preserved. If permitted, start Docker or Podman and try again, or run the check yourself.",
-  "codingWorkbench.activity.verification.scripts-refused":
-    "This check could not be completed: Windows did not run a script file it needs, such as npm or a tool of the project. Usually a rule of your organization prevents that. It is not a failing check, and your changes are saved. Run the check where script files are allowed, for example in your build pipeline.",
-  "codingWorkbench.activity.verification.dependencies-unavailable":
-    "Keiko could not install the project's dependencies, so no check ran. Review the project's dependency settings and resolve the installation issue before verifying again.",
+  "codingWorkbench.activity.verification.passed": "The check passed.",
+  "codingWorkbench.activity.verification.failed-check": "The check failed.",
   "codingWorkbench.activity.git.prepared": "Prepared here; no further decision is needed.",
   "codingWorkbench.activity.git.waiting-for-approval":
     "Waiting for a decision before this step is carried out.",
@@ -2319,54 +2411,64 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
     "You already trusted this repository, but this task has changed the package.json in its top folder. Allow this once you have looked at the change; only you can decide.",
   "codingWorkbench.trust.allow": "Trust this repository's build files",
   "codingWorkbench.trust.allowing": "Allowing…",
-  "codingWorkbench.revert.region": "Last turn",
+  "codingWorkbench.revert.region": "Last request",
   "codingWorkbench.revert.summary":
-    "The last turn changed {count} files (+{additions} / -{deletions}).",
+    "Your last request changed {count} files (+{additions} / -{deletions}).",
   "codingWorkbench.revert.summary.one":
-    "The last turn changed 1 file (+{additions} / -{deletions}).",
+    "Your last request changed 1 file (+{additions} / -{deletions}).",
   "codingWorkbench.revert.summary.index":
-    "The last turn changed what is staged for {count} files; no file content changed.",
+    "Your last request changed what is staged for {count} files; no file content changed.",
   "codingWorkbench.revert.summary.index.one":
-    "The last turn changed what is staged for 1 file; no file content changed.",
+    "Your last request changed what is staged for 1 file; no file content changed.",
   "codingWorkbench.revert.summary.index.incomplete":
-    "The last turn changed what is staged, but Keiko could not record every path. An undo restores no staged path and reports the index as unavailable; check the Git window afterwards.",
+    "Your last request changed what is staged, but Keiko could not record every path. An undo leaves everything staged as it is; check the Git window afterwards.",
+  "codingWorkbench.revert.staged": "{count} files are back to the state before your last request.",
+  "codingWorkbench.revert.staged.one": "1 file is back to the state before your last request.",
   "codingWorkbench.revert.staged.index":
-    "The last turn is undone: what it staged is back to the earlier state and no file content changed. Stop the run to keep the undo. No new task starts in this run while the undo is in place.",
+    "What your last request staged is back to the earlier state; no file content changed.",
   "codingWorkbench.revert.staged.index.partial":
-    "The last turn is undone for {count} files: what it staged for them is back to the earlier state. Restore the changes, or stop the run to keep the undo. No new task starts in this run while the undo is in place.",
+    "What your last request staged is back to the earlier state for {count} files.",
   "codingWorkbench.revert.staged.index.partial.one":
-    "The last turn is undone for 1 file: what it staged for it is back to the earlier state. Restore the changes, or stop the run to keep the undo. No new task starts in this run while the undo is in place.",
+    "What your last request staged is back to the earlier state for 1 file.",
   "codingWorkbench.revert.staged.index.none":
-    "The last turn is undone, but no staged change was taken back and no file content changed. Stop the run to keep the undo. No new task starts in this run while the undo is in place.",
-  "codingWorkbench.revert.undo": "Undo last turn",
+    "Your last request is undone, but no staged change was taken back and no file content changed.",
+  "codingWorkbench.revert.staged.live":
+    "Restore the changes, or stop the run to keep the undo. Until then no new task starts in this run.",
+  "codingWorkbench.revert.staged.settled":
+    "You can restore the changes until your next request, for at most 30 minutes after the run.",
+  "codingWorkbench.revert.undo": "Undo last request",
+  "codingWorkbench.revert.undo.short": "Undo",
   "codingWorkbench.revert.undo.confirm":
-    "Undo the last turn? This stops the turn if it is still running and puts the files it changed back to their earlier content. While the run stays open you can restore the changes.",
-  "codingWorkbench.revert.undo.confirmAction": "Confirm undo",
-  "codingWorkbench.revert.staged":
-    "The last turn is undone: {count} files are back to their earlier content. Restore the changes, or stop the run to keep the undo. No new task starts in this run while the undo is in place.",
-  "codingWorkbench.revert.staged.one":
-    "The last turn is undone: 1 file is back to its earlier content. Restore the changes, or stop the run to keep the undo. No new task starts in this run while the undo is in place.",
+    "{count} files return to the state before your last request.",
+  "codingWorkbench.revert.undo.confirm.one":
+    "1 file returns to the state before your last request.",
+  "codingWorkbench.revert.undo.confirm.index":
+    "What your last request staged returns to the earlier state.",
+  "codingWorkbench.revert.undo.confirm.live":
+    "If Keiko is still working, it stops first. You can restore the changes while the run stays open.",
+  "codingWorkbench.revert.undo.confirm.settled":
+    "You can restore the changes until your next request, for at most 30 minutes after the run.",
+  "codingWorkbench.revert.undo.confirmAction": "Undo now",
   "codingWorkbench.revert.restore": "Restore changes",
   "codingWorkbench.revert.restore.confirm":
-    "Restore the undone changes? The files go back to the content the turn left. If you edited one of these files since the undo, nothing is overwritten and the restore is refused.",
-  "codingWorkbench.revert.restore.confirmAction": "Confirm restore",
+    "The files get back the content Keiko wrote. If you edited one of them since the undo, nothing is overwritten and everything stays as it is.",
+  "codingWorkbench.revert.restore.confirmAction": "Restore now",
   "codingWorkbench.revert.cancel": "Cancel",
   "codingWorkbench.revert.busy": "Applying…",
   "codingWorkbench.revert.unsettled.sendRefused": "Sending is blocked until this undo is settled.",
   "codingWorkbench.revert.unsettled":
-    "Undo is unsettled: the files show neither the state before nor after the turn, so Keiko holds new messages back. Restore one of the two states and send again, and Keiko settles it on its own, or end the run to continue elsewhere.",
-  "codingWorkbench.revert.index.restored":
-    "Changes this turn staged are unstaged again, as they were before the turn.",
+    "The undo is not finished: the files show neither the state before nor after your last request, so Keiko holds new messages back. Restore one of the two states and send again, or stop the run to continue.",
+  "codingWorkbench.revert.index.restored": "What it staged is unstaged again, as before.",
   "codingWorkbench.revert.index.partial":
-    "Some staged changes were left in place: they may be yours or this turn's, and Keiko could not tell which. Check the Git window before you commit.",
+    "Some staged changes were left in place: they may be yours or Keiko's, and Keiko could not tell which. Check the Git window before you commit.",
   "codingWorkbench.revert.index.changed-after-turn":
-    "The staged changes were left as they are because the Git index changed after the turn. Check the Git window before you commit: files may still be staged.",
+    "The staged changes were left as they are because the staging changed after the request. Check the Git window before you commit: files may still be staged.",
   "codingWorkbench.revert.index.head-moved":
-    "The staged changes were left as they are because the turn committed. Check the Git window before you push.",
+    "The staged changes were left as they are because the request made a commit. Check the Git window before you push.",
   "codingWorkbench.revert.index.index-flags-changed":
-    "Index settings (for example skip-worktree) on a file changed after the turn; Keiko did not touch that file's index entry. Check the Git window before you commit.",
+    "Git settings of a file (for example skip-worktree) changed after the request, so Keiko left its staging as it is. Check the Git window before you commit.",
   "codingWorkbench.revert.index.unavailable":
-    "The Git index could not be read or changed, so files may still be staged. Check the Git window before you commit.",
+    "Keiko could not read or change what is staged, so files may still be staged. Check the Git window before you commit.",
   "codingWorkbench.inbox.region": "Messages waiting for this task",
   "codingWorkbench.inbox.title": "Inbox",
   "codingWorkbench.inbox.empty": "No messages are waiting for this task.",
