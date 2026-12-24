@@ -5400,14 +5400,19 @@ describe("desktop chat SSE streaming handler", () => {
           const diagnostics = {
             record: (entry: (typeof records)[number]): void => void records.push(entry),
           };
-          await handler(routeContext(input, captureRes().res), deps(model, { diagnostics }));
+          const context = {
+            ...routeContext(input, captureRes().res),
+            correlationId: "cut-withdraw-1",
+          };
+          await handler(context, deps(model, { diagnostics }));
           expect(store.findMessageById(earlier.id)?.content).toBe("The total is 12");
           expect(store.findMessageById(user.id)?.toolTranscript?.cutAnswers).toEqual([cut]);
           expect(records).toContainEqual(
             expect.objectContaining({
               operation: "chat.regeneration.cut-record",
               source: "chat.regeneration.post-commit",
-              correlationId: expect.any(String) as string,
+              correlationId: "cut-withdraw-1",
+              errorClass: "Error",
             }),
           );
         },
