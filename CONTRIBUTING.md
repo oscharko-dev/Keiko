@@ -141,8 +141,9 @@ from `node scripts/install-git-hooks.mjs` runs it on every push; each run needs 
 minutes, so do not use it on a shared or busy machine. The scan is a local check that no workflow
 enforces, so it never stands in for the CI step.
 The full analysis runs in `sonar-dev-analysis.yml` once a night on the newest green `dev` run, never
-after a merge; a finding there turns that workflow red and is repaired by the next pull request. It is a
-signal and gates no release (ADR-0131, amended 2026-12-19).
+after a merge; a finding there turns that workflow red and is repaired by the next pull request. It is red
+for any open issue in the whole project, not only in new code. It is a signal and gates no release
+(ADR-0131, amended 2026-12-19 and 2026-12-24).
 
 `workflow hygiene` runs actionlint, the pinned-SHA verification, zizmor and the OSV lockfile scan as
 one context (ADR-0159); the tools, pinned versions and rule sets are unchanged. It also runs the

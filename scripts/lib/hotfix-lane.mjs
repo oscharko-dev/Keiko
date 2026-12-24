@@ -14,7 +14,8 @@ const HOTFIX_BRANCH_PREFIX = "hotfix/";
 
 /** The jobs the full matrix runs and the hotfix lane does not. docs/qa/hotfix-lane.md says why. */
 export const HOTFIX_SKIPPED_JOB_NAMES = Object.freeze([
-  "Repository lint",
+  "Repository lint (1/2)",
+  "Repository lint (2/2)",
   "Coverage suite (keiko-ui)",
   "Coverage and SonarCloud",
   "Coverage shard (packages 1/6)",

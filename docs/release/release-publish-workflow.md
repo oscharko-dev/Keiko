@@ -40,6 +40,11 @@ A stable release starts from a reviewed, unpublished version already integrated 
    request and the build identity. The remaining qualification and publish jobs release that build
    to npm and GitHub and verify the results. Nothing polls, and no second owner action is needed
    for a successful request.
+   A release pull request builds the release files itself, next to its CI (`portable-assets.yml`).
+   When the released tree is identical to its head, the tag build takes those files, starts the npm
+   package on each platform, and assembles, attests and publishes them (ADR-0178 D10). Merge it after that build succeeded; merged
+   earlier, or with any other tree, the tag build builds the files as before. It does so too when only the
+   failed jobs of the pull request's build were re-run, so re-run that build whole.
    Merges that land on `dev` after the button was pressed do not move the tag; they belong to the next
    release. A failed tag build or required check stops the release; re-running the failed workflow
    continues it (for a failed tag build "Re-run failed jobs" is enough when the tagged commit holds
@@ -231,7 +236,8 @@ or subscription-auth approval yields `redistribution-unapproved`, with no global
 
 The `Portable assets` workflow (`.github/workflows/portable-assets.yml`) automates the
 build-and-test half of the portable release path. On every `v*` tag push (and on manual dispatch)
-it:
+it does the following. A tag push whose release pull request built the files of the identical tree takes
+those files after verifying their attestation, in place of steps 2 to 4 (ADR-0178 D10).
 
 1. Judges `npm run check:portable-approvals` and `npm run check:release-required-workflows` once
    per event (#4810) in its `release-inputs` job: a `v*` tag judges both, a manual dispatch

@@ -47,6 +47,7 @@ const GATED_JOBS = Object.freeze([
   "firefox-smoke",
   "webkit-smoke",
   "ui",
+  "ui-journeys",
 ]);
 
 /** The guard names the job it stands on, so that no job can be left out on another one's proof. */
@@ -63,6 +64,7 @@ const AGGREGATOR_DEFAULTS = Object.freeze({
   SEMANTIC_DUPLICATION_RESULT: "success",
   SONAR_RULES_ENGINE_RESULT: "success",
   UI_RESULT: "success",
+  UI_JOURNEYS_RESULT: "success",
   BUILD_SCAN_SBOM_SMOKE_RESULT: "success",
   CROSS_PLATFORM_RESULT: "success",
   FIREFOX_RESULT: "success",
@@ -94,6 +96,7 @@ const REUSING = Object.freeze({
   SEMANTIC_DUPLICATION_RESULT: "skipped",
   SONAR_RULES_ENGINE_RESULT: "skipped",
   UI_RESULT: "skipped",
+  UI_JOURNEYS_RESULT: "skipped",
   BUILD_SCAN_SBOM_SMOKE_RESULT: "skipped",
   CROSS_PLATFORM_RESULT: "skipped",
   FIREFOX_RESULT: "skipped",
@@ -194,6 +197,7 @@ const EXPECTED_CONDITIONS = Object.freeze({
   "firefox-smoke": WITHOUT_HOTFIX(COND("firefox-smoke", EDITOR_CLAUSE)),
   "webkit-smoke": WITHOUT_HOTFIX(COND("webkit-smoke", EDITOR_CLAUSE)),
   ui: COND("ui"),
+  "ui-journeys": COND("ui-journeys"),
 });
 
 /**
@@ -401,6 +405,14 @@ describe.each(BROWSER_SMOKE_JOBS)("complete $browser smoke shards", (browser) =>
     expect(jobs.ui.steps[0]["continue-on-error"]).toBeUndefined();
   });
 
+  it("guards the ui journeys like ui and lets neither job swallow a failed step", () => {
+    expect(jobs["ui-journeys"].steps[0]).toEqual(jobs.ui.steps[0]);
+    for (const id of ["ui", "ui-journeys"]) {
+      expect(jobs[id]["continue-on-error"]).toBeUndefined();
+      expect(jobs[id].steps.filter((step) => step["continue-on-error"] !== undefined)).toEqual([]);
+    }
+  });
+
   it.each(["success", "failure", "cancelled", "skipped", "", "unknown"])(
     "executes the required ci verdict for result %j",
     (result) => {
@@ -443,11 +455,11 @@ describe("complete test coverage on the sole Node 26 baseline", () => {
       "npm run test:coverage:packages:shard -- --shard=${{ matrix.shard }}/6 --reporter=github-actions --reporter=./scripts/lib/ci-test-failure-reporter.mjs",
     );
     expect(coverage.if).toBe(
-      "${{ github.event_name != 'pull_request' || github.base_ref != 'feat/keiko-editor' }}",
+      "${{ steps.mac-proof.outputs.restored != 'true' && (github.event_name != 'pull_request' || github.base_ref != 'feat/keiko-editor') }}",
     );
     expect(plain.run).toBe("npm test -- --shard=${{ matrix.shard }}/6");
     expect(plain.if).toBe(
-      "${{ github.event_name == 'pull_request' && github.base_ref == 'feat/keiko-editor' }}",
+      "${{ steps.mac-proof.outputs.restored != 'true' && github.event_name == 'pull_request' && github.base_ref == 'feat/keiko-editor' }}",
     );
     for (const step of [coverage, plain]) expect(step["continue-on-error"]).toBeUndefined();
     expect(
@@ -674,6 +686,8 @@ describe("the aggregator still fails closed", () => {
     ["push provenance missing", { CI_EVENT_NAME: "push", SBOM_PROVENANCE_RESULT: "" }, 1],
     ["pull request provenance skipped", { CI_EVENT_NAME: "pull_request" }, 0],
     ["ui failed", { UI_RESULT: "failure" }, 1],
+    ["ui journeys failed", { UI_JOURNEYS_RESULT: "failure" }, 1],
+    ["ui journeys skipped without reuse", { UI_JOURNEYS_RESULT: "skipped" }, 1],
     ["ui skipped without reuse", { UI_RESULT: "skipped" }, 1],
     [
       "cross-platform skipped without a documentation-only change",

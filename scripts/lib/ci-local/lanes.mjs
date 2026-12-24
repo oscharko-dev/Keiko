@@ -17,7 +17,7 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
-  statSync,
+  lstatSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -141,6 +141,7 @@ function runnerEnvironment(github, job, paths, machine) {
     RUNNER_OS: machine.os,
     RUNNER_TEMP: paths.temp,
     // Marks everything produced here as local; no evidence writer may treat it as authoritative.
+    // The signed coverage proof is made on the host, from a whole run (docs/qa/local-ci.md).
     KEIKO_LOCAL_GATE_CONTAINER: "1",
   };
 }
@@ -169,13 +170,24 @@ function agentSpec(job, contexts, paths, machine, tools) {
   };
 }
 
-function readResult(path, code) {
-  if (code !== 0 || statSync(path, { throwIfNoEntry: false }) === undefined) {
+const ANSWERS = ["result", "outputs", "openOutputs", "steps", "memory", "cpuSeconds", "crashed"];
+
+/**
+ * The container wrote this file, and `docker cp` keeps links: only a regular file is read, and of it
+ * only the answers, so a job cannot say which job it was or which file holds its log.
+ */
+export function readResult(path, code) {
+  if (code !== 0 || lstatSync(path, { throwIfNoEntry: false })?.isFile() !== true) {
     // The agent writes its result last and then ends normally, also for a failed job. Otherwise the
     // job crashed, ran out of memory or was killed, and a file it left says nothing.
     return { result: "failure", outputs: {}, steps: [], crashed: `ended with exit code ${code}` };
   }
-  return JSON.parse(readFileSync(path, "utf8"));
+  const written = JSON.parse(readFileSync(path, "utf8"));
+  if (typeof written?.result !== "string" || !Array.isArray(written.steps)) {
+    return { result: "failure", outputs: {}, steps: [], crashed: "left no readable answer" };
+  }
+  const answers = ANSWERS.filter((name) => written[name] !== undefined);
+  return Object.fromEntries(answers.map((name) => [name, written[name]]));
 }
 
 async function closeLog(log) {
@@ -376,6 +388,24 @@ export class LinuxLane {
       "node",
       `${SHARED}/job-agent.mjs`,
     ];
+  }
+
+  /**
+   * Copies what the jobs uploaded out of the run's volume into `target`, one folder per workflow. The
+   * container that reaches the volume is never started. The files are the jobs' own: a link among them
+   * is copied as a link, and a reader must not follow it.
+   */
+  async copyArtifacts(target) {
+    const log = createWriteStream(join(this.directory, "artifacts.log"));
+    await once(log, "open");
+    const name = `keiko-ci-copy-${this.runId}`;
+    const volume = ["--volume", `${this.artifacts}:${LINUX_PATHS.artifacts}:ro`];
+    const identity = ["--name", name, "--label", this.label, "--pull=never"];
+    mkdirSync(target, { recursive: true });
+    await this.run(["create", ...identity, ...volume, this.image, "true"], log);
+    await this.run(["cp", `${name}:${LINUX_PATHS.artifacts}/.`, target], log);
+    await this.run(["rm", "-f", name], log);
+    await closeLog(log);
   }
 
   /** Removes what this run created. The runner and dependency images and the cache stay. */

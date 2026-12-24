@@ -1,12 +1,12 @@
 #!/usr/bin/env node
 // Judges the committed editor bundle evidence on a machine that is not GitHub's (docs/qa/local-ci.md).
 //
-// scripts/editor-release-evidence.mjs records compressed sizes, and the same file compresses to a
-// different size on another processor. The evidence is measured on Linux x64, so its own check would
-// call correct evidence stale on an Apple silicon Mac, and evidence measured there correct. The built
-// files are the same everywhere. This check therefore compares everything but the compressed sizes,
-// judges the budgets, and refuses evidence with exactly the sizes this machine measures. Only GitHub
-// proves the compressed sizes themselves.
+// scripts/editor-release-evidence.mjs records compressed sizes, and the same file can compress to a
+// different size on another processor. The evidence is measured on Linux x64, so its own check could
+// call correct evidence stale on an Apple silicon Mac. The built files are the same everywhere. This
+// check therefore compares everything but the compressed sizes and judges the budgets. It does not
+// judge the sizes: for a build both processors compress alike, equal sizes are correct evidence, and
+// nothing tells them from evidence measured here. Only GitHub proves the compressed sizes.
 
 import { readFileSync } from "node:fs";
 
@@ -41,17 +41,23 @@ export function originProblem(committed, measured) {
   }
   const broken = ["b1", "b2", "b3"].filter((budget) => !measured[budget].ok);
   if (broken.length > 0) return `the build exceeds the budget ${broken.join(", ")}.`;
-  if (committed.measurementSha256 === measured.measurementSha256) {
-    return "it was measured on this kind of machine. GitHub compares it with Linux x64.";
-  }
   return undefined;
+}
+
+/** What this machine cannot say about the compressed sizes of `committed`. */
+export function sizesNote(committed, measured) {
+  return committed.measurementSha256 === measured.measurementSha256
+    ? "Its compressed sizes equal this machine's; whether Linux x64 measures the same, GitHub says."
+    : "Its compressed sizes differ from this machine's; only GitHub judges them.";
 }
 
 if (startedDirectly(import.meta.url)) {
   const committed = JSON.parse(readFileSync(EVIDENCE, "utf8"));
-  const problem = originProblem(committed, measureReleaseEvidence(process.cwd()));
+  const measured = measureReleaseEvidence(process.cwd());
+  const problem = originProblem(committed, measured);
   if (problem === undefined) {
-    console.log(`${EVIDENCE}: PASS - it describes this build and was measured elsewhere.`);
+    const note = sizesNote(committed, measured);
+    console.log(`${EVIDENCE}: PASS - it describes this build and its budgets hold. ${note}`);
   } else {
     console.error(`${EVIDENCE}: FAIL - ${problem}`);
     process.exitCode = 1;

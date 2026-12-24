@@ -61,20 +61,35 @@ function scanPins(workflow) {
   return job.env;
 }
 
-/** The archive this machine needs, or undefined when ci.yml has no secret scan. */
+/** How the job has Git read the range. A scan without both settings is no scan. */
+function readSettingsOf(env) {
+  const logOptions = String(env.GITLEAKS_LOG_OPTS ?? "");
+  const attrSource = String(env.GIT_ATTR_SOURCE ?? "");
+  if (logOptions === "" || attrSource === "") {
+    throw new Error("ci.yml sets no GITLEAKS_LOG_OPTS and GIT_ATTR_SOURCE for the secret scan.");
+  }
+  return { logOptions, attrSource };
+}
+
+/**
+ * The archive this machine needs and how the job has Git read the range, or undefined when ci.yml
+ * has no secret scan.
+ */
 export function scannerFor(workflow, platform) {
   const env = scanPins(workflow);
   if (env === undefined) return undefined;
   const version = String(env.GITLEAKS_VERSION);
+  const { logOptions, attrSource } = readSettingsOf(env);
   if (platform === "linux-x64") {
-    return { version, name: "linux_x64.tar.gz", sha256: String(env.GITLEAKS_LINUX_X64_SHA256) };
+    const sha256 = String(env.GITLEAKS_LINUX_X64_SHA256);
+    return { version, logOptions, attrSource, name: "linux_x64.tar.gz", sha256 };
   }
   if (version !== ARCHIVES.version) {
     throw new Error(`ci.yml pins Gitleaks ${version}: add its digests to lib/secret-scan.mjs.`);
   }
   const archive = ARCHIVES[platform];
   if (archive === undefined) throw new Error(`No pinned Gitleaks archive for ${platform}.`);
-  return { version, ...archive };
+  return { version, logOptions, attrSource, ...archive };
 }
 
 function must(result, what) {
@@ -157,19 +172,35 @@ function freshCheckout({ cwd, folder, env, run }) {
 }
 
 /**
+ * The fewest commits of a range the scanner has to read: those that add lines of text, and those that
+ * add a file Git calls binary, whose lines it does not number although the job's options hand them
+ * over as text. A change to an existing binary file is left out, as numstat cannot tell it from a new
+ * mode or name.
+ */
+function commitsAdding(inCheckout, range) {
+  const commits = (added, ...filter) =>
+    inCheckout("log", "--numstat", "--format=%x01%H", ...filter, range)
+      .split("\u0001")
+      .filter((commit) => added.test(commit))
+      .map((commit) => commit.split("\n", 1)[0]);
+  const binary = commits(/^-\t-\t/mu, "--diff-filter=A");
+  return new Set([...commits(/^[1-9]\d*\t/mu), ...binary]).size;
+}
+
+/**
  * Whether a scan failed to read the range. Gitleaks exits 0 when `git log` gives it nothing or only
  * a part, and says so only in its error lines, or not at all when Git dies silently. It counts every
- * commit that adds text, so a smaller count means the range was not read.
+ * commit that adds content, so a count below `commitsAdding` means the range was not read.
  */
-function unread(output, addingText) {
+function unread(output, adding) {
   const plain = stripVTControlCharacters(output);
   const counted = Number(/\b(\d+) commits scanned\b/u.exec(plain)?.[1] ?? 0);
-  return /\bERR\b/u.test(plain) || counted < addingText;
+  return /\bERR\b/u.test(plain) || counted < adding;
 }
 
 /** Both scans of the job; returns the exit code and what they printed. */
-function scan(gitleaks, { base, cwd, folder, run }) {
-  const env = jobEnvironment(folder);
+function scan(gitleaks, { base, cwd, folder, logOptions, attrSource, run }) {
+  const env = { ...jobEnvironment(folder), GIT_ATTR_SOURCE: attrSource };
   const { checkout, options, inCheckout } = freshCheckout({ cwd, folder, env, run });
   if (inCheckout("rev-parse", "--is-shallow-repository") === "true") {
     throw new Error("This clone is shallow. Run: git fetch --unshallow");
@@ -178,13 +209,11 @@ function scan(gitleaks, { base, cwd, folder, run }) {
   const squash = inCheckout("commit-tree", tree, "-p", base, "-m", "squash-equivalent scan probe");
   const results = ["HEAD", squash].map((head) => {
     const range = `${base}..${head}`;
-    const addingText = inCheckout("log", "--numstat", "--format=%x01", range)
-      .split("\u0001")
-      .filter((commit) => /^[1-9]\d*\t/mu.test(commit)).length;
-    const args = ["git", ...FLAGS, `--log-opts=${range}`, "."];
+    const adding = commitsAdding(inCheckout, range);
+    const args = ["git", ...FLAGS, `--log-opts=${logOptions} ${range}`, "."];
     const { status, stdout, stderr } = run(gitleaks, args, { ...options, cwd: checkout });
     const output = `${stdout ?? ""}${stderr ?? ""}`;
-    return { output, clean: status === 0 && !unread(output, addingText) };
+    return { output, clean: status === 0 && !unread(output, adding) };
   });
   const output = results.map((result) => result.output).join("");
   return { code: results.every(({ clean }) => clean) ? 0 : 1, output };
@@ -206,7 +235,9 @@ export function secretScan({ base, cwd, workflow, platform, cache, run = spawnSy
     const program = process.platform === "win32" ? "gitleaks.exe" : "gitleaks";
     const unpack = ["-xf", archive, "-C", folder, program];
     must(run(tarProgram(cwd), unpack, { encoding: "utf8" }), "Unpacking Gitleaks");
-    const found = scan(join(folder, program), { base, cwd, folder, run });
+    const { logOptions, attrSource } = scanner;
+    const options = { base, cwd, folder, logOptions, attrSource, run };
+    const found = scan(join(folder, program), options);
     return { ...found, ms: Date.now() - started };
   } catch (error) {
     return { code: 1, output: error.message, ms: Date.now() - started };

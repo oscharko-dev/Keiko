@@ -39,6 +39,7 @@ import {
   INSTALL_LAYOUT_OVERRIDES_ENV,
 } from "./install-layout.js";
 import { policyAllowedParent } from "./test-support/policy-allowed-parent.js";
+import { virtualSleep } from "./test-support/virtual-clock.js";
 
 // #2906 round 3 (comment 3865329066): reuses the shared fixture instead of a byte-identical
 // local copy (aliased, not just re-exported, so every existing makeIo() call site keeps
@@ -70,6 +71,7 @@ function makePortableHome(): string {
 }
 
 afterEach(() => {
+  vi.useRealTimers();
   for (const root of tempRoots.splice(0)) {
     rmSync(root, { recursive: true, force: true });
   }
@@ -1147,7 +1149,7 @@ describe("runUninstallCli — running server guard", () => {
         seen.push(launchId);
         return false;
       },
-      sleep: () => Promise.resolve(),
+      sleep: virtualSleep(),
     };
     const c = makeIo();
     await expect(runUninstallCli(["--state", "--force"], c.io, {}, deps)).resolves.toBe(1);

@@ -427,6 +427,8 @@ describe("a Windows run whose supervisor is blocked", () => {
         ok: true,
         sandboxAttestation: { isolation: "process-guard-unavailable" },
       });
+      // The program ends by itself; without an exit the reconcile waits out its whole grace.
+      os.child().emit("exit", 0);
       if (result?.ok) await setup.backend.reconcileTreeExit(result.tree);
     }
     expect(createProcess).toHaveBeenCalledTimes(3);
@@ -513,6 +515,7 @@ describe("a Windows run whose supervisor is blocked", () => {
     const first = await setup.supervisor.spawnOwnedTreeAsync?.(setup.request, admission);
     if (!first?.ok) throw new Error("expected fallback");
     expect(first.processGuardUnavailable).toBe(true);
+    os.child().emit("exit", 0);
     await setup.backend.reconcileTreeExit(first.tree);
     expect(createProcess).toHaveBeenCalledTimes(2);
 
@@ -524,6 +527,7 @@ describe("a Windows run whose supervisor is blocked", () => {
     expect(next.processGuardUnavailable).toBe(true);
     expect(createProcess).toHaveBeenCalledTimes(3);
     expect(os.spawned).toHaveLength(2);
+    os.child().emit("exit", 0);
     await setup.backend.reconcileTreeExit(next.tree);
   });
 

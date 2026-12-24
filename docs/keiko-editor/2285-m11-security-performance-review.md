@@ -139,7 +139,7 @@ The immutable comparison, editor bundle-size gate, and editor release-evidence g
 Linux-authoritative release proof. The supplemental harness cannot replace or relax any B1–B11
 budget.
 
-The CI UI lane runs the composed M11 Playwright journey. It attaches content-free profile-switch
+The CI job `ui journeys` runs the composed M11 Playwright journey. It attaches content-free profile-switch
 and restore timings and a populated screenshot after real-browser axe checks. The known-finding
 reference it used to carry was removed with the #2605 repair — there is no tolerated finding left to
 name. Raw traces remain outside manifest evidence because they can contain deterministic fixture

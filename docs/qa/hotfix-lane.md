@@ -39,10 +39,10 @@ request, which runs the full matrix.
 | -------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------- | ------------------------------------------------------------------ |
 | Change scope, protected branch, verified tree, secret scan                                                                                                     | runs                              | admission and security                                             |
 | Core quality: typecheck, `verify:generated`, version and release-impact checks, format, every repository gate (Activity Log, retrieval, context, ADR index, …) | runs                              | finishes beside CodeQL                                             |
-| Repository lint: whole-repository `npm run lint` (19 to 27 min)                                                                                                | skipped                           | the Hotfix lane job lints the changed files                        |
+| Repository lint, two legs: whole-repository `npm run lint`                                                                                                     | skipped                           | the Hotfix lane job lints the changed files                        |
 | Hotfix lane job: lint of the changed files, `vitest related` for the changed files                                                                             | runs                              | see the limit below                                                |
 | Build, scan, SBOM, smoke; CodeQL; Dependency Review; Socket                                                                                                    | runs                              | they protect the published artifact                                |
-| `ui`, SonarJS rules, semantic duplication, portable secure-read smoke                                                                                          | runs                              | shorter than CodeQL, no time to win                                |
+| `ui`, `ui journeys`, SonarJS rules, semantic duplication, portable secure-read smoke                                                                           | runs                              | shorter than CodeQL, no time to win                                |
 | Windows native quality gate, a step of the Windows secure-read job                                                                                             | skipped                           | it was part of the Windows full leg until #4931                    |
 | Cross-platform smoke                                                                                                                                           | macOS proof + Windows install leg | the install smokes on both customer platforms                      |
 | Windows full leg and Windows optional-install leg                                                                                                              | skipped                           | took about 25 and 19 min when this was decided, longer than CodeQL |
@@ -75,7 +75,8 @@ this deferral cannot loosen a floor; a hotfix that edits a test is still reviewe
 
 ## Release side
 
-The stable tag build stages the npm root tarball and qualifies it on the three native targets in
+The stable tag build stages the npm root tarball, or takes the one the release pull request built
+(ADR-0178 D10), and qualifies it on the three native targets in
 parallel with the portable assets (`portable-assets.yml`, jobs `stage-npm-root` and
 `qualify-npm-runtime`), after `release-inputs` validated the stable tag. That is every release,
 not only a hotfix. The release run then only authorizes, re-checks and publishes: the publisher

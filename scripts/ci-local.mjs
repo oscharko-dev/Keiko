@@ -5,7 +5,11 @@
 //   npm run ci:local -- --list            # what would run and what cannot, without running it
 //   npm run ci:local -- --job "Core"      # only this job, or jobs whose name contains the text
 //   npm run ci:local -- --base <commit>   # another base than the current dev
+//   npm run ci:local -- --expect-tree <tree>  # run nothing unless the merge is this tree
 //   npm run ci:local -- --max-parallel 2  # fewer jobs at once
+//   npm run ci:local -- --keep-artifacts  # keep what the Linux jobs uploaded in the run's folder
+//   npm run ci:local -- --workflow ci.yml # only this workflow file
+//   npm run ci:local -- --containers-only # nothing of the branch runs on this machine itself
 //
 // Exit 0: every check that ran here passed. Exit 1: a check failed. Exit 2: the run could not be
 // carried out. The report lists what was not checked; it still needs GitHub.
@@ -41,12 +45,17 @@ const BASE_REF = "dev";
 const PULL_NUMBER = 999_999;
 // The work directory has no hidden segment: Keiko refuses to work below one, and the macOS jobs
 // check that in their own workspace.
+export const WORK_DIRECTORY = join(homedir(), "keiko-ci-local");
 const OPTIONS = {
   base: { type: "string" },
+  "expect-tree": { type: "string" },
+  "containers-only": { type: "boolean", default: false },
   job: { type: "string", multiple: true, default: [] },
+  "keep-artifacts": { type: "boolean", default: false },
   list: { type: "boolean", default: false },
   "max-parallel": { type: "string" },
-  "work-directory": { type: "string", default: join(homedir(), "keiko-ci-local") },
+  "work-directory": { type: "string", default: WORK_DIRECTORY },
+  workflow: { type: "string" },
 };
 
 function parseOptions(argv) {
@@ -73,7 +82,11 @@ export function readOptions(argv) {
   }
   return {
     base: values.base,
+    tree: values["expect-tree"],
+    containersOnly: values["containers-only"],
+    workflow: values.workflow,
     jobs: values.job.map((name) => name.toLowerCase()),
+    keepArtifacts: values["keep-artifacts"],
     list: values.list,
     parallel: parallel === undefined ? undefined : Number(parallel),
     directory: workDirectory(values["work-directory"]),
@@ -84,8 +97,11 @@ function readTimings(path) {
   return existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : {};
 }
 
-function workflowFiles(reader) {
-  const names = reader.list(".github/workflows").filter((name) => /\.ya?ml$/u.test(name));
+/** The workflow files of the candidate, or the one `--workflow` names: no other is even parsed. */
+function workflowFiles(reader, only) {
+  const names = reader
+    .list(".github/workflows")
+    .filter((name) => /\.ya?ml$/u.test(name) && (only === undefined || name === only));
   return Object.fromEntries(names.map((name) => [name, reader.read(`.github/workflows/${name}`)]));
 }
 
@@ -99,6 +115,10 @@ function describeCandidate(options, repository, directory) {
     baseRevision: options.base ?? currentBase(repository, BASE_REF),
     pullNumber: PULL_NUMBER,
   });
+  // Before any job is planned: the caller has judged this tree and no other.
+  if (options.tree !== undefined && identity.tree !== options.tree) {
+    throw new CandidateError("the merge of HEAD and the base is not the tree given as expected.");
+  }
   const github = githubContext(identity, {
     repository: REPOSITORY,
     baseRef: BASE_REF,
@@ -107,7 +127,7 @@ function describeCandidate(options, repository, directory) {
   });
   const reader = candidateReader(origin, identity.candidate);
   const change = { action: "synchronize", baseRef: BASE_REF, paths: identity.paths };
-  const workflows = triggeredWorkflows(workflowFiles(reader), change);
+  const workflows = triggeredWorkflows(workflowFiles(reader, options.workflow), change);
   return { origin, identity, github, reader, workflows };
 }
 
@@ -209,17 +229,32 @@ export function unanswered(wanted, jobs) {
     }));
 }
 
-function createLanes(candidate, context, directory, cacheRoot) {
+/** Stands where the macOS jobs would run on this machine itself, when that was ruled out. */
+const NO_MAC_LANE = {
+  execute: () => Promise.reject(new Error("--containers-only runs no job on this machine itself")),
+  dispose: () => Promise.resolve(),
+};
+
+function createLanes(candidate, context, directory, options) {
   const { contexts, limits, runId, docker } = context;
+  const { origin } = candidate;
+  const cache = join(options.directory, "macos-cache");
   return {
     linux: new LinuxLane({ runId, directory, contexts, limits, docker }),
-    macos: new MacLane({
-      directory,
-      origin: candidate.origin,
-      contexts,
-      cache: join(cacheRoot, "macos-cache"),
-    }),
+    macos: options.containersOnly
+      ? NO_MAC_LANE
+      : new MacLane({ directory, origin, contexts, cache }),
   };
+}
+
+/** The uploads are an extra: when they cannot be copied, the answers of the jobs still stand. */
+async function keepUploads(lane, directory) {
+  try {
+    await lane.copyArtifacts(join(directory, "artifacts"));
+    return undefined;
+  } catch (error) {
+    return `The uploads could not be kept: ${error.message}`;
+  }
 }
 
 function lockFor(path, name) {
@@ -259,7 +294,7 @@ async function measure(candidate, options, context, directory) {
   const timings = readTimings(timingFile);
   const monitor = new LoadMonitor();
   const started = Date.now();
-  const lanes = createLanes(candidate, context, directory, options.directory);
+  const lanes = createLanes(candidate, context, directory, options);
   const run = new LocalRun({
     workflows: candidate.workflows,
     environment: context.environment,
@@ -291,11 +326,14 @@ async function measure(candidate, options, context, directory) {
     const jobs = await run.run();
     jobs.push(...unanswered(options.jobs, jobs));
     writeFileSync(timingFile, JSON.stringify(timings, null, 2));
+    const lost = options.keepArtifacts ? await keepUploads(lanes.linux, directory) : undefined;
     const { peak } = monitor;
     const names = ({ name }) => isNamed(options.jobs, name);
     const elapsed = Date.now() - started;
     const { identity } = candidate;
-    return { identity, jobs, names, elapsed, peak, directory, limits: context.limits };
+    const { image } = lanes.linux;
+    const { limits } = context;
+    return { identity, jobs, names, elapsed, peak, directory, image, limits, lost };
   } finally {
     // The answers stand although something could not be removed; the warning says what to look for.
     await dispose().catch((error) => print(`Warning: ${error.message}`));
@@ -317,10 +355,12 @@ function writeRecord(run) {
     elapsed: job.elapsed,
     memory: job.memory,
     cpuSeconds: job.cpuSeconds,
+    outputs: job.outputs,
+    log: job.log === undefined ? undefined : basename(job.log),
     steps: job.steps,
   }));
-  const { identity, elapsed, peak, limits } = run;
-  const record = { version: 1, identity, elapsed, peak, limits, jobs };
+  const { identity, elapsed, peak, limits, image } = run;
+  const record = { version: 1, identity, elapsed, peak, limits, image, lost: run.lost, jobs };
   writeFileSync(join(run.directory, "result.json"), JSON.stringify(record, null, 2));
 }
 
@@ -338,14 +378,24 @@ async function dockerMachine(docker) {
   return machine;
 }
 
+/** The containers' limits, which leave room when a selected job runs on this machine beside them. */
+export function containerLimits(plan, selects, machine, requested) {
+  const beside = plan.filter(selects).some(({ lane }) => lane === "macos");
+  return { ...containerBudget(machine, requested, beside), arch: machine.arch };
+}
+
 async function runIn(directory, options, { docker, repository }) {
   const machine = await dockerMachine(docker);
   const candidate = describeCandidate(options, repository, directory);
-  const limits = { ...containerBudget(machine, options.parallel), arch: machine.arch };
   const contexts = { github: candidate.github, inputs: {}, vars: {} };
   const environment = {
     contexts,
-    host: { platform: process.platform, arch: process.arch, containerArch: machine.arch },
+    host: {
+      // Without a lane of its own, a macOS job is one this machine cannot run.
+      platform: options.containersOnly ? "containers" : process.platform,
+      arch: process.arch,
+      containerArch: machine.arch,
+    },
     readAction: (path) => candidate.reader.read(`${path}/action.yml`),
   };
   const plan = await dryRun(candidate, environment, directory);
@@ -355,6 +405,7 @@ async function runIn(directory, options, { docker, repository }) {
     printPlan(plan.filter(selects));
     return undefined;
   }
+  const limits = containerLimits(plan, selects, machine, options.parallel);
   const runId = runIdOf(directory);
   const context = { contexts, environment, limits, runId, selects, docker };
   return measure(candidate, options, context, directory);
@@ -371,7 +422,9 @@ export async function main(argv, host) {
     if (!started) return 0;
     writeRecord(run);
     print(`\n${renderReport(run)}`);
-    return exitCode(summarize(run.jobs, run.names));
+    if (run.lost !== undefined) print(run.lost);
+    const code = exitCode(summarize(run.jobs, run.names));
+    return run.lost === undefined || code !== 0 ? code : 2;
   } catch (error) {
     started = !(error instanceof CandidateError);
     throw error;

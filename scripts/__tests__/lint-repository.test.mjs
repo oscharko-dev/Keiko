@@ -5,13 +5,16 @@ import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { describe, expect, it } from "vitest";
+import { parse } from "yaml";
 
 import config from "../../eslint.config.js";
 import {
+  FIRST_LEG_PARTITIONS,
   PEAK_RSS_BUDGET_BYTES,
   SPLIT_PACKAGE_DIRECTORIES,
   forwardedArgs,
   globalIgnores,
+  legPartitions,
   lintPartitions,
   main,
   peakBudgetFailures,
@@ -278,6 +281,43 @@ describe("lint argument forwarding", () => {
   );
 });
 
+describe("legs", () => {
+  const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
+  // As CI cuts them: without the packages the ESLint configuration ignores as a whole.
+  const all = lintPartitions(workspacePackages(root), globalIgnores(config));
+  const labels = (partitions) => partitions.map(({ label }) => label);
+
+  it("lints every partition of this repository in exactly one of the two CI legs", () => {
+    const legs = [...labels(legPartitions(all, "1")), ...labels(legPartitions(all, "2"))];
+    expect(legs.toSorted()).toEqual(labels(all).toSorted());
+    expect(legPartitions(all, undefined)).toEqual(all);
+    expect(legPartitions(all, "")).toEqual(all);
+  });
+
+  it("names only partitions that exist, so a rename cannot unbalance the legs unnoticed", () => {
+    expect(labels(all)).toEqual(expect.arrayContaining([...FIRST_LEG_PARTITIONS]));
+  });
+
+  it("gives a new package to the second leg without an entry", () => {
+    const names = [...workspacePackages(root), "keiko-new"];
+    const added = lintPartitions(names, globalIgnores(config));
+    expect(labels(legPartitions(added, "2"))).toContain("packages/keiko-new");
+  });
+
+  it("starts exactly the two legs the script knows, each with its own number", () => {
+    const workflow = parse(readFileSync(join(root, ".github/workflows/ci.yml"), "utf8"));
+    const job = workflow.jobs["repository-lint"];
+    expect(job.strategy.matrix.shard).toEqual([1, 2]);
+    expect(job.strategy["fail-fast"]).toBe(false);
+    const lint = job.steps.find((step) => step.run === "npm run lint");
+    expect(lint.env.KEIKO_LINT_LEG).toBe("${{ matrix.shard }}");
+  });
+
+  it.each([["0"], ["1/2"], ["all"], [" 1"]])("refuses the leg %j", (leg) => {
+    expect(() => legPartitions(all, leg)).toThrow("unsupported KEIKO_LINT_LEG");
+  });
+});
+
 describe("main", () => {
   // A repository of two linted packages, one package the global ignores leave out, and a
   // directory that is no workspace package.
@@ -335,6 +375,26 @@ describe("main", () => {
       expect(result.logs.at(-1)).toBe("lint-repository: PASS — 3 partitions");
       expect(readFileSync(summary, "utf8")).toContain("| packages/beta | 1.0 |");
       expect(result.errors).toEqual([]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("lints only its own leg when KEIKO_LINT_LEG names one", async () => {
+    const root = repository();
+    try {
+      const first = await run(root, { env: { KEIKO_LINT_LEG: "1" } });
+      const second = await run(root, { env: { KEIKO_LINT_LEG: "2" } });
+      expect(first.calls.map((call) => call.args[0])).toEqual(["."]);
+      expect(second.calls.map((call) => call.args[0])).toEqual(["packages/alpha", "packages/beta"]);
+      expect(first.logs.at(-1)).toBe("lint-repository: PASS — 1 partitions");
+      expect(second.logs.at(-1)).toBe("lint-repository: PASS — 2 partitions");
+      const failed = await run(root, { env: { KEIKO_LINT_LEG: "2" }, status: () => 1 });
+      expect(failed.code).toBe(1);
+      expect(failed.errors).toEqual(["lint-repository: FAIL — packages/alpha, packages/beta"]);
+      await expect(run(root, { env: { KEIKO_LINT_LEG: "3" } })).rejects.toThrow(
+        "unsupported KEIKO_LINT_LEG 3",
+      );
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

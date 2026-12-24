@@ -56,6 +56,7 @@ function runCiAggregate(overrides = {}) {
       SEMANTIC_DUPLICATION_RESULT: "success",
       SONAR_RULES_ENGINE_RESULT: "success",
       UI_RESULT: "success",
+      UI_JOURNEYS_RESULT: "success",
       VERIFIED_TREE_RESULT: "success",
       ...overrides,
     },
@@ -554,7 +555,9 @@ describe("dev quality workflows", () => {
     expect(find).toContain('".github/workflows/ci.yml workflow_dispatch success"');
     // The newest commit, not the newest upload, and a re-run never skips.
     expect(find).toContain("sort_by(.workflow_run.id) | reverse");
-    expect(find).toContain('[ "$last" = "success" ] && [ "$GITHUB_RUN_ATTEMPT" = "1" ]');
+    expect(find).toContain(
+      '[ "$last" = "success" ] && [ "$open" = "0" ] && [ "$GITHUB_RUN_ATTEMPT" = "1" ]',
+    );
     const steps = job.steps;
     const checkout = steps.find((step) => step.uses?.startsWith("actions/checkout@"));
     // The commit of the run that measured the coverage, so both describe one tree.
@@ -614,6 +617,7 @@ describe("dev quality workflows", () => {
       "firefox-smoke",
       "webkit-smoke",
       "ui",
+      "ui-journeys",
     ];
 
     for (const jobName of candidateJobs) {
@@ -634,8 +638,12 @@ describe("dev quality workflows", () => {
       }
       expect(checkout, `${jobName} checkout must exist`).toBeDefined();
       expect(checkout.with.ref, `${jobName} must pin the run revision`).toBe("${{ github.sha }}");
+      // A coverage job our Mac proved runs nothing of the candidate but the restore, whose files are
+      // bound to the tree by a signed statement; without them it verifies and measures as always.
+      const provable = ["coverage-packages", "coverage-ui", "coverage-scripts"].includes(jobName);
+      const unproven = provable ? "steps.mac-proof.outputs.restored != 'true' && " : "";
       expect(candidateCheck, `${jobName} must verify its candidate`).toMatchObject({
-        if: "${{ github.event_name == 'pull_request' }}",
+        if: `\${{ ${unproven}github.event_name == 'pull_request' }}`,
         env: {
           KEIKO_CANDIDATE_BASE_SHA: "${{ github.event.pull_request.base.sha }}",
           KEIKO_CANDIDATE_HEAD_SHA: "${{ github.event.pull_request.head.sha }}",
@@ -648,7 +656,13 @@ describe("dev quality workflows", () => {
       expect(
         candidateCheckAt,
         `${jobName} must verify before another action or candidate command runs`,
-      ).toBe(setupNodeAt + 1);
+      ).toBe(setupNodeAt + (provable ? 3 : 1));
+      if (provable) {
+        expect(steps.slice(setupNodeAt + 1, candidateCheckAt).map((step) => step.name)).toEqual([
+          "Restore what our Mac measured",
+          "Fetch the history after a failed restore",
+        ]);
+      }
       expect(steps.some((step) => step.name === "Verify candidate tree remains immutable")).toBe(
         false,
       );
@@ -793,13 +807,13 @@ describe("dev quality workflows", () => {
       ...Object.fromEntries(Object.entries(runs).map(([id, run]) => [`actions/runs/${id}`, run])),
       "actions/workflows": { workflow_runs: nights },
     });
-    const select = (world, analyzed = "") => {
+    const select = (world, analyzed = "", open = "0") => {
       const temp = mkdtempSync(join(tmpdir(), "keiko-sonar-select-"));
       try {
         writeFileSync(join(temp, "world.json"), JSON.stringify(world));
         // `gh api <path> --jq <filter>`: the answer of the longest matching path, filtered by jq.
         const gh = `gh() { local key; key="$(jq -r --arg url "$2" '[keys[] | select(. as $k | $url | contains($k))] | max_by(length)' "$W")"; jq --arg key "$key" '.[$key]' "$W" | jq -r "$4"; }`;
-        const curl = `curl() { printf '{"analyses":[{"revision":"%s"}]}' "$ANALYZED"; }`;
+        const curl = `curl() { case "\${!#}" in *issues/search*) printf '{"total":%s}' "$OPEN" ;; *) printf '{"analyses":[{"revision":"%s"}]}' "$ANALYZED" ;; esac; }`;
         const output = join(temp, "output");
         writeFileSync(output, "");
         const ran = spawnSync("bash", ["-c", `${gh}\n${curl}\n${find}`], {
@@ -808,6 +822,7 @@ describe("dev quality workflows", () => {
             ...process.env,
             W: join(temp, "world.json"),
             ANALYZED: analyzed,
+            OPEN: open,
             GITHUB_OUTPUT: output,
             GITHUB_REPOSITORY: "o/r",
             GITHUB_RUN_ATTEMPT: "1",
@@ -855,6 +870,12 @@ describe("dev quality workflows", () => {
         },
       };
       expect(select(again, "sha-5").output).toBe("run-id=5\nsha=sha-5\n");
+    });
+
+    it("analyzes an unchanged commit again while dev has an open issue or no readable count", () => {
+      for (const open of ["1", "null"]) {
+        expect(select(eligible, "sha-5", open).output).toBe("run-id=5\nsha=sha-5\n");
+      }
     });
   });
 

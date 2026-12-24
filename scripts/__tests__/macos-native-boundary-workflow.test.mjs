@@ -81,6 +81,13 @@ describe("macOS native boundary lane (#4521)", () => {
     expect(boundary.jobs["native-boundary"]["runs-on"]).toBe("macos-26");
   });
 
+  it("is granted by the release call everything any of its jobs asks for", () => {
+    const granted = release.jobs["native-boundary"].permissions;
+    for (const job of Object.values(boundary.jobs)) {
+      expect(granted).toMatchObject(job.permissions);
+    }
+  });
+
   it("runs every boundary suite as the standard account and fails on a skipped test", () => {
     const run = proofStep().run;
     expect(run).toContain("sudo -u keikoqa -H /usr/bin/env -i");

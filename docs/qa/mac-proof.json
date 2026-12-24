@@ -50,5 +50,134 @@
         }
       ]
     }
-  ]
+  ],
+  "coverage": {
+    "processors": ["arm64"],
+    "jobs": [
+      {
+        "id": "linux-coverage-packages-{shard}",
+        "job": "coverage-packages",
+        "name": "Coverage shard (packages {shard}/6)",
+        "legs": [
+          {
+            "shard": 1
+          },
+          {
+            "shard": 2
+          },
+          {
+            "shard": 3
+          },
+          {
+            "shard": 4
+          },
+          {
+            "shard": 5
+          },
+          {
+            "shard": 6
+          }
+        ],
+        "steps": [
+          "Verify pull-request merge candidate consistency",
+          "Verify governed Node.js and npm toolchain",
+          "npm ci --ignore-scripts",
+          "Setup Linux sandbox isolation",
+          "Provision the USearch HNSW runtime (Epic",
+          "Measure package coverage shard"
+        ],
+        "files": [
+          {
+            "artifact": "coverage-blob-packages-{shard}",
+            "name": "blob-{shard}-6.json",
+            "to": ".vitest-reports"
+          },
+          {
+            "artifact": "ci-test-failures-packages-{shard}",
+            "name": "packages-{shard}.json",
+            "to": "RUNNER_TEMP/ci-test-failures",
+            "whenFull": true
+          }
+        ]
+      },
+      {
+        "id": "linux-coverage-ui",
+        "job": "coverage-ui",
+        "name": "Coverage suite (keiko-ui)",
+        "legs": [{}],
+        "steps": [
+          "Verify pull-request merge candidate consistency",
+          "Verify governed Node.js and npm toolchain",
+          "npm ci --ignore-scripts",
+          "Setup Linux sandbox isolation",
+          "Provision the USearch HNSW runtime (Epic",
+          "Build internal packages so workspace dist resolves",
+          "Measure keiko-ui coverage"
+        ],
+        "files": [
+          {
+            "artifact": "coverage-report-ui",
+            "name": "lcov.info",
+            "to": "packages/keiko-ui/coverage"
+          },
+          {
+            "artifact": "coverage-report-ui",
+            "name": "coverage-summary.json",
+            "to": "packages/keiko-ui/coverage"
+          },
+          {
+            "artifact": "ci-test-failures-ui",
+            "name": "ui.json",
+            "to": "RUNNER_TEMP/ci-test-failures",
+            "whenFull": true
+          }
+        ]
+      },
+      {
+        "id": "linux-coverage-scripts-{shard}",
+        "job": "coverage-scripts",
+        "name": "Coverage shard (scripts {shard}/3)",
+        "legs": [
+          {
+            "shard": 1
+          },
+          {
+            "shard": 2
+          },
+          {
+            "shard": 3
+          }
+        ],
+        "steps": [
+          "Verify pull-request merge candidate consistency",
+          "Verify governed Node.js and npm toolchain",
+          "npm ci --ignore-scripts",
+          "Setup Linux sandbox isolation",
+          "Provision the USearch HNSW runtime (Epic",
+          "Build internal packages so workspace dist resolves",
+          "Measure script coverage shard"
+        ],
+        "files": [
+          {
+            "artifact": "coverage-blob-scripts-{shard}",
+            "name": "blob-{shard}-3.json",
+            "to": ".vitest-reports"
+          },
+          {
+            "artifact": "ci-test-failures-scripts-{shard}",
+            "name": "scripts-{shard}.json",
+            "to": "RUNNER_TEMP/ci-test-failures",
+            "whenFull": true
+          }
+        ]
+      }
+    ],
+    "history": [
+      {
+        "date": "2026-12-23",
+        "change": "introduced",
+        "calibration": "pending: compare one run of our Mac with GitHub's for the same tree, and let the red control go red"
+      }
+    ]
+  }
 }

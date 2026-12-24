@@ -136,7 +136,8 @@ A change is done only when the gates that apply to it pass. **Heavy checks run o
 end**, when the pull request is complete: while you work, run only the light checks (`typecheck`,
 `lint`, `format:check` and the targeted tests of the files you changed). The full suites, e2e,
 evidence regeneration and anything that needs Docker run once at the end, in GitHub CI or once
-locally, never per step or per push. `gates:sonar` runs once locally, because no workflow runs it.
+locally, never per step or per push; the quick check before a push (`npm run check:before-push`) runs
+the suites of the packages a change reaches. `gates:sonar` runs once locally, because no workflow runs it.
 CI is the final arbiter, never your test loop. The independent review before every push (§11) stays.
 
 > **`npm test` (vitest) does NOT type-check or lint.** Run them separately, every time.
@@ -347,7 +348,8 @@ contribute; this section binds everyone who does, every maintainer included, per
 
 ### Review before every push
 
-- **No push without an independent review.** A reviewer who did not write the change checks the
+- **No push without an independent review.** It is recorded per file content; without that record the quick
+  check is red, outside a listed contributor's clone ([`docs/qa/pre-push-review.md`](docs/qa/pre-push-review.md), "The record"). A reviewer who did not write the change checks the
   whole system, not only the diff: entry paths and callers, architecture (§4), security and
   privacy, logging (§8), tests that would fail without the change, UI/UX against
   [`design-system/`](design-system/index.html) (every function reachable unless an owner decision
@@ -370,7 +372,9 @@ contribute; this section binds everyone who does, every maintainer included, per
   it does not fall across cycles, fix the process at its root.
 - **Every push gets a review note** on the PR: reviewers by role, scope, blockers and fix commits,
   link to the follow-up entries.
-- No reviewer model or tool is prescribed. The review adds to the gates (§3), CI and CodeRabbit and
+- The review before a push follows its versioned procedure
+  ([`docs/qa/pre-push-review.md`](docs/qa/pre-push-review.md)): it names one model, so that runs can be compared
+  (owner decision), and an outside command line as a last look. The review adds to the gates (§3), CI and CodeRabbit and
   never replaces them.
 - **Every maintainer reviews an open pull request with the one reviewer-auditor brief,**
   [`docs/qa/reviewer-auditor.md`](docs/qa/reviewer-auditor.md). It is a living document: improve it

@@ -83,7 +83,9 @@ function headline(summary) {
 
 function peakLine(peak) {
   const percent = (value) => `${String(Math.round(value * 100))} %`;
-  return `Peak load: CPU ${percent(peak.cpu)}, memory ${percent(peak.memory)}, ${String(peak.openFiles)} open files.`;
+  const jobs = peak.cpuWhile ?? [];
+  const during = jobs.length === 0 ? "" : ` (while ${jobs.join(", ")})`;
+  return `Peak load: CPU ${percent(peak.cpu)}${during}, memory ${percent(peak.memory)}, ${String(peak.openFiles)} open files.`;
 }
 
 /** The printed report. `run` is `{ identity, jobs, names, elapsed, peak, directory }`. */

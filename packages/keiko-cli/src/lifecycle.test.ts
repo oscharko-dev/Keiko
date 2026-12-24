@@ -48,6 +48,7 @@ import {
   writeExclusivePidFile,
   writeOpenPrograms,
 } from "./state-paths.js";
+import { virtualSleep } from "./test-support/virtual-clock.js";
 
 const TEST_LAUNCH_ID = "ab".repeat(16);
 
@@ -205,6 +206,7 @@ async function expectNativeHealthStartFailure(
 }
 
 afterEach(() => {
+  vi.useRealTimers();
   for (const root of tempRoots.splice(0)) {
     rmSync(root, { recursive: true, force: true });
   }
@@ -430,7 +432,7 @@ describe("runLifecycleCli", () => {
         isProcessAlive: () => true,
         killProcess,
         verifyLaunchIdentity: () => false,
-        sleep: () => Promise.resolve(),
+        sleep: virtualSleep(),
       },
     );
     expect(code).toBe(1);

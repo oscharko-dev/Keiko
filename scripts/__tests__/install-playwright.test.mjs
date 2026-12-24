@@ -173,13 +173,13 @@ describe("the browser jobs of the pull-request workflow", () => {
 
   it("install their browsers through this script only", () => {
     expect(workflow).not.toContain("playwright install");
-    expect(workflow.match(/node scripts\/install-playwright\.mjs \w+/gu)).toHaveLength(4);
+    expect(workflow.match(/node scripts\/install-playwright\.mjs \w+/gu)).toHaveLength(5);
   });
 
   it("bound each install step well below the job limit", () => {
     const steps = workflow.match(/timeout-minutes: 15\n +run: node scripts\/install-playwright/gu);
 
-    expect(steps).toHaveLength(3);
+    expect(steps).toHaveLength(4);
   });
 });
 

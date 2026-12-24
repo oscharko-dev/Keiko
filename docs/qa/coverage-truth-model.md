@@ -59,6 +59,10 @@ keiko-ui new code) and was corrected in ADR-0158.
 | keiko-ui | `packages/keiko-ui/vitest.coverage.config.ts` | `coverage-ui`                  | `lcov.info` + `coverage-summary.json` artifact                        |
 | scripts  | `vitest.coverage.scripts.config.ts`           | `coverage-scripts` (3 shards)  | vitest blob reports, merged by `coverage-sonar` with `--mergeReports` |
 
+With a valid proof of the project's own Mac a job restores the files measured there for the same tree
+instead of executing its suite ([`local-ci.md`](local-ci.md); switched off). `coverage-sonar` judges them
+the same way.
+
 `coverage-sonar` downloads all three, reassembles the package and script summaries from their blobs, and is the only job that
 evaluates anything. No other job measures coverage — the `ui` job used to run the keiko-ui suite a
 second time and judge its own discarded copy; ADR-0158 D4 removed it.
