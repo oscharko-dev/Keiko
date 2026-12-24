@@ -1868,9 +1868,15 @@ export class CodingRuntimeAuthorityService {
       return undefined;
     }
     if (!this.registry.revalidateRetainedRuntime(reference, nowIso).ok) return undefined;
+    const authority = narrowAuthorityToMode(active.authority, this.activeEffectiveMode);
+    // Git delivery checks this expiry itself: a pause moves it, like every limit of the run.
+    const nowMs = Date.parse(nowIso);
     return {
       ...active,
-      authority: narrowAuthorityToMode(active.authority, this.activeEffectiveMode),
+      authority: {
+        ...authority,
+        expiresAt: this.activeExpiresAt(active.runId, authority.expiresAt, nowMs),
+      },
     };
   }
 

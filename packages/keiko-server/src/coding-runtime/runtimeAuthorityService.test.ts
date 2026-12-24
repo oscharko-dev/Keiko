@@ -2910,6 +2910,19 @@ describe("a pause costs no working time (FU-1214-13.1)", () => {
     });
   });
 
+  it("moves the expiry Git delivery checks by the pause", () => {
+    const { authority } = clocked();
+    const issued = authority.gitDeliveryAuthorityPort().current(at(1_000))?.authority.expiresAt;
+    expect(authority.pause("run-1", at(45_000))).toMatchObject({ ok: true });
+    expect(authority.resume("run-1", "supervised-coding", at(3 * HOUR + 45_000))).toMatchObject({
+      ok: true,
+    });
+    const resumed = authority.gitDeliveryAuthorityPort().current(at(3 * HOUR + 46_000));
+    expect(Date.parse(resumed?.authority.expiresAt ?? "")).toBe(
+      Date.parse(issued ?? "") + 3 * HOUR,
+    );
+  });
+
   it("ends the authority of a run paused for longer than the upper bound", () => {
     const { authority, capability } = clocked();
     expect(authority.pause("run-1", at(1_000))).toMatchObject({ ok: true });
