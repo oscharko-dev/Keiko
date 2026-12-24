@@ -224,7 +224,8 @@ the lab does not read them, and it does not judge warnings. Nor does it see whic
 6. **Consistency**: a document gets the same outcome alone and inside the all-documents job.
 
 A job that makes **no progress for 10 minutes** is classified as `hang` and stopped. Every product
-event and every activity-log line of the job counts as progress, and so does growth of the job's
+event before the job's end, readable or not, and every activity-log line of the job counts as
+progress, and so does growth of the job's
 store past the largest size seen so far: a large PDF is extracted and stored window by window
 without an event or a log line in between. A store rewritten in place or shrinking is no progress, and
 neither is growth past 4 GiB (`STORE_PROGRESS_LIMIT_BYTES`, written into every result; the largest
@@ -260,7 +261,8 @@ own record (product modules, store, capsule or extraction capabilities failed be
 lab's own code failed while tracking the events), exits with code 74 because it could not read its
 spec or write its result (a full disk, a locked file) and said so first over its channel, could not be
 started at all, ended, fell silent or passed the memory limit before it called the product (the
-child says so right before each `runIndexingJob` and waits until the parent has it, so loading the product, the extraction
+child says so right before each `runIndexingJob` and waits until the message is written to the
+channel, which the parent reads before the child's close event, so loading the product, the extraction
 capabilities and the store are the lab's own setup), or left a file the lab
 cannot read afterwards (its result after it said the result was written, or its peak memory; a completed job without a
 peak memory would leave invariant 5 unchecked). A
