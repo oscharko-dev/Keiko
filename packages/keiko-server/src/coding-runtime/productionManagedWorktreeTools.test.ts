@@ -2926,6 +2926,7 @@ describe("production managed worktree tools", () => {
     expect(observeVerification).toHaveBeenCalledExactlyOnceWith(notRun, {
       targetOf: expect.any(Function) as unknown,
       editRevision: undefined,
+      admittedAtMs: expect.any(Number) as unknown,
     });
   });
 
@@ -5638,7 +5639,6 @@ function nativeCheckSequence(windows = false): {
         completedShell(callId, command, exit, workdir, windows),
       );
       expect(result).toBe("counted");
-      expect(events.length).toBeGreaterThan(cursor);
       for (const event of events.slice(cursor)) {
         const summary = event.verificationSummary;
         if (summary === undefined || event.verificationTargetDigest === undefined)
@@ -5658,6 +5658,18 @@ function nativeCheckSequence(windows = false): {
 }
 
 describe("native check scope through history, settlement and the run ledger", () => {
+  // One order for the display and the commit proof (FU-1220-27.1): a passing run that was admitted
+  // before a red result of the same check arrived may have read other files, so it answers nothing.
+  it("keeps a red check red when an earlier admitted run of it passes late", () => {
+    const { ledger, runId, start } = nativeCheckSequence();
+    const early = start("npm test");
+    start("npm test")(1);
+    early(0);
+    expect(ledger.failedCheck(runId)).toBeDefined();
+    start("npm test")(0);
+    expect(ledger.failedCheck(runId)).toBeUndefined();
+  });
+
   it.each([
     ["npm.cmd run test", true],
     ["NPM.CMD run-script test", true],

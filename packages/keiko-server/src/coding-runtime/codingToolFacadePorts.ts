@@ -485,6 +485,8 @@ export interface CodingToolNativeVerificationResult {
   /** The run's edit revision when the command was admitted: a pass proves no later edit. */
   readonly editRevision: number | undefined;
   readonly durationMs: number;
+  /** When the command was admitted, on the order of `checkOrderNowMs`. */
+  readonly admittedAtMs: number;
   /** The run's admission observer captured with the command; told only after it executed. */
   readonly executed: CodingVerificationExecutedObserver | undefined;
   /**

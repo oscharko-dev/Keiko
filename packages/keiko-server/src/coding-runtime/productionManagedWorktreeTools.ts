@@ -145,7 +145,9 @@ import {
   ProjectCheckTargets,
   type NativeCheckTarget,
 } from "./projectCheckTargets.js";
-import type { VerificationCheckScope } from "../gitDelivery/openFailedChecks.js";
+import { checkOrderNowMs } from "../gitDelivery/checkOrder.js";
+import { ranRed, type VerificationCheckScope } from "../gitDelivery/openFailedChecks.js";
+import { CheckResultOrder } from "./codingCheckResultOrder.js";
 import type {
   RepositorySemanticSearchLease,
   RepositorySemanticSearchResolver,
@@ -403,6 +405,7 @@ const CODING_RUNTIME_VERIFICATION_OPERATION = defineActivityLogOperation({
         "credit-unavailable",
         "native-proof",
         "shared-target",
+        "superseded",
       ],
     },
     stepCount: { type: "integer", dataClass: "count", required: false },
@@ -826,10 +829,11 @@ export function createProductionManagedWorktreeToolFacade(
     input.workspaceRoot,
     input.windowsMappedShell === true,
   );
+  const order = new CheckResultOrder();
   const facade = createRuntimeCodingToolFacade(
     input.authority,
     managedWorktreeAuthorityContext(input),
-    governedPorts(input, checkTargets, readEdit),
+    governedPorts(input, checkTargets, readEdit, order),
     {
       toolProfile: input.toolProfile,
       windowsMappedShell: input.windowsMappedShell,
@@ -852,7 +856,7 @@ export function createProductionManagedWorktreeToolFacade(
       ...(input.observeEditOutcome === undefined
         ? {}
         : { observeEditOutcome: input.observeEditOutcome }),
-      nativeVerification: nativeVerificationHooks(input, checkTargets),
+      nativeVerification: nativeVerificationHooks(input, checkTargets, order),
     },
   );
   const acceptedInitialization = acceptedInitializationFacet(input, readEdit);
@@ -958,6 +962,7 @@ function governedPorts(
   input: ProductionManagedWorktreeToolInput,
   checkTargets: ProjectCheckTargets,
   readEdit: CodingToolReadEditPorts,
+  order: CheckResultOrder,
 ): CodingToolGovernedPorts {
   const catalog = input.skillCatalog ?? createServerApprovedSkillCatalog();
   const failed = (): Promise<{ readonly status: "failed" }> =>
@@ -968,7 +973,7 @@ function governedPorts(
     ...auxiliaryPorts(input, catalog),
     repositorySearch: buildRepositorySearchPort(input),
     commandRunner: admittingRunManifest(buildCommandRunner(input), input),
-    verificationRunner: buildVerificationRunner(input, checkTargets),
+    verificationRunner: buildVerificationRunner(input, checkTargets, order),
     gitAuthority: buildRuntimeGitPort(input),
     deliveryAuthority: buildVerifiedCommitPort(input),
     connectorAuthority: buildSidecarCapabilityPort<"connector">(
@@ -1886,6 +1891,7 @@ const VERIFICATION_OUTCOME_REASON_CODES: Readonly<
 function buildVerificationRunner(
   input: ProductionManagedWorktreeToolInput,
   checkTargets: ProjectCheckTargets,
+  order: CheckResultOrder,
 ): CodingToolGovernedPorts["verificationRunner"] {
   const sequence = { value: 0 };
   // One verification of the run at a time (#3907 AC3, lab lane T6): every candidate ticket voids
@@ -1895,7 +1901,7 @@ function buildVerificationRunner(
   let previous: Promise<unknown> = Promise.resolve();
   const execute: VerificationRunnerExecute = (request, signal, guard) => {
     const next = Promise.allSettled([previous]).then(() =>
-      runVerificationCall(input, { sequence, checkTargets }, request, signal, guard),
+      runVerificationCall(input, { sequence, checkTargets, order }, request, signal, guard),
     );
     previous = next;
     return next;
@@ -1912,7 +1918,11 @@ function noteCheckWrites(root: string, attempt: VerificationAttempt): void {
 
 async function runVerificationCall(
   input: ProductionManagedWorktreeToolInput,
-  run: { readonly sequence: { value: number }; readonly checkTargets: ProjectCheckTargets },
+  run: {
+    readonly sequence: { value: number };
+    readonly checkTargets: ProjectCheckTargets;
+    readonly order: CheckResultOrder;
+  },
   request: Parameters<VerificationRunnerExecute>[0],
   signal: Parameters<VerificationRunnerExecute>[1],
   guard: Parameters<VerificationRunnerExecute>[2],
@@ -1924,11 +1934,12 @@ async function runVerificationCall(
   // catalog's ceilings both run from admission, so the wait below must be measured from here
   // and not from the moment the first attempt failed (owner review, PR #3452).
   const enteredAtMs = Date.now();
+  const admittedAtMs = checkOrderNowMs();
   const editRevision = input.verificationRevision?.();
   const executed = input.verificationAdmitted?.();
   const target = run.checkTargets.governed(request);
   // One governed call is one check, so every step of its report answers for the same target.
-  const scope = { targetOf: (): string => target, editRevision };
+  const scope = { targetOf: (): string => target, editRevision, admittedAtMs };
   let attempt = await runVerificationAttempt(input, request, kind, guard, signal, bound, scope);
   if (attempt.outcome === "threw" && attempt.error instanceof WorkspaceTrustRequiredError) {
     if (await settleWorkspaceScriptTrust(input, signal, enteredAtMs, attempt.error.trustScope)) {
@@ -1952,7 +1963,7 @@ async function runVerificationCall(
     run.sequence.value,
     attempt.report,
     { verifierId: kind, target },
-    editRevision,
+    { editRevision, admittedAtMs, order: run.order },
   );
   return verificationOutcome(input, attempt, guard, signal);
 }
@@ -3061,8 +3072,19 @@ function publishVerification(
   sequence: number,
   report: VerificationReport,
   check: { readonly verifierId: VerificationKind; readonly target: string },
-  editRevision: number | undefined,
+  run: {
+    readonly editRevision: number | undefined;
+    readonly admittedAtMs: number;
+    readonly order: CheckResultOrder;
+  },
 ): void {
+  const { editRevision } = run;
+  const answer = {
+    passed: report.overallStatus === "passed",
+    red: report.results.some(ranRed),
+    startedAtMs: run.admittedAtMs,
+  };
+  if (!resultCounts(input, run.order, { ...check, editRevision }, answer, check.verifierId)) return;
   const failure = modelVerificationFailure(report);
   const event: CodingWorkbenchRuntimeEvent = {
     schemaVersion: CODING_WORKBENCH_RUNTIME_CONTRACT_VERSION,
@@ -3105,6 +3127,7 @@ function publishVerification(
 function nativeVerificationHooks(
   input: ProductionManagedWorktreeToolInput,
   checkTargets: ProjectCheckTargets,
+  order: CheckResultOrder,
 ): CodingToolNativeVerificationHooks {
   let sequence = 0;
   return {
@@ -3113,7 +3136,7 @@ function nativeVerificationHooks(
     blocked: input.verificationBlocked,
     publish: (result): void => {
       sequence += 1;
-      publishNativeVerification(input, sequence, result, checkTargets.native(result));
+      publishNativeVerification(input, sequence, result, checkTargets.native(result), order);
     },
     credited: (resources, readScripts): readonly VerificationKind[] =>
       openCodeNativeCreditedKinds(
@@ -3143,7 +3166,7 @@ function nativeCommitProof(
   if (input.verifiedCommitService === undefined) return undefined;
   const editRevision = input.verificationRevision?.();
   // Taken before the ticket's Git read: the shell line does not wait for it.
-  const admittedAtMs = Date.now();
+  const admittedAtMs = checkOrderNowMs();
   const opened = openNativeCommitProof(input);
   return {
     settle: (outcome): void => {
@@ -3356,13 +3379,36 @@ function recordSharedVerificationTarget(
   );
 }
 
+/** A late pass that answers no red result is not shown; the line says which check it was. */
+function resultCounts(
+  input: ProductionManagedWorktreeToolInput,
+  order: CheckResultOrder,
+  result: Parameters<CheckResultOrder["counts"]>[0],
+  outcome: Parameters<CheckResultOrder["counts"]>[1],
+  verifierId: VerificationKind,
+): boolean {
+  if (order.counts(result, outcome)) return true;
+  (input.activityLog ?? processServerLogSink()).write(
+    activityLogEvent(
+      CODING_RUNTIME_VERIFICATION_OPERATION,
+      { correlationId: toolRunCorrelationId(input) ?? UNKNOWN_CORRELATION_ID },
+      { state: "superseded", verifierId },
+    ),
+  );
+  return false;
+}
+
 function publishNativeVerification(
   input: ProductionManagedWorktreeToolInput,
   sequence: number,
   result: CodingToolNativeVerificationResult,
   target: NativeCheckTarget,
+  order: CheckResultOrder,
 ): void {
   result.executed?.(target.digest);
+  const answer = { passed: result.passed, red: !result.passed, startedAtMs: result.admittedAtMs };
+  const counted = { target: target.digest, editRevision: result.editRevision };
+  if (!resultCounts(input, order, counted, answer, result.kind)) return;
   const status = result.passed ? "passed" : "failed";
   const passedCount = result.passed ? 1 : 0;
   const failedCount = result.passed ? 0 : 1;

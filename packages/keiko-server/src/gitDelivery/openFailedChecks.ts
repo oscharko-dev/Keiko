@@ -14,6 +14,7 @@ import type {
 } from "@oscharko-dev/keiko-contracts";
 import { windowsScriptRefusal } from "@oscharko-dev/keiko-tools/internal/exec";
 import { sameGitHeadState } from "@oscharko-dev/keiko-tools/internal/git-mutation";
+import { answersRed } from "./checkOrder.js";
 import type { VerifiedCommitFacts } from "./verifiedCommitTypes.js";
 
 /** What a caller knows about the check of one report beyond the report itself. */
@@ -59,7 +60,7 @@ export function sameCommitCandidate(a: VerifiedCommitFacts, b: VerifiedCommitFac
 
 // A check that started and ended red. A denied or cancelled step did not run, and a step whose
 // script file Windows refused did not either: none of them is a failure to hold against a commit.
-function ranRed(result: VerificationResult): boolean {
+export function ranRed(result: VerificationResult): boolean {
   return (
     (result.status === "failed" ||
       result.status === "timed-out" ||
@@ -172,10 +173,8 @@ export class OpenFailedChecks {
       const target = scope.targetOf?.(result.kind) ?? result.kind;
       this.failures = this.failures.flatMap((failure) => {
         if (failure.target !== target) return [failure];
-        // A run that started before the red result arrived may have read other files, and the same
-        // millisecond proves no order.
         const startedAtMs = scope.admittedAtMs ?? report.startedAtMs;
-        if (startedAtMs <= failure.arrivedAtMs) return [failure];
+        if (!answersRed(startedAtMs, failure.arrivedAtMs)) return [failure];
         return afterPass(failure, state) ?? [];
       });
     }

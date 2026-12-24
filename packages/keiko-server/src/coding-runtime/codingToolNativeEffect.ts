@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 
+import { checkOrderNowMs } from "../gitDelivery/checkOrder.js";
 import { EDITOR_AGENT_CHANGESET_MAX_PATCH_BYTES } from "@oscharko-dev/keiko-contracts/runtime/editor-agent";
 import type {
   CodingWorkbenchMode,
@@ -310,7 +311,7 @@ function nativeVerificationTracker(
         credited: hooks.credited?.(resources, true) ?? [],
         editRevision: hooks.revision?.(),
         executed: hooks.admitted?.(),
-        admittedAtMs: Date.now(),
+        admittedAtMs: checkOrderNowMs(),
         commitProof: hooks.commitProof?.(),
       });
     },
@@ -328,6 +329,7 @@ function nativeVerificationTracker(
       const result = {
         passed,
         editRevision: entry.editRevision,
+        admittedAtMs: entry.admittedAtMs,
         durationMs,
         ...checked,
       };
