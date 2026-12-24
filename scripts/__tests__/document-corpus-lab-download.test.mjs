@@ -103,6 +103,21 @@ describe("document corpus lab: download", () => {
     expect(readdirSync(dir)).toEqual([]);
   });
 
+  it("asks for the stored bytes and leaves an encoded length to the streamed size check", async () => {
+    let asked;
+    const fetchImpl = async (_url, init) => {
+      asked = init.headers["accept-encoding"];
+      // A server that encodes anyway announces the encoded length, over the declared size.
+      return answer(200, {
+        headers: { "content-length": "999999", "content-encoding": "gzip" },
+      });
+    };
+    expect((await downloadEntry(entry(), { cacheDir: cacheDir(), fetchImpl })).status).toBe(
+      "downloaded",
+    );
+    expect(asked).toBe("identity");
+  });
+
   it("refuses an announced size over the declared one before reading", async () => {
     const { fetchImpl } = scripted(answer(200, { headers: { "content-length": "999999" } }));
     expect((await downloadEntry(entry(), { cacheDir: cacheDir(), fetchImpl })).status).toBe(

@@ -77,7 +77,9 @@ export async function fetchFollowing(address, fetchImpl, signal) {
   for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
     let response;
     try {
-      response = await fetchImpl(current, { redirect: "manual", signal }); // NOSONAR typescript:S9382 -- each hop depends on the previous answer.
+      // The bytes as stored: no transfer encoding, so a size the server announces is the file's own.
+      const headers = { "accept-encoding": "identity" };
+      response = await fetchImpl(current, { redirect: "manual", signal, headers }); // NOSONAR typescript:S9382 -- each hop depends on the previous answer.
     } catch {
       throw new DownloadRefusal("not-available", "the address did not answer");
     }
@@ -90,7 +92,10 @@ export async function fetchFollowing(address, fetchImpl, signal) {
 
 function declaredLengthProblem(response, entry) {
   const header = response.headers.get("content-length");
-  if (header === null) return undefined;
+  // A server that encodes anyway announces the encoded length: only the streamed cap on the decoded
+  // bytes can judge the size then.
+  const encoding = response.headers.get("content-encoding");
+  if (header === null || (encoding !== null && encoding !== "identity")) return undefined;
   const length = Number(header);
   return Number.isFinite(length) && length > entry.sizeBytes ? length : undefined;
 }

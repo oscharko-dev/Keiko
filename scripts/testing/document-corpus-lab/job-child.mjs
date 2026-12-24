@@ -190,8 +190,23 @@ function jobSummary(result) {
   };
 }
 
+// The name of a thrown value, untrusted product output: a value the lab cannot even inspect (a revoked
+// proxy, a name getter that throws) is `unreadable-error`, never a fault of the lab.
 function errorName(error) {
-  return error instanceof Error ? safeErrorName(error.name) : "non-error-throw";
+  try {
+    return error instanceof Error ? safeErrorName(error.name) : "non-error-throw";
+  } catch {
+    return "unreadable-error";
+  }
+}
+
+// The product's iterator for one job, or the name of what its start threw: the job's `escaped`.
+function startIterator(product, jobOptions) {
+  try {
+    return { iterator: product.lk.runIndexingJob(jobOptions)[Symbol.asyncIterator]() };
+  } catch (error) {
+    return { escaped: errorName(error) };
+  }
 }
 
 /** Runs one step after a job has started; a throw becomes a finding of that job, never a lab failure. */
@@ -293,8 +308,10 @@ export async function runOnce(product, store, options) {
   // tracking ends the child as a lab failure instead of blaming the product. The `indexing`
   // message is written to the channel before any product code of the job runs.
   await onIndexing();
-  const iterator = product.lk.runIndexingJob(jobOptions)[Symbol.asyncIterator]();
-  for (;;) {
+  const started = startIterator(product, jobOptions);
+  const { iterator } = started;
+  if (iterator === undefined) escaped = started.escaped;
+  while (iterator !== undefined) {
     let step;
     try {
       step = await iterator.next(); // NOSONAR typescript:S9382 -- the product yields one event at a time.

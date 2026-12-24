@@ -1435,6 +1435,37 @@ describe("document corpus lab: who a throw belongs to", () => {
     expect(run.job.status).toBe("no-terminal-event");
   });
 
+  it("names a thrown value the lab cannot inspect unreadable, as the job's finding", async () => {
+    const { proxy, revoke } = Proxy.revocable({}, {});
+    revoke();
+    const badName = new Error("x");
+    Object.defineProperty(badName, "name", {
+      get() {
+        throw new TypeError("product");
+      },
+    });
+    for (const thrown of [proxy, badName]) {
+      const run = await runOnce(fakeProduct([], thrown), {}, options);
+      expect(run.escaped).toBe("unreadable-error");
+    }
+    // A start that throws at once is the job's escaped finding too.
+    const product = fakeProduct([]);
+    product.lk.runIndexingJob = () => {
+      throw new RangeError("start");
+    };
+    const started = await runOnce(product, {}, options);
+    expect(started.escaped).toBe("RangeError");
+    expect(started.job.status).toBe("no-terminal-event");
+    // An after-job step that throws such a value is named the same way.
+    const errors = [];
+    expect(
+      afterJob(errors, "pod-summary", () => {
+        throw proxy;
+      }),
+    ).toBeNull();
+    expect(errors).toEqual(["pod-summary:unreadable-error"]);
+  });
+
   it("checks every field the lab reads against its closed values", async () => {
     const holder = Object.create(null);
     const result = (status) => ({
