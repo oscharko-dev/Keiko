@@ -13,7 +13,7 @@ import {
   type TextualToolCallRecoveryOutcome,
   type ToolIndex,
 } from "./coding-textual-tool-call.js";
-import { redactContent } from "@oscharko-dev/keiko-security";
+import { distinctiveSecrets, redactContent } from "@oscharko-dev/keiko-security";
 import { currentRedactionSecrets } from "./deps.js";
 import { ACTIVITY_FAILURE_DIAGNOSTIC_FIELDS } from "./activity-line-fields.js";
 import {
@@ -163,12 +163,10 @@ import {
   awaitInitializedConversationReadiness,
   ensureCodingWorkbenchContextWindows,
   joinRunningWorkbenchProof,
-  isAnyCodingWorkbenchProbePending,
   isAnyCodingWorkbenchProbeUnanswered,
   isCodingWorkbenchProbePending,
   isCodingWorkbenchProbeUnanswered,
   isConversationReadinessCheckRunning,
-  pendingConversationReadiness,
   renewConversationReadinessFromAnswer,
   withholdRunningWorkbenchProbesForLiveRun,
 } from "./gateway-readiness.js";
@@ -6189,8 +6187,10 @@ function gatewayReadinessProjection(
     return result;
   // #3591 (1.1.7): while the automatic probe is still running against a slow gateway the shortfall
   // is not a verdict. The profile says so, and the Workbench re-reads it instead of refusing.
-  const pending = readinessProbePending(deps, result);
-  const reason = settledShortfallReason(deps, result, shortfall, pending);
+  // Only the model that was asked for counts: a check of another one says nothing about it.
+  const asked = result.status === "available" ? result.modelAlias : modelId;
+  const pending = readinessProbePending(deps, asked);
+  const reason = settledShortfallReason(deps, asked, shortfall, pending);
   logReadinessShortfall(ctx, result, reason, pending, shortfall);
   // An open verification replaces the stored shortfall for an unavailable projection too (an
   // unverified tool-calling proof whose probe is still running), or the Workbench would stop
@@ -6204,12 +6204,12 @@ function gatewayReadinessProjection(
 // reported unverified, never as unable to call tools, and is checked again when someone asks.
 function settledShortfallReason(
   deps: UiHandlerDeps,
-  result: CodingWorkbenchSidecarGatewayResult,
+  asked: string | undefined,
   shortfall: "model-context-window-insufficient" | "no-tool-calling" | "tool-calling-unverified",
   pending: boolean,
 ): CodingWorkbenchReadinessShortfall {
   if (pending) return "model-verification-pending";
-  return shortfall === "no-tool-calling" && readinessProbeUnanswered(deps, result)
+  return shortfall === "no-tool-calling" && readinessProbeUnanswered(deps, asked)
     ? "tool-calling-unverified"
     : shortfall;
 }
@@ -6299,31 +6299,30 @@ type CodingWorkbenchReadinessShortfall =
   | "model-verification-pending"
   | "conversation-not-ready";
 
-function readinessProbePending(
-  deps: UiHandlerDeps,
-  result: CodingWorkbenchSidecarGatewayResult,
-): boolean {
+// An unavailable projection names no model, so without a pick its verification is open while a check
+// of any model the Workbench could still elect is.
+function readinessProbePending(deps: UiHandlerDeps, asked: string | undefined): boolean {
   const config = currentGatewayConfig(deps);
   if (config === undefined) return false;
-  // A running activation check from Settings > Models precedes the tool-calling proof: the
-  // shortfall is not a verdict yet (ADR-0171 D2, amended 2026-11-16).
-  if (pendingConversationReadiness(deps).length > 0) return true;
-  // An unavailable projection (an unverified tool-calling proof) names no model: its verification
-  // is open while any model the Workbench could still elect has an open probe.
-  return result.status === "available"
-    ? isCodingWorkbenchProbePending(config, result.modelAlias)
-    : isAnyCodingWorkbenchProbePending(config);
+  if (asked !== undefined) return modelCheckOpen(deps, config, asked);
+  return config.providers.some((provider) => modelCheckOpen(deps, config, provider.modelId));
 }
 
-function readinessProbeUnanswered(
-  deps: UiHandlerDeps,
-  result: CodingWorkbenchSidecarGatewayResult,
-): boolean {
+// A running activation check from Settings > Models precedes the tool-calling proof: the shortfall
+// is not a verdict yet (ADR-0171 D2, amended 2026-11-16).
+function modelCheckOpen(deps: UiHandlerDeps, config: GatewayConfig, modelId: string): boolean {
+  return (
+    isConversationReadinessCheckRunning(deps, modelId) ||
+    isCodingWorkbenchProbePending(config, modelId)
+  );
+}
+
+function readinessProbeUnanswered(deps: UiHandlerDeps, asked: string | undefined): boolean {
   const config = currentGatewayConfig(deps);
   if (config === undefined) return false;
-  return result.status === "available"
-    ? isCodingWorkbenchProbeUnanswered(config, result.modelAlias)
-    : isAnyCodingWorkbenchProbeUnanswered(config);
+  return asked === undefined
+    ? isAnyCodingWorkbenchProbeUnanswered(config)
+    : isCodingWorkbenchProbeUnanswered(config, asked);
 }
 
 // A verification that is still running is a state the Workbench re-reads, not a shortfall, so it is
@@ -6937,7 +6936,9 @@ function invalidContinuationState(
   secrets: readonly string[],
 ): boolean {
   if (withTools && (state?.trim().length ?? 0) === 0) return true;
-  return state !== undefined && redactContent(state, "preserve", secrets) !== state;
+  return (
+    state !== undefined && redactContent(state, "preserve", distinctiveSecrets(secrets)) !== state
+  );
 }
 
 function validateReasoningContinuation(
