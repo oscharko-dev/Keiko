@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 // The gate `check:grounded-retrieval-quality` must judge retrieval, not the host: on Windows the
 // product asks its file system for `\eval-repository\src\…`, and a corpus that answered only `/`
 // paths reported every document as unavailable. This runs the same eval under Windows path rules on
-// any host; the cross-platform CI job runs the gate itself on Windows.
+// any host. It simulates the path rules only; it is no run on Windows.
 vi.mock("node:path", async (importOriginal) => {
   const path = await importOriginal<typeof import("node:path")>();
   return { ...path.win32, default: path.win32 };
