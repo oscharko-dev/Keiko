@@ -10212,6 +10212,38 @@ describe("production OpenCode pending-spawn guard wiring", () => {
   });
 });
 
+it("settles an unreadable call the bridge gave up on under the id it named", async () => {
+  const settleTool = vi.fn();
+  const execute: CodingToolFacade["execute"] = () => new Promise(() => undefined);
+  const fixture = await startBridgeFixture(
+    { execute },
+    { requestDeadlineMs: 20, maxInFlight: 2 },
+    {
+      safeActivity: {
+        arm: vi.fn(),
+        clear: vi.fn(),
+        ingest: () => true,
+        recordDrops: vi.fn(),
+        beginTool: vi.fn(),
+        settleTool,
+      },
+    },
+  );
+  try {
+    await fixture.runtime.toolBridge.handle({
+      method: "POST",
+      headers: new Headers({ authorization: `Bearer ${TOOL_CAPABILITY}` }),
+      body: JSON.stringify({ action: "edit", actionId: "ses_tool:call_slow" }),
+    });
+
+    expect(settleTool.mock.calls.map((call: readonly unknown[]) => call[0])).toMatchObject([
+      { actionId: "ses_tool:call_slow", state: "cancelled" },
+    ]);
+  } finally {
+    await fixture.stop();
+  }
+});
+
 it("settles a call whose arguments Keiko cannot take as failed, never as done", async () => {
   const settleTool = vi.fn();
   const execute: CodingToolFacade["execute"] = () =>

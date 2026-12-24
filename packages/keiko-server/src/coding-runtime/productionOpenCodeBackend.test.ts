@@ -2328,7 +2328,7 @@ it.each([
 });
 
 // A refusal answered at once can reach the history first as a completed call.
-it.each(["failed", "denied"] as const)(
+it.each(["failed", "denied", "cancelled"] as const)(
   "keeps Keiko's %s verdict over a history that first reads the call as done",
   async (state) => {
     const root = mkdtempSync(join(tmpdir(), "keiko-native-verdict-first-"));
@@ -2344,7 +2344,9 @@ it.each(["failed", "denied"] as const)(
         role: "assistant",
         occurredAt,
       });
-      f.activity.settleTool({ actionId: "session:call_edit", state, occurredAt });
+      // Keiko's own reason travels too: the row and its log line must not fall back to a default.
+      const presentation = { failureOrigin: "invalid-arguments" as const };
+      f.activity.settleTool({ actionId: "session:call_edit", state, occurredAt, presentation });
       await Promise.resolve();
       f.activity.ingest({
         kind: "tool",
@@ -2358,7 +2360,7 @@ it.each(["failed", "denied"] as const)(
 
       const feed = f.projection.currentContent()?.feed;
       if (feed?.availability !== "available") throw new Error("Missing tool history");
-      expect(feed.turns.flatMap((turn) => turn.tools).map((tool) => tool.state)).toEqual([state]);
+      expect(feed.turns.flatMap((turn) => turn.tools)).toMatchObject([{ state, presentation }]);
       await f.dispose();
     } finally {
       rmSync(root, { recursive: true, force: true });

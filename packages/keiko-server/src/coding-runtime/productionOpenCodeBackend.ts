@@ -1710,10 +1710,11 @@ function underHeldVerdict(
   signal: CodingSafeActivitySignal,
 ): CodingSafeActivitySignal {
   if (signal.kind !== "tool" || signal.state !== "succeeded") return signal;
-  const held = tools.terminal.values.get(signal.callId)?.state;
-  return held === "failed" || held === "denied" || held === "cancelled"
-    ? { ...signal, state: held }
-    : signal;
+  const held = tools.terminal.values.get(signal.callId);
+  const state = held?.state;
+  if (state !== "failed" && state !== "denied" && state !== "cancelled") return signal;
+  const presentation = { ...signal.presentation, ...held?.presentation };
+  return { ...signal, state, presentation };
 }
 
 function bindActivityTools(
