@@ -1019,9 +1019,11 @@ describe("verified Code-task commit service", () => {
       verification: VerificationReport,
       scope?: VerificationCheckScope,
     ): Promise<boolean> {
+      // Every check starts after what was recorded before it: the same instant proves no order.
+      const run = { ...verification, startedAtMs: (now += 1) };
       const ticket = ticketOf(await service.beginVerification());
       if (ticket === undefined) throw new Error("verification ticket unavailable");
-      return service.completeVerification(ticket, verification, undefined, scope);
+      return service.completeVerification(ticket, run, undefined, scope);
     }
     const lint = (): VerificationReport => {
       const green = report();
@@ -1097,6 +1099,7 @@ describe("verified Code-task commit service", () => {
     });
 
     const open = async (): Promise<object> => {
+      now += 1;
       const ticket = ticketOf(await service.beginVerification());
       if (ticket === undefined) throw new Error("verification ticket unavailable");
       return ticket;
@@ -1336,6 +1339,24 @@ describe("verified Code-task commit service", () => {
 
       expect(await service.completeVerification(linting, lint())).toBe(false);
       expect(events.filter((e) => e.extra?.phase === "verification-discarded")).toHaveLength(1);
+    });
+
+    it("lifts no hold by an overtaken pass whose caller lost its authority during the read", async () => {
+      await verify(redReport({ kind: "test" }));
+      const tests = await open();
+      const linting = await open();
+      const reader = service as unknown as { facts: (context: unknown) => Promise<unknown> };
+      const read = reader.facts.bind(service);
+      let authorized = true;
+      vi.spyOn(reader, "facts").mockImplementationOnce(async (context) => {
+        const facts = await read(context);
+        authorized = false;
+        return facts;
+      });
+
+      await service.completeVerification(tests, passingTests(), { check: () => authorized });
+
+      expect(await service.completeVerification(linting, lint())).toBe(false);
     });
 
     it("refuses a Full access commit once a second check of a named kind is red", async () => {

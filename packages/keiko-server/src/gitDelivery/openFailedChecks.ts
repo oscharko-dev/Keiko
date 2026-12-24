@@ -176,9 +176,10 @@ export class OpenFailedChecks {
       const target = scope.targetOf?.(result.kind) ?? result.kind;
       this.failures = this.failures.flatMap((failure) => {
         if (failure.target !== target && failure.wholeRun !== target) return [failure];
-        // A run that started before the red result arrived may have read other files.
+        // A run that started before the red result arrived may have read other files, and the same
+        // millisecond proves no order.
         const startedAtMs = scope.admittedAtMs ?? report.startedAtMs;
-        if (startedAtMs < failure.arrivedAtMs) return [failure];
+        if (startedAtMs <= failure.arrivedAtMs) return [failure];
         return afterPass(failure, state) ?? [];
       });
     }

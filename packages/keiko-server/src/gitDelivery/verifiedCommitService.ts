@@ -935,6 +935,8 @@ class VerifiedCommitController implements VerifiedCommitService {
     try {
       const after = await this.factsAfterRun(context, guard);
       if (after === undefined) return false;
+      // Authority may have gone during the read: then this pass releases nothing.
+      if (!this.verificationGuardLive(context, guard)) return true;
       const before = { ...identity, context };
       if (verificationVerdict(context, before, after, report, this.now()).passed)
         this.openFailures.recordPassed(report, scope, state);

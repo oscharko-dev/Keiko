@@ -130,7 +130,11 @@ describe("a pass of a call admitted before the red result arrived", () => {
     checks.recordPassed(report("test", "passed"), { admittedAtMs: 8 }, at(1));
     expect(checks.open(at(1))).toEqual(["test"]);
 
+    // The same millisecond proves no order, so it does not answer it either.
     checks.recordPassed(report("test", "passed"), { admittedAtMs: 9 }, at(1));
+    expect(checks.open(at(1))).toEqual(["test"]);
+
+    checks.recordPassed(report("test", "passed"), { admittedAtMs: 10 }, at(1));
     expect(checks.open(at(1))).toEqual([]);
   });
 });
