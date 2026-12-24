@@ -183,7 +183,7 @@ function buildScope() {
   };
 }
 
-async function measureLatency(budget) {
+async function measureLatency(budget, onFail) {
   const files = buildFixtureFiles(budget.fixtureFileCount);
   const fs = buildFixtureFs(files);
   const scope = buildScope();
@@ -202,9 +202,7 @@ async function measureLatency(budget) {
     });
     // The time of a search that did not read the whole fixture says nothing about the engine.
     if (found.filesScanned !== expectedFiles) {
-      throw new Error(
-        `retrieval-latency: searched ${String(found.filesScanned)} of ${String(expectedFiles)} fixture files`,
-      );
+      onFail(`searched ${String(found.filesScanned)} of ${String(expectedFiles)} fixture files`);
     }
   };
   for (let i = 0; i < budget.warmupIterations; i += 1) {
@@ -232,7 +230,7 @@ export async function runRetrievalLatencyCheck({
       process.exit(1);
     });
   const budget = JSON.parse(readFileSync(budgetPath, "utf8"));
-  const samples = await measureLatency(budget);
+  const samples = await measureLatency(budget, onFail);
   const observedMs = percentile(samples, budget.percentile);
   const result = evaluateLatencyBudget({ observedMs, budgetMs: budget.budgetMs });
   onLog(
