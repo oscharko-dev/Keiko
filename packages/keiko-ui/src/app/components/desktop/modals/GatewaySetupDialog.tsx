@@ -65,7 +65,7 @@ const GatewayConfigUpload = dynamic(
   { ssr: false, loading: DynamicChunkLoadFailure },
 );
 import styles from "./GatewaySetupDialog.module.css";
-import { GatewayCertificateInUse, GatewayCertificatePanel } from "./GatewayCertificate";
+import { GatewayCertificateInUse, GatewayCertificateStatus } from "./GatewayCertificate";
 import { shownErrorCode } from "@/lib/browser-session-wait";
 
 /**
@@ -3848,15 +3848,20 @@ export function GatewaySetupDialog({
               while all controls are disabled — without a live region screen
               readers never hear it (audit C084). */}
           {preserveExisting ? <GatewayCertificateInUse disabled={busy} /> : null}
-          {errorCode === "GATEWAY_CERTIFICATE_UNTRUSTED" && error !== undefined ? (
-            <GatewayCertificatePanel
-              baseUrl={baseUrl}
-              disabled={busy}
-              onConnect={connectWithCertificate}
-            />
-          ) : (
-            <GatewaySetupStatus error={error} errorCode={errorCode} success={success} busy={busy} />
-          )}
+          <GatewayCertificateStatus
+            untrusted={errorCode === "GATEWAY_CERTIFICATE_UNTRUSTED" && error !== undefined}
+            baseUrl={baseUrl}
+            disabled={busy}
+            onConnect={connectWithCertificate}
+            status={
+              <GatewaySetupStatus
+                error={error}
+                errorCode={errorCode}
+                success={success}
+                busy={busy}
+              />
+            }
+          />
           {/* FE-03: visually-hidden description tells AT users what is required
               when the submit button cannot be activated (WCAG 3.3.4). */}
           <span id="gw-submit-requirements" className="visually-hidden">

@@ -61,7 +61,9 @@ function parsedCertificates(content: Buffer): readonly X509Certificate[] {
   try {
     const certificates = sources.map((source) => new X509Certificate(source));
     // An unreadable end date would otherwise surface later, as a failed request.
-    for (const certificate of certificates) new Date(certificate.validTo).toISOString();
+    if (certificates.some((certificate) => Number.isNaN(Date.parse(certificate.validTo)))) {
+      throw new RangeError("unreadable certificate end date");
+    }
     return certificates;
   } catch (cause) {
     throw new CompanyCertificateRefusedError("not-a-certificate", { cause });

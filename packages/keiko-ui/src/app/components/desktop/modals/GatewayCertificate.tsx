@@ -42,13 +42,18 @@ type Step =
 
 type Translate = ReturnType<typeof useOptionalWidgetTranslate>;
 
+const AlertIcon = Icons.alert;
+const CheckIcon = Icons.check;
+const ErrorIcon = Icons.error;
+const InfoIcon = Icons.info;
+
 function certificateKey(name: string): WidgetMessageKey {
   return `gatewaySetup.cert.${name}` as WidgetMessageKey;
 }
 
 async function base64Of(file: File): Promise<string> {
   let binary = "";
-  for (const byte of new Uint8Array(await file.arrayBuffer())) binary += String.fromCharCode(byte);
+  for (const byte of new Uint8Array(await file.arrayBuffer())) binary += String.fromCodePoint(byte);
   return btoa(binary);
 }
 
@@ -146,7 +151,7 @@ function CheckedCertificate({ check, another, disabled, onConnect }: CheckedProp
     return (
       <InlineMessage
         tone="info"
-        icon={<Icons.info size={18} />}
+        icon={<InfoIcon size={18} />}
         announce
         title={t(certificateKey(fits ? "confirmTitle" : "alreadyTrusted.title"))}
         body={fits ? <ConfirmLines check={check} /> : t(certificateKey("alreadyTrusted.text"))}
@@ -165,7 +170,7 @@ function CheckedCertificate({ check, another, disabled, onConnect }: CheckedProp
   return (
     <InlineMessage
       tone="warn"
-      icon={<Icons.alert size={18} />}
+      icon={<AlertIcon size={18} />}
       announce
       title={t(certificateKey(`${name}.title`))}
       body={t(certificateKey(`${name}.text`))}
@@ -241,7 +246,7 @@ export function GatewayCertificatePanel({ baseUrl, disabled, onConnect }: PanelP
     return (
       <InlineMessage
         tone="warn"
-        icon={<Icons.alert size={18} />}
+        icon={<AlertIcon size={18} />}
         announce
         title={t(certificateKey("failed"))}
         body={step.message}
@@ -252,7 +257,7 @@ export function GatewayCertificatePanel({ baseUrl, disabled, onConnect }: PanelP
   return (
     <InlineMessage
       tone="danger"
-      icon={<Icons.error size={18} />}
+      icon={<ErrorIcon size={18} />}
       announce="now"
       title={t(certificateKey("title"))}
       body={t(certificateKey(step.kind === "checking" ? "checking" : "text"))}
@@ -311,7 +316,7 @@ export function GatewayCertificateInUse({ disabled }: Readonly<{ disabled: boole
   return (
     <InlineMessage
       tone={failed ? "warn" : "ok"}
-      icon={failed ? <Icons.alert size={18} /> : <Icons.check size={18} />}
+      icon={failed ? <AlertIcon size={18} /> : <CheckIcon size={18} />}
       announce={removed || failed}
       title={t(certificateKey(IN_USE_TITLES[state]))}
       body={state === "added" ? t(certificateKey("addedText")) : undefined}
@@ -329,4 +334,13 @@ export function GatewayCertificateInUse({ disabled }: Readonly<{ disabled: boole
       }
     />
   );
+}
+
+/** Keiko's status line, or the certificate panel in its place when the certificate is not trusted. */
+export function GatewayCertificateStatus({
+  untrusted,
+  status,
+  ...panel
+}: PanelProps & Readonly<{ untrusted: boolean; status: ReactNode }>): ReactNode {
+  return untrusted ? <GatewayCertificatePanel {...panel} /> : status;
 }

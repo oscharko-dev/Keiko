@@ -88,7 +88,8 @@ async function handshake(
   correlationId: string | undefined,
 ): Promise<Trust> {
   try {
-    const response = await gatewayFetch(`${url.href.replace(/\/+$/u, "")}/models`, {
+    const base = url.href.endsWith("/") ? url.href.slice(0, -1) : url.href;
+    const response = await gatewayFetch(`${base}/models`, {
       method: "GET",
       ...(egress === undefined ? {} : { egress }),
       signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),

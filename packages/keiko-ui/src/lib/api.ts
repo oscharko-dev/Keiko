@@ -927,7 +927,11 @@ export interface GatewayCertificateCheck {
   readonly verdict: GatewayCertificateVerdict;
   readonly authority?: string;
   readonly certificateId?: string;
-  readonly certificates?: readonly { readonly issuer: string; readonly validTo: string }[];
+  readonly certificates?: readonly {
+    readonly subject: string;
+    readonly issuer: string;
+    readonly validTo: string;
+  }[];
 }
 
 /** Asks what a chosen company certificate would mean, before anything is trusted. */
