@@ -630,7 +630,9 @@ export function reportEditPath(context, runId) {
 /** The run's end and its own log lines, by closed fields only: the job log is public. */
 export function unclosedOutcome(lines, finished) {
   const own = lines
-    .filter(({ correlationId }) => correlationId === finished?.runId)
+    .filter(
+      ({ correlationId }) => finished?.runId !== undefined && correlationId === finished.runId,
+    )
     .map((line) =>
       [line.op, line.errorKind ?? line.extra?.errorKind, line.reason ?? line.extra?.reason]
         .filter((field) => field !== undefined)

@@ -17,7 +17,8 @@ describe("a run the application-control case cannot judge", () => {
   });
 
   it("says so when there was no run or no line", () => {
-    expect(unclosedOutcome([], undefined)).toBe(
+    // A line without a correlation belongs to no run, also when there is none.
+    expect(unclosedOutcome([{ op: "other.run" }], undefined)).toBe(
       "unclosed outcome: state none, failure none, run lines none",
     );
   });
