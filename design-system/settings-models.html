@@ -99,7 +99,7 @@
         border-top: 1px solid var(--line-soft);
       }
       .sm-row--role {
-        grid-template-columns: 28px minmax(0, 1fr) 260px;
+        grid-template-columns: 28px minmax(0, 1fr) 288px;
       }
       .sm-ico {
         width: 28px;
@@ -252,7 +252,7 @@
       .sm-row--setup {
         grid-template-columns: 28px minmax(0, 1fr) 150px 210px;
       }
-      .sm-setup .sm-pick--one {
+      .sm-pick.sm-pick--one {
         white-space: nowrap;
       }
       .sm-pick-t {
@@ -1190,10 +1190,11 @@
                       Processes documents for search in every Knowledge Pod.
                     </div>
                   </div>
-                  <select class="sm-pick" aria-label="Search model">
-                    <option>Automatic · qwen3-embedding-8b</option>
-                    <option>bge-m3</option>
-                  </select>
+                  <span class="sm-pick sm-pick--one" title="Automatic · qwen3-embedding-8b"
+                    ><span class="sm-pick-t" data-copy="role.emb.auto"
+                      >Automatic · qwen3-embedding-8b</span
+                    ><span class="chev ico" data-licon="chevron" data-size="14"></span
+                  ></span>
                 </div>
                 <div class="sm-row sm-row--role">
                   <span class="sm-ico"
@@ -1205,7 +1206,10 @@
                       Sorts search hits by relevance before Keiko answers.
                     </div>
                   </div>
-                  <button class="c-btn" aria-label="Choose reranker">qwen3-reranker-8b</button>
+                  <span class="sm-pick sm-pick--one" title="qwen3-reranker-4b"
+                    ><span class="sm-pick-t">qwen3-reranker-4b</span
+                    ><span class="chev ico" data-licon="chevron" data-size="14"></span
+                  ></span>
                 </div>
               </div>
             </div>
@@ -1922,6 +1926,7 @@
             "gw.name": "Modell-Gateway",
             "gw.meta": "Selbst gehostet · 5 Modelle · Zugangsdaten bleiben auf diesem Computer",
             "st.connected": "Verbunden",
+            "role.emb.auto": "Automatisch · qwen3-embedding-8b",
             "act.editConn": "Verbindung bearbeiten",
             "su.after": "Sprache, nach der Einrichtung",
             "sec.roles": "Modellrollen",
