@@ -26,6 +26,7 @@ import {
   openKnowledgeStore,
   readActiveCentralEmbeddingEpoch,
   resolveKnowledgeStorePath,
+  startEmbeddingMigration,
   type KnowledgeStore,
 } from "@oscharko-dev/keiko-local-knowledge";
 import type {
@@ -260,48 +261,69 @@ describe("local knowledge remediation wires the process activity log", () => {
 
   // FU-1219-20.2: after an update the central search model may no longer be the pod's. A pod left on
   // its old model answers no question, so the offered re-index moves it.
-  it("moves a pod left on an older search model onto the central one", async () => {
-    const { runtimeStateDir } = seedWorkspace();
-    const central = "text-embedding-3-large";
-    const base = config();
-    const both: GatewayConfig = {
-      ...base,
-      providers: [
-        ...base.providers,
-        ...base.providers.map((provider) => ({ ...provider, modelId: central })),
-      ],
-      capabilities: [
-        ...(base.capabilities ?? []),
-        ...(base.capabilities ?? []).map((capability) => ({ ...capability, id: central })),
-      ],
-    };
-    inRemediationStore(runtimeStateDir, (store) => {
-      store._internal.db
-        .prepare("INSERT OR REPLACE INTO schema_meta (key, value) VALUES (:k, :v)")
-        .run({
-          k: "central_embedding:active",
-          v: JSON.stringify({ modelId: central, provider: "openai", epoch: 1 }),
-        });
-    });
-    const port = createLocalKnowledgeRemediationPort({
-      runtimeStateDir,
-      currentConfig: () => both,
-      embeddingRequest: (request) =>
-        Promise.resolve({
-          ok: true as const,
-          value: { vector: vectorFor(request.input), modelId: request.modelId },
-        }),
-      embeddingBatchRequest: (request) =>
-        Promise.resolve({
-          ok: true as const,
-          value: request.inputs.map((input) => ({
-            vector: vectorFor(input),
-            modelId: request.modelId,
-          })),
-        }),
-    });
+  it.each([false, true])(
+    "moves a pod onto the central search model, unless a change of it is open (%s)",
+    async (changeOpen) => {
+      const { runtimeStateDir } = seedWorkspace();
+      const central = "text-embedding-3-large";
+      const base = config();
+      const both: GatewayConfig = {
+        ...base,
+        providers: [
+          ...base.providers,
+          ...base.providers.map((provider) => ({ ...provider, modelId: central })),
+        ],
+        capabilities: [
+          ...(base.capabilities ?? []),
+          ...(base.capabilities ?? []).map((capability) => ({ ...capability, id: central })),
+        ],
+      };
+      inRemediationStore(runtimeStateDir, (store) => {
+        store._internal.db
+          .prepare("INSERT OR REPLACE INTO schema_meta (key, value) VALUES (:k, :v)")
+          .run({
+            k: "central_embedding:active",
+            v: JSON.stringify({ modelId: central, provider: "openai", epoch: 1 }),
+          });
+      });
+      const skipped: string[] = [];
+      const port = createLocalKnowledgeRemediationPort({
+        runtimeStateDir,
+        currentConfig: () => both,
+        diagnostics: {
+          record: (entry) => {
+            skipped.push(entry.errorClass);
+          },
+        },
+        embeddingRequest: (request) =>
+          Promise.resolve({
+            ok: true as const,
+            value: { vector: vectorFor(request.input), modelId: request.modelId },
+          }),
+        embeddingBatchRequest: (request) =>
+          Promise.resolve({
+            ok: true as const,
+            value: request.inputs.map((input) => ({
+              vector: vectorFor(input),
+              modelId: request.modelId,
+            })),
+          }),
+      });
 
-    expect((await port.reindexAll()).status).toBe("completed");
-    expect(remediatedPod(runtimeStateDir)?.modelId).toBe(central);
-  });
+      const before = remediatedPod(runtimeStateDir);
+      const openChange = (): void => {
+        inRemediationStore(runtimeStateDir, (store) => {
+          if (before === undefined) throw new TypeError("expected the pod");
+          startEmbeddingMigration(store, { ...before, modelId: central }, [
+            { capsuleId: "cap-remediation" as KnowledgeCapsuleId, choice: "reindex" },
+          ]);
+        });
+      };
+      if (changeOpen) openChange();
+
+      expect((await port.reindexAll()).status).toBe(changeOpen ? "failed" : "completed");
+      expect(remediatedPod(runtimeStateDir)?.modelId).toBe(changeOpen ? MODEL_ID : central);
+      expect(skipped).toEqual(changeOpen ? ["SearchModelChangeOpen"] : []);
+    },
+  );
 });

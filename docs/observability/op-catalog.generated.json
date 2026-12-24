@@ -155968,6 +155968,13 @@
       "package": "keiko-server"
     },
     {
+      "op": "local-knowledge.remediation.pod-skipped",
+      "category": "diagnostic",
+      "site": "packages/keiko-server/src/local-knowledge-remediation.ts:127",
+      "sourceKind": "diagnostic-operation",
+      "package": "keiko-server"
+    },
+    {
       "op": "local-knowledge.source.confirmation-required",
       "category": "indexing",
       "site": "packages/keiko-server/src/local-knowledge-handlers.ts:3790",
@@ -158337,6 +158344,7 @@
     "knowledge.store.quarantined",
     "local-knowledge.embedding-migration",
     "local-knowledge.indexing",
+    "local-knowledge.remediation.pod-skipped",
     "local-knowledge.source.confirmation-required",
     "lsp.java.version-probe.completed",
     "lsp.process.ownership.changed",

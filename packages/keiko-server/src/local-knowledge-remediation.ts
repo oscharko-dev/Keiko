@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 export { normalizedEndpointFingerprint } from "./embedding-provider-identity.js";
 import { normalizedEndpointFingerprint } from "./embedding-provider-identity.js";
 import type {
@@ -44,6 +45,11 @@ import {
   type LocalKnowledgeRemediationScope,
 } from "./local-knowledge-remediation-store.js";
 import { sourceScopeDenial } from "./local-knowledge-source-access.js";
+import {
+  DEFAULT_SERVER_DIAGNOSTIC_SUMMARY,
+  emitServerDiagnostic,
+  type ServerDiagnosticSink,
+} from "./diagnostics-log.js";
 
 export type { LocalKnowledgeRemediationScope } from "./local-knowledge-remediation-store.js";
 
@@ -60,6 +66,7 @@ export interface LocalKnowledgeRemediationPort {
 }
 
 export interface CreateLocalKnowledgeRemediationPortOptions {
+  readonly diagnostics?: ServerDiagnosticSink | undefined;
   readonly runtimeStateDir?: string | undefined;
   readonly currentConfig: () => GatewayConfig | undefined;
   readonly keyProvider?: KnowledgeStoreKeyProvider | undefined;
@@ -93,12 +100,35 @@ async function resolveProviderForCapsule(
   { readonly identity: EmbeddingModelIdentity; readonly provider: ModelProviderConfig } | undefined
 > {
   const provider = activeCentralEmbeddingProvider(options.currentConfig(), store);
-  if (provider === undefined) return undefined;
-  const identity = await probeProvider(options, provider, capsule);
-  if (identity === undefined || searchModelChangeOwnsPod(store, capsule, identity)) {
+  const identity =
+    provider === undefined ? undefined : await probeProvider(options, provider, capsule);
+  if (provider === undefined || identity === undefined) {
+    recordPodLeftAlone(
+      options,
+      provider === undefined ? "NoSearchModelConfigured" : "SearchModelCheckFailed",
+    );
+    return undefined;
+  }
+  if (searchModelChangeOwnsPod(store, capsule, identity)) {
+    recordPodLeftAlone(options, "SearchModelChangeOpen");
     return undefined;
   }
   return { identity, provider };
+}
+
+// A pod the re-index cannot touch is on the record with its closed reason, not only counted.
+function recordPodLeftAlone(
+  options: CreateLocalKnowledgeRemediationPortOptions,
+  reason: string,
+): void {
+  emitServerDiagnostic(options.diagnostics, {
+    correlationId: randomUUID(),
+    timestamp: new Date().toISOString(),
+    operation: "local-knowledge.remediation.pod-skipped",
+    source: "local-knowledge-remediation",
+    errorClass: reason,
+    message: DEFAULT_SERVER_DIAGNOSTIC_SUMMARY,
+  });
 }
 
 async function probeProvider(
