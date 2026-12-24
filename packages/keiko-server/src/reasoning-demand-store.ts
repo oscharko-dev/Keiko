@@ -6,30 +6,32 @@ import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import type { ReasoningDemandStore } from "@oscharko-dev/keiko-model-gateway";
 import { atomicPublishRename } from "@oscharko-dev/keiko-security/fs-atomic-rename";
-import { emitServerDiagnostic, serverDiagnosticFromError } from "./diagnostics-log.js";
+import {
+  emitServerDiagnostic,
+  serverDiagnosticFromError,
+  type ServerDiagnosticRecord,
+  type ServerDiagnosticSink,
+} from "./diagnostics-log.js";
 
 const FILE = "reasoning-demands.json";
 const MAX_DEPLOYMENTS = 256;
 const DEPLOYMENT = /^[0-9a-f]{64}$/u;
 
-function report(operation: string, error: unknown): void {
-  emitServerDiagnostic(
-    undefined,
-    serverDiagnosticFromError({
-      correlationId: randomUUID(),
-      operation,
-      source: "reasoning-demand-store",
-      error,
-      redact: (message) => message,
-    }),
-  );
+function failure(operation: string, error: unknown): ServerDiagnosticRecord {
+  return serverDiagnosticFromError({
+    correlationId: randomUUID(),
+    operation,
+    source: "reasoning-demand-store",
+    error,
+    redact: (message) => message,
+  });
 }
 
 function isMissing(error: unknown): boolean {
   return error instanceof Error && "code" in error && error.code === "ENOENT";
 }
 
-function read(path: string): readonly string[] {
+function read(path: string, sink?: ServerDiagnosticSink): readonly string[] {
   try {
     const stored: unknown = JSON.parse(readFileSync(path, "utf8"));
     if (!Array.isArray(stored)) return [];
@@ -38,12 +40,16 @@ function read(path: string): readonly string[] {
     );
   } catch (error) {
     // A lost or broken file costs one rejected request, after which the demand is learned again.
-    if (!isMissing(error)) report("reasoning-demands.read", error);
+    if (!isMissing(error)) emitServerDiagnostic(sink, failure("reasoning-demands.read", error));
     return [];
   }
 }
 
-function write(directory: string, deployments: ReadonlySet<string>): void {
+function write(
+  directory: string,
+  deployments: ReadonlySet<string>,
+  sink?: ServerDiagnosticSink,
+): void {
   const path = join(directory, FILE);
   const temporary = `${path}.${randomUUID()}.tmp`;
   try {
@@ -53,22 +59,25 @@ function write(directory: string, deployments: ReadonlySet<string>): void {
     });
     atomicPublishRename(temporary, path);
   } catch (error) {
-    report("reasoning-demands.write", error);
+    emitServerDiagnostic(sink, failure("reasoning-demands.write", error));
   }
 }
 
-export function createReasoningDemandStore(directory: string): ReasoningDemandStore {
+export function createReasoningDemandStore(
+  directory: string,
+  sink?: ServerDiagnosticSink,
+): ReasoningDemandStore {
   let loaded: Set<string> | undefined;
-  const deployments = (): Set<string> => (loaded ??= new Set(read(join(directory, FILE))));
+  const deployments = (): Set<string> => (loaded ??= new Set(read(join(directory, FILE), sink)));
   return {
     has: (deployment) => deployments().has(deployment),
     add: (deployment): void => {
       if (deployments().has(deployment)) return;
       deployments().add(deployment);
-      write(directory, deployments());
+      write(directory, deployments(), sink);
     },
     delete: (deployment): void => {
-      if (deployments().delete(deployment)) write(directory, deployments());
+      if (deployments().delete(deployment)) write(directory, deployments(), sink);
     },
   };
 }

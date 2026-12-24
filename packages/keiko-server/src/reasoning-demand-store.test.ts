@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -38,5 +38,21 @@ describe("reasoning demand store", () => {
     const state = directory();
     writeFileSync(join(state, "reasoning-demands.json"), content);
     expect(createReasoningDemandStore(state).has(DEPLOYMENT)).toBe(false);
+  });
+
+  it("records an unreadable and an unwritable file, and keeps the demand in memory", () => {
+    const state = directory();
+    mkdirSync(join(state, "reasoning-demands.json"));
+    const records: { operation: string; correlationId: string }[] = [];
+    const store = createReasoningDemandStore(state, {
+      record: (record) => void records.push(record),
+    });
+    store.add(DEPLOYMENT);
+    expect(store.has(DEPLOYMENT)).toBe(true);
+    expect(records.map((record) => record.operation)).toEqual([
+      "reasoning-demands.read",
+      "reasoning-demands.write",
+    ]);
+    expect(records.every((record) => record.correlationId.length > 0)).toBe(true);
   });
 });

@@ -149,7 +149,8 @@ function harness(
     },
     stream: async (text) => {
       messages.push({ role: "user", content: text });
-      for await (const chunk of gateway.chatStream(prepared())) void chunk;
+      const chunks: unknown[] = [];
+      for await (const chunk of gateway.chatStream(prepared())) chunks.push(chunk);
     },
     restart: () => {
       gateway = create();
