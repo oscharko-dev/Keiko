@@ -3809,7 +3809,7 @@ describe("CodingWorkbenchWindow", () => {
 
     const alert = screen.getByRole("alert");
     expect(alert).toHaveTextContent(/tool-calling check found no tool calling/u);
-    expect(alert).toHaveTextContent(/Choose another model, or review the latest result/u);
+    expect(alert).toHaveTextContent(/Choose or add another model, or review the latest result/u);
   });
 
   it("keeps dense session details behind one accessible information control", (): void => {
@@ -9177,7 +9177,9 @@ describe("CodingWorkbenchWindow model selection stability (#3642)", () => {
       actions: actions(),
     });
     render(<CodingWorkbenchWindow selectedRoot="/repo" />);
-    expect(screen.getByText(/found no tool calling/u)).toHaveTextContent("Choose another model");
+    expect(screen.getByText(/found no tool calling/u)).toHaveTextContent(
+      "Choose or add another model",
+    );
     expect(screen.queryByText(/is not coding-capable/u)).not.toBeInTheDocument();
   });
 

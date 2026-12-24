@@ -131,7 +131,7 @@ export function dropTurnAtWork(turn: TurnAtWork): void {
   turns.delete(turn);
 }
 
-/** The turns working in `root` now: whoever asks for a Keiko check at this moment owns its writes. */
+/** The turns working in `root` now: a Keiko check asked for at this moment is theirs. */
 export function turnsAtWorkIn(root: string): readonly TurnAtWork[] {
   return turnsIn({ key: gateKey(root) }).filter((turn) => turn.working);
 }
