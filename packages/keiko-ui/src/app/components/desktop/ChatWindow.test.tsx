@@ -7752,6 +7752,23 @@ describe("The note under an answer cut at the length limit", () => {
     expect(screen.queryByRole("button", { name: continueName })).toBeNull();
   });
 
+  // Two turns can overlap: both questions, each with its record, precede both answers.
+  it("marks both of two identical cut answers when one was regenerated", async () => {
+    await Promise.all([loadLocaleMessages("en"), loadOptionalWidgetMessages("en")]);
+    const [question, answer] = turn({
+      responseVersion: 2,
+      responseVersions: [{ version: 2, content: PART, timestamp: 2 }],
+    });
+    const other = { ...(question as ChatMessage), id: "u-other" };
+    renderChat([
+      question as ChatMessage,
+      other,
+      answer as ChatMessage,
+      makeMessage({ id: "a-other", role: "assistant", content: PART, timestamp: 3 }),
+    ]);
+    expect(await screen.findAllByText(title)).toHaveLength(2);
+  });
+
   it("keeps a later finished answer with the same text unmarked", async () => {
     await Promise.all([loadLocaleMessages("en"), loadOptionalWidgetMessages("en")]);
     renderChat([

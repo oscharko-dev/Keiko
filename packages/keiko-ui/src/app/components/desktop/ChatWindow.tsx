@@ -691,9 +691,12 @@ function ownQuestionOf(
   );
 }
 
+const NO_MESSAGES: readonly ChatMessage[] = [];
+
 /** The records that name the answer or one of its versions; they are used up by it. */
 function takeCutRecords(records: ChatCutAnswer[], answer: ChatMessage): readonly ChatCutAnswer[] {
-  const texts = [answer.content, ...(answer.responseVersions ?? []).map((v) => v.content)];
+  // A regenerated answer's current text is also its latest version.
+  const texts = new Set([answer.content, ...(answer.responseVersions ?? []).map((v) => v.content)]);
   const taken: ChatCutAnswer[] = [];
   for (const text of texts) {
     const index = records.findIndex((record) => chatCutAnswerReason([record], text) !== undefined);
@@ -3995,7 +3998,8 @@ function ComposerCoreImpl({
     turnEndOfAnswer(messages, voiceAnswer),
     voiceAnswer?.content ?? "",
   );
-  const voiceCutFacts = useCutFacts(messages);
+  // Read only while an answer is spoken.
+  const voiceCutFacts = useCutFacts(voiceAnswer === undefined ? NO_MESSAGES : messages);
   const voiceCutText = useCutAnswerText(
     voiceCutFacts.get(voiceAnswer?.id ?? "")?.records,
     voiceAnswer?.content ?? "",
