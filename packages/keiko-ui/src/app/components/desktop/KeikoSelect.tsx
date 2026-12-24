@@ -508,9 +508,9 @@ function KeikoSelectStatus({
 }): ReactNode {
   if (!announces && status === undefined) return null;
   return (
-    <p aria-live="polite" className={status === undefined ? undefined : styles.cmpMenuEmpty}>
+    <div aria-live="polite" className={status === undefined ? undefined : styles.cmpMenuEmpty}>
       {status}
-    </p>
+    </div>
   );
 }
 
@@ -710,10 +710,11 @@ export default function KeikoSelect({
     setSearchQuery("");
   }, []);
 
-  // A lock closes an open menu, which would still commit a choice; a wait the menu outlasts holds
-  // its rows instead.
+  // A wait closes an open menu, which would still commit a choice. A menu that outlasts waits holds
+  // its rows instead and closes only for a lock. Other menus keep theirs through `disabled`: some
+  // turn disabled from their own opening (the chat's grounding picker, while it refreshes).
   const held = busy && stayOpenWhileBusy;
-  const locks = disabled || (busy && !stayOpenWhileBusy);
+  const locks = stayOpenWhileBusy ? disabled : busy;
   useEffect(() => {
     if (!locks) return;
     const focusInMenu = menuRef.current?.contains(document.activeElement) === true;

@@ -1057,3 +1057,20 @@ describe("KeikoSelect option descriptions", () => {
     expect(screen.getByRole("option", { name: "Full, Works without asking" })).toBeInTheDocument();
   });
 });
+
+// #86: only a menu that outlasts waits is closed by `disabled`. The chat's grounding picker turns
+// disabled from its own opening, while it refreshes, and must not close itself.
+it("keeps an ordinary menu open when the control turns disabled", async () => {
+  const user = userEvent.setup();
+  const props = {
+    value: "a",
+    ariaLabel: "Pick one",
+    sections: [{ options: [{ value: "a", label: "A" }] }],
+    onValueChange: (): void => undefined,
+  };
+  const view = render(<KeikoSelect {...props} />);
+  await user.click(screen.getByRole("combobox", { name: "Pick one" }));
+  view.rerender(<KeikoSelect {...props} disabled />);
+
+  expect(screen.getByRole("listbox")).toBeVisible();
+});
