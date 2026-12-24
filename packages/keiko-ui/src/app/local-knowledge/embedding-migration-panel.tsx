@@ -468,9 +468,16 @@ function repairText(status: EmbeddingMigrationStatusResponse, t: I18nTranslate):
   const open = pods.filter((pod) => pod.externalEmbeddingsDenied !== true);
   const names = (open.length === 0 ? pods : open).map((pod) => pod.displayName).join(", ");
   if (open.length === 0) return t("localKnowledge.migration.repairLocalOnly", { names });
-  return status.target === undefined
-    ? t("localKnowledge.migration.repairNoTarget", { names })
-    : t("localKnowledge.migration.repair", { ...modelValues(status), names });
+  const text =
+    status.target === undefined
+      ? t("localKnowledge.migration.repairNoTarget", { names })
+      : t("localKnowledge.migration.repair", { ...modelValues(status), names });
+  if (open.length === pods.length) return text;
+  const local = pods.filter((pod) => pod.externalEmbeddingsDenied === true);
+  const rest = t("localKnowledge.migration.repairLocalOnly", {
+    names: local.map((pod) => pod.displayName).join(", "),
+  });
+  return `${text} ${rest}`;
 }
 
 // One short sentence for assistive technology: how far the run is, or how many pods failed. The
@@ -646,6 +653,10 @@ function ChooseButton({
   if (mode === "unfinished") return null;
   // Without a configured search model there is nothing to process the pods with.
   if (status.target === undefined) {
+    const stuck =
+      mode === "repair" &&
+      reindexRequiredPods(status).every((pod) => pod.externalEmbeddingsDenied === true);
+    if (stuck) return null;
     return <p className={styles.cmpMigrationNote}>{t("localKnowledge.migration.noTarget")}</p>;
   }
   return (
@@ -1132,6 +1143,7 @@ function StartButton({
   enabled,
   starting,
   deleteCount,
+  processes,
   hintId,
   errorId,
   onStart,
@@ -1139,16 +1151,19 @@ function StartButton({
   readonly enabled: boolean;
   readonly starting: boolean;
   readonly deleteCount: number;
+  /** Whether a pod is processed, not only left as it is. */
+  readonly processes: boolean;
   readonly hintId: string;
   readonly errorId: string | undefined;
   readonly onStart: () => void;
 }): ReactNode {
   const t = useTranslate();
   const describedBy = [enabled ? undefined : hintId, errorId].filter(Boolean).join(" ");
+  const idle = processes ? "start" : "apply";
   const label =
     deleteCount > 0
       ? t("localKnowledge.migration.choose.startDelete", { count: deleteCount.toString() })
-      : t("localKnowledge.migration.choose.start");
+      : t(`localKnowledge.migration.choose.${idle}`);
   return (
     <Button
       variant={deleteCount > 0 ? "danger" : "primary"}
@@ -1162,6 +1177,7 @@ function StartButton({
 }
 
 interface ActionsProps {
+  readonly processes: boolean;
   readonly step: Step;
   readonly canGoBack: boolean;
   readonly startEnabled: boolean;
@@ -1202,6 +1218,7 @@ function DialogActions(props: ActionsProps): ReactNode {
           enabled={props.startEnabled}
           starting={props.starting}
           deleteCount={props.deleteCount}
+          processes={props.processes}
           hintId={props.hintId}
           errorId={props.errorId}
           onStart={props.onStart}
@@ -1261,6 +1278,8 @@ function useDialogChoices(
   readonly acknowledged: boolean;
   readonly acknowledge: (value: boolean) => void;
   readonly startEnabled: boolean;
+  /** False for a repair that only leaves pods as they are: it processes nothing. */
+  readonly processes: boolean;
 } {
   const [chosen, setChoices] = useState<Choices>(() => initialChoices(pods, mode));
   const choices = allowedChoices(pods, chosen, modeOptions(mode));
@@ -1271,6 +1290,7 @@ function useDialogChoices(
     choices,
     setChoices,
     toDelete,
+    processes: mode !== "repair" || Object.values(choices).includes("reindex"),
     startEnabled:
       pods.length > 0 &&
       undecidedCount(pods, choices) === 0 &&
@@ -1326,6 +1346,18 @@ const STEP_TITLE_KEYS: Readonly<Record<Step, LocalKnowledgeMessageKey>> = {
   choose: "localKnowledge.migration.choose.title",
 };
 
+// What the Start button says and whether it works, from the choices made.
+function startState({
+  startEnabled,
+  processes,
+  toDelete,
+}: ReturnType<typeof useDialogChoices>): Pick<
+  ActionsProps,
+  "startEnabled" | "processes" | "deleteCount"
+> {
+  return { startEnabled, processes, deleteCount: toDelete.names.length };
+}
+
 function MigrationDialog(props: DialogProps): ReactNode {
   const t = useTranslate();
   const { status, mode, initialStep } = props;
@@ -1362,9 +1394,8 @@ function MigrationDialog(props: DialogProps): ReactNode {
       <DialogActions
         step={step}
         canGoBack={initialStep === "confirm"}
-        startEnabled={choices.startEnabled}
+        {...startState(choices)}
         starting={starting}
-        deleteCount={choices.toDelete.names.length}
         hintId={hintId}
         errorId={props.refusal === null ? undefined : errorId}
         cancelRef={cancelRef}

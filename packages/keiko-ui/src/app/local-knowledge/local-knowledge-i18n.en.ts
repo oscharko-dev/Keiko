@@ -968,7 +968,8 @@ export const EN_LOCAL_KNOWLEDGE_MESSAGES = {
   "localKnowledge.migration.discard": "Discard this change",
   "localKnowledge.migration.discarding": "Discarding…",
   "localKnowledge.migration.discardFailed": "The change could not be discarded. Try again.",
-  "localKnowledge.migration.discardNote": "Discarding drops what was already processed with {to}.",
+  "localKnowledge.migration.discardNote":
+    "Discarding drops what this change already processed with {to}.",
   "localKnowledge.migration.reason.settingsChanged":
     "the search model settings changed during processing. Choose again to continue",
   "localKnowledge.migration.choose.localOnly":
@@ -1004,6 +1005,7 @@ export const EN_LOCAL_KNOWLEDGE_MESSAGES = {
   "localKnowledge.migration.discarded": "The change was discarded.",
   "localKnowledge.migration.noticeClose": "Close",
   "localKnowledge.migration.alreadyEnded": "This change had already ended.",
+  "localKnowledge.migration.choose.apply": "Apply choices",
   "localKnowledge.migration.progress": "Progress",
   "localKnowledge.migration.summary.running": "Processing: {done} of {total} pods ready.",
   "localKnowledge.migration.summary.failed": "Knowledge Pods that still need processing: {failed}.",

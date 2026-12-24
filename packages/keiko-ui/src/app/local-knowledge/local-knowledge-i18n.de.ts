@@ -988,7 +988,7 @@ export const DE_LOCAL_KNOWLEDGE_MESSAGES: LocalKnowledgeMessageCatalog = {
   "localKnowledge.migration.discardFailed":
     "Der Wechsel konnte nicht verworfen werden. Versuch es erneut.",
   "localKnowledge.migration.discardNote":
-    "Verwerfen entfernt, was mit {to} schon eingelesen wurde.",
+    "Verwerfen entfernt, was bei diesem Wechsel mit {to} schon eingelesen wurde.",
   "localKnowledge.migration.reason.settingsChanged":
     "die Einstellungen zum Suchmodell haben sich während des Einlesens geändert. Wähle erneut, um fortzufahren",
   "localKnowledge.migration.choose.localOnly":
@@ -1026,6 +1026,7 @@ export const DE_LOCAL_KNOWLEDGE_MESSAGES: LocalKnowledgeMessageCatalog = {
   "localKnowledge.migration.discarded": "Der Wechsel wurde verworfen.",
   "localKnowledge.migration.noticeClose": "Schließen",
   "localKnowledge.migration.alreadyEnded": "Dieser Wechsel war bereits beendet.",
+  "localKnowledge.migration.choose.apply": "Auswahl übernehmen",
   "localKnowledge.migration.progress": "Fortschritt",
   "localKnowledge.migration.summary.running": "Einlesen: {done} von {total} Pods fertig.",
   "localKnowledge.migration.summary.failed":
