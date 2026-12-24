@@ -513,8 +513,9 @@ describe("seed", () => {
     let marked = 0;
     const ui = new Proxy(
       {
-        seedChat: async (_page, { afterTurn }) => {
+        seedChat: async (_page, { beforeFirstTurn, afterTurn }) => {
           calls.push("seedChat");
+          await beforeFirstTurn();
           for (const _turn of SEED.turns) {
             marked += 1;
             await afterTurn();
@@ -564,13 +565,16 @@ describe("seed", () => {
   });
 
   it("fails the seed when the first turn or a later turn does not carry the attachment", async () => {
-    const seed = (carriedBy) => {
+    const seed = (carriedBy, attachingSends = false) => {
       let marked = 0;
       const seen = [];
       const ui = new Proxy(
         {
           seedChat: async (_page, options) => {
             seen.push(options);
+            // The attaching itself sends the file once: that request is not the first turn's.
+            if (attachingSends) marked += 1;
+            await options.beforeFirstTurn();
             for (const [index] of SEED.turns.entries()) {
               if (carriedBy.includes(index)) marked += 1;
               await options.afterTurn();
@@ -606,6 +610,8 @@ describe("seed", () => {
     await expect(seed([1, 2]).done).rejects.toThrow(/with the first turn/u);
     await expect(seed([0, 1]).done).rejects.toThrow(/with a later turn/u);
     await expect(seed([0]).done).rejects.toMatchObject({ reason: "seed" });
+    // A request the attaching itself made does not stand in for the first turn.
+    await expect(seed([1, 2], true).done).rejects.toThrow(/with the first turn/u);
   });
 
   it("keeps browser settings that survive a reload, and fails the seed when they do not", async () => {
@@ -968,6 +974,26 @@ describe("snapshot", () => {
     });
     copyProtectedAcls("/from", "/to", { platform: "darwin", spawn });
     expect(calls).toHaveLength(1);
+  });
+
+  it("keeps why the access lists could not be copied: the spawn error or PowerShell's last words", () => {
+    const failed = (result) => {
+      try {
+        copyProtectedAcls("D:\\from", "D:\\to", { platform: "win32", spawn: () => result });
+      } catch (error) {
+        return error;
+      }
+      return undefined;
+    };
+    const spawnError = new Error("spawnSync powershell.exe ENOENT");
+    expect(failed({ status: null, error: spawnError })).toMatchObject({
+      reason: "negative-control",
+      cause: spawnError,
+    });
+    expect(failed({ status: 1, stderr: "Access is denied.\r\n" }).cause.message).toBe(
+      "Access is denied.",
+    );
+    expect(failed({ status: 1, stderr: "" }).cause.message).toBe("exit 1");
   });
 
   it("refuses a snapshot whose access lists could not be copied", () => {

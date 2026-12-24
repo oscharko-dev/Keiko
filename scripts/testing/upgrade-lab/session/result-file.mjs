@@ -149,9 +149,19 @@ function processRuns(pid) {
   }
 }
 
-/** Refuses a mark that another running process holds; a stale mark is left for removal. */
-function refuseHeldLock(lock, pid, alive) {
-  const holder = Number.parseInt(readFileSync(lock, "utf8"), 10);
+/**
+ * Refuses a mark that another running process holds; a stale mark is left for removal. A mark that
+ * another run removed meanwhile is no holder: the caller tries again.
+ */
+function refuseHeldLock(lock, pid, alive, read) {
+  let text;
+  try {
+    text = read(lock, "utf8");
+  } catch (error) {
+    if (error?.code === "ENOENT") return;
+    throw error;
+  }
+  const holder = Number.parseInt(text, 10);
   if (Number.isInteger(holder) && holder !== pid && alive(holder)) {
     throw new BenchError(
       "output-folder",
@@ -165,7 +175,11 @@ function refuseHeldLock(lock, pid, alive) {
  * empty the first one's sandboxes. A mark left by a process that no longer runs is taken over.
  * Returns the function that removes the mark.
  */
-export function lockLabOutput(outDir, bench, { pid = process.pid, alive = processRuns } = {}) {
+export function lockLabOutput(
+  outDir,
+  bench,
+  { pid = process.pid, alive = processRuns, read = readFileSync } = {},
+) {
   const lock = join(resolve(outDir), `.keiko-lab-${bench}-running`);
   for (let attempt = 0; attempt < 2; attempt += 1) {
     try {
@@ -174,7 +188,7 @@ export function lockLabOutput(outDir, bench, { pid = process.pid, alive = proces
     } catch (error) {
       if (error?.code !== "EEXIST") throw error;
     }
-    refuseHeldLock(lock, pid, alive);
+    refuseHeldLock(lock, pid, alive, read);
     rmSync(lock, { force: true });
   }
   throw new BenchError("output-folder", "the output folder could not be marked as in use");

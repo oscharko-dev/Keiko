@@ -4,8 +4,8 @@
 // inside a folder are listed, never followed; a guarded folder that is itself a link is listed
 // where it points.
 import { createHash } from "node:crypto";
-import { lstatSync, readdirSync, statSync } from "node:fs";
-import { isAbsolute, join, resolve, sep } from "node:path";
+import { lstatSync, readdirSync, realpathSync, statSync } from "node:fs";
+import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 
 const MAX_ENTRIES = 200_000;
 // A person may move Keiko's folders with these variables; the bench guards those folders too.
@@ -48,13 +48,41 @@ export function realKeikoFolders(env = process.env, platform = process.platform)
   return [...new Set(candidates)];
 }
 
-/** The guarded folder that holds `path` (or is it), or undefined. Case is ignored on Windows. */
-export function realFolderHolding(path, folders, platform = process.platform) {
+/** Where `path` really lies: its nearest existing ancestor with every link resolved, then the rest. */
+function realLocation(path, real) {
+  let existing = resolve(path);
+  const rest = [];
+  for (;;) {
+    try {
+      return join(real(existing), ...rest);
+    } catch {
+      if (dirname(existing) === existing) return resolve(path);
+      rest.unshift(basename(existing));
+      existing = dirname(existing);
+    }
+  }
+}
+
+function within(target, root) {
+  return target === root || target.startsWith(root.endsWith(sep) ? root : `${root}${sep}`);
+}
+
+/**
+ * The guarded folder that holds `path` (or is it), or undefined, also through a link on the way.
+ * Case is ignored on Windows.
+ */
+export function realFolderHolding(
+  path,
+  folders,
+  platform = process.platform,
+  real = realpathSync.native,
+) {
   const fold = (value) => (platform === "win32" ? value.toLowerCase() : value);
-  const target = fold(resolve(path));
+  const places = (value) => [resolve(value), realLocation(value, real)].map(fold);
+  const targets = places(path);
   return folders.find((folder) => {
-    const root = fold(resolve(folder));
-    return target === root || target.startsWith(root.endsWith(sep) ? root : `${root}${sep}`);
+    const roots = places(folder);
+    return targets.some((target) => roots.some((root) => within(target, root)));
   });
 }
 

@@ -613,6 +613,27 @@ describe("main", () => {
     expect(log).toContain("a real Keiko folder changed during the run");
   });
 
+  it("logs every failure behind the reported one, the negative control included", async () => {
+    const { BenchError } = await import("../testing/upgrade-lab/session/bench-error.mjs");
+    fakes.sections.push({
+      from: "1.6.0",
+      scenarios: { clean: [{ id: "chat", status: "kept", part: null }] },
+      negativeControl: [{ kind: "pod", outcome: "wrong", checks: [] }],
+    });
+    fakes.publishBeforeError = true;
+    fakes.runError = new BenchError("seed", "the unclean seed broke");
+    const out = join(tempRoot(), "behind");
+    expect(
+      await main(["--from", "1.6.0", "--to", "checkout", "--out", out], { log: () => undefined }),
+    ).toBe(2);
+    expect(JSON.parse(readFileSync(join(out, "result.json"), "utf8")).benchFailure).toEqual({
+      reason: "seed",
+    });
+    const log = readFileSync(join(out, "bench-error.log"), "utf8");
+    expect(log).toContain("the unclean seed broke");
+    expect(log).toContain("the negative control missed its damage: 1.6.0/pod");
+  });
+
   it("voids a run whose real Keiko folders could not be listed whole", async () => {
     fakes.realTruncated = true;
     const out = join(tempRoot(), "unlisted");

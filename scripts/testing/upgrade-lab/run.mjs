@@ -242,14 +242,17 @@ function realFolderFailure(body) {
   return undefined;
 }
 
-/** The run's failure: a touched real folder first, then a failed step, then the verdict's own. */
-function verdictFailure(failure, body, sections, options) {
-  return (
-    realFolderFailure(body) ??
-    failure ??
-    unreadableFailure(sections) ??
-    negativeControlFailure(sections, options.negativeControl)
-  );
+/**
+ * Every failure of the run, the reported one first: a touched real folder, then a failed step, then
+ * an unreadable check, then the negative control.
+ */
+function runFailures(failure, body, sections, options) {
+  return [
+    realFolderFailure(body),
+    failure,
+    unreadableFailure(sections),
+    negativeControlFailure(sections, options.negativeControl),
+  ].filter((entry) => entry !== undefined);
 }
 
 function noteFailure(out, error) {
@@ -355,9 +358,12 @@ export async function main(
     throw new BenchError("output-folder", "the output folder lies inside a real Keiko folder");
   const out = claimLabOutput(options.out, BENCH);
   const release = lockLabOutput(out, BENCH);
+  // A crash or an interrupt ends the process before this `finally`: it removes the mark itself.
+  running.release = release;
   try {
     return await runLocked({ options, out, log, serviceStopMs, startedAt, realFolders });
   } finally {
+    running.release = undefined;
     release();
   }
 }
@@ -390,9 +396,10 @@ async function runLocked({ options, out, log, serviceStopMs, startedAt, realFold
   }
   const realAfter = listingDigest(realFolders);
   const body = resultBody({ ...run, options, realBefore, realAfter, services, startedAt });
-  const verdict = verdictFailure(failure, body, run.sections, options);
-  // The verdict's own failure, and a touched real folder behind an earlier one, reach the log too.
-  if (verdict !== undefined && verdict !== failure) noteFailure(out, verdict);
+  const failures = runFailures(failure, body, run.sections, options);
+  const verdict = failures[0];
+  // Every failure reaches the log, also those behind the reported one; a failed step is there already.
+  for (const entry of failures) if (entry !== failure) noteFailure(out, entry);
   const checks = flatChecks(run.sections);
   const { exitCode } = writeResult(out, { checks, body, failure: verdict });
   log(`[upgrade-lab] exit ${String(exitCode)}: ${join(out, "summary.md")}`);
@@ -400,7 +407,7 @@ async function runLocked({ options, out, log, serviceStopMs, startedAt, realFold
 }
 
 // The services of the run in progress, for a crash to stop.
-const running = { services: undefined };
+const running = { services: undefined, release: undefined };
 const CRASH_CLEANUP_MS = 10_000;
 const FORCED_EXIT_MS = 5_000;
 
@@ -434,10 +441,11 @@ export function interruptHandler(deps = {}) {
       stopping = true;
       return stopAndExit(`bench failure (interrupted by ${signal})`, deps);
     }
-    const { kill, killMocks, exit, write } = { ...stopDefaults(), ...deps };
+    const { kill, killMocks, release, exit, write } = { ...stopDefaults(), ...deps };
     write(`[upgrade-lab] interrupted again by ${signal}: ending now\n`);
     killNoted(kill, write);
     killNoted(killMocks, write);
+    killNoted(release, write);
     exit(2);
     return undefined;
   };
@@ -450,7 +458,7 @@ export function interruptHandler(deps = {}) {
  * process-wide parts in tests.
  */
 export async function stopAndExit(message, deps = {}) {
-  const { refuse, kill, killMocks, services, exit, write, waitMs } = {
+  const { refuse, kill, killMocks, release, services, exit, write, waitMs } = {
     ...stopDefaults(),
     ...deps,
   };
@@ -461,6 +469,7 @@ export async function stopAndExit(message, deps = {}) {
   killNoted(kill, write);
   // A mock that was still starting, or whose stop did not finish, is killed too.
   killNoted(killMocks, write);
+  killNoted(release, write);
   exit(2);
 }
 
@@ -470,6 +479,7 @@ function stopDefaults() {
     kill: killLiveServers,
     killMocks: killMockProcesses,
     services: running.services,
+    release: () => running.release?.(),
     exit: (code) => process.exit(code),
     write: (line) => process.stderr.write(line),
     waitMs: CRASH_CLEANUP_MS,

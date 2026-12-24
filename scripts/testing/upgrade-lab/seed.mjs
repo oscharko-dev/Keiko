@@ -132,14 +132,17 @@ async function seedBrowserSettings(ui, page) {
  * stored chat. A version that never sends it again is a failed seed, never a later loss.
  */
 async function seedChat(ui, page, { attachment, markedRequests }) {
-  const marked = [markedRequests()];
+  // The count starts once the file is attached, so a request of the attaching itself is not counted.
+  const marked = [];
+  const note = () => {
+    marked.push(markedRequests());
+  };
   await ui.seedChat(page, {
     title: SEED.chatTitle,
     attachment,
     turns: SEED.turns,
-    afterTurn: () => {
-      marked.push(markedRequests());
-    },
+    beforeFirstTurn: note,
+    afterTurn: note,
   });
   if (marked.length !== SEED.turns.length + 1 || marked[1] <= marked[0]) {
     throw new BenchError("seed", "the old version did not send the attachment with the first turn");

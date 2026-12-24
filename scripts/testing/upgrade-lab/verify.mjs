@@ -78,8 +78,10 @@ export function pageGone(page, error) {
 }
 
 /**
- * A use answers `true`, `false` or `{ ok, next }` when it changed what a later start must show,
- * also when it did not work: a continued chat shows its new turn either way.
+ * A use answers `true`, `false` or `{ ok, next }` when it changed what a later start must show. A
+ * continued chat that answered gives its new record even when it did not carry the attachment; one
+ * that never answered keeps the old record, so a later start reads its unanswered turn as changed,
+ * a consequence of the same loss.
  */
 function useOutcome(use, expected) {
   if (use.error !== undefined) return { usable: false, next: expected };

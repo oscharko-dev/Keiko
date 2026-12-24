@@ -39,10 +39,13 @@ npm run lab:upgrade -- --from 1.7.2 --to keiko-1.8.0.tgz --out <folder>
   its version must be one an adapter can verify (1.7.0 up to, not including, 2.0.0), and no start
   version may be newer than it (`unsupported-target`). A package file of the same version as a
   start version is accepted: it is another build.
-- The output folder must not lie inside one of your own Keiko folders, and only one run may use it
-  at a time: a run marks it with `.keiko-lab-upgrade-lab-running` and removes the mark at its end. A
+- The output folder must not lie inside one of your own Keiko folders, also not through a link on
+  the way, and only one run may use it at a time: a run marks it with
+  `.keiko-lab-upgrade-lab-running` and removes the mark at its end, also when it is interrupted. A
   mark whose process no longer runs is taken over; a running one makes the second run refuse the
-  folder (`output-folder`).
+  folder (`output-folder`). A mark left by a crashed run whose process number the system has since
+  given to another program refuses the folder too: delete the mark by hand once no run uses the
+  folder.
 
 Close your own Keiko before a run. The lab lists your Keiko folders before and after the run, and a
 Keiko that writes to them meanwhile fails the run (exit 2), although the lab did not touch them.

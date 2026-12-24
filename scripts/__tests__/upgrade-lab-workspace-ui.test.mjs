@@ -397,7 +397,19 @@ describe("chat", () => {
       title: "Lab chat",
       attachment: "/w/notes.txt",
       turns: ["one", "two"],
+      beforeFirstTurn: () => log.push("before first turn"),
     });
+    // The count before the first turn is taken once the file shows as attached.
+    const attached = log.findIndex(
+      (line) => line.startsWith("waitFor") && line.includes("upgrade-lab-notes"),
+    );
+    const counted = log.indexOf("before first turn");
+    const firstFill = log.findIndex(
+      (line) => line.startsWith("fill") && line.includes("Chat message"),
+    );
+    expect(attached).toBeGreaterThan(-1);
+    expect(attached).toBeLessThan(counted);
+    expect(counted).toBeLessThan(firstFill);
     expect(chooser.files).toBe("/w/notes.txt");
     expect(
       log
@@ -653,6 +665,17 @@ describe("repository on the connect panel", () => {
       }),
     );
     expect(await ui.readRepository(disabled.page, { name: "sample-repo" })).toBeUndefined();
+  });
+
+  it("reports a repository the picker lists as unavailable as missing, without clicking it", async () => {
+    const { page, log } = fakePage((method, path) => {
+      if (method === "isEnabled" && path.includes("option:^sample-repo,")) return false;
+      if (method === "click" && path.includes("option:^sample-repo,"))
+        return new Error("the click waits for an enabled option");
+      return undefined;
+    });
+    expect(await ui.readRepository(page, { name: "sample-repo" })).toBeUndefined();
+    expect(log).toContain("key Escape");
   });
 
   it("cannot read a Git window that shows neither the picker nor the connect panel", async () => {

@@ -563,6 +563,27 @@ describe("result file", () => {
     expect(readFileSync(mark, "utf8")).toBe("300\n");
     taken();
     expect(existsSync(mark)).toBe(false);
+    // A mark another run removed between the failed write and the read is no holder: try again.
+    writeFileSync(mark, "100\n");
+    const vanished = lockLabOutput(out, "upgrade-lab", {
+      pid: 400,
+      alive: () => true,
+      read: () => {
+        rmSync(mark);
+        throw Object.assign(new Error("gone"), { code: "ENOENT" });
+      },
+    });
+    expect(readFileSync(mark, "utf8")).toBe("400\n");
+    vanished();
+    writeFileSync(mark, "100\n");
+    expect(() =>
+      lockLabOutput(out, "upgrade-lab", {
+        read: () => {
+          throw Object.assign(new Error("denied"), { code: "EACCES" });
+        },
+      }),
+    ).toThrow("denied");
+    rmSync(mark);
     release();
     expect(() => lockLabOutput(join(out, "missing", "deeper"), "upgrade-lab")).toThrow(
       expect.objectContaining({ code: "ENOENT" }),
@@ -679,6 +700,21 @@ describe("real Keiko folders", () => {
     expect(realFolderHolding(upper, [keiko], "win32")).toBe(keiko);
     expect(realFolderHolding(upper, [keiko], "linux")).toBeUndefined();
     expect(realFolderHolding(join(keiko, "x"), [`${keiko}${sep}`], "linux")).toBe(`${keiko}${sep}`);
+  });
+
+  it("finds the guarded folder also behind a link on the way to the path", () => {
+    const root = tempRoot();
+    const keiko = join(root, "Keiko");
+    mkdirSync(keiko);
+    const link = join(root, "j");
+    symlinkSync(keiko, link, "junction");
+    // The output folder does not exist yet; its existing ancestor is the link into Keiko's folder.
+    expect(realFolderHolding(join(link, "lab", "run"), [keiko])).toBe(keiko);
+    expect(realFolderHolding(join(root, "elsewhere", "run"), [keiko])).toBeUndefined();
+    // A guarded folder that does not exist is compared as written.
+    expect(realFolderHolding(join(root, "gone", "x"), [join(root, "gone")])).toBe(
+      join(root, "gone"),
+    );
   });
 
   it("lists a guarded folder that is a link where it points, and a dangling one as gone", () => {

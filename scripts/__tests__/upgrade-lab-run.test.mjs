@@ -392,6 +392,7 @@ describe("stopAndExit", () => {
       refuse: () => events.push("refuse"),
       kill: () => events.push(`kill ${live.splice(0).join(",") || "none"}`),
       killMocks: () => events.push("kill mocks"),
+      release: () => events.push("release mark"),
       services,
       exit: (code) => events.push(`exit ${String(code)}`),
       write: (line) => events.push(line.trim()),
@@ -405,6 +406,7 @@ describe("stopAndExit", () => {
       "proxy closed",
       "kill late",
       "kill mocks",
+      "release mark",
       "exit 2",
     ]);
   });
@@ -451,6 +453,7 @@ describe("installExitHandlers", () => {
       refuse: () => events.push("refuse"),
       kill: () => events.push("kill"),
       killMocks: () => events.push("kill mocks"),
+      release: () => events.push("release mark"),
       services: { mock: { stop: () => new Promise((resolveStop) => (release = resolveStop)) } },
       exit: (code) => events.push(`exit ${String(code)}`),
       write: (line) => events.push(line.trim()),
@@ -467,6 +470,7 @@ describe("installExitHandlers", () => {
       "[upgrade-lab] interrupted again by SIGINT: ending now",
       "kill",
       "kill mocks",
+      "release mark",
       "exit 2",
     ]);
     release();

@@ -336,7 +336,10 @@ async function send(chat, text) {
 }
 
 /** A new chat with the attachment and `turns`; `afterTurn()` runs once each turn is answered. */
-export async function seedChat(page, { title, attachment, turns, afterTurn = () => undefined }) {
+export async function seedChat(
+  page,
+  { title, attachment, turns, beforeFirstTurn = () => undefined, afterTurn = () => undefined },
+) {
   const chat = await newChat(page, title);
   const [chooser] = await Promise.all([
     page.waitForEvent("filechooser"),
@@ -347,6 +350,8 @@ export async function seedChat(page, { title, attachment, turns, afterTurn = () 
     .getByText(/upgrade-lab-notes\.txt/u)
     .first()
     .waitFor({ timeout: WINDOW_TIMEOUT_MS });
+  // Counted once the file is attached: a request the attaching itself made is not the first turn's.
+  await beforeFirstTurn();
   for (const turn of turns) {
     await send(chat, turn); // NOSONAR typescript:S9382 -- turns are sequential
     await afterTurn(); // NOSONAR typescript:S9382 -- counted between the turns

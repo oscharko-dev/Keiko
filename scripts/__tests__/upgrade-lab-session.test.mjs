@@ -198,6 +198,29 @@ describe("deny proxy", () => {
     expect(proxy.attempts()).toBe(2);
     await proxy.close();
   });
+
+  it("closes with a tunnel still held open, and survives a client that resets its tunnel", async () => {
+    const proxy = await startDenyProxy();
+    const port = Number(new URL(proxy.url).port);
+    const tunnel = (after) =>
+      new Promise((resolveTunnel) => {
+        const socket = connect({ port, host: "127.0.0.1", allowHalfOpen: true }, () =>
+          socket.write("CONNECT example.invalid:443 HTTP/1.1\r\nHost: example.invalid:443\r\n\r\n"),
+        );
+        socket.on("error", () => undefined);
+        socket.once("data", () => resolveTunnel(after(socket)));
+      });
+    // A reset arrives at the proxy as a socket error: the proxy must not throw on it.
+    await tunnel((socket) => socket.resetAndDestroy());
+    // A client that keeps its side open does not hold the proxy's close: the proxy ends its tunnel.
+    const held = await tunnel((socket) => socket);
+    try {
+      await proxy.close();
+    } finally {
+      held.destroy();
+    }
+    expect(proxy.attempts()).toBe(2);
+  });
 });
 
 describe("server arguments and secret handoff", () => {
