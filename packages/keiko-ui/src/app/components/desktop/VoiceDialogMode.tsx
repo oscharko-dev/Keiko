@@ -19,7 +19,6 @@ import { useOptionalWidgetTranslate, type WidgetMessageKey } from "@/lib/optiona
 
 import { useEffect, useId, useRef, type ReactNode, type Ref } from "react";
 import type { VoicePersona } from "@oscharko-dev/keiko-contracts";
-import { useTranslate } from "@/lib/i18n";
 import KeikoSelect from "./KeikoSelect";
 import { VoicePlaybackMuteButton } from "./VoicePlayback";
 import {
@@ -117,7 +116,7 @@ export function VoiceDialogInterruptButton({
   canInterrupt,
   onInterrupt,
 }: VoiceDialogInterruptButtonProps): ReactNode {
-  const t = useTranslate();
+  const t = useOptionalWidgetTranslate();
   // KfQ 3765608983: two instances of this button can co-exist (e.g. the sibling
   // VoiceDialogControls cluster and ChatWindow's composer overlay if both mount). Use a
   // useId()-generated per-instance id so duplicate ids never appear in the DOM.

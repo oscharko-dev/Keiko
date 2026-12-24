@@ -1129,8 +1129,8 @@ export const handleCodingRuntimeInbox = runChannelProjection(
 );
 
 /**
- * The counts behind the undo control: what the newest turn changed, or what a staged undo
- * restored. Counts only, never a path. An unpaired caller receives the one constant payload before
+ * What the newest turn changed, by file and changed lines, or the counts of what a staged undo
+ * restored. Never a patch or message. An unpaired caller receives the one constant payload before
  * any run resolution (ADR-0141 D6), so this read is never an existence oracle.
  */
 export const handleCodingRuntimeRevertState = runChannelProjection(

@@ -12,6 +12,7 @@ import {
   type PrivateDraftSurface,
 } from "@/lib/chat-draft-api";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
+import { isBrowserSessionWait } from "@/lib/browser-session-wait";
 import { clientErrorEvidence } from "@/lib/client-error-evidence";
 import { correlationIdOf } from "@/lib/client-error-summary";
 import { bffRequestErrorKind } from "@/lib/http";
@@ -30,6 +31,11 @@ function reportFailure(error: unknown, action: "read" | "save", phase: DraftPhas
     errorEvidence: clientErrorEvidence(error),
   });
 }
+function noteFailure(entry: DraftEntry, error: unknown, action: "read" | "save"): DraftPhase {
+  entry.refusedAt = isBrowserSessionWait(error) ? performance.now() : undefined;
+  return failurePhase(error, action);
+}
+
 function failurePhase(error: unknown, action: "read" | "save"): DraftPhase {
   if (error instanceof ApiError && error.status === 409) return "conflict";
   if (error instanceof ApiError && [401, 403, 404].includes(error.status)) return "unavailable";
@@ -106,7 +112,7 @@ export class ChatDraftActions {
       if (!entry.disposed) this.applyRead(entry, remote);
     } catch (error) {
       if (entry.disposed) return;
-      entry.phase = failurePhase(error, "read");
+      entry.phase = noteFailure(entry, error, "read");
       entry.conflict ||= entry.phase === "conflict";
       reportFailure(error, "read", entry.phase);
     } finally {
@@ -152,7 +158,7 @@ export class ChatDraftActions {
       entry.phase = dirty(entry) ? "unsaved" : "saved";
     } catch (error) {
       if (entry.disposed) return;
-      entry.phase = failurePhase(error, "save");
+      entry.phase = noteFailure(entry, error, "save");
       entry.conflict ||= entry.phase === "conflict";
       reportFailure(error, "save", entry.phase);
     } finally {
@@ -191,7 +197,7 @@ export class ChatDraftActions {
       return true;
     } catch (error) {
       if (entry.disposed) return false;
-      entry.phase = failurePhase(error, "save");
+      entry.phase = noteFailure(entry, error, "save");
       entry.conflict ||= entry.phase === "conflict";
       reportFailure(error, "save", entry.phase);
       return false;
@@ -232,7 +238,7 @@ export class ChatDraftActions {
       entry.phase = "unsaved";
     } catch (error) {
       if (entry.disposed) return;
-      entry.phase = failurePhase(error, "read");
+      entry.phase = noteFailure(entry, error, "read");
       entry.conflict ||= entry.phase === "conflict";
       reportFailure(error, "read", entry.phase);
     } finally {
@@ -263,7 +269,7 @@ export class ChatDraftActions {
       entry.base = remote;
     } catch (error) {
       if (entry.disposed) return;
-      entry.phase = failurePhase(error, "read");
+      entry.phase = noteFailure(entry, error, "read");
       entry.conflict ||= entry.phase === "conflict";
       reportFailure(error, "read", entry.phase);
     } finally {

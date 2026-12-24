@@ -1,3 +1,4 @@
+import { stubFetchWithoutChatPage } from "../test-utils/chat-page-fixture";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { HealthResponse } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
 import {
@@ -176,7 +177,7 @@ describe("API BFF boundary helpers", () => {
 
   it("scopes the browser model to the current send or regeneration", async () => {
     const fetchMock = vi.fn<typeof fetch>(() => Promise.resolve(jsonResponse(okBody())));
-    vi.stubGlobal("fetch", fetchMock);
+    stubFetchWithoutChatPage(fetchMock);
     const input = { chatId: "chat-1", projectPath: "/repo", modelId: "model-a" };
     await sendDesktopChat({ ...input, content: "question" });
     await regenerateDesktopChat({ ...input, assistantMessageId: "reply" });
@@ -188,7 +189,7 @@ describe("API BFF boundary helpers", () => {
 
   it("keeps a caller-supplied voice turn correlation on both chat transports", async () => {
     const fetchMock = vi.fn<typeof fetch>(() => Promise.resolve(jsonResponse(okBody())));
-    vi.stubGlobal("fetch", fetchMock);
+    stubFetchWithoutChatPage(fetchMock);
     const correlationId = "voice-chat-request-0001";
 
     await sendDesktopChat(
@@ -258,7 +259,7 @@ describe("API BFF boundary helpers", () => {
   it("encodes high-risk chat, project, run, and evidence routes with CSRF on mutations", async () => {
     const responses = Array.from({ length: 24 }, () => jsonResponse(okBody()));
     const fetchMock = vi.fn(() => Promise.resolve(responses.shift() ?? jsonResponse(okBody())));
-    vi.stubGlobal("fetch", fetchMock);
+    stubFetchWithoutChatPage(fetchMock);
 
     const fileScope: ChatConnectedScope = {
       kind: "files",
@@ -484,7 +485,7 @@ describe("API BFF boundary helpers", () => {
         ),
       ),
     );
-    vi.stubGlobal("fetch", fetchMock);
+    stubFetchWithoutChatPage(fetchMock);
     const handlers = {
       onToken: vi.fn(),
       onDone: vi.fn(),
@@ -614,8 +615,7 @@ describe("API BFF boundary helpers", () => {
   });
 
   it("allows explicit capability fallback but preserves ambiguous null-body failures", async () => {
-    vi.stubGlobal(
-      "fetch",
+    stubFetchWithoutChatPage(
       vi
         .fn()
         .mockResolvedValueOnce(
@@ -723,7 +723,7 @@ describe("a streaming Chat turn and the browser connection pool", () => {
     const fetchMock = vi.fn(() =>
       Promise.resolve(streamResponse(["event: cancelled", "data: {}", ""].join("\n"))),
     );
-    vi.stubGlobal("fetch", fetchMock);
+    stubFetchWithoutChatPage(fetchMock);
     const handlers = {
       onToken: vi.fn(),
       onDone: vi.fn(),
@@ -767,7 +767,7 @@ describe("a streaming Chat turn and the browser connection pool", () => {
       admitDirectBrowserStream(() => undefined),
     );
     const fetchMock = vi.fn();
-    vi.stubGlobal("fetch", fetchMock);
+    stubFetchWithoutChatPage(fetchMock);
     const controller = new AbortController();
     const { signal } = controller;
     const stopListening = signal.removeEventListener.bind(signal);
@@ -802,7 +802,7 @@ describe("a streaming Chat turn and the browser connection pool", () => {
       admitDirectBrowserStream(() => undefined),
     );
     const fetchMock = vi.fn();
-    vi.stubGlobal("fetch", fetchMock);
+    stubFetchWithoutChatPage(fetchMock);
     const controller = new AbortController();
 
     const turn = sendDesktopChatStream(

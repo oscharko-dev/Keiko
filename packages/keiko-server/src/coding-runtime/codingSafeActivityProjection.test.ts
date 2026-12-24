@@ -5,7 +5,9 @@ import { describe, expect, it, vi } from "vitest";
 import {
   CODING_SAFE_ACTIVITY_MAX_MESSAGE_UTF8_BYTES,
   CODING_SAFE_ACTIVITY_MAX_REASONING_UTF8_BYTES,
+  CODING_SAFE_ACTIVITY_MAX_PICTURE_BASE64_CHARS,
   CODING_SAFE_ACTIVITY_MAX_TEXT_SEGMENT_CHARS,
+  CODING_SAFE_ACTIVITY_MAX_TURNS,
   CODING_SAFE_ACTIVITY_MAX_TURN_UTF8_BYTES,
   validateCodingSafeActivityAnswerPage,
   validateCodingSafeActivityFeed,
@@ -3376,5 +3378,67 @@ describe("a running call's start in the live feed (U-18)", () => {
       state: "succeeded",
       occurredAt: "2026-07-18T17:00:45.000Z",
     });
+  });
+});
+
+// 2026-12-22: the bytes of a sent picture stand beside the feed for as long as it lists the message.
+describe("coding safe-activity projection — sent pictures", () => {
+  function sent(messageId: string, base64 = "iVBORw0KGgo="): CodingSafeActivitySignal {
+    return {
+      ...message(messageId, "user"),
+      attachments: [
+        { name: "spec.pdf", kind: "document" },
+        { name: "diagram.png", kind: "image" },
+      ],
+      pictures: [{ index: 1, mime: "image/png", base64 }],
+    } as CodingSafeActivitySignal;
+  }
+
+  it("reads a picture back and keeps its bytes out of the feed", () => {
+    const projection = openProjection();
+    expect(projection.ingest(RUN_ID, sent("msg_user"))).toBe(true);
+    expect(projection.sentPicture(RUN_ID, "msg_user", 1)).toEqual({
+      schemaVersion: "1",
+      runId: RUN_ID,
+      messageId: "msg_user",
+      index: 1,
+      mime: "image/png",
+      base64: "iVBORw0KGgo=",
+    });
+    expect(JSON.stringify(projection.currentContent())).not.toContain("iVBOR");
+    expect(projection.sentPicture(RUN_ID, "msg_user", 0)).toBeNull();
+    expect(projection.sentPicture(RUN_ID, "msg_other", 1)).toBeNull();
+    expect(projection.sentPicture("run-other", "msg_user", 1)).toBeNull();
+  });
+
+  it.each([
+    ["a file it does not name", { index: 2 }],
+    ["a file that is no image", { index: 0 }],
+    ["a format it does not hold", { mime: "image/svg+xml" }],
+    ["bytes that are not base64", { base64: "<svg>" }],
+  ])("refuses a message whose picture is %s", (_label, fields) => {
+    const projection = openProjection();
+    const signal = sent("msg_user") as { pictures: readonly object[] };
+    const [picture] = signal.pictures;
+    const hostile = { ...signal, pictures: [{ ...picture, ...fields }] };
+    expect(projection.ingest(RUN_ID, hostile as never)).toBe(false);
+  });
+
+  it("releases a picture with the message the feed no longer lists", () => {
+    const projection = openProjection();
+    projection.ingest(RUN_ID, sent("msg_first"));
+    for (let index = 0; index < CODING_SAFE_ACTIVITY_MAX_TURNS; index += 1) {
+      projection.ingest(RUN_ID, message(`msg_later_${String(index)}`, "user"));
+    }
+    expect(projection.sentPicture(RUN_ID, "msg_first", 1)).toBeNull();
+  });
+
+  it("drops the oldest message's pictures at the memory bound and keeps the newest", () => {
+    const projection = openProjection();
+    const large = "A".repeat(CODING_SAFE_ACTIVITY_MAX_PICTURE_BASE64_CHARS - 4);
+    for (const id of ["msg_1", "msg_2", "msg_3"]) projection.ingest(RUN_ID, sent(id, large));
+    expect(projection.sentPicture(RUN_ID, "msg_1", 1)).toBeNull();
+    expect(projection.sentPicture(RUN_ID, "msg_2", 1)).not.toBeNull();
+    expect(projection.sentPicture(RUN_ID, "msg_3", 1)).not.toBeNull();
   });
 });

@@ -15,6 +15,7 @@ import {
   LOCAL_KNOWLEDGE_USE_IN_CHAT_EVENT,
   type LocalKnowledgeConnectorDragPayload,
 } from "@/app/local-knowledge/connector-drag";
+import { takeHeldUseInChat } from "@/app/local-knowledge/use-in-chat-request";
 import type { WorkspaceApi } from "./hooks/useWorkspace.types";
 import type { AppWindow } from "./windows/types";
 
@@ -56,6 +57,8 @@ function settle(
   }
   const chat = wins.find((win) => win.id === pending.chatWindowId);
   if (chat === undefined || !chatConversationReady(chat)) return false;
+  // The server records the connection (`chat.scope.update`), and one that this window refuses is named
+  // in its notice; here only a handoff that ended early is reported.
   connect(pending.nodeId, pending.chatWindowId, shouldFocus);
   return true;
 }
@@ -88,6 +91,22 @@ function useKnowledgeFocusOwner(): RefObject<string | null> {
   return focusOwner;
 }
 
+function answerUseInChatRequests(
+  answer: (payload: LocalKnowledgeConnectorDragPayload) => void,
+): () => void {
+  const handle = (event: Event): void => {
+    if (!(event instanceof CustomEvent) || !isLocalKnowledgeUseInChatDetail(event.detail)) return;
+    event.preventDefault();
+    answer(event.detail.payload);
+  };
+  window.addEventListener(LOCAL_KNOWLEDGE_USE_IN_CHAT_EVENT, handle);
+  // Clicks made while this bridge was still loading were held for it.
+  takeHeldUseInChat().forEach(answer);
+  return (): void => {
+    window.removeEventListener(LOCAL_KNOWLEDGE_USE_IN_CHAT_EVENT, handle);
+  };
+}
+
 export function useKnowledgeUseInChat({
   wins,
   currentWindowStack,
@@ -99,15 +118,14 @@ export function useKnowledgeUseInChat({
   const focusOwner = useKnowledgeFocusOwner();
 
   useEffect(() => {
-    const handle = (event: Event): void => {
-      if (!(event instanceof CustomEvent) || openChat === undefined) return;
-      if (!isLocalKnowledgeUseInChatDetail(event.detail)) return;
+    if (openChat === undefined) return;
+    const answer = (payload: LocalKnowledgeConnectorDragPayload): void => {
       // A refused chat (parallel-session limit) leaves the canvas as it was: the notice explains.
       const chatWindowId = openChat();
       focusOwner.current = chatWindowId;
       if (chatWindowId === null) return;
       const correlationId = newClientCorrelationId();
-      const nodeId = placeNode(event.detail.payload);
+      const nodeId = placeNode(payload);
       if (nodeId === null) {
         reportClientDiagnostic("Knowledge Pod use in chat could not place the pod.", {
           correlationId,
@@ -116,10 +134,7 @@ export function useKnowledgeUseInChat({
       }
       pending.current.set(chatWindowId, { nodeId, chatWindowId, correlationId });
     };
-    window.addEventListener(LOCAL_KNOWLEDGE_USE_IN_CHAT_EVENT, handle);
-    return (): void => {
-      window.removeEventListener(LOCAL_KNOWLEDGE_USE_IN_CHAT_EVENT, handle);
-    };
+    return answerUseInChatRequests(answer);
   }, [focusOwner, openChat, placeNode]);
 
   useEffect(() => {

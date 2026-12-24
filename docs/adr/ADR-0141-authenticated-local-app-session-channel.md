@@ -228,11 +228,15 @@ finds its session gone, it compares the random server instance identity that `GE
 reports (`instanceId`, regenerated at every process start, not a credential) with the one it
 remembered in its own tab storage while it was connected. Only a different identity makes the page
 say, in plain words and without error styling, that Keiko was restarted, that one click on the
-existing Connect control reconnects, that the open Chat and its draft are kept, and that a browser
+existing Connect control reconnects, that Chats are kept and unsent text stays in its window, and that a browser
 remembered under Settings → Security → Browser approvals reconnects on its own. While the session is
 valid the page keeps the remembered identity current (on every active read and every thirty seconds),
 so a restart the session survived is not blamed for a later, unrelated loss. An absent, unreadable or
-malformed identity makes no restart claim and the ordinary wording shows. The notice offers no way to
+malformed identity makes no restart claim and the ordinary wording shows. The header's notice is the
+only one: the refused reads of the windows behind it print neither the server's sentence nor the
+`BROWSER_SESSION_REQUIRED` code, and a window the person asked to act says in one calm line that it
+waits for the connection (design-system `flows.html#auth`). A Chat composer holding unsent text
+says that line once, under the input, in place of its draft save notice. The notice offers no way to
 remember a browser: remembering stays the explicit two-sided approval below.
 
 A mutation refused with HTTP 401, or HTTP 403 carrying `DENIED`, `FORBIDDEN` or `UNAUTHORIZED`,
@@ -476,6 +480,18 @@ forgotten first) of the ids (never secrets) it issued, so a second tab after a r
 beyond that bound a forgotten ended id also reads as `after-restart`. It verifies no secret and grants
 nothing. These diagnostics do not widen authority
 or refresh rejected proofs. Pairing acknowledgement semantics remain unchanged.
+
+A window has one session, so one refusal answers for all of its reads. After a restart every poll
+and panel of an open window used to collect its own `401`. Every read of the two shared BFF transports
+now passes one gate (`session-read-gate.ts`); a few older readers that call `fetch` themselves still
+collect their own refusal. The first refused read starts the shared repair, and the
+others wait for it. The repair acknowledgement does not prove a session, so unless the repair
+confirmed one, that first read, sent once more, decides. A refusal comes at once, so a first read
+unanswered after two seconds is only slow and holds no other read. When the session is live, each
+refused read is sent once more. Otherwise the server's own refusal answers further reads without a
+request until the next attempt is due: after 5 to 60 seconds, when the person clicks in the window
+("Try again") or returns to it, or at once when the window receives a session. This only withholds requests; it grants nothing, and
+writes still reach the server and are never replayed.
 
 An admitted Chat send uses the existing paired session to refresh the inactivity window during
 active conversation. The ingress check grants only entry to the route. Passive SSE, polling and

@@ -65,6 +65,7 @@ const GatewayConfigUpload = dynamic(
   { ssr: false, loading: DynamicChunkLoadFailure },
 );
 import styles from "./GatewaySetupDialog.module.css";
+import { shownErrorCode } from "@/lib/browser-session-wait";
 
 /**
  * The dialog is loaded only through next/dynamic boundaries, so its own copy lives in the
@@ -115,7 +116,8 @@ function isSubmitInputEnter(event: globalThis.KeyboardEvent): boolean {
 // RelationshipCreateDialog / error-and-denial-ux.md).
 function errorDetails(error: unknown): { readonly message: string; readonly code?: string } {
   if (error instanceof ApiError) {
-    return { message: error.message, code: error.code };
+    const code = shownErrorCode(error.code);
+    return { message: error.message, ...(code === undefined ? {} : { code }) };
   }
   if (error instanceof Error) {
     return { message: error.message };

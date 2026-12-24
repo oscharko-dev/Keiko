@@ -327,6 +327,7 @@ describe("Coding History on the existing conversation store", () => {
     expect(history.forRun("run_parser")?.id).toBe(task.id);
     expect(history.detail(task.id, "a".repeat(64))?.messages).toHaveLength(2);
     expect(store.listMessages(task.id)).toEqual([]);
+    expect(store.listMessagePage(task.id, 200)).toBeUndefined();
     expect(store.findChatById(task.id)).toBeUndefined();
     const visit = vi.fn();
     store.visitGatewayMessageUnits(task.id, "", visit);

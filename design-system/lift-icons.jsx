@@ -208,6 +208,14 @@ const LIFT = {
       <circle cx="12" cy="12" r="2.7" />
     </>
   ),
+  /* comment: a speech bubble with two lines of text; llm is the same bubble with a star. */
+  comment: (
+    <>
+      <path d={box(3.5, 4.5, 17, 12, 3.2)} />
+      <path d="M8.4 16.5 L6.3 19.8 L11.1 16.5" />
+      <path d="M8 9 H16 M8 12.4 H13" />
+    </>
+  ),
   llm: (
     <>
       <path d={box(3.5, 4.5, 17, 12, 3.2)} />
@@ -288,6 +296,12 @@ const LIFT = {
   ),
 
   // ───────────────────── AI · models · reasoning ─────────────────────
+  model: (
+    <>
+      <path d="M12 3 L20 7.5 L20 16.5 L12 21 L4 16.5 L4 7.5 Z" />
+      <path d="M12 12 L20 7.5 M12 12 L12 21 M12 12 L4 7.5" />
+    </>
+  ),
   brain: (
     <>
       <path d="M12 5.4 C 11.4 4.2 9.8 4 8.8 4.9 C 7.6 3.9 5.7 4.4 5.3 6.1 C 3.7 6.4 3 8.4 4 9.8 C 2.9 11 3 13 4.4 13.8 C 3.9 15.6 5.1 17.6 7 17.7 C 7.8 19.4 10.4 19.8 12 18.6" />
@@ -851,10 +865,10 @@ const CTL = {
   ),
   close: (
     <>
-      <path d="M7 7 L10.4 10.4" />
-      <path d="M17 7 L13.6 10.4" />
-      <path d="M7 17 L10.4 13.6" />
-      <path d="M17 17 L13.6 13.6" />
+      <path d="M6.2 6.2 L11 11" />
+      <path d="M17.8 6.2 L13 11" />
+      <path d="M6.2 17.8 L11 13" />
+      <path d="M17.8 17.8 L13 13" />
     </>
   ),
 };

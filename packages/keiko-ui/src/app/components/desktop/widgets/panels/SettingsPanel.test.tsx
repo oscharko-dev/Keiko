@@ -1530,7 +1530,11 @@ describe("SettingsPanel workspace wallpaper controls", () => {
     );
   });
 
-  it("persists the selected assistant voice from General settings", async () => {
+  it.each([
+    ["persists the selected assistant voice", true],
+    ["keeps the selected assistant voice when storage refuses it", false],
+  ] as const)("%s in General settings", async (_name, stored) => {
+    window.localStorage.removeItem("keiko.voice.dialog.persona");
     primeFetches([
       voiceCapability("keiko-tts", {
         supportsSpeechOutput: true,
@@ -1555,9 +1559,20 @@ describe("SettingsPanel workspace wallpaper controls", () => {
     });
 
     fireEvent.click(voiceSelect);
-    fireEvent.click(screen.getByRole("option", { name: "Female voice" }));
-
-    expect(window.localStorage.getItem("keiko.voice.dialog.persona")).toBe("female");
+    const storage = vi.spyOn(window.localStorage, "setItem");
+    if (!stored)
+      storage.mockImplementation(() => {
+        throw new DOMException("full", "QuotaExceededError");
+      });
+    try {
+      fireEvent.click(screen.getByRole("option", { name: "Female voice" }));
+      expect(voiceSelect).toHaveTextContent("Female voice");
+      expect(window.localStorage.getItem("keiko.voice.dialog.persona")).toBe(
+        stored ? "female" : null,
+      );
+    } finally {
+      storage.mockRestore();
+    }
   });
 
   it("names the assistant voices in the interface language", async () => {
@@ -1881,6 +1896,20 @@ describe("SettingsPanel manual model activation", () => {
     });
   });
 
+  it("says why the server refused to deactivate a model", async () => {
+    primeFetches([{ ...chatCapability("test-chat-1"), conversationReady: true }]);
+    deactivateChatModelMock.mockRejectedValue(
+      new ApiError("CONFLICT", "The model's readiness check is still running.", 409),
+    );
+    render(<SettingsPanel />);
+    fireEvent.click(await findRowMenuItem("Deactivate"));
+    const notice = await screen.findByRole("status", {
+      name: "The model could not be deactivated",
+    });
+    expect(notice).toHaveTextContent("The model's readiness check is still running.");
+    expect(notice).toHaveAttribute("data-tone", "warn");
+  });
+
   it("keeps the model activated and shows the failure when deactivation fails", async () => {
     primeFetches([{ ...chatCapability("test-chat-1"), conversationReady: true }]);
     deactivateChatModelMock.mockRejectedValue(new Error("network down"));
@@ -1890,6 +1919,15 @@ describe("SettingsPanel manual model activation", () => {
       expect(deactivateChatModelMock).toHaveBeenCalledTimes(1);
     });
     expect(resetModelRequestCacheMock).not.toHaveBeenCalled();
+    // Nothing was checked and nothing is broken: the row stays Active, the action says what failed.
+    const notice = await screen.findByRole("status", { name: "Deactivation not confirmed" });
+    expect(notice).toHaveTextContent("could not confirm that the model was deactivated");
+    expect(screen.getByTestId("conv-elig-ok")).toHaveTextContent(/^Active$/);
+    // What the server knows about the gateway still stands.
+    expect(screen.getByTestId("gateway-status")).toHaveTextContent("Connected");
+    expect(screen.queryByText("Check failed")).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(await findRowMenuItem("Deactivate")).toBeInTheDocument();
   });
 });
 
@@ -1942,6 +1980,96 @@ describe("SettingsPanel model roles and calm states", () => {
     });
     return screen.findByRole("dialog", { name: "Change the search model?" });
   }
+
+  it("claims no search model after a reload that failed, and reads it again on Retry", async () => {
+    primeFetches([chatCapability("test-chat-1"), embeddingCapability("test-embed-1")]);
+    fetchModelsMock.mockResolvedValue({
+      models: [chatCapability("test-chat-1"), embeddingCapability("test-embed-1")],
+      embeddingModelId: "test-embed-1",
+    });
+    readRoles.mockResolvedValue(SET_ROLES);
+    render(<SettingsPanel />);
+    const role = await screen.findByTestId("model-role-embedding");
+    expect(await within(role).findByRole("combobox")).toHaveValue("test-embed-1");
+
+    fetchModelsMock.mockRejectedValue(new Error("offline"));
+    readRoles.mockRejectedValue(new Error("offline"));
+    act(() => {
+      notifyGatewayConfigUpdated();
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("model-role-embedding")).toHaveTextContent(/^Not loaded$/);
+    });
+    expect(screen.getByTestId("model-role-reranker")).toHaveTextContent(/^Not loaded$/);
+
+    readRoles.mockResolvedValue({ ...SET_ROLES, effectiveEmbeddingModelId: "test-embed-1" });
+    const note = screen.getByText("The retrieval model settings could not be loaded.");
+    // The design system's inline message, not a bare line beside a button.
+    expect(note.closest('[data-tone="warn"]')).toHaveAttribute("role", "status");
+    fireEvent.click(
+      within(note.parentElement as HTMLElement).getByRole("button", { name: "Retry" }),
+    );
+    expect(
+      await within(screen.getByTestId("model-role-embedding")).findByRole("combobox"),
+    ).toHaveValue("test-embed-1");
+    // The button is gone with the failure; focus stays in its section.
+    await waitFor(() => expect(screen.getByRole("region", { name: "Model roles" })).toHaveFocus());
+  });
+
+  it("answers a repeated Retry: busy while it asks, ready again when it failed", async () => {
+    primeFetches([chatCapability("test-chat-1"), embeddingCapability("test-embed-1")]);
+    readRoles.mockRejectedValue(new Error("offline"));
+    render(<SettingsPanel />);
+    const note = await screen.findByText("The retrieval model settings could not be loaded.");
+    const retry = within(note.parentElement as HTMLElement).getByRole("button", { name: "Retry" });
+    let refuse: (reason: Error) => void = () => undefined;
+    readRoles.mockReturnValue(
+      new Promise((_resolve, reject) => {
+        refuse = reject;
+      }),
+    );
+    retry.focus();
+    fireEvent.click(retry);
+    expect(retry).toBeDisabled();
+    // A browser takes the focus from a button that is disabled; jsdom does not.
+    retry.blur();
+    act(() => {
+      refuse(new Error("offline"));
+    });
+    await waitFor(() => expect(retry).toBeEnabled());
+    expect(note).toBeVisible();
+    await waitFor(() => expect(retry).toHaveFocus());
+  });
+
+  it("leaves the focus alone when the person moved on while Retry was asking", async () => {
+    primeFetches([chatCapability("test-chat-1"), embeddingCapability("test-embed-1")]);
+    readRoles.mockRejectedValue(new Error("offline"));
+    render(
+      <>
+        <SettingsPanel />
+        <button type="button">Elsewhere</button>
+      </>,
+    );
+    const note = await screen.findByText("The retrieval model settings could not be loaded.");
+    const retry = within(note.parentElement as HTMLElement).getByRole("button", { name: "Retry" });
+    readRoles.mockResolvedValue({ ...SET_ROLES, effectiveEmbeddingModelId: "test-embed-1" });
+    fireEvent.click(retry);
+    const elsewhere = screen.getByRole("button", { name: "Elsewhere" });
+    elsewhere.focus();
+    await waitFor(() => expect(note).not.toBeInTheDocument());
+    expect(elsewhere).toHaveFocus();
+  });
+
+  it("claims no model role when only the role settings could not be read", async () => {
+    primeFetches([chatCapability("test-chat-1"), embeddingCapability("test-embed-1")]);
+    readRoles.mockRejectedValue(new Error("offline"));
+    render(<SettingsPanel />);
+    expect(
+      await screen.findByText("The retrieval model settings could not be loaded."),
+    ).toBeVisible();
+    expect(screen.getByTestId("model-role-embedding")).toHaveTextContent(/^Not loaded$/);
+    expect(screen.getByTestId("model-role-reranker")).toHaveTextContent(/^Not loaded$/);
+  });
 
   it("explains a temporary connection before opening a search confirmation", async () => {
     primeFetches([chatCapability("test-chat-1")]);

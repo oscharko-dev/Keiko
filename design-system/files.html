@@ -1,0 +1,1554 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Files · Keiko Design System</title>
+    <script>
+      try {
+        var t = localStorage.getItem("keiko-ds-theme");
+        document.documentElement.dataset.theme = t === "light" || t === "dark" ? t : "dark";
+        var c = localStorage.getItem("keiko-ds-contrast");
+        if (c === "more") document.documentElement.dataset.hc = "more";
+      } catch {
+        // localStorage can throw when storage is disabled or restricted (private browsing,
+        // blocked cookies); the hardcoded fallback below is the complete, correct handling —
+        // there is no logging sink on a static doc page to report to.
+        document.documentElement.dataset.theme = "dark";
+      }
+    </script>
+    <link rel="stylesheet" href="keiko-fonts.css" />
+    <link rel="stylesheet" href="keiko-tokens.css" />
+    <link rel="stylesheet" href="keiko-semantic-tokens.css" />
+    <link rel="stylesheet" href="ds.css" />
+    <link rel="stylesheet" href="components.css" />
+    <link rel="stylesheet" href="file-types.css" />
+
+    <style>
+      /* Page-local specimens; the product draws the same parts in its shared file components. */
+      .ff-family {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(176px, 1fr));
+        gap: 2px 18px;
+        margin: 0;
+        padding: 0;
+        list-style: none;
+      }
+      #ff-family h3 {
+        margin: 18px 0 4px;
+        color: var(--fg-secondary);
+        font-size: 12.5px;
+        font-weight: 600;
+      }
+      #family td > .ft,
+      #family td > [data-file] {
+        display: inline-block;
+        vertical-align: -3px;
+        margin-inline-end: 4px;
+      }
+      .ff-family li {
+        display: grid;
+        grid-template-columns: 32px minmax(0, 1fr);
+        gap: 0 10px;
+        align-items: center;
+        padding: 8px 0;
+      }
+      .ff-family b {
+        font-size: 13px;
+        font-weight: 500;
+      }
+      .ff-family small {
+        display: block;
+        color: var(--fg-muted);
+        font: 11px/1.4 var(--font-mono);
+        overflow-wrap: anywhere;
+      }
+      .ff-sizes {
+        display: grid;
+        gap: 12px;
+      }
+      .ff-sizes > div {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 14px;
+        align-items: center;
+      }
+      .ff-sizes small {
+        width: 128px;
+        color: var(--fg-muted);
+        font-size: 12px;
+      }
+      .ff-two {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
+        gap: 18px;
+        align-items: start;
+      }
+      .ff-win {
+        min-width: 0;
+        border: 1px solid var(--line);
+        border-radius: var(--radius);
+        background: var(--card);
+        overflow: hidden;
+      }
+      .ff-win > h3 {
+        margin: 0;
+        padding: 10px 14px;
+        border-bottom: 1px solid var(--line-soft);
+        font-size: 13px;
+        font-weight: 600;
+      }
+      .ff-body {
+        display: grid;
+        gap: 14px;
+        padding: 16px 14px;
+      }
+      .ff-chips {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        margin: 0;
+        padding: 0;
+        list-style: none;
+      }
+      .ff-chip {
+        display: inline-grid;
+        grid-template-columns: 40px minmax(0, 1fr) auto;
+        gap: 0 10px;
+        align-items: center;
+        box-sizing: border-box;
+        flex: 1 1 192px;
+        width: 232px;
+        max-width: 232px;
+        min-height: 52px;
+        padding: 5px 6px;
+        border: 1px solid var(--line);
+        border-radius: var(--radius-sm);
+        background: var(--card);
+        color: var(--fg);
+        text-align: left;
+        font: 13px/1.35 var(--font-ui);
+      }
+      button.ff-chip {
+        cursor: pointer;
+      }
+      button.ff-chip:hover,
+      .ff-chip.is-hover {
+        background: var(--button-ghost-surface-hover);
+      }
+      .ff-chip.is-focus,
+      .ff-pic.is-focus {
+        outline: 2px solid var(--accent);
+        outline-offset: 2px;
+      }
+      .ff-well {
+        display: grid;
+        place-items: center;
+        width: 40px;
+        height: 40px;
+        border-radius: 5px;
+        background: var(--inset);
+        overflow: hidden;
+      }
+      .ff-well svg.pic {
+        width: 40px;
+        height: 40px;
+      }
+      .ff-name {
+        display: flex;
+        min-width: 0;
+      }
+      .ff-name span:first-child {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .ff-name span:last-child {
+        flex: none;
+        white-space: nowrap;
+      }
+      .ff-meta {
+        display: flex;
+        gap: 6px;
+        align-items: center;
+        color: var(--fg-muted);
+        font-size: 11.5px;
+        white-space: nowrap;
+      }
+      .ff-x {
+        display: grid;
+        place-items: center;
+        width: 24px;
+        height: 24px;
+        padding: 0;
+        border: 0;
+        border-radius: 6px;
+        background: none;
+        color: var(--fg-muted);
+        cursor: pointer;
+      }
+      .ff-x:hover {
+        background: var(--button-ghost-surface-hover);
+        color: var(--fg);
+      }
+      .ff-spin {
+        width: 10px;
+        height: 10px;
+        border: 1.5px solid var(--line-strong);
+        border-top-color: var(--fg-muted);
+        border-radius: 50%;
+      }
+      .ff-field {
+        display: grid;
+        gap: 12px;
+        padding: 12px;
+        border: 1px solid var(--line);
+        border-radius: var(--radius);
+        background: var(--card);
+      }
+      .ff-field p {
+        margin: 0;
+        color: var(--fg-dim);
+        font-size: 14px;
+      }
+      .ff-drop {
+        display: grid;
+        place-items: center;
+        align-content: center;
+        gap: 8px;
+        min-height: 84px;
+        border: 1.5px dashed var(--accent);
+        border-radius: var(--radius-sm);
+        background: var(--inset);
+        font-size: 13px;
+      }
+      .ff-you {
+        display: grid;
+        gap: 10px;
+        padding: 12px 14px;
+        border: 1px solid var(--line-soft);
+        border-radius: var(--radius-sm);
+        background: var(--inset);
+        font-size: 14px;
+      }
+      .ff-you small {
+        color: var(--fg-muted);
+        font-size: 12px;
+      }
+      .ff-pics {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+      }
+      .ff-pic {
+        display: block;
+        width: 176px;
+        height: 118px;
+        padding: 0;
+        border: 1px solid var(--line);
+        border-radius: var(--radius-sm);
+        background: var(--card);
+        overflow: hidden;
+        cursor: zoom-in;
+      }
+      .ff-pic svg.pic {
+        display: block;
+        width: 100%;
+        height: 100%;
+      }
+      .ff-gone {
+        display: grid;
+        place-items: center;
+        align-content: center;
+        gap: 6px;
+        box-sizing: border-box;
+        padding: 0 12px;
+        color: var(--fg-muted);
+        font-size: 12px;
+        text-align: center;
+        cursor: default;
+      }
+      .ff-unread {
+        cursor: pointer;
+        font: inherit;
+        font-size: 12px;
+      }
+      .ff-unread .c-btn {
+        margin-top: 2px;
+      }
+      .ff-stage {
+        display: grid;
+        place-items: center;
+        padding: 28px 18px;
+        border-radius: var(--radius);
+        background: var(--inset);
+      }
+      .ff-view {
+        display: grid;
+        grid-template-rows: auto 1fr;
+        width: min(100%, 760px);
+        border: 1px solid var(--line);
+        border-radius: var(--radius);
+        background: var(--card);
+        box-shadow: var(--shadow-card);
+        overflow: hidden;
+      }
+      .ff-vh {
+        display: flex;
+        gap: 10px;
+        align-items: center;
+        padding: 8px 10px 8px 14px;
+        border-bottom: 1px solid var(--line-soft);
+      }
+      .ff-vh > div {
+        flex: 1;
+        min-width: 0;
+      }
+      .ff-vh b {
+        display: block;
+        overflow: hidden;
+        font-size: 13.5px;
+        font-weight: 600;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .ff-vh small {
+        color: var(--fg-muted);
+        font-size: 12px;
+      }
+      .ff-act {
+        display: grid;
+        flex: none;
+        place-items: center;
+        width: 32px;
+        height: 32px;
+        padding: 0;
+        border: 0;
+        border-radius: 6px;
+        background: none;
+        color: var(--fg-muted);
+        cursor: pointer;
+      }
+      .ff-act:hover {
+        background: var(--button-ghost-surface-hover);
+        color: var(--fg);
+      }
+      .ff-vb {
+        display: grid;
+        place-items: center;
+        padding: 18px;
+        background: var(--inset);
+      }
+      .ff-vb svg.pic {
+        width: min(100%, 560px);
+        height: auto;
+        border-radius: 4px;
+      }
+      .ff-out {
+        border: 1px solid var(--line-soft);
+        border-radius: var(--radius-sm);
+        overflow: hidden;
+      }
+      .ff-out > div {
+        display: flex;
+        gap: 8px;
+        align-items: center;
+        min-height: 34px;
+        padding: 0 4px 0 12px;
+        background: var(--inset);
+        color: var(--fg-muted);
+        font-size: 12px;
+      }
+      .ff-out > div > :first-child {
+        flex: 1;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .ff-out pre {
+        margin: 0;
+        padding: 10px 12px;
+        font: 12px/1.6 var(--font-mono);
+        overflow-x: auto;
+      }
+      .ff-copy {
+        display: inline-flex;
+        flex: none;
+        gap: 5px;
+        align-items: center;
+        justify-content: center;
+        min-width: 28px;
+        height: 28px;
+        padding: 0 6px;
+        border: 0;
+        border-radius: 6px;
+        background: none;
+        color: var(--fg-muted);
+        font: 12px var(--font-ui);
+        cursor: pointer;
+      }
+      .ff-copy:hover {
+        background: var(--button-ghost-surface-hover);
+        color: var(--fg);
+      }
+      .ff-copy.ok {
+        color: var(--feedback-success);
+      }
+      .ff-answer {
+        display: grid;
+        gap: 6px;
+        font-size: 14px;
+        line-height: 1.55;
+      }
+      .ff-answer p {
+        margin: 0;
+      }
+      .ff-cap {
+        margin: 0;
+        color: var(--fg-muted);
+        font-size: 12.5px;
+      }
+      .lang-switch {
+        display: inline-flex;
+        gap: 4px;
+        margin: 12px 0 0;
+        padding: 3px;
+        border: 1px solid var(--line);
+        border-radius: 9px;
+        background: var(--inset);
+      }
+      .lang-switch button {
+        padding: 4px 11px;
+        border: 0;
+        border-radius: 7px;
+        background: transparent;
+        color: var(--fg-muted);
+        font: 600 11.5px var(--font-mono);
+        cursor: pointer;
+      }
+      .lang-switch button[aria-pressed="true"] {
+        background: var(--card);
+        color: var(--fg);
+        box-shadow: var(--shadow-card);
+      }
+    </style>
+  </head>
+  <body class="ds">
+    <a class="skip-link" href="#main">Skip to content</a>
+    <nav class="nav" data-ds-nav aria-label="Design system"></nav>
+    <script src="lift-glyphs.js"></script>
+    <script src="file-types.js"></script>
+    <script src="ds-nav.js"></script>
+    <main class="main" id="main">
+      <header class="phero">
+        <div class="ey">Components · Files and outputs</div>
+        <h1>A file looks the same <span class="dim">everywhere.</span></h1>
+        <p class="lead">
+          Composer, conversation, file tree, result, overview and Knowledge Pods show a file with
+          one icon family and one card. This page is the binding source for file types, attachments,
+          pictures and copying, in the Chat and the Coding Workbench alike.
+        </p>
+        <fieldset class="lang-switch" aria-label="Example language">
+          <button type="button" data-lang-set="en" aria-pressed="true">EN</button
+          ><button type="button" data-lang-set="de" aria-pressed="false">DE</button>
+        </fieldset>
+      </header>
+      <section class="sec" id="family">
+        <div class="sec-head">
+          <div class="num">01 — FAMILY</div>
+          <h2>One sheet, one label</h2>
+          <p>
+            A file type is a Lift sheet, open at the bottom, that stands on its label. The label is
+            drawn with the same pen as the sheet. It is never set in a font and never a
+            vendor&rsquo;s logo. The sheet carries the colour people know: PDF red, Word blue, Excel
+            green, PowerPoint orange, JavaScript yellow, TypeScript blue. The pen is a darker or
+            lighter tone of it, so the label stays readable on every surface. The label or sign
+            always says the same as the colour.
+          </p>
+          <p>
+            A file whose format Keiko does not know gets a whole, quiet sheet. Folders keep the
+            folder icon of the icon system. Every format Keiko accepts has a type of its own.
+          </p>
+          <p>
+            The list is one table in <code>design-system/file-types.js</code>. A new type is one
+            line there; <code>node scripts/generate-file-types.mjs</code> writes it into the
+            product. A label, an ending or a file name that is already taken is refused.
+          </p>
+        </div>
+        <div class="card" id="ff-family" style="padding: 4px 20px 16px"></div>
+        <h3>An ending that means two things</h3>
+        <p>
+          A name is all Keiko has when it draws an icon, so each of these is decided once. Where
+          both readings are equally common, the name says both.
+        </p>
+        <table class="tbl">
+          <thead>
+            <tr>
+              <th>Ending</th>
+              <th>Shown as</th>
+              <th>Not as</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><code>.m</code></td>
+              <td><span data-file="x.m"></span> MATLAB or Objective-C</td>
+              <td>one of the two; <code>.mm</code> is Objective-C</td>
+            </tr>
+            <tr>
+              <td><code>.pl</code></td>
+              <td><span data-file="x.pl"></span> Perl</td>
+              <td>Prolog</td>
+            </tr>
+            <tr>
+              <td><code>.cls</code></td>
+              <td><span data-file="x.cls"></span> Visual Basic</td>
+              <td>LaTeX class, Apex</td>
+            </tr>
+            <tr>
+              <td><code>.prc</code></td>
+              <td><span data-file="x.prc"></span> SQL procedure</td>
+              <td>JCL procedure, which ends in <code>.proc</code></td>
+            </tr>
+            <tr>
+              <td><code>.ts</code></td>
+              <td><span data-file="x.ts"></span> TypeScript</td>
+              <td>a video stream</td>
+            </tr>
+            <tr>
+              <td><code>.dot</code></td>
+              <td><span data-file="x.dot"></span> Word template</td>
+              <td>a Graphviz diagram, which ends in <code>.gv</code></td>
+            </tr>
+            <tr>
+              <td><code>.key</code></td>
+              <td><span data-file="x.key"></span> Key</td>
+              <td>a Keynote presentation</td>
+            </tr>
+            <tr>
+              <td><code>.v</code></td>
+              <td><span data-file="x.v"></span> Verilog</td>
+              <td>V, Coq</td>
+            </tr>
+            <tr>
+              <td><code>.st</code></td>
+              <td><span data-file="x.st"></span> PLC program</td>
+              <td>Smalltalk</td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
+      <section class="sec" id="sizes">
+        <div class="sec-head">
+          <div class="num">02 — SIZES</div>
+          <h2>Readable from 14 to 40 pixels</h2>
+          <p>
+            One drawing serves every size. The pen keeps 1.6 units on the sheet and 1.8 on the
+            label, so three letters stay readable at 14 pixels.
+          </p>
+        </div>
+        <div class="card ff-sizes" style="padding: 20px">
+          <div>
+            <small>14 px · <span data-de="Dateibaum, Tabs">file tree, tabs</span></small
+            ><span data-file="report.pdf" data-size="14"></span
+            ><span data-file="letter.docx" data-size="14"></span
+            ><span data-file="budget.xlsx" data-size="14"></span
+            ><span data-file="talk.pptx" data-size="14"></span
+            ><span data-file="data.csv" data-size="14"></span
+            ><span data-file="photo.png" data-size="14"></span
+            ><span data-file="app.js" data-size="14"></span
+            ><span data-file="app.ts" data-size="14"></span
+            ><span data-file="view.tsx" data-size="14"></span
+            ><span data-file="data.json" data-size="14"></span
+            ><span data-file="page.html" data-size="14"></span
+            ><span data-file="style.css" data-size="14"></span
+            ><span data-file="build.yml" data-size="14"></span
+            ><span data-file="main.py" data-size="14"></span
+            ><span data-file="Main.java" data-size="14"></span
+            ><span data-file="run.sh" data-size="14"></span
+            ><span data-file="query.sql" data-size="14"></span
+            ><span data-file="readme.md" data-size="14"></span
+            ><span data-file="notes.txt" data-size="14"></span
+            ><span data-file="files.zip" data-size="14"></span
+            ><span data-file="a.cbl" data-size="14"></span
+            ><span data-file="a.jcl" data-size="14"></span
+            ><span data-file="a.asm" data-size="14"></span
+            ><span data-file="a.rpgle" data-size="14"></span
+            ><span data-file="a.abap" data-size="14"></span
+            ><span data-file="a.ps1" data-size="14"></span
+            ><span data-file="a.bat" data-size="14"></span
+            ><span data-file="a.vue" data-size="14"></span
+            ><span data-file="a.svelte" data-size="14"></span
+            ><span data-file="a.scala" data-size="14"></span
+            ><span data-file="a.m" data-size="14"></span
+            ><span data-file="a.tf" data-size="14"></span
+            ><span data-file="a.proto" data-size="14"></span
+            ><span data-file="a.parquet" data-size="14"></span
+            ><span data-file="a.bpmn" data-size="14"></span
+            ><span data-file="a.drawio" data-size="14"></span
+            ><span data-file="a.epub" data-size="14"></span
+            ><span data-file="a.ttf" data-size="14"></span
+            ><span data-file="Dockerfile" data-size="14"></span
+            ><span data-file="Jenkinsfile" data-size="14"></span
+            ><span data-file="Makefile" data-size="14"></span
+            ><span data-file=".gitignore" data-size="14"></span
+            ><span data-file="a.diff" data-size="14"></span
+            ><span data-file=".env" data-size="14"></span>
+          </div>
+          <div>
+            <small>16 px · <span data-de="im Satz">in a sentence</span></small
+            ><span data-file="report.pdf" data-size="16"></span
+            ><span data-file="letter.docx" data-size="16"></span
+            ><span data-file="budget.xlsx" data-size="16"></span
+            ><span data-file="talk.pptx" data-size="16"></span
+            ><span data-file="data.csv" data-size="16"></span
+            ><span data-file="photo.png" data-size="16"></span
+            ><span data-file="app.js" data-size="16"></span
+            ><span data-file="app.ts" data-size="16"></span
+            ><span data-file="view.tsx" data-size="16"></span
+            ><span data-file="data.json" data-size="16"></span
+            ><span data-file="page.html" data-size="16"></span
+            ><span data-file="style.css" data-size="16"></span
+            ><span data-file="build.yml" data-size="16"></span
+            ><span data-file="main.py" data-size="16"></span
+            ><span data-file="Main.java" data-size="16"></span
+            ><span data-file="run.sh" data-size="16"></span
+            ><span data-file="query.sql" data-size="16"></span
+            ><span data-file="readme.md" data-size="16"></span
+            ><span data-file="notes.txt" data-size="16"></span
+            ><span data-file="files.zip" data-size="16"></span
+            ><span data-file="a.cbl" data-size="16"></span
+            ><span data-file="a.jcl" data-size="16"></span
+            ><span data-file="a.asm" data-size="16"></span
+            ><span data-file="a.rpgle" data-size="16"></span
+            ><span data-file="a.abap" data-size="16"></span
+            ><span data-file="a.ps1" data-size="16"></span
+            ><span data-file="a.bat" data-size="16"></span
+            ><span data-file="a.vue" data-size="16"></span
+            ><span data-file="a.svelte" data-size="16"></span
+            ><span data-file="a.scala" data-size="16"></span
+            ><span data-file="a.m" data-size="16"></span
+            ><span data-file="a.tf" data-size="16"></span
+            ><span data-file="a.proto" data-size="16"></span
+            ><span data-file="a.parquet" data-size="16"></span
+            ><span data-file="a.bpmn" data-size="16"></span
+            ><span data-file="a.drawio" data-size="16"></span
+            ><span data-file="a.epub" data-size="16"></span
+            ><span data-file="a.ttf" data-size="16"></span
+            ><span data-file="Dockerfile" data-size="16"></span
+            ><span data-file="Jenkinsfile" data-size="16"></span
+            ><span data-file="Makefile" data-size="16"></span
+            ><span data-file=".gitignore" data-size="16"></span
+            ><span data-file="a.diff" data-size="16"></span
+            ><span data-file=".env" data-size="16"></span>
+          </div>
+          <div>
+            <small>20 px · <span data-de="Ansicht, Menüs">viewer, menus</span></small
+            ><span data-file="report.pdf" data-size="20"></span
+            ><span data-file="letter.docx" data-size="20"></span
+            ><span data-file="budget.xlsx" data-size="20"></span
+            ><span data-file="talk.pptx" data-size="20"></span
+            ><span data-file="data.csv" data-size="20"></span
+            ><span data-file="photo.png" data-size="20"></span
+            ><span data-file="app.js" data-size="20"></span
+            ><span data-file="app.ts" data-size="20"></span
+            ><span data-file="view.tsx" data-size="20"></span
+            ><span data-file="data.json" data-size="20"></span
+            ><span data-file="page.html" data-size="20"></span
+            ><span data-file="style.css" data-size="20"></span
+            ><span data-file="build.yml" data-size="20"></span
+            ><span data-file="main.py" data-size="20"></span
+            ><span data-file="Main.java" data-size="20"></span
+            ><span data-file="run.sh" data-size="20"></span
+            ><span data-file="query.sql" data-size="20"></span
+            ><span data-file="readme.md" data-size="20"></span
+            ><span data-file="notes.txt" data-size="20"></span>
+          </div>
+          <div>
+            <small>28 px · <span data-de="Dateikarte">file card</span></small
+            ><span data-file="report.pdf" data-size="28"></span
+            ><span data-file="letter.docx" data-size="28"></span
+            ><span data-file="budget.xlsx" data-size="28"></span
+            ><span data-file="talk.pptx" data-size="28"></span
+            ><span data-file="data.csv" data-size="28"></span
+            ><span data-file="photo.png" data-size="28"></span
+            ><span data-file="app.js" data-size="28"></span
+            ><span data-file="app.ts" data-size="28"></span
+            ><span data-file="view.tsx" data-size="28"></span
+            ><span data-file="data.json" data-size="28"></span
+            ><span data-file="page.html" data-size="28"></span
+            ><span data-file="style.css" data-size="28"></span
+            ><span data-file="build.yml" data-size="28"></span
+            ><span data-file="main.py" data-size="28"></span
+            ><span data-file="Main.java" data-size="28"></span
+            ><span data-file="run.sh" data-size="28"></span>
+          </div>
+          <div>
+            <small>40 px · <span data-de="Leerzustände">empty states</span></small
+            ><span data-file="report.pdf" data-size="40"></span
+            ><span data-file="letter.docx" data-size="40"></span
+            ><span data-file="budget.xlsx" data-size="40"></span
+            ><span data-file="talk.pptx" data-size="40"></span
+            ><span data-file="data.csv" data-size="40"></span
+            ><span data-file="photo.png" data-size="40"></span
+            ><span data-file="app.js" data-size="40"></span
+            ><span data-file="app.ts" data-size="40"></span
+            ><span data-file="view.tsx" data-size="40"></span
+            ><span data-file="data.json" data-size="40"></span
+            ><span data-file="page.html" data-size="40"></span>
+          </div>
+        </div>
+        <table class="tbl" style="margin-top: 18px">
+          <thead>
+            <tr>
+              <th>Rule</th>
+              <th>Value</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Colours</td>
+              <td>
+                <span class="cls">--ft-*</span> in <span class="cls">file-types.css</span>, the pen,
+                at least 4.5:1 on card and inset surfaces, and <span class="cls">--ft-*-fill</span>,
+                the sheet; each with one value for dark and one for light
+              </td>
+            </tr>
+            <tr>
+              <td>Table</td>
+              <td>
+                <span class="cls">file-types.js</span> holds every ending, label and name. The
+                product mirrors it in one module; a check keeps both equal
+              </td>
+            </tr>
+            <tr>
+              <td>Which icon</td>
+              <td>
+                The whole file name wins over the ending (<span class="cls">package-lock.json</span
+                >, <span class="cls">Dockerfile</span>), the last ending over the others
+              </td>
+            </tr>
+            <tr>
+              <td>Accessible name</td>
+              <td>
+                The icon is decorative; the file name beside it is the name. An icon without a
+                visible name carries the type&rsquo;s name
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
+      <section class="sec" id="composer">
+        <div class="sec-head">
+          <div class="num">03 — ADDING</div>
+          <h2>The file card</h2>
+          <p>
+            One card for every attached file, the same in the Chat and the Coding Workbench: the
+            type or the picture, the name, one quiet line, and remove. A long name is cut in the
+            middle, so its ending stays readable. Cards give up width before they wrap, so two stand
+            side by side in a narrow window. Two rows show, and the edge of a third says that the
+            strip scrolls; the input stays in view. A file just added is always in view. A file
+            taken away while it is read frees the files behind it. While a voice dialogue runs, the
+            strip says when the files go: with the next spoken turn, or once Keiko has read them.
+          </p>
+        </div>
+        <div class="ff-mock" lang="en">
+          <div style="display: grid; gap: 18px">
+            <div class="ff-win" style="max-width: 780px">
+              <h3><span data-de="In der Eingabe">In the composer</span></h3>
+              <div class="ff-body">
+                <div class="ff-field">
+                  <ul class="ff-chips">
+                    <li class="ff-chip">
+                      <span class="ff-well"
+                        ><span data-file="Angebot.pdf" data-size="28"></span></span
+                      ><span
+                        ><span class="ff-name" title="Angebot.pdf"
+                          ><span>Ange</span><span>bot.pdf</span></span
+                        ><span class="ff-meta"
+                          ><span data-de="PDF-Dokument · 1,2 MB">PDF document · 1.2 MB</span></span
+                        ></span
+                      ><button
+                        class="ff-x"
+                        type="button"
+                        aria-label="Remove Angebot.pdf"
+                        data-de-label="Angebot.pdf entfernen"
+                      >
+                        <span
+                          class="ico"
+                          data-licon="close"
+                          data-size="16"
+                          aria-hidden="true"
+                        ></span>
+                      </button>
+                    </li>
+                    <li class="ff-chip">
+                      <span class="ff-well"
+                        ><svg
+                          class="pic"
+                          viewBox="0 0 176 118"
+                          preserveAspectRatio="xMidYMid slice"
+                          aria-hidden="true"
+                        >
+                          <rect width="176" height="118" fill="#e9eef2" />
+                          <rect x="12" y="12" width="152" height="94" rx="5" fill="#fff" />
+                          <path d="M24 86h128M24 66h128M24 46h128" stroke="#d6dee4" />
+                          <path
+                            d="M24 80l22-14 22 6 24-22 22 8 38-26"
+                            fill="none"
+                            stroke="#2f7f5b"
+                            stroke-width="3"
+                            stroke-linecap="round"
+                            stroke-linejoin="round"
+                          />
+                          <rect
+                            x="24"
+                            y="22"
+                            width="46"
+                            height="6"
+                            rx="3"
+                            fill="#9fb0bb"
+                          /></svg></span
+                      ><span
+                        ><span class="ff-name" title="Umsatz.png"
+                          ><span>Ums</span><span>atz.png</span></span
+                        ><span class="ff-meta"
+                          ><span data-de="Bild · 340 KB">Image · 340 KB</span></span
+                        ></span
+                      ><button
+                        class="ff-x"
+                        type="button"
+                        aria-label="Remove Umsatz.png"
+                        data-de-label="Umsatz.png entfernen"
+                      >
+                        <span
+                          class="ico"
+                          data-licon="close"
+                          data-size="16"
+                          aria-hidden="true"
+                        ></span>
+                      </button>
+                    </li>
+                    <li class="ff-chip">
+                      <span class="ff-well"><span data-file="format.js" data-size="28"></span></span
+                      ><span
+                        ><span class="ff-name" title="format.js"
+                          ><span>for</span><span>mat.js</span></span
+                        ><span class="ff-meta"
+                          ><span data-de="JavaScript · 4 KB">JavaScript · 4 KB</span></span
+                        ></span
+                      ><button
+                        class="ff-x"
+                        type="button"
+                        aria-label="Remove format.js"
+                        data-de-label="format.js entfernen"
+                      >
+                        <span
+                          class="ico"
+                          data-licon="close"
+                          data-size="16"
+                          aria-hidden="true"
+                        ></span>
+                      </button>
+                    </li>
+                    <li class="ff-chip">
+                      <span class="ff-well"
+                        ><span
+                          data-file="Quartalsbericht_Kreditrisiko_Filialen_Nord_2026_final.xlsx"
+                          data-size="28"
+                        ></span></span
+                      ><span
+                        ><span
+                          class="ff-name"
+                          title="Quartalsbericht_Kreditrisiko_Filialen_Nord_2026_final.xlsx"
+                          ><span>Quartalsbericht_Kreditrisiko_Filialen_Nord_2026_fi</span
+                          ><span>nal.xlsx</span></span
+                        ><span class="ff-meta"
+                          ><span data-de="Tabelle · 86 KB">Spreadsheet · 86 KB</span></span
+                        ></span
+                      ><button
+                        class="ff-x"
+                        type="button"
+                        aria-label="Remove Quartalsbericht_Kreditrisiko_Filialen_Nord_2026_final.xlsx"
+                        data-de-label="Quartalsbericht_Kreditrisiko_Filialen_Nord_2026_final.xlsx entfernen"
+                      >
+                        <span
+                          class="ico"
+                          data-licon="close"
+                          data-size="16"
+                          aria-hidden="true"
+                        ></span>
+                      </button>
+                    </li>
+                    <li class="ff-chip">
+                      <span class="ff-well"
+                        ><span data-file="Vertrag.docx" data-size="28"></span></span
+                      ><span
+                        ><span class="ff-name" title="Vertrag.docx"
+                          ><span>Vert</span><span>rag.docx</span></span
+                        ><span class="ff-meta"
+                          ><i class="ff-spin"></i
+                          ><span data-de="Wird gelesen …">Reading …</span></span
+                        ></span
+                      ><button
+                        class="ff-x"
+                        type="button"
+                        aria-label="Remove Vertrag.docx"
+                        data-de-label="Vertrag.docx entfernen"
+                      >
+                        <span
+                          class="ico"
+                          data-licon="close"
+                          data-size="16"
+                          aria-hidden="true"
+                        ></span>
+                      </button>
+                    </li>
+                    <li class="ff-chip">
+                      <span class="ff-well"
+                        ><span data-file="Protokoll.txt" data-size="28"></span></span
+                      ><span
+                        ><span class="ff-name" title="Protokoll.txt"
+                          ><span>Protok</span><span>oll.txt</span></span
+                        ><span class="ff-meta"
+                          ><span data-de="Nur der Anfang">Only the beginning</span></span
+                        ></span
+                      ><button
+                        class="ff-x"
+                        type="button"
+                        aria-label="Remove Protokoll.txt"
+                        data-de-label="Protokoll.txt entfernen"
+                      >
+                        <span
+                          class="ico"
+                          data-licon="close"
+                          data-size="16"
+                          aria-hidden="true"
+                        ></span>
+                      </button>
+                    </li>
+                  </ul>
+                  <p><span data-de="Was soll Keiko tun?">What should Keiko do?</span></p>
+                </div>
+                <p class="ff-cap">
+                  <span data-de="Bereit, Bild, Code, langer Name, wird gelesen, gekürzt."
+                    >Ready, image, code, long name, being read, shortened.</span
+                  >
+                </p>
+              </div>
+            </div>
+            <div class="ff-win" style="max-width: 780px">
+              <h3>
+                <span data-de="Abgelehnt, und Dateien ablegen">Refused, and dropping files</span>
+              </h3>
+              <div class="ff-body">
+                <div class="c-msg c-msg--warn">
+                  <span class="c-msg-ico"
+                    ><span class="ico" data-licon="alert" data-size="16" aria-hidden="true"></span
+                  ></span>
+                  <div class="c-msg-bd">
+                    <div class="c-msg-tx">
+                      <strong data-de="scan.pdf wurde nicht angehängt."
+                        >scan.pdf was not attached.</strong
+                      >
+                      <span
+                        data-de="Diese Datei enthält keinen lesbaren Text. Hänge das Bild als Bild an ein Modell an, das Bilder annimmt. Ebenfalls nicht angehängt: brief.pdf."
+                        >This file holds no readable text. Attach the picture as an image to a model
+                        that takes images. Also not attached: letter.pdf.</span
+                      >
+                    </div>
+                  </div>
+                </div>
+                <div class="ff-drop">
+                  <span class="ico" data-licon="upload" data-size="20" aria-hidden="true"></span
+                  ><span data-de="Dateien hier ablegen">Drop files here</span>
+                </div>
+                <p class="ff-cap">
+                  <span
+                    data-de="Eine abgelehnte Datei bleibt nicht als Karte stehen. Der Hinweis nennt die Datei, den Grund und den Ausweg, danach bis zu drei weitere, die fehlen, und wie viele es noch sind."
+                    >A refused file does not stay as a card. Its notice names the file, the reason
+                    and the way out, then up to three others that are missing and how many more
+                    there are.</span
+                  >
+                </p>
+              </div>
+            </div>
+          </div>
+        </div>
+        <table class="tbl" style="margin-top: 18px">
+          <thead>
+            <tr>
+              <th>State</th>
+              <th>Second line</th>
+              <th>Behaviour</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Ready</td>
+              <td>type · size</td>
+              <td>An image shows itself; a click opens the large view</td>
+            </tr>
+            <tr>
+              <td>Being read</td>
+              <td>Reading …</td>
+              <td>
+                Send waits and says so when pressed; the message stays editable and the file
+                removable. The ready card takes the same place and keeps the focus.
+              </td>
+            </tr>
+            <tr>
+              <td>Shortened</td>
+              <td>Only the beginning</td>
+              <td>
+                The full reason is in the tooltip and read by a screen reader. The Workbench knows
+                it when the file is added, the Chat once the message is sent.
+              </td>
+            </tr>
+            <tr>
+              <td>Refused</td>
+              <td>no card</td>
+              <td>
+                A warning under the input (messages.html#mapping) that names the refused files, from
+                the fifth on by their number
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
+      <section class="sec" id="history">
+        <div class="sec-head">
+          <div class="num">04 — SENT</div>
+          <h2>What was sent stays visible</h2>
+          <p>
+            A sent image stays a picture under the message, a sent document stays its card without
+            remove. Both look the same in the Chat and the Coding Workbench. Files stand in the
+            order they were added, pictures first.
+          </p>
+        </div>
+        <div class="ff-mock" lang="en">
+          <div class="ff-two">
+            <div class="ff-win">
+              <h3><span data-de="Im Verlauf">In the conversation</span></h3>
+              <div class="ff-body">
+                <div class="ff-you">
+                  <small><span data-de="Du">You</span></small
+                  ><span
+                    ><span data-de="Warum knickt die Kurve im März ein?"
+                      >Why does the curve dip in March?</span
+                    ></span
+                  >
+                  <div class="ff-pics">
+                    <button
+                      class="ff-pic"
+                      type="button"
+                      aria-label="Open Umsatz.png large"
+                      data-de-label="Umsatz.png groß anzeigen"
+                    >
+                      <svg
+                        class="pic"
+                        viewBox="0 0 176 118"
+                        preserveAspectRatio="xMidYMid slice"
+                        aria-hidden="true"
+                      >
+                        <rect width="176" height="118" fill="#e9eef2" />
+                        <rect x="12" y="12" width="152" height="94" rx="5" fill="#fff" />
+                        <path d="M24 86h128M24 66h128M24 46h128" stroke="#d6dee4" />
+                        <path
+                          d="M24 80l22-14 22 6 24-22 22 8 38-26"
+                          fill="none"
+                          stroke="#2f7f5b"
+                          stroke-width="3"
+                          stroke-linecap="round"
+                          stroke-linejoin="round"
+                        />
+                        <rect x="24" y="22" width="46" height="6" rx="3" fill="#9fb0bb" />
+                      </svg></button
+                    ><button
+                      class="ff-pic is-focus"
+                      type="button"
+                      aria-label="Open Standort.jpg large"
+                      data-de-label="Standort.jpg groß anzeigen"
+                    >
+                      <svg
+                        class="pic"
+                        viewBox="0 0 176 118"
+                        preserveAspectRatio="xMidYMid slice"
+                        aria-hidden="true"
+                      >
+                        <rect width="176" height="118" fill="#22303a" />
+                        <circle cx="132" cy="34" r="13" fill="#f3c95d" />
+                        <path d="M0 118L54 52l34 40 22-24 66 50z" fill="#3f7a68" />
+                        <path d="M0 118l38-34 34 34z" fill="#2c5a50" />
+                      </svg>
+                    </button>
+                  </div>
+                  <div class="ff-chips">
+                    <div class="ff-chip">
+                      <span class="ff-well"
+                        ><span data-file="Angebot.pdf" data-size="28"></span></span
+                      ><span
+                        ><span class="ff-name" title="Angebot.pdf"
+                          ><span>Ange</span><span>bot.pdf</span></span
+                        ><span class="ff-meta"
+                          ><span data-de="PDF-Dokument">PDF document</span></span
+                        ></span
+                      ><span></span>
+                    </div>
+                    <div class="ff-chip">
+                      <span class="ff-well"><span data-file="format.js" data-size="28"></span></span
+                      ><span
+                        ><span class="ff-name" title="format.js"
+                          ><span>for</span><span>mat.js</span></span
+                        ><span class="ff-meta">JavaScript</span></span
+                      ><span></span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div class="ff-win">
+              <h3>
+                <span data-de="Vorschau nicht mehr verfügbar">Preview no longer available</span>
+              </h3>
+              <div class="ff-body">
+                <div class="ff-you">
+                  <small><span data-de="Du">You</span></small
+                  ><span
+                    ><span data-de="Warum knickt die Kurve im März ein?"
+                      >Why does the curve dip in March?</span
+                    ></span
+                  >
+                  <div class="ff-pics">
+                    <div class="ff-pic ff-gone">
+                      <span data-file="Umsatz.png" data-size="28"></span><span>Umsatz.png</span
+                      ><span data-de="Vorschau nicht mehr verfügbar"
+                        >Preview no longer available</span
+                      >
+                    </div>
+                  </div>
+                </div>
+                <p class="ff-cap">
+                  <span
+                    data-de="Nie ein kaputtes Bild und nie ein Alarm: Die Nachricht wurde damit gesendet."
+                    >Never a broken image and never an alarm: the message was sent with it.</span
+                  >
+                </p>
+              </div>
+            </div>
+            <div class="ff-win">
+              <h3>
+                <span data-de="Bild konnte nicht geladen werden">Image could not be loaded</span>
+              </h3>
+              <div class="ff-body">
+                <div class="ff-you">
+                  <small><span data-de="Du">You</span></small
+                  ><span
+                    ><span data-de="Warum knickt die Kurve im März ein?"
+                      >Why does the curve dip in March?</span
+                    ></span
+                  >
+                  <div class="ff-pics">
+                    <button type="button" class="ff-pic ff-gone ff-unread">
+                      <span data-file="Umsatz.png" data-size="20"></span
+                      ><span data-de="Bild konnte nicht geladen werden"
+                        >Image could not be loaded</span
+                      ><span class="c-btn c-btn--sm" data-de="Erneut versuchen">Try again</span>
+                    </button>
+                  </div>
+                </div>
+                <p class="ff-cap">
+                  <span
+                    data-de="Das Bild ist noch da, nur das Laden schlug fehl. Die ganze Kachel lädt es noch einmal, in der Großansicht der Knopf."
+                    >The picture still exists, only the read failed. The whole tile reads it again,
+                    in the large view the button does.</span
+                  >
+                </p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+      <section class="sec" id="large">
+        <div class="sec-head">
+          <div class="num">05 — LARGE VIEW</div>
+          <h2>A click opens it large</h2>
+          <p>
+            An image opens in the <a href="patterns.html#viewer">viewer</a>, the same window that
+            shows files and diffs. It fits the window first; &ldquo;Original size&rdquo; shows every
+            pixel and scrolls. Escape, Close and a click beside it end the view, and the focus
+            returns to the picture. With several pictures in one message the arrow keys and two
+            buttons in the header go to the next one, and the header says &ldquo;2 of 3&rdquo;. At
+            the original size the arrow keys scroll the picture. The arrow keys work wherever the
+            focus stands in the view, also right after a click on one of its buttons. In a window
+            whose content is enlarged, &ldquo;Original size&rdquo; still shows one pixel as one
+            pixel.
+          </p>
+        </div>
+        <div class="ff-stage ff-mock" lang="en">
+          <div class="ff-view">
+            <div class="ff-vh">
+              <span data-file="Umsatz.png" data-size="20"></span>
+              <div>
+                <b>Umsatz.png</b
+                ><small
+                  ><span data-de="Bild · 1600 × 1073 · 340 KB · 2 von 3"
+                    >Image · 1600 × 1073 · 340 KB · 2 of 3</span
+                  ></small
+                >
+              </div>
+              <button
+                class="ff-act"
+                type="button"
+                aria-label="Previous image"
+                data-de-label="Vorheriges Bild"
+                title="Previous image"
+              >
+                <span
+                  class="ico"
+                  data-licon="chevronR"
+                  data-size="18"
+                  aria-hidden="true"
+                  style="transform: scaleX(-1)"
+                ></span></button
+              ><button
+                class="ff-act"
+                type="button"
+                aria-label="Next image"
+                data-de-label="Nächstes Bild"
+                title="Next image"
+              >
+                <span
+                  class="ico"
+                  data-licon="chevronR"
+                  data-size="18"
+                  aria-hidden="true"
+                ></span></button
+              ><button
+                class="ff-act"
+                type="button"
+                aria-label="Original size"
+                data-de-label="Originalgröße"
+                title="Original size"
+              >
+                <span class="ico" data-licon="max" data-size="16" aria-hidden="true"></span></button
+              ><button
+                class="ff-act"
+                type="button"
+                aria-label="Download"
+                data-de-label="Herunterladen"
+                title="Download"
+              >
+                <span
+                  class="ico"
+                  data-licon="download"
+                  data-size="16"
+                  aria-hidden="true"
+                ></span></button
+              ><button
+                class="ff-act"
+                type="button"
+                aria-label="Close"
+                data-de-label="Schließen"
+                title="Close"
+              >
+                <span class="ico" data-licon="close" data-size="18" aria-hidden="true"></span>
+              </button>
+            </div>
+            <div class="ff-vb">
+              <svg
+                class="pic"
+                viewBox="0 0 176 118"
+                preserveAspectRatio="xMidYMid slice"
+                aria-hidden="true"
+              >
+                <rect width="176" height="118" fill="#e9eef2" />
+                <rect x="12" y="12" width="152" height="94" rx="5" fill="#fff" />
+                <path d="M24 86h128M24 66h128M24 46h128" stroke="#d6dee4" />
+                <path
+                  d="M24 80l22-14 22 6 24-22 22 8 38-26"
+                  fill="none"
+                  stroke="#2f7f5b"
+                  stroke-width="3"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                />
+                <rect x="24" y="22" width="46" height="6" rx="3" fill="#9fb0bb" />
+              </svg>
+            </div>
+          </div>
+        </div>
+      </section>
+      <section class="sec" id="copy">
+        <div class="sec-head">
+          <div class="num">06 — COPYING</div>
+          <h2>Every output can be copied</h2>
+          <p>
+            One button for every output: answer, code, command and its output, error text, diff,
+            table. It stands at the top right of the block it copies, 28 pixels high; in an error
+            notice it stands with the notice&rsquo;s other actions. An answer has no frame: its
+            button stands with the answer&rsquo;s other actions, or alone beside the last line, and
+            has their size. A table&rsquo;s stands above its right edge. It is always there, not
+            only on hover. After a click it says &ldquo;Copied&rdquo; for one and a half seconds.
+            When the browser refuses, one sentence beside it, or beneath a block without a head,
+            says what to do, for six seconds. A screen reader hears either once.
+          </p>
+        </div>
+        <div class="ff-two ff-mock" lang="en">
+          <div class="ff-win">
+            <h3><span data-de="In Ruhe">At rest</span></h3>
+            <div class="ff-body">
+              <div class="ff-answer">
+                <p>
+                  <span data-de="Im Export fehlten zwei Tage. Das füllt die Lücke:"
+                    >The export missed two days. This fills the gap:</span
+                  >
+                </p>
+                <div class="ff-out">
+                  <div>
+                    <span>JavaScript</span
+                    ><button
+                      class="ff-copy"
+                      type="button"
+                      title="Copy"
+                      aria-label="Copy code"
+                      data-de-label="Code kopieren"
+                    >
+                      <span class="ico" data-licon="copy" data-size="15" aria-hidden="true"></span>
+                    </button>
+                  </div>
+                  <pre>const days = fill(range);</pre>
+                </div>
+                <div>
+                  <button
+                    class="ff-copy"
+                    type="button"
+                    title="Copy"
+                    aria-label="Copy answer"
+                    data-de-label="Antwort kopieren"
+                  >
+                    <span class="ico" data-licon="copy" data-size="15" aria-hidden="true"></span>
+                  </button>
+                </div>
+              </div>
+              <div class="ff-out">
+                <div>
+                  <span class="mono">$ npm test</span
+                  ><button
+                    class="ff-copy"
+                    type="button"
+                    title="Copy"
+                    aria-label="Copy output"
+                    data-de-label="Ausgabe kopieren"
+                  >
+                    <span class="ico" data-licon="copy" data-size="15" aria-hidden="true"></span>
+                  </button>
+                </div>
+                <pre>7 passed · 3.1 s</pre>
+              </div>
+            </div>
+          </div>
+          <div class="ff-win">
+            <h3><span data-de="Nach dem Klick">After the click</span></h3>
+            <div class="ff-body">
+              <div class="ff-out">
+                <div>
+                  <span>JavaScript</span
+                  ><button class="ff-copy ok" type="button">
+                    <span class="ico" data-licon="check" data-size="15" aria-hidden="true"></span
+                    ><span data-de="Kopiert">Copied</span>
+                  </button>
+                </div>
+                <pre>const days = fill(range);</pre>
+              </div>
+              <div class="ff-out">
+                <div>
+                  <span class="mono">$ npm test</span
+                  ><output data-de="Nicht kopiert. Markiere den Text und kopiere ihn."
+                    >Not copied. Select the text and copy it.</output
+                  ><button
+                    class="ff-copy"
+                    type="button"
+                    title="Copy"
+                    aria-label="Copy output"
+                    data-de-label="Ausgabe kopieren"
+                  >
+                    <span class="ico" data-licon="copy" data-size="15" aria-hidden="true"></span>
+                  </button>
+                </div>
+                <pre>expected &quot;1 s&quot;, received &quot;1.0 s&quot;</pre>
+              </div>
+            </div>
+          </div>
+        </div>
+        <table class="tbl" style="margin-top: 18px">
+          <thead>
+            <tr>
+              <th>Output</th>
+              <th>What lands on the clipboard</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Answer</td>
+              <td>Its Markdown, without citation marks</td>
+            </tr>
+            <tr>
+              <td>Code</td>
+              <td>
+                The code alone, without fence or line numbers. A diff that names no file or no line
+                is copied as code, with its signs
+              </td>
+            </tr>
+            <tr>
+              <td>Command</td>
+              <td>
+                The command line and its output, as shown, with the notes about left out or cut
+                lines
+              </td>
+            </tr>
+            <tr>
+              <td>Error text</td>
+              <td>The text as shown, never more than what is shown</td>
+            </tr>
+            <tr>
+              <td>Diff</td>
+              <td>
+                A patch that can be applied. A shortened, renamed or copied file is offered as “Copy
+                the part shown”
+              </td>
+            </tr>
+            <tr>
+              <td>Table</td>
+              <td>
+                Tab-separated text that a spreadsheet takes. A cell that would run as a formula is
+                marked as text
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
+      <section class="sec" id="words">
+        <div class="sec-head">
+          <div class="num">07 — WORDS</div>
+          <h2>The same words in both windows</h2>
+        </div>
+        <table class="tbl" style="margin-top: 18px">
+          <thead>
+            <tr>
+              <th>English</th>
+              <th>Deutsch</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Attach file</td>
+              <td>Datei anhängen</td>
+            </tr>
+            <tr>
+              <td>Attached files / Sent with this message</td>
+              <td>Angehängte Dateien / Mit dieser Nachricht gesendet</td>
+            </tr>
+            <tr>
+              <td>Remove {name}</td>
+              <td>{name} entfernen</td>
+            </tr>
+            <tr>
+              <td>Reading …</td>
+              <td>Wird gelesen …</td>
+            </tr>
+            <tr>
+              <td>Only the beginning</td>
+              <td>Nur der Anfang</td>
+            </tr>
+            <tr>
+              <td>Drop files here</td>
+              <td>Dateien hier ablegen</td>
+            </tr>
+            <tr>
+              <td>Open {name} large</td>
+              <td>{name} groß anzeigen</td>
+            </tr>
+            <tr>
+              <td>Original size / Fit window</td>
+              <td>Originalgröße / Einpassen</td>
+            </tr>
+            <tr>
+              <td>Previous image / Next image</td>
+              <td>Vorheriges Bild / Nächstes Bild</td>
+            </tr>
+            <tr>
+              <td>2 of 3</td>
+              <td>2 von 3</td>
+            </tr>
+            <tr>
+              <td>Download / Close</td>
+              <td>Herunterladen / Schließen</td>
+            </tr>
+            <tr>
+              <td>Preview no longer available</td>
+              <td>Vorschau nicht mehr verfügbar</td>
+            </tr>
+            <tr>
+              <td>Each file goes with your next spoken turn once Keiko has read it.</td>
+              <td>
+                Jede Datei geht mit deinem nächsten gesprochenen Beitrag mit, sobald Keiko sie
+                gelesen hat.
+              </td>
+            </tr>
+            <tr>
+              <td>Image could not be loaded / Try again</td>
+              <td>Bild konnte nicht geladen werden / Erneut versuchen</td>
+            </tr>
+            <tr>
+              <td>Copy / Copied</td>
+              <td>Kopieren / Kopiert</td>
+            </tr>
+            <tr>
+              <td>Not copied. Select the text and copy it.</td>
+              <td>Nicht kopiert. Markiere den Text und kopiere ihn.</td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
+    </main>
+    <script>
+      (function () {
+        const types = window.KeikoFileTypes;
+        const family = document.getElementById("ff-family");
+        const texts = [...document.querySelectorAll("[data-de]")];
+        const named = [...document.querySelectorAll("[data-de-label]")];
+        for (const node of texts) node.dataset.en = node.textContent;
+        for (const node of named) node.dataset.enLabel = node.getAttribute("aria-label");
+        const buttons = [...document.querySelectorAll("[data-lang-set]")];
+        function row(type, lang) {
+          const known = [...type.names, ...type.endings];
+          const shown = [
+            ...type.endings.slice(0, type.names.length > 0 ? 3 : 5),
+            ...type.names.slice(0, 2),
+          ].join(" ");
+          return `<li>${types.svg(type, 28)}<span><b>${type[lang]}</b><small title="${known.join(" ")}">${shown}</small></span></li>`;
+        }
+        function apply(lang) {
+          for (const node of texts) node.textContent = node.dataset[lang];
+          for (const node of named) node.setAttribute("aria-label", node.dataset[`${lang}Label`]);
+          for (const node of document.querySelectorAll(".ff-mock")) node.setAttribute("lang", lang);
+          for (const b of buttons)
+            b.setAttribute("aria-pressed", String(b.dataset.langSet === lang));
+          family.setAttribute("lang", lang);
+          const last = { en: "Everything else", de: "Alles andere", types: [types.OTHER] };
+          family.innerHTML = [...types.GROUPS, last]
+            .map(
+              (group) =>
+                `<h3>${group[lang]}</h3><ul class="ff-family">${group.types.map((type) => row(type, lang)).join("")}</ul>`,
+            )
+            .join("");
+        }
+        for (const b of buttons) b.addEventListener("click", () => apply(b.dataset.langSet));
+        apply(new URLSearchParams(location.search).get("lang") === "de" ? "de" : "en");
+      })();
+    </script>
+    <script src="theme-control.js"></script>
+  </body>
+</html>

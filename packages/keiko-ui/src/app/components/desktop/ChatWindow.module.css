@@ -31,21 +31,27 @@
   white-space: normal;
 }
 
+/* The distance to the input belongs to the composer, not to the shared card. */
+.cmpFooter form > [data-compact] {
+  margin-top: 10px;
+}
+
+/* A notice under the input needs room in a narrow window: the composer gives some up. */
 @container (max-width: 520px) {
-  .cmpDraftNotice + .cmpFooter .cmpBox {
+  .cmpFooter:has(form > [data-compact]) .cmpBox {
     padding: 6px;
   }
 
-  .cmpDraftNotice + .cmpFooter .normalLayer {
+  .cmpFooter:has(form > [data-compact]) .normalLayer {
     gap: 4px;
   }
 
-  .cmpDraftNotice + .cmpFooter [data-markdown-composer] {
+  .cmpFooter:has(form > [data-compact]) [data-markdown-composer] {
     min-height: 40px;
     padding: 4px 10px;
   }
 
-  .cmpDraftNotice + .cmpFooter [data-markdown-composer] > p {
+  .cmpFooter:has(form > [data-compact]) [data-markdown-composer] > p {
     margin-block: 2px;
   }
 }

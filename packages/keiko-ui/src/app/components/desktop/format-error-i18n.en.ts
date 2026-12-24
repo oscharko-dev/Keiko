@@ -17,6 +17,7 @@ export const ERROR_TEXT_EN_MESSAGES = {
   "chat.error.scopeChanged.remediation":
     "Check the Chat's current sources, then send your request again.",
   "chat.error.jiraAuthentication.title": "Jira authentication failed",
+  "chat.error.jiraAuthentication.waitTitle": "A new Jira token is needed",
   "chat.error.jiraAuthentication.message":
     "Jira rejected the token of this connection. It may have expired or been revoked.",
   "chat.error.jiraAuthentication.remediation":
@@ -74,6 +75,8 @@ export const ERROR_TEXT_EN_MESSAGES = {
     "Keiko stopped further model attempts to stay within this request's limits. An earlier attempt may have used tokens even though no answer was received.",
   "chat.error.attemptAdmission.remediation":
     "Check the model gateway before sending a new request.",
+  "chat.error.imageUnavailable.message":
+    "Keiko keeps an attached image for a short time only. Attach it again and ask once more.",
   "chat.error.attachmentOversized.message": "Attached content is too large. Shorten or remove it.",
   "chat.error.group.retry.title": "Please try again",
   "chat.error.group.retry.remediation":

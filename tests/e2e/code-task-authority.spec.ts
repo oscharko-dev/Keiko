@@ -64,6 +64,7 @@ import {
 } from "./support/coding-runtime-2386-authority.js";
 import { activateChatModel } from "./support/chat-model-activation.js";
 import { pairBrowserPage } from "./support/browser-pairing.js";
+import { awaitInitialWorkspaceBinding } from "./support/workbench-initial-binding.js";
 import {
   answerApproveQuestion,
   awaitApproveQuestion,
@@ -139,7 +140,6 @@ async function openWorkbench(page: Page, pairingFragment?: string): Promise<void
 // The registered fixture is the sole repository and is selected by the product automatically.
 // Choose its existing worktree location control: that UI selection provisions, reconciles the
 // verified head, and activates the managed checkout without an out-of-band reconciliation call.
-// The fixture intentionally wires managed worktrees rather than local checkout provisioning.
 async function bindFixtureWorkspace(page: Page): Promise<void> {
   const controls = workbench(page);
   await expect(controls.getByRole("combobox", { name: "Choose coding repository" })).toContainText(
@@ -148,6 +148,7 @@ async function bindFixtureWorkspace(page: Page): Promise<void> {
   await expect(controls.getByRole("combobox", { name: "Choose coding branch" })).toContainText(
     "main",
   );
+  await awaitInitialWorkspaceBinding(page, controls, repositoryRoot);
   await controls.getByRole("combobox", { name: "Work in" }).click();
   const activation = page.waitForResponse(
     (response) =>
@@ -423,9 +424,8 @@ async function proveRunChangesView(
   target: string,
 ): Promise<void> {
   const changes = await openRunChanges(page);
-  const fileButton = changes.getByRole("button").filter({
-    has: page.getByTitle(AUTHORITY_TARGET_RELATIVE_PATH, { exact: true }),
-  });
+  // The row of src/example.ts names the file and, beside it, its folder.
+  const fileButton = changes.getByRole("button", { name: /^example\.ts\s+src/u });
   await expect(fileButton).toBeVisible({ timeout: 30_000 });
   const diffPane = changes.getByRole("region", { name: "Run-scoped file diff" });
   await expect(diffPane).toContainText(AUTHORITY_EDITED_CONTENT.trim());

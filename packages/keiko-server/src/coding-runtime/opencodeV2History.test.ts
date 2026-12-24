@@ -685,12 +685,47 @@ describe("OpenCode V2 history: files sent with a user message", () => {
     expect(attachment?.name).not.toContain("\u202e");
   });
 
+  it("keeps the ending of a name it shortens, so its card still says what it is", () => {
+    const long = "Quartalsbericht ".repeat(12);
+    const signal = sentWith([
+      inline(`${long}.pdf`, "application/pdf"),
+      inline(`${long}.docx.txt`, "text/plain"),
+    ]) as { attachments: readonly { name: string }[] };
+    const [pdf, word] = signal.attachments.map(({ name }) => name);
+    expect(pdf).toMatch(/^Quartalsbericht .*….pdf$/u);
+    expect(word).toMatch(/^Quartalsbericht .*….docx.txt$/u);
+    expect(word?.length).toBeLessThanOrEqual(CODING_SAFE_ACTIVITY_MAX_ATTACHMENT_NAME_CHARS);
+  });
+
   it("names at most one prompt's files", () => {
     const many = Array.from({ length: 40 }, (_, index) =>
       inline(`${String(index)}.png`, "image/png"),
     );
     const signal = sentWith(many) as { attachments?: readonly unknown[] };
     expect(signal.attachments).toHaveLength(CODING_SAFE_ACTIVITY_MAX_ATTACHMENTS_PER_MESSAGE);
+  });
+
+  // Its card shows the picture again, so the bytes travel beside the names, never among them.
+  it("hands on a sent picture's bytes under its place among the files", () => {
+    const png = { ...inline("diagram.png", "image/png"), data: "iVBORw0KGgo=" };
+    const signal = sentWith([inline("spec.pdf", "application/pdf"), png]);
+    expect(signal).toMatchObject({
+      pictures: [{ index: 1, mime: "image/png", base64: "iVBORw0KGgo=" }],
+    });
+    expect(JSON.stringify((signal as { attachments: unknown }).attachments)).not.toContain("iVBOR");
+  });
+
+  it.each([
+    ["a format no page shows", { mime: "image/tiff", data: "iVBORw0KGgo=" }],
+    [
+      "bytes that are not base64",
+      { mime: "image/png", data: "data:image/png;base64,iVBORw0KGgo=" },
+    ],
+    ["no bytes", { mime: "image/png", data: undefined }],
+  ])("only names a picture with %s", (_label, fields) => {
+    const signal = sentWith([{ ...inline("diagram.png", "image/png"), ...fields }]);
+    expect(signal).toHaveProperty("attachments");
+    expect(signal).not.toHaveProperty("pictures");
   });
 
   it("keeps the names on the projected user message", () => {

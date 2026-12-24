@@ -6,11 +6,11 @@ import {
   buildCspHeader,
   buildUiHandlerDeps,
   checkActivityLogReadiness,
+  createLiveCspHeaderProvider,
   createUiServer,
   flushClientDiagnosticsIngestCounts,
   KEIKO_RUNTIME_PORT_ENV,
   listenRuntimeLoopback,
-  loadCspHeader,
   persistActivityLogLossSummary,
   resolveLauncherSecretEnv,
   UI_HOST,
@@ -97,14 +97,13 @@ if (readiness.readiness !== "ready") {
     `[dev:bff] diagnostic evidence is ${readiness.readiness} (${readiness.reasons.join(", ")}).`,
   );
 }
-// A browser that opens this server directly runs the export's inline bootstrap only by its hashes.
-const csp =
-  staticUiRoot === undefined
-    ? buildCspHeader([])
-    : await loadCspHeader(join(dirname(staticUiRoot), "csp-hashes.json"));
 const server = createUiServer({
   staticRoot,
-  csp,
+  csp: buildCspHeader([]),
+  // The shipped export starts from inline scripts the policy admits by hash, as `keiko ui` does.
+  ...(staticUiRoot === undefined
+    ? {}
+    : { cspProvider: createLiveCspHeaderProvider(join(staticUiRoot, "..", "csp-hashes.json")) }),
   port,
   handlerDeps,
   runtimeLoopback,

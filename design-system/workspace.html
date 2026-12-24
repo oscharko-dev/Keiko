@@ -24,6 +24,7 @@
     <link rel="stylesheet" href="keiko-dataviz.css" />
     <link rel="stylesheet" href="ds.css" />
     <link rel="stylesheet" href="components.css" />
+    <link rel="stylesheet" href="file-types.css" />
     <link rel="stylesheet" href="reference.css" />
   </head>
   <body class="ds book">
@@ -31,6 +32,7 @@
     <nav class="nav" data-ds-nav aria-label="Design system"></nav>
     <script src="lift-glyphs.js"></script>
     <script src="ds-nav.js"></script>
+    <script src="file-types.js"></script>
 
     <main class="main" id="main">
       <header class="phero">
@@ -45,7 +47,8 @@
 
       <nav class="row jump" aria-label="Examples">
         <a href="#compose">Compose</a><a href="#review">Review a change</a
-        ><a href="#terminal">Inspect output</a><a href="#waiting">Long-running work</a>
+        ><a href="#read-back">Read back</a><a href="#terminal">Inspect output</a
+        ><a href="#waiting">Long-running work</a>
       </nav>
       <section id="compose" class="stack">
         <h2>Compose a request</h2>
@@ -105,19 +108,7 @@
                     aria-haspopup="dialog"
                     title="Local model"
                   >
-                    <svg
-                      class="ico"
-                      aria-hidden="true"
-                      width="14"
-                      height="14"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      stroke-width="1.6"
-                      stroke-linejoin="round"
-                    >
-                      <path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z" />
-                      <path d="M12 12l8-4.5M12 12v9M12 12L4 7.5" /></svg
+                    <span class="ico" data-licon="model" data-size="14" aria-hidden="true"></span
                     ><span class="cmp-name">Local model</span>
                   </button>
                 </div>
@@ -173,19 +164,7 @@
                     aria-haspopup="dialog"
                     title="Local model"
                   >
-                    <svg
-                      class="ico"
-                      aria-hidden="true"
-                      width="14"
-                      height="14"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      stroke-width="1.6"
-                      stroke-linejoin="round"
-                    >
-                      <path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z" />
-                      <path d="M12 12l8-4.5M12 12v9M12 12L4 7.5" /></svg
+                    <span class="ico" data-licon="model" data-size="14" aria-hidden="true"></span
                     ><span class="cmp-name">Local model</span>
                   </button>
                 </div>
@@ -240,6 +219,30 @@
           </div>
         </details>
       </section>
+      <section class="stack" id="read-back">
+        <h2>Read back and check what was used</h2>
+        <div class="box stack">
+          <div class="row"><button class="c-btn" type="button">Show earlier messages</button></div>
+          <p>Compare the two contracts.</p>
+          <div role="note" aria-label="Document not included in this answer">
+            <span class="key">Document not included in this answer:</span> appendix.pdf
+            <p class="hint">
+              One question has limited space for documents. Attach fewer or shorter documents.
+            </p>
+          </div>
+        </div>
+        <p>
+          A Chat opens with its newest messages. While older ones exist, one button at the top loads
+          the page before them. The message being read stays where it is, and the button stays
+          focusable while it loads. The transcript takes the focus when the earlier messages arrive.
+          Loaded messages are never left as a blank area.
+        </p>
+        <p>
+          The note under the newest answer separates the documents the model was given from those it
+          was not, and leaves with the next question. Name a missing document and the next step.
+          This is a hint, never an error color.
+        </p>
+      </section>
       <section class="stack" id="review">
         <h2>Review a change</h2>
         <p>
@@ -285,7 +288,7 @@
         </div>
         <dialog id="review-dialog" aria-labelledby="review-title">
           <header class="row">
-            <span class="ico" data-licon="code" data-size="18" aria-hidden="true"></span>
+            <span data-file="format.ts" data-size="18"></span>
             <div class="viewer-name">
               <h3 id="review-title" title="format.ts">format.ts</h3>
               <span class="key">src · +1 −1</span>

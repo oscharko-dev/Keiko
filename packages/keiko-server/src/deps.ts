@@ -221,10 +221,8 @@ import {
   gatewaySpendBudgetForEnv,
 } from "./gateway-spend-budget.js";
 import { gatewayForConfig, gatewayForRuntimeConfig } from "./gateway-instance-cache.js";
-import {
-  createConversationAttachmentStore,
-  type ConversationAttachmentStore,
-} from "./conversation-attachment-store.js";
+import { createExpiringConversationAttachmentStore } from "./conversation-attachment-expiry.js";
+import type { ConversationAttachmentStore } from "./conversation-attachment-store.js";
 import { createRunRegistry } from "./runs.js";
 import {
   createVoiceRecapContentAttestationStore,
@@ -338,7 +336,13 @@ import {
   type UpdateCandidateAuthority,
 } from "./update-candidate-authority.js";
 import { createUpdatePreflightService } from "./update-preflight-routes.js";
-import { detectUpdateInstallMode, type UpdateRuntimeFacts } from "./update-install-mode.js";
+import { createPackageUpdates, type PackageUpdates } from "./update-package-updates.js";
+import { createKeikoRestarter, type KeikoRestarter } from "./update-package-restart.js";
+import {
+  detectUpdateInstallMode,
+  productionUpdateFacts,
+  type UpdateRuntimeFacts,
+} from "./update-install-mode.js";
 import {
   adoptStateDirUpdateSessionLockForRecovery,
   createStateDirUpdateSessionLock,
@@ -409,7 +413,7 @@ import { createNodeGitWorktreeAdapter } from "@oscharko-dev/keiko-tools/internal
 import { resumeWindowsPatchCleanup } from "@oscharko-dev/keiko-tools/internal/writer";
 import { isNativeWorkspaceWriteRunning } from "./coding-runtime/nativeWriteGate.js";
 import { recordChangesetCleanup } from "./editor/changesetCleanupEvidence.js";
-import { verifierDependencyRegistry } from "./package-source-resolution.js";
+import { verifierPythonSource, verifierDependencyRegistry } from "./package-source-resolution.js";
 // Deps-level termination-evidence port for every managed-worktree git lane composed here
 // (PR #3354 review, comment 3887021650): a worktree operation that times out or is aborted leaves
 // its verified Windows tree-kill disposition in the activity log.
@@ -2827,7 +2831,8 @@ export function buildRedactor(env: EnvSource, config?: GatewayConfig): Redactor 
     },
     env,
   );
-  return (value: unknown): unknown => deepRedactStrings(value, redactString);
+  return (value: unknown): unknown =>
+    deepRedactStrings(value, redactString, { keepFixedValues: true });
 }
 
 // #4098, owner decision 2026-11-04: what a person reads and what the model receives. By default it
@@ -3032,6 +3037,13 @@ function buildVerificationRunner(options: {
         options.runtimeConfig.current()?.egress ??
           resolveOutboundHttpEgressConfig(undefined, options.env),
       ),
+    // #4931: a Python check fetches its wheels from the index the person's pip or uv names.
+    pythonSource: () =>
+      verifierPythonSource(
+        options.env,
+        options.runtimeConfig.current()?.egress ??
+          resolveOutboundHttpEgressConfig(undefined, options.env),
+      ),
     evidenceStore: options.evidenceStore,
     diagnostics: options.diagnostics,
     resolveWorkspaceRootAccess: collapsedWorkspaceRootAccessResolver(
@@ -3105,17 +3117,16 @@ function buildUpdateSession(options: {
     ((request: PortableHandoffShutdownRequest) => Promise<void>) | undefined;
   readonly portableHandoffRuntime: ProductionPortableHandoffRuntime;
   readonly updateSessionLock: UpdateSessionLock;
+  readonly packageUpdates: PackageUpdates;
   readonly runtimeFacts?: (() => UpdateRuntimeFacts) | undefined;
   readonly runCommandImpl?: UpdateSessionManagerOptions["runCommandImpl"];
 }): UpdateSessionManager {
   if (options.injected !== undefined) return options.injected;
-  const egress = (): OutboundHttpEgressConfig | undefined =>
-    options.runtimeConfig.current()?.egress ??
-    resolveOutboundHttpEgressConfig(undefined, options.env);
+  const egress = updateEgressReader(options.runtimeConfig, options.env);
   return createUpdateSessionManager({
     processEnv: options.env,
-    ...(options.runtimeFacts === undefined ? {} : { facts: options.runtimeFacts }),
-    ...(options.runCommandImpl === undefined ? {} : { runCommandImpl: options.runCommandImpl }),
+    facts: options.runtimeFacts,
+    runCommandImpl: options.runCommandImpl,
     candidateAuthority: options.candidateAuthority,
     localState: options.updateLocalState,
     activityLog: processServerLogSink(),
@@ -3123,6 +3134,8 @@ function buildUpdateSession(options: {
     candidateGate: updateCandidateGate(options.updateRemediation),
     lock: options.updateSessionLock,
     egress,
+    packageStager: options.packageUpdates.stager,
+    restarter: buildKeikoRestarter(options),
     portableStager: createPortableUpdateStager({
       env: options.env,
       localState: options.updateLocalState,
@@ -3136,11 +3149,36 @@ function buildUpdateSession(options: {
     ),
     portableCompletionGate: portableCompletionGate(options.updateRemediation),
     onPortableHandoffAccepted: options.portableHandoffShutdown,
-    redactor: (value: string): string => {
-      const redacted = options.liveRedactor(value);
-      return typeof redacted === "string" ? redacted : value;
-    },
+    redactor: textRedactor(options.liveRedactor),
   });
+}
+
+function textRedactor(redact: Redactor): (value: string) => string {
+  return (value) => {
+    const redacted = redact(value);
+    return typeof redacted === "string" ? redacted : value;
+  };
+}
+
+function buildKeikoRestarter(options: {
+  readonly env: EnvSource;
+  readonly diagnostics: ServerDiagnosticSink | undefined;
+  readonly runtimeFacts?: (() => UpdateRuntimeFacts) | undefined;
+}): KeikoRestarter {
+  return createKeikoRestarter({
+    env: options.env,
+    packageRoot: (): string | undefined =>
+      (options.runtimeFacts?.() ?? productionUpdateFacts(options.env)).packageRoot,
+    diagnostics: options.diagnostics,
+  });
+}
+
+/** Keiko's current proxy and certificate authority, read at every use: Settings can change them. */
+function updateEgressReader(
+  runtimeConfig: RuntimeGatewayConfig,
+  env: EnvSource,
+): () => OutboundHttpEgressConfig | undefined {
+  return () => runtimeConfig.current()?.egress ?? resolveOutboundHttpEgressConfig(undefined, env);
 }
 
 /** @internal Exported only for owning-layer regression coverage. */
@@ -4569,11 +4607,13 @@ function resolvedUpdateStartupRecovery(
 function resolvedUpdatePreflight(
   args: BuildPeripheralsArgs,
   candidateAuthority: UpdateCandidateAuthority,
+  packageUpdates: PackageUpdates,
 ): UiHandlerDeps["updatePreflight"] {
   if (args.options.updatePreflight !== undefined) return args.options.updatePreflight;
   const runtimeFacts = args.options.updateRuntimeFacts;
   return createUpdatePreflightService({
     candidateAuthority,
+    packageImpact: packageUpdates.impact,
     ...(runtimeFacts === undefined
       ? {}
       : {
@@ -4630,6 +4670,13 @@ function buildPeripherals(args: BuildPeripheralsArgs): PeripheralManagers {
     diagnostics: args.options.diagnostics,
     securityLogSink: processServerLogSink(),
   });
+  const packageUpdates = createPackageUpdates({
+    env: args.options.env,
+    egress: updateEgressReader(args.runtimeConfig, args.options.env),
+    runCommandImpl: args.options.updateRunCommandImpl,
+    activityLog: processServerLogSink(),
+    diagnostics: args.options.diagnostics,
+  });
   const recoveryOwnership = adoptPortableRecoveryOwnership(args, updateStateDir);
   const portableHandoffRuntime = createProductionPortableHandoffRuntime({
     env: args.options.env,
@@ -4683,6 +4730,7 @@ function buildPeripherals(args: BuildPeripheralsArgs): PeripheralManagers {
       portableHandoffShutdown: args.options.portableHandoffShutdown,
       portableHandoffRuntime,
       updateSessionLock,
+      packageUpdates,
       runtimeFacts: args.options.updateRuntimeFacts,
       runCommandImpl: args.options.updateRunCommandImpl,
     }),
@@ -4691,7 +4739,7 @@ function buildPeripherals(args: BuildPeripheralsArgs): PeripheralManagers {
       updateLocalState,
       portableHandoffRuntime,
     ),
-    updatePreflight: resolvedUpdatePreflight(args, updateCandidateAuthority),
+    updatePreflight: resolvedUpdatePreflight(args, updateCandidateAuthority, packageUpdates),
     updateLocalState,
     updateRemediation,
     containerRunner: buildContainerRunner({
@@ -7277,9 +7325,10 @@ function buildBaseUiHandlerDeps(args: UiHandlerDepsAssemblyArgs): BaseUiHandlerD
     preferredProjectPath: args.bundle.preferredProjectPath,
     conversationAttachmentStore:
       args.options.conversationAttachmentStore ??
-      createConversationAttachmentStore({
+      createExpiringConversationAttachmentStore({
         runtimeStateDir: dirname(args.resolvedUiDbPath),
         env: args.options.env,
+        diagnostics: args.options.diagnostics,
         securityLogSink: processServerLogSink(),
       }),
   };
@@ -8902,10 +8951,12 @@ function buildRedactionProjections(
   );
   return {
     redactString,
-    liveRedactor: (value: unknown): unknown => deepRedactStrings(value, redactString),
+    liveRedactor: (value: unknown): unknown =>
+      deepRedactStrings(value, redactString, { keepFixedValues: true }),
     contentPolicy,
     contentRedactString,
-    contentRedactor: (value: unknown): unknown => deepRedactStrings(value, contentRedactString),
+    contentRedactor: (value: unknown): unknown =>
+      deepRedactStrings(value, contentRedactString, { keepFixedValues: true }),
   };
 }
 

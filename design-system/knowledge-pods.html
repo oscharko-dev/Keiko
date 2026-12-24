@@ -22,6 +22,7 @@
     <link rel="stylesheet" href="keiko-semantic-tokens.css" />
     <link rel="stylesheet" href="ds.css" />
     <link rel="stylesheet" href="components.css" />
+    <link rel="stylesheet" href="file-types.css" />
     <style>
       /* Page-local specimen styles for the Knowledge Pods surface. They use the same tokens as
          the product and the Settings > Models page (one row shape, one button size); the product
@@ -863,7 +864,7 @@
         letter-spacing: 0.05em;
       }
       .kp-rules td:first-child {
-        white-space: nowrap;
+        min-inline-size: 9ch;
       }
       .kp-rules .old {
         color: var(--fg-muted);
@@ -891,6 +892,7 @@
     <nav class="nav" data-ds-nav aria-label="Design system"></nav>
     <script src="lift-glyphs.js"></script>
     <script src="ds-nav.js"></script>
+    <script src="file-types.js"></script>
 
     <!-- Brand marks, defined once. GitHub: Primer Octicons mark-github-16 (MIT, @primer/octicons
          19.44.0), drawn in currentColor so it follows the text colour in light and dark. Jira:
@@ -1601,7 +1603,7 @@
                 <div class="kp-prog-bar"><span style="width: 52%"></span></div>
                 <div class="kp-run">
                   <div class="kp-run-doc">
-                    <span class="ico" data-licon="files" data-size="15"></span>
+                    <span data-file="Annual report 2025.pdf" data-size="16"></span>
                     <span class="kp-name" data-copy="lr.doc">Annual report 2025.pdf</span>
                     <span class="kp-help">812 MB</span>
                   </div>
@@ -1966,9 +1968,7 @@
                   </div>
                 </div>
                 <div class="kp-row kp-row--src">
-                  <span class="kp-ico"
-                    ><span class="ico" data-licon="files" data-size="15"></span
-                  ></span>
+                  <span class="kp-ico"><span data-file="a.pdf" data-size="16"></span></span>
                   <div>
                     <div class="kp-name">Bonitaetspruefung_Anhang.pdf</div>
                     <div class="kp-meta" data-copy="src.meta.file">
@@ -2004,11 +2004,15 @@
           Delete, ⋯. Use in chat is the primary button only while the pod is Ready; while it is
           processed, paused, failed or waits for a new search model it stays in place, quiet and
           inactive, and its tooltip says why (“Available once processing is done. Until then this
-          pod answers no questions.”). Each source names its kind in words (Folder, Files, Code
-          repository) and the folder as parent › name; the full path is only its tooltip. Its counts
-          are plain text: processed always, skipped and not readable only when there are any, not
-          readable in amber with its icon, never red. A moved folder is fixed with Choose folder
-          again.
+          pod answers no questions.”). A pod that is processed again keeps answering from its
+          complete index: Use in chat then stands beside Pause as a quiet, active button, the note
+          under the progress says “While it processes, this pod keeps answering.” (with a large
+          document also that a closed Keiko continues from this point), and its row ends with “keeps
+          answering”. The page, the row and the chat picker read the same server flag. Each source
+          names its kind in words (Folder, Files, Code repository) and the folder as parent › name;
+          the full path is only its tooltip. Its counts are plain text: processed always, skipped
+          and not readable only when there are any, not readable in amber with its icon, never red.
+          A moved folder is fixed with Choose folder again.
         </p>
 
         <div
@@ -2107,7 +2111,13 @@
                   <td>Processing / Wird eingelesen</td>
                   <td>accent · <code>clock</code> + progress</td>
                   <td>Pause</td>
-                  <td>A read-in is running; meta counts documents.</td>
+                  <td>
+                    A read-in is running; meta counts documents. A pod that is read in again keeps
+                    answering while every document has a complete index, and can still be chosen in
+                    Chat. It waits on its first read-in, while a large document that changed is
+                    rebuilt, after its index had to be dropped, and while an interrupted run is
+                    continued.
+                  </td>
                 </tr>
                 <tr>
                   <td>Ready / Bereit</td>
@@ -2126,10 +2136,16 @@
                   <td>warn · <code>alert</code></td>
                   <td>Process now</td>
                   <td>
-                    The central search model changed (Settings › Models). Chat names each pod whose
-                    documents need processing again, including when another pod can answer. Open
-                    Knowledge Pods returns to the hub. While a model change is under way, the
-                    per-pod choice stays in the RAG migration panel (process, delete, leave).
+                    The central search model changed (Settings › Models), also when it changed while
+                    the pod was being read in: one amber notice, never Failed. While the change was
+                    still under way the notice reads “The search model was being changed” and asks
+                    to process the pod once the change has ended. A pod that answers with the
+                    current model already shows the notice as a calm hint, or, when an earlier run
+                    left files it could not read, those files with Try again. Chat does not offer a
+                    pod that is still on the earlier model, and names each pod whose documents need
+                    processing again, including when another pod can answer. Open Knowledge Pods
+                    returns to the hub. While a model change is under way, the per-pod choice stays
+                    in the search model panel of the hub (below).
                   </td>
                 </tr>
                 <tr>
@@ -2151,6 +2167,70 @@
                   <td>danger · <code>error</code></td>
                   <td>Try again</td>
                   <td>Processing stopped with an error and nothing usable was written.</td>
+                </tr>
+              </tbody>
+            </table>
+          </section>
+        </div>
+
+        <div class="sub-head" id="search-model-panel" style="margin-top: 26px">
+          <h3>Search model panel in the hub</h3>
+        </div>
+        <div class="card" style="padding: 6px 18px">
+          <section class="kp-scroll" tabindex="0" aria-label="Search model panel states table">
+            <table class="kp-rules" style="width: 100%">
+              <thead>
+                <tr>
+                  <th>State</th>
+                  <th>What the person reads</th>
+                  <th>Next step</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>Change needed</td>
+                  <td>
+                    Which model answers now and which one is configured. In the choice, a pod that
+                    already uses the new model reads “already on {model}”, so nobody processes it
+                    twice.
+                  </td>
+                  <td>Choose what happens to each pod (process, delete, leave)</td>
+                </tr>
+                <tr>
+                  <td>Running, one row per pod</td>
+                  <td>
+                    Progress in passages, “Waiting” while the pod’s documents are being processed,
+                    “Already on {model}: keeps answering” for a pod on the active model, without the
+                    second half while that model is not configured, and “Already on {model}: answers
+                    once the change is complete” for a pod left on the new one. The banner names the
+                    running change’s own model, also when the configuration names another one by
+                    now.
+                  </td>
+                  <td>Stop processing</td>
+                </tr>
+                <tr>
+                  <td>Stop came too late</td>
+                  <td>
+                    The change the person saw is over or was replaced: the panel shows the current
+                    one, without an error.
+                  </td>
+                  <td>None</td>
+                </tr>
+                <tr>
+                  <td>No search model is configured</td>
+                  <td>
+                    Which pods need processing, and “No search model is configured. Choose one in
+                    Settings › Models to process these pods.” No button that could not work.
+                  </td>
+                  <td>Settings › Models</td>
+                </tr>
+                <tr>
+                  <td>The check failed</td>
+                  <td>
+                    A calm hint, never red: “Keiko could not check the search model”. Beside an
+                    earlier answer it adds “What is shown below may be out of date.”
+                  </td>
+                  <td>Check again</td>
                 </tr>
               </tbody>
             </table>
@@ -2388,7 +2468,7 @@
                   <span class="ph" data-copy="chat.ph">Ask about Credit guidelines…</span>
                   <div class="kp-composer-row">
                     <span class="kp-chip"
-                      ><span class="ico" data-licon="llm" data-size="13"></span>qwen3-32b</span
+                      ><span class="ico" data-licon="model" data-size="13"></span>qwen3-32b</span
                     ><span class="kp-chip kp-chip--on"
                       ><svg
                         aria-hidden="true"
@@ -2420,7 +2500,7 @@
                   <span class="ph" data-copy="chat.ph2">Ask about Product sheets 2026…</span>
                   <div class="kp-composer-row">
                     <span class="kp-chip"
-                      ><span class="ico" data-licon="llm" data-size="13"></span>qwen3-32b</span
+                      ><span class="ico" data-licon="model" data-size="13"></span>qwen3-32b</span
                     ><span class="kp-chip"
                       ><span
                         class="ico"
@@ -2552,7 +2632,9 @@
           <h2>Brand marks, exact and calm</h2>
           <p>
             A mark says which kind a pod is. It sits 16 px inside the neutral 32 px icon box, on
-            rows, in the Create menu and in dialog titles; never as a button colour.
+            rows, in the Create menu and in dialog titles; never as a button colour. Outside a pod
+            list the same marks come from <code>marks.js</code>, after the
+            <a href="Keiko%20Icon%20System.html#colour">colour rule</a>.
           </p>
         </div>
         <div class="card" style="padding: 6px 18px">
@@ -2584,7 +2666,19 @@
                   </td>
                   <td>
                     Atlassian's official tile, unmodified (assets/brands/README.md). Never
-                    recoloured or redrawn; it is the one place brand blue appears.
+                    recoloured or redrawn; the Atlassian tiles are the one place brand blue appears.
+                  </td>
+                </tr>
+                <tr>
+                  <td>Confluence</td>
+                  <td>
+                    <span class="kp-ico"
+                      ><img src="assets/brands/confluence.svg" alt="Confluence"
+                    /></span>
+                  </td>
+                  <td>
+                    Atlassian's official tile beside Jira's, unmodified. A page from Confluence
+                    never shows the Jira tile, even when one connection reads both.
                   </td>
                 </tr>
                 <tr>
@@ -2599,9 +2693,7 @@
                     GitHub's logo guidance allows. Source: <code>@primer/octicons</code> 19.44.0
                     <code>mark-github-16</code> (MIT). The product renders it as an inline SVG
                     component, because <code>currentColor</code> does not reach through an
-                    <code>&lt;img&gt;</code>; today's <code>assets/icons/github.svg</code> has a
-                    fixed fill of #181616 and sits on <code>--surface-inset</code>, which is
-                    near-black in dark mode. A mark beside a visible kind name is
+                    <code>&lt;img&gt;</code>. A mark beside a visible kind name is
                     <code>aria-hidden</code>; a mark without one carries the name as its accessible
                     name.
                   </td>

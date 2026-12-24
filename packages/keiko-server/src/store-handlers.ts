@@ -2215,15 +2215,22 @@ export function handleListMessages(ctx: RouteContext, deps: UiHandlerDeps): Rout
     }
     // #4213: opening another Chat is a moment to learn what was said in the one before.
     memoryLearningRuntime(deps).noteChatOpened(chatId, ctx.correlationId);
-    const messages = deps.store
-      .listMessages(chatId, limit)
-      .filter((message) => !isLegacyEmptyAssistantPlaceholder(message));
+    const before = ctx.url.searchParams.get("before") ?? undefined;
+    const page = deps.store.listMessagePage(chatId, limit, before);
+    if (page === undefined) return notFoundResult("Chat message not found.");
+    const messages = page.messages.filter((message) => !isLegacyEmptyAssistantPlaceholder(message));
     const projection = projectMessagesWithCurrentLocalKnowledgeLifecycle(deps, messages);
     return {
       status: 200,
       body: {
-        messages: browserChatMessages(projection.messages, ctx.correlationId, projection.refresh),
-      },
+        messages: browserChatMessages(
+          projection.messages,
+          ctx.correlationId,
+          projection.refresh,
+          before === undefined ? undefined : { earlierRemaining: page.earlierCursor !== undefined },
+        ),
+        ...(page.earlierCursor === undefined ? {} : { earlierCursor: page.earlierCursor }),
+      } satisfies MessagesResponse,
     };
   });
 }

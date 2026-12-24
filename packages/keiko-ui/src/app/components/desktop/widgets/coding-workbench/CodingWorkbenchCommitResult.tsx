@@ -17,17 +17,15 @@ const WarningIcon = Icons.warning;
 export function CodingWorkbenchCommitResult({
   result,
   runId,
+  statedInCard = false,
 }: {
   readonly result: VerifiedCommitResult | undefined;
   readonly runId: string | undefined;
+  /** The result card says that this commit did not happen, and why. */
+  readonly statedInCard?: boolean;
 }): ReactNode {
   const t = useCodingWorkbenchTranslate();
-  const receipt =
-    isVerifiedCommitResult(result) &&
-    result.runId === runId &&
-    result.status !== "approval-required"
-      ? result
-      : null;
+  const receipt = shownReceipt(result, runId, statedInCard);
   const shown = receipt?.status;
   useEffect(() => {
     if (shown === undefined || shown === "approval-required") return;
@@ -63,6 +61,27 @@ export function CodingWorkbenchCommitResult({
   );
 }
 
+function shownReceipt(
+  result: VerifiedCommitResult | undefined,
+  runId: string | undefined,
+  statedInCard: boolean,
+): VerifiedCommitResult | null {
+  if (!isVerifiedCommitResult(result) || result.runId !== runId) return null;
+  if (result.status === "approval-required") return null;
+  // The receipt of a commit that happened stays, whatever a later try in the same request came to.
+  const says = hasFindings(result) || result.failedChecks !== undefined;
+  return statedInCard && result.status !== "succeeded" && !says ? null : result;
+}
+
+/** What the project's own rules found: more than the one sentence the result card has. */
+function hasFindings(result: VerifiedCommitResult): boolean {
+  return (
+    result.blockReason !== undefined ||
+    result.preflightFindings !== undefined ||
+    result.violations !== undefined
+  );
+}
+
 // A refusal the person has to act on is a warning message (design-system/messages.html#mapping);
 // every other reason is the receipt's plain line.
 function CommitReason({ result }: { readonly result: VerifiedCommitResult }): ReactNode {
@@ -90,12 +109,7 @@ function CommitReason({ result }: { readonly result: VerifiedCommitResult }): Re
 function CommitKernelFindings({ result }: { readonly result: VerifiedCommitResult }): ReactNode {
   const t = useCodingWorkbenchTranslate();
   const git = useOptionalWidgetTranslate();
-  if (
-    result.blockReason === undefined &&
-    result.preflightFindings === undefined &&
-    result.violations === undefined
-  )
-    return null;
+  if (!hasFindings(result)) return null;
   return (
     <section
       className={styles.approvalResearch}

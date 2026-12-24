@@ -47,6 +47,7 @@ import type {
   GatewayEmptyAnswerEvidence,
   GatewayOutputRepairOutcome,
 } from "@oscharko-dev/keiko-contracts/runtime/gateway";
+import { endedByCaller } from "./caller-abort.js";
 import { GatewayPromptAdmission, ProviderPromptCounter } from "./gateway-prompt-admission.js";
 import { knownPromptTokenCount, PromptCalibrationLedger } from "./prompt-calibration.js";
 import { findConfiguredCapability } from "./model-selection.js";
@@ -591,6 +592,8 @@ const GATEWAY_CHAT_FAILED_OPERATION = defineActivityLogOperation({
       dataClass: "closed-enum",
       required: false,
     },
+    // Whether the caller ended the call (a stop, or its own time limit) rather than the provider.
+    callerEnded: { type: "boolean", dataClass: "closed-enum", required: false },
   },
   causal: "correlation",
   lifecycle: "failure",
@@ -730,6 +733,8 @@ const GATEWAY_STREAM_FAILED_OPERATION = defineActivityLogOperation({
       dataClass: "closed-enum",
       required: false,
     },
+    // Whether the caller ended the call (a stop, or its own time limit) rather than the provider.
+    callerEnded: { type: "boolean", dataClass: "closed-enum", required: false },
     // O-11: the usage the provider itself reported for the failed attempt, absent (never 0) when it
     // sent none, and, on an answer that ended without text or a tool call, what that usage says:
     // `provider-reported-output`, `no-provider-output` or `usage-unavailable`. Counts and a closed
@@ -2435,6 +2440,7 @@ export class Gateway {
           modelId: logModelId(route.provider.modelId),
           streaming: false,
           outputExhausted: error instanceof ProviderOutputExhaustedError,
+          callerEnded: endedByCaller(error),
         },
       ),
     );
@@ -2524,6 +2530,7 @@ export class Gateway {
           // the call's retry loop).
           afterFirstChunk: chunkCount > 0,
           outputExhausted: error instanceof ProviderOutputExhaustedError,
+          callerEnded: endedByCaller(error),
           ...providerEvidenceFields(error),
         },
       ),

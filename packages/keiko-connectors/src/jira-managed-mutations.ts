@@ -237,6 +237,7 @@ import {
   reconcileJiraDraftItem,
   resolveJiraDraftItem,
   withJiraDraftIdentity,
+  withJiraDraftSource,
   withoutRestatedJiraRouting,
   type JiraDraftItem,
   type JiraDraftSettlement,
@@ -569,7 +570,7 @@ async function prepareWithAdmittedArguments(
   const twin: DraftTwin =
     policy.mode === "templates"
       ? { kind: "new", item: twinItem(create, metadata.fields) }
-      : await draftTwin(request, create, metadata.fields);
+      : await draftTwin(request, create, metadata.fields, trace);
   if (twin.kind === "repeat") return twin.attempt;
   const prepared = createdFields(fields, metadata.fields, trace, twin);
   if (!prepared.ok) return validationFailure(prepared);
@@ -747,10 +748,12 @@ async function draftTwin(
   request: JiraMutationRequest,
   create: CreateRequest,
   metadata: readonly JiraFieldMetadata[],
+  trace: JiraTraceRequest | undefined,
 ): Promise<DraftTwin> {
   const item = twinItem(create, metadata);
   if (item === undefined) return UNIDENTIFIED;
-  const found = await reconcileJiraDraftItem(request, item, metadata, undefined);
+  const sourced = withJiraDraftSource(item, trace);
+  const found = await reconcileJiraDraftItem(request, sourced, metadata, undefined);
   if (found.kind === "absent") return { kind: "new", item };
   if (found.kind === "refused") {
     if (found.searchFailure === "initial-unavailable") return UNIDENTIFIED;
@@ -1514,7 +1517,7 @@ async function executeJiraDraftItemInner(
   if (!metadata.ok) return metadata;
   const found = await reconcileJiraDraftItem(
     request,
-    item,
+    withJiraDraftSource(item, trace),
     metadata.fields,
     jiraDraftParentKey(item, keys),
     keys,

@@ -77,6 +77,8 @@ function fixture(revalidate = true): {
     conversationAttachmentStore: {
       put: () => ({ ref: "", expiresAt: 0 }),
       resolve,
+      markDelivered: () => undefined,
+      purgeExpired: () => ({ nextExpiryAt: undefined }),
       deleteBound: () => undefined,
       deleteForChat: () => ({ unreadable: 0 }),
       stageDeleteForChats: () => () => undefined,
@@ -190,7 +192,13 @@ describe("conversation image finalization", () => {
         compactedHistoryMessages: built.compaction?.itemsBefore,
       },
     });
-    const delivered = assemblyWithConversationImages(deps, target.request, "vision-chat", built);
+    const delivered = assemblyWithConversationImages(
+      deps,
+      target.request,
+      "vision-chat",
+      built,
+      "image-turn",
+    );
     const tokens = countGatewayPromptTokens(
       { messages: delivered.messages },
       profile.tokenAccounting,
@@ -206,16 +214,26 @@ describe("conversation image finalization", () => {
 
   it("revalidates authority and resolves bound bytes only at the gateway boundary", () => {
     const { deps, request, resolve } = fixture();
-    const result = assemblyWithConversationImages(deps, request, "vision-chat", assembly());
-    expect(resolve).toHaveBeenCalledWith(request.attachments[0]?.attachmentRef, {
-      sessionId: "session-1",
-      sessionRotationCount: 2,
-      projectPath: request.projectPath,
-      chatId: request.chatId,
-      mimeType: "image/png",
-      sizeBytes: IMAGE_BYTES.length,
-      sha256: "b".repeat(64),
-    });
+    const result = assemblyWithConversationImages(
+      deps,
+      request,
+      "vision-chat",
+      assembly(),
+      "image-turn",
+    );
+    expect(resolve).toHaveBeenCalledWith(
+      request.attachments[0]?.attachmentRef,
+      {
+        sessionId: "session-1",
+        sessionRotationCount: 2,
+        projectPath: request.projectPath,
+        chatId: request.chatId,
+        mimeType: "image/png",
+        sizeBytes: IMAGE_BYTES.length,
+        sha256: "b".repeat(64),
+      },
+      "image-turn",
+    );
     expect(result.messages.at(-1)?.contentParts).toEqual([
       { type: "text", text: "inspect the image" },
       {
@@ -234,17 +252,27 @@ describe("conversation image finalization", () => {
       attachments: [{ ...image, mimeType: "IMAGE/PNG; profile=safe" }],
     };
 
-    const result = assemblyWithConversationImages(deps, parameterized, "vision-chat", assembly());
+    const result = assemblyWithConversationImages(
+      deps,
+      parameterized,
+      "vision-chat",
+      assembly(),
+      "image-turn",
+    );
 
-    expect(resolve).toHaveBeenCalledWith(image.attachmentRef, {
-      sessionId: "session-1",
-      sessionRotationCount: 2,
-      projectPath: request.projectPath,
-      chatId: request.chatId,
-      mimeType: "image/png",
-      sizeBytes: IMAGE_BYTES.length,
-      sha256: "b".repeat(64),
-    });
+    expect(resolve).toHaveBeenCalledWith(
+      image.attachmentRef,
+      {
+        sessionId: "session-1",
+        sessionRotationCount: 2,
+        projectPath: request.projectPath,
+        chatId: request.chatId,
+        mimeType: "image/png",
+        sizeBytes: IMAGE_BYTES.length,
+        sha256: "b".repeat(64),
+      },
+      "image-turn",
+    );
     expect(result.messages.at(-1)?.contentParts?.at(-1)).toEqual({
       type: "image_url",
       image_url: { url: `data:image/png;base64,${IMAGE_BYTES.toString("base64")}` },
@@ -257,9 +285,9 @@ describe("conversation image finalization", () => {
       throw new ConversationAttachmentStoreError();
     });
 
-    expect(() => assemblyWithConversationImages(deps, request, "vision-chat", assembly())).toThrow(
-      ConversationAttachmentStoreError,
-    );
+    expect(() =>
+      assemblyWithConversationImages(deps, request, "vision-chat", assembly(), "image-turn"),
+    ).toThrow(ConversationAttachmentStoreError);
     expect(resolve).toHaveBeenCalledOnce();
   });
 
@@ -278,16 +306,22 @@ describe("conversation image finalization", () => {
       attachments: [{ ...image, mimeType }],
     };
 
-    expect(() => assemblyWithConversationImages(deps, hostile, "vision-chat", assembly())).toThrow(
-      ConversationAttachmentStoreError,
-    );
+    expect(() =>
+      assemblyWithConversationImages(deps, hostile, "vision-chat", assembly(), "image-turn"),
+    ).toThrow(ConversationAttachmentStoreError);
     expect(resolve).not.toHaveBeenCalled();
   });
 
   it("fails closed after authority rotation and never echoes a hostile delivery id", () => {
     const rotated = fixture(false);
     expect(() =>
-      assemblyWithConversationImages(rotated.deps, rotated.request, "vision-chat", assembly()),
+      assemblyWithConversationImages(
+        rotated.deps,
+        rotated.request,
+        "vision-chat",
+        assembly(),
+        "image-turn",
+      ),
     ).toThrow(ConversationAttachmentStoreError);
     const accepted = fixture(true);
     const image = accepted.request.attachments[0];
@@ -298,7 +332,13 @@ describe("conversation image finalization", () => {
     };
     expect(conversationImageDeliveries(hostile)).toEqual([]);
     expect(() =>
-      assemblyWithConversationImages(accepted.deps, hostile, "vision-chat", assembly()),
+      assemblyWithConversationImages(
+        accepted.deps,
+        hostile,
+        "vision-chat",
+        assembly(),
+        "image-turn",
+      ),
     ).toThrow(ConversationAttachmentStoreError);
   });
 });

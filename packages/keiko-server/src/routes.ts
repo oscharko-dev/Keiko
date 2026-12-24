@@ -125,6 +125,7 @@ import {
   handleDeleteConversationAttachment,
   handleUploadConversationAttachment,
 } from "./conversation-attachment-routes.js";
+import { handleChatTurnImage } from "./chat-turn-image-route.js";
 import { handleCloneRepository } from "./gitRepositoryRoutes.js";
 import {
   handleListMemories,
@@ -192,6 +193,7 @@ import {
   handleWorkbenchStreamMultiplex,
   WORKBENCH_STREAM_MULTIPLEX_PATH,
 } from "./workbench-stream-multiplex.js";
+import { CHAT_TURN_PAGE_ROUTES } from "./chat-turn-page.js";
 import { BROWSER_APPROVAL_ROUTES } from "./coding-app-session/browserApprovalRoutes.js";
 import { handleGetUpdatePreflight, handlePostUpdatePreflightCheck } from "./update-preflight.js";
 import {
@@ -199,6 +201,7 @@ import {
   handleCreateUpdateSession,
   handleGetUpdateSession,
   handleRetryUpdateSession,
+  UPDATE_RESTART_ROUTES,
   handleVerifyUpdateRestart,
 } from "./update-session-routes.js";
 import {
@@ -919,6 +922,7 @@ export const API_ROUTES: readonly RouteDefinition[] = humanRouteTable([
     pattern: "/api/desktop/chat/attachments/delete",
     handler: handleDeleteConversationAttachment,
   },
+  { method: "GET", pattern: "/api/desktop/chat/images", handler: handleChatTurnImage },
   // Owner decision 2026-11-29: Chat and the Coding Workbench accept every format; this reads the
   // text of a file the browser cannot read itself.
   { method: "POST", pattern: "/api/desktop/chat/attachments/text", handler: handleAttachmentText },
@@ -1912,6 +1916,7 @@ export const API_ROUTES: readonly RouteDefinition[] = humanRouteTable([
     handler: handleLauncherBrowserOpen,
   },
   ...BROWSER_APPROVAL_ROUTES,
+  ...CHAT_TURN_PAGE_ROUTES,
   // #1989 coding-context intake: governed GitHub/Jira reads behind default-false connector
   // authorization, the server deployment ceiling, and connector-scope grants. Context stays
   // untrusted-labeled and evidence content-free; upstream failures answer as an opaque 502.
@@ -1974,6 +1979,7 @@ export const API_ROUTES: readonly RouteDefinition[] = humanRouteTable([
   ...folderSelectionAttemptRoutes,
   ...githubConnectionRoutes,
   ...githubPodRoutes,
+  ...UPDATE_RESTART_ROUTES,
 ]);
 
 interface PreparedRoute {

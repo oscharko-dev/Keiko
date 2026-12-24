@@ -22,4 +22,4 @@ Tree studies need explicit multiple roots, selection, context menus and search r
 - [SearchPanel.module.css](../../packages/keiko-ui/src/app/components/desktop/widgets/panels/SearchPanel.module.css)
 - [SearchPanel.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/panels/SearchPanel.tsx)
 - [SearchResultList.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/panels/SearchResultList.tsx)
-- [projectTree.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/shared/projectTree.tsx)
+- [FileTypeIcon.tsx](../../packages/keiko-ui/src/app/components/desktop/files/FileTypeIcon.tsx), the one icon of a file on every surface ([files.html](../files.html))

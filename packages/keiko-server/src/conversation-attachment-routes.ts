@@ -88,9 +88,15 @@ function deleteBody(
     : undefined;
 }
 
-export async function handleUploadConversationAttachment(
+type AttachmentStore = NonNullable<UiHandlerDeps["conversationAttachmentStore"]>;
+type AppSession = NonNullable<ReturnType<typeof resolveAppSessionReadAuthority>>;
+
+/** A request of a paired browser about one image of its own Chat; every refusal answers alike. */
+async function attachmentRequest<Body>(
   ctx: RouteContext,
   deps: UiHandlerDeps,
+  parse: (body: Record<string, unknown>, deps: UiHandlerDeps) => Body | undefined,
+  act: (store: AttachmentStore, session: AppSession, input: Body) => RouteResult,
 ): Promise<RouteResult> {
   const session = resolveAppSessionReadAuthority(deps, ctx.req);
   if (session === undefined || deps.conversationAttachmentStore === undefined) {
@@ -98,26 +104,10 @@ export async function handleUploadConversationAttachment(
   }
   const body = await readBody(ctx.req);
   if (body === undefined) return unavailable(ctx.correlationId);
-  const upload = uploadBody(body, deps);
-  if (upload === undefined) return unavailable(ctx.correlationId);
+  const input = parse(body, deps);
+  if (input === undefined) return unavailable(ctx.correlationId);
   try {
-    const uploaded = deps.conversationAttachmentStore.put({
-      sessionId: session.sessionId,
-      sessionRotationCount: session.rotationCount,
-      projectPath: upload.projectPath,
-      chatId: upload.chatId,
-      mimeType: upload.mimeType,
-      sizeBytes: upload.sizeBytes,
-      sha256: upload.sha256,
-      bytes: Buffer.from(upload.contentBase64, "base64"),
-    });
-    return {
-      status: 201,
-      body: {
-        attachmentRef: uploaded.ref,
-        expiresAt: uploaded.expiresAt,
-      } satisfies ConversationAttachmentUploadResponseWire,
-    };
+    return act(deps.conversationAttachmentStore, session, input);
   } catch (error) {
     if (error instanceof ConversationAttachmentStoreError) {
       return unavailable(ctx.correlationId);
@@ -126,20 +116,38 @@ export async function handleUploadConversationAttachment(
   }
 }
 
+export async function handleUploadConversationAttachment(
+  ctx: RouteContext,
+  deps: UiHandlerDeps,
+): Promise<RouteResult> {
+  return attachmentRequest(ctx, deps, uploadBody, (store, session, upload) => {
+    const uploaded = store.put({
+      sessionId: session.sessionId,
+      sessionRotationCount: session.rotationCount,
+      projectPath: upload.projectPath,
+      chatId: upload.chatId,
+      mimeType: upload.mimeType,
+      sizeBytes: upload.sizeBytes,
+      sha256: upload.sha256,
+      bytes: Buffer.from(upload.contentBase64, "base64"),
+      correlationId: ctx.correlationId,
+    });
+    return {
+      status: 201,
+      body: {
+        attachmentRef: uploaded.ref,
+        expiresAt: uploaded.expiresAt,
+      } satisfies ConversationAttachmentUploadResponseWire,
+    };
+  });
+}
+
 export async function handleDeleteConversationAttachment(
   ctx: RouteContext,
   deps: UiHandlerDeps,
 ): Promise<RouteResult> {
-  const session = resolveAppSessionReadAuthority(deps, ctx.req);
-  if (session === undefined || deps.conversationAttachmentStore === undefined) {
-    return unavailable(ctx.correlationId);
-  }
-  const body = await readBody(ctx.req);
-  if (body === undefined) return unavailable(ctx.correlationId);
-  const deletion = deleteBody(body, deps);
-  if (deletion === undefined) return unavailable(ctx.correlationId);
-  try {
-    deps.conversationAttachmentStore.deleteBound(deletion.attachmentRef, {
+  return attachmentRequest(ctx, deps, deleteBody, (store, session, deletion) => {
+    store.deleteBound(deletion.attachmentRef, {
       sessionId: session.sessionId,
       sessionRotationCount: session.rotationCount,
       projectPath: deletion.projectPath,
@@ -149,10 +157,5 @@ export async function handleDeleteConversationAttachment(
       sha256: deletion.sha256,
     });
     return { status: 204, body: null };
-  } catch (error) {
-    if (error instanceof ConversationAttachmentStoreError) {
-      return unavailable(ctx.correlationId);
-    }
-    throw error;
-  }
+  });
 }

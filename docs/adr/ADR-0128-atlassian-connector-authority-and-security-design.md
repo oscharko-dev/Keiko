@@ -790,7 +790,11 @@ The ordinary Chat consumer needs no Coding session to establish this server-owne
 
 The existing Verify route starts a generation-checked ticket and completes only that current
 revision. A successful check retains its generation; failed checks and internally aborted probes
-advance it. Aborted probes return to unverified readiness. Late answers after a newer check or
+advance it. Aborted probes return to unverified readiness. A check the process did not live to
+finish is released when Keiko starts (`action=startup`): the stored status stays, the compatibility
+facts it had dropped return with the next verification. A busy or unconfirmed answer stores nothing:
+after a busy one a Pod last verified stays ready while the card says the check did not happen, after
+an unconfirmed one the card shows it as not confirmed. Late answers after a newer check or
 deletion return conflict and cannot overwrite current state. The existing connection-check event
 distinguishes applied and stale observations without response content. This verification state
 does not itself grant Chat read or mutation authority.
@@ -902,7 +906,8 @@ credential-epoch check as an explicit verification), so no client needs a second
 tab cannot leave the Pod silently unverified (#4353). The answer is the Pod's metadata with the
 state the probe left: verified, a closed failure status such as `auth-failed`, `timeout` or
 `unreachable`, or `unverified` when a newer change superseded the token before the probe ended
-(that change owns the Pod's verification). The token stays stored whatever the probe finds; no retry
+(that change owns the Pod's verification) or the answer was unconfirmed (`auth-unverified`, `busy`;
+see below), which is never stored. The token stays stored whatever the probe finds; no retry
 loop. The same operation records the check as `atlassian.connection.checked` with
 `action=verify-after-replace` under the replacement's correlation id; a result for an older token
 never marks a newer one verified. A rename invalidates nothing and verifies nothing; the URL and
@@ -940,7 +945,9 @@ The explicit connection check in Settings follows the same rule. On Data Center 
 did not author ends the verification as the closed status `auth-unverified` ("could not confirm"):
 the Pod keeps its previous status, generation and compatibility facts, nothing is invalidated, and
 replacing the token stays possible at any time; only a Jira-authored 401 is the definitive
-`auth-failed`. The shared identity read has its own bounded deadline
+`auth-failed`. A rate limit (429) or a server error (5xx) during a check is the closed status
+`busy` and follows the same rule: it says nothing about the connection, so a ready Pod stays ready
+and offered to chats (#4905). The shared identity read has its own bounded deadline
 (`JIRA_IDENTITY_PROBE_DEADLINE_MS`) and a count of the callers waiting on it: a caller that
 cancels or runs out of time leaves it to the others, and it is torn down only when every caller has
 given up. A waiter's `probe-shared` line carries the cause the shared read ended with and a
@@ -1125,7 +1132,10 @@ field deletion or hidden migration/order population is not complete success; nat
 omitted review data stay distinct. No blanket layout/prose enforcement is invented.
 
 Role configuration uses native collection strong ETag and If-Match, with no model token/header
-selector. Native412 is a conflict only in that fixed port and is never automatically retried.
+selector. Jira Data Center 10.3 sends that version as a bare 32-digit digest and refuses the quoted
+form, so the port accepts either a quoted strong ETag or that digest and returns it unchanged;
+"*", weak tags and lists stay refused. Native412 is a conflict only in that fixed port and is never
+automatically retried.
 Exact application-access POST/DELETE uses the documented scoped experimental flag; named-user
 columns use a fixed form port preserving complete order/repetitions. Admin actor and target user
 identities remain separate. Five directory effects remain unconfirmed for global access/default
@@ -1344,6 +1354,12 @@ connector policy class without adding a Workbench action kind.
 | 20 | `jira.report` | Jira | `connector-access` | `issue-tracker.read` | low | review-required | review-required | allowed |
 | 21 | `jira.draft-stage` | Jira | `connector-access` | `issue-tracker.read` | low | review-required | review-required | allowed |
 | 22 | `assign-issue` | Jira | `connector-write` | `issue-tracker.write` | medium | review-required | review-required | allowed |
+
+In Chat, a Jira write that follows an earlier write of the same kind whose outcome was never
+confirmed asks for approval in every mode, Full access included, and says that an earlier change of
+this kind was not confirmed. Every way of creating a ticket, a single create, a bulk create and a
+draft, is one kind. A later confirmed write ends the question; an identical write is answered only by
+a confirmed identical one. The Coding Workbench has no such check across messages.
 
 GitHub Pod review operations use the current Pod grant and accepted repository scope (#4607–#4609).
 The operator can read templates, read facts, and stage a local draft in any mode. GitHub never
@@ -1794,58 +1810,79 @@ and checks the complete result, including text after the trace. When literal mar
 prevent replacement, only a complete appended footer after the submitted text matches. A mismatch stops the
 item with a conflict. When the create screen offers no labels, the search checks the exact summary
 and the resolved parent key and verifies the description before reuse. In this case links and order of occurrence are invisible to that search, so items of one draft
-that share project, issue type, summary and parent are refused as a `conflict` before any request
-instead of being merged into one issue. A root search also requests the parent field and excludes
-verified children. The search reads up to 10 pages, even if Jira serves fewer than 50 issues per page. One match is
-reconciled without a write, but only complete when the issue also carries the item's requested
-links, read back and never written again (a missing one is a refusal that names the issue and the
-links still missing, so a rerun after a failed further link cannot pass as done), several are refused as a conflict, and a candidate set that cannot be
-read completely is refused as `bounds-exceeded` instead of creating a possible duplicate. A draft
-whose items all exist (or were deselected, at least one existing) writes nothing and reports
-`not-dispatched`; its result then carries `JIRA_DRAFT_EXISTING_GUIDANCE`, which tells the model that
-nothing is missing and not to create the issues again with `jira.create` — the lab's S19 rerun showed
-a model reading the bare outcome as a failure and creating duplicates one by one. A single
-`jira.create` checks the same identity (2026-11-02, S19: Gemma read that guidance and still created
-both epics again with `jira.create`). A create that hangs from nothing (no links, and no non-string
-field whose value is an issue key or `{ key }`, so no parent or epic link; a string field holds text
-even when it reads like a key, such as a requirement id: 2026-11-03, S19, Qwen) on a create screen
-with labels uses the same identity search as a draft item with the same project, type, summary and description.
-A match refuses the create as `conflict` before any write, with the existing issue's receipt and
+that share project, issue type, summary, parent and description are refused as a `conflict` before
+any request instead of being merged into one issue. An issue whose readable text differs in more
+than layout is other work, unless it names the item's own requirements.
+Every search also compares the source requirements. The canonical references in the trace footer
+decide, and the document, requirement and criterion labels decide when a footer is missing. An
+issue proven to derive from other requirements is never a candidate, however alike it reads. A
+partly shared set, a requirement against one criterion of it, and a requirement that reads word for
+word alike in two documents (equal requirement digests, as after a Knowledge Pod was added again)
+prove neither: an issue that also carries the item's text is refused as a conflict, unless the same
+run already settled it for another item or an issue of the same requirements and work that may be
+the item's own (where the draft holds identical work for the same requirements twice, only the
+item's label decides that) stands beside it. The same item approved in another order or selection
+can therefore be refused, but it is never created twice. Requirement ids that Keiko derived, for a
+document without written ones, are new with every document, so requirements read again from a Pod
+added again count as other requirements. An alias of a requirement and a new content revision stay
+the same source. The read-only check before the approval compares the ids the item names, because
+its requirements are resolved only at the run. The order of occurrence counts only identical
+siblings of the same source. A draft whose items read alike may not write one requirement with its
+document on one and without it on another; it is refused before anything is sent. A footer never
+makes stored work look different: positions are also recovered from the stored text and from the
+submitted text without its footer. A root search also requests the parent field and excludes
+verified children. The search reads up to 10 pages, even if Jira serves fewer than 50 issues per
+page. One match is reconciled without a write, but only complete when the issue also carries the
+item's requested links, read back and never written again (a missing one is a refusal that names the
+issue and the links still missing, so a rerun after a failed further link cannot pass as done),
+several are refused as a conflict, and a candidate set that cannot be read completely is refused as
+`bounds-exceeded` instead of creating a possible duplicate. A draft whose items all exist (or were
+deselected, at least one existing) writes nothing and reports `not-dispatched`; its result then
+carries `JIRA_DRAFT_EXISTING_GUIDANCE`, which tells the model that nothing is missing and not to
+create the issues again with `jira.create` — the lab's S19 rerun showed a model reading the bare
+outcome as a failure and creating duplicates one by one. A single `jira.create` checks the same
+identity (2026-11-02, S19: Gemma read that guidance and still created both epics again with
+`jira.create`). A create that hangs from nothing (no links, and no non-string field whose value is
+an issue key or `{ key }`, so no parent or epic link; a string field holds text even when it reads
+like a key, such as a requirement id: 2026-11-03, S19, Qwen) on a create screen with labels uses the
+same identity search as a draft item with the same project, type, summary and description. A match
+refuses the create as `conflict` before any write, with the existing issue's receipt and
 `JIRA_EXISTING_GUIDANCE`: report that key, do not create it again or change its fields to get
-another. When the search finds nothing, the create carries that same identity label, so a later draft
-of the same item reconciles to the issue instead of creating it a second time (2026-11-02, S19: Qwen
-created the epic with `jira.create`, then put it in a draft that created it again); a repeated
-`jira.create` of it is refused the same way. A create with a parent, an epic link or links never
-carries the label and never matches. Several matches refuse the create as `conflict` before any write
-and an incomplete candidate set stops both standalone and native bulk creation. Only a
-failure to obtain the initial identity response leaves a standalone or bulk create unmarked.
-An HTTP error still counts as a response even if a later retry receives none. A malformed
-page, changing total, exhausted search window or unavailable follow-up lookup cannot clear
-a possible match. Both create paths retain the lookup failure reason. The identity
-label is appended only to a valid `labels` array; a malformed `labels` value is left as given so field
-validation refuses it, never replaced by the identity alone. A draft that Jira
-refused only in part carries `JIRA_DRAFT_PARTLY_REJECTED_GUIDANCE` instead of the single-write "nothing
-was changed": it names the items now in Jira and scopes the correction to the refused ones. Every search page must state the requested
-`startAt`. An omitted page size uses the requested size. A total, if supplied, must be
-consistent across pages. Without a total, a short page concludes the search. Supplied counts must
-be valid, results must fit the page and total, and a page before the declared end cannot be empty.
-Each candidate must have a safe key and numeric id.
-A page that fails any of this, or a candidate without those identities, is refused as
-`malformed-payload` before any write, never read as "no match". A replayed
-item keeps its journal outcome: a created item and a reconciled (`existing`) item both recover their
-key through the same read-only lookup, so dependents resolve without resending any mutation. A journaled outcome also applies to the progress snapshot and to children whose
-parent can no longer be verified. Such an item keeps its historical status without supplying a
-dependency key. A missing receipt requires manual verification and fresh approval for remaining
-work. A confirmed missing link requires repair. An unreadable link list leaves unstarted
-dependents pending until a retry. The verified issue remains visible in both link cases.
-Incomplete verification returns an error even when every write already settled. Other unresolved
-items (`failed`, `uncertain`, `skipped`, `pending`) also make the call an error.
-A successful draft with only existing or excluded items reports `not-dispatched`. A successful
-replay retains the historical `created` state of a settled creation and reports `succeeded` even
-when that replay writes nothing. An unsent item with a
-missing dependency key is skipped unless it is waiting for a retry. An item whose outcome is uncertain stops the draft, because the journal admits no further
-write in that turn, while an item Jira refused with its own error document is `failed` with the
-field errors and the independent items go on. Coding runs do not offer `jira.draft`.
+another. When the search finds nothing, the create carries that same identity label, so a later
+draft of the same item reconciles to the issue instead of creating it a second time (2026-11-02,
+S19: Qwen created the epic with `jira.create`, then put it in a draft that created it again); a
+repeated `jira.create` of it is refused the same way. A create with a parent, an epic link or links
+never carries the label and never matches. Several matches refuse the create as `conflict` before
+any write and an incomplete candidate set stops both standalone and native bulk creation. Only a
+failure to obtain the initial identity response leaves a standalone or bulk create unmarked. An HTTP
+error still counts as a response even if a later retry receives none. A malformed page, changing
+total, exhausted search window or unavailable follow-up lookup cannot clear a possible match. Both
+create paths retain the lookup failure reason. The identity label is appended only to a valid
+`labels` array; a malformed `labels` value is left as given so field validation refuses it, never
+replaced by the identity alone. A draft that Jira refused only in part carries
+`JIRA_DRAFT_PARTLY_REJECTED_GUIDANCE` instead of the single-write "nothing was changed": it names
+the items now in Jira and scopes the correction to the refused ones. Every search page must state
+the requested `startAt`. An omitted page size uses the requested size. A total, if supplied, must be
+consistent across pages. Without a total, a short page concludes the search. Supplied counts must be
+valid, results must fit the page and total, and a page before the declared end cannot be empty. Each
+candidate must have a safe key and numeric id. A page that fails any of this, or a candidate without
+those identities, is refused as `malformed-payload` before any write, never read as "no match". A
+replayed item keeps its journal outcome: a created item and a reconciled (`existing`) item both
+recover their key through the same read-only lookup, so dependents resolve without resending any
+mutation. A journaled outcome also applies to the progress snapshot and to children whose parent can
+no longer be verified. Such an item keeps its historical status without supplying a dependency key.
+A missing receipt requires manual verification and fresh approval for remaining work. A confirmed
+missing link requires repair. An unreadable link list leaves unstarted dependents pending until a
+retry. The verified issue remains visible in both link cases. Incomplete verification returns an
+error even when every write already settled. Other unresolved items (`failed`, `uncertain`,
+`skipped`, `pending`) also make the call an error. A successful draft with only existing or excluded
+items reports `not-dispatched`. A successful replay retains the historical `created` state of a
+settled creation and reports `succeeded` even when that replay writes nothing. An unsent item with a
+missing dependency key is skipped unless it is waiting for a retry. An item whose outcome is
+uncertain stops the draft, because the journal admits no further write in that turn, while an item
+Jira refused with its own error document is `failed` with the field errors and the independent items
+go on. Coding runs do not offer `jira.draft`, nor `jira.draft-stage`: without
+`jira.draft` nothing could create what a run staged.
 
 *Draft rollback.* Keep a schema-compatible reader for an upgraded store. Pause unfinished
 approvals before reverting. Verify each created issue
@@ -2407,15 +2444,25 @@ figures, exports and the report comment disclose unavailable estimates. The exis
 **Complete and truthful reports (#4356, 2026-11-13).** Seven rules keep a figure from
 overstating what Jira allowed Keiko to read.
 (1) *Estimate applicability.* The report requests the selected estimate field for every hit, but
-Jira leaves a field out of a hit for two different reasons: the issue's type does not have it at
-all, or the account may not see it. The first is an unestimated issue; only the second makes the
+Jira leaves a field out of a hit for two different reasons: the issue's type is outside the field's
+context (by default Story Points on a Bug or Task), whether or not any create screen lists the
+field, or the account does not get it. The first is an unestimated issue; only the second makes the
 read incomplete (`omittedFields`, reason `read-failed`, failure `permission`; an unreadable
 estimate never becomes a complete zero, an explicit `null` stays unestimated and a numeric zero is
 a measured zero). Keiko decides from the create metadata it already reads per issue type
-(`estimateByType`): a hit that lacks the field is exempt only when that type's create screen was
-read and does not list the field while another type's does. A field no screen lists, such as an
-explicit `estimateFieldId` unknown to the metadata, exempts no type, and nothing is exempt unless
-the whole metadata read succeeded: a partial, denied or failed read leaves the read strict. Only the independently measured prefix is kept when a later page
+(`estimateByType`): an omission hides a value when that type's create screen lists the field, or
+when the metadata read was partial, denied or failed. When only another type's screen lists it, the
+type does not have it. When neither settles it (no screen lists the field, as in a report without a
+project, or the metadata does not name the type), Keiko asks whether Jira delivers the field in the
+omitting issue's project: a hit of that project that carries it, even empty, or else one probe of
+that project for an issue that holds a value (`cf[N] is not EMPTY`, custom fields only; activity
+`estimateProbeCount`). The answer holds for that project only. A probe that gets no answer is a
+failed read with its own cause, retried like a page, never a statement about permission. If Jira
+refuses to search the field (HTTP 400, as for a field hidden from the account) or shows it nowhere
+in that project, the omission counts as hidden. So in a project where nobody has estimated yet, a
+report that reaches a type without the field before any hit that carries it stays incomplete. Only a
+custom field is vouched for this way, and a project and type pair whose hit has carried the field
+counts a later omission as hidden. Only the independently measured prefix is kept when a later page
 withholds the field.
 (2) *An incomplete report says so first.* `report.figures` of an incomplete report opens with one
 `INCOMPLETE REPORT: <read> of <total> issues were read (<closed cause>)` line that states every
@@ -2553,14 +2600,19 @@ at a realistic per-issue cost that includes the build peak; beyond it the read e
 `memory-budget`. Tool results cap every per-requirement and per-epic list at 25 entries with its
 true total beside it; the exports carry everything. The CSV starts with a byte order mark so a
 spreadsheet reads it as UTF-8; the Markdown escapes every Markdown and HTML metacharacter in Jira
-text and collapses line breaks. The bounded result carries the summary
+text and collapses line breaks. A report never states a figure Jira did not state: no zero for a
+missing remaining estimate, no estimate columns where no estimate field applies, and a failed read
+of the working day is named as such. Person days use the hours per day of Jira's time tracking
+settings. A sprint history (`sprintBoardId`, `sprintCount`, at most 12 closed sprints plus the
+running ones) states each sprint from the tickets' change history; a ticket moved out before the
+sprint ended is in none of its figures. The bounded result carries the summary
 (15 entries per list), `reportId` and `figures`: every count per issue type and status, every
 container's issues and done issues, and the estimate totals (with hours beside the seconds of the
 default estimate) as plain `;`-separated lines derived from the computed report, so a model that
 quotes a line states exactly what the report holds instead of reshaping JSON (lab S10, #4181 AC2; a
 list beyond 300 lines, or beyond what fits the tool result's 65,536-byte string bound in UTF-8,
 says how many it left out); the full lists are paged through `section` (`statuses`,
-`epics`, `deviations`, `orphans`, `uncovered`, `requirements`) and `section: "comment"` returns the
+`epics`, `deviations`, `orphans`, `uncovered`, `requirements`, `assignees`, `sprints`) and `section: "comment"` returns the
 exact numbers-and-keys text for `jira.comment`, so posting the report stays a normal approved write.
 A section page the model does not size is the largest one (100 entries), and every page is cut
 before the entry that would take its items past half of the tool's result bound; `nextStartAt`
@@ -2606,8 +2658,8 @@ summary list cut at 15 entries (or 60 statuses) now names its `section` and `nex
 offset `jiraReportSectionPage` continues from, instead of leaving a weaker model to guess (lab S11:
 an answer after 40 of 46 deviating issues). Lists shown whole carry neither; caps are unchanged.
 One table is never handed over twice (#4356, 2026-11-14; contract change to the summary shape): where
-`figures` states a table in full (type and status rows, epic and container rows, the uncovered
-requirements and the uncovered derived units), the summary lists it only when the whole table fits
+`figures` states a table in full (type and status rows, epic and container rows, assignee rows, the
+uncovered requirements and the uncovered derived units), the summary lists it only when the whole table fits
 under its cap (15 entries, 60 statuses); a larger one is `{ total, section, nextStartAt }` with no
 `items`, the pointer where the section pages it. A cut copy beside the complete lines read as "the
 list": in the lab a model quoted 15 of 37 epics from it and went on as if that were all. Lists that

@@ -1462,9 +1462,11 @@ function WindowFrameImpl({
     [api, win.id, connState],
   );
 
-  const sub = bodyMode === "full" ? subText(win.type, win.cfg) : null;
+  const subtitle = subText(win.type, win.cfg);
+  // A small window has no room to show the subtitle; its accessible name still carries it.
+  const sub = bodyMode === "full" ? subtitle : null;
   const windowTitle = localizedWindowInstanceTitle(t, win);
-  const windowLabel = accessibleWindowLabel(windowTitle, sub, selected, t);
+  const windowLabel = accessibleWindowLabel(windowTitle, subtitle, selected, t);
   const headerFocus = useHeaderFocusContinuity();
   const showHeaderZoom = headerShowsZoom(bodyMode === "full", zoom, win.w, ew);
   // Issue #1580 — bound per-window layout/style recalc (item 8: `contain`) so a
@@ -1602,7 +1604,7 @@ function WindowFrameImpl({
                   <button
                     type="button"
                     className="win-zbtn ui-tip"
-                    data-tip="Zoom content out"
+                    data-tip={t("window.tip.zoomOut")}
                     aria-label={t("window.zoomOut", { label: windowTitle })}
                     disabled={zoom <= CONTENT_MIN_ZOOM}
                     onPointerDown={(e) => e.stopPropagation()}
@@ -1616,7 +1618,7 @@ function WindowFrameImpl({
                   <button
                     type="button"
                     className="win-zpct ui-tip"
-                    data-tip="Reset content zoom to 100%"
+                    data-tip={t("window.tip.zoomReset")}
                     aria-label={t("window.zoomReset", {
                       percent: Math.round(zoom * 100),
                       label: windowTitle,
@@ -1632,7 +1634,7 @@ function WindowFrameImpl({
                   <button
                     type="button"
                     className="win-zbtn ui-tip"
-                    data-tip="Zoom content in"
+                    data-tip={t("window.tip.zoomIn")}
                     aria-label={t("window.zoomIn", { label: windowTitle })}
                     disabled={zoom >= CONTENT_MAX_ZOOM}
                     onPointerDown={(e) => e.stopPropagation()}
@@ -1653,7 +1655,7 @@ function WindowFrameImpl({
                 <button
                   type="button"
                   className="win-traffic-btn win-traffic-minimize ui-tip"
-                  data-tip="Minimize"
+                  data-tip={t("window.tip.minimize")}
                   aria-label={t("window.minimize", { label: windowTitle })}
                   onPointerDown={(e) => e.stopPropagation()}
                   onDoubleClick={(e) => {
@@ -1667,7 +1669,7 @@ function WindowFrameImpl({
                   type="button"
                   className="win-traffic-btn win-traffic-maximize ui-tip"
                   disabled={layoutLocked}
-                  data-tip={win.max ? "Restore" : "Full screen"}
+                  data-tip={t(win.max ? "window.tip.restore" : "window.tip.fullscreen")}
                   aria-label={
                     win.max
                       ? t("window.restore", { label: windowTitle })
@@ -1692,7 +1694,7 @@ function WindowFrameImpl({
                 <button
                   type="button"
                   className="win-traffic-btn win-traffic-close ui-tip"
-                  data-tip="Close"
+                  data-tip={t("window.tip.close")}
                   aria-label={t("window.close", { label: windowTitle })}
                   onPointerDown={(e) => e.stopPropagation()}
                   onDoubleClick={(e) => {

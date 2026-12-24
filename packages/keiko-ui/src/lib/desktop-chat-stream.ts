@@ -24,7 +24,8 @@ import {
 } from "./api";
 import { buildBffHeaders, CORRELATION_HEADER } from "./bff-correlation";
 import { ChatStreamAdmissionCancelled } from "./chat-session-error";
-import { admitDirectBrowserStreamAsync } from "./browser-stream-capacity";
+import { openChatTurnLane, type ChatTurnLane } from "./chat-turn-transport";
+
 function parseSseEventName(value: string): DesktopChatStreamEventType | undefined {
   return DESKTOP_CHAT_STREAM_EVENT_TYPES.includes(value as DesktopChatStreamEventType)
     ? (value as DesktopChatStreamEventType)
@@ -210,17 +211,34 @@ async function readWithinIdleLimit(
 // read uses), so the stall path can abort the half-open request while a caller abort still
 // surfaces as the fetch's own AbortError and never as a stall. The caller's signal stays wired to
 // the response body after the headers arrived.
-async function fetchWithinIdleLimit(
+async function fetchWithinIdleLimit<T extends Response | undefined>(
+  send: (url: string, init: RequestInit) => Promise<T>,
+  url: string,
+  init: RequestInit,
+  signal: AbortSignal,
+  correlationId: string,
+): Promise<T> {
+  const stall = new AbortController();
+  const pending = send(url, { ...init, signal: combineAbortSignals(signal, stall.signal) });
+  return withinIdleLimit(pending, correlationId, () => {
+    stall.abort();
+  });
+}
+
+// The page's connection carries the turn. One it cannot carry waits for a connection slot of its own,
+// and that wait is announced like any other, never counted as a silent server.
+async function startChatTurn(
+  lane: ChatTurnLane,
   url: string,
   init: RequestInit,
   signal: AbortSignal,
   correlationId: string,
 ): Promise<Response> {
-  const stall = new AbortController();
-  const pending = fetch(url, { ...init, signal: combineAbortSignals(signal, stall.signal) });
-  return withinIdleLimit(pending, correlationId, () => {
-    stall.abort();
-  });
+  const carried = await fetchWithinIdleLimit(lane.send, url, init, signal, correlationId);
+  if (carried !== undefined) return carried;
+  const send = await lane.direct();
+  if (send === null) throw new ChatStreamAdmissionCancelled();
+  return fetchWithinIdleLimit(send, url, init, signal, correlationId);
 }
 
 // `done`, `error` and `cancelled` end the turn. Nothing after them is read and the body is
@@ -315,26 +333,27 @@ export async function streamDesktopChat(
   correlationId: string,
 ): Promise<void> {
   const isStreamEvent = await loadDesktopChatStreamEventGuard();
-  // A turn holds its connection while it streams, so it takes a slot of the origin's stream pool:
-  // however many Chats and Workbenches stream at once, a connection stays free for a Stop, an
-  // approval or a status read (#4681). A turn that waits for a slot starts once one frees up.
-  const release = await admitDirectBrowserStreamAsync(signal, {
+  // Every turn of the page shares one connection, which takes one slot of the origin's stream
+  // pool: however many Chats stream at once, connections stay free for a Stop, an approval or a
+  // status read (#4681). A turn that waits for that slot starts once one frees up.
+  const lane = await openChatTurnLane(signal, {
     correlationId,
     onWaiting: (waiting) => {
       handlers.onConnectionWaiting?.(waiting);
     },
   });
-  if (release === null) throw new ChatStreamAdmissionCancelled();
+  if (lane === null) throw new ChatStreamAdmissionCancelled();
   try {
-    // Checked inside the try: a turn cancelled right after it got its slot gives the slot back.
+    // Checked inside the try: a turn cancelled right after it got its lane gives the lane back.
     if (signal.aborted) throw new ChatStreamAdmissionCancelled();
-    await streamDesktopChatTurn(input, signal, handlers, correlationId, isStreamEvent);
+    await streamDesktopChatTurn(lane, input, signal, handlers, correlationId, isStreamEvent);
   } finally {
-    release();
+    lane.release();
   }
 }
 
 async function streamDesktopChatTurn(
+  lane: ChatTurnLane,
   input: SendDesktopChatInput,
   signal: AbortSignal,
   handlers: StreamHandlers,
@@ -350,7 +369,8 @@ async function streamDesktopChatTurn(
       "x-keiko-chat-pending-lease": "bounded",
     },
   };
-  const res = await fetchWithinIdleLimit(
+  const res = await startChatTurn(
+    lane,
     "/api/desktop/chat/stream",
     { ...requestInit, headers: buildBffHeaders(requestInit, correlationId) },
     signal,

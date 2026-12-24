@@ -21,7 +21,11 @@ import type { CodingWorkbenchTranslate } from "./coding-workbench-i18n";
 import type { CodingWorkbenchMessageKey } from "./coding-workbench-i18n.en";
 import type { WorkbenchModelReadiness } from "./codingWorkbenchModelReadiness";
 import { workbenchRunRefusalTone, type WorkbenchNoticeTone } from "./codingWorkbenchNotice";
-import { verificationDidNotStart, type CodingWorkbenchRunPhase } from "./codingWorkbenchRunFacts";
+import {
+  runEndedUnchecked,
+  runLacksDelivery,
+  type CodingWorkbenchRunPhase,
+} from "./codingWorkbenchRunFacts";
 import type { RestoredWorkspaceRunHold } from "@/lib/verified-task-workspace-restore";
 import {
   codingWorkbenchStartBlocker,
@@ -155,14 +159,34 @@ export function verificationResultLabel(
   });
 }
 
+/** The run reached its end, but a commit, push or pull request it tried did not happen. */
+export function runLeftStepsUndone(
+  run: CodingWorkbenchRuntimeState["run"]["value"],
+  missedStepCount: number,
+): boolean {
+  return (
+    missedStepCount > 0 &&
+    (run?.state === "succeeded" || runEndedUnchecked(run) || runLacksDelivery(run, missedStepCount))
+  );
+}
+
+function missedStepsLabel(count: number, t: CodingWorkbenchTranslate): string {
+  return count === 1
+    ? t("codingWorkbench.runStatus.missedStep")
+    : t("codingWorkbench.runStatus.missedSteps", { count });
+}
+
 // Events can be evicted or lost across reconnects. Only a terminal server snapshot
 // can state which check attempts were last. Without it, report just the end of the run.
 function settledRunLabel(
   state: CodingWorkbenchRuntimeState,
   t: CodingWorkbenchTranslate,
+  missedStepCount: number,
 ): string | undefined {
   const run = state.run.value;
-  if (verificationDidNotStart(run)) return t("codingWorkbench.verification.incomplete");
+  // A commit, push or pull request that did not happen is what the person has to know first.
+  if (runLeftStepsUndone(run, missedStepCount)) return missedStepsLabel(missedStepCount, t);
+  if (runEndedUnchecked(run)) return t("codingWorkbench.verification.incomplete");
   if (run?.state !== "succeeded") return undefined;
   const checks = state.run.status === "ready" ? run.latestChecks : undefined;
   return joinedAnnouncements([
@@ -179,13 +203,14 @@ function settledRunLabel(
 export function runStateFact(
   state: CodingWorkbenchRuntimeState,
   t: CodingWorkbenchTranslate,
+  missedStepCount = 0,
 ): string {
   if (state.run.status === "loading") return t("codingWorkbench.announcement.runChecking");
   const pending = pendingStateLabel(state, NO_AWAITED_DECISION, t);
   if (pending !== undefined) return pending;
   const name = state.run.value?.state ?? "idle";
   if (name === "idle" && !state.canStart) return t("codingWorkbench.header.notReady");
-  return settledRunLabel(state, t) ?? runStateLabel(name, t);
+  return settledRunLabel(state, t, missedStepCount) ?? runStateLabel(name, t);
 }
 
 // What the person is waiting for when the run's own state does not say it yet. A start waits for
@@ -221,6 +246,7 @@ function runAnnouncement(
   state: CodingWorkbenchRuntimeState,
   t: CodingWorkbenchTranslate,
   awaits: CodingWorkbenchAwaitedDecision,
+  missedStepCount: number,
 ): string {
   if (state.run.status === "loading") return t("codingWorkbench.announcement.runChecking");
   const snapshot = state.run.value;
@@ -238,7 +264,7 @@ function runAnnouncement(
   }
   // #3907 (owner: less is more): the run's state is the status; its internal revision counter told
   // the human nothing they could act on.
-  return settledRunLabel(state, t) ?? runStateLabel(snapshot.state, t);
+  return settledRunLabel(state, t, missedStepCount) ?? runStateLabel(snapshot.state, t);
 }
 
 function setupKey(status: CodingWorkbenchResourceStatus): CodingWorkbenchMessageKey | undefined {
@@ -329,9 +355,10 @@ export function runStatusAnnouncement(
   phase: CodingWorkbenchRunPhase | null = null,
   awaits: CodingWorkbenchAwaitedDecision = NO_AWAITED_DECISION,
   setupStep: ModelSetupStep | null = null,
+  missedStepCount = 0,
 ): string {
   return joinedAnnouncements([
-    runAnnouncement(state, t, awaits),
+    runAnnouncement(state, t, awaits, missedStepCount),
     startMemoryAnnouncement(state, t),
     phaseAnnouncement(phase, t),
     researchAnnouncement(researchGrant, t),
@@ -548,7 +575,7 @@ export function eventTitle(
   t: CodingWorkbenchTranslate,
 ): string {
   if (event.kind !== "status") return t(`codingWorkbench.event.${event.eventKind}`);
-  if (verificationDidNotStart(event)) return t("codingWorkbench.verification.incomplete");
+  if (runEndedUnchecked(event)) return t("codingWorkbench.verification.incomplete");
   return event.state === "failed"
     ? t("codingWorkbench.event.runFailed")
     : runStateLabel(event.state, t);
@@ -710,24 +737,30 @@ function isVerificationGapFailure(event: CodingWorkbenchRuntimeSseEvent): boolea
   );
 }
 
+const MODEL_STEP_FAILURES = [
+  "provider-failed",
+  "stream-incomplete",
+  "turn-rejected",
+  "output-exhausted",
+  "empty-answer",
+  "invalid-tool-call",
+] as const;
+
+/** Why a model step failed and what helps, for the codes that have a sentence of their own. */
+export function modelStepFailureFact(
+  code: string | undefined,
+  t: CodingWorkbenchTranslate,
+): string | undefined {
+  const known = MODEL_STEP_FAILURES.find((candidate) => candidate === code);
+  return known === undefined ? undefined : t(`codingWorkbench.event.turnFailure.${known}`);
+}
+
 function turnFailureDetail(
   event: CodingWorkbenchRuntimeSseEvent,
   t: CodingWorkbenchTranslate,
 ): string {
   if (event.kind !== "runtime-event" || event.eventKind !== "failure-redacted") return "";
-  if (event.failureCode === "provider-failed")
-    return t("codingWorkbench.event.turnFailure.provider-failed");
-  if (event.failureCode === "stream-incomplete")
-    return t("codingWorkbench.event.turnFailure.stream-incomplete");
-  if (event.failureCode === "turn-rejected")
-    return t("codingWorkbench.event.turnFailure.turn-rejected");
-  if (event.failureCode === "output-exhausted")
-    return t("codingWorkbench.event.turnFailure.output-exhausted");
-  if (event.failureCode === "empty-answer")
-    return t("codingWorkbench.event.turnFailure.empty-answer");
-  if (event.failureCode === "invalid-tool-call")
-    return t("codingWorkbench.event.turnFailure.invalid-tool-call");
-  return "";
+  return modelStepFailureFact(event.failureCode, t) ?? "";
 }
 
 // #2637: an accepted research read handed quarantined public-page text to the run. The operator has

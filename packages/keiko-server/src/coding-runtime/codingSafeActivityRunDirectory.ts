@@ -87,6 +87,8 @@ function runProjection(
     answerText: (runId, messageId) => lookup(runId)?.answerText(runId, messageId),
     answerPage: (runId, request) => lookup(runId)?.answerPage(runId, request) ?? null,
     toolDetail: (runId, callId) => lookup(runId)?.toolDetail(runId, callId) ?? null,
+    sentPicture: (runId, messageId, index) =>
+      lookup(runId)?.sentPicture(runId, messageId, index) ?? null,
     subscribeContent: defaultProjection.subscribeContent.bind(defaultProjection),
   };
 }

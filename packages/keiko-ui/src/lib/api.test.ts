@@ -1,3 +1,8 @@
+import { stubFetchWithoutChatPage } from "../test-utils/chat-page-fixture";
+import {
+  GIT_EDITOR_DIFF_MAX_BYTES,
+  GIT_EDITOR_DIFF_MAX_FILES,
+} from "@oscharko-dev/keiko-contracts/git-editor";
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -2028,6 +2033,49 @@ describe("files API helpers", () => {
     ]);
   });
 
+  it("sends a caller's correlation id with the history and structured diff reads", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        jsonResponse({
+          schemaVersion: "1",
+          root: "/repo",
+          state: "available",
+          available: true,
+          entries: [],
+          limit: 50,
+          skip: 0,
+          truncated: false,
+        }),
+      )
+      .mockResolvedValueOnce(
+        jsonResponse({
+          schemaVersion: "1",
+          scope: "unstaged",
+          files: [],
+          truncated: false,
+          totalFiles: 0,
+          totalBytes: 0,
+          maxBytes: GIT_EDITOR_DIFF_MAX_BYTES,
+          maxFiles: GIT_EDITOR_DIFF_MAX_FILES,
+        }),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await fetchGitHistory({ root: "/repo" }, { correlationId: "ui_retry-history-0001" });
+    await fetchGitStructuredDiff(
+      { root: "/repo", scope: "unstaged" },
+      undefined,
+      "ui_retry-diff-0001",
+    );
+
+    const sent = fetchMock.mock.calls.map(
+      (call) =>
+        (call[1] as { readonly headers: Record<string, string> }).headers[CORRELATION_HEADER],
+    );
+    expect(sent).toEqual(["ui_retry-history-0001", "ui_retry-diff-0001"]);
+  });
+
   it("encodes Git summary, history, and remotes requests", async () => {
     const fetchMock = vi
       .fn()
@@ -3217,7 +3265,7 @@ describe("askGrounded", () => {
       elapsedMs: 42,
     };
     const fetchMock = vi.fn().mockResolvedValue(jsonResponse(response));
-    vi.stubGlobal("fetch", fetchMock);
+    stubFetchWithoutChatPage(fetchMock);
 
     const result = await askGrounded({
       chatId: "chat-1",
@@ -3247,7 +3295,7 @@ describe("askGrounded", () => {
     "opts into bounded pending review only for canonical grounded input %s",
     async (clientTurnId) => {
       const fetchMock = vi.fn().mockResolvedValue(jsonResponse({}));
-      vi.stubGlobal("fetch", fetchMock);
+      stubFetchWithoutChatPage(fetchMock);
       await askGrounded({
         chatId: "chat-1",
         content: "Synthetic grounded request.",
@@ -3270,7 +3318,7 @@ describe("askGrounded", () => {
           });
         }),
     );
-    vi.stubGlobal("fetch", fetchMock);
+    stubFetchWithoutChatPage(fetchMock);
 
     const pending = askGrounded(
       { chatId: "chat-1", content: "q", modelId: "example-chat-model" },
@@ -3346,7 +3394,7 @@ describe("sendDesktopChatStream — stalled stream watchdog", () => {
       },
     });
     const handlers = makeStreamHandlers();
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(makeSseResponse(stream)));
+    stubFetchWithoutChatPage(vi.fn().mockResolvedValue(makeSseResponse(stream)));
     const pending = sendDesktopChatStream(
       { chatId: "c1", projectPath: "/repo", content: "hello" },
       new AbortController().signal,
@@ -3385,7 +3433,7 @@ describe("sendDesktopChatStream — stalled stream watchdog", () => {
   it("fails with DESKTOP_CHAT_STREAM_STALLED when the response headers never arrive", async () => {
     vi.useFakeTimers();
     const { fetchMock, requestSignal } = hangingFetch();
-    vi.stubGlobal("fetch", fetchMock);
+    stubFetchWithoutChatPage(fetchMock);
     const handlers = makeStreamHandlers();
     const pending = sendDesktopChatStream(
       { chatId: "c1", projectPath: "/repo", content: "hello" },
@@ -3407,7 +3455,7 @@ describe("sendDesktopChatStream — stalled stream watchdog", () => {
   it("reports a caller abort during the header phase as an abort, not a stall", async () => {
     vi.useFakeTimers();
     const { fetchMock, requestSignal } = hangingFetch();
-    vi.stubGlobal("fetch", fetchMock);
+    stubFetchWithoutChatPage(fetchMock);
     const caller = new AbortController();
     const pending = sendDesktopChatStream(
       { chatId: "c1", projectPath: "/repo", content: "hello" },
@@ -3427,7 +3475,7 @@ describe("sendDesktopChatStream — stalled stream watchdog", () => {
   it("does not start a request for a signal that is already aborted", async () => {
     vi.useFakeTimers();
     const { fetchMock } = hangingFetch();
-    vi.stubGlobal("fetch", fetchMock);
+    stubFetchWithoutChatPage(fetchMock);
     const caller = new AbortController();
     caller.abort();
     await expect(
@@ -3490,7 +3538,7 @@ describe("sendDesktopChatStream — stalled stream watchdog", () => {
       },
     });
     const handlers = makeStreamHandlers();
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(makeSseResponse(stream)));
+    stubFetchWithoutChatPage(vi.fn().mockResolvedValue(makeSseResponse(stream)));
     const pending = sendDesktopChatStream(
       { chatId: "c1", projectPath: "/repo", content: "hello" },
       new AbortController().signal,
@@ -3512,7 +3560,7 @@ describe("sendDesktopChatStream — stalled stream watchdog", () => {
       },
     });
     const handlers = makeStreamHandlers();
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(makeSseResponse(stream)));
+    stubFetchWithoutChatPage(vi.fn().mockResolvedValue(makeSseResponse(stream)));
     const pending = sendDesktopChatStream(
       { chatId: "c1", projectPath: "/repo", content: "hello" },
       new AbortController().signal,
@@ -3552,7 +3600,7 @@ describe("sendDesktopChatStream — SSE residual lineBuffer flush", () => {
     ]);
 
     const handlers = makeStreamHandlers();
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(makeSseResponse(stream)));
+    stubFetchWithoutChatPage(vi.fn().mockResolvedValue(makeSseResponse(stream)));
 
     await sendDesktopChatStream(
       { chatId: "c1", projectPath: "/repo", content: "hello" },
@@ -3572,7 +3620,7 @@ describe("sendDesktopChatStream — SSE residual lineBuffer flush", () => {
     const stream = makeSseStream([`event: done\ndata: ${JSON.stringify(donePayload)}\n\n`]);
 
     const handlers = makeStreamHandlers();
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(makeSseResponse(stream)));
+    stubFetchWithoutChatPage(vi.fn().mockResolvedValue(makeSseResponse(stream)));
 
     await sendDesktopChatStream(
       { chatId: "c2", projectPath: "/repo", content: "hello" },
@@ -3590,7 +3638,7 @@ describe("sendDesktopChatStream — SSE residual lineBuffer flush", () => {
     ]);
 
     const handlers = makeStreamHandlers();
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(makeSseResponse(stream)));
+    stubFetchWithoutChatPage(vi.fn().mockResolvedValue(makeSseResponse(stream)));
 
     await expect(
       sendDesktopChatStream(
@@ -3612,7 +3660,7 @@ describe("sendDesktopChatStream — SSE residual lineBuffer flush", () => {
     const stream = makeSseStream(["event: token\ndata: {not-json}\n\n"]);
 
     const handlers = makeStreamHandlers();
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(makeSseResponse(stream)));
+    stubFetchWithoutChatPage(vi.fn().mockResolvedValue(makeSseResponse(stream)));
 
     await expect(
       sendDesktopChatStream(
@@ -3641,7 +3689,7 @@ describe("sendDesktopChatStream — correlation id threading", () => {
       `event: done\ndata: ${JSON.stringify({ chat: {}, messages: [] })}\n\n`,
     ]);
     const fetchMock = vi.fn().mockResolvedValue(makeSseResponse(stream));
-    vi.stubGlobal("fetch", fetchMock);
+    stubFetchWithoutChatPage(fetchMock);
 
     await sendDesktopChatStream(
       { chatId: "c5", projectPath: "/repo", content: "hello" },
@@ -3678,7 +3726,7 @@ describe("sendDesktopChatStream — correlation id threading", () => {
         },
       }),
     );
-    vi.stubGlobal("fetch", fetchMock);
+    stubFetchWithoutChatPage(fetchMock);
     const outcome = sendDesktopChatStream(
       { chatId: "c6", projectPath: "/repo", content: "hello" },
       new AbortController().signal,
@@ -3705,7 +3753,7 @@ describe("sendDesktopChatStream — correlation id threading", () => {
           },
         }),
       );
-      vi.stubGlobal("fetch", fetchMock);
+      stubFetchWithoutChatPage(fetchMock);
       await expect(
         sendDesktopChatStream(
           { chatId: "c6", projectPath: "/repo", content: "hello" },
@@ -3730,7 +3778,7 @@ describe("sendDesktopChatStream — correlation id threading", () => {
           headers: { "Content-Type": "text/event-stream", [CORRELATION_HEADER]: responseId },
         }),
       );
-      vi.stubGlobal("fetch", fetchMock);
+      stubFetchWithoutChatPage(fetchMock);
       const onStarted = vi.fn();
       await sendDesktopChatStream(
         { chatId: "c6", projectPath: "/repo", content: "hello" },
@@ -3758,7 +3806,7 @@ describe("sendDesktopChatStream — correlation id threading", () => {
         },
       }),
     );
-    vi.stubGlobal("fetch", fetchMock);
+    stubFetchWithoutChatPage(fetchMock);
     const onStarted = vi.fn();
     await expect(
       sendDesktopChatStream(
@@ -3787,7 +3835,7 @@ describe("sendDesktopChatStream — correlation id threading", () => {
         },
       },
     );
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response));
+    stubFetchWithoutChatPage(vi.fn().mockResolvedValue(response));
 
     try {
       await sendDesktopChatStream(
@@ -3816,7 +3864,7 @@ describe("sendDesktopChatStream — correlation id threading", () => {
         controller.close();
       },
     });
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(makeSseResponse(stream)));
+    stubFetchWithoutChatPage(vi.fn().mockResolvedValue(makeSseResponse(stream)));
     const handlers = makeStreamHandlers();
     const pending = sendDesktopChatStream(
       { chatId: "c7", projectPath: "/repo", content: "hello" },
@@ -3840,7 +3888,7 @@ describe("sendDesktopChatStream — correlation id threading", () => {
         controller.close();
       },
     });
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(makeSseResponse(stream)));
+    stubFetchWithoutChatPage(vi.fn().mockResolvedValue(makeSseResponse(stream)));
     const handlers = makeStreamHandlers();
     await sendDesktopChatStream(
       { chatId: "c8", projectPath: "/repo", content: "hello" },
@@ -3858,7 +3906,7 @@ describe("sendDesktopChatStream — correlation id threading", () => {
     // unrelated generated id instead of the id the request actually sent. Read the id off the
     // mocked fetch call and assert the thrown error's id is exactly that one.
     const fetchMock = vi.fn().mockResolvedValue(new Response("stack", { status: 500 }));
-    vi.stubGlobal("fetch", fetchMock);
+    stubFetchWithoutChatPage(fetchMock);
 
     try {
       await sendDesktopChatStream(
@@ -3886,7 +3934,7 @@ describe("regenerateDesktopChat", () => {
     const controller = new AbortController();
     const response = { chat: { id: "chat-1" }, messages: [{ id: "a1", role: "assistant" }] };
     const fetchMock = vi.fn().mockResolvedValue(jsonResponse(response));
-    vi.stubGlobal("fetch", fetchMock);
+    stubFetchWithoutChatPage(fetchMock);
 
     const result = await regenerateDesktopChat(
       {
@@ -5978,7 +6026,7 @@ it("delivers Jira read-consent frames before terminal completion", async () => {
   const stream = makeSseStream([
     `event: tool-read-consent\ndata: ${JSON.stringify(payload)}\n\nevent: done\ndata: ${JSON.stringify({ chat: { id: "c1" }, messages: [] })}\n\n`,
   ]);
-  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(makeSseResponse(stream)));
+  stubFetchWithoutChatPage(vi.fn().mockResolvedValue(makeSseResponse(stream)));
   const handlers = { ...makeStreamHandlers(), onReadConsent: vi.fn() };
   await sendDesktopChatStream(
     { chatId: "c1", projectPath: "/repo", content: "Read Jira" },
@@ -6015,7 +6063,7 @@ it("delivers the canonical Jira write preview before terminal completion", async
   const stream = makeSseStream([
     `event: tool-write-approval\ndata: ${JSON.stringify(payload)}\n\nevent: done\ndata: ${JSON.stringify({ chat: { id: "c1" }, messages: [] })}\n\n`,
   ]);
-  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(makeSseResponse(stream)));
+  stubFetchWithoutChatPage(vi.fn().mockResolvedValue(makeSseResponse(stream)));
   const handlers = { ...makeStreamHandlers(), onWriteApproval: vi.fn() };
   await sendDesktopChatStream(
     { chatId: "c1", projectPath: "/repo", content: "Edit Jira" },
@@ -6034,7 +6082,7 @@ it("delivers a running tool call before terminal completion", async () => {
   const stream = makeSseStream([
     `event: tool-exchange\ndata: ${JSON.stringify(payload)}\n\nevent: done\ndata: ${JSON.stringify({ chat: { id: "c1" }, messages: [] })}\n\n`,
   ]);
-  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(makeSseResponse(stream)));
+  stubFetchWithoutChatPage(vi.fn().mockResolvedValue(makeSseResponse(stream)));
   const handlers = { ...makeStreamHandlers(), onToolExchange: vi.fn() };
   await sendDesktopChatStream(
     { chatId: "c1", projectPath: "/repo", content: "Search Jira" },
@@ -6069,7 +6117,7 @@ describe("cancelDesktopChatTurn exact Stop protocol", () => {
     "posts only the exact canonical turn and validates cancelled=%s",
     async (cancelled) => {
       const fetchMock = vi.fn().mockResolvedValue(jsonResponse({ cancelled }));
-      vi.stubGlobal("fetch", fetchMock);
+      stubFetchWithoutChatPage(fetchMock);
       const input = { chatId: "chat-1", canonicalTurnRef: "a".repeat(64) };
       expect(await cancelDesktopChatTurn(input)).toEqual({ cancelled });
       const [path, init] = fetchMock.mock.calls[0] as [string, RequestInit];
@@ -6097,7 +6145,7 @@ describe("buffered Chat bounded pending review", () => {
     "opts in only for canonical buffered input %s",
     async (clientTurnId) => {
       const fetchMock = vi.fn().mockResolvedValue(jsonResponse({}));
-      vi.stubGlobal("fetch", fetchMock);
+      stubFetchWithoutChatPage(fetchMock);
       await sendDesktopChat({
         chatId: "chat-1",
         projectPath: "/repo",
@@ -6118,7 +6166,7 @@ describe("canonical Voice transport lease opt-out", () => {
     "keeps %s Voice requests request-owned despite their canonical identity",
     async (transport) => {
       const fetchMock = vi.fn().mockResolvedValue(jsonResponse({}));
-      vi.stubGlobal("fetch", fetchMock);
+      stubFetchWithoutChatPage(fetchMock);
       const input = {
         chatId: "chat-voice",
         projectPath: "/repo",

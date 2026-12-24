@@ -26,7 +26,8 @@ describe("workbenchTextOf", () => {
 
   it.each([
     ["a NUL byte under a text type", "a\u0000b", "unsupported"],
-    ["only white space", " \n\t", "no-text"],
+    ["only white space", " \n\t", "empty"],
+    ["nothing at all", "", "empty"],
   ])("refuses %s read in the browser", async (_label, content, reason) => {
     expect(await workbenchTextOf(new File([content], "a.txt", { type: "text/plain" }))).toBe(
       reason,
@@ -38,6 +39,7 @@ describe("workbenchTextOf", () => {
     expect(await workbenchTextOf(new File(["const a = 1;"], "main.ts"))).toEqual({
       text: "const a = 1;",
       plain: true,
+      truncated: false,
     });
     expect(readTextMock.mock.calls[0]?.[0]).toMatchObject({ mimeType: "application/octet-stream" });
   });

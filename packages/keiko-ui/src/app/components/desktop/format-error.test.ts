@@ -948,3 +948,14 @@ describe("the Chat error code table", () => {
     expect(notice.code).toBe("SOME_NEW_CODE");
   });
 });
+
+describe("formatUserError for a browser that is no longer connected", () => {
+  it("adds neither the code nor a support id to the calm sentence", () => {
+    const error = new ApiError("BROWSER_SESSION_REQUIRED", "Connect a browser.", 401);
+    error.correlationId = "corr-restart-1";
+
+    expect(formatUserError(error, "Something went wrong.")).toBe(
+      "The browser is not connected. Connect it at the top, then try again.",
+    );
+  });
+});

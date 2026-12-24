@@ -1320,18 +1320,18 @@ describe("handleGatewaySetup", () => {
       expect(smokeProbeDiagnostics).toHaveLength(2);
       for (const diagnostic of smokeProbeDiagnostics) {
         expect(diagnostic).toMatchObject({
-          errorClass: "CancelledError",
-          code: ERROR_CODES.CANCELLED,
+          errorClass: "CallerDeadlineError",
+          code: ERROR_CODES.TIMEOUT,
         });
       }
       const verificationDiagnostic = diagnostics.find(
         (record) => record.source === "gateway.setup.provider-verify",
       );
-      // The aggregate error carries the deadline's cancellation code, ranked like a timeout, so the
-      // whole round is deferred instead of failed closed (see the derivation above).
+      // The aggregate error carries the deadline's own timeout code, so the whole round is deferred
+      // instead of failed closed (see the derivation above).
       expect(verificationDiagnostic).toMatchObject({
         errorClass: "Error",
-        code: ERROR_CODES.CANCELLED,
+        code: ERROR_CODES.TIMEOUT,
       });
       expect(
         diagnostics.find((record) => record.source === "gateway-setup.discovery"),
@@ -3114,14 +3114,19 @@ describe("handleGatewaySetup", () => {
 
     const resaved = parseGatewayConfig(rawConfigFromCurrent(config, undefined));
     // #4821: the operator's central embedding model survives every setup rewrite.
+    const central = { ...requiredProvider(config, "example-chat-model"), modelId: "central-model" };
     expect(
       parseGatewayConfig(
         rawConfigFromCurrent(
-          { ...config, retrieval: { embeddingModelId: "example-chat-model" } },
+          {
+            ...config,
+            providers: [...config.providers, central],
+            retrieval: { embeddingModelId: central.modelId },
+          },
           undefined,
         ),
       ).retrieval,
-    ).toEqual({ embeddingModelId: "example-chat-model" });
+    ).toEqual({ embeddingModelId: "central-model" });
     expect(requiredProvider(resaved, "shared-stt").credentialOrigin).toBe("gateway-connection");
     expect(requiredProvider(resaved, "example-chat-model")).not.toHaveProperty("credentialOrigin");
 

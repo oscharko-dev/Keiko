@@ -87,8 +87,12 @@
   background: var(--button-primary-surface);
 }
 
+/* As .c-btn--primary:hover in the design system: the ink stays readable, the edge shows the hover. */
 .cmpSetupHintButtonPrimary:hover {
+  border-color: transparent;
+  color: var(--accent-solid-ink);
   background: var(--button-primary-surface-hover);
+  box-shadow: inset 0 0 0 var(--stroke, 1px) currentColor;
 }
 
 @media (forced-colors: active) {

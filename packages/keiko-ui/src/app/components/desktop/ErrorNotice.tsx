@@ -2,50 +2,30 @@
 
 import { useId, useState } from "react";
 import type { ReactNode } from "react";
+import { CopyButton } from "./copy/CopyButton";
 import { Icons } from "./Icons";
 import { toUserErrorNotice, type UserErrorNotice } from "./format-error";
 import { SupportReportButton } from "./SupportReportButton";
-import { useTranslate } from "@/lib/i18n";
+import { useTranslate, type I18nTranslate } from "@/lib/i18n";
 import { clientErrorEvidence } from "@/lib/client-error-evidence";
 import { bffCodeErrorKind, bffRequestErrorKind } from "@/lib/http";
+import { isBrowserSessionWait } from "@/lib/browser-session-wait";
+import { BrowserSessionWait } from "./BrowserSessionWait";
+import { isJiraPodWait, JiraPodWait } from "./JiraPodWait";
 import type { ClientOnlySupportReportInput } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import styles from "./ErrorNotice.module.css";
 import actionStyles from "./SupportReportButton.module.css";
+import { InlineMessage } from "./widgets/shared/InlineMessage";
 import { requestModelSettings } from "./widgets/panels/settingsPanelEvents";
 
-// PascalCase aliases so the JSX tag itself signals "component", not member access (S6770).
-const CloseIcon = Icons.close;
+const ErrorIcon = Icons.error;
 
 interface ErrorNoticeProps {
   readonly error: unknown;
   readonly fallback: string;
-  readonly className?: string | undefined;
   readonly id?: string | undefined;
   readonly onDismiss?: (() => void) | undefined;
   readonly dismissible?: boolean | undefined;
-}
-
-function ErrorNoticeDismiss({
-  dismissible,
-  label,
-  onClick,
-}: {
-  readonly dismissible: boolean;
-  readonly label: string;
-  readonly onClick: () => void;
-}): ReactNode {
-  if (!dismissible) return null;
-  return (
-    <button
-      type="button"
-      className="ui-error-notice-close"
-      aria-label={label}
-      title={label}
-      onClick={onClick}
-    >
-      <CloseIcon size={14} />
-    </button>
-  );
 }
 
 function ErrorNoticeReportAction({
@@ -81,62 +61,52 @@ function noticeFailure(
   };
 }
 
-function NoticeText({ notice }: { readonly notice: UserErrorNotice }): ReactNode {
-  const t = useTranslate();
+/** What the person can pass on: the code and the support id, as they stand in the notice. */
+function noticeReferences(notice: UserErrorNotice, t: I18nTranslate): readonly string[] {
+  return [
+    ...(notice.code === undefined ? [] : [notice.code]),
+    ...(notice.correlationId === undefined
+      ? []
+      : [t("chat.error.supportId", { correlationId: notice.correlationId })]),
+  ];
+}
+
+function NoticeBody({
+  notice,
+  references,
+}: {
+  readonly notice: UserErrorNotice;
+  readonly references: readonly string[];
+}): ReactNode {
   return (
-    <div className={styles.cmpText} role="alert" aria-live="assertive">
-      <div className="ui-error-notice-title">{notice.title}</div>
-      <div className="ui-error-notice-message">{notice.message}</div>
-      {notice.remediation !== undefined ? (
-        <div className="ui-error-notice-remediation">{notice.remediation}</div>
-      ) : null}
-      {notice.code !== undefined ? (
-        <div className="ui-error-notice-code mono">{notice.code}</div>
-      ) : null}
-      {notice.correlationId !== undefined ? (
-        <div className="ui-error-notice-code mono">
-          {t("chat.error.supportId", { correlationId: notice.correlationId })}
-        </div>
-      ) : null}
-    </div>
+    <>
+      {notice.message}
+      {notice.remediation === undefined ? null : <> {notice.remediation}</>}
+      {references.map((reference) => (
+        <span key={reference} className={styles.cmpReference}>
+          {reference}
+        </span>
+      ))}
+    </>
   );
 }
 
-function ErrorNotice({
+function ErrorNoticeActions({
   notice,
   noticeKey,
   failure,
-  className = "ui-error-notice",
-  id,
-  onDismiss,
-  dismissible = true,
+  references,
 }: {
   readonly notice: UserErrorNotice;
   readonly noticeKey: string;
   readonly failure: () => ClientOnlySupportReportInput["failure"];
-  readonly className?: string | undefined;
-  readonly id?: string | undefined;
-  readonly onDismiss?: (() => void) | undefined;
-  readonly dismissible?: boolean | undefined;
+  readonly references: readonly string[];
 }): ReactNode {
   const t = useTranslate();
-  const [dismissedKey, setDismissedKey] = useState<string | undefined>();
-  if (dismissedKey === noticeKey) return null;
+  const words = [notice.title, notice.message, notice.remediation, ...references];
+  const text = words.filter((line) => line !== undefined).join("\n");
   return (
-    // `data-error-notice` marks every error notice whatever its styling class (`ui-error-notice`,
-    // `lk-alert`, …), so evidence and tests can find each one by a single stable selector.
-    <div id={id} className={className} data-error-notice="">
-      <div className="ui-error-notice-title-row">
-        <NoticeText notice={notice} />
-        <ErrorNoticeDismiss
-          dismissible={dismissible}
-          label={t("common.dismissError")}
-          onClick={() => {
-            setDismissedKey(noticeKey);
-            onDismiss?.();
-          }}
-        />
-      </div>
+    <>
       {notice.code === "CONVERSATION_MODEL_NOT_READY" ? (
         <span className={actionStyles.cmpControl}>
           <button type="button" className={actionStyles.cmpAction} onClick={requestModelSettings}>
@@ -145,6 +115,54 @@ function ErrorNotice({
         </span>
       ) : null}
       <ErrorNoticeReportAction notice={notice} noticeKey={noticeKey} failure={failure} />
+      {/* A new error starts with a button that has copied nothing yet. */}
+      <CopyButton key={text} what="error" text={text} />
+    </>
+  );
+}
+
+function ErrorNotice({
+  notice,
+  noticeKey,
+  failure,
+  id,
+  onDismiss,
+  dismissible = true,
+}: {
+  readonly notice: UserErrorNotice;
+  readonly noticeKey: string;
+  readonly failure: () => ClientOnlySupportReportInput["failure"];
+  readonly id?: string | undefined;
+  readonly onDismiss?: (() => void) | undefined;
+  readonly dismissible?: boolean | undefined;
+}): ReactNode {
+  const t = useTranslate();
+  const [dismissedKey, setDismissedKey] = useState<string | undefined>();
+  if (dismissedKey === noticeKey) return null;
+  const references = noticeReferences(notice, t);
+  const dismiss = (): void => {
+    setDismissedKey(noticeKey);
+    onDismiss?.();
+  };
+  return (
+    <div id={id} className={styles.cmpNotice} data-error-notice="">
+      <InlineMessage
+        compact
+        tone="danger"
+        announce="now"
+        icon={<ErrorIcon size={16} />}
+        title={notice.title}
+        body={<NoticeBody notice={notice} references={references} />}
+        close={dismissible ? { label: t("common.dismissError"), onClose: dismiss } : undefined}
+        actions={
+          <ErrorNoticeActions
+            notice={notice}
+            noticeKey={noticeKey}
+            failure={failure}
+            references={references}
+          />
+        }
+      />
     </div>
   );
 }
@@ -163,17 +181,35 @@ function useNoticeOccurrence(error: unknown): string {
 export function ErrorNoticeFromError({
   error,
   fallback,
-  className,
   id,
   onDismiss,
   dismissible,
 }: ErrorNoticeProps): ReactNode {
   const occurrence = useNoticeOccurrence(error);
   const notice = toUserErrorNotice(error, fallback);
+  if (isBrowserSessionWait(error)) {
+    return (
+      <div className={styles.cmpSessionWait}>
+        <BrowserSessionWait id={id} />
+      </div>
+    );
+  }
+  if (isJiraPodWait(notice.code)) {
+    return (
+      <div className={styles.cmpSessionWait}>
+        <JiraPodWait
+          key={occurrence}
+          code={notice.code}
+          id={id}
+          onDismiss={onDismiss}
+          dismissible={dismissible}
+        />
+      </div>
+    );
+  }
   return (
     <ErrorNotice
       id={id}
-      className={className}
       notice={notice}
       noticeKey={`${occurrence}:${notice.correlationId ?? ""}`}
       failure={() => noticeFailure(error, notice)}

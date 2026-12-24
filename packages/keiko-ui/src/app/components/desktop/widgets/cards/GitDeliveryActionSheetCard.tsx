@@ -40,6 +40,7 @@ import {
 } from "@/lib/optional-widget-i18n";
 import { Icons } from "../../Icons";
 import { NATIVE_FIELDSET_STYLE } from "../../native-element-styles";
+import { codedMessage } from "@/lib/browser-session-wait";
 
 const GitIcon = Icons.git;
 
@@ -127,7 +128,7 @@ function constraintLabel(constraint: GitDeliveryConstraint, t: OptionalWidgetTra
 }
 
 function formatError(err: unknown, t: OptionalWidgetTranslate): string {
-  if (err instanceof ApiError) return `${err.message} (${err.code})`;
+  if (err instanceof ApiError) return codedMessage(err.message, err.code);
   if (err instanceof Error) return err.message;
   return t("gitDelivery.error.unexpected");
 }

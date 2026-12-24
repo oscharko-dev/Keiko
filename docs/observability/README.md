@@ -812,8 +812,8 @@ remaining HTTP/1.1 connections instead of waiting indefinitely behind editor met
 
 Every long-lived browser stream is admitted against one origin-wide ceiling of four persistent
 connections (the other two of the browser's six HTTP/1.1 connections stay free for finite reads),
-enforced with Web Locks shared by every tab of the origin; chat turns stream over their own fetch
-outside this pool. Streams are `essential` (the Workbench run and activity streams, the run events,
+enforced with Web Locks shared by every tab of the origin. All Chat turns of a page share one such
+stream, so they take one place in this pool together (ADR-0114 D9). Streams are `essential` (the Workbench run and activity streams, the run events,
 the editor verification stream, the editor agent bridge) or `background` (relationship activity,
 Browser). A waiting essential stream keeps its queue position and never times out; after ten
 seconds it tells its surface, which shows a plain waiting status, and clears it on admission. A

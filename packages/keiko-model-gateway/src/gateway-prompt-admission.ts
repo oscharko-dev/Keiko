@@ -4,8 +4,9 @@ import {
   defineActivityLogOperation,
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import { sha256Hex } from "@oscharko-dev/keiko-security/hashing";
-import { CancelledError, TimeoutError } from "@oscharko-dev/keiko-security/errors/gateway";
+import { TimeoutError, type CancelledError } from "@oscharko-dev/keiko-security/errors/gateway";
 import { deriveContextProfileFromCapability } from "@oscharko-dev/keiko-contracts/runtime/context-engineering";
+import { abortError } from "./caller-abort.js";
 import type { GatewayCallRequest } from "./gateway.js";
 import type { ModelCapability, ModelProviderConfig, UsageMetadata } from "./types.js";
 import {
@@ -250,7 +251,10 @@ export class GatewayPromptAdmission {
     const elapsedMs = Math.max(0, this.options.now() - start);
     if (request.cancellationSignal?.aborted)
       return this.refuseBudget(
-        new CancelledError("request cancelled during prompt admission"),
+        abortError(request.cancellationSignal, {
+          timedOut: "request timed out during prompt admission",
+          cancelled: "request cancelled during prompt admission",
+        }),
         phase,
         budgetMs,
         elapsedMs,

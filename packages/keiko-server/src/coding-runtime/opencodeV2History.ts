@@ -8,8 +8,12 @@ import type {
 import {
   CODING_SAFE_ACTIVITY_MAX_ATTACHMENTS_PER_MESSAGE,
   CODING_SAFE_ACTIVITY_MAX_ATTACHMENT_NAME_CHARS,
+  isCodingSafeActivityPictureBase64,
 } from "@oscharko-dev/keiko-contracts/runtime/coding-safe-activity";
-import { hasControlCharacter } from "@oscharko-dev/keiko-contracts/runtime/text-safety";
+import {
+  boundedFileName,
+  hasControlCharacter,
+} from "@oscharko-dev/keiko-contracts/runtime/text-safety";
 import { toolArgumentLimitsByToolName } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-bridge";
 import {
   activityLogEvent,
@@ -54,6 +58,7 @@ import {
   openCodeToolDetail,
   toolOutputPreview,
 } from "./codingSafeActivityToolDetail.js";
+import { sentPictureMime, type HeldSentPicture } from "./codingSafeActivityPictures.js";
 import { OPENCODE_PLAN_CARRIER_TOOLS } from "./opencodeProtocol.js";
 import { openCodePlanCarrierSignal } from "./opencodeSafeActivity.js";
 import { ConversationLedger } from "./opencodeV2HistoryConversation.js";
@@ -1186,6 +1191,7 @@ function messageCandidates(
           ? {}
           : { origin: "keiko" as const }),
         ...sentAttachments(message.files),
+        ...sentPictures(message.files),
         messageId: id,
         occurredAt,
       }),
@@ -1200,21 +1206,43 @@ function messageCandidates(
 }
 
 // The images, PDFs and text files a user message carried, by the name and kind its chip shows; a
-// document Keiko's attachment reader read goes as its text (`text/plain`). The runtime stores each
-// file with its bytes (`data`); only the name and the media type are read from it.
+// document Keiko's attachment reader read goes as its text (`text/plain`).
 function sentAttachments(files: unknown): {
   readonly attachments?: readonly CodingSafeActivityMessageAttachment[];
 } {
-  if (!Array.isArray(files)) return {};
-  const attachments = (files as readonly unknown[])
-    .flatMap((file): readonly CodingSafeActivityMessageAttachment[] => {
-      const entry = record(file);
-      const kind = attachmentKind(entry?.mime);
-      const name = attachmentName(entry?.name);
-      return kind === undefined || name === undefined ? [] : [{ name, kind }];
+  const attachments = shownFiles(files).map(({ name, kind }) => ({ name, kind }));
+  return attachments.length === 0 ? {} : { attachments };
+}
+
+// The bytes of the pictures among them, for the reader that shows a sent picture again. A picture
+// whose stored bytes do not read as one is only named.
+function sentPictures(files: unknown): { readonly pictures?: readonly HeldSentPicture[] } {
+  const pictures = shownFiles(files).flatMap(
+    ({ kind, file }, index): readonly HeldSentPicture[] => {
+      const mime = kind === "image" ? sentPictureMime(file.mime) : undefined;
+      if (mime === undefined || !isCodingSafeActivityPictureBase64(file.data)) return [];
+      return [{ index, mime, base64: file.data }];
+    },
+  );
+  return pictures.length === 0 ? {} : { pictures };
+}
+
+interface ShownFile extends CodingSafeActivityMessageAttachment {
+  readonly file: Readonly<Record<string, unknown>>;
+}
+
+function shownFiles(files: unknown): readonly ShownFile[] {
+  if (!Array.isArray(files)) return [];
+  return (files as readonly unknown[])
+    .flatMap((value): readonly ShownFile[] => {
+      const file = record(value);
+      const kind = attachmentKind(file?.mime);
+      const name = attachmentName(file?.name);
+      return file === undefined || kind === undefined || name === undefined
+        ? []
+        : [{ name, kind, file }];
     })
     .slice(0, CODING_SAFE_ACTIVITY_MAX_ATTACHMENTS_PER_MESSAGE);
-  return attachments.length === 0 ? {} : { attachments };
 }
 
 function attachmentKind(mime: unknown): CodingSafeActivityMessageAttachment["kind"] | undefined {
@@ -1223,14 +1251,17 @@ function attachmentKind(mime: unknown): CodingSafeActivityMessageAttachment["kin
   return mime === "application/pdf" || mime.startsWith("text/") ? "document" : undefined;
 }
 
-// A chip shows one line of printable text under the credential floor every tool text keeps,
-// bounded without splitting a character.
+// A card shows one line of printable text under the credential floor every tool text keeps, bounded
+// before its ending, which names the kind of file.
 function attachmentName(name: unknown): string | undefined {
   if (typeof name !== "string") return undefined;
   const oneLine = Array.from(name)
     .filter((character) => !hasControlCharacter(character))
     .join("");
-  return boundedToolText(oneLine, CODING_SAFE_ACTIVITY_MAX_ATTACHMENT_NAME_CHARS)?.text;
+  const cleaned = boundedToolText(oneLine, Number.MAX_SAFE_INTEGER)?.text;
+  return cleaned === undefined
+    ? undefined
+    : boundedFileName(cleaned, CODING_SAFE_ACTIVITY_MAX_ATTACHMENT_NAME_CHARS);
 }
 
 // The report wrapper the runtime puts around a child's answer (2.4.x `<background-result …>`, 2.2.x

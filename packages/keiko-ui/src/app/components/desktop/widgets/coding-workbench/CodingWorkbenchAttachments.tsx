@@ -18,7 +18,7 @@ export function WorkbenchAttachmentNotice({
 }): ReactNode {
   if (attachments.rejection === undefined) return null;
   return (
-    <AttachRejectionNotice>
+    <AttachRejectionNotice refused={attachments.refused}>
       {t(`codingWorkbench.attach.rejected.${attachments.rejection}`)}
     </AttachRejectionNotice>
   );

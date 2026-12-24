@@ -1609,6 +1609,7 @@ describe("parallel Coding Workbench slots", () => {
     expect(usesRunOrTaskScope(`${runtime}/runs/:runId/stop`)).toBe(true);
     expect(usesRunOrTaskScope(`${channel}/answer`)).toBe(true);
     expect(usesRunOrTaskScope(`${channel}/tool-detail`)).toBe(true);
+    expect(usesRunOrTaskScope(`${channel}/sent-picture`)).toBe(true);
     expect(usesRunOrTaskScope(`${runtime}/runs`)).toBe(false);
     expect(usesRunOrTaskScope(`${runtime}/status`)).toBe(false);
     expect(usesRunOrTaskScope(channel)).toBe(false);

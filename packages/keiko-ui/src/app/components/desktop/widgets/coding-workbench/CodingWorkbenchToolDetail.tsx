@@ -16,6 +16,7 @@ import { Icons } from "../../Icons";
 import type { CodingWorkbenchTranslate } from "./coding-workbench-i18n";
 import { completeDiffText } from "./codingWorkbenchToolSubject";
 import { DiffBlockView } from "./CodingWorkbenchRichContent";
+import { CopyButton, CopyFrame, type CopySubject } from "../../copy/CopyButton";
 import styles from "./CodingWorkbenchWindow.module.css";
 
 // A tool row says what happened and who caused it: the command it ran, where a failure came from
@@ -272,6 +273,7 @@ export function ToolTextDetail({
       {facts.taskPrompt === undefined ? null : (
         <ToolTextBlock
           label={t("codingWorkbench.activity.prompt")}
+          what="task"
           text={facts.taskPrompt.text}
           truncated={facts.taskPrompt.truncated}
           t={t}
@@ -280,6 +282,7 @@ export function ToolTextDetail({
       {facts.errorText === undefined ? null : (
         <ToolTextBlock
           label={t("codingWorkbench.activity.agentMessage")}
+          what="message"
           text={facts.errorText.text}
           truncated={facts.errorText.truncated}
           t={t}
@@ -335,6 +338,7 @@ function TechnicalToolDetails({
       {input === undefined ? null : (
         <ToolTextBlock
           label={t("codingWorkbench.activity.input")}
+          what="input"
           text={input.text}
           truncated={input.truncated}
           t={t}
@@ -349,11 +353,13 @@ function TechnicalToolDetails({
 
 function ToolTextBlock({
   label,
+  what,
   text,
   truncated,
   t,
 }: {
   readonly label: string;
+  readonly what: CopySubject;
   readonly text: string;
   readonly truncated: boolean;
   readonly t: CodingWorkbenchTranslate;
@@ -361,8 +367,11 @@ function ToolTextBlock({
   const captionId = useId();
   return (
     <figure className={styles.cmpToolBlock} aria-labelledby={captionId}>
-      <figcaption id={captionId} className={styles.cmpToolBlockLabel}>
-        {label}
+      <figcaption className={styles.cmpToolBlockHead}>
+        <span id={captionId} className={styles.cmpToolBlockLabel}>
+          {label}
+        </span>
+        <CopyButton what={what} text={copiedText({ text, truncated }, t)} />
       </figcaption>
       <pre className={styles.cmpToolText} translate="no">
         {text}
@@ -399,6 +408,37 @@ function ToolOutputBlock({
   );
 }
 
+// A text Keiko shortened says so in its copy as well.
+function copiedText(
+  { text, truncated }: Pick<CodingSafeActivityToolText, "text" | "truncated">,
+  t: CodingWorkbenchTranslate,
+): string {
+  return truncated ? `${text}\n[${t("codingWorkbench.activity.textShortened")}]` : text;
+}
+
+function hiddenLinesText(
+  { hiddenLineCount }: CodingSafeActivityToolOutput,
+  t: CodingWorkbenchTranslate,
+): string {
+  return hiddenLineCount === 1
+    ? t("codingWorkbench.activity.hiddenLines.one")
+    : t("codingWorkbench.activity.hiddenLines", { count: hiddenLineCount });
+}
+
+// What the person sees of an output, with the notes about the lines between and about cut lines: a
+// copy never holds less than it seems to, and never more than is shown.
+function shownOutputText(
+  output: CodingSafeActivityToolOutput,
+  t: CodingWorkbenchTranslate,
+): string {
+  return [
+    output.head,
+    ...(output.hiddenLineCount > 0 ? [`[${hiddenLinesText(output, t)}]`] : []),
+    ...(output.tail === "" ? [] : [output.tail]),
+    ...(output.truncated ? [`[${t("codingWorkbench.activity.linesShortened")}]`] : []),
+  ].join("\n");
+}
+
 function ToolOutputText({
   output,
   report,
@@ -414,18 +454,17 @@ function ToolOutputText({
   );
   return (
     <figure className={styles.cmpToolBlock} aria-labelledby={captionId}>
-      <figcaption id={captionId} className={styles.cmpToolBlockLabel}>
-        {label}
+      <figcaption className={styles.cmpToolBlockHead}>
+        <span id={captionId} className={styles.cmpToolBlockLabel}>
+          {label}
+        </span>
+        <CopyButton what={report ? "report" : "output"} text={shownOutputText(output, t)} />
       </figcaption>
       <pre className={styles.cmpToolText} translate="no">
         {output.head}
       </pre>
       {output.hiddenLineCount > 0 ? (
-        <p className={styles.cmpToolHiddenLines}>
-          {output.hiddenLineCount === 1
-            ? t("codingWorkbench.activity.hiddenLines.one")
-            : t("codingWorkbench.activity.hiddenLines", { count: output.hiddenLineCount })}
-        </p>
+        <p className={styles.cmpToolHiddenLines}>{hiddenLinesText(output, t)}</p>
       ) : null}
       {output.tail === "" ? null : (
         <pre className={styles.cmpToolText} translate="no">
@@ -437,6 +476,18 @@ function ToolOutputText({
       ) : null}
     </figure>
   );
+}
+
+type ShownCommand = NonNullable<NonNullable<CodingSafeActivityTool["presentation"]>["command"]>;
+
+/** What a console panel copies: the command, when it is known, and what it shows of the output. */
+function consoleCopy(
+  command: ShownCommand | undefined,
+  shown: string,
+): { readonly what: "command" | "output"; readonly text: string } {
+  return command === undefined
+    ? { what: "output", text: shown }
+    : { what: "command", text: `$ ${command.text}${command.truncated ? "…" : ""}\n${shown}` };
 }
 
 /**
@@ -463,15 +514,13 @@ export function CommandOutput({
   }
   const disclosure = (
     <figure className={styles.cmpCmdOutput} aria-label={t("codingWorkbench.activity.output")}>
-      <pre className={styles.cmpCmdOutputText} translate="no">
-        {output.head}
-      </pre>
+      <CopyFrame {...consoleCopy(tool.presentation?.command, shownOutputText(output, t))}>
+        <pre className={styles.cmpCmdOutputText} translate="no">
+          {output.head}
+        </pre>
+      </CopyFrame>
       {output.hiddenLineCount > 0 ? (
-        <p className={styles.cmpCmdHiddenLines}>
-          {output.hiddenLineCount === 1
-            ? t("codingWorkbench.activity.hiddenLines.one")
-            : t("codingWorkbench.activity.hiddenLines", { count: output.hiddenLineCount })}
-        </p>
+        <p className={styles.cmpCmdHiddenLines}>{hiddenLinesText(output, t)}</p>
       ) : null}
       {output.tail === "" ? null : (
         <pre className={styles.cmpCmdOutputText} translate="no">
@@ -536,9 +585,12 @@ export function CommandError({
   if (text === undefined) return null;
   return (
     <figure className={styles.cmpCmdError} aria-labelledby={captionId}>
-      <figcaption id={captionId} className={styles.cmpCmdErrorLabel}>
-        <CommandMessageMark size={16} aria-hidden="true" />
-        {t("codingWorkbench.activity.commandRow.error")}
+      <figcaption className={styles.cmpToolBlockHead}>
+        <span id={captionId} className={styles.cmpCmdErrorLabel}>
+          <CommandMessageMark size={16} aria-hidden="true" />
+          {t("codingWorkbench.activity.commandRow.error")}
+        </span>
+        <CopyButton what="error" text={copiedText(text, t)} />
       </figcaption>
       <pre className={styles.cmpCmdOutputText} translate="no">
         {text.text}

@@ -1,3 +1,4 @@
+import { CallerDeadlineError } from "@oscharko-dev/keiko-security/errors/gateway";
 import { sha256Hex } from "@oscharko-dev/keiko-security/hashing";
 import {
   expectActivityLogProof,
@@ -66,6 +67,25 @@ describe("provider counter availability", () => {
     });
     expect(fetchImpl).toHaveBeenCalledOnce();
   });
+});
+
+it("names the caller's own limit when it passes while the prompt is counted", async () => {
+  const caller = new AbortController();
+  const admission = new GatewayPromptAdmission({
+    capability,
+    provider,
+    log,
+    correlationId: "admission-limit",
+    now: (): number => 0,
+    counter: new ProviderPromptCounter(() => 0),
+    fetchImpl: (): Promise<Response> => {
+      caller.abort(new DOMException("limit reached", "TimeoutError"));
+      return Promise.resolve(Response.json({ total_tokens: 20 }));
+    },
+  });
+  await expect(
+    admission.admit({ ...request, cancellationSignal: caller.signal }, 1_000),
+  ).rejects.toBeInstanceOf(CallerDeadlineError);
 });
 
 it("retains a prior measured contribution if counting fails during a repair", async () => {

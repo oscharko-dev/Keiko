@@ -289,54 +289,36 @@ test("Files navigation follows each visible selection and discards restored fold
 // The draft recovery layout is measured in a window that lost its session after it loaded (a
 // restarted Keiko): private draft and skill reads meet the BFF's ingress refusal, and the browser
 // inventory names no connected browser.
+const CHAT_READS = /\/api\/chats\/[^/]+\/(?:draft|skill)(?:\?.*)?$/u;
+const SESSION_READS = [CHAT_READS, /\/api\/skills(?:\?.*)?$/u];
+const APP_SESSION_READ = "**/api/coding-workbench/app-session/browser";
+
 async function loseBrowserSession(page: Page): Promise<void> {
-  await refuseLostSessionReads(page, [
-    /\/api\/chats\/[^/]+\/(?:draft|skill)(?:\?.*)?$/u,
-    /\/api\/skills(?:\?.*)?$/u,
-  ]);
-  await page.route("**/api/coding-workbench/app-session/browser", (route) =>
-    route.fulfill({ json: { state: "unavailable" } }),
+  await refuseLostSessionReads(page, SESSION_READS);
+  await page.route(APP_SESSION_READ, (route) => route.fulfill({ json: { state: "unavailable" } }));
+}
+
+// Connected again, with a save that still fails: the one state whose notice carries an action.
+async function reconnectWithFailingSave(page: Page): Promise<void> {
+  for (const pattern of [...SESSION_READS, APP_SESSION_READ]) await page.unroute(pattern);
+  await page.route(CHAT_READS, (route) =>
+    route.request().method() === "PUT"
+      ? route.fulfill({ status: 500, json: { error: { code: "INTERNAL", message: "x" } } })
+      : route.fallback(),
   );
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
 }
 
-const SKILLS_CONNECTION_NOTICE =
-  /^(?:Choose Connect browser to refresh Skills and continue\. Your selection is kept\.|Wähle „Browser verbinden“, um Skills neu zu laden und fortzufahren\. Deine Auswahl bleibt erhalten\.)$/u;
-
-async function retryUnpairedDraft(chat: ReturnType<Page["getByRole"]>): Promise<void> {
-  const response = chat
-    .page()
-    .waitForResponse(
-      (response) =>
-        response.request().method() === "GET" &&
-        /^\/api\/chats\/[^/]+\/draft$/u.test(new URL(response.url()).pathname),
-    );
-  await chat.getByRole("button", { name: /Retry draft save|Erneut speichern/u }).click();
-  expect((await response).status()).toBe(401);
+interface NoticeGeometry {
+  readonly overflowX: number;
+  readonly overflowY: number;
+  readonly actionHeight: number;
+  readonly actionVisible: boolean;
+  readonly noticeVisible: boolean;
 }
 
-async function expectDraftRecoveryUsable(chat: ReturnType<Page["getByRole"]>): Promise<void> {
-  const composer = chat.getByRole("textbox");
-  await expect(composer).toBeVisible();
-  await expect(composer).toBeEditable();
-  await expect(composer).toHaveText("");
-  // The window without a session already explains its private Skills refusal; no draft is dirty yet.
-  // A connection that is missing is a calm hint, announced politely (messages.html#mapping).
-  const skillsNotice = chat.getByRole("status").filter({ hasText: SKILLS_CONNECTION_NOTICE });
-  await expect(skillsNotice).toHaveText([SKILLS_CONNECTION_NOTICE]);
-  await expect(chat.getByRole("alert")).toHaveCount(0);
-  // Only a real local edit adds the separate draft recovery warning.
-  const draft = "Review this selected scope.";
-  await composer.fill(draft);
-  const retry = chat.getByRole("button", {
-    name: /Retry draft save|Erneut speichern/u,
-  });
-  await expect(retry).toBeVisible();
-  const warning = chat.getByRole("alert").filter({
-    hasText: /This draft has not been saved\.|Dieser Entwurf ist noch nicht gespeichert\./u,
-  });
-  await expect(warning).toBeVisible();
-  await expect(composer).toHaveText(draft);
-  const geometry = await warning.evaluate((node) => {
+async function noticeGeometry(line: ReturnType<Page["getByRole"]>): Promise<NoticeGeometry> {
+  return line.evaluate((node) => {
     const action = node.querySelector("button")?.getBoundingClientRect();
     const window = node.closest(".window")?.getBoundingClientRect();
     const notice = node.getBoundingClientRect();
@@ -350,16 +332,50 @@ async function expectDraftRecoveryUsable(chat: ReturnType<Page["getByRole"]>): P
         window !== undefined && notice.top >= window.top && notice.bottom <= window.bottom,
     };
   });
+}
+
+function expectNoticeFits(geometry: NoticeGeometry): void {
   expect(geometry.overflowX).toBeLessThanOrEqual(1);
   expect(geometry.overflowY).toBeLessThanOrEqual(1);
+  expect(geometry.noticeVisible).toBe(true);
+}
+
+async function expectDraftRecoveryUsable(chat: ReturnType<Page["getByRole"]>): Promise<void> {
+  const composer = chat.getByRole("textbox");
+  await expect(composer).toBeVisible();
+  await expect(composer).toBeEditable();
+  await expect(composer).toHaveText("");
+  // Without a session nothing raises an alert: the banner offers the way back (#4407).
+  await expect(chat.getByRole("alert")).toHaveCount(0);
+  // Only a real local edit makes the window say that the browser is not connected: the shared
+  // warning card under the input, with the way back (design-system/messages.html#composer).
+  const draft = "Review this selected scope.";
+  await composer.fill(draft);
+  const waiting = chat.getByRole("status").filter({
+    hasText: /Your draft stays in this window|Dein Entwurf bleibt in diesem Fenster/u,
+  });
+  await expect(waiting).toBeVisible();
+  await expect(composer).toHaveText(draft);
+  await expect(chat.getByRole("alert")).toHaveCount(0);
+  const waitingGeometry = await noticeGeometry(waiting);
+  expectNoticeFits(waitingGeometry);
+  expect(waitingGeometry.actionHeight).toBeGreaterThanOrEqual(24);
+  expect(waitingGeometry.actionVisible).toBe(true);
+
+  await reconnectWithFailingSave(chat.page());
+  const warning = chat.getByRole("alert").filter({
+    hasText: /Draft not saved|Entwurf nicht gespeichert/u,
+  });
+  await expect(warning).toBeVisible();
+  await expect(waiting).toHaveCount(0);
+  await expect(
+    chat.getByRole("button", { name: /Retry draft save|Erneut speichern/u }),
+  ).toBeVisible();
+  await expect(composer).toHaveText(draft);
+  const geometry = await noticeGeometry(warning);
+  expectNoticeFits(geometry);
   expect(geometry.actionHeight).toBeGreaterThanOrEqual(24);
   expect(geometry.actionVisible).toBe(true);
-  expect(geometry.noticeVisible).toBe(true);
-  await retryUnpairedDraft(chat);
-  await expect(warning).toBeVisible();
-  await expect(composer).toHaveText(draft);
-  await expect(skillsNotice).toBeVisible();
-  await expect(chat.getByRole("alert")).toHaveCount(1);
 }
 
 interface ChatGeometry {

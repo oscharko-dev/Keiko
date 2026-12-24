@@ -215,6 +215,9 @@
   color: var(--input-text);
   font: 13px var(--font-ui);
 }
+.c-search input::placeholder {
+  color: var(--input-placeholder);
+}
 .c-select {
   position: relative;
   display: inline-flex;
@@ -341,6 +344,7 @@
   cursor: pointer;
 }
 .c-seg button[aria-selected="true"],
+.c-seg button[aria-pressed="true"],
 .c-seg button[aria-checked="true"] {
   background: var(--surface-secondary);
   color: var(--text-primary);
@@ -1028,6 +1032,42 @@ output > .c-msg-tx {
   gap: 8px;
   margin-top: 11px;
 }
+.c-msg-details {
+  margin-top: var(--space-4);
+  color: var(--text-secondary);
+  font-size: var(--text-body-sm);
+}
+.c-msg-details summary {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  list-style: none;
+  cursor: pointer;
+}
+.c-msg-details summary::-webkit-details-marker {
+  display: none;
+}
+.c-msg-details summary .ico {
+  transition: rotate var(--dur-fast);
+}
+.c-msg-details[open] summary .ico {
+  rotate: 180deg;
+}
+.c-msg-details dl {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: var(--space-1) var(--space-5);
+  margin: var(--space-3) 0 0;
+}
+.c-msg-details dd {
+  margin: 0;
+  font-family: var(--font-mono);
+}
+@media (prefers-reduced-motion: reduce) {
+  .c-msg-details summary .ico {
+    transition: none;
+  }
+}
 .c-msg-close {
   flex: none;
   width: 26px;
@@ -1075,6 +1115,35 @@ output > .c-msg-tx {
 .c-banner .gw {
   flex: 1;
   min-width: 0;
+}
+/* a state of the whole application, in the header's free middle (messages.html#banners) */
+.c-banner--in-header {
+  gap: 9px;
+  padding: 2px 4px 2px 10px;
+  border: 1px solid var(--message-border);
+  border-radius: 8px;
+}
+.c-banner--in-header .gw {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.c-banner--in-header.c-banner--danger {
+  border-color: var(--message-danger-border);
+}
+/* no room for the line: the mark keeps the level, the action stays (the slot is the container) */
+@container (max-width: 340px) {
+  .c-banner--in-header {
+    padding: 0;
+    border: 0;
+    background: transparent;
+  }
+  .c-banner--in-header .gw {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    clip-path: inset(50%);
+  }
 }
 
 /* SEVERITY MAP — the one place a level becomes a colour (messages.html#mapping).
@@ -1181,4 +1250,126 @@ output > .c-msg-tx {
   margin-top: 7px;
   font-size: 12px;
   color: var(--text-secondary);
+}
+
+/* Marks (marks.js, "Keiko Icon System.html#colour"): what is Keiko's own carries the brand colour,
+   other products keep theirs. A state never uses the brand colour, it uses --feedback-*. */
+.c-mark {
+  display: inline-flex;
+  flex: none;
+  color: var(--text-primary);
+}
+.c-mark--own {
+  color: var(--accent-text);
+}
+.c-mark img {
+  display: block;
+}
+
+/* Two signs beside the four states: at work now (the only thing that moves), not started yet. */
+.c-live {
+  display: inline-block;
+  position: relative;
+  flex: none;
+  width: 14px;
+  height: 14px;
+}
+.c-live::before,
+.c-live::after {
+  position: absolute;
+  inset: 3px;
+  border-radius: 50%;
+  background: var(--accent-text);
+  content: "";
+}
+.c-live::after {
+  inset: 0;
+  opacity: 0.35;
+  animation: c-breathe 2.4s ease-in-out infinite;
+}
+/* at work, but another sign in the same window already breathes */
+.c-live.still::after {
+  display: none;
+}
+@keyframes c-breathe {
+  50% {
+    opacity: 0;
+    transform: scale(0.6);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .c-live::after {
+    animation: none;
+  }
+}
+.c-todo {
+  display: inline-block;
+  flex: none;
+  width: 8px;
+  height: 8px;
+  margin: 0 3px;
+  border: 1.5px solid var(--fg-faint);
+  border-radius: 50%;
+}
+
+/* A rule table: a mono head, one line per rule. */
+.sev-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+.sev-table th {
+  text-align: left;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--fg-faint);
+  font-weight: 500;
+  padding: 0 14px 12px;
+  border-bottom: 1px solid var(--line);
+}
+.sev-table td {
+  padding: 14px;
+  border-bottom: 1px solid var(--line-soft);
+  vertical-align: middle;
+  color: var(--fg-muted);
+}
+.sev-table tr:last-child td {
+  border-bottom: 0;
+}
+
+/* A table that has no room side by side: every row becomes a block, its cells carry the column names. */
+@media (max-width: 46rem), (min-width: 901px) and (max-width: 1110px) {
+  .map-table,
+  .map-table tbody,
+  .map-table tr {
+    display: block;
+  }
+  .map-table thead {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .map-table tbody tr {
+    border-bottom: 1px solid var(--border-default);
+    padding-block: var(--space-4);
+  }
+  .map-table tbody td {
+    display: block;
+    width: auto;
+    border: 0;
+    padding: var(--space-2) 0;
+  }
+  .map-table tbody td::before {
+    display: block;
+    font-size: var(--text-label);
+    font-weight: var(--weight-semibold);
+    color: var(--text-secondary);
+  }
+  .map-table td[data-th]::before {
+    content: attr(data-th);
+  }
 }

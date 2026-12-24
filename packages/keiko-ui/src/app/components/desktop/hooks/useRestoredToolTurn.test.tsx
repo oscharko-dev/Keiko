@@ -5,8 +5,8 @@ import type { Chat, ChatMessage } from "@/lib/types";
 import {
   RESTORED_TURN_POLL_MAX_ATTEMPTS,
   restoredTurnPollDelayMs,
-  useRestoredToolTurn,
-} from "./useRestoredToolTurn";
+} from "./restored-turn-observation";
+import { useRestoredToolTurn } from "./useRestoredToolTurn";
 import { resetClientDiagnosticWriter, setClientDiagnosticWriter } from "@/lib/client-diagnostics";
 
 vi.mock("@/lib/api", async (original) => ({
@@ -167,4 +167,38 @@ it("stops observing once the server settles the turn as failed", async () => {
   });
   expect(vi.mocked(fetchChatMessages)).toHaveBeenCalledTimes(calls);
   expect(onAbandoned).not.toHaveBeenCalled();
+});
+
+it("gives the turn up, and says why, when its observation cannot be loaded", async () => {
+  vi.resetModules();
+  vi.doMock("./restored-turn-observation", () => {
+    throw new TypeError("chunk is gone");
+  });
+  try {
+    const diagnostics = await import("@/lib/client-diagnostics");
+    const report = vi.fn();
+    diagnostics.setClientDiagnosticWriter(report);
+    const hook = await import("./useRestoredToolTurn");
+    const onAbandoned = vi.fn();
+    renderHook(() => hook.useRestoredToolTurn(chat, [pending], false, vi.fn(), onAbandoned));
+    await waitFor(() => expect(onAbandoned).toHaveBeenCalledOnce());
+    expect(report).toHaveBeenCalledWith(
+      "Restored chat turn observation could not be loaded.",
+      expect.objectContaining({ errorKind: "unavailable" }),
+    );
+  } finally {
+    vi.doUnmock("./restored-turn-observation");
+    vi.resetModules();
+  }
+});
+
+it("starts no observation for a chat that was left before it was loaded", async () => {
+  vi.mocked(fetchChatMessages).mockResolvedValue({ messages: [] });
+  const { unmount } = renderHook(() =>
+    useRestoredToolTurn(chat, [pending], false, vi.fn(), vi.fn()),
+  );
+  unmount();
+  await import("./restored-turn-observation");
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(fetchChatMessages).not.toHaveBeenCalled();
 });

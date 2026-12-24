@@ -1,4 +1,5 @@
 import type { GatewayCallRequest } from "./gateway.js";
+import { abortError, requestSignal } from "./caller-abort.js";
 import { physicalSendRequest, SendHeldError } from "./gateway-physical-send.js";
 import type { ContentRedactionPolicy } from "@oscharko-dev/keiko-contracts";
 import {
@@ -23,6 +24,7 @@ import {
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import {
   AuthenticationError,
+  CallerDeadlineError,
   CancelledError,
   ContextOverflowError,
   ERROR_CODES,
@@ -80,7 +82,12 @@ import {
   reportedPartialTokenUsage,
   textFromContent,
 } from "./normalize.js";
-import { redact, redactContent, redactSecretLiterals } from "@oscharko-dev/keiko-security";
+import {
+  distinctiveSecrets,
+  redact,
+  redactContent,
+  redactSecretLiterals,
+} from "@oscharko-dev/keiko-security";
 import {
   CODE_REDACTION_REVISION,
   createStreamingRedactor,
@@ -613,14 +620,6 @@ function chatDispatchFields(
   };
 }
 
-function cancellationWasDeadline(signal: AbortSignal | undefined): boolean {
-  return (
-    signal?.aborted === true &&
-    signal.reason instanceof DOMException &&
-    signal.reason.name === "TimeoutError"
-  );
-}
-
 function requestAbortError(
   signal: AbortSignal,
   modelId: string,
@@ -628,9 +627,14 @@ function requestAbortError(
   phase = "",
 ): CancelledError | TimeoutError {
   const suffix = phase.length === 0 ? "" : ` ${phase}`;
-  return cancellationWasDeadline(signal)
-    ? new TimeoutError(`request for '${modelId}' timed out${suffix}`, secrets)
-    : new CancelledError(`request for '${modelId}' cancelled${suffix}`, secrets);
+  return abortError(
+    signal,
+    {
+      timedOut: `request for '${modelId}' timed out${suffix}`,
+      cancelled: `request for '${modelId}' cancelled${suffix}`,
+    },
+    secrets,
+  );
 }
 
 interface ChatRequestBody {
@@ -721,11 +725,9 @@ function requestDeadline(
   bounds: StreamReadBounds | undefined,
   cancel: AbortSignal | undefined,
 ): RequestDeadline {
-  const withCancel = (signals: readonly AbortSignal[]): AbortSignal =>
-    AbortSignal.any(cancel === undefined ? [...signals] : [...signals, cancel]);
   if (bounds === undefined) {
     return {
-      signal: withCancel([AbortSignal.timeout(timeoutMs)]),
+      signal: requestSignal([AbortSignal.timeout(timeoutMs)], cancel),
       responseStarted: noop,
       dispose: noop,
     };
@@ -733,7 +735,7 @@ function requestDeadline(
   const start = timedAbort(bounds.silenceMs, "the provider did not start its response in time");
   const budget = timedAbort(bounds.budgetMs, "the provider response outlasted its budget");
   return {
-    signal: withCancel([start.signal, budget.signal]),
+    signal: requestSignal([start.signal, budget.signal], cancel),
     responseStarted: start.dispose,
     dispose: (): void => {
       start.dispose();
@@ -1247,11 +1249,16 @@ function redactToolCall(
   exactContent: ValueScrub,
   isExactContentTool: (alias: string) => boolean,
   policy: ContentRedactionPolicy,
+  offered: ReadonlySet<string>,
 ): NormalizedToolCall {
-  const name = redact(call.name, secrets);
+  // The name of an offered tool is Keiko's own: rewritten, the call would match no tool.
+  const name = offered.has(call.name) ? call.name : redact(call.name, secrets);
   const scrub = toolArgumentScrub(name, secrets, exactContent, isExactContentTool, policy);
   return {
     ...call,
+    // The provider's id pairs a call with its result. A real credential in it is still marked, which
+    // every later check refuses; a key that is one of Keiko's words leaves the id usable.
+    id: redact(call.id, distinctiveSecrets(secrets)),
     name,
     arguments: redactUnknown(call.arguments, scrub) as Record<string, unknown>,
   };
@@ -1265,16 +1272,18 @@ interface RedactedResponse {
 function redactResponse(
   response: NormalizedResponse,
   secrets: readonly string[],
-  isExactContentTool: (alias: string) => boolean,
+  catalog: GatewayToolCatalogBridge,
   policy: ContentRedactionPolicy,
   requiredReasoning: boolean,
 ): RedactedResponse {
   const exactContent = literalScrub(secrets);
+  const offered = new Set(catalog.tools.map((tool) => tool.name));
+  const { isExactContentTool } = catalog;
   const redacted: NormalizedResponse = {
     ...response,
     content: redactContent(response.content, policy, secrets),
     toolCalls: response.toolCalls.map((call) =>
-      redactToolCall(call, secrets, exactContent, isExactContentTool, policy),
+      redactToolCall(call, secrets, exactContent, isExactContentTool, policy, offered),
     ),
     structuredOutput: redactRecord(response.structuredOutput, secrets, policy),
     ...(response.reasoning === undefined
@@ -1290,7 +1299,9 @@ function redactResponse(
 
 /** Opaque provider continuation may pass the credential floor only byte for byte. */
 function preserveRequiredReasoning(text: string, secrets: readonly string[]): string {
-  if (redactContent(text, "preserve", secrets) !== text)
+  // It goes back to the model byte for byte; a key that is an everyday word of Keiko's own
+  // ("local") must not end the turn, a real key still does.
+  if (redactContent(text, "preserve", distinctiveSecrets(secrets)) !== text)
     throw new ResponseRedactionError(
       "Required model continuation state failed the credential floor.",
       secrets,
@@ -1319,13 +1330,7 @@ function bindCatalogResponse(
   const { reportedUsage, policy } = options;
   try {
     catalog.assertNativeTransport(response);
-    const redacted = redactResponse(
-      response,
-      secrets,
-      catalog.isExactContentTool,
-      policy,
-      options.requiredReasoning,
-    );
+    const redacted = redactResponse(response, secrets, catalog, policy, options.requiredReasoning);
     if (redacted.toolArgumentsRedacted > 0) {
       onToolArgumentsRedacted(redacted.toolArgumentsRedacted, response.toolCalls.length);
     }
@@ -1360,7 +1365,7 @@ function handBackResponse(
   const redacted = redactResponse(
     response,
     secrets,
-    catalog.isExactContentTool,
+    catalog,
     options.policy,
     options.requiredReasoning,
   ).response;
@@ -1994,8 +1999,11 @@ function recordDataEvent(report: StreamReport): void {
 
 type StreamReadOutcome = "completed" | "whole-body" | "stalled" | "failed";
 
+// Only the provider's own silence is a stall; a caller that stopped waiting proves nothing about it.
 function streamReadOutcome(error: unknown): StreamReadOutcome {
-  return error instanceof TimeoutError ? "stalled" : "failed";
+  return error instanceof TimeoutError && !(error instanceof CallerDeadlineError)
+    ? "stalled"
+    : "failed";
 }
 
 // What one streamed read needs from its call.

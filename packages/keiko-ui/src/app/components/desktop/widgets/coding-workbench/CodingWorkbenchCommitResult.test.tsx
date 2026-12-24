@@ -129,6 +129,30 @@ describe("verified commit outcome in the Code task", () => {
     ).toBeInTheDocument();
   });
 
+  // One place says it: the result card has the reason and the way on.
+  it("gives way to the result card that states a commit that did not happen", () => {
+    const refused = { ...blocked(), reason: "buffers-dirty" } as const;
+    Reflect.deleteProperty(refused, "blockReason");
+    const { rerender } = render(
+      <CodingWorkbenchCommitResult result={refused} runId="run-1" statedInCard />,
+    );
+    expect(screen.queryByTestId("cwb-commit-result")).toBeNull();
+    // What was not shown is not reported as shown.
+    expect(shown).toEqual([]);
+    rerender(<CodingWorkbenchCommitResult result={refused} runId="run-1" />);
+    expect(screen.getByTestId("cwb-commit-result")).toBeVisible();
+  });
+
+  it("keeps the receipt of a commit that happened beside a later one that did not", () => {
+    render(<CodingWorkbenchCommitResult result={receipt()} runId="run-1" statedInCard />);
+    expect(screen.getByTestId("cwb-commit-result")).toHaveAttribute("data-state", "succeeded");
+  });
+
+  it("stays beside the result card for what the project's rules found", () => {
+    render(<CodingWorkbenchCommitResult result={blocked()} runId="run-1" statedInCard />);
+    expect(screen.getByTestId("cwb-commit-result")).toHaveAttribute("data-state", "blocked");
+  });
+
   it("names the red check that holds the commit and the next step", async () => {
     const base = blocked();
     Reflect.deleteProperty(base, "blockReason");

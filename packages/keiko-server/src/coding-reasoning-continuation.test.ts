@@ -281,3 +281,28 @@ it("removes a deployment secret from a held call's texts and leaves the ids alon
   expect(presentToolDetail(detail, [])).toBe(detail);
   expect(presentToolDetail(null, [SECRET])).toBeNull();
 });
+
+it("reads a sent picture from the run that holds it", () => {
+  const runId = "run_picture";
+  const now = Date.parse("2026-12-22T00:00:00Z");
+  const projection = createCodingSafeActivityProjection({ now: () => now });
+  projection.open({
+    runId,
+    workspaceId: "workspace_picture",
+    authorityExpiresAt: "2026-12-22T01:00:00.000Z",
+    workspaceIsCurrent: () => true,
+  });
+  projection.ingest(runId, {
+    kind: "message",
+    messageId: "msg_user",
+    role: "user",
+    occurredAt: "2026-12-22T00:00:00.000Z",
+    attachments: [{ name: "diagram.png", kind: "image" }],
+    pictures: [{ index: 0, mime: "image/png", base64: "iVBORw0KGgo=" }],
+  });
+  const source = codingSafeActivityContentSource(projection, () => false);
+  expect(source?.sentPictureFor?.({ runId, messageId: "msg_user", index: 0 })).toMatchObject({
+    base64: "iVBORw0KGgo=",
+  });
+  expect(source?.sentPictureFor?.({ runId, messageId: "msg_user", index: 1 })).toBeNull();
+});

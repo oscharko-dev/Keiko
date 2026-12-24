@@ -3,11 +3,14 @@ import { describe, expect, it } from "vitest";
 import {
   CODING_WORKBENCH_RUNTIME_REVERT_ACTIONS,
   CODING_WORKBENCH_RUNTIME_REVERT_MAX_COUNT,
+  CODING_WORKBENCH_RUNTIME_REVERT_MAX_FILES,
+  CODING_WORKBENCH_RUNTIME_REVERT_MAX_PATH_CHARS,
   isCodingWorkbenchRuntimeRevertAction,
   unpairedCodingWorkbenchRuntimeRevertChannelPayload,
   validateCodingWorkbenchRuntimeRevertChannelPayload,
 } from "./coding-workbench-runtime-api.js";
 
+const FILE = { path: "src/format/duration.ts", additions: 4, deletions: 2 };
 const STATE = { staged: false, fileCount: 2, additions: 12, deletions: 4 };
 
 describe("turn revert contract (B3, S04)", () => {
@@ -31,6 +34,19 @@ describe("turn revert contract (B3, S04)", () => {
       { session: "active", revert: { ...STATE, fileCount: 0, unsettled: true } },
       { session: "active", revert: { ...STATE, fileCount: 0, indexIncomplete: true } },
       { session: "active", revert: { ...STATE, index: "index-flags-changed" } },
+      { session: "active", revert: { ...STATE, files: [] } },
+      { session: "active", revert: { ...STATE, files: [FILE, { ...FILE, path: "Über uns.md" }] } },
+      {
+        session: "active",
+        revert: {
+          ...STATE,
+          fileCount: 500,
+          files: Array.from({ length: CODING_WORKBENCH_RUNTIME_REVERT_MAX_FILES }, () => ({
+            ...FILE,
+            path: "a".repeat(CODING_WORKBENCH_RUNTIME_REVERT_MAX_PATH_CHARS),
+          })),
+        },
+      },
       {
         session: "active",
         revert: { ...STATE, fileCount: CODING_WORKBENCH_RUNTIME_REVERT_MAX_COUNT },
@@ -62,6 +78,38 @@ describe("turn revert contract (B3, S04)", () => {
       "a non-boolean incomplete-index flag",
       { session: "active", revert: { ...STATE, indexIncomplete: 1 } },
     ],
+    ["files that are no list", { session: "active", revert: { ...STATE, files: FILE } }],
+    [
+      "more files than counted",
+      { session: "active", revert: { ...STATE, files: [FILE, FILE, FILE] } },
+    ],
+    [
+      "more files than the bound",
+      {
+        session: "active",
+        revert: {
+          ...STATE,
+          fileCount: 500,
+          files: Array.from({ length: CODING_WORKBENCH_RUNTIME_REVERT_MAX_FILES + 1 }, () => FILE),
+        },
+      },
+    ],
+    ...[
+      { ...FILE, patch: "+secret" },
+      { ...FILE, additions: -1 },
+      { ...FILE, deletions: 0.5 },
+      { ...FILE, path: "" },
+      { ...FILE, path: "a\nb.ts" },
+      { ...FILE, path: "cod\u202eexe.ts" },
+      { ...FILE, path: "pay\u00adload.ts" },
+      { ...FILE, path: "readme\u{e0041}.md" },
+      { ...FILE, path: "a".repeat(CODING_WORKBENCH_RUNTIME_REVERT_MAX_PATH_CHARS + 1) },
+      { path: FILE.path, additions: 1 },
+      null,
+    ].map((file): [string, unknown] => [
+      `a file entry ${JSON.stringify(file).slice(0, 60)}`,
+      { session: "active", revert: { ...STATE, files: [file] } },
+    ]),
     ["a string count", { session: "active", revert: { ...STATE, fileCount: "2" } }],
     [
       "a count above the bound",

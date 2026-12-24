@@ -21,7 +21,7 @@ import {
 } from "@/lib/optional-widget-i18n";
 import type { OpenEditorFileResult } from "../../hooks/useWorkspace.types";
 import { Icons } from "../../Icons";
-import { FileIcon } from "../shared/projectTree";
+import { FileTypeIcon } from "../../files/FileTypeIcon";
 import { highlightLines, langOf, type Token } from "./shared/syntaxHighlight";
 import { NATIVE_BLOCK_STYLE } from "../../native-element-styles";
 import { ViewerDialog, viewerActionClassName } from "../../modals/ViewerDialog";
@@ -638,7 +638,7 @@ function BinaryFilePreview({
       label={t("filePreview.previewRegionLabel", { name: preview.name })}
     >
       <div className="fpv-meta-card">
-        <FileIcon name={preview.name} />
+        <FileTypeIcon name={preview.name} />
         <h3>{preview.name}</h3>
         <p>{binaryPreviewMessage(preview, t)}</p>
         <div className="fpv-meta">
@@ -818,7 +818,7 @@ function ViewerPreviewFrame({
   return (
     <ViewerDialog
       title={chrome.headerName}
-      icon={<FileIcon name={chrome.fileName} />}
+      icon={<FileTypeIcon name={chrome.fileName} />}
       meta={
         <>
           <span>{chrome.meta}</span>
@@ -947,7 +947,7 @@ function PanelPreviewFrame({
         >
           <BackIcon size={15} />
         </button>
-        <FileIcon name={chrome.fileName} />
+        <FileTypeIcon name={chrome.fileName} />
         <span className="fpv-name" title={chrome.headerName}>
           {chrome.headerName}
         </span>

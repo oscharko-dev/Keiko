@@ -23,12 +23,7 @@
     "packages/keiko-ui/src/app/components/desktop/modals/RelationshipCreateDialog.tsx": [
       "endpoint id"
     ],
-    "packages/keiko-ui/src/app/components/desktop/SafeMarkdown.tsx": [
-      "(opens in new tab)",
-      "Copied",
-      "Copy",
-      "Copy code block"
-    ],
+    "packages/keiko-ui/src/app/components/desktop/SafeMarkdown.tsx": ["(opens in new tab)"],
     "packages/keiko-ui/src/app/components/desktop/widgets/cards/AgentGateCard.tsx": [
       "Approval required",
       "Keiko escalated to you"
@@ -107,7 +102,6 @@
       "This hunk is incomplete because the bounded diff was truncated."
     ],
     "packages/keiko-ui/src/app/components/desktop/widgets/cards/useEditorVerificationRun.ts": [
-      "Verification: ${event.report.overallStatus}",
       "Verification: ${event.stepKind} ${event.status}",
       "Verification: ${event.stepKind}…",
       "Verification: cancel failed",
@@ -175,15 +169,6 @@
       "Paste text",
       "Regression (default)",
       "Requirements"
-    ],
-    "packages/keiko-ui/src/app/components/desktop/windows/WindowFrame.tsx": [
-      "Close",
-      "Full screen",
-      "Minimize",
-      "Reset content zoom to 100%",
-      "Restore",
-      "Zoom content in",
-      "Zoom content out"
     ],
     "packages/keiko-ui/src/app/layout.tsx": [
       "Keiko — a governed agentic workspace for knowledge work.",

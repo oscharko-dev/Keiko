@@ -1,6 +1,7 @@
 import { decodeStoredDocumentContext, encodeStoredDocumentContext } from "./chatDocumentContext.js";
 import { projectChatToolMutationHistory } from "./chatToolMutationProjection.js";
 import { decodeChatToolTranscriptForHistory } from "./chatToolTranscript.js";
+import { listedTurnImages } from "./chatTurnImages.js";
 // ADR-0013 — chat_messages CRUD. shortResult is redacted+truncated to ≤ MAX_SHORT_RESULT before persist.
 // Issue #66 adds:
 //   - `cancelled` to the accepted workflow status set (parity with src/ui/runs.ts RunStatus).
@@ -9,6 +10,7 @@ import { decodeChatToolTranscriptForHistory } from "./chatToolTranscript.js";
 
 import type { DatabaseSync, StatementSync } from "node:sqlite";
 import { randomUUID } from "node:crypto";
+import type { ChatMessageAttachmentWire } from "@oscharko-dev/keiko-contracts/bff-wire";
 import { validateKnowledgePodRetrievalActivity } from "@oscharko-dev/keiko-contracts/runtime/local-knowledge-retrieval-activity";
 import { deepRedactStrings } from "@oscharko-dev/keiko-security";
 import { contentFreeErrorClass, emitServerDiagnostic } from "../diagnostics-log.js";
@@ -24,6 +26,7 @@ import type {
   UpdateChatMessagePatch,
   WorkflowStatus,
   GatewayHistoryVisitor,
+  ChatMessagePage,
 } from "./types.js";
 import { invalidRequest, notFound, UiStoreError } from "./errors.js";
 
@@ -61,6 +64,7 @@ interface MessageRow {
   readonly assistant_response_versions_json: string | null;
   readonly tool_transcript_json: string | null;
   readonly document_context_json: string | null;
+  readonly turn_images_json: string | null;
 }
 
 const MAX_ASSISTANT_RESPONSE_VERSIONS = 50;
@@ -156,6 +160,40 @@ function parseGroundedPreviewCitations(
   }
 }
 
+// What the person sent with the question. A damaged image row costs its cards, never the reading of
+// the conversation; answering the question again still fails closed on it (`readTurnImages`).
+function sentAttachments(
+  row: MessageRow,
+  documents: ChatMessage["documentContext"],
+): ChatMessage["attachments"] {
+  const images = listedTurnImages(row.turn_images_json);
+  if (images === undefined) reportDroppedTurnImages();
+  const attachments: readonly ChatMessageAttachmentWire[] = [
+    ...(images ?? []),
+    ...(documents ?? []).map(
+      ({ id, displayName, sizeBytes, truncated }): ChatMessageAttachmentWire => ({
+        id,
+        kind: "document",
+        name: displayName,
+        sizeBytes,
+        ...(truncated ? { truncated } : {}),
+      }),
+    ),
+  ];
+  return attachments.length === 0 ? undefined : attachments;
+}
+
+function reportDroppedTurnImages(): void {
+  emitServerDiagnostic(undefined, {
+    correlationId: randomUUID(),
+    timestamp: new Date().toISOString(),
+    operation: "store.messages.turn-images.read",
+    source: "store.messages.sent-attachments",
+    errorClass: "StoredTurnImagesInvalid",
+    message: "turn-images-row-dropped",
+  });
+}
+
 function rowToMessage(db: DatabaseSync, row: MessageRow): ChatMessage {
   const history = decodeChatToolTranscriptForHistory(row.tool_transcript_json, {
     messageId: row.id,
@@ -165,6 +203,7 @@ function rowToMessage(db: DatabaseSync, row: MessageRow): ChatMessage {
   const turnState = parseClientTurnState(row.client_turn_state);
   const responseVersions = parseAssistantResponseVersions(row);
   const currentResponse = responseVersions?.at(-1);
+  const documentContext = decodeStoredDocumentContext(row.document_context_json, row.role);
   const message: ChatMessage = {
     id: row.id,
     chatId: row.chat_id,
@@ -182,7 +221,8 @@ function rowToMessage(db: DatabaseSync, row: MessageRow): ChatMessage {
     shortResult: row.short_result ?? undefined,
     taskType: row.task_type ?? undefined,
     groundedAnswer,
-    documentContext: decodeStoredDocumentContext(row.document_context_json, row.role),
+    documentContext,
+    attachments: sentAttachments(row, documentContext),
     toolTranscript: history.transcript,
   };
   return projectChatToolMutationHistory(
@@ -195,7 +235,7 @@ function rowToMessage(db: DatabaseSync, row: MessageRow): ChatMessage {
 }
 
 const COLUMNS =
-  "id, chat_id, role, content, timestamp, run_id, workflow_id, workflow_status, short_result, task_type, grounded_answer_json, grounded_preview_citations_json, client_turn_id, client_turn_state, client_turn_content_digest, assistant_response_versions_json, tool_transcript_json, document_context_json";
+  "id, chat_id, role, content, timestamp, run_id, workflow_id, workflow_status, short_result, task_type, grounded_answer_json, grounded_preview_citations_json, client_turn_id, client_turn_state, client_turn_content_digest, assistant_response_versions_json, tool_transcript_json, document_context_json, turn_images_json";
 
 const SQL_LIST = `SELECT ${COLUMNS} FROM chat_messages WHERE chat_id = ? ORDER BY timestamp ASC, rowid ASC`;
 const SQL_LIST_LIMITED = `
@@ -351,7 +391,9 @@ function processGroundedAnswer(
   // The memory result of the turn holds memory text. It belongs to the live response only: a
   // memory the person deletes must leave no copy in a chat row (#4215).
   const { memory: _liveMemoryResult, ...storable } = raw;
-  const redacted = JSON.stringify(deepRedactStrings(storable, redactString));
+  const redacted = JSON.stringify(
+    deepRedactStrings(storable, redactString, { keepFixedValues: true }),
+  );
   let parsed: unknown;
   try {
     parsed = JSON.parse(redacted) as unknown;
@@ -439,6 +481,32 @@ export function listRecentMessageRows(
     ) as unknown as MessageRow[];
   rows.reverse();
   return rows.map((row) => rowToMessage(db, row));
+}
+
+/**
+ * One page of a conversation, oldest row first: the newest rows, or those before `beforeId`.
+ * `earlierCursor` names the oldest row read whenever the conversation goes back further. The page is
+ * absent when `beforeId` names no row of this chat.
+ */
+export function listMessagePage(
+  db: DatabaseSync,
+  chatId: string,
+  limit: number,
+  beforeId?: string,
+): ChatMessagePage | undefined {
+  if (beforeId === undefined) {
+    return messagePage(listMessagesLimited(db, chatId, limit + 1), limit);
+  }
+  const rows = listRecentMessageRows(db, chatId, limit + 1, beforeId);
+  return rows === undefined ? undefined : messagePage(rows, limit);
+}
+
+/** The one extra row that was read only shows whether anything lies before the page. */
+function messagePage(rows: readonly ChatMessage[], limit: number): ChatMessagePage {
+  if (rows.length <= limit) return { messages: rows };
+  const messages = rows.slice(-limit);
+  const oldest = messages[0];
+  return { messages, ...(oldest === undefined ? {} : { earlierCursor: oldest.id }) };
 }
 
 export function listMessagesPrefixLimited(

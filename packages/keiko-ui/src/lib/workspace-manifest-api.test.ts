@@ -4,6 +4,7 @@ import type {
   WorkspaceRootDescriptor,
   WorkspaceRootRef,
 } from "@oscharko-dev/keiko-contracts";
+import { markAppSessionChanged } from "./app-session-state";
 import {
   fetchWorkspaceManifestAccess,
   fetchWorkspaceManifests,
@@ -54,6 +55,8 @@ function manifest(revision = 1): WorkspaceManifest {
 }
 
 afterEach(() => {
+  // The next test starts in a window whose session was not refused.
+  markAppSessionChanged();
   ensureLocalSession.mockReset();
   ensureLocalSession.mockResolvedValue(false);
   notifySessionChanged.mockReset();

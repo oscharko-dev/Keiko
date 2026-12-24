@@ -120,6 +120,8 @@ export interface ClientDiagnosticSessionRepairReport {
   readonly errorKind?: ActivityLogErrorKind | undefined;
   // The stream whose failure streak asked for the repair.
   readonly stream?: ClientSessionRepairStream | undefined;
+  // Reads this window held back or answered itself while the session was gone.
+  readonly withheldReads?: number | undefined;
 }
 
 // A manual retry's attempt, minted client-side the moment Retry is clicked (PR #3625 review): the
