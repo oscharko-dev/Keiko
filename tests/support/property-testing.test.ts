@@ -205,7 +205,8 @@ describe("measureScaling", () => {
   it("tells a linear scan from a quadratic one", () => {
     const build = (size: number): string => "x".repeat(size);
     const flat = measureScaling({ build, run: linear, size: 1_000, maximumSize: 4_096_000 });
-    const steep = measureScaling({ build, run: quadratic, size: 250, maximumSize: 64_000 });
+    // Four times 16 000 characters already grows fifteenfold; a larger size only costs time.
+    const steep = measureScaling({ build, run: quadratic, size: 250, maximumSize: 16_000 });
     expect(flat.measurable && steep.measurable, JSON.stringify({ flat, steep })).toBe(true);
     expect(scalingRatio(flat)).toBeLessThan(LINEAR_RATIO_MAX);
     expect(scalingRatio(steep)).toBeGreaterThan(LINEAR_RATIO_MAX);
@@ -251,7 +252,8 @@ describe("measureScaling", () => {
       run: (size: number) => {
         sizes.push(size);
         largeRuns += size === 16 ? 1 : 0;
-        const slow = size === 16 && largeRuns <= 6;
+        // The calibration of the large size and its last paired round: only the fastest counts.
+        const slow = size === 16 && (largeRuns <= 3 || largeRuns === 6);
         workedMs += size * 2.5 * (slow ? 3 : 1);
         return workedMs;
       },
@@ -260,6 +262,8 @@ describe("measureScaling", () => {
       cpuMs: () => (workedMs += 0.0001),
     });
     expect(scalingRatio(scaling)).toBeLessThan(LINEAR_RATIO_MAX);
+    // Three calibration and three paired runs: the first measurement passed, none followed.
+    expect(largeRuns).toBe(6);
     expect(sizes.slice(-6)).toEqual([4, 16, 4, 16, 4, 16]);
   });
 

@@ -555,6 +555,8 @@ describe.skipIf(process.platform === "win32")("npm run check:before-push", () =>
       'import { appendFileSync, writeFileSync } from "node:fs";',
       "const told = [process.env.KEIKO_VITEST_MAX_WORKERS, ...process.argv.slice(2)];",
       'writeFileSync("started", told.join("\\n"));',
+      'const { QUALITY_BASE_SHA: base = "", KEIKO_EVIDENCE_DIR: evidence = "" } = process.env;',
+      'appendFileSync("environment", `[${base}${evidence}]`);',
       'appendFileSync("runs", told.slice(1).join(" ") + "\\n");',
       'console.log("\\u001B[41m FAIL \\u001B[49m scripts/__tests__/a.test.mjs > breaks");',
       'console.log("more\\n".repeat(60));',
@@ -571,7 +573,7 @@ describe.skipIf(process.platform === "win32")("npm run check:before-push", () =>
     writeFileSync(join(folder, "a.test.mjs"), 'import "node:fs";\n');
     writeFileSync(join(folder, "b.test.mjs"), 'import http from "node:http";\n');
     fakeVitest();
-    writeFileSync(join(root, ".gitignore"), "started\nruns\n");
+    writeFileSync(join(root, ".gitignore"), "started\nruns\nenvironment\n");
     git("add", ".");
     commitSigned();
     vi.stubEnv("KEIKO_VITEST_MAX_WORKERS", "3");
@@ -613,7 +615,7 @@ describe.skipIf(process.platform === "win32")("npm run check:before-push", () =>
     file("scripts/pack.mjs", 'import "./lib/sizes.mjs";\n');
     manifest("keiko-git");
     fakeVitest();
-    file(".gitignore", "started\nruns\n");
+    file(".gitignore", "started\nruns\nenvironment\n");
     git("add", ".");
     commitSigned();
     git("update-ref", "refs/remotes/origin/dev", "HEAD");
@@ -670,6 +672,9 @@ describe.skipIf(process.platform === "win32")("npm run check:before-push", () =>
     const { asked, options } = recorder();
     expect(await main([], root, options)).toBe(0);
     expect(asked).toEqual([{ git: true, linuxTools: true, sandbox: true }]);
+    asked.length = 0;
+    expect(await main(["--without-suites"], root, options)).toBe(0);
+    expect(asked).toEqual([{ git: false, linuxTools: false, sandbox: false }]);
   }, 60_000);
 
   it("asks for a sandbox for an evaluation alone", async () => {
@@ -705,6 +710,8 @@ describe.skipIf(process.platform === "win32")("npm run check:before-push", () =>
       packages()("packages/keiko-contracts/src/codes.ts");
       vi.stubEnv("FAKE_RED_IN", config);
       expect(await main([], root, CAPABLE)).toBe(1);
+      // A red run does not keep the next one from running.
+      expect(runs()).toHaveLength(2);
       expect(printed.slice(printed.indexOf("RED:"))).toContain(named);
       expect(printed).toContain("the tests of the other packages (3 of 6)");
     },
@@ -718,14 +725,40 @@ describe.skipIf(process.platform === "win32")("npm run check:before-push", () =>
       "run --config vitest.coverage.packages.config.ts packages/keiko-server/src/",
       "run --config packages/keiko-ui/vitest.coverage.config.ts",
     ]);
+    // Their jobs set neither the base nor the folder for evidence.
+    expect(readFileSync(join(root, "environment"), "utf8")).toBe("[][]");
     printed = "";
     expect(await main(["--list"], root)).toBe(0);
     expect(printed).toContain("run       the tests of keiko-ui");
+    printed = "";
+    expect(await main(["--list", "--without-suites"], root)).toBe(0);
+    expect(printed).toContain("left out  the tests of the packages the change reaches (2 of 6;");
+    expect(printed).not.toContain("run       the tests of keiko-ui");
     printed = "";
     git("update-ref", "-d", "refs/remotes/origin/dev");
     expect(await main(["--list"], root)).toBe(0);
     expect(printed).toContain("unknown   the package tests");
   }, 60_000);
+
+  it("selects the package a file is moved out of, and all that depend on it", async () => {
+    const change = packages();
+    change("packages/keiko-contracts/src/moved.ts");
+    git("update-ref", "refs/remotes/origin/dev", "HEAD");
+    mkdirSync(join(root, "packages", "keiko-git", "src"), { recursive: true });
+    git("mv", "packages/keiko-contracts/src/moved.ts", "packages/keiko-git/src/moved.ts");
+    commitSigned();
+    expect(await main([], root, CAPABLE)).toBe(0);
+    expect(runs()[0]).toContain("packages/keiko-contracts/src/");
+    expect(runs()).toContain("run --config packages/keiko-ui/vitest.coverage.config.ts");
+  }, 60_000);
+
+  it("stops where Git cannot say what changed, instead of running no tests", async () => {
+    packages()("packages/keiko-contracts/src/codes.ts");
+    // The comparison needs the tree of the base; the common commit is found without it.
+    const tree = git("rev-parse", "origin/dev^{tree}");
+    rmSync(join(root, ".git", "objects", tree.slice(0, 2), tree.slice(2)));
+    await expect(main(["--list"], root)).rejects.toThrow("git diff --name-only");
+  }, 30_000);
 
   it("leaves the package tests to a caller that asks for it, and names them as not run", async () => {
     packages()("packages/keiko-ui/src/app/page.ts");

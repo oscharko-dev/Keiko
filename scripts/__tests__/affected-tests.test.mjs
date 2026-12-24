@@ -1,6 +1,33 @@
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
-import { affectedPackages, namedFiles, readerPackages, suiteRuns } from "../lib/affected-tests.mjs";
+import {
+  affectedIn,
+  affectedPackages,
+  namedFiles,
+  readerPackages,
+  suiteRuns,
+} from "../lib/affected-tests.mjs";
+
+const ROOT = resolve(import.meta.dirname, "..", "..");
+
+/** The scripts the test configurations of this repository import. */
+function configImports() {
+  const packages = readdirSync(join(ROOT, "packages"), { withFileTypes: true })
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => join("packages", entry.name));
+  const sources = [".", ...packages].flatMap((folder) =>
+    readdirSync(join(ROOT, folder))
+      .filter((name) => /^vitest.*\.config\.ts$/u.test(name))
+      .map((name) => readFileSync(join(ROOT, folder, name), "utf8")),
+  );
+  const imported = sources.flatMap((source) => [
+    ...source.matchAll(/from "[./]+\/scripts\/lib\/([\w-]+\.mjs)"/gu),
+  ]);
+  return [...new Set(imported.map((found) => found[1]))].sort();
+}
 
 // Each name maps to the packages that depend on it.
 const GRAPH = new Map([
@@ -61,10 +88,16 @@ describe("the packages a change reaches", () => {
     file("packages/keiko-sandbox/src/_support.ts", 'read("../../keiko-server/src/x.ts")'),
     file("packages/keiko-tools/src/a.test-support.ts", 'read("../../keiko-server/src/x.ts")'),
     file("packages/keiko-model/src/latest-support.ts", 'const home = "keiko-server/";'),
+    file("packages/keiko-editor/src/testing/app.ts", 'read("../../../keiko-server/src/x.ts")'),
   ];
 
   it.each([
-    ["a package", ["keiko-server"], [], ["keiko-mcp", "keiko-sandbox", "keiko-tools", "keiko-ui"]],
+    [
+      "a package",
+      ["keiko-server"],
+      [],
+      ["keiko-editor", "keiko-mcp", "keiko-sandbox", "keiko-tools", "keiko-ui"],
+    ],
     ["a document", [], ["op-catalog.generated.json"], ["keiko-contracts"]],
     ["a script a helper loads", [], ["pack.mjs"], ["keiko-cli"]],
     ["a file nothing names", [], ["other.mjs"], []],
@@ -73,13 +106,39 @@ describe("the packages a change reaches", () => {
   });
 
   it("names a changed file outside the packages and every script that imports it", () => {
+    // As `git ls-files` lists them: the importer of an importer before what it imports.
     const scripts = [
-      file("scripts/lib/a.mjs", 'import { b } from "./b.mjs";'),
       file("scripts/check.mjs", 'const a = await import("./lib/a.mjs");'),
+      file("scripts/lib/a.mjs", 'import { b } from "./b.mjs";'),
       file("scripts/other.mjs", 'import { c } from "./lib/c.mjs";'),
     ];
     const paths = ["scripts/lib/b.mjs", "native/x.c", "packages/keiko-mcp/src/index.ts"];
     expect([...namedFiles(paths, scripts)].sort()).toEqual(["a.mjs", "b.mjs", "check.mjs", "x.c"]);
+  });
+
+  it("finds the scripts the test configurations load", () => {
+    expect(configImports()).toEqual([
+      "ci-test-selection.mjs",
+      "vitest-duration-sequencer.mjs",
+      "vitest-workers.mjs",
+    ]);
+  });
+
+  it.each(configImports())("reaches every package for a change to %s", async (name) => {
+    const checkout = mkdtempSync(join(tmpdir(), "keiko-affected-"));
+    try {
+      writeFileSync(join(checkout, "package.json"), '{"workspaces":["packages/*"]}');
+      for (const each of ["keiko-a", "keiko-b"]) {
+        mkdirSync(join(checkout, "packages", each), { recursive: true });
+        const manifest = JSON.stringify({ name: `@oscharko-dev/${each}` });
+        writeFileSync(join(checkout, "packages", each, "package.json"), manifest);
+      }
+      const tracked = { code: [], scripts: [] };
+      const found = await affectedIn(checkout, [`scripts/lib/${name}`], tracked);
+      expect(found).toEqual({ packages: ["keiko-a", "keiko-b"], total: 2 });
+    } finally {
+      rmSync(checkout, { recursive: true, force: true });
+    }
   });
 
   it("runs the tests through the configurations of the coverage jobs", () => {

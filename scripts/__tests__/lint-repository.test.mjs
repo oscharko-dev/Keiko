@@ -283,7 +283,8 @@ describe("lint argument forwarding", () => {
 
 describe("legs", () => {
   const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
-  const all = lintPartitions(workspacePackages(root), []);
+  // As CI cuts them: without the packages the ESLint configuration ignores as a whole.
+  const all = lintPartitions(workspacePackages(root), globalIgnores(config));
   const labels = (partitions) => partitions.map(({ label }) => label);
 
   it("lints every partition of this repository in exactly one of the two CI legs", () => {
@@ -298,7 +299,8 @@ describe("legs", () => {
   });
 
   it("gives a new package to the second leg without an entry", () => {
-    const added = lintPartitions([...workspacePackages(root), "keiko-new"], []);
+    const names = [...workspacePackages(root), "keiko-new"];
+    const added = lintPartitions(names, globalIgnores(config));
     expect(labels(legPartitions(added, "2"))).toContain("packages/keiko-new");
   });
 
@@ -385,8 +387,11 @@ describe("main", () => {
       const second = await run(root, { env: { KEIKO_LINT_LEG: "2" } });
       expect(first.calls.map((call) => call.args[0])).toEqual(["."]);
       expect(second.calls.map((call) => call.args[0])).toEqual(["packages/alpha", "packages/beta"]);
+      expect(first.logs.at(-1)).toBe("lint-repository: PASS — 1 partitions");
+      expect(second.logs.at(-1)).toBe("lint-repository: PASS — 2 partitions");
       const failed = await run(root, { env: { KEIKO_LINT_LEG: "2" }, status: () => 1 });
       expect(failed.code).toBe(1);
+      expect(failed.errors).toEqual(["lint-repository: FAIL — packages/alpha, packages/beta"]);
       await expect(run(root, { env: { KEIKO_LINT_LEG: "3" } })).rejects.toThrow(
         "unsupported KEIKO_LINT_LEG 3",
       );

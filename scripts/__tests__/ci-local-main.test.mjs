@@ -62,7 +62,11 @@ case "$1" in
   info) [ ! -f "$state/down" ] || exit 1; echo "12 ${String(memory)} aarch64" ;;
   run) case "$*" in *job-agent.mjs*) cat > /dev/null ;; esac ;;
   volume) case "$*" in *"$(cat "$state/in-use" 2>/dev/null || echo none)"*) exit 1 ;; esac ;;
-  cp) case "$2" in *result.json) cp "$state/result.json" "$3" ;; *) [ ! -f "$state/broken" ] ;; esac ;;
+  cp) case "$2" in
+    *result.json) cp "$state/result.json" "$3" ;;
+    keiko-ci-copy-*) [ ! -f "$state/lost" ] ;;
+    *) [ ! -f "$state/broken" ] ;;
+  esac ;;
 esac
 `;
   writeFileSync(path, body);
@@ -179,6 +183,15 @@ describe.skipIf(process.platform === "win32")("npm run ci:local", () => {
     expect(existsSync(join(root, "work", "run.lock"))).toBe(false);
     const timings = JSON.parse(readFileSync(join(root, "work", "timings.json"), "utf8"));
     expect(Object.keys(timings)).toEqual(["ci.yml/unit"]);
+  });
+
+  it("says so and ends with 2 when the uploads cannot be copied, and keeps the answers", async () => {
+    writeFileSync(join(root, "state", "lost"), "");
+    expect(await runMain("--keep-artifacts")).toBe(2);
+    expect(written).toContain("The uploads could not be kept: ");
+    const [run] = runs();
+    const record = JSON.parse(readFileSync(join(root, "work", run, "result.json"), "utf8"));
+    expect(record.jobs.find(({ name }) => name === "Unit tests").result).toBe("success");
   });
 
   it("keeps the uploads only when asked, and records outputs, log and image of the run", async () => {

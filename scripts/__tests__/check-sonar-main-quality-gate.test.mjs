@@ -128,6 +128,18 @@ describe("Sonar main-branch quality gate", () => {
     );
   });
 
+  it("fails closed when the stored whole-project count is missing", async () => {
+    const { violations, ...stored } = overallMeasures;
+    expect(violations).toBeDefined();
+    const load = async (path) =>
+      path.includes("metricKeys=security_hotspots")
+        ? measurePayload(stored, false)
+        : passingLoad(path);
+    await expect(runSonarMainGate({ headSha, load })).rejects.toThrow(
+      "whole-project issue count is missing",
+    );
+  });
+
   it("adapts CLI environment and reports missing revision input", async () => {
     const calls = [];
     await runSonarMainGateCli({

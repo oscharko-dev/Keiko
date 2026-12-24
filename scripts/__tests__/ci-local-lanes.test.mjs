@@ -682,11 +682,18 @@ describe("the answer of a job's container", () => {
     const folder = mkdtempSync(join(tmpdir(), "ci-local-result-"));
     try {
       const real = join(folder, "real.json");
-      writeFileSync(
-        real,
-        JSON.stringify({ result: "success", steps: [], key: "ci.yml/x", log: "/etc" }),
-      );
-      expect(readResult(real, 0)).toEqual({ result: "success", steps: [] });
+      // Every answer the job agent writes; the job that reads an open output depends on it.
+      const answers = {
+        result: "success",
+        outputs: { built: "yes" },
+        openOutputs: ["digest"],
+        steps: [],
+        memory: 1024,
+        cpuSeconds: 3,
+        crashed: "ran out of memory",
+      };
+      writeFileSync(real, JSON.stringify({ ...answers, key: "ci.yml/x", log: "/etc" }));
+      expect(readResult(real, 0)).toEqual(answers);
       symlinkSync(real, join(folder, "link.json"));
       expect(readResult(join(folder, "link.json"), 0)).toMatchObject({ result: "failure" });
       expect(readResult(folder, 0)).toMatchObject({ result: "failure" });

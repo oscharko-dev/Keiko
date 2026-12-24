@@ -62,14 +62,19 @@ describe("the scanner the quick check takes", () => {
       });
     try {
       git("init", "--quiet");
-      writeFileSync(join(repository, ".gitattributes"), "*.cfg binary\n*.ini -diff\n");
+      // A converter would hand over its own text in place of the file's.
+      git("config", "diff.hide.textconv", "true");
+      const attributes = "*.cfg binary\n*.ini -diff\n*.dat diff=hide\n";
+      writeFileSync(join(repository, ".gitattributes"), attributes);
+      writeFileSync(join(repository, "d.dat"), "fourth-content\n");
       writeFileSync(join(repository, "a.cfg"), "first-content\n");
       writeFileSync(join(repository, "b.ini"), "second-content\n");
       writeFileSync(join(repository, "c.txt"), "\0\nthird-content\n");
       git("add", ".");
       git("-c", "user.email=t@keiko.invalid", "commit", "--quiet", "-m", "add");
       const read = git("log", "-p", "-U0", ...job.env.GITLEAKS_LOG_OPTS.split(" "), "HEAD");
-      for (const content of ["first-content", "second-content", "third-content"]) {
+      const committed = ["first-content", "second-content", "third-content", "fourth-content"];
+      for (const content of committed) {
         expect(read).toContain(`+${content}`);
       }
     } finally {
