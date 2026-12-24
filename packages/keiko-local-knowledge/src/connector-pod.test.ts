@@ -207,6 +207,46 @@ describe("applyConnectorSyncRun — two syncs at once", () => {
     );
   });
 
+  it("removes nothing for a sync without items that was cancelled", async () => {
+    createShell();
+    const deps = indexingDeps(countingAdapter());
+    await applyConnectorSyncRun(deps, sync("initial", "Original guide"));
+    const controller = new AbortController();
+    controller.abort();
+
+    const result = await applyConnectorSyncRun(
+      { ...deps, signal: controller.signal },
+      sync("cancelled-removal"),
+    );
+
+    expect(result.changeSummary.outcome).toBe("cancelled");
+    expect(readConnectorItemFingerprints(store, CAPSULE_ID, SOURCE_ID).size).toBe(1);
+    expect(readConnectorSourceMetadata(store, CAPSULE_ID, SOURCE_ID)?.providerWatermark).toBe(
+      "initial",
+    );
+  });
+
+  it("logs a sync's wait under the id of that sync", async () => {
+    createShell();
+    const deps = indexingDeps(countingAdapter());
+    const ids: (string | undefined)[] = [];
+    const first = applyConnectorSyncRun(deps, sync("initial", "Original guide"));
+    const second = applyConnectorSyncRun(
+      {
+        ...deps,
+        logSink: {
+          write: (event): void => {
+            if (event.op === "indexing.source.refresh-turn") ids.push(event.correlationId);
+          },
+        },
+      },
+      sync("waiting-sync", "Original guide"),
+    );
+    await Promise.all([first, second]);
+
+    expect(ids).toStrictEqual(["waiting-sync", "waiting-sync"]);
+  });
+
   it("publishes a later removal after the earlier sync, not under it", async () => {
     createShell();
     const deps = indexingDeps(countingAdapter());

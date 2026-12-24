@@ -253,6 +253,32 @@ describe("repository_pod_runs ledger table", () => {
 });
 
 describe("repository pod prune", () => {
+  it.each([
+    [
+      "the run's own id",
+      { correlationId: "caller-refresh" },
+      { runId: "waiting-run" },
+      "waiting-run",
+    ],
+    ["the caller's id", { correlationId: "caller-refresh" }, {}, "caller-refresh"],
+  ] as const)("logs a refresh's wait under %s", async (_name, ids, input, expected) => {
+    createShell();
+    const deps = indexingDeps(countingAdapter());
+    const logged: (string | undefined)[] = [];
+    const logSink: KnowledgeLogSink = {
+      write: (event): void => {
+        if (event.op === "indexing.source.refresh-turn") logged.push(event.correlationId);
+      },
+    };
+
+    await Promise.all([
+      refreshRepositoryPod(deps, { runId: "first-run" }),
+      refreshRepositoryPod({ ...deps, ...ids, logSink }, input),
+    ]);
+
+    expect(logged).toStrictEqual([expected, expected]);
+  });
+
   it("keeps a file that a newer refresh restored while the older one was still scanning", async () => {
     createShell();
     const deps = indexingDeps(countingAdapter());

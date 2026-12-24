@@ -642,6 +642,15 @@ function buildAppliedChanges(
   };
 }
 
+// A run that fetched nothing has no indexing job that would see the caller's abort.
+function syncOutcome(
+  signal: AbortSignal | undefined,
+  changes: AppliedChangeInputs,
+): AtlassianSyncTerminalStatus {
+  const stopped = changes.indexing === undefined && signal?.aborted === true;
+  return stopped ? "cancelled" : appliedOutcome(changes);
+}
+
 export async function applyConnectorSyncRun(
   deps: ConnectorPodIndexingDeps,
   input: ConnectorSyncRunInput,
@@ -670,7 +679,7 @@ async function applyConnectorSyncRunInTurn(
   );
   const artifacts = await indexAppliedItems(deps, metadata, rootPath, input.items, carriedMode);
   const changes = buildAppliedChanges(deps, prior, input, artifacts);
-  const outcome = appliedOutcome(changes);
+  const outcome = syncOutcome(deps.signal, changes);
   const applied = outcome === "succeeded" || outcome === "partial";
   const persistedSet: readonly ConnectorItemFingerprint[] = applied
     ? persistAppliedBaseline(deps, changes, artifacts, runId, carriedMode)

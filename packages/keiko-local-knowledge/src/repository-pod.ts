@@ -116,6 +116,8 @@ export interface RepositoryPodIndexingDeps extends RepositoryPodDeps {
   readonly force?: boolean | undefined;
   readonly replacementIdentity?: PodReplacementIdentity | undefined;
   readonly searchModel?: SearchModelReader | undefined;
+  /** The caller's id of this refresh, used for its wait when the run has no id yet. */
+  readonly correlationId?: string | undefined;
 }
 
 export interface CreateRepositoryPodShellInput {
@@ -511,7 +513,7 @@ export async function refreshRepositoryPod(
   input: RefreshRepositoryPodInput = {},
 ): Promise<RepositoryPodRefreshResult> {
   // The fingerprint scan runs before the index job exists, so the turn covers the scan as well.
-  return inPodRefreshTurn({ ...deps, runId: input.runId }, () =>
+  return inPodRefreshTurn({ ...deps, runId: input.runId ?? deps.correlationId }, () =>
     refreshRepositoryPodInTurn(deps, input),
   );
 }

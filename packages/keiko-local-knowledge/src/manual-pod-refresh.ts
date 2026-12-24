@@ -81,6 +81,8 @@ export interface RefreshHtmlManualPodDeps {
   readonly fetcher: ManualCrawlFetcher;
   readonly capsuleId: KnowledgeCapsuleId;
   readonly sourceId: KnowledgeSourceId;
+  /** The caller's id of this refresh, so that a wait for its turn can be read with its job. */
+  readonly correlationId?: string | undefined;
   /** Which model questions are asked with while the pod is written. */
   readonly searchModel?: SearchModelReader | undefined;
   readonly signal?: AbortSignal;
@@ -309,7 +311,9 @@ export async function refreshHtmlManualPod(
   deps: RefreshHtmlManualPodDeps,
 ): Promise<RefreshHtmlManualPodResult> {
   // The crawl runs before the index job exists, so the turn covers the crawl as well.
-  return inPodRefreshTurn(deps, () => refreshHtmlManualPodInTurn(deps));
+  return inPodRefreshTurn({ ...deps, runId: deps.correlationId }, () =>
+    refreshHtmlManualPodInTurn(deps),
+  );
 }
 
 async function refreshHtmlManualPodInTurn(

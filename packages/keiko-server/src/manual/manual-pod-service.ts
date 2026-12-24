@@ -327,6 +327,7 @@ function refreshRun(
   ctx: ManualPodJobContext,
   request: HtmlManualPodRefreshRequest,
   controller: AbortController,
+  jobId: string,
 ): ManualPodJobRunner {
   return (onCrawlEvent): Promise<ManualPodRunOutcome> =>
     refreshHtmlManualPod({
@@ -339,6 +340,7 @@ function refreshRun(
       sourceId: request.sourceId as KnowledgeSourceId,
       signal: controller.signal,
       logSink: processServerLogSink(),
+      correlationId: jobId,
       onCrawlEvent,
     })
       .then((result) => ({
@@ -400,6 +402,7 @@ export function startManualPodRefresh(
         overrides.context ?? productionManualPodJobContext(deps, ctx, base.jobId),
         request,
         controller,
+        base.jobId,
       ),
     deps.diagnostics,
   );

@@ -3956,7 +3956,7 @@ export async function* runIndexingJob(options: IndexingOptions): AsyncIterable<I
     () => running !== undefined && podIndexIsComplete(running),
     options.searchModel,
   );
-  let thrown: { readonly error: unknown } | undefined;
+  let thrown = false;
   try {
     const prepared = await prepareRun(options, jobId, logContext);
     running = prepared.state;
@@ -3965,11 +3965,12 @@ export async function* runIndexingJob(options: IndexingOptions): AsyncIterable<I
     yield emitJobStarted(prepared.state, prepared.sources);
     yield* runToTerminal(prepared);
   } catch (error) {
-    thrown = { error };
+    thrown = true;
+    if (running !== undefined) closeFailedJob(running, error);
     throw error;
   } finally {
     try {
-      if (running !== undefined) closeOpenJob(running, thrown);
+      if (!thrown && running !== undefined) closeOpenJob(running, undefined);
     } finally {
       release();
     }
@@ -4364,6 +4365,17 @@ function finalize(state: RunState, status: IndexingResult["status"]): IndexingRe
   const result = buildResult(state, status, finishedAt);
   logJobFinished(state, result);
   return result;
+}
+
+// Closes the row of a run that ends with a throw. A second failure here must not replace the first.
+function closeFailedJob(state: RunState, error: unknown): void {
+  try {
+    closeOpenJob(state, { error });
+  } catch (closeError) {
+    throw new AggregateError([error, closeError], "indexing failed and its job was not closed", {
+      cause: closeError,
+    });
+  }
 }
 
 // A run can leave its row `running`: a consumer that stops reading before the terminal event skips

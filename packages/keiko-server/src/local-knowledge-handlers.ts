@@ -2481,6 +2481,7 @@ async function runRepositoryPodIndexingJob(
   // contextualRetrieval field a folder pod honours — Issue #2633 parity gap.
   const contextualRetrieval = localKnowledgeContextualRetrievalOptions(deps, capsule);
   await refreshRepositoryPod({
+    ...(options.jobId === undefined ? {} : { correlationId: options.jobId }),
     store,
     capsuleId: capsule.id,
     sourceId,
