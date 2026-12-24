@@ -114,6 +114,18 @@ describe("useChosenCodingModel", () => {
       expect(result.current.listed).toBe("b");
     });
 
+    it.each([
+      { change: "gives way to another default", next: "c", offered: models("b", "c") },
+      { change: "goes while no other can be elected", next: null, offered: [] },
+    ])("still owes that choice when it $change during the run", ({ next, offered }) => {
+      const { result, rerender } = electedA({ savedKnown: false });
+      rerender(input({ selectedId: "a", savedId: "b", offered: models("a", "b"), running: true }));
+      act(() => result.current.adopted(next, true));
+      const configured = models("b", "c", "d");
+      rerender(input({ selectedId: next, savedId: "d", configured, offered }));
+      expect(result.current.listed).toBe("b");
+    });
+
     it("stands in for no choice once the server said there is none", () => {
       const { result, rerender } = electedA({ savedKnown: false });
       rerender(input({ selectedId: "a" }));

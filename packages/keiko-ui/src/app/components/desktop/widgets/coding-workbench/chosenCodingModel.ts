@@ -55,7 +55,7 @@ function chosenModelId(
   elected: ElectedDefault | null,
   lostId: string | null,
 ): string | null {
-  if (input.selectedId === null) return lostId ?? input.savedId;
+  if (input.selectedId === null) return lostId ?? elected?.owedId ?? input.savedId;
   if (input.selectedId !== elected?.modelId) return input.selectedId;
   // A choice saved later, in another window, is for windows opened from then on.
   return input.running ? null : elected.owedId;
@@ -84,6 +84,17 @@ function settledDefault(
   return savedId === elected.modelId ? null : { ...elected, standsIn: false, owedId: savedId };
 }
 
+/** Another default, or none for now, still owes the choice the one before it owed. */
+function nextDefault(
+  previous: ElectedDefault | null,
+  modelId: string | null,
+  savedKnown: boolean,
+): ElectedDefault | null {
+  const owedId = previous?.owedId ?? null;
+  if (modelId === null) return owedId === null ? null : previous;
+  return { modelId, standsIn: !savedKnown, owedId };
+}
+
 /** Another model can be picked, or the list that would name one is being read. */
 function canAsk(input: ChosenCodingModelInput): boolean {
   return input.loading || input.offered.length > 0;
@@ -101,11 +112,7 @@ export function useChosenCodingModel(input: ChosenCodingModelInput): ChosenCodin
   if (settled !== elected) setElected(settled);
   const adopted = useCallback(
     (modelId: string | null, byDefault: boolean): void => {
-      setElected((previous) =>
-        byDefault && modelId !== null
-          ? { modelId, standsIn: !savedKnown, owedId: previous?.owedId ?? null }
-          : null,
-      );
+      setElected((previous) => (byDefault ? nextDefault(previous, modelId, savedKnown) : null));
     },
     [savedKnown],
   );
