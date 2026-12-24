@@ -1,3 +1,4 @@
+import { chatTurnEndAnswerFingerprint } from "@oscharko-dev/keiko-contracts/bff-wire";
 import {
   resetServerLogger,
   resetServerLogFailureNotices,
@@ -5107,6 +5108,35 @@ describe("GET /api/chats/messages", () => {
     expect((await browser.fetch(exact(user.id))).status).toBe(404);
     expect((await browser.fetch(exact(source.id, join(projDir, "different")))).status).toBe(404);
     expect((await fetch(exact(source.id))).status).toBe(401);
+  });
+
+  // #4885: the question holds the record that its answer was cut.
+  it("brings the question along when a page would start on a cut answer", async () => {
+    store.createProject(projDir);
+    const chat = store.createChat(projDir, "Paged", "m");
+    const [, question, answer] = ["Earlier", "Count.", "one, two"].map((content, index) =>
+      store.createMessage({
+        chatId: chat.id,
+        role: index === 2 ? "assistant" : "user",
+        content,
+        timestamp: index + 1,
+        runId: undefined,
+        workflowId: undefined,
+        workflowStatus: undefined,
+        shortResult: undefined,
+        taskType: undefined,
+      }),
+    );
+    const query = new URLSearchParams({ chatId: chat.id, projectPath: projDir, limit: "1" });
+    const page = async (): Promise<unknown> =>
+      (await browser.fetch(url(`/api/chats/messages?${query.toString()}`))).json();
+    expect(await page()).toMatchObject({ messages: [{ id: answer?.id }] });
+    const cut = { reason: "length", answer: chatTurnEndAnswerFingerprint("one, two") } as const;
+    store.updateChatToolTranscript(question?.id ?? "", { kind: "answer-cut", cut }, "cut");
+    expect(await page()).toMatchObject({
+      messages: [{ id: question?.id }, { id: answer?.id }],
+      earlierCursor: question?.id,
+    });
   });
 
   it("lists messages for a chat", async () => {

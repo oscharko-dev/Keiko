@@ -854,6 +854,22 @@ describe("history of an answer cut at the length limit", () => {
     expect(recalled?.match(/assistant \[/gu)).toHaveLength(1);
   });
 
+  it("does not rank a cut answer higher for the words of its note", () => {
+    const { store, chatId, add } = fixture();
+    const said = "Q7-42 drop table.";
+    const cut = { reason: "length" as const, answer: chatTurnEndAnswerFingerprint(said) };
+    store.updateChatToolTranscript(add("user", "Plan?").id, { kind: "answer-cut", cut }, "cut");
+    add("assistant", said);
+    // Eight newer matches fill the excerpts; only a higher score would keep the oldest one.
+    for (let index = 0; index < 8; index += 1) {
+      add("user", "Next?");
+      add("assistant", `Q7-42 step ${String(index)}.`);
+    }
+    const recalled = rehydrateChatHistory(store, chatId, "Q7-42 length limit?", new Set(), []);
+    expect(recalled).toContain("step 7");
+    expect(recalled).not.toContain("drop table");
+  });
+
   it("keeps the cut answer out of the summary of older turns", () => {
     const { store, chatId, add } = cutTurn();
     add("user", "Unrelated later question. ".repeat(100));

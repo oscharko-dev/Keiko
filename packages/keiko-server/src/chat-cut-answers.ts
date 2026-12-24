@@ -14,6 +14,7 @@ interface AnswerRow {
   readonly role: string;
   readonly content: string;
   readonly groundedAnswer?: ChatMessage["groundedAnswer"];
+  readonly responseVersions?: ChatMessage["responseVersions"];
 }
 
 /**
@@ -30,8 +31,10 @@ export function cutAnswerIds<Row extends AnswerRow>(
   const records: ChatCutAnswer[] = [];
   for (const row of rows) {
     if (row.role === "user") records.push(...(recordsOfTurn(row) ?? []));
-    else if (row.role === "assistant" && (takeRecord(records, row.content) || markedCut(row)))
-      cut.add(row.id);
+    else if (row.role === "assistant") {
+      if (takeRecord(records, row.content) || markedCut(row)) cut.add(row.id);
+      useUpVersionRecords(records, row);
+    }
   }
   return cut;
 }
@@ -42,6 +45,13 @@ function takeRecord(records: ChatCutAnswer[], answer: string): boolean {
   if (index < 0) return false;
   records.splice(index, 1);
   return true;
+}
+
+// A record of an earlier version belongs to this answer too and names no later one.
+function useUpVersionRecords(records: ChatCutAnswer[], row: AnswerRow): void {
+  for (const version of row.responseVersions ?? []) {
+    if (version.content !== row.content) takeRecord(records, version.content);
+  }
 }
 
 function markedCut(row: AnswerRow): boolean {

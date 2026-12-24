@@ -604,18 +604,15 @@ describe("memory learning passes", () => {
     });
     const chat = makeChat(deps);
     const { userId } = writeTurn(deps, chat, "I write Atlas in Rust.");
-    deps.store.createMessage({
-      ...NO_RUN,
-      chatId: chat.chatId,
-      role: "assistant",
-      content: "Done.",
-      timestamp: clock + 2,
-    });
-    const cut = { reason: "length" as const, answer: chatTurnEndAnswerFingerprint("Noted.") };
+    for (const [offset, content] of ["Done.", "More."].entries()) {
+      const timestamp = clock + 2 + offset;
+      const row = { ...NO_RUN, chatId: chat.chatId, role: "assistant" as const, content };
+      deps.store.createMessage({ ...row, timestamp });
+    }
+    const cut = { reason: "length" as const, answer: chatTurnEndAnswerFingerprint("Done.") };
     deps.store.updateChatToolTranscript(userId, { kind: "answer-cut", cut }, "cut");
     await memoryLearningRuntime(deps).runPass("inactivity", undefined);
-    expect(sent.join("")).toContain("Done.");
-    expect(sent.join("")).not.toContain("\n\nDone.");
+    expect(sent.join("")).toContain("Noted.\n\nMore.");
   });
 
   it("learns nothing while the person has never decided", async () => {

@@ -1,6 +1,8 @@
 import type { KnowledgeCapsuleId } from "@oscharko-dev/keiko-contracts";
 import { memoryLearningRuntime } from "./memory-learning.js";
 import { browserChatMessages, type ChatLifecycleRefresh } from "./chat-message-projection.js";
+import { cutAnswerIds } from "./chat-cut-answers.js";
+import type { ChatMessagePage } from "./store/types.js";
 import {
   revokeChangedJiraChatAuthority,
   revokeJiraChatAccess,
@@ -2209,6 +2211,25 @@ function readChatHandoffMessage(
   };
 }
 
+// The question of a cut answer holds its record (#4885). A page that would start on such an answer
+// brings the question along, so that the answer is never shown as finished.
+function withCutQuestion(
+  deps: UiHandlerDeps,
+  chatId: string,
+  page: ChatMessagePage,
+): ChatMessagePage {
+  const [first] = page.messages;
+  if (first?.role !== "assistant" || page.earlierCursor === undefined) return page;
+  const earlier = deps.store.listMessagePage(chatId, 1, first.id);
+  const question = earlier?.messages[0];
+  if (question === undefined) return page;
+  const cut = cutAnswerIds([question, first], (user) => user.toolTranscript?.cutAnswers);
+  if (!cut.has(first.id)) return page;
+  const messages = [question, ...page.messages];
+  const earlierCursor = earlier?.earlierCursor;
+  return earlierCursor === undefined ? { messages } : { messages, earlierCursor };
+}
+
 export function handleListMessages(ctx: RouteContext, deps: UiHandlerDeps): RouteResult {
   return runHandlerSync(() => {
     const chatId = requireQuery(ctx, "chatId");
@@ -2230,7 +2251,10 @@ export function handleListMessages(ctx: RouteContext, deps: UiHandlerDeps): Rout
     const before = ctx.url.searchParams.get("before") ?? undefined;
     const page = deps.store.listMessagePage(chatId, limit, before);
     if (page === undefined) return notFoundResult("Chat message not found.");
-    const messages = page.messages.filter((message) => !isLegacyEmptyAssistantPlaceholder(message));
+    const shown = withCutQuestion(deps, chatId, page);
+    const messages = shown.messages.filter(
+      (message) => !isLegacyEmptyAssistantPlaceholder(message),
+    );
     const projection = projectMessagesWithCurrentLocalKnowledgeLifecycle(deps, messages);
     return {
       status: 200,
@@ -2239,9 +2263,11 @@ export function handleListMessages(ctx: RouteContext, deps: UiHandlerDeps): Rout
           projection.messages,
           ctx.correlationId,
           projection.refresh,
-          before === undefined ? undefined : { earlierRemaining: page.earlierCursor !== undefined },
+          before === undefined
+            ? undefined
+            : { earlierRemaining: shown.earlierCursor !== undefined },
         ),
-        ...(page.earlierCursor === undefined ? {} : { earlierCursor: page.earlierCursor }),
+        ...(shown.earlierCursor === undefined ? {} : { earlierCursor: shown.earlierCursor }),
       } satisfies MessagesResponse,
     };
   });

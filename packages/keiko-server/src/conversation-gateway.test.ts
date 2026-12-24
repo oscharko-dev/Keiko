@@ -184,3 +184,21 @@ it("lets a record mark one answer only, so a later identical answer stays finish
   const cut = cutAnswerIds(rows, (user) => (user.id === "u1" ? records : undefined));
   expect([...cut]).toEqual(["a1"]);
 });
+
+it("uses up the records of an answer's earlier versions with it (#4885)", () => {
+  const record = (text: string): { reason: "length"; answer: string } => ({
+    reason: "length",
+    answer: chatTurnEndAnswerFingerprint(text),
+  });
+  const rows = [
+    { id: "u1", role: "user", content: "a" },
+    {
+      id: "a1",
+      role: "assistant",
+      content: "finished",
+      responseVersions: [{ version: 1, content: "one two", timestamp: 1 }],
+    },
+    { id: "a2", role: "assistant", content: "one two" },
+  ];
+  expect([...cutAnswerIds(rows, () => [record("one two")])]).toEqual([]);
+});
