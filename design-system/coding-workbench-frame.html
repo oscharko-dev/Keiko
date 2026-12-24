@@ -1110,7 +1110,9 @@
                 If Git does not answer: "Git did not answer, so the commit state is unknown." A
                 commit on a branch that was switched away from since is named without the branch. A
                 plain fact in secondary text: no icon, no colour, no banner. No line in a folder
-                without Git, or for a turn that changed nothing.
+                without Git, or for a turn that changed nothing. Nothing is said twice: a commit
+                step that has its own line drops "No commit from this turn", and the card of "N open
+                changes" does not count the files again.
               </li>
               <li>
                 One filled button, the next step: Review changes. When a check failed: Let Keiko fix
@@ -2188,6 +2190,12 @@ received "1.0 s"</pre>
                       <div class="hd">
                         <b data-de="2 Dateien geändert">2 files changed</b
                         ><span><span class="wf-add">+6</span> <span class="wf-del">−2</span></span>
+                      </div>
+                      <div
+                        style="color: var(--fg-muted)"
+                        data-de="Commit 04ba63e1c2a9 auf keiko/task/x"
+                      >
+                        Commit 04ba63e1c2a9 on keiko/task/x
                       </div>
                       <ul class="wf-checks">
                         <li class="ok">

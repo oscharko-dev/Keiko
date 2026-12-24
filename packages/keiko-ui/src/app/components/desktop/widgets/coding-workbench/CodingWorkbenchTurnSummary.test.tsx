@@ -593,4 +593,15 @@ describe("the Git line of a turn", () => {
     show({ state: "read", changed: false, uncommittedCount: 1, uncommittedBeforeCount: 1 });
     expect(screen.queryByText(/not committed|No commit/u)).toBeNull();
   });
+
+  it("leaves the missing commit to the line that gives its reason", () => {
+    render(card({ git: read, missed: [{ step: "commit", cause: "unconfirmed" }] }));
+    expect(screen.queryByText(/No commit from this turn/u)).toBeNull();
+    expect(screen.getByText("3 files not committed, 1 of them from before")).toBeVisible();
+  });
+
+  it("does not count the open changes a second time", () => {
+    render(card({ git: read, list: { kind: "open", files: [], count: 3 } }));
+    expect(screen.getByText("No commit from this turn")).toBeVisible();
+  });
 });

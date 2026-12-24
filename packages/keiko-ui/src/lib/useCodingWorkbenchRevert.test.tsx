@@ -97,6 +97,30 @@ describe("useCodingWorkbenchRevert", () => {
     expect(result.current.git).toBeNull();
   });
 
+  it("reads Git again after the person's own change and keeps the last answer meanwhile", async () => {
+    const git = {
+      state: "read",
+      changed: true,
+      uncommittedCount: 1,
+      uncommittedBeforeCount: 0,
+    } as const;
+    getRevertStateMock.mockResolvedValue({ ...active(), git });
+    const { result } = renderHook(() =>
+      useCodingWorkbenchRevert({ ...LIVE, live: false, settled: true }),
+    );
+    await elapse();
+    getRevertStateMock.mockResolvedValue({ ...active(), git: { ...git, uncommittedCount: 0 } });
+
+    act(() => {
+      window.dispatchEvent(new Event("focus"));
+    });
+    expect(result.current.git).toEqual(git);
+    await elapse();
+
+    expect(result.current.git).toEqual({ ...git, uncommittedCount: 0 });
+    expect(getRevertStateMock).toHaveBeenCalledTimes(2);
+  });
+
   it("coalesces a burst of revisions and settled tools into one read", async () => {
     const { rerender } = renderHook(
       (input: UseCodingWorkbenchRevertInput) => useCodingWorkbenchRevert(input),

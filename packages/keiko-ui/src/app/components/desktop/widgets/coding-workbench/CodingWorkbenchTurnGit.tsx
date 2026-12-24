@@ -19,8 +19,14 @@ export function turnGitLineShown(
 /** Git's own answer, as a plain fact: what was committed and what is still uncommitted. */
 export function CodingWorkbenchTurnGit({
   git,
+  commitMissed,
+  countsOpen,
 }: {
   readonly git: CodingWorkbenchRuntimeGitOutcome | null | undefined;
+  /** The card already names the commit that did not happen, with its reason. */
+  readonly commitMissed: boolean;
+  /** The card already lists and counts the open changes. */
+  readonly countsOpen: boolean;
 }): ReactNode {
   const t = useCodingWorkbenchTranslate();
   if (!git || !turnGitLineShown(git)) return null;
@@ -28,9 +34,10 @@ export function CodingWorkbenchTurnGit({
     return <p className={styles.cmpTurnGit}>{t("codingWorkbench.turnSummary.git.unreadable")}</p>;
   const { commit, uncommittedCount, uncommittedBeforeCount } = git;
   const parts = [
-    commitText(commit, t),
-    ...uncommittedText(uncommittedCount, uncommittedBeforeCount, t),
+    ...(commit === undefined && commitMissed ? [] : [commitText(commit, t)]),
+    ...(countsOpen ? [] : uncommittedText(uncommittedCount, uncommittedBeforeCount, t)),
   ];
+  if (parts.length === 0) return null;
   return <p className={styles.cmpTurnGit}>{parts.join(" · ")}</p>;
 }
 

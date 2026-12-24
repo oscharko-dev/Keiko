@@ -205,7 +205,11 @@ export function CodingWorkbenchTurnSummary(props: TurnSummaryProps): ReactNode {
     <section className={styles.cmpTurnSummary} aria-label={t("codingWorkbench.turnSummary.title")}>
       <TurnHeader list={list} revert={revert} durationMs={facts.durationMs} stopped={stopped} />
       <CodingWorkbenchTurnFiles list={list} changes={changes} onOpen={onReview} />
-      <CodingWorkbenchTurnGit git={props.git} />
+      <CodingWorkbenchTurnGit
+        git={props.git}
+        commitMissed={missed.some(({ step }) => step === "commit")}
+        countsOpen={list.kind === "open"}
+      />
       <CodingWorkbenchTurnLines
         failure={facts.failure}
         missed={missed}

@@ -13,6 +13,11 @@ import {
 import { getCodingWorkbenchRuntimeRevertState } from "./coding-workbench-runtime-api";
 import { clientErrorSummary, correlationIdOf } from "./client-error-summary";
 import { reportClientDiagnostic } from "./client-diagnostics";
+import { GIT_REPOSITORY_STATE_INVALIDATED_EVENT } from "@/app/components/desktop/widgets/cards/git-repository-state-events";
+import {
+  WORKSPACE_FILE_MUTATED_EVENT,
+  workspaceFileMutationDetail,
+} from "@/app/components/desktop/widgets/cards/workspace-file-events";
 
 /** Coalesces the burst of revisions and settled tools one turn produces into one read. */
 export const CODING_WORKBENCH_REVERT_REFRESH_DEBOUNCE_MS = 300;
@@ -63,6 +68,9 @@ export function useCodingWorkbenchRevert(
   // A re-pair without a page load reads the counts again.
   const redemptions = useCodingAppSessionRedemptions();
   const scope = JSON.stringify([runId, revision, changeSignal, redemptions, settled]);
+  // The person commits or discards outside the run, so what Git holds is read again then. The last
+  // answer stays meanwhile: hiding it on every return would make the card jump.
+  const returns = useGitReturns(settled);
 
   useEffect(() => {
     if (runId === undefined || !reads) {
@@ -70,7 +78,7 @@ export function useCodingWorkbenchRevert(
       return;
     }
     return startRevertSync(runId, (value, git) => setScoped({ runId, scope, value, git }));
-  }, [runId, reads, scope]);
+  }, [runId, reads, scope, returns]);
 
   if (!reads || scoped === null || scoped.runId !== runId)
     return { revert: null, git: null, refreshing: false };
@@ -82,6 +90,27 @@ export function useCodingWorkbenchRevert(
     scope,
     refreshing: live && refreshing,
   };
+}
+
+/** Counts the person's returns and Git or file changes of their own, while they can matter. */
+function useGitReturns(listening: boolean): number {
+  const [returns, setReturns] = useState(0);
+  useEffect(() => {
+    if (!listening) return;
+    const again = (): void => setReturns((count) => count + 1);
+    const fileChanged = (event: Event): void => {
+      if (workspaceFileMutationDetail(event)?.provenance !== "agent") again();
+    };
+    window.addEventListener("focus", again);
+    window.addEventListener(GIT_REPOSITORY_STATE_INVALIDATED_EVENT, again);
+    window.addEventListener(WORKSPACE_FILE_MUTATED_EVENT, fileChanged);
+    return (): void => {
+      window.removeEventListener("focus", again);
+      window.removeEventListener(GIT_REPOSITORY_STATE_INVALIDATED_EVENT, again);
+      window.removeEventListener(WORKSPACE_FILE_MUTATED_EVENT, fileChanged);
+    };
+  }, [listening]);
+  return returns;
 }
 
 function startRevertSync(
