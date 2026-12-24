@@ -57,12 +57,12 @@
 
   var paletteFrame;
   function switchPalette() {
-    root.setAttribute("data-palette-switch", "");
+    root.dataset.paletteSwitch = "";
     window.cancelAnimationFrame(paletteFrame);
     // Keep transitions off through the first paint, even after rapid key repeats.
     paletteFrame = window.requestAnimationFrame(function () {
       paletteFrame = window.requestAnimationFrame(function () {
-        root.removeAttribute("data-palette-switch");
+        delete root.dataset.paletteSwitch;
       });
     });
   }
@@ -80,7 +80,7 @@
   function applyContrast(c) {
     switchPalette();
     if (c === "more") root.dataset.hc = "more";
-    else root.removeAttribute("data-hc");
+    else delete root.dataset.hc;
     store(CONTRAST_KEY, c);
   }
 
@@ -215,10 +215,10 @@
     control.appendChild(appearance.row);
     control.appendChild(contrast.row);
 
-    if (legacy && legacy.parentNode) legacy.parentNode.replaceChild(control, legacy);
+    if (legacy?.parentNode) legacy.parentNode.replaceChild(control, legacy);
     else {
       var nav = document.querySelector(".nav .nav-foot") || document.querySelector(".nav");
-      if (nav && nav.parentNode) nav.parentNode.insertBefore(control, nav);
+      if (nav?.parentNode) nav.parentNode.insertBefore(control, nav);
     }
 
     appearance.paint(readTheme());
@@ -230,11 +230,11 @@
         return b.dataset.val === "more";
       });
       var isAuto = readContrast() === "auto";
-      var osOn = osHC && osHC.matches;
-      if (highBtn) highBtn.setAttribute("data-os-resolved", isAuto && osOn ? "true" : "false");
+      var osOn = osHC?.matches;
+      if (highBtn) highBtn.dataset.osResolved = isAuto && osOn ? "true" : "false";
     }
     reflectOS();
-    if (osHC && osHC.addEventListener) {
+    if (osHC?.addEventListener) {
       osHC.addEventListener("change", function () {
         switchPalette();
         reflectOS();

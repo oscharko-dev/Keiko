@@ -377,7 +377,8 @@ function splitTopLevelPlus(src) {
 function jsOperandToOp(operand) {
   // P(...) case
   if (/^P\s*\(/u.test(operand)) {
-    const inner = extractParen(operand, operand.indexOf("("));
+    // Prettier leaves a trailing comma when it wraps the argument of P() onto its own line.
+    const inner = extractParen(operand, operand.indexOf("(")).trim().replace(/,$/u, "");
     // Helper call inside P(...)
     const helperCall = parseHelperCall(inner);
     if (helperCall) return helperCall;
@@ -434,11 +435,9 @@ function matchStringLiteral(src) {
 
 const normaliseArg = (arg) => String(arg).replace(/\s+/gu, "");
 
-// The two files call gearPath with different signatures — lift-icons.jsx passes a single
-// destructured options object `gearPath({ cx, cy, rOut, ... })`, lift-glyphs.js uses the
-// positional form `gearPath(cx, cy, rOut, ...)`. Both implementations use the same math on
-// the same field-order underneath, so this expands the JSX side's single object argument to
-// the same positional tuple the JS side uses.
+// Both files call gearPath with one options object, `gearPath({ cx, cy, rOut, ... })`. It is
+// expanded to a positional tuple in this field order, so the order in which the object names
+// its fields never counts.
 const GEAR_PATH_ORDER = ["cx", "cy", "rOut", "rIn", "teeth", "half", "slope", "gapHalf"];
 
 function normaliseCallArgs(helper, args) {

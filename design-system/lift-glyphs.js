@@ -146,7 +146,7 @@
     }
     return "M " + o.join(" L ") + " Z";
   }
-  function gearPath(cx, cy, rOut, rIn, teeth, half, slope, gapHalf) {
+  function gearPath({ cx, cy, rOut, rIn, teeth, half, slope, gapHalf }) {
     var start = 270 + gapHalf,
       end = 270 + 360 - gapHalf,
       nodes = [],
@@ -240,7 +240,19 @@
       P("M13.4 4.55 L19.6 8 L12 12.2 L4.4 8 L10.6 4.55") +
       P("M4.4 12 L12 16.2 L19.6 12") +
       P("M4.4 16 L12 20.2 L19.6 16"),
-    settings: P(gearPath(12, 12, 8.7, 6.4, 8, 8, 7, 6.7)) + '<circle cx="12" cy="12" r="2.7"/>',
+    settings:
+      P(
+        gearPath({
+          cx: 12,
+          cy: 12,
+          rOut: 8.7,
+          rIn: 6.4,
+          teeth: 8,
+          half: 8,
+          slope: 7,
+          gapHalf: 6.7,
+        }),
+      ) + '<circle cx="12" cy="12" r="2.7"/>',
     comment:
       P(box(3.5, 4.5, 17, 12, 3.2)) +
       P("M8.4 16.5 L6.3 19.8 L11.1 16.5") +
@@ -576,15 +588,15 @@
   };
 
   function svg(name, size) {
-    size = size || 22;
-    if (!Object.prototype.hasOwnProperty.call(G, name)) {
+    var px = size || 22;
+    if (!Object.hasOwn(G, name)) {
       window.console.warn('[LiftGlyph] unknown data-licon name: "' + name + '"');
     }
     return (
       '<svg width="' +
-      size +
+      px +
       '" height="' +
-      size +
+      px +
       '" viewBox="0 0 24 24" fill="none" stroke="currentColor" ' +
       'stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
       (G[name] || "") +
@@ -594,10 +606,7 @@
   function render(root) {
     (root || document).querySelectorAll("[data-licon]").forEach(function (el) {
       if (el.dataset.liconDone) return;
-      el.innerHTML = svg(
-        el.getAttribute("data-licon"),
-        parseInt(el.getAttribute("data-size") || "22", 10),
-      );
+      el.innerHTML = svg(el.dataset.licon, Number.parseInt(el.dataset.size || "22", 10));
       el.dataset.liconDone = "1";
     });
   }

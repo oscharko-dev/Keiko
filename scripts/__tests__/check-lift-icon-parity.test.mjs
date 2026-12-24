@@ -66,6 +66,18 @@ describe("scripts/check-lift-icon-parity.mjs — lift-icons.jsx ↔ lift-glyphs.
     expect(divergences.some((d) => d.startsWith("plus:"))).toBe(true);
   });
 
+  it("bites when a gearPath option is changed in lift-glyphs.js", () => {
+    // Both sides pass gearPath one options object; the JS side must be read field by field.
+    const { jsxCopy, jsCopy } = fixtureCopy();
+    const original = readFileSync(jsCopy, "utf8");
+    const mutated = original.replace("gapHalf: 6.7", "gapHalf: 6.9");
+    expect(mutated, "sanity: the gearPath option must exist in lift-glyphs.js").not.toBe(original);
+    writeFileSync(jsCopy, mutated);
+
+    const divergences = checkParity({ jsxPath: jsxCopy, jsPath: jsCopy });
+    expect(divergences.some((d) => d.startsWith("settings:"))).toBe(true);
+  });
+
   it("bites when a helper call argument is changed on the JSX side", () => {
     // Change one integer inside a helper call — same helper, different geometry. This is
     // the second class of edit the gate must catch (the first is a literal path-data byte).
