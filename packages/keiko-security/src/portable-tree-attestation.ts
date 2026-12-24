@@ -39,6 +39,26 @@ const ASYNC_IO_STEPS_PER_YIELD = 256;
 const PORTABLE_TREE_READ_FLAGS = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
 const SHA256 = /^[a-f0-9]{64}$/u;
 
+// What differed between the two looks at a tree, never where: no name or path leaves this module.
+const TREE_DIFFERENCES = [
+  "entry-count",
+  "name",
+  "dev",
+  "ino",
+  "mode",
+  "nlink",
+  "size",
+  "mtime",
+  "ctime",
+  "birthtime",
+] as const;
+type TreeDifference = (typeof TREE_DIFFERENCES)[number];
+
+interface TreeChange {
+  readonly differs: readonly TreeDifference[];
+  readonly entryKind?: "directory" | "file";
+}
+
 const SECURITY_PORTABLE_TREE_ATTESTATION_FAILED_OPERATION = defineActivityLogOperation({
   contractKind: "activity-log-operation",
   schemaVersion: 1,
@@ -54,6 +74,21 @@ const SECURITY_PORTABLE_TREE_ATTESTATION_FAILED_OPERATION = defineActivityLogOpe
       values: ["async", "sync"],
     },
     failureKind: { type: "string", dataClass: "error-kind", required: true, maxLength: 64 },
+    // Set when the tree changed between the two looks.
+    differs: {
+      type: "string-array",
+      dataClass: "closed-enum",
+      required: false,
+      values: [...TREE_DIFFERENCES],
+      maxLength: 16,
+      maxItems: 10,
+    },
+    entryKind: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: ["directory", "file"],
+    },
   },
   causal: "none",
   lifecycle: "failure",
@@ -75,6 +110,7 @@ export class PortableTreeAttestationError extends Error {
   public constructor(
     message: string,
     public readonly kind: "cancelled" | "integrity" | "timeout" = "integrity",
+    public readonly change?: TreeChange,
   ) {
     super(message);
     this.name = "PortableTreeAttestationError";
@@ -83,6 +119,14 @@ export class PortableTreeAttestationError extends Error {
 
 function fail(message: string, kind: "cancelled" | "integrity" | "timeout" = "integrity"): never {
   throw new PortableTreeAttestationError(message, kind);
+}
+
+function failChanged(change: TreeChange): never {
+  throw new PortableTreeAttestationError(
+    "portable handoff tree changed during attestation",
+    "integrity",
+    change,
+  );
 }
 
 function assertDeadline(deadline: number): void {
@@ -311,12 +355,12 @@ function historicalChildren(
   names: readonly string[],
   children: readonly TreeEntrySnapshot[],
 ): TreeEntrySnapshot[] {
-  if (names.length !== children.length) fail("portable handoff tree changed during attestation");
+  if (names.length !== children.length) failChanged({ differs: ["entry-count"] });
   const captured = new Map(children.map((entry) => [entry.name, entry]));
   return names.map((name) => {
     const path = directory === "" ? name : `${directory}/${name}`;
     const entry = captured.get(path);
-    if (entry === undefined) fail("portable handoff tree changed during attestation");
+    if (entry === undefined) failChanged({ differs: ["name"] });
     captured.delete(path);
     return entry;
   });
@@ -324,9 +368,7 @@ function historicalChildren(
 
 function assertUnchangedDirectory(expected: BigIntStats, current: BigIntStats): void {
   assertOpenedDirectory(expected, current);
-  if (!sameTreeEntry({ name: "", stat: expected }, { name: "", stat: current })) {
-    fail("portable handoff tree changed during attestation");
-  }
+  assertSameEntry({ name: "", stat: expected }, { name: "", stat: current }, "directory");
 }
 
 function* restoreHistoricalDirectoryOrder(
@@ -388,40 +430,45 @@ function* portableTreeSnapshot(
   };
 }
 
-function sameTreeEntry(left: TreeEntrySnapshot, right: TreeEntrySnapshot): boolean {
-  return (
-    left.name === right.name &&
-    left.stat.dev === right.stat.dev &&
-    left.stat.ino === right.stat.ino &&
-    left.stat.mode === right.stat.mode &&
-    left.stat.nlink === right.stat.nlink &&
-    left.stat.size === right.stat.size &&
-    left.stat.mtimeNs === right.stat.mtimeNs &&
-    left.stat.ctimeNs === right.stat.ctimeNs &&
-    left.stat.birthtimeNs === right.stat.birthtimeNs
-  );
+function entryDifferences(left: TreeEntrySnapshot, right: TreeEntrySnapshot): TreeDifference[] {
+  const same: Readonly<Record<Exclude<TreeDifference, "entry-count">, boolean>> = {
+    name: left.name === right.name,
+    dev: left.stat.dev === right.stat.dev,
+    ino: left.stat.ino === right.stat.ino,
+    mode: left.stat.mode === right.stat.mode,
+    nlink: left.stat.nlink === right.stat.nlink,
+    size: left.stat.size === right.stat.size,
+    mtime: left.stat.mtimeNs === right.stat.mtimeNs,
+    ctime: left.stat.ctimeNs === right.stat.ctimeNs,
+    birthtime: left.stat.birthtimeNs === right.stat.birthtimeNs,
+  };
+  return TREE_DIFFERENCES.filter((field) => field !== "entry-count" && !same[field]);
 }
 
-function sameTreeEntries(
-  left: readonly TreeEntrySnapshot[],
-  right: readonly TreeEntrySnapshot[],
-): boolean {
-  return (
-    left.length === right.length &&
-    left.every((entry, index) => {
-      const current = right[index];
-      return current !== undefined && sameTreeEntry(entry, current);
-    })
-  );
+function assertSameEntry(
+  before: TreeEntrySnapshot,
+  after: TreeEntrySnapshot | undefined,
+  entryKind: "directory" | "file",
+): void {
+  const differs =
+    after === undefined ? (["entry-count"] as const) : entryDifferences(before, after);
+  if (differs.length > 0) failChanged({ differs, entryKind });
+}
+
+function assertSameEntries(
+  before: readonly TreeEntrySnapshot[],
+  after: readonly TreeEntrySnapshot[],
+  entryKind: "directory" | "file",
+): void {
+  before.forEach((entry, index) => {
+    assertSameEntry(entry, after[index], entryKind);
+  });
+  if (before.length !== after.length) failChanged({ differs: ["entry-count"], entryKind });
 }
 
 function assertSameTreeSnapshot(before: TreeSnapshot, after: TreeSnapshot): void {
-  if (
-    !sameTreeEntries(before.directories, after.directories) ||
-    !sameTreeEntries(before.files, after.files)
-  ) {
-    fail("portable handoff tree changed during attestation");
-  }
+  assertSameEntries(before.directories, after.directories, "directory");
+  assertSameEntries(before.files, after.files, "file");
 }
 
 function uint32(value: number): Buffer {
@@ -788,6 +835,10 @@ async function runTreeMachineAsync(
   }
 }
 
+function changeFields(error: unknown): Partial<TreeChange> {
+  return error instanceof PortableTreeAttestationError ? (error.change ?? {}) : {};
+}
+
 function logAttestationFailure(
   sink: SecurityLogSink | undefined,
   driver: "async" | "sync",
@@ -798,7 +849,7 @@ function logAttestationFailure(
     activityLogEvent(
       SECURITY_PORTABLE_TREE_ATTESTATION_FAILED_OPERATION,
       { level: "error", errorKind: attestationErrorKind(error) },
-      { driver, failureKind: securityErrorKind(error) },
+      { driver, failureKind: securityErrorKind(error), ...changeFields(error) },
     ),
   );
 }

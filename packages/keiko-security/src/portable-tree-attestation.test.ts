@@ -14,6 +14,7 @@ import {
   writeFileSync,
   type PathLike,
   type Mode,
+  utimesSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -246,6 +247,42 @@ describe("portable KHT1 tree attestation", () => {
       ),
     ).rejects.toThrow(/changed during attestation/u);
     expect(rewritten).toBe(true);
+  });
+
+  // A start ended because an entry differed, and the log did not say in what.
+  it("names what differed between the two looks, and no path", async () => {
+    const root = fixtureRoot();
+    const first = join(root, "a.txt");
+    writeFileSync(first, "old");
+    writeFileSync(join(root, "z.bin"), Buffer.alloc(4 * 1024 * 1024 + 1));
+    const events: SecurityLogEvent[] = [];
+    let touched = false;
+
+    await expect(
+      hashPortableTreeKht1(
+        root,
+        operation({
+          securityLogSink: { write: (event): void => void events.push(event) },
+          yieldControl: () => {
+            if (!touched) {
+              touched = true;
+              utimesSync(first, new Date(0), new Date(0));
+            }
+            return Promise.resolve();
+          },
+        }),
+      ),
+    ).rejects.toThrow(/changed during attestation/u);
+
+    const line = expectActivityLogProof(
+      "security.portable-tree-attestation.failed.driver",
+      formatActivityLogProofLine(events[0] ?? {}),
+    );
+    expect(line).toMatchObject({ entryKind: "file" });
+    expect(line.differs).toEqual(expect.arrayContaining(["mtime", "ctime"]));
+    expect(line.differs).not.toContain("size");
+    expect(JSON.stringify(events)).not.toContain("a.txt");
+    expect(JSON.stringify(events)).not.toContain(root);
   });
 
   it("rejects parent-directory rebinding through the async driver", async () => {
