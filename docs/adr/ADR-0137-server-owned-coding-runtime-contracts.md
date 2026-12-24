@@ -572,8 +572,10 @@ nothing while it waits. Resume lets it through the ordinary admission; Stop or a
 the pause makes that admission refuse it; a caller that leaves ends its wait. A pause is the
 person's choice, so it is never counted as a failed turn. A pause does not use up the run's working
 time: every limit of the run's duration moves by the time it was paused, at most 24 hours in all, and
-grants no further action or budget. Two limits still count waiting time: a pause for an operator
-decision, such as script trust, and the runtime limit of a CI repair, which follow-up runs share. The hold ends when the run's time limit, moved so, runs out. Every runtime-side bound
+grants no further action or budget. A tool's wait for a person's decision, such as script trust, stops
+the same clock; work of the run that goes on beside it is not counted for that time either, within
+the same upper limit and the same call budgets. The runtime limit of a CI repair, which follow-up
+runs share, still counts wall time. The hold ends when the run's time limit, moved so, runs out. Every runtime-side bound
 on a call the pause may hold (the generated tool clients, the policy and approval asks, OpenCode's
 provider header wait) outlasts the longest hold through one rule, `outlastingPauseHold`, so the
 server and never the client ends a held call.

@@ -649,6 +649,57 @@ describe("CodingRuntimeAuthorityService", () => {
     expect(authority.admitModelCall(capability, Date.parse(NOW)).ok).toBe(false);
   });
 
+  it("leaves a wait for a person's decision out of the run's time, capabilities included", () => {
+    const capabilities = createInMemoryRuntimeCapabilityStore({ nowMs: () => Date.parse(NOW) });
+    const authority = new CodingRuntimeAuthorityService(
+      new EditorAgentAuthorityRegistry(),
+      () => "run-1",
+      () => "nonce-1",
+      undefined,
+      capabilities,
+    );
+    const minted = mint(authority, intent, false);
+    if (!minted.ok) throw new Error("expected mint");
+    expect(authority.transition("run-1", "ready", NOW)).toBe(true);
+    expect(authority.transition("run-1", "running", NOW)).toBe(true);
+    const issued = authority.runtimeDeadline("run-1", Date.parse(NOW));
+    if (issued === undefined) throw new Error("expected a run deadline");
+    const later = (ms: number): string => new Date(Date.parse(NOW) + ms).toISOString();
+
+    authority.awaitDecision("run-1", true, NOW);
+    expect(authority.runtimeDeadline("run-1", Date.parse(later(3_600_000)))).toBe(
+      issued + 3_600_000,
+    );
+    // Still admitted while it waits, also past the issued expiry.
+    expect(authority.admitModelCall(minted.modelGatewayCapability, issued + 1_000)).toMatchObject({
+      ok: true,
+    });
+    authority.awaitDecision("run-1", false, later(3_600_000));
+    expect(authority.runtimeDeadline("run-1", Date.parse(later(7_200_000)))).toBe(
+      issued + 3_600_000,
+    );
+  });
+
+  it("renews nothing for a wait that opens after the run's time ran out", () => {
+    const capabilities = createInMemoryRuntimeCapabilityStore({ nowMs: () => Date.parse(NOW) });
+    const authority = new CodingRuntimeAuthorityService(
+      new EditorAgentAuthorityRegistry(),
+      () => "run-1",
+      () => "nonce-1",
+      undefined,
+      capabilities,
+    );
+    const minted = mint(authority, intent, false);
+    if (!minted.ok) throw new Error("expected mint");
+    expect(authority.transition("run-1", "ready", NOW)).toBe(true);
+    expect(authority.transition("run-1", "running", NOW)).toBe(true);
+    const issued = authority.runtimeDeadline("run-1", Date.parse(NOW));
+    if (issued === undefined) throw new Error("expected a run deadline");
+    const renew = vi.spyOn(capabilities, "renewRun");
+    authority.awaitDecision("run-1", true, new Date(issued + 1).toISOString());
+    expect(renew).not.toHaveBeenCalled();
+  });
+
   it("holds a paused run's call past the tool and header bounds until Resume, and ends it at the pause's upper bound", async () => {
     vi.useFakeTimers({ now: Date.parse(NOW) });
     try {

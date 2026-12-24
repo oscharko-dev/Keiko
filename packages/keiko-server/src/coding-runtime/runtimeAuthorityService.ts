@@ -1846,10 +1846,32 @@ export class CodingRuntimeAuthorityService {
     const nowMs = Date.parse(nowIso);
     if (paused) clock.resume(runId, nowMs);
     else clock.pause(runId, nowMs);
+    if (!isTerminalRuntimeState(target)) this.renewForClock(runId, nowMs);
+  }
+
+  // While the clock stands the capabilities end at the pause's upper limit, afterwards at the
+  // issued expiry plus the time it stood.
+  private renewForClock(runId: string, nowMs: number): void {
     const minted = this.mintedRuntimeDeadline;
-    if (minted?.runId !== runId || isTerminalRuntimeState(target)) return;
-    const creditMs = paused ? clock.pausedMs(runId, nowMs) : CODING_RUN_PAUSE_CREDIT_MAX_MS;
+    if (minted?.runId !== runId || this.reapPending?.runId === runId) return;
+    const clock = this.registry.activeClock;
+    // A run whose time is already up, or past the pause's upper limit, gets nothing renewed.
+    if (clock.deadlineMs(runId, minted.deadlineMs, nowMs) <= nowMs) return;
+    const creditMs = clock.isStopped(runId)
+      ? CODING_RUN_PAUSE_CREDIT_MAX_MS
+      : clock.pausedMs(runId, nowMs);
     this.capabilities.renewRun(runId, minted.expiresAtMs + creditMs);
+  }
+
+  /**
+   * A governed tool starts, or stops, waiting in place for a decision only a person can make. The
+   * run stays admitted, but the waiting is not working time.
+   */
+  public awaitDecision(runId: string, waiting: boolean, nowIso: string): void {
+    if (this.activeAuthorityRef?.runId !== runId) return;
+    const nowMs = Date.parse(nowIso);
+    this.registry.activeClock.awaitDecision(runId, waiting, nowMs);
+    this.renewForClock(runId, nowMs);
   }
 
   private currentGitDeliveryAuthority(nowIso: string): ActiveGitDeliveryRunAuthority | undefined {

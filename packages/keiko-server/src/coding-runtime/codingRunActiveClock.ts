@@ -1,6 +1,6 @@
 /**
- * The one owner of a coding run's active time (FU-1214-13.1): the time a run is paused is not
- * working time, so every limit derived from the run's duration is moved by exactly that time.
+ * The one owner of a coding run's active time (FU-1214-13.1): the time a run is paused, or a
+ * tool waits for a person's decision, is not working time, so every limit derived from the run's duration is moved by exactly that time.
  *
  * The limits live in wall-clock time (the issued envelope's `expiresAt`), so the paused time is
  * measured on the same clock: a sleeping computer or a clock set forwards or backwards during a
@@ -13,23 +13,44 @@ export const CODING_RUN_PAUSE_CREDIT_MAX_MS = 24 * 60 * 60 * 1000;
 
 interface RunPauses {
   closedMs: number;
-  pausedAtMs?: number | undefined;
+  stoppedAtMs?: number | undefined;
+  paused: boolean;
+  // Tools waiting for a decision only a person can make (script trust). Several may wait at once.
+  decisions: number;
 }
 
 export class CodingRunActiveClock {
   private readonly runs = new Map<string, RunPauses>();
 
   public pause(runId: string, nowMs: number): void {
-    const run = this.runs.get(runId) ?? { closedMs: 0 };
-    run.pausedAtMs ??= nowMs;
-    this.runs.set(runId, run);
+    this.change(runId, nowMs, (run) => (run.paused = true));
   }
 
   public resume(runId: string, nowMs: number): void {
-    const run = this.runs.get(runId);
-    if (run?.pausedAtMs === undefined) return;
-    run.closedMs += nowMs - run.pausedAtMs;
-    run.pausedAtMs = undefined;
+    this.change(runId, nowMs, (run) => (run.paused = false));
+  }
+
+  /** A tool starts, or stops, waiting for a person's decision; that wait is not working time. */
+  public awaitDecision(runId: string, waiting: boolean, nowMs: number): void {
+    this.change(runId, nowMs, (run) => {
+      run.decisions = Math.max(0, run.decisions + (waiting ? 1 : -1));
+    });
+  }
+
+  public isStopped(runId: string): boolean {
+    return this.runs.get(runId)?.stoppedAtMs !== undefined;
+  }
+
+  // The one place the clock stops and starts: it stands while anything holds it.
+  private change(runId: string, nowMs: number, apply: (run: RunPauses) => unknown): void {
+    const run = this.runs.get(runId) ?? { closedMs: 0, paused: false, decisions: 0 };
+    apply(run);
+    if (run.paused || run.decisions > 0) run.stoppedAtMs ??= nowMs;
+    else if (run.stoppedAtMs !== undefined) {
+      run.closedMs += nowMs - run.stoppedAtMs;
+      run.stoppedAtMs = undefined;
+    }
+    this.runs.set(runId, run);
   }
 
   public forget(runId: string): void {
@@ -40,7 +61,7 @@ export class CodingRunActiveClock {
   public pausedMs(runId: string, nowMs: number): number {
     const run = this.runs.get(runId);
     if (run === undefined) return 0;
-    const open = run.pausedAtMs === undefined ? 0 : nowMs - run.pausedAtMs;
+    const open = run.stoppedAtMs === undefined ? 0 : nowMs - run.stoppedAtMs;
     return Math.min(CODING_RUN_PAUSE_CREDIT_MAX_MS, run.closedMs + open);
   }
 

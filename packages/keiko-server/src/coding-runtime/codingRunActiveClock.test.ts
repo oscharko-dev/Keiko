@@ -49,3 +49,19 @@ describe("armRunExpiry (FU-1214-13.1)", () => {
     expect(signal.aborted).toBe(true);
   });
 });
+
+describe("waiting for a person's decision is not working time", () => {
+  it("stops the clock while any tool waits, also beside a pause", () => {
+    const clock = new CodingRunActiveClock();
+    clock.awaitDecision("run", true, 1 * MINUTE);
+    clock.awaitDecision("run", true, 2 * MINUTE);
+    clock.awaitDecision("run", false, 3 * MINUTE);
+    expect(clock.isStopped("run")).toBe(true);
+    clock.pause("run", 4 * MINUTE);
+    clock.awaitDecision("run", false, 5 * MINUTE);
+    expect(clock.isStopped("run")).toBe(true);
+    clock.resume("run", 8 * MINUTE);
+    expect(clock.isStopped("run")).toBe(false);
+    expect(clock.pausedMs("run", 20 * MINUTE)).toBe(7 * MINUTE);
+  });
+});

@@ -2128,7 +2128,7 @@ function createManagedToolFacade(options: ManagedToolFacadeInput): CodingToolFac
     ...commandRunnerOption(input),
     skillCatalog,
     explicitSkillInvocations: explicitSkills,
-    ...managedVerificationOptions(input, minted, onRuntimeEvent),
+    ...managedVerificationOptions(input, minted, authority, onRuntimeEvent),
     ...runManifestAdmission(input, context, minted, request.correlationId, activeExpiresAt),
     ...runObservers(options),
     ...(input.diagnostics ? { diagnostics: input.diagnostics } : {}),
@@ -2218,9 +2218,10 @@ export function runManifestAdmission(
 }
 
 /** The verification port plus the channel a refused verification uses to ask for a decision. */
-function managedVerificationOptions(
+export function managedVerificationOptions(
   input: ProductionCodingRuntimeResolverInput,
   minted: MintedRuntime,
+  authority: CodingRuntimeAuthorityService,
   onRuntimeEvent: (event: CodingWorkbenchRuntimeEvent) => void,
 ): Pick<
   import("./productionManagedWorktreeTools.js").ProductionManagedWorktreeToolInput,
@@ -2232,12 +2233,33 @@ function managedVerificationOptions(
     onWindowsWorkbenchHost: (): void => {
       input.onWindowsWorkbenchHost?.(minted.authorityRef.runId);
     },
-    requestOperatorDecision: operatorDecisionRequester(
+    requestOperatorDecision: clockedDecisionRequester(
+      authority,
       () => runtimeNow(input),
-      input.diagnostics,
       minted.authorityRef.runId,
-      onRuntimeEvent,
+      operatorDecisionRequester(
+        () => runtimeNow(input),
+        input.diagnostics,
+        minted.authorityRef.runId,
+        onRuntimeEvent,
+      ),
     ),
+  };
+}
+
+// The wait for the decision is reported to the run and left out of its working time (#4883).
+function clockedDecisionRequester(
+  authority: CodingRuntimeAuthorityService,
+  now: () => Date,
+  runId: string,
+  report: ReturnType<typeof operatorDecisionRequester>,
+): ReturnType<typeof operatorDecisionRequester> {
+  return (decision, outcome): void => {
+    const waiting = outcome === undefined;
+    // Counted after the report of a new wait, so a report that throws leaves no wait open.
+    if (waiting) report(decision, outcome);
+    authority.awaitDecision(runId, waiting, now().toISOString());
+    if (!waiting) report(decision, outcome);
   };
 }
 
