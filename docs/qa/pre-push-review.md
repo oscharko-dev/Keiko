@@ -80,7 +80,7 @@ that steps 1 and 2 would assign, instead of separate parts and reviewers; everyt
 
 `npm run check:before-push` is red unless a review is recorded for exactly the content being pushed. **The record
 proves that a review was recorded, not that it was good.** It demands the parts, roles, sizes and readers of section 1, but not
-how many verifiers there are; what a reader did stays a matter of trust.
+the split of ADRs from runbooks or how many verifiers there are; what a reader did stays a matter of trust.
 
 The record lies in `.git/keiko-review/<branch>/` (`KEIKO_REVIEW_DIR` names another folder), so it never changes
 the tree it describes.

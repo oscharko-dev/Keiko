@@ -224,8 +224,8 @@ itself: the operator does the same for every open pull request whose
 `Portable secure-read smoke (macos-arm64)` ran the step `Require the signed proof of our Mac`,
 cancelling a run that is still going first.
 
-No other local proof replaces a GitHub check yet. This is the contract for the change that introduces
-one:
+No other local proof replaces a GitHub check yet. The proof of the coverage jobs
+([local-ci.md](local-ci.md)) is built and switched off. This is the contract for switching such a proof on:
 a proof from a developer machine counts only while the job `Local proofs may count` ended `success`
 in the newest `process-control.yml` run on `dev` that finished without being skipped, and the job
 `Measure the delivery process` of that run finished at most 36 hours ago. Its verifier reads that

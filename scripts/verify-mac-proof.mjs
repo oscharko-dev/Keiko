@@ -156,8 +156,23 @@ export function judge({ register, check, proof, tree, definition, now }) {
   }
 }
 
-export function git(args, cwd) {
-  return execFileSync(GIT, args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+export function git(args, cwd, env = process.env) {
+  const read = { cwd, env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] };
+  return execFileSync(GIT, args, read);
+}
+
+/**
+ * For the signer's machine. Git reads what the repository really holds: a replaced object or a graft
+ * must not make other code look like dev's, or a signature name other content than the one
+ * measured. Nor may a variable such as GIT_DIR, which a shell alias sets, point a command at another
+ * repository than its folder.
+ */
+export function asStored() {
+  const local = git(["rev-parse", "--local-env-vars"], process.cwd());
+  const bound = new Set(local.split("\n"));
+  const free = Object.entries(process.env).filter(([name]) => !bound.has(name));
+  const stored = { GIT_NO_REPLACE_OBJECTS: "1", GIT_GRAFT_FILE: "/dev/null" };
+  return { ...Object.fromEntries(free), ...stored };
 }
 
 export function fetchProof(ref, cwd) {
@@ -186,8 +201,7 @@ export function fromDev(base, cwd) {
 function versionAt(ref, cwd) {
   try {
     // The signer asks this on a developer's machine, where a replaced object could hide a version.
-    const stored = ["--no-replace-objects", "show", `${ref}:package.json`];
-    return JSON.parse(git(stored, cwd)).version;
+    return JSON.parse(git(["show", `${ref}:package.json`], cwd, asStored())).version;
   } catch {
     return undefined;
   }

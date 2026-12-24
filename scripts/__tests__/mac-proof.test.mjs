@@ -313,6 +313,17 @@ posix("several refs in one push", () => {
     expect(() => pushRefs(work, refs)).toThrow();
     expect(git(work, "ls-remote", "origin", "refs/mac-proofs/*")).toBe("");
   });
+
+  it("go to the origin of the folder, whatever repository GIT_DIR names", () => {
+    const other = join(root, "other.git");
+    execFileSync("git", ["init", "-q", "--bare", other]);
+    vi.stubEnv("GIT_DIR", other);
+    pushRefs(work, { "refs/mac-proofs/own/a": storeCommit(work, { x: "x" }, "own folder") });
+    vi.unstubAllEnvs();
+    expect(git(work, "ls-remote", "origin", "refs/mac-proofs/*")).toContain(
+      "refs/mac-proofs/own/a",
+    );
+  });
 });
 
 posix("what covers nothing", () => {
@@ -733,7 +744,7 @@ function machine({ ssh, vmtool = "exec sleep 600", release = {} } = {}) {
 }
 
 async function prove(pr, mac = machine(), extra = ["--key", key.path], checkout = "dev") {
-  if (checkout !== undefined) git(work, "checkout", "-q", checkout);
+  if (checkout) git(work, "checkout", "-q", checkout);
   const lines = [];
   vi.spyOn(console, "log").mockImplementation((line) => lines.push(line));
   vi.spyOn(console, "error").mockImplementation((line) => lines.push(line));
@@ -901,6 +912,20 @@ posix("a run in the VM", () => {
     expect(report.redControl).toMatchObject({ step: "compile" });
     expect(text).toContain("went red as registered");
     expect(proofRefs()).toBe("");
+  });
+
+  it("reads the control of its own checkout, whatever repository GIT_DIR names", async () => {
+    registerControl("src/result.txt", "red\n");
+    const pr = pullRequest();
+    // A real VM sees none of this machine's variables.
+    const mac = machine({ ssh: (shell) => `unset GIT_DIR\n${shell}` });
+    const other = join(root, "other.git");
+    execFileSync("git", ["init", "-q", "--bare", other]);
+    // Before the variable is set: this checkout belongs to the test, not to the runner.
+    git(work, "checkout", "-q", "dev");
+    vi.stubEnv("GIT_DIR", other);
+    const { code, report } = await prove(pr, mac, CONTROL, "");
+    expect([code, report?.result]).toEqual([0, "control-red"]);
   });
 
   it.each([

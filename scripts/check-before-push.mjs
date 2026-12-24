@@ -363,7 +363,9 @@ function unsignedCommits(git, base) {
 
 /** The merge base with `dev`, or a refusal: a reason the result would say nothing about the push. */
 function pushedRange(git) {
-  if (git("rev-parse", "HEAD") === undefined) return { refusal: "This is not a Git checkout." };
+  // Read first: the range, the signatures and the choice of suites are all about this commit.
+  const head = git("rev-parse", "HEAD");
+  if (head === undefined) return { refusal: "This is not a Git checkout." };
   if (uncommitted(git)) {
     return { refusal: "The working tree has uncommitted changes. Commit them first." };
   }
@@ -380,7 +382,7 @@ function pushedRange(git) {
       "Warning: origin/dev has commits this branch lacks. GitHub checks the merge of both.",
     );
   }
-  return { base, refusal: unsignedCommits(git, base) };
+  return { base, head, refusal: unsignedCommits(git, base) };
 }
 
 /** A run that would check nothing is never green. */
@@ -482,7 +484,7 @@ export async function main(argv, cwd, { machine = machineProblems } = {}) {
     printPlan(planned, readingTests(cwd), listed === undefined ? {} : suitesOf(listed, elsewhere));
     return 0;
   }
-  const { base, refusal = emptyPlan(planned) } = pushedRange(git);
+  const { base, head, refusal = emptyPlan(planned) } = pushedRange(git);
   if (refusal !== undefined) {
     console.log(refusal);
     return 2;
@@ -503,7 +505,6 @@ export async function main(argv, cwd, { machine = machineProblems } = {}) {
   const interrupt = () => process.exit(130);
   process.once("SIGINT", interrupt);
   try {
-    const head = git("rev-parse", "HEAD");
     return await judge(planned, { base, head, affected, elsewhere, evidence, git, cwd });
   } finally {
     process.off("exit", remove);

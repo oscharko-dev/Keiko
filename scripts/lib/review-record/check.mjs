@@ -6,7 +6,7 @@ import { join } from "node:path";
 
 import { changesBetween, gitOf, mergedState, stateIn } from "./git.mjs";
 import { writeRun } from "./measure.mjs";
-import { isRecord, recordProblems, reportProblems } from "./rules.mjs";
+import { isRecord, person, recordProblems, reportProblems } from "./rules.mjs";
 
 export const NOTE = "The record proves that a review was recorded, not that it was good.";
 
@@ -82,7 +82,7 @@ function checkProblems({ name, record }, folder, base) {
     .map(({ reader, report }) =>
       [
         ...(typeof reader === "string" && reader.trim() ? [] : ["has no reader"]),
-        ...(reader === record.author ? ["was read by the author"] : []),
+        ...(person(reader) === person(record.author) ? ["was read by the author"] : []),
         ...reportProblems(folder, report, []),
       ].map((problem) => `${name}: the merge check ${problem}`),
     );

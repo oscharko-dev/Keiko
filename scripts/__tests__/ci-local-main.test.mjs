@@ -191,6 +191,8 @@ describe.skipIf(process.platform === "win32")("npm run ci:local", () => {
     expect(written).toContain("The uploads could not be kept: ");
     const [run] = runs();
     const record = JSON.parse(readFileSync(join(root, "work", run, "result.json"), "utf8"));
+    // The Mac coverage runner signs nothing from a record that names lost uploads.
+    expect(record.lost).toContain("The uploads could not be kept: ");
     expect(record.jobs.find(({ name }) => name === "Unit tests").result).toBe("success");
   });
 

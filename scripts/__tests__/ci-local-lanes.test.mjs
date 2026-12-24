@@ -682,7 +682,7 @@ describe("the answer of a job's container", () => {
     const folder = mkdtempSync(join(tmpdir(), "ci-local-result-"));
     try {
       const real = join(folder, "real.json");
-      // Every answer the job agent writes; the job that reads an open output depends on it.
+      // Every answer `readResult` takes over; the job that reads an open output depends on one.
       const answers = {
         result: "success",
         outputs: { built: "yes" },

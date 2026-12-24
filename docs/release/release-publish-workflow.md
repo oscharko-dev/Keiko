@@ -41,8 +41,8 @@ A stable release starts from a reviewed, unpublished version already integrated 
    to npm and GitHub and verify the results. Nothing polls, and no second owner action is needed
    for a successful request.
    A release pull request builds the release files itself, next to its CI (`portable-assets.yml`).
-   When the released tree is identical to its head, the tag build takes those files and only starts,
-   assembles, attests and publishes them (ADR-0178 D10). Merge it after that build succeeded; merged
+   When the released tree is identical to its head, the tag build takes those files, starts the npm
+   package on each platform, and assembles, attests and publishes them (ADR-0178 D10). Merge it after that build succeeded; merged
    earlier, or with any other tree, the tag build builds the files as before. It does so too when only the
    failed jobs of the pull request's build were re-run, so re-run that build whole.
    Merges that land on `dev` after the button was pressed do not move the tag; they belong to the next

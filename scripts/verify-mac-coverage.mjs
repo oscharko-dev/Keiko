@@ -73,7 +73,7 @@ export function coverageChecks(register) {
   );
 }
 
-async function askActions(path, { repository, token, fetch }) {
+async function askActionsOnce(path, { repository, token, fetch }) {
   const response = await fetch(`${ACTIONS_API}/${repository}/actions/${path}`, {
     headers: {
       accept: "application/vnd.github+json",
@@ -84,6 +84,15 @@ async function askActions(path, { repository, token, fetch }) {
   });
   if (!response.ok) throw new Error(`GitHub answered ${String(response.status)}`);
   return response.json();
+}
+
+/** One lost answer must not drop every proof, so a failed question is asked once more. */
+async function askActions(path, github) {
+  try {
+    return await askActionsOnce(path, github);
+  } catch {
+    return askActionsOnce(path, github);
+  }
 }
 
 /** A finished run of dev's process control that was not skipped. */
@@ -238,6 +247,12 @@ function mayGoOn(checks, context, state) {
   }
 }
 
+function whyStopped(goOn, { failed }) {
+  if (goOn) return "the longest wait is over";
+  if (failed >= FAILED_LOOKS) return "the repository did not answer";
+  return "no claim of the Mac holds this tree";
+}
+
 async function collect(checks, context, { now, sleep, log }) {
   const state = { proofs: {}, judged: new Set(), failed: 0, log };
   const end = now() + LONGEST_WAIT_MS;
@@ -247,8 +262,8 @@ async function collect(checks, context, { now, sleep, log }) {
     const missing = checks.filter(({ id }) => state.proofs[id] === undefined);
     if (missing.length === 0) return state.proofs;
     if (!goOn || now() >= end) {
-      const why = goOn ? "the longest wait is over" : "no claim of the Mac holds this tree";
-      log(`Not waiting any longer, ${why}: GitHub runs ${String(missing.length)} coverage jobs.`);
+      const left = `${String(missing.length)} registered coverage jobs have no proof`;
+      log(`Not waiting any longer, ${whyStopped(goOn, state)}: ${left}.`);
       return state.proofs;
     }
     await sleep(POLL_MS);
@@ -288,8 +303,30 @@ function established({ base, cwd, scope }) {
 
 const OUTSIDE = { now: Date.now, sleep: (ms) => delay(ms), fetch: globalThis.fetch };
 
+/**
+ * What was accepted before a wait may be withdrawn, or its key taken off dev, by the end of it: only
+ * what is still published and still judged good is handed on.
+ */
+function stillStanding(proofs, checkout, { now, log }) {
+  try {
+    const { refused, context } = established(checkout);
+    if (refused !== undefined) throw new Error(refused);
+    const commits = published(context.tree, context.cwd);
+    const at = { ...context, now: now() };
+    const holds = (check) =>
+      proofs[check.id] !== undefined &&
+      commits.get(check.id) === proofs[check.id] &&
+      judge(check, proofs[check.id], at) === undefined;
+    const kept = coverageChecks(context.register).filter(holds);
+    return Object.fromEntries(kept.map(({ id }) => [id, proofs[id]]));
+  } catch (error) {
+    log(`No coverage proof is accepted: ${error.message.split("\n")[0]}.`);
+    return {};
+  }
+}
+
 /** The proofs of the established checkout, unless the lock on proof reuse is closed. */
-async function unlockedProofs(context, github, { now, sleep, fetch, log }) {
+async function unlockedProofs(context, checkout, github, { now, sleep, fetch, log }) {
   const locked = () => lockRefusal({ ...github, fetch }, now());
   let refused = await locked();
   if (refused === undefined) {
@@ -297,7 +334,7 @@ async function unlockedProofs(context, github, { now, sleep, fetch, log }) {
     // An alarm may have come while this run waited.
     if (Object.keys(proofs).length === 0) return proofs;
     refused = await locked();
-    if (refused === undefined) return proofs;
+    if (refused === undefined) return stillStanding(proofs, checkout, { now, log });
   }
   log(`No coverage proof is accepted: ${refused}.`);
   return {};
@@ -316,7 +353,7 @@ export async function awaitProofs(
   try {
     const { refused, context } = established(checkout);
     if (refused === undefined) {
-      return await unlockedProofs(context, github, { now, sleep, fetch, log });
+      return await unlockedProofs(context, checkout, github, { now, sleep, fetch, log });
     }
     log(`No coverage proof is accepted: ${refused}.`);
   } catch (error) {

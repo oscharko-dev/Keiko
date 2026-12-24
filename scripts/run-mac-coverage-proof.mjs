@@ -32,6 +32,7 @@ import { fileURLToPath, URL } from "node:url";
 import { Worker } from "node:worker_threads";
 
 import { inOrder } from "./lib/ci-local/in-order.mjs";
+import { releaseLock, takeLock } from "./lib/ci-local/lock.mjs";
 import { permittedNewPath, permittedRoots } from "./lib/json-argument.mjs";
 import { WORK_DIRECTORY } from "./ci-local.mjs";
 import { quietGit } from "./lib/ci-local/candidate.mjs";
@@ -298,15 +299,16 @@ function signed(value, key) {
 }
 
 /** Says, signed, that this Mac works on the tree or has finished with it. */
-function claim(cwd, tree, { key, done, now = Date.now() }) {
+function claim(cwd, tree, { key, done, gone = {}, now = Date.now() }) {
   const aliveUntil = new Date(now + PROMISE_MS).toISOString();
   const value = { schema: 1, check: CLAIM, tree, done, aliveUntil };
-  pushRefs(cwd, { [coverageRef(tree, CLAIM)]: storeCommit(cwd, signed(value, key), "claim") });
+  const said = storeCommit(cwd, signed(value, key), "claim");
+  pushRefs(cwd, { ...gone, [coverageRef(tree, CLAIM)]: said });
 }
 
 /** Repeats the claim until it is stopped. One that did not arrive is replaced by the next. */
-function keepClaiming(cwd, tree, { key, beatMs }) {
-  claim(cwd, tree, { key, done: false });
+function keepClaiming(cwd, tree, { key, beatMs, checks }) {
+  claim(cwd, tree, { key, done: false, gone: withdrawn(cwd, tree, checks) });
   const say = (done) => {
     try {
       claim(cwd, tree, { key, done });
@@ -332,15 +334,18 @@ function outdated(cwd, now) {
     .filter((ref) => ref.slice(FILES_PREFIX.length).split("/")[0] < oldest);
 }
 
-/** An earlier run's proof of a job this run did not prove must not answer for the tree any more. */
-function withdrawn(cwd, tree, unproven) {
+/**
+ * The proofs an earlier run left for this tree. They stop answering as soon as another run claims it,
+ * whatever that run then finds, and however it ends.
+ */
+function withdrawn(cwd, tree, checks) {
   const rows = git(cwd, "ls-remote", "origin", `${coverageRef(tree, "")}*`).split("\n");
   const standing = new Set(rows.map((row) => row.split("\t")[1]));
-  const refs = unproven.map((id) => coverageRef(tree, id)).filter((ref) => standing.has(ref));
-  return refs.map((ref) => [ref, undefined]);
+  const refs = checks.map(({ id }) => coverageRef(tree, id)).filter((ref) => standing.has(ref));
+  return Object.fromEntries(refs.map((ref) => [ref, undefined]));
 }
 
-function publishProofs(cwd, statements, { tree, key, at, unproven }) {
+function publishProofs(cwd, statements, { tree, key, at }) {
   const proofs = statements.flatMap((value) => [
     [filesRef(tree, value.check, at), value.files.commit],
     [
@@ -348,8 +353,7 @@ function publishProofs(cwd, statements, { tree, key, at, unproven }) {
       storeCommit(cwd, signed(value, key), `coverage proof ${tree}`),
     ],
   ]);
-  const refs = [...proofs, ...withdrawn(cwd, tree, unproven)];
-  if (refs.length > 0) pushRefs(cwd, Object.fromEntries(refs));
+  if (proofs.length > 0) pushRefs(cwd, Object.fromEntries(proofs));
 }
 
 function removeOutdated(cwd) {
@@ -385,7 +389,10 @@ function controlResult(checks, folder) {
 }
 
 function recordIn(folder) {
-  return JSON.parse(readFileSync(join(folder, "result.json"), "utf8"));
+  const record = JSON.parse(readFileSync(join(folder, "result.json"), "utf8"));
+  // A copy that broke off can leave a report that is complete to read and not complete.
+  if (record.lost !== undefined) throw new NotCheckedError(record.lost);
+  return record;
 }
 
 /** A proof the verifier would refuse is not signed: the pull request would only wait for it. */
@@ -407,8 +414,6 @@ async function statementsOf(cwd, prepared, { folder, at, requireGoingOn }) {
   if (prepared.processors !== undefined && !prepared.processors.includes(arch)) {
     throw new NotCheckedError(`measured on ${arch}, which is not calibrated: run with --no-sign`);
   }
-  // A copy that broke off can leave a report that is complete to read and not complete.
-  if (record.lost !== undefined) throw new NotCheckedError(record.lost);
   const scope = scopeIn(record);
   const waiting = prepared.checks.filter((check) => recordOf(record, check)?.result === "success");
   const statements = [];
@@ -431,7 +436,6 @@ async function statementsOf(cwd, prepared, { folder, at, requireGoingOn }) {
   return {
     statements,
     missing: open.filter((check) => !isLeftOut(record, check)).map(({ name }) => name),
-    unproven: open.map(({ id }) => id),
     leftOut: open.filter((check) => isLeftOut(record, check)).map(({ name }) => name),
   };
 }
@@ -442,6 +446,14 @@ const PATHS = ["key", "out", "work-directory"];
 function requireOutlivingWork(path) {
   if (permittedNewPath(path, permittedRoots([homedir(), tmpdir()])) !== undefined) return;
   throw new NotCheckedError("--work-directory must lie in the home folder or the temporary folder");
+}
+
+/** The paths named on the command line, each confined to where it may lie. */
+function givenPaths(values) {
+  const given = PATHS.filter((name) => values[name] !== undefined);
+  const paths = Object.fromEntries(given.map((name) => [name, confined(name, values[name])]));
+  if (paths["work-directory"] !== undefined) requireOutlivingWork(paths["work-directory"]);
+  return paths;
 }
 
 function options(argv) {
@@ -464,10 +476,7 @@ function options(argv) {
   if (values.base !== undefined && !/^[0-9a-f]{40}$/u.test(values.base)) {
     throw new NotCheckedError("--base is a full commit id");
   }
-  const given = PATHS.filter((name) => values[name] !== undefined);
-  const paths = Object.fromEntries(given.map((name) => [name, confined(name, values[name])]));
-  if (paths["work-directory"] !== undefined) requireOutlivingWork(paths["work-directory"]);
-  return { ...values, ...paths, sign, control: values["red-control"] };
+  return { ...values, ...givenPaths(values), sign, control: values["red-control"] };
 }
 
 /** The candidate's checkout. The local CI reads commits of it; no program of it runs here. */
@@ -539,34 +548,16 @@ function removeUploads(folder) {
 export const letSignalsIn = () =>
   new Promise((resolve) => setImmediate(() => setImmediate(resolve)));
 
-const alive = (pid) => {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return error.code === "EPERM";
-  }
-};
-
-/**
- * One signed run per tree on this Mac: a second one would end the first one's claim. The file of a
- * run that died is taken over.
- */
+/** One signed run per tree on this Mac: a second one would end the first one's claim. */
 function holdTree(work, tree) {
   mkdirSync(work, { recursive: true });
-  const path = join(work, `claim-${tree}.pid`);
-  const take = () => writeFileSync(path, String(process.pid), { flag: "wx" });
+  const path = join(work, `claim-${tree}.lock`);
   try {
-    take();
+    takeLock(path, `${String(process.pid)}-${String(Date.now())}`);
   } catch (error) {
-    if (error.code !== "EEXIST") throw error;
-    if (alive(Number(readFileSync(path, "utf8")))) {
-      throw new NotCheckedError("another run on this Mac claims this tree");
-    }
-    rmSync(path);
-    take();
+    throw new NotCheckedError(`another run on this Mac claims this tree: ${error.message}`);
   }
-  return () => rmSync(path, { force: true });
+  return () => releaseLock(path);
 }
 
 /** The key is used only by the code of the checkout that was judged, never by another one's. */
@@ -588,7 +579,7 @@ async function proveAll(cwd, values, { program, work, beatMs, isolated, reposito
   let stopClaiming = () => undefined;
   try {
     if (sign) {
-      stopClaiming = keepClaiming(cwd, tree, { key, beatMs });
+      stopClaiming = keepClaiming(cwd, tree, { key, beatMs, checks });
       console.log("The claim is out: push the head to the pull request's branch now.");
     }
     const folder = await measure(cwd, prepared, values, { out, program, work, onStart });
@@ -601,7 +592,7 @@ async function proveAll(cwd, values, { program, work, beatMs, isolated, reposito
     await letSignalsIn();
     requireGoingOn();
     if (sign) {
-      publishProofs(cwd, statements, { tree, key, at, unproven: answer.unproven });
+      publishProofs(cwd, statements, { tree, key, at });
       // What a job left is the only way to see why it could not be proven.
       if (answer.missing.length === 0) removeUploads(folder);
     }

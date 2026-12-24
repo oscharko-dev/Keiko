@@ -534,7 +534,9 @@ posix("a proof of a coverage job", () => {
     publish(pr, CLAIM, claimFor(pr));
     const ran = await verify(pr);
     expect(ran).toMatchObject({ proofs: {}, waited: 6 * MINUTE });
-    expect(ran.text).toContain("no claim of the Mac holds this tree: GitHub runs 2 coverage jobs");
+    expect(ran.text).toContain(
+      "no claim of the Mac holds this tree: 2 registered coverage jobs have no proof",
+    );
     const finish = (clock) => {
       if (clock - NOW === 45_000) publish(pr, CLAIM, claimFor(pr, { done: true }));
     };
@@ -550,7 +552,7 @@ posix("a proof of a coverage job", () => {
     };
     const { waited, text } = await verify(pr, { onSleep, pace: 4 });
     expect(waited).toBe(38 * MINUTE);
-    expect(text).toContain("the longest wait is over: GitHub runs 2 coverage jobs");
+    expect(text).toContain("the longest wait is over: 2 registered coverage jobs have no proof");
   });
 
   it.each([
@@ -585,8 +587,13 @@ posix("a proof of a coverage job", () => {
     const short = await verify(pr, { onSleep: outage(45_000) });
     expect(short).toMatchObject({ proofs: { [FIRST]: own }, waited: 6 * MINUTE });
     const long = await verify(pr, { onSleep: outage(HOUR) });
-    expect(long).toMatchObject({ proofs: { [FIRST]: own }, waited: MINUTE });
+    // Nobody can say that the proof still stands, so it is not handed on.
+    expect(long).toMatchObject({ proofs: {}, waited: MINUTE });
+    expect(long.text).toContain("No coverage proof is accepted");
     expect(long.text).toContain("The repository did not answer");
+    expect(long.text).toContain(
+      "Not waiting any longer, the repository did not answer: 1 registered coverage jobs",
+    );
   });
 
   it("looks again when a published commit cannot be fetched, and counts only looks in a row", async () => {
@@ -760,6 +767,47 @@ posix("the lock on proof reuse", () => {
     expect(asked).toEqual([]);
   });
 
+  it("hands on no proof that was withdrawn while it waited", async () => {
+    const { pr } = proven();
+    const onSleep = () => pushRefs(work, { [coverageRef(pr.tree, FIRST)]: undefined });
+    const { proofs, waited } = await verify(pr, { onSleep });
+    expect(waited).toBeGreaterThan(0);
+    expect(proofs).toEqual({});
+  });
+
+  it("judges the age of the measurement again when the wait is over", async () => {
+    const { pr } = proven();
+    const jobs = () => controlJobs(NOW, { measured: NOW - 36 * HOUR + MINUTE });
+    const { proofs, waited, text } = await verify(pr, { lock: { jobs } });
+    expect(waited).toBe(6 * MINUTE);
+    expect(proofs).toEqual({});
+    expect(text).toContain("too long ago");
+  });
+
+  it.each([
+    ["a server error", async () => answered({}, 502)],
+    ["a lost connection", async () => Promise.reject(new Error("connection reset"))],
+  ])("asks once more after %s", async (_, lost) => {
+    const { pr, own } = proven();
+    const control = processControl(() => NOW);
+    let calls = 0;
+    const fetch = (url, request) => ((calls += 1) === 1 ? lost() : control(url, request));
+    expect((await verify(pr, { fetch })).proofs).toEqual({ [FIRST]: own });
+  });
+
+  it("gives every question to GitHub a time limit", async () => {
+    const { pr } = proven();
+    const control = processControl(() => NOW);
+    const signals = [];
+    const fetch = (url, request) => {
+      signals.push(request.signal);
+      return control(url, request);
+    };
+    await verify(pr, { fetch });
+    expect(signals.length).toBeGreaterThan(0);
+    for (const signal of signals) expect(signal).toBeInstanceOf(globalThis.AbortSignal);
+  });
+
   it("takes back what it has when an alarm comes while it waits", async () => {
     const { pr } = proven();
     let permit = "success";
@@ -916,12 +964,20 @@ const jobs = plan.jobs.map(({ shard, result, files, key, unchecked, outcome }) =
 for (const [path, target] of Object.entries(plan.links)) symlinkSync(target, join(uploads, path));
 writeFileSync(join(run, "seen.json"), JSON.stringify(seen));
 // A run of the local CI on another change, started while this one measured.
+const another = (name, identity) => {
+  const folder = join(value("--work-directory"), name);
+  mkdirSync(folder, { recursive: true });
+  if (identity === undefined) return;
+  writeFileSync(join(folder, "result.json"), JSON.stringify({ identity, jobs: [] }));
+};
 if (plan.leftover) {
-  const other = join(value("--work-directory"), "run-2");
-  mkdirSync(other, { recursive: true });
-  const identity = { base, tree: "0".repeat(40) };
-  writeFileSync(join(other, "result.json"), JSON.stringify({ identity, jobs: [] }));
+  const tree = git("merge-tree", "--write-tree", base, "HEAD");
+  another("run-2", { base, tree: "0".repeat(40) });
+  // One that is still going, and one of the same tree on another base.
+  another("run-3");
+  another("run-4", { base: "0".repeat(40), tree });
 }
+if (plan.twin) another("run-5", { base, tree: git("merge-tree", "--write-tree", base, "HEAD") });
 writeFileSync(join(run, "result.json"), JSON.stringify({
   identity: {
     base: plan.base ?? base, tree: plan.tree ?? git("merge-tree", "--write-tree", base, "HEAD"),
@@ -958,6 +1014,10 @@ posix("a run on the Mac", () => {
     links: {},
   };
 
+  function stubAll(env = {}) {
+    for (const [name, value] of Object.entries(env)) vi.stubEnv(name, value);
+  }
+
   // `isolated` stands for a Docker of the runner's own, which the steps around the containers need.
   // The fixture's origin is a folder, so it stands for this repository unless a test says otherwise.
   async function run(args, plan = {}, ways = {}) {
@@ -967,6 +1027,8 @@ posix("a run on the Mac", () => {
     writeFileSync(join(root, "plan.json"), JSON.stringify({ ...PLAN, ...plan }));
     vi.stubEnv("KEIKO_TEST_PLAN", join(root, "plan.json"));
     git(work, "checkout", "-q", "dev");
+    // Only now: the checkout above belongs to this test, not to the runner.
+    stubAll(ways.env);
     const lines = [];
     for (const name of ["log", "warn", "error"]) {
       vi.spyOn(console, name).mockImplementation((line) => {
@@ -995,20 +1057,30 @@ posix("a run on the Mac", () => {
     git(work, "merge", "-q", "--no-ff", "--no-edit", pr.head);
   }
 
-  it("starts no filter of this account while it checks out and damages the change", async () => {
-    const pr = pullRequest(".gitattributes", "* filter=marker\n");
-    const marker = join(root, "filter-ran");
-    // On dev first, so the run's own helper switches no branch once the filter is there.
-    git(work, "checkout", "-q", "dev");
-    for (const part of ["clean", "smudge"]) {
-      git(work, "config", `filter.marker.${part}`, `touch '${marker}'; cat`);
-    }
-    git(work, "config", "filter.marker.required", "true");
-    const { code, text } = await run(["--no-sign", "--head", pr.head, "--red-control"]);
-    expect(text).not.toContain("NOT CHECKED");
-    expect(code).toBe(0);
-    expect(existsSync(marker)).toBe(false);
-  });
+  it.each([
+    ["", false],
+    [", whatever repository GIT_DIR names", true],
+  ])(
+    "starts no filter of this account while it checks out and damages the change%s",
+    async (_, elsewhere) => {
+      const other = join(root, "other");
+      git(tmpdir(), "init", "-q", other);
+      const env = elsewhere ? { GIT_DIR: join(other, ".git") } : {};
+      const pr = pullRequest(".gitattributes", "* filter=marker\n");
+      const marker = join(root, "filter-ran");
+      // On dev first, so the run's own helper switches no branch once the filter is there.
+      git(work, "checkout", "-q", "dev");
+      for (const part of ["clean", "smudge"]) {
+        git(work, "config", `filter.marker.${part}`, `touch '${marker}'; cat`);
+      }
+      git(work, "config", "filter.marker.required", "true");
+      const args = ["--no-sign", "--head", pr.head, "--red-control"];
+      const { code, text } = await run(args, {}, { env });
+      expect(text).not.toContain("NOT CHECKED");
+      expect(code).toBe(0);
+      expect(existsSync(marker)).toBe(false);
+    },
+  );
 
   it("publishes proofs the verifier accepts and whose files come back", async () => {
     const pr = pullRequest();
@@ -1261,6 +1333,52 @@ git --git-dir="$1" for-each-ref --format='%(objectname) %(refname)' refs/mac-cov
   it("is not lost when another local CI run starts meanwhile", async () => {
     const { code, text } = await run(signing(pullRequest()), { leftover: true });
     expect(text).toContain("2 proven, published");
+    expect(code).toBe(0);
+  });
+
+  it("takes neither of two new results of one tree and base", async () => {
+    const { code, text } = await run(signing(pullRequest()), { twin: true });
+    expect(text).toContain("left no result");
+    expect(code).toBe(2);
+  });
+
+  it("leaves no earlier proof standing when a second run of the tree publishes nothing", async () => {
+    const pr = pullRequest();
+    expect((await run(signing(pr))).code).toBe(0);
+    expect((await run(signing(pr), { crash: true })).code).toBe(2);
+    const answering = refs().filter((ref) => ref.startsWith("refs/mac-coverage/"));
+    expect(answering).toEqual([coverageRef(pr.tree, CLAIM)]);
+  });
+
+  it("takes over the claim lock of a run that died", async () => {
+    const pr = pullRequest();
+    const usual = join(root, "shared-work");
+    const lock = join(usual, `claim-${pr.tree}.lock`);
+    mkdirSync(usual);
+    // A process that has ended.
+    const { pid } = spawnSync(process.execPath, ["-e", ""]);
+    writeFileSync(lock, JSON.stringify({ pid, runId: "died", leftovers: [] }));
+    const { code, text } = await run(signing(pr), {}, { work: usual });
+    expect(text).toContain("2 proven, published");
+    expect(code).toBe(0);
+    expect(existsSync(lock)).toBe(false);
+  });
+
+  it("does not judge the red control from uploads that could not all be copied", async () => {
+    const pr = pullRequest();
+    const lost = "The uploads could not be kept: no space";
+    const args = ["--head", pr.head, "--no-sign", "--red-control"];
+    const { code, text } = await run(args, { lost });
+    expect(text).toContain(`NOT CHECKED: ${lost}`);
+    expect(code).toBe(2);
+  });
+
+  // The run that calibrates another processor, and one that signs nothing needs no own runner.
+  it("measures unsigned on an uncalibrated processor, also with another checkout's runner", async () => {
+    const pr = pullRequest();
+    const args = ["--head", pr.head, "--no-sign"];
+    const { code, text } = await run(args, { arch: "x64" }, { checkout: root });
+    expect(text).toContain("nothing published");
     expect(code).toBe(0);
   });
 
@@ -1798,6 +1916,11 @@ describe("the registered coverage jobs", () => {
     }
     // `actions: read` is what the verifier reads the lock on proof reuse with.
     expect(job.permissions).toEqual({ actions: "read", contents: "read" });
+    // "Re-run failed jobs" keeps this job's answer, so the answer names the attempt it was given in.
+    expect(job.outputs).toEqual({
+      proofs: "${{ steps.verify.outputs.proofs }}",
+      attempt: "${{ github.run_attempt }}",
+    });
     // The verifier is dev's: what the change brings along never judges its own proof.
     expect(job.steps.at(-1).run).toBe(
       [
@@ -1831,7 +1954,7 @@ describe("the registered coverage jobs", () => {
       const job = workflow.jobs[id];
       expect(job.needs).toEqual(["change-scope", "verified-tree", "mac-coverage"]);
       expect(job.env.MAC_PROOF).toBe(
-        `\${{ needs.mac-coverage.result == 'success' && fromJSON(needs.mac-coverage.outputs.proofs || '{}')${proofKey} || '' }}`,
+        `\${{ needs.mac-coverage.result == 'success' && needs.mac-coverage.outputs.attempt == github.run_attempt && fromJSON(needs.mac-coverage.outputs.proofs || '{}')${proofKey} || '' }}`,
       );
       const [checkout] = job.steps;
       expect(checkout.with["fetch-depth"]).toBe("${{ env.MAC_PROOF != '' && 1 || 0 }}");

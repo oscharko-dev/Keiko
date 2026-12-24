@@ -908,6 +908,8 @@ jobs:
       contents: read
     outputs:
       proofs: ${{ steps.verify.outputs.proofs }}
+      # "Re-run failed jobs" keeps this job's answer; the coverage jobs then measure again.
+      attempt: ${{ github.run_attempt }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         # Like the step below: no answer is "no proof", never a red run.
@@ -967,7 +969,7 @@ jobs:
     # The commit of our Mac's signed proof for this job and exactly this tree, or empty
     # (docs/qa/local-ci.md). `Mac coverage proof` checked it with dev's verifier.
     env:
-      MAC_PROOF: ${{ needs.mac-coverage.result == 'success' && fromJSON(needs.mac-coverage.outputs.proofs || '{}')[format('linux-coverage-packages-{0}', matrix.shard)] || '' }}
+      MAC_PROOF: ${{ needs.mac-coverage.result == 'success' && needs.mac-coverage.outputs.attempt == github.run_attempt && fromJSON(needs.mac-coverage.outputs.proofs || '{}')[format('linux-coverage-packages-{0}', matrix.shard)] || '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1128,7 +1130,7 @@ jobs:
       contents: read
     # See coverage-packages.
     env:
-      MAC_PROOF: ${{ needs.mac-coverage.result == 'success' && fromJSON(needs.mac-coverage.outputs.proofs || '{}')['linux-coverage-ui'] || '' }}
+      MAC_PROOF: ${{ needs.mac-coverage.result == 'success' && needs.mac-coverage.outputs.attempt == github.run_attempt && fromJSON(needs.mac-coverage.outputs.proofs || '{}')['linux-coverage-ui'] || '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1245,7 +1247,7 @@ jobs:
         exclude: ${{ fromJSON(needs.verified-tree.outputs.proven-script-shards || '[]') }}
     # See coverage-packages.
     env:
-      MAC_PROOF: ${{ needs.mac-coverage.result == 'success' && fromJSON(needs.mac-coverage.outputs.proofs || '{}')[format('linux-coverage-scripts-{0}', matrix.shard)] || '' }}
+      MAC_PROOF: ${{ needs.mac-coverage.result == 'success' && needs.mac-coverage.outputs.attempt == github.run_attempt && fromJSON(needs.mac-coverage.outputs.proofs || '{}')[format('linux-coverage-scripts-{0}', matrix.shard)] || '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

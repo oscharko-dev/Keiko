@@ -66,9 +66,10 @@ on:
 permissions: {}
 
 # One observation per observed run, and never cancelled: a superseded observer would leave the run it
-# was classifying without a decision record. The sweep and the observers of portable push builds share
-# one group, so two of them never re-run the same build; a waiting one that GitHub drops is covered by
-# the next sweep. A pull-request build is never re-run, so its observer keeps a group of its own.
+# was classifying without a decision record. The sweep and the observers of portable builds that no pull
+# request started share one group, so two of them never re-run the same build; a waiting one that
+# GitHub drops is covered by the next sweep. A pull-request build is never re-run, so its observer
+# keeps a group of its own.
 concurrency:
   group: >-
     infra-failure-retry-${{ github.event_name == 'workflow_dispatch' && inputs.run_id

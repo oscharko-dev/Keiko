@@ -52,7 +52,7 @@ export const roleOf = (path) => (HAND_MADE.test(path) ? "tests" : kindOf(path));
 
 const filled = (value) => typeof value === "string" && value.trim() !== "";
 /** One person, however their name is written into the record. */
-const person = (name) => (filled(name) ? name.trim() : name);
+export const person = (name) => (filled(name) ? name.trim() : name);
 export const isObject = (value) =>
   value !== null && typeof value === "object" && !Array.isArray(value);
 const listOf = (value) => (Array.isArray(value) ? value : []);
@@ -194,14 +194,17 @@ function fixProblem({ git, own, head, onDev }, round, finding) {
   const [seen] = filled(fix) ? readsOf([round], fix) : [];
   if (seen !== undefined) {
     const [, read, under] = seen;
-    if (head(fix) !== mergedState(git, under, read, onDev(fix))) return undefined;
+    // What was read is never the fix, also where `dev` cannot be merged with it.
+    const unfixed = [read, mergedState(git, under, read, onDev(fix))];
+    if (!unfixed.includes(head(fix))) return undefined;
     return `has ${fix} as it was when the finding was raised, apart from what dev brought: not fixed, or taken back`;
   }
   const later = filled(fix) ? readsOf(own.slice(own.indexOf(round) + 1), fix) : [];
   const changed = later.find(([before, after]) => before !== after);
   if (changed !== undefined) {
     const [before, , under] = changed;
-    if (head(fix) !== mergedState(git, under, before, onDev(fix))) return undefined;
+    if (![before, mergedState(git, under, before, onDev(fix))].includes(head(fix)))
+      return undefined;
     return `has ${fix} as it was before the change a later round read, apart from what dev brought: taken back`;
   }
   // Given back to `dev`: nothing is left to read, but a round of this record has to have read it once.
@@ -244,7 +247,9 @@ function findingsOfRound(context, record, round) {
   const problems = round.findings.flatMap((finding) => findingProblems(own, round, finding));
   const verifier = person(round.verifier);
   if (!filled(verifier) || [...readers, person(record.author)].includes(verifier)) {
-    problems.push("has findings and no verifier who was neither one of its readers nor the author");
+    problems.push(
+      "has findings and no verifier who was neither a reader of this record nor its author",
+    );
   }
   return problems;
 }

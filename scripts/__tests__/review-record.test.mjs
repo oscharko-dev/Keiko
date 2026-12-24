@@ -20,7 +20,7 @@ import { checkProperty } from "../../tests/support/property-testing.ts";
 import { gitIn } from "../lib/ci-local/candidate.mjs";
 import { judgeReview, recordFolder, reviewProblems } from "../lib/review-record/check.mjs";
 import { gitOf, linesBetween, stateIn } from "../lib/review-record/git.mjs";
-import { DEFINITION } from "../lib/review-record/measure.mjs";
+import { DEFINITION, writeWhole } from "../lib/review-record/measure.mjs";
 import { exportRecords, importRecords, plan } from "../lib/review-record/prepare.mjs";
 import { kindOf, LIMITS, reportProblems, SMALL_CHANGE } from "../lib/review-record/rules.mjs";
 import { main } from "../review-record.mjs";
@@ -458,6 +458,67 @@ describe("findings", () => {
     expect(after((record) => (record.rounds[1].verifier = "verifier"))).toBe("");
   });
 
+  /** `dev` rewrites what the branch wrote in `path`; the merge keeps the branch's side. */
+  const conflictKeptOurs = (path, theirs) => {
+    devMoves({ [path]: theirs });
+    git("merge", "--quiet", "--no-edit", "-X", "ours", "dev");
+    review();
+  };
+
+  it("is not fixed by a conflict with dev that leaves the file as it was read", () => {
+    add(fixed);
+    conflictKeptOurs("src/a.mjs", `${lines(20)}theirs\n`);
+    expect(readFileSync(join(root, "src/a.mjs"), "utf8")).toBe(lines(21));
+    expect(problems()).toEqual([expect.stringMatching(/not fixed, or taken back/u)]);
+  });
+
+  it("is red when a later round's fix is taken back where dev conflicts with the file", () => {
+    commit({ "docs/a.md": "draft\n" });
+    review();
+    commit({ "src/a.mjs": lines(22) });
+    review();
+    after((record) => {
+      const found = finding({ ...fixed, part: record.rounds[2].parts[0].id, fix: "docs/a.md" });
+      record.rounds[2].findings = [found];
+      record.rounds[2].verifier = "verifier";
+    });
+    commit({ "docs/a.md": "fixed\n" });
+    review();
+    expect(problems()).toEqual([]);
+    commit({ "docs/a.md": "draft\n" });
+    review();
+    conflictKeptOurs("docs/a.md", "theirs\n");
+    expect(problems()).toEqual([
+      expect.stringMatching(/as it was before the change a later round read/u),
+    ]);
+  });
+
+  it("is red when a later round's fix is taken back while dev changed the same file", () => {
+    add({ ...fixed, fix: "docs/a.md" });
+    commit({ "docs/a.md": "fixed\n" });
+    review();
+    commit({ "docs/a.md": "text\n" });
+    review();
+    devMoves({ "docs/a.md": "theirs\n" });
+    git("merge", "--quiet", "--no-edit", "dev");
+    review();
+    expect(problems()).toEqual([
+      expect.stringMatching(/as it was before the change a later round read/u),
+    ]);
+  });
+
+  it.each([
+    ["a reader", (_record, part) => (part.reader = "x "), "x"],
+    ["the author", (record) => (record.author = "author-thread "), "author-thread"],
+  ])("refuses as verifier %s whose name is stored with a space", (_name, store, verifier) => {
+    add(finding({ status: "refuted", reason: "guarded" }));
+    const found = after((record, part) => {
+      store(record, part);
+      record.rounds[0].verifier = verifier;
+    });
+    expect(found).toMatch(/no verifier/u);
+  });
+
   it("is red when a fix that only a later round read is taken back", () => {
     add({ ...fixed, fix: "docs/a.md" });
     commit({ "docs/a.md": "fixed\n" });
@@ -501,6 +562,17 @@ describe("one person, however the name is written", () => {
   ])("is red when %s carries a trailing space", (_name, edit) => {
     reviewed();
     expect(after(edit)).toContain("the author is named as a reader");
+  });
+
+  it("is red when the author checked the merge under a name with a space", () => {
+    reviewed();
+    devMoves({ "src/new.mjs": "dev\n" });
+    git("merge", "--quiet", "--no-edit", "dev");
+    review();
+    expect(problems()).toEqual([]);
+    expect(after((record) => (record.mergeChecks[0].reader = `${record.author} `))).toContain(
+      "the merge check was read by the author",
+    );
   });
 });
 
@@ -721,7 +793,7 @@ describe("what the first review found", () => {
       record.rounds[0].findings = [refuted];
       record.rounds[0].verifier = record.author;
     });
-    expect(found).toMatch(/nor the author|neither one of its readers nor the author/u);
+    expect(found).toMatch(/neither a reader of this record nor its author/u);
     after((record) => (record.rounds[0].findings = []));
     devMoves({ "src/new.mjs": "dev\n" });
     git("merge", "--quiet", "--no-edit", "dev");
@@ -1193,6 +1265,13 @@ describe("the runs a later look is made of", () => {
     );
   });
 
+  it("leaves no partial file behind when the finished one cannot take its name", () => {
+    const taken = join(root, "taken");
+    mkdirSync(taken);
+    expect(() => writeWhole(taken, "text")).toThrow();
+    expect(readdirSync(root).filter((name) => name.endsWith(".tmp"))).toEqual([]);
+  });
+
   it("leaves the earlier run whole when the next one cannot be written", () => {
     reviewed();
     expect(problems()).toEqual([]);
@@ -1217,7 +1296,7 @@ describe("the runs a later look is made of", () => {
     const digest = createHash("sha256").update(readFileSync(page)).digest("hex");
     expect({ version: DEFINITION.version, digest }).toEqual({
       version: 4,
-      digest: "5de32eb9ab3fed1cb1b309a16738207ae77b2cde7908d317dc8ed51f9b4b67fb",
+      digest: "1658f519f4d92d309446df865eb52e38969dd0e8ccfadc2d38224be8088b12da",
     });
   });
 });
@@ -1395,7 +1474,8 @@ describe("a ledger line that names a file", () => {
       generate: path,
       property: (file) => {
         expect(unnamed(`read ${file}.\n`, file)).toBe(0);
-        for (const other of [`p/${file}`, `${file}x`, `${file}/x`, `${file}.md`]) {
+        const joined = [`x-${file}`, `x.${file}`, `${file}-x`];
+        for (const other of [`p/${file}`, `${file}x`, `${file}/x`, `${file}.md`, ...joined]) {
           expect(unnamed(`read ${other}\n`, file)).toBe(1);
         }
         const near = file.replace(/[^\w/]/u, "q");

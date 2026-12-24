@@ -29,6 +29,7 @@ import { jobPlan } from "./lib/mac-proof/job.mjs";
 import { download, pinnedParser } from "./lib/mac-proof/yaml.mjs";
 import { publish, signText } from "./sign-mac-proof.mjs";
 import {
+  asStored,
   definitionDigest,
   GIT,
   guardedChange,
@@ -67,18 +68,7 @@ const HOSTED_ONLY = ["dependabot/"];
 // Spelled out in full: a tag may carry the name `dev` or `origin/dev`.
 export const DEV = "refs/remotes/origin/dev";
 
-/**
- * Git reads what the repository really holds: a replaced object or a graft must not make other code
- * look like dev's, or a signature name other content than the one measured. Nor may a variable such
- * as GIT_DIR, which a shell alias sets, point a command at another repository than its folder.
- */
-export function asStored() {
-  const local = execFileSync(GIT, ["rev-parse", "--local-env-vars"], { encoding: "utf8" });
-  const bound = new Set(local.split("\n"));
-  const free = Object.entries(process.env).filter(([name]) => !bound.has(name));
-  const stored = { GIT_NO_REPLACE_OBJECTS: "1", GIT_GRAFT_FILE: "/dev/null" };
-  return { ...Object.fromEntries(free), ...stored };
-}
+export { asStored };
 
 // Naming the empty graft file makes git print advice about grafts into the errors it reports.
 export const NO_GRAFT_ADVICE = ["-c", "advice.graftFileDeprecated=false"];
@@ -170,7 +160,8 @@ function redControlOf(cwd, registered) {
   if (registered.redControl === undefined) {
     throw new NotCheckedError("the checkout registers no red control for this check");
   }
-  const bytes = execFileSync(GIT, ["show", `HEAD:${CONTROLS}/${registered.id}.patch`], { cwd });
+  const read = { cwd, env: asStored() };
+  const bytes = execFileSync(GIT, ["show", `HEAD:${CONTROLS}/${registered.id}.patch`], read);
   const patch = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
   const sha256 = createHash("sha256").update(bytes).digest("hex");
   return { ...registered.redControl, patch, sha256 };

@@ -953,6 +953,28 @@ describe("portable assets stage helper", () => {
     expect(stageRequest(argv, env).commitSha).toBe(event);
   });
 
+  it("hands the stager the commit it was given", async () => {
+    const spawned = vi.fn(() => ({ status: 0 }));
+    vi.doMock("node:child_process", async (original) => ({
+      ...(await original()),
+      spawnSync: spawned,
+    }));
+    vi.resetModules();
+    vi.spyOn(console, "log").mockReturnValue(undefined);
+    try {
+      const { runPortableAssetsStage } = await import("../run-portable-assets-stage.mjs");
+      const [named, event] = ["a".repeat(40), "b".repeat(40)];
+      const argv = ["--target", "macos-arm64", "--commit-sha", named];
+      runPortableAssetsStage(argv, { GITHUB_SHA: event });
+      const [, args] = spawned.mock.calls.at(-1);
+      expect(args[args.indexOf("--commit-sha") + 1]).toBe(named);
+    } finally {
+      vi.restoreAllMocks();
+      vi.doUnmock("node:child_process");
+      vi.resetModules();
+    }
+  });
+
   it("collects sidecar specs and derives approved stage arguments", async () => {
     const { collectSidecarSpecPaths, stageArgumentsForTarget } =
       await import("../run-portable-assets-stage.mjs");

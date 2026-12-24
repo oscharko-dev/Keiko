@@ -170,6 +170,11 @@ describe("external quality integration configuration", () => {
     const moved = ciWorkflow.replace(line, "").replace(step, own);
     expect(moved).toContain(own);
     expect(findings({ ciWorkflow: moved })).toContain(finding);
+    // A second job that scans without the job's two settings.
+    const scan =
+      '"${RUNNER_TEMP}/gitleaks" git --redact=100 --log-opts="${GITLEAKS_LOG_OPTS} a..b"';
+    const second = `\n  second-scan:\n    runs-on: ubuntu-latest\n    steps:\n      - run: |\n          ${scan}\n`;
+    expect(findings({ ciWorkflow: `${ciWorkflow}${second}` })).toContain(finding);
   });
 
   it("does not let a commented invocation satisfy the zero-scan guard", () => {

@@ -426,9 +426,22 @@ describe.skipIf(process.platform === "win32")("npm run check:before-push", () =>
   }, 30_000);
 
   it("is red when a commit arrives while it runs, which no earlier step judged", async () => {
-    const late = "git commit --quiet --allow-empty -m late";
+    // With an identity of its own: a runner has none configured.
+    const late =
+      "git -c user.name=t -c user.email=t@example.invalid commit --quiet --allow-empty -m late";
     checkout({ "verify:generated": late });
     expect(await main([], root)).toBe(1);
+    expect(printed).toContain("the branch moved while this ran");
+  }, 40_000);
+
+  // The machine is judged after the range was read and before the first check starts.
+  it("is red when a commit arrives between the range being read and the first check", async () => {
+    checkout();
+    const machine = () => {
+      git("commit", "--quiet", "--allow-empty", "-m", "late");
+      return [];
+    };
+    expect(await main([], root, { machine })).toBe(1);
     expect(printed).toContain("the branch moved while this ran");
   }, 40_000);
 
@@ -720,6 +733,9 @@ describe.skipIf(process.platform === "win32")("npm run check:before-push", () =>
 
   it("runs the tests of a package that only reads the changed one, and lists the runs", async () => {
     packages()("packages/keiko-ui/src/app/page.ts");
+    // The package runs inherit this shell's environment, so it must not carry either of the two.
+    vi.stubEnv("QUALITY_BASE_SHA", "");
+    vi.stubEnv("KEIKO_EVIDENCE_DIR", "");
     expect(await main([], root, CAPABLE)).toBe(0);
     expect(runs()).toEqual([
       "run --config vitest.coverage.packages.config.ts packages/keiko-server/src/",

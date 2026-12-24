@@ -1847,9 +1847,6 @@ function qualifiedNpmRootFixture(directory, receiptOverrides, qualificationOptio
   };
 }
 
-// Run the real scripts/release-publish.mjs with stub npm/gh/git prepended to PATH.
-// `npmBody` is the stub-`npm` behaviour under test; `initState` seeds the publish state.
-// Returns the exit status, stdout/stderr, and the ordered list of intercepted calls.
 // What GitHub answers about a merged release pull request whose head carries the tag's tree.
 function addPullRequestBuildFacts(env, { runAttempt = 1 } = {}) {
   const path = env.KEIKO_TEST_NPM_QUALIFICATION_FIXTURE;
@@ -1884,6 +1881,30 @@ function addPullRequestBuildFacts(env, { runAttempt = 1 } = {}) {
   writeFileSync(path, JSON.stringify(qualification));
 }
 
+// Names the build and attempt the fixture's files come from, until `resetFixtureBuild`.
+function useFixtureBuild(
+  env,
+  { stageAttempt, restagedAttempts = {}, pullRequestBuild, tagBuiltTargets = [] },
+) {
+  fixtureBuildAttempt = fixtureStageAttempt(stageAttempt, env);
+  fixtureRestagedAttempts = restagedAttempts;
+  if (pullRequestBuild !== undefined) {
+    fixtureBuild = PULL_REQUEST_BUILD;
+    addPullRequestBuildFacts(env, pullRequestBuild);
+  }
+  fixtureTagBuiltTargets = tagBuiltTargets;
+}
+
+function resetFixtureBuild() {
+  fixtureBuildAttempt = 1;
+  fixtureRestagedAttempts = {};
+  fixtureBuild = tagBuildNamed;
+  fixtureTagBuiltTargets = [];
+}
+
+// Run the real scripts/release-publish.mjs with stub npm/gh/git prepended to PATH.
+// `npmBody` is the stub-`npm` behaviour under test; `initState` seeds the publish state.
+// Returns the exit status, stdout/stderr, and the ordered list of intercepted calls.
 export function runPublish({
   npmBody,
   initState,
@@ -1895,13 +1916,11 @@ export function runPublish({
   extraArgs = [],
   codingRuntimeReleases = codingRuntimeReleasesForPublishTest(),
   signingKeyPair = generateKeyPairSync("ed25519"),
-  // The attempt that staged the portable targets; by default the one authorize names.
-  stageAttempt,
-  restagedAttempts = {},
-  // A release pull request built the portable files; `runAttempt` is that run's latest attempt.
-  pullRequestBuild,
-  // Targets the tag build made although a pull-request build supplied the rest.
-  tagBuiltTargets = [],
+  // Which build and attempt made the portable files:
+  // `stageAttempt` staged the targets, by default the one authorize names; `restagedAttempts` names
+  // targets staged again later; with `pullRequestBuild` a release pull request built the files
+  // (`runAttempt` is that run's latest attempt), except for the `tagBuiltTargets`.
+  ...build
 }) {
   const { binDir, logFile, stateFile, catalogFile, runtimeReleasesFile } = prepareStubDirectory({
     npmBody,
@@ -1919,13 +1938,7 @@ export function runPublish({
       ...qualificationEnv,
     },
   });
-  fixtureBuildAttempt = fixtureStageAttempt(stageAttempt, env);
-  fixtureRestagedAttempts = restagedAttempts;
-  if (pullRequestBuild !== undefined) {
-    fixtureBuild = PULL_REQUEST_BUILD;
-    addPullRequestBuildFacts(env, pullRequestBuild);
-  }
-  fixtureTagBuiltTargets = tagBuiltTargets;
+  useFixtureBuild(env, build);
   if (portableAssets) {
     env.KEIKO_PORTABLE_ASSETS_MANIFEST = writePortableAssetsFixture(
       portableDir,
@@ -1936,10 +1949,7 @@ export function runPublish({
   try {
     return runOrchestrator(env, extraArgs, logFile, stateFile);
   } finally {
-    fixtureBuildAttempt = 1;
-    fixtureRestagedAttempts = {};
-    fixtureBuild = tagBuildNamed;
-    fixtureTagBuiltTargets = [];
+    resetFixtureBuild();
     rmSync(binDir, { recursive: true, force: true });
     rmSync(portableDir, { recursive: true, force: true });
   }

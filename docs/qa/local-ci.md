@@ -335,10 +335,11 @@ look ends, and GitHub measures everything.
    minute. A claim promises six minutes. It reads only `ci.yml` of the change and runs its jobs only in
    containers, never on the Mac itself. The jobs run in the usual work directory of
    `ci:local`, so only one run of either goes at a time. A second signed run of the same tree on that Mac
-   is refused while the first one still runs, because it would end the first one's claim.
+   is refused while the first one still runs, because it would end the first one's claim. With its first claim
+   a signed run withdraws every earlier proof of the tree, however it then ends.
 2. The job `Mac coverage proof` looks every 15 seconds. It waits only while such a claim holds, and
-   starts no new wait after 38 minutes. Without a claim, or while the lock below is closed, it ends at
-   once. A Mac that dies costs up to six minutes more. The Mac publishes all proofs together, after its
+   starts no new wait after 38 minutes. Without a claim it ends at once, and it starts no wait while the
+   lock below is closed. After a wait it hands on only what is still published and still judged good. A Mac that dies costs up to six minutes more. The Mac publishes all proofs together, after its
    last job. It signs nothing measured on a processor the register does not list as calibrated. When every
    job the change selects is proven, a signed run removes its copy of the uploads; when one is not, it
    keeps them in its run folder, so the reason can be found.
@@ -361,9 +362,11 @@ A coverage proof also obeys [the lock on proof reuse](process-control.md#the-loc
 job `Mac coverage proof` asks GitHub for the newest process control of `dev`, with `actions: read`, before
 it waits and again before it accepts what it has. An open stopping alarm, a failed or missing
 measurement, one older than 36 hours or an answer GitHub does not give means no proof, and GitHub runs
-every coverage job.
+every coverage job. A proof counts only in the attempt that asked for it: after "Re-run failed jobs" the
+coverage jobs measure again.
 
-Before the variable is set, one run of the Mac is compared with GitHub's for the same tree, and the red
+The variable is set only once the comparisons of Mac and GitHub results reach the workflow of the process
+control, as that lock demands; nothing brings them there yet. Before that, one run of the Mac is compared with GitHub's for the same tree, and the red
 control has to go red. GitHub keeps its uploads for one day; fetch them in time with
 `gh run download <run> --dir <folder>`.
 

@@ -13,7 +13,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { parse } from "yaml";
 
 import {
@@ -27,7 +27,13 @@ import {
   assertListAttested,
   writeFileDigestList,
 } from "../lib/release-prebuild-files.mjs";
+import { spawnHostExecutable } from "../lib/host-command.mjs";
 import { main, releasePrebuildPlan, verifyReleasePrebuild } from "../release-prebuild.mjs";
+
+vi.mock("../lib/host-command.mjs", async (original) => {
+  const real = await original();
+  return { ...real, spawnHostExecutable: vi.fn(real.spawnHostExecutable) };
+});
 
 const REPOSITORY = "oscharko-dev/Keiko";
 const RELEASED = "a".repeat(40);
@@ -333,6 +339,25 @@ describe("the attested file list", () => {
       "--signer-workflow oscharko-dev/Keiko/.github/workflows/portable-assets.yml",
     );
     expect(asked).toContain("--source-ref refs/pull/7/merge");
+  });
+
+  it("ends the verification step with 0 and asks GitHub with the step's token", async () => {
+    await verifying(unchanged, async ({ env, runGh, root, listPath }) => {
+      const gh = vi.mocked(spawnHostExecutable);
+      const real = gh.getMockImplementation();
+      gh.mockClear();
+      gh.mockImplementation((_command, args) => runGh(args));
+      try {
+        const selected = { env: { ...env, GITHUB_TOKEN: "step-token" } };
+        await expect(main(["--verify", root, listPath], selected)).resolves.toBe(0);
+        expect(gh).toHaveBeenCalled();
+        for (const [command, , options] of gh.mock.calls) {
+          expect([command, options.env.GH_TOKEN]).toEqual(["gh", "step-token"]);
+        }
+      } finally {
+        gh.mockImplementation(real);
+      }
+    });
   });
 
   it.each([

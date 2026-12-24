@@ -1404,8 +1404,8 @@ describe("observer workflow wiring", () => {
 });
 
 describe("the observer's concurrency group", () => {
-  // Only the sweep and push observers share "portable": a pull-request build is never re-run, so its
-  // observer in that group could only displace a waiting one.
+  // The sweep and every observer of a Portable assets run except a pull-request build's share
+  // "portable": such a build is never re-run, so its observer there could only displace a waiting one.
   it("keeps a pull-request build's observer out of the shared portable group", () => {
     const { concurrency } = parse(
       readFileSync(resolve(repoRoot, ".github/workflows/infra-failure-retry.yml"), "utf8"),
