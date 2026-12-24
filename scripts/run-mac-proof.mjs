@@ -69,13 +69,16 @@ export const DEV = "refs/remotes/origin/dev";
 
 /**
  * Git reads what the repository really holds: a replaced object or a graft must not make other code
- * look like dev's, or a signature name other content than the one measured.
+ * look like dev's, or a signature name other content than the one measured. Nor may a variable such
+ * as GIT_DIR, which a shell alias sets, point a command at another repository than its folder.
  */
-export const asStored = () => ({
-  ...process.env,
-  GIT_NO_REPLACE_OBJECTS: "1",
-  GIT_GRAFT_FILE: "/dev/null",
-});
+export function asStored() {
+  const local = execFileSync(GIT, ["rev-parse", "--local-env-vars"], { encoding: "utf8" });
+  const bound = new Set(local.split("\n"));
+  const free = Object.entries(process.env).filter(([name]) => !bound.has(name));
+  const stored = { GIT_NO_REPLACE_OBJECTS: "1", GIT_GRAFT_FILE: "/dev/null" };
+  return { ...Object.fromEntries(free), ...stored };
+}
 
 // Naming the empty graft file makes git print advice about grafts into the errors it reports.
 export const NO_GRAFT_ADVICE = ["-c", "advice.graftFileDeprecated=false"];

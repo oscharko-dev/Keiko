@@ -264,6 +264,7 @@ function repository() {
   key = newKey("key");
   commit(WORKFLOW_PATH, WORKFLOW);
   commit(REGISTER_PATH, JSON.stringify({ ...REGISTER, signers: [key.public] }));
+  commit("package.json", JSON.stringify({ version: "1.0.0" }));
   git(work, "push", "-q", "origin", "dev");
 }
 
@@ -483,7 +484,6 @@ posix("a proof of a coverage job", () => {
   );
 
   it("answers no change that releases a version, which GitHub always measures", async () => {
-    commit("package.json", JSON.stringify({ version: "1.0.0" }));
     git(work, "push", "-q", "origin", "dev");
     const pr = pullRequest("package.json", JSON.stringify({ version: "1.0.1" }));
     publish(pr, FIRST, statementFor(pr));
@@ -872,6 +872,8 @@ import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 
 import { dirname, join } from "node:path";
 const plan = JSON.parse(readFileSync(process.env.KEIKO_TEST_PLAN, "utf8"));
 const value = (name) => process.argv[process.argv.indexOf(name) + 1];
+// As the local CI does: a repository named by the caller binds none of its commands.
+delete process.env.GIT_DIR;
 const git = (...args) => execFileSync("git", args, { encoding: "utf8" }).trim();
 const base = value("--base");
 const run = join(value("--work-directory"), "run-1");
@@ -898,7 +900,7 @@ const put = (path, content) => {
   writeFileSync(join(uploads, path), content);
 };
 const planted = plan.planted.filter((path) => existsSync(path));
-const jobs = plan.jobs.map(({ shard, result, files, key, unchecked }) => {
+const jobs = plan.jobs.map(({ shard, result, files, key, unchecked, outcome }) => {
   for (const [path, content] of Object.entries(files)) put(path, Buffer.from(content, "base64"));
   const red = planted.length > 0 && !plan.green;
   if (red) {
@@ -908,7 +910,7 @@ const jobs = plan.jobs.map(({ shard, result, files, key, unchecked }) => {
   const own = red ? "failure" : result;
   return {
     key: key ?? "ci.yml/coverage/" + shard, name: "Coverage shard (unit " + shard + "/2)",
-    result: own, elapsed: 61000, steps: [{ name: "Measure", outcome: own, unchecked }],
+    result: own, elapsed: 61000, steps: [{ name: "Measure", outcome: outcome ?? own, unchecked }],
   };
 });
 for (const [path, target] of Object.entries(plan.links)) symlinkSync(target, join(uploads, path));
@@ -974,7 +976,8 @@ posix("a run on the Mac", () => {
     }
     const out = mkdtempSync(join(root, "out-"));
     const usual = ways.work ?? join(out, "work");
-    const tools = { program, work: usual, beatMs, isolated, repository: origins };
+    const { checkout = work } = ways;
+    const tools = { program, work: usual, beatMs, isolated, repository: origins, checkout };
     const code = await runMain([...args, "--out", out], work, tools);
     return { code, text: lines.join("\n"), out, folder: join(usual, "run-1") };
   }
@@ -1196,14 +1199,14 @@ git --git-dir="$1" for-each-ref --format='%(objectname) %(refname)' refs/mac-cov
     expect(refs()).toEqual([coverageRef(pr.tree, CLAIM)]);
   });
 
-  it("states an unanswered step, which the verifier then refuses", async () => {
+  it("signs no job with an unanswered step, which the verifier would refuse", async () => {
     const pr = pullRequest();
     const jobs = [{ ...green(1), unchecked: "no local answer" }, green(2)];
-    await run(signing(pr), { jobs });
+    const signed = await run(signing(pr), { jobs });
+    expect(signed.text).toContain("failed or was not checked");
     asPullRequest(pr);
-    const { proofs, text } = await verify(pr, { start: Date.now() });
+    const { proofs } = await verify(pr, { start: Date.now() });
     expect(Object.keys(proofs)).toEqual([SECOND]);
-    expect(text).toContain("failed or was not checked");
   });
 
   it("publishes nothing when the local CI measured on another base", async () => {
@@ -1283,6 +1286,43 @@ git --git-dir="$1" for-each-ref --format='%(objectname) %(refname)' refs/mac-cov
     expect(code).toBe(2);
     expect(text).toContain("x64, which is not calibrated");
     expect(refs()).toEqual([coverageRef(pr.tree, CLAIM)]);
+  });
+
+  it("signs no proof the verifier would refuse", async () => {
+    const pr = pullRequest();
+    const jobs = [PLAN.jobs[0], { ...PLAN.jobs[1], outcome: "skipped" }];
+    const { code, text } = await run(signing(pr), { jobs });
+    expect(code).toBe(1);
+    expect(text).toContain('the step "Measure" did not run');
+    expect(text).toContain("1 proven, published");
+  });
+
+  it("signs only with the runner of the checkout it judged", async () => {
+    const pr = pullRequest();
+    const { code, text } = await run(signing(pr), {}, { checkout: root });
+    expect(code).toBe(2);
+    expect(text).toContain("sign only with the runner of the checkout it is started in");
+    expect(refs()).toEqual([]);
+  });
+
+  it("refuses a work directory that only the runner's own folder would permit", async () => {
+    const pr = pullRequest();
+    vi.stubEnv("HOME", root);
+    vi.stubEnv("TMPDIR", root);
+    const elsewhere = join(process.cwd(), "never-made");
+    const args = ["--head", pr.head, "--no-sign", "--work-directory", elsewhere];
+    const { code, text } = await run(args);
+    expect(code).toBe(2);
+    expect(text).toContain("--work-directory must lie in the home folder or the temporary folder");
+  });
+
+  it("commits the red control in its own checkout, whatever GIT_DIR names", async () => {
+    const pr = pullRequest();
+    git(work, "checkout", "-q", "dev");
+    const before = git(work, "rev-parse", "dev");
+    vi.stubEnv("GIT_DIR", join(work, ".git"));
+    await run(["--head", pr.head, "--no-sign", "--red-control"]);
+    expect(git(work, "rev-parse", "dev")).toBe(before);
   });
 
   it("proves nothing from uploads that could not all be copied", async () => {
@@ -1534,7 +1574,6 @@ readFile(import.meta.filename, async () => {
   );
 
   it("signs nothing for a change that releases a version", async () => {
-    commit("package.json", JSON.stringify({ version: "1.0.0" }));
     git(work, "push", "-q", "origin", "dev");
     const pr = pullRequest("package.json", JSON.stringify({ version: "1.0.1" }));
     const { code, text } = await run(signing(pr));

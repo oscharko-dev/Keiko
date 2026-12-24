@@ -185,15 +185,21 @@ export function fromDev(base, cwd) {
 
 function versionAt(ref, cwd) {
   try {
-    return JSON.parse(git(["show", `${ref}:package.json`], cwd)).version;
+    // The signer asks this on a developer's machine, where a replaced object could hide a version.
+    const stored = ["--no-replace-objects", "show", `${ref}:package.json`];
+    return JSON.parse(git(stored, cwd)).version;
   } catch {
     return undefined;
   }
 }
 
-/** Whether the change carries another version, whatever its branch is called. */
+/**
+ * Whether the change carries another version, whatever its branch is called. A version that cannot
+ * be read counts as another one.
+ */
 export function releasesVersion(base, tree, cwd) {
-  return versionAt(base, cwd) !== versionAt(tree, cwd);
+  const before = versionAt(base, cwd);
+  return before === undefined || before !== versionAt(tree, cwd);
 }
 
 /** Why a pull request's change is not one a proof may answer, or undefined when it is. */

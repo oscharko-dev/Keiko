@@ -51,6 +51,8 @@ export function kindOf(path) {
 export const roleOf = (path) => (HAND_MADE.test(path) ? "tests" : kindOf(path));
 
 const filled = (value) => typeof value === "string" && value.trim() !== "";
+/** One person, however their name is written into the record. */
+const person = (name) => (filled(name) ? name.trim() : name);
 export const isObject = (value) =>
   value !== null && typeof value === "object" && !Array.isArray(value);
 const listOf = (value) => (Array.isArray(value) ? value : []);
@@ -149,14 +151,14 @@ function partProblems({ git, folder, roundLines }, part) {
 /** Every reader is a fresh one and none wrote the change. */
 function readerProblems(record) {
   const readers = record.rounds.flatMap((round) => round.parts.flatMap(readersOf));
-  const names = readers.map(([reader]) => reader).filter(filled);
+  const names = readers.map(([reader]) => person(reader)).filter(filled);
   const twice = (list) => [...new Set(list.filter((item, index) => list.indexOf(item) !== index))];
   const problems = twice(names).map((name) => `reader ${name} took more than one part`);
   const reports = readers.map(([, report]) => reportPath(report)).filter(Boolean);
   problems.push(...twice(reports).map((path) => `${path} is the report of two readers`));
   const read = record.rounds.length + (record.mergeChecks ?? []).length;
   if (read > 0 && !filled(record.author)) problems.push('the record does not name its "author"');
-  if (names.includes(record.author)) problems.push("the author is named as a reader");
+  if (names.includes(person(record.author))) problems.push("the author is named as a reader");
   return problems;
 }
 
@@ -179,7 +181,7 @@ function roleProblems(round) {
 const filesOf = (round) => [...round.parts.map((part) => part.files), round.generated ?? {}];
 
 const readsOf = (rounds, path) =>
-  rounds.flatMap(filesOf).flatMap((files) => (files[path] === undefined ? [] : [files[path]]));
+  rounds.flatMap(filesOf).flatMap((files) => (Object.hasOwn(files, path) ? [files[path]] : []));
 
 /**
  * Where the finding's round read the fix file, what is pushed has to differ from what it read by more
@@ -196,7 +198,12 @@ function fixProblem({ git, own, head, onDev }, round, finding) {
     return `has ${fix} as it was when the finding was raised, apart from what dev brought: not fixed, or taken back`;
   }
   const later = filled(fix) ? readsOf(own.slice(own.indexOf(round) + 1), fix) : [];
-  if (later.some(([before, after]) => before !== after)) return undefined;
+  const changed = later.find(([before, after]) => before !== after);
+  if (changed !== undefined) {
+    const [before, , under] = changed;
+    if (head(fix) !== mergedState(git, under, before, onDev(fix))) return undefined;
+    return `has ${fix} as it was before the change a later round read, apart from what dev brought: taken back`;
+  }
   // Given back to `dev`: nothing is left to read, but a round of this record has to have read it once.
   if (filled(fix) && readsOf(own, fix).length > 0 && head(fix) === onDev(fix)) return undefined;
   return `names no file that changed after it: name one that its round read, or that a later round read`;
@@ -231,10 +238,12 @@ function findingProblems(context, round, finding) {
 function findingsOfRound(context, record, round) {
   if (!Array.isArray(round.findings)) return ['has no list "findings"'];
   if (round.findings.length === 0) return [];
-  const readers = round.parts.flatMap(readersOf).map(([reader]) => reader);
+  const parts = record.rounds.flatMap((each) => each.parts);
+  const readers = parts.flatMap(readersOf).map(([reader]) => person(reader));
   const own = { ...context, own: record.rounds };
   const problems = round.findings.flatMap((finding) => findingProblems(own, round, finding));
-  if (!filled(round.verifier) || [...readers, record.author].includes(round.verifier)) {
+  const verifier = person(round.verifier);
+  if (!filled(verifier) || [...readers, person(record.author)].includes(verifier)) {
     problems.push("has findings and no verifier who was neither one of its readers nor the author");
   }
   return problems;

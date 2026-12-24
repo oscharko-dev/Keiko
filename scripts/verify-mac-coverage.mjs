@@ -136,7 +136,7 @@ function sameScope(own, wanted) {
 }
 
 /** Why a signed statement does not answer `check`, or undefined when it does. */
-function refusal(statement, check, { register, tree, workflow, scope, now }) {
+export function proofRefusal(statement, check, { register, tree, workflow, scope, now }) {
   const age = now - Date.parse(statement.at);
   const rules = [
     [statement.schema === 1, "it has another format"],
@@ -196,7 +196,7 @@ function judge(check, commit, context) {
   const { value, reason } = signedText(commit, context);
   if (value === undefined) return reason;
   try {
-    return refusal(value, check, context);
+    return proofRefusal(value, check, context);
   } catch {
     return "it cannot be read";
   }

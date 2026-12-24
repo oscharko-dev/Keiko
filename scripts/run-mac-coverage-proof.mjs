@@ -20,9 +20,11 @@ import {
   mkdtempSync,
   readFileSync,
   readdirSync,
+  realpathSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { parseArgs } from "node:util";
 import { clearInterval, setImmediate, setInterval } from "node:timers";
@@ -30,6 +32,7 @@ import { fileURLToPath, URL } from "node:url";
 import { Worker } from "node:worker_threads";
 
 import { inOrder } from "./lib/ci-local/in-order.mjs";
+import { permittedNewPath, permittedRoots } from "./lib/json-argument.mjs";
 import { WORK_DIRECTORY } from "./ci-local.mjs";
 import { quietGit } from "./lib/ci-local/candidate.mjs";
 import { NotCheckedError } from "./lib/mac-proof/guest.mjs";
@@ -58,6 +61,7 @@ import {
   coverageChecks,
   coverageRef,
   filesUnder,
+  proofRefusal,
   scopeOf,
 } from "./verify-mac-coverage.mjs";
 import { definitionDigest, GIT, REGISTER_PATH, WORKFLOW_PATH } from "./verify-mac-proof.mjs";
@@ -126,7 +130,8 @@ function prepare({ cwd, head, base, sign }) {
   const checks = coverageChecks(register);
   if (checks.length === 0) throw new NotCheckedError("the register names no coverage job");
   const processors = sign ? register.coverage.processors : undefined;
-  return { head, base: merged, tree, workflow, checks, processors };
+  const accepts = sign ? register : undefined;
+  return { head, base: merged, tree, workflow, checks, processors, register: accepts };
 }
 
 /**
@@ -150,7 +155,7 @@ function requireCodeOfDev(cwd, tree, repository) {
 /** Git without hooks and filters: nothing of the candidate may start on this machine. */
 function plainGit(cwd, ...args) {
   const own = ["-c", "commit.gpgsign=false", ...NO_GRAFT_ADVICE];
-  const quiet = [...quietGit(GIT, cwd, process.env), ...own];
+  const quiet = [...quietGit(GIT, cwd, asStored()), ...own];
   const read = { cwd, env: asStored(), encoding: "utf8", stdio: "pipe" };
   return execFileSync(GIT, [...quiet, ...args], read).trim();
 }
@@ -383,6 +388,14 @@ function recordIn(folder) {
   return JSON.parse(readFileSync(join(folder, "result.json"), "utf8"));
 }
 
+/** A proof the verifier would refuse is not signed: the pull request would only wait for it. */
+function requireAccepted(made, check, { register, tree, workflow }, scope) {
+  if (register === undefined) return;
+  const context = { register, tree, workflow, scope, now: Date.now() };
+  const refused = proofRefusal(made, check, context);
+  if (refused !== undefined) throw new Error(refused);
+}
+
 /** What the green jobs prove. A job whose files cannot be used is left to GitHub like a red one. */
 async function statementsOf(cwd, prepared, { folder, at, requireGoingOn }) {
   const record = recordIn(folder);
@@ -405,7 +418,9 @@ async function statementsOf(cwd, prepared, { folder, at, requireGoingOn }) {
     requireGoingOn();
     try {
       const files = await collectFiles(cwd, check, { folder, scope });
-      statements.push(statement(prepared, check, { record, scope, files, at }));
+      const made = statement(prepared, check, { record, scope, files, at });
+      requireAccepted(made, check, prepared, scope);
+      statements.push(made);
     } catch (error) {
       console.warn(`${check.name} is not proven: ${error.message.split("\n")[0]}`);
     }
@@ -422,6 +437,12 @@ async function statementsOf(cwd, prepared, { folder, at, requireGoingOn }) {
 }
 
 const PATHS = ["key", "out", "work-directory"];
+
+/** The local CI starts in the candidate's checkout, so only these two folders hold for it too. */
+function requireOutlivingWork(path) {
+  if (permittedNewPath(path, permittedRoots([homedir(), tmpdir()])) !== undefined) return;
+  throw new NotCheckedError("--work-directory must lie in the home folder or the temporary folder");
+}
 
 function options(argv) {
   const text = Object.fromEntries(
@@ -445,6 +466,7 @@ function options(argv) {
   }
   const given = PATHS.filter((name) => values[name] !== undefined);
   const paths = Object.fromEntries(given.map((name) => [name, confined(name, values[name])]));
+  if (paths["work-directory"] !== undefined) requireOutlivingWork(paths["work-directory"]);
   return { ...values, ...paths, sign, control: values["red-control"] };
 }
 
@@ -547,8 +569,15 @@ function holdTree(work, tree) {
   return () => rmSync(path, { force: true });
 }
 
-async function proveAll(cwd, values, { program, work, beatMs, isolated, repository }) {
+/** The key is used only by the code of the checkout that was judged, never by another one's. */
+function requireOwnCheckout(cwd, checkout) {
+  if (realpathSync(git(cwd, "rev-parse", "--show-toplevel")) === realpathSync(checkout)) return;
+  throw new NotCheckedError("sign only with the runner of the checkout it is started in");
+}
+
+async function proveAll(cwd, values, { program, work, beatMs, isolated, repository, checkout }) {
   const at = new Date().toISOString();
+  if (values.sign) requireOwnCheckout(cwd, checkout);
   const out = outputFolder(values.out);
   const prepared = prepare({ ...values, cwd });
   const { tree, checks } = prepared;
@@ -604,6 +633,7 @@ function report({ out, tree, statements, missing, leftOut, control }, sign) {
 // no way to say so: only tests of the steps around the containers do.
 export const TOOLS = {
   program: join(HERE, "ci-local.mjs"),
+  checkout: dirname(HERE),
   work: WORK_DIRECTORY,
   beatMs: BEAT_MS,
   repository: THIS_REPOSITORY,
