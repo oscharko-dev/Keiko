@@ -198,7 +198,9 @@ the lab does not read them, and it does not judge warnings. Nor does it see whic
    than the documents the lab saw settle are `job-counters-inconsistent`. The cancelled
    run's own job cause is judged like every other job's. The resumed state (job status, every
    document's outcome and cause, document, chunk and vector counts) must equal the uninterrupted
-   all-documents job.
+   all-documents job, on every path with a resumed run. Where the all-documents job has no result or
+   either side has no pod counts, that part is not comparable (`null`, `cancel-resume-not-comparable`),
+   never a difference nobody measured; the missing side is its own job's finding.
 5. **Memory**: peak resident memory per job stays below **2 GiB**. The job process is preloaded
    with `scripts/lib/peak-rss-reporter.mjs`, which stops it at the limit. A job counts as stopped
    for memory only by its peak file or the watchdog's own last line on stderr with this job's
