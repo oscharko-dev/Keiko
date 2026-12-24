@@ -1,12 +1,12 @@
 import { spawnSync } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import { basename, join } from "node:path";
+import { URL } from "node:url";
 import { isLabEntryPoint } from "../entry-point.mjs";
 import {
   isTrustedProvisionedUsearchFile,
   provisionedUsearchBinaryPath,
 } from "../../../provision-usearch.mjs";
-import { loadAndSearch } from "../../../smoke-portable-usearch.mjs";
 import { startAndSearch } from "../../../smoke-portable-ripgrep.mjs";
 import {
   usearchRuntimeApproval,
@@ -48,7 +48,32 @@ const checkoutRelease = {
 };
 const checkoutCapturePin = "56aa5ca256208931e7103ae8df9d5f9af02041d6b4414cfacdb2a2bae2460f3d";
 
-function approvedCheckoutRun(run, target, commit) {
+// With a pull-request base set, the performance gates skip the ruler digest check for an
+// untouched toolchain. A release judgment always makes it. Windows names are case-insensitive.
+function childEnvironment() {
+  const inherited = Object.entries(process.env).filter(
+    ([name]) => name.toUpperCase() !== "KEIKO_PERF_EVIDENCE_BASE_REF",
+  );
+  return { ...Object.fromEntries(inherited), KEIKO_OS_KEYCHAIN: "off" };
+}
+
+function runNode(args, timeout) {
+  const run = spawnSync(process.execPath, args, {
+    cwd: repo,
+    stdio: "ignore",
+    env: childEnvironment(),
+    timeout,
+    killSignal: "SIGKILL",
+  });
+  return run.status === 0 && !run.error && !run.signal;
+}
+
+// A bound for a hung gate only.
+export function runGate(args, timeout = 30 * 60_000) {
+  return runNode(args, timeout);
+}
+
+export function approvedCheckoutRun(run, target, commit) {
   const { repository, sha } = coordinates(run);
   check(
     repository === "oscharko-dev/Keiko" &&
@@ -63,7 +88,7 @@ function approvedCheckoutRun(run, target, commit) {
   check(commit.sha === sha && commit.tree?.sha === checkoutRelease.tree, "checkout-hosted-tree");
 }
 
-function requiredCheckoutSteps(job, names) {
+export function requiredCheckoutSteps(job, names) {
   executed(job);
   let previous = 0;
   for (const name of names) {
@@ -185,6 +210,18 @@ function approvedCheckoutRipgrep(provisioned) {
   return { path, approval };
 }
 
+// A loaded addon stays mapped until its process ends, and Windows refuses to delete a mapped
+// file, so the copy in scratch is loaded by a child that has exited before the cleanup.
+export function smokeUsearch(file, version) {
+  const smoke = new URL("../../../smoke-portable-usearch.mjs", import.meta.url).href;
+  const source =
+    "import { loadAndSearch } from " +
+    JSON.stringify(smoke) +
+    "; loadAndSearch(process.argv[1], process.argv[2]);";
+  const passed = runNode(["--input-type=module", "--eval", source, file, version], 5 * 60_000);
+  check(passed, "checkout-usearch-smoke");
+}
+
 export function runProvisionedCheckoutTools(provisioned, root) {
   const usearch = approvedCheckoutUsearch(provisioned);
   const ripgrep = approvedCheckoutRipgrep(provisioned);
@@ -198,7 +235,7 @@ export function runProvisionedCheckoutTools(provisioned, root) {
     join(root, basename(ripgrep.path)),
     { maximum: RIPGREP_BINARY_MAX_BYTES, code: "checkout-ripgrep-bytes", executable: true },
   );
-  loadAndSearch(addon.file, usearch.approval.version);
+  smokeUsearch(addon.file, usearch.approval.version);
   startAndSearch(executable.file, ripgrep.approval);
   return {
     usearchSha256: usearch.approval.binarySha256,
@@ -275,22 +312,10 @@ const gates = new Map([
   ],
 ]);
 
-// A bound for a hung gate only.
-export function runGate(args, timeout = 30 * 60_000) {
-  const run = spawnSync(process.execPath, args, {
-    cwd: repo,
-    stdio: "ignore",
-    env: { ...process.env, KEIKO_OS_KEYCHAIN: "off" },
-    timeout,
-    killSignal: "SIGKILL",
-  });
-  return run.status === 0 && !run.error && !run.signal;
-}
-
-function gateState(id, scripts) {
+export function gateState(id, scripts, run = runGate) {
   const [script, ...args] = gates.get(id);
   check(scripts[script] === "node " + args.join(" "), "measurement-command-drift");
-  return runGate(args);
+  return run(args);
 }
 
 export function critical(register) {
@@ -338,7 +363,13 @@ export async function distinguish(entry) {
   await mustReject("measurement-not-qualified", () => accept(judgment(ready, false, day)));
 }
 
-export async function rehearsal() {
+export function allPassed(rows) {
+  return rows.every((row) => row.passed);
+}
+
+// The command line passes neither argument: the gates and the register entries as committed. A test
+// hands in calibrated entries, because a verdict that is never reached cannot be observed.
+export async function rehearsal(run = runGate, calibrate = (entry) => entry) {
   const version = header("critical-measurement-rehearsal", "release-lab-critical-rehearsal");
   const today = new Date().toISOString().slice(0, 10);
   check(registrationProblems().length === 0, "register-extension");
@@ -348,7 +379,7 @@ export async function rehearsal() {
   const rows = [];
   for (const entry of entries) {
     await distinguish(entry);
-    rows.push(judgment(entry, gateState(entry.id, scripts), today));
+    rows.push(judgment(calibrate(entry), gateState(entry.id, scripts, run), today));
   }
   return {
     ...version,
@@ -356,7 +387,7 @@ export async function rehearsal() {
     today,
     rows,
     negativeControl: "passed",
-    passed: rows.every((row) => row.passed),
+    passed: allPassed(rows),
   };
 }
 

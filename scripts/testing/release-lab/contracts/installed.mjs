@@ -37,8 +37,14 @@ function shadows(scope, name) {
   );
 }
 
-function declaredIn(scope, name) {
-  return scope.statements.find((statement) =>
+// The clauses of one switch share their declarations.
+function statementsOf(scope) {
+  if (ts.isCaseBlock(scope)) return scope.clauses.flatMap((clause) => [...clause.statements]);
+  return ts.isBlock(scope) || ts.isSourceFile(scope) ? scope.statements : undefined;
+}
+
+function declaredIn(statements, name) {
+  return statements.find((statement) =>
     ts.isVariableStatement(statement)
       ? declaresName(statement.declarationList, name)
       : statement.name && ts.isIdentifier(statement.name) && statement.name.text === name,
@@ -59,10 +65,20 @@ function nearestDeclaration(value) {
   for (let scope = value.parent; scope; scope = scope.parent) {
     if (shadows(scope, value.text)) return;
     if (ts.isFunctionLike(scope)) deferred = true;
-    if (!ts.isBlock(scope) && !ts.isSourceFile(scope)) continue;
-    const statement = declaredIn(scope, value.text);
+    const statements = statementsOf(scope);
+    const statement = statements && declaredIn(statements, value.text);
     if (statement) return deferred || statement.end < value.pos ? statement : undefined;
   }
+}
+
+// A name that a parameter or a local declaration binds is not the module's function or import.
+function boundLocally(identifier) {
+  const name = identifier.text;
+  for (let scope = identifier.parent; !ts.isSourceFile(scope); scope = scope.parent) {
+    const statements = statementsOf(scope);
+    if (shadows(scope, name) || (statements && declaredIn(statements, name))) return true;
+  }
+  return false;
 }
 
 const usesCache = new WeakMap();
@@ -109,27 +125,122 @@ function resolveLocal(expression) {
   return !initializer || mayChange(value, initializer) ? value : resolveLocal(initializer);
 }
 
-function literalTruth(expression) {
+const UNARY = new Set([
+  ts.SyntaxKind.ExclamationToken,
+  ts.SyntaxKind.MinusToken,
+  ts.SyntaxKind.PlusToken,
+]);
+
+// An expression that reads nothing at run time has the same result in every installed application.
+function isConstant(expression) {
   const value = resolveLocal(expression);
+  if (ts.isLiteralExpression(value) || ts.isVoidExpression(value)) return true;
+  if (ts.isIdentifier(value)) return value.text === "undefined";
+  if (ts.isPrefixUnaryExpression(value))
+    return UNARY.has(value.operator) && isConstant(value.operand);
+  return constantParts(value)?.every(isConstant) ?? KEYWORDS.has(value.kind);
+}
+
+const KEYWORDS = new Set([
+  ts.SyntaxKind.TrueKeyword,
+  ts.SyntaxKind.FalseKeyword,
+  ts.SyntaxKind.NullKeyword,
+]);
+
+// The operands of a composed expression. A spread and a shorthand name their value differently.
+function constantParts(value) {
+  if (ts.isTemplateExpression(value)) return value.templateSpans.map((span) => span.expression);
+  if (ts.isArrayLiteralExpression(value)) return [...value.elements];
+  if (ts.isObjectLiteralExpression(value))
+    return value.properties.map((property) =>
+      ts.isPropertyAssignment(property)
+        ? property.initializer
+        : (property.expression ?? property.name),
+    );
+  if (ts.isBinaryExpression(value)) return [value.left, value.right];
+}
+
+// Objects, functions and type names are truthy whatever they hold.
+function alwaysTruthy(value) {
+  if (ts.isTemplateExpression(value))
+    return [value.head, ...value.templateSpans.map((span) => span.literal)].some(
+      (part) => part.text.length > 0,
+    );
+  return [
+    ts.isArrayLiteralExpression,
+    ts.isObjectLiteralExpression,
+    ts.isArrowFunction,
+    ts.isFunctionExpression,
+    ts.isClassExpression,
+    ts.isNewExpression,
+    ts.isTypeOfExpression,
+  ].some((applies) => applies(value));
+}
+
+const COMPARISONS = new Map([
+  [ts.SyntaxKind.EqualsEqualsEqualsToken, (left, right) => left === right],
+  [ts.SyntaxKind.ExclamationEqualsEqualsToken, (left, right) => left !== right],
+]);
+
+function primitiveText(expression) {
+  const value = resolveLocal(expression);
+  if (ts.isNumericLiteral(value)) return Number(value.text);
+  return ts.isStringLiteralLike(value) ? value.text : undefined;
+}
+
+// `false && x` is false and `true || x` is true whatever `x` is.
+function binaryTruth({ left, right, operatorToken: { kind } }) {
+  const compare = COMPARISONS.get(kind);
+  if (compare) {
+    const sides = [primitiveText(left), primitiveText(right)];
+    return sides.includes(undefined) ? undefined : compare(...sides);
+  }
+  const decides = {
+    [ts.SyntaxKind.AmpersandAmpersandToken]: false,
+    [ts.SyntaxKind.BarBarToken]: true,
+  }[kind];
+  if (decides === undefined) return;
+  const truths = [literalTruth(left), literalTruth(right)];
+  if (truths.includes(decides)) return decides;
+  return truths.includes(undefined) ? undefined : !decides;
+}
+
+// The truth of a value that its own text decides.
+function writtenTruth(value) {
   if (value.kind === ts.SyntaxKind.TrueKeyword) return true;
   if (value.kind === ts.SyntaxKind.FalseKeyword || value.kind === ts.SyntaxKind.NullKeyword)
     return false;
+  if (ts.isVoidExpression(value) || (ts.isIdentifier(value) && value.text === "undefined"))
+    return false;
   if (ts.isStringLiteralLike(value)) return value.text.length > 0;
   if (ts.isNumericLiteral(value)) return Number(value.text) !== 0;
-  if (ts.isPrefixUnaryExpression(value) && value.operator === ts.SyntaxKind.ExclamationToken) {
-    const operand = literalTruth(value.operand);
-    if (operand !== undefined) return !operand;
-  }
+  return alwaysTruthy(value) ? true : undefined;
 }
 
-function conditional(node) {
-  if (ts.isConditionalExpression(node)) return true;
-  if (!ts.isBinaryExpression(node)) return false;
-  return [
-    ts.SyntaxKind.AmpersandAmpersandToken,
-    ts.SyntaxKind.BarBarToken,
-    ts.SyntaxKind.QuestionQuestionToken,
-  ].includes(node.operatorToken.kind);
+function literalTruth(expression) {
+  const value = resolveLocal(expression);
+  if (ts.isBinaryExpression(value)) return binaryTruth(value);
+  if (ts.isPrefixUnaryExpression(value) && value.operator === ts.SyntaxKind.ExclamationToken) {
+    const operand = literalTruth(value.operand);
+    return operand === undefined ? undefined : !operand;
+  }
+  return writtenTruth(value);
+}
+
+const CONDITIONAL = new Set([
+  ts.SyntaxKind.AmpersandAmpersandToken,
+  ts.SyntaxKind.BarBarToken,
+  ts.SyntaxKind.QuestionQuestionToken,
+  ts.SyntaxKind.AmpersandAmpersandEqualsToken,
+  ts.SyntaxKind.BarBarEqualsToken,
+  ts.SyntaxKind.QuestionQuestionEqualsToken,
+]);
+
+// The one part of a conditional expression that runs on every path.
+function certainPart(node) {
+  if (ts.isConditionalExpression(node)) return node.condition;
+  if (ts.isBinaryExpression(node) && CONDITIONAL.has(node.operatorToken.kind)) return node.left;
+  return ts.isOptionalChain(node) ? node.expression : undefined;
 }
 
 function staticIterableIsEmpty(node) {
@@ -185,7 +296,7 @@ function escapesFinally(node, block) {
 function visitCleanup(node, visit) {
   if (ts.isFunctionLike(node) || neverIterates(node)) return;
   if (ts.isIfStatement(node)) return visitIf(node, visit);
-  return ts.isBlock(node) ? visitBlock(node, visit) : ts.forEachChild(node, visit);
+  return visitStatements(node, visit);
 }
 
 function visitTry(node, visit) {
@@ -196,15 +307,31 @@ function visitTry(node, visit) {
   if (cleanup) return visit(cleanup);
 }
 
+function calledMember(expression) {
+  if (ts.isPropertyAccessExpression(expression)) return expression.name.text;
+  if (
+    ts.isElementAccessExpression(expression) &&
+    ts.isStringLiteralLike(expression.argumentExpression)
+  )
+    return expression.argumentExpression.text;
+}
+
+// The lab collects its arms with `allSettled` and judges the outcomes. Unread outcomes judge nothing.
+function discarded(node) {
+  const { parent } = node;
+  if (ts.isAwaitExpression(parent) || ts.isParenthesizedExpression(parent))
+    return discarded(parent);
+  return ts.isExpressionStatement(parent);
+}
+
+// A rejection that a handler or an unread `allSettled` receives never reaches the case.
 function caughtPromise(node) {
   if (!ts.isCallExpression(node)) return false;
-  const member = node.expression;
-  if (ts.isPropertyAccessExpression(member)) return member.name.text === "catch";
-  return (
-    ts.isElementAccessExpression(member) &&
-    ts.isStringLiteralLike(member.argumentExpression) &&
-    member.argumentExpression.text === "catch"
-  );
+  const name = calledMember(node.expression);
+  if (name === "then") return node.arguments.length > 1;
+  if (name === "allSettled")
+    return node.expression.expression.getText() === "Promise" && discarded(node);
+  return name === "catch";
 }
 
 function visitIf(node, visit) {
@@ -279,19 +406,29 @@ function visitBlock(node, visit) {
   }
 }
 
-// Do not count a function that was merely declared or code after an unconditional exit.
-function visitReachable(node, visit) {
-  if (ts.isFunctionLike(node) || conditional(node) || neverIterates(node) || caughtPromise(node))
-    return;
-  if (ts.isTryStatement(node)) return visitTry(node, visit);
-  if (ts.isIfStatement(node)) return visitIf(node, visit);
-  return ts.isBlock(node) ? visitBlock(node, visit) : ts.forEachChild(node, visit);
+function visitStatements(node, visit) {
+  return ts.isBlock(node) || ts.isCaseOrDefaultClause(node)
+    ? visitBlock(node, visit)
+    : ts.forEachChild(node, visit);
 }
 
+// Do not count a function that was merely declared or code after an unconditional exit.
+function visitReachable(node, visit) {
+  if (ts.isFunctionLike(node) || neverIterates(node) || caughtPromise(node)) return;
+  const part = certainPart(node);
+  if (part) return visit(part);
+  if (ts.isTryStatement(node)) return visitTry(node, visit);
+  if (ts.isIfStatement(node)) return visitIf(node, visit);
+  return visitStatements(node, visit);
+}
+
+// An imported assertion keeps its rules under another local name.
 function vacuousCheck(call) {
+  const local = call.expression.getText();
+  const name = importedAssertions(call.getSourceFile()).get(local)?.name ?? local;
+  if (name !== "check" && name !== "requireProof") return false;
   const [condition] = call.arguments;
-  if (!["check", "requireProof"].includes(call.expression.getText())) return false;
-  return !condition || literalTruth(condition) !== undefined;
+  return !condition || literalTruth(condition) !== undefined || isConstant(condition);
 }
 
 function observed(expression) {
@@ -302,11 +439,7 @@ function observed(expression) {
     return value.properties.some(
       (property) => !ts.isPropertyAssignment(property) || observed(property.initializer),
     );
-  return (
-    !ts.isLiteralExpression(value) &&
-    literalTruth(value) === undefined &&
-    value.getText() !== "undefined"
-  );
+  return !isConstant(value) && literalTruth(value) !== false;
 }
 
 // `expect([200, 204]).toContain(status)` observes its matcher argument. `expect.any(...)` does not.
@@ -314,14 +447,42 @@ function observedArgument(argument) {
   return !argument.getText().startsWith("expect.") && observed(argument);
 }
 
+// What a callback can return. A return of a nested function is not its own.
+function returned(body) {
+  if (!ts.isBlock(body)) return [body];
+  const values = [];
+  const visit = (node) => {
+    if (ts.isFunctionLike(node)) return;
+    if (ts.isReturnStatement(node)) values.push(node.expression);
+    ts.forEachChild(node, visit);
+  };
+  visit(body);
+  return values;
+}
+
+// `expect.poll` judges what its callback returns, so a callback of constants observes nothing.
+function polled(expression) {
+  const value = expression && resolveLocal(expression);
+  if (value && (ts.isArrowFunction(value) || ts.isFunctionExpression(value)))
+    return returned(value.body).some(observed);
+  return observed(expression);
+}
+
+const RECEIVERS = new Map([
+  ["expect", observed],
+  ["expect.soft", observed],
+  ["expect.poll", polled],
+]);
+
 function matcher(node) {
   if (!ts.isPropertyAccessExpression(node) || !/^to[A-Z]/u.test(node.name.text)) return false;
   let receiver = node.expression;
   while (ts.isPropertyAccessExpression(receiver)) receiver = receiver.expression;
+  if (!ts.isCallExpression(receiver)) return false;
+  const judges = RECEIVERS.get(receiver.expression.getText());
   return (
-    ts.isCallExpression(receiver) &&
-    receiver.expression.getText() === "expect" &&
-    (observed(receiver.arguments[0]) || (node.parent.arguments ?? []).some(observedArgument))
+    judges !== undefined &&
+    (judges(receiver.arguments[0]) || (node.parent.arguments ?? []).some(observedArgument))
   );
 }
 
@@ -339,15 +500,24 @@ function throwsFailure(node) {
 function throwsFromHandler(node) {
   const cleanup = node.finallyBlock;
   if (!node.catchClause || (cleanup && escapesFinally(cleanup, cleanup))) return false;
-  const hasAttempt = callsOf(node.tryBlock).size > 0 || throwsFailure(node.tryBlock);
+  // Any call may throw, including one of a parameter.
+  const attempts = callsOf(node.tryBlock, () => false);
+  const hasAttempt = attempts.size > 0 || throwsFailure(node.tryBlock);
   return hasAttempt && throwsFailure(node.catchClause.block);
 }
 
-function callsOf(body) {
+// The name of a call that can prove something, unless a local binding hides it.
+function calledName(node, hidden) {
+  if (!ts.isCallExpression(node) || !ts.isIdentifier(node.expression)) return;
+  if (vacuousCheck(node) || hidden(node.expression)) return;
+  return node.expression.text;
+}
+
+function callsOf(body, hidden = boundLocally) {
   const calls = new Set();
   function visit(node) {
-    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && !vacuousCheck(node))
-      calls.add(node.expression.text);
+    const name = calledName(node, hidden);
+    if (name) calls.add(name);
     visitReachable(node, visit);
   }
   visit(body);
@@ -357,8 +527,10 @@ function callsOf(body) {
 function branchCalls({ expression, thenStatement, elseStatement }) {
   const then = certainCalls(thenStatement);
   const other = elseStatement ? certainCalls(elseStatement) : new Set();
+  const imported = importedAssertions(expression.getSourceFile());
+  const direct = (name) => imported.has(name) || ASSERTION.test(name);
   const kept = [...then, ...other].filter(
-    (name) => !ASSERTION.test(name) || (then.has(name) && other.has(name)),
+    (name) => !direct(name) || (then.has(name) && other.has(name)),
   );
   return [...callsOf(expression), ...kept];
 }
@@ -372,8 +544,8 @@ function certainCalls(body) {
       for (const name of branchCalls(node)) calls.add(name);
       return;
     }
-    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && !vacuousCheck(node))
-      calls.add(node.expression.text);
+    const name = calledName(node, boundLocally);
+    if (name) calls.add(name);
     visitReachable(node, visit);
   }
   visit(body);

@@ -552,21 +552,33 @@ function pressureAllocator(minimumBytes, maximumBytes) {
     alive,
     workloadBytes: minimumBytes,
     async change(action) {
-      check(alive() && !requestPending, "workbench-memory-workload-offline");
+      check(!requestPending, "workbench-memory-workload-offline");
       requestPending = true;
       try {
+        check(alive(), "workbench-memory-workload-offline");
         const request = { id: ++lastRequest, action };
         const result = await pressureAllocationRequest(child, unavailable, request, maximumCount);
         check(alive(), "workbench-memory-workload-offline");
         return result;
       } catch (error) {
-        return await withMemoryCleanup(() => Promise.reject(error), stop);
+        return await stopFailedPressureWorker(error, stop);
       } finally {
         requestPending = false;
       }
     },
     stop,
   };
+}
+
+// A worker that exited on critical or unreadable pressure is why the request failed, so what
+// stop() reports leads and the request error is kept beside it.
+async function stopFailedPressureWorker(failure, stop) {
+  try {
+    await stop();
+  } catch (verdict) {
+    return withCaseCleanup(Promise.reject(verdict), () => Promise.reject(failure));
+  }
+  throw failure;
 }
 
 function observePressureWorker(child) {
@@ -668,7 +680,7 @@ function chosenMemoryTarget(reference) {
   return Math.max(customerMemoryBytes * minimum, reference.available.min - allocationChunk);
 }
 
-async function prepareSimulatedPressure({ allocator, sampler, phase, signal, reference }) {
+export async function prepareSimulatedPressure({ allocator, sampler, phase, signal, reference }) {
   if (phase === "baseline" || phase === "recovered") {
     check((await allocator.change("recover")).accepted, "workbench-memory-workload-recovery");
     await waitForMemoryEnvelope(sampler, signal);
@@ -679,10 +691,20 @@ async function prepareSimulatedPressure({ allocator, sampler, phase, signal, ref
     const sample = await sampler();
     const action = nextPressureAllocation(sample, phase, target);
     if (action === "ready") return;
-    check((await allocator.change(action)).accepted, "workbench-memory-pressure-safety-bound");
+    if (!(await allocator.change(action)).accepted)
+      return checkWarningReached(sampler, phase, target);
     await wait(100, undefined, { signal });
   }
   signal.throwIfAborted();
+}
+
+// The worker refuses to grow once its own reading leaves normal. That can be the warning the
+// pressurized phase aims for, so only a new sample tells it from a safety bound.
+async function checkWarningReached(sampler, phase, target) {
+  check(
+    phase === "pressurized" && nextPressureAllocation(await sampler(), phase, target) === "ready",
+    "workbench-memory-pressure-safety-bound",
+  );
 }
 
 function nextPressureAllocation(sample, phase, target) {
@@ -1833,7 +1855,9 @@ export async function installedWorkbenchMemoryAdmission(options) {
   return withMemoryCleanup(
     async () => {
       await establishDesktopWorkload(workload);
-      allocator = pressureAllocator(0, 64 * GiB);
+      // The worker's memory floor is the safety bound; the count only has to fit the host.
+      const hostChunks = Math.floor(totalmem() / allocationChunk);
+      allocator = pressureAllocator(0, hostChunks * allocationChunk);
       const simulated = { ...memoryHost, owner: workload };
       const sampler = await macCustomerSampler(simulated);
       return compareInstalledMemoryAdmission(

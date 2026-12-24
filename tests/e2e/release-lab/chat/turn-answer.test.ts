@@ -42,6 +42,15 @@ import {
   type ChatTurnRequest,
 } from "../../../../scripts/testing/release-lab/chat/turn-answer.mjs";
 
+// The lab's deadlines run on `node:timers`; routed to the globals, a test can drive them.
+vi.mock("node:timers", () => ({
+  setTimeout: (work: () => void, ms: number): ReturnType<typeof globalThis.setTimeout> =>
+    globalThis.setTimeout(work, ms),
+  clearTimeout: (timer: ReturnType<typeof globalThis.setTimeout>): void => {
+    globalThis.clearTimeout(timer);
+  },
+}));
+
 const TURN_PATH = "/api/desktop/chat/stream";
 const CORRELATION = "x-keiko-correlation-id";
 const PAGE_KEY = "page-0123456789abcdef";
@@ -74,6 +83,9 @@ const plays: Record<string, (ctx: RouteContext) => void> = {
   begin(ctx) {
     openSseResponse(ctx.res, { correlationId: ctx.correlationId });
     ctx.res.write("event: token\ndata: {}\n\n");
+    held.set(ctx.correlationId ?? "", () => {
+      ctx.res.end();
+    });
   },
   hold(ctx) {
     held.set(ctx.correlationId ?? "", () => {
@@ -230,7 +242,11 @@ class TestPage extends EventEmitter {
         if (path === CHAT_TURN_PAGE_PATH) this.session.data(id, chunk);
       });
       reply.on("error", () => undefined);
-      reply.on("close", () => this.session.emit("Network.loadingFinished", { requestId: id }));
+      // Chromium reports a body that broke off as failed, not as finished.
+      reply.on("close", () => {
+        const ending = reply.complete ? "Network.loadingFinished" : "Network.loadingFailed";
+        this.session.emit(ending, { requestId: id });
+      });
       const response = playwrightResponse(request, reply.statusCode ?? 0, reply.headers, ended);
       this.responses.push(response);
       this.emit("response", response);
@@ -441,6 +457,74 @@ describe("a turn carried on the page's stream", () => {
     expect(seen).toEqual([]);
   });
 
+  it("reports an answer to an observer however late it arrives", async () => {
+    const { page } = await openedPage();
+    const seen: number[] = [];
+    const failures: string[] = [];
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      onChatTurnAnswer(page, {
+        answered: (answer) => seen.push(answer.status()),
+        failed: (_request, error) => failures.push(error.message),
+      });
+      await sendTurn(page, "slow-turn", "hold").request.response();
+      await vi.advanceTimersByTimeAsync(60_000);
+      held.get("slow-turn")?.();
+      await vi.waitFor(() => {
+        expect([seen, failures]).toEqual([[200], []]);
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("counts a direct send that follows an accepted one as another request", async () => {
+    const { page } = await openedPage();
+    const answer = await answerToChatTurn(sendTurn(page, "resent-turn", "stream").request);
+    await sendTurn(page, "resent-turn", "stream", false).request.response();
+    expect(carriedTurnRequests(answer)).toBe(2);
+  });
+
+  it("does not count the direct send that follows a refusal to carry", async () => {
+    const page = observedPage();
+    const first = sendTurn(page, "resent-after-refusal", "stream").request;
+    await first.response();
+    sendTurn(page, "resent-after-refusal", "stream", false);
+    await openedPage(page);
+    const answer = await answerToChatTurn(sendTurn(page, "resent-after-refusal", "stream").request);
+    expect(carriedTurnRequests(answer)).toBe(1);
+  });
+
+  it("keeps the end of an answer it gave up on away from the next attempt", async () => {
+    const { page } = await openedPage();
+    const first = await answerToChatTurn(sendTurn(page, "given-up-turn", "begin").request);
+    inject(page, "mux", { key: "given-up-turn", text: "x".repeat(8 * 1024 ** 2) });
+    await expect(first.text()).rejects.toThrow("chat-turn-answer-oversized");
+    // The server ends the turn the lab no longer reads, and only then runs its name again.
+    held.get("given-up-turn")?.();
+    await vi.waitFor(() => {
+      expect(page.session.received).toContain("event: mux-end");
+    });
+    const second = await answerToChatTurn(sendTurn(page, "given-up-turn", "stream").request);
+    expect(await second.text()).toBe(OPENED + STREAM);
+  });
+
+  it("does not take a later attempt of a left turn as left", async () => {
+    const { page } = await openedPage();
+    const first = sendTurn(page, "left-again-turn", "hold").request;
+    await first.response();
+    const leave = page.send(
+      "POST",
+      CHAT_TURN_PAGE_LEAVE_PATH,
+      { [CORRELATION]: "leave-again", [CHAT_TURN_PAGE_HEADER]: PAGE_KEY },
+      { turn: "left-again-turn" },
+    );
+    await leave.request.response();
+    const second = sendTurn(page, "left-again-turn", "hold").request;
+    await second.response();
+    expect([chatTurnLeft(first), chatTurnLeft(second)]).toEqual([true, false]);
+  });
+
   it("is not answered by the empty response of its request", async () => {
     const { page } = await openedPage();
     const { request } = sendTurn(page, "held-turn", "hold");
@@ -595,4 +679,22 @@ it("reads how a turn closed from the log of either delivery", async () => {
     { correlationId: "answered-turn", status: 400, aborted: false },
     { correlationId: "cut-turn", status: 200, aborted: true },
   ]);
+});
+
+it("does not read a refusal to carry as the closing of a turn", async () => {
+  const page = observedPage();
+  await sendTurn(page, "unopened-turn", "stream").request.response();
+  const request = {
+    op: "request",
+    method: "POST",
+    path: TURN_PATH,
+    correlationId: "unopened-turn",
+  };
+  const rows = [
+    ...sink.events.map((event) => ({ ...event, ...event.extra })),
+    { ...request, status: 409 },
+    // The direct send's own answer, here a conflict of the route's.
+    { ...request, status: 409 },
+  ] as Parameters<typeof chatTurnClosures>[0];
+  expect(chatTurnClosures(rows, TURN_PATH)).toEqual([{ ...request, status: 409 }]);
 });

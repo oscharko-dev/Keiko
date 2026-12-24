@@ -37,7 +37,7 @@ async function installTemplate(context) {
 }
 
 /** One report, continued until Keiko has read the whole scope; returns the last tool result. */
-async function report(context, chat, args) {
+export async function report(context, chat, args) {
   const operation = jiraOperationForTool("jira.report");
   const specification = {
     tool: "jira.report",
@@ -48,8 +48,13 @@ async function report(context, chat, args) {
   for (let call = 0; call < 40; call += 1) {
     const attempted = await dispatchQualification(context, chat, specification, next);
     const data = attempted.dispatch.result?.data;
-    assert.ok(data?.report, `The report did not answer: ${JSON.stringify(data).slice(0, 600)}`);
-    if (data.status !== "reading") return { ...data, calls: call + 1 };
+    // An answer that is still reading carries no report yet, only the id to continue with.
+    const reading = data?.status === "reading";
+    assert.ok(
+      reading ? data.reportId : data?.report,
+      `The report did not answer: ${JSON.stringify(data)?.slice(0, 600)}`,
+    );
+    if (!reading) return { ...data, calls: call + 1 };
     next = { reportId: data.reportId, ...(args.section ? { section: args.section } : {}) };
   }
   throw new Error("The report never finished reading");
@@ -76,7 +81,18 @@ function projectChecks(check, scope, expected, data) {
   check(`${scope}: open without estimate`, expected.openUnestimated, view.effort?.unestimated);
 }
 
-function assigneeChecks(check, scope, expected, data) {
+/** The rows are compared by name below; this catches an extra or repeated one. */
+function listedChecks(check, what, expected, actual) {
+  check(what, expected.toSorted(), actual.toSorted());
+}
+
+export function assigneeChecks(check, scope, expected, data) {
+  listedChecks(
+    check,
+    `${scope}: assignees listed`,
+    Object.keys(expected),
+    data.section.items.map((item) => item.name),
+  );
   const rows = new Map(data.section.items.map((item) => [item.name, item]));
   for (const [name, want] of Object.entries(expected)) {
     const row = rows.get(name);
@@ -84,6 +100,27 @@ function assigneeChecks(check, scope, expected, data) {
       `${scope}: open work of ${name || "(unassigned)"}`,
       { open: want.issues, seconds: want.openHours * 3600, unestimated: want.openUnestimated },
       row && { open: row.open, seconds: row.estimate, unestimated: row.unestimated },
+    );
+  }
+}
+
+export function epicChecks(check, expected, keys, data) {
+  listedChecks(
+    check,
+    `${SMALL_KEY}: epics listed`,
+    Object.keys(expected).map((name) => keys[name]),
+    data.section.items.map((item) => item.key),
+  );
+  for (const [name, want] of Object.entries(expected)) {
+    const epic = data.section.items.find((item) => item.key === keys[name]);
+    check(
+      `${SMALL_KEY}: epic ${name}`,
+      { total: want.issues, done: want.done, open: want.openHours * 3600 },
+      epic && {
+        total: epic.members.total,
+        done: epic.members.done,
+        open: epic.members.estimate?.remaining,
+      },
     );
   }
 }
@@ -101,18 +138,7 @@ async function smallChecks(context, chat, check, small) {
   const people = await report(context, chat, { ...scope, section: "assignees" });
   assigneeChecks(check, SMALL_KEY, expected.assignees, people);
   const epics = await report(context, chat, { ...scope, section: "epics" });
-  for (const [name, want] of Object.entries(expected.epics)) {
-    const epic = epics.section.items.find((item) => item.key === small.keys[name]);
-    check(
-      `${SMALL_KEY}: epic ${name}`,
-      { total: want.issues, done: want.done, open: want.openHours * 3600 },
-      epic && {
-        total: epic.members.total,
-        done: epic.members.done,
-        open: epic.members.estimate?.remaining,
-      },
-    );
-  }
+  epicChecks(check, expected.epics, small.keys, epics);
   return sprintChecks(context, chat, check, small, expected.sprints);
 }
 

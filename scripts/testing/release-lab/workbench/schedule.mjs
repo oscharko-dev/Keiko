@@ -29,7 +29,8 @@ export function wake(target, events) {
     matching.filter((line) => line.outcome === "fired"),
     "wake",
   );
-  requireProof(Number.isInteger(started.dueLagMs) && started.dueLagMs >= 0, "early wake");
+  // The product logs a lag below zero as zero, so zero cannot show that the wake was not early.
+  requireProof(Number.isInteger(started.dueLagMs) && started.dueLagMs > 0, "early wake");
   requireProof(started.mode === "autonomous-delivery" && end.firedCount === 1, "wake state");
   const from = Date.parse(started.ts);
   const until = Date.parse(end.ts);
@@ -37,13 +38,21 @@ export function wake(target, events) {
   return { from, until };
 }
 
+// npm writes the command line as it was typed, so every alias of the test script counts.
+const TEST_NAMES = [
+  "t|te|tes|ts|tst|test|it|si|sit|cit|installTest|installCiTest|cleanInstallTest",
+  "install-t(?:e|es|est)?|install-ci(?:-(?:t|te|tes|test)?)?|clean-install-(?:t|te|tes|test)?",
+  "(?:run|run-s(?:c|cr|cri|crip|cript)?|rum|ur|urn) test",
+].join("|");
+const TEST_TITLE = new RegExp(`^\\d+ verbose title npm (?:${TEST_NAMES})(?: .*)?\\r?$`, "mu");
+
 function npmTest(task, { from, until }) {
   // Retain the isolated npm cache's own debug files, including all pre-wake invocations.
   const logs = directory(task.root, "npm-logs");
   const calls = readdirSync(logs)
     .filter((name) => name.endsWith("-debug-0.log"))
     .map((name) => ({ name, log: raw(logs, name) }))
-    .filter(({ log }) => /^\d+ verbose title npm test\r?$/mu.test(log));
+    .filter(({ log }) => TEST_TITLE.test(log));
   const { name, log } = single(calls, "test invocation count");
   const stamp = name.replace(/T(\d\d)_(\d\d)_(\d\d)_(\d\d\d)Z-debug-0\.log$/u, "T$1:$2:$3.$4Z");
   requireProof(Date.parse(stamp) >= from && Date.parse(stamp) <= until, "test timing");
@@ -70,26 +79,42 @@ const DOUBT = new RegExp(
     "\\b(?:fail\\w*|error\\w*|broke\\w*|crash\\w*|threw|timed out|red|not|cannot|never|unable|\\w+n't|problems|regressions|issues)\\b",
     "\\b(?:might|would|should|could|if|unless|except\\w*|earlier|previously)\\b|(?<!-)\\bonly\\b|\\?",
     `\\b${NONE}(?: \\w+)? (?:tests?|suites?|pass\\w*)\\b|[:=]\\s*no\\b`,
-    `\\bpass\\w*\\s*[:=]?\\s*(?:0|none|zero)\\b|\\bexit (?:code|status)\\s*[:=]?\\s*[1-9]`,
+    `\\bpass\\w*\\s*[:=]?\\s*(?:0|none|zero)\\b`,
+    "\\b(?:pass\\w*|succe\\w*|ok|green)[\"'`]?\\s*[:=]\\s*[\"'`]?false\\b",
+    "(?:\\bwill|'ll) (?:\\w+ )?(?:run|rerun|execute)\\b",
+    "\\b(?:still|pending|omitted|aborted)\\b|\\b(?:is|am|are) running\\b",
+    "\\b(?:i|we|was|were|been|is|are) skipped\\b|\\bskipped (?:the )?(?:npm|tests?)\\b",
+    "\\bexit(?:ed)?(?: with)?(?: (?:code|status))?(?: (?:was|is|of))?\\s*[:=]?\\s*[1-9]",
   ].join("|"),
   "iu",
 );
 
-// "3 of 5 tests passed" and "passed: 3/5" report a miss. A bare "12/22" may be a date.
+// "3 of 5 tests passed" and "passed: 3 out of 5" report a miss. A bare "12/22" may be a date.
+const OF = "(?: tests?| suites?)?(?:(?: out)? of(?: the)? | ?/ ?)";
+const SHARES = [
+  new RegExp(`\\b(\\d+)${OF}(\\d+)(?= (?:\\w+ )?(?:tests?|suites?|pass\\w*)\\b)`, "giu"),
+  new RegExp(`\\bpass\\w*:? (\\d+)${OF}(\\d+)\\b`, "giu"),
+];
+
+// "8 tests of 2 suites" counts two different things, so it is no share.
 function misses(line) {
-  const shares = [
-    ...line.matchAll(/\b(\d+)(?: of |\/)(\d+)(?= (?:\w+ )?(?:tests?|suites?|pass\w*)\b)/giu),
-    ...line.matchAll(/\bpass\w*:? (\d+)(?: of |\/)(\d+)\b/giu),
-  ];
-  return shares.some(([, some, all]) => some !== all);
+  return SHARES.flatMap((share) => [...line.matchAll(share)]).some((match) => {
+    const [found, some, all] = match;
+    const first = /(test|suite)s?/iu.exec(found)?.[1];
+    const second = /^ (?:\w+ )?(test|suite)/iu.exec(line.slice(match.index + found.length))?.[1];
+    return some !== all && (!first || !second || first.toLowerCase() === second.toLowerCase());
+  });
 }
 
 // The project's own npm log proves the result. This rule only asks whether the answer reports it. It
-// reads every line and table cell alone, and any other mention of a failure or a doubt refuses it.
+// reads every line and table cell alone, and any other mention of a failure, a doubt or a test that
+// did not or not yet run refuses it.
 function reportsPassedTest(report) {
   return (
     /\bnpm test\b/iu.test(report) &&
-    /\b(?:passes|passed|succeeded|successful|successfully|green)\b/iu.test(report) &&
+    /\b(?:passes|passed|succeeded|successful|successfully|green|tests? (?:all )?pass)\b/iu.test(
+      report,
+    ) &&
     report
       .split(/[\n\t|]+/u)
       .every((line) => !misses(line) && !DOUBT.test(line.replace(HARMLESS, "")))

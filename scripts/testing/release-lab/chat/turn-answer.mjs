@@ -56,7 +56,9 @@ function readFrame(block) {
 
 function openTurn() {
   const [headed, ended] = [Promise.withResolvers(), Promise.withResolvers()];
-  return { headed, ended, head: undefined, text: "", over: false, failure: undefined };
+  const unread = { head: undefined, text: "", over: false, failure: undefined };
+  // `closed` says that no `mux-end` follows for this turn any more.
+  return { headed, ended, ...unread, closed: false };
 }
 
 /** Nothing follows for this turn. Whoever waits for it continues and finds the failure. */
@@ -79,7 +81,8 @@ class CarriedTurns {
   #name(key) {
     let name = this.#names.get(key);
     if (name === undefined) {
-      name = { turns: [], accepted: 0, current: undefined, doubtful: false };
+      const counts = { accepted: 0, paths: new Set(), resent: 0 };
+      name = { turns: [], ...counts, current: undefined, doubtful: false };
       this.#names.set(key, name);
     }
     return name;
@@ -92,16 +95,27 @@ class CarriedTurns {
   }
 
   /** Counts one accepted request and returns which of its name's answers it owns. */
-  accept(key) {
+  accept(key, path) {
     const name = this.#name(key);
     const index = name.accepted++;
+    name.paths.add(path);
     this.#turn(key, index);
     return index;
   }
 
-  /** How many requests of this name were accepted. */
-  accepted(key) {
-    return this.#name(key).accepted;
+  /**
+   * A request that went past the page's stream. After an accepted one of its name on its path it
+   * sends the turn again; before that it is the direct send of a turn that was not carried.
+   */
+  direct(key, path) {
+    const name = this.#name(key);
+    if (name.paths.has(path)) name.resent += 1;
+  }
+
+  /** How many requests sent a turn of this name that the server may have run. */
+  sent(key) {
+    const name = this.#name(key);
+    return name.accepted + name.resent;
   }
 
   /** A request ended without telling whether the server ran it: its name proves nothing more. */
@@ -139,7 +153,9 @@ class CarriedTurns {
 
   #end(key, cut) {
     const { current } = this.#name(key);
-    const turn = current === undefined || current.over ? this.#next(key) : current;
+    // A turn that is over but not closed was given up on: this end is still its own.
+    const turn = current === undefined || current.closed ? this.#next(key) : current;
+    turn.closed = true;
     const whole = cut !== true && turn.head !== undefined;
     finishTurn(turn, whole ? undefined : "chat-turn-answer-cut");
   }
@@ -154,7 +170,10 @@ class CarriedTurns {
   /** The page's stream is gone: what it had not finished never arrives. */
   lost() {
     for (const { turns } of this.#names.values())
-      for (const turn of turns) finishTurn(turn, "chat-turn-answer-lost");
+      for (const turn of turns) {
+        finishTurn(turn, "chat-turn-answer-lost");
+        turn.closed = true;
+      }
   }
 
   #certain(key) {
@@ -253,12 +272,17 @@ function turnKey(request) {
   return key;
 }
 
+function pathOf(request) {
+  return new URL(request.url()).pathname;
+}
+
 function countAcceptedTurns(page, turns) {
   const owned = new WeakMap();
   page.on("response", (response) => {
     if (!isCarriedTurn(response)) return;
-    const key = turnKey(response.request());
-    owned.set(response.request(), { key, index: turns.accept(key) });
+    const request = response.request();
+    const key = turnKey(request);
+    owned.set(request, { key, index: turns.accept(key, pathOf(request)) });
   });
   page.on("requestfailed", (request) => {
     if (request.headers()[CHAT_TURN_PAGE_HEADER] !== undefined && request.method() === "POST")
@@ -267,14 +291,30 @@ function countAcceptedTurns(page, turns) {
   return owned;
 }
 
+/** Which requests their page left, and which were sent again past the page's stream. */
+function followRequests(page, turns) {
+  const left = new WeakSet();
+  const carried = new Map();
+  page.on("request", (request) => {
+    const leaving = leftTurn(request);
+    // A leave is for the attempt that runs: the latest one sent under its name.
+    if (leaving !== undefined) {
+      const attempt = carried.get(leaving);
+      if (attempt !== undefined) left.add(attempt);
+      return;
+    }
+    const key = request.headers()[correlationHeader];
+    if (request.method() !== "POST" || key === undefined) return;
+    if (request.headers()[CHAT_TURN_PAGE_HEADER] === undefined) turns.direct(key, pathOf(request));
+    else carried.set(key, request);
+  });
+  return left;
+}
+
 function observePage(context, page) {
   const turns = new CarriedTurns();
   const owned = countAcceptedTurns(page, turns);
-  const left = new Set();
-  page.on("request", (request) => {
-    const key = leftTurn(request);
-    if (key !== undefined) left.add(key);
-  });
+  const left = followRequests(page, turns);
   const ready = context
     .newCDPSession(page)
     .then((session) => readPageStreams(session, turns, () => new URL(page.url()).origin));
@@ -294,7 +334,9 @@ function observerOf(request) {
   return observer;
 }
 
+/** `work`, failed after `timeout`; without one it is waited for as long as it takes. */
 async function within(work, timeout) {
+  if (timeout === undefined) return work;
   let timer;
   const expired = new Promise((_resolve, reject) => {
     timer = setTimeout(() => {
@@ -321,7 +363,7 @@ function carriedAnswer(response, turns, { key, index }, head, timeout) {
     text,
     json: async () => JSON.parse(await text()),
   };
-  carriedAnswers.set(answer, () => turns.accepted(key));
+  carriedAnswers.set(answer, () => turns.sent(key));
   return answer;
 }
 
@@ -340,6 +382,10 @@ export function carriedTurnRequests(answer) {
  * turn an object that reads the same way. It resolves when the answer's status is known.
  */
 export async function chatTurnAnswer(response, { timeout = answerDeadlineMs } = {}) {
+  return readAnswer(response, timeout, timeout);
+}
+
+async function readAnswer(response, headTimeout, textTimeout) {
   check(!carriageRefused(response), "chat-turn-not-started");
   if (!isCarriedTurn(response)) return response;
   const request = response.request();
@@ -348,9 +394,9 @@ export async function chatTurnAnswer(response, { timeout = answerDeadlineMs } = 
   check(turn, "chat-turn-page-unobserved");
   const head = await within(
     ready.then(() => turns.head(turn.key, turn.index)),
-    timeout,
+    headTimeout,
   );
-  return carriedAnswer(response, turns, turn, head, timeout);
+  return carriedAnswer(response, turns, turn, head, textTimeout);
 }
 
 /** Waits for the answer of the turn whose request matches. */
@@ -383,7 +429,8 @@ export function onChatTurnAnswer(
   const received = (response) => {
     if (carriageRefused(response)) return refused(response.request());
     if (!isCarriedTurn(response)) return answered(response);
-    chatTurnAnswer(response).then(
+    // No deadline for the status: the answer is reported however late, as a direct one is.
+    readAnswer(response, undefined, answerDeadlineMs).then(
       (answer) => {
         if (observing) answered(answer);
       },
@@ -402,7 +449,7 @@ export function onChatTurnAnswer(
 /** Whether the browser gave the turn up: it dropped the request, or left the turn on its page. */
 export function chatTurnLeft(request) {
   if (request.failure()?.errorText === "net::ERR_ABORTED") return true;
-  return observers.get(request.frame().page())?.left.has(turnKey(request)) === true;
+  return observers.get(request.frame().page())?.left.has(request) === true;
 }
 
 /**
@@ -415,8 +462,17 @@ export function chatTurnClosures(rows, path) {
     rows.filter((row) => row.op === "chat.turn.carried"),
     (row) => row.correlationId,
   );
+  // A turn the page could not carry never started: the line of that 409 closes nothing.
+  const refusals = Map.groupBy(
+    rows.filter((row) => row.op === "chat.turn.page-refused"),
+    (row) => row.correlationId,
+  );
   const requests = rows.filter(
-    (row) => row.op === "request" && row.method === "POST" && row.path === path,
+    (row) =>
+      row.op === "request" &&
+      row.method === "POST" &&
+      row.path === path &&
+      !(row.status === 409 && refusals.get(row.correlationId)?.shift()),
   );
   return requests.flatMap((row) => {
     if (row.status !== 202) return [row];

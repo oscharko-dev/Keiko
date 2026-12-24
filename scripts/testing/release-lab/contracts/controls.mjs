@@ -332,16 +332,22 @@ function instrumentControls() {
     ...unreachedControls(),
     ...vacuousControls(),
     ...conditionalAssertionControls(),
+    ...vacuityControls(),
+    ...reachabilityControls(),
+    ...shadowedNameControls(),
+    ...ruleControls(),
   ];
 }
 
+function inspectHelper(body, keyword = "export ") {
+  const source = `${keyword}function assertProof(sample) { ${body} }`;
+  const tree = ts.createSourceFile("proof.mjs", source, ts.ScriptTarget.Latest, true);
+  const canReject = exportedAssertion(tree, "assertProof", { matchers: false });
+  return canReject ? [] : ["installed helper has no failure path"];
+}
+
 function assertionBoundaryControls() {
-  function inspect(body) {
-    const source = `export function assertProof(sample) { ${body} }`;
-    const tree = ts.createSourceFile("proof.mjs", source, ts.ScriptTarget.Latest, true);
-    const canReject = exportedAssertion(tree, "assertProof", { matchers: false });
-    return canReject ? [] : ["installed helper has no failure path"];
-  }
+  const inspect = inspectHelper;
   const reject = "if (!sample) throw new Error('proof-failed');";
   return [
     ["installed helper can reject", inspect(reject)],
@@ -688,6 +694,239 @@ function conditionalAssertionControls() {
   ];
 }
 
+// Conditions that can never fail a check, whatever the installed application does.
+const CONSTANT_CONDITIONS = {
+  "an array": "[]",
+  "an object": "{}",
+  "a negative number": "-1",
+  "a literal comparison": "1 === 1",
+  "a filled template": "`x${probe()}`",
+  "a regular expression": "/a/",
+  "a doubly negated array": "!![]",
+  "a function": "() => false",
+  "a new object": "new Set()",
+  "a type name": "typeof probe()",
+  "a negated constant sum": "!(1 - 1)",
+  "a positive number": "+1",
+  "a comparison with void": "1 !== void 0",
+  "a comparison with undefined": "1 !== undefined",
+  "a template of a constant": "`${1}`",
+  "a compared list": "[1] === 1",
+  "a compared object": "({ a: 1 }) === 1",
+  "a compared shorthand": "({ undefined }) === 1",
+  "a compared constant spread": "[{ ...{ a: 1 } }] === 1",
+  "a filled list": "[probe()]",
+  "a filled object": "{ a: probe() }",
+  "a function expression": "function () {}",
+  "a class": "class {}",
+  "a true alternative": "true || probe()",
+};
+
+// Conditions that the installed application decides.
+const OPEN_CONDITIONS = {
+  "a comparison with a spread": "[1, { ...probe() }] === 0",
+  "a template without text": "`${probe()}`",
+};
+
+const POLLS = {
+  "polled constant of a block": "() => { return 9; }",
+  "polled constant of a function": "function () { return 9; }",
+  "polled constant beside a nested function":
+    "() => { [].map(() => { return read(); }); return 9; }",
+  "polled observation of a block": "async () => { if (ready) return read(); return 9; }",
+};
+
+const rejecting = (body) => "export function rejects() { " + body + " }";
+const aliased = (body) => 'import { check as verify } from "./proof.mjs";\n' + rejecting(body);
+const asserted = "check(probe() !== 9);";
+
+function vacuityControls() {
+  return [
+    ...Object.entries(CONSTANT_CONDITIONS).map(([name, condition]) => [
+      "check of " + name,
+      installed(rejecting("check(" + condition + ");")),
+    ]),
+    ...Object.entries(OPEN_CONDITIONS).map(([name, condition]) => [
+      "check of " + name,
+      installed(rejecting("check(" + condition + ");")),
+    ]),
+    ["aliased check of a constant", installed(aliased("verify(true);"))],
+    ["aliased check without a condition", installed(aliased("verify();"))],
+    ["aliased check of an observation", installed(aliased("verify(probe() !== 9);"))],
+    [
+      "aliased check under an unknown condition",
+      installed(aliased("if (probe.optional) verify(probe() !== 9);")),
+    ],
+    ["matcher of a negative number", changeTest(stub("expect(-1).toBe(-1);"))],
+    ["matcher of a constant sum", changeTest(stub("expect(1 + 1).toBe(2);"))],
+    ["polled constant", changeTest(stub("await expect.poll(() => 9).toBe(9);"))],
+    ["polled observation", changeTest(stub("await expect.poll(() => read()).toBe(9);"))],
+    ...Object.entries(POLLS).map(([name, callback]) => [
+      name,
+      changeTest(stub("await expect.poll(" + callback + ").toBe(9);")),
+    ]),
+    [
+      "polled constant of a named callback",
+      changeTest(stub("const nine = () => 9; await expect.poll(nine).toBe(9);")),
+    ],
+    ["poll without a callback", changeTest(stub("await expect.poll().toBe(9);"))],
+    ["soft assertion", changeTest(stub("expect.soft(result).toBe(9);"))],
+  ];
+}
+
+// Code that never runs, or only on a condition the checker cannot read.
+const UNREACHED = {
+  "check after a return in a case": "switch (probe.kind) { case 1: return; " + asserted + " }",
+  "check after a return in a default": "switch (probe.kind) { default: return; " + asserted + " }",
+  "check assigned only when unset": "probe.done ||= " + asserted,
+  "check assigned only when set": "probe.done &&= " + asserted,
+  "check assigned only when missing": "probe.done ??= " + asserted,
+  "check passed to an optional call": "probe.target?.run(check(probe() !== 9));",
+};
+
+const DEAD_CONDITIONS = {
+  "an undefined condition": "undefined",
+  "a void condition": "void 0",
+  "an unequal comparison": "1 === 2",
+  "a false conjunction": "false && probe()",
+  "a false alternative": "false || 0",
+  "an equal pair compared unequal": "1 !== 1",
+};
+
+// An assertion whose failure a later handler receives.
+const SWALLOWED = {
+  "check handled by a second then": "await check(probe()).then(() => {}, () => {});",
+  "check collected by allSettled": "await Promise.allSettled([check(probe())]);",
+  "check collected by a wrapped allSettled": "(await Promise.allSettled([check(probe())]));",
+};
+
+// The left operand and the condition of a ternary run on every path.
+const ALWAYS_RUN = {
+  "check left of an or": "const value = check(probe() !== 9) || 1;",
+  "check left of a nullish default": "const value = check(probe() !== 9) ?? 1;",
+  "check as a ternary condition": "const value = check(probe() !== 9) ? 1 : 2;",
+  "check before an optional call": "check(probe() !== 9)?.toString();",
+  "check in a judged allSettled": "report(await Promise.allSettled([check(probe() !== 9)]));",
+  "check followed by one then": "await check(probe() !== 9).then(() => 0);",
+  "check in another allSettled": "pool.allSettled([check(probe() !== 9)]);",
+};
+
+function reachabilityControls() {
+  const dead = Object.entries(DEAD_CONDITIONS).map(([name, condition]) => [
+    "assertion behind " + name,
+    changeTest(stub("if (" + condition + ") expect(result).toBe(9);")),
+  ]);
+  const bodies = Object.entries({ ...UNREACHED, ...SWALLOWED, ...ALWAYS_RUN });
+  return [...dead, ...bodies.map(([name, body]) => [name, installed(rejecting(body))])];
+}
+
+// A local name is not the imported assertion or the case function that it hides.
+function shadowedNameControls() {
+  const clause = (outer, inner) =>
+    changeTest(
+      "const ready = " +
+        outer +
+        ";\n" +
+        stub(
+          "switch (kind) { case 1: const ready = " +
+            inner +
+            "; if (ready) expect(result).toBe(9); }",
+        ),
+    );
+  return [
+    ["parameter named check", installed("export function rejects(check) { check(probe()); }")],
+    ["local named check", installed(rejecting("const check = () => {}; check(probe());"))],
+    [
+      "local hides a case function",
+      installed(rejecting(asserted), "reads(); const rejects = () => {}; rejects();"),
+    ],
+    ["constant of a case clause", clause("probe()", "false")],
+    ["value of a case clause", clause("false", "probe()")],
+  ];
+}
+
+// One control for each rule of the test-file reader, so that dropping the rule turns it red.
+// A loop variable hides the module switch of the same name.
+const HIDDEN_BY_LOOP = "for (const enabled of flags) { if (enabled) expect(result).toBe(9); }";
+
+const TEST_BODIES = {
+  "switch declared later in the test": "if (late) expect(result).toBe(9); const late = false;",
+  "empty list only iterated": "const rows = []; for (const row of rows) expect(row).toBe(9);",
+  "frozen empty list handed on":
+    "const rows = [] as const; keep(rows); for (const row of rows) expect(row).toBe(9);",
+  "null condition": "if (null) expect(result).toBe(9);",
+  "empty text condition": 'if ("") expect(result).toBe(9);',
+  "zero condition": "if (0) expect(result).toBe(9);",
+  "assertion after an or": "done || expect(result).toBe(9);",
+  "assertion after a nullish default": "done ?? expect(result).toBe(9);",
+  "handler that may return":
+    "try { expect(result).toBe(9); } catch (error) { if (known) return; throw error; }",
+  "labelled break inside cleanup":
+    "try { expect(result).toBe(9); } finally { done: { break done; } }",
+  "switch break inside cleanup":
+    "try { expect(result).toBe(9); } finally { switch (kind) { case 1: break; } }",
+  "assertion in cleanup": "try { work(); } finally { expect(result).toBe(9); }",
+  "assertion caught by name": 'await expect(result).toBe(9)["catch"](() => {});',
+  "assertion in the branch that runs": "if (false) work(); else expect(result).toBe(9);",
+  "call that is no matcher": "expect(result).describe(9);",
+  "text observed by a matcher": 'expect("nine").toBe("nine");',
+  "undefined observed by a matcher": "expect(undefined).toBe(undefined);",
+  "false conjunction observed by a matcher": "expect(false && read()).toBe(false);",
+  "unreachable return in a cleanup clause":
+    "try { expect(result).toBe(9); } finally { switch (kind) { case 1: throw error; return; } }",
+};
+
+const HELPER_BODIES = {
+  "handler whose caught error hides a switch":
+    "const enabled = false; try { run(sample); } catch (enabled) { if (enabled) throw enabled; }",
+  "handler without an attempt": "try {} catch { throw new Error(); }",
+  "handler whose failure the cleanup drops":
+    "try { run(sample); } catch (error) { throw error; } finally { return; }",
+  "matcher without an expect import": "expect(sample).toBe(9);",
+};
+
+const LOCAL_PROOF = "function requireProof(value) { if (!value) throw new Error(); }\n";
+
+function requiredProofControl() {
+  const source = LOCAL_PROOF + "export function assertProof() { requireProof(true); }";
+  const tree = ts.createSourceFile("proof.mjs", source, ts.ScriptTarget.Latest, true);
+  const canReject = exportedAssertion(tree, "assertProof", { matchers: false });
+  return canReject ? [] : ["installed helper has no failure path"];
+}
+
+function installedRuleControls() {
+  const admission = 'import { assertAdmission } from "./proof.mjs";\n';
+  return [
+    ["check without a condition", installed(rejecting("check();"))],
+    ["matcher in a module without expect", installed(rejecting("expect(probe()).toBe(9);"))],
+    ["entry without export", installed(rejecting(asserted), undefined, "LAB-0150", "")],
+    ["entry that is its own case", ownEntry()],
+    [
+      "unreviewed assertion of the lab module",
+      installed(admission + rejecting("assertAdmission();")),
+    ],
+  ];
+}
+
+function ownEntry() {
+  const body = "check(probe()); reads(); rejects();";
+  const { path, source, row, pair } = installedFixture(rejecting(asserted), { body });
+  pair.negative.title = pair.negative.entry;
+  const read = (file) => (file === path ? source : routeSource(file));
+  return reviewContracts(DOCUMENT, [row], read).problems;
+}
+
+function ruleControls() {
+  return [
+    ...Object.entries(TEST_BODIES).map(([name, body]) => [name, changeTest(stub(body))]),
+    ...Object.entries(HELPER_BODIES).map(([name, body]) => [name, inspectHelper(body)]),
+    ["private installed helper", inspectHelper("throw new Error();", "")],
+    ["loop variable hides a switch", changeTest("const enabled = false;\n" + stub(HIDDEN_BY_LOOP))],
+    ["required proof of a constant", requiredProofControl()],
+    ...installedRuleControls(),
+  ];
+}
+
 function clonedAssertionControls() {
   return [
     [
@@ -874,11 +1113,12 @@ function routeSource(file) {
   return readFileSync(resolve(import.meta.dirname, "../../../..", file), "utf8");
 }
 
-function installedFixture(control, body = "reads(); rejects();", labId = "LAB-0150") {
+function installedFixture(control, options = {}) {
+  const { body = "reads(); rejects();", labId = "LAB-0150", keyword = "export " } = options;
   const path = "scripts/testing/release-lab/desktop/support.mjs";
   const source = [
     'import { check } from "./proof.mjs";',
-    "export function analyzeDownloads() {" + body + "}",
+    keyword + "function analyzeDownloads() {" + body + "}",
     "export function reads() { check(probe() === 8); }",
     control,
   ].join("\n");
@@ -899,8 +1139,9 @@ function installedFixture(control, body = "reads(); rejects();", labId = "LAB-01
   return { path, source, row, pair };
 }
 
-function installed(control, body, labId, edit = (text) => text) {
-  const { path, source, row } = installedFixture(control, body, labId);
+function installed(control, body, labId, keyword, edit = (text) => text) {
+  const options = { body, labId, keyword };
+  const { path, source, row } = installedFixture(control, options);
   const read = (file) => (file === path ? source : edit(routeSource(file), file));
   return reviewContracts(DOCUMENT, [row], read).problems;
 }
@@ -908,7 +1149,7 @@ function installed(control, body, labId, edit = (text) => text) {
 function installedFileMutations(control, mutations) {
   return mutations.map(([name, suffix, edit]) => [
     name,
-    installed(control, undefined, "LAB-0150", (source, file) =>
+    installed(control, undefined, undefined, undefined, (source, file) =>
       file.endsWith(suffix) ? edit(source) : source,
     ),
   ]);
@@ -1031,35 +1272,56 @@ const direct = [
 const nested = 'import { reads } from "./picker.mjs"; export function deactivation() { reads(); }';
 const chained = direct.replace("reads() {", "reads() { rejects();");
 
-function runnerControls() {
+const run =
+  'import { reads, rejects } from "./picker.mjs"; export function deactivation() { reads(); rejects(); }';
+
+function checkRunner(source, helper = direct, entrySha256 = digest(source), surface = "browser") {
   const path = "scripts/testing/release-lab/models/picker.mjs";
   const entryPath = "scripts/testing/release-lab/models/deactivation.mjs";
-  const run =
-    'import { reads, rejects } from "./picker.mjs"; export function deactivation() { reads(); rejects(); }';
-  function checkRunner(source, helper = direct, entrySha256 = digest(source), surface = "browser") {
-    const row = fixture(helper);
-    row.surface = surface;
-    const pair = row.cases[0];
-    pair.pathKind = row.surface;
-    const pointer = (title) => ({
-      path,
-      entryPath,
-      entrySha256,
-      title,
-      entry: "deactivation",
-      labId: "LAB-0110",
-      sha256: digest(helper),
-    });
-    pair.positive = pointer("reads");
-    pair.negative = pointer("rejects");
-    pair.mocks = ["mock-loopback provider"];
-    const read = (file) => {
-      if (file === path) return helper;
-      if (file === entryPath) return source;
-      return routeSource(file);
-    };
-    return reviewContracts(DOCUMENT, [row], read).problems;
-  }
+  const row = fixture(helper);
+  row.surface = surface;
+  const pair = row.cases[0];
+  pair.pathKind = row.surface;
+  const pointer = (title) => ({
+    path,
+    entryPath,
+    entrySha256,
+    title,
+    entry: "deactivation",
+    labId: "LAB-0110",
+    sha256: digest(helper),
+  });
+  pair.positive = pointer("reads");
+  pair.negative = pointer("rejects");
+  pair.mocks = ["mock-loopback provider"];
+  const read = (file) => {
+    if (file === path) return helper;
+    if (file === entryPath) return source;
+    return routeSource(file);
+  };
+  return reviewContracts(DOCUMENT, [row], read).problems;
+}
+
+function runnerBoundaryControls() {
+  return [
+    [
+      "runner import of a private helper",
+      checkRunner(
+        run.replace("reads, rejects }", "both }").replace("reads(); rejects();", "both();"),
+        direct + "\nfunction both() { reads(); rejects(); }",
+      ),
+    ],
+    [
+      "unreviewed assertion of the runner",
+      checkRunner(
+        'import { assertAdmission } from "../desktop/proof.mjs";\n' +
+          run.replace("reads(); rejects();", "assertAdmission(); reads(); rejects();"),
+      ),
+    ],
+  ];
+}
+
+function runnerControls() {
   return [
     ["installed helper", checkRunner(run)],
     ["browser proof for binary promise", checkRunner(run, direct, digest(run), "binary")],
@@ -1078,6 +1340,7 @@ function runnerControls() {
     ],
     ["wrong nested import", checkRunner(nested.replace("reads }", "run }"), chained)],
     ["private nested import", checkRunner(nested, chained.replace("export ", ""))],
+    ...runnerBoundaryControls(),
   ];
 }
 
@@ -1270,7 +1533,7 @@ function synthesisFixture() {
       "export function verifiesCeiling() { check(readBudget() === 2); }",
       "export function rejectsExtraAttempt() { check(readBudget() < 3); }",
     ].join("\n"),
-    "reads(); rejects(); verifiesCeiling(); rejectsExtraAttempt();",
+    { body: "reads(); rejects(); verifiesCeiling(); rejectsExtraAttempt();" },
   );
   const ceiling = {
     ...browser.pair,

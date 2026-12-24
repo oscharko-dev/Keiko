@@ -1,11 +1,21 @@
 // Local invariant checks only. These unit examples are never treated as Actions histories.
 import { EventEmitter } from "node:events";
+import { spawn } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
+import { once } from "node:events";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import type { IncomingMessage, ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { text } from "node:stream/consumers";
+import { pathToFileURL } from "node:url";
 import { describe, expect, it } from "vitest";
 // Load the drivers with the suite. A first import inside a case would count against its time limit.
-import { publisherResult } from "../../../../scripts/testing/release-lab/publication/registry.mjs";
+import {
+  plumbing,
+  publisherResult,
+} from "../../../../scripts/testing/release-lab/publication/registry.mjs";
 import {
   selectArtifacts,
   verifiedRelease,
@@ -272,3 +282,151 @@ it("declares the desktop platform evidence exports", () => {
   ])
     expect(exported).toBeTypeOf("function");
 });
+
+const labPackage = { name: "keiko-lab-" + "0".repeat(24), version: "1.0.0" };
+const publisherInput = (registry: string, attempts: number, delay = 0): object => ({
+  registry,
+  pkg: { ...labPackage, spec: labPackage.name + "@1.0.0" },
+  policy: { attempts, delay },
+  commit: "a".repeat(40),
+});
+
+it("refuses a publisher registry that is not exactly the loopback root", async () => {
+  const cwd = mkdtempSync(join(tmpdir(), "keiko-publisher-registry-"));
+  try {
+    await expect(
+      publisherResult(cwd, publisherInput("http://127.0.0.1:1/other/", 1)),
+    ).rejects.toThrow("npm process: loopback registry");
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});
+
+function answer(response: ServerResponse, body: object | undefined): void {
+  const code = body === undefined ? 404 : 200;
+  response.writeHead(code, { "content-type": "application/json" }).end(JSON.stringify(body ?? {}));
+}
+
+// A registry on which the published version is visible at once.
+async function eagerRegistry(
+  onRead: () => Promise<void> = () => Promise.resolve(),
+  missing = false,
+): Promise<{ url: string; reads: () => number; close: () => Promise<void> }> {
+  let stored: { versions: Record<string, object> } | undefined;
+  let reads = 0;
+  const handle = async (request: IncomingMessage, response: ServerResponse): Promise<void> => {
+    if (request.method === "PUT") {
+      stored = JSON.parse(await text(request)) as typeof stored;
+      response.writeHead(201).end("{}");
+      return;
+    }
+    const version = request.url?.endsWith("/1.0.0") === true;
+    if (version && stored) {
+      reads += 1;
+      await onRead();
+    }
+    const published = version ? stored?.versions["1.0.0"] : stored;
+    answer(response, version && missing ? undefined : published);
+  };
+  const server = createServer((request, response) => void handle(request, response));
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const address = server.address() as { port: number };
+  return {
+    url: `http://127.0.0.1:${String(address.port)}/`,
+    reads: () => reads,
+    close: async (): Promise<void> => {
+      server.closeAllConnections();
+      server.close();
+      await once(server, "close");
+    },
+  };
+}
+
+// The publisher needs npm and curl, and its version probe writes to /dev/null.
+describe.skipIf(process.platform === "win32")("loopback publisher", { timeout: 120_000 }, () => {
+  it("LAB-0130 runs its four short campaigns through the real client", async () => {
+    await expect(plumbing()).resolves.toBeUndefined();
+  });
+
+  it("releases the reservation only after verification", async () => {
+    const cwd = mkdtempSync(join(tmpdir(), "keiko-publisher-release-"));
+    const registry = await eagerRegistry();
+    try {
+      const input = publisherInput(registry.url, 1);
+      await expect(publisherResult(cwd, input)).resolves.toMatchObject({ verified: true });
+      // A second publisher is blocked only while the first claim is still held.
+      await expect(publisherResult(cwd, { ...input, retry: true })).rejects.toThrow(
+        "npm process: publisher error",
+      );
+    } finally {
+      await registry.close();
+      rmSync(cwd, { recursive: true, force: true });
+    }
+  });
+
+  it("refuses a campaign that verifies before its last probe", async () => {
+    const cwd = mkdtempSync(join(tmpdir(), "keiko-publisher-early-"));
+    const registry = await eagerRegistry();
+    try {
+      await expect(publisherResult(cwd, publisherInput(registry.url, 3))).rejects.toThrow(
+        "npm process: early verification",
+      );
+    } finally {
+      await registry.close();
+      rmSync(cwd, { recursive: true, force: true });
+    }
+  });
+
+  it("stops polling once its lab parent is gone", async () => {
+    const cwd = mkdtempSync(join(tmpdir(), "keiko-publisher-orphan-"));
+    let publisher = 0;
+    let lab: ChildProcess | undefined;
+    const registry = await eagerRegistry(() => killed(lab), true);
+    try {
+      const worker = pathToFileURL(
+        join(process.cwd(), "scripts/testing/release-lab/publication/publisher.mjs"),
+      );
+      const script = `
+        const { fork } = require("node:child_process");
+        const child = fork(new URL(${JSON.stringify(worker.href)}), [], {
+          execArgv: [], stdio: ["ignore", "ignore", "ignore", "ipc"],
+        });
+        process.stdout.write(String(child.pid));
+        child.send(${JSON.stringify(publisherInput(registry.url, 3))});
+      `;
+      lab = spawn(process.execPath, ["-e", script], {
+        cwd,
+        stdio: ["ignore", "pipe", "ignore"],
+      });
+      lab.stdout?.on("data", (chunk) => {
+        publisher = Number(String(chunk));
+      });
+      await expect.poll(registry.reads, { timeout: 60_000 }).toBeGreaterThan(0);
+      await expect.poll(() => running(publisher), { timeout: 60_000 }).toBe(false);
+      expect(registry.reads()).toBe(1);
+    } finally {
+      lab?.kill("SIGKILL");
+      if (running(publisher)) process.kill(publisher, "SIGKILL");
+      await registry.close();
+      rmSync(cwd, { recursive: true, force: true });
+    }
+  });
+});
+
+async function killed(child: ChildProcess | undefined): Promise<void> {
+  if (child?.exitCode !== null || child.signalCode !== null) return;
+  const gone = once(child, "exit");
+  child.kill("SIGKILL");
+  await gone;
+}
+
+function running(pid: number): boolean {
+  if (pid === 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}

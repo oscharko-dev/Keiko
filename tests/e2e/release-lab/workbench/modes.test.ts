@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import { EventEmitter } from "node:events";
 import {
   existsSync,
   mkdirSync,
@@ -492,4 +493,172 @@ it("LAB-0412 refuses edited files under the corrected release's package-lock lab
     vi.doUnmock("../../../../scripts/testing/release-lab/qualification/installed.mjs");
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+// A stand-in for the allocation worker process. `verdict` names the exit code it dies with on a
+// request, or right after its first reply.
+function fakeWorker(verdict?: { code: number; on: "request" | "idle" }): object {
+  const child = Object.assign(new EventEmitter(), {
+    pid: 4242,
+    connected: true,
+    exitCode: null as number | null,
+    signalCode: null,
+    kill: () => true,
+    disconnect: () => {
+      exit(0);
+    },
+    send: ({ id }: { id: number }) => {
+      queueMicrotask(() => {
+        if (verdict?.on !== "request") child.emit("message", { id, accepted: true, count: id });
+        if (verdict) exit(verdict.code);
+      });
+    },
+  });
+  const exit = (code: number): void => {
+    child.connected = false;
+    child.exitCode = code;
+    child.emit("close", code, null);
+  };
+  return child;
+}
+
+// Runs the production entry point up to the point where it needs live host readings.
+async function simulatedMemoryCase(
+  physicalBytes: number,
+  verdict?: { code: number; on: "request" | "idle" },
+): Promise<{ failure: unknown; workers: string[] }> {
+  const home = mkdtempSync(join(tmpdir(), "keiko-memory-pressure-"));
+  const slot = join(home, ".keiko-lab/governor/slots/slot-0");
+  mkdirSync(slot, { recursive: true });
+  writeFileSync(join(slot, "pid"), `${String(process.ppid)}\n`, { mode: 0o600 });
+  writeFileSync(join(slot, "kind"), "alone\n", { mode: 0o600 });
+  const workers: string[] = [];
+  const platform = Object.getOwnPropertyDescriptor(process, "platform");
+  Object.defineProperty(process, "platform", { value: "darwin", configurable: true });
+  vi.stubEnv("KEIKO_HEAVY_SLOT_HELD", "1");
+  vi.stubEnv("KEIKO_CUSTOMER_MEMORY_PRESSURE", "1");
+  // The lab refuses root, and the slot records must belong to the caller.
+  const uid = vi.spyOn(process, "getuid").mockReturnValue(501);
+  vi.doMock("node:fs", async (load): Promise<object> => {
+    const fs = await load<typeof import("node:fs")>();
+    const lstatSync = (path: string): object => Object.assign(fs.lstatSync(path), { uid: 501 });
+    return { ...fs, lstatSync };
+  });
+  vi.doMock("node:os", async (load): Promise<object> => ({
+    ...(await load<object>()),
+    totalmem: () => physicalBytes,
+    homedir: () => home,
+  }));
+  vi.doMock("node:child_process", async (load) => ({
+    ...(await load<object>()),
+    spawn: (_program: string, args: string[]): object => {
+      workers.push(args.at(-1) ?? "");
+      return fakeWorker(workers.length === 1 ? verdict : undefined);
+    },
+    execFile: (
+      program: string,
+      args: string[],
+      _options: object,
+      done: (error: Error | null, stdout: string) => void,
+    ): void => {
+      const memory = `${String(physicalBytes)}\n00000000-0000-0000-0000-000000000000\n1\nMac15,1\n`;
+      const known = program === "/usr/sbin/sysctl";
+      done(known ? null : new Error("unavailable"), args.includes("hw.memsize") ? memory : "0\n");
+    },
+  }));
+  vi.doMock(
+    "../../../../scripts/testing/release-lab/qualification/installed.mjs",
+    async (load) => ({
+      ...(await load<object>()),
+      packagePayloadDigest: (folder: string): string =>
+        folder.endsWith("previous")
+          ? "51aca8b347d615f0c0660f97d62cd51a5757f4f15f2e9be1cf9fa36e8b71f304"
+          : "34ac0f5d895ae36312172a27053baad49fb93bef27437afb6d6f9f4869201acb",
+    }),
+  );
+  vi.resetModules();
+  try {
+    const lab = await import("../../../../scripts/testing/release-lab/workbench/modes.mjs");
+    const proof = await import("../../../../scripts/testing/release-lab/desktop/proof.mjs");
+    const failure: unknown = await lab
+      .installedWorkbenchMemoryAdmission({
+        theme: "light",
+        memoryHost: { kind: "simulated-macos", assignmentBytes: 32 * 1024 ** 3 },
+        previousArtifact: {
+          from: "npm",
+          productVersion: "1.7.0",
+          bin: join(home, "previous/dist/cli/index.js"),
+        },
+        previousArtifactIntegrity:
+          "sha512-LDZkT6agAK+tbj5VeJpYq6WgWmxzlrqSH/JCxXNzsMchEWYQgn8Ec9tn/KxKmmckTWHSSAG/Kpqubg6ZpKnZnA==",
+        artifact: {
+          from: "npm",
+          productVersion: "1.7.1",
+          bin: join(home, "candidate/dist/cli/index.js"),
+        },
+        artifactIntegrity:
+          "sha512-lq4CkY1yUsXItzpRmDYkaWX5NIJZob+3/VUSXy2CEQdwxb2vzAikfBJBDVxpxcmBwrd+4WwUkmCzNkOExFP9lw==",
+        remoteProfile: () => Promise.reject(new Error("not reached")),
+      } as unknown as Parameters<typeof lab.installedWorkbenchMemoryAdmission>[0])
+      .then(
+        () => undefined,
+        (error: unknown) => proof.failureCode(error),
+      );
+    return { failure, workers };
+  } finally {
+    uid.mockRestore();
+    vi.doUnmock("node:fs");
+    vi.doUnmock("node:os");
+    vi.doUnmock("node:child_process");
+    vi.doUnmock("../../../../scripts/testing/release-lab/qualification/installed.mjs");
+    vi.resetModules();
+    vi.unstubAllEnvs();
+    if (platform) Object.defineProperty(process, "platform", platform);
+    rmSync(home, { recursive: true, force: true });
+  }
+}
+
+it.each([
+  [2, "request", "workbench-memory-critical-pressure"],
+  [2, "idle", "workbench-memory-critical-pressure"],
+  [4, "request", "workbench-memory-workload-pressure-unavailable"],
+  [4, "idle", "workbench-memory-workload-pressure-unavailable"],
+] as const)(
+  "LAB-0412 reports worker exit %i (%s) as the reason of the failed case",
+  async (code, on, expected) => {
+    const { failure } = await simulatedMemoryCase(128 * 1024 ** 3, { code, on });
+    expect(failure).toBe(expected);
+  },
+);
+
+it("LAB-0412 lets the pressure worker reach the envelope on a large host", async () => {
+  const { workers } = await simulatedMemoryCase(192 * 1024 ** 3);
+  expect(workers).toHaveLength(2);
+  const maximum = Number(/const maxCount = (\d+);/u.exec(workers[1] ?? "")?.[1]);
+  expect(maximum * 128 * 1024 ** 2).toBe(192 * 1024 ** 3);
+});
+
+it("LAB-0412 ends the pressurized phase when the warning arrives before a refused grow", async () => {
+  const lab = await import("../../../../scripts/testing/release-lab/workbench/modes.mjs");
+  type Reading = Pick<WorkbenchMemoryReading, "availableBytes" | "freeBytes" | "pressure">;
+  const reading = (pressure: "normal" | "warning"): Reading => ({
+    pressure,
+    availableBytes: 12 * 1024 ** 3,
+    freeBytes: 1024 ** 3,
+  });
+  const run = (
+    phase: "pressurized" | "low-available",
+    after: "normal" | "warning",
+  ): Promise<void> => {
+    const samples = [reading("normal"), reading(after)];
+    return lab.prepareSimulatedPressure({
+      allocator: { change: () => Promise.resolve({ accepted: false }) },
+      sampler: () => Promise.resolve(samples.shift() ?? reading(after)),
+      phase,
+      signal: new AbortController().signal,
+    });
+  };
+  await expect(run("pressurized", "warning")).resolves.toBeUndefined();
+  await expect(run("pressurized", "normal")).rejects.toThrow("pressure-safety-bound");
+  await expect(run("low-available", "warning")).rejects.toThrow("pressure-safety-bound");
 });
