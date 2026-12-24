@@ -175,7 +175,8 @@ function controlLines(negativeControl) {
 }
 
 function cancelPointText(at) {
-  if (at === undefined) return "not reached";
+  // Only a cancel job that left no result has no cancel point: where it stopped is unknown.
+  if (at === undefined) return "unknown, the job left no result";
   const late = `${String(at.startedAfterCancel ?? 0)} documents and ${String(at.embeddingsAfterCancel ?? 0)} embedding requests`;
   const where =
     at.settled === null

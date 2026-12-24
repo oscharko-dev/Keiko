@@ -225,6 +225,7 @@ describe("document corpus lab: command line", () => {
     ).toContain("run download first");
   });
 
+  // Five runs over 40 generated documents copy and remove many files: slow on a busy Windows disk.
   it("runs a downloaded list into a result and compares two runs", async () => {
     const dir = freshDir();
     const { corpusPath, documents, bytesByDigest } = generatedList(dir);
@@ -315,7 +316,7 @@ describe("document corpus lab: command line", () => {
     ).toBe(2);
     expect(downloadLines.at(-1)).toMatch(/^FAIL download: lab error /);
     expect(readDownloadStatus(dir, { digest: "other" }).size).toBe(0);
-  }, 60_000);
+  }, 240_000);
 
   it("finds the built product and reports a missing one", () => {
     expect(productBuilt()).toBe(true);

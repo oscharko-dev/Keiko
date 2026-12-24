@@ -1064,6 +1064,21 @@ describe("document corpus lab: cancel and resume judged only in the middle", () 
       setup: { summary: "s" },
     });
     expect(result.batchFindings).toContain("cancel-resume-invariant");
+    // No resumed run, no state to compare: not comparable, never a claimed difference.
+    expect(result.batchFindings).toContain("cancel-resume-not-comparable");
+    expect(toMarkdown(result)).toContain("same state as uninterrupted: not comparable");
+    // A cancel job that left no result: where it stopped is unknown, its state not comparable.
+    const crashed = await runStubbed(fixture, () => ({ status: "crash" }));
+    expect(crashed.cancelResume).toMatchObject({ status: "crash", statusEqual: null });
+    const crashedText = toMarkdown(
+      buildResult({
+        corpus: { digest: "x", documents: fixture.entries },
+        run: crashed,
+        setup: { summary: "s" },
+      }),
+    );
+    expect(crashedText).toContain("unknown, the job left no result");
+    expect(crashedText).toContain("same state as uninterrupted: not comparable");
   });
 
   it("names every problem of both runs next to a broken cancel", async () => {

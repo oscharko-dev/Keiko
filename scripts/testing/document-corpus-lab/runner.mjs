@@ -383,17 +383,26 @@ function cancelPoint(cancelled, corpus) {
   };
 }
 
+// A resumed state nobody could measure: the cancel job left no result, or the resumed run never came.
+const NOT_COMPARABLE = Object.freeze({
+  statusEqual: null,
+  countsEqual: null,
+  differsFromUninterrupted: null,
+});
+
 async function runCancelResume(ctx, available, uninterrupted) {
   const cancelAfter = Math.max(1, Math.floor(available.length / 2));
   const documents = available.map((entry) => ({ entry }));
   const job = await runJob(ctx, "cancel-resume", documents, { mode: "cancel-resume", cancelAfter });
-  if (job.status !== "completed") return { status: job.status, problems: [job.status], job };
+  if (job.status !== "completed") {
+    return { status: job.status, problems: [job.status], ...NOT_COMPARABLE, job };
+  }
   const { cancelled, resumed, counts } = job.result;
   const cancelledAt = cancelPoint(cancelled, available.length);
   // Every path with a resumed run compares its state with the uninterrupted job, whatever else broke.
   const state =
     resumed === null
-      ? { fields: {}, same: true }
+      ? { fields: NOT_COMPARABLE, same: false }
       : resumedState(job.result, available, uninterrupted);
   const judged = { cancelledAt, ...state.fields, counts };
   const early = cancelResumeFindings(job.result, available, cancelAfter);
