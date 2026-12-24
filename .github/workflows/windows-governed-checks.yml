@@ -37,8 +37,7 @@ jobs:
     if: github.event_name == 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    # No `actions: read`: the release call would have to grant it too. The list of runs of a public
-    # repository is readable without it.
+    # No `actions: read`: the list of runs of a public repository is readable without it.
     permissions:
       contents: read
     outputs:

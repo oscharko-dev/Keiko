@@ -227,6 +227,34 @@ describe("portable release-trust workflow", () => {
     expect(JSON.stringify(readiness)).not.toMatch(/secrets\.|vars\./u);
   });
 
+  it("takes a pull request's files only after their attestation and every file verified", () => {
+    const job = workflowJob("release-files");
+    for (const [name, value] of Object.entries(job.outputs)) {
+      if (name === "build") continue;
+      expect(value, name).toBe(
+        `\${{ steps.verify.outcome == 'success' && steps.plan.outputs.${name} || '' }}`,
+      );
+    }
+    const verify = namedStep(job, "Verify the attestation and every file");
+    expect(verify.id).toBe("verify");
+    expect(verify.if).toBe("${{ steps.plan.outputs.run-id != '' }}");
+    expect(verify.run).toBe(
+      "node scripts/release-prebuild.mjs --verify prebuilt prebuilt-list/release-files.sha256",
+    );
+    expect(verify.env).toEqual({
+      GITHUB_TOKEN: "${{ github.token }}",
+      KEIKO_PREBUILD_NUMBER: "${{ steps.plan.outputs.number }}",
+      KEIKO_PREBUILD_COMMIT: "${{ steps.plan.outputs.commit-sha }}",
+      KEIKO_PREBUILD_RUN_ID: "${{ steps.plan.outputs.run-id }}",
+      KEIKO_PREBUILD_RUN_ATTEMPT: "${{ steps.plan.outputs.run-attempt }}",
+    });
+    // Without a verified build the tag builds everything itself.
+    expect(workflowJob("stage").if).toContain("needs.release-files.outputs.run-id == ''");
+    const root = workflowJob("stage-npm-root");
+    const packed = namedStep(root, "Stage the checked root release tarball");
+    expect(packed.if).toBe("${{ needs.release-files.outputs.npm-artifact-id == '' }}");
+  });
+
   it("assembles only a complete stable matrix and keeps attestations supplementary", () => {
     const assemble = workflowJob("assemble");
     expect(assemble.needs).toEqual([

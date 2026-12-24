@@ -11,8 +11,8 @@ run-name: >-
 
 # A release pull request (one that raises the root package version) builds the release files here too,
 # next to its CI. After the merge the stable tag build takes exactly these files when the tree is
-# identical, and builds them itself otherwise (ADR-0178 D10). Signing, attestation and publishing
-# stay on the tag.
+# identical, and builds them itself otherwise (ADR-0178 D10). Signing, the attestation of the release
+# assets and publishing stay on the tag.
 on:
   pull_request:
     branches:
