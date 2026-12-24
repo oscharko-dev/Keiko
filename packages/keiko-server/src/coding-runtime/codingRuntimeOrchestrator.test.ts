@@ -9,6 +9,7 @@ import {
   type ConfirmRunProtection,
   UnguardedChoiceRequiredError,
 } from "./unguardedRunChoice.js";
+import type { CodingSafeActivityContent } from "./codingSafeActivityProjection.js";
 import { bindApprovalRequest } from "./approvalRequest.js";
 import { buildUiStoreOverDatabase, createInMemoryUiStore } from "../store/index.js";
 import { deferred } from "../_support.js";
@@ -13073,6 +13074,51 @@ describe("verification truth at task settlement", () => {
     await f.orchestrator.start(start);
     return { f, log, finish: (): void => finish?.("succeeded") };
   }
+
+  async function settledBuildRun(tools: readonly unknown[]) {
+    const log = captureActivityLog();
+    const projection = fakeSafeActivityProjection();
+    vi.mocked(projection.currentContent).mockReturnValue({
+      kind: "safe-activity",
+      feed: {
+        runId: "run-1",
+        availability: "available",
+        turns: [{ tools }],
+        truncated: false,
+        droppedEventCount: 0,
+      },
+    } as unknown as CodingSafeActivityContent);
+    const f = fixtureFrom({
+      settledFacts: new Map<string, CodingRuntimeSettledFacts>(),
+      seededRows: [],
+      activityLog: log.activityLog,
+      activityProjection: projection,
+    });
+    f.taskDispatcher.dispatch.mockResolvedValueOnce({
+      ok: true,
+      completion: Promise.resolve("succeeded" as const),
+    });
+    await f.orchestrator.start(start);
+    await vi.waitFor(() => {
+      expect(f.orchestrator.getSnapshot("run-1")).toMatchObject({ state: "succeeded" });
+    });
+    return { snapshot: f.orchestrator.getSnapshot("run-1"), log };
+  }
+
+  it("stores a Build run that succeeded without one tool call as such (FU-1221-08.1)", async () => {
+    const { snapshot, log } = await settledBuildRun([]);
+
+    expect(snapshot).toMatchObject({ state: "succeeded", noToolsUsed: true });
+    expect(
+      log.records.find((event) => event.op === "coding-runtime.run.settled")?.extra,
+    ).toMatchObject({ noToolsUsed: true });
+  });
+
+  it("says nothing of the sort once the model called a tool", async () => {
+    const { snapshot } = await settledBuildRun([{ tool: "keiko_workspace_read" }]);
+
+    expect(snapshot).not.toHaveProperty("noToolsUsed");
+  });
 
   async function verification(
     f: ReturnType<typeof fixture>,

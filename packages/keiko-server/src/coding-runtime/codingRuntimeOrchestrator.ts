@@ -3,6 +3,7 @@ import {
   approvalRequestSignal,
   carryApprovalRequest,
 } from "./approvalRequest.js";
+import type { CodingSafeActivityContent } from "./codingSafeActivityProjection.js";
 import {
   reconcileInterruptedWindowsRoot,
   type InterruptedWindowsRoot,
@@ -870,6 +871,7 @@ const CODING_RUNTIME_RUN_SETTLED_OPERATION = defineActivityLogOperation({
     },
     verificationDebtCarried: { type: "boolean", dataClass: "closed-enum", required: false },
     // What the `check-failed` gap adds (U-38): Keiko asked once and the run changed no code after.
+    noToolsUsed: { type: "boolean", dataClass: "closed-enum", required: false },
     verificationGapDetail: {
       type: "string",
       dataClass: "closed-enum",
@@ -2266,6 +2268,7 @@ function recordRuntimeRunSettled(
         ...(verificationBlockedReason === undefined ? {} : { verificationBlockedReason }),
         ...(verificationGap === undefined ? {} : { verificationGap }),
         ...(verificationGapDetail === undefined ? {} : { verificationGapDetail }),
+        ...(snapshot.noToolsUsed === true ? { noToolsUsed: true } : {}),
         ...(verificationDebtCarried === undefined ? {} : { verificationDebtCarried }),
         ...settlementCauseLogFields(cause),
         ...runtimeResultLogFields(snapshot.result),
@@ -2642,6 +2645,13 @@ const ABANDONED_START = {
 } as const;
 const INACTIVE_START_AUTHORITY = { ok: false, failureCode: "authority-resolution-failed" } as const;
 
+/** Only a whole feed can prove that no tool ran: a gap may be the tool. */
+function feedProvesNoTool(feed: CodingSafeActivityContent["feed"] | undefined): boolean {
+  if (feed?.availability !== "available") return false;
+  if (feed.truncated || feed.droppedEventCount !== 0 || feed.plan !== undefined) return false;
+  return feed.turns.length > 0 && feed.turns.every((turn) => turn.tools.length === 0);
+}
+
 export class CodingRuntimeOrchestrator {
   private tail: Promise<void> = Promise.resolve();
   private activeRunId: string | undefined;
@@ -2691,6 +2701,8 @@ export class CodingRuntimeOrchestrator {
   // F5 (#3873): each live run's edit refusals since its last applied edit; dropped when the run
   // settles.
   private readonly editRefusals = new CodingRuntimeEditRefusalStreaks();
+  // The run being settled that provably called no tool (FU-1221-08.1); one run settles at a time.
+  private noToolsRunId: string | undefined;
   readonly recordRollbackIncomplete: (runId: string) => void;
   /** Last accepted mode retained only for same-process post-terminal description work. */
   private readonly settledFacts: NonNullable<CodingRuntimeOrchestratorDeps["settledFacts"]>;
@@ -4744,6 +4756,7 @@ export class CodingRuntimeOrchestrator {
     if (this.taskSettlementRun(runId) === undefined) return;
     this.captureHistory(runId);
     const truthfulOutcome = this.settlementOutcome(runId, outcome, verificationFailure);
+    this.rememberNoTools(runId, truthfulOutcome);
     let ended = await this.endForSettlement(runId, truthfulOutcome);
     // Recheck the latch after the hold completes, before publishing a healthy undo window.
     if (ended.held && this.incompleteRollback(runId))
@@ -7842,6 +7855,7 @@ export class CodingRuntimeOrchestrator {
       updatedAt: this.now().toISOString(),
       ...definedTransitionFacts(facts),
       ...this.stopCauseFor(current.runId, state),
+      ...this.noToolsUsedFor(current.runId, state),
       ...(result === undefined
         ? {}
         : {
@@ -7853,6 +7867,35 @@ export class CodingRuntimeOrchestrator {
             },
           }),
     });
+  }
+
+  private noToolsUsedFor(
+    runId: string,
+    state: CodingWorkbenchRuntimeStateName,
+  ): { readonly noToolsUsed?: true } {
+    return state === "succeeded" && this.noToolsRunId === runId ? { noToolsUsed: true } : {};
+  }
+
+  private countedToolUse(runId: string): boolean {
+    const invocations = this.deps.runEffort?.(runId)?.toolInvocationCount ?? 0;
+    return invocations > 0 || this.effort.edited(runId);
+  }
+
+  private rememberNoTools(runId: string, outcome: CodingRuntimeTaskOutcome): void {
+    this.noToolsRunId = outcome === "succeeded" && this.usedNoTools(runId) ? runId : undefined;
+  }
+
+  /**
+   * FU-1221-08.1: whether a Build run that reports success provably called no tool: its activity
+   * feed is whole and holds turns but no tool and no plan, and neither the facade nor the edit
+   * ledger counted anything. Anything that cannot be proven reads as tools used. Read before the
+   * runtime stops, while the feed is live.
+   */
+  private usedNoTools(runId: string): boolean {
+    const identity = this.runIdentity;
+    if (identity?.runId !== runId || identity.agent !== "build") return false;
+    if (this.countedToolUse(runId)) return false;
+    return feedProvesNoTool(this.deps.safeActivityProjection?.currentContent(runId)?.feed);
   }
 
   private stopCauseFor(

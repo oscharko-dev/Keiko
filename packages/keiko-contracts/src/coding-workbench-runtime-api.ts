@@ -1795,6 +1795,11 @@ export interface CodingWorkbenchRuntimeSnapshot {
    */
   readonly stopCause?: CodingWorkbenchStopCause | undefined;
   /**
+   * A Build run that ended `succeeded` although the model never called a tool: no file was changed
+   * and no command ran (FU-1221-08.1). The server states it; the outcome stays what the turn was.
+   */
+  readonly noToolsUsed?: true | undefined;
+  /**
    * Present only on a `recovery-required` run whose first cause is on record (#4944): what ended the
    * run before its process end could not be confirmed. `failureCode` keeps naming the open question.
    */
@@ -2556,6 +2561,7 @@ const CODING_WORKBENCH_RUNTIME_SNAPSHOT_KEYS = [
   "verificationGap",
   "verificationGapDetail",
   "stopCause",
+  "noToolsUsed",
   "recoveryCause",
   "contextUsage",
   "processEnd",
@@ -3225,6 +3231,7 @@ function validateSnapshotFields(value: Record<string, unknown>, errors: string[]
   validateVerificationGap(value, errors);
   validateVerificationGapDetail(value, errors);
   validateStopCause(value, errors);
+  validateNoToolsUsed(value, errors);
   validateRecoveryCause(value, errors);
   validateProcessEnd(value, errors);
   validateNoteClosed(value, errors);
@@ -3358,6 +3365,13 @@ function validateStopCause(value: Record<string, unknown>, errors: string[]): vo
     return;
   }
   if (value.state !== "cancelled") errors.push("stopCause is only allowed on a cancelled run");
+}
+
+function validateNoToolsUsed(value: Record<string, unknown>, errors: string[]): void {
+  if (value.noToolsUsed === undefined) return;
+  if (value.noToolsUsed !== true) errors.push("noToolsUsed is invalid");
+  else if (value.state !== "succeeded")
+    errors.push("noToolsUsed is only allowed on a succeeded run");
 }
 
 // The first cause explains an open recovery; on any other state `failureCode` already is the cause.

@@ -4304,11 +4304,7 @@ function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
           decisionKey={decisionKey}
         />
       }
-      answeredWithoutTools={answeredWithoutTools(
-        state,
-        activity.feed,
-        activity.finalConfirmed === true,
-      )}
+      answeredWithoutTools={answeredWithoutTools(state)}
     />
   );
   const freshSession = freshSessionNoticeOnDisplay(state.run.value, shownTaskId);

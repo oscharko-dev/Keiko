@@ -278,6 +278,7 @@ function endReasons(snapshot: CodingRuntimeSnapshot): Partial<PublicSnapshot> {
       ? { verificationGapDetail: snapshot.verificationGapDetail }
       : {}),
     ...(snapshot.stopCause ? { stopCause: snapshot.stopCause } : {}),
+    ...(snapshot.noToolsUsed ? { noToolsUsed: true as const } : {}),
   };
 }
 

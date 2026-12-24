@@ -19691,6 +19691,12 @@
               "required": false
             },
             {
+              "name": "noToolsUsed",
+              "type": "boolean",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
               "name": "operatorDecisionCount",
               "type": "integer",
               "dataClass": "count",

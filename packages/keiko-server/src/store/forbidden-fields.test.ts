@@ -138,6 +138,8 @@ const ALLOWED_CODING_RUNTIME_SNAPSHOT_COLUMNS = new Set([
   "process_guard_unavailable",
   "windows_process_tracking",
   "rollback_incomplete",
+  // V115: whether a succeeded Build run called no tool at all. A closed flag only.
+  "no_tools_used",
   // V96: immutable opaque workspace reference accepted when the run started.
   "workspace_id",
   "schema_version",

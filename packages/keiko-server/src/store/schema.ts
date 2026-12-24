@@ -30,7 +30,7 @@ import {
   repairOrphanWorkspaceManifests,
 } from "./workspaceManifests.js";
 
-export const SCHEMA_VERSION = 114;
+export const SCHEMA_VERSION = 115;
 
 const FRESH_SESSION_REASON_SCHEMA_VERSION = 102;
 const WAKE_FENCE_REASON_SCHEMA_VERSION = 103;
@@ -4058,6 +4058,12 @@ export const MIGRATIONS: readonly Migration[] = [
     version: 114,
     // Which images were sent with a user turn: descriptors with their name, never their bytes.
     sql: "ALTER TABLE chat_messages ADD COLUMN turn_images_json TEXT;",
+  },
+  {
+    version: 115,
+    // FU-1221-08.1: a Build run that succeeded without one tool call says so in its stored result.
+    sql: `ALTER TABLE coding_runtime_snapshots ADD COLUMN no_tools_used INTEGER
+      CHECK (no_tools_used IS NULL OR no_tools_used = 1);`,
   },
 ];
 
