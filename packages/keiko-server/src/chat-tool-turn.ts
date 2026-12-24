@@ -1,4 +1,8 @@
-import { KNOWLEDGE_DOCUMENTS_TOOL_ID } from "@oscharko-dev/keiko-contracts/runtime/knowledge-turn-coverage";
+import {
+  KEIKO_INVENTORY_CALL_ID_PREFIX,
+  KNOWLEDGE_DOCUMENTS_TOOL_ID,
+  keikoInventoryCallIds,
+} from "@oscharko-dev/keiko-contracts/runtime/knowledge-turn-coverage";
 import { chatToolSelectionFits, offeredDefinitions } from "./chat-tool-schema-selection.js";
 import { JIRA_MUTATION_OPERATIONS } from "@oscharko-dev/keiko-contracts/runtime/atlassian-connectors";
 import { jiraOperationForTool } from "./atlassian/jiraProviderComposition.js";
@@ -1558,9 +1562,8 @@ export abstract class ChatToolTurn<Context extends ToolConsumerContext = ToolCon
     }
     logKnowledgeCoverage(
       correlationId,
-      knowledgeTurnCoverage(exchanges, {
-        incidentalReadCallIds: [...this.incidentalKnowledgeReadCallIds],
-      }),
+      // The stored exchanges include earlier attempts, whose listings this turn did not mint.
+      knowledgeTurnCoverage(exchanges, { incidentalReadCallIds: keikoInventoryCallIds(exchanges) }),
     );
     this.endedAnswer = {
       modelId,
@@ -1836,7 +1839,7 @@ export abstract class ChatToolTurn<Context extends ToolConsumerContext = ToolCon
     requireDispatch(tool !== undefined, "failed", "handler-unavailable");
     const offered = this.binder.offerTool(tool.toolRef);
     const args = { view: "inventory" };
-    const callId = `runtime-inventory-${randomUUID()}`;
+    const callId = `${KEIKO_INVENTORY_CALL_ID_PREFIX}${randomUUID()}`;
     this.incidentalKnowledgeReadCallIds.add(callId);
     await this.dispatch(
       {

@@ -285,6 +285,27 @@ export default defineConfig(
       ],
     },
   },
+  // A passage's stable id carries its chat and the moment the folder was connected. Ordering by it
+  // gave the same question other passages in every chat; compareEvidencePosition is the one order.
+  {
+    files: ["packages/*/src/**/*.ts"],
+    ignores: ["packages/keiko-contracts/src/comparators.ts", "**/*.test.ts"],
+    rules: {
+      "no-restricted-syntax": [
+        "error",
+        ...[
+          "CallExpression[callee.property.name='localeCompare'][callee.object.property.name='stableId']",
+          "CallExpression[callee.name='compareStrings'] > MemberExpression[property.name='stableId']",
+          "BinaryExpression[operator=/^[<>]=?$/][left.property.name='stableId']",
+          "Property[key.name='tieKey'] > MemberExpression[property.name='stableId']",
+        ].map((selector) => ({
+          message:
+            "Order equal passages with compareEvidencePosition(); a stable id differs per chat.",
+          selector,
+        })),
+      ],
+    },
+  },
   {
     files: ["tests/e2e/fixtures/*.js"],
     languageOptions: { globals: { Buffer: "readonly", process: "readonly" } },

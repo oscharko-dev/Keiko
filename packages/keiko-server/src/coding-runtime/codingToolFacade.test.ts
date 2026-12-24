@@ -2372,6 +2372,24 @@ describe("CodingToolFacade", () => {
     expect(result).toEqual(humanDecisionToolResult("denied"));
   });
 
+  it("answers a change review nobody decided as an expired approval, not an editor timeout", async () => {
+    const ports = facade();
+    ports.delegate.execute = vi.fn(() =>
+      Promise.resolve({ outcome: "failed", reasonCode: "CHANGE_REVIEW_EXPIRED" }),
+    );
+
+    const result = await createCodingToolFacade(ports).execute({
+      body: requestBody({ action: "edit", changeset }),
+      capability,
+    });
+
+    expect(result).toEqual(humanDecisionToolResult("expired"));
+    expect(codingToolHumanDecisionPresentation(result)).toEqual({
+      failureOrigin: "keiko-refused",
+      refusalCause: "approval-expired",
+    });
+  });
+
   it("never forwards a reasonCode for a non-edit action's failure", async () => {
     const ports = facade();
     ports.delegate.execute = vi.fn(() =>

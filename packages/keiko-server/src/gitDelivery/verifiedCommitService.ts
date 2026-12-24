@@ -200,7 +200,8 @@ const VERIFIED_COMMIT_OPERATION = defineActivityLogOperation({
     },
     checkCount: { type: "integer", dataClass: "count", required: false },
     failedCheckCount: { type: "integer", dataClass: "count", required: false },
-    // Checks still red on this candidate, this report's and earlier ones it did not run again.
+    // Kinds of checks still red on this candidate (two red test targets count once), this report's
+    // and earlier ones it did not run again.
     openFailedCheckCount: { type: "integer", dataClass: "count", required: false },
     omittedCount: { type: "integer", dataClass: "count", required: false },
     proposalId: { type: "string", dataClass: "opaque-id", required: false, maxLength: 128 },

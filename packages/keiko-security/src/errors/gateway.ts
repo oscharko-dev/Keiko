@@ -19,6 +19,7 @@ export const ERROR_CODES = {
   ATTEMPT_ADMISSION_DENIED: "GATEWAY_ATTEMPT_ADMISSION_DENIED",
   RATE_LIMIT: "GATEWAY_RATE_LIMIT",
   TIMEOUT: "GATEWAY_TIMEOUT",
+  CALLER_DEADLINE: "GATEWAY_CALLER_DEADLINE",
   CANCELLED: "GATEWAY_CANCELLED",
   CIRCUIT_OPEN: "GATEWAY_CIRCUIT_OPEN",
   PROVIDER_ERROR: "GATEWAY_PROVIDER_ERROR",
@@ -180,16 +181,19 @@ export class RateLimitError extends GatewayError {
 }
 
 export class TimeoutError extends GatewayError {
-  readonly code = ERROR_CODES.TIMEOUT;
+  readonly code: typeof ERROR_CODES.TIMEOUT | typeof ERROR_CODES.CALLER_DEADLINE =
+    ERROR_CODES.TIMEOUT;
   readonly retryable: boolean = true;
 }
 
 /**
  * The time the CALLER allowed ran out, such as the short limit around an optional query rewrite. The
  * provider was not given its own time to answer, so this says nothing about the provider: it is
- * never retried and never counts against the model.
+ * never retried, never counts against the model, and carries its own code, so no log line or notice
+ * blames the provider for it.
  */
 export class CallerDeadlineError extends TimeoutError {
+  override readonly code = ERROR_CODES.CALLER_DEADLINE;
   override readonly retryable = false;
 }
 

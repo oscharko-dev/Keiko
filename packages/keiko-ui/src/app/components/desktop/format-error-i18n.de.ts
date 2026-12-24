@@ -59,6 +59,11 @@ export const ERROR_TEXT_DE_MESSAGES: Readonly<Record<OwnErrorTextKey, string>> =
     "Das Modell-Gateway hat die Anfrage nicht innerhalb von Keikos Wartezeit abgeschlossen. Keiko wartet bei einem langsamen Gateway minutenlang; das bedeutet in der Regel, dass das Gateway oder das Modell hängt – nicht, dass die Anfrage zu groß war.",
   "chat.error.gatewayTimeout.remediation":
     "Versuche es erneut oder prüfe in den Einstellungen Gateway-URL, Proxy und Deployment, wenn es wiederholt auftritt.",
+  "chat.error.timeLimit.title": "Keikos Zeitlimit ist abgelaufen",
+  "chat.error.timeLimit.message":
+    "Keiko hat an seinem eigenen Zeitlimit für diesen Schritt aufgehört zu warten. Das heißt nicht, dass das Modell oder das Gateway ausgefallen ist.",
+  "chat.error.timeLimit.remediation":
+    "Sende die Nachricht erneut. Wenn es wieder passiert, frage enger oder verbinde weniger Quellen.",
   "chat.error.gatewayOutputExhausted.title": "Das Modell hat sein Ausgabebudget aufgebraucht",
   "chat.error.gatewayOutputExhausted.message":
     "Das Modell hat sein gesamtes Ausgabebudget verbraucht, bevor eine Antwort entstand – meist durch Reasoning. Lass das Gateway ein größeres max_output_tokens für dieses Modell melden oder wähle ein Modell mit geringerem Reasoning-Anteil, und versuche es erneut.",

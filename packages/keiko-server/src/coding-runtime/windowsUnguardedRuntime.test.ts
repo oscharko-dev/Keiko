@@ -1,4 +1,13 @@
-import { releaseAfterWindowsProbe, rememberWindowsProgramRefusal } from "./windowsProgramProbe.js";
+import type { ChildProcessWithoutNullStreams } from "node:child_process";
+import {
+  probeWindowsProgram,
+  releaseAfterWindowsProbe,
+  releaseWindowsProgramProbes,
+  reopenWindowsProgramProbes,
+  rememberWindowsProgramRefusal,
+  WINDOWS_PROGRAM_VERDICT_MS,
+  windowsStartCheckUnanswered,
+} from "./windowsProgramProbe.js";
 import {
   forgetWindowsPowerShellForTest,
   resolveWindowsPowerShellExecutable,
@@ -2105,6 +2114,258 @@ function quietHelperProbe(): EventEmitter & {
   return child;
 }
 
+describe("a start check that only needs time", () => {
+  const ANSWER = '{"schemaVersion":1,"ownedStdio":"windows-job"}\n';
+
+  async function lateStart(answerAfterMs: number | undefined): Promise<{
+    setup: WindowsSetup;
+    child: ReturnType<typeof quietHelperProbe>;
+    started: Promise<unknown>;
+  }> {
+    const child = quietHelperProbe();
+    createProcess.mockReturnValueOnce(child);
+    const setup = windowsSetup(probeWindowsHelperLaunch, fakeHost([]).host);
+    const started = Promise.resolve(
+      setup.supervisor.spawnOwnedTreeAsync?.(setup.request, admission),
+    );
+    await vi.waitFor(() => {
+      expect(createProcess).toHaveBeenCalled();
+    });
+    if (answerAfterMs !== undefined) {
+      await vi.advanceTimersByTimeAsync(answerAfterMs);
+      child.stdout.end(ANSWER);
+    }
+    return { setup, child, started };
+  }
+
+  const ops = (setup: WindowsSetup, op: string): number =>
+    setup.activityLog.events.filter((event) => event.op === op).length;
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("starts guarded when the answer comes after the first five seconds", async () => {
+    const { setup, started } = await lateStart(WINDOWS_PROGRAM_START_MS + 1_000);
+    await expect(started).resolves.toMatchObject({ ok: true });
+    await expect(started).resolves.not.toHaveProperty("processGuardUnavailable");
+    expect(setup.spawnHelper).toHaveBeenCalledOnce();
+    expect(ops(setup, "runtime.process-guard.unavailable")).toBe(0);
+  });
+
+  it("goes on without the guard only after a minute of silence, and says why", async () => {
+    const { setup, started } = await lateStart(undefined);
+    await vi.advanceTimersByTimeAsync(WINDOWS_PROGRAM_VERDICT_MS - 1_000);
+    expect(ops(setup, "runtime.process-guard.unavailable")).toBe(0);
+    await vi.advanceTimersByTimeAsync(1_000);
+    await expect(started).resolves.toMatchObject({ ok: true, processGuardUnavailable: true });
+    expect(windowsStartCheckUnanswered(setup.request.runId)).toBe(true);
+  });
+
+  it("keeps the refusal standing while a program that stayed silent is asked again", async () => {
+    const first = quietHelperProbe();
+    const second = quietHelperProbe();
+    const spawn = vi
+      .fn()
+      .mockReturnValueOnce(first as unknown)
+      .mockReturnValueOnce(second as unknown);
+    const source = { path: "helper", identity: "silent-then-closed" };
+    const probe = {
+      program: "runtime-supervisor" as const,
+      spawn,
+      expected: [Buffer.from(ANSWER)],
+    };
+    const waited = probeWindowsProgram(probe, admission.signal, source);
+    await vi.advanceTimersByTimeAsync(WINDOWS_PROGRAM_VERDICT_MS);
+    await expect(waited).resolves.toBe("probe-waiting");
+    // A person closes the message program; a Workbench open asks again.
+    first.emit("exit", 0);
+    first.stdout.end();
+    await vi.advanceTimersByTimeAsync(0);
+    reopenWindowsProgramProbes();
+    let told: string | undefined;
+    void probeWindowsProgram(probe, admission.signal, source).then((outcome) => (told = outcome));
+    await vi.advanceTimersByTimeAsync(WINDOWS_PROGRAM_START_MS - 1);
+    expect(told).toBeUndefined();
+    // After the short limit the earlier refusal answers: no second minute.
+    await vi.advanceTimersByTimeAsync(1);
+    expect(told).toBe("probe-silent-exit");
+    await vi.advanceTimersByTimeAsync(3_000);
+    second.stdout.end(ANSWER);
+    await vi.advanceTimersByTimeAsync(0);
+    await expect(probeWindowsProgram(probe, admission.signal, source)).resolves.toBe("started");
+  });
+
+  it("takes a quick answer over the earlier refusal when a silent program is asked again", async () => {
+    const first = quietHelperProbe();
+    const second = quietHelperProbe();
+    const spawn = vi
+      .fn()
+      .mockReturnValueOnce(first as unknown)
+      .mockReturnValueOnce(second as unknown);
+    const source = { path: "helper", identity: "silent-then-quick" };
+    const probe = {
+      program: "runtime-supervisor" as const,
+      spawn,
+      expected: [Buffer.from(ANSWER)],
+    };
+    const waited = probeWindowsProgram(probe, admission.signal, source);
+    await vi.advanceTimersByTimeAsync(WINDOWS_PROGRAM_VERDICT_MS);
+    await waited;
+    first.emit("exit", 0);
+    first.stdout.end();
+    await vi.advanceTimersByTimeAsync(0);
+    reopenWindowsProgramProbes();
+    const again = probeWindowsProgram(probe, admission.signal, source);
+    await vi.advanceTimersByTimeAsync(100);
+    second.stdout.end(ANSWER);
+    await expect(again).resolves.toBe("started");
+  });
+
+  it.each([
+    [
+      "Keiko closes",
+      (_child: EventEmitter): void => {
+        releaseWindowsProgramProbes();
+      },
+    ],
+    [
+      "the start fails in transport",
+      (child: EventEmitter): void => {
+        child.emit("error", Object.assign(new Error("busy"), { code: "EBUSY" }));
+      },
+    ],
+  ])("gives no old refusal to a waiting caller when %s", async (name, end) => {
+    const first = quietHelperProbe();
+    const second = quietHelperProbe();
+    const spawn = vi
+      .fn()
+      .mockReturnValueOnce(first as unknown)
+      .mockReturnValueOnce(second as unknown);
+    const source = { path: "helper", identity: `silent-then-${name}` };
+    const probe = {
+      program: "runtime-supervisor" as const,
+      spawn,
+      expected: [Buffer.from(ANSWER)],
+    };
+    const waited = probeWindowsProgram(probe, admission.signal, source);
+    await vi.advanceTimersByTimeAsync(WINDOWS_PROGRAM_VERDICT_MS);
+    await waited;
+    first.emit("exit", 0);
+    first.stdout.end();
+    await vi.advanceTimersByTimeAsync(0);
+    reopenWindowsProgramProbes();
+    const ended = expect(probeWindowsProgram(probe, admission.signal, source)).rejects.toThrow();
+    await vi.advanceTimersByTimeAsync(100);
+    end(second);
+    await ended;
+  });
+
+  it("lets go of a program still being waited for when Keiko closes", async () => {
+    const child = quietHelperProbe();
+    const unref = vi.spyOn(child, "unref");
+    const waited = probeWindowsProgram(
+      {
+        program: "runtime-supervisor" as const,
+        spawn: () => child as never,
+        expected: [Buffer.from(ANSWER)],
+      },
+      admission.signal,
+      { path: "helper", identity: "still-asked-at-close" },
+    );
+    const ended = expect(waited).rejects.toThrow();
+    releaseWindowsProgramProbes();
+    await ended;
+    expect(unref).toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("asks a silent program again without a second one beside it or an unhandled failure", async () => {
+    const first = quietHelperProbe();
+    const second = quietHelperProbe();
+    const spawn = vi
+      .fn()
+      .mockReturnValueOnce(first as unknown)
+      .mockReturnValueOnce(second as unknown);
+    const source = { path: "helper", identity: "silent-recheck-fails" };
+    const probe = {
+      program: "runtime-supervisor" as const,
+      spawn,
+      expected: [Buffer.from(ANSWER)],
+    };
+    const waited = probeWindowsProgram(probe, admission.signal, source);
+    await vi.advanceTimersByTimeAsync(WINDOWS_PROGRAM_VERDICT_MS);
+    await expect(waited).resolves.toBe("probe-waiting");
+    first.emit("exit", 0);
+    first.stdout.end();
+    await vi.advanceTimersByTimeAsync(0);
+    reopenWindowsProgramProbes();
+    const again = probeWindowsProgram(probe, admission.signal, source);
+    await vi.advanceTimersByTimeAsync(WINDOWS_PROGRAM_START_MS);
+    await expect(again).resolves.toBe("probe-silent-exit");
+    // A further Workbench open while that one is still being asked starts nothing.
+    reopenWindowsProgramProbes();
+    await expect(
+      probeWindowsProgram(probe, admission.signal, source, "workbench-open"),
+    ).resolves.toBe("probe-silent-exit");
+    expect(spawn).toHaveBeenCalledTimes(2);
+    second.emit("error", Object.assign(new Error("busy"), { code: "EBUSY" }));
+    await vi.advanceTimersByTimeAsync(0);
+  });
+
+  it("records how long the check took until its verdict", async () => {
+    const child = quietHelperProbe();
+    const activityLog = createBufferedServerLogSink();
+    const verdict = probeWindowsProgram(
+      {
+        program: "runtime-supervisor",
+        activityLog,
+        spawn: () => child as unknown as ChildProcessWithoutNullStreams,
+        expected: [Buffer.from(ANSWER)],
+      },
+      admission.signal,
+    );
+    await vi.advanceTimersByTimeAsync(7_000);
+    child.stdout.end(ANSWER);
+    await expect(verdict).resolves.toBe("started");
+    const line = activityLog.events.find(
+      (event) => event.op === "runtime.windows-start-check.completed",
+    );
+    if (line === undefined) throw new Error("expected the timing line");
+    expect(
+      expectActivityLogProof(
+        "runtime.windows-start-check.completed.emitted-line",
+        formatActivityLogProofLine(line),
+      ),
+    ).toMatchObject({ program: "runtime-supervisor", outcome: "started", durationMs: 7_000 });
+  });
+
+  it("asks a silent program once and lets a late answer guard the next check", async () => {
+    const child = quietHelperProbe();
+    const spawn = vi.fn(() => child as unknown as ChildProcessWithoutNullStreams);
+    const source = { path: "helper", identity: "silent-then-late" };
+    const probe = {
+      program: "runtime-supervisor" as const,
+      spawn,
+      expected: [Buffer.from(ANSWER)],
+    };
+    const first = probeWindowsProgram(probe, admission.signal, source);
+    await vi.advanceTimersByTimeAsync(WINDOWS_PROGRAM_VERDICT_MS);
+    await expect(first).resolves.toBe("probe-waiting");
+    // The next task is told at once: no second minute.
+    await expect(probeWindowsProgram(probe, admission.signal, source)).resolves.toBe(
+      "probe-waiting",
+    );
+    child.stdout.end(ANSWER);
+    await vi.advanceTimersByTimeAsync(0);
+    await expect(probeWindowsProgram(probe, admission.signal, source)).resolves.toBe("started");
+    expect(spawn).toHaveBeenCalledOnce();
+  });
+});
+
 describe("the helper launch probe", () => {
   it.each([0, 1])(
     "remembers a supervisor probe that writes to stderr and exits %s without identifying itself",
@@ -2134,7 +2395,7 @@ describe("the helper launch probe", () => {
       const child = quietHelperProbe();
       createProcess.mockReturnValueOnce(child);
       const result = probeWindowsHelperLaunch("helper", admission.signal);
-      await vi.advanceTimersByTimeAsync(WINDOWS_PROGRAM_START_MS);
+      await vi.advanceTimersByTimeAsync(WINDOWS_PROGRAM_VERDICT_MS);
       await expect(result).resolves.toBe("probe-waiting");
       expect(createProcess).toHaveBeenCalledOnce();
       expect(child.kill).not.toHaveBeenCalled();
@@ -2179,7 +2440,7 @@ describe("the helper launch probe", () => {
       const { helper } = fixture();
       const source = { path: helper, identity: "late" };
       const first = probeWindowsHelperLaunch("slow-copy", admission.signal, source);
-      await vi.advanceTimersByTimeAsync(WINDOWS_PROGRAM_START_MS);
+      await vi.advanceTimersByTimeAsync(WINDOWS_PROGRAM_VERDICT_MS);
       await expect(first).resolves.toBe("probe-waiting");
       const remove = vi.fn(() => Promise.resolve());
       await releaseAfterWindowsProbe("slow-copy", remove);
@@ -2310,7 +2571,7 @@ describe("the helper launch probe", () => {
       const child = quietHelperProbe();
       createProcess.mockReturnValueOnce(child);
       const started = probeWindowsHelperLaunch("helper", admission.signal);
-      clock.mockReturnValue(WINDOWS_PROGRAM_START_MS);
+      clock.mockReturnValue(WINDOWS_PROGRAM_VERDICT_MS);
       child.stdout.write('{"schemaVersion":1,"ownedStdio":"windows-job"}\n');
       await expect(started).resolves.toBe("probe-waiting");
     } finally {

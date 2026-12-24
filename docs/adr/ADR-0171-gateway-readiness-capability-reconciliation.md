@@ -299,10 +299,17 @@ replacement and process restart also provide recovery. The existing correlated r
 explicit verification and failures without source bodies or credentials. No separate health store or
 periodic embedding check is introduced.
 
-A deliberate conversation-eligible human selection remains remembered and unsendable while
-unready, then restores on recovery; ready alternatives remain selectable. Automatically elected
-choices may fall back to ready alternatives. Actual removal or structural ineligibility permits
-the existing fallback, including when a persisted chat is opened or its metadata is upserted.
+A Chat's saved model choice is replaced only by the person. While the model list is loading, could
+not be read, or does not offer the model (not ready, removed or structurally ineligible), the choice
+stays remembered and unsendable and is restored as soon as the list offers it again. This holds on
+every path that reaches a chat: start, creating or opening it, a metadata upsert from another window,
+and the rollback of a model change that could not be saved. While a list that was read is current, a refused
+send or regeneration says whether the model is temporarily or no longer available. Ready
+alternatives remain selectable. A new chat starts with an automatic choice when the open chat's
+model was removed from the last list that was read or is no longer a conversation model there. The
+one exception is a choice Keiko itself elected in the running window, for a chat created without a
+model or before any chat is open: once a list with ready models was read, it may still fall back to
+a ready alternative, and the picker shows it.
 In-flight requests are coalesced; a configuration or readiness notification invalidates the prior
 catalog before adopting its new result. Changed catalogs notify the existing window bus, so an
 already open Coding Workbench refreshes its source and runtime posture. This notification adopts

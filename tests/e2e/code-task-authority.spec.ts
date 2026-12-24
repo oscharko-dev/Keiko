@@ -481,7 +481,7 @@ async function proveRevocationSurfacesRepairState(page: Page, runId: string): Pr
   await expect(
     workbench(page)
       .getByRole("status")
-      .filter({ hasText: "Workbench is not paired. Open Keiko from the launcher." }),
+      .filter({ hasText: "This browser is not connected. Choose Connect browser to continue." }),
   ).toBeVisible({ timeout: 15_000 });
   await expect(runtimeQuestions(page)).toHaveCount(0);
   // The refused Pause makes the window inspect its pairing again, so it is now confirmed unpaired
@@ -489,7 +489,7 @@ async function proveRevocationSurfacesRepairState(page: Page, runId: string): Pr
   // showed while the browser still believed itself paired. The disclosure stays open throughout.
   const changes = await openRunChanges(page);
   await expect(changes.getByRole("status")).toContainText(
-    "Browser window not paired — open Keiko through the launcher",
+    "This browser is not connected, so no diff is shown.",
     { timeout: 15_000 },
   );
   await expect(changes).toHaveAttribute("open", "");

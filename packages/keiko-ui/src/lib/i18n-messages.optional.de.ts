@@ -3919,7 +3919,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "chat.skills.title": "Skills",
   "chat.skills.chat.title": "Chat-Skills",
   "chat.skills.sessionRequired":
-    "Öffne Keiko über den Launcher, um private Skills zu verwalten. Chat bleibt ohne Skill verfügbar.",
+    "Schließe diesen Dialog, wähle „Browser verbinden“ und öffne Skills erneut, um private Skills zu verwalten. Chat bleibt ohne Skill verfügbar.",
   "chat.skills.close": "Skills schließen",
   "chat.skills.description":
     "Schreibe, importiere und verwalte die Anweisungen, denen Keiko folgt.",
@@ -4065,8 +4065,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "editor.fileHistory.listLabel": "Wiederherstellungspunkte der Datei",
   "editor.fileHistory.loading": "Dateiverlauf wird geladen…",
   "editor.fileHistory.empty": "Für diese Datei sind noch keine Wiederherstellungspunkte vorhanden.",
-  "editor.fileHistory.unpaired":
-    "Koppeln Sie die lokale App-Sitzung, um den Dateiverlauf zu lesen.",
+  "editor.fileHistory.unpaired": "Wähle „Browser verbinden“, um den Dateiverlauf zu lesen.",
   "editor.fileHistory.loadFailed": "Der Dateiverlauf konnte nicht geladen werden.",
   "editor.fileHistory.retry": "Erneut versuchen",
   "editor.fileHistory.pruned": "Dieser Wiederherstellungspunkt ist nicht mehr verfügbar.",
@@ -4944,6 +4943,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "gatewaySetup.ui.figmaPreservePlaceholder":
     "Das gespeicherte Figma-Token bleibt erhalten, wenn das Feld leer ist",
   "gatewaySetup.ui.figmaPlaceholder": "Bei Bedarf ein schreibgeschütztes Figma-PAT einfügen",
+  "gatewaySetup.ui.continue": "Weiter",
   "gatewaySetup.ui.testing": "Zugangsdaten werden geprüft…",
   "gatewaySetup.ui.testAndSave": "Prüfen & speichern",
   "gatewaySetup.ui.secretsNote":
@@ -4958,11 +4958,10 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Geben Sie mindestens ein Feld zum Aktualisieren ein. Leere gespeicherte Gateway-Felder behalten ihren aktuellen Wert.",
   "gatewaySetup.ui.copy.requirementsSetup":
     "Basis-URL und API-Token sind erforderlich. Das Figma-Zugriffstoken ist optional.",
-  "gatewaySetup.ui.success.figmaOnly": "Figma-Zugriffstoken geprüft. Keiko wird neu geladen…",
+  "gatewaySetup.ui.success.figmaOnly": "Figma-Zugriffstoken geprüft.",
   "gatewaySetup.ui.success.gatewayAndFigma":
-    "Modell-Gateway-Einstellungen aktualisiert und Figma-Zugriffstoken geprüft. Keiko wird neu geladen…",
-  "gatewaySetup.ui.success.gateway":
-    "Modell-Gateway-Einstellungen aktualisiert. Keiko wird neu geladen…",
+    "Modell-Gateway-Einstellungen aktualisiert und Figma-Zugriffstoken geprüft.",
+  "gatewaySetup.ui.success.gateway": "Modell-Gateway-Einstellungen aktualisiert.",
   "gatewaySetup.voice.locality.azureFoundry": "Microsoft Foundry",
   "gatewaySetup.voice.locality.customerHosted": "Vom Kunden betrieben",
   "gatewaySetup.voice.locality.localOnly": "Nur lokal",
@@ -5039,15 +5038,14 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "gatewaySetup.voice.audioModels": "Audio-Modelle",
   "gatewaySetup.voice.updateSettings": "Audio- und Digital-Twin-Einstellungen aktualisieren",
   "gatewaySetup.voice.success.audioAndFigma":
-    "Audio- und Digital-Twin-Einstellungen aktualisiert und Figma-Zugriffstoken verifiziert. Keiko wird neu geladen…",
+    "Audio- und Digital-Twin-Einstellungen aktualisiert und Figma-Zugriffstoken verifiziert.",
   "gatewaySetup.voice.success.gatewayAudioAndFigma":
-    "Modell-Gateway-, Audio- und Digital-Twin-Einstellungen aktualisiert und Figma-Zugriffstoken verifiziert. Keiko wird neu geladen…",
-  "gatewaySetup.voice.success.audio":
-    "Audio- und Digital-Twin-Einstellungen aktualisiert. Keiko wird neu geladen…",
+    "Modell-Gateway-, Audio- und Digital-Twin-Einstellungen aktualisiert und Figma-Zugriffstoken verifiziert.",
+  "gatewaySetup.voice.success.audio": "Audio- und Digital-Twin-Einstellungen aktualisiert.",
   "gatewaySetup.voice.success.verifiedAudioAndFigma":
-    "{verified}, Audio- und Digital-Twin-Einstellungen aktualisiert und Figma-Zugriffstoken verifiziert. Keiko wird neu geladen…{skipped}",
+    "{verified}, Audio- und Digital-Twin-Einstellungen aktualisiert und Figma-Zugriffstoken verifiziert.{skipped}",
   "gatewaySetup.voice.success.verifiedAudio":
-    "{verified} und Audio- sowie Digital-Twin-Einstellungen aktualisiert. Keiko wird neu geladen…{skipped}",
+    "{verified} und Audio- sowie Digital-Twin-Einstellungen aktualisiert.{skipped}",
   "figmaSnapshotWindow.railLabel": "Figma-Snapshot",
   "figmaSnapshotWindow.common.cancel": "Abbrechen",
   "figmaSnapshotWindow.common.save": "Speichern",
@@ -7494,9 +7492,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "gatewaySetup.ui.timeoutInvalid": "Der Anfrage-Timeout ist ungültig.",
   "gatewaySetup.ui.foundryDeploymentsRequired":
     "Microsoft Foundry benötigt Deployment-Namen. Fügen Sie die Namen aus dem Tab „Deployments“ ein.",
-  "gatewaySetup.ui.success.verifiedAndFigma":
-    "{verified} und Figma-Zugriffstoken. Keiko wird neu geladen…{skipped}",
-  "gatewaySetup.ui.success.verified": "{verified}. Keiko wird neu geladen…{skipped}",
+  "gatewaySetup.ui.success.verifiedAndFigma": "{verified} und Figma-Zugriffstoken.{skipped}",
+  "gatewaySetup.ui.success.verified": "{verified}.{skipped}",
   "gatewaySetup.ui.verifiedModels.one": "{count} Workflow-Chatmodell geprüft",
   "gatewaySetup.ui.verifiedModels.other": "{count} Workflow-Chatmodelle geprüft",
   "agentGate.ui.approve": "Genehmigen",

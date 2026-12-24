@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
   "releaseExpectation": "100%-complete",
-  "supportedClassCount": 455,
-  "completeClassCount": 455,
+  "supportedClassCount": 456,
+  "completeClassCount": 456,
   "completeness": "complete",
   "classes": [
     {
@@ -4530,6 +4530,12 @@
               "required": true
             },
             {
+              "name": "sessionDigest",
+              "type": "string",
+              "dataClass": "digest",
+              "required": false
+            },
+            {
               "name": "turnDigest",
               "type": "string",
               "dataClass": "digest",
@@ -5651,6 +5657,12 @@
               "name": "readiness",
               "type": "string",
               "dataClass": "closed-enum",
+              "required": false
+            },
+            {
+              "name": "sessionDigest",
+              "type": "string",
+              "dataClass": "digest",
               "required": false
             },
             {
@@ -10907,7 +10919,8 @@
           "bff.route-authority.operator-capability",
           "coding-app-session.browser-approval.state",
           "coding-app-session.expired",
-          "coding-app-session.operation.state"
+          "coding-app-session.operation.state",
+          "coding-app-session.window-grant.state"
         ],
         "end": [
           "coding-app-session.browser-open",
@@ -10988,6 +11001,10 @@
           "mode": "correlation"
         },
         {
+          "op": "coding-app-session.window-grant.state",
+          "mode": "correlation"
+        },
+        {
           "op": "http.byte-stream.authority-ended",
           "mode": "correlation"
         }
@@ -11002,7 +11019,8 @@
         "coding-app-session.launcher-secret.resolved",
         "coding-app-session.local-session.confirmed",
         "coding-app-session.operation.state",
-        "coding-app-session.paired"
+        "coding-app-session.paired",
+        "coding-app-session.window-grant.state"
       ],
       "replayReferences": [],
       "operations": [
@@ -11685,6 +11703,48 @@
           "missingObligations": []
         },
         {
+          "op": "coding-app-session.window-grant.state",
+          "owner": "keiko-server",
+          "category": "http",
+          "lifecycle": "state",
+          "causal": "correlation",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "grantCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "quietMs",
+              "type": "integer",
+              "dataClass": "duration",
+              "required": false
+            },
+            {
+              "name": "state",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            }
+          ],
+          "evidenceClasses": [
+            "closed-enum",
+            "completeness-state",
+            "count",
+            "duration",
+            "loss-state"
+          ],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["coding-app-session.window-grant.state.observation"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
+        {
           "op": "http.byte-stream.authority-ended",
           "owner": "keiko-server",
           "category": "http",
@@ -12335,6 +12395,18 @@
               "name": "renameFallbackCount",
               "type": "integer",
               "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "retainedCopyCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "retainedCopyIds",
+              "type": "string-array",
+              "dataClass": "opaque-id",
               "required": false
             },
             {
@@ -32679,6 +32751,12 @@
               "type": "string",
               "dataClass": "opaque-id",
               "required": true
+            },
+            {
+              "name": "omittedSamplingFieldCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
             },
             {
               "name": "readBudgetMs",
@@ -54049,6 +54127,56 @@
       "completeness": "complete"
     },
     {
+      "failureClass": "project-launch-seed",
+      "requirementContract": "project-launch-seed",
+      "productSurfaces": ["keiko-server"],
+      "lifecycleTransitions": ["state"],
+      "lifecycleOperations": {
+        "start": [],
+        "state": ["project.launch-directory.seeded"],
+        "end": [],
+        "failure": [],
+        "loss": []
+      },
+      "causalEdges": [
+        {
+          "op": "project.launch-directory.seeded",
+          "mode": "correlation"
+        }
+      ],
+      "lossSignals": [],
+      "resourceSignals": ["project.launch-directory.seeded"],
+      "replayReferences": ["project.launch-directory.seeded.outcome"],
+      "operations": [
+        {
+          "op": "project.launch-directory.seeded",
+          "owner": "keiko-server",
+          "category": "process",
+          "lifecycle": "state",
+          "causal": "correlation",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "outcome",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            }
+          ],
+          "evidenceClasses": ["closed-enum", "completeness-state", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["project.launch-directory.seeded.outcome"],
+          "replayReferences": ["project.launch-directory.seeded.outcome"],
+          "missingObligations": []
+        }
+      ],
+      "missingObligations": [],
+      "completeness": "complete"
+    },
+    {
       "failureClass": "project-removal",
       "requirementContract": "project-removal",
       "productSurfaces": ["keiko-server"],
@@ -55546,7 +55674,8 @@
           "runtime.confinement.unavailable",
           "runtime.process-guard.notice-closed",
           "runtime.process-guard.unavailable",
-          "runtime.process-guard.unguarded-reap"
+          "runtime.process-guard.unguarded-reap",
+          "runtime.windows-start-check.completed"
         ],
         "end": [],
         "failure": [],
@@ -55600,6 +55729,10 @@
         {
           "op": "runtime.process-guard.unguarded-reap",
           "mode": "correlation"
+        },
+        {
+          "op": "runtime.windows-start-check.completed",
+          "mode": "correlation"
         }
       ],
       "lossSignals": [],
@@ -55615,7 +55748,8 @@
         "runtime.confinement.unavailable",
         "runtime.process-guard.notice-closed",
         "runtime.process-guard.unavailable",
-        "runtime.process-guard.unguarded-reap"
+        "runtime.process-guard.unguarded-reap",
+        "runtime.windows-start-check.completed"
       ],
       "replayReferences": [],
       "operations": [
@@ -56101,6 +56235,42 @@
             "causeChain": false
           },
           "proofIds": ["runtime.process-guard.unguarded-reap.emitted-line"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
+        {
+          "op": "runtime.windows-start-check.completed",
+          "owner": "keiko-server",
+          "category": "process",
+          "lifecycle": "state",
+          "causal": "correlation",
+          "analyzerProjection": "process-lifecycle",
+          "safeContextFields": [
+            {
+              "name": "durationMs",
+              "type": "integer",
+              "dataClass": "duration",
+              "required": true
+            },
+            {
+              "name": "outcome",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            },
+            {
+              "name": "program",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            }
+          ],
+          "evidenceClasses": ["closed-enum", "completeness-state", "duration", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["runtime.windows-start-check.completed.emitted-line"],
           "replayReferences": [],
           "missingObligations": []
         }
@@ -64825,10 +64995,10 @@
       "failureClass": "windows-owner-private",
       "requirementContract": "windows-owner-private",
       "productSurfaces": ["keiko-security"],
-      "lifecycleTransitions": ["failure"],
+      "lifecycleTransitions": ["failure", "state"],
       "lifecycleOperations": {
         "start": [],
-        "state": [],
+        "state": ["security.windows-owner-private.inspected"],
         "end": [],
         "failure": [
           "security.browser-handoff.cleanup-failed",
@@ -64842,12 +65012,16 @@
           "mode": "none"
         },
         {
+          "op": "security.windows-owner-private.inspected",
+          "mode": "none"
+        },
+        {
           "op": "security.windows-owner-private.refused",
           "mode": "none"
         }
       ],
       "lossSignals": [],
-      "resourceSignals": [],
+      "resourceSignals": ["security.windows-owner-private.inspected"],
       "replayReferences": [],
       "operations": [
         {
@@ -64877,6 +65051,36 @@
             "causeChain": false
           },
           "proofIds": ["security.browser-handoff.cleanup-failed.phase"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
+        {
+          "op": "security.windows-owner-private.inspected",
+          "owner": "keiko-security",
+          "category": "security",
+          "lifecycle": "state",
+          "causal": "none",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "durationMs",
+              "type": "integer",
+              "dataClass": "duration",
+              "required": true
+            },
+            {
+              "name": "fileCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            }
+          ],
+          "evidenceClasses": ["completeness-state", "count", "duration", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["security.windows-owner-private.inspected.line"],
           "replayReferences": [],
           "missingObligations": []
         },

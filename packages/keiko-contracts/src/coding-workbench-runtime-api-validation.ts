@@ -1,3 +1,4 @@
+import { isCodingWorkbenchRefusedProjectAgents } from "./coding-workbench.js";
 import { exactKeys, isRecord } from "./contract-validation-primitives.js";
 export { exactKeys, isRecord } from "./contract-validation-primitives.js";
 import {
@@ -93,6 +94,7 @@ export function sseEventKeys(kind: unknown): readonly string[] {
         "activeSubagentCount",
         "startingMcpServerCount",
         "refusedAgentModelCount",
+        "refusedProjectAgents",
       ]
     : [...common, "verificationGap"];
 }
@@ -121,6 +123,15 @@ export function validateSseEventFields(
   validateSseCountFact(value, errors, "native-subagents-changed", "activeSubagentCount");
   validateSseCountFact(value, errors, "native-mcp-starting-changed", "startingMcpServerCount");
   validateSseCountFact(value, errors, "native-agent-models-refused", "refusedAgentModelCount");
+  validateSseProjectAgents(value, errors);
+}
+
+function validateSseProjectAgents(value: Record<string, unknown>, errors: string[]): void {
+  const own = value.kind === "runtime-event" && value.eventKind === "native-project-agents-refused";
+  const agents = value.refusedProjectAgents;
+  if (own ? !isCodingWorkbenchRefusedProjectAgents(agents) : agents !== undefined) {
+    errors.push("refusedProjectAgents is invalid");
+  }
 }
 
 // A count fact (U-52, U-53): required on its own event kind and admissible on no other.

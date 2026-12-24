@@ -111,7 +111,7 @@ import type { IncomingMessage } from "node:http";
 import { basename } from "node:path";
 import {
   CancelledError,
-  TimeoutError,
+  CallerDeadlineError,
   ContextOverflowError,
   CallerAttemptAdmissionError,
   GatewayError,
@@ -2000,7 +2000,7 @@ function assertGroundedGatewayDispatchActive(
 ): void {
   ensureNotCancelled(ctx.signal);
   if (options.deadlineAtMs !== undefined && Date.now() >= options.deadlineAtMs) {
-    throw new TimeoutError("Grounded synthesis deadline elapsed before gateway admission");
+    throw new CallerDeadlineError("Grounded synthesis deadline elapsed before gateway admission");
   }
 }
 

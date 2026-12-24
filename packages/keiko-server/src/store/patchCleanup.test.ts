@@ -16,6 +16,8 @@ import { afterEach, expect, it, vi, type Mock } from "vitest";
 import { applyPatch } from "@oscharko-dev/keiko-tools";
 import * as writer from "@oscharko-dev/keiko-tools/internal/writer";
 import { createPatchCleanupStore } from "./patchCleanup.js";
+import { recordChangesetCleanup } from "../editor/changesetCleanupEvidence.js";
+import { processServerLogSink } from "../process-log-sink.js";
 import { runMigrations } from "./schema.js";
 
 const CHANGE = "--- a/a.ts\n+++ b/a.ts\n@@ -1 +1 @@\n-old\n+new\n";
@@ -105,6 +107,7 @@ function fixture(step: string, diff = CHANGE): Fixture {
   fs.mkdirSync(root);
   const target = join(root, "a.ts");
   if (diff !== CREATE) writeFileSync(target, "old\n");
+  if (diff.includes("a/b.ts")) writeFileSync(join(root, "b.ts"), "second\n");
   const database = join(dir, "state.db");
   {
     using db = new DatabaseSync(database);
@@ -147,7 +150,9 @@ it.each(["record", "link", "rename", "unlink"])(
     const before = step === "record" || step === "link" ? "old" : "new";
     expect(pending().length).toBeGreaterThan(0);
     resume();
-    const kept = step === "rename" && alias !== undefined ? [alias] : [];
+    // After the rename the edit is published although its receipt never committed.
+    const kept: string[] = [];
+    expect(alias === undefined).toBe(step === "record" || step === "unlink");
     expect(pending()).toHaveLength(kept.length);
     expect(readdirSync(root)).toEqual([...kept, "a.ts"]);
     expect(statSync(target).nlink).toBe(1);
@@ -158,7 +163,102 @@ it.each(["record", "link", "rename", "unlink"])(
     applyPatch(project(root), "--- a/a.ts\n+++ /dev/null\n@@ -1 +0,0 @@\n-next\n", deps);
     expect(readdirSync(root)).toEqual(kept);
     expect(pending()).toHaveLength(kept.length);
-    if (kept[0] !== undefined) expect(readFileSync(join(root, kept[0]), "utf8")).toBe("old\n");
+  },
+);
+
+const SECOND = "--- a/b.ts\n+++ b/b.ts\n@@ -1 +1 @@\n-second\n+changed\n";
+const DROP_SECOND = "--- a/b.ts\n+++ /dev/null\n@@ -1 +0,0 @@\n-second\n";
+
+const nodeFsRead = (): typeof fs.openSync => fs.openSync.bind(fs);
+
+const retained = (root: string): string[] =>
+  readdirSync(root).filter((name) => name.startsWith(".keiko-remove."));
+
+// The writer is stopped right after it published a.ts. Whatever else the change held, and however
+// much of it is already forgotten, a.ts's original is not decided from that.
+it.each([
+  ["a second file it had not written", CHANGE + SECOND],
+  ["a second file it had already written", SECOND + CHANGE],
+  ["a deletion it had not made", CHANGE + DROP_SECOND],
+])("keeps the original of a change with %s and names it", (_case, diff) => {
+  const { db, root, store, report } = fixture("rename", diff);
+  // The other file is looked at first, as a read of it would.
+  writer.resumeWindowsPatchAlias(root, "b.ts", store, () => true, vi.fn());
+  writer.resumeWindowsPatchCleanup(store, () => true, report);
+  const kept = retained(root);
+  expect(kept.map((name) => readFileSync(join(root, name), "utf8"))).toContain("old\n");
+  expect(report).toHaveBeenCalledWith(
+    expect.anything(),
+    expect.any(Error),
+    undefined,
+    undefined,
+    expect.arrayContaining([expect.stringMatching(/^[0-9a-f-]{36}$/u)]),
+  );
+  writer.resumeWindowsPatchCleanup(store, () => true, report);
+  expect(retained(root)).toEqual(kept);
+  expect(db.prepare("SELECT COUNT(*) AS n FROM coding_patch_cleanup").get()?.n).toBe(0);
+});
+
+it("names no original that is not there", () => {
+  const { store, report } = fixture("record");
+  writer.resumeWindowsPatchCleanup(store, () => false, report);
+  expect(report).toHaveBeenCalledExactlyOnceWith(expect.anything(), expect.any(Error));
+});
+
+it.each<[string, (target: string, original: string) => void]>([
+  [
+    "the person replaced the file",
+    (target): void => {
+      // Written beside it first, so it cannot get the same file number.
+      writeFileSync(`${target}.other`, "new\n");
+      fs.renameSync(`${target}.other`, target);
+    },
+  ],
+  [
+    "the person edited the file",
+    (target): void => {
+      writeFileSync(target, "mine\n");
+    },
+  ],
+  [
+    "the person removed the file",
+    (target): void => {
+      fs.unlinkSync(target);
+    },
+  ],
+  [
+    "the original was edited",
+    (_target, original): void => {
+      writeFileSync(original, "mine\n");
+    },
+  ],
+])("keeps the original after the process ended and %s", (_case, change) => {
+  const { root, target, alias, resume, pending } = fixture("rename");
+  const original = join(root, String(alias));
+  change(target, original);
+  const bytes = readFileSync(original, "utf8");
+  resume();
+  expect(readFileSync(original, "utf8")).toBe(bytes);
+  expect(pending().length).toBeGreaterThan(0);
+});
+
+it.each(["the file", "the original"])(
+  "reads %s again immediately before it removes the original",
+  (changed) => {
+    const { root, target, alias, store, report } = fixture("rename");
+    const original = join(root, String(alias));
+    let asked = 0;
+    writer.resumeWindowsPatchCleanup(
+      store,
+      (_root, path) => {
+        // The second question for this file comes after the first proof.
+        if (path === "a.ts" && ++asked === 2)
+          writeFileSync(changed === "the file" ? target : original, "late\n");
+        return true;
+      },
+      report,
+    );
+    expect(fs.existsSync(original)).toBe(true);
   },
 );
 
@@ -514,4 +614,112 @@ it("keeps a successful edit applied if the final receipt transaction cannot comm
   resume();
   expect(pending()).toEqual([]);
   expect(readFileSync(target, "utf8")).toBe("new\n");
+});
+
+// a.ts is published, then the live guard refuses, and the old file cannot take its name back.
+function refusePublished(
+  { root, target, store }: Fixture,
+  cleanupStore: ReturnType<typeof createPatchCleanupStore> = store,
+  onCleanup?: CleanupReporter,
+): void {
+  const rename = fs.renameSync;
+  let published = false;
+  const locked = vi.spyOn(fs, "renameSync").mockImplementation((from, to) => {
+    if (published && from !== to && to === target)
+      throw Object.assign(new Error("locked"), { code: "EBUSY" });
+    rename(from, to);
+    if (from !== to && to === target) published = true;
+  });
+  syncBuiltinESMExports();
+  try {
+    expect(() =>
+      applyPatch(project(root), CHANGE, {
+        applyEnabled: true,
+        signal: new AbortController().signal,
+        beforeEffect: () => !published,
+        cleanupStore,
+        ...(onCleanup ? { onCleanup } : {}),
+      }),
+    ).toThrow("rollback incomplete");
+  } finally {
+    locked.mockRestore();
+    syncBuiltinESMExports();
+  }
+  expect(readFileSync(target, "utf8")).toBe("new\n");
+}
+
+// The person is told that Keiko kept the old file, so no later start may remove it.
+it("never removes the original of a publication that was refused", () => {
+  const made = fixture("record");
+  made.resume();
+  // Forgetting the reservations fails too, so the one of the new file survives.
+  refusePublished(made, {
+    ...made.store,
+    forget: (): never => {
+      throw new Error("reservation cleanup failed");
+    },
+  });
+  writer.resumeWindowsPatchCleanup(made.store, () => true, made.report);
+  expect(retained(made.root).map((name) => readFileSync(join(made.root, name), "utf8"))).toEqual([
+    "old\n",
+  ]);
+});
+
+it.each(["FAIL", "ROLLBACK"])(
+  "still reports the refused publication when the revocation ends in %s",
+  (action) => {
+    const made = fixture("record");
+    made.resume();
+    made.db.exec(`CREATE TRIGGER no_revocation BEFORE UPDATE ON coding_patch_cleanup_intents
+ BEGIN SELECT RAISE(${action}, 'disk full'); END`);
+    const reported = vi.fn<CleanupReporter>();
+    refusePublished(made, made.store, reported);
+    // What the refused publication forgot is still forgotten, unless SQLite ended it all.
+    const forgotten = made.db
+      .prepare("SELECT COUNT(*) AS n FROM coding_patch_cleanup_intents WHERE write_pid > 0")
+      .get()?.n;
+    expect(forgotten).toBe(action === "FAIL" ? 0 : 1);
+    expect(reported).toHaveBeenCalledWith(
+      expect.objectContaining({ storeFailureCount: 1 }),
+      expect.objectContaining({ message: "disk full" }),
+    );
+  },
+);
+
+it("reads the original once more after it has read the new file", () => {
+  const { root, target, alias, store, report } = fixture("rename");
+  const original = join(root, String(alias));
+  const read = nodeFsRead();
+  let reads = 0;
+  const late = vi.spyOn(fs, "openSync").mockImplementation((path, ...rest) => {
+    // The second look at the new file is the last thing before the removal.
+    if (path === target && ++reads === 2) writeFileSync(original, "late save\n");
+    return read(path, ...rest);
+  });
+  syncBuiltinESMExports();
+  writer.resumeWindowsPatchCleanup(store, () => true, report);
+  late.mockRestore();
+  syncBuiltinESMExports();
+  expect(reads).toBeGreaterThanOrEqual(2);
+  expect(readFileSync(original, "utf8")).toBe("late save\n");
+});
+
+it("counts every retained copy in the log and names at most sixteen", () => {
+  const write = vi.spyOn(processServerLogSink(), "write").mockImplementation(() => undefined);
+  const ids = Array.from(
+    { length: 20 },
+    (_, index) => `00000000-0000-4000-8000-${String(index).padStart(12, "0")}`,
+  );
+  const counts = { pendingCount: 20, recoveredCount: 0, storeFailureCount: 0 };
+  recordChangesetCleanup("correlation-1", counts, new Error("kept"), ids);
+  expect(write).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({
+      op: "editor.agent.changeset-cleanup",
+      correlationId: "correlation-1",
+      extra: expect.objectContaining({
+        retainedCopyCount: 20,
+        retainedCopyIds: ids.slice(0, 16),
+      }) as object,
+    }),
+  );
 });

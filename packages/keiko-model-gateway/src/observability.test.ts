@@ -1,3 +1,4 @@
+import { CallerDeadlineError } from "@oscharko-dev/keiko-security/errors/gateway";
 import { describe, expect, it, vi } from "vitest";
 import {
   activityLogLossCounters,
@@ -492,5 +493,11 @@ describe("a caller-supplied sink is foreign code", () => {
     } finally {
       resetActivityLogLossCountersForTests();
     }
+  });
+});
+
+describe("Keiko's own time limit", () => {
+  it("is recorded as a timeout, never as an internal defect", () => {
+    expect(activityLogErrorKind(new CallerDeadlineError("limit"))).toBe("timeout");
   });
 });

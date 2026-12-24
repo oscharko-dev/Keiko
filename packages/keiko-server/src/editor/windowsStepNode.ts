@@ -283,6 +283,7 @@ async function probeStepNode(input: StepNodeStartProbe): Promise<WindowsLaunchPr
   if (source === undefined) return "probe-failed";
   return probeWindowsProgram(
     {
+      program: "step-node",
       spawn: () => {
         const child = spawn(executable, ["--version"], {
           cwd: dirname(executable),

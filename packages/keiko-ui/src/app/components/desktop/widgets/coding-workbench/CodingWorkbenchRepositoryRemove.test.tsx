@@ -682,7 +682,7 @@ describe("a removal that cannot be completed", () => {
     const user = await openDialog({ onSelect });
     await user.click(screen.getByRole("button", { name: "Remove" }));
     await user.click(await tickedSecondQuestion(user));
-    expect(await dialogAlert()).toHaveTextContent("needs this window to be paired");
+    expect(await dialogAlert()).toHaveTextContent("needs a connected browser");
     expect(onSelect).not.toHaveBeenCalled();
     expect(
       screen.queryByRole("button", { name: "Remove with Coding tasks" }),

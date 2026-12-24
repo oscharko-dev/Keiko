@@ -38,7 +38,7 @@ export function withChatModelProgress(
     turn.count += 1;
     return countModelStream(
       (generationObserver) => callStream({ ...request, generationObserver }, signal),
-      { step: bounded(turn.count), write },
+      { step: bounded(turn.count), write, signal },
       now,
     );
   };
@@ -47,6 +47,8 @@ export function withChatModelProgress(
 export interface ModelProgressStep {
   readonly step: number;
   readonly write: (progress: ChatModelProgress) => void;
+  /** Once aborted (a Stop or a time limit), nothing more measures the model's speed. */
+  readonly signal?: AbortSignal | undefined;
 }
 
 /** One meter for Chat and Workbench, including provider-only output and cancellation. */
@@ -55,7 +57,7 @@ export function countModelStream(
   progress: ModelProgressStep,
   now: () => number = Date.now,
 ): AsyncIterable<GatewayStreamChunk> {
-  const meter = stepMeter(progress.step, progress.write, now);
+  const meter = stepMeter(progress, now);
   try {
     return countedStream(start(meter.heard), meter);
   } catch (error) {
@@ -102,11 +104,7 @@ function trailingWrite(): {
   };
 }
 
-function stepMeter(
-  step: number,
-  write: (progress: ChatModelProgress) => void,
-  now: () => number,
-): StepMeter {
+function stepMeter({ step, write, signal }: ModelProgressStep, now: () => number): StepMeter {
   let previousAttempts = 0;
   let attempt = 0;
   let streamed = 0;
@@ -116,7 +114,7 @@ function stepMeter(
   const trailing = trailingWrite();
   const chars = (): number => Math.max(previousAttempts + attempt, streamed);
   const report = (force: boolean): void => {
-    if (stopped) return;
+    if (stopped || signal?.aborted === true) return;
     const count = chars();
     if (count === written) return;
     const at = now();

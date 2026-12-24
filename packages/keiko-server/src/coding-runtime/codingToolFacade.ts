@@ -1297,7 +1297,7 @@ const SIGNING_FAILED_COMMIT_GUIDANCE =
   "Git could not sign this commit, so nothing was committed. Keiko signs every commit with the person's own Git signing setup and never commits unsigned. Do not retry this commit and do not try to change the Git signing configuration. Report the actual verification result. Explain that committing requires a working Git signing setup (key, agent or signing program).";
 
 const EARLIER_CHECK_FAILED_COMMIT_GUIDANCE =
-  "A check failed on this staged change, or since the last code edit, and has not passed since; another check passing does not answer it. Run each check named in failedChecks again for this change: the same target, or for a shell command the same command line (for an npx or npm test call that only named files, the same call without them also answers). If it fails, fix the cause, stage the change and verify it, then propose the commit again. Never report the change as verified while such a check is failing.";
+  "A check failed on this staged change, or since the last code edit, and has not passed since; another check passing does not answer it. Run each check named in failedChecks again for this change: the same target, or for a shell command the same command line. If it fails, fix the cause, stage the change and verify it, then propose the commit again. Never report the change as verified while such a check is failing.";
 
 function commitBlockGuidance(
   result: VerifiedCommitResult,
@@ -2237,6 +2237,8 @@ function projectEditFailure(
   // The human rejected the change in its review, the only approval an edit asks for: the same
   // decision as a declined step, so the model reads why and goes on without it (ADR-0124 D6).
   if (reasonCode === "CHANGE_REJECTED") return humanDecisionToolResult("denied");
+  // Nobody decided that review in time: the same words as any other expired approval.
+  if (reasonCode === "CHANGE_REVIEW_EXPIRED") return humanDecisionToolResult("expired");
   const safeReasonCode = CODING_SAFE_ACTIVITY_EDIT_REFUSAL_REASON_CODES.find(
     (code) => code === reasonCode,
   );

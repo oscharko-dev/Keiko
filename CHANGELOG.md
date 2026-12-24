@@ -5,6 +5,33 @@ The GitHub Release of each version carries the same text. Earlier releases keep 
 [GitHub Releases](https://github.com/oscharko-dev/Keiko/releases). How versions are numbered is
 described in the [release policy](docs/release/release-policy.md).
 
+## 1.9.1
+
+### Improved
+
+- An open window stays connected after a long break. A browser that is not connected gets a calm notice with the next step.
+- Setting up a model gateway reports its findings in the open dialog, names an untrusted certificate and finds models at a bare Azure OpenAI address. A model nobody checked reads "tools not checked yet".
+- App notices have their own row and no longer cover the workspace.
+- A project's own subagents are kept as written, and a run says which ones it does not offer and why.
+
+### Fixed
+
+- Saved folder paths, file names and branches with long numbers are kept, so a Chat is found again after a restart.
+- A Chat opened while the model list is still loading keeps its model.
+- Several Workbenches with "New local worktree" on the same branch each get their own worktree, and Undo is refused where another window changed files.
+- A failed check stays open until the same check passes.
+- After closing or restarting the browser, a waiting Jira approval can be decided or stopped, and the Chat accepts messages again.
+- A message refused right after a restart stays in the composer, and a stopped question does not come back after a reload.
+- A question about a large Knowledge Pod is no longer answered twice.
+- Models that refuse a temperature setting no longer fail citations, summaries, commit and Jira drafts.
+- Keiko's own time limits and Stop are no longer shown as a failure of the model provider or MCP server.
+- A change review nobody decided is reported as expired.
+- Equal search hits in a connected folder keep the same order.
+- Windows: Keiko stalls far less during questions and tool calls, because it no longer rechecks an unchanged settings file through PowerShell on every read.
+- Typing quickly in the Editor and saving no longer loses or scrambles letters on a busy computer.
+- Starting Keiko no longer counts as opening its start folder.
+- A file left behind by an interrupted edit is removed at the next start.
+
 ## 1.9.0
 
 ### Before you update

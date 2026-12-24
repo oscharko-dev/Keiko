@@ -7,10 +7,12 @@ import {
   lstatSync,
   openSync,
   readSync,
+  type BigIntStats,
   type Stats,
 } from "node:fs";
 import {
   inspectWindowsOwnerPrivateFiles,
+  recordWindowsOwnerPrivateInspection,
   windowsOwnerPrivateVerdict,
   type WindowsOwnerPrivateFacts,
   type WindowsOwnerPrivateInspection,
@@ -27,6 +29,10 @@ import { isWindowsLocalDriveFilePath } from "./windowsHostPath.js";
  * POSIX answers "owner-private" from the descriptor's uid and mode. Windows has neither, so there
  * the answer comes from the file's security descriptor, inspected on a handle that does not follow
  * a reparse point and bound to this descriptor by volume serial and file index (#4068).
+ *
+ * That inspection starts a PowerShell and holds the server while it runs, so a positive answer is
+ * kept for this process, for a minute at most and only while the file is the same one, unchanged
+ * (`fileStamp`). A refusal and a missing answer are never kept.
  */
 export const OWNER_PRIVATE_FILE_REFUSALS = [
   "not-regular-file",
@@ -167,6 +173,88 @@ function posixCheck(): OwnerPrivateCheck {
   };
 }
 
+// Bounds what the stamp cannot see: a change time set back by hand, or one a network share reports late.
+export const PROVEN_FILE_KEPT_MS = 60_000;
+const PROVEN_FILES_MAX = 4_096;
+
+interface ProvenFile {
+  readonly stamp: string;
+  readonly inspectedAt: number;
+}
+
+type ProvenFiles = Map<string, ProvenFile>;
+
+// Per inspector, so that an injected inspection never answers for another one.
+const provenFiles = new WeakMap<typeof inspectWindowsOwnerPrivateFiles, ProvenFiles>();
+
+function provenFilesOf(inspect: typeof inspectWindowsOwnerPrivateFiles): ProvenFiles {
+  const kept = provenFiles.get(inspect);
+  if (kept !== undefined) return kept;
+  const created: ProvenFiles = new Map();
+  provenFiles.set(inspect, created);
+  return created;
+}
+
+// Another file at the path has another index. A write, a new security descriptor or a new link moves
+// the change time. Without an index nothing names the file, and nothing is kept.
+function fileStamp(stat: BigIntStats | undefined): string | undefined {
+  if (stat === undefined || stat.ino === 0n) return undefined;
+  return [stat.dev, stat.ino, stat.ctimeNs, stat.mtimeNs, stat.size, stat.nlink].join(":");
+}
+
+function isProven(proven: ProvenFiles, path: string, stamp: string | undefined): boolean {
+  const kept = proven.get(path);
+  if (kept === undefined) return false;
+  if (kept.stamp === stamp && performance.now() - kept.inspectedAt < PROVEN_FILE_KEPT_MS)
+    return true;
+  proven.delete(path);
+  return false;
+}
+
+interface InspectedFiles {
+  readonly answer: WindowsOwnerPrivateInspection;
+  /** Taken before the inspection: a file changed since is judged again by the next read. */
+  readonly stamps: readonly (string | undefined)[];
+  readonly inspectedAt: number;
+}
+
+function inspectFiles(
+  paths: readonly string[],
+  inspect: typeof inspectWindowsOwnerPrivateFiles,
+): InspectedFiles {
+  const stamps = paths.map((path) =>
+    fileStamp(lstatSync(path, { bigint: true, throwIfNoEntry: false })),
+  );
+  const inspectedAt = performance.now();
+  return { answer: inspectOrRefuse(paths, inspect), stamps, inspectedAt };
+}
+
+function assertInspectedPrivate(
+  facts: WindowsOwnerPrivateFacts,
+  principal: WindowsOwnerPrivateInspection["principal"],
+  opened: BigIntStats,
+): void {
+  if (facts.kind === "unavailable") throw new OwnerPrivateFileUnproven("inconclusive");
+  const verdict = windowsOwnerPrivateVerdict(facts, principal, opened);
+  if (verdict.kind === "owner-private") return;
+  throw new OwnerPrivateFileRefused(
+    verdict.reason === "not-regular-file" ? "not-regular-file" : "not-owner-private",
+  );
+}
+
+function keep(
+  proven: ProvenFiles,
+  path: string,
+  opened: BigIntStats,
+  inspection: InspectedFiles,
+  index: number,
+): void {
+  const stamp = inspection.stamps[index];
+  if (stamp === undefined || stamp !== fileStamp(opened)) return;
+  if (proven.size >= PROVEN_FILES_MAX) proven.clear();
+  proven.set(path, { stamp, inspectedAt: inspection.inspectedAt });
+}
+
 function windowsCheck(
   paths: readonly string[],
   inspect: typeof inspectWindowsOwnerPrivateFiles,
@@ -175,24 +263,17 @@ function windowsCheck(
     (path) =>
       isWindowsLocalDriveFilePath(path) && lstatSync(path, { throwIfNoEntry: false })?.isFile(),
   );
-  let inspection: WindowsOwnerPrivateInspection | undefined;
-  const factsFor = (path: string): WindowsOwnerPrivateFacts => {
-    const index = existing.indexOf(path);
-    if (index < 0) return { kind: "unavailable" };
-    inspection ??= inspectOrRefuse(existing, inspect);
-    return inspection.files[index] ?? { kind: "unavailable" };
-  };
+  const proven = provenFilesOf(inspect);
+  let inspection: InspectedFiles | undefined;
   return (path) => (descriptor) => {
-    const facts = factsFor(path);
+    const index = existing.indexOf(path);
+    if (index < 0) throw new OwnerPrivateFileRefused("not-owner-private");
+    if (isProven(proven, path, fileStamp(fstatSync(descriptor, { bigint: true })))) return;
+    inspection ??= inspectFiles(existing, inspect);
+    const facts = inspection.answer.files[index] ?? { kind: "unavailable" };
     const opened = fstatSync(descriptor, { bigint: true });
-    const principal = inspection?.principal;
-    if (principal === undefined) throw new OwnerPrivateFileRefused("not-owner-private");
-    if (facts.kind === "unavailable") throw new OwnerPrivateFileUnproven("inconclusive");
-    const verdict = windowsOwnerPrivateVerdict(facts, principal, opened);
-    if (verdict.kind === "owner-private") return;
-    throw new OwnerPrivateFileRefused(
-      verdict.reason === "not-regular-file" ? "not-regular-file" : "not-owner-private",
-    );
+    assertInspectedPrivate(facts, inspection.answer.principal, opened);
+    keep(proven, path, opened, inspection, index);
   };
 }
 
@@ -202,8 +283,12 @@ function inspectOrRefuse(
   paths: readonly string[],
   inspect: typeof inspectWindowsOwnerPrivateFiles,
 ): WindowsOwnerPrivateInspection {
+  const log = processServerLogSinkFor(UNKNOWN_CORRELATION_ID);
+  const startedAt = performance.now();
   try {
-    return inspect(paths, { securityLogSink: processServerLogSinkFor(UNKNOWN_CORRELATION_ID) });
+    const inspection = inspect(paths, { securityLogSink: log });
+    recordWindowsOwnerPrivateInspection(log, paths.length, performance.now() - startedAt);
+    return inspection;
   } catch {
     // The inspection has already recorded why it could not run (security.windows-owner-private.refused).
     throw new OwnerPrivateFileUnproven("not-run");

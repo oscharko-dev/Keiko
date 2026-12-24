@@ -39,6 +39,11 @@ import {
   nativePeerOwnsFiles,
   HumanWriteGateTimeoutError,
   NativeWriteGateTimeoutError,
+  beginTurnAtWork,
+  dropTurnAtWork,
+  settleTurnAtWork,
+  joinTurnAtWork,
+  type TurnAtWork,
 } from "./nativeWriteGate.js";
 import { keikoContinuationOrigin } from "./opencodeTurnOrigin.js";
 import {
@@ -254,6 +259,32 @@ export interface OpenCodeAgentImages {
   readonly turnStart: Map<string, string>;
   /** The captures still running; a revert waits for them. */
   work: Promise<void>;
+  /** Undefined for a turn whose start was never seen. */
+  turn?: TurnAtWork | undefined;
+}
+
+/** The turn settled, or it never reached the runtime. */
+export function endOpenCodeTurn(run: OpenCodeAgentImageRun): void {
+  const turn = run.agentImages?.turn;
+  if (turn !== undefined) settleTurnAtWork(turn);
+}
+
+/** The run ended, or starts its next turn. */
+export function dropOpenCodeTurn(run: OpenCodeAgentImageRun): void {
+  const turn = run.agentImages?.turn;
+  if (turn !== undefined) dropTurnAtWork(turn);
+}
+
+/** A step that continues the turn writes again, under what the turn already is. */
+export function resumeOpenCodeTurn(run: OpenCodeAgentImageRun): void {
+  const turn = run.agentImages?.turn;
+  if (turn !== undefined) joinTurnAtWork(turn);
+}
+
+/** An admitted call that writes files it does not name: a command, or a child session's edit. */
+export function noteOpenCodeUnnamedWrite(run: OpenCodeAgentImageRun): void {
+  const turn = run.agentImages?.turn;
+  if (turn !== undefined) turn.unnamed = true;
 }
 
 /** The run slice that records agent images; the composition's `PreparedRun` satisfies it. */
@@ -1345,13 +1376,23 @@ async function provenTurnImage(
   const agent = run.agentImages?.files;
   const settled = busy ? undefined : await run.turnImage;
   const current = await signatures(run.workspaceRoot, files);
+  const unclaimed = settledUnclaimed(run);
   const image = new Map<string, string>();
   for (const [index, file] of files.entries()) {
-    const recorded = agent?.get(file) ?? settled?.get(file);
+    const recorded = agent?.get(file) ?? (unclaimed ? undefined : settled?.get(file));
     if (!provenBy(recorded, current[index])) return undefined;
     image.set(file, recorded);
   }
   return image;
+}
+
+/**
+ * The runtime's diff is the whole folder's. What no edit of the turn wrote is the turn's own only if
+ * something of the turn could have written it and nobody else was at work there.
+ */
+function settledUnclaimed(run: OpenCodeRevertRun): boolean {
+  const turn = run.agentImages?.turn;
+  return turn !== undefined && (turn.shared || !turn.unnamed);
 }
 
 function provenBy(recorded: string | undefined, now: string | undefined): recorded is string {
@@ -1397,7 +1438,9 @@ export function beginOpenCodeTurnImages(run: OpenCodeRevertRun): void {
   resetGovernedIndexPaths(run.runId);
   run.turnIndex = beginTurnIndex(run.workspaceRoot);
   run.turnImage = undefined;
+  dropOpenCodeTurn(run);
   run.agentImages = freshAgentImages();
+  run.agentImages.turn = beginTurnAtWork(run.workspaceRoot);
 }
 
 /** Remembers the targets of an admitted native edit call until the runtime reports it settled. */
@@ -1459,6 +1502,7 @@ export function recordOpenCodeTurnImage(
   activityLog: ServerLogSink | undefined,
 ): void {
   if (run.turnIndex !== undefined) settleTurnIndex(run.workspaceRoot, run.turnIndex);
+  endOpenCodeTurn(run);
   run.turnImage = turnImage(run).catch((error: unknown) => {
     recordRevertRefused(activityLog, {
       runId: run.runId,

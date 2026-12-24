@@ -68,6 +68,55 @@ export interface CodingAppSessionPairingSeams {
   ) => Promise<unknown>;
 }
 
+function sendPairing(
+  body: CodingAppSessionPairingAttestation & { readonly windowKey?: unknown },
+  correlationId: string,
+): Promise<unknown> {
+  return bffFetchJson(
+    PAIR_PATH,
+    {
+      method: "POST",
+      cache: "no-store",
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(LOCAL_SESSION_TIMEOUT_MS),
+    },
+    { ...WITHOUT_SESSION_REPAIR, correlationId },
+  );
+}
+
+// The window adds its own key beside the launcher's attestation, so it can renew after a break.
+// Without key storage there is nothing to keep, and the attestation goes out at once.
+function postPairing(
+  attestation: CodingAppSessionPairingAttestation,
+  correlationId: string,
+): Promise<unknown> {
+  if (globalThis.indexedDB === undefined) return sendPairing(attestation, correlationId);
+  return pairWithWindowKey(attestation, correlationId);
+}
+
+// Loaded only when a pairing link is redeemed, so the key code is no part of the first load. A
+// module that cannot load leaves the pairing without the key, which only renewal needs.
+async function pairWithWindowKey(
+  attestation: CodingAppSessionPairingAttestation,
+  correlationId: string,
+): Promise<unknown> {
+  const key = await import("./window-renewal-key")
+    .then(({ preparePairingWindowKey }) => preparePairingWindowKey(correlationId))
+    .catch((error: unknown) => {
+      // i18n-exempt: body-free diagnostic message for the activity log, never rendered
+      reportClientDiagnostic("Window renewal key is unavailable.", {
+        correlationId,
+        errorKind: bffRequestErrorKind(error),
+        errorEvidence: clientErrorEvidence(error),
+      });
+      return undefined;
+    });
+  const windowKey = key === undefined ? {} : { windowKey: key.publicKey };
+  const answer = await sendPairing({ ...attestation, ...windowKey }, correlationId);
+  await key?.keep();
+  return answer;
+}
+
 function defaultSeams(): CodingAppSessionPairingSeams | undefined {
   if (typeof window === "undefined") return undefined;
   return {
@@ -75,17 +124,7 @@ function defaultSeams(): CodingAppSessionPairingSeams | undefined {
     stripFragment: (): void => {
       window.history.replaceState(null, "", window.location.pathname + window.location.search);
     },
-    postPairing: (attestation, correlationId): Promise<unknown> =>
-      bffFetchJson(
-        PAIR_PATH,
-        {
-          method: "POST",
-          cache: "no-store",
-          body: JSON.stringify(attestation),
-          signal: AbortSignal.timeout(LOCAL_SESSION_TIMEOUT_MS),
-        },
-        { ...WITHOUT_SESSION_REPAIR, correlationId },
-      ),
+    postPairing,
     postLocalSession: async (correlationId: string): Promise<unknown> => {
       const signal = AbortSignal.timeout(LOCAL_SESSION_TIMEOUT_MS);
       await bffFetchJson(

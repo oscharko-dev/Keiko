@@ -1176,7 +1176,7 @@ async function performGatewaySubmission(
       skippedSummary:
         skippedModelSummary(result.skippedModelIds ?? []) + unusableModelSummary(t, result),
     }),
-    // Drives the reload delay, so it must count EVERY diagnostic the message carries. Counting
+    // Holds the reload, so it must count EVERY diagnostic the message carries. Counting
     // only skippedModelIds reloaded after 800 ms over a message that also named unsupported,
     // dropped or unverified models — long enough to render, too short to read.
     skippedModelCount: reportedModelCount(result),
@@ -2739,6 +2739,45 @@ interface GatewaySetupActionsProps {
   readonly busy: boolean;
   readonly success: string | undefined;
   readonly canSubmit: boolean;
+  /** Set while a saved result with findings waits to be read. */
+  readonly onContinue: (() => void) | undefined;
+}
+
+// Findings wait for the person; a clean result moves on by itself, to the migration view it owes
+// or to a reload. Returns the pending reload.
+function moveOnUnlessFindings(
+  findingCount: number,
+  openMigration: (() => void) | undefined,
+  hold: (onContinue: () => void) => void,
+): number | undefined {
+  const reload = (): void => window.location.reload();
+  if (findingCount > 0) {
+    hold(openMigration ?? reload);
+    return undefined;
+  }
+  if (openMigration !== undefined) {
+    openMigration();
+    return undefined;
+  }
+  return window.setTimeout(reload, 800);
+}
+
+// A confirmed search-model change with affected pods hands over to their migration view.
+function owedMigration(
+  change: GatewaySetupEmbeddingChangePreview | undefined,
+  closeDialog: (() => void) | undefined,
+): (() => void) | undefined {
+  if (change === undefined || closeDialog === undefined) return undefined;
+  if (change.toModelId === null || change.podCount === 0) return undefined;
+  return (): void => {
+    closeDialog();
+    window.dispatchEvent(new CustomEvent(OPEN_MODEL_MIGRATION_EVENT));
+  };
+}
+
+// The submit button is replaced, so focus moves to its successor instead of being lost.
+function focusOnMount(node: HTMLButtonElement | null): void {
+  node?.focus();
 }
 
 function GatewaySetupActions({
@@ -2747,8 +2786,18 @@ function GatewaySetupActions({
   busy,
   success,
   canSubmit,
+  onContinue,
 }: GatewaySetupActionsProps): ReactNode {
   const t = useGatewaySetupTranslate();
+  if (onContinue !== undefined) {
+    return (
+      <div className="gw-actions">
+        <button className="gw-submit" type="button" onClick={onContinue} ref={focusOnMount}>
+          {t("gatewaySetup.ui.continue")}
+        </button>
+      </div>
+    );
+  }
   return (
     <div className="gw-actions">
       {onCancel !== undefined ? (
@@ -2829,8 +2878,11 @@ export function GatewaySetupDialog({
   preserveExisting = false,
   storedApiKeyHeaderName,
   storedModels = [],
+  onAwaitingContinue,
 }: {
   readonly onCancel?: (() => void) | undefined;
+  /** A saved result has findings to read: a host that would unmount the dialog keeps it. */
+  readonly onAwaitingContinue?: (() => void) | undefined;
   readonly preserveExisting?: boolean | undefined;
   readonly storedApiKeyHeaderName?: string | undefined;
   readonly storedModels?: readonly ModelCapability[] | undefined;
@@ -2969,6 +3021,7 @@ export function GatewaySetupDialog({
   const [error, setError] = useState<string | undefined>();
   const [errorCode, setErrorCode] = useState<string | undefined>();
   const [success, setSuccess] = useState<string | undefined>();
+  const [onContinue, setOnContinue] = useState<() => void>();
   const storedVoiceProviderExists = storedVoiceModels(storedModels).length > 0;
   const realtimeIdentityRef = useRef<ProviderIdentity | undefined>(
     preserveExisting ? storedRealtimeModelId(storedModels) : undefined,
@@ -3462,6 +3515,7 @@ export function GatewaySetupDialog({
     setError(undefined);
     setErrorCode(undefined);
     setSuccess(undefined);
+    setOnContinue(undefined);
     // All controls (incl. the focused submit) become disabled while testing,
     // which would drop focus to <body> and break the Tab trap — park focus on
     // the dialog container instead (audit C186).
@@ -3527,23 +3581,16 @@ export function GatewaySetupDialog({
       setApiKey("");
       setSuccess(outcome.message);
       setEmbeddingChange(undefined);
+      // Said before the announcement: the catalog refresh it starts may unmount this dialog.
+      if (outcome.skippedModelCount > 0) onAwaitingContinue?.();
       // The stored configuration is now a different one. Announce it before the reload window opens:
       // for the ~1s the success message is on screen the Settings panel is still mounted, and every
       // readiness verdict it remembers describes the gateway that was just replaced.
       notifyGatewayConfigUpdated();
-      if (
-        embeddingChange !== undefined &&
-        embeddingChange.toModelId !== null &&
-        embeddingChange.podCount > 0 &&
-        onCancel !== undefined
-      ) {
-        onCancel();
-        window.dispatchEvent(new CustomEvent(OPEN_MODEL_MIGRATION_EVENT));
-        return;
-      }
-      reloadTimerRef.current = window.setTimeout(
-        () => window.location.reload(),
-        outcome.skippedModelCount === 0 ? 800 : 1800,
+      reloadTimerRef.current = moveOnUnlessFindings(
+        outcome.skippedModelCount,
+        owedMigration(embeddingChange, onCancel),
+        (next) => setOnContinue(() => next),
       );
     } catch (error_) {
       const details = errorDetails(error_);
@@ -3796,6 +3843,7 @@ export function GatewaySetupDialog({
             busy={busy}
             success={success}
             canSubmit={canSubmit}
+            onContinue={onContinue}
           />
         </div>
       </dialog>

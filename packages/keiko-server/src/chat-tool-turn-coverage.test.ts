@@ -318,7 +318,14 @@ describe("ChatToolTurn incidental inventory coverage (#4321)", () => {
       name: "runtime inventory without creation",
       steps: [],
       executed: ["knowledge.documents"],
-      rounds: 2,
+      rounds: 1,
+      corrected: false,
+    },
+    {
+      name: "model inventory without creation",
+      steps: ["knowledge_documents"],
+      executed: ["knowledge.documents", "knowledge.documents"],
+      rounds: 3,
       corrected: true,
     },
     {

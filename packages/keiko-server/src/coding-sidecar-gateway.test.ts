@@ -7877,8 +7877,9 @@ describe("coding sidecar gateway readiness — insufficient context window", () 
     } satisfies RouteContext;
   }
 
+  // A model whose check never concluded is not one that cannot call tools.
   it.each([false, true])(
-    "records passive tool-capability refusal without probing: %s",
+    "asks for the tool check of a model never concluded, without probing, tool flag: %s",
     async (declared) => {
       const sink = captureServerLog("warn");
       const chat = vi.fn();
@@ -7887,7 +7888,7 @@ describe("coding sidecar gateway readiness — insufficient context window", () 
         { ...profileContext(), correlationId: "passive-profile-0001" },
         depsValue(configValue(provider(), { ...unverified, toolCalling: declared }), chat),
       );
-      const reason = declared ? "tool-calling-unverified" : "no-tool-calling";
+      const reason = "tool-calling-unverified";
       expect(result.body).toMatchObject({ status: "unavailable", reason });
       expect(chat).not.toHaveBeenCalled();
       const line = expectActivityLogProof(
@@ -12524,14 +12525,14 @@ describe("pending readiness original cause evidence", () => {
         expect(event?.level).toBe("info");
         expect(event?.extra).toMatchObject({
           reason: "model-verification-pending",
-          storedReason: declared ? "tool-calling-unverified" : "no-tool-calling",
+          storedReason: "tool-calling-unverified",
           probeMode: "pending",
         });
         const line = expectActivityLogProof(
           "coding-sidecar.gateway.readiness-insufficient.line",
           formatActivityLogProofLine(event ?? {}),
         );
-        expect(line.storedReason).toBe(declared ? "tool-calling-unverified" : "no-tool-calling");
+        expect(line.storedReason).toBe("tool-calling-unverified");
         expect(JSON.stringify(line)).not.toContain("provider-secret");
         expect(JSON.stringify(line)).not.toContain("provider.example");
       } finally {

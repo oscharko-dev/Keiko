@@ -35,6 +35,16 @@ export interface OpenCodeAgentModelCatalog {
 const RUNTIME_MODEL = `${OPENCODE_RUNTIME_PROVIDER_ID}/${OPENCODE_RUNTIME_MODEL_ALIAS}`;
 const PROVIDER_PREFIX = `${OPENCODE_RUNTIME_PROVIDER_ID}/`;
 const AGENT_SECTIONS = ["agent", "agents"] as const;
+/** The agents the runtime brings itself, subagents and hidden ones included. */
+const RUNTIME_AGENTS: ReadonlySet<string> = new Set([
+  "build",
+  "plan",
+  "general",
+  "explore",
+  "compaction",
+  "title",
+  "summary",
+]);
 
 // `keiko-runtime/<id>` names the gateway model directly; a standalone spelling `<provider>/<id>`
 // or a bare `<id>` maps when the gateway serves a model of that id.
@@ -69,13 +79,29 @@ interface Tally {
   refused: number;
 }
 
-function admitSection(section: unknown, catalog: OpenCodeAgentModelCatalog, tally: Tally): void {
+/** The project's agents this run admitted, and the names one of its definitions withholds. */
+interface PresentAgents {
+  readonly present: ReadonlySet<string>;
+  readonly withheld: ReadonlySet<string>;
+}
+
+// An override alone defines a bare agent in the runtime, so a name may only get one when the agent
+// is there anyway: a built-in one, or a project agent this run admitted. A refused agent would
+// otherwise come back without its prompt, its mode and its restrictions.
+function admitSection(
+  section: unknown,
+  catalog: OpenCodeAgentModelCatalog,
+  { present, withheld }: PresentAgents,
+  tally: Tally,
+): void {
   for (const [name, entry] of Object.entries(plainRecord(section) ?? {})) {
     const model = plainRecord(entry)?.model;
     if (typeof model !== "string") continue;
-    const routed = isCodingWorkbenchMentionName(name)
-      ? gatewayAgentModel(model, catalog)
-      : undefined;
+    const exists =
+      isCodingWorkbenchMentionName(name) &&
+      !withheld.has(name) &&
+      (RUNTIME_AGENTS.has(name) || present.has(name));
+    const routed = exists ? gatewayAgentModel(model, catalog) : undefined;
     if (routed === undefined) {
       tally.refused += 1;
       continue;
@@ -93,10 +119,13 @@ function admitSection(section: unknown, catalog: OpenCodeAgentModelCatalog, tall
 export function openCodeAgentModelBinding(
   documents: readonly Readonly<Record<string, unknown>>[],
   catalog: OpenCodeAgentModelCatalog,
+  present: ReadonlySet<string>,
+  withheld: ReadonlySet<string> = new Set(),
 ): OpenCodeAgentModelBinding {
   const tally: Tally = { agents: {}, admitted: 0, refused: 0 };
   for (const document of documents)
-    for (const section of AGENT_SECTIONS) admitSection(document[section], catalog, tally);
+    for (const section of AGENT_SECTIONS)
+      admitSection(document[section], catalog, { present, withheld }, tally);
   return {
     models: catalog.models,
     agents: tally.agents,

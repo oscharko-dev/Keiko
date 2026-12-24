@@ -525,6 +525,21 @@ function contextLabel(
   return t("settings.models.metaContext", { count: thousands });
 }
 
+// Only a refused check says a model cannot use tools; not checked must never read as cannot, and a
+// passed check that lapsed is not a model nobody checked.
+function toolsMissingKey(
+  model: ModelCapability,
+):
+  | "settings.models.metaNoTools"
+  | "settings.models.metaToolsUnchecked"
+  | "settings.models.metaToolsRecheck" {
+  const status = model.toolCallingVerification?.status;
+  if (status === "unsupported") return "settings.models.metaNoTools";
+  return status === "verified"
+    ? "settings.models.metaToolsRecheck"
+    : "settings.models.metaToolsUnchecked";
+}
+
 function chatMeta(model: ModelCapability, t: I18nTranslate, locale: string): string {
   const parts: string[] = [];
   if (model.toolCalling) parts.push(t("settings.models.metaTools"));
@@ -533,7 +548,7 @@ function chatMeta(model: ModelCapability, t: I18nTranslate, locale: string): str
   if (model.supportsDocumentInput) parts.push(t("settings.models.metaPdfs"));
   const context = contextLabel(model, t, locale);
   if (context !== undefined) parts.push(context);
-  if (!model.toolCalling) parts.push(t("settings.models.metaNoTools"));
+  if (!model.toolCalling) parts.push(t(toolsMissingKey(model)));
   return parts.join(" · ");
 }
 

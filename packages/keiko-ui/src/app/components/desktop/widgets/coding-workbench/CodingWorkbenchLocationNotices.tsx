@@ -3,6 +3,7 @@ import type { RestoredWorkspaceRunHold } from "@/lib/verified-task-workspace-res
 
 import { Icons } from "../../Icons";
 import { Button } from "../shared/Button";
+import { useHeldNotice } from "./codingWorkbenchPairingHold";
 import { InlineMessage } from "../shared/InlineMessage";
 import { RetryMessage } from "./CodingWorkbenchChanges";
 import {
@@ -151,12 +152,14 @@ function StartPlaceNotice({
 export function LocationBindingNotices(props: LocationChoiceProps): ReactNode {
   const { locationState } = props;
   const t = useCodingWorkbenchTranslate();
+  // Without a connection the checkout cannot be read; the one connection notice says what to do.
+  const held = useHeldNotice("checkout", locationState.error);
   // The selector explains a folder that Keiko or Git refuses, or in which no run can work. While the checkout is being read the start control
   // keeps its readiness explanation, and the dock stays steady.
   if (asksForPlace(locationState.question))
     return <StartPlaceNotice {...props} question={locationState.question} />;
   if (locationState.denied || locationState.reason === "unsafe-repository") return null;
-  if (!locationState.error) return null;
+  if (held || !locationState.error) return null;
   return (
     <RetryMessage
       text={t(locationBlockerKey(locationState))}

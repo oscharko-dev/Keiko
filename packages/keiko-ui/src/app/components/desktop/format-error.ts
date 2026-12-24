@@ -212,6 +212,12 @@ export const GATEWAY_ERROR_KEYS: Readonly<Record<string, GatewayErrorKeys>> = {
     message: "chat.error.gatewayTimeout.message",
     remediation: "chat.error.gatewayTimeout.remediation",
   },
+  // Keiko's own time limit ran out: the notice must not say the gateway or the model stalled.
+  GATEWAY_CALLER_DEADLINE: {
+    title: "chat.error.timeLimit.title",
+    message: "chat.error.timeLimit.message",
+    remediation: "chat.error.timeLimit.remediation",
+  },
   GATEWAY_OUTPUT_EXHAUSTED: {
     title: "chat.error.gatewayOutputExhausted.title",
     message: "chat.error.gatewayOutputExhausted.message",
@@ -364,6 +370,7 @@ export const CHAT_ERROR_CODE_TABLE: Readonly<Record<ChatPathErrorCode, ErrorCode
   GATEWAY_CONTEXT_OVERFLOW: OWN,
   GATEWAY_ATTEMPT_ADMISSION_DENIED: OWN,
   GATEWAY_TIMEOUT: OWN,
+  GATEWAY_CALLER_DEADLINE: OWN,
   GATEWAY_OUTPUT_EXHAUSTED: OWN,
   DESKTOP_CHAT_STREAM_STALLED: OWN,
   CONVERSATION_OVERSIZED_CONTEXT: OWN,

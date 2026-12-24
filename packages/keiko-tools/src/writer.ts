@@ -1069,14 +1069,39 @@ function readClaimedBytes(
   return { stat: read.stat, content: read.rawText };
 }
 
-// A retained original is independently removable only after a committed edit. Its counterpart
-// may have been modified or deleted again by the person after that commit.
+// A process can end after it published an edit and before it committed the receipt of the old
+// file. Where replacing this one file was the whole change, its own record still proves that: the
+// name holds the very file Keiko prepared, with the prepared bytes. A change of several files is
+// never decided this way, because the record cannot say whether the others were reached. Both files
+// are read again immediately before the removal; every doubt keeps the old one.
+function proveReplaced(item: WindowsPatchIntent, staged: string, file: WorkspaceStat): () => void {
+  const verify = (): void => {
+    const saved = readClaimedBytes(staged, file, item.byteCount);
+    const target = stagedSnapshot(item.target);
+    if (target === undefined || item.otherByteCount < 0) throw unproven();
+    const published = readClaimedBytes(item.target, target, item.otherByteCount);
+    if (pairDigest(file, saved.content, published, true) !== item.pairDigest) throw unproven();
+    // Reading the new file takes time; a late save to the old one must still be seen.
+    assertSnapshot(staged, file);
+  };
+  verify();
+  return verify;
+}
+
+function unproven(): Error {
+  return new Error("patch cleanup kept an original without a completed edit");
+}
+
+// A retained original is independently removable only after a committed edit, or after the sole
+// replacement it belongs to is proven published. After a committed edit its counterpart may have
+// been modified or deleted again by the person.
 function proveSingle(
   item: WindowsPatchIntent,
   staged: string,
   file: WorkspaceStat,
   receipt: CommittedOriginal | undefined,
 ): () => void {
+  if (item.writePid === 0 && receipt === undefined) return proveReplaced(item, staged, file);
   const saved = readClaimedBytes(staged, file, item.byteCount);
   if (
     item.writePid === 0 &&
@@ -1161,7 +1186,11 @@ export function resumeWindowsPatchCleanup(
     store,
     undefined,
     (item, valid, receipt) => inspectReservation(item, valid, receipt, current),
-    reservedName,
+    // Named in the log only while the file is really there.
+    (item) => {
+      const name = reservedName(item);
+      return name && existsSync(join(dirname(item.target), name)) ? name : undefined;
+    },
     report,
     workspaceRoot,
   );
@@ -1408,6 +1437,7 @@ function pairDigest(
   file: WorkspaceStat,
   bytes: string,
   other?: { stat: WorkspaceStat; content?: string },
+  sole = false,
 ): string {
   return sha256Hex(
     JSON.stringify([
@@ -1415,6 +1445,8 @@ function pairDigest(
       sha256Hex(bytes),
       other?.stat.fileIdentity,
       other?.content !== undefined ? sha256Hex(other.content) : null,
+      // Says that replacing this one file was the whole change. Omitted otherwise.
+      ...(sole ? ["sole-replacement"] : []),
     ]),
   );
 }
@@ -1426,6 +1458,7 @@ function patchIntent(
   other: PreparedWrite | undefined,
   token: string,
   writePid: number,
+  sole = false,
 ): WindowsPatchIntent {
   const staged =
     writePid === 0 ? stagingPath(dirname(target), token) : temporaryPath(target, writePid, token);
@@ -1440,6 +1473,7 @@ function patchIntent(
       file.stat,
       file.content,
       writePid === 0 || !other ? other : { stat: other.stat },
+      sole,
     ),
     byteCount: file.stat.size,
     otherByteCount: other?.stat.size ?? -1,
@@ -1453,7 +1487,7 @@ function prepareIntents(
   checkParent: () => void,
   temps: DisposableStack,
   records: WindowsPatchIntent[],
-  report?: PatchCleanupReporter,
+  cleanup: { readonly report: PatchCleanupReporter | undefined; readonly onlyChange: boolean },
 ): ReservedChange {
   checkParent();
   let original: PreparedWrite | undefined;
@@ -1466,9 +1500,18 @@ function prepareIntents(
     original = { path: target, stat: plan.sourceStat, content: plan.original };
   }
   if (plan.newContent !== null)
-    write = prepareTemporary(target, plan.newContent, checkParent, temps, writeToken, report, true);
+    write = prepareTemporary(
+      target,
+      plan.newContent,
+      checkParent,
+      temps,
+      writeToken,
+      cleanup.report,
+      true,
+    );
+  const sole = cleanup.onlyChange && write !== undefined;
   if (original && originalToken)
-    records.push(patchIntent(root, target, original, write, originalToken, 0));
+    records.push(patchIntent(root, target, original, write, originalToken, 0, sole));
   if (write) records.push(patchIntent(root, target, write, original, writeToken, process.pid));
   return { originalToken, write, checkParent };
 }
@@ -1508,7 +1551,10 @@ function preparedWindowsWriter(
         const checkParent = directoryCheck(dirname(target), () => {
           assertDirectoryIdentity(root, rootIdentity);
         });
-        const prepared = prepareIntents(root, target, plan, checkParent, temps, records, report);
+        const prepared = prepareIntents(root, target, plan, checkParent, temps, records, {
+          report,
+          onlyChange: plans.length === 1,
+        });
         reserved.set(target, prepared);
       }
       return records;

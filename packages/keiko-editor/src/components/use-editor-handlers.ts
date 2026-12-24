@@ -7,9 +7,10 @@
  * DOM/Monaco edges are touched only inside the returned callbacks/effect, never at module scope.
  */
 import { type OnChange, type OnMount } from "@monaco-editor/react";
-import { useCallback, useEffect, useMemo, useRef, type RefObject } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 
 import { buildSaveRequest } from "./save-state.js";
+import { createTypedTextLedger, type TypedTextLedger } from "./typed-text-ledger.js";
 import type { KeikoCodeEditorProps } from "./types.js";
 import { applyViewState, captureViewState } from "./view-state.js";
 import {
@@ -253,6 +254,7 @@ function useSaveEmitter(
   props: KeikoCodeEditorProps,
   editorRef: RefObject<MountEditor | null>,
   readOnly: boolean,
+  typed: TypedTextLedger,
 ): () => void {
   // The save command is registered into Monaco ONCE at mount: `@monaco-editor/react` captures the
   // `onMount` prop into a ref at first render and never re-reads a later identity. A plain closure
@@ -268,12 +270,13 @@ function useSaveEmitter(
     current.onSaveRequested(
       buildSaveRequest(
         current.fileModel.identity,
-        current.buffer.content.text,
+        // The last key press may not have reached the buffer yet (see TypedTextLedger).
+        typed.newest() ?? current.buffer.content.text,
         current.buffer.content.relativePath,
         current.fileModel.savedVersion,
       ),
     );
-  }, [editorRef]);
+  }, [editorRef, typed]);
 }
 
 // Exported for the per-keystroke allocation regression test (GEN-PERF-EDITOR-005): the hot-path
@@ -283,6 +286,7 @@ export function useChangeHandler(
   onContentChange: KeikoCodeEditorProps["onContentChange"],
   readOnly: boolean,
   programmaticChangeRef?: ProgrammaticEditorChangeRef,
+  typed?: TypedTextLedger,
 ): OnChange {
   return useCallback<OnChange>(
     (value): void => {
@@ -292,9 +296,10 @@ export function useChangeHandler(
       const programmatic = consumeProgrammaticChange(value, programmaticChangeRef);
       if (programmatic?.suppress === true) return;
       const origin = programmatic?.origin ?? "human";
+      typed?.report(value);
       onContentChange({ text: value, sizeBytes: CHANGE_UTF8_ENCODER.encode(value).length }, origin);
     },
-    [readOnly, onContentChange, programmaticChangeRef],
+    [readOnly, onContentChange, programmaticChangeRef, typed],
   );
 }
 
@@ -456,10 +461,60 @@ function writeControlledModelValue(
   });
 }
 
+interface ControlledModelSync {
+  readonly syncChange: ProgrammaticEditorChange;
+  readonly ownedText: string | undefined;
+  readonly typed: TypedTextLedger;
+  readonly programmaticChangeRef: ProgrammaticEditorChangeRef;
+  readonly onLineEndingAdopted: KeikoCodeEditorProps["onLineEndingAdopted"];
+}
+
+function syncControlledModel(
+  model: NonNullable<ReturnType<NonNullable<MountEditor["getModel"]>>>,
+  sync: ControlledModelSync,
+): void {
+  const expected = sync.syncChange.text;
+  if (model.getValue() === expected || model.setValue === undefined) {
+    sync.typed.settle(expected);
+    return;
+  }
+  // The person is ahead of this render; writing it back would erase what they just typed.
+  if (sync.typed.isBehind(expected)) return;
+  // A host-edit request that has just written the model owns this transition; the host's
+  // buffer state (`expected`) catches up on its own commit. Writing the stale `expected`
+  // back now would put a new → old → new pair on the undo stack, so the second keyboard
+  // undo would return to the host-edit text instead of moving further back (#3071 review).
+  if (sync.ownedText !== undefined && model.getValue() === sync.ownedText) return;
+  sync.typed.settle(expected);
+  writeControlledModelValue(
+    model,
+    sync.syncChange,
+    sync.programmaticChangeRef,
+    sync.onLineEndingAdopted,
+  );
+}
+
+// Reports belong to one document, and none is left once the model and the buffer agree again, also
+// when two key presses cancelled out before the host rendered either.
+function useTypedTextSettlement(
+  props: KeikoCodeEditorProps,
+  refs: EditorRefs,
+  typed: TypedTextLedger,
+): void {
+  useEffect(() => {
+    typed.reset();
+  }, [props.fileModel.identity.uri, typed]);
+  useEffect(() => {
+    const expected = props.buffer.content.text;
+    if (refs.editorRef.current?.getModel?.()?.getValue() === expected) typed.settle(expected);
+  });
+}
+
 function useControlledModelValueSync(
   props: KeikoCodeEditorProps,
   refs: EditorRefs,
   programmaticChangeRef: ProgrammaticEditorChangeRef,
+  typed: TypedTextLedger,
 ): void {
   const reconciledHostEditIdRef = useRef<string | null>(null);
   useEffect(() => {
@@ -474,18 +529,13 @@ function useControlledModelValueSync(
     const syncIfMounted = (): boolean => {
       const model = refs.editorRef.current?.getModel?.();
       if (model === undefined || model === null) return false;
-      if (model.getValue() === expected || model.setValue === undefined) return true;
-      // A host-edit request that has just written the model owns this transition; the host's
-      // buffer state (`expected`) catches up on its own commit. Writing the stale `expected`
-      // back now would put a new → old → new pair on the undo stack, so the second keyboard
-      // undo would return to the host-edit text instead of moving further back (#3071 review).
-      if (ownedText !== undefined && model.getValue() === ownedText) return true;
-      writeControlledModelValue(
-        model,
+      syncControlledModel(model, {
         syncChange,
+        ownedText,
+        typed,
         programmaticChangeRef,
-        props.onLineEndingAdopted,
-      );
+        onLineEndingAdopted: props.onLineEndingAdopted,
+      });
       return true;
     };
     const syncWhenMounted = (): void => {
@@ -506,6 +556,7 @@ function useControlledModelValueSync(
     props.hostEditRequest?.text,
     props.onLineEndingAdopted,
     refs,
+    typed,
   ]);
 }
 
@@ -1468,8 +1519,9 @@ export function useEditorHandlers(
 ): EditorHandlers {
   const refs = useEditorRefs();
   const programmaticChangeRef = useRef<ProgrammaticEditorChange | null>(null);
-  const emitSave = useSaveEmitter(props, refs.editorRef, readOnly);
-  const onChange = useChangeHandler(props.onContentChange, readOnly, programmaticChangeRef);
+  const [typed] = useState(createTypedTextLedger);
+  const emitSave = useSaveEmitter(props, refs.editorRef, readOnly, typed);
+  const onChange = useChangeHandler(props.onContentChange, readOnly, programmaticChangeRef, typed);
   const onMount = useMountHandler(props, refs, emitSave, onOverviewMarkers, onCallHierarchyResult);
   const formatDocument = useCallback((): void => {
     const editor = refs.editorRef.current;
@@ -1489,9 +1541,11 @@ export function useEditorHandlers(
     refs.debugBridgeRef.current?.refresh();
   }, [refs.debugBridgeRef]);
   useUnmountDisposal(refs);
+  // Before the host edit: its report must survive a reset made in the same commit.
+  useTypedTextSettlement(props, refs, typed);
   useHostEditRequest(props, refs, programmaticChangeRef, readOnly);
   useModelAttachmentSync(props, refs);
-  useControlledModelValueSync(props, refs, programmaticChangeRef);
+  useControlledModelValueSync(props, refs, programmaticChangeRef, typed);
   useRevealRequest(props, refs);
   useThemeReapply(props, refs);
   useModelProtectionSync(props, refs);
