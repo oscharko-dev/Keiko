@@ -55,7 +55,6 @@ async function programsBelow(pid) {
 }
 
 async function timedStop(pid) {
-  const before = activityLogLines(stateDir).length;
   const startedAt = Date.now();
   const stopping = promisify(execFile)(
     process.execPath,
@@ -63,14 +62,21 @@ async function timedStop(pid) {
     { cwd, env, timeout: 300_000 },
   );
   let programs;
-  const sample = delay(SLOW_MS, undefined, { ref: false }).then(async () => {
-    programs = await programsBelow(pid);
-  });
+  const ended = new globalThis.AbortController();
+  const sample = delay(SLOW_MS, undefined, { signal: ended.signal }).then(
+    async () => {
+      programs = await programsBelow(pid);
+    },
+    () => undefined,
+  );
   const { stdout } = await stopping;
   const stopMs = Date.now() - startedAt;
-  if (stopMs > SLOW_MS) await sample;
+  ended.abort();
+  await sample;
+  // Segments are read process by process, so the order in time has to be made here.
   const lines = activityLogLines(stateDir)
-    .slice(before)
+    .filter((line) => Date.parse(line.ts) >= startedAt)
+    .sort((left, right) => Date.parse(left.ts) - Date.parse(right.ts))
     .map((line) => ({
       atMs: Date.parse(line.ts) - startedAt,
       op: line.op,
@@ -81,29 +87,35 @@ async function timedStop(pid) {
 
 function uiPid() {
   const found = /pid (\d+)/u.exec(keiko("status"));
-  return found === null ? 0 : Number(found[1]);
+  if (found === null) throw new Error("keiko status named no process");
+  return Number(found[1]);
 }
 
 const results = [];
-for (const way of ["settled", "after-restart"]) {
-  for (let cycle = 1; cycle <= CYCLES; cycle += 1) {
-    keiko("start", "--no-open");
-    if (way === "settled") await delay(SETTLE_MS);
-    else keiko("restart", "--no-open");
-    const result = { way, cycle, ...(await timedStop(uiPid())) };
-    results.push(result);
-    const lastLine = result.lines.at(-1);
-    console.log(
-      JSON.stringify({
-        way,
-        cycle,
-        stopMs: result.stopMs,
-        forced: result.forced,
-        lastLineAtMs: lastLine?.atMs,
-        programs: result.programs,
-      }),
-    );
+try {
+  for (const way of ["settled", "after-restart"]) {
+    for (let cycle = 1; cycle <= CYCLES; cycle += 1) {
+      keiko("start", "--no-open");
+      if (way === "settled") await delay(SETTLE_MS);
+      else keiko("restart", "--no-open");
+      const result = { way, cycle, ...(await timedStop(uiPid())) };
+      results.push(result);
+      const lastLine = result.lines.at(-1);
+      console.log(
+        JSON.stringify({
+          way,
+          cycle,
+          stopMs: result.stopMs,
+          forced: result.forced,
+          lastLineAtMs: lastLine?.atMs,
+          programs: result.programs,
+        }),
+      );
+    }
   }
+} finally {
+  // A cycle that failed must not leave the server behind; after a good one this finds none.
+  spawnSync(process.execPath, [...common, "stop", ...flags], { cwd, env, timeout: 300_000 });
 }
 
 const slowest = [...results].sort((left, right) => right.stopMs - left.stopMs).slice(0, 4);

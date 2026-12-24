@@ -1115,6 +1115,12 @@ jobs:
           node-version: "26.13.1"
       - name: Verify governed Node.js and npm toolchain
         run: node scripts/check-runtime-toolchain.mjs --exact
+      - name: Build the reader of the Activity Log
+        shell: pwsh
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npm run build:packages
       - name: Time forty stops of the published package
         shell: pwsh
         run: |
