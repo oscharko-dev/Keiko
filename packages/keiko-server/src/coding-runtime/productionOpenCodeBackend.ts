@@ -1703,7 +1703,8 @@ function ingestActivitySignal(
 
 /**
  * The runtime reads a call Keiko refused as completed. A row created from that read could no
- * longer take the refusal, so it goes in still open while a verdict is held for it.
+ * longer take the refusal, so the verdict already held for the call goes in with it, marked as
+ * Keiko's so it never reads as the runtime's own permission refusal (ADR-0137).
  */
 function underHeldVerdict(
   tools: ActivityToolCorrelations,
@@ -1713,9 +1714,10 @@ function underHeldVerdict(
   const held = tools.terminal.values.get(signal.callId);
   const state = held?.state;
   if (state !== "failed" && state !== "denied" && state !== "cancelled") return signal;
-  // As still running: a `denied` read with a message is the runtime's own permission refusal
-  // (ADR-0137), and this is Keiko's. The held verdict, which names none, then closes the row.
-  return { ...signal, state: "running" };
+  // The read's own texts stay; what Keiko knows of the refusal comes on top.
+  const presentation = held?.presentation;
+  const merged = presentation && { ...signal.presentation, ...presentation };
+  return { ...signal, state, keikoVerdict: true, ...(merged && { presentation: merged }) };
 }
 
 function bindActivityTools(
@@ -2099,6 +2101,7 @@ function settledToolSignal({
     callId,
     state,
     occurredAt,
+    keikoVerdict: true,
     ...(presentation === undefined ? {} : { presentation: Object.freeze({ ...presentation }) }),
   };
 }

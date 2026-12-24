@@ -14594,6 +14594,35 @@ describe("native session continuity requested by a start", () => {
       expect(w.f.orchestrator.workspaceSelectionBlock()?.cause).not.toBe("run-starting");
     });
 
+    // The counts beside Undo are read by the Workbench as soon as it sees the run.
+    it("asks for no undo counts while the run's first turn is still being sent", async () => {
+      const w = world();
+      const revertState = vi.fn(() => Promise.resolve(undefined));
+      Object.assign(w.f.taskDispatcher, { revertState });
+      let send: () => void = () => undefined;
+      const sending = new Promise<void>((resolve) => {
+        send = resolve;
+      });
+      const accept = w.f.taskDispatcher.dispatch.getMockImplementation();
+      w.f.taskDispatcher.dispatch.mockImplementationOnce(async (request) => {
+        await sending;
+        return accept?.(request) ?? false;
+      });
+
+      const started = w.f.orchestrator.start({ ...start, conversationId: "task-prior" });
+      await vi.waitFor(() => {
+        expect(w.f.taskDispatcher.dispatch).toHaveBeenCalledOnce();
+      });
+      const runId = w.f.orchestrator.workspaceSelectionBlock()?.runId ?? "";
+      await w.f.orchestrator.revertState(runId);
+      expect(revertState).not.toHaveBeenCalled();
+
+      send();
+      await started;
+      await w.f.orchestrator.revertState(runId);
+      expect(revertState).toHaveBeenCalledOnce();
+    });
+
     it("still starts a new task and a different one", async () => {
       const admission = createCodingRunAdmission();
       const release = admission.claim("task-other", "peer-run");

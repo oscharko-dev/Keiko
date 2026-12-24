@@ -1845,7 +1845,7 @@ describe("CodingRuntimeOperationCoordinator turn revert", () => {
       expect(revertState).toHaveBeenCalledTimes(2);
     });
 
-    // A run still being started has sent no turn: the runtime has nothing to report a diff of.
+    // A run still being started has no turn the runtime could report a diff of.
     it("asks for no counts of a run that is still starting", async () => {
       const revertState = vi.fn(() => Promise.resolve(state));
       const subject = coordinator({

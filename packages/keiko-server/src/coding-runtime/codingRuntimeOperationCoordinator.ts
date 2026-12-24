@@ -99,7 +99,7 @@ interface RuntimeOperationCoordinatorDeps {
    * undo and restore, and the counts behind them, are admitted for it.
    */
   readonly held?: (() => CodingRuntimeSnapshot | undefined) | undefined;
-  /** The run whose start has not finished yet: it has sent no turn that could be undone. */
+  /** The run whose start has not finished yet: its first turn has nothing to undo so far. */
   readonly startingRunId?: (() => string | undefined) | undefined;
   readonly questionPort: CodingRuntimeQuestionPort;
   readonly manager: CodingRuntimeManager;

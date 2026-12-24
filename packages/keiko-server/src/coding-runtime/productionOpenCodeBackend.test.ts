@@ -2377,6 +2377,68 @@ it.each(["failed", "denied", "cancelled"] as const)(
   },
 );
 
+// The run was stopped before the history reported the refused call.
+it.each(["failed", "denied"] as const)(
+  "keeps a %s call in an interrupted run's history",
+  async (state) => {
+    const root = mkdtempSync(join(tmpdir(), "keiko-native-verdict-stopped-"));
+    try {
+      const ops: string[] = [];
+      const f = retryActivityFixture(root, { write: (event) => void ops.push(event.op) });
+      f.activity.arm();
+      const occurredAt = "2026-10-07T12:00:01.000Z";
+      f.activity.ingest({ kind: "message", messageId: "msg_you", role: "user", occurredAt });
+      f.activity.ingest({
+        kind: "message",
+        messageId: "msg_bot",
+        parentMessageId: "msg_you",
+        role: "assistant",
+        occurredAt,
+      });
+      f.activity.settleTool({ actionId: "session:call_edit", state, occurredAt });
+      f.projection.interrupt("run-1", "stop");
+      f.activity.ingest({
+        kind: "tool",
+        tool: "keiko_changeset_edit",
+        callId: "call_edit",
+        messageId: "msg_bot",
+        state: "succeeded",
+        occurredAt,
+      });
+      await Promise.resolve();
+
+      const feed = f.projection.currentContent()?.feed;
+      if (feed?.availability !== "available") throw new Error("Missing tool history");
+      expect(feed.turns.flatMap((turn) => turn.tools).map((tool) => tool.state)).toEqual([state]);
+      expect(ops).not.toContain("coding-runtime.native-tool.denied");
+      await f.dispose();
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  },
+);
+
+it("writes no native denial for a child call Keiko refused", async () => {
+  const root = mkdtempSync(join(tmpdir(), "keiko-native-child-denied-"));
+  try {
+    const ops: string[] = [];
+    const f = retryActivityFixture(root, { write: (event) => void ops.push(event.op) });
+    f.activity.arm("ses_child_projection", "code-mode");
+    childParent(f);
+    const [one] = await capturedChildActions(1);
+    if (one === undefined) throw new Error("Missing actual producer identity");
+    await answeredChild(f, one, "denied");
+
+    const feed = f.projection.currentContent()?.feed;
+    const tools = feed?.availability === "available" ? feed.turns[0]?.tools : undefined;
+    expect(tools?.at(-1)).toMatchObject({ state: "denied" });
+    expect(ops).not.toContain("coding-runtime.native-tool.denied");
+    await f.dispose();
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 describe("production native retry projection", () => {
   it("rejects accessor facts without invoking them at the real backend projection", async () => {
     const root = mkdtempSync(join(tmpdir(), "keiko-native-retry-record-"));
@@ -2654,7 +2716,7 @@ function childParent(f: ReturnType<typeof retryActivityFixture>): void {
 async function answeredChild(
   f: ReturnType<typeof retryActivityFixture>,
   actionId: string,
-  outcome: "completed" | "failed" = "completed",
+  outcome: "completed" | "failed" | "denied" = "completed",
 ): Promise<void> {
   const subject = createCodingToolFacade({
     authority: {
@@ -2696,10 +2758,15 @@ async function answeredChild(
   f.activity.settleTool({
     actionId,
     delegateStarted: true,
-    state: result.status === "completed" ? "succeeded" : "failed",
+    state: childState(outcome, result.status),
     occurredAt: new Date().toISOString(),
   });
   await Promise.resolve();
+}
+
+function childState(outcome: string, status: string): "succeeded" | "failed" | "denied" {
+  if (outcome === "denied") return "denied";
+  return status === "completed" ? "succeeded" : "failed";
 }
 
 it.each([true, false])(
