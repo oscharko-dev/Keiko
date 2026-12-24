@@ -124,7 +124,11 @@ export async function loadProduct() {
     import("@oscharko-dev/keiko-contracts/runtime/local-knowledge-model-use-policy"),
     import("@oscharko-dev/keiko-workspace/internal/fs"),
   ]);
-  const product = { lk, testing, largeDocument, policy, workspace };
+  return checkedProduct({ lk, testing, largeDocument, policy, workspace });
+}
+
+/** The loaded product when every composed export is there; otherwise the lab's failure. */
+export function checkedProduct(product) {
   const missing = missingExports(product);
   if (missing.length > 0) throw new Error(`product exports missing: ${missing.join(", ")}`);
   return product;

@@ -21,6 +21,7 @@ import {
   COMPOSED_EXPORTS,
   LAB_IO_EXIT,
   afterJob,
+  checkedProduct,
   indexingOptions,
   loadProduct,
   missingExports,
@@ -1463,6 +1464,11 @@ describe("document corpus lab: who a throw belongs to", () => {
       "largeDocument.DEFAULT_LARGE_DOCUMENT_RESOURCE_POLICY",
     ]);
     expect(missingExports({})).toHaveLength(Object.values(COMPOSED_EXPORTS).flat().length);
+    // Loading refuses such a product before any job, as the lab's failure, naming what is missing.
+    expect(checkedProduct(product)).toBe(product);
+    expect(() => checkedProduct({ ...product, largeDocument: contractsRoot })).toThrow(
+      "product exports missing: largeDocument.DEFAULT_LARGE_DOCUMENT_RESOURCE_POLICY",
+    );
   });
 
   it("names a thrown value the lab cannot inspect unreadable, as the job's finding", async () => {
