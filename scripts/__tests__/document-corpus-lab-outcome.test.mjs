@@ -417,6 +417,19 @@ describe("document corpus lab: result", () => {
     });
     expect(result.exitCode).toBe(EXIT_BENCH_FAILURE);
     expect(toMarkdown(result)).toContain("NOT red");
+    // The voided run says so at the top and marks every table, like a failed run.
+    const text = toMarkdown(result);
+    expect(text).toContain(
+      "Bench failure: negative control not red at the right place. This result does not count.",
+    );
+    expect(text).toContain("## Documents (not counted)");
+    expect(text).toContain("## Property by result (not counted)");
+    const healthy = buildResult({
+      corpus: corpusOf(indexed),
+      run: runOf({ records: ok }),
+      setup: { summary: "s" },
+    });
+    expect(toMarkdown(healthy)).not.toContain("not counted)");
     const failed = failedResult({
       corpus: corpusOf(indexed),
       setup: { summary: "s" },

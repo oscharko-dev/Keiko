@@ -244,28 +244,38 @@ function uncoveredNote(result) {
   return `Required properties not covered by any document: ${uncovered.join(", ")}. `;
 }
 
+// A finished run the lab still voids (a negative control that is not red): said at the top, and every
+// table marked, like the rows of a run that failed.
+function voidedLines(result) {
+  const failure = result.benchFailure ?? null;
+  if (failure === null) return [];
+  return [`Bench failure: ${failure.reason}. This result does not count.`, ""];
+}
+
 /** The Markdown report for the pull request: property by result, then every document. */
 export function toMarkdown(result) {
   if (result.documents === undefined) return failedMarkdown(result);
   const { summary } = result;
+  const counted = (result.benchFailure ?? null) === null ? "" : " (not counted)";
   return [
     "# Document corpus lab",
     "",
+    ...voidedLines(result),
     `Corpus digest \`${result.corpusDigest}\`, ${String(result.corpusEntries)} entries. Setup: ${result.setup.summary}.`,
     "",
-    "## Property by result",
+    `## Property by result${counted}`,
     "",
     "| Property | Documents | As expected | Findings | Undecided |",
     "| --- | --- | --- | --- | --- |",
     ...propertyRows(result.documents, result.uncoveredProperties),
     "",
-    "## Documents",
+    `## Documents${counted}`,
     "",
     "| Id | Properties | Expected | Observed | Problems | Verdict |",
     "| --- | --- | --- | --- | --- | --- |",
     ...documentLines(result.documents),
     "",
-    "## Whole corpus",
+    `## Whole corpus${counted}`,
     "",
     ...wholeCorpusLines(result),
     "",
