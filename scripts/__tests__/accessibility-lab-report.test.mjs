@@ -210,7 +210,10 @@ describe("accessibility lab keyboard opener", () => {
         stopImmediatePropagation: vi.fn(),
       };
       for (const [, listener] of view.addEventListener.mock.calls) listener(event);
-      const stopped = event.preventDefault.mock.calls.length > 0;
+      // Without the first the browser acts on the key, without the second the page's own listeners do.
+      const stopped = [event.preventDefault, event.stopImmediatePropagation].every(
+        (stop) => stop.mock.calls.length > 0,
+      );
       if (!stopped) reached.push([key, event.target.name]);
     });
     const opener = {
@@ -233,7 +236,7 @@ describe("accessibility lab keyboard opener", () => {
       querySelectorAll: () => [],
     });
     vi.stubGlobal("window", { __a11yLab: {}, addEventListener: vi.fn() });
-    vi.stubGlobal("requestAnimationFrame", (frame) => globalThis.queueMicrotask(frame));
+    vi.stubGlobal("requestAnimationFrame", (frame) => globalThis.setImmediate(frame));
   });
   afterEach(() => vi.unstubAllGlobals());
 
