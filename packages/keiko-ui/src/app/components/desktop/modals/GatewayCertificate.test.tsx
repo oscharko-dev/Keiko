@@ -23,7 +23,9 @@ describe("company certificate in model setup", () => {
       verdict: "fits",
       authority: "llm.example.com:443",
       certificateId: "a".repeat(64),
-      certificates: [{ issuer: "O=Example", validTo: "2031-06-30T00:00:00.000Z" }],
+      certificates: [
+        { subject: "CN=Company CA", issuer: "O=Example", validTo: "2031-06-30T00:00:00.000Z" },
+      ],
     });
     const connect = vi.fn();
     const { container } = render(

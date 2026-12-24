@@ -52,7 +52,9 @@ describe("GatewaySetupDialog", () => {
       verdict: "fits",
       authority: "llm.example.com:443",
       certificateId: "b".repeat(64),
-      certificates: [{ issuer: "O=Example", validTo: "2031-06-30T00:00:00.000Z" }],
+      certificates: [
+        { subject: "CN=Company CA", issuer: "O=Example", validTo: "2031-06-30T00:00:00.000Z" },
+      ],
     });
     render(<GatewaySetupDialog onCancel={vi.fn()} />);
     await user.type(screen.getByLabelText(/base url/iu), "https://llm.example.com/v1");
