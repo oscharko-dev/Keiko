@@ -187,6 +187,11 @@ async function openBrowser() {
 async function personIn(browser, { port }, settings) {
   const baseURL = `http://localhost:${String(port)}`;
   const context = await browser.newContext({ locale: "en-US", baseURL, ...settings });
+  // Since 1.8.1 is out, an older Keiko lays "Update available" over Send (keiko-lab #47, known). The
+  // request gets no answer, so that the card does not come; KEIKO_LAB_UPDATE_CARD=1 keeps it.
+  if (process.env.KEIKO_LAB_UPDATE_CARD !== "1") {
+    await context.route("**/api/update/preflight*", () => undefined);
+  }
   return { context, page: await context.newPage() };
 }
 
