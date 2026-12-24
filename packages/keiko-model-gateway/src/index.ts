@@ -41,6 +41,7 @@ export type {
   RealtimeAuthMode,
   NormalizedResponse,
   NormalizedToolCall,
+  HostCertificate,
   OutboundHttpEgressConfig,
   ProviderAdapter,
   ResponseFormat,

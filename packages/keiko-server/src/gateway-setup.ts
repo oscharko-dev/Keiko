@@ -86,6 +86,7 @@ import {
   classifyOutboundHost,
   gatewayFetch,
   readJsonCapped,
+  tlsAuthority,
   GatewayResponseBodyValidationError,
 } from "@oscharko-dev/keiko-model-gateway/internal/http";
 import type {
@@ -125,6 +126,11 @@ import { CONVERSATION_SYSTEM_PROMPT } from "./conversation-prompt.js";
 import type { ServerLogSink } from "./observability/index.js";
 import { logAutomaticCatalog, type CatalogBackgroundAttempt } from "./gateway-startup-activity.js";
 import { processServerLogSink } from "./process-log-sink.js";
+import {
+  egressWithCertificateChange,
+  readCompanyCertificateChange,
+  type CompanyCertificateChange,
+} from "./gateway-certificate.js";
 import {
   classifyFigmaTransportError,
   FigmaConnectorError,
@@ -568,7 +574,7 @@ function validateLinkLocalGatewayBaseUrl(baseUrl: string, env: EnvSource): Route
 // must never be derived from a generic env-to-egress mapping -- only from this one call site --
 // or every other `currentGatewayEgressConfig` consumer (reranker, voice, update-preflight,
 // local-knowledge connectors) would silently inherit the override too.
-function egressForCandidateValidation(
+export function egressForCandidateValidation(
   deps: Pick<UiHandlerDeps, "config" | "gatewayConfig" | "env" | "egress">,
 ): GatewayEgressConfig | undefined {
   const base = currentGatewayEgressConfig(deps);
@@ -3199,7 +3205,7 @@ function linkLocalGatewayOverrideOptions(env: EnvSource): ParseGatewayConfigOpti
     : {};
 }
 
-function validateSetupConnection(
+export function validateSetupConnection(
   baseUrl: string,
   apiKey: string,
   apiKeyHeaderName: string,
@@ -4056,6 +4062,8 @@ interface SetupRequest {
   readonly figmaAccessToken: string | undefined;
   readonly verifyGateway: boolean;
   readonly verifyFigmaCredential: boolean;
+  /** The company certificate this save adds or removes for its own address (FU-1224-06.15). */
+  readonly companyCertificate?: CompanyCertificateChange | undefined;
 }
 
 interface SetupModelLists {
@@ -8465,7 +8473,7 @@ function setupFailureResult(
 const SETUP_CANDIDATE_NETWORK_FAILURE =
   "The local setup service could not reach the provider endpoint. Check internet access, VPN/proxy/firewall, and the base URL.";
 const SETUP_CANDIDATE_CERTIFICATE_FAILURE =
-  "This computer does not trust the gateway's certificate. Add your company's CA certificate (egress.caBundlePath in keiko.config.json, or NODE_EXTRA_CA_CERTS), restart Keiko and try again.";
+  "This computer does not trust the gateway's certificate. Add your company's certificate to connect.";
 const SETUP_CANDIDATE_AUTH_FAILURE =
   "The provider rejected the credential. Check the API key, endpoint URL, and project/model access.";
 const SETUP_CANDIDATE_RATE_LIMIT_FAILURE =
@@ -8705,6 +8713,27 @@ function finalizeVerifiedCandidate(
   );
 }
 
+// What a verified setup writes: only the certificate change is added to the egress the file already
+// declares, see withDiskGatewayEgress.
+function verifiedSetupFile(
+  verified: VerifiedSetup,
+  current: GatewayConfig | undefined,
+  deps: UiHandlerDeps,
+  storagePath: string,
+  request: SetupRequest,
+): Record<string, unknown> {
+  const raw = withDiskGatewayEgress(
+    verified.rawConfig,
+    storagePath,
+    deps,
+    current === undefined,
+    request.correlationId,
+  );
+  if (request.companyCertificate === undefined) return raw;
+  const declared = isRecord(raw.egress) ? (raw.egress as GatewayEgressConfig) : undefined;
+  return { ...raw, egress: egressWithCertificateChange(declared, request.companyCertificate) };
+}
+
 function publishVerifiedCandidate(
   verified: VerifiedSetup,
   current: GatewayConfig | undefined,
@@ -8713,13 +8742,7 @@ function publishVerifiedCandidate(
   request: SetupRequest,
 ): RouteResult {
   persistGatewayConfig(
-    withDiskGatewayEgress(
-      verified.rawConfig,
-      gatewayConfig.storagePath,
-      deps,
-      current === undefined,
-      request.correlationId,
-    ),
+    verifiedSetupFile(verified, current, deps, gatewayConfig.storagePath, request),
     gatewayConfig.storagePath,
     deps,
     request.correlationId,
@@ -8823,7 +8846,10 @@ async function trySetupCandidate(
     discovery: seams.discovery,
     // The verified and published bindings must resolve against the same operator overrides.
     env: { ...deps.env },
-    egress: egressForCandidateValidation(deps),
+    egress: egressWithCertificateChange(
+      egressForCandidateValidation(deps),
+      request.companyCertificate,
+    ),
     figmaAccessToken: request.figmaAccessToken,
     current,
     diagnostics: deps.diagnostics,
@@ -9480,7 +9506,25 @@ function exhaustedCandidatesResult(
 ): RouteResult {
   return needsAzureDeploymentNames(request, failures)
     ? deploymentNamesRequiredResult(request.correlationId)
-    : setupFailureResult(candidateFailureMessages(failures), request.correlationId);
+    : unverifiedSetupResult(candidateFailureMessages(failures), request.correlationId);
+}
+
+// The certificate case has its own code, so that setup can offer to add one.
+function unverifiedSetupResult(
+  errors: readonly string[],
+  correlationId: string | undefined,
+): RouteResult {
+  if (!errors.some((error) => error.includes(SETUP_CANDIDATE_CERTIFICATE_FAILURE))) {
+    return setupFailureResult(errors, correlationId);
+  }
+  return {
+    status: 502,
+    body: errorBody(
+      "GATEWAY_CERTIFICATE_UNTRUSTED",
+      `Credentials could not be verified. ${errors.join(" ")}`,
+      correlationId,
+    ),
+  };
 }
 
 function candidateErrorMessage(error: unknown): string {
@@ -9512,6 +9556,33 @@ export async function handleGatewaySetup(
   return runGatewaySetup(ctx, deps, gatewayConfig, bodyResult.parsed, action?.revision);
 }
 
+// A changed certificate is only proven by connecting again, so it always verifies the gateway.
+function withCompanyCertificate(
+  request: SetupRequest,
+  body: unknown,
+  configPath: string,
+): SetupRequest | RouteResult {
+  if (!isRecord(body) || body.gatewayCertificate === undefined) return request;
+  const change = URL.canParse(request.baseUrl)
+    ? readCompanyCertificateChange(
+        body.gatewayCertificate,
+        configPath,
+        tlsAuthority(new URL(request.baseUrl)),
+      )
+    : "refused";
+  if (change === "refused" || change === undefined) {
+    return {
+      status: 400,
+      body: errorBody(
+        "BAD_REQUEST",
+        "Choose the certificate file again. Keiko holds no copy of it.",
+        request.correlationId,
+      ),
+    };
+  }
+  return { ...request, companyCertificate: change, verifyGateway: true };
+}
+
 async function runGatewaySetup(
   ctx: RouteContext,
   deps: UiHandlerDeps,
@@ -9527,7 +9598,11 @@ async function runGatewaySetup(
     deps,
     ctx.correlationId,
   );
-  const request = readSetupRequest(body, deps.env, current, storedView, ctx.correlationId);
+  const read = readSetupRequest(body, deps.env, current, storedView, ctx.correlationId);
+  if ("status" in read) {
+    return read;
+  }
+  const request = withCompanyCertificate(read, body, gatewayConfig.storagePath);
   if ("status" in request) {
     return request;
   }

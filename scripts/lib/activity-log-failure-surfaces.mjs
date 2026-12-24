@@ -175,6 +175,7 @@ export const ACTIVITY_LOG_SURFACE_RULES = [
   { owner: "keiko-server", emitterPrefix: "markdown-skill-log", surface: "bff" },
   { owner: "keiko-server", emitterPrefix: "chat-continuity-log", surface: "bff" },
   { owner: "keiko-server", emitterPrefix: "gateway-setup", surface: "model-gateway" },
+  { owner: "keiko-server", emitterPrefix: "gateway-certificate-route", surface: "model-gateway" },
   { owner: "keiko-server", emitterPrefix: "gateway-startup-activity", surface: "model-gateway" },
   { owner: "keiko-server", emitterPrefix: "gateway-discovery-log", surface: "model-gateway" },
   { owner: "keiko-server", emitterPrefix: "gateway-context-window", surface: "model-gateway" },

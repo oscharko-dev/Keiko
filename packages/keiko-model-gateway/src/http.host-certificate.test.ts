@@ -9,7 +9,7 @@ import {
   TEST_CA_LEAF_CERT,
   TEST_CA_LEAF_KEY,
   TEST_UNRELATED_CA_CERT,
-} from "./__fixtures__/testCertificateAuthority.js";
+} from "../../../tests/support/testCertificateAuthority.js";
 import { unloggedGatewayFetch } from "./__fixtures__/unloggedGatewayFetch.js";
 import { _resetRememberedCaBundleOriginsForTests, _resetWarnedCaBundlePaths } from "./http.js";
 

@@ -36012,21 +36012,61 @@
       "lifecycleTransitions": ["state"],
       "lifecycleOperations": {
         "start": [],
-        "state": ["gateway.setup.target.accepted"],
+        "state": ["gateway.certificate.checked", "gateway.setup.target.accepted"],
         "end": [],
         "failure": [],
         "loss": []
       },
       "causalEdges": [
         {
+          "op": "gateway.certificate.checked",
+          "mode": "correlation"
+        },
+        {
           "op": "gateway.setup.target.accepted",
           "mode": "correlation"
         }
       ],
       "lossSignals": [],
-      "resourceSignals": ["gateway.setup.target.accepted"],
+      "resourceSignals": ["gateway.certificate.checked", "gateway.setup.target.accepted"],
       "replayReferences": [],
       "operations": [
+        {
+          "op": "gateway.certificate.checked",
+          "owner": "keiko-server",
+          "category": "gateway",
+          "lifecycle": "state",
+          "causal": "correlation",
+          "analyzerProjection": "capability",
+          "safeContextFields": [
+            {
+              "name": "certificateCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "certificateDigest",
+              "type": "string",
+              "dataClass": "digest",
+              "required": false
+            },
+            {
+              "name": "verdict",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            }
+          ],
+          "evidenceClasses": ["closed-enum", "completeness-state", "count", "digest", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["gateway.certificate.checked.line"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
         {
           "op": "gateway.setup.target.accepted",
           "owner": "keiko-server",
