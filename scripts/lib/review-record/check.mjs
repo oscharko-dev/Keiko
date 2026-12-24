@@ -122,13 +122,7 @@ export function reviewProblems({ cwd, base, env = process.env }) {
   if (found.length === 0) return [`there is no review record in ${folder}`];
   const broken = found.filter(({ record }) => record === undefined);
   const records = found.filter(({ record }) => record !== undefined);
-  const context = {
-    git,
-    folder,
-    rounds: records.flatMap(({ record }) => record.rounds),
-    head: (path) => stateIn(git, "HEAD", path),
-    onDev: (path) => stateIn(git, base, path),
-  };
+  const context = { git, folder, head: (path) => stateIn(git, "HEAD", path) };
   const problems = broken.map(({ name }) => `${name} is not a readable review record`);
   for (const { name, record } of records) {
     problems.push(...recordProblems(context, record).map((problem) => `${name}: ${problem}`));

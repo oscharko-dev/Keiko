@@ -152,28 +152,21 @@ const readsOf = (rounds, path) =>
   rounds.flatMap(filesOf).flatMap((files) => (files[path] === undefined ? [] : [files[path]]));
 
 /**
- * A fix is a change that was read after the finding: in a later round of the same record, or in
- * another record as what is pushed now. A file given back to `dev` leaves nothing to read. A file
- * that is still as the finding's round read it is not fixed. Only the recorded states are compared,
- * never a commit, so that the answer is the same in every clone.
+ * Where the finding's round read the fix file, what is pushed has to differ from what it read; that
+ * it was read is the coverage rule's part. Else a later round of the same record has to have read a
+ * change of the file. Only recorded states are compared, never a commit, so that the answer is the
+ * same in every clone.
  */
-function fixProblem({ rounds, own, head, onDev }, round, finding) {
+function fixProblem({ own, head }, round, finding) {
   const { fix } = finding;
-  if (!filled(fix) || readsOf(rounds, fix).length === 0) {
-    return "names no file that a round read as its fix";
-  }
-  const now = head(fix);
-  const [raised] = readsOf([round], fix).map(([, after]) => after);
-  if (now === raised) {
+  const [seen] = filled(fix) ? readsOf([round], fix) : [];
+  if (seen !== undefined) {
+    if (head(fix) !== seen[1]) return undefined;
     return `has ${fix} as it was when the finding was raised: not fixed, or taken back`;
   }
-  const changes = (list) => readsOf(list, fix).filter(([before, after]) => before !== after);
-  const later = changes(own.slice(own.indexOf(round) + 1));
-  const elsewhere = changes(rounds.filter((other) => !own.includes(other)));
-  if (later.length > 0 || elsewhere.some(([, after]) => after === now) || now === onDev(fix)) {
-    return undefined;
-  }
-  return `has no later round that read the fix in ${fix}`;
+  const later = filled(fix) ? readsOf(own.slice(own.indexOf(round) + 1), fix) : [];
+  if (later.some(([before, after]) => before !== after)) return undefined;
+  return `names no file that changed after it: name one that its round read, or that a later round read`;
 }
 
 function confirmedProblems(context, round, finding) {
@@ -235,8 +228,7 @@ export function isRecord(record) {
 }
 
 /**
- * The problems of one record. `rounds` are those of all records, so that a fix read elsewhere
- * counts; `head` gives the pushed state of a path, `onDev` the one it has on `dev`.
+ * The problems of one record; `head` gives the pushed state of a path.
  */
 export function recordProblems(context, record) {
   const { git } = context;

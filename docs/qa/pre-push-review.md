@@ -32,7 +32,8 @@ the source for better questions here.
    small parts that cover the files they change and the affected callers, never a short final look. A merge
    without conflicts needs no part; one reviewer checks the change against the merged tree, and the note says
    so. Repeat until a round confirms nothing that must be fixed. After three rounds in the same place, stop and
-   rethink the design there.
+   rethink the design there: when three findings hit the same mechanism, one reader who has seen none of the
+   fixes judges its design before the next patch.
 7. **Cause, never symptom.** For every fix the author names in one or two sentences the cause, how it was
    proven, and why the change removes the cause and not only its effect. The reviewer of the fix checks exactly
    that: could the same defect appear at another place or in another form? Signs of a symptom fix are a longer
@@ -64,8 +65,8 @@ the tree it describes.
    repository path.
 4. Enter every finding of the round under `findings`: `part`, `summary` and `status`, `confirmed` or `refuted`.
    A refuted one has a `reason`. A confirmed one has `cause`, `proof` and `fix`, the path of the file that fixes
-   it, which a later round has to read, or a file that it gives back to `dev`. The check sees that the fix was
-   read, not that it holds. One that was there before has `preExisting: true` and `followUp`. A round with
+   it. Where the finding's round read that file, what is pushed has to differ from it; else a later round has to read
+   a change of it. The check does not see whether the fix holds. One that was there before has `preExisting: true` and `followUp`. A round with
    findings names a `verifier`.
 5. Commit the fixes and run `plan` again, until the last round confirms nothing that must be fixed.
 6. When `dev` was merged after a round, `plan` adds a merge check: one reader checks the change against the merged
@@ -82,7 +83,8 @@ generator or check proves them.
 `.git` travels in no bundle. `npm run review:record -- export <file>` writes the records and reports of the
 checked-out branch into one file that goes with it, and `import <file>` adds them to the checked-out branch of the
 other clone, where they count only for identical content. An import never replaces the record that clone wrote.
-Another copy of an imported record replaces it only with `import --replace <file>`.
+Another copy of an imported record replaces it only with `import --replace <file>`, which takes every copy in the
+file, also an older one.
 
 The record is demanded for content on its way to `dev`. A contributor whose work the maintainers review before it
 gets there is known by the `user.email` of their clone (the list is in `scripts/lib/review-record/check.mjs`); there

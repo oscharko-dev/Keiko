@@ -329,7 +329,7 @@ describe("findings", () => {
   it.each([
     ["neither confirmed nor refuted", finding({ status: "unclear" }), /neither confirmed nor/u],
     ["refuted without a reason", finding({ status: "refuted" }), /without a reason/u],
-    ["confirmed without a fix", finding({}), /no file that a round read/u],
+    ["confirmed without a fix", finding({}), /no file that changed after it/u],
     ["fixed without a cause", { ...fixed, cause: "" }, /names no cause/u],
     ["fixed without a proof", { ...fixed, proof: "" }, /names no proof/u],
     ["fixed and not read again", fixed, /not fixed, or taken back/u],
@@ -668,7 +668,7 @@ describe("records that come from another clone", () => {
     const older = exported("older.json");
     raise();
     expect(imported(older)).toEqual({ taken: 0, kept: 1 });
-    expect(problems().join()).toMatch(/names no file that a round read/u);
+    expect(problems().join()).toMatch(/names no file that changed after it/u);
   });
 
   it("replace another copy only when the person says so", () => {
@@ -799,7 +799,7 @@ describe("what the third review found", () => {
 
   it.each(["src/nope.mjs", "/etc/x", "../x"])("takes no file nobody read as a fix: %s", (path) => {
     reviewed();
-    expect(after(confirmed(path))).toMatch(/names no file that a round read/u);
+    expect(after(confirmed(path))).toMatch(/names no file that changed after it/u);
   });
 
   it("takes no read from before the finding as its fix", () => {
@@ -812,7 +812,7 @@ describe("what the third review found", () => {
       record.rounds[1].findings = [{ ...finding, proof: "p", fix: "src/b.mjs" }];
       record.rounds[1].verifier = "verifier";
     });
-    expect(found).toMatch(/no later round that read the fix/u);
+    expect(found).toMatch(/names no file that changed after it/u);
   });
 
   it("wants an author for a record that holds only a merge check", () => {
@@ -820,5 +820,21 @@ describe("what the third review found", () => {
     const only = { id: "2".repeat(16), rounds: [], mergeChecks: [{ base: base(), reader: "x" }] };
     write("imported-2222222222222222.json", JSON.stringify(only), folder());
     expect(problems().join()).toMatch(/imported-2+\.json: the record does not name its "author"/u);
+  });
+});
+
+describe("what the fifth review found", () => {
+  it("accepts a fix that puts a file back to a state an earlier round read", () => {
+    reviewed();
+    commit({ "src/a.mjs": lines(22) });
+    review();
+    after((record) => {
+      const finding = { part: "r2p1", summary: "s", status: "confirmed", cause: "c" };
+      record.rounds[1].findings = [{ ...finding, proof: "p", fix: "src/a.mjs" }];
+      record.rounds[1].verifier = "verifier";
+    });
+    commit({ "src/a.mjs": lines(21) });
+    review();
+    expect(problems()).toEqual([]);
   });
 });
