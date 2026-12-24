@@ -7915,6 +7915,7 @@ async function disposeRuntimeServices(
     // denial-window counters so nothing outlives it as observable state on the next graph.
     (): void => {
       codingAppSessionDenialWindows.reset();
+      args.mcpCredentialRelay?.refusals?.flush();
     },
     ...graphStoreTeardownSteps(args, services),
   ]);

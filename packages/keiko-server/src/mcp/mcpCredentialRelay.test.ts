@@ -367,7 +367,7 @@ describe("a relayed MCP exchange (#3903 AC3)", () => {
   });
 
   it("refuses a request without the run's capability or from a browser before reaching the server", async () => {
-    const { upstream, url, capability, records } = await relayed();
+    const { upstream, url, capability, relay, records } = await relayed();
     const missing = await fetch(url, { method: "POST", body: INITIALIZE });
     const wrong = await fetch(url, {
       method: "POST",
@@ -381,11 +381,13 @@ describe("a relayed MCP exchange (#3903 AC3)", () => {
     });
     expect([missing.status, wrong.status, browser.status]).toEqual([401, 401, 403]);
     expect(upstream.seen).toEqual([]);
+    relay.refusals?.flush();
     expect(lines(records).map((line) => [line.outcome, line.reason, line.correlationId])).toEqual([
       ["refused", "capability-invalid", "request-correlation"],
-      ["refused", "capability-invalid", "request-correlation"],
       ["refused", "origin-not-allowed", "request-correlation"],
+      ["refused", "capability-invalid", "request-correlation"],
     ]);
+    expect(records.at(-1)?.extra).toMatchObject({ refusedCallCount: 2 });
   });
 
   it("refuses an oversized request body and never follows a redirect", async () => {
@@ -456,6 +458,26 @@ describe("a relayed MCP exchange (#3903 AC3)", () => {
       ["refused", "binding-revoked"],
       ["refused", "capability-invalid"],
     ]);
+  });
+
+  it("writes a retry loop's equal refusals once, then their number (#4905)", async () => {
+    const { url, capability, relay, records } = await relayed();
+    relay.releaseRun(RUN_ID);
+    for (let call = 0; call < 50; call += 1) {
+      const refused = await fetch(url, {
+        method: "POST",
+        headers: { [MCP_RELAY_CAPABILITY_HEADER]: capability },
+        body: INITIALIZE,
+      });
+      expect(refused.status).toBe(401);
+    }
+    expect(lines(records)).toHaveLength(1);
+    relay.refusals?.flush();
+    expect(lines(records)).toHaveLength(2);
+    expect(records.at(-1)?.extra).toMatchObject({
+      reason: "binding-revoked",
+      refusedCallCount: 50,
+    });
   });
 
   it("reaches the server only through Keiko's egress, which refuses a loopback target", async () => {
