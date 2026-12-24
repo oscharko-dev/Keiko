@@ -1076,6 +1076,76 @@ describe("AppShell canonical workspace scope synchronization", () => {
     },
   );
 
+  it("removes only the refused connection while another Files source of the chat is updating", async () => {
+    const initial = fixture(["/manuals/New", "/manuals/Second"]);
+    initial.conns[1] = {
+      id: "edge-1",
+      a: "files-1",
+      b: "chat-window",
+      boundScopeElided: true,
+    };
+    mocks.initialChat = chat([scope("/manuals/New"), scope("/manuals/Old")]);
+    mocks.serverChat = mocks.initialChat;
+    persist(initial.wins, initial.conns);
+    render(<AppShell />);
+    await screen.findByText(/cannot be restored uniquely/u);
+    await act(async () => mocks.workspace?.api.removeConn("edge-1"));
+    await screen.findByRole("button", { name: "Remove connection only; keep chat sources" });
+    const writes = mocks.updateChatConnectedScopes.mock.calls.length;
+    const held = deferred<{ readonly chat: Chat }>();
+    mocks.updateChatConnectedScopes.mockReturnValueOnce(held.promise);
+    await act(async () =>
+      mocks.workspace?.api.update("files-0", {
+        cfg: { root: "/manuals/Third", resolvedRoot: "/manuals/Third" },
+      }),
+    );
+    await waitFor(() =>
+      expect(mocks.updateChatConnectedScopes.mock.calls.length).toBeGreaterThan(writes),
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "Remove connection only; keep chat sources" }),
+    );
+    await waitFor(() =>
+      expect(mocks.workspace?.conns.map((edge) => edge.id)).not.toContain("edge-1"),
+    );
+  });
+
+  it.each(["refused", "accepted"])(
+    "binds nothing over a running removal that is then %s, when its folder changes",
+    async (outcome) => {
+      const initial = fixture(["/manuals/Old"]);
+      mocks.initialChat = chat([scope("/manuals/Old")]);
+      mocks.serverChat = mocks.initialChat;
+      persist(initial.wins, initial.conns);
+      render(<AppShell />);
+      await screen.findByTestId("workspace");
+      let settle: () => void = () => undefined;
+      mocks.updateChatConnectedScopes.mockReturnValueOnce(
+        new Promise<{ readonly chat: Chat }>((resolve, reject) => {
+          settle = (): void => {
+            if (outcome === "accepted") resolve({ chat: chat([], 3) });
+            else reject(new ApiError("UNAVAILABLE", "Unavailable", 503));
+          };
+        }),
+      );
+      await act(async () => mocks.workspace?.api.removeConn("edge-0"));
+      await waitFor(() => expect(mocks.updateChatConnectedScopes).toHaveBeenCalledOnce());
+      await act(async () =>
+        mocks.workspace?.api.update("files-0", {
+          cfg: { root: "/manuals/New", resolvedRoot: "/manuals/New" },
+        }),
+      );
+      await act(async () => settle());
+      await waitFor(() =>
+        expect(mocks.workspace?.conns).toHaveLength(outcome === "accepted" ? 0 : 1),
+      );
+      expect(mocks.updateChatConnectedScopes).toHaveBeenCalledOnce();
+      expect(reportFilesScopeDecision).toHaveBeenCalledWith(expect.any(String), {
+        decision: "automatic-suppressed",
+      });
+    },
+  );
+
   it("acknowledges an unchanged sanitized storage replay without scope writes or relationships", async (): Promise<void> => {
     const initial = fixture(["/manuals/Scale", "/manuals/Distinct"]);
     mocks.initialChat = chat([scope("/manuals/Scale"), scope("/manuals/Distinct")]);

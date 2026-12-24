@@ -148,6 +148,7 @@ import {
   chatScopeSourceTransition,
   chatWindowRuntimeTarget,
   releaseFailedChatScopeTransition,
+  heldChatScopeRemoval,
   releaseObsoleteFailedChatScopeTransitions,
   releaseDetachedFailedChatScopeTransitions,
 } from "./windows/chatWindowActivity";
@@ -3087,6 +3088,11 @@ function AppShellInner(): ReactNode {
       chatIdFromWindow(chatWindow) ?? chatWindowRuntimeTarget(chatWindowId)?.conversationId;
     if (conversationId === undefined) return;
     if (retainCurrentFilesConnection(conn, conversationId, nextScope)) return;
+    const removal = heldChatScopeRemoval(conversationId, conn.id);
+    if (removal !== undefined) {
+      reportFilesScopeDecision(removal.correlationId, { decision: "automatic-suppressed" });
+      return;
+    }
     const target: ChatBindingTarget = {
       conversationId,
       sourceWindowId: a.type === "files" ? a.id : b.id,
