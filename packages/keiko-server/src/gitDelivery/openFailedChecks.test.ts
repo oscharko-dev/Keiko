@@ -143,9 +143,11 @@ describe("the folders of red checks past the limit", () => {
   // A forgotten check still holds, so its kind can no longer list its folders as if they were all.
   it("answers an unknown folder for a kind whose check was dropped", () => {
     const checks = new OpenFailedChecks(1);
-    checks.recordRed(report("test", "failed"), { packageDir: "packages/a" }, at(1), 1);
-    checks.recordRed(report("test", "failed"), { packageDir: "packages/b" }, at(2), 2);
-    expect(checks.openPackages(at(2))).toEqual([
+    const first = { packageDir: "packages/a", targetOf: (): string => "tests-package-a" };
+    const second = { packageDir: "packages/b", targetOf: (): string => "tests-package-b" };
+    checks.recordRed(report("test", "failed"), first, at(1), 1);
+    checks.recordRed(report("test", "failed"), second, at(1), 2);
+    expect(checks.openPackages(at(1))).toEqual([
       { kind: "test", packageDir: "packages/b" },
       { kind: "test", packageDir: "" },
     ]);
