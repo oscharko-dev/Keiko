@@ -1655,21 +1655,27 @@ class VerifiedCommitController implements VerifiedCommitService {
       );
       if (stopped !== undefined && result.outcome.status !== "succeeded")
         return this.recordHeld(context, binding, stopped);
-      const headSha =
-        result.outcome.status === "succeeded"
-          ? result.outcome.executionResult.externalId
-          : undefined;
-      if (result.outcome.status === "succeeded" && headSha === undefined)
-        return this.record(context, binding, "recovery-required", "execution-uncertain");
-      return this.record(context, binding, kernelStatus(result), kernelReason(result), {
-        headSha,
-        details: kernelDetails(result),
-        activity: signingActivity(result),
-      });
+      return this.recordKernelResult(context, binding, result);
     } catch (error) {
       this.log(context, "execute", { state: "failed", ...verifiedCommitErrorFields(error) }, true);
       return this.record(context, binding, "recovery-required", "execution-uncertain");
     }
+  }
+
+  private recordKernelResult(
+    context: VerifiedCommitRunContext,
+    binding: VerifiedCommitBinding,
+    result: GitMutationLifecycleResult,
+  ): VerifiedCommitResult {
+    const headSha =
+      result.outcome.status === "succeeded" ? result.outcome.executionResult.externalId : undefined;
+    if (result.outcome.status === "succeeded" && headSha === undefined)
+      return this.record(context, binding, "recovery-required", "execution-uncertain");
+    return this.record(context, binding, kernelStatus(result), kernelReason(result), {
+      headSha,
+      details: kernelDetails(result),
+      activity: signingActivity(result),
+    });
   }
 
   private contextIsCurrent(context: VerifiedCommitRunContext): boolean {

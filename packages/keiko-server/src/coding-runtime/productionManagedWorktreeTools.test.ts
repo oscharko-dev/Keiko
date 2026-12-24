@@ -4422,6 +4422,18 @@ describe("production managed worktree tools", () => {
     };
     const commitProposal: VerifiedCommitProposal = {
       binding: approvalRequiredResult,
+      checked: {
+        runId: "run-1",
+        candidate: {
+          head: { kind: "born", sha: approvalRequiredResult.parentSha },
+          base: { kind: "born", sha: approvalRequiredResult.baseSha },
+          stagedTreeDigest: approvalRequiredResult.stagedTreeDigest,
+          repositoryDigest: approvalRequiredResult.repositoryDigest,
+          clean: true,
+        },
+        editRevision: undefined,
+      },
+      namedTargets: [],
       command: {
         kind: "commit",
         message: "feat: approved",

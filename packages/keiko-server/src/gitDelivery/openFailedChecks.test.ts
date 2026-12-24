@@ -21,8 +21,8 @@ const at = (editRevision: number, runId = "run-1"): CheckState => ({
 
 describe("a red check of another run on the same candidate", () => {
   const candidate = (tree: string): CheckState["candidate"] => ({
-    head: { kind: "unborn", ref: "refs/heads/main" },
-    base: { kind: "unborn", ref: "refs/heads/main" },
+    head: { kind: "unborn", branch: "main", objectIdLength: 40 },
+    base: { kind: "unborn", branch: "main", objectIdLength: 40 },
     stagedTreeDigest: tree,
     repositoryDigest: "repository",
     clean: true,
@@ -108,8 +108,8 @@ describe("a candidate's red check", () => {
     const staged: CheckState = {
       ...at(2),
       candidate: {
-        head: { kind: "unborn", ref: "refs/heads/main" },
-        base: { kind: "unborn", ref: "refs/heads/main" },
+        head: { kind: "unborn", branch: "main", objectIdLength: 40 },
+        base: { kind: "unborn", branch: "main", objectIdLength: 40 },
         stagedTreeDigest: "a",
         repositoryDigest: "repository",
         clean: true,

@@ -1264,32 +1264,38 @@ describe("verified Code-task commit service", () => {
       },
     );
 
-    it.each(["before", "after"])(
-      "never binds passed evidence beside untracked files (red %s the proposal)",
-      async (order) => {
-        service = fullAccess();
-        writeFileSync(join(root, "extra.txt"), "untracked\n");
-        const tests = await open();
-        await verify(lint());
-        const early = order === "after" ? await service.propose("feat: x") : undefined;
-        await service.completeVerification(tests, redReport({ kind: "test" }));
-        const proposal = early ?? (await service.propose("feat: x"));
+    const besideUntracked = async (): Promise<object> => {
+      service = fullAccess();
+      writeFileSync(join(root, "extra.txt"), "untracked\n");
+      const tests = await open();
+      await verify(lint());
+      return tests;
+    };
 
-        if (early !== undefined) {
-          expect(
-            await service.execute(proposal?.proposalId ?? "", undefined, { check: () => true }),
-          ).toMatchObject({ status: "verification-failed", reason: "earlier-check-failed" });
-          // Not stuck: a new proposal binds the failing evidence and Full access commits it.
-          const renewed = (await service.propose("feat: x"))?.proposalId ?? "";
-          expect(await service.execute(renewed, undefined, { check: () => true })).toMatchObject({
-            status: "succeeded",
-          });
-          return;
-        }
-        const id = proposal?.verificationEvidenceId ?? "";
-        expect(JSON.parse(evidence.get(id) ?? "{}")).toMatchObject({ status: "failed" });
-      },
-    );
+    it("never binds passed evidence beside untracked files (red before the proposal)", async () => {
+      const tests = await besideUntracked();
+      await service.completeVerification(tests, redReport({ kind: "test" }));
+
+      const id = (await service.propose("feat: x"))?.verificationEvidenceId ?? "";
+
+      expect(JSON.parse(evidence.get(id) ?? "{}")).toMatchObject({ status: "failed" });
+    });
+
+    it("never commits passed evidence beside untracked files (red after the proposal)", async () => {
+      const tests = await besideUntracked();
+      const early = (await service.propose("feat: x"))?.proposalId ?? "";
+      await service.completeVerification(tests, redReport({ kind: "test" }));
+
+      expect(await service.execute(early, undefined, { check: () => true })).toMatchObject({
+        status: "verification-failed",
+        reason: "earlier-check-failed",
+      });
+      // Not stuck: a new proposal binds the failing evidence and Full access commits it.
+      const renewed = (await service.propose("feat: x"))?.proposalId ?? "";
+      expect(await service.execute(renewed, undefined, { check: () => true })).toMatchObject({
+        status: "succeeded",
+      });
+    });
 
     it("names the passing rerun in the evidence of a commit proof that was held before it", async () => {
       await verify(redReport({ kind: "test" }));

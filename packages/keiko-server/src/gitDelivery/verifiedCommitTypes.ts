@@ -1,4 +1,3 @@
-import type { VerificationKind } from "@oscharko-dev/keiko-contracts";
 import type { ReserveCodingCheckout } from "../coding-runtime/codingRunAdmission.js";
 import type { OpenFailedChecks, VerificationCheckScope } from "./openFailedChecks.js";
 import type { WorkspaceInfo } from "@oscharko-dev/keiko-workspace";
