@@ -5,7 +5,7 @@
 import { lstat } from "node:fs/promises";
 import { join } from "node:path";
 import type { CodingWorkbenchRuntimeGitOutcome } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
-import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
+import { causeChain, keikoStackFrames, type ServerLogSink } from "@oscharko-dev/keiko-activity-log";
 import type { VerifiedCommitResult } from "@oscharko-dev/keiko-contracts";
 import {
   activityLogEvent,
@@ -48,6 +48,20 @@ const OPERATION = defineActivityLogOperation({
       required: false,
       values: ["no-baseline", "status", "commit", "failed"],
     },
+    frames: {
+      type: "string-array",
+      dataClass: "safe-platform-class",
+      required: false,
+      maxLength: 512,
+      maxItems: 8,
+    },
+    causeChain: {
+      type: "string-array",
+      dataClass: "error-kind",
+      required: false,
+      maxLength: 128,
+      maxItems: 5,
+    },
     committed: { type: "boolean", dataClass: "closed-enum", required: false },
     uncommittedCount: { type: "integer", dataClass: "count", required: false },
     uncommittedBeforeCount: { type: "integer", dataClass: "count", required: false },
@@ -89,11 +103,18 @@ type Unreadable = "no-baseline" | "status" | "commit" | "failed";
 interface Observation {
   readonly outcome: CodingWorkbenchRuntimeGitOutcome;
   readonly reason?: Unreadable;
+  readonly thrown?: { readonly frames: string[]; readonly causeChain: string[] };
 }
 
 const unreadable = (reason: Unreadable): Observation => ({
   outcome: { state: "unreadable" },
   reason,
+});
+
+// The failure's body-free place and classes, never its message.
+const failed = (error: unknown): Observation => ({
+  ...unreadable("failed"),
+  thrown: { frames: [...keikoStackFrames(error)], causeChain: [...causeChain(error)] },
 });
 
 async function read(
@@ -159,8 +180,9 @@ async function stamp(top: string, path: string): Promise<string> {
     const stats = await lstat(join(top, path));
     return `${String(stats.size)}:${String(stats.mtimeMs)}`;
   } catch (error) {
-    // A deleted file is a state; anything else is Git's answer not being checkable.
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return "absent";
+    // A deleted file, also one whose folder became a file, is a state. Anything else is not.
+    const { code } = error as NodeJS.ErrnoException;
+    if (code === "ENOENT" || code === "ENOTDIR") return "absent";
     throw error;
   }
 }
@@ -240,14 +262,15 @@ async function observe(
   };
 }
 
-function reportOutcome(sink: ServerLogSink, runId: string, { outcome, reason }: Observation): void {
+function reportOutcome(sink: ServerLogSink, runId: string, seen: Observation): void {
+  const { outcome, reason, thrown } = seen;
   const correlationId = correlationIdOrUnknown(runId);
   if (outcome.state === "unreadable") {
     sink.write(
       activityLogEvent(
         OPERATION,
         { level: "warn", correlationId, errorKind: "internal" },
-        { runId, state: outcome.state, ...(reason === undefined ? {} : { reason }) },
+        { runId, state: outcome.state, ...(reason === undefined ? {} : { reason }), ...thrown },
       ),
     );
     return;
@@ -284,8 +307,8 @@ export class TurnGitOutcomeLedger {
     try {
       root = this.ports.root(runId);
       return root === undefined ? undefined : await this.note(runId, root);
-    } catch {
-      reportOutcome(this.sink(), runId, unreadable("failed"));
+    } catch (error) {
+      reportOutcome(this.sink(), runId, failed(error));
       return { root: root ?? "" };
     }
   }
@@ -304,7 +327,7 @@ export class TurnGitOutcomeLedger {
   public async outcome(runId: string): Promise<CodingWorkbenchRuntimeGitOutcome | undefined> {
     const baseline = this.baselines.get(runId);
     if (baseline === undefined) return undefined;
-    const seen = await observe(this.ports, runId, baseline).catch(() => unreadable("failed"));
+    const seen = await observe(this.ports, runId, baseline).catch(failed);
     this.record(runId, baseline, seen);
     return seen.outcome;
   }

@@ -323,4 +323,16 @@ describe("TurnGitOutcomeLedger", () => {
     await expect(turns.outcome("run-1")).resolves.toHaveProperty("commit");
     expect(successful).toHaveBeenCalledWith("run-1");
   });
+
+  it("answers for a dirty path whose folder was replaced by a file", async () => {
+    mkdirSync(join(root, "d"));
+    write("d/x.txt", "x\n");
+    commit("chore: folder");
+    rmSync(join(root, "d"), { recursive: true });
+    write("d", "now a file\n");
+    const turns = ledger();
+    await begin(turns);
+
+    await expect(turns.outcome("run-1")).resolves.toMatchObject({ state: "read", changed: false });
+  });
 });
