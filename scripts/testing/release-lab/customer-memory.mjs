@@ -135,13 +135,19 @@ export async function withMemoryPressure(exercise) {
 }
 
 async function observePressure(exercise, health) {
-  let drifted = false;
+  // The first figure outside the range, so that a failed measurement says by how much.
+  let drifted;
   const monitor = schedule(() => {
     const available = availableMemory();
-    drifted ||= available < MIN_FREE || available > MAX_FREE;
+    if (available < MIN_FREE || available > MAX_FREE) drifted ??= available;
   }, 250);
   const assertStable = () => {
-    if (drifted) throw new Error("physical available memory drifted during the Workbench run");
+    if (drifted !== undefined) {
+      const free = Math.round(drifted / 1024 ** 2);
+      throw new Error(
+        `physical available memory drifted during the Workbench run: ${free} MiB free`,
+      );
+    }
     health();
     assertPressure();
   };

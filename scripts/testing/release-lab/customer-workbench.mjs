@@ -627,6 +627,18 @@ export function reportEditPath(context, runId) {
   );
 }
 
+/** The run's end and its own log lines, by closed fields only: the job log is public. */
+export function unclosedOutcome(lines, finished) {
+  const own = lines
+    .filter(({ correlationId }) => correlationId === finished?.runId)
+    .map((line) =>
+      [line.op, line.errorKind ?? line.extra?.errorKind, line.reason ?? line.extra?.reason]
+        .filter((field) => field !== undefined)
+        .join(":"),
+    );
+  return `unclosed outcome: state ${finished?.state ?? "none"}, failure ${finished?.failureCode ?? "none"}, run lines ${own.join(" ") || "none"}`;
+}
+
 function windowsBoundaryVerdict(context, finished) {
   const runId = finished?.runId;
   if (finished?.state === "succeeded") {
@@ -644,6 +656,8 @@ function windowsBoundaryVerdict(context, finished) {
     endedAtRefusedSupervisor(activityLogLines(context.stateDir), runId)
   )
     return "supervisor-blocked";
+  // Names what the run did instead; the machine and its log are gone once the job ends.
+  process.stdout.write(`${unclosedOutcome(activityLogLines(context.stateDir), finished)}\n`);
   throw new Error("the Windows run did not expose a closed application-control outcome");
 }
 
