@@ -20,7 +20,7 @@ import {
 } from "../../../tests/support/testCertificateAuthority.js";
 import { buildUiHandlerDeps, type UiHandlerDeps } from "./deps.js";
 import { handleGatewayCertificate } from "./gateway-certificate-route.js";
-import { handleGatewaySetup } from "./gateway-setup.js";
+import { discoverGatewayRerankers, handleGatewaySetup } from "./gateway-setup.js";
 import { createServerLogger, setServerLogger } from "./observability/index.js";
 import type { RouteContext, RouteResult } from "./routes.js";
 
@@ -188,9 +188,29 @@ describe("adding a company certificate in model setup", () => {
     expect(running()).toEqual([authority]);
   });
 
+  it("uses it when the gateway is asked for its rerankers", async () => {
+    const provider = deps.gatewayConfig?.current()?.providers[0];
+    if (provider === undefined) throw new Error("no provider");
+    const asked: (readonly string[])[] = [];
+    const spied: UiHandlerDeps = {
+      ...deps,
+      gatewayModelDiscovery: (_url, _key, _header, egress) => {
+        asked.push((egress?.hostCertificates ?? []).map((entry) => entry.authority));
+        return Promise.resolve([]);
+      },
+    };
+    await discoverGatewayRerankers(
+      spied,
+      provider,
+      "test-correlation",
+      new AbortController().signal,
+    );
+    expect(asked).toEqual([[authority]]);
+  });
+
   it("uses it for the tool check of the model too", () => {
     const capability = deps.gatewayConfig?.current()?.capabilities?.[0];
-    expect(capability?.toolCallingVerification?.status).not.toBe("unverified");
+    expect(capability?.toolCallingVerification?.status).toBe("unsupported");
   });
 
   it("adds it to a running configuration that already has a certificate block", async () => {

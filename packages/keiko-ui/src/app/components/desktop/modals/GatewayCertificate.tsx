@@ -100,7 +100,7 @@ function ConfirmLines({ check }: Readonly<{ check: GatewayCertificateCheck }>): 
     <>
       {/* Every certificate of the file is trusted, so every one is shown. */}
       {(check.certificates ?? []).map((certificate) => (
-        <Fragment key={`${certificate.issuer} ${certificate.validTo}`}>
+        <Fragment key={`${certificate.subject} ${certificate.issuer} ${certificate.validTo}`}>
           <span>{t(certificateKey("issuer"), { issuer: certificate.issuer })}</span>
           <br />
           <span>

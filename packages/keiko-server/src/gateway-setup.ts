@@ -2544,7 +2544,7 @@ export async function discoverGatewayRerankers(
     provider.baseUrl,
     provider.apiKey,
     provider.apiKeyHeaderName ?? DEFAULT_API_KEY_HEADER_NAME,
-    currentGatewayEgressConfig(deps),
+    provider.egress ?? currentGatewayEgressConfig(deps),
     correlationId,
   ] as const;
   const discovered = await awaitSetupOperation(

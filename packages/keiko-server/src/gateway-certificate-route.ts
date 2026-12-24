@@ -149,7 +149,11 @@ async function judge(
       await handshake(request.baseUrl, egress, note("handshake-with-file"), correlationId)
     ];
   if (verdict === "fits") return { verdict, id };
-  if (created) discardCompanyCertificate(configPath, id);
+  // A second check of the same file may have been saved while this one waited.
+  const saved = deps.gatewayConfig?.current()?.gatewayCertificates ?? [];
+  if (created && !saved.some((entry) => entry.caPath === caPath)) {
+    discardCompanyCertificate(configPath, id);
+  }
   return { verdict };
 }
 
