@@ -8892,6 +8892,51 @@ describe("CodingWorkbenchWindow #3389 mark-ready propose control", () => {
 });
 
 describe("CodingWorkbenchWindow planned continuations (#4947)", () => {
+  // Both failed reads give way in a short window, so neither may stay in the header of a session.
+  it("stands a failed read in the place that gives way, beside the skills one", async () => {
+    vi.mocked(fetchCodingSchedules).mockRejectedValueOnce(new Error("unreachable"));
+    skillsHookMock.mockReturnValue({ status: "unavailable", skills: null, retry: vi.fn() });
+    taskSessionHookMock.mockReturnValue({
+      ...defaultTaskSession(),
+      detail: {
+        task: {
+          id: "task-7",
+          title: "task-7",
+          projectPath: "/repos/keiko-checkout",
+          modelId: "coding",
+          branch: "dev",
+          workspaceId: "workspace-1",
+          taskId: "task-7",
+          status: "active",
+          createdAt: 1,
+          updatedAt: 1,
+        },
+        messages: [],
+        truncated: false,
+      },
+    });
+    renderWorkbench(
+      liveState({
+        run: {
+          status: "ready",
+          error: null,
+          value: snapshot({ state: "running", runId: "run-1" }),
+        },
+        events: [event(1)],
+      }),
+      actions(),
+      undefined,
+      activeWorkspaceWithBinding("/repos/keiko-checkout", "/repos/keiko-checkout"),
+    );
+
+    const failed = await screen.findByText(
+      "The schedules could not be read or changed. Try again.",
+    );
+    const place = screen.getByTestId("coding-head-notices");
+    expect(failed.closest("section")?.parentElement).toBe(place);
+    expect(screen.getByTestId("coding-skills-unread").parentElement).toBe(place);
+  });
+
   it("counts them on the task menu and in its entry", async () => {
     vi.mocked(fetchCodingSchedules).mockResolvedValueOnce({
       taskId: "task-7",
