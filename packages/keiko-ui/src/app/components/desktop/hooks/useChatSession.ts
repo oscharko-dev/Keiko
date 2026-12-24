@@ -6426,7 +6426,32 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
     [selectionUnavailable, refuseHeldSelection],
   );
 
-  const waitingForSourcesRef = useRef(false);
+  const waitingForSourcesRef = useRef<string | undefined>(undefined);
+  // What the person sees of this send. Anything changed during a wait ends the send, so it never
+  // overwrites newer input or sends from a conversation that is no longer shown.
+  const composerStamp = useCallback(
+    (): readonly unknown[] => [
+      mountedRef.current,
+      sessionStateRef.current.activeChat?.id,
+      sessionStateRef.current.selectedModel,
+      draftRevisionRef.current,
+      pendingAttachmentsRef.current,
+    ],
+    [],
+  );
+  const confirmedSendChat = useCallback(
+    async (chat: Chat, correlationId: string): Promise<Chat | undefined> => {
+      if (waitingForSourcesRef.current === chat.id) return undefined;
+      waitingForSourcesRef.current = chat.id;
+      const before = composerStamp();
+      const confirmed = await afterSourceChange(chat, correlationId);
+      if (waitingForSourcesRef.current === chat.id) waitingForSourcesRef.current = undefined;
+      return composerStamp().every((value, index) => value === before[index])
+        ? confirmed
+        : undefined;
+    },
+    [composerStamp],
+  );
   const sendMessage = useCallback(
     async (options?: SendMessageOptions): Promise<SendMessageOutcome> => {
       const attachmentSnapshot = attachmentsForSend(options, pendingAttachments);
@@ -6438,13 +6463,11 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         options?.canonicalVoiceTarget === undefined &&
         hasPendingSourceWrite(activeChat.id)
       ) {
-        if (waitingForSourcesRef.current) return { status: "not-sent" };
-        waitingForSourcesRef.current = true;
-        activeChat = await afterSourceChange(
+        activeChat = await confirmedSendChat(
           activeChat,
           options?.correlationId ?? newClientCorrelationId(),
         );
-        waitingForSourcesRef.current = false;
+        if (activeChat === undefined) return { status: "not-sent" };
       }
       const admission = admitCurrentSource(
         resolveSendMessageAdmission({
@@ -6607,6 +6630,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       state.activeChat,
       selectedSessionModelId,
       pendingAttachments,
+      confirmedSendChat,
       clearAdmittedDraft,
       executeSendAttempt,
       presentCompletedSend,
