@@ -4,8 +4,10 @@
 // started unchanged as a child process. A small loopback front in this file adds only what a person's
 // gateway setup and model check need from a real gateway and that mock does not offer: the model list
 // (`GET /v1/models`), and the readiness tool call (`report_readiness` with `{"status":"ok"}`, then a
-// plain answer once the tool result comes back). It also counts the chat requests, so a bench can
-// prove that a restored model was not asked again. It keeps no request bodies.
+// plain answer once the tool result comes back). It answers only requests that carry the seeded
+// token, as a gateway does. It counts the chat requests, so a bench can prove that a restored model
+// was not asked again, and the chat requests that carry a marker text (an attachment's), so a bench
+// can prove that a stored attachment still reaches the model. It keeps no request bodies.
 //
 // The mock imports the built server's prompt constants, so the checkout must be built.
 import { spawn as nodeSpawn } from "node:child_process";
@@ -26,6 +28,7 @@ export const READINESS_TOOL = "report_readiness";
 const MAX_BODY_BYTES = 8 * 1024 * 1024;
 const READY_TIMEOUT_MS = 30_000;
 const POLL_MS = 100;
+const HEALTH_TIMEOUT_MS = 5_000;
 
 /** The answer the front gives itself, or undefined when the mock answers. Pure, for the tests. */
 export function frontAnswer(method, pathname, rawBody) {
@@ -145,12 +148,28 @@ function forward(request, response, body, mockPort) {
   upstream.end(body);
 }
 
-function createFront(mockPort, counts) {
+/** Whether `request` carries `Bearer <token>`; without a token every request is accepted. */
+function authorized(headers, token) {
+  return token === undefined || headers.authorization === `Bearer ${token}`;
+}
+
+function count(counts, pathname, body, marker) {
+  if (!pathname.endsWith("/chat/completions")) return;
+  counts.chat += 1;
+  if (marker !== undefined && body.includes(marker)) counts.marked += 1;
+}
+
+function createFront(mockPort, counts, { token, marker }) {
   return createServer((request, response) => {
     void readBody(request).then(
       (body) => {
+        if (!authorized(request.headers, token)) {
+          response.writeHead(401, { "content-type": "application/json" });
+          response.end(JSON.stringify({ error: { message: "invalid token" } }));
+          return;
+        }
         const pathname = new URL(request.url ?? "/", "http://127.0.0.1").pathname;
-        if (pathname.endsWith("/chat/completions")) counts.chat += 1;
+        count(counts, pathname, body, marker);
         const answer = frontAnswer(request.method, pathname, body.toString("utf8"));
         if (answer?.kind === "json") {
           response.writeHead(200, { "content-type": "application/json" });
@@ -220,20 +239,25 @@ async function startMockProcess(spawn, port, fetchImpl) {
 
 /**
  * Starts the mock and its front (on `port`, default any free one). Returns
- * `{ baseUrl, origin, port, chatRequests(), readinessRequests(), alive(), stop() }`; `baseUrl` ends in `/v1`
- * and is what a person enters as the gateway's Base URL. `readinessRequests()` counts the model
- * readiness checks Keiko started (the requests that offer the readiness tool).
+ * `{ baseUrl, origin, port, chatRequests(), readinessRequests(), markedRequests(), alive(), stop() }`;
+ * `baseUrl` ends in `/v1` and is what a person enters as the gateway's Base URL. With `token`, the
+ * front answers only requests that carry it. `readinessRequests()` counts the model readiness
+ * checks Keiko started (the requests that offer the readiness tool), `markedRequests()` the chat
+ * requests whose body holds `marker`.
  */
 export async function startModelMock({
   port: frontPort = 0,
   spawn = nodeSpawn,
   reservePort = reserveLoopbackPort,
-  fetchImpl = (url) => globalThis.fetch(url),
+  fetchImpl = (url) =>
+    globalThis.fetch(url, { signal: globalThis.AbortSignal.timeout(HEALTH_TIMEOUT_MS) }),
+  token,
+  marker,
 } = {}) {
   const mockPort = await reservePort();
   const mock = await startMockProcess(spawn, mockPort, fetchImpl);
-  const counts = { chat: 0, readiness: 0 };
-  const front = createFront(mockPort, counts);
+  const counts = { chat: 0, readiness: 0, marked: 0 };
+  const front = createFront(mockPort, counts, { token, marker });
   try {
     front.listen(frontPort, "127.0.0.1");
     await once(front, "listening");
@@ -250,6 +274,7 @@ export async function startModelMock({
     baseUrl: `${origin}/v1`,
     chatRequests: () => counts.chat,
     readinessRequests: () => counts.readiness,
+    markedRequests: () => counts.marked,
     alive: () => !mock.exited(),
     stop: async () => {
       front.closeAllConnections();

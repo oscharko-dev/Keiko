@@ -1,7 +1,7 @@
 // Upgrade lab (#4956), shared session helpers: one sandbox per seeded data folder. Everything a Keiko run
-// reads or writes lives below the sandbox root: the home folder (HOME, USERPROFILE, APPDATA,
-// LOCALAPPDATA, XDG_*), Keiko's state folder inside that home, the start folder, the browser
-// profile and the process log. Nothing in this folder knows about upgrades, so the clock bench
+// reads or writes lives below the sandbox root: the home folder (HOME, USERPROFILE, HOMEDRIVE and
+// HOMEPATH, APPDATA, LOCALAPPDATA, XDG_*), Keiko's state folder inside that home, the start folder, the browser
+// profile and the process log. Nothing in this file knows about upgrades, so the clock bench
 // (#4957) can use it as it is.
 import { randomBytes } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -55,10 +55,20 @@ function passthrough(source) {
   return env;
 }
 
+/**
+ * On Windows a child process inherits HOMEDRIVE and HOMEPATH from the lab when its environment
+ * lacks them (libuv adds them), and they point at the person's home: the sandbox sets them itself.
+ */
+function homeDriveEnv(homeDir) {
+  const drive = /^([A-Za-z]:)([\\/].*)$/u.exec(homeDir);
+  return drive === null ? {} : { HOMEDRIVE: drive[1], HOMEPATH: drive[2] };
+}
+
 function folderEnv(layout) {
   return {
     HOME: layout.homeDir,
     USERPROFILE: layout.homeDir,
+    ...homeDriveEnv(layout.homeDir),
     APPDATA: join(layout.homeDir, "AppData", "Roaming"),
     LOCALAPPDATA: join(layout.homeDir, "AppData", "Local"),
     XDG_CONFIG_HOME: join(layout.homeDir, ".config"),
@@ -114,8 +124,9 @@ export function sandboxEnv(layout, { source = process.env, proxyUrl = CLOSED_LOO
 
 /**
  * Creates the sandbox folders and returns `{ root, dataDir, homeDir, startDir, workDir, profileDir,
- * logDir, env, launcherSecret }`. The data folder can be started again after any stop, also by
- * another version: the sandbox never changes after it was created.
+ * tempDir, logDir, env, launcherSecret }`. Its folders, environment and launcher secret stay the
+ * same for its whole life, so the data folder can be started again after any stop, also by another
+ * version; what Keiko writes into it is the data under test.
  */
 export function createSandbox({ root, label, proxyUrl, source, launcherSecret } = {}) {
   const layout = sandboxLayout(root, label);

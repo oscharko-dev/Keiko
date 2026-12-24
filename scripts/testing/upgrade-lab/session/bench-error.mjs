@@ -1,6 +1,7 @@
 // Upgrade lab (#4956), shared session helpers: a failure of the bench itself, never of the product.
-// Every bench failure carries one reason from a closed list, so a result file names what broke
-// without free text; the run then ends with exit code 2.
+// Every bench failure carries one reason from a closed list (an unknown one becomes `internal`),
+// so a result file names what broke without free text; the message goes only to bench-error.log.
+// The run then ends with exit code 2.
 export const BENCH_FAILURE_REASONS = Object.freeze([
   "usage",
   "prepare",
@@ -24,6 +25,7 @@ export const BENCH_FAILURE_REASONS = Object.freeze([
   "service-stop",
   "service-lost",
   "real-folder-touched",
+  "real-folder-unlisted",
   "output-folder",
   "internal",
 ]);

@@ -4,7 +4,8 @@
 // messages, stops and kills is the server that answers HTTP: `keiko start` would hand the work to a
 // detached child, and `keiko ui` re-executes itself only when that flag is missing. A clean stop
 // writes the pid-bound `<state>/ui.shutdown` request that `keiko stop` writes (the Windows-safe
-// channel, #3351); an unclean stop kills the process tree. Both stops prove that the process is gone
+// channel, #3351); an unclean stop kills the process tree, unless the server has already exited
+// (its process id may then belong to another process). Both stops prove that the process is gone
 // and that its port is free before they return.
 import { spawn as nodeSpawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
@@ -24,6 +25,7 @@ const CLEAN_STOP_TIMEOUT_MS = 120_000;
 const KILL_WAIT_MS = 30_000;
 const PORT_FREE_WAIT_MS = 15_000;
 const POLL_MS = 250;
+const HEALTH_TIMEOUT_MS = 5_000;
 
 /** The node arguments of one server start: preload flags first, then the CLI entry. */
 export function keikoArgs({ bin, port, execArgv = [] }) {
@@ -171,7 +173,10 @@ async function settledWithin(promise, timeoutMs, deps) {
 
 async function healthOk(origin, deps) {
   try {
-    const response = await deps.fetch(`${origin}/api/health`, { redirect: "manual" });
+    const response = await deps.fetch(`${origin}/api/health`, {
+      redirect: "manual",
+      signal: globalThis.AbortSignal.timeout(HEALTH_TIMEOUT_MS),
+    });
     await response.body?.cancel();
     return response.ok;
   } catch {
@@ -233,8 +238,12 @@ async function awaitReadiness(state, deps, readinessTimeoutMs) {
   }
 }
 
-/** Kills the server's tree; returns the kill's error, so the caller keeps its own reason. */
+/**
+ * Kills the server's tree; returns the kill's error, so the caller keeps its own reason. A server
+ * that has exited is not killed: its process id may already belong to another process.
+ */
 function killFailure(state, deps) {
+  if (state.exit !== undefined) return undefined;
   try {
     deps.killTree(state.pid);
     return undefined;
@@ -303,6 +312,8 @@ export async function startKeiko(options, overrides = {}) {
   // Nothing awaits between this check and the registration below, so no kill can fall between.
   if (serversRefused) throw new BenchError("start", "the lab is ending; no server starts any more");
   const child = spawnServer({ execArgv: [], extraEnv: {}, ...options, ipc, secretChannel }, deps);
+  // Listened to before anything else: a spawn that failed reports it as an `error` event.
+  const exited = exitPromise(child);
   if (!Number.isInteger(child.pid))
     throw new BenchError("start", "the server process did not start");
   const state = {
@@ -310,11 +321,15 @@ export async function startKeiko(options, overrides = {}) {
     port,
     origin: `http://${LOOPBACK_HOST}:${String(port)}`,
     dataDir: sandbox.dataDir,
-    exited: exitPromise(child),
+    exited,
+    exit: undefined,
   };
   const live = { pid: state.pid, kill: deps.killTree };
   LIVE_SERVERS.add(live);
-  void state.exited.then(() => LIVE_SERVERS.delete(live));
+  void exited.then((exit) => {
+    state.exit = exit;
+    LIVE_SERVERS.delete(live);
+  });
   await awaitReadiness(state, deps, readinessTimeoutMs);
   return {
     origin: state.origin,

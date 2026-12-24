@@ -140,6 +140,46 @@ export function claimLabOutput(outDir, bench) {
   return out;
 }
 
+function processRuns(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error?.code === "EPERM";
+  }
+}
+
+/** Refuses a mark that another running process holds; a stale mark is left for removal. */
+function refuseHeldLock(lock, pid, alive) {
+  const holder = Number.parseInt(readFileSync(lock, "utf8"), 10);
+  if (Number.isInteger(holder) && holder !== pid && alive(holder)) {
+    throw new BenchError(
+      "output-folder",
+      `another lab run (process ${String(holder)}) uses this output folder`,
+    );
+  }
+}
+
+/**
+ * Marks a claimed output folder as used by this process, so a second run on the same folder cannot
+ * empty the first one's sandboxes. A mark left by a process that no longer runs is taken over.
+ * Returns the function that removes the mark.
+ */
+export function lockLabOutput(outDir, bench, { pid = process.pid, alive = processRuns } = {}) {
+  const lock = join(resolve(outDir), `.keiko-lab-${bench}-running`);
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      writeFileSync(lock, `${String(pid)}\n`, { flag: "wx" });
+      return () => rmSync(lock, { force: true });
+    } catch (error) {
+      if (error?.code !== "EEXIST") throw error;
+    }
+    refuseHeldLock(lock, pid, alive);
+    rmSync(lock, { force: true });
+  }
+  throw new BenchError("output-folder", "the output folder could not be marked as in use");
+}
+
 /** Empties one sub-folder of a claimed output folder; refuses anything outside it. */
 export function resetLabFolder(outDir, name) {
   const out = resolve(outDir);

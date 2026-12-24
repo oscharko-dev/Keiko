@@ -3,7 +3,7 @@
 // `artifact.json` it writes, and checks that record itself (schema 1 only).
 import { spawnSync as nodeSpawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { BenchError } from "./bench-error.mjs";
@@ -122,13 +122,17 @@ function prepareArgs(target, out) {
  * already installed there is used again: a published version never changes. A package file and the
  * checkout are installed fresh every time.
  */
-export function prepareKeiko(
-  { target, out },
-  { spawnSync = nodeSpawnSync, exists = existsSync, writeLog = defaultWriteLog } = {},
-) {
+export function prepareKeiko({ target, out }, overrides = {}) {
+  const { spawnSync, exists, writeLog, buildProblem, identify } = {
+    ...PREPARE_DEPS,
+    ...overrides,
+  };
   const directory = resolve(out);
   const ready = reusable(target, directory, exists);
-  if (ready !== undefined) return { ...ready, reused: true };
+  if (ready !== undefined) return { ...ready, build: identify(target), reused: true };
+  const problem = target.from === "checkout" ? buildProblem() : undefined;
+  if (problem !== undefined) throw new BenchError("prepare", problem);
+  const build = identify(target);
   const result = spawnSync(process.execPath, prepareArgs(target, directory), {
     encoding: "utf8",
     timeout: PREPARE_TIMEOUT_MS,
@@ -137,15 +141,89 @@ export function prepareKeiko(
   // The install output stays next to the install for a person to read; it never enters a result.
   writeLog(`${directory}.prepare.log`, `${result.stdout ?? ""}${result.stderr ?? ""}`);
   if (result.status !== 0) {
-    throw new BenchError(
-      "prepare",
-      `preparing ${target.label} failed (exit ${String(result.status)})`,
-    );
+    const ended = result.signal ? `signal ${result.signal}` : `exit ${String(result.status)}`;
+    throw new BenchError("prepare", `preparing ${target.label} failed (${ended})`, {
+      cause: result.error,
+    });
   }
-  return { ...validateArtifactRecord(readRecord(directory), target, exists), reused: false };
+  return { ...validateArtifactRecord(readRecord(directory), target, exists), build, reused: false };
+}
+
+// What a checkout install packs: the CLI from `npm run build` and `npm run prepare:bin`, the UI
+// from `npm run build:ui`. Without them the lab would test a missing or an older interface.
+const CHECKOUT_BUILD = Object.freeze({
+  cli: ["dist", "cli", "index.js"],
+  ui: ["dist", "ui", "static", "index.html"],
+  uiHashes: ["dist", "ui", "csp-hashes.json"],
+});
+const UI_SOURCES = ["packages", "keiko-ui", "src"];
+
+function newestMtime(directory) {
+  let newest = 0;
+  for (const entry of readdirSync(directory, { withFileTypes: true, recursive: true })) {
+    if (!entry.isFile()) continue;
+    newest = Math.max(newest, statSync(join(entry.parentPath, entry.name)).mtimeMs);
+  }
+  return newest;
+}
+
+/**
+ * Why the checkout cannot be installed as it stands, or undefined: a build output that is missing,
+ * or a UI build older than the newest UI source.
+ */
+export function checkoutBuildProblem(
+  root = REPO_ROOT,
+  { exists = existsSync, mtime = (path) => statSync(path).mtimeMs, newest = newestMtime } = {},
+) {
+  const missing = Object.values(CHECKOUT_BUILD).find((parts) => !exists(join(root, ...parts)));
+  if (missing !== undefined) {
+    return `the checkout has no ${missing.join("/")}: run npm run build, npm run prepare:bin and npm run build:ui`;
+  }
+  if (mtime(join(root, ...CHECKOUT_BUILD.ui)) < newest(join(root, ...UI_SOURCES))) {
+    return "the checkout's UI build is older than its sources: run npm run build:ui";
+  }
+  return undefined;
+}
+
+/** What names the build itself: the version for npm, the file digest or the checkout's commit. */
+export function buildIdentity(target, { readFile = readFileSync, git = gitOutput } = {}) {
+  if (target.from === "npm") return { from: "npm", version: target.source };
+  if (target.from === "tarball") {
+    return {
+      from: "tarball",
+      sha256: createHash("sha256").update(readFile(target.source)).digest("hex"),
+    };
+  }
+  return {
+    from: "checkout",
+    commit: git(["rev-parse", "HEAD"]),
+    dirty: git(["status", "--porcelain"]) !== "",
+  };
+}
+
+function gitOutput(args) {
+  const result = nodeSpawnSync("git", args, {
+    cwd: REPO_ROOT,
+    encoding: "utf8",
+    windowsHide: true,
+  });
+  if (result.status !== 0) {
+    throw new BenchError("prepare", `git ${args[0]} failed in the checkout`, {
+      cause: result.error,
+    });
+  }
+  return result.stdout.trim();
 }
 
 function defaultWriteLog(file, text) {
   mkdirSync(dirname(file), { recursive: true });
   writeFileSync(file, text);
 }
+
+const PREPARE_DEPS = Object.freeze({
+  spawnSync: nodeSpawnSync,
+  exists: existsSync,
+  writeLog: defaultWriteLog,
+  buildProblem: () => checkoutBuildProblem(),
+  identify: (target) => buildIdentity(target),
+});

@@ -1,10 +1,18 @@
 // Unit tests for the upgrade lab's model mock front, browser pairing, result file and real-folder
 // guard (scripts/testing/upgrade-lab/session, #4956). The model mock test starts the e2e mock as a
 // child process on a free loopback port; nothing leaves loopback, and no browser is launched.
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { join, resolve, sep } from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   allowedRequestUrl,
@@ -18,12 +26,17 @@ import {
   killMockProcesses,
   startModelMock,
 } from "../testing/upgrade-lab/session/model-mock.mjs";
-import { listingDigest, realKeikoFolders } from "../testing/upgrade-lab/session/real-folders.mjs";
+import {
+  listingDigest,
+  realFolderHolding,
+  realKeikoFolders,
+} from "../testing/upgrade-lab/session/real-folders.mjs";
 import {
   canonicalJson,
   claimLabOutput,
   exitCodeFor,
   labSourceDigest,
+  lockLabOutput,
   recordJson,
   resetLabFolder,
   verdictDigest,
@@ -103,14 +116,26 @@ describe("frontAnswer", () => {
 
 describe("startModelMock", () => {
   it("serves discovery and the probe itself, forwards chat to the mock and counts chat requests", async () => {
-    const mock = await startModelMock();
+    const mock = await startModelMock({ token: "lab-token", marker: "LAB_MARKER" });
+    const auth = { authorization: "Bearer lab-token" };
     try {
+      // A request without the seeded token, or with another one, is refused and not counted.
+      for (const headers of [{}, { authorization: "Bearer other" }]) {
+        const refused = await globalThis.fetch(`${mock.baseUrl}/chat/completions`, {
+          method: "POST",
+          headers,
+          body: probe(),
+        });
+        expect(refused.status).toBe(401);
+        await refused.text();
+      }
+      expect(mock.chatRequests()).toBe(0);
       const models = await globalThis
-        .fetch(`${mock.baseUrl}/models`)
+        .fetch(`${mock.baseUrl}/models`, { headers: auth })
         .then((response) => response.json());
       expect(models.data[0].id).toBe(CHAT_MODEL_ID);
       const buffered = await globalThis
-        .fetch(`${mock.baseUrl}/chat/completions`, { method: "POST", body: probe() })
+        .fetch(`${mock.baseUrl}/chat/completions`, { method: "POST", headers: auth, body: probe() })
         .then((response) => response.json());
       expect(buffered.choices[0].message.tool_calls[0].function).toEqual({
         name: READINESS_TOOL,
@@ -119,24 +144,26 @@ describe("startModelMock", () => {
       const streamed = await globalThis
         .fetch(`${mock.baseUrl}/chat/completions`, {
           method: "POST",
+          headers: auth,
           body: probe({ stream: true }),
         })
         .then((response) => response.text());
       expect(streamed).toContain('"finish_reason":"tool_calls"');
       expect(streamed.trimEnd().endsWith("data: [DONE]")).toBe(true);
-      const chat = await globalThis.fetch(`${mock.baseUrl}/chat/completions`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          model: CHAT_MODEL_ID,
-          messages: [{ role: "user", content: "ping" }],
-        }),
-      });
-      expect(chat.status).toBe(200);
-      await chat.text();
-      expect(mock.chatRequests()).toBe(3);
-      // Only the two probes offered the readiness tool; the ordinary chat is no readiness check.
+      for (const content of ["ping", "context: LAB_MARKER"]) {
+        const chat = await globalThis.fetch(`${mock.baseUrl}/chat/completions`, {
+          method: "POST",
+          headers: { "content-type": "application/json", ...auth },
+          body: JSON.stringify({ model: CHAT_MODEL_ID, messages: [{ role: "user", content }] }),
+        });
+        expect(chat.status).toBe(200);
+        await chat.text();
+      }
+      expect(mock.chatRequests()).toBe(4);
+      // Only the two probes offered the readiness tool; the ordinary chats are no readiness check.
       expect(mock.readinessRequests()).toBe(2);
+      // Only the chat whose body held the marker carried it.
+      expect(mock.markedRequests()).toBe(1);
       expect(mock.alive()).toBe(true);
     } finally {
       await mock.stop();
@@ -146,16 +173,37 @@ describe("startModelMock", () => {
 
   it("stops its mock process and is a start failure when the front's port is taken", async () => {
     const { createServer } = await import("node:net");
+    const { EventEmitter } = await import("node:events");
     const holder = createServer();
     await new Promise((resolveListen) => holder.listen(0, "127.0.0.1", resolveListen));
+    const events = [];
+    const spawn = () => {
+      const child = new EventEmitter();
+      child.kill = () => {
+        events.push("killed");
+        globalThis.queueMicrotask(() => {
+          events.push("exited");
+          child.emit("exit", null, "SIGTERM");
+        });
+      };
+      return child;
+    };
     try {
-      await expect(startModelMock({ port: holder.address().port })).rejects.toMatchObject({
-        reason: "start",
-      });
+      await expect(
+        startModelMock({
+          port: holder.address().port,
+          spawn,
+          reservePort: async () => 9,
+          fetchImpl: async () => ({ ok: true, body: null }),
+        }),
+      ).rejects.toMatchObject({ reason: "start" });
+      // The start waits for the mock's exit before it fails, so no mock outlives it.
+      expect(events).toEqual(["killed", "exited"]);
+      expect(killMockProcesses()).toBe(0);
     } finally {
       await new Promise((resolveClose) => holder.close(resolveClose));
     }
-  }, 60_000);
+  });
 
   it("is a start failure when the mock process dies at once", async () => {
     const { EventEmitter } = await import("node:events");
@@ -250,11 +298,12 @@ describe("browser", () => {
     fragment: (attestation) => `#keiko-app-session=${attestation}`,
   };
 
-  function fakeChromium({ cookieAfterGoto }) {
+  function fakeChromium({ cookieAfterGoto, gotoError }) {
     const state = { routes: [], visited: [], closed: 0, cookie: undefined, launch: undefined };
     const page = {
       goto: async (url) => {
         state.visited.push(url);
+        if (gotoError !== undefined) throw gotoError;
         if (cookieAfterGoto) state.cookie = `cookie-${String(state.visited.length)}`;
       },
     };
@@ -294,6 +343,25 @@ describe("browser", () => {
       result,
     };
   };
+
+  it("is a pairing failure, with its cause, when the page does not load, and closes the browser", async () => {
+    const gotoError = new Error("net::ERR_CONNECTION_REFUSED");
+    const { state, chromium, loadModules } = fakeChromium({ cookieAfterGoto: true, gotoError });
+    await expect(
+      openPairedBrowser({
+        origin: "http://127.0.0.1:4100",
+        launcherSecret: "x".repeat(64),
+        profileDir: tempRoot(),
+        chromium,
+        loadModules,
+      }),
+    ).rejects.toMatchObject({
+      reason: "pairing",
+      message: "the page did not load",
+      cause: gotoError,
+    });
+    expect(state.closed).toBe(1);
+  });
 
   it("pairs through the launcher attestation, blocks foreign requests and pairs again", async () => {
     const { state, chromium, loadModules } = fakeChromium({ cookieAfterGoto: true });
@@ -448,14 +516,56 @@ describe("result file", () => {
     expect(() => claimLabOutput(foreign, "upgrade-lab")).toThrow(
       expect.objectContaining({ reason: "output-folder" }),
     );
-    expect(() => claimLabOutput(process.cwd(), "upgrade-lab")).toThrow(
-      expect.objectContaining({ reason: "output-folder" }),
-    );
+    // A folder this bench owns is still refused while it holds the working directory.
+    const inside = join(out, "work");
+    mkdirSync(inside);
+    const cwd = vi.spyOn(process, "cwd").mockReturnValue(inside);
+    try {
+      expect(() => claimLabOutput(out, "upgrade-lab")).toThrow(
+        expect.objectContaining({
+          reason: "output-folder",
+          message: "refusing a root, the working directory or its parent",
+        }),
+      );
+      expect(() => claimLabOutput(inside, "upgrade-lab")).toThrow(
+        expect.objectContaining({ reason: "output-folder" }),
+      );
+    } finally {
+      cwd.mockRestore();
+    }
+    rmSync(inside, { recursive: true });
+    expect(claimLabOutput(out, "upgrade-lab")).toBe(out);
     expect(() => claimLabOutput(join(root, "x"), "Bad Name")).toThrow(TypeError);
     const link = join(root, "link");
     symlinkSync(out, link, "junction");
     expect(() => claimLabOutput(link, "upgrade-lab")).toThrow(
       expect.objectContaining({ reason: "output-folder" }),
+    );
+  });
+
+  it("marks an output folder as in use, refuses a running holder and takes over a stale mark", () => {
+    const out = claimLabOutput(join(tempRoot(), "out"), "upgrade-lab");
+    const mark = join(out, ".keiko-lab-upgrade-lab-running");
+    const release = lockLabOutput(out, "upgrade-lab", { pid: 100, alive: () => true });
+    expect(readFileSync(mark, "utf8")).toBe("100\n");
+    expect(() => lockLabOutput(out, "upgrade-lab", { pid: 200, alive: () => true })).toThrow(
+      expect.objectContaining({
+        reason: "output-folder",
+        message: "another lab run (process 100) uses this output folder",
+      }),
+    );
+    // A holder that no longer runs, its own process and an unreadable mark are taken over.
+    lockLabOutput(out, "upgrade-lab", { pid: 200, alive: () => false });
+    expect(readFileSync(mark, "utf8")).toBe("200\n");
+    lockLabOutput(out, "upgrade-lab", { pid: 200, alive: () => true });
+    writeFileSync(mark, "not a pid");
+    const taken = lockLabOutput(out, "upgrade-lab", { pid: 300, alive: () => true });
+    expect(readFileSync(mark, "utf8")).toBe("300\n");
+    taken();
+    expect(existsSync(mark)).toBe(false);
+    release();
+    expect(() => lockLabOutput(join(out, "missing", "deeper"), "upgrade-lab")).toThrow(
+      expect.objectContaining({ code: "ENOENT" }),
     );
   });
 
@@ -542,12 +652,50 @@ describe("real Keiko folders", () => {
       ]),
     );
     expect(realKeikoFolders({ HOME: "/h" })).toContain(join("/h", ".keiko"));
-    expect(realKeikoFolders({})).toEqual([]);
+    expect(realKeikoFolders({ HOME: "/h" }, "linux")).toContain(
+      join("/h", ".local", "state", "keiko"),
+    );
+    // The macOS app bundle is guarded on macOS only.
+    expect(realKeikoFolders({ HOME: "/h" }, "darwin")).toContain("/Applications/Keiko.app");
+    expect(realKeikoFolders({ HOME: "/h" }, "linux")).not.toContain("/Applications/Keiko.app");
+    expect(realKeikoFolders({}, "linux")).toEqual([]);
+    expect(realKeikoFolders({ HOME: "" }, "darwin")).toEqual(["/Applications/Keiko.app"]);
     // A person who moved Keiko's folders by environment variable keeps them guarded too.
     const moved = resolve("/moved/state");
     expect(realKeikoFolders({ KEIKO_STATE_DIR: moved, KEIKO_UI_DATA_DIR: "relative/ui" })).toEqual([
       moved,
     ]);
+  });
+
+  it("finds the guarded folder that holds a path, by whole segments", () => {
+    const keiko = resolve("/home/p/.keiko");
+    expect(realFolderHolding(keiko, [keiko], "linux")).toBe(keiko);
+    expect(realFolderHolding(join(keiko, "ui", "run"), [keiko], "linux")).toBe(keiko);
+    // A sibling that only starts with the same letters is not inside it.
+    expect(realFolderHolding(`${keiko}-standalone`, [keiko], "linux")).toBeUndefined();
+    expect(realFolderHolding(resolve("/home/p"), [keiko], "linux")).toBeUndefined();
+    // Windows ignores case, other platforms do not.
+    const upper = join(keiko.toUpperCase(), "run");
+    expect(realFolderHolding(upper, [keiko], "win32")).toBe(keiko);
+    expect(realFolderHolding(upper, [keiko], "linux")).toBeUndefined();
+    expect(realFolderHolding(join(keiko, "x"), [`${keiko}${sep}`], "linux")).toBe(`${keiko}${sep}`);
+  });
+
+  it("lists a guarded folder that is a link where it points, and a dangling one as gone", () => {
+    const root = tempRoot();
+    const real = join(root, "real");
+    mkdirSync(real);
+    writeFileSync(join(real, "a.json"), "1");
+    const link = join(root, ".keiko");
+    symlinkSync(real, link, "junction");
+    const before = listingDigest([link]);
+    expect(before.present).toBe(1);
+    writeFileSync(join(real, "b.json"), "2");
+    expect(listingDigest([link]).digest).not.toBe(before.digest);
+    rmSync(real, { recursive: true });
+    const dangling = listingDigest([link]);
+    expect(dangling.present).toBe(1);
+    expect(dangling.digest).not.toBe(before.digest);
   });
 
   it("changes its digest when anything in a folder changes, and ignores absent folders", () => {

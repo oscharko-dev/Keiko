@@ -3,7 +3,16 @@
 // processes, the artifact record check and the error reasons. No test starts Keiko or a browser.
 import { Buffer } from "node:buffer";
 import { EventEmitter } from "node:events";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { request } from "node:http";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
@@ -31,6 +40,8 @@ import {
   startKeiko,
 } from "../testing/upgrade-lab/session/keiko-process.mjs";
 import {
+  buildIdentity,
+  checkoutBuildProblem,
   parseTarget,
   prepareKeiko,
   validateArtifactRecord,
@@ -89,6 +100,20 @@ describe("sandbox", () => {
     expect(env.KEIKO_STATE_DIR).toBe(join(layout.homeDir, ".keiko"));
     expect(env.PATH).toBe("/bin");
     expect(env.SECRET_TOKEN).toBeUndefined();
+  });
+
+  it("points HOMEDRIVE and HOMEPATH into the sandbox on a drive, and sets neither elsewhere", () => {
+    const drive = sandboxEnv(
+      { ...sandboxLayout("/lab", "v1"), homeDir: "D:\\lab\\v1\\home" },
+      { source: { HOMEDRIVE: "C:", HOMEPATH: "\\Users\\person" } },
+    );
+    expect(drive).toMatchObject({ HOMEDRIVE: "D:", HOMEPATH: "\\lab\\v1\\home" });
+    const posix = sandboxEnv(
+      { ...sandboxLayout("/lab", "v1"), homeDir: "/lab/v1/home" },
+      { source: { HOMEDRIVE: "C:", HOMEPATH: "\\Users\\person" } },
+    );
+    expect(posix.HOMEDRIVE).toBeUndefined();
+    expect(posix.HOMEPATH).toBeUndefined();
   });
 
   it("switches the keychain off and closes every way out but loopback", () => {
@@ -523,6 +548,20 @@ describe("startKeiko", () => {
     await server.exited;
   });
 
+  it("does not kill a server that already exited: its process id may belong to another process", async () => {
+    const world = fakeWorld();
+    const kills = [];
+    world.deps.killTree = (pid) => kills.push(pid);
+    const server = await startKeiko(
+      { artifact: { bin: "/k" }, sandbox: sandboxFor(tempRoot()), port: 4116 },
+      world.deps,
+    );
+    world.exit(1);
+    await server.exited;
+    await expect(server.stopUnclean()).resolves.toMatchObject({ code: 1 });
+    expect(kills).toEqual([]);
+  });
+
   it("spawns no server once the run is ending, also when it ends during the port check", async () => {
     const world = fakeWorld();
     // The interrupt lands while the start awaits its port check, the last await before the spawn.
@@ -695,17 +734,14 @@ describe("prepare", () => {
     };
     const logs = [];
     const writeLog = (file, text) => logs.push([file, text]);
-    expect(
-      prepareKeiko({ target: parseTarget("1.7.2"), out }, { spawnSync, exists: yes, writeLog })
-        .reused,
-    ).toBe(true);
+    const identify = (target) => ({ from: target.from, id: "fake" });
+    const deps = { spawnSync, exists: yes, writeLog, buildProblem: () => undefined, identify };
+    const reused = prepareKeiko({ target: parseTarget("1.7.2"), out }, deps);
+    expect(reused).toMatchObject({ reused: true, build: { from: "npm", id: "fake" } });
     expect(calls).toHaveLength(0);
     writeFileSync(join(out, "artifact.json"), JSON.stringify({ ...record, from: "checkout" }));
-    const fresh = prepareKeiko(
-      { target: parseTarget("checkout"), out },
-      { spawnSync, exists: yes, writeLog },
-    );
-    expect(fresh.reused).toBe(false);
+    const fresh = prepareKeiko({ target: parseTarget("checkout"), out }, deps);
+    expect(fresh).toMatchObject({ reused: false, build: { from: "checkout", id: "fake" } });
     expect(calls[0][1]).toEqual(
       expect.arrayContaining(["--out", resolve(out), "--from", "checkout"]),
     );
@@ -717,12 +753,92 @@ describe("prepare", () => {
     const out = tempRoot();
     writeFileSync(join(out, "artifact.json"), "{}");
     const failing = () => ({ status: 1, stdout: null, stderr: null });
+    const deps = { exists: existsSync, writeLog: () => undefined, identify: () => ({}) };
+    expect(() =>
+      prepareKeiko({ target: parseTarget("1.6.0"), out }, { ...deps, spawnSync: failing }),
+    ).toThrow(
+      expect.objectContaining({ reason: "prepare", message: "preparing 1.6.0 failed (exit 1)" }),
+    );
+    // A killed or unstartable install keeps its signal and its cause.
+    const cause = new Error("spawnSync node ETIMEDOUT");
+    const killed = () => ({ status: null, signal: "SIGTERM", error: cause });
+    expect(() =>
+      prepareKeiko({ target: parseTarget("1.6.0"), out }, { ...deps, spawnSync: killed }),
+    ).toThrow(
+      expect.objectContaining({ message: "preparing 1.6.0 failed (signal SIGTERM)", cause }),
+    );
+  });
+
+  it("refuses a checkout without its build before installing anything", () => {
+    const calls = [];
     expect(() =>
       prepareKeiko(
-        { target: parseTarget("1.6.0"), out },
-        { spawnSync: failing, exists: existsSync, writeLog: () => undefined },
+        { target: parseTarget("checkout"), out: tempRoot() },
+        {
+          spawnSync: (...args) => calls.push(args),
+          exists: yes,
+          writeLog: () => undefined,
+          buildProblem: () => "the checkout has no dist/cli/index.js",
+          identify: () => ({}),
+        },
       ),
-    ).toThrow(expect.objectContaining({ reason: "prepare" }));
+    ).toThrow(
+      expect.objectContaining({
+        reason: "prepare",
+        message: "the checkout has no dist/cli/index.js",
+      }),
+    );
+    expect(calls).toHaveLength(0);
+  });
+
+  it("names a missing build output and a UI build older than its sources", () => {
+    const root = tempRoot();
+    const file = (...parts) => {
+      mkdirSync(join(root, ...parts.slice(0, -1)), { recursive: true });
+      writeFileSync(join(root, ...parts), "x");
+      return join(root, ...parts);
+    };
+    expect(checkoutBuildProblem(root)).toBe(
+      "the checkout has no dist/cli/index.js: run npm run build, npm run prepare:bin and npm run build:ui",
+    );
+    file("dist", "cli", "index.js");
+    expect(checkoutBuildProblem(root)).toMatch(
+      /^the checkout has no dist\/ui\/static\/index\.html/u,
+    );
+    const ui = file("dist", "ui", "static", "index.html");
+    expect(checkoutBuildProblem(root)).toMatch(/^the checkout has no dist\/ui\/csp-hashes\.json/u);
+    file("dist", "ui", "csp-hashes.json");
+    const source = file("packages", "keiko-ui", "src", "deep", "app.tsx");
+    utimesSync(ui, new Date(2026, 0, 1), new Date(2026, 0, 1));
+    utimesSync(source, new Date(2026, 0, 2), new Date(2026, 0, 2));
+    expect(checkoutBuildProblem(root)).toBe(
+      "the checkout's UI build is older than its sources: run npm run build:ui",
+    );
+    utimesSync(ui, new Date(2026, 0, 3), new Date(2026, 0, 3));
+    expect(checkoutBuildProblem(root)).toBeUndefined();
+  });
+
+  it("names a build by its version, its file digest or its commit", () => {
+    expect(buildIdentity(parseTarget("1.6.0"))).toEqual({ from: "npm", version: "1.6.0" });
+    const tarball = join(tempRoot(), "keiko-1.7.2.tgz");
+    writeFileSync(tarball, "package bytes");
+    expect(buildIdentity({ from: "tarball", source: tarball })).toEqual({
+      from: "tarball",
+      sha256: createHash("sha256").update("package bytes").digest("hex"),
+    });
+    const git = (answers) => (args) => answers[args[0]];
+    expect(
+      buildIdentity(parseTarget("checkout"), { git: git({ "rev-parse": "abc", status: "" }) }),
+    ).toEqual({
+      from: "checkout",
+      commit: "abc",
+      dirty: false,
+    });
+    expect(
+      buildIdentity(parseTarget("checkout"), {
+        git: git({ "rev-parse": "abc", status: " M a.ts" }),
+      }),
+    ).toMatchObject({ dirty: true });
   });
 });
 

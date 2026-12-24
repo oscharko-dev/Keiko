@@ -1,10 +1,11 @@
 // Upgrade lab (#4956), shared session helpers: proof that a run left the person's own Keiko folders
 // alone. Before and after a run the bench takes a body-free listing of those folders (relative
 // names, kinds, sizes and modification times, never contents) and compares the two digests. Links
-// are listed, never followed.
+// inside a folder are listed, never followed; a guarded folder that is itself a link is listed
+// where it points.
 import { createHash } from "node:crypto";
-import { lstatSync, readdirSync } from "node:fs";
-import { isAbsolute, join } from "node:path";
+import { lstatSync, readdirSync, statSync } from "node:fs";
+import { isAbsolute, join, resolve, sep } from "node:path";
 
 const MAX_ENTRIES = 200_000;
 // A person may move Keiko's folders with these variables; the bench guards those folders too.
@@ -20,19 +21,22 @@ function ordinal(left, right) {
   return left < right ? -1 : 1;
 }
 
+function homeFolders(home) {
+  if (home === undefined || home === "") return [];
+  return [
+    join(home, ".keiko"),
+    join(home, ".keiko-standalone"),
+    join(home, "Library", "Application Support", "Keiko"),
+    join(home, ".local", "opt", "Keiko"),
+    join(home, ".local", "share", "keiko"),
+    join(home, ".local", "state", "keiko"),
+  ];
+}
+
 /** Where a person's own Keiko keeps its data and program files on each platform. */
-export function realKeikoFolders(env = process.env) {
-  const home = env.USERPROFILE ?? env.HOME;
-  const candidates = [];
-  if (home !== undefined && home !== "") {
-    candidates.push(
-      join(home, ".keiko"),
-      join(home, ".keiko-standalone"),
-      join(home, "Library", "Application Support", "Keiko"),
-      join(home, ".local", "opt", "Keiko"),
-      join(home, ".local", "share", "keiko"),
-    );
-  }
+export function realKeikoFolders(env = process.env, platform = process.platform) {
+  const candidates = homeFolders(env.USERPROFILE ?? env.HOME);
+  if (platform === "darwin") candidates.push("/Applications/Keiko.app");
   if (env.LOCALAPPDATA) {
     candidates.push(join(env.LOCALAPPDATA, "Keiko"), join(env.LOCALAPPDATA, "Programs", "Keiko"));
   }
@@ -44,10 +48,34 @@ export function realKeikoFolders(env = process.env) {
   return [...new Set(candidates)];
 }
 
+/** The guarded folder that holds `path` (or is it), or undefined. Case is ignored on Windows. */
+export function realFolderHolding(path, folders, platform = process.platform) {
+  const fold = (value) => (platform === "win32" ? value.toLowerCase() : value);
+  const target = fold(resolve(path));
+  return folders.find((folder) => {
+    const root = fold(resolve(folder));
+    return target === root || target.startsWith(root.endsWith(sep) ? root : `${root}${sep}`);
+  });
+}
+
 function kindOf(stats) {
   if (stats.isSymbolicLink()) return "l";
   if (stats.isDirectory()) return "d";
   return stats.isFile() ? "f" : "o";
+}
+
+/** The entry's `lstat`, undefined when it is gone, or `"unreadable"` when it cannot be read. */
+function entryStats(path, stat = lstatSync) {
+  try {
+    return stat(path, { throwIfNoEntry: false });
+  } catch {
+    return "unreadable";
+  }
+}
+
+function targetKind(target) {
+  if (target === undefined) return "gone";
+  return typeof target === "string" ? target : kindOf(target);
 }
 
 function listFolder(root, lines, label) {
@@ -63,8 +91,12 @@ function listFolder(root, lines, label) {
     }
     for (const name of names.toSorted(ordinal)) {
       const child = relative === "" ? name : `${relative}/${name}`;
-      const stats = lstatSync(join(root, child), { throwIfNoEntry: false });
+      const stats = entryStats(join(root, child));
       if (stats === undefined) continue;
+      if (stats === "unreadable") {
+        lines.push(`${label}\0${child}\0unreadable`);
+        continue;
+      }
       const kind = kindOf(stats);
       lines.push(`${label}\0${child}\0${kind}\0${String(stats.size)}\0${String(stats.mtimeMs)}`);
       if (kind === "d") stack.push(child);
@@ -77,12 +109,18 @@ export function listingDigest(folders) {
   const lines = [];
   let present = 0;
   folders.forEach((folder, index) => {
-    const stats = lstatSync(folder, { throwIfNoEntry: false });
+    const label = String(index);
+    const stats = entryStats(folder);
     if (stats === undefined) return;
     present += 1;
-    const label = String(index);
-    lines.push(`${label}\0.\0${kindOf(stats)}\0${String(stats.mtimeMs)}`);
-    if (stats.isDirectory()) listFolder(folder, lines, label);
+    if (stats === "unreadable") {
+      lines.push(`${label}\0.\0unreadable`);
+      return;
+    }
+    // A guarded folder that is a link is listed where it points; the link itself is listed too.
+    const target = stats.isSymbolicLink() ? entryStats(folder, statSync) : stats;
+    lines.push(`${label}\0.\0${kindOf(stats)}\0${targetKind(target)}\0${String(stats.mtimeMs)}`);
+    if (typeof target === "object" && target.isDirectory()) listFolder(folder, lines, label);
   });
   return {
     digest: createHash("sha256").update(lines.join("\n"), "utf8").digest("hex"),

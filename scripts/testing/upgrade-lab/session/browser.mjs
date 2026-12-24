@@ -76,7 +76,12 @@ async function pair(session, { origin, required }) {
   const modules = await session.loadModules();
   const previous = await sessionCookie(session.context, origin);
   const url = pairingUrl({ origin, secret: session.secret, issuedAtMs: session.now(), modules });
-  await session.page.goto(url, { waitUntil: "domcontentloaded" });
+  try {
+    await session.page.goto(url, { waitUntil: "domcontentloaded" });
+  } catch (error) {
+    // The server answered its health probe, so a page that does not load is the version's own start.
+    throw new BenchError("pairing", "the page did not load", { cause: error });
+  }
   const cookie = await waitForNewCookie(
     session.context,
     origin,
