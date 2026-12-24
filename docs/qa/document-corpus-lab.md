@@ -90,7 +90,8 @@ missing one is a lab failure, never a job run without it. The differences, state
   outcome. Before each run the server resolves a source root to its real path, refuses one in a
   denied location and stores the resolved root (`canonicalizeCapsuleSourceRoots`, `isDenied`). The
   product's own discovery resolves and admits the root again inside every job. The lab applies the
-  server's `isDenied` to each job folder's real path before the job: a hit is a lab failure (exit
+  server's `isDenied` to each job folder's real path, resolved natively as the server resolves it
+  (a substituted drive or a short name included), before the job: a hit is a lab failure (exit
   code 2) that says to pass `--lab-dir` outside it, never a job that would only measure where the
   lab put its files. It does not rewrite the stored root. A checkout under `.claude` is such a
   location, so the default `.keiko-lab` inside one is refused; the recorded runs pass `--lab-dir`.
