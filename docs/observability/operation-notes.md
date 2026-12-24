@@ -1766,7 +1766,10 @@ while another mutation is pending. Closed values and one duration only.
 
 `coding-app-session.window-grant.state` records each renewal grant of an open window (ADR-0141 D5):
 `granted`, and its end as `quiet-limit` (with `quietMs`), `invalid-clock`, `capacity`, `revoked`,
-`signed-out` or `replaced` (the browser received another session). It carries the number of grants
+`signed-out` or `replaced` (the browser received another session). `sleep-not-counted` (with
+`uncountedMs`) records a gap longer than two minutes between two observations of which only two
+minutes counted as quiet time: the computer slept, the process was suspended or stalled, or the clock
+was set forward. It carries the number of grants
 held and no identity, key or cookie. A refused renewal is the `prove` action of
 `coding-app-session.browser-approval.state` with a state other than `active`.
 

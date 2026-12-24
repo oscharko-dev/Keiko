@@ -139,9 +139,12 @@ describe("open window renewal (ADR-0141 D5)", () => {
     expect(listed?.expiresAtMs).toBeGreaterThan(Date.now() + 10 * HOUR);
     const skipped = events.filter((event) => event.extra?.state === "sleep-not-counted");
     expect(skipped).toHaveLength(1);
-    expect(skipped[0]?.extra?.uncountedMs).toBeGreaterThan(29 * HOUR);
-    // The waking hours still add up.
-    vi.advanceTimersByTime(11 * HOUR);
+    // One observation spans the sleep and the minute that follows it; two minutes of it count.
+    expect(skipped[0]?.extra?.uncountedMs).toBe(30 * HOUR - MINUTE);
+    // The waking hours still add up: one hour and two minutes are counted so far.
+    vi.advanceTimersByTime(11 * HOUR - 3 * MINUTE);
+    expect(renew()).toBeDefined();
+    vi.advanceTimersByTime(2 * MINUTE);
     expect(renew()).toBeUndefined();
   });
 

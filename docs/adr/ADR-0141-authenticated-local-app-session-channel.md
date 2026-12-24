@@ -464,9 +464,10 @@ challenge with that key and receives a new session under the same session identi
   session for a run is not work of its own. A run that waits for an approval, a pause or an answer
   to its question is waiting for the person. Pod indexing, downloads and updates are not yet counted.
   Quiet time is added up from what the running process saw pass, so a clock that is set back neither
-  extends a grant nor starts its count again. A gap longer than two observations (two minutes) means
-  the computer slept or the clock was set forward; no more than that counts, and the rest is recorded
-  as `sleep-not-counted`. Sleep is not quiet time.
+  extends a grant nor starts its count again. Of a gap longer than two observations (two minutes)
+  only two minutes count, and the rest is recorded as `sleep-not-counted`: the computer slept, the
+  process was suspended or stalled, or the clock was set forward. A long sleep therefore adds almost
+  nothing to the quiet time, and many short wake-ups add two minutes each at most.
 - **A second absolute limit is deliberately not applied to the grant.** Work may go on for days.
 - **Sign-out, revocation and a restart end it at once.** Grants live in process memory and are listed
   under Settings → Security → Browser approvals, where they can be revoked. A browser that signs
@@ -474,7 +475,11 @@ challenge with that key and receives a new session under the same session identi
   cookie it presents, also when its old session cookie is already gone.
 - **Accepted consequence:** a person at an unlocked machine with an open Keiko window can act in it
   for as long as the grant lives, where the idle limit used to ask for a new connection after 30
-  minutes. The device lock is the control for that case.
+  minutes. The device lock is the control for that case. Because sleep is not quiet time, a grant
+  has no wall-clock limit: a laptop that stays asleep for days, with Keiko still running, renews the
+  window when it is opened again. It ends without sleep after 12 quiet hours, at once on sign-out,
+  revocation or restart, and when the browser drops the renewal cookie after 30 days without a
+  renewal.
 
 Without key storage in the browser the window behaves as before and connects again by hand. Each
 grant and its end are recorded as `coding-app-session.window-grant.state` with counts and a closed
