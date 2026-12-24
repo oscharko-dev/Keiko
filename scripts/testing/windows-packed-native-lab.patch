@@ -46,6 +46,162 @@ index acdaf76f..4da24894 100644
      it.each([
        ["reads-refused", 1, "The file could not be read"],
        // The answer sounds like success, but the file kept its content.
+diff --git a/scripts/__tests__/release-customer-git-probe.test.mjs b/scripts/__tests__/release-customer-git-probe.test.mjs
+new file mode 100644
+index 00000000..4fa67113
+--- /dev/null
++++ b/scripts/__tests__/release-customer-git-probe.test.mjs
+@@ -0,0 +1,150 @@
++import { execFileSync, spawnSync } from "node:child_process";
++import {
++  copyFileSync,
++  existsSync,
++  mkdirSync,
++  mkdtempSync,
++  readFileSync,
++  realpathSync,
++  rmSync,
++  writeFileSync,
++} from "node:fs";
++import { tmpdir } from "node:os";
++import { join } from "node:path";
++import { afterEach, beforeEach, describe, expect, it } from "vitest";
++import { createRepository } from "../testing/qualify-coding-workbench-customer-shape.mjs";
++import {
++  publicSteps,
++  runtimeEnvironment,
++  sandboxFrames,
++  snapshotPlan,
++  stepClass,
++} from "../testing/release-lab/customer-git-probe.mjs";
++
++const RUNNER = "scripts/testing/release-lab/customer-git-probe-runner.mjs";
++
++describe("Git probe of the packed lab", () => {
++  let root;
++  beforeEach(() => {
++    root = realpathSync(mkdtempSync(join(tmpdir(), "keiko-git-probe-")));
++  });
++  afterEach(() => rmSync(root, { recursive: true, force: true }));
++
++  function runPlan(output, change = (groups) => groups, asText = false) {
++    const worktree = join(root, "project");
++    const files = join(root, "files");
++    const data = join(root, "data");
++    createRepository(worktree, "https://code.example.invalid/team/probe.git");
++    writeFileSync(join(worktree, "README.md"), "changed\n");
++    writeFileSync(join(worktree, "git-probe-untracked.txt"), "new\n");
++    for (const folder of [files, data]) mkdirSync(folder);
++    const groups = change(snapshotPlan(worktree, data));
++    const report = join(root, "report.jsonl");
++    const plan = join(root, "plan.json");
++    const facts = { output, hidden: true, groups, report, files, worktree, commandMs: 10_000 };
++    writeFileSync(plan, JSON.stringify(facts));
++    copyFileSync(RUNNER, join(root, "runner.mjs"));
++    const text = ["--input-type=module", "-e", readFileSync(RUNNER, "utf8")];
++    const runner = asText ? text : [join(root, "runner.mjs")];
++    const ran = spawnSync(process.execPath, runner, {
++      encoding: "utf8",
++      env: { ...process.env, PATHEXT: process.env.PATHEXT ?? "", KEIKO_GIT_PROBE_PLAN: plan },
++    });
++    const steps = publicSteps(groups, readFileSync(report, "utf8"), ran.stderr);
++    return { ran, groups, steps, data, worktree };
++  }
++
++  it.each(["pipes", "files", "inherit"])(
++    "takes a whole snapshot with real Git over %s",
++    (output) => {
++      const { ran, groups, steps, data, worktree } = runPlan(output);
++      expect(ran.status).toBe(0);
++      expect(steps.map(({ step }) => step).sort()).toEqual(
++        groups
++          .flat()
++          .map(({ step }) => step)
++          .sort(),
++      );
++      expect(steps.filter((step) => step.class !== "ok")).toEqual([]);
++      const store = join(data, "snapshot", "5".repeat(40), "0123456789abcdef");
++      expect(existsSync(store)).toBe(true);
++      const tracked = execFileSync("git", ["--git-dir", store, "ls-files"], { cwd: worktree });
++      expect(String(tracked)).toContain("git-probe-untracked.txt");
++    },
++  );
++
++  it("runs as well from its text alone", () => {
++    const { steps, groups } = runPlan("pipes", undefined, true);
++    expect(steps).toHaveLength(groups.flat().length);
++  });
++
++  it.each(["pipes", "files", "inherit"])("names a refused Git folder over %s", (output) => {
++    const missing = (groups) =>
++      groups
++        .filter(([{ step }]) => step === "check-ignore")
++        .map(([step]) => [{ ...step, args: ["--git-dir", join(root, "none"), "rev-parse"] }]);
++    const { steps } = runPlan(output, missing);
++    expect(steps).toMatchObject([{ step: "check-ignore", class: "git-dir-unreadable" }]);
++    expect(JSON.stringify(steps)).not.toContain(root);
++  });
++
++  it.each([
++    [{ code: "ENOENT" }, true, "not-found"],
++    [{ code: "EPERM" }, true, "spawn-refused"],
++    [{ code: "EPERM" }, false, "access-denied"],
++    [{ code: "EXDEV" }, false, "other"],
++    [{ code: "NO_ANSWER" }, true, "no-answer"],
++    [{ exit: 0, stderr: "warning: permission denied" }, true, "ok"],
++    [{ step: "check-ignore", exit: 1 }, true, "ok"],
++    [{ exit: 1 }, true, "other"],
++    [{ exit: 128, stderr: "fatal: detected dubious ownership in" }, true, "dubious-ownership"],
++    [
++      { exit: 128, stderr: "warning: unable to access 'x/.gitconfig': Permission denied" },
++      true,
++      "config-unreadable",
++    ],
++    [{ exit: 128, stderr: "unable to create temporary file" }, true, "temp-unwritable"],
++    [{ exit: 128, stderr: "fatal: failed to stat 'x'" }, true, "git-dir-unreadable"],
++    [{ exit: 1, stderr: "Access is denied." }, true, "access-denied"],
++  ])("puts %j (command %s) into %s", (end, isGit, expected) => {
++    expect(stepClass(end, isGit)).toBe(expected);
++  });
++
++  it("prints no text, no unknown code and no unplanned step", () => {
++    const groups = [[{ step: "rev-parse", args: [] }], [{ step: "find-git", file: "git" }]];
++    const lines = [
++      { step: "rev-parse", code: "C:\\secret", stderr: "secret", ms: 1, lines: "secret" },
++      { step: "secret", exit: 0 },
++      { started: "find-git" },
++    ];
++    const text = `${lines.map((line) => JSON.stringify(line)).join("\n")}\n{"step":"rev`;
++    expect(publicSteps(groups, text)).toEqual([
++      { step: "rev-parse", class: "spawn-refused", code: "other", ms: 1 },
++      { step: "find-git", class: "no-answer" },
++    ]);
++  });
++
++  it("launches as a run does: its grants, its private folders and an absolute PATH", () => {
++    const folders = { base: join(root, "s"), data: join(root, "s", "d", "opencode") };
++    const environment = runtimeEnvironment(folders, "plan", {
++      PATH: ["relative", root].join(process.platform === "win32" ? ";" : ":"),
++      SystemRoot: "system",
++      SECRET_TOKEN: "secret",
++    });
++    expect(environment).toMatchObject({ PATH: root, XDG_DATA_HOME: join(root, "s", "d") });
++    const runtime = join(root, "payload", "bin", "opencode.exe");
++    const programs = { runtime, repository: join(root, "project"), port: 4_000 };
++    const staged = { base: folders.base, args: ["runner.mjs"], environment };
++    const frames = sandboxFrames(programs, staged, join(root, "h", "helper.exe"), "a".repeat(32));
++    const text = frames.toString("latin1");
++    expect(["KRP1", "KGG1", "KGB1"].map((magic) => text.indexOf(magic) >= 0)).toEqual([
++      true,
++      true,
++      true,
++    ]);
++    const grants = frames.subarray(text.indexOf("KGG1") + 12);
++    expect(grants.readUInt16LE(0)).toBe(4);
++    expect(grants[2]).toBe(1);
++    expect(text).not.toContain("secret");
++  });
++});
 diff --git a/scripts/__tests__/release-customer-replaced-programs.test.mjs b/scripts/__tests__/release-customer-replaced-programs.test.mjs
 index 7327875b..68094006 100644
 --- a/scripts/__tests__/release-customer-replaced-programs.test.mjs
@@ -419,8 +575,619 @@ index bfad9b18..9afa5da0 100644
  /** An empty answer for a text that is there would tell the model that the project lacks it. */
  export function searchDefect({ answer }) {
    if (answer === undefined) return "search-not-measured";
+diff --git a/scripts/testing/release-lab/customer-git-probe-runner.mjs b/scripts/testing/release-lab/customer-git-probe-runner.mjs
+new file mode 100644
+index 00000000..62c17d21
+--- /dev/null
++++ b/scripts/testing/release-lab/customer-git-probe-runner.mjs
+@@ -0,0 +1,138 @@
++// Runs inside the place under test, started by OpenCode's own program in its Bun mode, so that Git
++// is started by the same process code as for a snapshot. It stands alone: the sandbox reads this one
++// file and its plan. What it learns goes, uncut and private, to the report file; the lab prints
++// closed classes only.
++import { spawn } from "node:child_process";
++import * as fs from "node:fs";
++import { delimiter, isAbsolute, join, resolve } from "node:path";
++import { performance } from "node:perf_hooks";
++import process from "node:process";
++import { clearTimeout, setTimeout } from "node:timers";
++
++const plan = JSON.parse(fs.readFileSync(process.env.KEIKO_GIT_PROBE_PLAN, "utf8"));
++const report = (entry) => fs.appendFileSync(plan.report, `${JSON.stringify(entry)}\n`);
++let git = "git";
++
++/** The places the runtime looks for `git`, in its order. */
++function gitPlaces() {
++  const endings = (process.env.PATHEXT ?? "").split(";").filter(Boolean);
++  const names = (endings.length > 0 ? endings : [""]).map((ending) => `git${ending}`);
++  const folders = (process.env.PATH ?? "").split(delimiter).filter(isAbsolute);
++  return folders.flatMap((folder) => names.map((name) => join(folder, name)));
++}
++
++/** Like the runtime: the first `git` with a known ending on the PATH, else the bare name. */
++function resolveGit() {
++  let refused = {};
++  for (const file of gitPlaces()) {
++    try {
++      if (!fs.statSync(file).isFile()) continue;
++      git = resolve(file);
++      return { found: "path" };
++    } catch (error) {
++      if (error.code !== "ENOENT" && error.code !== "ENOTDIR") refused = { code: error.code };
++    }
++  }
++  return { found: "bare", ...refused };
++}
++
++const FILE_STEPS = {
++  exists: ({ path }) => fs.accessSync(path),
++  read: ({ path }) => void fs.readFileSync(path),
++  real: ({ path }) => void fs.realpathSync.native(path),
++  folder: ({ path }) => void fs.mkdirSync(path, { recursive: true }),
++  write: ({ path, text, flag }) => fs.writeFileSync(path, text, { flag }),
++  copy: ({ path, to }) => fs.copyFileSync(path, to),
++  link: ({ path, to }) => fs.linkSync(path, to),
++  rename: ({ path, to }) => fs.renameSync(path, to),
++  git: resolveGit,
++};
++
++function fileStep(step) {
++  try {
++    return FILE_STEPS[step.file](step) ?? {};
++  } catch (error) {
++    return { code: error.code ?? "ERROR" };
++  }
++}
++
++/** The stdio of one command, and what its files hold afterwards. */
++function channels(step) {
++  const wantsText = step.stdin !== undefined && step.stdin !== "open";
++  if (plan.output === "pipes") {
++    const input = step.stdin === undefined ? "ignore" : "overlapped";
++    return { stdio: [input, "overlapped", "overlapped"], close: () => undefined };
++  }
++  const file = (kind) => join(plan.files, `${step.step}.${kind}`);
++  if (wantsText) fs.writeFileSync(file("in"), step.stdin);
++  const input = wantsText ? fs.openSync(file("in"), "r") : "ignore";
++  if (plan.output === "inherit") {
++    fs.writeSync(2, `@@${step.step}\n`);
++    return {
++      stdio: [input, "inherit", "inherit"],
++      close: () => wantsText && fs.closeSync(input),
++    };
++  }
++  const opened = ["out", "err"].map((kind) => fs.openSync(file(kind), "w"));
++  return {
++    stdio: [input, ...opened],
++    close: () => {
++      for (const one of wantsText ? [input, ...opened] : opened) fs.closeSync(one);
++      return ["out", "err"].map((kind) => fs.readFileSync(file(kind), "utf8"));
++    },
++  };
++}
++
++function gitStep(step) {
++  const { stdio, close } = channels(step);
++  return new Promise((done) => {
++    const texts = ["", ""];
++    let child;
++    let timer;
++    const settle = (end) => {
++      clearTimeout(timer);
++      const [out, err] = close() || texts;
++      const lines = out.split(/\r?\n|\0/u).filter(Boolean).length;
++      done({
++        ...end,
++        stderr: err.slice(0, 4_000),
++        ...(plan.output === "inherit" ? {} : { lines }),
++      });
++    };
++    try {
++      const env = { ...process.env, ...step.env };
++      const options = { cwd: plan.worktree, env, stdio, windowsHide: plan.hidden };
++      child = spawn(git, step.args, options);
++    } catch (error) {
++      settle({ code: error.code ?? "ERROR" });
++      return;
++    }
++    timer = setTimeout(() => {
++      child.kill("SIGKILL");
++      settle({ code: "NO_ANSWER" });
++    }, plan.commandMs);
++    child.stdout?.on("data", (chunk) => (texts[0] += chunk));
++    child.stderr?.on("data", (chunk) => (texts[1] += chunk));
++    child.on("error", (error) => settle({ code: error.code ?? "ERROR" }));
++    child.on("close", (exit) => settle({ exit }));
++    if (step.stdin === undefined) return;
++    child.stdin?.on("error", () => undefined);
++    if (step.stdin !== "open") child.stdin?.end(step.stdin);
++  });
++}
++
++async function run(step) {
++  report({ started: step.step });
++  const from = performance.now();
++  const end = await (step.file === undefined ? gitStep(step) : fileStep(step));
++  report({ step: step.step, ...end, ms: Math.round(performance.now() - from) });
++  return end;
++}
++
++// The runtime starts two of its commands at once, so a group runs together.
++for (const group of plan.groups) {
++  const ends = await Promise.all(group.map(run));
++  if (ends.some(({ code }) => code === "NO_ANSWER")) break;
++}
++report({ finished: true });
++process.exit(0);
+diff --git a/scripts/testing/release-lab/customer-git-probe.mjs b/scripts/testing/release-lab/customer-git-probe.mjs
+new file mode 100644
+index 00000000..47dc470a
+--- /dev/null
++++ b/scripts/testing/release-lab/customer-git-probe.mjs
+@@ -0,0 +1,461 @@
++// Why a confined runtime records no Undo: the Git commands of OpenCode 2.5.1 for one snapshot, with
++// its arguments, environment and working directory, inside the sandbox of a run and without it.
++// The installed supervisor starts the installed OpenCode program (as Bun, BUN_BE_BUN) over the
++// server's own protocol, with a run's folder grants for a checkout. The job log is public: only step
++// names, closed classes, exit codes, counts and times leave this file.
++import { Buffer } from "node:buffer";
++import { spawn } from "node:child_process";
++import { randomBytes } from "node:crypto";
++import {
++  copyFileSync,
++  mkdirSync,
++  mkdtempSync,
++  readdirSync,
++  readFileSync,
++  writeFileSync,
++} from "node:fs";
++import { createServer } from "node:net";
++import { delimiter, dirname, isAbsolute, join } from "node:path";
++import { performance } from "node:perf_hooks";
++import process from "node:process";
++import { clearTimeout, setTimeout } from "node:timers";
++import { fileURLToPath } from "node:url";
++import {
++  GRANT_MODIFY,
++  GRANT_READ,
++  grantsFrame,
++  launchFrame,
++  openFrame,
++  terminateFrame,
++} from "../lib/windows-relay-frames.mjs";
++
++const RUNNER = join(dirname(fileURLToPath(import.meta.url)), "customer-git-probe-runner.mjs");
++const SUPERVISOR = join("runtime", "native", "keiko-runtime-supervisor.exe");
++const RUNTIME = join("runtime", "opencode-compatible", "payload", "bin", "opencode.exe");
++const COMMAND_MS = 10_000;
++const LAUNCH_MS = 45_000;
++const STOP_MS = 5_000;
++const PROBE_MS = 300_000;
++/** The length that the runtime's data folder had in the measured runs. */
++const DATA_PATH_LENGTH = 102;
++
++/** `pipes` and hidden is what the runtime does; the others tell a pipe or window limit apart. */
++const OUTPUTS = Object.freeze([
++  { output: "pipes", hidden: true },
++  { output: "files", hidden: true },
++  { output: "inherit", hidden: true },
++  { output: "pipes", hidden: false },
++  { output: "files", hidden: false },
++]);
++
++const TRACKED = "README.md";
++const UNTRACKED = "git-probe-untracked.txt";
++const PROJECT_ID = "5".repeat(40);
++const INCLUDE = "\n[include]\n\tpath = opencode.gitconfig\n";
++const CONFIG = `[core]
++	autocrlf = false
++	longpaths = true
++	symlinks = true
++	fsmonitor = false
++	untrackedCache = true
++	splitIndex = false
++[feature]
++	manyFiles = true
++[index]
++	version = 4
++	threads = true
++`;
++
++/** How the runtime recognises a Git project; without an answer to `rev-parse` it takes no snapshot. */
++function projectSteps(worktree) {
++  const dotGit = join(worktree, ".git");
++  return [
++    [{ step: "find-git-folder", file: "exists", path: dotGit }],
++    [{ step: "read-head", file: "read", path: join(dotGit, "HEAD") }],
++    [{ step: "read-config", file: "read", path: join(dotGit, "config") }],
++    [{ step: "real-path", file: "real", path: worktree }],
++    [{ step: "working-folder", file: "exists", path: worktree }],
++    [{ step: "find-git", file: "git" }],
++    [
++      {
++        step: "rev-parse",
++        args: ["rev-parse", "--git-dir", "--git-common-dir", "--show-toplevel"],
++      },
++    ],
++    [{ step: "remote", args: ["remote", "get-url", "origin"] }],
++    [{ step: "root-commits", args: ["rev-list", "--max-parents=0", "HEAD"] }],
++  ];
++}
++
++function storeSteps(worktree, store, final) {
++  const dotGit = join(worktree, ".git");
++  const objects = join(store, "objects", "info");
++  const own = ["--git-dir", store, "--work-tree", worktree];
++  return [
++    [{ step: "store-folder", file: "folder", path: store }],
++    [{ step: "init", args: [...own, "init"], stdin: "open" }],
++    [
++      {
++        step: "store-config",
++        file: "write",
++        path: join(store, "opencode.gitconfig"),
++        text: CONFIG,
++      },
++    ],
++    [
++      {
++        step: "store-include",
++        file: "write",
++        path: join(store, "config"),
++        text: INCLUDE,
++        flag: "a",
++      },
++    ],
++    [{ step: "objects-folder", file: "folder", path: objects }],
++    [
++      {
++        step: "alternates",
++        file: "write",
++        path: join(objects, "alternates"),
++        text: `${join(dotGit, "objects")}\n`,
++      },
++    ],
++    [{ step: "seed-index", file: "copy", path: join(dotGit, "index"), to: join(store, "index") }],
++    [{ step: "store-rename", file: "rename", path: store, to: final }],
++  ];
++}
++
++function captureSteps(worktree, store) {
++  const dotGit = join(worktree, ".git");
++  const index = join(store, "index.opencode-1-probe");
++  const own = ["--git-dir", store, "--work-tree", worktree];
++  const env = { GIT_INDEX_FILE: index };
++  const paths = `${TRACKED}\0${UNTRACKED}\0`;
++  const exclude = `--exclude-from=${join(dotGit, "info", "exclude")}`;
++  const others = ["ls-files", "--others", exclude, "--exclude-standard", "-z", "--"];
++  const update = ["update-index", "--add", "--remove", "--replace", "-z", "--stdin"];
++  const ignore = ["check-ignore", "--no-index", "--stdin", "-z"];
++  return [
++    [{ step: "index-link", file: "link", path: join(store, "index"), to: index }],
++    [
++      {
++        ...{ step: "diff-files", env, stdin: "open" },
++        args: [...own, "diff-files", "--name-only", "-z", "--", ":(literal)."],
++      },
++      { step: "ls-files", env, stdin: "open", args: [...own, ...others, ":(literal)."] },
++    ],
++    [
++      {
++        ...{ step: "check-ignore", stdin: paths },
++        args: ["--git-dir", dotGit, "--work-tree", worktree, ...ignore],
++      },
++    ],
++    [{ step: "update-index", env, stdin: paths, args: [...own, ...update] }],
++    [{ step: "write-tree", env, stdin: "open", args: [...own, "write-tree"] }],
++    [{ step: "index-rename", file: "rename", path: index, to: join(store, "index") }],
++  ];
++}
++
++/** Every step of the runtime from an opened project to its first snapshot, in its order. */
++export function snapshotPlan(worktree, data) {
++  const final = join(data, "snapshot", PROJECT_ID, "0123456789abcdef");
++  return [
++    ...projectSteps(worktree),
++    ...storeSteps(worktree, `${final}.init-1-probe`, final),
++    ...captureSteps(worktree, final),
++  ];
++}
++
++const STDERR_CLASSES = [
++  ["dubious-ownership", /dubious ownership/iu],
++  [
++    "config-unreadable",
++    /unable to access '[^']*config|reading the configuration|bad config|config file/iu,
++  ],
++  ["temp-unwritable", /unable to create temporary|unable to write (?:loose|new)|tmp_obj/iu],
++  [
++    "git-dir-unreadable",
++    /not a git repository|failed to stat|current working directory|invalid gitfile|cannot (?:chdir|mkdir)/iu,
++  ],
++  ["access-denied", /permission denied|access is denied|operation not permitted/iu],
++  ["not-found", /no such file|not found|not recognized|cannot find/iu],
++];
++const NOT_FOUND = new Set(["ENOENT", "ENOTDIR"]);
++const DENIED = new Set(["EACCES", "EPERM"]);
++const CODES = new Set([
++  ...["ENOENT", "ENOTDIR", "EACCES", "EPERM", "EEXIST", "EBUSY", "EINVAL", "EMFILE", "ENOTSUP"],
++  ...["EADDRINUSE", "EXDEV", "EBADF", "EPIPE", "ENAMETOOLONG", "UNKNOWN", "NO_ANSWER"],
++]);
++
++function refusalClass(code, isGit) {
++  if (code === "NO_ANSWER") return "no-answer";
++  if (NOT_FOUND.has(code)) return "not-found";
++  if (isGit) return "spawn-refused";
++  return DENIED.has(code) ? "access-denied" : "other";
++}
++
++/** One closed word for the end of a step. `check-ignore` also ends with 1 when nothing is ignored. */
++export function stepClass({ step, exit, code, stderr = "" }, isGit) {
++  if (code !== undefined) return refusalClass(code, isGit);
++  if (!isGit || exit === 0 || (step === "check-ignore" && exit === 1)) return "ok";
++  return STDERR_CLASSES.find(([, pattern]) => pattern.test(stderr))?.[0] ?? "other";
++}
++
++/** What an inherited stderr held for each step, from the marks the runner wrote between them. */
++function inheritedErrors(text) {
++  const parts = text.split(/^@@([a-z-]+)\r?\n/mu);
++  const errors = new Map();
++  for (let at = 1; at < parts.length; at += 2) errors.set(parts[at], parts[at + 1]);
++  return errors;
++}
++
++function reportEntries(text) {
++  return text.split("\n").flatMap((line) => {
++    try {
++      return [JSON.parse(line)];
++    } catch {
++      return []; // An unfinished last line of a runner that was ended.
++    }
++  });
++}
++
++/** The public facts of one launch; no text of the report or of a command is among them. */
++export function publicSteps(groups, reported, inherited = "") {
++  const planned = new Map(groups.flat().map((step) => [step.step, step]));
++  const entries = reportEntries(reported);
++  const errors = inheritedErrors(inherited);
++  const ended = new Set(entries.map(({ step }) => step));
++  const steps = entries
++    .filter(({ step }) => planned.has(step))
++    .map((entry) => {
++      const { step, exit, code, ms, lines, found } = entry;
++      const stderr = `${entry.stderr ?? ""}${errors.get(step) ?? ""}`;
++      return {
++        step,
++        class: stepClass({ step, exit, code, stderr }, planned.get(step).args !== undefined),
++        ...(Number.isInteger(exit) ? { exit } : {}),
++        ...(code === undefined ? {} : { code: CODES.has(code) ? code : "other" }),
++        ...(Number.isInteger(lines) ? { lines } : {}),
++        ...(found === "path" || found === "bare" ? { found } : {}),
++        ...(Number.isInteger(ms) ? { ms } : {}),
++      };
++    });
++  const open = entries
++    .filter(({ started }) => planned.has(started) && !ended.has(started))
++    .map(({ started }) => ({ step: started, class: "no-answer" }));
++  return [...steps, ...open];
++}
++
++function installedProgram(context, program) {
++  const modules = join(dirname(context.stateDir), "consumer", "install", "node_modules");
++  const found = readdirSync(modules, { recursive: true }).filter((entry) =>
++    entry.endsWith(program),
++  );
++  if (found.length !== 1) throw new Error("expected one installed program");
++  return join(modules, found[0]);
++}
++
++/** The private folders of a run, with a data folder as long as the measured one. */
++function stageFolders(root) {
++  const base = join(root, "s");
++  const data = (name) => join(base, name, "d", "opencode");
++  const missing = Math.max(0, DATA_PATH_LENGTH - data("r").length);
++  const folders = { base, data: data("r".padEnd(1 + missing, "r")), files: join(base, "files") };
++  for (const name of ["home", "config", "state", "tmp", "files"])
++    mkdirSync(join(base, name), { recursive: true });
++  mkdirSync(folders.data, { recursive: true });
++  return folders;
++}
++
++/** The names a run hands to its runtime; the lab adds the Bun mode and the plan. */
++export function runtimeEnvironment({ base, data }, planFile, source = process.env) {
++  const system = source.SystemRoot ?? String.raw`C:\Windows`;
++  const path = (source.PATH ?? source.Path ?? "").split(delimiter).filter(isAbsolute);
++  const temporary = join(base, "tmp");
++  return {
++    BUN_BE_BUN: "1",
++    ComSpec: join(system, "System32", "cmd.exe"),
++    HOME: join(base, "home"),
++    KEIKO_GIT_PROBE_PLAN: planFile,
++    PATH: path.join(delimiter),
++    PATHEXT: ".COM;.EXE;.BAT;.CMD",
++    SystemRoot: system,
++    TEMP: temporary,
++    TMP: temporary,
++    TMPDIR: temporary,
++    USERPROFILE: join(base, "home"),
++    WINDIR: system,
++    XDG_CONFIG_HOME: join(base, "config"),
++    XDG_DATA_HOME: dirname(data),
++    XDG_STATE_HOME: join(base, "state"),
++  };
++}
++
++function stage(root, repository, { output, hidden }) {
++  const folders = stageFolders(root);
++  const planFile = join(folders.base, "plan.json");
++  const runner = join(folders.base, "runner.mjs");
++  const report = join(folders.base, "report.jsonl");
++  const groups = snapshotPlan(repository, folders.data);
++  const plan = { output, hidden, groups, report, files: folders.files };
++  writeFileSync(planFile, JSON.stringify({ ...plan, worktree: repository, commandMs: COMMAND_MS }));
++  writeFileSync(report, "");
++  copyFileSync(RUNNER, runner);
++  const environment = runtimeEnvironment(folders, planFile);
++  return { ...folders, groups, report, runner, environment };
++}
++
++/** Waits for the end of one launch; one that does not end is stopped, and that is its answer. */
++function endOf(child, stop, budgetMs) {
++  return new Promise((done) => {
++    let late = false;
++    let kill;
++    const timer = setTimeout(() => {
++      late = true;
++      stop();
++      kill = setTimeout(() => child.kill("SIGKILL"), STOP_MS);
++    }, budgetMs);
++    const settle = (end) => {
++      clearTimeout(timer);
++      clearTimeout(kill);
++      done(late ? { launch: "no-answer" } : end);
++    };
++    child.on("error", () => settle({ launch: "no-start" }));
++    child.on("close", (exit) => settle({ launch: "ended", exit }));
++  });
++}
++
++function collect(child) {
++  const text = { stderr: "" };
++  child.stdout.resume();
++  child.stderr.on("data", (chunk) => (text.stderr += chunk));
++  return text;
++}
++
++async function unconfined({ runtime, repository }, staged, budgetMs) {
++  const child = spawn(runtime, staged.args, {
++    cwd: repository,
++    env: staged.environment,
++    stdio: ["pipe", "pipe", "pipe"],
++    windowsHide: true,
++  });
++  const text = collect(child);
++  const end = await endOf(child, () => child.kill("SIGKILL"), budgetMs);
++  return { ...end, ...text };
++}
++
++/** The frames of a real launch: the runtime and the helper to read, the state and project to write. */
++export function sandboxFrames({ runtime, repository, port }, staged, helper, handle) {
++  const environment = Object.entries(staged.environment).sort(([left], [right]) =>
++    left.localeCompare(right),
++  );
++  const grants = [
++    { path: dirname(dirname(runtime)), access: GRANT_READ },
++    { path: staged.base, access: GRANT_MODIFY },
++    { path: repository, access: GRANT_MODIFY },
++    { path: dirname(helper), access: GRANT_READ },
++  ];
++  return Buffer.concat([
++    launchFrame(handle, runtime, repository, staged.args, environment),
++    grantsFrame(grants),
++    openFrame(handle, port),
++  ]);
++}
++
++async function confined(programs, staged, budgetMs) {
++  const folder = join(dirname(staged.base), "h");
++  mkdirSync(folder);
++  const helper = join(folder, "keiko-runtime-supervisor.exe");
++  copyFileSync(programs.supervisor, helper);
++  const handle = randomBytes(16).toString("hex");
++  const child = spawn(helper, ["--relay-supervised"], {
++    cwd: folder,
++    stdio: ["pipe", "pipe", "pipe", "pipe", "pipe"],
++    windowsHide: true,
++  });
++  const text = collect(child);
++  child.stdio[4].resume();
++  child.stdio[3].on("error", () => undefined);
++  child.stdio[3].write(sandboxFrames(programs, staged, helper, handle));
++  const end = await endOf(child, () => child.stdio[3].write(terminateFrame()), budgetMs);
++  return { ...end, ...text };
++}
++
++const PLACES = Object.freeze({ sandbox: confined, plain: unconfined });
++
++const print = (facts) => process.stdout.write(`git probe: ${JSON.stringify(facts)}\n`);
++
++/** The runner as a file, and as text for a program that may not read the folders above that file. */
++const FORMS = Object.freeze({
++  file: ({ runner }) => [runner],
++  text: () => ["-e", readFileSync(RUNNER, "utf8")],
++});
++
++/** Why a launch itself failed, in the words of a step. */
++function launchFacts({ stderr, ...end }) {
++  if (end.launch !== "ended" || end.exit === 0) return end;
++  return { ...end, class: stepClass({ exit: end.exit, stderr }, true) };
++}
++
++async function measureOnce(folder, programs, { place, form, ...variant }, budgetMs) {
++  const staged = stage(mkdtempSync(join(folder, "p-")), programs.repository, variant);
++  staged.args = FORMS[form](staged);
++  const from = performance.now();
++  const end = await PLACES[place](programs, staged, budgetMs);
++  const ms = Math.round(performance.now() - from);
++  const steps = publicSteps(staged.groups, readFileSync(staged.report, "utf8"), end.stderr);
++  const notReached = staged.groups.flat().length - steps.length;
++  const facts = { place, ...variant };
++  const dataPathLength = staged.data.length;
++  print({ ...facts, form, ...launchFacts(end), ms, dataPathLength, notReached });
++  for (const step of steps) print({ ...facts, ...step });
++  return steps.length;
++}
++
++async function measure(folder, programs, facts, budgetMs) {
++  const steps = await measureOnce(folder, programs, { ...facts, form: "file" }, budgetMs);
++  if (steps > 0) return steps;
++  return measureOnce(folder, programs, { ...facts, form: "text" }, budgetMs);
++}
++
++async function measureEverywhere(folder, programs) {
++  const until = performance.now() + PROBE_MS;
++  let steps = 0;
++  for (const variant of OUTPUTS) {
++    for (const place of Object.keys(PLACES)) {
++      const left = Math.min(LAUNCH_MS, until - performance.now());
++      if (left < STOP_MS) {
++        print({ place, ...variant, launch: "no-time-left" });
++        continue;
++      }
++      try {
++        steps += await measure(folder, programs, { place, ...variant }, left);
++      } catch {
++        print({ place, ...variant, launch: "not-measured" });
++      }
++    }
++  }
++  return steps;
++}
++
++/** Measures and never judges: its answer is no part of the verdict of the case. */
++export async function probeGit(context, createProject) {
++  const repository = createProject("git-probe");
++  writeFileSync(join(repository, TRACKED), "Changed for the probe.\n");
++  writeFileSync(join(repository, UNTRACKED), "New for the probe.\n");
++  const folder = mkdtempSync(join(dirname(context.stateDir), "g-"));
++  // The relay names a gateway of the host; nothing in the probe calls it.
++  const gateway = createServer((socket) => socket.destroy());
++  await new Promise((ready) => gateway.listen(0, "127.0.0.1", ready));
++  try {
++    const programs = {
++      repository,
++      port: gateway.address().port,
++      supervisor: installedProgram(context, SUPERVISOR),
++      runtime: installedProgram(context, RUNTIME),
++    };
++    return { told: `${String(await measureEverywhere(folder, programs))} steps` };
++  } finally {
++    gateway.close();
++  }
++}
 diff --git a/scripts/testing/release-lab/customer-replaced-programs.mjs b/scripts/testing/release-lab/customer-replaced-programs.mjs
-index ffdccc70..659db5e1 100644
+index ffdccc70..d8182c15 100644
 --- a/scripts/testing/release-lab/customer-replaced-programs.mjs
 +++ b/scripts/testing/release-lab/customer-replaced-programs.mjs
 @@ -1,9 +1,10 @@
@@ -435,7 +1202,7 @@ index ffdccc70..659db5e1 100644
  import { setTimeout as sleep } from "node:timers/promises";
  import { activityLogLines } from "../../lib/customer-shape-evidence.mjs";
  import { CUSTOMER_SHAPE_MODEL } from "../../lib/customer-shape-litellm-twin.mjs";
-@@ -16,20 +17,26 @@ import {
+@@ -16,20 +17,27 @@ import {
    CODING_TASK,
    codingTaskPlan,
    codingTaskVerdict,
@@ -449,6 +1216,7 @@ index ffdccc70..659db5e1 100644
 +  undoDefect,
    withoutPaths,
  } from "./customer-coding-task.mjs";
++import { probeGit } from "./customer-git-probe.mjs";
  import { watchProcesses } from "./customer-processes.mjs";
  import { quarantinedVerdict, startQuarantine } from "./customer-quarantine.mjs";
 -import { runInWindow } from "./customer-window.mjs";
@@ -463,7 +1231,7 @@ index ffdccc70..659db5e1 100644
    observeRun,
    ownMavenWorks,
    pairCustomerProduct,
-@@ -40,6 +47,7 @@ import {
+@@ -40,6 +48,7 @@ import {
    selectWorktree,
    startSimpleRun,
    startWorkbench,
@@ -471,7 +1239,7 @@ index ffdccc70..659db5e1 100644
    trustWhenAsked,
    until,
    watchRun,
-@@ -168,6 +176,35 @@ const WAYS = [
+@@ -168,6 +177,35 @@ const WAYS = [
  ];
  const MAVEN_WAYS = WAYS.filter(({ mode }) => mode === FULL_ACCESS);
  
@@ -507,7 +1275,7 @@ index ffdccc70..659db5e1 100644
  export function createProject(context, name, addProject) {
    const repository = join(dirname(context.repository), name);
    createRepository(repository, `https://code.example.invalid/team/${name}.git`);
-@@ -175,7 +212,11 @@ export function createProject(context, name, addProject) {
+@@ -175,7 +213,11 @@ export function createProject(context, name, addProject) {
    return realpathSync(repository);
  }
  
@@ -520,7 +1288,7 @@ index ffdccc70..659db5e1 100644
    if (!worktree) {
      await selectRepository(session, repository);
      return repository;
-@@ -194,6 +235,11 @@ function reportWindow(name, text) {
+@@ -194,6 +236,11 @@ function reportWindow(name, text) {
   * the person allows the project's scripts and approves what they are asked.
   */
  export async function runWay(context, session, way, work) {
@@ -532,7 +1300,7 @@ index ffdccc70..659db5e1 100644
    const { repository, text, plan, budgetMs, disturb, afterwards } = work;
    const task = { text, model: CUSTOMER_SHAPE_MODEL, mode: way.mode };
    let root;
-@@ -207,7 +253,7 @@ export async function runWay(context, session, way, work) {
+@@ -207,7 +254,7 @@ export async function runWay(context, session, way, work) {
      const name = basename(repository);
      const { viewport } = way;
      const place = { name, repository, viewport };
@@ -541,7 +1309,7 @@ index ffdccc70..659db5e1 100644
      const shown = await runInWindow(context, { ...place, prepare, task, budgetMs, ...watched });
      reportWindow(name, shown.text);
      const { runId, snapshot, buttons } = shown;
-@@ -244,6 +290,21 @@ async function codingTask(context, session, way) {
+@@ -244,6 +291,21 @@ async function codingTask(context, session, way) {
    }
  }
  
@@ -563,7 +1331,7 @@ index ffdccc70..659db5e1 100644
  /** The tests of a Maven project, which the same machine runs without Keiko. */
  async function mavenTests(context, session, way) {
    const repository = createProject(context, `maven-${way.name}`, addMavenProject);
-@@ -251,7 +312,189 @@ async function mavenTests(context, session, way) {
+@@ -251,7 +313,189 @@ async function mavenTests(context, session, way) {
      ...{ repository, text: "Run the tests.", budgetMs: FIRST_TASK_MS },
      plan: () => singleCheckPlan("maven check"),
    });
@@ -754,7 +1522,7 @@ index ffdccc70..659db5e1 100644
  }
  
  /** A task without any tool in the window, for what the window itself says after a restart. */
-@@ -294,8 +537,9 @@ function repeatedNoticeDefect(looked) {
+@@ -294,8 +538,9 @@ function repeatedNoticeDefect(looked) {
    return undefined;
  }
  
@@ -766,8 +1534,14 @@ index ffdccc70..659db5e1 100644
    return noticeDefect(before, guardMissing) ?? noticeDefect([window?.notice], guardMissing);
  }
  
-@@ -425,6 +669,15 @@ export async function qualifyReplacedPrograms(context) {
+@@ -423,8 +668,21 @@ export async function qualifyReplacedPrograms(context) {
+   }
+ }
  
++/** Beside the cases: what the runtime's own Git commands do in its sandbox. It judges nothing. */
++const gitProbe = (context) =>
++  probeGit(context, (name) => createProject(context, name, addCodingProject));
++
  async function exerciseReplacedPrograms(context) {
    let session;
 +  // Before anything else chose a place of work: pairing and the model only, then the window.
@@ -782,17 +1556,18 @@ index ffdccc70..659db5e1 100644
    await phase("start", async () => {
      session = await prepareWorkbench(context);
    });
-@@ -444,6 +697,9 @@ async function exerciseReplacedPrograms(context) {
+@@ -444,6 +702,10 @@ async function exerciseReplacedPrograms(context) {
    const refused = await phase("refused-approval", () => refusedApproval(context, session));
    const consent = await phase("open-consent", () => openConsent(context, session));
    const found = await phase("search", () => search(context, session));
 +  const undone = [];
 +  for (const way of MAVEN_WAYS)
 +    undone.push(await phase(`undo-${way.name}`, () => undoneEdit(context, session, way)));
++  await phase("git-probe", () => gitProbe(context));
    await phase("restart", async () => {
      context.stop();
      context.start();
-@@ -452,7 +708,12 @@ async function exerciseReplacedPrograms(context) {
+@@ -452,7 +714,12 @@ async function exerciseReplacedPrograms(context) {
    const later = await phase("task-after-restart", () => simple(context, session));
    const window = await phase("window-after-restart", () => windowAfterRestart(context, session));
    const guardMissing = lacksGuard(process.env.KEIKO_CUSTOMER_ANSWER);
@@ -806,7 +1581,7 @@ index ffdccc70..659db5e1 100644
    return replacedVerdict({ ...answers, guardMissing });
  }
  
-@@ -484,8 +745,9 @@ function mavenDefect(way, maven, index) {
+@@ -484,8 +751,9 @@ function mavenDefect(way, maven, index) {
  
  /** The first thing a person could not do; `works-without-programs` when everything worked. */
  export function replacedVerdict(answers) {
@@ -817,7 +1592,7 @@ index ffdccc70..659db5e1 100644
      taskDefect("first-task", first),
      taskDefect("second-task", second),
      ...WAYS.map((way, index) => codingDefect(way, coding[index])),
-@@ -493,6 +755,9 @@ export function replacedVerdict(answers) {
+@@ -493,6 +761,9 @@ export function replacedVerdict(answers) {
      refused?.told === undefined ? "refused-approval-broke" : refused.defect,
      consent?.told === undefined ? "open-consent-broke" : consent.defect,
      found?.told === undefined ? "search-broke" : found.defect,
