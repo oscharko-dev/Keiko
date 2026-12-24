@@ -5,7 +5,10 @@ import type { Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import type { MessagesResponse } from "@oscharko-dev/keiko-contracts/bff-wire";
+import {
+  chatTurnEndAnswerFingerprint,
+  type MessagesResponse,
+} from "@oscharko-dev/keiko-contracts/bff-wire";
 import {
   expectActivityLogProof,
   formatActivityLogProofLine,
@@ -179,6 +182,25 @@ describe("reading a long conversation back to its first message", () => {
     expect(world.log.events.filter((line) => line.op === OPERATION).at(-1)?.extra).toMatchObject({
       messageCount: 3,
       earlierRemaining: false,
+    });
+  });
+
+  it("records how many rows a page took in to reach the question of a cut answer (#4885)", async () => {
+    const chatId = conversation(6);
+    const [question, , , , , answer] = world.store.listMessages(chatId);
+    const record = {
+      reason: "length",
+      answer: chatTurnEndAnswerFingerprint(answer?.content ?? ""),
+    } as const;
+    world.store.updateChatToolTranscript(
+      question?.id ?? "",
+      { kind: "answer-cut", cut: record },
+      "cut",
+    );
+    await page(chatId, { limit: "1" });
+    expect(world.log.events.filter((line) => line.op === OPERATION).at(-1)?.extra).toMatchObject({
+      messageCount: 6,
+      reachedBackRows: 5,
     });
   });
 });

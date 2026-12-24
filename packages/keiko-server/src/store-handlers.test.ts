@@ -5257,6 +5257,38 @@ describe("GET /api/chats/messages", () => {
     expect(body.earlierCursor).toBe(ids[2]);
   });
 
+  const cutAsk: Row = ["user", "Count."];
+  const same: Row = ["assistant", "one, two"];
+
+  it("reaches back to the nearest question that records a shown answer", async () => {
+    const rows: readonly Row[] = [["user", "Before"], cutAsk, same, cutAsk, same];
+    const { ids, body } = await cutPage(rows, 1, "one, two", 1, [3, "one, two"]);
+    expect(body.messages.map((message) => message.id)).toEqual(ids.slice(3));
+  });
+
+  it("does not let a later question name an earlier answer of the page", async () => {
+    const rows: readonly Row[] = [["user", "Before"], cutAsk, same, cutAsk];
+    const { ids, body } = await cutPage(rows, 1, "one, two", 2, [3, "one, two"]);
+    expect(body.messages.map((message) => message.id)).toEqual(ids.slice(1));
+  });
+
+  it("counts a regenerated answer's current text once", async () => {
+    const list = store.listMessagePage.bind(store);
+    vi.spyOn(store, "listMessagePage").mockImplementation((chatId, limit, before) => {
+      const page = list(chatId, limit, before);
+      const messages = page?.messages.map((message) => ({
+        ...message,
+        ...(message.role === "assistant"
+          ? { responseVersions: [{ content: message.content } as never] }
+          : {}),
+      }));
+      return page === undefined || messages === undefined ? page : { ...page, messages };
+    });
+    const rows: readonly Row[] = [["user", "Before"], cutAsk, cutAsk, same];
+    const { ids, body } = await cutPage(rows, 1, "one, two", 1, [2, "one, two"]);
+    expect(body.messages.map((message) => message.id)).toEqual(ids.slice(2));
+  });
+
   it("offers no earlier page when the question it brings is the chat's first row", async () => {
     const rows: readonly Row[] = [
       ["user", "Count."],

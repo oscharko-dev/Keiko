@@ -3,21 +3,73 @@
 // is shown as finished.
 import {
   chatTurnEndAnswerFingerprint,
+  type ChatCutAnswer,
   type ChatMessage,
 } from "@oscharko-dev/keiko-contracts/bff-wire";
 import type { ChatMessagePage, UiStore } from "./store/types.js";
 
 type PageStore = Pick<UiStore, "listCutQuestions" | "listMessagePage">;
 
-/** Shown answer texts, by fingerprint, that no shown record names yet. */
-type Unnamed = Map<string, number>;
-
 // How many rows one read takes on the way back.
 const REACH_BACK_ROWS = 64;
 
 /**
- * `page`, led by the rows back to every question that its answers need. A record names one answer,
- * as the reading of the page does. Rows are looked at once, when the page takes them in.
+ * What the way back still looks for. Rows are read newest first, so a record only ever names an
+ * answer that stands after its question, and one record names one answer.
+ */
+class UnnamedAnswers {
+  // Answer texts read and not yet named, and records of questions not yet read, by fingerprint.
+  private readonly answers = new Map<string, number>();
+  private readonly records = new Map<string, number>();
+  // The fingerprints that have both: only for these is it worth reading further back.
+  private readonly open = new Set<string>();
+
+  constructor(older: readonly ChatMessage[]) {
+    for (const question of older) {
+      for (const record of recordsOf(question)) this.count(this.records, record.answer, 1);
+    }
+  }
+
+  worthReadingOn(): boolean {
+    return this.open.size > 0;
+  }
+
+  /** Reads the row before those read so far; true when a record of it names an answer. */
+  read(row: ChatMessage, older: boolean): boolean {
+    if (row.role === "assistant") this.addAnswer(row);
+    let named = false;
+    for (const record of recordsOf(row)) {
+      if (older) this.count(this.records, record.answer, -1);
+      if ((this.answers.get(record.answer) ?? 0) === 0) continue;
+      this.count(this.answers, record.answer, -1);
+      named = true;
+    }
+    return named;
+  }
+
+  private addAnswer(row: ChatMessage): void {
+    const versions = (row.responseVersions ?? []).map((version) => version.content);
+    for (const content of new Set([row.content, ...versions])) {
+      this.count(this.answers, chatTurnEndAnswerFingerprint(content), 1);
+    }
+  }
+
+  private count(of: Map<string, number>, fingerprint: string, delta: number): void {
+    of.set(fingerprint, (of.get(fingerprint) ?? 0) + delta);
+    const both =
+      (this.answers.get(fingerprint) ?? 0) > 0 && (this.records.get(fingerprint) ?? 0) > 0;
+    if (both) this.open.add(fingerprint);
+    else this.open.delete(fingerprint);
+  }
+}
+
+function recordsOf(row: ChatMessage): readonly ChatCutAnswer[] {
+  return row.role === "user" ? (row.toolTranscript?.cutAnswers ?? []) : [];
+}
+
+/**
+ * `page`, led by the rows back to every question that its answers need. Each row is read once, on
+ * the way back from the page, so the cost grows with the rows taken in and no faster.
  */
 export function withCutQuestions(
   store: PageStore,
@@ -26,77 +78,50 @@ export function withCutQuestions(
 ): ChatMessagePage {
   const [first] = page.messages;
   if (first === undefined || page.earlierCursor === undefined) return page;
-  let older = store.listCutQuestions(chatId, first.id);
-  const unnamed: Unnamed = new Map();
-  let shown = page;
-  let added = page.messages;
-  while (older.length > 0 && added.length > 0) {
-    readRows(unnamed, added);
-    const at = oldestNeeded(older, unnamed);
-    const needed = older[at];
-    if (needed === undefined) break;
-    const next = reachBack(store, chatId, shown, needed.id);
-    added = next.messages.slice(0, next.messages.length - shown.messages.length);
-    shown = next;
-    // The questions from `needed` on are shown now, and are read with the rows taken in.
-    older = older.slice(0, at);
-  }
-  return shown;
+  const older = store.listCutQuestions(chatId, first.id);
+  if (older.length === 0) return page;
+  const unnamed = new UnnamedAnswers(older);
+  for (const row of [...page.messages].reverse()) unnamed.read(row, false);
+  return reachBack(store, chatId, page, unnamed);
 }
 
-/** Adds the answers of `rows`, then lets the records of their questions name them. */
-function readRows(unnamed: Unnamed, rows: readonly ChatMessage[]): void {
-  for (const row of rows) {
-    if (row.role !== "assistant") continue;
-    const versions = (row.responseVersions ?? []).map((version) => version.content);
-    for (const content of new Set([row.content, ...versions])) {
-      const fingerprint = chatTurnEndAnswerFingerprint(content);
-      unnamed.set(fingerprint, (unnamed.get(fingerprint) ?? 0) + 1);
+/** The rows before `cursor`, newest first, each with the cursor a page starting at it has. */
+function* rowsBefore(
+  store: PageStore,
+  chatId: string,
+  cursor: string | undefined,
+): Generator<readonly [ChatMessage, string | undefined]> {
+  let next = cursor;
+  while (next !== undefined) {
+    const earlier = store.listMessagePage(chatId, REACH_BACK_ROWS, next);
+    if (earlier === undefined) return;
+    next = earlier.earlierCursor;
+    for (const [at, row] of [...earlier.messages.entries()].reverse()) {
+      yield [row, at > 0 || next !== undefined ? row.id : undefined];
     }
   }
-  for (const row of rows) takeRecords(unnamed, row);
 }
 
-/** Whether a record of this question names an answer still unnamed; each one that does uses it up. */
-function takeRecords(unnamed: Unnamed, question: ChatMessage): boolean {
-  let named = false;
-  for (const record of question.toolTranscript?.cutAnswers ?? []) {
-    const open = unnamed.get(record.answer) ?? 0;
-    if (open === 0) continue;
-    unnamed.set(record.answer, open - 1);
-    named = true;
-  }
-  return named;
-}
-
-/** Where in `older` the oldest question stands that a shown answer needs; -1 for none. */
-function oldestNeeded(older: readonly ChatMessage[], unnamed: Unnamed): number {
-  const open: Unnamed = new Map(unnamed);
-  let oldest = -1;
-  for (let at = older.length - 1; at >= 0; at -= 1) {
-    const question = older[at];
-    if (question !== undefined && takeRecords(open, question)) oldest = at;
-  }
-  return oldest;
-}
-
-/** `page`, led by the rows from `rowId` on. */
+/** `page`, led by the rows from the oldest question on that names one of its answers. */
 function reachBack(
   store: PageStore,
   chatId: string,
   page: ChatMessagePage,
-  rowId: string,
+  unnamed: UnnamedAnswers,
 ): ChatMessagePage {
-  const chunks: (readonly ChatMessage[])[] = [];
-  let cursor = page.earlierCursor;
-  while (cursor !== undefined) {
-    const earlier = store.listMessagePage(chatId, REACH_BACK_ROWS, cursor);
-    if (earlier === undefined) break;
-    const at = earlier.messages.findIndex((row) => row.id === rowId);
-    chunks.unshift(at < 0 ? earlier.messages : earlier.messages.slice(at));
-    cursor = at > 0 ? rowId : earlier.earlierCursor;
-    if (at >= 0) break;
+  if (!unnamed.worthReadingOn()) return page;
+  const taken: ChatMessage[] = [];
+  let needed = 0;
+  let earlierCursor = page.earlierCursor;
+  for (const [row, cursor] of rowsBefore(store, chatId, page.earlierCursor)) {
+    taken.push(row);
+    if (unnamed.read(row, true)) {
+      needed = taken.length;
+      earlierCursor = cursor;
+    }
+    if (!unnamed.worthReadingOn()) break;
   }
-  const messages = [...chunks.flat(), ...page.messages];
-  return cursor === undefined ? { messages } : { messages, earlierCursor: cursor };
+  if (needed === 0) return page;
+  const messages = [...taken.slice(0, needed).reverse(), ...page.messages];
+  return earlierCursor === undefined ? { messages } : { messages, earlierCursor };
 }

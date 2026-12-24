@@ -57,6 +57,7 @@ import {
   modelUsedByPerson,
 } from "./deps.js";
 import { withCutQuestions } from "./chat-cut-page.js";
+import type { ChatMessagePage } from "./store/types.js";
 import { findCapability, findConfiguredCapability } from "@oscharko-dev/keiko-model-gateway";
 import {
   UiStoreError,
@@ -2211,6 +2212,20 @@ function readChatHandoffMessage(
   };
 }
 
+// What the log says about one page beyond its size: an earlier page, and a reach-back.
+function pageEvidence(
+  before: string | undefined,
+  page: ChatMessagePage,
+  shown: ChatMessagePage,
+): { readonly earlierRemaining?: boolean; readonly reachedBackRows?: number } | undefined {
+  const reachedBackRows = shown.messages.length - page.messages.length;
+  if (before === undefined && reachedBackRows === 0) return undefined;
+  return {
+    ...(before === undefined ? {} : { earlierRemaining: shown.earlierCursor !== undefined }),
+    ...(reachedBackRows === 0 ? {} : { reachedBackRows }),
+  };
+}
+
 export function handleListMessages(ctx: RouteContext, deps: UiHandlerDeps): RouteResult {
   return runHandlerSync(() => {
     const chatId = requireQuery(ctx, "chatId");
@@ -2244,9 +2259,7 @@ export function handleListMessages(ctx: RouteContext, deps: UiHandlerDeps): Rout
           projection.messages,
           ctx.correlationId,
           projection.refresh,
-          before === undefined
-            ? undefined
-            : { earlierRemaining: shown.earlierCursor !== undefined },
+          pageEvidence(before, page, shown),
         ),
         ...(shown.earlierCursor === undefined ? {} : { earlierCursor: shown.earlierCursor }),
       } satisfies MessagesResponse,
