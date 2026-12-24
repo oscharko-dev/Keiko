@@ -9862,6 +9862,27 @@ describe("consecutive edit refusals (F5, #3873)", () => {
     reasonCode: "EDIT_ROLLBACK_INCOMPLETE",
   };
 
+  it("ends a run whose program keeps asking after its budget is used up (FU-1220-01.1)", async () => {
+    const { f, records } = await runningRun();
+
+    observe(f, { kind: "budget", source: "authority", refused: true }, 200);
+
+    await vi.waitFor(() => {
+      expect(f.orchestrator.getSnapshot(RUN_ID)).toMatchObject({
+        state: "failed",
+        failureCode: "authority-budget-exceeded",
+      });
+    });
+    const escalated = opLines(records, "coding-runtime.run.refusal-escalated");
+    expect(escalated).toHaveLength(1);
+    expect(escalated[0]).toMatchObject({
+      correlationId: RUN_ID,
+      errorKind: "authority-denied",
+      extra: { reasonCode: "authority-budget-exceeded", consecutiveCount: 15 },
+    });
+    expect(settledLine(records).extra).toMatchObject({ failureCode: "authority-budget-exceeded" });
+  });
+
   it.each([
     ["stop", false],
     ["stop", true],

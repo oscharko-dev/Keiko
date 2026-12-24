@@ -152,7 +152,21 @@ export type CodingToolEditOutcome =
       readonly prepareCause?: EditPrepareCause | undefined;
       readonly readReason?: EditReadReason | undefined;
       readonly confirmedSharingLock?: true | undefined;
-    };
+    }
+  | CodingToolBudgetOutcome;
+
+/** Who counts a budget: the run's Authority Envelope, or the budget of its CI repair. */
+export type CodingToolBudgetSource = "authority" | "ci-repair";
+
+/**
+ * One governed call asked a budget of the run for room: `refused` when the budget is used up. Reported
+ * beside the edit outcomes so the run's orchestration can end a run that only goes on asking.
+ */
+export interface CodingToolBudgetOutcome {
+  readonly kind: "budget";
+  readonly source: CodingToolBudgetSource;
+  readonly refused: boolean;
+}
 
 /** Actual reasons a governed verifier could not execute, never inferred from model prose. */
 export const CODING_VERIFICATION_BLOCKED_REASONS = [

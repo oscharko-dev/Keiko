@@ -41,6 +41,8 @@ import {
   EDIT_PREPARE_CAUSES,
   EDIT_PREPARE_ERROR_KINDS,
   EDIT_READ_REASONS,
+  type CodingToolBudgetOutcome,
+  type CodingToolBudgetSource,
   type CodingToolEditOutcome,
   type EditPrepareCause,
   type EditReadReason,
@@ -106,15 +108,31 @@ export const EDIT_REFUSAL_REASON_CODES = [
   // edit meets the same bytes.
   "FILE_NOT_UTF8",
   "ci-observation-required",
+  // Not an edit refusal: a budget of the run is used up (FU-1220-01.1).
+  "authority-budget-exceeded",
+  "ci-repair-budget-blocked",
   "UNCLASSIFIED",
 ] as const;
 export type EditRefusalReasonCode = (typeof EDIT_REFUSAL_REASON_CODES)[number];
 
-export const EDIT_REFUSAL_CLASSES = ["unrepairable", "repairable"] as const;
+// FU-1220-01.1 (#4905): a budget never refills within a run, and a model program that catches the
+// refusal goes on asking (65,760 refused calls in 94 s). The first refusals reach the model, which is
+// told to finish with what it has; this many in a row without one admitted call is a runaway loop.
+export const TOOL_BUDGET_REFUSAL_BOUND = 15;
+const BUDGET_REASON_CODES: Readonly<Record<CodingToolBudgetSource, EditRefusalReasonCode>> = {
+  authority: "authority-budget-exceeded",
+  "ci-repair": "ci-repair-budget-blocked",
+};
+
+export const EDIT_REFUSAL_CLASSES = ["unrepairable", "repairable", "budget-exhausted"] as const;
 export type EditRefusalClass = (typeof EDIT_REFUSAL_CLASSES)[number];
 
 /** The terminal cause each class settles a run with. */
-export const EDIT_REFUSAL_FAILURE_CODES = ["edits-blocked", "edit-retries-exhausted"] as const;
+export const EDIT_REFUSAL_FAILURE_CODES = [
+  "edits-blocked",
+  "edit-retries-exhausted",
+  "authority-budget-exceeded",
+] as const;
 export type EditRefusalFailureCode = (typeof EDIT_REFUSAL_FAILURE_CODES)[number];
 
 interface EditRefusalKind {
@@ -186,6 +204,8 @@ const EDIT_REFUSAL_KINDS: Readonly<Record<EditRefusalReasonCode, EditRefusalKind
   MUTATION_IN_FLIGHT: REPAIRABLE("conflict"),
   EDIT_PREPARE_FAILED: REPAIRABLE("validation-failed"),
   "ci-observation-required": REPAIRABLE("validation-failed"),
+  "authority-budget-exceeded": UNREPAIRABLE("authority-denied"),
+  "ci-repair-budget-blocked": UNREPAIRABLE("authority-denied"),
   UNCLASSIFIED: REPAIRABLE("unknown"),
 };
 
@@ -370,6 +390,8 @@ export function isIncompleteRollback(outcome: CodingToolEditOutcome): boolean {
 export class CodingRuntimeEditRefusalStreaks {
   private readonly streaks = new Map<string, RefusalStreak>();
   private readonly escalations = new Map<string, CodingRuntimeRefusalEscalation>();
+  // Consecutive budget refusals per run and source; an admitted call ends its source's streak.
+  private readonly budgetStreaks = new Map<string, Map<CodingToolBudgetSource, number>>();
 
   /** Record an escalation once. An incomplete rollback supersedes any prior retry verdict. */
   observe(
@@ -383,12 +405,37 @@ export class CodingRuntimeEditRefusalStreaks {
       return this.recordRefusal(runId, "EDIT_ROLLBACK_INCOMPLETE", {});
     }
     if (prior !== undefined) return undefined;
+    if (outcome.kind === "budget") return this.observeBudget(runId, outcome);
     if (outcome.kind === "applied") {
       this.streaks.delete(runId);
       return undefined;
     }
     if (isUncountedEditRefusal(outcome)) return undefined;
     return this.recordRefusal(runId, outcome.reasonCode, outcome);
+  }
+
+  private observeBudget(
+    runId: string,
+    { source, refused }: CodingToolBudgetOutcome,
+  ): CodingRuntimeRefusalEscalation | undefined {
+    const streaks =
+      this.budgetStreaks.get(runId) ?? new Map<CodingToolBudgetSource, number>();
+    this.budgetStreaks.set(runId, streaks);
+    const count = refused ? (streaks.get(source) ?? 0) + 1 : 0;
+    streaks.set(source, count);
+    if (count < TOOL_BUDGET_REFUSAL_BOUND) return undefined;
+    const escalation: CodingRuntimeRefusalEscalation = {
+      reasonCode: BUDGET_REASON_CODES[source],
+      errorKind: "authority-denied",
+      refusalClass: "budget-exhausted",
+      bound: TOOL_BUDGET_REFUSAL_BOUND,
+      failureCode: "authority-budget-exceeded",
+      consecutiveCount: count,
+      refusalCount: count,
+      unrepairableCount: count,
+    };
+    this.escalations.set(runId, escalation);
+    return escalation;
   }
 
   private recordRefusal(
@@ -411,6 +458,7 @@ export class CodingRuntimeEditRefusalStreaks {
 
   clear(runId: string): void {
     this.streaks.delete(runId);
+    this.budgetStreaks.delete(runId);
     this.escalations.delete(runId);
   }
 }
@@ -432,7 +480,7 @@ const CODING_RUNTIME_RUN_REFUSAL_ESCALATED_OPERATION = defineActivityLogOperatio
       values: [...EDIT_REFUSAL_REASON_CODES],
     },
     // The class of the bound that was met: `unrepairable` for `edits-blocked`, `repairable` for
-    // `edit-retries-exhausted`. Not necessarily the class of `reasonCode`: a run that mixed refusals
+    // `edit-retries-exhausted`, `budget-exhausted` for `authority-budget-exceeded`. Not necessarily the class of `reasonCode`: a run that mixed refusals
     // meets the higher bound on whichever refusal came fifteenth.
     refusalClass: {
       type: "string",

@@ -28,6 +28,7 @@ import {
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
 
 import type {
+  CodingToolBudgetOutcome,
   CodingToolAuthorityPort,
   CodingToolFacade,
   CodingToolFacadeOptions,
@@ -594,6 +595,42 @@ function producerBinding(
   };
 }
 
+// Every delegation of a run's facade, whichever path asks, answers its budget here, so a run that
+// only goes on asking after its budget is used up can be ended (FU-1220-01.1).
+function budgetObservedAuthority(
+  authority: Parameters<typeof createRuntimeCodingToolFacade>[0],
+  observe: ((outcome: CodingToolBudgetOutcome) => void) | undefined,
+): Parameters<typeof createRuntimeCodingToolFacade>[0] &
+  Partial<Pick<CodingRuntimeAuthorityService, "delegationFits">> {
+  if (observe === undefined) return authority;
+  const fits = (authority as Partial<Pick<CodingRuntimeAuthorityService, "delegationFits">>)
+    .delegationFits;
+  // An admission matters only after a refusal: it ends that streak.
+  let refusing = false;
+  return {
+    resolveCapabilityForDelegation: (
+      input,
+    ): ReturnType<CodingRuntimeAuthorityService["resolveCapabilityForDelegation"]> => {
+      const resolution = authority.resolveCapabilityForDelegation(input);
+      const exhausted = !resolution.ok && resolution.reason === "authority-budget-exceeded";
+      if (exhausted || (resolution.ok && refusing)) {
+        refusing = exhausted;
+        observe({ kind: "budget", source: "authority", refused: exhausted });
+      }
+      return resolution;
+    },
+    revalidateCapabilityForMutation: (input) => authority.revalidateCapabilityForMutation(input),
+    ...(fits === undefined ? {} : { delegationFits: fits.bind(authority) }),
+  };
+}
+
+function observedDelegate(
+  ports: CodingToolGovernedPorts,
+  { ciRepairBudget, observeEditOutcome }: RuntimeCodingToolFacadeOptions,
+): ReturnType<typeof createCodingToolGovernedDelegate> {
+  return createCodingToolGovernedDelegate(ports, ciRepairBudget, undefined, observeEditOutcome);
+}
+
 export function createRuntimeCodingToolFacade(
   authority: Pick<
     CodingRuntimeAuthorityService,
@@ -604,6 +641,7 @@ export function createRuntimeCodingToolFacade(
   options: RuntimeCodingToolFacadeOptions = {},
 ): CodingToolFacade {
   const configuration = { ...options };
+  authority = budgetObservedAuthority(authority, configuration.observeEditOutcome);
   const activityLog = configuration.catalogActivityLog ?? processServerLogSink();
   const nativeOptions = withInvocationContext(configuration, context);
   const authorityPort = createCodingToolAuthorityPort(authority, context, {
@@ -619,7 +657,7 @@ export function createRuntimeCodingToolFacade(
   const facade = createCodingToolFacade(
     {
       authority: authorityPort,
-      delegate: createCodingToolGovernedDelegate(governedPorts, configuration.ciRepairBudget),
+      delegate: observedDelegate(governedPorts, configuration),
     },
     {
       ...configuration,

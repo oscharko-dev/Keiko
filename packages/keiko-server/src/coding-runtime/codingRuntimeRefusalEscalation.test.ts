@@ -17,6 +17,7 @@ import {
   isUncountedEditRefusal,
   recordRefusalEscalated,
   REPAIRABLE_EDIT_REFUSAL_BOUND,
+  TOOL_BUDGET_REFUSAL_BOUND,
   UNREPAIRABLE_EDIT_REFUSAL_BOUND,
   type CodingRuntimeRefusalEscalation,
 } from "./codingRuntimeRefusalEscalation.js";
@@ -661,5 +662,44 @@ describe("recordRefusalEscalated", () => {
     if (escalation === undefined) throw new Error("expected an escalation");
     recordRefusalEscalated({ write: (event) => void records.push(event) }, "run-1", escalation);
     expect(records[0]?.correlationId).toBe("unknown-correlation-id");
+  });
+});
+
+describe("a used-up budget ends a run that only goes on asking (FU-1220-01.1)", () => {
+  const budget = (
+    refused: boolean,
+    source: "authority" | "ci-repair" = "authority",
+  ): CodingToolEditOutcome => ({ kind: "budget", source, refused });
+
+  it("escalates once at the fifteenth refusal in a row, never the fourteenth", () => {
+    const streaks = new CodingRuntimeEditRefusalStreaks();
+    expect(observeTimes(streaks, budget(true), 14)).toEqual(Array(14).fill(undefined));
+    expect(streaks.observe(RUN_ID, budget(true))).toMatchObject({
+      reasonCode: "authority-budget-exceeded",
+      refusalClass: "budget-exhausted",
+      consecutiveCount: 15,
+      bound: TOOL_BUDGET_REFUSAL_BOUND,
+      failureCode: "authority-budget-exceeded",
+    });
+    expect(observeTimes(streaks, budget(true), 30)).toEqual(Array(30).fill(undefined));
+  });
+
+  it("starts over when a call is admitted, and keeps each budget's count apart", () => {
+    const streaks = new CodingRuntimeEditRefusalStreaks();
+    observeTimes(streaks, budget(true), 14);
+    streaks.observe(RUN_ID, budget(false));
+    expect(observeTimes(streaks, budget(true), 14)).toEqual(Array(14).fill(undefined));
+    // The CI repair refuses after the authority admitted, so an authority admission must not
+    // end the repair's streak.
+    const repair = new CodingRuntimeEditRefusalStreaks();
+    for (let call = 0; call < 14; call += 1) {
+      repair.observe(RUN_ID, budget(false));
+      expect(repair.observe(RUN_ID, budget(true, "ci-repair"))).toBeUndefined();
+    }
+    repair.observe(RUN_ID, budget(false));
+    expect(repair.observe(RUN_ID, budget(true, "ci-repair"))).toMatchObject({
+      reasonCode: "ci-repair-budget-blocked",
+      failureCode: "authority-budget-exceeded",
+    });
   });
 });
