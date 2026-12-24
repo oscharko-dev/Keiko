@@ -125,7 +125,8 @@ function prepare({ cwd, head, base, sign }) {
   if (sign) requireCalibrated(register);
   const checks = coverageChecks(register);
   if (checks.length === 0) throw new NotCheckedError("the register names no coverage job");
-  return { head, base: merged, tree, workflow, checks };
+  const processors = sign ? register.coverage.processors : undefined;
+  return { head, base: merged, tree, workflow, checks, processors };
 }
 
 /**
@@ -188,13 +189,25 @@ async function runJobs(prepared, { candidate, work, program, onStart }) {
     child.once("error", reject);
     child.once("close", resolve);
   });
-  const own = existsSync(work) ? readdirSync(work) : [];
-  const runs = own.filter((name) => name.startsWith("run-") && !known.has(name));
-  const folder = runs.length === 1 ? join(work, runs[0]) : undefined;
-  if (folder === undefined || !existsSync(join(folder, "result.json"))) {
+  const folder = ownRun(prepared, work, known);
+  if (folder === undefined) {
     throw new NotCheckedError(`the local CI ended with ${String(code)} and left no result`);
   }
   return folder;
+}
+
+/** The new run folder with a result. Another run may have started meanwhile: then this tree's. */
+function ownRun({ tree, base }, work, known) {
+  const fresh = (existsSync(work) ? readdirSync(work) : [])
+    .filter((name) => name.startsWith("run-") && !known.has(name))
+    .map((name) => join(work, name))
+    .filter((folder) => existsSync(join(folder, "result.json")));
+  if (fresh.length === 1) return fresh[0];
+  const ours = fresh.filter((folder) => {
+    const { identity } = recordIn(folder);
+    return identity?.tree === tree && identity.base === base;
+  });
+  return ours.length === 1 ? ours[0] : undefined;
 }
 
 /** The record of a registered job, by its place in ci.yml: another job may carry the same name. */
@@ -314,14 +327,23 @@ function outdated(cwd, now) {
     .filter((ref) => ref.slice(FILES_PREFIX.length).split("/")[0] < oldest);
 }
 
-function publishProofs(cwd, statements, { tree, key, at }) {
-  const refs = statements.flatMap((value) => [
+/** An earlier run's proof of a job this run did not prove must not answer for the tree any more. */
+function withdrawn(cwd, tree, unproven) {
+  const rows = git(cwd, "ls-remote", "origin", `${coverageRef(tree, "")}*`).split("\n");
+  const standing = new Set(rows.map((row) => row.split("\t")[1]));
+  const refs = unproven.map((id) => coverageRef(tree, id)).filter((ref) => standing.has(ref));
+  return refs.map((ref) => [ref, undefined]);
+}
+
+function publishProofs(cwd, statements, { tree, key, at, unproven }) {
+  const proofs = statements.flatMap((value) => [
     [filesRef(tree, value.check, at), value.files.commit],
     [
       coverageRef(tree, value.check),
       storeCommit(cwd, signed(value, key), `coverage proof ${tree}`),
     ],
   ]);
+  const refs = [...proofs, ...withdrawn(cwd, tree, unproven)];
   if (refs.length > 0) pushRefs(cwd, Object.fromEntries(refs));
 }
 
@@ -368,6 +390,10 @@ async function statementsOf(cwd, prepared, { folder, at, requireGoingOn }) {
   if (tree !== prepared.tree || base !== prepared.base) {
     throw new NotCheckedError("the local CI measured another tree");
   }
+  const { arch } = record.limits;
+  if (prepared.processors !== undefined && !prepared.processors.includes(arch)) {
+    throw new NotCheckedError(`measured on ${arch}, which is not calibrated: run with --no-sign`);
+  }
   const scope = scopeIn(record);
   const waiting = prepared.checks.filter((check) => recordOf(record, check)?.result === "success");
   const statements = [];
@@ -388,6 +414,7 @@ async function statementsOf(cwd, prepared, { folder, at, requireGoingOn }) {
   return {
     statements,
     missing: open.filter((check) => !isLeftOut(record, check)).map(({ name }) => name),
+    unproven: open.map(({ id }) => id),
     leftOut: open.filter((check) => isLeftOut(record, check)).map(({ name }) => name),
   };
 }
@@ -410,6 +437,9 @@ function options(argv) {
   if (sign && values.key === undefined) throw new NotCheckedError("--key is missing");
   if (sign && (values.base !== undefined || values["red-control"])) {
     throw new NotCheckedError("--base and --red-control need --no-sign");
+  }
+  if (values.base !== undefined && !/^[0-9a-f]{40}$/u.test(values.base)) {
+    throw new NotCheckedError("--base is a full commit id");
   }
   const given = PATHS.filter((name) => values[name] !== undefined);
   const paths = Object.fromEntries(given.map((name) => [name, confined(name, values[name])]));
@@ -466,7 +496,10 @@ function stoppable() {
   };
 }
 
-/** About 1 GB, and packed in the published commits. An unsigned run keeps it to be compared. */
+/**
+ * About 1 GB. Removed once every job is proven and its files are packed in the published commits; an
+ * unsigned run keeps it to be compared.
+ */
 function removeUploads(folder) {
   try {
     rmSync(join(folder, "artifacts"), { recursive: true, force: true });
@@ -475,8 +508,42 @@ function removeUploads(folder) {
   }
 }
 
-/** Signals arrive between two steps of this process, so it has to let them in. */
-const letSignalsIn = () => new Promise((resolve) => setImmediate(resolve));
+/**
+ * A signal reaches this process in the loop's poll. One immediate may run before the next poll, so
+ * it takes two.
+ */
+export const letSignalsIn = () =>
+  new Promise((resolve) => setImmediate(() => setImmediate(resolve)));
+
+const alive = (pid) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error.code === "EPERM";
+  }
+};
+
+/**
+ * One signed run per tree on this Mac: a second one would end the first one's claim. The file of a
+ * run that died is taken over.
+ */
+function holdTree(work, tree) {
+  mkdirSync(work, { recursive: true });
+  const path = join(work, `claim-${tree}.pid`);
+  const take = () => writeFileSync(path, String(process.pid), { flag: "wx" });
+  try {
+    take();
+  } catch (error) {
+    if (error.code !== "EEXIST") throw error;
+    if (alive(Number(readFileSync(path, "utf8")))) {
+      throw new NotCheckedError("another run on this Mac claims this tree");
+    }
+    rmSync(path);
+    take();
+  }
+  return () => rmSync(path, { force: true });
+}
 
 async function proveAll(cwd, values, { program, work, beatMs, isolated, repository }) {
   const at = new Date().toISOString();
@@ -485,6 +552,7 @@ async function proveAll(cwd, values, { program, work, beatMs, isolated, reposito
   const { tree, checks } = prepared;
   if (!isolated) requireCodeOfDev(cwd, tree, repository);
   const { key, sign, control } = values;
+  const letGo = sign ? holdTree(work, tree) : () => undefined;
   const { onStart, requireGoingOn, release } = stoppable();
   let stopClaiming = () => undefined;
   try {
@@ -502,12 +570,14 @@ async function proveAll(cwd, values, { program, work, beatMs, isolated, reposito
     await letSignalsIn();
     requireGoingOn();
     if (sign) {
-      publishProofs(cwd, statements, { tree, key, at });
-      removeUploads(folder);
+      publishProofs(cwd, statements, { tree, key, at, unproven: answer.unproven });
+      // What a job left is the only way to see why it could not be proven.
+      if (answer.missing.length === 0) removeUploads(folder);
     }
     return { out, tree, ...answer };
   } finally {
     stopClaiming();
+    letGo();
     release();
     if (sign) removeOutdated(cwd);
   }
@@ -524,7 +594,7 @@ function report({ out, tree, statements, missing, leftOut, control }, sign) {
   const proofs = `${String(statements.length)} proven, ${sign ? "published" : "nothing published"}`;
   console.log(`Coverage jobs for tree ${tree}: ${proofs} (${out}).`);
   for (const name of leftOut) console.log(`  not selected by the change: ${name}`);
-  for (const name of missing) console.log(`  not green here, GitHub decides: ${name}`);
+  for (const name of missing) console.log(`  not proven here, GitHub decides: ${name}`);
   return missing.length === 0 ? 0 : 1;
 }
 

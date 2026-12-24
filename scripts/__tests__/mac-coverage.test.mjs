@@ -2,7 +2,7 @@
 // key, its files come back byte for byte, and whatever else happens GitHub measures itself.
 
 import { Buffer } from "node:buffer";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import {
   existsSync,
   mkdirSync,
@@ -17,6 +17,7 @@ import { dirname, join, posix as posixPath } from "node:path";
 
 import { createRequire } from "node:module";
 import { setTimeout as delay } from "node:timers/promises";
+import { pathToFileURL } from "node:url";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { parse } from "yaml";
@@ -709,9 +710,16 @@ const jobs = plan.jobs.map(({ shard, result, files, key }) => {
 });
 for (const [path, target] of Object.entries(plan.links)) symlinkSync(target, join(uploads, path));
 writeFileSync(join(run, "seen.json"), JSON.stringify(seen));
+// A run of the local CI on another change, started while this one measured.
+if (plan.leftover) {
+  const other = join(value("--work-directory"), "run-2");
+  mkdirSync(other, { recursive: true });
+  const identity = { base, tree: "0".repeat(40) };
+  writeFileSync(join(other, "result.json"), JSON.stringify({ identity, jobs: [] }));
+}
 writeFileSync(join(run, "result.json"), JSON.stringify({
   identity: { base, tree: plan.tree ?? git("merge-tree", "--write-tree", base, "HEAD") },
-  image: "sha256:x", limits: { arch: "arm64" },
+  image: "sha256:x", limits: { arch: plan.arch ?? "arm64" },
   jobs: [
     ...jobs,
     { key: "ci.yml/change-scope", name: "scope", result: plan.scope.result ?? "success",
@@ -758,7 +766,7 @@ posix("a run on the Mac", () => {
       vi.spyOn(console, name).mockImplementation((line) => lines.push(line));
     }
     const out = mkdtempSync(join(root, "out-"));
-    const usual = join(out, "work");
+    const usual = ways.work ?? join(out, "work");
     const tools = { program, work: usual, beatMs, isolated, repository: origins };
     const code = await runMain([...args, "--out", out], work, tools);
     return { code, text: lines.join("\n"), out, folder: join(usual, "run-1") };
@@ -915,6 +923,8 @@ posix("a run on the Mac", () => {
     const { code, text } = await run(signing(pr), { jobs: [{ ...green(1), files: {} }, green(2)] });
     expect(code).toBe(1);
     expect(text).toContain("it left no regular file");
+    // The job was green here; what is missing is its proof.
+    expect(text).toContain("not proven here, GitHub decides: Coverage shard (unit 1/2)");
     expect(refs()).not.toContain(coverageRef(pr.tree, FIRST));
     expect(refs()).toContain(coverageRef(pr.tree, SECOND));
   });
@@ -923,6 +933,79 @@ posix("a run on the Mac", () => {
     const pr = pullRequest();
     expect(await run(signing(pr), { tree: "0".repeat(40) })).toMatchObject({ code: 2 });
     expect(refs()).toEqual([coverageRef(pr.tree, CLAIM)]);
+  });
+
+  it("takes a green proof back when the same tree measures red", async () => {
+    const pr = pullRequest();
+    expect((await run(signing(pr))).code).toBe(0);
+    const red = { shard: 1, result: "failure", files: {} };
+    expect((await run(signing(pr), { jobs: [red, green(2)] })).code).toBe(1);
+    expect(refs()).not.toContain(coverageRef(pr.tree, FIRST));
+    expect(refs()).toContain(coverageRef(pr.tree, SECOND));
+  });
+
+  it("keeps the uploads of a job it could not prove", async () => {
+    const red = { shard: 2, result: "failure", files: uploads(2) };
+    const { code, folder } = await run(signing(pullRequest()), { jobs: [green(1), red] });
+    expect(code).toBe(1);
+    expect(existsSync(join(folder, "artifacts"))).toBe(true);
+  });
+
+  it("is not lost when another local CI run starts meanwhile", async () => {
+    const { code, text } = await run(signing(pullRequest()), { leftover: true });
+    expect(text).toContain("2 proven, published");
+    expect(code).toBe(0);
+  });
+
+  it("refuses a second run for a tree that one on this Mac still claims", async () => {
+    const pr = pullRequest();
+    const started = join(root, "started");
+    const usual = join(root, "shared-work");
+    const first = run(signing(pr), { hang: started }, { work: usual });
+    while (!existsSync(started)) await delay(20);
+    const second = await run(signing(pr), {}, { work: usual });
+    expect(second.code).toBe(2);
+    expect(second.text).toContain("another run on this Mac");
+    process.emit("SIGTERM", "SIGTERM");
+    await first;
+    // The ended run holds nothing, so the next one may measure. The stand-in names every run alike.
+    rmSync(join(usual, "run-1"), { recursive: true, force: true });
+    expect((await run(signing(pr), {}, { work: usual })).code).toBe(0);
+  });
+
+  it("signs nothing measured on a processor that is not calibrated", async () => {
+    const pr = pullRequest();
+    const { code, text } = await run(signing(pr), { arch: "x64" });
+    expect(code).toBe(2);
+    expect(text).toContain("x64, which is not calibrated");
+    expect(refs()).toEqual([coverageRef(pr.tree, CLAIM)]);
+  });
+
+  it("takes a base only as a full commit id", async () => {
+    const pr = pullRequest();
+    const { code, text } = await run(["--no-sign", "--head", pr.head, "--base", "dev"]);
+    expect(code).toBe(2);
+    expect(text).toContain("--base is a full commit id");
+  });
+
+  // A signal reaches this process only in the loop's poll, which the answer of a worker precedes.
+  it("hears a signal that arrived while it packed, before it publishes", () => {
+    const runner = pathToFileURL(join(ROOT, "scripts/run-mac-coverage-proof.mjs")).href;
+    const program = join(root, "signal.mjs");
+    writeFileSync(
+      program,
+      `import { readFile } from "node:fs";
+const { letSignalsIn } = await import(${JSON.stringify(runner)});
+let told = false;
+process.on("SIGTERM", () => (told = true));
+readFile(import.meta.filename, async () => {
+  process.kill(process.pid, "SIGTERM");
+  await letSignalsIn();
+  process.exit(told ? 0 : 1);
+});
+`,
+    );
+    expect(spawnSync(process.execPath, [program]).status).toBe(0);
   });
 
   it("removes results older than two days and keeps the rest", async () => {
