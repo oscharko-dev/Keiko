@@ -903,6 +903,100 @@
               </div>
             </dialog>
           </figure>
+          <figure class="sm-dlg-wrap" id="mock-setup-cert-confirm">
+            <dialog class="sm-dlg mock" lang="en" open aria-labelledby="setup-t-cert-confirm">
+              <h4 id="setup-t-cert-confirm"><span data-copy="su.t">Connect your models</span></h4>
+              <div class="c-msg c-msg--info">
+                <div class="c-msg-ico">
+                  <span class="ico" data-licon="info" data-size="18"></span>
+                </div>
+                <div class="c-msg-bd">
+                  <div class="c-msg-tt">
+                    <span data-copy="su.ca.t">Trust this certificate?</span>
+                  </div>
+                  <div class="c-msg-tx">
+                    <span data-copy="su.ca.by">Issued by</span>: Example Company CA<br /><span
+                      data-copy="su.ca.until"
+                      >Valid until</span
+                    >: 30.06.2031<br /><span data-copy="su.ca.for">Trusted only for</span>:
+                    llm.example.com:443<br /><span data-copy="su.ca.x"
+                      >Keiko uses it for model calls to this address and nothing else.</span
+                    >
+                  </div>
+                  <div class="c-msg-act">
+                    <button type="button" class="c-btn c-btn--sm c-btn--primary">
+                      <span data-copy="su.ca.go">Trust and connect</span>
+                    </button>
+                    <button type="button" class="c-btn c-btn--sm">
+                      <span data-copy="su.ca.other">Choose another file</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+              <div class="sm-dlg-f">
+                <button type="button" class="c-btn">
+                  <span data-copy="act.cancel">Cancel</span>
+                </button>
+              </div>
+            </dialog>
+          </figure>
+          <figure class="sm-dlg-wrap" id="mock-setup-cert-misfit">
+            <dialog class="sm-dlg mock" lang="en" open aria-labelledby="setup-t-cert-misfit">
+              <h4 id="setup-t-cert-misfit"><span data-copy="su.t">Connect your models</span></h4>
+              <div class="c-msg c-msg--warn">
+                <div class="c-msg-ico">
+                  <span class="ico" data-licon="alert" data-size="18"></span>
+                </div>
+                <div class="c-msg-bd">
+                  <div class="c-msg-tt">
+                    <span data-copy="su.ca.no.t">This certificate doesn't fit</span>
+                  </div>
+                  <div class="c-msg-tx">
+                    <span data-copy="su.ca.no.x"
+                      >The gateway's certificate comes from a different authority. Ask your
+                      administrator for the right file.</span
+                    >
+                  </div>
+                  <div class="c-msg-act">
+                    <button type="button" class="c-btn c-btn--sm c-btn--primary">
+                      <span data-copy="su.ca.other">Choose another file</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+              <div class="sm-dlg-f">
+                <button type="button" class="c-btn">
+                  <span data-copy="act.cancel">Cancel</span>
+                </button>
+              </div>
+            </dialog>
+          </figure>
+          <figure class="sm-dlg-wrap" id="mock-setup-cert-added">
+            <dialog class="sm-dlg mock" lang="en" open aria-labelledby="setup-t-cert-added">
+              <h4 id="setup-t-cert-added"><span data-copy="su.ca.edit">Edit connection</span></h4>
+              <div class="c-msg c-msg--ok">
+                <div class="c-msg-ico">
+                  <span class="ico" data-licon="success" data-size="18"></span>
+                </div>
+                <div class="c-msg-bd">
+                  <div class="c-msg-tt">
+                    <span data-copy="su.ca.added">Company certificate added</span>
+                  </div>
+                  <div class="c-msg-tx">llm.example.com:443</div>
+                  <div class="c-msg-act">
+                    <button type="button" class="c-btn c-btn--sm">
+                      <span data-copy="su.ca.rm">Remove certificate</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+              <div class="sm-dlg-f">
+                <button type="button" class="c-btn">
+                  <span data-copy="act.cancel">Cancel</span>
+                </button>
+              </div>
+            </dialog>
+          </figure>
           <figure class="sm-dlg-wrap" id="mock-setup-5">
             <dialog class="sm-dlg mock" lang="en" open aria-labelledby="setup-t5">
               <h4 id="setup-t5"><span data-copy="su.t">Connect your models</span></h4>
@@ -1083,6 +1177,60 @@
                 <td>Error</td>
                 <td>Keiko can't trust this gateway's certificate</td>
                 <td>Add certificate.</td>
+              </tr>
+              <tr>
+                <td>Certificate chosen</td>
+                <td>Info</td>
+                <td>Trust this certificate?</td>
+                <td>Shows issuer, end date and address. Trust and connect.</td>
+              </tr>
+              <tr>
+                <td>Certificate does not fit</td>
+                <td>Warning</td>
+                <td>This certificate doesn't fit</td>
+                <td>Choose another file.</td>
+              </tr>
+              <tr>
+                <td>Certificate is for another host</td>
+                <td>Warning</td>
+                <td>The gateway's certificate is for another address</td>
+                <td>Check the address.</td>
+              </tr>
+              <tr>
+                <td>Certificate expired</td>
+                <td>Warning</td>
+                <td>This certificate has expired</td>
+                <td>Ask your administrator for a current one.</td>
+              </tr>
+              <tr>
+                <td>Certificate not needed</td>
+                <td>Info</td>
+                <td>This computer already trusts the gateway</td>
+                <td>Connect.</td>
+              </tr>
+              <tr>
+                <td>File holds a private key</td>
+                <td>Warning</td>
+                <td>This file holds a private key</td>
+                <td>Ask for the certificate alone.</td>
+              </tr>
+              <tr>
+                <td>File is no certificate</td>
+                <td>Warning</td>
+                <td>This file is not a certificate</td>
+                <td>Choose a .pem, .crt or .cer file.</td>
+              </tr>
+              <tr>
+                <td>Gateway silent during the check</td>
+                <td>Warning</td>
+                <td>Keiko couldn't check the certificate</td>
+                <td>Check the address and proxy, then try again.</td>
+              </tr>
+              <tr>
+                <td>Certificate added</td>
+                <td>Success</td>
+                <td>Company certificate added</td>
+                <td>Remove certificate, under Edit connection.</td>
               </tr>
               <tr>
                 <td>Gateway lists no models</td>
@@ -1951,6 +2099,19 @@
             "su.cert.t": "Keiko kann dem Zertifikat dieses Gateways nicht vertrauen",
             "su.cert.x":
               "Keine diesem Computer bekannte Stelle hat es ausgestellt. Füge das Firmenzertifikat hinzu. Danach verbindet Keiko von selbst neu.",
+            "su.ca.t": "Diesem Zertifikat vertrauen?",
+            "su.ca.by": "Ausgestellt von",
+            "su.ca.until": "Gültig bis",
+            "su.ca.for": "Gilt nur für",
+            "su.ca.x": "Keiko nutzt es für Modellaufrufe an diese Adresse und für nichts sonst.",
+            "su.ca.go": "Vertrauen und verbinden",
+            "su.ca.other": "Andere Datei wählen",
+            "su.ca.no.t": "Dieses Zertifikat passt nicht",
+            "su.ca.no.x":
+              "Das Zertifikat des Gateways stammt von einer anderen Stelle. Bitte die Administration um die richtige Datei.",
+            "su.ca.added": "Firmenzertifikat hinzugefügt",
+            "su.ca.rm": "Zertifikat entfernen",
+            "su.ca.edit": "Verbindung bearbeiten",
             "su.key.t": "Das Gateway hat den Schlüssel abgelehnt",
             "su.key.x": "Prüfe den Schlüssel oder bitte die Administration um einen neuen.",
             "su.names.t": "Nenne deine Deployments",
