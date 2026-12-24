@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "e037155904f7bb944843e762aa8625514c4138dea3133c26d665e7e056de41e8",
+    "catalogDigest": "40d7329c6a318637169ed0bf413225daf6f7a75243b24e96614d04bb41d81a91",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -55279,7 +55279,7 @@
         "proofIds": ["runtime.process-guard.unguarded-reap.emitted-line"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/coding-runtime/codingRuntimeActivityOperations.ts:632",
-        "emitterSites": ["packages/keiko-server/src/coding-runtime/windowsUnguardedRuntime.ts:410"]
+        "emitterSites": ["packages/keiko-server/src/coding-runtime/windowsUnguardedRuntime.ts:414"]
       },
       {
         "contractKind": "activity-log-operation",

@@ -204,6 +204,8 @@ export class WindowsUnguardedRuntimeTree implements RuntimeProcessTree {
   private rootExit: { readonly code: number | null } | undefined;
   private proof: Promise<boolean> | undefined;
   private rootOnly = false;
+  /** The last list showed a process that may be the run's although no list linked it to the run. */
+  private unlinkedSeen = false;
 
   public get rootExitWithoutTable(): boolean {
     return this.rootOnly;
@@ -393,7 +395,9 @@ export class WindowsUnguardedRuntimeTree implements RuntimeProcessTree {
     // Proof needs the root's identity seen while it ran and a readable table now: an empty list
     // that was never read is not an absence.
     const clean = rootChecked && rootEnded && observed && remaining?.length === 0;
-    const proven = clean && this.rootCreatedAt !== undefined;
+    // A process whose parent ended between two lists may be the run's or anyone's: it is never
+    // signalled, and while it lives the end is confirmed for the root only.
+    const proven = clean && this.rootCreatedAt !== undefined && !this.unlinkedSeen;
     this.recordObservation(proven, clean, killed);
     return proven;
   }
@@ -404,7 +408,7 @@ export class WindowsUnguardedRuntimeTree implements RuntimeProcessTree {
     this.rootOnly =
       !proven &&
       this.rootExit !== undefined &&
-      (denied || (confirmedExit && this.unobservedRoot === "absent"));
+      (denied || (confirmedExit && (this.unlinkedSeen || this.unobservedRoot === "absent")));
     const unprovenOutcome = this.rootOnly ? "root-only" : "unproven";
     this.activityLog.write(
       activityLogEvent(
@@ -412,7 +416,7 @@ export class WindowsUnguardedRuntimeTree implements RuntimeProcessTree {
         { level: proven || this.rootOnly ? "info" : "warn", correlationId: this.launch.runId },
         {
           outcome: proven ? "proven" : unprovenOutcome,
-          ...rootExitEvidence(this.rootOnly, denied),
+          ...rootExitEvidence(this.rootOnly, denied, this.unlinkedSeen),
           trackedDescendantCount: this.descendants.size,
           killedDescendantCount: killed,
         },
@@ -555,6 +559,10 @@ export class WindowsUnguardedRuntimeTree implements RuntimeProcessTree {
     const table = await this.host.listProcesses(requireRootGone).catch(() => undefined);
     // Scan the proof snapshot too. A new descendant can outlive a previously tracked parent.
     this.observe(table);
+    this.unlinkedSeen =
+      table !== undefined &&
+      this.rootCreatedAt !== undefined &&
+      hasUnlinkedProcess(this.rootCreatedAt, table);
     if (table === undefined) return undefined;
     if (
       requireRootGone &&
@@ -600,6 +608,23 @@ export function descendantsOf(
     }
   }
   return found;
+}
+
+/**
+ * Whether a process as young as the run names a parent that is gone: no list can say any more who
+ * started it. A holder of the parent's id that is younger than the process is not its parent.
+ */
+function hasUnlinkedProcess(
+  rootCreatedAt: string,
+  table: readonly UnguardedProcessEntry[],
+): boolean {
+  const holders = new Map(table.map((entry) => [entry.pid, BigInt(entry.createdAt)]));
+  const since = BigInt(rootCreatedAt);
+  return table.some((entry) => {
+    const created = BigInt(entry.createdAt);
+    const parent = holders.get(entry.parentPid);
+    return created >= since && (parent === undefined || parent > created);
+  });
 }
 
 function knownParents(
@@ -769,8 +794,12 @@ function runForOutput(file: string, args: readonly string[]): Promise<string | u
 function rootExitEvidence(
   rootOnly: boolean,
   denied: boolean,
+  unlinkedSeen: boolean,
 ): {
   readonly rootOnlyReason?: "table-denied" | "early-exit";
 } {
-  return rootOnly ? { rootOnlyReason: denied ? "table-denied" : "early-exit" } : {};
+  if (!rootOnly) return {};
+  if (denied) return { rootOnlyReason: "table-denied" };
+  // Neither reason names a root that was observed and a list that shows an unlinked process.
+  return unlinkedSeen ? {} : { rootOnlyReason: "early-exit" };
 }
