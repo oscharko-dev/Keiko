@@ -4956,6 +4956,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "gatewaySetup.cert.addedText": "Gilt für die Adresse deines Gateways.",
   "gatewaySetup.cert.remove": "Zertifikat entfernen",
   "gatewaySetup.cert.removed": "Firmenzertifikat entfernt",
+  "gatewaySetup.cert.removeFailed": "Keiko konnte das Zertifikat nicht entfernen",
   "gatewaySetup.cert.failed": "Keiko konnte das Zertifikat nicht prüfen",
   "gatewaySetup.cert.doesNotFit.title": "Dieses Zertifikat passt nicht",
   "gatewaySetup.cert.doesNotFit.text":
@@ -4970,9 +4971,9 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "gatewaySetup.cert.privateKey.text":
     "Keiko nimmt nur das Zertifikat. Bitte um das Zertifikat allein.",
   "gatewaySetup.cert.notACertificate.title": "Diese Datei ist kein Zertifikat",
-  "gatewaySetup.cert.notACertificate.text": "Wähle eine .pem-, .crt- oder .cer-Datei.",
+  "gatewaySetup.cert.notACertificate.text": "Wähle eine .pem-, .crt-, .cer- oder .der-Datei.",
   "gatewaySetup.cert.tooLarge.title": "Diese Datei ist zu groß für ein Zertifikat",
-  "gatewaySetup.cert.tooLarge.text": "Wähle eine .pem-, .crt- oder .cer-Datei.",
+  "gatewaySetup.cert.tooLarge.text": "Wähle eine .pem-, .crt-, .cer- oder .der-Datei.",
   "gatewaySetup.cert.unreachable.title": "Keiko konnte das Zertifikat nicht prüfen",
   "gatewaySetup.cert.unreachable.text": "Prüfe Adresse und Proxy und versuche es erneut.",
   "gatewaySetup.upload.title": "Konfigurationsdatei laden",

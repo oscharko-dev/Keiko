@@ -3,8 +3,8 @@
  * certificates, never of a key, and the model gateway trusts it for one host and port only. Checking
  * is never switched off: an added certificate is one more authority, not a way around the check.
  */
-import { X509Certificate } from "node:crypto";
-import { readFileSync, rmSync } from "node:fs";
+import { createHash, X509Certificate } from "node:crypto";
+import { existsSync, readFileSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { HostCertificate } from "@oscharko-dev/keiko-model-gateway";
 import { writeTrustedCaFile } from "./trusted-ca-file.js";
@@ -103,14 +103,17 @@ function boundTo(authority: string): string {
   return `# for ${authority}`;
 }
 
-/** Keeps the copy for `authority` and returns its id, the SHA-256 of its content. */
+/** Keeps the copy for `authority`; its id is the SHA-256 of its content. */
 export function storeCompanyCertificate(
   configPath: string,
   authority: string,
   pems: readonly string[],
-): string {
-  const path = writeTrustedCaFile(dirname(configPath), FOLDER, [boundTo(authority), ...pems]);
-  return path.slice(path.lastIndexOf("ca-") + "ca-".length, -".pem".length);
+): { readonly id: string; readonly created: boolean } {
+  const content = [boundTo(authority), ...pems];
+  const id = createHash("sha256").update(content.join("\n")).digest("hex");
+  const created = !existsSync(companyCertificatePath(configPath, id));
+  writeTrustedCaFile(dirname(configPath), FOLDER, content);
+  return { id, created };
 }
 
 export function discardCompanyCertificate(configPath: string, id: string): void {

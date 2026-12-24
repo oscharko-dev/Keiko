@@ -28805,7 +28805,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
     op: "gateway.certificate.checked",
     category: "gateway",
     owner: "keiko-server",
-    emitter: "gateway-certificate-route.logCheck",
+    emitter: "gateway-certificate-log.logCheck",
     fields: {
       completeness: {
         type: "string",
@@ -28831,13 +28831,15 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "too-large",
           "private-key",
           "not-a-certificate",
+          "added",
+          "removed",
         ],
       },
       stage: {
         type: "string",
         dataClass: "closed-enum",
         required: true,
-        values: ["handshake-without-file", "handshake-with-file", "result"],
+        values: ["handshake-without-file", "handshake-with-file", "result", "saved"],
       },
       certificateCount: {
         type: "integer",

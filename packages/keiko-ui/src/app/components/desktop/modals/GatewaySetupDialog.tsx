@@ -3847,7 +3847,7 @@ export function GatewaySetupDialog({
           {/* role=alert/status: the test result arrives after a long async wait
               while all controls are disabled — without a live region screen
               readers never hear it (audit C084). */}
-          {preserveExisting ? <GatewayCertificateInUse /> : null}
+          {preserveExisting ? <GatewayCertificateInUse disabled={busy} /> : null}
           {errorCode === "GATEWAY_CERTIFICATE_UNTRUSTED" && error !== undefined ? (
             <GatewayCertificatePanel
               baseUrl={baseUrl}

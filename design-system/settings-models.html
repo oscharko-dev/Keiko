@@ -886,7 +886,7 @@
                   <div class="c-msg-tx">
                     <span data-copy="su.cert.x"
                       >It isn't signed by an authority this computer knows. Add your company's
-                      certificate. Keiko then connects again by itself.</span
+                      certificate. Keiko then connects again.</span
                     >
                   </div>
                   <div class="c-msg-act">
@@ -982,7 +982,9 @@
                   <div class="c-msg-tt">
                     <span data-copy="su.ca.added">Company certificate added</span>
                   </div>
-                  <div class="c-msg-tx">llm.example.com:443</div>
+                  <div class="c-msg-tx">
+                    <span data-copy="su.ca.addedx">Trusted for your gateway's address.</span>
+                  </div>
                   <div class="c-msg-act">
                     <button type="button" class="c-btn c-btn--sm">
                       <span data-copy="su.ca.rm">Remove certificate</span>
@@ -1231,6 +1233,36 @@
                 <td>Success</td>
                 <td>Company certificate added</td>
                 <td>Remove certificate, under Edit connection.</td>
+              </tr>
+              <tr>
+                <td>Certificate being checked</td>
+                <td>Info</td>
+                <td>Checking the certificate…</td>
+                <td>Wait.</td>
+              </tr>
+              <tr>
+                <td>Certificate file too large</td>
+                <td>Warning</td>
+                <td>This file is too large to be a certificate</td>
+                <td>Choose a .pem, .crt, .cer or .der file.</td>
+              </tr>
+              <tr>
+                <td>Check failed</td>
+                <td>Warning</td>
+                <td>Keiko couldn't check the certificate</td>
+                <td>Choose the file again.</td>
+              </tr>
+              <tr>
+                <td>Certificate removed</td>
+                <td>Success</td>
+                <td>Company certificate removed</td>
+                <td>Nothing.</td>
+              </tr>
+              <tr>
+                <td>Removal failed</td>
+                <td>Warning</td>
+                <td>Keiko couldn't remove the certificate</td>
+                <td>Remove certificate, again.</td>
               </tr>
               <tr>
                 <td>Gateway lists no models</td>
@@ -2098,7 +2130,7 @@
             "su.cert.a": "Zertifikat hinzufügen",
             "su.cert.t": "Keiko kann dem Zertifikat dieses Gateways nicht vertrauen",
             "su.cert.x":
-              "Keine diesem Computer bekannte Stelle hat es ausgestellt. Füge das Firmenzertifikat hinzu. Danach verbindet Keiko von selbst neu.",
+              "Keine diesem Computer bekannte Stelle hat es ausgestellt. Füge das Firmenzertifikat hinzu. Danach verbindet Keiko erneut.",
             "su.ca.t": "Diesem Zertifikat vertrauen?",
             "su.ca.by": "Ausgestellt von",
             "su.ca.until": "Gültig bis",
@@ -2111,6 +2143,7 @@
               "Das Zertifikat des Gateways stammt von einer anderen Stelle. Bitte die Administration um die richtige Datei.",
             "su.ca.added": "Firmenzertifikat hinzugefügt",
             "su.ca.rm": "Zertifikat entfernen",
+            "su.ca.addedx": "Gilt für die Adresse deines Gateways.",
             "su.ca.edit": "Verbindung bearbeiten",
             "su.key.t": "Das Gateway hat den Schlüssel abgelehnt",
             "su.key.x": "Prüfe den Schlüssel oder bitte die Administration um einen neuen.",

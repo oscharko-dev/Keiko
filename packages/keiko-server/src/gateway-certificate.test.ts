@@ -34,24 +34,26 @@ function chatAnswer(stream: boolean): { type: string; body: string } {
   return { type: "text/event-stream", body: `data: ${JSON.stringify(chunk)}\n\ndata: [DONE]\n\n` };
 }
 
-function gatewayServer(): Server {
-  return createServer({ cert: TEST_CA_LEAF_CERT, key: TEST_CA_LEAF_KEY }, (req, res) => {
-    let received = "";
-    req.on("data", (part: Buffer) => (received += part.toString("utf8")));
-    req.on("end", () => {
-      if (req.url?.endsWith("/chat/completions") === true) {
-        const answer = chatAnswer((JSON.parse(received) as { stream?: boolean }).stream === true);
-        res.writeHead(200, { "content-type": answer.type }).end(answer.body);
-        return;
-      }
-      if (req.url === "/v1/models") {
-        res.writeHead(200, { "content-type": "application/json" });
-        res.end(JSON.stringify({ data: [{ id: "company-chat" }] }));
-        return;
-      }
-      res.writeHead(404).end();
-    });
+function answerGateway(req: IncomingMessage, res: ServerResponse): void {
+  let received = "";
+  req.on("data", (part: Buffer) => (received += part.toString("utf8")));
+  req.on("end", () => {
+    if (req.url?.endsWith("/chat/completions") === true) {
+      const answer = chatAnswer((JSON.parse(received) as { stream?: boolean }).stream === true);
+      res.writeHead(200, { "content-type": answer.type }).end(answer.body);
+      return;
+    }
+    if (req.url === "/v1/models") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ data: [{ id: "company-chat" }] }));
+      return;
+    }
+    res.writeHead(404).end();
   });
+}
+
+function gatewayServer(): Server {
+  return createServer({ cert: TEST_CA_LEAF_CERT, key: TEST_CA_LEAF_KEY }, answerGateway);
 }
 
 function ctx(body: unknown): RouteContext {
@@ -186,6 +188,11 @@ describe("adding a company certificate in model setup", () => {
     expect(running()).toEqual([authority]);
   });
 
+  it("uses it for the tool check of the model too", () => {
+    const capability = deps.gatewayConfig?.current()?.capabilities?.[0];
+    expect(capability?.toolCallingVerification?.status).not.toBe("unverified");
+  });
+
   it("adds it to a running configuration that already has a certificate block", async () => {
     await setup({ gatewayCertificate: await confirmed() });
     expect(running()).toEqual([authority]);
@@ -195,11 +202,26 @@ describe("adding a company certificate in model setup", () => {
     expect((await check(TEST_CA_CERT)).body).toMatchObject({ verdict: "fits" });
   });
 
+  it("does not remove it for a save that fails", async () => {
+    expect((await setup({ gatewayCertificate: null })).status).toBe(502);
+    expect(running()).toEqual([authority]);
+  });
+
   it("removes it without having to reach the gateway", async () => {
-    const result = await handleGatewaySetup(
-      ctx({ preserveExisting: true, gatewayCertificate: null }),
-      deps,
-    );
+    const events: Record<string, unknown>[] = [];
+    const sink = {
+      write: (event: unknown): void => void events.push(event as Record<string, unknown>),
+    };
+    setServerLogger(createServerLogger({ sink, level: "info" }));
+    let result: RouteResult;
+    try {
+      const removal = { preserveExisting: true, gatewayCertificate: null };
+      result = await handleGatewaySetup(ctx(removal), deps);
+    } finally {
+      resetServerLogger();
+    }
+    const saved = events.find((line) => line.op === "gateway.certificate.checked");
+    expect(formatActivityLogProofLine(saved ?? {})).toContain("removed");
     expect(result.status).toBe(200);
     expect(running()).toEqual([]);
     const stored = JSON.parse(readFileSync(deps.gatewayConfig?.storagePath ?? "", "utf8")) as {

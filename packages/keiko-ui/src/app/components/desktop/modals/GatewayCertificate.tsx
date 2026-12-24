@@ -4,7 +4,7 @@
 // design-system/settings-models.html: nothing is trusted before the person has seen who issued the
 // file, until when it is valid and for which address.
 
-import { useEffect, useRef, useState, type ChangeEvent, type ReactNode } from "react";
+import { Fragment, useEffect, useRef, useState, type ChangeEvent, type ReactNode } from "react";
 import {
   checkGatewayCertificate,
   fetchGatewayCertificate,
@@ -96,17 +96,21 @@ function FileButton({
 function ConfirmLines({ check }: Readonly<{ check: GatewayCertificateCheck }>): ReactNode {
   const t = useOptionalWidgetTranslate();
   const locale = useLocale();
-  const first = check.certificates?.[0];
   return (
     <>
-      <span>{t(certificateKey("issuer"), { issuer: first?.issuer ?? "" })}</span>
-      <br />
-      <span>
-        {t(certificateKey("validTo"), {
-          date: first === undefined ? "" : new Date(first.validTo).toLocaleDateString(locale),
-        })}
-      </span>
-      <br />
+      {/* Every certificate of the file is trusted, so every one is shown. */}
+      {(check.certificates ?? []).map((certificate) => (
+        <Fragment key={`${certificate.issuer} ${certificate.validTo}`}>
+          <span>{t(certificateKey("issuer"), { issuer: certificate.issuer })}</span>
+          <br />
+          <span>
+            {t(certificateKey("validTo"), {
+              date: new Date(certificate.validTo).toLocaleDateString(locale),
+            })}
+          </span>
+          <br />
+        </Fragment>
+      ))}
       <span>{t(certificateKey("address"), { address: check.authority ?? "" })}</span>
       <br />
       <span>{t(certificateKey("scope"))}</span>
@@ -189,23 +193,36 @@ function fileButton(
   );
 }
 
-/** Shown in place of the error when the gateway's certificate is not trusted. */
-export function GatewayCertificatePanel({ baseUrl, disabled, onConnect }: PanelProps): ReactNode {
-  const t = useOptionalWidgetTranslate();
+function useCertificateCheck(baseUrl: string): {
+  readonly step: Step;
+  readonly check: (file: File) => Promise<void>;
+} {
   const [step, setStep] = useState<Step>({ kind: "offer" });
-  // A changed address asks again.
+  // A changed address asks again, and a late answer for the old one is dropped.
+  const address = useRef(baseUrl);
   useEffect(() => {
+    address.current = baseUrl;
     setStep({ kind: "offer" });
   }, [baseUrl]);
 
   async function check(file: File): Promise<void> {
     setStep({ kind: "checking" });
     try {
-      setStep({ kind: "checked", check: await checkFile(file, baseUrl) });
+      const answer = await checkFile(file, baseUrl);
+      if (address.current === baseUrl) setStep({ kind: "checked", check: answer });
     } catch (error) {
-      setStep({ kind: "failed", message: error instanceof Error ? error.message : "" });
+      const message = error instanceof Error ? error.message : "";
+      if (address.current === baseUrl) setStep({ kind: "failed", message });
     }
   }
+
+  return { step, check };
+}
+
+/** Shown in place of the error when the gateway's certificate is not trusted. */
+export function GatewayCertificatePanel({ baseUrl, disabled, onConnect }: PanelProps): ReactNode {
+  const t = useOptionalWidgetTranslate();
+  const { step, check } = useCertificateCheck(baseUrl);
 
   const another = fileButton(t, step, disabled || step.kind === "checking", (file) => {
     void check(file);
@@ -244,7 +261,7 @@ export function GatewayCertificatePanel({ baseUrl, disabled, onConnect }: PanelP
   );
 }
 
-type InUse = "none" | "added" | "removing" | "removed";
+type InUse = "none" | "added" | "removing" | "removed" | "failed";
 
 function useCertificateInUse(): { readonly state: InUse; readonly remove: () => Promise<void> } {
   const [state, setState] = useState<InUse>("none");
@@ -270,32 +287,40 @@ function useCertificateInUse(): { readonly state: InUse; readonly remove: () => 
       notifyGatewayConfigUpdated();
       setState("removed");
     } catch {
-      setState("added");
+      setState("failed");
     }
   }
 
   return { state, remove };
 }
 
+const IN_USE_TITLES: Readonly<Record<Exclude<InUse, "none">, string>> = {
+  added: "added",
+  removing: "added",
+  removed: "removed",
+  failed: "removeFailed",
+};
+
 /** Under Edit connection: says that a certificate is in use and lets the person remove it. */
-export function GatewayCertificateInUse(): ReactNode {
+export function GatewayCertificateInUse({ disabled }: Readonly<{ disabled: boolean }>): ReactNode {
   const t = useOptionalWidgetTranslate();
   const { state, remove } = useCertificateInUse();
   if (state === "none") return null;
   const removed = state === "removed";
+  const failed = state === "failed";
   return (
     <InlineMessage
-      tone="ok"
-      icon={<Icons.check size={18} />}
-      announce={removed}
-      title={t(certificateKey(removed ? "removed" : "added"))}
-      body={removed ? undefined : t(certificateKey("addedText"))}
+      tone={failed ? "warn" : "ok"}
+      icon={failed ? <Icons.alert size={18} /> : <Icons.check size={18} />}
+      announce={removed || failed}
+      title={t(certificateKey(IN_USE_TITLES[state]))}
+      body={state === "added" ? t(certificateKey("addedText")) : undefined}
       actions={
         removed ? undefined : (
           <button
             type="button"
             className="gw-cancel"
-            disabled={state === "removing"}
+            disabled={disabled || state === "removing"}
             onClick={(): void => void remove()}
           >
             {t(certificateKey("remove"))}

@@ -4706,6 +4706,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "gatewaySetup.cert.addedText": "Trusted for your gateway's address.",
   "gatewaySetup.cert.remove": "Remove certificate",
   "gatewaySetup.cert.removed": "Company certificate removed",
+  "gatewaySetup.cert.removeFailed": "Keiko couldn't remove the certificate",
   "gatewaySetup.cert.failed": "Keiko couldn't check the certificate",
   "gatewaySetup.cert.doesNotFit.title": "This certificate doesn't fit",
   "gatewaySetup.cert.doesNotFit.text":
@@ -4720,9 +4721,9 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "gatewaySetup.cert.privateKey.text":
     "Keiko only takes the certificate. Ask for the certificate alone.",
   "gatewaySetup.cert.notACertificate.title": "This file is not a certificate",
-  "gatewaySetup.cert.notACertificate.text": "Choose a .pem, .crt or .cer file.",
+  "gatewaySetup.cert.notACertificate.text": "Choose a .pem, .crt, .cer or .der file.",
   "gatewaySetup.cert.tooLarge.title": "This file is too large to be a certificate",
-  "gatewaySetup.cert.tooLarge.text": "Choose a .pem, .crt or .cer file.",
+  "gatewaySetup.cert.tooLarge.text": "Choose a .pem, .crt, .cer or .der file.",
   "gatewaySetup.cert.unreachable.title": "Keiko couldn't check the certificate",
   "gatewaySetup.cert.unreachable.text": "Check the address and proxy, then try again.",
   "gatewaySetup.upload.title": "Load a configuration file",

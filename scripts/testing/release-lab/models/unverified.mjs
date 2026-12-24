@@ -1639,8 +1639,7 @@ export async function verifyUntrustedSetup({ desktop, configPath }, gateway, pro
   );
   check(result.body.error.message === message, "setup-tls-untrusted-result");
   const alert = setupDialog(page).getByRole("alert");
-  await expect(alert).toContainText(message);
-  await expect(alert).toContainText("GATEWAY_CERTIFICATE_UNTRUSTED");
+  await expect(alert).toContainText("Keiko can't trust this gateway's certificate");
   await assertCleanGateway(page, configPath, gateway);
   const credentials = join(dirname(configPath), "credentials");
   check(

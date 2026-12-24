@@ -28,7 +28,7 @@ import {
   requiresNoReasoningWithTools,
   type OutputTokenField,
 } from "./output-token-limit.js";
-import type { GatewayConfig, ModelProviderConfig } from "./types.js";
+import type { GatewayConfig, ModelProviderConfig, OutboundHttpEgressConfig } from "./types.js";
 
 // A strict OpenAI-compatible chat shape rejects a malformed request with 400 or 422 — the same
 // two statuses the production adapter's own compatibility retry gates on (isStrictChatShapeRejection).
@@ -395,6 +395,15 @@ function readinessRequestBody(
   });
 }
 
+// The provider's egress carries what only model connections have, the added company certificates.
+function modelEgressOption(
+  config: GatewayConfig,
+  provider: ModelProviderConfig,
+): { readonly egress?: OutboundHttpEgressConfig } {
+  const egress = provider.egress ?? config.egress;
+  return egress === undefined ? {} : { egress };
+}
+
 function dispatchReadinessChatCompletion(
   request: GatewayReadinessChatCompletionRequest,
   includeUsage: boolean,
@@ -408,7 +417,7 @@ function dispatchReadinessChatCompletion(
     timeoutMs: provider.timeoutMs,
     ...(request.signal === undefined ? {} : { signal: request.signal }),
     ...(maxResponseBytes !== undefined ? { maxResponseBytes } : {}),
-    ...(config.egress !== undefined ? { egress: config.egress } : {}),
+    ...modelEgressOption(config, provider),
     log: resolveLogSink(request.log),
     logContext: { correlationId },
   });
@@ -526,7 +535,7 @@ export async function discoverGatewayContextWindow(
     timeoutMs: Math.min(provider.timeoutMs, CONTEXT_WINDOW_PROBE_TIMEOUT_MS),
     ...(request.signal === undefined ? {} : { signal: request.signal }),
     maxResponseBytes: READINESS_REJECTION_MAX_BYTES,
-    ...(config.egress === undefined ? {} : { egress: config.egress }),
+    ...modelEgressOption(config, provider),
     log: resolveLogSink(request.log),
     logContext: { correlationId },
   });

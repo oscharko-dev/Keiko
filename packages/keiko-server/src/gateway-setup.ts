@@ -129,6 +129,7 @@ import type { ServerLogSink } from "./observability/index.js";
 import { logAutomaticCatalog, type CatalogBackgroundAttempt } from "./gateway-startup-activity.js";
 import { processServerLogSink } from "./process-log-sink.js";
 import { changedCertificates, readCompanyCertificateChange } from "./gateway-certificate.js";
+import { logCertificateTrustChange } from "./gateway-certificate-log.js";
 import {
   classifyFigmaTransportError,
   FigmaConnectorError,
@@ -576,10 +577,12 @@ export function egressForCandidateValidation(
   deps: Pick<UiHandlerDeps, "config" | "gatewayConfig" | "env" | "egress">,
   certificates?: readonly HostCertificate[],
 ): GatewayEgressConfig | undefined {
-  const base = withHostCertificates(
-    currentGatewayEgressConfig(deps),
-    certificates ?? deps.gatewayConfig?.current()?.gatewayCertificates,
-  );
+  const general = currentGatewayEgressConfig(deps);
+  // A named list is authoritative, also when it is empty: an empty one means "removed".
+  const base =
+    certificates === undefined
+      ? withHostCertificates(general, deps.gatewayConfig?.current()?.gatewayCertificates)
+      : { ...general, hostCertificates: certificates };
   if (!envFlagEnabled(deps.env, ALLOW_LINK_LOCAL_GATEWAY_ENV)) return base;
   return { ...base, allowLinkLocalAndMetadata: true };
 }
@@ -8731,7 +8734,13 @@ function finalizeVerifiedCandidate(
   request: SetupSubmission,
 ): RouteResult {
   return publishGatewaySetupWhenApproved(request.embeddingSelection, verified.config, deps, () =>
-    publishVerifiedCandidate(verified, current, deps, gatewayConfig, request),
+    publishVerifiedCandidate(
+      withCertificatesInUse(verified),
+      current,
+      deps,
+      gatewayConfig,
+      request,
+    ),
   );
 }
 
@@ -8746,6 +8755,27 @@ function certificatesInUse(
       .map((connection) => tlsAuthority(new URL(connection.baseUrl))),
   );
   return certificates.filter((entry) => used.has(entry.authority));
+}
+
+function reportCertificateChange(
+  current: GatewayConfig | undefined,
+  next: GatewayConfig,
+  correlationId: string | undefined,
+): void {
+  const before = new Set((current?.gatewayCertificates ?? []).map((entry) => entry.caPath));
+  const after = next.gatewayCertificates ?? [];
+  const added = after.filter((entry) => !before.has(entry.caPath)).length;
+  const removed = before.size - (after.length - added);
+  if (added > 0) logCertificateTrustChange("added", added, correlationId);
+  if (removed > 0) logCertificateTrustChange("removed", removed, correlationId);
+}
+
+// Pruned once, so that the file and the running configuration name the same certificates.
+function withCertificatesInUse(verified: VerifiedSetup): VerifiedSetup {
+  const { gatewayCertificates } = verified.config;
+  if (gatewayCertificates === undefined) return verified;
+  const inUse = certificatesInUse(verified.config, gatewayCertificates);
+  return { ...verified, config: { ...verified.config, gatewayCertificates: inUse } };
 }
 
 function verifiedSetupFile(
@@ -8763,11 +8793,7 @@ function verifiedSetupFile(
     correlationId,
   );
   const { gatewayCertificates } = verified.config;
-  if (gatewayCertificates === undefined) return raw;
-  return {
-    ...raw,
-    gatewayCertificates: certificatesInUse(verified.config, gatewayCertificates),
-  };
+  return gatewayCertificates === undefined ? raw : { ...raw, gatewayCertificates };
 }
 
 function publishVerifiedCandidate(
@@ -8784,6 +8810,7 @@ function publishVerifiedCandidate(
     request.correlationId,
   );
   gatewayConfig.set(verified.config, true, request.correlationId);
+  reportCertificateChange(current, verified.config, request.correlationId);
   for (const modelId of verified.testedModelIds) {
     gatewayConfig.recordVerifiedCapability(
       modelId,
@@ -9304,6 +9331,7 @@ function saveExistingConfigUpdate(
     const update = { ...prepared, raw };
     publishExistingGatewayUpdate(update, gatewayConfig, deps, request.correlationId);
     const { config } = prepared;
+    reportCertificateChange(current, config, request.correlationId);
     logVoiceSetupResolution(config, request.correlationId);
     recordGatewaySetupAudit(deps, request, config, "existing-config-updated");
     return setupSuccessResult(

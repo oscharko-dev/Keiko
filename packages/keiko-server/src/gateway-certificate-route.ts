@@ -6,10 +6,10 @@
 import { gatewayFetch, tlsAuthority } from "@oscharko-dev/keiko-model-gateway/internal/http";
 import type { OutboundHttpEgressConfig } from "@oscharko-dev/keiko-model-gateway";
 import {
-  activityLogEvent,
-  defineActivityLogOperation,
-} from "@oscharko-dev/keiko-contracts/runtime/observability";
-import { UNKNOWN_CORRELATION_ID } from "./correlation.js";
+  logCheck,
+  type CheckLine,
+  type CompanyCertificateVerdict,
+} from "./gateway-certificate-log.js";
 import {
   companyCertificatePath,
   discardCompanyCertificate,
@@ -17,7 +17,6 @@ import {
   storeCompanyCertificate,
   CompanyCertificateRefusedError,
   type CompanyCertificate,
-  type CompanyCertificateRefusal,
 } from "./gateway-certificate.js";
 import {
   egressForCandidateValidation,
@@ -30,52 +29,6 @@ import type { UiHandlerDeps } from "./deps.js";
 import { errorBody, type RouteContext, type RouteResult } from "./routes.js";
 
 const PROBE_TIMEOUT_MS = 30_000;
-
-export type CompanyCertificateVerdict =
-  "fits" | "already-trusted" | "does-not-fit" | "wrong-name" | "expired" | "unreachable";
-
-const CERTIFICATE_CHECKED_OPERATION = defineActivityLogOperation({
-  contractKind: "activity-log-operation",
-  schemaVersion: 1,
-  op: "gateway.certificate.checked",
-  category: "gateway",
-  owner: "keiko-server",
-  emitter: "gateway-certificate-route.logCheck",
-  fields: {
-    verdict: {
-      type: "string",
-      dataClass: "closed-enum",
-      required: true,
-      values: [
-        "fits",
-        "already-trusted",
-        "does-not-fit",
-        "wrong-name",
-        "expired",
-        "unreachable",
-        "too-large",
-        "private-key",
-        "not-a-certificate",
-      ],
-    },
-    stage: {
-      type: "string",
-      dataClass: "closed-enum",
-      required: true,
-      values: ["handshake-without-file", "handshake-with-file", "result"],
-    },
-    certificateCount: { type: "integer", dataClass: "count", required: true },
-    certificateDigest: { type: "string", dataClass: "digest", required: false, maxLength: 64 },
-    completeness: { type: "string", dataClass: "completeness-state", required: true },
-    loss: { type: "string", dataClass: "loss-state", required: true },
-  },
-  causal: "correlation",
-  lifecycle: "state",
-  analyzerProjection: "capability",
-  failureClasses: ["gateway-setup-target"],
-  proofIds: ["gateway.certificate.checked.line"],
-  releaseImpact: "patch",
-});
 
 interface CertificateRequest {
   readonly baseUrl: URL;
@@ -115,30 +68,7 @@ function readRequest(
   return { baseUrl: url, content: Buffer.from(certificate, "base64") };
 }
 
-interface CheckLine {
-  readonly stage: "handshake-without-file" | "handshake-with-file" | "result";
-  readonly verdict: CompanyCertificateVerdict | CompanyCertificateRefusal;
-  readonly certificateCount: number;
-  readonly certificateDigest?: string | undefined;
-}
-
-function logCheck(line: CheckLine, correlationId: string | undefined): void {
-  const { certificateDigest, ...fields } = line;
-  processServerLogSink().write(
-    activityLogEvent(
-      CERTIFICATE_CHECKED_OPERATION,
-      { correlationId: correlationId ?? UNKNOWN_CORRELATION_ID },
-      {
-        ...fields,
-        ...(certificateDigest === undefined ? {} : { certificateDigest }),
-        completeness: "complete",
-        loss: "none",
-      },
-    ),
-  );
-}
-
-type Trust = "trusted" | "untrusted" | "wrong-name" | "unreachable";
+type Trust = "trusted" | "untrusted" | "wrong-name" | "expired" | "unreachable";
 
 const CERTIFICATE_ERROR_CODE = /CERT|ISSUER|SIGNATURE|SELF_SIGNED|TLS_CA_FAILURE/u;
 
@@ -146,6 +76,7 @@ function trustFailure(error: unknown): Trust {
   const failure = error as { code?: unknown; cause?: { code?: unknown } } | undefined;
   const code = String(failure?.cause?.code ?? failure?.code);
   if (code === "ERR_TLS_CERT_ALTNAME_INVALID") return "wrong-name";
+  if (code === "CERT_HAS_EXPIRED") return "expired";
   return CERTIFICATE_ERROR_CODE.test(code) ? "untrusted" : "unreachable";
 }
 
@@ -177,6 +108,7 @@ const VERDICT_WITH_FILE: Readonly<Record<Trust, CompanyCertificateVerdict>> = {
   trusted: "fits",
   untrusted: "does-not-fit",
   "wrong-name": "wrong-name",
+  expired: "expired",
   unreachable: "unreachable",
 };
 
@@ -208,7 +140,8 @@ async function judge(
   ) {
     return { verdict: "already-trusted" };
   }
-  const id = storeCompanyCertificate(configPath, authority, certificate.pems);
+  // A copy is named by its content: the same file again is the one already in use, never discard it.
+  const { id, created } = storeCompanyCertificate(configPath, authority, certificate.pems);
   const caPath = companyCertificatePath(configPath, id);
   const egress = egressForCandidateValidation(deps, [{ authority, caPath }]);
   const verdict =
@@ -216,7 +149,7 @@ async function judge(
       await handshake(request.baseUrl, egress, note("handshake-with-file"), correlationId)
     ];
   if (verdict === "fits") return { verdict, id };
-  discardCompanyCertificate(configPath, id);
+  if (created) discardCompanyCertificate(configPath, id);
   return { verdict };
 }
 

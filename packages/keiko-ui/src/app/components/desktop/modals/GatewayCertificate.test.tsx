@@ -54,10 +54,20 @@ describe("company certificate in model setup", () => {
     expect(screen.queryByRole("button", { name: "Trust and connect" })).toBeNull();
   });
 
+  it("says when a removal did not work", async () => {
+    vi.spyOn(api, "fetchGatewayCertificate").mockResolvedValue({ added: true });
+    vi.spyOn(api, "setupGateway").mockRejectedValue(new Error("offline"));
+    render(<GatewayCertificateInUse disabled={false} />);
+
+    await userEvent.click(await screen.findByRole("button", { name: "Remove certificate" }));
+
+    expect(await screen.findByText("Keiko couldn't remove the certificate")).toBeTruthy();
+  });
+
   it("removes a certificate in use", async () => {
     vi.spyOn(api, "fetchGatewayCertificate").mockResolvedValue({ added: true });
     const setup = vi.spyOn(api, "setupGateway").mockResolvedValue({} as never);
-    render(<GatewayCertificateInUse />);
+    render(<GatewayCertificateInUse disabled={false} />);
 
     await userEvent.click(await screen.findByRole("button", { name: "Remove certificate" }));
 
