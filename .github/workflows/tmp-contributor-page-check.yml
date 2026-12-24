@@ -1,0 +1,57 @@
+# Temporary: run the commands of the contributor start page on Windows. Never merged.
+name: tmp contributor page check
+on:
+  push:
+    branches: [claude/project-thread-e7bwjx]
+permissions:
+  contents: read
+  issues: read
+jobs:
+  watcher:
+    name: watcher through cmd.exe
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26.13.1"
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: node tmp-page-check/watch-test.mjs
+  commands:
+    name: page commands as a standard user
+    runs-on: windows-latest
+    timeout-minutes: 210
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - shell: powershell
+        run: .\tmp-page-check\install-node-msi.ps1
+      - shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          . .\tmp-page-check\windows-standard-account.ps1
+          Assert-DisposableWindowsRunner
+          New-Item -ItemType Directory -Force C:\pagecheck\logs | Out-Null
+          Copy-Item tmp-page-check\page.ps1 C:\pagecheck\page.ps1
+          & icacls.exe C:\pagecheck /grant '*S-1-5-32-545:(OI)(CI)M' | Out-Null
+          Set-ExecutionPolicy -Scope LocalMachine -ExecutionPolicy RemoteSigned -Force
+          $password = [guid]::NewGuid().ToString('N') + '!aA1'
+          Write-Host "::add-mask::$password"
+          New-StandardAccount 'pagecheck' $password | Out-Null
+          try {
+            Invoke-AccountScript 'pagecheck' $password "C:\pagecheck\page.ps1 -Out C:\pagecheck\result.log" 'C:\pagecheck\result' 190
+          } finally {
+            Remove-StandardAccount 'pagecheck'
+          }
+          if (!(Select-String -Path C:\pagecheck\result.log -Pattern '^ALL-DONE' -Quiet)) { exit 1 }
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: page-check-logs
+          retention-days: 3
+          path: C:\pagecheck
