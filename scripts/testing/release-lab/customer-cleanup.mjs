@@ -1,6 +1,6 @@
 // How long an installed Workbench needs to clean up after a run (#4931): from the event until no
-// process of the run is left and the window accepts the next message. Published releases are only
-// measured; a candidate must pass. Needs the disposable standard account of customer-applocker.ps1 on
+// process of the run is left and the window accepts the next message. A run without a candidate is
+// only measured; a candidate, npm's published bytes included, must pass. Needs the disposable standard account of customer-applocker.ps1 on
 // Windows and of the macos-standard-account action on macOS.
 //
 //   node customer-cleanup.mjs CASE REPETITIONS OUTPUT npm VERSION

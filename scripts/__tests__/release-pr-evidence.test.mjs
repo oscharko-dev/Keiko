@@ -66,8 +66,11 @@ function needsDispatch(term) {
   if (term.startsWith("(") && term.endsWith(")")) return neverOnPullRequest(term.slice(1, -1));
   if (term === "github.event_name == 'workflow_dispatch'") return true;
   if (term === "github.event_name != 'pull_request'") return true;
-  // Only a word: GitHub reads '0', '0x0' or a blank as equal to a missing input.
-  return /^inputs\.[\w-]+(?: == '[A-Za-z][^']*'| != '')?$/u.test(term);
+  if (/^inputs\.[\w-]+(?: != '')?$/u.test(term)) return true;
+  // A missing input is null, which GitHub compares as the number 0. So it equals every literal
+  // that reads as 0, such as '', ' ' or '0x0', and no other.
+  const literal = /^inputs\.[\w-]+ == '([^']*)'$/u.exec(term)?.[1];
+  return literal !== undefined && Number(literal) !== 0;
 }
 
 /** A job that no pull request can start proves nothing about one. */
@@ -148,6 +151,7 @@ describe("release-only checks are judged on the release-cut pull request", () =>
     "${{ (inputs.qualify || inputs.candidate) && !inputs.calibrate }}",
     "inputs.profile == 'all'",
     "inputs.customer-candidate != ''",
+    "inputs.release == '2024-release'",
     "github.event_name != 'pull_request'",
   ])("does not count a job that only a dispatch starts: %s", (condition) => {
     expect(neverOnPullRequest(condition)).toBe(true);

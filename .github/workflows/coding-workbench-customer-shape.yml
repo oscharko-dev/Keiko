@@ -524,7 +524,7 @@ jobs:
 
   measure-cleanup:
     # How long a run's processes and its window need after the run ended, was stopped, or lost its
-    # helper or its runtime. Published releases are only measured; a candidate fails when a run keeps
+    # helper or its runtime. A run without a candidate is only measured; a candidate fails when a run keeps
     # its window or a process.
     name: Measure the cleanup on Windows (${{ matrix.helper }}, ${{ matrix.case }})
     needs: stage-customer-candidate
