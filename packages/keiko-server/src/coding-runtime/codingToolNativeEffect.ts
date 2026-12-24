@@ -22,6 +22,7 @@ import type {
   CodingToolNativeSettlementFacet,
   CodingToolNativeSettlementInput,
   CodingToolNativeVerificationHooks,
+  CodingToolNativeVerificationResult,
   CodingVerificationExecutedObserver,
 } from "./codingToolFacadePorts.js";
 import type { CodingToolAction, CodingToolResult } from "./codingToolIpc.js";
@@ -323,29 +324,39 @@ function nativeVerificationTracker(
       // The admission saw the line's commands; the finished line shows whether its status is the
       // check's own. A line whose status another command decided proves nothing either way.
       if (input.exitStatusCheck !== entry.kind) return;
-      const passed = input.exitCode === 0;
-      const checked = scopeOfCheck(input.checkScopeDigest);
-      const durationMs = Math.max(0, Date.now() - entry.admittedAtMs);
-      const result = {
-        passed,
-        editRevision: entry.editRevision,
-        admittedAtMs: entry.admittedAtMs,
-        durationMs,
-        ...checked,
-      };
+      const exitCode = input.exitCode;
+      const result = nativeResult(entry, exitCode, scopeOfCheck(input.checkScopeDigest));
+      const { passed, durationMs, arrivedAtMs, checkScopeDigest } = result;
       hooks.publish({ ...result, kind: entry.kind, executed: entry.executed });
       const credited = passed ? creditedKinds(hooks, entry, input.ownWorkdir === true) : [];
       entry.commitProof?.settle({
         passed,
-        ...checked,
+        ...scopeOfCheck(checkScopeDigest),
         kinds: [entry.kind, ...credited],
-        exitCode: input.exitCode,
+        exitCode,
         durationMs,
+        arrivedAtMs,
       });
       for (const kind of credited) {
         hooks.publish({ ...result, kind, executed: entry.executed, creditedBy: entry.kind });
       }
     },
+  };
+}
+
+// Stamped once: the display and the commit proof hold this red result from the same instant.
+function nativeResult(
+  entry: PendingNativeVerification,
+  exitCode: number,
+  checked: ReturnType<typeof scopeOfCheck>,
+): Omit<CodingToolNativeVerificationResult, "kind" | "executed" | "creditedBy"> {
+  return {
+    ...checked,
+    passed: exitCode === 0,
+    editRevision: entry.editRevision,
+    admittedAtMs: entry.admittedAtMs,
+    arrivedAtMs: checkOrderNowMs(),
+    durationMs: Math.max(0, Date.now() - entry.admittedAtMs),
   };
 }
 

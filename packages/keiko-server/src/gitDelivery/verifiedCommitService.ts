@@ -914,7 +914,8 @@ class VerifiedCommitController implements VerifiedCommitService {
     state: Omit<CheckState, "candidate"> & { readonly candidate: VerifiedCommitFacts | undefined },
     stagedTreeDigest?: string,
   ): boolean {
-    const red = this.openFailures.recordRed(report, scope, state, this.now());
+    const arrivedAtMs = scope.arrivedAtMs?.() ?? this.now();
+    const red = this.openFailures.recordRed(report, scope, state, arrivedAtMs);
     // The check list keeps every red result of the run, and the green ones of a live run.
     if (this.options.context()?.runId === state.runId && (red || this.context() !== undefined))
       this.recordCheck(state.runId, report, stagedTreeDigest);

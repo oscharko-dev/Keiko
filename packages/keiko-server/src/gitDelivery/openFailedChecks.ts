@@ -25,6 +25,8 @@ export interface VerificationCheckScope {
   readonly editRevision?: number | undefined;
   /** When the call was admitted, if the report's own start is later than that. */
   readonly admittedAtMs?: number | undefined;
+  /** When the report arrived, stamped once by a caller that also shows it. */
+  readonly arrivedAtMs?: (() => number) | undefined;
 }
 
 export interface CheckState {

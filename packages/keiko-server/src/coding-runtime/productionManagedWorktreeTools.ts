@@ -1934,12 +1934,10 @@ async function runVerificationCall(
   // catalog's ceilings both run from admission, so the wait below must be measured from here
   // and not from the moment the first attempt failed (owner review, PR #3452).
   const enteredAtMs = Date.now();
-  const admittedAtMs = checkOrderNowMs();
   const editRevision = input.verificationRevision?.();
   const executed = input.verificationAdmitted?.();
   const target = run.checkTargets.governed(request);
-  // One governed call is one check, so every step of its report answers for the same target.
-  const scope = { targetOf: (): string => target, editRevision, admittedAtMs };
+  const scope = governedCheckScope(target, editRevision);
   let attempt = await runVerificationAttempt(input, request, kind, guard, signal, bound, scope);
   if (attempt.outcome === "threw" && attempt.error instanceof WorkspaceTrustRequiredError) {
     if (await settleWorkspaceScriptTrust(input, signal, enteredAtMs, attempt.error.trustScope)) {
@@ -1952,6 +1950,8 @@ async function runVerificationCall(
     recordVerificationBlocker(input, target, attempt.error);
     return verificationRefused(input, attempt.error);
   }
+  // The commit proof holds a red result even when the run can no longer be told of it.
+  holdRedResult(run.order, attempt.report, { target, editRevision }, scope.arrivedAtMs);
   const completionRefusal = verificationLivenessRefusal(input, guard, signal);
   if (completionRefusal !== undefined) {
     return verificationPortRefusal(input, "verification-authority-revoked", completionRefusal);
@@ -1963,7 +1963,7 @@ async function runVerificationCall(
     run.sequence.value,
     attempt.report,
     { verifierId: kind, target },
-    { editRevision, admittedAtMs, order: run.order },
+    { editRevision, order: run.order },
   );
   return verificationOutcome(input, attempt, guard, signal);
 }
@@ -3074,17 +3074,11 @@ function publishVerification(
   check: { readonly verifierId: VerificationKind; readonly target: string },
   run: {
     readonly editRevision: number | undefined;
-    readonly admittedAtMs: number;
     readonly order: CheckResultOrder;
   },
 ): void {
   const { editRevision } = run;
-  const answer = {
-    passed: report.overallStatus === "passed",
-    red: report.results.some(ranRed),
-    startedAtMs: run.admittedAtMs,
-  };
-  if (!resultCounts(input, run.order, { ...check, editRevision }, answer, check.verifierId)) return;
+  if (supersededReport(input, run.order, report, { ...check, editRevision })) return;
   const failure = modelVerificationFailure(report);
   const event: CodingWorkbenchRuntimeEvent = {
     schemaVersion: CODING_WORKBENCH_RUNTIME_CONTRACT_VERSION,
@@ -3175,6 +3169,7 @@ function nativeCommitProof(
         targetOf: (kind) => checkTargets.native({ kind, checkScopeDigest }).digest,
         editRevision,
         admittedAtMs,
+        arrivedAtMs: () => outcome.arrivedAtMs,
       });
     },
   };
@@ -3379,15 +3374,61 @@ function recordSharedVerificationTarget(
   );
 }
 
-/** A late pass that answers no red result is not shown; the line says which check it was. */
-function resultCounts(
+// One governed call is one check, so every step of its report answers for the same target. Its
+// arrival is stamped once, for the commit proof and for what the Workbench shows.
+function governedCheckScope(
+  target: string,
+  editRevision: number | undefined,
+): VerificationCheckScope & { readonly arrivedAtMs: () => number } {
+  let landedAtMs: number | undefined;
+  return {
+    targetOf: (): string => target,
+    editRevision,
+    arrivedAtMs: (): number => (landedAtMs ??= checkOrderNowMs()),
+  };
+}
+
+function holdRedResult(
+  order: CheckResultOrder,
+  report: VerificationReport,
+  check: Parameters<CheckResultOrder["counts"]>[0],
+  arrivedAtMs: () => number,
+): void {
+  if (report.results.some(ranRed)) order.red(check, arrivedAtMs());
+}
+
+// A red report always counts.
+function supersededReport(
   input: ProductionManagedWorktreeToolInput,
   order: CheckResultOrder,
-  result: Parameters<CheckResultOrder["counts"]>[0],
-  outcome: Parameters<CheckResultOrder["counts"]>[1],
-  verifierId: VerificationKind,
+  report: VerificationReport,
+  check: Parameters<CheckResultOrder["counts"]>[0] & { readonly verifierId: VerificationKind },
 ): boolean {
-  if (order.counts(result, outcome)) return true;
+  if (report.results.some(ranRed) || order.counts(check, report.startedAtMs)) return false;
+  recordSupersededCheck(input, check.verifierId);
+  return true;
+}
+
+function supersededNative(
+  input: ProductionManagedWorktreeToolInput,
+  order: CheckResultOrder,
+  result: CodingToolNativeVerificationResult,
+  target: string,
+): boolean {
+  const check = { target, editRevision: result.editRevision };
+  if (!result.passed) order.red(check, result.arrivedAtMs);
+  else if (!order.counts(check, result.admittedAtMs)) {
+    recordSupersededCheck(input, result.kind);
+    return true;
+  }
+  return false;
+}
+
+/** A late result that answers no red one is not shown; the line says which check it was. */
+function recordSupersededCheck(
+  input: ProductionManagedWorktreeToolInput,
+  verifierId: VerificationKind,
+): void {
   (input.activityLog ?? processServerLogSink()).write(
     activityLogEvent(
       CODING_RUNTIME_VERIFICATION_OPERATION,
@@ -3395,7 +3436,6 @@ function resultCounts(
       { state: "superseded", verifierId },
     ),
   );
-  return false;
 }
 
 function publishNativeVerification(
@@ -3406,9 +3446,7 @@ function publishNativeVerification(
   order: CheckResultOrder,
 ): void {
   result.executed?.(target.digest);
-  const answer = { passed: result.passed, red: !result.passed, startedAtMs: result.admittedAtMs };
-  const counted = { target: target.digest, editRevision: result.editRevision };
-  if (!resultCounts(input, order, counted, answer, result.kind)) return;
+  if (supersededNative(input, order, result, target.digest)) return;
   const status = result.passed ? "passed" : "failed";
   const passedCount = result.passed ? 1 : 0;
   const failedCount = result.passed ? 0 : 1;

@@ -2926,7 +2926,7 @@ describe("production managed worktree tools", () => {
     expect(observeVerification).toHaveBeenCalledExactlyOnceWith(notRun, {
       targetOf: expect.any(Function) as unknown,
       editRevision: undefined,
-      admittedAtMs: expect.any(Number) as unknown,
+      arrivedAtMs: expect.any(Function) as unknown,
     });
   });
 
@@ -3942,6 +3942,58 @@ describe("production managed worktree tools", () => {
       expect(observeVerification).toHaveBeenCalledTimes(ticket.kind === "ticket" ? 0 : 1);
     },
   );
+
+  // FU-1220-27.1: a native shell line can finish red while a governed run of the same check is
+  // still under way. That run was admitted before the red result, so its pass is not shown.
+  it("does not show a governed pass that a native red result overtook", async () => {
+    const log: ServerLogEvent[] = [];
+    const events: CodingWorkbenchRuntimeEvent[] = [];
+    let overtake = (): void => undefined;
+    // The project's own script makes the shell line and the governed check one check.
+    const root = mkdtempSync(join(tmpdir(), "keiko-check-order-"));
+    writeFileSync(join(root, "package.json"), JSON.stringify({ scripts: { test: "vitest run" } }));
+    onTestFinished(() => {
+      rmSync(root, { recursive: true, force: true });
+    });
+    const facade = verificationFacade({
+      workspaceRoot: root,
+      toolProfile: "native",
+      records: [],
+      events,
+      log,
+      runToReport: () => {
+        overtake();
+        return Promise.resolve(verificationReport("passed"));
+      },
+    });
+    overtake = (): void => {
+      facade.nativeSettlement?.verificationAdmitted?.(
+        { messageId: "msg_assistant", callId: "call_shell_1" },
+        "test",
+        ["npm test"],
+      );
+      facade.nativeSettlement?.settled(completedShell("call_shell_1", "npm test", 1));
+    };
+
+    await facade.execute({
+      capability: "opaque-capability",
+      body: JSON.stringify({
+        action: "verification",
+        actionId: "verification-test",
+        idempotencyKey: "verification-test-key",
+        verifierId: "test",
+      }),
+    });
+
+    const shown = events.flatMap((event) => event.verificationSummary ?? []);
+    expect(shown.map(({ status }) => status)).toEqual(["failed"]);
+    expect(log).toContainEqual(
+      expect.objectContaining({
+        op: "coding-runtime.verification",
+        extra: expect.objectContaining({ state: "superseded" }) as unknown,
+      }),
+    );
+  });
 
   // #3907 AC3 (lab lane T6, 2026-10-31): Gemma ran typecheck, lint and test as three parallel
   // calls. Each one's ticket voided the others' (a new ticket invalidates every older one), so all
@@ -5606,7 +5658,10 @@ function completedShell(
   return { ...signal, messageId: signal.messageId, state: signal.state };
 }
 
-function nativeCheckSequence(windows = false): {
+function nativeCheckSequence(
+  windows = false,
+  log: ServerLogEvent[] = [],
+): {
   readonly ledger: CodingRuntimeRunEffortLedger;
   readonly runId: string;
   readonly start: (command: string, workdir?: string) => (exit: number) => void;
@@ -5624,6 +5679,7 @@ function nativeCheckSequence(windows = false): {
     verificationRevision: () => ledger.verificationRevision(runId),
     verificationAdmitted: () => ledger.verificationAdmitted(runId),
     runToReport: () => Promise.resolve(verificationReport("passed")),
+    log,
   });
   const admitted = nativeSettlement?.verificationAdmitted;
   if (nativeSettlement === undefined || admitted === undefined) throw new Error("No settlement");
@@ -5661,11 +5717,18 @@ describe("native check scope through history, settlement and the run ledger", ()
   // One order for the display and the commit proof (FU-1220-27.1): a passing run that was admitted
   // before a red result of the same check arrived may have read other files, so it answers nothing.
   it("keeps a red check red when an earlier admitted run of it passes late", () => {
-    const { ledger, runId, start } = nativeCheckSequence();
+    const log: ServerLogEvent[] = [];
+    const { ledger, runId, start } = nativeCheckSequence(false, log);
     const early = start("npm test");
     start("npm test")(1);
     early(0);
     expect(ledger.failedCheck(runId)).toBeDefined();
+    expect(log).toContainEqual(
+      expect.objectContaining({
+        op: "coding-runtime.verification",
+        extra: expect.objectContaining({ state: "superseded", verifierId: "test" }) as unknown,
+      }),
+    );
     start("npm test")(0);
     expect(ledger.failedCheck(runId)).toBeUndefined();
   });
