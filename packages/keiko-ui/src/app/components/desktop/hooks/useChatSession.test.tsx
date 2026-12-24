@@ -5476,6 +5476,28 @@ describe("useChatSession sendMessage — grounded attachment guard", () => {
       result.current.removePendingAttachment(result.current.pendingAttachments[0]?.id ?? "");
     });
     expect(result.current.attachmentWarning).toBeUndefined();
+
+    // So does disconnecting the source, and connecting it again does not bring the warning back.
+    await act(async () => {
+      await result.current.addPendingAttachment(file);
+    });
+    act(() => {
+      result.current.setDraft("Summarise the repo.");
+    });
+    await act(async () => {
+      await result.current.sendMessage();
+    });
+    expect(result.current.attachmentWarning).toEqual({ kind: "grounded-refused" });
+    const grounded = result.current.activeChat;
+    if (grounded === undefined) throw new Error("No chat is open.");
+    act(() => {
+      result.current.replaceChat({ ...grounded, connectedScopes: [], connectedScope: undefined });
+    });
+    expect(result.current.attachmentWarning).toBeUndefined();
+    act(() => {
+      result.current.replaceChat(grounded);
+    });
+    expect(result.current.attachmentWarning).toBeUndefined();
   });
 
   it("forgets a deleted chat's failed private draft without blocking another chat", async () => {
@@ -5957,57 +5979,64 @@ describe("useChatSession sendMessage — grounded attachment guard", () => {
   // "nothing was sent" vs. "the turn was sent, attachments dropped" — identically). Before the #2843
   // pin, the spoken turn was silent: the user saw an answer with no indication their attachment had
   // been ignored.
-  it("surfaces a distinct dropped-attachment notice for a spoken turn instead of dropping it silently", async (): Promise<void> => {
-    const { result } = await setupGroundedSession();
-    vi.mocked(fetchChatMessages).mockResolvedValue({
-      messages: [
-        message({ id: "grounded-user", chatId: "chat-grounded", role: "user" }),
-        message({ id: "grounded-assistant", chatId: "chat-grounded", role: "assistant" }),
-      ],
-    });
-    vi.mocked(fetchChats).mockResolvedValue({ chats: [chat({ id: "chat-grounded" })] });
-    vi.mocked(askGrounded).mockResolvedValue({
-      assistantMessageId: "grounded-assistant",
-      content: "Grounded answer",
-      citations: [],
-    } as unknown as Awaited<ReturnType<typeof askGrounded>>);
-    await act(async (): Promise<void> => {
-      expect(
-        await result.current.addPendingAttachment(
-          new File(["hello"], "notes.txt", { type: "text/plain" }),
-        ),
-      ).toEqual({ ok: true });
-    });
+  it.each([
+    ["chat-grounded", { kind: "grounded-dropped" }],
+    // A turn that belongs to a chat that is not open warns nobody in the open one.
+    ["chat-elsewhere", undefined],
+  ] as const)(
+    "tells the chat a spoken turn belongs to that its files were dropped (%s)",
+    async (chatId, warning): Promise<void> => {
+      const { result } = await setupGroundedSession();
+      vi.mocked(fetchChatMessages).mockResolvedValue({
+        messages: [
+          message({ id: "grounded-user", chatId: "chat-grounded", role: "user" }),
+          message({ id: "grounded-assistant", chatId: "chat-grounded", role: "assistant" }),
+        ],
+      });
+      vi.mocked(fetchChats).mockResolvedValue({ chats: [chat({ id: "chat-grounded" })] });
+      vi.mocked(askGrounded).mockResolvedValue({
+        assistantMessageId: "grounded-assistant",
+        content: "Grounded answer",
+        citations: [],
+      } as unknown as Awaited<ReturnType<typeof askGrounded>>);
+      await act(async (): Promise<void> => {
+        expect(
+          await result.current.addPendingAttachment(
+            new File(["hello"], "notes.txt", { type: "text/plain" }),
+          ),
+        ).toEqual({ ok: true });
+      });
 
-    let outcome: SendMessageOutcome | undefined;
-    await act(async (): Promise<void> => {
-      outcome = await result.current.enqueueCanonicalVoiceTurn?.(
-        canonicalVoiceTurn(
-          "summarise the connected repository",
-          "grounded-voice-attachment",
-          chat({
-            id: "chat-grounded",
-            selectedModel: "chat-doc",
-            connectedScopes: [
-              { kind: "files" as const, relativePaths: ["README.md"], connectedAtMs: 1 },
-            ],
-          }),
-          "chat-doc",
-        ),
-      );
-    });
+      let outcome: SendMessageOutcome | undefined;
+      await act(async (): Promise<void> => {
+        outcome = await result.current.enqueueCanonicalVoiceTurn?.(
+          canonicalVoiceTurn(
+            "summarise the connected repository",
+            "grounded-voice-attachment",
+            chat({
+              id: chatId,
+              selectedModel: "chat-doc",
+              connectedScopes: [
+                { kind: "files" as const, relativePaths: ["README.md"], connectedAtMs: 1 },
+              ],
+            }),
+            "chat-doc",
+          ),
+        );
+      });
 
-    expect(outcome).toEqual({ status: "completed", assistantMessageId: "grounded-assistant" });
-    expect(askGrounded).toHaveBeenCalledTimes(1);
-    // KEIKO-0793: the voice admit-and-drop notice must be distinct from the typed path's true
-    // pre-admission full-reject notice — they describe materially different outcomes.
-    expect(result.current.attachmentWarning).toEqual({ kind: "grounded-dropped" });
-    expect(result.current.error).toBeUndefined();
-    // Nothing was consumed, so the file stays staged and the user can remove it or move it to a
-    // non-grounded chat rather than silently losing it.
-    expect(result.current.pendingAttachments).toHaveLength(1);
-    expect(result.current.lastSentDocuments).toEqual([]);
-  });
+      expect(outcome).toEqual({ status: "completed", assistantMessageId: "grounded-assistant" });
+      expect(askGrounded).toHaveBeenCalledTimes(1);
+      // KEIKO-0793: the voice admit-and-drop notice must be distinct from the typed path's true
+      // pre-admission full-reject notice — they describe materially different outcomes.
+      expect(result.current.attachmentWarning).toEqual(warning);
+      expect(result.current.error).toBeUndefined();
+      // Nothing was consumed, so the file stays staged and the user can remove it or move it to a
+      // non-grounded chat rather than silently losing it.
+      expect(result.current.pendingAttachments).toHaveLength(1);
+      expect(result.current.lastSentDocuments).toEqual([]);
+    },
+  );
 
   it("does not mistake a stale identical server message for this failed admission", async () => {
     const now = vi.spyOn(Date, "now").mockReturnValue(10_000);

@@ -3858,7 +3858,6 @@ function isRecoverableFailedSend(input: TypedDraftRecovery): boolean {
   );
 }
 
-/** Card actions carry only their typed choice and leave the composer's files staged. */
 // A refusal holds only while a file is staged on a grounded chat; then it goes by itself
 // (design-system/messages.html).
 function currentAttachmentWarning(
@@ -3870,6 +3869,7 @@ function currentAttachmentWarning(
   return stagedCount > 0 && chat !== undefined && hasGroundingScope(chat) ? warning : undefined;
 }
 
+/** Card actions carry only their typed choice and leave the composer's files staged. */
 function attachmentsForSend(
   options: SendMessageOptions | undefined,
   pending: readonly PendingAttachment[],
@@ -4485,8 +4485,8 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
     async (
       staged: readonly PendingAttachment[],
       signal: AbortSignal,
-      correlationId?: string,
-      chatId: string | undefined = activeChatIdRef.current,
+      correlationId: string | undefined,
+      chatId: string,
     ): Promise<readonly ConversationDocumentContextWire[] | undefined> => {
       const documents = staged.filter(
         (attachment): attachment is PendingAttachment & PendingDocument =>
@@ -5852,8 +5852,8 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       // be discarded (ADR-0154 D1), so the turn proceeds and a DISTINCT notice
       // (the "grounded-dropped" warning, not the typed path's full-reject
       // "grounded-refused" one — see KEIKO-0793) states that the staged attachments were not
-      // part of it. Unconditional on purpose: whichever caller arrives here with staged files,
-      // the user is told rather than silently ignored.
+      // part of it. Every caller that arrives here with staged files warns, in the chat the turn
+      // belongs to: a turn drained while another chat is open warns nobody there.
       if (grounded && staged.length > 0 && isStillActiveChat(chat.id))
         setAttachmentWarning({ kind: "grounded-dropped" });
       const delivery = sendDelivery(request, memory);
@@ -7162,6 +7162,10 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
     composerAttachments.length,
     state.activeChat,
   );
+  // What no longer holds is forgotten, so it cannot come back without another send.
+  useEffect(() => {
+    if (composerWarning === undefined) setAttachmentWarning(undefined);
+  }, [composerWarning]);
 
   return useMemo<UseChatSessionResult>(
     () => ({
