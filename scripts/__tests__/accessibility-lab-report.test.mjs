@@ -443,6 +443,11 @@ describe("accessibility lab result and report", () => {
 });
 
 describe("accessibility lab command line", () => {
+  const dirs = [];
+  afterEach(() => {
+    for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+  });
+
   it("parses the modes, compare and keep, and refuses the rest", () => {
     expect(parseArgs([])).toEqual({
       mode: "standard",
@@ -460,11 +465,6 @@ describe("accessibility lab command line", () => {
     expect(() => parseArgs(["--compare"])).toThrow(/needs the path/u);
     expect(() => parseArgs(["--compare", "--keep"])).toThrow(/needs the path/u);
     expect(() => parseArgs(["--fast"])).toThrow(/Unknown option/u);
-  });
-
-  const dirs = [];
-  afterEach(() => {
-    for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
   });
 
   it("names the build outputs a run needs", () => {
