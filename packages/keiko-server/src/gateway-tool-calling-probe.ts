@@ -1,7 +1,7 @@
 import type { GatewayToolCallingOutcome } from "@oscharko-dev/keiko-contracts/bff-wire";
 import { countGatewayPromptTokens } from "@oscharko-dev/keiko-model-gateway/internal/prompt-token-accounting";
 import { deriveContextProfileFromCapability } from "@oscharko-dev/keiko-contracts/runtime/context-engineering";
-import { redactContent } from "@oscharko-dev/keiko-security";
+import { distinctiveSecrets, redactContent } from "@oscharko-dev/keiko-security";
 import {
   requestGatewayReadinessChatCompletion,
   readGatewayReadinessChatCompletionResponse,
@@ -259,7 +259,8 @@ function usableProbeReasoning(
     typeof message.reasoning_content === "string" &&
     message.reasoning_content.trim().length > 0 &&
     (message.reasoning === undefined || message.reasoning === message.reasoning_content) &&
-    redactContent(JSON.stringify(message), "preserve", secrets) === JSON.stringify(message)
+    redactContent(JSON.stringify(message), "preserve", distinctiveSecrets(secrets)) ===
+      JSON.stringify(message)
   );
 }
 
