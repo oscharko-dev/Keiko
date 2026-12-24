@@ -94,15 +94,10 @@ const ConnectionsLayer = dynamic(
   { ssr: false, loading: () => null },
 );
 
-// Only a connect flow between two open windows gives it something to say, so it loads beside the shell.
-const ConnectAnnouncer = dynamic(
-  () => import("./ConnectAnnouncer").then((mod) => mod.ConnectAnnouncer),
-  { ssr: false, loading: () => null },
-);
-
-// The wording of a copy, cut or paste outcome is needed only after the command.
-const WorkspaceClipboardStatusView = dynamic(
-  () => import("./WorkspaceClipboardStatus").then((mod) => mod.WorkspaceClipboardStatusView),
+// The words for a connect flow and for a copy, cut or paste are needed only after the gesture, so
+// they load beside the shell.
+const WorkspaceAnnouncements = dynamic(
+  () => import("./WorkspaceAnnouncements").then((mod) => mod.WorkspaceAnnouncements),
   { ssr: false, loading: () => null },
 );
 
@@ -1351,7 +1346,8 @@ export function Workspace({
           openChat={onOpenChatForKnowledge}
           placeNode={placeKnowledgeNode}
         />
-        <ConnectAnnouncer
+        <WorkspaceAnnouncements
+          clipboardStatus={clipboardStatus}
           wins={visibleWins}
           connecting={connecting}
           conns={conns}
@@ -1366,7 +1362,6 @@ export function Workspace({
         >
           {selectionStatusText}
         </p>
-        <WorkspaceClipboardStatusView status={clipboardStatus} />
         <WorkspaceConnectHint connecting={connecting} t={t} />
         <WorkspaceEmptyState empty={empty} onNewChat={onNewChat} gridRef={gridRef} />
 
