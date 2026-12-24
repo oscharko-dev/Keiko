@@ -844,7 +844,7 @@ describe("central embedding-model migration (#4821)", () => {
 
     await expect(
       reembedPodIntoShadow(store, POD_A, options(overtaken, { runId: "run-old" })),
-    ).resolves.toBeUndefined();
+    ).rejects.toThrow("embedding transport exploded");
 
     const [pod] = listEmbeddingMigrationPods(store);
     expect(pod).toMatchObject({ state: "pending" });

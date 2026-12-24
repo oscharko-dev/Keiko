@@ -1799,6 +1799,30 @@ describe("central embedding-model migration routes (#4821)", () => {
     expect(record).not.toHaveBeenCalled();
   });
 
+  it("reports the error of an overtaken run and leaves the other change's pods alone", async () => {
+    const tmp = tempWorkspace();
+    const [first, second] = await podPair(tmp);
+    const changed = depsFor(tmp, NEW_MODEL, {
+      takesText: () => {
+        inStore(tmp, (store) => {
+          store._internal.db.exec(
+            "UPDATE schema_meta SET value = json_set(value, '$.runId', 'run-other') " +
+              "WHERE json_extract(value, '$.runId') IS NOT NULL",
+          );
+        });
+        return Promise.reject(new TypeError("fixture"));
+      },
+    });
+    const sink = capture();
+
+    await startBoth(tmp, [first, second], changed);
+    await awaitEmbeddingMigrationRun(dbPathOf(tmp));
+
+    expect(sink.events.map((event) => event.op)).toContain("embedding-migration.run-failed");
+    expect(recordedPod(tmp, second)).toMatchObject({ state: "pending" });
+    expect(recordedPod(tmp, second)).not.toHaveProperty("errorCode", "unexpected");
+  });
+
   // The embedding step refuses another run's pod by itself; what only the loop can prevent is the
   // wait for a pod that is no longer this run's.
   it("takes no further pod once another run replaced its change", async () => {

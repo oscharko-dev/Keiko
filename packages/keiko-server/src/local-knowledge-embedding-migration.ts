@@ -620,15 +620,27 @@ function settleOpenPods(
   }
 }
 
+// A run whose change another process replaced settles nothing: those pods are the other run's.
+function settleOwnPods(
+  store: KnowledgeStore,
+  correlationId: string,
+  runId: string | undefined,
+  reason: RunEndReason,
+): void {
+  if (runId !== undefined && overtaken(store, runId)) return;
+  settleOpenPods(store, correlationId, reason);
+}
+
 // The store that failed the run may refuse this write too; the next status read then settles.
 function settleAfterFailure(
   deps: UiHandlerDeps,
   store: KnowledgeStore | undefined,
   correlationId: string,
+  runId: string | undefined,
 ): void {
   if (store === undefined) return;
   try {
-    settleOpenPods(store, correlationId, "unexpected");
+    settleOwnPods(store, correlationId, runId, "unexpected");
   } catch (error) {
     reportRunFailure(deps, correlationId, error);
   }
@@ -643,14 +655,16 @@ async function runMigration(
 ): Promise<void> {
   let env: ReturnType<typeof openStoreForDeps> | undefined;
   let failed = false;
+  let runId: string | undefined;
   try {
     env = openStoreForDeps(deps);
+    runId = readEmbeddingMigrationTarget(env.store)?.runId;
     const reason = await migrateStore(deps, env.store, signal, correlationId);
-    if (reason !== undefined) settleOpenPods(env.store, correlationId, reason);
+    if (reason !== undefined) settleOwnPods(env.store, correlationId, runId, reason);
   } catch (error) {
     failed = true;
     reportRunFailure(deps, correlationId, error);
-    settleAfterFailure(deps, env?.store, correlationId);
+    settleAfterFailure(deps, env?.store, correlationId, runId);
   }
   try {
     env?.close();

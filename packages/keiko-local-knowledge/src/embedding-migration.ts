@@ -567,14 +567,22 @@ export async function reembedPodIntoShadow(
   try {
     round = await embedAllStoredChunks(store, target.identity, capsuleId, options);
   } catch (error) {
-    if (!stillOwns(store, capsuleId, options.runId)) return undefined;
-    // A pod is never left "reindexing" by a run that died: it is failed, and a new start embeds what
-    // is still missing.
-    settlePod(store, pod, "failed", "unexpected");
+    if (findPod(store, capsuleId) === undefined) return undefined;
+    failOwnPod(store, pod, options.runId);
     throw error;
   }
   if (!stillOwns(store, capsuleId, options.runId)) return undefined;
   return settleRound(store, pod, round, options.signal);
+}
+
+// A pod is never left "reindexing" by a run that died: it is failed, and a new start embeds what is
+// still missing. An overtaken run writes no record, but its error is still reported.
+function failOwnPod(
+  store: KnowledgeStore,
+  pod: EmbeddingMigrationPod,
+  runId: string | undefined,
+): void {
+  if (targetOfRun(store, runId) !== undefined) settlePod(store, pod, "failed", "unexpected");
 }
 
 function settleRound(
