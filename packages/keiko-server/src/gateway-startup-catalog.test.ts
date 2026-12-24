@@ -2701,12 +2701,13 @@ it("serves the persisted proof until a delayed catalog result re-points the alia
   raw.providers = managed.providers.map(({ apiKey: _key, ...provider }) => provider);
   writeFileSync(configPath, JSON.stringify(raw));
   const events: ServerLogEvent[] = [];
+  const discovery = vi.fn(() => catalog.promise);
   const deps = buildUiHandlerDeps({
     configPath,
     env,
     uiDbPath: `${configPath}.ui.db`,
     evidenceDir: `${configPath}.evidence`,
-    gatewayModelDiscovery: () => catalog.promise,
+    gatewayModelDiscovery: discovery,
     activityLog: {
       write: (event: ServerLogEvent): void => {
         events.push(event);
@@ -2718,13 +2719,21 @@ it("serves the persisted proof until a delayed catalog result re-points the alia
     readonly providers: readonly { readonly deploymentIdentitySha256?: string }[];
     readonly capabilities: readonly ModelCapability[];
   } => JSON.parse(readFileSync(configPath, "utf8")) as ReturnType<typeof persisted>;
-  activateAfterStartup(deps);
+  // The catalog is asked and has not answered: give startup every chance to run ahead of it.
+  await vi.waitFor(() => {
+    expect(discovery).toHaveBeenCalled();
+  });
+  for (let turn = 0; turn < 20; turn += 1) {
+    await new Promise<void>((resolve) => setImmediate(resolve));
+  }
 
   // Before the answer: what was persisted stands, and nothing is probed or rewritten.
   expect(onlyModel(deps).toolCalling).toBe(true);
   expect(probe.toolCalls()).toBe(0);
   expect(persisted().providers[0]?.deploymentIdentitySha256).toBe(DEPLOYMENT_BEFORE);
 
+  // The person activates now; that waits for the catalog, which answers late.
+  activateAfterStartup(deps);
   catalog.resolve(await rediscoveredOn(DEPLOYMENT_AFTER)());
   try {
     await vi.waitFor(() => {

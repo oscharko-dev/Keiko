@@ -1,17 +1,18 @@
-// #4931: two Workbench windows stream answers of the same model at once, each through its own paired
-// session. The speed counts and the final text must stay with their run, also when a step ended
-// late and the reader did not drain for a while.
+// #4931: two Workbench windows of one paired session stream answers of the same model at once. The
+// speed counts and the final text must stay with their run, also when a step ended late and the
+// reader did not drain for a while.
 import { EventEmitter } from "node:events";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { expect, it } from "vitest";
 import { codingSafeActivityContentSource } from "../coding-reasoning-continuation.js";
-import {
-  createCodingSafeActivityProjection,
-  type CodingSafeActivityProjection,
-} from "../coding-runtime/codingSafeActivityProjection.js";
+import type { CodingSafeActivityProjection } from "../coding-runtime/codingSafeActivityProjection.js";
+import { createCodingSafeActivityRunDirectory } from "../coding-runtime/codingSafeActivityRunDirectory.js";
 import { createFakeSessionPairingPort, fakePairingRequestBody } from "./_support.js";
 import type { CodingAppSessionChannelSnapshot } from "./channelContract.js";
-import { createCodingAppSessionChannel } from "./sessionChannel.js";
+import {
+  createCodingAppSessionChannel,
+  createLiveSubscriptionAdmission,
+} from "./sessionChannel.js";
 import { createSessionRegistry } from "./sessionRegistry.js";
 import { createSessionStreamWriter } from "./sessionStreamWriter.js";
 
@@ -45,25 +46,46 @@ interface PairedRun {
   >;
 }
 
-function pairedRun(runId: string): PairedRun {
-  const projection = createCodingSafeActivityProjection({
+// The production composition: one run directory, one view per Workbench window, and one paired
+// session whose registry and live-stream bound every window's channel shares.
+function twoWindows(): { readonly first: PairedRun; readonly second: PairedRun } {
+  const directory = createCodingSafeActivityRunDirectory({
     now: () => Date.parse("2026-07-18T17:00:00.000Z"),
   });
+  const shared = {
+    registry: createSessionRegistry(),
+    pairingPort: createFakeSessionPairingPort(),
+    liveAdmission: createLiveSubscriptionAdmission(),
+  };
+  let cookie: string | undefined;
+  const window = (runId: string): PairedRun => {
+    const view = directory.forWorkbench();
+    view.bind(runId);
+    const source = codingSafeActivityContentSource(view.projection, () => true);
+    if (source === undefined) throw new Error("expected a content source");
+    const channel = createCodingAppSessionChannel({ ...shared, contentSource: source });
+    if (cookie === undefined) {
+      const paired = channel.pair(fakePairingRequestBody());
+      if (!paired.paired) throw new Error("expected pairing to succeed");
+      cookie = paired.cookieToken;
+    }
+    return openRun(directory.projection, channel, cookie, runId);
+  };
+  return { first: window("run-first"), second: window("run-second") };
+}
+
+function openRun(
+  projection: CodingSafeActivityProjection,
+  channel: ReturnType<typeof createCodingAppSessionChannel>,
+  cookie: string,
+  runId: string,
+): PairedRun {
   projection.open({
     runId,
     workspaceId: `workspace-${runId}`,
     authorityExpiresAt: "2026-07-18T18:00:00.000Z",
     workspaceIsCurrent: () => true,
   });
-  const source = codingSafeActivityContentSource(projection, () => true);
-  if (source === undefined) throw new Error("expected a content source");
-  const channel = createCodingAppSessionChannel({
-    registry: createSessionRegistry(),
-    pairingPort: createFakeSessionPairingPort(),
-    contentSource: source,
-  });
-  const paired = channel.pair(fakePairingRequestBody());
-  if (!paired.paired) throw new Error("expected pairing to succeed");
   const reader = new Reader();
   const writer = createSessionStreamWriter({
     res: reader as unknown as ServerResponse,
@@ -72,7 +94,7 @@ function pairedRun(runId: string): PairedRun {
     close: () => undefined,
     onStalled: () => undefined,
   });
-  const subscription = channel.subscribe(paired.cookieToken, writer.publish);
+  const subscription = channel.subscribe(cookie, writer.publish);
   writer.writeInitial(subscription.snapshot);
   const occurredAt = "2026-07-18T17:00:00.000Z";
   projection.ingest(runId, { kind: "message", messageId: "m1", role: "user", occurredAt });
@@ -120,8 +142,7 @@ function lastFeedText(reader: Reader): string {
 }
 
 it("keeps counts and final text with their run across late steps and a delayed reader", () => {
-  const first = pairedRun("run-first");
-  const second = pairedRun("run-second");
+  const { first, second } = twoWindows();
   const early = first.step();
   const other = second.step();
   early.write({ step: early.step, chars: 4 });

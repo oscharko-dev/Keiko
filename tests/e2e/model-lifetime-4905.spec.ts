@@ -31,6 +31,16 @@ function freePort(): Promise<number> {
   });
 }
 
+async function ready(child: ChildProcess, url: string): Promise<boolean> {
+  if (child.exitCode !== null || child.signalCode !== null) throw new Error("it ended early");
+  try {
+    return (await fetch(url)).ok;
+  } catch {
+    return false;
+  }
+}
+
+// A server that does not come up is stopped again, and the failure says what it wrote.
 async function start(
   args: readonly string[],
   env: Record<string, string>,
@@ -39,30 +49,28 @@ async function start(
   const child = spawn(process.execPath, args, {
     cwd: ROOT,
     env: { ...process.env, ...HERMETIC_OUTBOUND_ENV, ...env },
-    stdio: "ignore",
+    stdio: ["ignore", "ignore", "pipe"],
   });
-  await expect
-    .poll(
-      async () => {
-        try {
-          return (await fetch(readyUrl)).ok;
-        } catch {
-          return false;
-        }
-      },
-      { timeout: 60_000 },
-    )
-    .toBe(true);
+  let errors = "";
+  child.stderr.on("data", (chunk: Buffer) => {
+    errors = `${errors}${chunk.toString("utf8")}`.slice(-4_000);
+  });
+  try {
+    await expect.poll(() => ready(child, readyUrl), { timeout: 60_000 }).toBe(true);
+  } catch (error) {
+    await stop(child);
+    throw new Error(`${args.join(" ")} did not start: ${errors}`, { cause: error });
+  }
   return child;
 }
 
 async function stop(child: ChildProcess | undefined): Promise<void> {
-  if (child?.exitCode !== null) return;
-  const exited = new Promise<void>((resolve) =>
+  if (child?.exitCode !== null || child.signalCode !== null) return;
+  const exited = new Promise<void>((resolve) => {
     child.once("exit", () => {
       resolve();
-    }),
-  );
+    });
+  });
   child.kill();
   await exited;
 }
@@ -100,7 +108,7 @@ test("connect, activate, stop and send again, and stay active after a restart @s
   const port = await freePort();
   const origin = `http://127.0.0.1:${String(port)}`;
   const keikoArgs = [
-    "dist/cli/index.js",
+    "tests/e2e/support/keiko-from-packages.mjs",
     "ui",
     "--port",
     String(port),
@@ -190,6 +198,8 @@ test("connect, activate, stop and send again, and stay active after a restart @s
     const cancel = chat.getByRole("button", { name: "Cancel response" });
     await message.fill("KEIKO_E2E_PACED delay=200 cps=20 chars=2000 Describe the release.");
     await send.click();
+    // The answer is running: its first words are on screen before it is cancelled.
+    await expect(chat.getByText("Keiko waits.").first()).toBeVisible();
     await cancel.click();
     await expect(cancel).toHaveCount(0);
     await message.fill("Are you still there?");
@@ -201,10 +211,11 @@ test("connect, activate, stop and send again, and stay active after a restart @s
     keiko = await start(keikoArgs, keikoEnv, origin);
     await pair(page, origin);
     await page.goto(origin);
-    await expect(page.getByRole("dialog")).toHaveCount(0);
     await message.fill("And after the restart?");
     await send.click();
     await expect(chat.getByText("KEIKO_E2E_STREAM_OK")).toHaveCount(2, { timeout: 30_000 });
+    // Loaded and answering: the first-start setup did not come back.
+    await expect(page.getByRole("dialog")).toHaveCount(0);
   } finally {
     await stop(keiko);
     await stop(model);
