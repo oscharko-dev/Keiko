@@ -631,10 +631,16 @@ it("measures the runtime target with the backends the steps run under, so an uns
   expect(deps).not.toHaveProperty("windowsStepPreparationTimeoutMs");
 });
 
-it("leaves the runtime target's backend choice to the host when the probe chose another backend", async () => {
+it("measures the runtime target under the engine the probe chose, not a second look at the host", async () => {
   const [command, deps] =
     (await observeRuntimeTargetInputs({ available: true, backend: "container-docker" })) ?? [];
-  expect(deps?.sandboxAvailability).toBeUndefined();
+  expect(deps?.sandboxAvailability).toEqual({
+    bubblewrap: false,
+    unshare: false,
+    seatbelt: false,
+    docker: true,
+    podman: false,
+  });
   expect(deps).not.toHaveProperty("windowsStepPreparationTimeoutMs");
   expect(command?.timeoutMs).toBe(RUNTIME_METADATA_TIMEOUT_MS);
 });
