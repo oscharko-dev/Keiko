@@ -195,9 +195,10 @@ records the reason `chosen-standalone` beside the same unavailable-guard marker,
 it as confined. The choice is offered only once the shell of such a run is released
 (`WINDOWS_RUN_CHOICE_RELEASED`); until then a stored one has no effect.
 
-1.26 — #3897 amends D21 (2026-12-24): the end of a run without the supervisor counts as proven only
-while the final process list shows no process that may be the run's and that no list linked to it.
-Otherwise the result is the existing root-only one, which releases the run in the same way.
+1.26 — #3897 amends D21 (2026-12-24): when Keiko ends a live run without the supervisor, the end
+counts as proven only while the final process list shows no process that may be the run's and that no
+list linked to it. Otherwise the result is the existing root-only one, which releases the run in the
+same way. The check of an interrupted run at startup covers the processes observed for that run.
 
 ## Context
 
@@ -1563,7 +1564,7 @@ tree. A failed handshake or an interrupted start retains the notice on the recov
 A Start refused before launch adds no notice.
 Proof of tree cleanup requires the spawned root's exit, a readable final table, absence of the root
 identity and absence of known descendants, including descendants first observed in that table.
-It also requires that the table shows no unlinked process: one created no earlier than the root whose
+For the stop of a live run it also requires that the table shows no unlinked process: one created no earlier than the root whose
 parent is gone, or whose parent's id belongs to a younger process. Such a process may be the run's
 or anyone's, so Keiko never signals it. The run then ends with the `root-exited` receipt below, not
 in recovery: another program's process must not keep the person from working or from pairing a browser.
