@@ -8,6 +8,8 @@ param(
     [string]$User = 'keikotest', [string]$Version = '1.8.0',
     # 'plain', 'unsigned-refused' (AppLocker refuses every unsigned program of the account), or both with a comma.
     [string]$Modes = 'plain',
+    # The negative control: 'lost-edit' plants one change that the model leaves out; the day must count it.
+    [ValidateSet('', 'lost-edit')][string]$Plant = '',
     # For `Log`: a file below the results and the part of it that fits into one answer.
     [string]$Name, [int]$Skip = 0, [int]$Take = 60
 )
@@ -126,6 +128,7 @@ function Write-Run([string]$Mode, [string]$Part) {
     $lines = @(
         '@echo off'
         "set KEIKO_CHAIN_ID=$($now.Id)"
+        "set KEIKO_DAY_PLANT=$($now.Plant)"
         "set KEIKO_CUSTOMER_PICTURES=$results\pictures"
         "set KEIKO_CHAIN_CANARY=$canary"
         # A person who commits has an identity in Git.
@@ -153,7 +156,7 @@ function Start-Chain {
     # An unsigned program, which the account may start only without rules.
     Add-Type -TypeDefinition 'public static class DayCanary { public static int Main() { return 0; } }' -OutputAssembly $canary -OutputType ConsoleApplication -Language CSharp
     $parts = @(foreach ($mode in $Modes -split ',') { "$mode before"; "$mode after" })
-    @{ Next = 0; Parts = $parts; Version = $Version; Id = (Get-Date -Format 'MMddHHmm') } | ConvertTo-Json | Set-Content -LiteralPath $state
+    @{ Next = 0; Parts = $parts; Version = $Version; Plant = $Plant; Id = (Get-Date -Format 'MMddHHmm') } | ConvertTo-Json | Set-Content -LiteralPath $state
     Remove-ItemProperty -LiteralPath $winlogon -Name AutoLogonCount -ErrorAction SilentlyContinue
     Set-Desktop
     Register-Tasks

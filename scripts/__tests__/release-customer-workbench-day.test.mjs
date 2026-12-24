@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { dayPlan } from "../testing/release-lab/customer-workbench-day.mjs";
+import { describe, expect, it, vi } from "vitest";
+import { dayPlan, notAsPlanned, taskPlan } from "../testing/release-lab/customer-workbench-day.mjs";
 
 function calls(plan, offered) {
   const names = [];
@@ -64,5 +64,25 @@ describe("a break in the model's part", () => {
     expect(held).toBe(0);
     expect(plan.next({}, { offered }).name).toBe("keiko_verification");
     expect(held).toBe(1);
+  });
+});
+
+describe("the verdict of a working day", () => {
+  it("counts a task that reports success without all of its change or its commit", () => {
+    const records = [
+      { step: "whole", sent: true, state: "succeeded", changed: "8/8", committed: true },
+      { step: "lost", sent: true, state: "succeeded", changed: "7/8" },
+      { step: "uncommitted", sent: true, state: "succeeded", changed: "2/2", committed: false },
+    ];
+    expect(notAsPlanned(records).map(({ step }) => step)).toEqual(["lost", "uncommitted"]);
+  });
+
+  it("plants a lost edit in task b and nowhere else", () => {
+    vi.stubEnv("KEIKO_DAY_PLANT", "lost-edit");
+    const offered = new Set(["edit", "shell"]);
+    expect(calls(taskPlan("b", [13, 14]), offered)).toEqual(["edit", "shell"]);
+    expect(calls(taskPlan("c", [21, 22]), offered)).toEqual(["edit", "edit", "shell"]);
+    expect(taskPlan("b", [13, 14]).modules).toEqual([13, 14]);
+    vi.unstubAllEnvs();
   });
 });

@@ -442,8 +442,18 @@ export async function task(day, name, { text, plan }) {
   });
 }
 
+/**
+ * The plan of one task and what has to be on disk after it. `KEIKO_DAY_PLANT=lost-edit` is the
+ * negative control: the model leaves one module of task b out and still says that it is done.
+ */
 export function taskPlan(tag, modules, options = {}) {
-  return Object.assign(dayPlan({ tag, modules, ...options }), { tag, modules, to: options.to });
+  const lost = process.env.KEIKO_DAY_PLANT === "lost-edit" && tag === "b";
+  const edited = lost ? modules.slice(0, -1) : modules;
+  return Object.assign(dayPlan({ tag, modules: edited, ...options }), {
+    tag,
+    modules,
+    to: options.to,
+  });
 }
 
 export const range = (from, count) => Array.from({ length: count }, (_, index) => from + index);
@@ -631,15 +641,25 @@ export async function exercise(context, records, work) {
   });
 }
 
+/** Whether a task that reports success left out a change or the commit it was asked for. */
+function incomplete({ state, changed: done, committed: commit }) {
+  if (state !== "succeeded") return false;
+  const [got, wanted] = String(done ?? "0/0").split("/");
+  return got !== wanted || commit === false;
+}
+
 export function notAsPlanned(records) {
-  return records.filter(
-    ({ broke, sent, state, kept, confirmed, measured }) =>
+  return records.filter((record) => {
+    const { broke, sent, state, kept, confirmed, measured } = record;
+    return (
       broke !== undefined ||
       sent === false ||
       (sent && state !== "succeeded") ||
+      incomplete(record) ||
       [kept, measured].includes(false) ||
-      confirmed === "not-accepted",
-  );
+      confirmed === "not-accepted"
+    );
+  });
 }
 
 async function main(source) {
