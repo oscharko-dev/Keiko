@@ -463,8 +463,10 @@ challenge with that key and receives a new session under the same session identi
   or container run, or a coding run that is not waiting for the person; the lease that keeps a
   session for a run is not work of its own. A run that waits for an approval, a pause or an answer
   to its question is waiting for the person. Pod indexing, downloads and updates are not yet counted.
-  Quiet time is added up from what visibly passed, so a clock that is set back neither extends a
-  grant nor starts its count again.
+  Quiet time is added up from what the running process saw pass, so a clock that is set back neither
+  extends a grant nor starts its count again. A gap longer than two observations (two minutes) means
+  the computer slept or the clock was set forward; no more than that counts, and the rest is recorded
+  as `sleep-not-counted`. Sleep is not quiet time.
 - **A second absolute limit is deliberately not applied to the grant.** Work may go on for days.
 - **Sign-out, revocation and a restart end it at once.** Grants live in process memory and are listed
   under Settings → Security → Browser approvals, where they can be revoked. A browser that signs

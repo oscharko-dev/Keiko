@@ -13,7 +13,7 @@ import {
 import { createInMemoryUiStore } from "../store/index.js";
 import { createBrowserApprovalService, type BrowserApprovalService } from "./browserApproval.js";
 import { createSessionRegistry } from "./sessionRegistry.js";
-import { WINDOW_GRANT_QUIET_LIMIT_MS } from "./windowGrants.js";
+import { WINDOW_GRANT_QUIET_LIMIT_MS, WINDOW_GRANT_WORK_SAMPLE_MS } from "./windowGrants.js";
 import { APP_SESSION_COOKIE_MAX_AGE_SECONDS } from "./sessionCookie.js";
 
 const ORIGIN = "http://127.0.0.1:1983";
@@ -76,6 +76,8 @@ function fixture(): {
   readonly store: NonNullable<ReturnType<typeof createInMemoryUiStore>["browserApprovals"]>;
   readonly ownerCookie: string;
   readonly setTime: (time: number) => void;
+  /** Lets the clock run while the computer is awake: quiet time only adds up this way. */
+  readonly awakeUntil: (time: number) => void;
   readonly restart: () => BrowserApprovalService;
 } {
   const uiStore = createInMemoryUiStore();
@@ -85,13 +87,21 @@ function fixture(): {
   let now = 1_000_000;
   const clock = (): number => now;
   const registry = createSessionRegistry({ now: clock });
+  const service = createBrowserApprovalService({ registry, store, now: clock });
   return {
-    service: createBrowserApprovalService({ registry, store, now: clock }),
+    service,
     registry,
     store,
     ownerCookie: registry.mint("launcher").cookieToken,
     setTime: (time): void => {
       now = time;
+    },
+    awakeUntil: (time): void => {
+      while (now < time) {
+        now = Math.min(time, now + WINDOW_GRANT_WORK_SAMPLE_MS);
+        // An action of an unknown session only lets the grants observe the clock.
+        service.noteUse("nobody");
+      }
     },
     restart: (): BrowserApprovalService =>
       createBrowserApprovalService({
@@ -144,7 +154,7 @@ describe("session-only browser approval management", () => {
     (elapsed) => {
       const f = fixture();
       const approved = sessionOnlyApproval(f);
-      f.setTime(approved.descriptor.requestedAtMs + elapsed);
+      f.awakeUntil(approved.descriptor.requestedAtMs + elapsed);
       expect(f.registry.inspect(approved.completion.mint.cookieToken)).toBeDefined();
       expect(f.service.snapshot(f.ownerCookie)?.approvals).toEqual([
         expect.objectContaining({
@@ -252,17 +262,17 @@ describe("session-only browser approval management", () => {
     const f = fixture();
     const approved = sessionOnlyApproval(f);
     const before = f.registry.inspect(approved.completion.mint.cookieToken);
-    f.setTime(approved.descriptor.expiresAtMs + 1);
+    f.awakeUntil(approved.descriptor.expiresAtMs + 1);
     expect(f.service.snapshot(f.ownerCookie)?.approvals).toHaveLength(1);
     expect(f.registry.inspect(approved.completion.mint.cookieToken)?.lastSeenAtMs).toBe(
       before?.lastSeenAtMs,
     );
-    f.setTime(approved.descriptor.requestedAtMs + 30 * 60_000);
+    f.awakeUntil(approved.descriptor.requestedAtMs + 30 * 60_000);
     const replacement = f.registry.mint("replacement launcher");
     // The session is gone; the open window may still renew, so it stays listed and revocable.
     expect(f.registry.inspect(approved.completion.mint.cookieToken)).toBeUndefined();
     expect(f.service.snapshot(replacement.cookieToken)?.approvals).toHaveLength(1);
-    f.setTime(approved.descriptor.requestedAtMs + WINDOW_GRANT_QUIET_LIMIT_MS);
+    f.awakeUntil(approved.descriptor.requestedAtMs + WINDOW_GRANT_QUIET_LIMIT_MS);
     const later = f.registry.mint("later launcher");
     expect(f.service.snapshot(later.cookieToken)?.approvals).toEqual([]);
   });
@@ -336,10 +346,10 @@ describe("session-only browser approval management", () => {
     const approved = sessionOnlyApproval(f);
     const releaseOwner = f.registry.beginOperation(f.ownerCookie);
     const releaseVisitor = f.registry.beginOperation(approved.completion.mint.cookieToken);
-    f.setTime(approved.descriptor.requestedAtMs + 31 * 60_000);
+    f.awakeUntil(approved.descriptor.requestedAtMs + 31 * 60_000);
     expect(f.registry.inspect(approved.completion.mint.cookieToken)).toBeDefined();
     expect(f.service.snapshot(f.ownerCookie)?.approvals).toHaveLength(1);
-    f.setTime(approved.descriptor.requestedAtMs + APP_SESSION_COOKIE_MAX_AGE_SECONDS * 1_000);
+    f.awakeUntil(approved.descriptor.requestedAtMs + APP_SESSION_COOKIE_MAX_AGE_SECONDS * 1_000);
     const replacement = f.registry.mint("replacement launcher");
     expect(f.service.snapshot(replacement.cookieToken)?.approvals).toEqual([]);
     expect(f.registry.inspect(approved.completion.mint.cookieToken)).toBeUndefined();

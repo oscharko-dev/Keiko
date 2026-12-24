@@ -126,6 +126,25 @@ describe("open window renewal (ADR-0141 D5)", () => {
     expect(renew()).toBeDefined();
   });
 
+  it("does not count the time the computer slept as quiet time", () => {
+    const { browserApproval, registry, renew, events } = fixture();
+    vi.advanceTimersByTime(HOUR);
+    vi.setSystemTime(Date.now() + 30 * HOUR);
+    vi.advanceTimersByTime(MINUTE);
+
+    expect(renew()).toBeDefined();
+    // What Settings shows is the time still to go, not a moment that passed during the sleep.
+    const owner = registry.mint("owner").cookieToken;
+    const listed = browserApproval.snapshot(owner)?.approvals[0];
+    expect(listed?.expiresAtMs).toBeGreaterThan(Date.now() + 10 * HOUR);
+    const skipped = events.filter((event) => event.extra?.state === "sleep-not-counted");
+    expect(skipped).toHaveLength(1);
+    expect(skipped[0]?.extra?.uncountedMs).toBeGreaterThan(29 * HOUR);
+    // The waking hours still add up.
+    vi.advanceTimersByTime(11 * HOUR);
+    expect(renew()).toBeUndefined();
+  });
+
   it("refuses another key and another origin", () => {
     const { renew } = fixture();
     vi.advanceTimersByTime(45 * MINUTE);
