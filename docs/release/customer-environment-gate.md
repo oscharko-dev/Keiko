@@ -82,8 +82,8 @@ More values of `customer_profile` measure instead of qualifying a release and ar
 - `cleanup` on Windows and `cleanup-macos` on a Mac repeat a run ten times per case and report the median and maximum time until no process
   of the run is left and until the window accepts the next message. The run ends normally, is
   stopped, loses its helper during an answer (on macOS its runtime), or on Windows loses its runtime right
-  after the start. Published
-  releases are only measured. A `customer_candidate` fails when a run ends too early, leaves a
+  after the start. A run
+  without a candidate is only measured. A `customer_candidate`, published bytes included, fails when a run ends too early, leaves a
   process or keeps its window closed.
 - `cleanup-busy` repeats the Windows cases of a stopped run and of one that loses its helper while
   every processor of the machine works. It counts only when the processors were at least 90 % busy.

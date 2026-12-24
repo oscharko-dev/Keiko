@@ -48,7 +48,8 @@ export function cleanupSummary(repetitions) {
 
 /**
  * What a candidate must not do: end before the event, leave a process behind or keep the
- * window closed. A published release is only measured, so its known defects do not fail the job.
+ * window closed. A run without a candidate installs a release from the registry and is only
+ * measured, so that release's known defects do not fail the job.
  */
 export function cleanupDefects({ endedBeforeEvent, neverGone, neverAccepted }) {
   return [
