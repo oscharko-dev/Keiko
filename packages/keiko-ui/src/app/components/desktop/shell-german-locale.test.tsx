@@ -285,11 +285,13 @@ describe("Workspace clipboard status pill under the German locale", () => {
     );
     const surface = await screen.findByRole("main", { name: deTranslate("workspace.surface") });
     const status = (): HTMLElement => screen.getByTestId("workspace-clipboard-status");
+    // The pill's wording loads beside the shell.
+    await screen.findByTestId("workspace-clipboard-status");
 
     fireEvent.keyDown(surface, { key: "c", ctrlKey: true });
     // Reviewer finding on PR #3305 — asserted as two independent fragments rather than one
     // `${base} · ${remainder}` literal: that join belongs to describeClipboardCapture in
-    // Workspace.tsx (the " · " separator), and restating it here would let the test keep passing
+    // WorkspaceClipboardStatus.tsx (the " · " separator), and restating it here would let the test keep passing
     // even if the separator changed, since both sides would be reproducing the same (now-wrong)
     // formula instead of checking the actual rendered output.
     expect(status()).toHaveTextContent(

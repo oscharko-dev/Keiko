@@ -69,7 +69,10 @@ import { isWorkspaceWindowSelectable } from "./hooks/workspaceActions";
 import { syncDeferredPdfPreviewWorkspace } from "./widgets/cards/pdf-citation-preview-workspace";
 import selectionStyles from "./WorkspaceSelection.module.css";
 import controlStyles from "./WorkspaceControls.module.css";
-import clipboardStatusStyles from "./WorkspaceClipboardStatus.module.css";
+import type {
+  WorkspaceClipboardOutcome,
+  WorkspaceClipboardStatusState,
+} from "./WorkspaceClipboardStatus";
 import sceneStyles from "./KeikoAvatarScene.module.css";
 
 const WORKSPACE_DRAG_TYPES: ReadonlySet<string> = new Set([
@@ -94,6 +97,12 @@ const ConnectionsLayer = dynamic(
 // Only a connect flow between two open windows gives it something to say, so it loads beside the shell.
 const ConnectAnnouncer = dynamic(
   () => import("./ConnectAnnouncer").then((mod) => mod.ConnectAnnouncer),
+  { ssr: false, loading: () => null },
+);
+
+// The wording of a copy, cut or paste outcome is needed only after the command.
+const WorkspaceClipboardStatusView = dynamic(
+  () => import("./WorkspaceClipboardStatus").then((mod) => mod.WorkspaceClipboardStatusView),
   { ssr: false, loading: () => null },
 );
 
@@ -420,81 +429,15 @@ function tryHandleWorkspaceEscapeShortcut(
   return false;
 }
 
-function describeClipboardCaptureBase(
-  t: I18nTranslate,
-  action: "copy" | "cut",
-  captured: number,
-): string {
-  if (action === "copy") {
-    return captured === 1
-      ? t("workspace.clipboard.copied.one")
-      : t("workspace.clipboard.copied.many", { count: captured });
-  }
-  return captured === 1
-    ? t("workspace.clipboard.cut.one")
-    : t("workspace.clipboard.cut.many", { count: captured });
-}
-
-// Issue #2150 follow-up — every copy/cut outcome gets a user-visible reason.
-// ADR-0123 D5 skips windows that cannot be duplicated (singleton, keyed, and
-// minimized/maximized descriptors); before this, that skip was a silent no-op
-// indistinguishable from a broken feature.
-// The reason clause for the windows a capture did not take. `skipped` and
-// `overflow` are separate counts on purpose: a window that CANNOT be duplicated
-// and one that merely exceeded the per-copy cap need different wording, because
-// calling an over-cap window "not duplicable" states something untrue.
-function describeClipboardRemainder(
-  t: I18nTranslate,
-  result: WorkspaceClipboardCaptureResult,
-): string | null {
-  // A selection can hit BOTH at once — more eligible windows than the per-copy
-  // cap, plus windows that are not duplicable at all. Announcing only one would
-  // hide a reason the user needs (ADR-0123 D8).
-  const clauses: string[] = [];
-  if (result.overflow > 0) {
-    clauses.push(
-      result.overflow === 1
-        ? t("workspace.clipboard.overflow.one")
-        : t("workspace.clipboard.overflow.many", { count: result.overflow }),
-    );
-  }
-  if (result.skipped > 0) {
-    clauses.push(
-      result.skipped === 1
-        ? t("workspace.clipboard.skipped.one")
-        : t("workspace.clipboard.skipped.many", { count: result.skipped }),
-    );
-  }
-  return clauses.length === 0 ? null : clauses.join(" · ");
-}
-
-function describeClipboardCapture(
-  t: I18nTranslate,
-  action: "copy" | "cut",
-  result: WorkspaceClipboardCaptureResult,
-): string {
-  // ADR-0123 D6 — every command reports its outcome, including the empty ones.
-  // Returning nothing here would restore the silent shortcut this whole change
-  // exists to remove, just for the cases where the user is most confused.
-  if (result.captured === 0) {
-    return result.skipped > 0
-      ? t("workspace.clipboard.noneEligible")
-      : t("workspace.clipboard.noSelection");
-  }
-  const base = describeClipboardCaptureBase(t, action, result.captured);
-  const remainder = describeClipboardRemainder(t, result);
-  return remainder === null ? base : `${base} · ${remainder}`;
-}
-
 interface WorkspaceClipboardDispatch {
   readonly acted: boolean;
-  /** The message to announce now, or null when there is nothing to say. */
-  readonly announcement: string | null;
+  /** What to announce now, or null when there is nothing to say yet. */
+  readonly outcome: WorkspaceClipboardOutcome | null;
   /**
    * Set only by cut, whose real outcome is not known until every captured
    * window's teardown settles. Copy and paste stay synchronous.
    */
-  readonly settled?: Promise<string | null> | undefined;
+  readonly settled?: Promise<WorkspaceClipboardOutcome> | undefined;
 }
 
 // AGENTS.md §8 — the workspace clipboard is product runtime behaviour, and cut
@@ -511,43 +454,24 @@ function reportClipboardCapture(
   );
 }
 
-function dispatchWorkspacePaste(
-  api: UseWorkspaceResult["api"],
-  t: I18nTranslate,
-): WorkspaceClipboardDispatch {
+function dispatchWorkspacePaste(api: UseWorkspaceResult["api"]): WorkspaceClipboardDispatch {
   const result = api.pasteCopiedWindows();
   reportClientDiagnostic(
     `workspace-clipboard: paste pasted=${String(result.pasted)} ` +
       `limitReached=${String(result.limitReached)}`,
   );
-  if (result.pasted === 0) {
-    return {
-      acted: false,
-      announcement: result.limitReached
-        ? t("workspace.clipboard.workspaceFull")
-        : t("workspace.clipboard.nothingToPaste"),
-    };
-  }
-  const announcement =
-    result.pasted === 1
-      ? t("workspace.clipboard.pasted.one")
-      : t("workspace.clipboard.pasted.many", { count: result.pasted });
-  return { acted: true, announcement };
+  return { acted: result.pasted > 0, outcome: { action: "paste", result } };
 }
 
 function dispatchWorkspaceClipboardCommand(
   key: "c" | "v" | "x",
   api: UseWorkspaceResult["api"],
-  t: I18nTranslate,
 ): WorkspaceClipboardDispatch {
-  if (key === "v") return dispatchWorkspacePaste(api, t);
+  if (key === "v") return dispatchWorkspacePaste(api);
   if (key === "c") {
     const result = api.copySelectedWindows();
     reportClipboardCapture("copy", result);
-    return {
-      acted: result.captured > 0,
-      announcement: describeClipboardCapture(t, "copy", result),
-    };
+    return { acted: result.captured > 0, outcome: { action: "copy", result } };
   }
   // Cut removes windows, and a connected window only leaves once its unbinds are
   // accepted. `acted` comes from the synchronous capture (the clipboard has the
@@ -556,13 +480,13 @@ function dispatchWorkspaceClipboardCommand(
   const result = api.cutSelectedWindows();
   return {
     acted: result.captured > 0,
-    announcement: null,
+    outcome: null,
     settled: result.settled.then((settled) => {
       // Logged from the settled outcome for the same reason the announcement is:
       // a refused unbind leaves a window open, and the log must record what
       // actually happened, not what was attempted.
       reportClipboardCapture("cut", settled);
-      return describeClipboardCapture(t, "cut", settled);
+      return { action: "cut", result: settled };
     }),
   };
 }
@@ -585,18 +509,13 @@ function workspaceClipboardCommandKey(
 function tryHandleWorkspaceClipboardShortcut(
   event: ReactKeyboardEvent<HTMLElement>,
   api: UseWorkspaceResult["api"],
-  t: I18nTranslate,
-  announce: (message: string) => void,
+  announce: (outcome: WorkspaceClipboardOutcome) => void,
 ): boolean {
   const key = workspaceClipboardCommandKey(event);
   if (key === null) return false;
-  const { acted, announcement, settled } = dispatchWorkspaceClipboardCommand(key, api, t);
-  if (announcement !== null) announce(announcement);
-  if (settled !== undefined) {
-    void settled.then((message) => {
-      if (message !== null) announce(message);
-    });
-  }
+  const { acted, outcome, settled } = dispatchWorkspaceClipboardCommand(key, api);
+  if (outcome !== null) announce(outcome);
+  if (settled !== undefined) void settled.then(announce);
   if (acted) {
     event.preventDefault();
     event.stopPropagation();
@@ -625,51 +544,15 @@ function handleWorkspaceSelectionShortcut(
   event: ReactKeyboardEvent<HTMLElement>,
   selection: UseWorkspaceResult["selection"],
   api: UseWorkspaceResult["api"],
-  t: I18nTranslate,
-  announce: (message: string) => void,
+  announce: (outcome: WorkspaceClipboardOutcome) => void,
 ): boolean {
   if (workspaceInteractionLocked() || isTextInputTarget(event.target)) return false;
   if (tryHandleWorkspaceEscapeShortcut(event, selection, api)) return true;
   if (isEmbeddedClipboardSurfaceTarget(event.target)) return false;
-  return tryHandleWorkspaceClipboardShortcut(event, api, t, announce);
+  return tryHandleWorkspaceClipboardShortcut(event, api, announce);
 }
 
 const CLIPBOARD_STATUS_VISIBLE_MS = 6000;
-
-interface WorkspaceClipboardStatusState {
-  readonly message: string;
-  readonly nonce: number;
-}
-
-// Issue #2150 follow-up — visible, assistive-technology-announced outcome for
-// the selection clipboard commands. role="status" carries the aria-live
-// announcement; the visible pill answers the reported "pressed Ctrl+C and
-// nothing happened" experience.
-function WorkspaceClipboardStatusView({
-  status,
-}: {
-  readonly status: WorkspaceClipboardStatusState | null;
-}): ReactNode {
-  return (
-    <p
-      // The nonce is keyed here, not just carried in state: two consecutive
-      // identical announcements (e.g. "1 window copied" twice in a row) would
-      // otherwise leave the live region's text content unchanged, and a
-      // screen reader only re-announces on an actual DOM mutation — an
-      // unread `nonce` field does nothing on its own. Keying on it forces a
-      // fresh node every time, so the announcement always fires.
-      key={status?.nonce ?? 0}
-      className={clipboardStatusStyles["cmp-clipboard-status"]}
-      role="status"
-      aria-live="polite"
-      aria-atomic="true"
-      data-testid="workspace-clipboard-status"
-      data-visible={status === null ? "false" : "true"}
-    >
-      {status?.message ?? ""}
-    </p>
-  );
-}
 
 function describeSelectionStatus(t: I18nTranslate, selectedWindowCount: number): string {
   if (selectedWindowCount === 0) return t("workspace.selection.none");
@@ -874,9 +757,9 @@ export function Workspace({
   const [clipboardStatus, setClipboardStatus] = useState<WorkspaceClipboardStatusState | null>(
     null,
   );
-  const announceClipboardStatus = useCallback((message: string): void => {
+  const announceClipboardStatus = useCallback((outcome: WorkspaceClipboardOutcome): void => {
     // The nonce keeps aria-atomic re-announcing a repeated identical outcome.
-    setClipboardStatus((current) => ({ message, nonce: (current?.nonce ?? 0) + 1 }));
+    setClipboardStatus((current) => ({ outcome, nonce: (current?.nonce ?? 0) + 1 }));
   }, []);
   useEffect(() => {
     if (clipboardStatus === null) return undefined;
@@ -1027,7 +910,7 @@ export function Workspace({
   }, [layoutLocked]);
 
   const onSurfaceKeyDown = (event: ReactKeyboardEvent<HTMLElement>): void => {
-    if (handleWorkspaceSelectionShortcut(event, selection, api, t, announceClipboardStatus)) return;
+    if (handleWorkspaceSelectionShortcut(event, selection, api, announceClipboardStatus)) return;
     // WCAG 2.1.1 (WC-01): keyboard pan when the workspace surface itself is
     // focused. Guard event.target === event.currentTarget so arrow keys inside a
     // focused window child are not captured here (those are handled by WindowFrame).
