@@ -399,7 +399,7 @@ const ConnectionEdge = memo(function ConnectionEdge({
     <g>
       <path
         id={`conn-path-${item.c.id}`}
-        className="conn-path"
+        className={active ? `conn-path ${styles["cmpDelivering"] ?? ""}` : "conn-path"}
         d={item.d}
         data-delivering={active ? "true" : undefined}
         data-intensity={active ? intensity : undefined}

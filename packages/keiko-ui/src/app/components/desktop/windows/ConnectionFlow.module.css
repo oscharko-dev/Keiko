@@ -7,13 +7,17 @@
 }
 .cmpFlowPoint {
   position: absolute;
-  top: -2px;
+  top: -2.5px;
   left: -22px;
   width: 26px;
-  height: 4px;
+  height: 5px;
   border-radius: var(--radius-pill);
-  background: linear-gradient(90deg, transparent, var(--accent-text));
-  transform-origin: 22px 2px;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    color-mix(in oklch, var(--accent-text) 75%, var(--fg))
+  );
+  transform-origin: 22px 2.5px;
   opacity: 0;
 }
 .cmpFlowPoint::after {
@@ -21,9 +25,14 @@
   position: absolute;
   right: 0;
   top: -1px;
-  width: 6px;
-  height: 6px;
+  width: 7px;
+  height: 7px;
   border-radius: 50%;
-  background: var(--accent-bright);
+  background: color-mix(in oklch, var(--accent-text) 75%, var(--fg));
   box-shadow: 0 0 6px var(--accent-glow);
+}
+
+/* While points travel, the line steps back so the direction reads. Without motion it stays. */
+.cmpDelivering.cmpDelivering:not([data-reduced-motion]) {
+  opacity: 0.35;
 }
