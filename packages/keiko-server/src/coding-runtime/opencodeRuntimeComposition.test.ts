@@ -10244,6 +10244,38 @@ it("settles an unreadable call the bridge gave up on under the id it named", asy
   }
 });
 
+it("settles an unreadable call whose facade failed under the id it named", async () => {
+  const settleTool = vi.fn();
+  const execute: CodingToolFacade["execute"] = () => Promise.reject(new Error("facade-down"));
+  const fixture = await startBridgeFixture(
+    { execute },
+    { requestDeadlineMs: 1_000, maxInFlight: 2 },
+    {
+      safeActivity: {
+        arm: vi.fn(),
+        clear: vi.fn(),
+        ingest: () => true,
+        recordDrops: vi.fn(),
+        beginTool: vi.fn(),
+        settleTool,
+      },
+    },
+  );
+  try {
+    await fixture.runtime.toolBridge.handle({
+      method: "POST",
+      headers: new Headers({ authorization: `Bearer ${TOOL_CAPABILITY}` }),
+      body: JSON.stringify({ action: "edit", actionId: "ses_tool:call_thrown" }),
+    });
+
+    expect(settleTool.mock.calls.map((call: readonly unknown[]) => call[0])).toMatchObject([
+      { actionId: "ses_tool:call_thrown", state: "failed" },
+    ]);
+  } finally {
+    await fixture.stop();
+  }
+});
+
 it("settles a call whose arguments Keiko cannot take as failed, never as done", async () => {
   const settleTool = vi.fn();
   const execute: CodingToolFacade["execute"] = () =>

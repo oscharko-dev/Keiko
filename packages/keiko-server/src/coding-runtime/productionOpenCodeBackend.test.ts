@@ -2220,7 +2220,10 @@ function trustedContext(workspaceRoot: string): CodingRuntimeTrustedContext {
   };
 }
 
-function retryActivityFixture(root: string): {
+function retryActivityFixture(
+  root: string,
+  activityLog?: ProductionOpenCodeBackendInput["activityLog"],
+): {
   readonly activity: NonNullable<composition.OpenCodeRuntimeCompositionInput["safeActivity"]>;
   readonly projection: NonNullable<
     ReturnType<typeof createProductionOpenCodeBackend>["safeActivityProjection"]
@@ -2229,7 +2232,10 @@ function retryActivityFixture(root: string): {
   readonly dispose: () => void | Promise<void>;
 } {
   const compose = vi.spyOn(composition, "createOpenCodeRuntimeComposition");
-  const backend = createProductionOpenCodeBackend(backendInput(root, windowsDevLaneRuntime(root)));
+  const backend = createProductionOpenCodeBackend({
+    ...backendInput(root, windowsDevLaneRuntime(root)),
+    ...(activityLog === undefined ? {} : { activityLog }),
+  });
   const events: import("@oscharko-dev/keiko-contracts").CodingWorkbenchRuntimeEvent[] = [];
   const input = runInput(root);
   const run = backend.createRun({
@@ -2333,7 +2339,8 @@ it.each(["failed", "denied", "cancelled"] as const)(
   async (state) => {
     const root = mkdtempSync(join(tmpdir(), "keiko-native-verdict-first-"));
     try {
-      const f = retryActivityFixture(root);
+      const ops: string[] = [];
+      const f = retryActivityFixture(root, { write: (event) => void ops.push(event.op) });
       f.activity.arm();
       const occurredAt = "2026-10-07T12:00:01.000Z";
       f.activity.ingest({ kind: "message", messageId: "msg_you", role: "user", occurredAt });
@@ -2361,6 +2368,8 @@ it.each(["failed", "denied", "cancelled"] as const)(
       const feed = f.projection.currentContent()?.feed;
       if (feed?.availability !== "available") throw new Error("Missing tool history");
       expect(feed.turns.flatMap((turn) => turn.tools)).toMatchObject([{ state, presentation }]);
+      // Keiko's own refusal is not the runtime's `permission.rejected` (ADR-0137).
+      expect(ops).not.toContain("coding-runtime.native-tool.denied");
       await f.dispose();
     } finally {
       rmSync(root, { recursive: true, force: true });
