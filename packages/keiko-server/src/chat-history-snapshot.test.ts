@@ -311,6 +311,15 @@ describe("paged conversation continuity", () => {
     expect(result).toContain("ochre");
   });
 
+  // A megabyte on one line with a match every seven characters: looking for the line of each match
+  // afresh takes far longer than the test limit.
+  it("passes a long line once when it is full of matches", () => {
+    const { store, chatId, add } = fixture();
+    const source = add("user", "budget ".repeat(149_000));
+    add("assistant", "Acknowledged.");
+    expect(rehydrateChatHistory(store, chatId, "budget?", new Set(), [])).toContain(source.id);
+  });
+
   it("does not match identifier substrings or treat their punctuation as regex syntax", () => {
     const { store, chatId, add } = fixture();
     const source = add(

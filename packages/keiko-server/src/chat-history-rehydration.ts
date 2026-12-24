@@ -1,5 +1,6 @@
 import { chatMessagePromptContent } from "./conversation-prompt.js";
 import { CUT_ANSWER_NOTE, cutAnswerIds } from "./chat-cut-answers.js";
+import { newlineCursor } from "@oscharko-dev/keiko-contracts/line-offsets";
 import { countContextTokens } from "@oscharko-dev/keiko-contracts/runtime/context-engineering";
 import { rehydrateMessage } from "@oscharko-dev/keiko-workflows/context-budget";
 import {
@@ -132,10 +133,11 @@ function matchingExcerpts(
   ).normalize("NFKC");
   const starts = new Set<number>();
   // Patterns are built from escaped literals; offsets stay in the original normalized text.
+  const lines = newlineCursor(safe);
   for (const match of safe.matchAll(
     new RegExp(terms.map((term) => term.pattern.source).join("|"), "giu"),
   )) {
-    const paragraphStart = safe.lastIndexOf("\n", match.index) + 1;
+    const paragraphStart = lines.lineStart(match.index);
     starts.add(paragraphStart + Math.floor((match.index - paragraphStart) / 360) * 360);
   }
   const candidates: SourceExcerpt[] = [];

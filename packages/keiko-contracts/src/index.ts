@@ -2822,6 +2822,8 @@ export type {
 export type {
   computeLineStarts,
   lineContentEnd,
+  newlineCursor,
+  NewlineCursor,
   offsetToPosition,
   positionToOffset,
   spanToRange,
