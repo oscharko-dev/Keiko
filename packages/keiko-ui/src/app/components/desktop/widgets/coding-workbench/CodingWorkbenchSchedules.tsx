@@ -114,6 +114,7 @@ function ClosedScheduleFailure({ view }: { readonly view: ScheduleView }): React
   if (!shown) return null;
   return (
     <ScheduleFailure
+      onRetryFocus={keepFocus}
       retry={(): void => {
         keepFocus();
         view.retry();
@@ -122,13 +123,22 @@ function ClosedScheduleFailure({ view }: { readonly view: ScheduleView }): React
   );
 }
 
-function ScheduleFailure({ retry }: { readonly retry: () => void }): ReactNode {
+function ScheduleFailure({
+  retry,
+  onRetryFocus,
+}: {
+  readonly retry: () => void;
+  /** A pairing can withdraw the notice while the keyboard rests on Retry. */
+  readonly onRetryFocus?: (() => void) | undefined;
+}): ReactNode {
   const t = useCodingWorkbenchTranslate();
   return (
     <div className={noticeStyles.cmpNotice} data-tone="error" role="alert">
       <ErrorMark size={16} aria-hidden="true" />
       <span>{t("codingWorkbench.schedules.error")}</span>
-      <Button onClick={retry}>{t("codingWorkbench.schedules.retry")}</Button>
+      <Button onClick={retry} onFocus={onRetryFocus}>
+        {t("codingWorkbench.schedules.retry")}
+      </Button>
     </div>
   );
 }
@@ -212,14 +222,22 @@ interface ScheduleView {
   readonly act: (scheduleId: string, action: CodingWorkbenchScheduleAction) => Promise<void>;
 }
 
-// A read that failed before a pairing says nothing about the channel the pairing opened.
-function useListFailure(redemptions: number): readonly [boolean, (failed: boolean) => void] {
+/**
+ * A failed list read, told twice. `current` is a failure of this pairing: the closed panel shows
+ * only that one. `standing` lasts until a read answers, so the open panel never calls a list it
+ * could not read empty.
+ */
+function useListFailure(redemptions: number): {
+  readonly current: boolean;
+  readonly standing: boolean;
+  readonly setFailed: (failed: boolean) => void;
+} {
   const [failedUnder, setFailedUnder] = useState<number | undefined>(undefined);
   const setFailed = useCallback(
     (failed: boolean): void => setFailedUnder(failed ? redemptions : undefined),
     [redemptions],
   );
-  return [failedUnder === redemptions, setFailed];
+  return { current: failedUnder === redemptions, standing: failedUnder !== undefined, setFailed };
 }
 
 function useTaskSchedules(
@@ -238,7 +256,7 @@ function useTaskSchedules(
     setRevision((current) => current + 1);
   }, []);
   const redemptions = useCodingAppSessionRedemptions();
-  const [listFailed, setListFailed] = useListFailure(redemptions);
+  const { current, standing, setFailed: setListFailed } = useListFailure(redemptions);
   const { followRun, runReads } = useFollowRun(onWakeMayHaveRun);
   const listed = useWakeFollow(followRun);
   const showSchedules = useCallback(
@@ -266,8 +284,8 @@ function useTaskSchedules(
     schedules,
     ...action,
     loading: settledReads === 0,
-    failed: listFailed || action.failed,
-    listFailed,
+    failed: standing || action.failed,
+    listFailed: current,
   };
 }
 

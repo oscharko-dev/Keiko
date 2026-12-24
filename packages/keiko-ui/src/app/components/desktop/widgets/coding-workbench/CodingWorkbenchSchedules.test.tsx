@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { axe } from "jest-axe";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { JSX } from "react";
@@ -39,6 +39,7 @@ function listed(schedules: readonly CodingWorkbenchSchedule[]): void {
 
 beforeEach(() => {
   vi.resetAllMocks();
+  pairing.redemptions = 0;
   vi.mocked(controlCodingSchedule).mockResolvedValue({ status: "paused" });
 });
 
@@ -364,7 +365,50 @@ describe("CodingWorkbenchSchedules while its panel is closed", () => {
 
     expect(fetchCodingSchedules).toHaveBeenCalledTimes(2);
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-    pairing.redemptions = 0;
+  });
+
+  it("keeps the failure in the open panel until the read after a pairing has answered", async () => {
+    vi.mocked(fetchCodingSchedules).mockRejectedValue(new Error("offline"));
+    const panel = (): JSX.Element => (
+      <CodingWorkbenchSchedules
+        taskId="task-7"
+        runActive={false}
+        panel={{ open: true, onClose: (): void => undefined }}
+      />
+    );
+    const { rerender } = render(panel());
+    await screen.findByRole("alert");
+
+    vi.mocked(fetchCodingSchedules).mockReturnValue(new Promise(() => undefined));
+    pairing.redemptions = 1;
+    rerender(panel());
+
+    expect(screen.getByRole("alert")).toBeInTheDocument();
+    expect(screen.queryByText("No continuations are scheduled for this task.")).toBeNull();
+  });
+
+  it("keeps the focus in the Workbench when a pairing withdraws the focused Retry", async () => {
+    vi.mocked(fetchCodingSchedules).mockRejectedValue(new Error("offline"));
+    const view = (): JSX.Element => (
+      <>
+        <textarea id="coding-workbench-task-intent" aria-label="composer" />
+        <CodingWorkbenchSchedules taskId="task-7" runActive={false} panel={closed} />
+      </>
+    );
+    const { rerender } = render(view());
+    act(() => {
+      screen.getByRole("textbox", { name: "composer" }).focus();
+    });
+    const retry = await screen.findByRole("button", { name: "Retry" });
+    act(() => {
+      retry.focus();
+    });
+
+    vi.mocked(fetchCodingSchedules).mockReturnValue(new Promise(() => undefined));
+    pairing.redemptions = 1;
+    rerender(view());
+
+    expect(screen.getByRole("textbox", { name: "composer" })).toHaveFocus();
   });
 
   it("shows a failed read with its retry", async () => {

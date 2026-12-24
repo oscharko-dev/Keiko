@@ -118,6 +118,7 @@ export function ApprovedSkillsReadNotice({
       actions={
         <Button
           size="sm"
+          onFocus={keepFocus}
           onClick={() => {
             keepFocus();
             retry();
