@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { activateChatModel, E2E_CHAT_MODEL_ID } from "./support/chat-model-activation.js";
+import { awaitInitialWorkspaceBinding } from "./support/workbench-initial-binding.js";
 
 // Owner decision 2026-12-12: at peak hours a gateway answers anywhere between very fast and
 // extremely slow, and Keiko keeps waiting. This journey drives the real stack (browser -> BFF ->
@@ -97,7 +98,8 @@ function speedButton(chat: Locator): Locator {
 
 async function keepHoverScreenshot(chat: Locator, name: string): Promise<void> {
   await speedButton(chat).hover();
-  await expect(speedGauge(chat).getByRole("tooltip")).toBeVisible();
+  // The open tooltip hangs on the page, not in the gauge, so that no window clips it.
+  await expect(chat.page().getByRole("tooltip")).toBeVisible();
   await keepScreenshot(chat, name);
   await chat.page().mouse.move(0, 0);
 }
@@ -211,18 +213,20 @@ test("shows the same speed gauge at rest in the Coding Workbench composer", asyn
   page,
   request,
 }) => {
-  const name = "Workbench speed gauge";
-  await registerProject(request, name);
+  // The server keeps the projects of earlier runs, so each run names its own.
+  const name = `Workbench speed gauge ${String(test.info().repeatEachIndex)}.${String(test.info().retry)}`;
+  const projectPath = await registerProject(request, name);
   await page.goto("/");
   await page.getByRole("button", { name: "Coding Workbench", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Coding Workbench", exact: true })).toBeVisible();
   // An unbound window shows Code setup. The composer belongs to the chosen repository.
+  const workbench = page.getByRole("region", { name: "Coding Workbench", exact: true });
+  await awaitInitialWorkspaceBinding(page, workbench, projectPath);
   await page.getByRole("combobox", { name: "Choose coding repository" }).click();
   await page
     .getByRole("listbox", { name: "Choose coding repository" })
     .getByText(name, { exact: true })
     .click();
-  const workbench = page.getByRole("region", { name: "Coding Workbench", exact: true });
   await expect(workbench.getByRole("textbox", { name: "Task instructions" })).toBeVisible();
   const gauge = workbench.locator("[data-model-speed]");
   await expect(gauge).toBeVisible();
@@ -232,5 +236,5 @@ test("shows the same speed gauge at rest in the Coding Workbench composer", asyn
   });
   await expect(rest).toBeVisible();
   await rest.hover();
-  await expect(gauge.getByRole("tooltip")).toBeVisible();
+  await expect(page.getByRole("tooltip")).toBeVisible();
 });
