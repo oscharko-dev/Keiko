@@ -14606,7 +14606,8 @@ describe("native session continuity requested by a start", () => {
       const accept = w.f.taskDispatcher.dispatch.getMockImplementation();
       w.f.taskDispatcher.dispatch.mockImplementationOnce(async (request) => {
         await sending;
-        return accept?.(request) ?? false;
+        if (accept === undefined) throw new Error("Missing dispatch fixture");
+        return accept(request);
       });
 
       const started = w.f.orchestrator.start({ ...start, conversationId: "task-prior" });

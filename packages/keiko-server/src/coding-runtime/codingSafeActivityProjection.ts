@@ -1862,15 +1862,17 @@ interface NativeToolDenial {
   readonly callIdSha256: string;
 }
 
+// Keiko's own signals name no message, or carry its verdict where they were put on one.
+function keikoSignal(
+  signal: Extract<CodingSafeActivitySignal, { readonly kind: "tool" }>,
+): boolean {
+  return signal.messageId === undefined || signal.keikoVerdict === true;
+}
+
 function isOpenCodeDenial(
   signal: CodingSafeActivitySignal,
 ): signal is Extract<CodingSafeActivitySignal, { readonly kind: "tool" }> {
-  return (
-    signal.kind === "tool" &&
-    signal.state === "denied" &&
-    signal.messageId !== undefined &&
-    signal.keikoVerdict !== true
-  );
+  return signal.kind === "tool" && signal.state === "denied" && !keikoSignal(signal);
 }
 
 // An update from OpenCode itself (it names a message and carries no verdict of Keiko's) that
@@ -2265,7 +2267,7 @@ function refusedTransition(
     callIdSha256: callIdDigest(signal.callId),
     refusedFromState: existing ?? "absent",
     refusedToState: signal.state,
-    refusedSignalSource: signal.messageId === undefined ? "keiko" : "opencode",
+    refusedSignalSource: keikoSignal(signal) ? "keiko" : "opencode",
   };
 }
 
