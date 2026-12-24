@@ -5167,7 +5167,11 @@ function createKeptResponseVersion(
     kept.answer.content,
     Date.now(),
   );
-  if (kept.answer.cut === undefined) mark();
+  // The version is written by now. A withdrawal that fails leaves it marked, which claims too
+  // little and never too much, so the turn does not fail for it.
+  if (kept.answer.cut === undefined) {
+    runPostCommitMemoryEffect(deps, kept.correlationId, "chat.regeneration.cut-record", mark);
+  }
   return version;
 }
 

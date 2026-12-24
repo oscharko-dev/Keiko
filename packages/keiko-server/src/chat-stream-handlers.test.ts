@@ -5362,6 +5362,45 @@ describe("desktop chat SSE streaming handler", () => {
         },
       );
 
+      it.runIf(mode === "regenerated")(
+        "keeps the finished version when its old record cannot be withdrawn",
+        async () => {
+          const chatId = seedChat();
+          const row = { chatId, runId: undefined, workflowId: undefined, taskType: undefined };
+          const rest = { ...row, workflowStatus: undefined, shortResult: undefined };
+          const user = store.createMessage({ ...rest, role: "user", content: "q", timestamp: 1 });
+          const earlier = store.createMessage({
+            ...rest,
+            role: "assistant",
+            content: "original answer",
+            timestamp: 2,
+          });
+          const answer = chatTurnEndAnswerFingerprint("The total is 12");
+          const cut = { reason: "length", answer } as const;
+          store.updateChatToolTranscript(user.id, { kind: "answer-cut", cut }, "earlier");
+          vi.spyOn(store, "updateChatToolTranscript").mockImplementation(() => {
+            throw new Error("database is busy");
+          });
+          const input = makeReq({
+            chatId,
+            projectPath: projectDir,
+            content: "q",
+            assistantMessageId: earlier.id,
+            modelId: CHAT_MODEL,
+            clientTurnId: "refused-withdrawal",
+          });
+          const response = normalizedResponse("The total is 12");
+          const model: ModelPort = {
+            call: () => Promise.resolve(response),
+            async *callStream(): AsyncGenerator<GatewayStreamChunk> {
+              yield await Promise.resolve({ type: "done", response });
+            },
+          };
+          await handler(routeContext(input, captureRes().res), deps(model));
+          expect(store.findMessageById(earlier.id)?.content).toBe("The total is 12");
+        },
+      );
+
       // Only blank text arrived before the limit: nothing to keep, and the true reason is named.
       it("names the output limit when the model cut before any text", async () => {
         const chatId = seedChat();

@@ -1004,9 +1004,14 @@ function markedUnfinished(
 ): readonly ChatMessage[] {
   const all = deps.store.listMessages(chatId);
   const cut = cutAnswerIds(all, (user) => user.toolTranscript?.cutAnswers);
-  return sampled.map((message) =>
-    cut.has(message.id) ? { ...message, content: CUT_ANSWER_NOTE } : message,
-  );
+  // Each mark is in the text now, so no record travels on to name a second answer.
+  return sampled.map(({ toolTranscript, ...message }) => ({
+    ...message,
+    ...(cut.has(message.id) ? { content: CUT_ANSWER_NOTE } : {}),
+    ...(toolTranscript === undefined
+      ? {}
+      : { toolTranscript: { ...toolTranscript, cutAnswers: [] } }),
+  }));
 }
 
 function persistSummaryEnrichment(

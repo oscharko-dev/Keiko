@@ -561,7 +561,18 @@ describe("ordinary Chat structured tool transcript", () => {
     });
     expect(store.listCutQuestions(chatId, later.id)).toEqual([{ id, cutAnswers: [] }]);
     const other = store.createChat(process.cwd(), "Other", "synthetic");
-    expect(store.listCutQuestions(other.id, later.id)).toEqual([]);
+    const elsewhere = store.createMessage({
+      chatId: other.id,
+      role: "assistant",
+      content: "Elsewhere",
+      timestamp: 3000,
+      runId: undefined,
+      workflowId: undefined,
+      workflowStatus: undefined,
+      shortResult: undefined,
+      taskType: undefined,
+    });
+    expect(store.listCutQuestions(other.id, elsewhere.id)).toEqual([]);
     expect(
       logs.events.filter((entry) => entry.op === "chat.tool-transcript.marker-omitted"),
     ).toHaveLength(1);
