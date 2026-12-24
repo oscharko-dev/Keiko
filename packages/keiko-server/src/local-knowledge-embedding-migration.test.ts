@@ -825,7 +825,7 @@ describe("central embedding-model migration routes (#4821)", () => {
       (entry) => entry.correlationId === "corr-migration",
     );
     const migration = timeline?.lines.map((line) => line.op) ?? [];
-    expect(migration.filter((op) => op?.startsWith("embedding-migration."))).toEqual([
+    expect(migration.filter((op) => op.startsWith("embedding-migration."))).toEqual([
       "embedding-migration.started",
       "embedding-migration.pod-settled",
       "embedding-migration.cut-over",
