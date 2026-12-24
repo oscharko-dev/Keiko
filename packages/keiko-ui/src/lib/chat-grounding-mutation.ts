@@ -21,9 +21,50 @@ export async function canonicalGroundingChat(
   return current;
 }
 
+// The source changes of each chat that are still on the way, latest last.
+const pendingSourceWrites = new Map<string, Promise<Chat | undefined>>();
+
+function trackSourceWrite(chatId: string, write: Promise<ChatResponse>): void {
+  const forget = (chat: Chat | undefined): Chat | undefined => {
+    if (pendingSourceWrites.get(chatId) === settled) pendingSourceWrites.delete(chatId);
+    return chat;
+  };
+  const settled: Promise<Chat | undefined> = write.then(
+    (response) => forget(response.chat),
+    () => forget(undefined),
+  );
+  pendingSourceWrites.set(chatId, settled);
+}
+
+export function hasPendingSourceWrite(chatId: string): boolean {
+  return pendingSourceWrites.has(chatId);
+}
+
+// A send carries the source state the person just chose: the reply of the change still on the way.
+// A change that failed leaves the chat as it was, and the server judges it.
+export async function confirmedSourceChat(chat: Chat): Promise<Chat> {
+  let current = chat;
+  let pending = pendingSourceWrites.get(chat.id);
+  while (pending !== undefined) {
+    current = (await pending) ?? current;
+    pending = pendingSourceWrites.get(chat.id);
+  }
+  return current;
+}
+
 // A source conflict refreshes only this chat and never replays a stale replacement list.
 // The original refusal stays visible so the user can review the canonical sources and retry.
-export async function withGroundingScopeRefresh(
+export function withGroundingScopeRefresh(
+  chat: Chat,
+  mutation: () => Promise<ChatResponse>,
+  onChatChanged: ((chat: Chat) => void) | undefined,
+): Promise<ChatResponse> {
+  const write = refreshingOnConflict(chat, mutation, onChatChanged);
+  trackSourceWrite(chat.id, write);
+  return write;
+}
+
+async function refreshingOnConflict(
   chat: Chat,
   mutation: () => Promise<ChatResponse>,
   onChatChanged: ((chat: Chat) => void) | undefined,

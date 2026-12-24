@@ -2,6 +2,7 @@
 
 import { useAskAgainOnSessionReturn } from "./useAskAgainOnSessionReturn";
 import { notifyCompletedChatMemoryChanges } from "@/lib/memory-vault-view-changes";
+import { confirmedSourceChat, hasPendingSourceWrite } from "@/lib/chat-grounding-mutation";
 import { isMemoryInterfaceOffered } from "../windows/interfaceOffer";
 import type { LiveCodingSessionMemoryHold } from "@/lib/live-coding-session";
 import {
@@ -542,6 +543,15 @@ function retainStreamFailure(error: unknown, context: StreamFailureContext): voi
     errorKind: stalled ? "timeout" : bffRequestErrorKind(error),
     errorEvidence: clientErrorEvidence(error),
   });
+}
+
+function afterSourceChange(chat: Chat, correlationId: string): Promise<Chat> {
+  // i18n-exempt: body-free Activity Log evidence, never rendered.
+  reportClientDiagnostic("Send waited for its own source change.", {
+    kind: "other",
+    correlationId,
+  });
+  return confirmedSourceChat(chat);
 }
 
 function errorMessage(error: unknown): ChatError {
@@ -5821,7 +5831,12 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
 
   const executeSendAttempt = useCallback(
     async (request: SendAttemptRequest): Promise<SendAttemptExecution> => {
-      const { chat, canonicalTarget, signal, attachmentSnapshot: staged } = request;
+      const { canonicalTarget, signal, attachmentSnapshot: staged } = request;
+      // A spoken turn keeps the source state it was queued with; a typed one waits for its own.
+      const chat =
+        canonicalTarget === undefined && hasPendingSourceWrite(request.chat.id)
+          ? await afterSourceChange(request.chat, request.correlationId)
+          : request.chat;
       const grounded = hasGroundingScope(chat);
       // ADR-0154 D1/D5: a settled transcript cannot be discarded. A snapshot too large for
       // BFF admission stays staged as a whole. Never read or claim delivery of a subset.
@@ -5847,7 +5862,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       // belongs to: a turn drained while another chat is open warns nobody there.
       if (grounded && staged.length > 0 && isStillActiveChat(chat.id))
         setAttachmentWarning({ kind: "grounded-dropped" });
-      const delivery = sendDelivery(request, memory);
+      const delivery = sendDelivery({ ...request, chat }, memory);
       if (hasGroundedRouteScope(chat)) {
         const terminal = await sendGrounded({ ...delivery, correlationId: request.correlationId });
         return { terminal, consumedAttachmentIds };
