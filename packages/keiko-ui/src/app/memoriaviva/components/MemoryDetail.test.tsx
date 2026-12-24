@@ -522,6 +522,37 @@ describe("MemoryDetail — live vault state", () => {
     expect(back).toHaveFocus();
   });
 
+  it("keeps the record's frame when it is invalidated the moment it appears", async () => {
+    const record = makeRecord();
+    const load = vi
+      .fn<typeof fetchMemory>()
+      .mockResolvedValueOnce({ memory: record })
+      .mockReturnValueOnce(new Promise<MemoryDetailResponse>(() => undefined));
+    const actEnvironment = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean | undefined };
+    const before = actEnvironment.IS_REACT_ACT_ENVIRONMENT;
+    // Outside act, React commits as in the browser: the change can arrive between the commit and
+    // the passive effects that follow it.
+    actEnvironment.IS_REACT_ACT_ENVIRONMENT = false;
+    try {
+      const shown = new Promise<void>((resolve) => {
+        const observer = new MutationObserver(() => {
+          if (screen.queryByText(record.body) === null) return;
+          observer.disconnect();
+          notifyMemoryVaultViewChange({ kind: "invalidated", ids: [] });
+          resolve();
+        });
+        observer.observe(document.body, { subtree: true, childList: true, characterData: true });
+      });
+      render(<MemoryDetail id={record.id} fetchMemoryImpl={load} onBack={vi.fn()} />);
+      await shown;
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(load).toHaveBeenCalledTimes(2);
+      expect(screen.getByRole("button", { name: /back/i })).toBeInTheDocument();
+    } finally {
+      actEnvironment.IS_REACT_ACT_ENVIRONMENT = before;
+    }
+  });
+
   it("returns focus from the portaled editor to Back when the edited record is removed", async () => {
     memoryActions.useActual = true;
     const record = makeRecord();
