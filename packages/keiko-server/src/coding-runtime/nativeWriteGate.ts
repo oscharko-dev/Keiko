@@ -113,7 +113,7 @@ export function beginTurnAtWork(root: string): TurnAtWork {
 /** Puts a turn to work, again for a step that continues it. */
 export function joinTurnAtWork(turn: TurnAtWork): void {
   turns.delete(turn);
-  turn.shared ||= turn.interrupted;
+  turn.shared ||= turn.interrupted || writtenByEarlierCheck(turn);
   for (const other of turnsIn(turn)) {
     writtenBesides(other);
     turn.shared ||= other.working;
@@ -131,10 +131,43 @@ export function dropTurnAtWork(turn: TurnAtWork): void {
   turns.delete(turn);
 }
 
-/** A Keiko tool that writes files it does not name ran for a turn working in `root`. */
-export function noteUnnamedWrite(root: string): void {
-  if (turns.size === 0) return;
-  for (const turn of turnsIn({ key: gateKey(root) })) turn.unnamed ||= turn.working;
+/** The turns working in `root` now: whoever asks for a Keiko check at this moment owns its writes. */
+export function turnsAtWorkIn(root: string): readonly TurnAtWork[] {
+  return turnsIn({ key: gateKey(root) }).filter((turn) => turn.working);
+}
+
+/** A Keiko check that is running, with the turns it was asked in. */
+interface UnnamedWriter extends GateEntry {
+  readonly owners: readonly TurnAtWork[];
+}
+
+const unnamedWriters = new Set<UnnamedWriter>();
+
+/**
+ * Runs a Keiko tool that writes files it does not name. Its writes belong to the turns it was asked
+ * in, also when it ends after them; for every other turn in the folder somebody else wrote.
+ */
+export async function runUnnamedWrite<Result>(
+  root: string,
+  owners: readonly TurnAtWork[],
+  write: () => Promise<Result>,
+): Promise<Result> {
+  const writer: UnnamedWriter = { key: gateKey(root), owners };
+  for (const turn of turnsIn(writer)) if (!owners.includes(turn)) writtenBesides(turn);
+  unnamedWriters.add(writer);
+  try {
+    const result = await write();
+    for (const turn of owners) turn.unnamed = true;
+    return result;
+  } finally {
+    unnamedWriters.delete(writer);
+  }
+}
+
+function writtenByEarlierCheck(turn: TurnAtWork): boolean {
+  return [...unnamedWriters].some(
+    (writer) => related(writer, turn) && !writer.owners.includes(turn),
+  );
 }
 
 /** The real path of the nearest existing ancestor with the missing rest appended, so both sides compare alike. */

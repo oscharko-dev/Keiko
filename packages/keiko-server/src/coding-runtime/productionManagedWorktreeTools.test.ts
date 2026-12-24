@@ -2,7 +2,7 @@ import {
   WINDOWS_SCRIPT_REFUSAL,
   windowsStepRefusal,
 } from "@oscharko-dev/keiko-tools/internal/exec";
-import { beginTurnAtWork, dropTurnAtWork } from "./nativeWriteGate.js";
+import { beginTurnAtWork, dropTurnAtWork, settleTurnAtWork } from "./nativeWriteGate.js";
 import { privateWorkspaceId } from "./runtimeIdentifiers.js";
 import { projectRuntimeAuthorityValue } from "./runtimeAuthorityProjection.js";
 import { CommandDeniedError } from "@oscharko-dev/keiko-tools";
@@ -666,6 +666,127 @@ describe("production managed worktree tools", () => {
     } finally {
       dropTurnAtWork(turn);
     }
+  });
+
+  // Undo of a turn may take back what a check wrote only when that turn asked for the check.
+  describe("a check that outlives the turn that asked for it", () => {
+    const root = process.cwd();
+    const deferred = <Value>(): {
+      readonly promise: Promise<Value>;
+      readonly resolve: (value: Value) => void;
+    } => {
+      let resolve: (value: Value) => void = () => undefined;
+      const promise = new Promise<Value>((done) => {
+        resolve = done;
+      });
+      return { promise, resolve };
+    };
+    const runCheck = (
+      facade: ReturnType<typeof verificationFacade>,
+      actionId: string,
+    ): ReturnType<typeof facade.execute> =>
+      facade.execute({
+        capability: "runtime-capability",
+        body: JSON.stringify({
+          action: "verification",
+          verifierId: "test",
+          actionId,
+          idempotencyKey: actionId,
+        }),
+      });
+
+    it("counts for its own turn while its commit proof is still open", async () => {
+      const proof = deferred<boolean>();
+      const completeVerification = vi.fn(() => proof.promise);
+      const facade = verificationFacade({
+        records: [],
+        workspaceRoot: root,
+        verifiedCommitService: { ...verificationService(), completeVerification },
+        runToReport: () => Promise.resolve(verificationReport("passed")),
+      });
+      const first = beginTurnAtWork(root);
+      const check = runCheck(facade, "proof");
+      await vi.waitFor(() => {
+        expect(completeVerification).toHaveBeenCalledOnce();
+      });
+      settleTurnAtWork(first);
+      const next = beginTurnAtWork(root);
+      try {
+        proof.resolve(true);
+        await check;
+        expect(first.unnamed).toBe(true);
+        expect(next).toMatchObject({ unnamed: false, shared: false });
+      } finally {
+        dropTurnAtWork(first);
+        dropTurnAtWork(next);
+      }
+    });
+
+    it("makes the folder shared for the next turn while its scripts still run", async () => {
+      const scripts = deferred<VerificationReport>();
+      const runToReport = vi.fn(() => scripts.promise);
+      const facade = verificationFacade({ records: [], workspaceRoot: root, runToReport });
+      const first = beginTurnAtWork(root);
+      const check = runCheck(facade, "running");
+      await vi.waitFor(() => {
+        expect(runToReport).toHaveBeenCalledOnce();
+      });
+      settleTurnAtWork(first);
+      const next = beginTurnAtWork(root);
+      try {
+        expect(next.shared).toBe(true);
+        scripts.resolve(verificationReport("passed"));
+        await check;
+        expect(first.unnamed).toBe(true);
+        expect(next.unnamed).toBe(false);
+      } finally {
+        dropTurnAtWork(first);
+        dropTurnAtWork(next);
+      }
+    });
+
+    it("counts a queued check for the turn that asked, not for the one it starts in", async () => {
+      const scripts = deferred<VerificationReport>();
+      const runToReport = vi
+        .fn<ReportRunner>(() => Promise.resolve(verificationReport("passed")))
+        .mockImplementationOnce(() => Promise.reject(new Error("runner-lost")))
+        .mockImplementationOnce(() => scripts.promise);
+      const opened = deferred<undefined>();
+      const beginVerification = vi.fn(async () => {
+        await opened.promise;
+        return { kind: "ticket" as const, ticket: {} };
+      });
+      const facade = verificationFacade({
+        records: [],
+        workspaceRoot: root,
+        verifiedCommitService: { ...verificationService(), beginVerification },
+        runToReport,
+      });
+      const first = beginTurnAtWork(root);
+      const checks = [runCheck(facade, "ahead"), runCheck(facade, "queued")];
+      await vi.waitFor(() => {
+        expect(beginVerification).toHaveBeenCalledOnce();
+      });
+      settleTurnAtWork(first);
+      const next = beginTurnAtWork(root);
+      try {
+        expect(next.shared).toBe(false);
+        opened.resolve(undefined);
+        await vi.waitFor(() => {
+          expect(runToReport).toHaveBeenCalledTimes(2);
+        });
+        // The first check failed without a report, so it is no write of its turn.
+        expect(first.unnamed).toBe(false);
+        expect(next.shared).toBe(true);
+        scripts.resolve(verificationReport("passed"));
+        await Promise.all(checks);
+        expect(first.unnamed).toBe(true);
+        expect(next.unnamed).toBe(false);
+      } finally {
+        dropTurnAtWork(first);
+        dropTurnAtWork(next);
+      }
+    });
   });
 
   it("does not publish or complete verification after its repair lease expires in the runner", async () => {

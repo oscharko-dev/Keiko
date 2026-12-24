@@ -1,4 +1,4 @@
-import { noteUnnamedWrite } from "./nativeWriteGate.js";
+import { runUnnamedWrite, turnsAtWorkIn, type TurnAtWork } from "./nativeWriteGate.js";
 import { approvalRequestSignal, bindApprovalRequest } from "./approvalRequest.js";
 import { projectedWorkspace } from "./runtimeIdentifiers.js";
 import { runtimeEditSession } from "./runtimeEditIdentity.js";
@@ -1900,8 +1900,16 @@ function buildVerificationRunner(
   // checks included, only once the one before it has settled.
   let previous: Promise<unknown> = Promise.resolve();
   const execute: VerificationRunnerExecute = (request, signal, guard) => {
+    // Asked now, perhaps run later: a queued call still writes for the turn that asked for it.
+    const askedIn = turnsAtWorkIn(input.workspaceRoot);
     const next = Promise.allSettled([previous]).then(() =>
-      runVerificationCall(input, { sequence, checkTargets, order }, request, signal, guard),
+      runVerificationCall(
+        input,
+        { sequence, checkTargets, order, askedIn },
+        request,
+        signal,
+        guard,
+      ),
     );
     previous = next;
     return next;
@@ -1911,17 +1919,13 @@ function buildVerificationRunner(
 
 type VerificationRunnerExecute = CodingToolGovernedPorts["verificationRunner"]["execute"];
 
-/** A check that ran project scripts may have written files no edit of the turn names. */
-function noteCheckWrites(root: string, attempt: VerificationAttempt): void {
-  if ("report" in attempt) noteUnnamedWrite(root);
-}
-
 async function runVerificationCall(
   input: ProductionManagedWorktreeToolInput,
   run: {
     readonly sequence: { value: number };
     readonly checkTargets: ProjectCheckTargets;
     readonly order: CheckResultOrder;
+    readonly askedIn: readonly TurnAtWork[];
   },
   request: Parameters<VerificationRunnerExecute>[0],
   signal: Parameters<VerificationRunnerExecute>[1],
@@ -1937,14 +1941,13 @@ async function runVerificationCall(
   const editRevision = input.verificationRevision?.();
   const executed = input.verificationAdmitted?.();
   const target = run.checkTargets.governed(request);
-  const scope = governedCheckScope(target, editRevision);
+  const scope = { ...governedCheckScope(target, editRevision), askedIn: run.askedIn };
   let attempt = await runVerificationAttempt(input, request, kind, guard, signal, bound, scope);
   if (attempt.outcome === "threw" && attempt.error instanceof WorkspaceTrustRequiredError) {
     if (await settleWorkspaceScriptTrust(input, signal, enteredAtMs, attempt.error.trustScope)) {
       attempt = await runVerificationAttempt(input, request, kind, guard, signal, bound, scope);
     }
   }
-  noteCheckWrites(input.workspaceRoot, attempt);
   // The commit proof holds a red result even when the run can no longer be told of it.
   holdRedResult(run.order, attempt, { target, editRevision }, scope.arrivedAtMs);
   if (attempt.outcome === "refused") return attempt.result;
@@ -2181,7 +2184,7 @@ async function runVerificationAttempt(
   guard: CodingToolMutationGuard,
   signal: AbortSignal | undefined,
   bound: string | undefined,
-  scope: VerificationCheckScope,
+  { askedIn, ...scope }: VerificationCheckScope & { readonly askedIn: readonly TurnAtWork[] },
 ): Promise<VerificationAttempt> {
   // Built on demand, never in advance: `verificationPortRefusal` EMITS the refusal diagnostic as a
   // side effect, so materialising it up front would report a revoked authority on every attempt
@@ -2194,15 +2197,16 @@ async function runVerificationAttempt(
     const begun = await beginCandidateVerification(input);
     const beforeRun = verificationLivenessRefusal(input, guard, signal);
     if (beforeRun !== undefined) return revoked(beforeRun);
-    const ranToEnd = await input.verificationRunner.runToReport(
-      verificationRunInput(
-        input,
-        request,
-        kind,
-        bound,
-        () => verificationLivenessRefusal(input, guard, signal) === undefined,
-      ),
-      signal ?? new AbortController().signal,
+    const runInput = verificationRunInput(
+      input,
+      request,
+      kind,
+      bound,
+      () => verificationLivenessRefusal(input, guard, signal) === undefined,
+    );
+    // Its project scripts may write files no edit names, settled before the commit proof starts.
+    const ranToEnd = await runUnnamedWrite(input.workspaceRoot, askedIn, () =>
+      input.verificationRunner.runToReport(runInput, signal ?? new AbortController().signal),
     );
     const { report, failureOutput } = ranToEnd;
     // Where the runner ran it, which is not always the folder that was asked for.
