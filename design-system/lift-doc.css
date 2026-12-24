@@ -447,3 +447,82 @@ section {
   max-inline-size: 100%;
   block-size: auto;
 }
+
+/* 05 — colour: who owns the thing an icon names */
+.icl {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(168px, 1fr));
+  gap: 14px;
+}
+.icl .card,
+.icl-pair {
+  padding: 18px 20px;
+}
+.icl-pair > * {
+  min-width: 0;
+}
+.icl h3,
+.icl-pair h3 {
+  margin: 0;
+  font-size: 14px;
+}
+.icl p,
+.icl-pair p {
+  margin: 4px 0 12px;
+  color: var(--fg-muted);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+.icl ul,
+.icl-pair ul {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  font-size: 13.5px;
+  list-style: none;
+}
+.icl li,
+.icl-pair li {
+  display: flex;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  gap: 10px;
+  align-items: center;
+  min-height: 32px;
+}
+.icl li > :first-child,
+.icl-pair li > :first-child {
+  display: inline-flex;
+  flex: none;
+}
+.icl-grey [data-licon] {
+  color: var(--fg-muted);
+}
+.icl-ok {
+  display: inline-flex;
+  color: var(--feedback-success);
+}
+.icl-warn {
+  color: var(--feedback-warning);
+}
+.icl-bad {
+  color: var(--feedback-danger);
+}
+.icl-info {
+  color: var(--feedback-info);
+}
+.icl-pair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr));
+  gap: 12px 32px;
+  margin-top: 14px;
+}
+.icl-end {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  margin-left: auto;
+  color: var(--fg-muted);
+  font-size: 12.5px;
+}

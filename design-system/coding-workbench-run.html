@@ -1,0 +1,2501 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Workbench Run · Keiko Design System</title>
+    <script>
+      try {
+        var t = localStorage.getItem("keiko-ds-theme");
+        document.documentElement.dataset.theme = t === "light" || t === "dark" ? t : "dark";
+        var c = localStorage.getItem("keiko-ds-contrast");
+        if (c === "more") document.documentElement.dataset.hc = "more";
+      } catch {
+        // localStorage can throw when storage is disabled or restricted; the dark fallback is
+        // the complete handling on a static page without a logging sink.
+        document.documentElement.dataset.theme = "dark";
+      }
+    </script>
+    <link rel="stylesheet" href="keiko-fonts.css" />
+    <link rel="stylesheet" href="keiko-tokens.css" />
+    <link rel="stylesheet" href="keiko-semantic-tokens.css" />
+    <link rel="stylesheet" href="ds.css" />
+    <link rel="stylesheet" href="components.css" />
+    <link rel="stylesheet" href="keiko-nav.css" />
+    <link rel="stylesheet" href="keiko-ai.css" />
+    <link rel="stylesheet" href="file-types.css" />
+    <link rel="stylesheet" href="workbench-frame.css" />
+    <link rel="stylesheet" href="workbench-run.css" />
+  </head>
+  <body class="ds">
+    <a class="skip-link" href="#main">Skip to content</a>
+    <nav class="nav" data-ds-nav aria-label="Design system"></nav>
+    <script src="lift-glyphs.js"></script>
+    <script src="ds-nav.js"></script>
+    <script src="file-types.js"></script>
+    <script src="marks.js"></script>
+    <script src="specimen.js"></script>
+    <main class="main" id="main">
+      <header class="phero">
+        <div class="ey">Patterns · Coding Workbench</div>
+        <h1>A run <span class="dim">in the open.</span></h1>
+        <p class="lead">
+          A task can take half an hour. This page says what a person sees in that time: where the
+          work stands, whether they are needed, and every detail behind it, down to the raw data,
+          for whoever wants it. How one action looks is on
+          <a href="coding-workbench.html">Coding Workbench</a>, the window around it on
+          <a href="coding-workbench-frame.html">Workbench Frame</a>.
+          <a href="?lang=de">Deutsch</a> · <a href="?">English</a>.
+        </p>
+      </header>
+
+      <section class="sec" id="status">
+        <div class="sec-head">
+          <div class="num">00 — DRAFT</div>
+          <h2>What this page would change</h2>
+          <p>
+            This page is a proposal and is not built.
+            <a href="coding-workbench-frame.html">Workbench Frame</a> stays the approved spec until
+            the owner accepts it. These rules would then change there, in
+            <a href="coding-workbench.html">Coding Workbench</a>, Components, Patterns and AI
+            Components. Messages, Motion, the Icon System and Frame already say what is marked "now
+            in".
+          </p>
+        </div>
+        <div class="card wr-tablecard">
+          <table class="sev-table map-table wr-table">
+            <thead>
+              <tr>
+                <th>Today's rule</th>
+                <th>Here</th>
+                <th>Why</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>
+                  The state stands beside the title, "Running · 1 min 12 s", and again above the
+                  composer, "Running tests"
+                </td>
+                <td>A headline over the conversation says how it goes, in two lines</td>
+                <td>
+                  It is the first thing people look for; above the composer they found it third
+                </td>
+              </tr>
+              <tr>
+                <td>The plan is a checklist under the request</td>
+                <td>Its steps are the chapters of the run, the headline names the current one</td>
+                <td>After ten minutes the checklist has scrolled away</td>
+              </tr>
+              <tr>
+                <td>
+                  The header has Changes, History, Overview, New task and ⋯, with added and removed
+                  lines
+                </td>
+                <td>"2 files changed", Overview and ⋯; History and New task are in ⋯</td>
+                <td>
+                  Red and green numbers beside a running task read as errors, and the other two are
+                  not needed while it works
+                </td>
+              </tr>
+              <tr>
+                <td>One level of detail</td>
+                <td>Four depths, one click apart; Compact and Detailed in ⋯, remembered</td>
+                <td>Some people want to read along, others only the result</td>
+              </tr>
+              <tr>
+                <td>In Frame an earlier turn folds to its request and its summary</td>
+                <td>
+                  After "Continue" the person's request stays pinned and the run before is one line,
+                  which opens to its result card
+                </td>
+                <td>The request is still what the run is about; two cards would show two counts</td>
+              </tr>
+              <tr>
+                <td>Commands and file changes never fold</td>
+                <td>
+                  At the first depth passed commands and changes fold as well; what failed stays in
+                  view, as one line that opens, until the same check has passed
+                </td>
+                <td>The number of changed files stands in the header; a failure never hides</td>
+              </tr>
+              <tr>
+                <td>A failed run is a red card with its actions</td>
+                <td>The headline says it, with "Continue"; the result card keeps what changed</td>
+                <td>One place for how the run goes, also when it goes wrong</td>
+              </tr>
+              <tr>
+                <td>Pause and Stop in the composer (Frame and Components)</td>
+                <td>On the line above it that says what the run does at this second</td>
+                <td>
+                  They act on the run, not on the message, and keep their words in a small window
+                </td>
+              </tr>
+              <tr>
+                <td>In a small window the mode is a shield without a word</td>
+                <td>The word stays, the name of the model is cut instead</td>
+                <td>What Keiko may do is the one setting nobody may mistake</td>
+              </tr>
+              <tr>
+                <td>The hint on the Overview button also counts agents</td>
+                <td>
+                  It is kept for what comes from outside the run, a red check or a new comment on
+                  GitHub; the headline and the line "10 agents" say the rest
+                </td>
+                <td>The number of agents stood in three places</td>
+              </tr>
+              <tr>
+                <td>A finished agent has a green check, "done, report available"</td>
+                <td>
+                  A grey check, "Report received"; the grey check is now in the Icon System too
+                </td>
+                <td>Green is for a check that passed</td>
+              </tr>
+              <tr>
+                <td>Frame shows the title of the task and its state</td>
+                <td>A path: the task › agent › action › raw data, every part leads there</td>
+                <td>Whoever jumps into the depth has to see where they are</td>
+              </tr>
+              <tr>
+                <td>"Find in conversation" in ⋯ searches the messages only</td>
+                <td>
+                  A field at the top of the Overview searches the whole task, every run of it;
+                  Ctrl+F or ⌘F opens it, and it replaces the entry in ⋯
+                </td>
+                <td>In a run of two hours nobody scrolls to one line of output</td>
+              </tr>
+              <tr>
+                <td>
+                  AI Components puts a marker into the sentence and the sources under the answer
+                </td>
+                <td>Only the page the model was given, as a link under the answer</td>
+                <td>
+                  The model does not say which sentence rests on it, and a marker would claim it
+                </td>
+              </tr>
+              <tr>
+                <td>The product says "Technical details" for the call and answer of an action</td>
+                <td>"Raw data", as in Frame</td>
+                <td>One name for the last depth</td>
+              </tr>
+              <tr>
+                <td>An output shows its first and last lines, the lines between are counted</td>
+                <td>
+                  A failed check shows the lines with the error, everything else its last lines;
+                  "Show all (14 lines)" counts them
+                </td>
+                <td>The error is what the reader opened it for</td>
+              </tr>
+              <tr>
+                <td>Frame speaks of "build files" that are not allowed yet</td>
+                <td>
+                  "You have not allowed the scripts of this project" (<span lang="de"
+                    >Du hast die Skripte dieses Projekts nicht erlaubt</span
+                  >)
+                </td>
+                <td>The question asked about the scripts</td>
+              </tr>
+              <tr>
+                <td>Reasoning stays closed while it streams</td>
+                <td>Its newest lines, three at most, are open while they arrive, then it closes</td>
+                <td>A model may think for a minute, and nothing else moves then</td>
+              </tr>
+              <tr>
+                <td>A question for a command shows the command</td>
+                <td>
+                  It also shows what the command starts and whether that file or others changed in
+                  this run, what it can do, what the agent gave as its reason, how far each yes
+                  reaches, and what a no leads to. "Allow for this task" until the task ends is now
+                  "Allow for this run" until the run ends. No answer is emphasised, and several
+                  questions are counted, "1 of 2"
+                </td>
+                <td>
+                  A command alone cannot be judged by most people, and a green "Allow" answers
+                  before they have read
+                </td>
+              </tr>
+              <tr>
+                <td>
+                  In Frame the title and the answers of a question are in view from the first
+                  moment, in every window
+                </td>
+                <td>
+                  Only where the command and its whole effect are in view above them; otherwise the
+                  question scrolls in one piece
+                </td>
+                <td>Nobody should allow before they could read what it does</td>
+              </tr>
+              <tr>
+                <td>
+                  In Frame the options of the model's question start right under the title and
+                  scroll as a list
+                </td>
+                <td>
+                  Who asks and why stands before them, as in every other question; the options are
+                  the answers
+                </td>
+                <td>One card for every question, the same places in it</td>
+              </tr>
+              <tr>
+                <td>In Frame the result card always gives the duration with seconds</td>
+                <td>So does it here; only the headline rounds to minutes</td>
+                <td>The headline is read at a glance, the card is looked up</td>
+              </tr>
+              <tr>
+                <td>Subagent; Edit file, Read file, Search in files</td>
+                <td>
+                  Agent; Edited, Read, Searched, Tests, Ran, Opened when it is over, Editing,
+                  Reading, Searching, Running tests, Running, Opening (<span lang="de"
+                    >Ändert, Liest, Sucht, Testet, Führt aus, Öffnet</span
+                  >) while it runs
+                </td>
+                <td>One word less to learn, and the verb says whether it is still going on</td>
+              </tr>
+              <tr>
+                <td>"Still working — the model is slow to answer"</td>
+                <td>"Waiting for the model, for 1 min"</td>
+                <td>Keiko cannot know what is slow</td>
+              </tr>
+              <tr>
+                <td>German "Anhalten" for Stop</td>
+                <td>"Beenden", beside "Pausieren"</td>
+                <td>Two words for stopping were taken for the same thing</td>
+              </tr>
+              <tr>
+                <td>A running action has a breathing dot and its time in the row</td>
+                <td>A still dot and no time; the line above the composer has the clock</td>
+                <td>One thing moves, so ten agents stay calm</td>
+              </tr>
+              <tr>
+                <td>The result card offers "Let Keiko fix it" after a failed run</td>
+                <td>"Continue" in the headline, Review changes and Undo in the card</td>
+                <td>
+                  What to do about the run stands with the run, what to do about the files with the
+                  files
+                </td>
+              </tr>
+              <tr>
+                <td>A state had one action at most, now changed in Messages too</td>
+                <td>
+                  Two when it has failed, was interrupted while it changed a file or something
+                  outside the folder, or cannot confirm that everything has ended: go on, or cure
+                  the reason, look or check first
+                </td>
+                <td>They are different ways out, and Keiko cannot know which one helps</td>
+              </tr>
+              <tr>
+                <td>A command is a dark console card in the conversation</td>
+                <td>A row like every other action; its output is inside</td>
+                <td>Twenty commands in a row were a wall of black boxes</td>
+              </tr>
+              <tr>
+                <td>A settled row shows its duration</td>
+                <td>The duration stands in the opened action</td>
+                <td>It mattered to nobody who only wanted to know what was done</td>
+              </tr>
+              <tr>
+                <td>
+                  AI Components draws actions with a time, a breathing dot and a confidence meter
+                </td>
+                <td>The rows of this page; no confidence meter</td>
+                <td>One form for one thing, and no number nobody can check</td>
+              </tr>
+              <tr>
+                <td>
+                  No notice when no check ran (owner's decision of 2026-11-28); Frame lists "no
+                  check after the last change" as amber
+                </td>
+                <td>
+                  <b>To be decided by the owner:</b> "Done, not checked" when a check is out of date
+                  or did not get to run, whatever an earlier one had said. A run that changed files
+                  and never tried a check says "Done, without a check", calm and grey
+                </td>
+                <td>
+                  A result from before the last change says nothing about the files as they are now;
+                  a warning after every small change without checks would be a nuisance
+                </td>
+              </tr>
+              <tr>
+                <td>Frame offers "Check now" and "Check again"</td>
+                <td>"Let Keiko check…" for both</td>
+                <td>
+                  Keiko cannot start a check by itself after a run; the request goes to the model,
+                  and the person sends it
+                </td>
+              </tr>
+              <tr>
+                <td>Messages gives "running" the blue sign and "done" the green one</td>
+                <td>
+                  In a headline what works has the breathing dot in Keiko's green, and done without
+                  a check has a grey check; now in Messages too
+                </td>
+                <td>Blue is for what waits or hangs; green for what Keiko saw pass</td>
+              </tr>
+              <tr>
+                <td>Closing the model's question has no text of its own</td>
+                <td>"Stop the run without an answer"</td>
+                <td>The runtime ends the run then, and nobody would expect it</td>
+              </tr>
+              <tr>
+                <td>A free answer to the model's question goes in the composer</td>
+                <td>
+                  The same, and the composer says so while it waits: "Or write your own answer…".
+                  Frame's numbered button "Write my answer" goes
+                </td>
+                <td>Whoever types there means the answer; a button for it would be a second way</td>
+              </tr>
+
+              <tr>
+                <td>
+                  Frame: Esc stops a run and asks first unless the step only reads; Ctrl/⌘+Enter
+                  queues a message
+                </td>
+                <td>
+                  It asks unless the whole run has only read so far; Enter sends, and while the run
+                  works every message waits for the next action. Now in Frame too
+                </td>
+                <td>
+                  A search after eight minutes of changes is no reason to end them without a
+                  question; one key for one thing
+                </td>
+              </tr>
+              <tr>
+                <td>Coding Workbench opens and folds without animation</td>
+                <td>A finished step folds in --dur-base, at once with reduced motion</td>
+                <td>The eye keeps its place when something above it gets shorter</td>
+              </tr>
+              <tr>
+                <td>The chevron of an opened row turns 180°</td>
+                <td>
+                  It points into the row while closed and turns 90° down when open, everywhere
+                </td>
+                <td>The same sign that says "more inside" says "open"</td>
+              </tr>
+              <tr>
+                <td>
+                  Badges for a held and a refused action, "Waiting for approval", "Denied by policy"
+                </td>
+                <td>
+                  The sign of the state and plain words at the end of the row: "waits for you",
+                  amber; "not allowed in this mode" (<span lang="de"
+                    >in diesem Modus nicht erlaubt</span
+                  >), only where another mode allows it; "Keiko never allows this" (<span lang="de"
+                    >das erlaubt Keiko nie</span
+                  >), and the opened action says why: outside the folder, a protected file, or a
+                  commit that has to go through Keiko; "too long to show" (<span lang="de"
+                    >zu lang, um ihn zu zeigen</span
+                  >) for a command nobody could read in a question, and that Keiko asked for smaller
+                  steps; or "another run works in this folder" (<span lang="de"
+                    >ein anderer Lauf arbeitet in diesem Ordner</span
+                  >), which leads to that run, Info
+                </td>
+                <td>One form for every state of a row</td>
+              </tr>
+              <tr>
+                <td>No page has "Explain this"</td>
+                <td>It stands in the head of everything that is open and of every question</td>
+                <td>Nobody has to understand a run from its raw data alone</td>
+              </tr>
+              <tr>
+                <td>Frame: a Workbench that needs the person says so inside Keiko only</td>
+                <td>
+                  Who switches it on gets one notice of the system, while Keiko is not in front
+                </td>
+                <td>A run of an hour is left alone; a question must not wait unseen</td>
+              </tr>
+              <tr>
+                <td>The Overview has no list of the answers given</td>
+                <td>It lists them, what counts at the moment first</td>
+                <td>A yes that still counts has to be found and taken back</td>
+              </tr>
+              <tr>
+                <td>Frame: a file that was committed stays in the card and opens nothing</td>
+                <td>It says "committed" and opens the change as this run recorded it</td>
+                <td>The card is the first place to look at yesterday's work</td>
+              </tr>
+              <tr>
+                <td>
+                  The question before Undo names a file only a command or the person changed, not
+                  the others
+                </td>
+                <td>
+                  The question before Undo lists the files. One that changed while Keiko worked and
+                  that it did not edit itself could be the person's: those are named first,
+                  "send.ts: not changed by Keiko itself, but by a command, another run or you"
+                  (<span lang="de"
+                    >send.ts: nicht von Keiko selbst geändert, sondern von einem Befehl, einem
+                    anderen Lauf oder dir</span
+                  >)
+                </td>
+                <td>Keiko cannot tell them apart, and nobody should lose their own work</td>
+              </tr>
+              <tr>
+                <td>Frame strikes through the finished steps of the plan</td>
+                <td>A grey check, the text stays readable</td>
+                <td>A finished step is opened again to read it</td>
+              </tr>
+              <tr>
+                <td>
+                  The editor marks a found word in its own colour, each project group of the
+                  Overview has its own row
+                </td>
+                <td>
+                  One mark for a found word and one row with two lines, for agents, pull requests
+                  and sources alike
+                </td>
+                <td>One form for one thing; Editor and Frame follow when this page is accepted</td>
+              </tr>
+              <tr>
+                <td>Motion lets only the data flow loop</td>
+                <td>One dot in the headline breathes while a run works; now in Motion too</td>
+                <td>It is the sign that it is alive</td>
+              </tr>
+              <tr>
+                <td>A dialog has an icon, its name and one quiet line in its head (Patterns)</td>
+                <td>
+                  The raw data and the run viewer have the path and the headline of what is open
+                </td>
+                <td>Whoever is that deep has to see where they are</td>
+              </tr>
+              <tr>
+                <td>Only the confirmation of Undo names its end</td>
+                <td>
+                  "Undo (until 14:59)", and it also ends with the next message, a commit, another
+                  folder or when Keiko is closed
+                </td>
+                <td>Whoever goes on first must know before that it is gone</td>
+              </tr>
+              <tr>
+                <td>
+                  A failed check always ends the run as failed (owner's decision of 2026-11-28)
+                </td>
+                <td>
+                  <b>To be decided by the owner:</b> "Done, tests failed", grey, only when the run
+                  changed nothing
+                </td>
+                <td>
+                  Whoever asked "do the tests pass?" has the answer; nothing failed in the run
+                </td>
+              </tr>
+              <tr>
+                <td>Keys: 1 approves, 2 denies</td>
+                <td>
+                  1 is the smallest yes, 2 the wider one where there is one, 3 always the no, 4 a no
+                  with a note. A number that has no answer is left out. A yes that outlasts the run
+                  and an answer that ends it have none. The answers to a question of the model are
+                  numbered from 1, they allow nothing
+                </td>
+                <td>
+                  A number never changes its meaning from one question to the next and never gives
+                  more than the run
+                </td>
+              </tr>
+              <tr>
+                <td>
+                  The first answer has the focus, and numbers answer while the composer is empty
+                </td>
+                <td>
+                  A question takes the focus from nobody. Numbers, Enter and Space answer only while
+                  the focus is in its card; now in Frame too
+                </td>
+                <td>A permission never comes from a sentence somebody was typing</td>
+              </tr>
+              <tr>
+                <td>"Always" stays in the settings</td>
+                <td>
+                  For the scripts of the project the question offers it too, quiet, last and without
+                  a number; it is taken back in the settings
+                </td>
+                <td>The question comes again in every task of the same project</td>
+              </tr>
+              <tr>
+                <td>In a row of Frame the verb is strong and the file or command faint</td>
+                <td>The verb is quiet, the file or command is in the text colour</td>
+                <td>People look for the file or the command; the verbs repeat</td>
+              </tr>
+              <tr>
+                <td>A check in Frame's result card is one short line, "Tests passed"</td>
+                <td>
+                  It names the command, the time and whether something changed after it, and lines
+                  follow for what nobody may have seen
+                </td>
+                <td>"Passed" alone does not say what passed, or when</td>
+              </tr>
+              <tr>
+                <td>In Frame a pause ends with the next message</td>
+                <td>Continue stands where Pause stood; a message ends the pause as well</td>
+                <td>Nobody should have to write something to go on</td>
+              </tr>
+              <tr>
+                <td>An agent's row in the Overview has the agents' mark and since when it works</td>
+                <td>The sign of its state and what it does now</td>
+                <td>With ten agents the row has to say who hangs, not that it is an agent</td>
+              </tr>
+              <tr>
+                <td>A run that used up its actions before a check is amber</td>
+                <td>It has failed, with the reason and Continue</td>
+                <td>
+                  It did not come to its end by itself; what is missing is more than the check
+                </td>
+              </tr>
+              <tr>
+                <td>
+                  The composer has chips for skills and connectors, and the line above it says "Esc
+                  stops"
+                </td>
+                <td>
+                  Both lie behind the plus; the help of Stop says it, "Ends the run, like Esc. What
+                  is changed stays"
+                </td>
+                <td>The dock keeps what is needed during a run</td>
+              </tr>
+              <tr>
+                <td>Frame allows two places that say "needs you"</td>
+                <td>
+                  The headline, the row that waits and the question with the line above it; while
+                  the list is open, the line in the conversation says only that it is open
+                </td>
+                <td>
+                  With ten agents the person has to find who asks, and three places lead there
+                </td>
+              </tr>
+              <tr>
+                <td>A failed call opens by itself</td>
+                <td>
+                  A failed check stays one line, red, in view at the first depth, and opens on a
+                  click. Another command that ended with an error stays grey with "exit 1", as in
+                  Frame, and a folded row counts it in words, "Ran 3 commands, 1 with exit 1"
+                </td>
+                <td>Three failed attempts opened at once push the plan out of the window</td>
+              </tr>
+              <tr>
+                <td>Reasoning carries the line "unverified model reasoning"</td>
+                <td>It is called "Thought" everywhere, and the answer "The model writes"</td>
+                <td>
+                  Plain words for the same warning, on every thought and on the closing answer
+                </td>
+              </tr>
+              <tr>
+                <td>Reasoning and actions are not kept with the conversation</td>
+                <td>
+                  They stay with it, hidden parts removed before writing, and go when it is deleted
+                </td>
+                <td>
+                  The owner's decision of 2026-12-23: everything is still there after a restart
+                </td>
+              </tr>
+              <tr>
+                <td>
+                  A check that could not start ends the run as failed (owner's decision of
+                  2026-11-28); Messages calls it a warning
+                </td>
+                <td>
+                  <b>To be decided by the owner:</b> "Done, not checked" with the reason, "The tests
+                  could not start: npm was not found"; the same when the person said no to the check
+                  or nobody answered within the hour. Today a no ends such a run as failed, and an
+                  expired question sometimes does
+                </td>
+                <td>The work is there and nothing broke in it; what is missing is the proof</td>
+              </tr>
+              <tr>
+                <td>Raw data opens as a fold inside the row</td>
+                <td>As the last row of an opened action, in the shared viewer</td>
+                <td>A long output needs room, a copy button and the way back</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="sec" id="principle">
+        <div class="sec-head">
+          <div class="num">01 — THE RULE</div>
+          <h2>Calm first, depth on demand</h2>
+          <p>
+            Whoever has no time sees in five seconds whether all is well and whether they are
+            needed. Whoever wants to know more opens the next thing inside, down to the original.
+            Everything that opens is built alike and is a full answer by itself, so a person can
+            stop anywhere and never has to learn a second form. A step of the plan, several rows in
+            one and several attempts only fold: they show their rows in place and have no head of
+            their own. A file opens over the window in the <a href="run-viewer.html">run viewer</a>,
+            with the same path, the same head and "Explain this", at the line the person came from.
+          </p>
+        </div>
+        <div class="card wr-tablecard">
+          <table class="sev-table map-table wr-table">
+            <thead>
+              <tr>
+                <th>Always in this place</th>
+                <th>A run</th>
+                <th>An agent</th>
+                <th>An action</th>
+                <th>Raw data</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>In the bar: where am I</td>
+                <td>The task</td>
+                <td>Export the tax rate per invoice line › Change the CSV export</td>
+                <td>Opens in its place; the bar stays</td>
+                <td>Export the tax rate … › Check the totals › Action 22 › Raw data</td>
+              </tr>
+              <tr>
+                <td>Sign, name and the answer in a few words</td>
+                <td>Working</td>
+                <td>This agent is working</td>
+                <td>Tests · npm test -- invoice · failed</td>
+                <td>Tests failed</td>
+              </tr>
+              <tr>
+                <td>
+                  Under it: when, how long, how much; "Explain this" at the right end of the head
+                </td>
+                <td>Step 3 of 5, for 8 min</td>
+                <td>For 7 min 20 s, 42,100 tokens</td>
+                <td>Action 22, 14:06:38, 4.1 s</td>
+                <td>
+                  The same, and whether it ran again since; to the millisecond and with the tokens
+                  of the model call in its details
+                </td>
+              </tr>
+              <tr>
+                <td>What was asked</td>
+                <td>Your request</td>
+                <td>Its task from Keiko</td>
+                <td>The thought and the command, file or search</td>
+                <td>The call</td>
+              </tr>
+              <tr>
+                <td>What came of it</td>
+                <td>The result card, at the end</td>
+                <td>So far; its report once it is done</td>
+                <td>The result, then the output</td>
+                <td>The answer</td>
+              </tr>
+              <tr>
+                <td>What lies inside</td>
+                <td>The steps of the plan and their actions</td>
+                <td>What it thinks and does</td>
+                <td>Raw data, as the last row</td>
+                <td>Nothing more: this is the original</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="card wr-tablecard">
+          <table class="sev-table map-table wr-table">
+            <thead>
+              <tr>
+                <th>Depth</th>
+                <th>In every run</th>
+                <th>With agents</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>1 At a glance</td>
+                <td>How it goes, the step of the plan, what happens at this second, what failed</td>
+                <td>"10 agents, all working"</td>
+              </tr>
+              <tr>
+                <td>2 Actions</td>
+                <td>
+                  One line per action: what was done with which file or command. A small program
+                  that asks Jira, GitHub or a Pod several times has one line per question it asked.
+                  A program that failed or asked nothing has one line of its own; its text and its
+                  result stand in the raw data of its lines
+                </td>
+                <td>One line per agent: its task and what it does now</td>
+              </tr>
+              <tr>
+                <td>3 One action</td>
+                <td>
+                  One action: the thought, what was asked, what came back, what changed; its number,
+                  time and duration
+                </td>
+                <td>
+                  One agent: its task, how long it has worked, its tokens, what it has so far, what
+                  it thinks and does
+                </td>
+              </tr>
+              <tr>
+                <td>4 Down to the raw data</td>
+                <td>
+                  The call and the answer as Keiko has them, with the tokens of the model call;
+                  passwords and keys are hidden, and what is not complete says what is missing
+                </td>
+                <td>Each action of the agent opens like an action of the run</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="card wr-tablecard">
+          <table class="sev-table map-table wr-table">
+            <thead>
+              <tr>
+                <th>Who asks for what</th>
+                <th>How long a yes counts</th>
+                <th>What a no leads to</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>
+                  An agent or the run wants to run a command; on macOS. In Ask for approval every
+                  command, in Supervised only one that Keiko does not know: checks, looks, the
+                  project's own Node scripts and installing packages run without a question
+                </td>
+                <td>
+                  Once: this one call. For this run: exactly this command, for every agent, until
+                  the run ends or a file it starts changes
+                </td>
+                <td>
+                  It goes on without the command. The no counts for this one call; asked for the
+                  same again, by whatever agent, the question says "Denied at 14:05" (<span
+                    lang="de"
+                    >Um 14:05 abgelehnt</span
+                  >). "Deny and tell Keiko…" (<span lang="de">Ablehnen und Keiko schreiben…</span>)
+                  writes to Keiko also when an agent asked, and the card says so. Who changes their
+                  mind writes it to Keiko. No answer in time is the same, and says "expired"
+                </td>
+              </tr>
+              <tr>
+                <td>
+                  Keiko wants to run the scripts of the project for the first check, a single test
+                  file too, "May Keiko run the scripts of this project?". Where Keiko runs the
+                  checks itself, always on Windows and Linux; in Full access only on Windows and
+                  only where no boundary holds. On Linux without a boundary the checks do not run.
+                  In Ask for approval every check asks for itself as well. It does not come where
+                  the person has already trusted this folder, by opening it in the Editor or the
+                  chat for example
+                </td>
+                <td>
+                  For this run; "always for this project" also in later tasks, and for the scripts
+                  and language services of the Editor. When the run changed a build file in its own
+                  copy of the project, only "for this run" is offered. Each covers every check in
+                  this folder, tests, types and build, and ends when a build file that Keiko watches
+                  changes; the question names that file. "Always" can be taken back in the settings
+                  of the project
+                </td>
+                <td>
+                  The checks do not run, the run goes on without them. The run holds until the
+                  answer comes or the time is over. "Not now" counts for the whole run, so Keiko
+                  does not ask before every check. The line it leaves offers "Ask again" (<span
+                    lang="de"
+                    >Noch einmal fragen</span
+                  >) for the checks still to come: it opens the same question
+                </td>
+              </tr>
+              <tr>
+                <td>The model asks the person something, with answers to choose from</td>
+                <td>
+                  One answer to one question, each with the explanation the model gave for it, if it
+                  gave one. Where the model allows several, the answers are boxes without numbers
+                  and one button sends them, "Send answers" (<span lang="de">Antworten senden</span
+                  >); what is ticked and what stands in the composer go together, with either
+                  button. "1 of 2" when it asks several at once, and they go together with the last.
+                  An own answer goes in the composer where the model allows one; the question of an
+                  agent is answered in the run, "To the question" leads there. A message begun
+                  before the question came stays a message: the note under it says "A message is
+                  sent after your answer"
+                </td>
+                <td>
+                  In the run: closing it without an answer ends the run; the button says so, it has
+                  no number, and the headline is "Stopped. You closed the model's question" (<span
+                    lang="de"
+                    >Beendet. Du hast die Frage des Modells geschlossen</span
+                  >). In an agent: only that agent ends, "Stop the agent without an answer" (<span
+                    lang="de"
+                    >Agent ohne Antwort beenden</span
+                  >). It does not expire; only the time limit of the run ends the wait, and the last
+                  ten minutes before it stand in the headline
+                </td>
+              </tr>
+              <tr>
+                <td>
+                  Keiko wants to change files in the folder, in Ask for approval. Files outside it
+                  are never changed, whatever the mode; reading a reference folder the person has
+                  accepted before asks in both modes, on macOS
+                </td>
+                <td>Once: these files as shown. No wider yes, the mode is for that</td>
+                <td>It goes on without the change. No answer in time is the same</td>
+              </tr>
+              <tr>
+                <td>
+                  Keiko wants to read a page on the internet or to search it. Only in Full access
+                  without a question; on macOS it is refused in the other modes, on Windows and
+                  Linux it asks where the organisation allows it. Searching needs a search service
+                  the organisation has set up, otherwise it is refused in every mode
+                </td>
+                <td>Once: this address</td>
+                <td>It goes on without the page, and the action says why</td>
+              </tr>
+              <tr>
+                <td>
+                  Keiko wants to write in a connected service, Jira for example, to fetch, pull or
+                  create a branch, or to read the check results on GitHub; in both modes that ask.
+                  To stage or unstage a file; in Ask for approval. A Pod the person chose for this
+                  run is read without a question; every other service from the settings asks for
+                  reading too; a local one the organisation has set up reads without a question in
+                  Supervised. To create a worktree, to submit a review on GitHub or to mark a
+                  comment there as resolved; in every mode
+                </td>
+                <td>Once: exactly the text shown, exactly this place</td>
+                <td>It goes on without it. No answer in time is the same</td>
+              </tr>
+              <tr>
+                <td>
+                  Keiko wants to schedule a continuation, once or again and again, or to hold,
+                  resume or delete one; in both modes that ask
+                </td>
+                <td>
+                  The question says which, "once, at 18:00" or "every hour, without an end" (<span
+                    lang="de"
+                    >jede Stunde, ohne Ende</span
+                  >). Once: this one run. Again and again: a run each time, until the end it names
+                  or until the person deletes it. When Keiko is closed at that time, the run starts
+                  as soon as Keiko runs again, once, and the question says that; it also waits until
+                  the run before it and its half hour of Undo are over; after three starts that did
+                  not succeed the schedule is held. Every such run may do what this task may do, but
+                  without connected services, Pods and Memory; the question says so. It is held at
+                  once when the session cannot go on
+                </td>
+                <td>Nothing is scheduled</td>
+              </tr>
+              <tr>
+                <td>Keiko wants to commit, push or open a pull request; wherever the mode asks</td>
+                <td>Once: exactly this commit, branch and target</td>
+                <td>"Done, one step is still open". No answer in time is the same</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="wf-rules">
+          <div class="card">
+            <h3>What always rises to the first line</h3>
+            <ul>
+              <li>
+                In this order, and the first one that is true is the headline: not started yet;
+                someone needs the person; undone; stopping; something may still be running; stopped;
+                interrupted; failed; done, one step is still open; done, not checked; done; pausing;
+                paused; one command still runs; waiting for the model; not making progress, the run
+                before an agent; an agent has gone quiet; one command takes long; changes other
+                files too; working; everything is running. Someone needs the person also while the
+                run is paused, and the second line then says both.
+              </li>
+              <li>
+                Words say it, the icon only repeats it. "Everything is running" stands there only
+                while none of the other headlines is true. While the last check is a failed one, or
+                an agent failed, the headline is "Working": all is not well, and nobody has to act
+                yet.
+              </li>
+              <li>
+                Nothing that is open hides it. Over an agent the path in the bar carries the sign of
+                the run in front of its name whenever the run is not simply working: it needs the
+                person, failed, was interrupted or stopped, is paused or done, or one of the blue
+                headlines is true, not making progress for example. There, over the list in a narrow
+                window and over the raw data, the question is one line, "An agent waits for your
+                answer", which leads to it; it stands where the question stood, under the line that
+                says what happens now.
+              </li>
+              <li>
+                Outside the window, the Workbench in the rail carries the amber sign while it needs
+                the person, and a quiet dot when its run has ended until its window was opened; now
+                in Frame too. The words of the headline are its tooltip and part of its name for a
+                screen reader, and stand under its name in the list of open windows. A run that does
+                not get on has the quiet dot too, with the words of its headline, "not making
+                progress", "one command takes long", "one agent has gone quiet" or "waiting for the
+                model", and no notice of the system. Whoever switches it on also gets one notice
+                from the system for "needs you", "failed" and "done", only while Keiko is not in
+                front; it names the task. After the first question that waited while Keiko was not
+                in front, the answered line offers it once, "Tell me outside Keiko too" (<span
+                  lang="de"
+                  >Auch außerhalb von Keiko melden</span
+                >); later it is in the settings under Notifications.
+              </li>
+              <li>
+                One yes answers one call. When two agents ask for the same command, the question
+                says so, with the folder of each. "Answer both together…" turns it into one question
+                with the reason of each, whose yes says whom it answers and whose no is for all of
+                them; "One by one" (<span lang="de">Einzeln beantworten</span>, in a small window
+                <span lang="de">Einzeln</span>) beside the title leads back. "Allow for this run" is
+                about the command, not the agent: it settles every waiting question for exactly this
+                command. Where agents ask it is therefore called "Allow all agents in this run".
+                When the first of two joint questions expires, the card stays for the other and says
+                who is no longer in it. The number of questions stands beside the title with the way
+                to the next. The one that expires first is shown first, and an open question is
+                never exchanged under the reader's eyes.
+              </li>
+              <li>
+                The command stands there exactly as it will run, the whole line, with "&amp;&amp;",
+                pipes and everything else in it, and it is that line in that folder a yes is about.
+                Only what Keiko recognises as a password stands there as "hidden"; the yes counts
+                for the real line. When it holds several commands, the card says in which order they
+                run and what depends on what, and "Starts" names a file for each command that starts
+                one. Where Keiko cannot read the line with certainty (loops, conditions, commands
+                inside commands) it says "Keiko cannot tell the order of this line" (<span lang="de"
+                  >Keiko kann den Ablauf dieser Zeile nicht bestimmen</span
+                >) and names none; where it cannot tell a file, only "Allow once" is offered. A
+                question names its effect first, one thing per line, right under the command, so
+                that all of it is in view before the answers, in the smallest window too. Where a
+                low window or large text leaves no room for that, the question scrolls in one piece
+                and its answers come after the text; a number counts only while its answer is in
+                view and shows the number; a small window shows none. When a file the line starts
+                was changed in this run, that stands first in the list: "start a file changed in
+                this run" (<span lang="de">eine in diesem Lauf geänderte Datei starten</span>).
+                While text is still hidden, "Read on" stands between it and the answers.
+              </li>
+              <li>
+                A question that expired leaves one line where it stood, "Expired at 14:32 without
+                your answer" (<span lang="de">Um 14:32 ohne deine Antwort verfallen</span>), and the
+                second line of the headline mentions it, "One question expired at 14:32" (<span
+                  lang="de"
+                  >Eine Frage ist um 14:32 verfallen</span
+                >), until the person has seen it. Expired is not refused by the person, and the line
+                says so.
+              </li>
+              <li>
+                Keys and clicks on a question count only from half a second after it appeared or
+                changed, so that a double click or a held key answers nothing.
+              </li>
+              <li>
+                A question takes the focus from nobody and moves nothing under the pointer. Numbers,
+                Enter and Space answer only while the focus is in its card; an empty composer is a
+                text field too. Shift+Tab leads from the composer to the answers. After an answer
+                the focus goes to the next question, or to the composer.
+              </li>
+              <li>
+                There is an hour to answer. For the last ten minutes the headline says what ends and
+                what happens then, is announced once, and offers "Give 1 more hour" (<span lang="de"
+                  >1 Stunde mehr geben</span
+                >): another hour for every question that is open, as often as somebody wants, at
+                most until the time limit of the run. With more than one it says so, "Give both 1
+                more hour" (<span lang="de">Beiden 1 Stunde mehr geben</span>).
+              </li>
+              <li>
+                The mode chosen during a run counts from the next run on, and the chip says so,
+                "Full access, from the next run" (<span lang="de"
+                  >Vollzugriff, ab dem nächsten Lauf</span
+                >): what a run may do is fixed when it starts. Only a stricter mode can come
+                earlier: chosen while the run is paused, it counts from Continue on. Not in a run
+                with Full access: its way to the internet is fixed when it starts, so there the chip
+                says "from the next run" as well, and whoever wants it now stops and continues.
+              </li>
+              <li>
+                The model and the thinking effort chosen during a run count from the next run on as
+                well, and the chip says it in the same words, "deepseek-4.1, from the next run".
+                Whoever wants it now has "Go on with another model" in the menu of that chip: it
+                ends this run and goes on from here with the chosen one.
+              </li>
+              <li>
+                Every answer leaves one line in the conversation at the step that waited for it, an
+                answer for an agent also in the agent: what was allowed or denied, how far and when;
+                for a question of the model the question and what the person answered. A folded step
+                counts them, "1 message, 2 answers" (<span lang="de">1 Nachricht, 2 Antworten</span
+                >). "For this run" offers "Take back permission" (<span lang="de"
+                  >Erlaubnis zurücknehmen</span
+                >) there until the run ends; that counts from the next call, a command already
+                running goes on. "Not now" and an expired question about the scripts offer "Ask
+                again". An expired question for one command offers "Write a message", which names
+                the command in the composer: the run has gone on, and only a message brings it back.
+                A single command that was denied offers nothing: the run has gone on without it. The
+                Overview lists all of them, what counts at the moment first, and keeps the list
+                after the end.
+              </li>
+              <li>
+                The time of a question goes on while the run is paused. A yes given in the pause
+                counts, and the command starts with Continue; an expired question stops nothing.
+              </li>
+              <li>
+                A message sent while the run works stands above the composer, "Your message is
+                queued until the next action" (<span lang="de"
+                  >Deine Nachricht wartet auf die nächste Aktion</span
+                >), until that takes it, and can be taken back into the composer until then;
+                afterwards it stands in the conversation with the time it arrived. Several stand
+                below each other in the order they were sent, each with its own "Take back"; the
+                next action takes all of them. While one command takes long the line names it,
+                "until “npm test” ends" (<span lang="de">bis „npm test“ endet</span>). A message
+                that waits for an answer or for the end of the run is sent by itself only when it
+                goes on, after the last open question, or is done. After Stop, a failure or an
+                interruption it is back in the composer, not sent, and the note in it says so: "Not
+                sent, the run was stopped" (<span lang="de"
+                  >Nicht gesendet, der Lauf wurde beendet</span
+                >).
+              </li>
+              <li>
+                Once a run has started, closing the browser window ends nothing, it goes on in
+                Keiko; the one exception, on Windows and Linux, stands in section 06. "Stop Keiko"
+                asks first while a run works; closing its terminal, signing out or shutting down
+                cannot wait for an answer and ends the run. A computer that sleeps, a closed laptop
+                for example, holds the run: nothing works, and neither the hour for an answer nor
+                the half hour of Undo nor the times of section 05 count. When it wakes up in time
+                the run goes on by itself, and one line in the conversation says why it took so
+                long: "The computer slept from 12:10 to 13:05, the run waited" (<span lang="de"
+                  >Der Computer schlief von 12:10 bis 13:05, der Lauf hat gewartet</span
+                >). Only the time limit of the run goes on, as in a pause, because it ends what the
+                person allowed; a night is usually longer, and then the run has failed, with that
+                reason and Continue. The line about the sleep stands there too, so that nobody looks
+                for a run that worked all night.
+              </li>
+              <li>
+                A time says its day as soon as it is another one, in every headline, answer and
+                result: "yesterday, 14:07", "Fri, 14:07" (<span lang="de"
+                  >gestern, 14:07; Fr., 14:07</span
+                >).
+              </li>
+            </ul>
+          </div>
+          <div class="card">
+            <h3>What holds at every depth</h3>
+            <ul>
+              <li>
+                Beside every thought stand the facts: files, commands, tests. A thought is no proof.
+              </li>
+              <li>
+                "Explain this" stands at the right end of the head of everything that is open, and
+                of every question. It opens the Keiko chat with the question written in and the
+                place attached. Nothing runs before the person sends it; the chat names the model
+                that will answer, and the answer links to the real steps.
+              </li>
+              <li>
+                The path in the bar leads back to every level above, and there to the same line.
+                Where it has no room it shows the last level above. The Overview returns to the same
+                list, line and search word. Keiko remembers the depth a person last worked in.
+              </li>
+              <li>
+                A chevron at the end of a row says that something is inside, also when several rows
+                are folded into one. A row without one is complete. Where something could be
+                expected and is not there, the place says why.
+              </li>
+              <li>
+                A control keeps its place as long as its thing is there. Pause works at any time,
+                also while an agent's question waits and with agents at work; Continue then stands
+                in the same place. Only while the run itself waits for an answer and nothing else
+                works there is nothing to pause, and only Stop stands there. Where a control goes
+                while it has the focus, the focus moves on: from Pause to Stop, from a closed notice
+                to the headline, which keeps its words, from an expired question, Stop, Continue,
+                "Give 1 more hour" or a queued message taken back to the composer, from "Take back"
+                and Undo to the line that says so, from "Latest ↓" to the conversation, from "Stop
+                this command" and "Stop this agent" to the line that says it was stopped, from
+                "Answer both together…", "One by one", "Ask again" and "To the question" to the
+                title of the question, from "Close the overview" to the button "Overview", from the
+                X in the search to its field, from "Show 3 more" to the first of them, from "Read
+                on" to the text, from the closed raw data to the row that opened it. Stop is always
+                the last one on the right. A click on it and Esc do the same. Esc counts for the run
+                only in the composer and in the conversation; in a dialog, a menu or the search it
+                closes or clears that. Both ask first unless the run has only read so far; with
+                agents at work the question names them, "Stop the run and its 10 agents?" (<span
+                  lang="de"
+                  >Lauf und seine 10 Agenten beenden?</span
+                >), because agents do not come back.
+              </li>
+              <li>
+                The search at the top of the Overview finds words in messages, answers, thoughts,
+                commands, outputs and files, also those of the agents and their reports, and opens
+                the place at any depth with the word marked. It covers every run of the task, and a
+                hit from an earlier day says the day; "action 17" finds every action 17, each with
+                its agent, run and time in its path. One action is one result. It reads what the
+                window may show: nothing hidden is a hit, and it says so when a shortened output
+                could not be searched. Clearing it returns to the place left; a jump stops the
+                conversation from following, "Latest ↓" brings it back. ⋯ copies a link to what is
+                open.
+              </li>
+              <li>
+                The first depth tells how long the run works, how long the present action takes and
+                how long somebody has waited: that tells a working run from a frozen one. Where
+                somebody is needed or one thing hangs, the headline gives the place to that and
+                leaves the length of the run out. A row in a list has no time: whoever sends nothing
+                new for five minutes, or runs one command for ten, rises to the headline by itself.
+                Only attempts and search hits have one, because there the time tells them apart, and
+                answers, because they are looked up later.
+              </li>
+              <li>
+                In a run the result comes last, because the conversation goes on below it. An agent
+                takes no answer, so its report comes before the course that led there. An action and
+                the raw data say how it ended in their head and then stand in the order it happened.
+              </li>
+              <li>
+                A step is a step of the plan. What the model does one by one, a read, a command, an
+                edit, is an action.
+              </li>
+              <li>
+                Keiko is who works for the person; an agent is who Keiko sends. No third name for
+                either.
+              </li>
+            </ul>
+          </div>
+        </div>
+        <div class="card wr-tablecard">
+          <table class="sev-table map-table wr-table">
+            <thead>
+              <tr>
+                <th>Headline</th>
+                <th>German</th>
+                <th>Level</th>
+                <th>Second line</th>
+                <th>Action under it</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>Everything is running</td>
+                <td lang="de">Alles läuft</td>
+                <td>breathing dot</td>
+                <td>The step of the plan and how long the run works</td>
+                <td>None</td>
+              </tr>
+              <tr>
+                <td>Not started yet</td>
+                <td lang="de">Noch nicht gestartet</td>
+                <td>Info</td>
+                <td>
+                  What it waits for: free memory, or other runs that are starting; and what helps,
+                  closing other programs
+                </td>
+                <td>None: Stop stands below</td>
+              </tr>
+              <tr>
+                <td>Working</td>
+                <td lang="de">Arbeitet</td>
+                <td>breathing dot</td>
+                <td>The step, that the last check or an agent failed, how long</td>
+                <td>None</td>
+              </tr>
+              <tr>
+                <td>Keiko needs you · One agent needs you · 2 agents need you</td>
+                <td lang="de">
+                  Keiko braucht dich · Ein Agent braucht dich · 2 Agenten brauchen dich
+                </td>
+                <td>Warning</td>
+                <td>
+                  How long there is still time to answer, an hour from the start, and what happens
+                  then; that the others go on. When two agents ask, whose question ends first. A
+                  question of the model itself has no end of its own, so its line says that the run
+                  waits
+                </td>
+                <td>
+                  The question is above the composer; in its last ten minutes "Give 1 more hour"
+                </td>
+              </tr>
+              <tr>
+                <td>Not making progress</td>
+                <td lang="de">Kommt nicht voran</td>
+                <td>Info</td>
+                <td>
+                  The counted fact, for example the third failure of the same check; the list is in
+                  section 05
+                </td>
+                <td>Write a message; closable</td>
+              </tr>
+              <tr>
+                <td>Changes other files too</td>
+                <td lang="de">Ändert auch andere Dateien</td>
+                <td>Info</td>
+                <td>Which place the person named and which file changed</td>
+                <td>Write a message; closable</td>
+              </tr>
+              <tr>
+                <td>One agent is not making progress</td>
+                <td lang="de">Ein Agent kommt nicht voran</td>
+                <td>Info</td>
+                <td>Which one, and the counted fact</td>
+                <td>Open the agent; closable</td>
+              </tr>
+              <tr>
+                <td>One command takes long</td>
+                <td lang="de">Ein Befehl dauert lange</td>
+                <td>Info</td>
+                <td>
+                  Which one, whose, and for how long; the person can wait, look inside or stop this
+                  one command
+                </td>
+                <td>Open the command; closable</td>
+              </tr>
+              <tr>
+                <td>One agent has gone quiet</td>
+                <td lang="de">Ein Agent meldet sich nicht</td>
+                <td>Info</td>
+                <td>Which one, how long; the person can wait, or open it and stop it</td>
+                <td>Open the agent; closable</td>
+              </tr>
+              <tr>
+                <td>Waiting for the model</td>
+                <td lang="de">Wartet auf das Modell</td>
+                <td>Info</td>
+                <td>
+                  "The model service cannot be used right now. Keiko has been trying for 3 min", or
+                  "No answer yet for 5 min. Some services send it only when it is complete" (<span
+                    lang="de"
+                    >Seit 5 Min. noch keine Antwort. Manche Dienste senden sie erst, wenn sie fertig
+                    ist</span
+                  >); before that the line above the composer says it alone
+                </td>
+                <td>
+                  Go on with another model: ends this run and starts the next one from here, so it
+                  asks first like Stop; closable while the service can be used
+                </td>
+              </tr>
+              <tr>
+                <td>Pausing</td>
+                <td lang="de">Wird pausiert</td>
+                <td>Info</td>
+                <td>
+                  What still runs to its end; after that nothing new starts, and the agents start
+                  nothing new either. A command in the background is named and goes on
+                </td>
+                <td>None</td>
+              </tr>
+              <tr>
+                <td>Paused</td>
+                <td lang="de">Pausiert</td>
+                <td>Info</td>
+                <td>
+                  The step, since when, that nothing new starts until the person continues; how many
+                  agents hold with it, and when the run ends at the latest
+                </td>
+                <td>None: Continue stands where Pause was</td>
+              </tr>
+              <tr>
+                <td>One command still runs</td>
+                <td lang="de">Ein Befehl läuft noch</td>
+                <td>Info</td>
+                <td>
+                  What the last checks said; which command goes on until the person stops it, at the
+                  latest until the time limit of the run, and that "Prepare commit" and Undo come
+                  then. After both the headline is the one the run would have had without the
+                  command, not "Stopped" or "Failed"
+                </td>
+                <td>None: Stop stands below</td>
+              </tr>
+              <tr>
+                <td>Undone</td>
+                <td lang="de">Rückgängig gemacht</td>
+                <td>grey check</td>
+                <td>
+                  By whom and when, how many files are as before the request, or after "Continue" as
+                  they were when the person continued, "as they were at 14:41", and until when the
+                  changes can be restored. The note in the composer then says that going on ends
+                  that
+                </td>
+                <td>None: Restore changes stands in the result card</td>
+              </tr>
+              <tr>
+                <td>Stopping</td>
+                <td lang="de">Wird beendet</td>
+                <td>Info</td>
+                <td>
+                  What Keiko still ends: a command, agents. Only when it takes longer than a second
+                </td>
+                <td>None</td>
+              </tr>
+              <tr>
+                <td>Something may still be running</td>
+                <td lang="de">Vielleicht läuft noch etwas</td>
+                <td>Warning</td>
+                <td>
+                  After a stop or a crash Keiko cannot confirm that every program of the run has
+                  ended; files in this folder may still change, and what ends it. While Keiko still
+                  checks, the line says that and there is no Continue yet
+                </td>
+                <td>
+                  "Check again"; Continue, when the check could not confirm it: it goes on, and the
+                  warning stays in the line of the run before
+                </td>
+              </tr>
+              <tr>
+                <td>Stopped</td>
+                <td lang="de">Beendet</td>
+                <td>Info</td>
+                <td>
+                  By whom, when, after how long, or "You closed the model's question"; when Keiko
+                  itself could not show that question, it says so; the agents that ended with it;
+                  what is changed stays. "Continue" starts the next run from here; agents that ended
+                  do not come back, it may start new ones
+                </td>
+                <td>Continue</td>
+              </tr>
+              <tr>
+                <td>Interrupted</td>
+                <td lang="de">Unterbrochen</td>
+                <td>Warning</td>
+                <td>
+                  What happened and when: Keiko was closed while it changed a file, which one, that
+                  it may be incomplete, and that "Continue" starts with it; or while several were
+                  being changed, how many, each marked in the result; while it did something outside
+                  the folder, a comment in Jira or a push, that nobody knows whether it arrived,
+                  that the person looks there first and that Keiko never sends it again by itself;
+                  while it worked; or while it waited for an answer, the question ended with it.
+                  After a crash Keiko knows less and says only that: "Keiko ended unexpectedly, last
+                  seen at 14:07" (<span lang="de"
+                    >Keiko wurde unerwartet beendet, zuletzt aktiv um 14:07</span
+                  >). How many agents ended with it; they do not come back
+                </td>
+                <td>
+                  Continue; before it "Look at tax.ts" or "Look at the 4 files" when they may be
+                  incomplete, or the way to the place outside, "Open SHOP-214"
+                </td>
+              </tr>
+              <tr>
+                <td>Failed</td>
+                <td lang="de">Fehlgeschlagen</td>
+                <td>Error</td>
+                <td>
+                  The reason in plain words, the list is in section 05. What is changed stays, and
+                  it can go on from here; after a change that could only be taken back in part, that
+                  the files have to be looked at first and under which name the person's original
+                  was kept
+                </td>
+                <td>The way out from section 05, two at most</td>
+              </tr>
+              <tr>
+                <td>Done · Done, without a check · Done, tests failed</td>
+                <td lang="de">Fertig · Fertig, ohne Prüfung · Fertig, Tests fehlgeschlagen</td>
+                <td>
+                  Success when the rule below says "passed"; otherwise a grey check, and the words
+                  say why
+                </td>
+                <td>
+                  How much of the plan the model ticked off, nothing when there was no plan, when
+                  and after how long, and that the checks passed; how many agents failed; that
+                  nothing was changed; that no check ran Keiko can count; or how many tests failed
+                  in a run that changed nothing
+                </td>
+                <td>None</td>
+              </tr>
+              <tr>
+                <td>Done, not checked</td>
+                <td lang="de">Fertig, nicht geprüft</td>
+                <td>Warning</td>
+                <td>
+                  When and after how long; which check is out of date and what it had said, or why
+                  it did not run: it could not start, was not allowed, nobody answered, the person
+                  stopped it, or its result is unknown, behind a pipe or in the background
+                </td>
+                <td>"Let Keiko check…" in the result; writes the request, the person sends it</td>
+              </tr>
+              <tr>
+                <td>Done, one step is still open · 2 steps are still open</td>
+                <td lang="de">Fertig, ein Schritt ist noch offen · 2 Schritte sind noch offen</td>
+                <td>Warning</td>
+                <td>
+                  That the checks passed, and which commit, push or pull request did not happen and
+                  who refused it. When a check is missing too, the line says both
+                </td>
+                <td>In the result, beside the step, one way out</td>
+              </tr>
+              <tr>
+                <td>This agent is working</td>
+                <td lang="de">Dieser Agent arbeitet</td>
+                <td>breathing dot</td>
+                <td>How long, its tokens, its model when it is another one</td>
+                <td>None</td>
+              </tr>
+              <tr>
+                <td>This agent needs you</td>
+                <td lang="de">Dieser Agent braucht dich</td>
+                <td>Warning</td>
+                <td>How long there is still time to answer</td>
+                <td>"To the question" at the bottom leads to it: it is answered in the run</td>
+              </tr>
+              <tr>
+                <td>This agent is paused · is not making progress</td>
+                <td lang="de">Dieser Agent ist pausiert · kommt nicht voran</td>
+                <td>Info</td>
+                <td>With the run, since when · the same rule as for the run</td>
+                <td>Stop this agent stands below; the second is closable</td>
+              </tr>
+              <tr>
+                <td>This agent has gone quiet</td>
+                <td lang="de">Dieser Agent meldet sich nicht</td>
+                <td>Info</td>
+                <td>Since when; the person can wait or stop it</td>
+                <td>Stop this agent stands below; closable</td>
+              </tr>
+              <tr>
+                <td>This agent is done</td>
+                <td lang="de">Dieser Agent ist fertig</td>
+                <td>grey check</td>
+                <td>When, after how long, its tokens; Keiko has its report</td>
+                <td>None</td>
+              </tr>
+              <tr>
+                <td>This agent has failed</td>
+                <td lang="de">Dieser Agent ist fehlgeschlagen</td>
+                <td>Error</td>
+                <td>
+                  The reason, when, after how long; its changes stay, Keiko knows and decides how to
+                  go on
+                </td>
+                <td>None</td>
+              </tr>
+              <tr>
+                <td>One command of this agent takes long</td>
+                <td lang="de">Ein Befehl dieses Agenten dauert lange</td>
+                <td>Info</td>
+                <td>Which command and how long, as in the list; closable like the other notices</td>
+                <td>Stop this agent, in the line above the composer</td>
+              </tr>
+              <tr>
+                <td>This agent was stopped</td>
+                <td lang="de">Dieser Agent wurde beendet</td>
+                <td>Info</td>
+                <td>
+                  By whom, when; its changes stay, Keiko knows and decides how to go on. When the
+                  run itself ended: "With the run, at 14:08. Its changes stay" (<span lang="de"
+                    >Mit dem Lauf, um 14:08. Seine Änderungen bleiben</span
+                  >)
+                </td>
+                <td>None</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="wf-rules">
+          <div class="card">
+            <h3>Passed, failed or not checked</h3>
+            <ul>
+              <li>
+                Every check counts by itself, tests, types, build, and "npm test" is another one
+                than "npm test -- invoice". Its latest result counts. A later pass of the same
+                script without the narrowing words settles the narrower one, when these are plain
+                names, "invoice", and no options, "--config e2e": only then it ran those tests as
+                well.
+              </li>
+              <li>
+                Failed: the run came to its end by itself, a check failed, and no code was changed
+                after it. Documentation is no code. A run the person stopped is "Stopped", whatever
+                the last check said; the card says that. Stopping only a command that was left over
+                does not count as that.
+              </li>
+              <li>
+                Not checked: a check that failed has not passed since, also when a smaller one did;
+                code was changed after the last pass; or a check did not get to run, though the run
+                came to its end; or its result is unknown, behind a pipe or a semicolon or in the
+                background, and no other check says more. A question for such a line says that
+                before (picture "A line of several commands").
+              </li>
+              <li>Passed: none of this, and at least one check passed.</li>
+              <li>
+                Under the checks the card names what the run had raised and nobody may have seen,
+                each as one line with its place: an agent that failed, a question that expired, with
+                its time, a changed test, and files changed outside what the person named, "Changed
+                outside src/invoice: send.ts" (<span lang="de"
+                  >Außerhalb von src/invoice geändert: send.ts</span
+                >). They are Info and change nothing about passed or not.
+              </li>
+              <li>
+                In a run that changed nothing a failed check is the answer, not a failure: "Done,
+                tests failed", grey. Only while no change of an earlier run still waits for its
+                check; then it has failed.
+              </li>
+              <li>
+                Tests that already failed before the first change are named, "failed before this run
+                too" (<span lang="de">schon vor diesem Lauf fehlgeschlagen</span>), when they ran
+                before it. The run has still failed: Keiko sees that the command fails, not that it
+                is for the same reason.
+              </li>
+            </ul>
+          </div>
+          <div class="card">
+            <h3>When it goes on after the end</h3>
+            <ul>
+              <li>
+                "Continue" after an end and a new message start the next run in the same
+                conversation, from the files as they are; a yes "for this run" is over then.
+                Continue sends "Go on from here" (<span lang="de">Mach von hier weiter</span>) with
+                the reason of the end, readable like every message of the person. There is no second
+                word for it. Continue after a pause stays in the same run. After Continue the
+                person's own request stays pinned, not "Go on from here", and the run before folds
+                to one line with its end and its files. The header counts every file with changes
+                not committed yet, whoever made them and in whichever run: that is what "Review
+                changes" and "Prepare commit" show. The result card counts its own run and names
+                what is left from before, "1 more file from the run before, not committed yet"
+                (<span lang="de">1 weitere Datei aus dem Lauf davor, noch ohne Commit</span>). A new
+                message of the person is a new request and is pinned itself. When the model starts
+                without what it knew, after a crash or with another model, the line of the run
+                before says so: "The model got an excerpt of the conversation" (<span lang="de"
+                  >Das Modell hat einen Auszug des Gesprächs bekommen</span
+                >). While Undo is offered the note in the composer and the words beside the buttons
+                of the headline say that going on ends it. Opened, the line of the run before shows
+                its result card, without Undo, and says so: "Undo is no longer possible, you went
+                on" (<span lang="de">Rückgängig machen geht nicht mehr, du hast weitergemacht</span
+                >). After the half hour it says "The time for Undo is over" (<span lang="de"
+                  >Die Zeit für Rückgängig ist vorbei</span
+                >). When the person or another run has changed one of these files after the end, or
+                one Keiko edited, Undo is refused, names it and loses nothing; the button goes, and
+                the line says that every other file can still be reverted by itself in "Review
+                changes". Before that its button names the end, "Undo (until 14:59)"; after a sleep
+                the time on it has moved by as long as the computer slept. It takes back what was
+                changed since the person's newest request; a message sent while Keiko worked belongs
+                to it, "Continue" is a request of its own. Also what was changed by agents and by
+                commands in the folder, and first lists the files; where Keiko could take back only
+                a part, there is no button and the card says why. Files that Git ignores and new
+                files over 2 MB are not recorded; they stay as they are, and the question before
+                Undo says so. A commit of these files ends it as well, and so does choosing another
+                folder. Without the coding service or after Keiko was closed there is none, and the
+                card says so. After that a single file can be reverted in "Review changes" as long
+                as Keiko still has it from before the run, and the line that says Undo is gone says
+                that too; after a commit, for example, it cannot, and the file says why. After Undo
+                the card adds what is left to look at: "Some changes are still staged for the
+                commit. Look at them in the Git window" (<span lang="de"
+                  >Einige Änderungen sind noch für den Commit vorgemerkt. Sieh sie dir im
+                  Git-Fenster an</span
+                >), or that the files are neither as before nor as after: then a message waits until
+                the person has put them right by hand, or ends the run.
+              </li>
+              <li>
+                While a command still runs in the background the run is not over: there is an answer
+                and the result card with "Review changes"; "Prepare commit" and Undo come with the
+                end, because the command may still change files, and the headline says which command
+                is left. For the rail and the notice of the system the work is done. A message goes
+                on in the same run and leaves the command running. The model may add to its answer
+                when the command ends.
+              </li>
+              <li>
+                Whoever closes Keiko ends the run, its agents, its commands and an open question,
+                also when it was paused: "Interrupted". Nothing starts by itself afterwards, except
+                a continuation the model has scheduled. In the two modes that ask the person has
+                allowed it, in Full access the model may schedule one without a question. The result
+                card names it with its time, whether it comes back and until when, and "Delete"
+                (<span lang="de">Löschen</span>), and its run says in the first line that it started
+                by itself. If the next run needs the answer, it asks again.
+              </li>
+            </ul>
+          </div>
+        </div>
+        <div class="card wr-heads" data-wr-headlines></div>
+        <div class="card wr-tablecard">
+          <table class="sev-table map-table wr-table">
+            <thead>
+              <tr>
+                <th>Tried and not taken</th>
+                <th>Why</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>The headline above the composer</td>
+                <td>A newcomer read it third, after the request and the plan.</td>
+              </tr>
+              <tr>
+                <td>One line under the header, over the full width</td>
+                <td>
+                  Found first as well, but it reads as part of the toolbar and has no room for the
+                  step.
+                </td>
+              </tr>
+              <tr>
+                <td>Big buttons "10 agents" and "4 files" under the headline</td>
+                <td>A second way to what the header and the conversation already open.</td>
+              </tr>
+              <tr>
+                <td>A bar with one part per step</td>
+                <td>
+                  It said the same as "Step 3 of 5" and looked like a promise about the time left.
+                </td>
+              </tr>
+              <tr>
+                <td>An estimate of the time left</td>
+                <td>Nobody can know it, so Keiko does not name one.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="sec" id="moments">
+        <div class="sec-head">
+          <div class="num">02 — WHILE IT WORKS</div>
+          <h2>One run from start to end</h2>
+          <p>
+            The plan is the table of contents of the run. A finished step folds to one line with the
+            last thing the model said, which goes when the answer is there, because that says it
+            better; the current one is open, the coming ones are already there. The headline says
+            how the run goes and which step of the plan it is at; the line above the composer says
+            what happens at this second and holds Pause and Stop. Both are always in view; only in a
+            small window with an open question its words give way, Pause and Stop stay. Its clock
+            counts seconds for an action, "0:12", and speaks from the first minute on, "for 1 min".
+            While agents work, and while the run is paused, it names the newest event instead,
+            "Latest: …" (<span lang="de">Zuletzt: …</span>), and how long ago or when it was. A
+            click on the headline goes to the step it names. The conversation follows the step at
+            work, not the steps still to come.
+          </p>
+        </div>
+        <div class="wf-stage" data-wr data-run="working" data-size="large" data-detail="">
+          <fieldset class="wf-switch" aria-label="Moment">
+            <button type="button" data-set="run=start"><span data-de="Beginn">Start</span></button>
+            <button type="button" data-set="run=working">
+              <span data-de="Minute 8">Minute 8</span>
+            </button>
+            <button type="button" data-set="run=stuck">
+              <span data-de="Minute 20, festgefahren">Minute 20, stuck</span>
+            </button>
+            <button type="button" data-set="run=end"><span data-de="Fertig">Done</span></button
+            ><button type="button" data-set="run=unproven">
+              <span data-de="Nicht geprüft">Not checked</span></button
+            ><button type="button" data-set="run=choice">
+              <span data-de="Das Modell fragt">The model asks</span></button
+            ><button type="button" data-set="run=queued">
+              <span data-de="Nachricht wartet">Message queued</span></button
+            ><button type="button" data-set="run=long">
+              <span data-de="Langer Befehl">Long command</span></button
+            ><button type="button" data-set="run=paused">
+              <span data-de="Pausiert">Paused</span></button
+            ><button type="button" data-set="run=stopped">
+              <span data-de="Beendet">Stopped</span></button
+            ><button type="button" data-set="run=failed">
+              <span data-de="Fehlgeschlagen">Failed</span></button
+            ><button type="button" data-set="run=again">
+              <span data-de="Nach „Fortsetzen“">After “Continue”</span></button
+            ><button type="button" data-set="run=interrupted">
+              <span data-de="Unterbrochen">Interrupted</span>
+            </button>
+          </fieldset>
+          <fieldset class="wf-switch" aria-label="Detail">
+            <button type="button" data-set="detail="><span data-de="Kompakt">Compact</span></button
+            ><button type="button" data-set="detail=true">
+              <span data-de="Ausführlich">Detailed</span>
+            </button>
+          </fieldset>
+          <fieldset class="wf-switch" aria-label="Window size">
+            <button type="button" data-set="size=large">
+              <span data-de="Großes Fenster">Large window</span>
+            </button>
+            <button type="button" data-set="size=half">
+              <span data-de="Halber Bildschirm">Half a screen</span>
+            </button>
+            <button type="button" data-set="size=small">
+              <span data-de="Kleines Fenster">Small window</span>
+            </button>
+          </fieldset>
+          <div class="wr-mount"></div>
+        </div>
+      </section>
+
+      <section class="sec" id="depth">
+        <div class="sec-head">
+          <div class="num">03 — ONE INSIDE THE OTHER</div>
+          <h2>From one line to the raw data</h2>
+          <p>
+            Each depth is one click below the one before, down to everything Keiko keeps; what it
+            hides or no longer has says so. An action opens in its place; the raw data opens in the
+            shared viewer. Compact and Detailed, in the menu ⋯, only choose what is open at first;
+            Keiko remembers the choice.
+          </p>
+        </div>
+        <div class="wf-stage" data-wr data-depth="3" data-size="large">
+          <fieldset class="wf-switch" aria-label="Depth">
+            <button type="button" data-set="depth=1">
+              <span data-de="1 Überblick">1 At a glance</span>
+            </button>
+            <button type="button" data-set="depth=2">
+              <span data-de="2 Aktionen">2 Actions</span>
+            </button>
+            <button type="button" data-set="depth=3">
+              <span data-de="3 Eine Aktion">3 One action</span>
+            </button>
+            <button type="button" data-set="depth=4">
+              <span data-de="4 Rohdaten">4 Raw data</span></button
+            ><button type="button" data-set="depth=asked">
+              <span data-de="4, eine Frage wartet">4, a question waits</span>
+            </button>
+          </fieldset>
+          <div class="wr-mount"></div>
+        </div>
+        <div class="card wr-loose">
+          <h3>Where the way down ends, it says so</h3>
+          <div data-wr-ends></div>
+        </div>
+        <div class="wf-rules">
+          <div class="card">
+            <h3>Do</h3>
+            <ul>
+              <li>
+                Make a file inside the folder of the run a link where a question, a result, an
+                answer or an opened action names it, and in an output where its line stands with it.
+                The command itself stays plain text, it is read as a whole. The link opens at the
+                line; when the file has changed since, it says that the line may have moved. A rule
+                the model was given names its document and page and opens it there.
+              </li>
+              <li>
+                Open an action that is still at work like any other: since when, how long so far,
+                and the output up to now, whose end the view follows. Where nothing is passed on
+                before the end it says "The output comes when the command is over" (<span lang="de"
+                  >Die Ausgabe kommt, wenn der Befehl fertig ist</span
+                >).
+              </li>
+              <li>
+                Keep three things apart in an opened action: what the model thought, what it asked
+                for and received, and what happened. Keiko writes the last one from its own events.
+              </li>
+              <li>
+                Show the number, the time and the duration of an opened action in the line under its
+                name, and nowhere above it; the raw data have the number in their path. Tokens
+                belong to a call of the model, which may ask for several actions; they stand in the
+                raw data.
+              </li>
+              <li>
+                Say when the model saw less than there is: "The model received 40 of 900 lines"
+                (<span lang="de">Das Modell hat 40 von 900 Zeilen bekommen</span>). It often
+                explains a wrong next step.
+              </li>
+              <li>
+                Say it when something is missing, without blaming the model: "There is no thought
+                for this action." It may have sent none, or the administrator has switched it off.
+              </li>
+              <li>
+                Hide what Keiko recognises as a password or key, on the way to the window and to the
+                clipboard, and promise no more than that. What Keiko remembers about a person is not
+                shown in a run; the place says that it was given to the model.
+              </li>
+            </ul>
+          </div>
+          <div class="card">
+            <h3>Don't</h3>
+            <ul>
+              <li>Show reasoning as proof. It is what the model writes about itself.</li>
+              <li>
+                Take "all tests pass" in the model's words as a check. Only a check Keiko saw
+                counts.
+              </li>
+              <li>
+                Cut an answer, a command or an output without a way to the rest. Where the runtime
+                itself delivered less, the action says how much is missing.
+              </li>
+              <li>
+                Guess a duration the runtime did not report. A token count that Keiko estimated says
+                "about".
+              </li>
+              <li>
+                Name the gateway or the model as the slow part. Keiko knows that no answer has come
+                yet and for how long, and only sometimes that the gateway cannot be reached.
+              </li>
+            </ul>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="agents">
+        <div class="sec-head">
+          <div class="num">04 — AGENTS</div>
+          <h2>A run of runs</h2>
+          <p>
+            The conversation names the agents where they were started, with their count and state.
+            The list has one place: the Overview, beside the conversation in a wide window and in
+            its place under 880 px; what else the Overview holds, also in a run without agents, is
+            on <a href="coding-workbench-frame.html">Workbench Frame</a>. Three clicks lead from "10
+            agents" to the thought behind one change: the list, the agent, its action. An agent
+            opens in the same window with the same depths, and the way back names the task.
+          </p>
+        </div>
+        <div class="wf-stage" data-wr data-run="agents10" data-size="large" data-detail="">
+          <fieldset class="wf-switch" aria-label="Agents">
+            <button type="button" data-set="run=agents10">
+              <span data-de="10 Agenten">10 agents</span></button
+            ><button type="button" data-set="run=agents10list">
+              <span data-de="Ihre Liste">Their list</span></button
+            ><button type="button" data-set="run=agentopen">
+              <span data-de="Ein Agent">One agent</span></button
+            ><button type="button" data-set="run=agentstep">
+              <span data-de="Eine seiner Aktionen">One of its actions</span></button
+            ><button type="button" data-set="run=agentdone">
+              <span data-de="Agent fertig">Agent done</span></button
+            ><button type="button" data-set="run=agentfailed">
+              <span data-de="Agent fehlgeschlagen">Agent failed</span></button
+            ><button type="button" data-set="run=agents10you">
+              <span data-de="Einer braucht dich">One needs you</span></button
+            ><button type="button" data-set="run=agents10youlist">
+              <span data-de="Einer braucht dich, Liste">One needs you, list</span></button
+            ><button type="button" data-set="run=agentopenyou">
+              <span data-de="Ein anderer braucht dich">Another needs you</span></button
+            ><button type="button" data-set="run=agents10parts">
+              <span data-de="Eine Zeile mit mehreren Befehlen"
+                >A line of several commands</span
+              ></button
+            ><button type="button" data-set="run=agents10two">
+              <span data-de="Zwei brauchen dich">Two need you</span></button
+            ><button type="button" data-set="run=agents10both">
+              <span data-de="Beide zusammen">Both together</span></button
+            ><button type="button" data-set="run=agents10still">
+              <span data-de="Einer meldet sich nicht">One has gone quiet</span></button
+            ><button type="button" data-set="run=agent4">
+              <span data-de="4 Agenten">4 agents</span></button
+            ><button type="button" data-set="run=agent1">
+              <span data-de="1 Agent">1 agent</span></button
+            ><button type="button" data-set="run=agents12">
+              <span data-de="12 Agenten">12 agents</span></button
+            ><button type="button" data-set="run=agents10end">
+              <span data-de="Fertig, ein Agent fehlgeschlagen">Done, one agent failed</span></button
+            ><button type="button" data-set="run=search">
+              <span data-de="Suche">Search</span>
+            </button>
+          </fieldset>
+          <div class="wr-mount"></div>
+        </div>
+        <div class="wf-rules">
+          <div class="card">
+            <h3>Order and state</h3>
+            <ul>
+              <li>
+                Needs you first, then failed, then who is quiet, makes no progress or waits long for
+                one command, with the sign of Info and that fact in words, then working, then
+                paused, then done or stopped; paused and stopped have the sign of Info. Within a
+                group they keep the order in which they started. This order is made when the list
+                opens; while it is open rows keep their place and only change their words, and who
+                needs the person goes to the top at once. Done folds from the fourth finished agent.
+              </li>
+              <li>
+                A row names the task and what the agent does now, nothing else, in two lines each at
+                most. Time and tokens stand in the opened agent, its model when it is another one;
+                internal agent names stay in the raw data. In an opened agent the header counts the
+                files this agent edited.
+              </li>
+              <li>
+                An agent started by another agent stands under it, one level in. An agent takes no
+                messages, so its view has no composer but says so. "Write to Keiko" opens the
+                message in the run and names this agent in it. It reaches Keiko at its next action,
+                also while agents work, and only while a question is open after the answer; they go
+                on until Keiko or the person stops them, so "Stop this agent" and Pause are the
+                faster way.
+              </li>
+              <li>
+                A done, failed or stopped agent stays open to read like a working one: its report
+                first, or that there is none, then what it thought and did.
+              </li>
+              <li>
+                "Stop this agent" stands in the opened agent and stops only this one. It asks first
+                and says that the changes stay. Keiko knows and goes on, and agents it had started
+                end with it. Pause and Stop of the whole run stay in the run, so nobody stops the
+                wrong thing.
+              </li>
+              <li>
+                Pausing the run holds the agents too, each after the action it is at. Where agents
+                cannot be held, section 06, the second line says "2 agents ended with the pause"
+                (<span lang="de">2 Agenten endeten mit der Pause</span>). Stopping the run ends
+                them.
+              </li>
+              <li>
+                Gone quiet means: nothing new for five minutes, also when only the model's answer is
+                missing; the second line says that then, "no answer from the model for 5 min". Who
+                runs a command, waits for an agent below or for the person says that instead.
+              </li>
+            </ul>
+          </div>
+          <div class="card">
+            <h3>What is not claimed</h3>
+            <ul>
+              <li>
+                A question shows which files a command starts, whether they are still the same as at
+                the start of the run, and how many others changed, all from Keiko. What it can do is
+                the boundary this one command really gets, not a promise of what it will do; where
+                no boundary holds, the question says "can do what your account can do, so allow it
+                only if you trust where the project comes from" (<span lang="de"
+                  >kann, was dein Konto kann; erlaube es nur, wenn du der Herkunft des Projekts
+                  vertraust</span
+                >). When Keiko may load missing packages before a check, the question says that as
+                well. The agent's reason stands apart and begins with "not checked by Keiko" (<span
+                  lang="de"
+                  >von Keiko nicht geprüft</span
+                >).
+              </li>
+              <li>
+                A program that a command left running can go on after the end, at most until the
+                time for Undo is over; the effect of the command holds for it too.
+              </li>
+              <li>
+                "For this run" is offered for a command. A commit, a push and a pull request that
+                Keiko makes are asked for each time, wherever the mode asks. A command that is
+                allowed can change the Git history of an opened folder as well, and its effect says
+                so.
+              </li>
+              <li>
+                "Report received" is a fact: the runtime handed it over. Whether it was used cannot
+                be proven, so no word says it.
+              </li>
+              <li>
+                Tests passed or failed is said only of a check whose own result Keiko saw. A check
+                behind a pipe or a semicolon, or moved to the background, shows "ended, result
+                unknown" (<span lang="de">Zu Ende, Ergebnis unbekannt</span>). A change means one
+                Keiko saw: an edit of the run or its agents, or files a finished command of the run
+                changed. What this run cannot see, a command of an agent, one in the background,
+                another run in this folder, the person, is not counted; the card therefore says
+                "after Keiko's last change" and names such a command on a line of its own.
+              </li>
+              <li>
+                The grey check of a step or an agent says that it ended; the model ticks its plan
+                itself. Green is only for a check Keiko saw pass, and for a run whose checks all
+                passed after its last change.
+              </li>
+            </ul>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="hints">
+        <div class="sec-head">
+          <div class="num">05 — WHEN IT DRIFTS OR FAILS</div>
+          <h2>A calm notice from real events</h2>
+          <p>
+            The notice is the headline itself: Info, never a warning colour, because nothing broke
+            and the run goes on. A second card would say the same twice. One at a time, once per
+            cause, always closable; closing it means "keep going": the headline is "Working" then,
+            its second line keeps the fact in plain words, for example that "npm test" has been
+            running for 25 min, and the notice comes again only when the rule is met anew, counted
+            from then on. A message of the person closes it too, except for a long command and for
+            the model: there the message has to wait for the same thing. Each rule reads events
+            Keiko has; no model judges another model.
+          </p>
+        </div>
+        <div class="card wr-tablecard">
+          <table class="sev-table map-table wr-table">
+            <thead>
+              <tr>
+                <th>Headline and second line</th>
+                <th>German</th>
+                <th>Rule</th>
+                <th>Threshold</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>Not making progress. "npm test" failed for the 3rd time</td>
+                <td lang="de">Kommt nicht voran. „npm test“ ist zum 3. Mal fehlgeschlagen</td>
+                <td>
+                  One check Keiko knows ended with an error again, and it did not pass in between.
+                  The sentence names the command, because that is what was counted. Where Keiko can
+                  read how many tests failed, it does not count while that number falls. Counted for
+                  the run and for each agent by itself; for an agent the headline is "One agent is
+                  not making progress" with "Open the agent".
+                </td>
+                <td>3 failures of the same check in one request</td>
+              </tr>
+              <tr>
+                <td>Not making progress. No step of the plan has finished for 11 min</td>
+                <td lang="de">
+                  Kommt nicht voran. Seit 11 Min. ist kein Schritt des Plans fertig geworden
+                </td>
+                <td>
+                  Actions go on, but no step of the plan changes to done. Time spent paused, in one
+                  command, waiting for the person or for agents does not count.
+                </td>
+                <td>10 minutes and at least 15 actions</td>
+              </tr>
+              <tr>
+                <td>Not making progress. Nothing changed and nothing checked for 15 min</td>
+                <td lang="de">
+                  Kommt nicht voran. Seit 15 Min. nichts geändert und nichts geprüft
+                </td>
+                <td>
+                  Only in a run without a plan, where the line above can never be true. The same
+                  time does not count.
+                </td>
+                <td>15 minutes and at least 30 actions</td>
+              </tr>
+              <tr>
+                <td>
+                  Not making progress. The same change could not be applied twice; when a file is
+                  open in another program, that file and "Close it there"
+                </td>
+                <td lang="de">
+                  Kommt nicht voran. Dieselbe Änderung ließ sich zweimal nicht übernehmen
+                </td>
+                <td>The same file, the same reason. A person's own no does not count.</td>
+                <td>2 refusals in a row</td>
+              </tr>
+              <tr>
+                <td>One command takes long. "npm test" of the run has been running for 12 min</td>
+                <td lang="de">Ein Befehl dauert lange. „npm test“ des Laufs läuft seit 12 Min.</td>
+                <td>
+                  One command of the run or of an agent is still running, also when it was moved to
+                  the background because it took long. One the model started there on purpose does
+                  not count.
+                </td>
+                <td>10 minutes; closed, after 30 more</td>
+              </tr>
+              <tr>
+                <td>One agent has gone quiet. "Change the XML export": nothing new for 5 min</td>
+                <td lang="de">
+                  Ein Agent meldet sich nicht. „XML-Export umstellen“: seit 5 Min. nichts Neues
+                </td>
+                <td>
+                  No thought, action or output of the agent arrives, it waits for no agent and no
+                  person, and no command of it runs. When several are quiet, "3 agents have gone
+                  quiet" (<span lang="de">3 Agenten melden sich nicht</span>) leads to the Overview;
+                  the same for several that make no progress and for several long commands.
+                </td>
+                <td>5 minutes; closed, after 30 more</td>
+              </tr>
+              <tr>
+                <td>Waiting for the model. No answer yet for 5 min</td>
+                <td lang="de">Wartet auf das Modell. Seit 5 Min. noch keine Antwort</td>
+                <td>
+                  The run itself waits for the model and nothing of its answer arrives, no thought
+                  and no word. Nobody is to blame, a slow service is waited for.
+                </td>
+                <td>5 minutes; closed, after 30 more</td>
+              </tr>
+              <tr>
+                <td>
+                  Changes other files too. You named src/invoice, send.ts in src/mail changed as
+                  well
+                </td>
+                <td lang="de">
+                  Ändert auch andere Dateien. Du hast src/invoice genannt, auch send.ts in src/mail
+                  wurde geändert
+                </td>
+                <td>
+                  The person named files or folders with @, and an edit of this run lands elsewhere.
+                </td>
+                <td>The first such file; never when nothing was named</td>
+              </tr>
+              <tr>
+                <td>
+                  One line in the conversation, no headline: Older parts were summarized so that the
+                  model can go on. Everything stays readable here
+                </td>
+                <td lang="de">
+                  Eine Zeile im Gespräch, keine Überschrift: Ältere Teile wurden zusammengefasst,
+                  damit das Modell weiterarbeiten kann. Hier bleibt alles lesbar
+                </td>
+                <td>The runtime compacted the conversation.</td>
+                <td>Each time</td>
+              </tr>
+              <tr>
+                <td>
+                  The notice of <a href="messages.html#mapping">Messages</a> under the input of the
+                  composer, no headline: Context almost full
+                </td>
+                <td lang="de">Kontext fast voll</td>
+                <td>
+                  Keiko will summarize the oldest actions so that the run can go on; nobody has to
+                  do anything.
+                </td>
+                <td>As in Messages</td>
+              </tr>
+              <tr>
+                <td>
+                  One line in the conversation, no headline: The tests failed after the last change.
+                  Keiko asked the model to repair it
+                </td>
+                <td lang="de">
+                  Eine Zeile im Gespräch, keine Überschrift: Die Tests sind nach der letzten
+                  Änderung fehlgeschlagen. Keiko hat das Modell gebeten, das zu reparieren
+                </td>
+                <td>
+                  Keiko itself wrote to the model after its answer, because a check that had passed
+                  in this run fails now. Without the line the run would go on for no visible reason.
+                </td>
+                <td>At most once in a run</td>
+              </tr>
+              <tr>
+                <td>
+                  One line in the conversation, no headline: Nothing was delivered yet. Keiko asked
+                  the model to go on
+                </td>
+                <td lang="de">
+                  Eine Zeile im Gespräch, keine Überschrift: Es wurde noch nichts geliefert. Keiko
+                  hat das Modell gebeten weiterzumachen
+                </td>
+                <td>
+                  In Full access with an accepted issue, when there is neither a commit nor a draft
+                  of a pull request.
+                </td>
+                <td>At most twice in a run</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="card wr-tablecard">
+          <table class="sev-table map-table wr-table">
+            <thead>
+              <tr>
+                <th>Failed because…</th>
+                <th>German</th>
+                <th>Way out</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>The model service could not be used, "for 30 min" when that was measured</td>
+                <td lang="de">
+                  Der Modelldienst war 30 Min. nicht nutzbar; ohne Messung: war nicht nutzbar
+                </td>
+                <td>Continue, Go on with another model</td>
+              </tr>
+              <tr>
+                <td>The model service refused the sign-in</td>
+                <td lang="de">Der Modelldienst hat die Anmeldung abgelehnt</td>
+                <td>Open models (<span lang="de">Modelle öffnen</span>)</td>
+              </tr>
+              <tr>
+                <td>The request was too long for the model</td>
+                <td lang="de">Die Anfrage war zu lang für das Modell</td>
+                <td>Go on with another model</td>
+              </tr>
+              <tr>
+                <td>The model used up what it may write in one step, often by thinking</td>
+                <td lang="de">
+                  Das Modell hat verbraucht, was es in einem Schritt schreiben darf, oft durch
+                  Überlegen
+                </td>
+                <td>Continue; Go on with another model</td>
+              </tr>
+              <tr>
+                <td>A check failed after the last change of the run's code, "Tests failed"</td>
+                <td lang="de">Tests fehlgeschlagen</td>
+                <td>Continue</td>
+              </tr>
+              <tr>
+                <td>
+                  Several changes in a row could not be applied. When another run in this folder was
+                  the reason, the line names that run, here and under "Not making progress"
+                </td>
+                <td lang="de">Mehrere Änderungen nacheinander ließen sich nicht übernehmen</td>
+                <td>
+                  Continue; with another run in the way "Open the other run" (<span lang="de"
+                    >Anderen Lauf öffnen</span
+                  >)
+                </td>
+              </tr>
+              <tr>
+                <td>
+                  Keiko could not change files here, and what stood in the way, with the file and
+                  today's sentence: "invoice.ts has unsaved changes in the Editor. Save it, then
+                  continue"; the window was closed; or the folder no longer allows it
+                </td>
+                <td lang="de">
+                  Keiko konnte hier keine Dateien ändern: „invoice.ts hat ungespeicherte Änderungen
+                  im Editor. Speichere sie, dann setze fort“; das Fenster war geschlossen; oder der
+                  Ordner erlaubt es nicht mehr
+                </td>
+                <td>Continue, once that is put right</td>
+              </tr>
+              <tr>
+                <td>The run reached its time limit of 8 hours; the number is the one set</td>
+                <td lang="de">
+                  Der Lauf hat seine Zeitgrenze von 8 Stunden erreicht; es steht die eingestellte
+                  Zahl da
+                </td>
+                <td>Continue</td>
+              </tr>
+              <tr>
+                <td>The run used up its actions, or the amount it may change, before a check</td>
+                <td lang="de">
+                  Der Lauf hat seine Aktionen oder die erlaubte Menge an Änderungen verbraucht,
+                  bevor geprüft wurde
+                </td>
+                <td>Continue</td>
+              </tr>
+              <tr>
+                <td>The task was to deliver, and neither a commit nor a pull request was tried</td>
+                <td lang="de">
+                  Es sollte geliefert werden, aber weder ein Commit noch ein Pull Request wurde
+                  versucht
+                </td>
+                <td>Continue</td>
+              </tr>
+              <tr>
+                <td>
+                  The run could not start or load: today's sentence for the reason, for example that
+                  Windows does not let Keiko use its folder, or that an attached file cannot be
+                  read. A folder that contains Keiko itself is no failure: it is the Hint from
+                  Messages, with "Choose another folder"
+                </td>
+                <td lang="de">
+                  Der Lauf konnte nicht starten; es steht der heutige Satz für den Grund da
+                </td>
+                <td>
+                  What cures it: Repair, or check the file. No Continue, it would meet the same
+                  reason
+                </td>
+              </tr>
+              <tr>
+                <td>The run needed too much memory</td>
+                <td lang="de">Der Lauf hat zu viel Speicher gebraucht</td>
+                <td>Continue</td>
+              </tr>
+              <tr>
+                <td>The run started too many programs at once</td>
+                <td lang="de">Der Lauf hat zu viele Programme gleichzeitig gestartet</td>
+                <td>Continue</td>
+              </tr>
+              <tr>
+                <td>
+                  Any other reason: "The run ended with an error", with the raw data one click away
+                </td>
+                <td lang="de">
+                  Der Lauf endete mit einem Fehler; die Rohdaten sind einen Klick entfernt
+                </td>
+                <td>Continue</td>
+              </tr>
+              <tr>
+                <td>The coding service ended unexpectedly</td>
+                <td lang="de">Der Programmierdienst endete unerwartet</td>
+                <td>Continue</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="sec" id="models">
+        <div class="sec-head">
+          <div class="num">06 — ANY MODEL</div>
+          <h2>The same window for every model</h2>
+          <p>
+            Keiko draws everything important from what happened, so a run reads the same with a
+            model that writes much and one that writes nothing. A missing part leaves no hole.
+          </p>
+        </div>
+        <div class="wf-stage" data-wr data-run="noplan" data-size="half" data-detail="">
+          <fieldset class="wf-switch" aria-label="Model">
+            <button type="button" data-set="run=noplan">
+              <span data-de="Kein Plan">No plan</span>
+            </button>
+            <button type="button" data-set="run=start">
+              <span data-de="Noch kein Plan">No plan yet</span>
+            </button>
+            <button type="button" data-set="run=scripts">
+              <span data-de="Darf Keiko die Skripte ausführen?">May Keiko run the scripts?</span>
+            </button>
+          </fieldset>
+          <div class="wr-mount"></div>
+        </div>
+        <div class="card wr-tablecard">
+          <table class="sev-table map-table wr-table">
+            <thead>
+              <tr>
+                <th>The model…</th>
+                <th>The window…</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>writes no plan</td>
+                <td>
+                  counts the actions in the headline, blames nobody and folds routine reads as
+                  before.
+                </td>
+              </tr>
+              <tr>
+                <td>returns no reasoning</td>
+                <td>shows no reasoning block. Only the opened action says that there is none.</td>
+              </tr>
+              <tr>
+                <td>writes no words between actions</td>
+                <td>shows the actions alone; the folded step has no last sentence.</td>
+              </tr>
+              <tr>
+                <td>writes half a page with headings and tables</td>
+                <td>
+                  shows it whole up to 40 lines. A longer one shows its first 24 and "Show all (96
+                  lines)", as everywhere in Keiko; the final answer too.
+                </td>
+              </tr>
+              <tr>
+                <td>sends broken Markdown</td>
+                <td>
+                  renders what is valid and shows the rest as plain text; an open code fence ends
+                  with the message.
+                </td>
+              </tr>
+              <tr>
+                <td>writes more than the runtime passes on</td>
+                <td>
+                  ends with "Shortened here" (<span lang="de">Hier gekürzt</span>) and the way to
+                  the raw data, if there is more.
+                </td>
+              </tr>
+              <tr>
+                <td>stops in the middle of an answer</td>
+                <td>
+                  keeps the text and says "The answer was cut off here" (<span lang="de"
+                    >Die Antwort bricht hier ab</span
+                  >) with the reason.
+                </td>
+              </tr>
+              <tr>
+                <td>mixes languages</td>
+                <td>
+                  leaves the model's words alone; everything Keiko says stays in the language of the
+                  interface.
+                </td>
+              </tr>
+              <tr>
+                <td>fails many times in a row</td>
+                <td>
+                  puts the attempts of one command into one row with time, result and the file
+                  changed since.
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="card wr-tablecard">
+          <table class="sev-table map-table wr-table">
+            <thead>
+              <tr>
+                <th>Where the runtime offers less, today on Windows and Linux…</th>
+                <th>The window…</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>there is no plan</td>
+                <td>
+                  looks as in the picture above for "May Keiko run the scripts?", for every model.
+                </td>
+              </tr>
+              <tr>
+                <td>
+                  an agent only reads, starts no other agent, runs no command, works two minutes at
+                  most and passes on nothing but its result
+                </td>
+                <td>
+                  shows one line per agent: working (dot), done (grey check), refused, not available
+                  or stopped (Info), failed, also because its two minutes or its calls were used up
+                  (Error), always with the word. Nothing lies inside, so the line has no chevron.
+                </td>
+              </tr>
+              <tr>
+                <td>there is no free command, only the checks of the project</td>
+                <td>
+                  names the check, "Tests" or "Build". A failed one shows the end of its output, a
+                  passed one says "Keiko keeps no output of a passed check" (<span lang="de"
+                    >Keiko behält keine Ausgabe einer bestandenen Prüfung</span
+                  >).
+                </td>
+              </tr>
+              <tr>
+                <td>checks run through Keiko itself</td>
+                <td>
+                  asks "May Keiko run the scripts of this project?" before the first check. In a
+                  command on macOS the check is a command like any other and follows the mode.
+                </td>
+              </tr>
+              <tr>
+                <td>agents and checks cannot be held</td>
+                <td>
+                  ends its agents with a pause; the help of Pause says that before, "Starts nothing
+                  new until you continue. The agents end with it" (<span lang="de"
+                    >Startet nichts Neues, bis du fortsetzt. Die Agenten enden dabei</span
+                  >), and the headline after; a check that ends during the pause does not count and
+                  is run again.
+                </td>
+              </tr>
+              <tr>
+                <td>in Ask for approval a change of a file is asked through the open window</td>
+                <td>
+                  says in the composer "Keep this window open, Keiko asks here before every change"
+                  (<span lang="de"
+                    >Lass dieses Fenster offen, Keiko fragt hier vor jeder Änderung</span
+                  >); such a question ends after 30 minutes and cannot be given more time. While the
+                  window is closed every change is refused, and after three of them the run ends.
+                </td>
+              </tr>
+              <tr>
+                <td>the model cannot schedule a continuation</td>
+                <td>never asks for one; its answer says what is left to do.</td>
+              </tr>
+              <tr>
+                <td>Jira and GitHub cannot be reached, on Linux no Pod at all</td>
+                <td>
+                  does not offer them at the composer, and the menu there says that this needs
+                  macOS.
+                </td>
+              </tr>
+              <tr>
+                <td>on Linux Keiko cannot measure the memory and the programs of a run</td>
+                <td>says "The run ended with an error" where macOS and Windows name these two.</td>
+              </tr>
+              <tr>
+                <td>the folder is not a Git repository, on macOS too</td>
+                <td>
+                  has no "Prepare commit" and no Undo. Changes made by a command are not seen, and
+                  the card says so: "Changes made by commands are not listed here" (<span lang="de"
+                    >Änderungen durch Befehle stehen hier nicht</span
+                  >).
+                </td>
+              </tr>
+              <tr>
+                <td>a change cannot be undone</td>
+                <td>has no Undo in the result card. "Review changes" and the Git window stay.</td>
+              </tr>
+              <tr>
+                <td>a message cannot reach a working run</td>
+                <td>
+                  says in the composer "A message is sent when this run is over" (<span lang="de"
+                    >Eine Nachricht wird nach diesem Lauf gesendet</span
+                  >), and the notice "Not making progress" offers Stop instead of a message. A
+                  paused run takes a message there: it replaces the task and the run goes on, and
+                  the composer says so, "A message replaces the task" (<span lang="de"
+                    >Eine Nachricht ersetzt die Aufgabe</span
+                  >).
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="sec" id="motion">
+        <div class="sec-head">
+          <div class="num">07 — MOTION AND ACCESS</div>
+          <h2>Alive, not restless</h2>
+          <p>A person looks at this screen for hours.</p>
+        </div>
+        <div class="wf-rules">
+          <div class="card">
+            <h3>Motion</h3>
+            <ul>
+              <li>
+                One dot breathes, 2.4 s per breath, in the headline. Every other sign of work is
+                still, also with ten agents. A headline that names something that hangs or waits for
+                the person carries an icon instead of the dot.
+              </li>
+              <li>Clocks tick once a second in tabular figures, so nothing jumps.</li>
+              <li>
+                A finished step folds by itself in --dur-base once the next one starts, and only if
+                the person is not reading it.
+              </li>
+              <li>With reduced motion the dot is still and folding is immediate.</li>
+            </ul>
+          </div>
+          <div class="card">
+            <h3>Keyboard and screen reader</h3>
+            <ul>
+              <li>
+                Steps and actions are buttons with their state in words. The arrow keys move between
+                them, Enter opens.
+              </li>
+              <li>
+                One place in every window speaks, whatever is open over it: when the first words of
+                the headline change, at the end with the number of changed files, when a question
+                comes, ten minutes before it ends and when it has expired, how many matches a search
+                has, that a message is queued, and that one was not sent. Each of them once. The
+                line above the composer never does: ten agents would talk without a pause. Reasoning
+                is not announced.
+              </li>
+              <li>
+                Every time, duration, count and state is text inside its button or row, so it is
+                read out in order; no fact hides in a tooltip. A text cut after two lines stands in
+                full where the row leads.
+              </li>
+              <li>
+                With text at 200 % the conversation keeps a visible strip, the request at its top
+                scrolls away instead of covering it, and the answers of a question stay in view
+                while its text scrolls, wherever the window has room for the headline, 64 px of
+                conversation, the command with its whole effect, and the answers. In a smaller one
+                the question scrolls in one piece with the composer, and its answers come after the
+                text; below 340 px it keeps 12 lines of height and the window scrolls.
+              </li>
+            </ul>
+          </div>
+        </div>
+      </section>
+    </main>
+    <script src="workbench-run.js"></script>
+    <script src="theme-control.js"></script>
+  </body>
+</html>

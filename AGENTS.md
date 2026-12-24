@@ -95,8 +95,8 @@ change the area.
 - **Hidden surfaces:** MemoriaViva, Prompt Enhancer, Quality Intelligence and Figma Snapshot stay out
   of the interface until re-decided before 2.0 (`INTERFACE_HIDDEN_WINDOW_TYPES`, #4846).
 - **Colours:** red only for real failures, data loss or security risk; blocked is never red; setup
-  states are calm hints; the speed gauge's red for slow is the one exception
-  (`design-system/messages.html#mapping`).
+  states are calm hints; two named exceptions: slow on the speed gauge, and
+  removed diff lines (`design-system/messages.html#mapping`).
 - **Answer language:** the question's, via `ANSWER_LANGUAGE_RULE` (ADR-0107 D4).
 - **Integration and releases:** `oscharko` and `HendrikD2005` integrate; releases and review
   dismissal stay with `oscharko`; release policy in §11.

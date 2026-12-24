@@ -508,7 +508,9 @@
                       Sorts search hits by relevance before Keiko answers.
                     </div>
                   </div>
-                  <button class="c-btn" aria-label="Choose reranker">qwen3-reranker-8b</button>
+                  <button class="c-btn" aria-label="Reranker: qwen3-reranker-8b">
+                    qwen3-reranker-8b
+                  </button>
                 </div>
               </div>
             </div>
@@ -720,6 +722,12 @@
             Selecting a row opens its details below it: every check with its result, when it ran,
             and the context Keiko tested. The row menu holds the rarer actions, in this order: Run a
             deep check, Copy check report, Deactivate.
+          </p>
+          <p>
+            A failed Deactivate keeps the model Active and says so in a calm note on its row: it is
+            no verdict about the model or the gateway. When the models or the roles cannot be read,
+            the roles say Not loaded with a Retry button. They never repeat an earlier model as
+            current and never claim that there is none.
           </p>
         </div>
         <p>

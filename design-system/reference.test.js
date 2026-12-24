@@ -538,7 +538,10 @@ async function gaugeBounds(page) {
     );
   assert.equal(paths.length, 5);
   for (const path of paths)
-    assert.deepEqual(path, ["M12 3l8 4.5v9L12 21l-8-4.5v-9z", "M12 12l8-4.5M12 12v9M12 12L4 7.5"]);
+    assert.deepEqual(path, [
+      "M12 3 L20 7.5 L20 16.5 L12 21 L4 16.5 L4 7.5 Z",
+      "M12 12 L20 7.5 M12 12 L12 21 M12 12 L4 7.5",
+    ]);
   for (const lang of ["de", "en"]) {
     await page.locator('[data-lang-set="' + lang + '"]').click();
     const speed = page.locator("#speed");

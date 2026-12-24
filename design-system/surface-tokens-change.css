@@ -1,9 +1,11 @@
 /* Reference additions: change colours and permission choices. Imported by
    surface-tokens.css. */
 :root {
-  --change-removed: var(--text-secondary);
-  --change-removed-line: color-mix(in srgb, var(--change-removed) 9%, transparent);
-  --change-added-line: color-mix(in srgb, var(--accent-text) 9%, transparent);
+  /* A removed line is no failure. Red here is the named exception every diff reader knows; the
+     minus sign always stands beside it, and the code itself keeps its own colours. */
+  --change-removed: var(--danger);
+  --change-removed-line: color-mix(in srgb, var(--change-removed) 6.5%, transparent);
+  --change-added-line: color-mix(in srgb, var(--accent-text) 7%, transparent);
 }
 /* Permission and destructive choices have equal visual weight. Only a
    primary action uses the solid hover pair from the selected theme. */
