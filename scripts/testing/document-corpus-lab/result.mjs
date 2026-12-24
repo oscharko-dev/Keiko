@@ -210,11 +210,11 @@ function wholeCorpusLines({ allDocuments, cancelResume }) {
   ];
 }
 
-function partialJobLine(label, job) {
+// `cancelStep`: the line always says where the cancel landed, unknown for a job without a result.
+function partialJobLine(label, job, cancelStep = false) {
   if (job === null || job === undefined) return [];
   const problems = job.problems.join(", ") || "none";
-  const at =
-    job.cancelledAt === undefined ? "" : `; cancelled at ${cancelPointText(job.cancelledAt)}`;
+  const at = cancelStep ? `; cancelled at ${cancelPointText(job.cancelledAt)}` : "";
   return [`${label} (not counted): ${job.status}; problems: ${problems}${at}`, ""];
 }
 
@@ -223,7 +223,7 @@ function failedMarkdown(result) {
   const rows = result.partialDocuments ?? [];
   const jobLines = [
     partialJobLine("All documents in one job", result.partialAllDocuments),
-    partialJobLine("Cancelled in the middle and resumed", result.partialCancelResume),
+    partialJobLine("Cancelled in the middle and resumed", result.partialCancelResume, true),
   ].flat();
   if (rows.length === 0 && jobLines.length === 0) return head;
   return [

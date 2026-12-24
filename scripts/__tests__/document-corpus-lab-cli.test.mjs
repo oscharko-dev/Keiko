@@ -203,6 +203,13 @@ describe("document corpus lab: command line", () => {
     expect(readFileSync(join(dir, "runs", "bad", "result.md"), "utf8")).toContain(
       "Bench failure: the corpus list is invalid",
     );
+    // A list that cannot be read at all leaves its result too, named without its message.
+    const absent = join(dir, "absent.json");
+    expect(
+      await commandRun({ labDir: dir, corpusPath: absent, runId: "gone", log: () => undefined }),
+    ).toBe(2);
+    const unread = JSON.parse(readFileSync(join(dir, "runs", "gone", "result.json"), "utf8"));
+    expect(unread.benchFailure.reason).toBe("the corpus list cannot be read: Error");
   });
 
   it("writes a failed result with exit code 2 when the product is not built or the cache is empty", async () => {
@@ -277,10 +284,17 @@ describe("document corpus lab: command line", () => {
       await commandRun({ ...options, labDir: fileAsFolder, log: (line) => failLines.push(line) }),
     ).toBe(2);
     expect(
-      await commandRun({ ...options, corpusPath: dir, log: (line) => failLines.push(line) }),
+      await commandRun({
+        ...options,
+        corpusPath: dir,
+        runId: "unreadable",
+        log: (line) => failLines.push(line),
+      }),
     ).toBe(2);
-    expect(failLines.every((line) => line.startsWith("FAIL run: lab error "))).toBe(true);
     expect(failLines).toHaveLength(2);
+    expect(failLines[0]).toMatch(/^FAIL run: lab error /);
+    // The list that cannot be read still leaves a failed result, so its line names that result.
+    expect(failLines[1]).toMatch(/^FAIL run: exit code 2; result in /);
     const first = join(dir, "runs", "one", "result.json");
     const second = join(dir, "runs", "two", "result.json");
     expect(readFileSync(join(dir, "runs", "one", "result.md"), "utf8")).toContain(

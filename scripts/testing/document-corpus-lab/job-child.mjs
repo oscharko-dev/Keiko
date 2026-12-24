@@ -98,7 +98,8 @@ function capsuleInput(product) {
     displayName: "Document corpus lab",
     tags: [],
     retrievalEffort: "default",
-    // As the server creates a pod (handleCreateLocalKnowledgeCapsule); indexing does not read it.
+    // The server's output mode for a new pod; indexing does not read it. The pod's other differences
+    // from the server's (identity, id, storage reference, no audit sink) are stated in SETUP.
     outputMode: "snippets",
     answerGroundingPolicy: "require-citations",
     modelUsePolicy: product.policy.standardPodModelUsePolicy(),
@@ -307,9 +308,11 @@ export async function runOnce(product, store, options) {
       malformed.add("malformed-event:unreadable");
       continue;
     }
-    heartbeat();
-    // Nothing may follow the job's end: an event after it is the job's finding too.
-    const flaw = watch.terminal === undefined ? eventFlaw(read.event) : "malformed-event:after-end";
+    // Nothing may follow the job's end: an event after it is the job's finding too, and no progress,
+    // so a product that keeps yielding after its end stalls into a hang instead of running forever.
+    const ended = watch.terminal !== undefined;
+    if (!ended) heartbeat();
+    const flaw = ended ? "malformed-event:after-end" : eventFlaw(read.event);
     if (flaw === null) observeEvent(watch, read.event);
     else malformed.add(flaw);
   }

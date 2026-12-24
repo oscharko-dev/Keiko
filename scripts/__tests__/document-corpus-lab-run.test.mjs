@@ -1194,6 +1194,15 @@ describe("document corpus lab: after-job failures, attribution and partial resul
     expect(toMarkdown(withCancel)).toContain(
       "Cancelled in the middle and resumed (not counted): succeeded; problems: p",
     );
+    // A cancel job that left no result: the failed result says where it stopped is unknown.
+    const crashedCancel = failedResult({
+      setup: {},
+      reason: "r",
+      partial: { ...failure.partial, cancelResume: { status: "crash", problems: ["crash"] } },
+    });
+    expect(toMarkdown(crashedCancel)).toContain(
+      "(not counted): crash; problems: crash; cancelled at unknown, the job left no result",
+    );
     expect(toMarkdown(result)).toContain("observed before the failure");
     expect(toMarkdown(failedResult({ setup: {}, reason: "r" }))).not.toContain("observed before");
   });
@@ -1554,6 +1563,28 @@ describe("document corpus lab: who a throw belongs to", () => {
     deliver();
     await pending;
     expect(order).toEqual(["delivered", "product"]);
+  });
+
+  it("takes no event after the job's end as progress", async () => {
+    let beats = 0;
+    const result = {
+      status: "succeeded",
+      totalDocuments: 0,
+      processedDocuments: 0,
+      failedDocuments: 0,
+      skippedDocuments: 0,
+    };
+    const run = await runOnce(
+      fakeProduct([
+        { kind: "job-completed", result },
+        { kind: "document-discovered", relativePath: "late.pdf" },
+        { kind: "document-discovered", relativePath: "later.pdf" },
+      ]),
+      {},
+      { ...options, heartbeat: () => (beats += 1) },
+    );
+    expect(run.malformedEvents).toEqual(["malformed-event:after-end"]);
+    expect(beats).toBe(1);
   });
 
   it("lets a fault in the lab's own tracking end the child instead of blaming the product", async () => {

@@ -43,7 +43,7 @@ export const DEFAULT_LAB_DIR = join(REPO_ROOT, ".keiko-lab", "document-corpus-la
 
 export const SETUP = Object.freeze({
   summary:
-    "default parser registry, progressive PDF extractor, default large-document policy and discovered extraction capabilities as composed by local-knowledge-handlers.ts; differences: the server's operator variables (large-document threshold, discovery limits, contextual retrieval) not applied, OCR off (nullOcrAdapter), deterministic local embedding (scriptedAdapter with an array batch port like the server's), store encrypted with a fixed lab key instead of the vault key and opened without a log sink, no vector index options (retrieval only), no abandoned-job recovery on open, no audit sink, log sink only as heartbeat, no embedding preflight cache scope or id source, resume as resume: true on a reopened store without the server's resume-job selection, global fetch refused, minimal environment, one non-recursive folder source holding copies named <id>.<extension>",
+    "default parser registry, progressive PDF extractor, default large-document policy and discovered extraction capabilities as composed by local-knowledge-handlers.ts; differences: the server's operator variables (large-document threshold, discovery limits, contextual retrieval) not applied, OCR off (nullOcrAdapter), deterministic local embedding (scriptedAdapter with an array batch port like the server's), store encrypted with a fixed lab key instead of the vault key and opened without a log sink, no vector index options (retrieval only), no abandoned-job recovery on open, no audit sink, log sink only as heartbeat, no embedding preflight cache scope or id source, resume as resume: true on a reopened store without the server's resume-job selection, global fetch refused, minimal environment, one non-recursive folder source holding copies named <id>.<extension>, its root neither resolved to its real path nor checked against the deny list, a pod created with the lab's fingerprinted embedding identity, a fixed id and storage reference and no audit sink instead of the server's provisional identity, so the preflight identity adoption is not exercised",
   parserRegistry: "createDefaultParserRegistry",
   progressiveExtractors: "createProgressivePdfExtractor",
   largeDocumentPolicy: "DEFAULT_LARGE_DOCUMENT_RESOURCE_POLICY",
@@ -57,6 +57,8 @@ export const SETUP = Object.freeze({
   operatorVariables: "not applied",
   environment: INHERITED_ENVIRONMENT,
   source: "one folder source, recursive: false, over copies named <id>.<extension>",
+  sourceRoot: "not resolved to its real path, not checked against the deny list",
+  pod: "fixed id, lab embedding identity with fingerprint, no audit sink",
   memoryLimitBytes: MEMORY_LIMIT_BYTES,
   noProgressLimitMs: NO_PROGRESS_LIMIT_MS,
   storeProgressLimitBytes: STORE_PROGRESS_LIMIT_BYTES,
@@ -107,6 +109,16 @@ function loadCorpusOrNull(log, corpusPath) {
     if (!(error instanceof CorpusError)) throw error;
     for (const problem of error.problems) log(`FAIL corpus: ${problem}`);
     return null;
+  }
+}
+
+// The list a run uses, or why it has none: invalid (each problem logged) or not readable at all.
+function readRunCorpus(log, corpusPath) {
+  try {
+    const corpus = loadCorpusOrNull(log, corpusPath);
+    return { corpus, reason: "the corpus list is invalid" };
+  } catch (error) {
+    return { corpus: null, reason: `the corpus list cannot be read: ${labErrorName(error)}` };
   }
 }
 
@@ -197,10 +209,9 @@ async function runInto(options) {
     runId = new Date().toISOString().replaceAll(/[:.]/g, "-"),
   } = options;
   const runDir = join(labDir, "runs", runId);
-  const corpus = loadCorpusOrNull(log, corpusPath);
+  const { corpus, reason } = readRunCorpus(log, corpusPath);
   if (corpus === null) {
-    // Every run writes its folder, an invalid list included.
-    const reason = "the corpus list is invalid";
+    // Every run writes its folder, an invalid or unreadable list included.
     return writeResult(runDir, failedResult({ corpus, setup: SETUP, runId, reason }), log);
   }
   if (!(options.productBuilt ?? productBuilt)()) {
