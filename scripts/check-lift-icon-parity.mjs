@@ -437,23 +437,30 @@ const normaliseArg = (arg) => String(arg).replace(/\s+/gu, "");
 
 // Both files call gearPath with one options object, `gearPath({ cx, cy, rOut, ... })`. It is
 // expanded to a positional tuple in this field order, so the order in which the object names
-// its fields never counts.
+// its fields never counts. Any other shape is refused: a positional call, a spread, a computed
+// or quoted key, and a missing, extra or repeated field would otherwise compare as equal or
+// hide the value that really draws the glyph.
 const GEAR_PATH_ORDER = ["cx", "cy", "rOut", "rIn", "teeth", "half", "slope", "gapHalf"];
 
-function normaliseCallArgs(helper, args) {
-  if (helper === "gearPath" && args.length === 1) {
-    const objBody = args[0].replace(/^\{|\}$/gu, "");
-    const fields = {};
-    for (const field of splitTopLevelArgs(objBody)) {
-      const parts = field.split(":");
-      if (parts.length < 2) continue;
-      const key = parts[0].trim();
-      const value = parts.slice(1).join(":").trim().replace(/,$/u, "").trim();
-      fields[key] = value;
+function gearPathTuple(args) {
+  const object = /^\{(.*)\}$/su.exec(args.length === 1 ? args[0].trim() : "");
+  const fields = new Map();
+  for (const field of object ? splitTopLevelArgs(object[1]) : []) {
+    if (field.trim() === "") continue;
+    const property = /^\s*(\w+)\s*:([^:]+)$/su.exec(field);
+    if (!property || fields.has(property[1]) || !GEAR_PATH_ORDER.includes(property[1])) {
+      throw new Error(`unreadable gearPath option: ${field.trim().slice(0, 80)}`);
     }
-    return GEAR_PATH_ORDER.map((k) => normaliseArg(fields[k] ?? ""));
+    fields.set(property[1], property[2]);
   }
-  return args.map(normaliseArg);
+  if (fields.size !== GEAR_PATH_ORDER.length) {
+    throw new Error(`gearPath needs one object with exactly: ${GEAR_PATH_ORDER.join(", ")}`);
+  }
+  return GEAR_PATH_ORDER.map((key) => normaliseArg(fields.get(key)));
+}
+
+function normaliseCallArgs(helper, args) {
+  return helper === "gearPath" ? gearPathTuple(args) : args.map(normaliseArg);
 }
 
 function normaliseJsxPath(op) {

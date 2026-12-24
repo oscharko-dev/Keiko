@@ -78,6 +78,27 @@ describe("scripts/check-lift-icon-parity.mjs — lift-icons.jsx ↔ lift-glyphs.
     expect(divergences.some((d) => d.startsWith("settings:"))).toBe(true);
   });
 
+  it.each([
+    [
+      "a positional call",
+      /gearPath\(\{\s*cx:[^}]*\}\)/u,
+      "gearPath(12, 12, 8.7, 6.4, 8, 8, 7, 6.7)",
+    ],
+    ["a spread", "gapHalf: 6.7", "gapHalf: 6.7, ...wide"],
+    ["a quoted key", "gapHalf: 6.7", 'gapHalf: 6.7, "gapHalf": 40'],
+    ["a repeated field", "gapHalf: 6.7", "gapHalf: 6.7, gapHalf: 40"],
+    ["an extra field", "gapHalf: 6.7", "gapHalf: 6.7, bogus: 1"],
+    ["a missing field", "gapHalf: 6.7", ""],
+  ])("refuses %s for gearPath instead of judging it", (_shape, search, replacement) => {
+    const { jsxCopy, jsCopy } = fixtureCopy();
+    const original = readFileSync(jsCopy, "utf8");
+    const mutated = original.replace(search, replacement);
+    expect(mutated, "sanity: the gearPath call must exist in lift-glyphs.js").not.toBe(original);
+    writeFileSync(jsCopy, mutated);
+
+    expect(() => checkParity({ jsxPath: jsxCopy, jsPath: jsCopy })).toThrow(/gearPath/u);
+  });
+
   it("bites when a helper call argument is changed on the JSX side", () => {
     // Change one integer inside a helper call — same helper, different geometry. This is
     // the second class of edit the gate must catch (the first is a literal path-data byte).
