@@ -288,14 +288,21 @@ test("Files navigation follows each visible selection and discards restored fold
 
 // The draft recovery layout is measured in a window that lost its session after it loaded (a
 // restarted Keiko): private draft and skill reads meet the BFF's ingress refusal, and the browser
-// inventory names no connected browser.
+// inventory names no connected browser. The first refusal ends the session for every later read of
+// the window (ADR-0141 D5), so the returned call loses it once the other reads are done: earlier,
+// whichever of them was still to come would be withheld and the window would not finish loading.
 const CHAT_READS = /\/api\/chats\/[^/]+\/(?:draft|skill)(?:\?.*)?$/u;
 const SESSION_READS = [CHAT_READS, /\/api\/skills(?:\?.*)?$/u];
 const APP_SESSION_READ = "**/api/coding-workbench/app-session/browser";
 
-async function loseBrowserSession(page: Page): Promise<void> {
-  await refuseLostSessionReads(page, SESSION_READS);
+async function loseBrowserSession(page: Page): Promise<() => void> {
+  let lose = (): void => undefined;
+  const lost = new Promise<void>((resolve) => {
+    lose = resolve;
+  });
+  await refuseLostSessionReads(page, SESSION_READS, lost);
   await page.route(APP_SESSION_READ, (route) => route.fulfill({ json: { state: "unavailable" } }));
+  return lose;
 }
 
 // Connected again, with a save that still fails: the one state whose notice carries an action.
@@ -440,10 +447,10 @@ for (const locale of ["en", "de"]) {
       },
       await workspaceStorageArgs(page, locale),
     );
-    await loseBrowserSession(page);
+    const loseSession = await loseBrowserSession(page);
     await page.goto("/");
     await openNarrowedPreview(page, request, fixture, locale);
-    const { chatWindow } = scopeViews(page);
+    const { chatWindow, pill } = scopeViews(page);
     // The file scope's layout is measured while the viewer shows the file; the conversation is
     // then used once the viewer hands the workspace back.
     expectUsableConversation(await measureChat(chatWindow));
@@ -452,6 +459,8 @@ for (const locale of ["en", "de"]) {
     ).toHaveCount(0);
     await expectScope(request, fixture.root, fixture.chat.id, "files", ["docs/guide.ts"]);
     await closeFileViewer(page);
+    await expect(pill).toHaveText(/Folder:|Ordner:/u);
+    loseSession();
     const geometry = await chatGeometry(chatWindow);
     const disconnect = chatWindow.locator(".scope-pill-disconnect");
     await disconnect.focus();
@@ -474,7 +483,7 @@ test("@smoke file scope exposes a full unbroken path without horizontal overflow
   const relativePath = `docs/${filename}`;
   writeFileSync(join(fixture.root, relativePath), "export const authorized = true;\n");
   await seedConnectedWindows(page, fixture.root, fixture.chat, { width: 480, height: 480 });
-  await loseBrowserSession(page);
+  const loseSession = await loseBrowserSession(page);
   await page.goto("/");
   const { files, chatWindow, pill } = scopeViews(page);
   await expect(pill).toHaveText(/Folder:|Ordner:/u);
@@ -504,6 +513,8 @@ test("@smoke file scope exposes a full unbroken path without horizontal overflow
   ).toHaveCount(0);
   expectUsableConversation(await measureChat(chatWindow));
   await closeFileViewer(page);
+  await expect(pill).toHaveText(/Folder:|Ordner:/u);
+  loseSession();
   expectUsableConversation(await chatGeometry(chatWindow));
 });
 
@@ -525,7 +536,7 @@ for (const size of [
       },
       await workspaceStorageArgs(page, size.locale),
     );
-    await loseBrowserSession(page);
+    const loseSession = await loseBrowserSession(page);
     await page.goto("/");
     const chat = page.getByRole("region", { name: "Chat — Scope narrowing" });
     await expect(chat.getByTestId("grounding-help")).toHaveCount(0);
@@ -534,6 +545,8 @@ for (const size of [
     ).toBeVisible();
     await expect(chat.locator(".scope-grounding-select")).toBeVisible();
     await expect(chat.locator(".scope-pill")).toBeVisible();
+    await expect(scopeViews(page).files.locator('.tr-dir-enter[data-path="docs"]')).toBeVisible();
+    loseSession();
     expectUsableConversation(await chatGeometry(chat));
     expect(await storedScopes(request, fixture.root, fixture.chat.id)).toEqual([
       { kind: "workspace-root", relativePaths: [] },
