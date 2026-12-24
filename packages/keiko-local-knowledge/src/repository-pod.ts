@@ -511,7 +511,9 @@ export async function refreshRepositoryPod(
   input: RefreshRepositoryPodInput = {},
 ): Promise<RepositoryPodRefreshResult> {
   // The fingerprint scan runs before the index job exists, so the turn covers the scan as well.
-  return inPodRefreshTurn(deps, () => refreshRepositoryPodInTurn(deps, input));
+  return inPodRefreshTurn({ ...deps, runId: input.runId }, () =>
+    refreshRepositoryPodInTurn(deps, input),
+  );
 }
 
 async function refreshRepositoryPodInTurn(

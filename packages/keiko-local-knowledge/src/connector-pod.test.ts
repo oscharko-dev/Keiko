@@ -179,6 +179,34 @@ describe("applyConnectorSyncRun — two syncs at once", () => {
     };
   }
 
+  it("reports a sync cancelled while it waited as cancelled and records it", async () => {
+    createShell();
+    const deps = indexingDeps(countingAdapter());
+    await applyConnectorSyncRun(deps, sync("initial", "Original guide"));
+    const controller = new AbortController();
+    let waiting: ReturnType<typeof applyConnectorSyncRun> | undefined;
+
+    await applyConnectorSyncRun(
+      {
+        ...deps,
+        onIndexEvent: (event): void => {
+          if (event.kind !== "job-completed") return;
+          waiting ??= applyConnectorSyncRun(
+            { ...deps, signal: controller.signal },
+            sync("cancelled-while-waiting", "Updated guide"),
+          );
+          controller.abort();
+        },
+      },
+      sync("earlier", "Original guide"),
+    );
+
+    expect((await waiting)?.changeSummary.outcome).toBe("cancelled");
+    expect(readConnectorSourceMetadata(store, CAPSULE_ID, SOURCE_ID)?.lastSyncRunId).toBe(
+      "cancelled-while-waiting",
+    );
+  });
+
   it("publishes a later removal after the earlier sync, not under it", async () => {
     createShell();
     const deps = indexingDeps(countingAdapter());

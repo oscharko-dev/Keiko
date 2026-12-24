@@ -334,6 +334,7 @@ interface RunState {
   // restore snapshot" section below), keyed by DocumentId. Restored only if that same
   // document's re-processing ends this run in failure.
   readonly restoreSnapshots: Map<string, DocumentVersion>;
+  releaseHold?: () => void;
   readonly parkedVersions: Map<string, ParkedVersion>;
   // Documents that had a complete index when the run reached them and are not settled yet.
   readonly replacing: Set<DocumentId>;
@@ -3955,20 +3956,20 @@ export async function* runIndexingJob(options: IndexingOptions): AsyncIterable<I
     () => running !== undefined && podIndexIsComplete(running),
     options.searchModel,
   );
-  let threw = false;
+  let thrown: { readonly error: unknown } | undefined;
   try {
     const prepared = await prepareRun(options, jobId, logContext);
     running = prepared.state;
+    running.releaseHold = release;
     persistStartedJob(prepared.state, prepared.sources);
     yield emitJobStarted(prepared.state, prepared.sources);
     yield* runToTerminal(prepared);
   } catch (error) {
-    threw = true;
+    thrown = { error };
     throw error;
   } finally {
     try {
-      // A throw has its own closing path in `runToTerminal`; only an abandoned run is left open.
-      if (!threw && running !== undefined) closeAbandonedJob(running);
+      if (running !== undefined) closeOpenJob(running, thrown);
     } finally {
       release();
     }
@@ -4021,6 +4022,9 @@ async function* runToTerminal(run: PreparedRun): AsyncGenerator<IndexingEvent> {
     }
     const failure = cancellationRequested(state) ? undefined : unexpectedJobFailure(error);
     if (failure !== undefined) state.lastError = failure;
+    // The throw may come from closing a run whose consumer left. That consumer never takes the
+    // terminal event, so the pod is released before it is offered.
+    state.releaseHold?.();
     yield* finishRun(state, failure);
   }
 }
@@ -4362,12 +4366,14 @@ function finalize(state: RunState, status: IndexingResult["status"]): IndexingRe
   return result;
 }
 
-// A consumer that stops reading before the terminal event skips every remaining yield, `finishRun`
-// included. The row would stay `running` and every later start of the pod would be refused until a
-// restart, so the run ends here as cancelled, without offering another event.
-function closeAbandonedJob(state: RunState): void {
+// A run can leave its row `running`: a consumer that stops reading before the terminal event skips
+// every remaining yield, `finishRun` included, and a throw before the run's first step has no other
+// closing path. Such a row refuses the next start of the pod until the store is opened again, so it
+// ends here, as cancelled or failed, without offering another event.
+function closeOpenJob(state: RunState, thrown: { readonly error: unknown } | undefined): void {
   if (selectJobById(state.options.store._internal.db, state.jobId)?.status !== "running") return;
-  finalize(state, "cancelled");
+  if (thrown !== undefined) state.lastError = unexpectedJobFailure(thrown.error);
+  finalize(state, thrown === undefined ? "cancelled" : "failed");
 }
 
 function* finishRun(

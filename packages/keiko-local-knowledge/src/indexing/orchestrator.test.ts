@@ -2755,6 +2755,11 @@ describe("runIndexingJob — a discarded update leaves no trace (#4885 FU-1219-1
       const { fixture } = await indexedFixture();
       try {
         const lines: KnowledgeLogEvent[] = [];
+        const stored = (): unknown =>
+          fixture.store._internal.db
+            .prepare("SELECT content_hash, status FROM documents WHERE capsule_id = :c")
+            .all({ c: fixture.capsuleId });
+        const before = stored();
         for await (const event of runIndexingJob(
           buildOptions(fixture, {
             workspaceFs: changedFs(),
@@ -2769,6 +2774,7 @@ describe("runIndexingJob — a discarded update leaves no trace (#4885 FU-1219-1
           if (event.kind === stop) break;
         }
 
+        expect(stored()).toStrictEqual(before);
         expect(selectJobById(fixture.store._internal.db, "job-left-early")?.status).toBe(
           "cancelled",
         );
@@ -2781,6 +2787,54 @@ describe("runIndexingJob — a discarded update leaves no trace (#4885 FU-1219-1
       }
     },
   );
+
+  it("closes the job and frees the pod when a throw comes before the run's first step", async () => {
+    const { fixture } = await indexedFixture();
+    try {
+      const failing = drain(
+        runIndexingJob(
+          buildOptions(fixture, {
+            idSource: () => "job-audit-failed",
+            auditSink: {
+              emit: (): void => {
+                throw new Error("audit store is busy");
+              },
+            },
+          }),
+        ),
+      );
+      await expect(failing).rejects.toThrow("audit store is busy");
+
+      expect(selectJobById(fixture.store._internal.db, "job-audit-failed")?.status).toBe("failed");
+      const next = await drain(runIndexingJob(buildOptions(fixture)));
+      expect(next.at(-1)?.kind).toBe("job-completed");
+    } finally {
+      fixture.cleanup();
+    }
+  });
+
+  it("frees the pod when the consumer left and the previous version cannot be put back", async () => {
+    const { fixture } = await indexedFixture();
+    try {
+      const db = fixture.store._internal.db;
+      const run = runIndexingJob(buildOptions(fixture, { workspaceFs: changedFs() }));
+      for await (const event of run) {
+        if (event.kind !== "document-extracted") continue;
+        db.exec(
+          "CREATE TRIGGER fail_restore BEFORE UPDATE OF status ON documents " +
+            "BEGIN SELECT RAISE(ABORT, 'restore refused'); END;",
+        );
+        break;
+      }
+      db.exec("DROP TRIGGER fail_restore");
+
+      const next = await drain(runIndexingJob(buildOptions(fixture)));
+
+      expect(next.at(-1)?.kind).toBe("job-completed");
+    } finally {
+      fixture.cleanup();
+    }
+  });
 
   it("restores no reference to a document blob that is gone", async () => {
     const { fixture, documentId } = await indexedFixture();

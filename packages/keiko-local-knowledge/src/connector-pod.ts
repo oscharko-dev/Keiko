@@ -646,7 +646,9 @@ export async function applyConnectorSyncRun(
   deps: ConnectorPodIndexingDeps,
   input: ConnectorSyncRunInput,
 ): Promise<ConnectorSyncApplyResult> {
-  return inPodRefreshTurn(deps, () => applyConnectorSyncRunInTurn(deps, input));
+  return inPodRefreshTurn({ ...deps, runId: input.runId }, () =>
+    applyConnectorSyncRunInTurn(deps, input),
+  );
 }
 
 async function applyConnectorSyncRunInTurn(

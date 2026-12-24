@@ -32,7 +32,7 @@ const SOURCE_REFRESH_TURN_OPERATION = defineActivityLogOperation({
       type: "string",
       dataClass: "closed-enum",
       required: true,
-      values: ["queued", "started", "abandoned"],
+      values: ["queued", "started"],
     },
   },
   causal: "correlation",
@@ -700,7 +700,7 @@ export type IndexingActivity =
   | {
       readonly op: "indexing.source.refresh-turn";
       readonly context: IndexingLogContext;
-      readonly phase: "queued" | "started" | "abandoned";
+      readonly phase: "queued" | "started";
       readonly durationMs: number;
     }
   | {

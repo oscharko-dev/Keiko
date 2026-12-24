@@ -376,8 +376,8 @@ export function startManualPodRefresh(
   if (ctx === undefined) return { ok: false, reason: "no-embedding-model" };
   // LK-003 (Epic #189): refuse to start a second concurrent indexer for this capsule — the
   // orchestrator persists running jobs under the same capsule_id whether the run started from
-  // the manual path or the general reindex/repair path, so a duplicate refresh would race the
-  // in-flight one and corrupt the fingerprint baseline (last-writer-wins, no version check). The
+  // the manual path or the general reindex/repair path. A refresh that is still crawling has no
+  // job row yet and is accepted here; it then waits its turn inside `refreshHtmlManualPod`. The
   // query is wrapped so a thrown error still closes the store instead of leaking the handle.
   let runningJobId: string | undefined;
   try {

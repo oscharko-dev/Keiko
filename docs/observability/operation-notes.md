@@ -1562,6 +1562,13 @@ run's correlation: `outcome` is `reembedded` (the complete new index took the ol
 `index-dropped` (the stored text was unreadable, so the pod has no index until the run has extracted
 its documents again), with the `movedVectorCount` and the pod's digest.
 
+One refresh of a pod (repository scan, manual crawl, apply step of a connector sync) runs at a time.
+A refresh that has to wait writes `indexing.source.refresh-turn` with the pod's digest: `phase` is
+`queued` when it starts waiting and `started` when the earlier refresh has ended, `durationMs` is the
+time waited so far. Both lines share the refresh's run id as correlation id where its caller gave one
+(connector syncs do), else an id of their own. A `queued` line without a `started` line means the
+earlier refresh has not ended.
+
 ## Knowledge Pods, memory recall and signed runtime admission in a Coding run
 
 `coding-runtime.knowledge-pod` records one Knowledge Pod binding of a native run: `action` is `bind`

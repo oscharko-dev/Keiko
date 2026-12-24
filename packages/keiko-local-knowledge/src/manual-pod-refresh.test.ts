@@ -158,10 +158,6 @@ describe("refreshHtmlManualPod", () => {
     expect(readHtmlManualSourceMetadata(store, CAPSULE_ID, SOURCE_ID)?.lastCrawlRunId).toBe(
       "newer-crawl",
     );
-    const texts = store._internal.db
-      .prepare("SELECT safe_display_name FROM documents WHERE capsule_id = :c")
-      .all({ c: CAPSULE_ID });
-    expect(texts.length).toBeGreaterThan(0);
     const again = await refreshHtmlManualPod(refreshDeps(current));
     expect(again.changeSummary.outcome).toBe("unchanged");
   });

@@ -87,31 +87,48 @@ describe("inPodRefreshTurn", () => {
     await slow;
   });
 
-  it("runs nothing for a caller that aborts while waiting, and keeps the pod's order", async () => {
-    const held = gate();
-    const controller = new AbortController();
+  it("keeps the place of a caller that waits, whatever the callers around it do", async () => {
+    const first = gate();
+    const second = gate();
+    const order: string[] = [];
     const { lines, logSink } = recorder();
-    let abortedRan = false;
-    let laterRan = false;
-    const first = inPodRefreshTurn({ capsuleId: POD }, () => held.open);
-    const aborted = inPodRefreshTurn({ capsuleId: POD, signal: controller.signal, logSink }, () => {
-      abortedRan = true;
-      return Promise.resolve();
-    });
-    const later = inPodRefreshTurn({ capsuleId: POD }, () => {
-      laterRan = true;
-      return Promise.resolve();
-    });
+    const run = (name: string, held?: Gate): Promise<void> =>
+      inPodRefreshTurn({ capsuleId: POD, logSink, runId: `run-${name}` }, async () => {
+        order.push(name);
+        await held?.open;
+      });
 
-    controller.abort();
-    await expect(aborted).rejects.toMatchObject({ name: "AbortError" });
-    expect(laterRan).toBe(false);
+    const one = run("first-one", first);
+    const two = run("second-one", second);
+    first.release();
+    await one;
+    const three = run("third-one");
+    await Promise.resolve();
+    expect(order).toStrictEqual(["first-one", "second-one"]);
+    second.release();
+    await Promise.all([two, three]);
+
+    expect(order).toStrictEqual(["first-one", "second-one", "third-one"]);
+    const byRun = lines.map((line) => [line.correlationId, line.extra?.phase]);
+    expect(byRun).toStrictEqual([
+      ["run-second-one", "queued"],
+      ["run-second-one", "started"],
+      ["run-third-one", "queued"],
+      ["run-third-one", "started"],
+    ]);
+  });
+
+  it("does not queue a refresh once every earlier one has been answered", async () => {
+    const held = gate();
+    const { lines, logSink } = recorder();
+    const one = inPodRefreshTurn({ capsuleId: POD }, () => held.open);
+    const two = inPodRefreshTurn({ capsuleId: POD }, () => Promise.resolve());
     held.release();
-    await Promise.all([first, later]);
+    await Promise.all([one, two]);
 
-    expect(abortedRan).toBe(false);
-    expect(laterRan).toBe(true);
-    expect(phases(lines)).toStrictEqual(["queued", "abandoned"]);
+    await inPodRefreshTurn({ capsuleId: POD, logSink }, () => Promise.resolve());
+
+    expect(lines).toStrictEqual([]);
   });
 
   it("gives the next refresh its turn when the earlier one fails", async () => {
