@@ -116,7 +116,10 @@ function fixture(
   return { deps, events, probes: () => probe, killed, spawned, out: [], err: [] };
 }
 
-async function start(setup: ReturnType<typeof fixture>): Promise<number> {
+async function start(
+  setup: ReturnType<typeof fixture>,
+  env: Record<string, string> = {},
+): Promise<number> {
   return runLifecycleCli(
     "start",
     ["--start-timeout", "5", "--stop-timeout", "1"],
@@ -124,7 +127,7 @@ async function start(setup: ReturnType<typeof fixture>): Promise<number> {
       out: (text: string) => setup.out.push(text),
       err: (text: string) => setup.err.push(text),
     },
-    {},
+    env,
     setup.deps,
   );
 }
@@ -170,6 +173,20 @@ describe("a second start while Keiko runs (#4504)", () => {
       outcome: "busy",
       healthRetries: 10,
     });
+  });
+
+  // An update judges the new version by this answer: a UI that lives must not be taken back.
+  it("tells a waiting update switch that it left a UI running", async () => {
+    const setup = fixture(["down"]);
+    expect(await start(setup, { KEIKO_UPDATE_ACTIVATION: "1" })).toBe(76);
+    expect(setup.killed).not.toHaveBeenCalled();
+  });
+
+  it("tells it the same for a live process it cannot confirm", async () => {
+    const setup = fixture(["down"], { verify: (): boolean => false });
+    expect(await start(setup, { KEIKO_UPDATE_ACTIVATION: "1" })).toBe(76);
+    expect(setup.killed).not.toHaveBeenCalled();
+    expect(setup.spawned).not.toHaveBeenCalled();
   });
 
   it("never stops a busy, verified UI when one identity read fails, wherever that read falls", async () => {
