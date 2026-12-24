@@ -10,7 +10,7 @@ import {
   insideKeikoDataFolderAsync,
   overlapsKeikoDataFolder,
   overlapsKeikoDataFolderAsync,
-  uiDbDataFolder,
+  uiDatabaseFolder,
 } from "./launch-directory.js";
 import { isRegisteredLocalRoot, keikoOwnRootRefused } from "./task-workspace/canonical-root.js";
 import { folderView } from "./task-workspace/folder-workspace.js";
@@ -251,12 +251,12 @@ describe("a place beside Keiko's data (#4847)", () => {
 describe("the folder of the UI database (#4887)", () => {
   it("is a data folder wherever a person put the database", () => {
     const folder = join(sep, "srv", "keiko-db");
-    expect(uiDbDataFolder(join(folder, "keiko-ui.db"), join(sep, "home", "a"))).toBe(folder);
+    expect(uiDatabaseFolder(join(folder, "keiko-ui.db"), join(sep, "home", "a"))).toBe(folder);
   });
 
   it("is not named when it is the home folder itself", () => {
     const home = join(sep, "home", "a");
-    expect(uiDbDataFolder(join(home, "keiko-ui.db"), home)).toBeUndefined();
+    expect(uiDatabaseFolder(join(home, "keiko-ui.db"), home)).toBeUndefined();
   });
 
   it("is not named when it is the home folder under another, linked name", () => {
@@ -267,7 +267,7 @@ describe("the folder of the UI database (#4887)", () => {
     mkdirSync(home);
     symlinkSync(home, link, "junction");
 
-    expect(uiDbDataFolder(join(home, "keiko-ui.db"), link)).toBeUndefined();
-    expect(uiDbDataFolder(join(link, "keiko-ui.db"), home)).toBeUndefined();
+    expect(uiDatabaseFolder(join(home, "keiko-ui.db"), link)).toBeUndefined();
+    expect(uiDatabaseFolder(join(link, "keiko-ui.db"), home)).toBeUndefined();
   });
 });

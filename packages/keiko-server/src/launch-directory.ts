@@ -3,7 +3,6 @@
 // keiko-cli starts such a Keiko without a default project. Duplicated on purpose (keiko-cli
 // `portable-management.ts`): the server must not depend on the CLI; each side's tests pin the
 // literal.
-import { homedir } from "node:os";
 import { realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { realpath } from "node:fs/promises";
