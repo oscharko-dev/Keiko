@@ -4208,6 +4208,125 @@ describe("useChatSession bootstrap", () => {
     expect(result.current.sendStatus).toBe("idle");
   });
 
+  it("sends once, for the newest press, when pressed twice during the wait", async () => {
+    const before = chat({
+      id: "chat-boot",
+      selectedModel: "chat-live",
+      connectedScopes: [
+        { kind: "workspace-root", root: "/repo", relativePaths: [], connectedAtMs: 1 },
+      ],
+    });
+    const after = { ...before, updatedAt: 2, groundingScopeIdentity: `gsi-v1:${"b".repeat(64)}` };
+    vi.mocked(fetchModels).mockResolvedValue({ models: [model({ id: "chat-live" })] });
+    vi.mocked(fetchProjects).mockResolvedValue({ projects: [project("/repo")] });
+    vi.mocked(fetchChats).mockResolvedValue({ chats: [before] });
+    vi.mocked(fetchChatMessages).mockResolvedValue({ messages: [] });
+    vi.mocked(askGrounded).mockImplementation(() => new Promise(() => undefined));
+    const { result } = renderHook(() => useChatSession({ autoCreate: false }));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    let reply = (): void => undefined;
+    const write = replaceGroundingScopeList(
+      before,
+      [],
+      () =>
+        new Promise((resolve) => {
+          reply = (): void => resolve({ chat: after });
+        }),
+      result.current.replaceChat,
+    );
+    act(() => {
+      void result.current.sendMessage({ text: "First press" });
+    });
+    expect(result.current.sendStatus).toBe("queued");
+    act(() => {
+      void result.current.sendMessage({ text: "Second press" });
+    });
+    await act(async () => {
+      reply();
+      await write;
+    });
+    await waitFor(() => expect(askGrounded).toHaveBeenCalledOnce());
+    expect(vi.mocked(askGrounded).mock.lastCall?.[0].content).toBe("Second press");
+    act(() => result.current.cancelSend());
+  });
+
+  it("sends nothing when the person stops during the wait", async () => {
+    const before = chat({
+      id: "chat-boot",
+      selectedModel: "chat-live",
+      connectedScopes: [
+        { kind: "workspace-root", root: "/repo", relativePaths: [], connectedAtMs: 1 },
+      ],
+    });
+    const after = { ...before, updatedAt: 2, groundingScopeIdentity: `gsi-v1:${"b".repeat(64)}` };
+    vi.mocked(fetchModels).mockResolvedValue({ models: [model({ id: "chat-live" })] });
+    vi.mocked(fetchProjects).mockResolvedValue({ projects: [project("/repo")] });
+    vi.mocked(fetchChats).mockResolvedValue({ chats: [before] });
+    vi.mocked(fetchChatMessages).mockResolvedValue({ messages: [] });
+    vi.mocked(askGrounded).mockImplementation(() => new Promise(() => undefined));
+    const { result } = renderHook(() => useChatSession({ autoCreate: false }));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    let reply = (): void => undefined;
+    const write = replaceGroundingScopeList(
+      before,
+      [],
+      () =>
+        new Promise((resolve) => {
+          reply = (): void => resolve({ chat: after });
+        }),
+      result.current.replaceChat,
+    );
+    act(() => {
+      void result.current.sendMessage({ text: "Which servers can you use?" });
+    });
+    act(() => result.current.cancelSend());
+    await act(async () => {
+      reply();
+      await write;
+    });
+    expect(askGrounded).not.toHaveBeenCalled();
+    expect(result.current.sendStatus).toBe("cancelled");
+  });
+
+  it("keeps a send that does not use the composer when the person types meanwhile", async () => {
+    const before = chat({
+      id: "chat-boot",
+      selectedModel: "chat-live",
+      connectedScopes: [
+        { kind: "workspace-root", root: "/repo", relativePaths: [], connectedAtMs: 1 },
+      ],
+    });
+    const after = { ...before, updatedAt: 2, groundingScopeIdentity: `gsi-v1:${"b".repeat(64)}` };
+    vi.mocked(fetchModels).mockResolvedValue({ models: [model({ id: "chat-live" })] });
+    vi.mocked(fetchProjects).mockResolvedValue({ projects: [project("/repo")] });
+    vi.mocked(fetchChats).mockResolvedValue({ chats: [before] });
+    vi.mocked(fetchChatMessages).mockResolvedValue({ messages: [] });
+    vi.mocked(askGrounded).mockImplementation(() => new Promise(() => undefined));
+    const { result } = renderHook(() => useChatSession({ autoCreate: false }));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    let reply = (): void => undefined;
+    const write = replaceGroundingScopeList(
+      before,
+      [],
+      () =>
+        new Promise((resolve) => {
+          reply = (): void => resolve({ chat: after });
+        }),
+      result.current.replaceChat,
+    );
+    act(() => {
+      void result.current.sendMessage({ text: "Explain this card." });
+    });
+    act(() => result.current.setDraft("something else"));
+    await act(async () => {
+      reply();
+      await write;
+    });
+    await waitFor(() => expect(askGrounded).toHaveBeenCalledOnce());
+    expect(result.current.draft).toBe("something else");
+    act(() => result.current.cancelSend());
+  });
+
   it("says when a grounded turn waits for the human's decision", async () => {
     const groundedChat = chat({
       id: "chat-boot",

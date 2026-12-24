@@ -31,15 +31,21 @@ export function hasPendingSourceWrite(chatId: string): boolean {
   return pendingSourceWrites.has(chatId);
 }
 
-/** The chat a send should carry: the reply of its own change still on the way, if it arrives. */
-export async function confirmedSourceChat(chat: Chat): Promise<Chat> {
+/**
+ * The chat a send should carry: the reply of its own change still on the way, if it arrives. A change
+ * that stays unanswered is given up, so that it does not hold back every later send of this chat.
+ */
+export async function confirmedSourceChat(chat: Chat, onGiveUp?: () => void): Promise<Chat> {
   const pending = pendingSourceWrites.get(chat.id);
   if (pending === undefined) return chat;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const gaveUp = new Promise<undefined>((resolve) => {
-    timer = setTimeout(resolve, SOURCE_WRITE_WAIT_MS, undefined);
+  const gaveUp = new Promise<"gave-up">((resolve) => {
+    timer = setTimeout(resolve, SOURCE_WRITE_WAIT_MS, "gave-up");
   });
   const confirmed = await Promise.race([pending, gaveUp]);
   clearTimeout(timer);
-  return confirmed ?? chat;
+  if (confirmed !== "gave-up") return confirmed ?? chat;
+  if (pendingSourceWrites.get(chat.id) === pending) pendingSourceWrites.delete(chat.id);
+  onGiveUp?.();
+  return chat;
 }

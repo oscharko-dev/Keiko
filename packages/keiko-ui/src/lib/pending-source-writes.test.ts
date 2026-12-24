@@ -79,4 +79,17 @@ describe("the source state a send carries", () => {
     await vi.advanceTimersByTimeAsync(SOURCE_WRITE_WAIT_MS);
     expect((await confirmed).id).toBe("lost");
   });
+
+  it("gives an unanswered change up once, so it does not hold back the next send", async () => {
+    vi.useFakeTimers();
+    const chat = { id: "given-up", updatedAt: 1 } as Chat;
+    trackSourceWrite(chat.id, deferred().write);
+    const gaveUp = vi.fn();
+    const confirmed = confirmedSourceChat(chat, gaveUp);
+    await vi.advanceTimersByTimeAsync(SOURCE_WRITE_WAIT_MS);
+
+    await expect(confirmed).resolves.toBe(chat);
+    expect(gaveUp).toHaveBeenCalledOnce();
+    expect(hasPendingSourceWrite(chat.id)).toBe(false);
+  });
 });

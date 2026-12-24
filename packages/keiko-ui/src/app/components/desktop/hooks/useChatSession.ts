@@ -545,13 +545,18 @@ function retainStreamFailure(error: unknown, context: StreamFailureContext): voi
   });
 }
 
+// Body-free Activity Log evidence of a send that waits for its own source change.
+function reportSourceWait(message: string, correlationId: string): void {
+  reportClientDiagnostic(message, { kind: "other", correlationId });
+}
+
 function afterSourceChange(chat: Chat, correlationId: string): Promise<Chat> {
   // i18n-exempt: body-free Activity Log evidence, never rendered.
-  reportClientDiagnostic("Send waited for its own source change.", {
-    kind: "other",
-    correlationId,
+  reportSourceWait("Send waited for its own source change.", correlationId);
+  return confirmedSourceChat(chat, () => {
+    // i18n-exempt: body-free Activity Log evidence, never rendered.
+    reportSourceWait("Send stopped waiting for an unanswered source change.", correlationId);
   });
-  return confirmedSourceChat(chat);
 }
 
 function errorMessage(error: unknown): ChatError {
@@ -6079,6 +6084,8 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
   // request is in flight this is a safe no-op. Unleased requests abort at once.
   // A leased turn needs an authenticated Stop acknowledgement before the UI
   // publishes "cancelled"; a detached transport alone does not stop native work.
+  // The newest send that waits. A later press, or Stop, takes the older one's place.
+  const sourceWaitRef = useRef({ newest: 0, shownAsQueued: false });
   const releaseCancelledSendController = useCallback((): void => {
     sendControllerRef.current = null;
     sendControllerOwnerRef.current = null;
@@ -6208,6 +6215,8 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
 
   const cancelSend = useCallback(() => {
     if (!isInFlight(sendStatusRef.current)) return;
+    sourceWaitRef.current.newest += 1;
+    sourceWaitRef.current.shownAsQueued = false;
     const controller = sendControllerRef.current;
     const correlationId = sendControllerOwnerRef.current?.correlationId;
     const target = pendingStopTarget({
@@ -6426,31 +6435,41 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
     [selectionUnavailable, refuseHeldSelection],
   );
 
-  const waitingForSourcesRef = useRef<string | undefined>(undefined);
   // What the person sees of this send. Anything changed during a wait ends the send, so it never
   // overwrites newer input or sends from a conversation that is no longer shown.
   const composerStamp = useCallback(
-    (): readonly unknown[] => [
+    (usesComposer: boolean): readonly unknown[] => [
       mountedRef.current,
       sessionStateRef.current.activeChat?.id,
       sessionStateRef.current.selectedModel,
-      draftRevisionRef.current,
-      pendingAttachmentsRef.current,
+      usesComposer ? draftRevisionRef.current : undefined,
+      usesComposer ? pendingAttachmentsRef.current : undefined,
     ],
     [],
   );
   const confirmedSendChat = useCallback(
-    async (chat: Chat, correlationId: string): Promise<Chat | undefined> => {
-      if (waitingForSourcesRef.current === chat.id) return undefined;
-      waitingForSourcesRef.current = chat.id;
-      const before = composerStamp();
+    async (chat: Chat, options: SendMessageOptions | undefined): Promise<Chat | undefined> => {
+      const wait = sourceWaitRef.current;
+      const mine = (wait.newest += 1);
+      const usesComposer = options?.text === undefined;
+      const correlationId = options?.correlationId ?? newClientCorrelationId();
+      const before = composerStamp(usesComposer);
+      // The wait is visible and can be stopped like any queued send.
+      if (!isInFlight(sendStatusRef.current)) {
+        wait.shownAsQueued = true;
+        updateSendStatus("queued");
+      }
       const confirmed = await afterSourceChange(chat, correlationId);
-      if (waitingForSourcesRef.current === chat.id) waitingForSourcesRef.current = undefined;
-      return composerStamp().every((value, index) => value === before[index])
-        ? confirmed
-        : undefined;
+      if (wait.newest !== mine) return undefined;
+      if (wait.shownAsQueued && sendStatusRef.current === "queued") updateSendStatus("idle");
+      wait.shownAsQueued = false;
+      if (composerStamp(usesComposer).every((value, index) => value === before[index]))
+        return confirmed;
+      // i18n-exempt: body-free Activity Log evidence, never rendered.
+      reportSourceWait("Send ended because its input changed while it waited.", correlationId);
+      return undefined;
     },
-    [composerStamp],
+    [composerStamp, updateSendStatus],
   );
   const sendMessage = useCallback(
     async (options?: SendMessageOptions): Promise<SendMessageOutcome> => {
@@ -6463,10 +6482,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         options?.canonicalVoiceTarget === undefined &&
         hasPendingSourceWrite(activeChat.id)
       ) {
-        activeChat = await confirmedSendChat(
-          activeChat,
-          options?.correlationId ?? newClientCorrelationId(),
-        );
+        activeChat = await confirmedSendChat(activeChat, options);
         if (activeChat === undefined) return { status: "not-sent" };
       }
       const admission = admitCurrentSource(
