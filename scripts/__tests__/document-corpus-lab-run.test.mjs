@@ -410,6 +410,22 @@ describe("document corpus lab: run edge cases", () => {
     );
     expect(spawned).toBe(false);
     expect(existsSync(join(cacheDir, ".claude", "run", "jobs", "x", "docs"))).toBe(false);
+    // The deny check judges the resolved path, the way the server resolves it: a folder that
+    // resolves into a denied location (a substituted drive, a short name) is refused too.
+    const resolved = [];
+    const viaDrive = {
+      ...denied,
+      runDir: join(cacheDir, "run-drive"),
+      realPath: (path) => {
+        resolved.push(path);
+        return join(cacheDir, ".claude", "resolved");
+      },
+    };
+    await expect(runJob(viaDrive, "x", [{ entry: pdf }])).rejects.toThrow(
+      /a location the server refuses to index/,
+    );
+    expect(resolved).toEqual([join(cacheDir, "run-drive", "jobs", "x", "docs")]);
+    expect(spawned).toBe(false);
     // The deny check is loaded only for a job; a package that cannot be loaded is the lab's failure.
     expect(typeof (await loadDenyCheck())).toBe("function");
     for (const importImpl of [

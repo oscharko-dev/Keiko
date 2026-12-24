@@ -97,8 +97,11 @@ export async function runJob(ctx, name, documents, extra = {}) {
   const storeDir = join(jobDir, "store");
   placeDocuments(ctx, docsDir, documents);
   // The server refuses a source whose real path lies in a denied location before it indexes
-  // (`canonicalizeCapsuleSourceRoots`); a job there would only measure the lab's placement.
-  if (isDenied(realpathSync(docsDir))) {
+  // (`canonicalizeCapsuleSourceRoots`); a job there would only measure the lab's placement. The path
+  // is resolved natively, as the server's `nodeWorkspaceFs.realPath` does, so a substituted drive or a
+  // short name resolves to the same folder the server would check.
+  const realPath = ctx.realPath ?? realpathSync.native;
+  if (isDenied(realPath(docsDir))) {
     removeJobFolders(ctx, name, [docsDir, storeDir]);
     throw new BenchFailure(
       "the lab folder is in a location the server refuses to index; pass --lab-dir outside it",
