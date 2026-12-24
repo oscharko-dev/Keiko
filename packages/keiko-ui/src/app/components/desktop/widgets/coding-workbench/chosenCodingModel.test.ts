@@ -126,6 +126,18 @@ describe("useChosenCodingModel", () => {
       expect(result.current.listed).toBe("b");
     });
 
+    it("owes the first answer also when the default went before it arrived", () => {
+      const { result, rerender } = electedA({ savedKnown: false });
+      act(() => result.current.adopted(null, true));
+      const configured = models("b", "c");
+      const reading = { configured: [], offered: [], loading: true, settled: false };
+      rerender(input({ savedKnown: false, configured, offered: [] }));
+      rerender(input({ savedId: "b", ...reading }));
+      rerender(input({ savedId: "c", ...reading }));
+      rerender(input({ savedId: "c", configured }));
+      expect(result.current.listed).toBe("b");
+    });
+
     it("stands in for no choice once the server said there is none", () => {
       const { result, rerender } = electedA({ savedKnown: false });
       rerender(input({ selectedId: "a" }));

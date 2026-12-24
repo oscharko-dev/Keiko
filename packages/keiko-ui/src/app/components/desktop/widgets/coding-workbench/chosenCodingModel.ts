@@ -91,7 +91,7 @@ function nextDefault(
   savedKnown: boolean,
 ): ElectedDefault | null {
   const owedId = previous?.owedId ?? null;
-  if (modelId === null) return owedId === null ? null : previous;
+  if (modelId === null) return previous?.standsIn === true || owedId !== null ? previous : null;
   return { modelId, standsIn: !savedKnown, owedId };
 }
 
