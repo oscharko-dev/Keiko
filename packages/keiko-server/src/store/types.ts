@@ -26,6 +26,7 @@ import type {
   ChatDraft,
   ChatDraftUpdate,
   CodingWorkbenchDraftUpdate,
+  ChatCutAnswer,
   ChatMessage,
   ChatTurnState,
   CreateChatOptions,
@@ -183,6 +184,12 @@ export interface ChatHistoryPage extends ChatsResponse {
 }
 
 /** One page of a conversation, oldest row first. */
+/** A question and the records that answers of it are unfinished, without its content. */
+export interface CutQuestion {
+  readonly id: string;
+  readonly cutAnswers: readonly ChatCutAnswer[];
+}
+
 export interface ChatMessagePage {
   readonly messages: readonly ChatMessage[];
   /** The oldest row of this page, present while the conversation goes back further. */
@@ -266,7 +273,7 @@ export interface UiStore {
     beforeId?: string,
   ) => ChatMessagePage | undefined;
   /** The questions before a row that record an answer of theirs as cut, oldest first. */
-  readonly listCutQuestions: (chatId: string, beforeId: string) => readonly ChatMessage[];
+  readonly listCutQuestions: (chatId: string, beforeId: string) => readonly CutQuestion[];
   readonly listMessagesPrefix: (chatId: string, limit: number) => readonly ChatMessage[];
   readonly listGatewayMessages: (
     chatId: string,

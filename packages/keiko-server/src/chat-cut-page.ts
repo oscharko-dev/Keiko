@@ -6,7 +6,7 @@ import {
   type ChatCutAnswer,
   type ChatMessage,
 } from "@oscharko-dev/keiko-contracts/bff-wire";
-import type { ChatMessagePage, UiStore } from "./store/types.js";
+import type { ChatMessagePage, CutQuestion, UiStore } from "./store/types.js";
 
 type PageStore = Pick<UiStore, "listCutQuestions" | "listMessagePage">;
 
@@ -24,9 +24,9 @@ class UnnamedAnswers {
   // The fingerprints that have both: only for these is it worth reading further back.
   private readonly open = new Set<string>();
 
-  constructor(older: readonly ChatMessage[]) {
+  constructor(older: readonly CutQuestion[]) {
     for (const question of older) {
-      for (const record of recordsOf(question)) this.count(this.records, record.answer, 1);
+      for (const record of question.cutAnswers) this.count(this.records, record.answer, 1);
     }
   }
 

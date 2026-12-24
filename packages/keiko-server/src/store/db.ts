@@ -83,6 +83,7 @@ import type {
   WorkspaceTrustRecordRow,
   WorkspaceTrustRecordRowInput,
   ChatMessagePage,
+  CutQuestion,
 } from "./types.js";
 import { newReferenceId } from "../reference-id.js";
 import { runMigrations, SCHEMA_VERSION } from "./schema.js";
@@ -969,7 +970,7 @@ function buildStore(db: DatabaseSync, options: ResolvedFactoryOptions): UiStore 
       limit: number,
       beforeId?: string,
     ): ChatMessagePage | undefined => sqlListMessagePage(db, chatId, limit, beforeId),
-    listCutQuestions: (chatId: string, beforeId: string): readonly ChatMessage[] =>
+    listCutQuestions: (chatId: string, beforeId: string): readonly CutQuestion[] =>
       sqlListCutQuestions(db, chatId, beforeId),
     listMessagesPrefix: (chatId: string, limit: number): readonly ChatMessage[] =>
       sqlListMessagesPrefixLimited(db, chatId, limit),

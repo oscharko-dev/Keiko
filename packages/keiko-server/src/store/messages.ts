@@ -1,4 +1,5 @@
-import { CHAT_CUT_ANSWERS_COLUMN } from "./chatCutAnswers.js";
+import { CHAT_CUT_ANSWERS_COLUMN, parseChatCutAnswers } from "./chatCutAnswers.js";
+import type { CutQuestion } from "./types.js";
 import { decodeStoredDocumentContext, encodeStoredDocumentContext } from "./chatDocumentContext.js";
 import { projectChatToolMutationHistory } from "./chatToolMutationProjection.js";
 import { decodeChatToolTranscriptForHistory, withChatCutAnswers } from "./chatToolTranscript.js";
@@ -267,7 +268,7 @@ WHERE chat_id = ?
 ORDER BY timestamp DESC, rowid DESC
 LIMIT ?`;
 const SQL_LIST_CUT_QUESTIONS = `
-SELECT ${COLUMNS}
+SELECT id, ${CHAT_CUT_ANSWERS_COLUMN}
 FROM chat_messages
 WHERE chat_id = ? AND role = 'user'
   AND EXISTS (SELECT 1 FROM chat_answer_cuts WHERE message_id = chat_messages.id)
@@ -499,9 +500,12 @@ export function listCutQuestions(
   db: DatabaseSync,
   chatId: string,
   beforeId: string,
-): readonly ChatMessage[] {
+): readonly CutQuestion[] {
   const rows = db.prepare(SQL_LIST_CUT_QUESTIONS).all(chatId, beforeId, chatId);
-  return (rows as unknown as MessageRow[]).map((row) => rowToMessage(db, row));
+  return (rows as unknown as Pick<MessageRow, "id" | "cut_answers_json">[]).map((row) => ({
+    id: row.id,
+    cutAnswers: parseChatCutAnswers(row.cut_answers_json).records,
+  }));
 }
 
 /**

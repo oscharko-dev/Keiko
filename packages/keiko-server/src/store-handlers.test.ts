@@ -5289,6 +5289,21 @@ describe("GET /api/chats/messages", () => {
     expect(body.messages.map((message) => message.id)).toEqual(ids.slice(2));
   });
 
+  // Once no shown answer is left to name, nothing further back is read.
+  it("stops the way back when a record has named the last answer that has one", async () => {
+    const list = vi.spyOn(store, "listMessagePage");
+    const rows: readonly Row[] = [
+      ["user", "Before"],
+      ...Array.from({ length: 150 }, (): Row => ["system", "Run done."]),
+      cutAsk,
+      same,
+      same,
+    ];
+    const { ids, body } = await cutPage(rows, 151, "one, two", 2);
+    expect(body.messages.map((message) => message.id)).toEqual(ids.slice(151));
+    expect(list).toHaveBeenCalledTimes(2);
+  });
+
   it("offers no earlier page when the question it brings is the chat's first row", async () => {
     const rows: readonly Row[] = [
       ["user", "Count."],
