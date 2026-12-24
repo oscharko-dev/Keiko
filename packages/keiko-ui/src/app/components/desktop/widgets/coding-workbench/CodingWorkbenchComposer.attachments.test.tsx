@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ModelCapability } from "@oscharko-dev/keiko-contracts";
@@ -15,7 +15,7 @@ vi.mock("@/lib/api", async (importOriginal) => {
   return { ...actual, fetchFilesSearch: searchMock, readAttachmentText: readTextMock };
 });
 
-import { StrictMode, createRef } from "react";
+import { StrictMode, createRef, type ReactElement, type ReactNode } from "react";
 import { setClientDiagnosticWriter, resetClientDiagnosticWriter } from "@/lib/client-diagnostics";
 import type { ClientDiagnosticMeta } from "@/lib/client-diagnostics";
 import { sha256Hex } from "../../hooks/canonical-voice-hasher-runtime";
@@ -95,6 +95,14 @@ function deferredPng(name: string): { readonly file: File; readonly release: () 
   return { file, release: () => release() };
 }
 
+/** The file's card once the model gets its text; the card keeps the name the person knows. */
+async function cardSentAsText(name: string, timeout = 1000): Promise<void> {
+  const sentAsText = (): void => {
+    expect(screen.getByText(name).closest("li")).toHaveAttribute("data-sent-as", "text");
+  };
+  await waitFor(sentAsText, { timeout });
+}
+
 async function paste(files: readonly File[]): Promise<void> {
   await act(async () => {
     fireEvent.paste(textbox(), { clipboardData: { files, items: [], getData: (): string => "" } });
@@ -120,13 +128,80 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+describe("files of a held draft", () => {
+  // Review of #4923: only typing was locked; files could still be added to and removed from a draft
+  // whose task is not on screen.
+  it("neither takes nor removes a file, and refuses a Retry's references", async () => {
+    const handle = createRef<ComposerHandle>();
+    const composer = (draftHeld: boolean): ReactElement => (
+      <Harness
+        runState="idle"
+        taskActions={actions()}
+        initialDraft="What does this screenshot show?"
+        overrides={{ models: [IMAGE_MODEL], selectedModelId: IMAGE_MODEL.id, draftHeld }}
+        handle={handle}
+      />
+    );
+    const { rerender } = render(composer(false));
+    await paste([png("kept.png")]);
+    expect(await screen.findByRole("button", { name: /remove.*kept\.png/iu })).toBeVisible();
+    rerender(composer(true));
+    expect(screen.getByText("kept.png")).toBeVisible();
+    expect(screen.queryByRole("button", { name: /remove.*kept\.png/iu })).toBeNull();
+    expect(screen.queryByRole("button", { name: /attach/iu })).toBeNull();
+    await paste([png("late.png")]);
+    expect(screen.queryByText("late.png")).toBeNull();
+    expect(handle.current?.retryReferences()).toBeUndefined();
+    rerender(composer(false));
+    expect(screen.getByRole("button", { name: /remove.*kept\.png/iu })).toBeVisible();
+  });
+});
+
 describe("attaching images to a Workbench prompt", () => {
+  // Review of #4923: the saved draft's files were shown beside, and sent with, a summary request.
+  it("neither shows nor sends the draft's files with a temporary request, and keeps them", async () => {
+    const taskActions = actions();
+    const onAttachmentsPresent = vi.fn();
+    const composer = (temporaryDraft: boolean): ReactNode => (
+      <Harness
+        runState="idle"
+        taskActions={taskActions}
+        initialDraft="Run the check again"
+        overrides={{
+          models: [IMAGE_MODEL],
+          selectedModelId: IMAGE_MODEL.id,
+          temporaryDraft,
+          onAttachmentsPresent,
+        }}
+      />
+    );
+    const view = render(composer(false));
+    await paste([png()]);
+    await screen.findByRole("list", { name: /attach/i });
+
+    view.rerender(composer(true));
+    expect(screen.queryByRole("list", { name: /attach/i })).toBeNull();
+    // Neither is one still being read, and it does not hold the request.
+    view.rerender(composer(false));
+    await paste([deferredPng("late.png").file]);
+    view.rerender(composer(true));
+    expect(screen.queryByText("Reading …")).toBeNull();
+    expect(onAttachmentsPresent).toHaveBeenLastCalledWith(true);
+    fireEvent.click(screen.getByRole("button", { name: "Start coding run" }));
+    expect(taskActions.onStart).toHaveBeenCalledExactlyOnceWith("Run the check again");
+
+    view.rerender(composer(false));
+    expect(screen.getByRole("list", { name: /attach/i })).toHaveTextContent("image.png");
+  });
+
   it("shows a pasted screenshot as a chip and sends its bytes with the task", async () => {
     const { taskActions } = renderComposer();
     await paste([png()]);
-    await waitFor(() => {
-      expect(screen.getByRole("list", { name: /attach/i })).toHaveTextContent("image.png");
-    });
+    const chips = await screen.findByRole("list", { name: /attach/i });
+    expect(chips).toHaveTextContent("image.png");
+    expect(
+      chips.compareDocumentPosition(textbox()) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
     fireEvent.submit(textbox().closest("form")!);
     expect(taskActions.onStart).toHaveBeenCalledWith("What does this screenshot show?", {
       references: [
@@ -206,7 +281,7 @@ describe("attaching images to a Workbench prompt", () => {
     expect(screen.getByRole("button", { name: "Attach file" })).toBeEnabled();
     await paste([png()]);
     await waitFor(() => {
-      expect(screen.getByRole("alert")).toHaveTextContent("cannot see images");
+      expect(screen.getByRole("status")).toHaveTextContent("cannot see images");
     });
     await paste([new File(["a = 1\n"], "notes.txt", { type: "text/plain" })]);
     await screen.findByText("notes.txt");
@@ -224,7 +299,7 @@ describe("attaching images to a Workbench prompt", () => {
     const latin1 = new Uint8Array([0x63, 0x61, 0x66, 0xe9]);
     await paste([new File([latin1], "latin1.txt", { type: "text/plain" })]);
     await waitFor(() => {
-      expect(screen.getByRole("alert")).toHaveTextContent("No text could be read from this file");
+      expect(screen.getByRole("status")).toHaveTextContent("No text could be read from this file");
     });
     const bom = new Uint8Array([0xef, 0xbb, 0xbf, 0x68, 0x69]);
     await paste([new File([bom], "bom.txt", { type: "text/plain" })]);
@@ -244,7 +319,7 @@ describe("attaching images to a Workbench prompt", () => {
     readTextMock.mockResolvedValue({ outcome: "extracted", format: "html", text: "Policy" });
     const { taskActions } = renderComposer();
     await paste([new File(["<h1>Policy</h1>"], name, { type })]);
-    await screen.findByText(`${name}.txt`);
+    await cardSentAsText(name);
     fireEvent.submit(textbox().closest("form")!);
     expect(taskActions.onStart.mock.calls[0]?.[1]?.references).toEqual([
       { attached: { name: `${name}.txt`, data: btoa("Policy") } },
@@ -255,9 +330,12 @@ describe("attaching images to a Workbench prompt", () => {
   it("names why a file was not added, and keeps the ones that fit", async () => {
     renderComposer();
     await paste([png("ok.png"), new File([new Uint8Array([0, 1, 2])], "blob.bin")]);
-    await waitFor(() => {
-      expect(screen.getByRole("alert")).toHaveTextContent("No text could be read from this file");
-    });
+    const notice = await screen.findByRole("status");
+    expect(notice).toHaveAttribute("data-tone", "warning");
+    expect(notice).toHaveTextContent(
+      "blob.bin was not attached. No text could be read from this file",
+    );
+    expect(notice).not.toHaveTextContent("Also not attached");
     expect(screen.getByRole("list", { name: /attach/i })).toHaveTextContent("ok.png");
     expect(readTextMock).toHaveBeenCalledTimes(1);
   });
@@ -271,7 +349,8 @@ describe("attaching images to a Workbench prompt", () => {
     const { taskActions } = renderComposer({ ...IMAGE_MODEL, supportsDocumentInput: pdf });
     const bytes = new TextEncoder().encode("%PDF-1.7\n");
     await paste([new File([bytes], "report.pdf", { type: "application/pdf" })]);
-    await screen.findByText(name);
+    if (pdf) await screen.findByText(name);
+    else await cardSentAsText("report.pdf");
     fireEvent.submit(textbox().closest("form")!);
     const data = pdf ? Buffer.from(bytes).toString("base64") : btoa("Revenue 42");
     expect(taskActions.onStart.mock.calls[0]?.[1]?.references).toEqual([
@@ -303,12 +382,12 @@ describe("attaching images to a Workbench prompt", () => {
     readTextMock.mockResolvedValueOnce({ outcome: "encrypted" });
     await paste([new File(["x"], "locked.docx", { type: "application/msword" })]);
     await waitFor(() => {
-      expect(screen.getByRole("alert")).toHaveTextContent("password-protected");
+      expect(screen.getByRole("status")).toHaveTextContent("password-protected");
     });
     readTextMock.mockResolvedValueOnce({ outcome: "no-text-layer" });
     await paste([new File(["x"], "scan.pdf", { type: "application/pdf" })]);
     await waitFor(() => {
-      expect(screen.getByRole("alert")).toHaveTextContent("holds no readable text");
+      expect(screen.getByRole("status")).toHaveTextContent("holds no readable text");
     });
     expect(screen.queryByRole("list", { name: /attach/i })).toBeNull();
   });
@@ -318,6 +397,7 @@ describe("attaching images to a Workbench prompt", () => {
     const long = "a".repeat(CODING_WORKBENCH_PROMPT_ATTACHMENT_TEXT_MAX_BYTES + 10);
     await paste([new File([long], "long.log", { type: "text/plain" })]);
     await screen.findByText("long.log");
+    expect(screen.getByText("Only the beginning")).toBeInTheDocument();
     fireEvent.submit(textbox().closest("form")!);
     const [reference] = taskActions.onStart.mock.calls[0]?.[1]?.references ?? [];
     const sent = Buffer.from((reference as { attached: { data: string } }).attached.data, "base64");
@@ -333,7 +413,7 @@ describe("attaching images to a Workbench prompt", () => {
     );
     await paste(files);
     await waitFor(() => {
-      expect(screen.getByRole("alert")).toHaveTextContent("more than 192 KiB");
+      expect(screen.getByRole("status")).toHaveTextContent("more than 192 KiB");
     });
     expect(screen.getAllByRole("listitem")).toHaveLength(3);
   });
@@ -345,7 +425,7 @@ describe("attaching images to a Workbench prompt", () => {
     // jsdom has no image decoder, so the oversized picture cannot be drawn smaller.
     await paste([png("huge.png", large)]);
     await waitFor(() => {
-      expect(screen.getByRole("alert")).toHaveTextContent("too large to attach");
+      expect(screen.getByRole("status")).toHaveTextContent("too large to attach");
     });
   });
 
@@ -356,7 +436,7 @@ describe("attaching images to a Workbench prompt", () => {
     );
     await paste(many);
     await waitFor(() => {
-      expect(screen.getByRole("alert")).toHaveTextContent("at most 16 files");
+      expect(screen.getByRole("status")).toHaveTextContent("at most 16 files");
     });
     expect(screen.getAllByRole("listitem")).toHaveLength(CODING_WORKBENCH_PROMPT_REFERENCES_MAX);
   });
@@ -373,9 +453,119 @@ describe("attaching images to a Workbench prompt", () => {
     expect(
       screen.getByText("Your files are still being prepared. Send again in a moment."),
     ).toBeInTheDocument();
-    await screen.findByText("late.png");
+    await waitFor(() => {
+      expect(screen.queryByText("Reading …")).toBeNull();
+    });
     fireEvent.submit(textbox().closest("form")!);
     expect(taskActions.onStart.mock.calls[0]?.[1]?.references).toHaveLength(1);
+  });
+
+  it("shows a file as a card while it is read, and keeps the card and its focus when ready", async () => {
+    renderComposer();
+    const late = deferredPng("late.png");
+    await paste([late.file, png("next.png")]);
+    const cards = within(screen.getByRole("list", { name: "Attached files" }));
+    expect(cards.getAllByText("Reading …")).toHaveLength(2);
+    const remove = cards.getByRole("button", { name: "Remove late.png" });
+    remove.focus();
+    late.release();
+    await waitFor(() => {
+      expect(cards.queryByText("Reading …")).toBeNull();
+    });
+    expect(remove).toHaveFocus();
+  });
+
+  it("leaves out a file whose card was taken away while it was read", async () => {
+    const { taskActions } = renderComposer();
+    const late = deferredPng("late.png");
+    const unread = png("unread.png");
+    const read = vi.spyOn(unread, "arrayBuffer");
+    await paste([late.file, unread, png("kept.png")]);
+    fireEvent.click(screen.getByRole("button", { name: "Remove late.png" }));
+    fireEvent.click(screen.getByRole("button", { name: "Remove unread.png" }));
+    late.release();
+    await waitFor(() => {
+      expect(screen.queryByText("Reading …")).toBeNull();
+    });
+    expect(read).not.toHaveBeenCalled();
+    expect(screen.queryByRole("status")).toBeNull();
+    fireEvent.submit(textbox().closest("form")!);
+    expect(attachedNames(taskActions.onStart.mock.calls[0]?.[1]?.references)).toEqual(["kept.png"]);
+  });
+
+  it("makes each file ready as soon as it is read", async () => {
+    renderComposer();
+    const late = deferredPng("late.png");
+    await paste([png("first.png"), late.file]);
+    await screen.findByRole("button", { name: "Open first.png large" });
+    expect(screen.getAllByText("Reading …")).toHaveLength(1);
+    late.release();
+    await screen.findByRole("button", { name: "Open late.png large" });
+  });
+
+  it("gives the room of a card taken away while it was read to the next file", async () => {
+    renderComposer();
+    const late = deferredPng("late.png");
+    const others = Array.from({ length: CODING_WORKBENCH_PROMPT_REFERENCES_MAX - 1 }, (_, index) =>
+      png(`shot-${String(index)}.png`),
+    );
+    await paste([late.file, ...others]);
+    fireEvent.click(screen.getByRole("button", { name: "Remove late.png" }));
+    await paste([png("instead.png")]);
+    expect(screen.queryByRole("status")).toBeNull();
+    late.release();
+    await screen.findByRole("button", { name: "Open instead.png large" });
+    expect(screen.getAllByRole("listitem")).toHaveLength(CODING_WORKBENCH_PROMPT_REFERENCES_MAX);
+  });
+
+  it("releases the preview of a file whose card was taken away while it was read", async () => {
+    renderComposer();
+    const late = deferredPng("late.png");
+    await paste([late.file]);
+    fireEvent.click(screen.getByRole("button", { name: "Remove late.png" }));
+    late.release();
+    await waitFor(() => {
+      expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:preview-1");
+    });
+  });
+
+  it("counts the files still being read when it says which no longer fit", async () => {
+    renderComposer();
+    const late = deferredPng("late.png");
+    const others = Array.from({ length: CODING_WORKBENCH_PROMPT_REFERENCES_MAX - 1 }, (_, index) =>
+      png(`shot-${String(index)}.png`),
+    );
+    await paste([late.file, ...others]);
+    const tooMany = png("too-many.png");
+    const read = vi.spyOn(tooMany, "arrayBuffer");
+    await paste([tooMany]);
+    expect(screen.getByRole("status")).toHaveTextContent("too-many.png");
+    late.release();
+    await screen.findByRole("button", { name: "Open late.png large" });
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  it("keeps naming the files not added when another file is taken away", async () => {
+    renderComposer();
+    await paste([png("kept.png"), new File([], "empty.txt")]);
+    await screen.findByRole("button", { name: "Open kept.png large" });
+    fireEvent.click(screen.getByRole("button", { name: "Remove kept.png" }));
+    expect(screen.getByRole("status")).toHaveTextContent("empty.txt was not attached.");
+  });
+
+  it("names the refused files of overlapping additions together, and starts anew after", async () => {
+    renderComposer();
+    const late = deferredPng("late.png");
+    await paste([late.file, new File([], "empty-1.txt")]);
+    await paste([new File([], "empty-2.txt"), png("kept.png")]);
+    late.release();
+    await screen.findByRole("button", { name: "Open kept.png large" });
+    const notice = screen.getByRole("status");
+    expect(notice).toHaveTextContent(/^empty-1\.txt was not attached\./u);
+    expect(notice).toHaveTextContent("Also not attached: empty-2.txt.");
+    await paste([png("next.png")]);
+    await screen.findByRole("button", { name: "Open next.png large" });
+    expect(screen.queryByRole("status")).toBeNull();
   });
 
   // Review 2026-11-29: accepting a prompt cleared a file added while it was on its way.
@@ -426,14 +616,14 @@ describe("attaching images to a Workbench prompt", () => {
       return;
     }
     expect(taskActions.onStart).not.toHaveBeenCalled();
-    expect(screen.getByRole("alert")).toHaveTextContent("at most 16 files");
+    expect(screen.getByRole("status")).toHaveTextContent("at most 16 files");
     expect(screen.getByRole("list", { name: /attach/i })).toHaveTextContent("shot.png");
   });
 
   it("removes a chip with its remove button", async () => {
     renderComposer();
     await paste([png("one.png")]);
-    const remove = await screen.findByRole("button", { name: /one\.png/ });
+    const remove = await screen.findByRole("button", { name: "Remove one.png" });
     fireEvent.click(remove);
     expect(screen.queryByRole("list", { name: /attach/i })).toBeNull();
   });
@@ -506,7 +696,7 @@ describe("attaching images to a Workbench prompt", () => {
     await screen.findByText("a.png");
     fireEvent.submit(textbox().closest("form")!);
     fireEvent.click(screen.getByRole("button", { name: "Refuse the send" }));
-    fireEvent.click(await screen.findByRole("button", { name: /a\.png/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "Remove a.png" }));
     await paste([png("b.png")]);
     await screen.findByText("b.png");
     act(() => handle.current?.submit());
@@ -624,7 +814,7 @@ describe("attaching images to a Workbench prompt", () => {
     const read = vi.spyOn(file, "arrayBuffer");
     await paste([file]);
     await waitFor(() => {
-      expect(screen.getByRole("alert")).toHaveTextContent("more than 8192 × 8192 pixels");
+      expect(screen.getByRole("status")).toHaveTextContent("more than 8192 × 8192 pixels");
     });
     expect(read).not.toHaveBeenCalled();
     expect(reencode).not.toHaveBeenCalled();
@@ -635,11 +825,26 @@ describe("attaching images to a Workbench prompt", () => {
     renderComposer();
     await paste([png("renamed.png", new TextEncoder().encode("this is a text file"))]);
     await waitFor(() => {
-      expect(screen.getByRole("alert")).toHaveTextContent("The file could not be read");
+      expect(screen.getByRole("status")).toHaveTextContent("The file could not be read");
     });
     expect(URL.createObjectURL).not.toHaveBeenCalled();
     expect(screen.queryByRole("listitem")).toBeNull();
   });
+
+  it.each(["picture.png", "notes.txt"])(
+    "says that %s is empty, not that it is a scan",
+    async (name) => {
+      renderComposer();
+      await paste([
+        new File([], name, { type: name.endsWith("png") ? "image/png" : "text/plain" }),
+      ]);
+      await waitFor(() => {
+        expect(screen.getByRole("status")).toHaveTextContent(
+          `${name} was not attached. Empty file.`,
+        );
+      });
+    },
+  );
 
   // Review 2026-11-29: a model chosen after a file was added may not take it; the server would refuse
   // the prompt, so the composer names the conflict and keeps the draft and its files. A PDF goes as
@@ -676,7 +881,7 @@ describe("attaching images to a Workbench prompt", () => {
       await Promise.resolve();
     });
     fireEvent.submit(textbox().closest("form")!);
-    expect(await screen.findByRole("alert")).toHaveTextContent(
+    expect(await screen.findByRole("status")).toHaveTextContent(
       "The selected model does not accept a file you added",
     );
     expect(readTextMock).toHaveBeenCalledTimes(1);
@@ -705,7 +910,7 @@ describe("attaching images to a Workbench prompt", () => {
     await screen.findByText("report.pdf");
     expect(readTextMock).not.toHaveBeenCalled();
     view.rerender(harness(IMAGE_MODEL.id));
-    await screen.findByText("report.pdf.txt");
+    await cardSentAsText("report.pdf");
     fireEvent.submit(textbox().closest("form")!);
     await waitFor(() => {
       expect(taskActions.onStart).toHaveBeenCalledTimes(1);
@@ -746,13 +951,12 @@ describe("attaching images to a Workbench prompt", () => {
     await waitFor(() => {
       expect(readTextMock).toHaveBeenCalledTimes(1);
     });
-    fireEvent.click(screen.getByRole("button", { name: "Remove attachment report.pdf" }));
+    fireEvent.click(screen.getByRole("button", { name: "Remove report.pdf" }));
     await act(async () => {
       finish();
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
     expect(screen.queryByText("report.pdf")).toBeNull();
-    expect(screen.queryByText("report.pdf.txt")).toBeNull();
     fireEvent.submit(textbox().closest("form")!);
     await waitFor(() => {
       expect(taskActions.onStart).toHaveBeenCalledTimes(1);
@@ -785,7 +989,7 @@ describe("attaching images to a Workbench prompt", () => {
     await paste(names.map((name) => new File(["%PDF-1.4"], name, { type: "application/pdf" })));
     await screen.findByText("d.pdf");
     view.rerender(harness(IMAGE_MODEL.id));
-    expect(await screen.findByRole("alert")).toHaveTextContent("more than 192 KiB");
+    expect(await screen.findByRole("status")).toHaveTextContent("more than 192 KiB");
     expect(screen.getAllByRole("listitem")).toHaveLength(4);
     expect(screen.getByText("d.pdf")).toBeInTheDocument();
   });
@@ -813,11 +1017,10 @@ describe("attaching images to a Workbench prompt", () => {
     await paste(names.map((name) => new File(["%PDF-1.4"], name, { type: "application/pdf" })));
     await screen.findByText("d.pdf");
     view.rerender(harness(IMAGE_MODEL.id));
-    expect(await screen.findByRole("alert")).toHaveTextContent("more than 192 KiB");
+    expect(await screen.findByRole("status")).toHaveTextContent("more than 192 KiB");
     expect(screen.getByText("d.pdf")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Remove attachment a.pdf.txt" }));
-    await screen.findByText("d.pdf.txt");
-    expect(screen.queryByText("d.pdf")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Remove a.pdf" }));
+    await cardSentAsText("d.pdf");
     expect(readTextMock).toHaveBeenCalledTimes(4);
   });
 
@@ -841,7 +1044,7 @@ describe("attaching images to a Workbench prompt", () => {
     await paste([new File(["%PDF-1.4"], "report.pdf", { type: "application/pdf" })]);
     await screen.findByText("report.pdf");
     view.rerender(harness(IMAGE_MODEL.id));
-    await screen.findByText("report.pdf.txt", undefined, { timeout: 3000 });
+    await cardSentAsText("report.pdf", 3000);
     expect(readTextMock).toHaveBeenCalledTimes(2);
   });
 
@@ -892,10 +1095,21 @@ describe("attaching images to a Workbench prompt", () => {
       expect(screen.getByText("report.pdf")).toBeInTheDocument();
     });
 
+    it("keeps naming the files not added when a PDF becomes its text", async () => {
+      readTextMock.mockResolvedValue({ outcome: "extracted", format: "pdf", text: "Revenue 42" });
+      const view = render(harness(pdfModel.id));
+      const pdf = new File(["%PDF-1.4"], "report.pdf", { type: "application/pdf" });
+      await paste([pdf, new File([], "empty.txt")]);
+      await screen.findByRole("status");
+      view.rerender(harness(IMAGE_MODEL.id));
+      await cardSentAsText("report.pdf");
+      expect(screen.getByRole("status")).toHaveTextContent("empty.txt was not attached.");
+    });
+
     it("does not read a PDF again once the person removed it", async () => {
       readTextMock.mockRejectedValue(new Error("connection reset"));
       await stagedThenSwitched();
-      fireEvent.click(screen.getByRole("button", { name: "Remove attachment report.pdf" }));
+      fireEvent.click(screen.getByRole("button", { name: "Remove report.pdf" }));
       await settle();
       expect(readTextMock).toHaveBeenCalledTimes(1);
     });
@@ -927,7 +1141,7 @@ describe("attaching images to a Workbench prompt", () => {
         const before = live.size;
         await stagedThenSwitched();
         await settle();
-        expect(await screen.findByText("report.pdf.txt")).toBeInTheDocument();
+        await cardSentAsText("report.pdf");
         expect(readTextMock).toHaveBeenCalledTimes(3);
         expect(live.size).toBe(before);
       } finally {
@@ -965,7 +1179,7 @@ describe("attaching images to a Workbench prompt", () => {
       release();
       await Promise.resolve();
     });
-    await screen.findByText("report.pdf.txt");
+    await cardSentAsText("report.pdf");
     fireEvent.submit(textbox().closest("form")!);
     await waitFor(() => {
       expect(taskActions.onStart).toHaveBeenCalledTimes(1);
@@ -1004,9 +1218,31 @@ describe("attaching images to a Workbench prompt", () => {
     fireEvent.click(screen.getByRole("button", { name: "Leave the task" }));
     expect(signals[0]?.aborted).toBe(true);
     await paste([docx("new.docx")]);
-    await screen.findByText("new.docx.txt");
+    await cardSentAsText("new.docx");
     expect(signals[1]?.aborted).toBe(false);
-    expect(screen.queryByText("old.docx.txt")).toBeNull();
+    expect(screen.queryByText("old.docx")).toBeNull();
+  });
+
+  it("stops the reader's upload when the card is taken away, and goes on with the next file", async () => {
+    const signals: AbortSignal[] = [];
+    readTextMock.mockImplementation(
+      (_input: unknown, signal?: AbortSignal) =>
+        new Promise((_resolve, reject) => {
+          if (signal !== undefined) signals.push(signal);
+          signal?.addEventListener("abort", () => {
+            reject(new DOMException("aborted", "AbortError"));
+          });
+        }),
+    );
+    renderComposer();
+    await paste([new File(["PK"], "stuck.docx"), png("next.png")]);
+    await waitFor(() => {
+      expect(signals).toHaveLength(1);
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Remove stuck.docx" }));
+    expect(signals[0]?.aborted).toBe(true);
+    await screen.findByRole("button", { name: "Open next.png large" });
+    expect(screen.queryByRole("status")).toBeNull();
   });
 
   // Audit 2026-11-29: StrictMode mounts, unmounts and mounts again; the unmount aborted the one
@@ -1034,7 +1270,7 @@ describe("attaching images to a Workbench prompt", () => {
         type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
       }),
     ]);
-    await screen.findByText("strict.docx.txt");
+    await cardSentAsText("strict.docx");
     expect(signals).toHaveLength(1);
     expect(signals[0]?.aborted).toBe(false);
   });
@@ -1048,8 +1284,11 @@ describe("attaching images to a Workbench prompt", () => {
     const reads = files.map((file) => vi.spyOn(file, "arrayBuffer"));
     await paste(files);
     await waitFor(() => {
-      expect(screen.getByRole("alert")).toHaveTextContent("at most 16 files");
+      expect(screen.getByRole("status")).toHaveTextContent("at most 16 files");
     });
+    expect(screen.getByRole("status")).toHaveTextContent(
+      /^batch-16\.png was not attached\..*Also not attached: batch-17\.png, batch-18\.png, batch-19\.png\.$/u,
+    );
     const read = reads.filter((spy) => spy.mock.calls.length > 0).length;
     expect(read).toBe(CODING_WORKBENCH_PROMPT_REFERENCES_MAX);
     // A second batch into a full list reads nothing at all.

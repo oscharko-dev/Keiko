@@ -142,9 +142,8 @@ export function defineWindowsStepDrives(
 
 // A stranded letter is released once more right away; one Windows still keeps is recorded as a
 // failed release (PR #4568 review), never dropped silently.
-function releaseStranded(stranded: readonly string[], scope: WindowsStepDriveScope): void {
-  if (stranded.length === 0) return;
-  unmapWindowsStepDrives(
+function releaseStranded(stranded: readonly string[], scope: WindowsStepDriveScope): boolean {
+  return unmapWindowsStepDrives(
     stranded.map((drive) => ({ root: "", drive })),
     scope,
   );
@@ -189,6 +188,7 @@ function diagnose(scope: WindowsStepDriveScope, operation: string, error: unknow
 export function mapWindowsStepDrives(
   roots: readonly string[],
   scope: WindowsStepDriveScope,
+  onStrandedLetter?: () => void,
 ): readonly WindowsStepDrive[] {
   const drives: WindowsStepDrive[] = [];
   const stranded: string[] = [];
@@ -202,7 +202,8 @@ export function mapWindowsStepDrives(
     throw stepRefusal();
   }
   record(scope, definition.outcome, drives.length, definition.refusedCount);
-  releaseStranded(stranded, scope);
+  // A stranded letter does not appear in the step's normal release list.
+  if (!releaseStranded(stranded, scope)) onStrandedLetter?.();
   if (definition.outcome === "mapped") return drives;
   unmapWindowsStepDrives(drives, scope);
   throw stepRefusal();
@@ -212,11 +213,12 @@ export function mapWindowsStepDrives(
 export function unmapWindowsStepDrives(
   drives: readonly WindowsStepDrive[],
   scope: WindowsStepDriveScope,
-): void {
-  if (drives.length === 0) return;
+): boolean {
+  if (drives.length === 0) return true;
   try {
     const failed = removeWindowsStepDrives(drives, scope.host);
     record(scope, failed === 0 ? "released" : "release-failed", drives.length, failed);
+    return failed === 0;
   } catch (error) {
     emitServerDiagnostic(
       undefined,
@@ -228,6 +230,7 @@ export function unmapWindowsStepDrives(
         redact: () => "The drive letters of a Windows step could not be removed.",
       }),
     );
+    return false;
   }
 }
 

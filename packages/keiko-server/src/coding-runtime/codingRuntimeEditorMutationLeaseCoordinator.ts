@@ -1,19 +1,24 @@
-import type { EditorAgentGovernedAuthorityReference } from "@oscharko-dev/keiko-contracts";
+import { approvalRequestIsLive, bindApprovalRequest } from "./approvalRequest.js";
+import { correlationIdOrUnknown } from "../correlation.js";
+import { describeError, emitServerDiagnostic } from "../diagnostics-log.js";
+import type {
+  EditorAgentConflictCode,
+  EditorAgentFailureCode,
+} from "@oscharko-dev/keiko-contracts";
+import type { CodingSafeActivityEditRefusalReason } from "@oscharko-dev/keiko-contracts/runtime/coding-safe-activity";
+import {
+  matchesEditIdentity,
+  type EditIdentity,
+  type RegisteredEditIdentity,
+} from "./runtimeEditIdentity.js";
+import { isProjectedWorkspaceId } from "./runtimeAuthorityProjection.js";
 
 import type { CodingToolInvocationRegistry } from "./codingToolInvocationRegistry.js";
 
 const MAX_LIVE_LEASES = 64;
 const MAX_ACTIVE_LEASE_PORTS = 64;
 
-export interface CodingRuntimeEditorMutationLeaseRequest {
-  readonly authorityRef: EditorAgentGovernedAuthorityReference;
-  readonly runId?: string | undefined;
-  readonly envelopeDigest?: string | undefined;
-  readonly workspaceId?: string | undefined;
-  readonly workspaceRootDigest: string;
-  readonly actionId: string;
-  readonly idempotencyKey: string;
-}
+export type CodingRuntimeEditorMutationLeaseRequest = EditIdentity;
 
 export interface CodingRuntimeEditorMutationLeasePort {
   readonly matches: (request: CodingRuntimeEditorMutationLeaseRequest) => boolean;
@@ -21,9 +26,16 @@ export interface CodingRuntimeEditorMutationLeasePort {
     request: CodingRuntimeEditorMutationLeaseRequest,
   ) => boolean | undefined;
   readonly claim: (request: CodingRuntimeEditorMutationLeaseRequest) => boolean;
+  /** The exact lifetime a retry can wait on. Missing or ambiguous owners cannot retry. */
+  readonly claimedSignal?: (
+    request: CodingRuntimeEditorMutationLeaseRequest,
+  ) => AbortSignal | undefined;
+  /** A non-consuming check on a lease already claimed by this exact changeset. */
+  readonly allowsEffect: (request: CodingRuntimeEditorMutationLeaseRequest) => boolean;
   readonly complete: (
     request: CodingRuntimeEditorMutationLeaseRequest,
     succeeded: boolean,
+    failure?: "rollback-incomplete" | EditRefusal,
   ) => boolean;
   /**
    * The human rejected the change in its review, before the commit boundary: the lease settles as
@@ -38,62 +50,95 @@ export interface CodingRuntimeEditorMutationLeaseBroker extends CodingRuntimeEdi
   readonly dispose: () => void;
 }
 
-export interface CodingRuntimeEditorMutationLeaseRegistration {
-  readonly authorityRef: EditorAgentGovernedAuthorityReference;
-  readonly workspaceId: string;
-  readonly workspaceRootDigest: string;
-  readonly actionId: string;
-  readonly idempotencyKey: string;
+export interface CodingRuntimeEditorMutationLeaseRegistration extends RegisteredEditIdentity {
   readonly requiresReview: boolean;
   readonly mutationGuard: () => boolean;
 }
 
 /**
  * The result of waiting for every mutation lease registered against one run to settle:
- *  - "idle-succeeded": no lease is outstanding, and none of the CLAIMED mutations among them
- *    failed. A lease that was discarded before it was ever claimed (a refusal that never reached
- *    the commit boundary -- see `discard` below) does not count against this.
- *  - "idle-failed": no lease is outstanding, but at least one CLAIMED mutation did not succeed --
- *    a real, attempted change to the tree that failed.
+ *  - "idle-succeeded": no lease is outstanding and there is no outstanding mutation failure.
+ *    A typed refusal before claim, the coordinator's own discard of an unclaimed lease and a
+ *    human rejection or a confirmed no-write or rollback preserve the previous outcome.
+ *  - "idle-failed": no lease is outstanding and a mutation or browser review failed. A later
+ *    success can clear that failure, except when the previous rollback was incomplete.
  *  - "not-idle": the wait was abandoned (aborted or disposed) while a lease was still
  *    outstanding.
  */
 export type CodingRuntimeMutationIdleOutcome = "idle-succeeded" | "idle-failed" | "not-idle";
-export type CodingRuntimeMutationOutcome = "succeeded" | "failed" | "cancelled" | "rejected";
+export type CodingRuntimeMutationOutcome = CodingRuntimeMutationCompletion | "cancelled";
 
-// How the editor route ended a mutation: applied, failed, or rejected in its review.
-type CodingRuntimeMutationCompletion = "succeeded" | "failed" | "rejected";
+// The private cause follows this exact lease, including a failed write after approval.
+export interface EditRefusal {
+  /** A previous attempt left known bytes and a retry stopped during fresh admission. */
+  readonly retryDeclined?: true;
+  /** The writer's failed sharing probe. Live UI only, never Activity Log evidence. */
+  readonly windowsSharingPath?: string;
+  readonly affectedRelativePath?: string;
+  readonly refused:
+    | EditorAgentConflictCode
+    | EditorAgentFailureCode
+    | Exclude<
+        Extract<CodingSafeActivityEditRefusalReason, `EDIT_${string}`>,
+        "EDIT_MUTATION_FAILED"
+      >;
+}
+
+export type CodingRuntimeMutationCompletion =
+  "succeeded" | "failed" | "rejected" | "rollback-incomplete" | EditRefusal;
+
+function isIncompleteMutation(outcome: CodingRuntimeMutationOutcome): boolean {
+  return (
+    outcome === "rollback-incomplete" ||
+    (typeof outcome === "object" && outcome.refused === "EDIT_ROLLBACK_INCOMPLETE")
+  );
+}
+
+function commitOutcome(
+  succeeded: boolean,
+  failure?: "rollback-incomplete" | EditRefusal,
+): CodingRuntimeMutationCompletion {
+  if (
+    typeof failure === "object" &&
+    isIncompleteMutation(failure) &&
+    failure.affectedRelativePath === undefined
+  )
+    return "rollback-incomplete";
+  return failure ?? (succeeded ? "succeeded" : "failed");
+}
 
 export interface CodingRuntimeEditorMutationLeaseCoordinator {
   readonly lease: CodingRuntimeEditorMutationLeasePort;
   readonly register: (registration: CodingRuntimeEditorMutationLeaseRegistration) => boolean;
   /**
-   * Abandons a lease that this coordinator's OWN caller (codingToolReadEditPorts.ts) registered
-   * at prepare time but never carried to the editor route -- e.g. NO_ACTIVE_SESSION (no live
-   * Workbench bridge within the bounded wait) or WORKSPACE_ACCESS_LOST. Because the true commit
-   * boundary is `lease.claim()` (called from agentRoutes.ts's applyChangeset, immediately before
-   * the tree is touched), a lease discarded here is UNCLAIMED by construction on every production
-   * path today, so it never marks the run's mutation outcome failed: a refusal that never touched
-   * the tree must not fail an otherwise successful turn (epic #3384 cascade -- a refused edit used
-   * to fail the whole run with "pending-mutations-unsettled" even though nothing was pending or
-   * attempted). This is intentionally distinct from `lease.discard` (the general port capability
-   * every attached lease port exposes to ITS OWN caller), whose existing contract of marking the
-   * outcome failed on discard is unchanged.
+   * Abandon a prepared lease. A lost browser reply can follow an actual submission.
+   * In that case evict only its own still-pending review. A claimed write already has
+   * an owner and will report its own result, as will any previous settlement.
    */
-  readonly discard: (request: CodingRuntimeEditorMutationLeaseRequest) => boolean;
+  readonly discard: (
+    request: CodingRuntimeEditorMutationLeaseRequest,
+    phase?: "submitted",
+  ) => boolean;
   readonly revokeRun: (runId: string) => boolean;
   readonly waitForIdle: (signal: AbortSignal) => Promise<CodingRuntimeMutationIdleOutcome>;
   /** Capture before dispatch: only this exact lease's terminal effect can complete the tool. */
   readonly waitForMutation: (
     request: CodingRuntimeEditorMutationLeaseRequest,
     signal: AbortSignal,
+    // The effect owner needs the final receipt even when the caller stopped waiting.
+    waitFor?: "effect",
   ) => Promise<CodingRuntimeMutationOutcome>;
   readonly dispose: () => void;
 }
 
 export interface CodingRuntimeEditorMutationLeaseCoordinatorDeps {
+  /** The synchronous editor transaction records incomplete restoration before answering. */
+  readonly recordRollbackIncomplete?: (runId: string) => void;
   readonly invocationRegistry: Pick<CodingToolInvocationRegistry, "revokeRun">;
-  readonly cancelPendingByAuthorityRun: (runId: string) => number;
+  readonly cancelPendingByAuthorityRun: (
+    runId: string,
+    only?: Pick<EditIdentity, "actionId" | "sessionId" | "idempotencyKey">,
+  ) => number;
 }
 
 export function createCodingRuntimeEditorMutationLeaseBroker(): CodingRuntimeEditorMutationLeaseBroker {
@@ -102,9 +147,14 @@ export function createCodingRuntimeEditorMutationLeaseBroker(): CodingRuntimeEdi
   return {
     matches: (request): boolean => uniqueMatchingPort(ports, request, disposed) !== undefined,
     requiresReview: (request): boolean | undefined => reviewRequirement(ports, request, disposed),
-    claim: (request): boolean => claimMatchingPort(ports, request, disposed),
-    complete: (request, succeeded): boolean =>
-      completeMatchingPort(ports, request, succeeded ? "succeeded" : "failed", disposed),
+    claimedSignal: (request) =>
+      guardedLease(request, "effect", undefined, () =>
+        uniqueMatchingPort(ports, request, disposed)?.claimedSignal?.(request),
+      ),
+    claim: (request): boolean => checkMatchingPort(ports, request, disposed, "claim"),
+    allowsEffect: (request): boolean => checkMatchingPort(ports, request, disposed, "allowsEffect"),
+    complete: (request, succeeded, failure): boolean =>
+      completeMatchingPort(ports, request, commitOutcome(succeeded, failure), disposed),
     reject: (request): boolean => completeMatchingPort(ports, request, "rejected", disposed),
     discard: (request): boolean => discardMatchingPort(ports, request, disposed),
     attach: (port): (() => void) | undefined => {
@@ -126,6 +176,7 @@ export function createCodingRuntimeEditorMutationLeaseBroker(): CodingRuntimeEdi
 
 interface LeaseRecord extends CodingRuntimeEditorMutationLeaseRegistration {
   readonly key: string;
+  readonly lifetime: AbortController;
   readonly waiters: Set<(outcome: CodingRuntimeMutationOutcome) => void>;
   claimed: boolean;
 }
@@ -137,7 +188,15 @@ interface IdleWaiter {
 }
 
 interface MutationOutcome {
+  readonly recordRollbackIncomplete?: ((runId: string) => void) | undefined;
   latestSucceeded: boolean | undefined;
+  rollbackIncomplete?: boolean;
+}
+
+function initialMutationOutcome({
+  recordRollbackIncomplete,
+}: CodingRuntimeEditorMutationLeaseCoordinatorDeps): MutationOutcome {
+  return { latestSucceeded: undefined, recordRollbackIncomplete };
 }
 
 function reviewRequirement(
@@ -147,25 +206,58 @@ function reviewRequirement(
 ): boolean | undefined {
   const port = uniqueMatchingPort(ports, request, disposed);
   if (port === undefined) return undefined;
+  return guardedLease(request, "requiresReview", undefined, () => port.requiresReview(request));
+}
+
+// Literal sources keep these closed stages identifiable in a redacted support report.
+const LEASE_SOURCES = {
+  guard: { source: "coding-runtime.edit-lease.guard" },
+  matches: { source: "coding-runtime.edit-lease.matches" },
+  requiresReview: { source: "coding-runtime.edit-lease.requiresReview" },
+  claim: { source: "coding-runtime.edit-lease.claim" },
+  effect: { source: "coding-runtime.edit-lease.effect" },
+  complete: { source: "coding-runtime.edit-lease.complete" },
+  reject: { source: "coding-runtime.edit-lease.reject" },
+  discard: { source: "coding-runtime.edit-lease.discard" },
+} as const;
+
+function guardedLease<T>(
+  request: Pick<EditIdentity, "runId">,
+  stage: keyof typeof LEASE_SOURCES,
+  denied: T,
+  perform: () => T,
+): T {
+  let runId: string | undefined;
   try {
-    return port.requiresReview(request);
-  } catch {
-    return undefined;
+    runId = request.runId;
+    return perform();
+  } catch (error) {
+    const { errorClass, frames, causeChain } = describeError(error);
+    emitServerDiagnostic(undefined, {
+      correlationId: correlationIdOrUnknown(runId),
+      timestamp: new Date().toISOString(),
+      operation: "coding-runtime.edit-lease",
+      source: LEASE_SOURCES[stage].source,
+      errorClass,
+      frames,
+      causeChain,
+      message: "server-operation-failed",
+    });
+    return denied;
   }
 }
 
-function claimMatchingPort(
+function checkMatchingPort(
   ports: ReadonlySet<CodingRuntimeEditorMutationLeasePort>,
   request: CodingRuntimeEditorMutationLeaseRequest,
   disposed: boolean,
+  method: "claim" | "allowsEffect",
 ): boolean {
   const port = uniqueMatchingPort(ports, request, disposed);
   if (port === undefined) return false;
-  try {
-    return port.claim(request);
-  } catch {
-    return false;
-  }
+  return guardedLease(request, method === "claim" ? "claim" : "effect", false, () =>
+    port[method](request),
+  );
 }
 
 // Settling a lease is one operation whichever way it ended, so a rejection takes the same path to
@@ -178,13 +270,12 @@ function completeMatchingPort(
 ): boolean {
   const port = uniqueMatchingPort(ports, request, disposed);
   if (port === undefined) return false;
-  try {
-    return completion === "rejected"
-      ? port.reject(request)
-      : port.complete(request, completion === "succeeded");
-  } catch {
-    return false;
-  }
+  return guardedLease(request, completion === "rejected" ? "reject" : "complete", false, () => {
+    if (completion === "rejected") return port.reject(request);
+    if (typeof completion === "object" || completion === "rollback-incomplete")
+      return port.complete(request, false, completion);
+    return port.complete(request, completion === "succeeded");
+  });
 }
 
 function discardMatchingPort(
@@ -194,11 +285,7 @@ function discardMatchingPort(
 ): boolean {
   const port = uniqueMatchingPort(ports, request, disposed);
   if (port === undefined) return false;
-  try {
-    return port.discard(request);
-  } catch {
-    return false;
-  }
+  return guardedLease(request, "discard", false, () => port.discard(request));
 }
 
 function uniqueMatchingPort(
@@ -207,17 +294,19 @@ function uniqueMatchingPort(
   disposed: boolean,
 ): CodingRuntimeEditorMutationLeasePort | undefined {
   if (disposed) return undefined;
-  let matched: CodingRuntimeEditorMutationLeasePort | undefined;
-  try {
+  return guardedLease(request, "matches", undefined, () => {
+    let matched: CodingRuntimeEditorMutationLeasePort | undefined;
     for (const port of ports) {
       if (!port.matches(request)) continue;
       if (matched !== undefined) return undefined;
       matched = port;
     }
-  } catch {
-    return undefined;
-  }
-  return matched;
+    return matched;
+  });
+}
+
+function claimedLifetime(record: LeaseRecord | undefined): AbortSignal | undefined {
+  return record?.claimed ? record.lifetime.signal : undefined;
 }
 
 export function createCodingRuntimeEditorMutationLeaseCoordinator(
@@ -226,47 +315,59 @@ export function createCodingRuntimeEditorMutationLeaseCoordinator(
   const records = new Map<string, LeaseRecord>();
   const revokedRuns = new Set<string>();
   const idleWaiters = new Set<IdleWaiter>();
-  const outcome: MutationOutcome = { latestSucceeded: undefined };
+  const outcome: MutationOutcome = initialMutationOutcome(deps);
   let disposed = false;
   const settle = (
     request: CodingRuntimeEditorMutationLeaseRequest,
     completion: CodingRuntimeMutationCompletion,
   ): boolean => completeRecord(records, idleWaiters, outcome, request, completion, disposed);
+  const locate = (request: CodingRuntimeEditorMutationLeaseRequest): LeaseRecord | undefined =>
+    findRecord(records, request, disposed);
   const lease: CodingRuntimeEditorMutationLeasePort = {
-    matches: (request): boolean => findRecord(records, request, disposed) !== undefined,
-    requiresReview: (request): boolean | undefined =>
-      findRecord(records, request, disposed)?.requiresReview,
+    matches: (request): boolean => locate(request) !== undefined,
+    requiresReview: (request): boolean | undefined => locate(request)?.requiresReview,
+    claimedSignal: (request): AbortSignal | undefined => claimedLifetime(locate(request)),
     claim: (request): boolean => claimRecord(records, idleWaiters, outcome, request, disposed),
-    complete: (request, succeeded): boolean => settle(request, succeeded ? "succeeded" : "failed"),
+    allowsEffect: (request): boolean => claimedAndLive(locate(request), outcome),
+    complete: (request, succeeded, failure): boolean =>
+      settle(request, commitOutcome(succeeded, failure)),
     reject: (request): boolean => settle(request, "rejected"),
     discard: (request): boolean => settle(request, "failed"),
   };
   return {
     lease,
     register: (registration): boolean =>
-      registerRecord(records, revokedRuns, registration, disposed),
-    discard: (request): boolean =>
-      discardUnclaimedLease(records, idleWaiters, outcome, request, disposed),
+      !outcome.rollbackIncomplete && registerRecord(records, revokedRuns, registration, disposed),
+    discard: (request, phase): boolean => {
+      if (phase === "submitted" && locate(request)?.claimed) return false;
+      const discarded = discardUnclaimedLease(records, idleWaiters, outcome, request, disposed);
+      if (discarded && phase === "submitted")
+        deps.cancelPendingByAuthorityRun(request.authorityRef.runId, request);
+      return discarded;
+    },
     revokeRun: (runId): boolean =>
       revokeRun(deps, records, revokedRuns, idleWaiters, outcome, runId, disposed),
     waitForIdle: (signal): Promise<CodingRuntimeMutationIdleOutcome> =>
       waitForIdle(records, idleWaiters, outcome, signal, disposed),
-    waitForMutation: (request, signal): Promise<CodingRuntimeMutationOutcome> =>
-      waitForMutation(
-        deps,
-        records,
-        idleWaiters,
-        outcome,
-        findRecord(records, request, disposed),
-        signal,
-      ),
+    waitForMutation: (request, signal, waitFor): Promise<CodingRuntimeMutationOutcome> =>
+      waitForMutation(deps, records, idleWaiters, outcome, locate(request), signal, waitFor),
     dispose: (): void => {
       disposed = true;
-      for (const record of records.values()) settleMutation(record, "cancelled");
-      records.clear();
+      withdrawReviews(deps, records);
       settleIdleWaiters(idleWaiters, "not-idle");
     },
   };
+}
+
+function withdrawReviews(
+  deps: CodingRuntimeEditorMutationLeaseCoordinatorDeps,
+  records: Map<string, LeaseRecord>,
+): void {
+  for (const record of records.values()) {
+    settleMutation(record, "cancelled");
+    deps.cancelPendingByAuthorityRun(record.runId, record);
+  }
+  records.clear();
 }
 
 function registerRecord(
@@ -285,9 +386,13 @@ function registerRecord(
   ) {
     return false;
   }
-  records.set(key, {
+  const record: LeaseRecord = {
     key,
-    authorityRef: registration.authorityRef,
+    lifetime: new AbortController(),
+    authorityRef: { ...registration.authorityRef },
+    runId: registration.runId,
+    envelopeDigest: registration.envelopeDigest,
+    sessionId: registration.sessionId,
     workspaceId: registration.workspaceId,
     workspaceRootDigest: registration.workspaceRootDigest,
     actionId: registration.actionId,
@@ -296,8 +401,22 @@ function registerRecord(
     mutationGuard: registration.mutationGuard,
     waiters: new Set(),
     claimed: false,
-  });
+  };
+  bindApprovalRequest(record, record.lifetime.signal);
+  records.set(key, record);
   return true;
+}
+
+function claimedAndLive(record: LeaseRecord | undefined, outcome: MutationOutcome): boolean {
+  return record?.claimed === true && liveMutation(record, outcome);
+}
+
+function liveMutation(record: LeaseRecord, outcome: MutationOutcome): boolean {
+  return (
+    !outcome.rollbackIncomplete &&
+    approvalRequestIsLive(record) &&
+    guardedLease(record, "guard", false, () => record.mutationGuard())
+  );
 }
 
 function claimRecord(
@@ -309,21 +428,39 @@ function claimRecord(
 ): boolean {
   const record = findRecord(records, request, disposed);
   if (record === undefined || record.claimed) return false;
-  let allowed: boolean;
-  try {
-    allowed = record.mutationGuard();
-  } catch {
-    allowed = false;
-  }
-  if (allowed) {
+  if (liveMutation(record, outcome)) {
     record.claimed = true;
     return true;
   }
   records.delete(record.key);
-  settleMutation(record, "failed");
-  outcome.latestSucceeded = false;
+  // Authority expired before the claim. This attempt never wrote to the tree.
+  settleMutation(record, { refused: "EDIT_LEASE_REFUSED" });
   settleIfIdle(records, idleWaiters, outcome);
   return false;
+}
+
+// Only the owner of the synchronous write can attest that it changed nothing or fully restored
+// the previous contents. A missing receipt is still a failure, even after a previous clean attempt.
+function unchangedAfterWrite(answer: EditRefusal): boolean {
+  return (
+    answer.retryDeclined === true ||
+    answer.refused === "EDIT_WRITE_NOT_APPLIED" ||
+    answer.refused === "EDIT_WRITE_ROLLED_BACK" ||
+    answer.refused === "EDIT_CANCELLED_ROLLED_BACK" ||
+    answer.refused === "EDIT_LEASE_ROLLED_BACK" ||
+    answer.refused === "EDIT_LEASE_REFUSED" ||
+    answer.refused === "CANCELLED"
+  );
+}
+
+function preservesMutationOutcome(
+  settled: CodingRuntimeMutationOutcome,
+  claimed: boolean,
+): boolean {
+  return (
+    settled === "rejected" ||
+    (typeof settled === "object" && (!claimed || unchangedAfterWrite(settled)))
+  );
 }
 
 function completeRecord(
@@ -339,9 +476,16 @@ function completeRecord(
   const settled = settledMutationOutcome(completion, record.claimed);
   // A change the human rejected in its review never reached the tree, so it is no failed mutation
   // of the run: a run whose last edit was rejected must still be able to succeed.
-  if (settled !== "rejected") outcome.latestSucceeded = settled === "succeeded";
+  // An unrelated in-flight success cannot prove that the earlier tree was restored.
+  const incomplete = isIncompleteMutation(settled);
+  if (incomplete) outcome.rollbackIncomplete = true;
+  if (!preservesMutationOutcome(settled, record.claimed))
+    outcome.latestSucceeded = !outcome.rollbackIncomplete && settled === "succeeded";
   settleMutation(record, settled);
   settleIfIdle(records, idleWaiters, outcome);
+  // No await between the write and this record. A delayed HTTP reply must not race
+  // the terminal status that the window reads before closing its live subscription.
+  if (incomplete) outcome.recordRollbackIncomplete?.(record.runId);
   return true;
 }
 
@@ -351,19 +495,15 @@ function settledMutationOutcome(
   completion: CodingRuntimeMutationCompletion,
   claimed: boolean,
 ): CodingRuntimeMutationOutcome {
-  if (completion === "succeeded") return claimed ? "succeeded" : "failed";
+  if (typeof completion === "object")
+    return isIncompleteMutation(completion) && !claimed ? "failed" : completion;
+  if (completion === "succeeded" || completion === "rollback-incomplete")
+    return claimed ? completion : "failed";
   return completion === "rejected" && !claimed ? "rejected" : "failed";
 }
 
-// See the `discard` doc comment on `CodingRuntimeEditorMutationLeaseCoordinator`: this is the
-// coordinator's OWN discard, reached only when codingToolReadEditPorts.ts abandons a lease it
-// registered at prepare time but never carried past the bounded editor-session wait. On every
-// production path today `record.claimed` is false here -- `claim()` only flips it true at the
-// true commit boundary in agentRoutes.ts's applyChangeset, immediately before the tree is
-// touched -- so this discard leaves `outcome.latestSucceeded` exactly as it was: a refusal that
-// never reached that boundary must not fail an otherwise successful turn. A CLAIMED record
-// reaching this path (no caller produces one today; kept for defense-in-depth) still marks the
-// outcome failed, because an abandoned CLAIMED mutation is a real, unresolved change to the tree.
+// A preclaim refusal cannot change the run's previous mutation outcome. Explicit
+// abandonment of a claimed effect still signals an unresolved workspace change.
 function discardUnclaimedLease(
   records: Map<string, LeaseRecord>,
   idleWaiters: Set<IdleWaiter>,
@@ -410,6 +550,7 @@ function waitForMutation(
   outcome: MutationOutcome,
   record: LeaseRecord | undefined,
   signal: AbortSignal,
+  waitFor?: "effect",
 ): Promise<CodingRuntimeMutationOutcome> {
   if (record === undefined) return Promise.resolve("failed");
   if (signal.aborted) {
@@ -418,24 +559,26 @@ function waitForMutation(
   }
   return new Promise((resolve) => {
     const onAbort = (): void => {
+      if (waitFor === "effect" && record.claimed) {
+        // Wake a waiting replacement, retaining the owner's final receipt even on Stop.
+        record.lifetime.abort();
+        return;
+      }
       record.waiters.delete(onComplete);
       cancelUnclaimedMutation(deps, records, idleWaiters, outcome, record);
       resolve("cancelled");
     };
     const onComplete = (result: CodingRuntimeMutationOutcome): void => {
       signal.removeEventListener("abort", onAbort);
-      resolve(signal.aborted ? "cancelled" : result);
+      resolve(signal.aborted && waitFor !== "effect" ? "cancelled" : result);
     };
     record.waiters.add(onComplete);
     signal.addEventListener("abort", onAbort, { once: true });
   });
 }
 
-// Settling the lease is not enough: the editor action for this run may ALREADY sit in the agent
-// registry's bounded queue, where only a browser result or the review timeout removes it. Leaving it
-// there blocks every later mutating action for the session with `MUTATION_IN_FLIGHT` until that
-// timeout elapses -- a cancelled edit silently costing the run its remaining edits. `revokeRun` has
-// always evicted the run's queued actions; this path must do the same.
+// Withdraw only the review that owned this lease. Another edit may already
+// be waiting in the same window when the old call receives its late reply.
 function cancelUnclaimedMutation(
   deps: CodingRuntimeEditorMutationLeaseCoordinatorDeps,
   records: Map<string, LeaseRecord>,
@@ -447,10 +590,11 @@ function cancelUnclaimedMutation(
   records.delete(record.key);
   settleMutation(record, "cancelled");
   settleIfIdle(records, idleWaiters, outcome);
-  deps.cancelPendingByAuthorityRun(record.authorityRef.runId);
+  deps.cancelPendingByAuthorityRun(record.authorityRef.runId, record);
 }
 
 function settleMutation(record: LeaseRecord, outcome: CodingRuntimeMutationOutcome): void {
+  record.lifetime.abort();
   for (const waiter of record.waiters) waiter(outcome);
   record.waiters.clear();
 }
@@ -516,28 +660,10 @@ function findRecord(
 ): LeaseRecord | undefined {
   if (disposed) return undefined;
   const record = records.get(recordKey(request));
-  return record !== undefined && exactMatch(record, request) ? record : undefined;
+  return record !== undefined && matchesEditIdentity(record, request) ? record : undefined;
 }
 
-function exactMatch(
-  record: LeaseRecord,
-  request: CodingRuntimeEditorMutationLeaseRequest,
-): boolean {
-  return (
-    (request.runId === undefined || record.authorityRef.runId === request.runId) &&
-    (request.envelopeDigest === undefined ||
-      record.authorityRef.envelopeDigest === request.envelopeDigest) &&
-    record.authorityRef.envelopeDigest === request.authorityRef.envelopeDigest &&
-    record.workspaceRootDigest === request.workspaceRootDigest &&
-    (request.workspaceId === undefined || record.workspaceId === request.workspaceId)
-  );
-}
-
-function recordKey(request: {
-  readonly authorityRef: EditorAgentGovernedAuthorityReference;
-  readonly actionId: string;
-  readonly idempotencyKey: string;
-}): string {
+function recordKey(request: EditIdentity): string {
   return `${request.authorityRef.runId}\u0000${request.actionId}\u0000${request.idempotencyKey}`;
 }
 
@@ -545,7 +671,9 @@ function validRegistration(registration: CodingRuntimeEditorMutationLeaseRegistr
   return (
     registration.authorityRef.runId.length > 0 &&
     /^[a-f0-9]{64}$/u.test(registration.authorityRef.envelopeDigest) &&
-    registration.workspaceId.length > 0 &&
+    matchesEditIdentity(registration, registration) &&
+    registration.sessionId.length > 0 &&
+    isProjectedWorkspaceId(registration.workspaceId) &&
     /^[a-f0-9]{64}$/u.test(registration.workspaceRootDigest) &&
     registration.actionId.length > 0 &&
     registration.idempotencyKey.length > 0

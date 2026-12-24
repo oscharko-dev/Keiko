@@ -3,7 +3,7 @@ import { IncomingMessage, ServerResponse } from "node:http";
 import { Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { buildRedactor } from "./index.js";
 import { createRunRegistry } from "./runs.js";
 import { createInMemoryUiStore } from "./store/index.js";
@@ -98,6 +98,8 @@ function fixture(): AttachmentRouteFixture {
   const attachmentStore: ConversationAttachmentStore = {
     put: () => ({ ref: ATTACHMENT_REF, expiresAt: 1 }),
     resolve: () => Buffer.alloc(0),
+    markDelivered: () => undefined,
+    purgeExpired: () => ({ nextExpiryAt: undefined }),
     deleteBound: () => undefined,
     deleteForChat: () => ({ unreadable: 0 }),
     stageDeleteForChats: () => () => undefined,
@@ -162,6 +164,17 @@ describe("conversation attachment route observability", () => {
     await expect(
       handleUploadConversationAttachment(context(failingRequest()), deps),
     ).resolves.toEqual(UNAVAILABLE_RESPONSE);
+  });
+
+  it("hands the upload's correlation id to the store, which records what had to go for it", async () => {
+    const { deps, cookie, projectPath, chatId, attachmentStore } = fixture();
+    const put = vi.fn(attachmentStore.put);
+    const body = JSON.stringify(uploadBody(projectPath, chatId));
+    await handleUploadConversationAttachment(context(request(body, cookie)), {
+      ...deps,
+      conversationAttachmentStore: { ...attachmentStore, put },
+    });
+    expect(put).toHaveBeenCalledWith(expect.objectContaining({ correlationId: CORRELATION_ID }));
   });
 
   it("correlates an upload 404 when attachment storage is unavailable", async () => {
@@ -245,6 +258,8 @@ describe("conversation attachment route observability", () => {
         ...deps,
         conversationAttachmentStore: {
           ...attachmentStore,
+          markDelivered: () => undefined,
+          purgeExpired: () => ({ nextExpiryAt: undefined }),
           deleteBound: () => {
             throw new ConversationAttachmentStoreError();
           },

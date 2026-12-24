@@ -1,8 +1,15 @@
+import {
+  EditorAgentHttpClient,
+  type EditorAgentHttpTransportResponse,
+} from "@oscharko-dev/keiko-tools";
+import { privateWorkspaceId } from "./runtimeIdentifiers.js";
+import { projectRuntimeWorkspace } from "./runtimeAuthorityProjection.js";
 import { createBufferedServerLogSink } from "../../../../tests/support/buffered-server-log.js";
 
 import {
   EDITOR_AGENT_CONFLICT_CODES,
   EDITOR_AGENT_FAILURE_CODES,
+  isEditorAgentAction,
 } from "@oscharko-dev/keiko-contracts/runtime/editor-agent";
 import { CODING_RUNTIME_DELIVERY_UNAVAILABLE_REASONS } from "@oscharko-dev/keiko-contracts/runtime/coding-runtime-delivery";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -39,11 +46,14 @@ import { createCodingToolInvocationRegistry } from "./codingToolInvocationRegist
 import { SHELL_VERIFICATION_STATUS_RULE } from "./codingRuntimeVerificationContinuation.js";
 import type { CodingRepositoryResult } from "@oscharko-dev/keiko-contracts/runtime/coding-repository-search";
 import type { CodingToolActionRequest, CodingToolResult } from "./codingToolIpc.js";
-import { codingToolDiscoveryText } from "./codingToolIpc.js";
+import { codingToolDiscoveryText, dependencyBootstrapFailureSummary } from "./codingToolIpc.js";
 import { createCodingToolReadEditPorts } from "./codingToolReadEditPorts.js";
 import { createCodingToolGovernedDelegate } from "./codingToolGovernedDelegate.js";
 import { memFs } from "@oscharko-dev/keiko-workspace/testing";
-import { decodeGovernedToolModelContent } from "./governedToolModelContent.js";
+import {
+  decodeGovernedToolModelContent,
+  recordGovernedToolModelContent,
+} from "./governedToolModelContent.js";
 import { ScriptedGovernedTools } from "./opencodeFunctionalHarness/_governedTools.js";
 import { VERIFIED_COMMIT_BLOCKING_PATHS_MAX } from "../gitDelivery/verifiedCommitTypes.js";
 
@@ -124,6 +134,13 @@ function discoveryFacadeFixture(files: Readonly<Record<string, string>>): Coding
     resolveWorkspaceRootAccess: () => ({ kind: "ordinary", canonicalRoot: root, fs }),
     activityLog,
   });
+  return readEditFacade(ports, activityLog);
+}
+
+function readEditFacade(
+  ports: ReturnType<typeof createCodingToolReadEditPorts>,
+  activityLog: ReturnType<typeof createBufferedServerLogSink>,
+): CodingToolFacade {
   const unused = {
     execute: (): Promise<{ readonly status: "failed" }> => Promise.resolve({ status: "failed" }),
   };
@@ -145,6 +162,223 @@ function discoveryFacadeFixture(files: Readonly<Record<string, string>>): Coding
     ),
   });
 }
+
+function refusingEditorClient(code: string): EditorAgentHttpClient {
+  return new EditorAgentHttpClient({
+    baseUrl: "http://127.0.0.1",
+    transport: {
+      request: ({ url, body }): Promise<EditorAgentHttpTransportResponse> => {
+        const action: unknown = JSON.parse(body ?? "null");
+        if (!isEditorAgentAction(action)) throw new TypeError("Expected an editor action");
+        const { schemaVersion, actionId, sessionId } = action;
+        const reason = { code, message: "PRIVATE_route_message" };
+        const failed = code === "LIMIT_EXCEEDED";
+        const result = {
+          schemaVersion,
+          actionId,
+          sessionId,
+          ...(failed
+            ? { status: "failed", failure: reason }
+            : { status: "conflict", conflict: reason }),
+        };
+        return Promise.resolve({
+          url,
+          status: failed ? 200 : 409,
+          redirected: false,
+          body: Buffer.from(JSON.stringify({ result })),
+        });
+      },
+    },
+  });
+}
+
+it.each([
+  ["INVALID_EDITS", "validation-failed", "Re-read the file"],
+  ["CONTENT_HASH_MISMATCH", "conflict", "Re-read the file"],
+  ["PRECONDITION_REQUIRED", "validation-failed", "Read the file"],
+  ["OUT_OF_SCOPE", "authority-denied", "do not retry"],
+  ["LIMIT_EXCEEDED", "validation-failed", "split the call"],
+] as const)(
+  "keeps %s guidance without the HTTP redaction marker",
+  async (code, errorKind, hint) => {
+    const activityLog = createBufferedServerLogSink();
+    const ports = createCodingToolReadEditPorts({
+      secureWorkspaceTextRead: { readText: vi.fn() },
+      editorAgentClient: refusingEditorClient(code),
+      resolveEditorActionContext: () => ({
+        origin: "agent",
+        authorityRef: { runId: "run-4931", envelopeDigest: "a".repeat(64) },
+        sessionId: "session-4931",
+      }),
+      activityLog,
+    });
+    const result = await readEditFacade(ports, activityLog).execute({
+      body: requestBody({ action: "edit", changeset }),
+      capability,
+    });
+    expect(result).toMatchObject({
+      status: "failed",
+      evidence: [{ kind: "governed-delegate", code }],
+    });
+    expect(result).toHaveProperty("guidance", expect.stringContaining(hint));
+    expect(result).not.toHaveProperty("detail");
+    expect(codingToolEditPresentation(result)).toMatchObject({ refusalReason: code });
+    const refused = activityLog.events.filter(
+      (event) => event.op === "coding-runtime.edit.refused",
+    );
+    expect(refused).toMatchObject([
+      {
+        correlationId: "run-4931",
+        errorKind,
+        extra: { reasonCode: code, executionPath: "browser" },
+      },
+    ]);
+    expect(JSON.stringify([result, activityLog.events])).not.toContain("PRIVATE_route_message");
+  },
+);
+
+const CLIENT_FAILURES = [
+  ["timeout", "TIMED_OUT", "timeout"],
+  ["malformed", "EDIT_RESULT_UNAVAILABLE", "unavailable"],
+  ["unknown", "EDIT_RESULT_UNAVAILABLE", "unavailable"],
+  ["large", "RESPONSE_TOO_LARGE", "unavailable"],
+  ["disconnect", "TRANSPORT_FAILURE", "unavailable"],
+  ["redirect", "REDIRECT_BLOCKED", "authority-denied"],
+] as const;
+type EditorFailure = (typeof CLIENT_FAILURES)[number][0];
+
+function failingEditorClient(fault: EditorFailure, calls: string[]): EditorAgentHttpClient {
+  return new EditorAgentHttpClient({
+    baseUrl: "http://127.0.0.1",
+    maxResponseBytes: 128,
+    scheduler: {
+      set: (callback): void => {
+        if (fault === "timeout") callback();
+      },
+      clear: (): void => undefined,
+    },
+    transport: {
+      request: ({ method, url, maxResponseBytes }): Promise<EditorAgentHttpTransportResponse> => {
+        calls.push(method);
+        if (fault === "timeout") return new Promise(() => undefined);
+        if (fault === "disconnect") return Promise.reject(new Error("PRIVATE_cause"));
+        return Promise.resolve({
+          url,
+          status: fault === "unknown" ? 500 : 200,
+          redirected: fault === "redirect",
+          body:
+            fault === "large"
+              ? new Uint8Array(maxResponseBytes + 1)
+              : Buffer.from(
+                  fault === "unknown" ? '{"error":{"code":"PRIVATE_route"}}' : "PRIVATE_malformed",
+                ),
+        });
+      },
+    },
+  });
+}
+
+describe.each(["GET", "POST"] as const)("editor client %s through the edit facade", (method) => {
+  it.each(CLIENT_FAILURES)(
+    "preserves %s without exposing route details",
+    async (fault, code, errorKind) => {
+      const activityLog = createBufferedServerLogSink();
+      const calls: string[] = [];
+      const ports = createCodingToolReadEditPorts({
+        secureWorkspaceTextRead: { readText: vi.fn() },
+        editorAgentClient: failingEditorClient(fault, calls),
+        resolveEditorActionContext: () => ({
+          origin: "agent",
+          authorityRef: { runId: "run-4931", envelopeDigest: "a".repeat(64) },
+          sessionId: "session-4931",
+          ...(method === "GET" ? { workspaceRoot: "/review" } : {}),
+        }),
+        activityLog,
+      });
+      const result = await readEditFacade(ports, activityLog).execute({
+        body: requestBody({ action: "edit", changeset }),
+        capability,
+      });
+      expect(calls).toEqual([method]);
+      expect(result).toMatchObject({
+        status: "failed",
+        evidence: [{ kind: "governed-delegate", code }],
+      });
+      const lookup = method === "GET";
+      const guidance = lookup ? "No edit was submitted" : "Check the files";
+      expect(result).toHaveProperty("guidance", expect.stringContaining(guidance));
+      if (lookup) expect(result).toHaveProperty("reasonCode", "EDIT_SESSION_LOOKUP_FAILED");
+      expect(codingToolEditPresentation(result)).toMatchObject({
+        refusalReason: lookup ? "EDIT_SESSION_LOOKUP_FAILED" : code,
+      });
+      const refused = activityLog.events.filter(
+        (event) => event.op === "coding-runtime.edit.refused",
+      );
+      expect(refused).toMatchObject([
+        {
+          correlationId: "run-4931",
+          errorKind,
+          extra: { reasonCode: code, executionPath: "browser" },
+        },
+      ]);
+      if (lookup) expect(refused[0]?.extra).toHaveProperty("stage", "session-list");
+      else expect(refused[0]?.extra).not.toHaveProperty("stage");
+      expect(JSON.stringify([result, activityLog.events])).not.toContain("PRIVATE_");
+    },
+  );
+});
+
+it("reports a thrown lookup before sending an edit and keeps its cause private", async () => {
+  const activityLog = createBufferedServerLogSink();
+  const records: ServerDiagnosticRecord[] = [];
+  const action = vi.fn();
+  const ports = createCodingToolReadEditPorts({
+    secureWorkspaceTextRead: { readText: vi.fn() },
+    editorAgentClient: {
+      action,
+      listSessions: () => Promise.reject(new Error("PRIVATE_cause")),
+    },
+    resolveEditorActionContext: () => ({
+      origin: "agent",
+      authorityRef: { runId: "run-4931", envelopeDigest: "a".repeat(64) },
+      sessionId: "session-4931",
+      workspaceRoot: "/review",
+    }),
+    activityLog,
+    diagnostics: { record: (record): void => void records.push(record) },
+  });
+  const result = await readEditFacade(ports, activityLog).execute({
+    body: requestBody({ action: "edit", changeset }),
+    capability,
+  });
+  expect(action).not.toHaveBeenCalled();
+  expect(result).toMatchObject({
+    status: "failed",
+    evidence: [{ kind: "governed-delegate", code: "EDIT_TRANSPORT_ERROR" }],
+    reasonCode: "EDIT_SESSION_LOOKUP_FAILED",
+  });
+  expect(result).toHaveProperty("guidance", expect.stringContaining("No edit was submitted"));
+  expect(codingToolEditPresentation(result)).toMatchObject({
+    refusalReason: "EDIT_SESSION_LOOKUP_FAILED",
+    failureOrigin: "tool-error",
+  });
+  expect(records).toMatchObject([
+    { correlationId: "run-4931", operation: "coding-runtime.editor-changeset" },
+  ]);
+  const refusals = activityLog.events.filter((event) => event.op === "coding-runtime.edit.refused");
+  expect(refusals).toMatchObject([
+    {
+      correlationId: "run-4931",
+      errorKind: "unavailable",
+      extra: {
+        stage: "session-list",
+        executionPath: "browser",
+        reasonCode: "EDIT_TRANSPORT_ERROR",
+      },
+    },
+  ]);
+  expect(JSON.stringify([result, records, activityLog.events])).not.toContain("PRIVATE_");
+});
 
 function generatedDiscoveryTools(subject: CodingToolFacade): ScriptedGovernedTools {
   return new ScriptedGovernedTools({
@@ -950,7 +1184,10 @@ describe("CodingToolFacade", () => {
       verifiedCommit: { status: "failed", reason: "signing-failed" },
       guidance: expect.stringContaining("Do not retry this commit") as string,
     });
-    expect((result as { readonly guidance?: string }).guidance).toContain("nothing was committed");
+    const guidance = (result as { readonly guidance?: string }).guidance;
+    expect(guidance).toContain("nothing was committed");
+    expect(guidance).toContain("actual verification result");
+    expect(guidance).not.toContain("staged and verified");
 
     verifiedCommit.reason = "execution-failed";
     expect(await propose()).not.toHaveProperty("guidance");
@@ -960,51 +1197,68 @@ describe("CodingToolFacade", () => {
   // could not run on this host and named the shell instead, and the model, reading only
   // `verification-missing` on each commit, restaged and re-proposed until the deadline. The refusal
   // now names the one step that is the model's: verify the staged change, then commit again.
-  it("tells the model to verify the staged change when a commit has no verification (#3907)", async () => {
-    const digest = "a".repeat(64);
-    const verifiedCommit = {
-      schemaVersion: "1",
-      proposalId: "commit-unverified",
-      runId: "run-1",
-      envelopeDigest: digest,
-      runtimeAuthorityDigest: digest,
-      workspaceDigest: digest,
-      repositoryDigest: digest,
-      baseSha: "1".repeat(40),
-      parentSha: "2".repeat(40),
-      stagedTreeDigest: digest,
-      verificationEvidenceId: "verification-1",
-      messageDigest: digest,
-      status: "verification-failed",
-      reason: "verification-missing",
-      recordedAt: "2026-10-31T08:30:56.000Z",
-    };
-    const ports = facade();
-    ports.delegate.execute = vi.fn(() =>
-      Promise.resolve({ outcome: "completed", evidence: [], verifiedCommit }),
-    );
-    const subject = createCodingToolFacade(ports);
-    const propose = (): Promise<unknown> =>
-      subject.execute({
-        body: requestBody({ action: "delivery", intent: "commit", phase: "propose", message: "m" }),
-        capability,
+  it.each(["native", "direct", "code-mode", undefined] as const)(
+    "offers only available checks for a staged change on profile %s (#3907)",
+    async (toolProfile) => {
+      const digest = "a".repeat(64);
+      const verifiedCommit = {
+        schemaVersion: "1",
+        proposalId: "commit-unverified",
+        runId: "run-1",
+        envelopeDigest: digest,
+        runtimeAuthorityDigest: digest,
+        workspaceDigest: digest,
+        repositoryDigest: digest,
+        baseSha: "1".repeat(40),
+        parentSha: "2".repeat(40),
+        stagedTreeDigest: digest,
+        verificationEvidenceId: "verification-1",
+        messageDigest: digest,
+        status: "verification-failed",
+        reason: "verification-missing",
+        recordedAt: "2026-10-31T08:30:56.000Z",
+      };
+      const ports = facade();
+      ports.delegate.execute = vi.fn(() =>
+        Promise.resolve({ outcome: "completed", evidence: [], verifiedCommit }),
+      );
+      const subject = createCodingToolFacade(ports, { toolProfile });
+      const propose = (): Promise<unknown> =>
+        subject.execute({
+          body: requestBody({
+            action: "delivery",
+            intent: "commit",
+            phase: "propose",
+            message: "m",
+          }),
+          capability,
+        });
+
+      const result = await propose();
+      expect(result).toMatchObject({
+        status: "completed",
+        verifiedCommit: { status: "verification-failed", reason: "verification-missing" },
       });
+      const guidance = (result as { readonly guidance?: string }).guidance ?? "";
+      expect(guidance).toContain("keiko_verification");
 
-    const result = await propose();
-    expect(result).toMatchObject({
-      status: "completed",
-      verifiedCommit: { status: "verification-failed", reason: "verification-missing" },
-    });
-    const guidance = (result as { readonly guidance?: string }).guidance ?? "";
-    expect(guidance).toContain("keiko_verification");
-    expect(guidance).toContain("in your shell");
-    expect(guidance).toContain("Do not stage again");
-    // #4271 lab: a check piped into `tail` passed and did not count; the refusal says why.
-    expect(guidance).toContain(SHELL_VERIFICATION_STATUS_RULE);
+      expect(guidance).toContain("Do not stage again");
+      // #4271 lab: a check piped into `tail` passed and did not count; the refusal says why.
+      if (toolProfile === "native") {
+        expect(guidance).toContain("in your shell");
+        expect(guidance).toContain(SHELL_VERIFICATION_STATUS_RULE);
+      } else {
+        expect(guidance).not.toMatch(/shell/iu);
+        expect(guidance).toContain("If verification cannot run");
+      }
+      expect(guidance).not.toContain("only after verification passes");
+      expect(guidance).toContain("current commit policy");
+      expect(guidance).toContain("No verification covers this commit candidate yet");
 
-    verifiedCommit.reason = "verification-failed";
-    expect(await propose()).not.toHaveProperty("guidance");
-  });
+      verifiedCommit.reason = "verification-failed";
+      expect(await propose()).not.toHaveProperty("guidance");
+    },
+  );
 
   it("keeps the delivery vocabulary out of every other action", async () => {
     const ports = facade();
@@ -1208,6 +1462,22 @@ describe("CodingToolFacade", () => {
   // package-script trust is the operator's decision, not the model's. The fixed guidance says so and
   // names the one place it can change, so the model reports the blocker instead of retrying the
   // verifier or routing around it.
+  it("keeps plain-folder Git guidance within the available file and verification tools", async () => {
+    const ports = facade();
+    ports.delegate.execute = vi.fn(() =>
+      Promise.resolve({ outcome: "failed", reasonCode: "repository-required" }),
+    );
+    const value = await createCodingToolFacade(ports).execute({
+      body: requestBody({ action: "git", operation: "status" }),
+      capability,
+    });
+    expect(value).toHaveProperty(
+      "guidance",
+      expect.stringContaining("file edits and verification"),
+    );
+    expect(JSON.stringify(value)).not.toMatch(/commands|shell/u);
+  });
+
   it("tells the model that a trust-refused verification is the operator's decision", async () => {
     const ports = facade();
     ports.delegate.execute = vi.fn(() =>
@@ -1224,7 +1494,9 @@ describe("CodingToolFacade", () => {
       status: "failed",
       evidence: [{ kind: "governed-delegate", code: "WORKSPACE_TRUST_REQUIRED" }],
       reasonCode: "WORKSPACE_TRUST_REQUIRED",
-      guidance: expect.stringContaining("Only the operator can allow them") as string,
+      guidance: expect.stringMatching(
+        /The check that needs approval has not started.*Only the operator/u,
+      ) as string,
     });
   });
 
@@ -1273,7 +1545,11 @@ describe("CodingToolFacade", () => {
         notRun: [
           { kind: "typecheck", reason: "script-missing" },
           { kind: "test", reason: "dependencies-unavailable" },
-          { kind: "lint", reason: "denied" },
+          {
+            kind: "lint",
+            reason: "denied",
+            windowsIssue: "Windows execution isolation refused the step: PRIVATE_RAW_DETAIL",
+          },
           { kind: "build", reason: "cancelled" },
           { kind: "targeted-test", reason: "skipped" },
         ],
@@ -1293,6 +1569,51 @@ describe("CodingToolFacade", () => {
     });
   });
 
+  it.each(["direct", "code-mode", undefined] as const)(
+    "offers only available verification recovery without a native shell (%s)",
+    async (toolProfile) => {
+      for (const reasonCode of [
+        "VERIFICATION_NOT_RUN",
+        "NO_RUNNABLE_STEPS",
+        "VERIFICATION_RESOURCE_EXCEEDED",
+      ]) {
+        const ports = facade();
+        ports.delegate.execute = vi.fn(() =>
+          Promise.resolve({
+            outcome: "failed",
+            reasonCode,
+            notRun: [{ kind: "test", reason: "native-shell-required" }],
+            shellDependencies: "installed",
+          }),
+        );
+        const result = await createCodingToolFacade(ports, { toolProfile }).execute({
+          body: requestBody({ action: "verification", verifierId: "test" }),
+          capability,
+        });
+        expect(result).toMatchObject({ status: "failed", reasonCode });
+        expect(result).toHaveProperty(
+          "guidance",
+          expect.stringContaining("Do not retry") as unknown,
+        );
+        expect(JSON.stringify(result)).not.toMatch(
+          /your (?:own )?shell|shell of your own|npm test|python3|pytest/iu,
+        );
+      }
+    },
+  );
+
+  it("keeps a native run's shell advice after a resource limit", async () => {
+    const ports = facade();
+    ports.delegate.execute = vi.fn(() =>
+      Promise.resolve({ outcome: "failed", reasonCode: "VERIFICATION_RESOURCE_EXCEEDED" }),
+    );
+    const result = await createCodingToolFacade(ports, { toolProfile: "native" }).execute({
+      body: requestBody({ action: "verification", verifierId: "test" }),
+      capability,
+    });
+    expect(result).toHaveProperty("guidance", expect.stringContaining("shell of your own"));
+  });
+
   // AC3 lab T19 (#3907): in a repository without package.json the guidance read "add the script"
   // as an order, and the model added an npm project the task forbade. It now points to the
   // repository's own command in the shell, which already counts, and rules the manifest out.
@@ -1305,7 +1626,7 @@ describe("CodingToolFacade", () => {
         notRun: [{ kind: "test", reason: "script-missing" }],
       }),
     );
-    const subject = createCodingToolFacade(ports);
+    const subject = createCodingToolFacade(ports, { toolProfile: "native" });
 
     const result = await subject.execute({
       body: requestBody({ action: "verification", verifierId: "unit" }),
@@ -1333,7 +1654,7 @@ describe("CodingToolFacade", () => {
         notRun: [{ kind: "typecheck", reason: "native-shell-required" }],
       }),
     );
-    const subject = createCodingToolFacade(ports);
+    const subject = createCodingToolFacade(ports, { toolProfile: "native" });
 
     await expect(
       subject.execute({
@@ -1359,7 +1680,7 @@ describe("CodingToolFacade", () => {
     ports.delegate.execute = vi.fn(() =>
       Promise.resolve({ outcome: "failed", reasonCode: "NO_RUNNABLE_STEPS" }),
     );
-    const subject = createCodingToolFacade(ports);
+    const subject = createCodingToolFacade(ports, { toolProfile: "native" });
     const result = (await subject.execute({
       body: requestBody({ action: "verification", verifierId: "unit" }),
       capability,
@@ -1372,7 +1693,7 @@ describe("CodingToolFacade", () => {
     ports.delegate.execute = vi.fn(() =>
       Promise.resolve({ outcome: "failed", reasonCode: "VERIFICATION_NOT_RUN", notRun: [] }),
     );
-    const notRun = (await createCodingToolFacade(ports).execute({
+    const notRun = (await createCodingToolFacade(ports, { toolProfile: "native" }).execute({
       body: requestBody({ action: "verification", verifierId: "unit" }),
       capability,
     })) as { readonly guidance?: string };
@@ -1743,7 +2064,7 @@ describe("CodingToolFacade", () => {
     expect(result).toHaveProperty("guidance");
   });
 
-  it("keeps a transport refusal to its code: no detail, no guidance", async () => {
+  it("gives fixed transport advice without exposing the original error", async () => {
     const ports = facade();
     ports.delegate.execute = vi.fn(() =>
       Promise.resolve({
@@ -1759,6 +2080,7 @@ describe("CodingToolFacade", () => {
     ).resolves.toEqual({
       status: "failed",
       evidence: [{ kind: "governed-delegate", code: "EDIT_TRANSPORT_ERROR" }],
+      guidance: "Keiko could not reach the editor. Check the files before continuing.",
     });
   });
 
@@ -1777,6 +2099,7 @@ describe("CodingToolFacade", () => {
     ).resolves.toEqual({
       status: "failed",
       reasonCode: "ci-observation-required",
+      guidance: "Check the latest CI result before proposing another edit.",
       evidence: [{ kind: "governed-delegate", code: "ci-observation-required" }],
     });
   });
@@ -1805,15 +2128,6 @@ describe("CodingToolFacade", () => {
   // port's own transport markers. Iterating the exported enums proves that a future addition to
   // either canonical list reaches this facade without a coordinated edit — the previous
   // hand-restated 21-entry Set silently drifted on every new contract code.
-  const EDIT_FAILURE_GUIDANCE_CODES: ReadonlySet<string> = new Set([
-    "CONTENT_HASH_MISMATCH",
-    "INVALID_EDITS",
-    "PRECONDITION_REQUIRED",
-    // #3873 review: a replacement edit the materializer refuses as too large for the file, the
-    // changeset or the run's patch budget carries its own recovery instruction.
-    "LIMIT_EXCEEDED",
-    "OUT_OF_SCOPE",
-  ]);
   it("forwards every canonical contract EditorAgent conflict and failure code", async () => {
     const canonical = [...EDITOR_AGENT_CONFLICT_CODES, ...EDITOR_AGENT_FAILURE_CODES];
     expect(canonical.length).toBeGreaterThanOrEqual(11 + 6);
@@ -1834,9 +2148,8 @@ describe("CodingToolFacade", () => {
         status: "failed",
         evidence: [{ kind: "governed-delegate", code }],
       });
-      // #3390: only the four structural refusals carry a recovery instruction; a route sentence
-      // was not supplied here, so no code carries a detail.
-      expect("guidance" in result).toBe(EDIT_FAILURE_GUIDANCE_CODES.has(code));
+      // Fixed advice must survive even when no editor sentence is safe to forward.
+      expect(result).toHaveProperty("guidance", expect.stringMatching(/\S+\s+\S+/u));
       expect(result).not.toHaveProperty("detail");
     }
   });
@@ -1845,6 +2158,178 @@ describe("CodingToolFacade", () => {
   // whose workspace access stopped resolving while the port waited for a live editor session. Both
   // reached the model as a bare "failed" before the cursor review of PR #3381, so a revoked
   // workspace authority looked exactly like a retryable editor conflict.
+  it.each([
+    [
+      "EDIT_IDENTITY_MISMATCH",
+      "keiko-refused",
+      "The session, run or action did not match this edit",
+    ],
+    ["EDIT_LEASE_REFUSED", "keiko-refused", "The edit had no current write permission"],
+    ["EDIT_WORKSPACE_UNAVAILABLE", "keiko-refused", "The workspace folder is unavailable"],
+    ["EDIT_OUTSIDE_WORKSPACE", "keiko-refused", "The edit targets a path outside the workspace"],
+    ["NO_ACTIVE_SESSION", "keiko-refused", "reopen this task"],
+    ["NO_ACTIVE_BRIDGE", "keiko-refused", "reopen this task"],
+    ["EDIT_REVIEW_REQUIRED", "keiko-refused", "Submit a fresh proposal for review"],
+    ["EDIT_WRITE_BUSY", "keiko-refused", "A native write is in progress"],
+    ["EDIT_VALIDATION_FAILED", "keiko-refused", "The final check rejected the edit"],
+    [
+      "EDIT_WRITE_NOT_APPLIED",
+      "tool-error",
+      "Keiko changed no files. Ask the user to check folder access and whether another app has a file open. Read the files again before editing.",
+    ],
+    ["EDIT_LEASE_ROLLED_BACK", "keiko-refused", "Write permission ended"],
+    ["EDIT_CANCELLED_ROLLED_BACK", "cancelled", "The edit was cancelled"],
+    ["EDIT_WRITE_ROLLED_BACK", "tool-error", "The write failed and was rolled back"],
+    ["EDIT_COMMIT_FAILED", "tool-error", "The file changes could not be committed atomically"],
+    ["EDIT_RESULT_UNAVAILABLE", "tool-error", "The edit result is unknown"],
+    ["EDIT_REVIEW_FAILED", "tool-error", "The queued review failed without a clear result"],
+  ] as const)(
+    "projects %s as a specific refusal and fixed coaching",
+    async (reasonCode, failureOrigin, explanation) => {
+      const ports = facade();
+      const outcomes: CodingToolEditOutcome[] = [];
+      ports.delegate.execute = vi.fn(() =>
+        Promise.resolve({
+          outcome: "failed",
+          reasonCode,
+          message: "PRIVATE_route_message",
+          affectedRelativePath: "src/PRIVATE_path.ts",
+          prepareCause: "guard-denied",
+        }),
+      );
+      const result = await createCodingToolFacade(ports, {
+        observeEditOutcome: (outcome) => void outcomes.push(outcome),
+      }).execute({ body: requestBody({ action: "edit", changeset }), capability });
+      expect(result).toMatchObject({
+        status: "failed",
+        evidence: [{ kind: "governed-delegate", code: reasonCode }],
+      });
+      expect(result).toHaveProperty("guidance", expect.stringContaining(explanation));
+      expect(codingToolEditPresentation(result)).toEqual({
+        refusalReason: reasonCode,
+        failureOrigin,
+      });
+      expect(outcomes).toEqual([{ kind: "refused", reasonCode }]);
+      expect(JSON.stringify(result)).not.toContain("PRIVATE_");
+    },
+  );
+
+  it("counts a proven sharing lock separately without forwarding its path", async () => {
+    const ports = facade();
+    const outcomes: CodingToolEditOutcome[] = [];
+    const windowsSharingPath = "src/PRIVATE_path.ts";
+    ports.delegate.execute = vi.fn(() =>
+      Promise.resolve({
+        outcome: "failed",
+        reasonCode: "EDIT_WRITE_NOT_APPLIED",
+        windowsSharingPath,
+      }),
+    );
+    const result = await createCodingToolFacade(ports, {
+      observeEditOutcome: (outcome) => void outcomes.push(outcome),
+    }).execute({ body: requestBody({ action: "edit", changeset }), capability });
+    expect(outcomes).toEqual([
+      { kind: "refused", reasonCode: "EDIT_WRITE_NOT_APPLIED", confirmedSharingLock: true },
+    ]);
+    expect(codingToolEditPresentation(result).affectedRelativePath).toBe(windowsSharingPath);
+    expect(JSON.stringify(result)).not.toContain(windowsSharingPath);
+  });
+
+  it("names a pending Windows cleanup file only in authenticated Workbench presentation", async () => {
+    const ports = facade();
+    const name = ".keiko-remove.913dc4e0-e201-4365-ad80-8020c8ccaa1d.tmp";
+    ports.delegate.execute = vi.fn(() =>
+      Promise.resolve({
+        outcome: "failed",
+        reasonCode: "EDIT_WRITE_NOT_APPLIED",
+        affectedRelativePath: name,
+      }),
+    );
+    const result = await createCodingToolFacade(ports).execute({
+      body: requestBody({ action: "edit", changeset }),
+      capability,
+    });
+    expect(result).toHaveProperty("guidance", expect.stringContaining("temporary file"));
+    expect(codingToolEditPresentation(result)).toMatchObject({
+      refusalReason: "EDIT_WRITE_NOT_APPLIED",
+      affectedRelativePath: name,
+    });
+    expect(JSON.stringify(result)).not.toContain(name);
+  });
+
+  it.each([
+    ["src/deep/", ".keiko-remove", "src/deep/"],
+    ["src/", ".a.ts.keiko-write.42", "src/"],
+    ["~drafts/", ".keiko-remove", ""],
+    ["../", ".keiko-remove", ""],
+    [".ssh/", ".keiko-remove", undefined],
+    ["src\\", ".keiko-remove", undefined],
+    ["src/", ".keiko-other", undefined],
+  ])("shows a leftover in %s with the folder the page may show (%s)", async (from, stem, shown) => {
+    const ports = facade();
+    const name = `${stem}.913dc4e0-e201-4365-ad80-8020c8ccaa1d.tmp`;
+    ports.delegate.execute = vi.fn(() =>
+      Promise.resolve({
+        outcome: "failed",
+        reasonCode: "EDIT_WRITE_NOT_APPLIED",
+        affectedRelativePath: from + name,
+      }),
+    );
+    const result = await createCodingToolFacade(ports).execute({
+      body: requestBody({ action: "edit", changeset }),
+      capability,
+    });
+    expect(codingToolEditPresentation(result).affectedRelativePath).toBe(
+      shown === undefined ? undefined : shown + name,
+    );
+    expect(JSON.stringify(result)).not.toContain(name);
+  });
+
+  it("keeps a legacy mutation failure out of new edit answers", async () => {
+    const ports = facade();
+    ports.delegate.execute = vi.fn(() =>
+      Promise.resolve({
+        outcome: "failed",
+        reasonCode: "EDIT_MUTATION_FAILED",
+        message: "PRIVATE_error",
+      }),
+    );
+    const result = await createCodingToolFacade(ports).execute({
+      body: requestBody({ action: "edit", changeset }),
+      capability,
+    });
+    expect(codingToolEditPresentation(result)).toEqual({
+      refusalReason: "EDIT_RESULT_UNAVAILABLE",
+      failureOrigin: "tool-error",
+    });
+    expect(JSON.stringify(result)).not.toMatch(/PRIVATE_|EDIT_MUTATION_FAILED/u);
+  });
+
+  it("directs a human review after incomplete rollback without repeating a raw failure", async () => {
+    const ports = facade();
+    ports.delegate.execute = vi.fn(() =>
+      Promise.resolve({
+        outcome: "failed",
+        reasonCode: "EDIT_ROLLBACK_INCOMPLETE",
+        message: "PRIVATE_error",
+      }),
+    );
+    const result = await createCodingToolFacade(ports).execute({
+      body: requestBody({ action: "edit", changeset }),
+      capability,
+    });
+    expect(result).toMatchObject({
+      status: "failed",
+      guidance:
+        "Some files could not be restored. Stop editing and ask the user to review the workspace.",
+    });
+    expect(codingToolEditPresentation(result)).toEqual({
+      refusalReason: "EDIT_ROLLBACK_INCOMPLETE",
+      failureOrigin: "tool-error",
+    });
+    expect(JSON.stringify(result)).not.toContain("PRIVATE_");
+  });
+
   it.each(["EDIT_PREPARE_FAILED", "WORKSPACE_ACCESS_LOST"])(
     "forwards the read/edit port's closed %s refusal",
     async (code) => {
@@ -1862,6 +2347,10 @@ describe("CodingToolFacade", () => {
       expect(result).toEqual({
         status: "failed",
         evidence: [{ kind: "governed-delegate", code }],
+        guidance:
+          code === "WORKSPACE_ACCESS_LOST"
+            ? "Workspace access was lost. Ask the user to reconnect the folder."
+            : "The edit could not be prepared. Read the files again and check the proposed changes.",
       });
     },
   );
@@ -2090,6 +2579,7 @@ describe("CodingToolFacade", () => {
     "workspace-read-not-found",
     "workspace-read-not-text",
     "workspace-read-too-large",
+    "workspace-read-changed",
   ])("names a read refused as %s to the model", async (reasonCode) => {
     const ports = facade();
     ports.delegate.execute = vi.fn(() => Promise.resolve({ outcome: "failed", reasonCode }));
@@ -2759,6 +3249,7 @@ describe("CodingToolFacade verification presentation (#3579)", () => {
     state: "refused" | "failed" | "timed-out",
     consumer: "host-shell" | "verification-steps" | undefined,
     refusalReason?:
+      | "project-npm-config"
       | "install-scripts-required"
       | "package-manager-unsupported"
       | "lockfile-mismatch"
@@ -2768,7 +3259,7 @@ describe("CodingToolFacade verification presentation (#3579)", () => {
       outcome: "failed",
       reasonCode: "VERIFICATION_FAILED",
       verificationFailure: {
-        summary: `dependency installation ${state}; no verification step ran`,
+        summary: dependencyBootstrapFailureSummary(state),
         locations: [],
         truncated: false,
         dependencies: {
@@ -2783,6 +3274,38 @@ describe("CodingToolFacade verification presentation (#3579)", () => {
       },
     };
   }
+
+  it.each([true, false])(
+    "shows only a recognized Windows probe refusal for dependency setup (%s)",
+    async (recognized) => {
+      const detail = recognized
+        ? "Windows execution isolation refused the step: the supervisor refused the launch (99)"
+        : "private raw output";
+      const result = await modelResult({
+        outcome: "failed",
+        reasonCode: "VERIFICATION_FAILED",
+        verificationFailure: {
+          summary: dependencyBootstrapFailureSummary("failed"),
+          locations: [],
+          truncated: false,
+          dependencies: {
+            state: "failed",
+            lockfile: "absent",
+            exitCode: null,
+            durationMs: 1,
+            detail,
+          },
+        },
+      });
+      const row = codingToolVerificationPresentation(result);
+      expect(row.verificationOutcome).toBe("dependencies-unavailable");
+      expect(row.errorText?.text).toBe(recognized ? detail : undefined);
+      expect(result).toMatchObject({
+        status: "failed",
+        verificationFailure: { dependencies: { detail } },
+      });
+    },
+  );
 
   // #4522: a refused or failed installation for the run's own shell fails the report, but no check
   // ran; the card says so. A red step keeps "failed-check", and a summary the facade withholds
@@ -2800,11 +3323,67 @@ describe("CodingToolFacade verification presentation (#3579)", () => {
     },
   );
 
-  // ADR-0043 D17: the governed verifier's own installation keeps the outcome it had before #4522.
-  it.each([["verification-steps"], [undefined]] as const)(
-    "keeps failed-check for a failed installation for the verifier's own steps (consumer %s)",
-    async (consumer) => {
-      await expect(presented(dependencyFailure("failed", consumer))).resolves.toEqual({
+  // ADR-0043 D17 fails the report, but the verifier skipped the checks. The Workbench and
+  // the Activity Log distinguish that cause from a test that actually ran and failed.
+  it.each([
+    ["refused", "verification-steps", "project-npm-config"],
+    ["refused", undefined, "project-npm-config"],
+    ["failed", "verification-steps", undefined],
+    ["failed", undefined, undefined],
+    ["timed-out", "verification-steps", undefined],
+  ] as const)(
+    "keeps the failed report and names the %s installation for %s (%s)",
+    async (state, consumer, reason) => {
+      const result = await modelResult(dependencyFailure(state, consumer, reason));
+      expect(result).toMatchObject({
+        status: "failed",
+        reasonCode: "VERIFICATION_FAILED",
+        verificationFailure: {
+          summary: dependencyBootstrapFailureSummary(state),
+          locations: [],
+          dependencies: { state, ...(reason === undefined ? {} : { refusalReason: reason }) },
+        },
+      });
+      expect(result).not.toHaveProperty("guidance");
+      const { verificationOutcome } = codingToolVerificationPresentation(result);
+      expect(verificationOutcome).toBe("dependencies-unavailable");
+      const log = createBufferedServerLogSink();
+      recordGovernedToolModelContent(log, "run-bootstrap", result, 4, verificationOutcome);
+      expect(log.events[0]).toMatchObject({
+        op: "coding-runtime.tool-result-rendered",
+        correlationId: "run-bootstrap",
+        extra: { resultStatus: "failed", verificationOutcome: "dependencies-unavailable" },
+      });
+      expect(JSON.stringify(log.events)).not.toContain("dependency installation");
+    },
+  );
+
+  it.each([
+    {
+      locations: [{ file: "test.js", line: 12, column: 7, message: "assertion failed" }],
+      truncated: false,
+    },
+    { locations: [], truncated: true },
+  ])(
+    "does not hide check diagnostics behind contradictory dependency metadata ($truncated)",
+    async (diagnostics) => {
+      const result = await modelResult({
+        outcome: "failed",
+        reasonCode: "VERIFICATION_FAILED",
+        verificationFailure: {
+          summary: dependencyBootstrapFailureSummary("refused"),
+          dependencies: {
+            state: "refused",
+            lockfile: "absent",
+            exitCode: null,
+            durationMs: 0,
+            refusalReason: "project-npm-config",
+          },
+          ...diagnostics,
+        },
+      });
+      expect(result).toMatchObject({ status: "failed", verificationFailure: diagnostics });
+      expect(codingToolVerificationPresentation(result)).toEqual({
         verificationOutcome: "failed-check",
       });
     },
@@ -2812,13 +3391,18 @@ describe("CodingToolFacade verification presentation (#3579)", () => {
 
   // #4522 AC4: the model reads one fixed sentence per refusal of the installation for its shell,
   // and the general one for any other failure of it; the verifier's own installation adds none.
-  async function modelResult(delegateOutcome: Record<string, unknown>): Promise<unknown> {
+  async function modelResult(delegateOutcome: Record<string, unknown>): Promise<CodingToolResult> {
     const ports = facade();
     ports.delegate.execute = vi.fn(() => Promise.resolve(delegateOutcome));
-    return createCodingToolFacade(ports).execute({
+    return createCodingToolFacade(ports, { toolProfile: "native" }).execute({
       body: requestBody({ action: "verification", verifierId: "test" }),
       capability,
     });
+  }
+
+  function expectEvidenceBasedReport(guidance: unknown): void {
+    expect(guidance).not.toMatch(/the change is applied/iu);
+    expect(guidance).toContain("Report only edits confirmed by tool results");
   }
 
   it.each([
@@ -2837,6 +3421,7 @@ describe("CodingToolFacade verification presentation (#3579)", () => {
       expect(result).toMatchObject({ status: "failed", reasonCode: "VERIFICATION_FAILED" });
       const guidance = (result as { readonly guidance?: unknown }).guidance;
       expect(guidance).toMatch(words);
+      expectEvidenceBasedReport(guidance);
       expect(guidance).toMatch(/Nothing was verified/u);
       expect(guidance).toMatch(/Do not retry keiko_verification unchanged/u);
     },
@@ -2844,7 +3429,9 @@ describe("CodingToolFacade verification presentation (#3579)", () => {
 
   it("tells the model the general sentence for any other failure of its shell's installation", async () => {
     const result = await modelResult(dependencyFailure("timed-out", "host-shell"));
-    expect((result as { readonly guidance?: unknown }).guidance).toMatch(
+    const guidance = (result as { readonly guidance?: unknown }).guidance;
+    expectEvidenceBasedReport(guidance);
+    expect(guidance).toMatch(
       /could not install this project's dependencies, so nothing was verified/u,
     );
   });
@@ -2864,7 +3451,7 @@ describe("CodingToolFacade verification presentation (#3579)", () => {
         outcome: "failed",
         reasonCode: "VERIFICATION_FAILED",
         verificationFailure: {
-          summary: "test failed (exit 1)",
+          summary: "test failed; 0 structured failure locations",
           locations: [],
           truncated: false,
         },
@@ -2935,7 +3522,10 @@ describe("CodingToolFacade verification presentation (#3579)", () => {
 // carries the refusal, so the Workbench card read "Succeeded" for a commit that never happened. The
 // presentation names, in the contract's closed words, how the step the model received really ended.
 describe("CodingToolFacade Git presentation (#4271)", () => {
-  const completedWith = (field: "verifiedCommit" | "git", value: unknown): CodingToolResult =>
+  const completedWith = (
+    field: "verifiedCommit" | "draftDelivery" | "git",
+    value: unknown,
+  ): CodingToolResult =>
     ({
       status: "completed",
       evidence: [{ kind: "governed-delegate", code: "completed" }],
@@ -3025,6 +3615,58 @@ describe("CodingToolFacade Git presentation (#4271)", () => {
     expect(codingToolGitPresentation(completedWith("verifiedCommit", proposal))).toEqual({
       gitOutcome: "waiting-for-approval",
     });
+  });
+
+  // Real Windows, 2026-12-22: a refused push read "Succeeded", so a person took it for done.
+  it.each([
+    ["pushed", "completed", "completed"],
+    ["draft-created", "completed", "completed"],
+    ["push-proposed", "approval-required", "waiting-for-approval"],
+    ["recovery-required", "authority-denied", "blocked"],
+    ["recovery-required", "approval-invalid", "not-done"],
+    ["recovery-required", "preflight-failed", "not-done"],
+    ["recovery-required", "remote-drift", "changed"],
+    ["recovery-required", "issue-drift", "changed"],
+    ["recovery-required", "payload-changed", "changed"],
+    ["recovery-required", "github-access-required", "not-done"],
+    ["recovery-required", "provider-failed", "not-done"],
+    ["pushing", "in-flight", "not-done"],
+  ] as const)("presents a delivery recorded %s/%s as %s", (phase, reason, gitOutcome) => {
+    const recorded = { status: "recorded", record: { phase, reason } };
+    expect(codingToolGitPresentation(completedWith("draftDelivery", recorded))).toEqual({
+      gitOutcome,
+    });
+  });
+
+  // One record serves both steps, so the step asked for decides what its phase means.
+  it.each([
+    ["push", "pushed", "completed", "completed"],
+    ["push", "pr-proposed", "approval-required", "completed"],
+    ["push", "recovery-required", "remote-drift", "changed"],
+    ["pull-request", "pushed", "completed", "not-done"],
+    ["pull-request", "pr-proposed", "approval-required", "waiting-for-approval"],
+    ["pull-request", "draft-created", "completed", "completed"],
+  ] as const)("presents a %s answered %s/%s as %s", (intent, phase, reason, gitOutcome) => {
+    const recorded = { status: "recorded", record: { phase, reason } };
+    expect(codingToolGitPresentation(completedWith("draftDelivery", recorded), intent)).toEqual({
+      gitOutcome,
+    });
+  });
+
+  it("presents a push proposal answered ready as prepared, and an unrecorded delivery as not done", () => {
+    const proposal = {
+      status: "recorded",
+      record: { phase: "push-proposed", reason: "approval-required" },
+    };
+    expect(
+      codingToolGitPresentation({
+        ...completedWith("draftDelivery", proposal),
+        approvalDisposition: "ready",
+      } as CodingToolResult),
+    ).toEqual({ gitOutcome: "prepared" });
+    expect(
+      codingToolGitPresentation(completedWith("draftDelivery", { status: "unavailable" })),
+    ).toEqual({ gitOutcome: "not-done" });
   });
 
   // U-49: stage and unstage share the `keiko_git_stage` tool name, so the row learns which one it
@@ -3266,11 +3908,13 @@ describe("CodingToolFacade edit outcome observation (F5, #3873)", () => {
           body: requestBody({ action: "edit", changeset }),
           capability,
         });
-        const expected =
-          affectedRelativePath === "src/deep/AFFECTED_FILE.ts"
-            ? { refusalReason: "EDIT_PREPARE_FAILED", affectedRelativePath }
-            : { refusalReason: "EDIT_PREPARE_FAILED" };
-        expect(codingToolEditPresentation(result)).toEqual(expected);
+        expect(codingToolEditPresentation(result)).toEqual({
+          refusalReason: "EDIT_PREPARE_FAILED",
+          failureOrigin: "keiko-refused",
+          editPrepareCause: "replacement-read-failed",
+          editReadReason: "not-text",
+          ...(affectedRelativePath === "src/deep/AFFECTED_FILE.ts" ? { affectedRelativePath } : {}),
+        });
         expect(JSON.stringify(result)).not.toContain(affectedRelativePath);
         expect(JSON.stringify(outcomes)).not.toContain(affectedRelativePath);
       },
@@ -3293,8 +3937,40 @@ describe("CodingToolFacade edit outcome observation (F5, #3873)", () => {
         body: requestBody({ action: "edit", changeset }),
         capability,
       });
-      expect(codingToolEditPresentation(result)).toEqual({ refusalReason: "EDIT_PREPARE_FAILED" });
+      expect(codingToolEditPresentation(result)).toEqual({
+        refusalReason: "EDIT_PREPARE_FAILED",
+        failureOrigin: "keiko-refused",
+        editPrepareCause: "guard-denied",
+      });
     });
+
+    it.each([
+      ["workspace-access-lost", "Workspace access was lost"],
+      ["binding-unavailable", "could not verify the edit belongs to this run"],
+      ["editor-context-unavailable", "could not verify the edit belongs to this run"],
+      ["lease-unavailable", "could not obtain write permission"],
+    ] as const)(
+      "distinguishes %s in the presentation and fixed instructions",
+      async (prepareCause, words) => {
+        const { subject } = observedFacade({
+          outcome: "failed",
+          reasonCode: "EDIT_PREPARE_FAILED",
+          message: "PRIVATE_error",
+          prepareCause,
+        });
+        const result = await subject.execute({
+          body: requestBody({ action: "edit", changeset }),
+          capability,
+        });
+        expect(codingToolEditPresentation(result)).toEqual({
+          refusalReason: "EDIT_PREPARE_FAILED",
+          editPrepareCause: prepareCause,
+          failureOrigin: "keiko-refused",
+        });
+        expect(result).toHaveProperty("guidance", expect.stringContaining(words));
+        expect(JSON.stringify(result)).not.toContain("PRIVATE_");
+      },
+    );
 
     it("reports the closed prepare cause and read reason beside the code", async () => {
       const { subject, outcomes } = observedFacade(unreadable);
@@ -3333,10 +4009,10 @@ describe("CodingToolFacade edit outcome observation (F5, #3873)", () => {
         capability,
       });
 
-      // The model-facing answer is exactly what it was before the outcome carried a cause.
       expect(result).toEqual({
         status: "failed",
         evidence: [{ kind: "governed-delegate", code: "EDIT_PREPARE_FAILED" }],
+        guidance: "The file is not UTF-8 text. Leave it unchanged and report the failed read.",
       });
       const wire = JSON.stringify(result);
       expect(wire).not.toContain("replacement-read-failed");
@@ -3380,8 +4056,10 @@ describe("CodingToolFacade edit outcome observation (F5, #3873)", () => {
         binding: {
           runId: "run-1",
           envelopeDigest: "e".repeat(64),
-          workspaceId: "workspace-1",
-          workspaceRootDigest: "f".repeat(64),
+          ...projectRuntimeWorkspace({
+            workspaceId: privateWorkspaceId("workspace-1"),
+            workspaceRoot: "fixture-root",
+          }),
           expiresAt: "2030-01-01T00:00:00.000Z",
         },
       }));
@@ -3460,6 +4138,7 @@ describe("CodingToolFacade edit outcome observation (F5, #3873)", () => {
       expect(result).toEqual({
         status: "failed",
         evidence: [{ kind: "governed-delegate", code: "EDIT_PREPARE_FAILED" }],
+        guidance: "The file is not UTF-8 text. Leave it unchanged and report the failed read.",
       });
       expect(outcomes).toEqual([
         {
@@ -3528,9 +4207,11 @@ it("observes a claimed edit once while real in-flight duplicates and replay neve
     ok: true,
     binding: {
       runId: "run-1",
-      workspaceId: "workspace",
       envelopeDigest: "a".repeat(64),
-      workspaceRootDigest: "b".repeat(64),
+      ...projectRuntimeWorkspace({
+        workspaceId: privateWorkspaceId("workspace"),
+        workspaceRoot: "fixture-root",
+      }),
       expiresAt: "2030-01-01T00:00:00.000Z",
     },
     mutationGuard: { check: () => true },
@@ -3675,8 +4356,10 @@ describe("a governed handler that throws", () => {
       binding: {
         runId: "run-1",
         envelopeDigest: "e".repeat(64),
-        workspaceId: "workspace-1",
-        workspaceRootDigest: "f".repeat(64),
+        ...projectRuntimeWorkspace({
+          workspaceId: privateWorkspaceId("workspace-1"),
+          workspaceRoot: "fixture-root",
+        }),
         expiresAt: "2030-01-01T00:00:00.000Z",
       },
     }));

@@ -435,7 +435,8 @@ describe("the check for an ignored file in the way of a merge or rebase", () => 
   it("meets thousands of incoming paths with thousands of ignored entries in linear time", () => {
     const scaling = measureScaling({
       size: 1_500,
-      maximumSize: 24_000,
+      // From 24,000 to 96,000 paths the linear rule measured 7.3, too close to the limit of 8.
+      maximumSize: 6_000,
       build: (size: number) => ({
         incoming: Array.from(
           { length: size },

@@ -1,75 +1,297 @@
-import { describe, expect, it, vi } from "vitest";
+import {
+  existsSync,
+  globSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { parse } from "yaml";
 
 import {
-  runSecurityMutationSuite,
-  securityMutationSteps,
-} from "../run-security-mutation-suite.mjs";
+  DEBUG_LAUNCH_CONFIG,
+  GENERAL_CONFIG,
+  MUTATION_PARTS,
+  partConfig,
+  partReport,
+} from "../lib/security-mutation-parts.mjs";
+import { main, NOT_MEASURED } from "../run-security-mutation-suite.mjs";
 
-describe("security mutation suite runner", () => {
-  it("runs both Stryker reports and both repository ratchets", () => {
-    const spawn = vi.fn(() => ({ status: 0 }));
-    const log = vi.fn();
+const config = (path) => JSON.parse(readFileSync(path, "utf8"));
+const parts = MUTATION_PARTS.map((part) => [part.id, partConfig(part)]);
+/** A mutated file or slice of one, as Stryker reads it. */
+const sliceOf = (pattern) => {
+  const [path, range] = pattern.split(":");
+  return { path, range: range?.split("-").map(Number) };
+};
 
-    expect(runSecurityMutationSuite({ error: vi.fn(), log, spawn })).toBe(0);
+describe("the parts of the security mutation scope", () => {
+  it("mutates every source of both configurations in exactly one part", () => {
+    const scope = [
+      ...new Set([...config(GENERAL_CONFIG).mutate, ...config(DEBUG_LAUNCH_CONFIG).mutate]),
+    ];
 
-    expect(spawn).toHaveBeenCalledTimes(4);
-    expect(securityMutationSteps.map((step) => step.label)).toEqual([
-      "general security mutation run",
-      "debug-launch security mutation run",
-      "general security mutation baseline ratchet",
-      "debug-launch security mutation strict ratchet",
-    ]);
-    expect(spawn.mock.calls.map(([, args]) => args.join(" "))).toEqual(
-      expect.arrayContaining([
-        expect.stringContaining("stryker.security.conf.json"),
-        expect.stringContaining("stryker.debug-launch.security.conf.json"),
-        "scripts/check-mutation-quality.mjs",
-      ]),
+    const mutated = parts.flatMap(([, { mutate }]) => mutate.map(sliceOf));
+    const whole = mutated.filter(({ range }) => range === undefined).map(({ path }) => path);
+    const sliced = Map.groupBy(
+      mutated.filter(({ range }) => range !== undefined),
+      ({ path }) => path,
     );
-    expect(spawn.mock.calls[3]?.[1]).toEqual([
-      "scripts/check-mutation-quality.mjs",
-      "--strict",
-      "--report",
-      "reports/mutation/debug-launch-security/mutation-report.json",
-      "--minimum-score",
-      "100",
-      "--maximum-survived",
-      "0",
-      "--maximum-no-coverage",
-      "0",
-    ]);
-    expect(log).toHaveBeenCalledWith(
-      "mutation-security: PASS - debug-launch security mutation strict ratchet",
-    );
-  });
-
-  it("does not short-circuit when an earlier Stryker run fails", () => {
-    const spawn = vi
-      .fn()
-      .mockReturnValueOnce({ status: 1 })
-      .mockReturnValueOnce({ status: 0 })
-      .mockReturnValueOnce({ status: 1 })
-      .mockReturnValueOnce({ status: 0 });
-    const error = vi.fn();
-
-    expect(runSecurityMutationSuite({ error, log: vi.fn(), spawn })).toBe(1);
-
-    expect(spawn).toHaveBeenCalledTimes(4);
-    expect(error).toHaveBeenCalledWith(
-      "mutation-security: FAIL - general security mutation run; general security mutation baseline ratchet",
-    );
-  });
-
-  it("uses default sinks and treats a spawn without an exit status as failed", () => {
-    const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
-    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
-    try {
-      expect(runSecurityMutationSuite({ spawn: vi.fn(() => ({ status: null })) })).toBe(1);
-      expect(error).toHaveBeenCalledWith(expect.stringContaining("mutation-security: FAIL"));
-      expect(log).toHaveBeenCalledWith(expect.stringContaining("mutation-security: RUN"));
-    } finally {
-      log.mockRestore();
-      error.mockRestore();
+    expect([...whole, ...sliced.keys()].toSorted()).toEqual(scope.toSorted());
+    for (const [path, slices] of sliced) {
+      const lines = readFileSync(path, "utf8").split("\n");
+      expect(slices.map(({ range: [first] }) => first)).toEqual([
+        1,
+        ...slices.slice(0, -1).map(({ range: [, last] }) => last + 1),
+      ]);
+      expect(slices.at(-1).range[1]).toBe(lines.length);
+      // Stryker drops a mutant across a cut, so no statement may lie on both sides of one.
+      for (const { range } of slices.slice(1)) {
+        const [before, after] = lines.slice(range[0] - 2, range[0]);
+        expect(before).toBe("");
+        expect(after).toMatch(
+          /^(?:export |async |function |const |interface |type |class |\/[/*])/u,
+        );
+      }
     }
   });
+
+  it("leaves out only the tests named here and those that see no mutated source", () => {
+    const packageOf = (path) => path.split("/")[1];
+    const { testFiles: patterns } = config(GENERAL_CONFIG);
+    const general = MUTATION_PARTS.filter((part) => part.config === GENERAL_CONFIG);
+    const omitted = general.map((part) => {
+      const { mutate, testFiles } = partConfig(part);
+      const mutated = new Set(mutate.map(packageOf));
+      const unused = patterns.filter((pattern) => !testFiles.includes(pattern));
+      // Tests of other packages load the build of a mutated one, and Stryker does not mutate that.
+      const foreign = unused.filter((pattern) => !mutated.has(packageOf(pattern)));
+      const texts = foreign
+        .flatMap((pattern) => globSync(pattern))
+        .map((path) => readFileSync(path, "utf8"));
+      for (const name of mutated) {
+        expect(JSON.stringify(config(`packages/${name}/package.json`).exports)).not.toContain(
+          "/src/",
+        );
+        const imported = new RegExp(`\\.\\./${name}/src/[^"']+\\.[jt]s["']`, "u");
+        expect(texts.filter((text) => imported.test(text))).toEqual([]);
+      }
+      return [part.id, unused.filter((pattern) => mutated.has(packageOf(pattern)))];
+    });
+
+    // The strict configuration lists its own tests, and each of its machines runs all of them.
+    const strict = MUTATION_PARTS.filter((part) => part.config === DEBUG_LAUNCH_CONFIG);
+    for (const part of strict) {
+      expect(partConfig(part).testFiles).toEqual(config(DEBUG_LAUNCH_CONFIG).testFiles);
+    }
+
+    // Of its own package a part leaves out what only loads the mutated modules on the way to others.
+    const server = "packages/keiko-server/src";
+    const codingRuntime = `${server}/coding-runtime/**/!(*.functional).test.ts`;
+    expect(Object.fromEntries(omitted)).toEqual({
+      "gateway-1": [],
+      "gateway-2": [],
+      "stores-1": [],
+      "stores-2": [
+        codingRuntime,
+        `${server}/editor/dap/**/*.test.ts`,
+        `${server}/editor/lsp/lspFrameCodec.test.ts`,
+        `${server}/editor/lsp/lspNodeAdapter.test.ts`,
+      ],
+      authority: [codingRuntime, `${server}/qualityIntelligence/**/*.test.ts`],
+    });
+  });
+
+  it.each(parts)("changes nothing else for the part %s", (id, derived) => {
+    const { config: path } = MUTATION_PARTS.find((part) => part.id === id);
+    const { mutate, testFiles, jsonReporter } = derived;
+
+    expect(derived).toEqual({ ...config(path), mutate, testFiles, jsonReporter });
+    expect(jsonReporter).toEqual({ fileName: partReport(id) });
+    expect(mutate.length).toBeGreaterThan(0);
+    expect(testFiles.length).toBeGreaterThan(0);
+  });
+
+  it("deals the sources of an area to its machines by size", () => {
+    const bytes = { a: 1, b: 9, c: 5, d: 5, e: 2 };
+    const settings = JSON.stringify({ mutate: Object.keys(bytes), testFiles: [] });
+    const text = (path) => (path === "x" ? settings : "-".repeat(bytes[path]));
+    const mutated = (machine) =>
+      partConfig({ id: "x", config: "x", machine, machines: 2 }, text).mutate;
+
+    expect([mutated(0), mutated(1)]).toEqual([
+      ["b", "e"],
+      ["c", "d", "a"],
+    ]);
+  });
+
+  it("cuts the only file of an area before the top-level statement nearest to an even share", () => {
+    const file = ["one", "", "two {", "", "  a", "", "  b", "}", "", "three", "", "four"].join(
+      "\n",
+    );
+    const settings = JSON.stringify({ mutate: ["f"], testFiles: [] });
+    const mutated = (machine) =>
+      partConfig({ id: "x", config: "x", machine, machines: 2 }, (path) =>
+        path === "x" ? settings : file,
+      ).mutate;
+
+    expect([mutated(0), mutated(1)]).toEqual([["f:1-2"], ["f:3-12"]]);
+  });
+
+  it("has one machine in the workflow for every part", () => {
+    const { jobs } = parse(readFileSync(".github/workflows/mutation-security.yml", "utf8"));
+
+    expect(jobs.mutation.strategy).toEqual({
+      "fail-fast": false,
+      matrix: { part: MUTATION_PARTS.map(({ id }) => id) },
+    });
+  });
+});
+
+describe("security mutation suite runner", () => {
+  let root;
+  let error;
+  /** The parts that lose their report. */
+  let lost;
+  let ratchet;
+
+  /** What a source contains in this tree: two statements, so that it can be cut. */
+  const textOf = (source) => `${source}\n\n${source}`;
+  const reportOf = (sources) => ({
+    schemaVersion: "1",
+    files: Object.fromEntries(
+      sources.map((source) => [source, { source: textOf(source), mutants: [{}] }]),
+    ),
+  });
+  const spawn = vi.fn((_command, args) => {
+    if (args[0] === "scripts/check-mutation-quality.mjs") return { status: ratchet(args) };
+    const { jsonReporter, mutate } = JSON.parse(readFileSync(join(root, args[2]), "utf8"));
+    const id = MUTATION_PARTS.find((part) => partReport(part.id) === jsonReporter.fileName).id;
+    if (!lost.has(id)) writeReport(id, reportOf(mutate.map((pattern) => sliceOf(pattern).path)));
+    // Red because of a score below the threshold, or killed: the runner must not care which.
+    return { status: lost.has(id) ? null : 1 };
+  });
+
+  function writeReport(id, report) {
+    const path = join(root, partReport(id));
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, JSON.stringify(report));
+  }
+
+  const run = (...argv) => main(argv, { spawn, error, log: vi.fn(), root });
+  const ratchets = () =>
+    spawn.mock.calls.map(([, args]) => args).filter(([script]) => script.startsWith("scripts/"));
+
+  beforeEach(() => {
+    root = mkdtempSync(join(tmpdir(), "mutation-suite-"));
+    for (const path of [GENERAL_CONFIG, DEBUG_LAUNCH_CONFIG]) {
+      writeFileSync(join(root, path), readFileSync(path));
+      for (const source of config(path).mutate) {
+        mkdirSync(dirname(join(root, source)), { recursive: true });
+        writeFileSync(join(root, source), textOf(source));
+      }
+    }
+    error = vi.fn();
+    lost = new Set();
+    ratchet = () => 0;
+    spawn.mockClear();
+  });
+
+  afterEach(() => rmSync(root, { recursive: true, force: true }));
+
+  it("measures every part and judges each configuration as one report", () => {
+    expect(run()).toBe(0);
+
+    const joined = config(join(root, "reports/mutation/security/mutation-report.json"));
+    const debugSources = config(DEBUG_LAUNCH_CONFIG).mutate;
+    expect(Object.keys(joined.files).toSorted()).toEqual(
+      config(GENERAL_CONFIG)
+        .mutate.filter((source) => !debugSources.includes(source))
+        .toSorted(),
+    );
+    expect(joined.schemaVersion).toBe("1");
+    // The two slices of the adapter are one file again, with the mutants of both.
+    const adapter = joined.files["packages/keiko-model-gateway/src/openai-adapter.ts"];
+    expect(adapter.mutants).toHaveLength(2);
+    const debug = config(join(root, "reports/mutation/debug-launch-security/mutation-report.json"));
+    expect(Object.keys(debug.files).toSorted()).toEqual(debugSources.toSorted());
+    expect(ratchets()).toEqual([
+      ["scripts/check-mutation-quality.mjs"],
+      [
+        "scripts/check-mutation-quality.mjs",
+        "--strict",
+        "--report",
+        "reports/mutation/debug-launch-security/mutation-report.json",
+        "--minimum-score",
+        "100",
+        "--maximum-survived",
+        "0",
+        "--maximum-no-coverage",
+        "0",
+      ],
+    ]);
+  });
+
+  it("asks both ratchets and names the red one", () => {
+    ratchet = (args) => (args.includes("--strict") ? 0 : 1);
+
+    expect(run()).toBe(1);
+
+    expect(ratchets()).toHaveLength(2);
+    expect(error).toHaveBeenCalledWith(
+      "mutation-security: FAIL - general security mutation baseline ratchet",
+    );
+  });
+
+  it("goes on after a part without a report, names it and judges nothing", () => {
+    lost.add("stores-1");
+
+    expect(run()).toBe(NOT_MEASURED);
+
+    expect(existsSync(join(root, partReport("debug-launch-3")))).toBe(true);
+    expect(ratchets()).toEqual([]);
+    expect(error).toHaveBeenLastCalledWith(
+      "mutation-security: NOT MEASURED - no current report from stores-1",
+    );
+  });
+
+  it("does not take the report of an earlier run for this one", () => {
+    writeReport("gateway-1", reportOf([]));
+    lost.add("gateway-1");
+
+    expect(run("--part", "gateway-1")).toBe(NOT_MEASURED);
+    expect(run("--verdict")).toBe(NOT_MEASURED);
+  });
+
+  it("judges no report about a source that has changed since, or about none", () => {
+    const [source] = config(DEBUG_LAUNCH_CONFIG).mutate;
+    expect(run()).toBe(0);
+    writeFileSync(join(root, source), "changed");
+    expect(run("--verdict")).toBe(NOT_MEASURED);
+    expect(error).toHaveBeenLastCalledWith(
+      expect.stringMatching(/NOT MEASURED - no current report from debug-launch-\d$/u),
+    );
+    writeFileSync(join(root, source), textOf(source));
+    expect(run("--verdict")).toBe(0);
+    writeReport("stores-1", reportOf([]));
+    expect(run("--verdict")).toBe(NOT_MEASURED);
+  });
+
+  it("calls a part green that measured, whatever it found", () => {
+    expect(run("--part", "authority")).toBe(0);
+    expect(spawn).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([[["--part"]], [["--part", "all"]], [["--verdict", "gateway"]], [["gateway"]]])(
+    "refuses %j",
+    (argv) => {
+      expect(run(...argv)).toBe(2);
+      expect(spawn).not.toHaveBeenCalled();
+    },
+  );
 });

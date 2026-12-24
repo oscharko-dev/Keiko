@@ -174,8 +174,8 @@ async function attempt(
  * Jira refused the whole request with its own error document: nothing was applied, so the turn may
  * go on and the model gets the field errors to correct. Anything less stays an uncertain write.
  */
-function jiraRejectedWithoutEffect(
-  record: ChatToolMutationRecord,
+export function jiraRejectedWithoutEffect(
+  record: { readonly operation: string; readonly httpStatus: number | null },
   attempt: JiraMutationAttempt,
 ): boolean {
   // Only reviewed single-resource error contracts establish no effect. Bulk errors may
@@ -192,7 +192,7 @@ function jiraRejectedWithoutEffect(
  * error documents and the durable original HTTP status remain mandatory for settlement.
  */
 function atomicRejectionStatus(
-  record: ChatToolMutationRecord,
+  record: { readonly operation: string; readonly httpStatus: number | null },
   attempt: JiraMutationAttempt,
 ): boolean {
   const operation = record.operation;

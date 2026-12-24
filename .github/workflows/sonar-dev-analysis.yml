@@ -1,92 +1,88 @@
 name: Sonar dev analysis
 
-# #4812 (owner decision 2026-12-17, ADR-0131 amendment 2026-12-19): the whole-project SonarCloud
-# analysis of `dev` is a signal, not a release gate. It used to run inside CI's `coverage-sonar` job
-# for 18 to 37 minutes after every merge, and the release button (release-advance.yml) waits for the
-# whole CI run to complete, so every release waited for it. It now runs here, after the CI run of a
-# `dev` push or dispatch completed green, on the coverage that run merged. A red analysis turns this
-# workflow red and leaves `dev`'s SonarCloud overview red; it gates nothing. Pull requests keep their
-# blocking changed-file analysis in CI's `coverage-sonar` job (ADR-0131 amendment 2026-12-05).
+# The whole-project SonarCloud analysis of `dev` is a signal, not a release gate (#4812, ADR-0131).
+# It runs once a night and by hand, never after a merge (#4947): the pull request already analyzed
+# every changed file of the merged tree, and no release and no merge waits for this scan. A red run
+# raises an alarm on the notice board (docs/qa/process-control.md). Pull requests keep their blocking
+# changed-file analysis in CI's `coverage-sonar` job.
 #
-# `workflow_run` is the only trigger GitHub offers for "another workflow completed". Its classic
-# misuse is checking out the triggering run's head and executing it with the elevated token. This
-# workflow checks out `github.sha`, the default-branch commit its own definition came from, and
-# scans only when that commit IS the head the CI run proved: a newer `dev` push has its own CI run,
-# whose completion scans it. The one value read from the triggering run besides its id is its
-# coverage report (LCOV text), which the scanner reads as data.
+# It scans the newest `dev` commit whose CI run is green and merged coverage, so it needs no new
+# coverage run. SonarCloud marks new pull-request findings against this analysis, so an older one can
+# only report more on a pull request, never less.
 on:
-  workflow_run:
-    workflows:
-      - CI
-    types:
-      - completed
+  schedule:
+    - cron: "23 1 * * *"
+  workflow_dispatch:
 
 permissions: {}
 
-# One analysis at a time. SonarCloud refuses a report older than one it already processed for the
-# branch, and GitHub keeps only the newest pending run of a group, which is the newest `dev` head. A
-# completion this workflow skips (a pull request, another branch, or a run that did not succeed)
-# gets a group of its own, so its skipped run never displaces a pending analysis.
 concurrency:
-  group: ${{ github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'dev' && (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch') && github.event.workflow_run.head_sha == github.sha && 'sonar-dev-analysis' || format('sonar-dev-analysis-ignored-{0}', github.run_id) }}
+  group: sonar-dev-analysis
   cancel-in-progress: false
 
 jobs:
   coverage:
-    name: Find the coverage the CI run merged
-    # Only a green CI run of a `dev` push or dispatch in this repository, and only while that run's
-    # head is still the commit this workflow checks out.
-    if: >-
-      github.event.workflow_run.conclusion == 'success'
-      && (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch')
-      && github.event.workflow_run.head_branch == 'dev'
-      && github.event.workflow_run.head_repository.full_name == github.repository
-      && github.event.workflow_run.head_sha == github.sha
+    name: Find the coverage to analyze
+    if: github.ref == 'refs/heads/dev'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       actions: read
     outputs:
-      present: ${{ steps.find.outputs.present }}
+      run-id: ${{ steps.find.outputs.run-id }}
+      sha: ${{ steps.find.outputs.sha }}
     steps:
-      # docs/qa/hotfix-lane.md: the dev push of a hotfix merge reuses its pull request's proof and
-      # measures no coverage, so it has nothing to analyze. The next dev push carries the change.
-      # Any other green run without the artifact still reaches the analysis below and fails there.
-      - name: Find the merged coverage artifact
+      - name: Find the newest merged coverage of a green dev run
         id: find
         env:
           GH_TOKEN: ${{ github.token }}
-          CI_RUN_ID: ${{ github.event.workflow_run.id }}
+          REPOSITORY_ID: ${{ github.repository_id }}
         run: |
           set -euo pipefail
-          count="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${CI_RUN_ID}/artifacts?name=sonar-dev-coverage" --jq '.total_count')"
-          jobs="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${CI_RUN_ID}/jobs?per_page=100" --jq '[.jobs[] | select(.name == "Coverage and SonarCloud" and .conclusion == "skipped")] | length')"
-          if [ "$count" = "0" ] && [ "$jobs" = "1" ]; then
-            echo "present=false" >> "$GITHUB_OUTPUT"
-            echo "CI run ${CI_RUN_ID} reused a hotfix proof and merged no coverage; nothing to analyze."
-          else
-            echo "present=true" >> "$GITHUB_OUTPUT"
+          candidates="$(gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts?name=sonar-dev-coverage&per_page=30" \
+            --jq '.artifacts | sort_by(.workflow_run.id) | reverse | .[] | select((.expired | not) and .workflow_run.head_branch == "dev" and (.workflow_run.head_repository_id | tostring) == env.REPOSITORY_ID) | "\(.workflow_run.id) \(.workflow_run.head_sha)"')"
+          run_id=""
+          sha=""
+          while read -r candidate head; do
+            [ -n "$candidate" ] || continue
+            verdict="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${candidate}" --jq '"\(.path) \(.event) \(.conclusion)"')"
+            case "$verdict" in
+              ".github/workflows/ci.yml push success" | ".github/workflows/ci.yml workflow_dispatch success")
+                run_id="$candidate"
+                sha="$head"
+                break
+                ;;
+              *) ;;
+            esac
+          done <<< "$candidates"
+          if [ -z "$run_id" ]; then
+            echo "No green dev run with merged coverage in the last seven days."
+            exit 1
           fi
+          # An unchanged commit whose last analysis run was green is not analyzed again. A re-run always
+          # analyzes: the last finished run is then an older one, not the attempt it repeats.
+          analyzed="$(curl --proto '=https' -sSf "https://sonarcloud.io/api/project_analyses/search?project=oscharko-dev_Keiko&branch=dev&ps=1" | jq -r '.analyses[0].revision // ""' || true)"
+          last="$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/sonar-dev-analysis.yml/runs?branch=dev&status=completed&per_page=30" --jq '.workflow_runs | sort_by(.updated_at) | last | .conclusion // ""')"
+          if [ "$analyzed" = "$sha" ] && [ "$last" = "success" ] && [ "$GITHUB_RUN_ATTEMPT" = "1" ]; then
+            echo "SonarCloud already analyzed $sha and the last run was green; nothing to do."
+            exit 0
+          fi
+          echo "run-id=$run_id" >> "$GITHUB_OUTPUT"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
 
   analyze:
     name: Whole-project SonarCloud analysis of dev
     needs: coverage
-    # The same-repository `dev` guard is repeated here, not only inherited through `needs`: this job
-    # holds the Sonar token and executes the checked-out tree.
-    if: >-
-      needs.coverage.outputs.present == 'true'
-      && github.event.workflow_run.conclusion == 'success'
-      && (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch')
-      && github.event.workflow_run.head_branch == 'dev'
-      && github.event.workflow_run.head_repository.full_name == github.repository
-      && github.event.workflow_run.head_sha == github.sha
+    # The `dev` guard is repeated here: this job holds the Sonar token and executes the checked-out
+    # tree, which is a commit a green `dev` run of this repository measured.
+    if: needs.coverage.outputs.run-id != '' && github.ref == 'refs/heads/dev'
     runs-on: ubuntu-latest
     # A full hosted scan measured 18 to 37 minutes (2026-11-30 to 2026-12-18). Each attempt is bounded
     # at 45 minutes; ADR-0139 D6 permits three attempts with 30/60-second backoff, so 150 minutes
     # holds the designed worst case without killing the final permitted attempt.
     timeout-minutes: 150
     permissions:
-      # Downloads the merged coverage of the CI run that triggered this one.
+      # Downloads the merged coverage of the CI run it analyzes.
       actions: read
       contents: read
     steps:
@@ -94,7 +90,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-          ref: ${{ github.sha }}
+          ref: ${{ needs.coverage.outputs.sha }}
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "26.13.1"
@@ -107,7 +103,7 @@ jobs:
         with:
           github-token: ${{ github.token }}
           repository: ${{ github.repository }}
-          run-id: ${{ github.event.workflow_run.id }}
+          run-id: ${{ needs.coverage.outputs.run-id }}
           name: sonar-dev-coverage
           path: .
       - name: Require every merged coverage report
@@ -145,7 +141,7 @@ jobs:
         id: sonar-scan
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
-          SONAR_HEAD_SHA: ${{ github.sha }}
+          SONAR_HEAD_SHA: ${{ needs.coverage.outputs.sha }}
           STEPS_SONAR_VERSION_OUTPUTS_VERSION: ${{ steps.sonar-version.outputs.version }}
           # Two JVMs run here; see the matching note in ci.yml `coverage-sonar` (#4481). The swap
           # added below lets both heaps peak in their different phases.
@@ -198,6 +194,6 @@ jobs:
       - name: Verify SonarCloud Banking Grade dev evidence
         if: ${{ always() && steps.sonar-scan.outcome != 'skipped' }}
         env:
-          SONAR_HEAD_SHA: ${{ github.sha }}
+          SONAR_HEAD_SHA: ${{ needs.coverage.outputs.sha }}
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
         run: node scripts/check-sonar-main-quality-gate.mjs

@@ -1,11 +1,12 @@
 import { describe, expect, it } from "vitest";
-import type { SecurityLogEvent } from "./log-port.js";
+import { nullSecurityLogSink, type SecurityLogEvent } from "./log-port.js";
 import {
   assertWindowsLocalVolume,
   assertWindowsLocalVolumeForPassiveRead,
   forgetRememberedWindowsLocalVolumesForTest,
   WindowsLocalVolumeError,
   windowsLocalVolumeVerdict,
+  windowsLocalVolumeProgramDidNotStart,
   WINDOWS_LOCAL_VOLUME_MAX_OUTPUT_BYTES,
   WINDOWS_LOCAL_VOLUME_TIMEOUT_MS,
   type WindowsLocalVolumeRunner,
@@ -14,6 +15,7 @@ import {
   boundedPowerShellTimeoutMs,
   WINDOWS_POWERSHELL_HOST_START_TIMEOUT_MS,
   WINDOWS_PROGRAM_STARTED_MARKER,
+  windowsProgramDidNotRun,
 } from "./windows-powershell-program.js";
 import { WindowsSystemBinaryMissingError } from "./windows-system-directory.js";
 import {
@@ -26,6 +28,7 @@ const STARTED = `${WINDOWS_PROGRAM_STARTED_MARKER}\n`;
 const OK = `${STARTED}KEIKO_LOCAL_VOLUME_OK`;
 // `Process.Kill()` from the in-program watchdog: exit code -1, reported unsigned.
 const WATCHDOG_STATUS = 0xffffffff;
+const SPAWN_REFUSED = Object.assign(new Error("spawnSync EPERM"), { code: "EPERM" });
 interface Invocation {
   readonly command: string;
   readonly args: readonly string[];
@@ -125,15 +128,18 @@ function slowHost(hostStartMs: number, answer: string): WindowsLocalVolumeRunner
 function refusal(invoke: (sink: { write: (event: SecurityLogEvent) => void }) => void): {
   readonly message: string;
   readonly events: SecurityLogEvent[];
+  readonly error: unknown;
 } {
   const events: SecurityLogEvent[] = [];
   let message = "";
+  let thrown: unknown;
   try {
     invoke({ write: (event): void => void events.push(event) });
   } catch (error) {
+    thrown = error;
     message = error instanceof Error ? error.message : "";
   }
-  return { message, events };
+  return { message, events, error: thrown };
 }
 
 describe("Windows local volume authority", () => {
@@ -284,7 +290,8 @@ describe("Windows local volume authority", () => {
       );
       const query = program.indexOf("[Console]::In.ReadLine()");
       expect(WINDOWS_LOCAL_VOLUME_TIMEOUT_MS).toBe(10_000);
-      expect(marker).toBe(0);
+      // Only the switch for the module search and the question for the host's language come before it.
+      expect(program.slice(0, marker).split("\n")).toHaveLength(3);
       expect(watchdog).toBeGreaterThan(marker);
       expect(query).toBeGreaterThan(watchdog);
       expect(program).toContain("[Diagnostics.Process]::GetCurrentProcess(), 'Kill'");
@@ -303,7 +310,9 @@ describe("Windows local volume authority", () => {
           securityLogSink,
         });
       });
-      expect(message).toBe("Windows managed root must be on a local volume");
+      expect(message).toBe(
+        "Windows managed root could not be verified as a local volume: the check did not finish in time",
+      );
       const refused = events.find((event) => event.op === "security.windows-local-volume.refused");
       expect(refused).toMatchObject({ level: "error", errorKind: "timeout" });
       expect(refused?.extra).toMatchObject({ failureKind: "work-timeout", phase: "verify" });
@@ -398,14 +407,73 @@ describe("the verdict of a refusal", () => {
     }
   });
 
+  it.each([
+    ["host ended before the query", "", 1, true],
+    ["query refused", STARTED, 1, false],
+    ["invalid response", STARTED + "invalid", 0, false],
+    ["expired query", STARTED, WATCHDOG_STATUS, false],
+    ["interrupted query", STARTED, null, false],
+  ] as const)(
+    "separates unavailable preparation from a failed check (%s)",
+    (_name, stdout, status, expected) => {
+      try {
+        assertWindowsLocalVolume("C:\\workbench", {
+          platform: "win32",
+          runner: runner({ status, stdout }),
+          resolvePowerShell: () => POWERSHELL,
+          securityLogSink: nullSecurityLogSink(),
+        });
+      } catch (error) {
+        expect(windowsLocalVolumeProgramDidNotStart(error)).toBe(expected);
+        return;
+      }
+      throw new Error("expected refusal");
+    },
+  );
+
+  it.each(["throw", "return"])(
+    "reports a resource failure as an unavailable query (%s)",
+    (channel) => {
+      const failure = Object.assign(new Error("private-application-details"), {
+        code: "ENOMEM",
+        errno: -4058,
+        syscall: "spawn powershell.exe",
+      });
+      const { message, events } = refusal((securityLogSink) => {
+        assertWindowsLocalVolume("C:\\workbench", {
+          platform: "win32",
+          resolvePowerShell: () => POWERSHELL,
+          runner: () => {
+            if (channel === "throw") throw failure;
+            return { status: null, stdout: "", stderr: "", error: failure };
+          },
+          securityLogSink,
+        });
+      });
+      expect(events).toContainEqual(
+        expect.objectContaining({
+          op: "security.windows-local-volume.refused",
+          errorKind: "unavailable",
+          extra: expect.objectContaining({
+            phase: "verify",
+            verdict: "unverifiable",
+            failureKind: "ENOMEM",
+          }) as unknown,
+        }),
+      );
+      expect(message).toContain("the check did not run");
+      expect(JSON.stringify(events)).not.toContain("private-application-details");
+    },
+  );
+
   // A process that never ran the query learned nothing about the volume: telling a person to
   // "install on a local drive" for it would be wrong.
   it.each([
-    ["a host that answered without running the program", { status: 0, stdout: "" }],
-    ["a process that could not be started", { status: null, error: new Error("spawn EPERM") }],
-    ["a process that was ended", { status: null, stdout: STARTED }],
-  ] as const)("reads %s as unverifiable", (_name, result) => {
-    const { message, events } = refusal((securityLogSink) => {
+    ["a host that answered without running the program", { status: 0, stdout: "" }, "host-ended"],
+    ["a process that could not be started", { status: null, error: SPAWN_REFUSED }, "EPERM"],
+    ["a process that was ended", { status: null, stdout: STARTED }, "query-unanswered"],
+  ] as const)("reads %s as unverifiable", (_name, result, failureKind) => {
+    const { message, events, error } = refusal((securityLogSink) => {
       assertWindowsLocalVolume(String.raw`C:\Keiko`, {
         platform: "win32",
         resolvePowerShell: () => POWERSHELL,
@@ -413,13 +481,15 @@ describe("the verdict of a refusal", () => {
         securityLogSink,
       });
     });
+    const ran = failureKind === "query-unanswered";
     expect(message).toBe(
-      "Windows managed root could not be verified as a local volume: the check did not run",
+      `Windows managed root could not be verified as a local volume: the check ${ran ? "got no clear answer" : "did not run"}`,
     );
+    expect(windowsProgramDidNotRun(error)).toBe(!ran);
     const refused = events.find((event) => event.op === "security.windows-local-volume.refused");
     expect(refused).toMatchObject({ level: "error", errorKind: "unavailable" });
     expect(refused?.extra).toMatchObject({
-      failureKind: "query-not-run",
+      failureKind,
       phase: "verify",
       verdict: "unverifiable",
     });

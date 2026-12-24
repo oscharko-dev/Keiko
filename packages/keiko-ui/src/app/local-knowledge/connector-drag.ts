@@ -123,11 +123,3 @@ export function isLocalKnowledgeUseInChatDetail(
   if (typeof value !== "object" || value === null || !("payload" in value)) return false;
   return isLocalKnowledgeConnectorDragPayload(value.payload);
 }
-
-/** False when no workspace is there to answer (the standalone Knowledge Pods page). */
-export function dispatchUseInChat(payload: LocalKnowledgeConnectorDragPayload): boolean {
-  if (!(document.querySelector("main.workspace") instanceof HTMLElement)) return false;
-  const detail: LocalKnowledgeUseInChatDetail = { payload };
-  window.dispatchEvent(new CustomEvent(LOCAL_KNOWLEDGE_USE_IN_CHAT_EVENT, { detail }));
-  return true;
-}

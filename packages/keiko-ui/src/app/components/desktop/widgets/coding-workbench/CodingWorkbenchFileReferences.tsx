@@ -5,7 +5,7 @@ import { type ReactNode } from "react";
 import { CODING_WORKBENCH_PROMPT_REFERENCES_MAX } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 
 import { Icons } from "../../Icons";
-import { FileIcon } from "../shared/projectTree";
+import { FileTypeIcon } from "../../files/FileTypeIcon";
 import type { CodingWorkbenchTranslate } from "./coding-workbench-i18n";
 import { useActiveOptionInView } from "./CodingWorkbenchComposerMenu";
 import styles from "./CodingWorkbenchPromptInputs.module.css";
@@ -123,7 +123,7 @@ function FileOptionRow({
         onClick={(): void => picker.pick(option)}
       >
         <span className={styles.cmpOptionIcon} aria-hidden="true">
-          <FileIcon name={option.name} />
+          <FileTypeIcon name={option.name} />
         </span>
         <span className={styles.cmpOptionText} aria-hidden="true">
           <span className={styles.cmpOptionName}>{option.name}</span>
@@ -199,24 +199,30 @@ export function FileReferencePopover({ picker, t }: PickerViewProps): ReactNode 
 }
 
 /** The files the message references, each removable; removing one removes its `@path` token. */
-export function FileReferenceChips({ picker, t }: PickerViewProps): ReactNode {
+export function FileReferenceChips({
+  picker,
+  locked = false,
+  t,
+}: PickerViewProps & { readonly locked?: boolean }): ReactNode {
   if (picker.references.length === 0) return null;
   return (
     <ul className={styles.cmpChips} aria-label={t("codingWorkbench.composer.references.label")}>
       {picker.references.map((reference) => (
         <li key={reference.path} className={styles.cmpChip}>
-          <FileIcon name={reference.path} />
+          <FileTypeIcon name={reference.path} />
           <span className={styles.cmpChipPath} title={reference.path}>
             {reference.path}
           </span>
-          <button
-            type="button"
-            className={styles.cmpChipRemove}
-            aria-label={t("codingWorkbench.composer.references.remove", { path: reference.path })}
-            onClick={(): void => picker.remove(reference.path)}
-          >
-            <CloseIcon size={12} />
-          </button>
+          {locked ? null : (
+            <button
+              type="button"
+              className={styles.cmpChipRemove}
+              aria-label={t("codingWorkbench.composer.references.remove", { path: reference.path })}
+              onClick={(): void => picker.remove(reference.path)}
+            >
+              <CloseIcon size={12} />
+            </button>
+          )}
         </li>
       ))}
     </ul>

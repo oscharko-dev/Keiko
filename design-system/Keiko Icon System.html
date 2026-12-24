@@ -22,6 +22,8 @@
     <link rel="stylesheet" href="keiko-semantic-tokens.css" />
     <link rel="stylesheet" href="lift-doc.css" />
     <link rel="stylesheet" href="ds.css" />
+    <link rel="stylesheet" href="components.css" />
+    <link rel="stylesheet" href="file-types.css" />
     <!--
       KEIKO-0413 note: this page previously loaded three third-party UMD bundles from a public
       package host and compiled JSX in the browser. That trips the offline / air-gapped /
@@ -37,6 +39,8 @@
     <nav class="nav" data-ds-nav aria-label="Design system"></nav>
     <script src="lift-glyphs.js"></script>
     <script src="ds-nav.js"></script>
+    <script src="file-types.js"></script>
+    <script src="marks.js"></script>
     <main id="main">
       <div class="doc">
         <!-- ── HERO ── -->
@@ -44,7 +48,7 @@
           <div class="hero-eyebrow">Keiko &middot; Icon Signature</div>
           <h1>Lift <span class="dim">&mdash; the lifted pen.</span></h1>
           <p>
-            A monochrome stroke language with a single, unmistakable rule: every closed contour has
+            A one-line stroke language with a single, unmistakable rule: every closed contour has
             <b style="color: var(--fg)">exactly one fine seam</b> &mdash; as if the pen briefly
             lifted. Calm, precise, distinct. This page is the binding spec &mdash; today and in four
             years.
@@ -123,8 +127,8 @@
               <div class="spec-row">
                 <div class="spec-k">Colour</div>
                 <div class="spec-v">
-                  Always <b>currentColor</b> &mdash; monochrome (grey-white). Reserve red for
-                  confirmed failures.
+                  Always drawn in <b>currentColor</b>, one colour per icon. Which colour is decided
+                  by <a href="#colour">what the icon stands for</a>.
                 </div>
               </div>
               <div class="spec-row">
@@ -201,10 +205,10 @@
                   <path d="M14.7 14.7 L20 20" />
                 </div>
               </div>
-              <h3>Round caps, monochrome</h3>
+              <h3>Round caps, one colour</h3>
               <p>
-                Stroke 1.6, round caps, currentColor. No fill, no colour. Done &mdash; and it
-                belongs to the family.
+                Stroke 1.6, round caps, currentColor. No fill. Done &mdash; and it belongs to the
+                family.
               </p>
             </div>
           </div>
@@ -217,8 +221,8 @@
             <h2>The control glyphs</h2>
             <p>
               Your three &ldquo;traffic lights&rdquo; &mdash; now in the Lift hand instead of
-              borrowed Apple dots. Monochrome at rest; the meaning only whispers on touch: the open
-              seam is the gesture.
+              borrowed Apple dots. Grey at rest; the meaning only whispers on touch: the open seam
+              is the gesture.
             </p>
           </div>
 
@@ -269,7 +273,7 @@
                 "
               >
                 <span style="color: var(--fg-dim); display: grid; place-items: center">
-                  <span data-licon="terminal" data-size="18"></span>
+                  <span data-mark="chat" data-size="18"></span>
                 </span>
                 <span style="font-size: 13.5px; font-weight: 650">Chat</span>
                 <span
@@ -341,8 +345,8 @@
             <div class="sec-num">04 &mdash; LIBRARY</div>
             <h2 data-lib-heading>The library</h2>
             <p>
-              One monochrome hand across the whole product: workspace, the digital twin, model
-              types, voice, governance and data. Names match the keys in
+              One hand across the whole product: workspace, the digital twin, model types, voice,
+              governance and data. Names match the keys in
               <span style="font-family: var(--font-mono); color: var(--fg)">lift-glyphs.js</span> /
               <span style="font-family: var(--font-mono); color: var(--fg)">Icons.tsx</span>, so
               they&rsquo;re 1:1 swappable in code.
@@ -351,10 +355,113 @@
           <div data-lib-groups></div>
         </section>
 
-        <!-- ── 05 — GUARDRAILS ── -->
+        <!-- ── 05 — COLOUR ── -->
+        <section id="colour">
+          <div class="sec-head">
+            <div class="sec-num">05 &mdash; COLOUR</div>
+            <h2>A thing has a colour, a control is grey</h2>
+            <p>
+              Ask what the icon stands for. If it names a thing, it wears the colour of the thing's
+              owner: Keiko's brand green, a file format's known colour, another product's own mark.
+              If it does something, or names a thing nobody owns (a folder, a branch, a comment), it
+              is grey. If it tells a state, it is one of the four state signs in its state colour; a
+              grey check says that something has ended and claims nothing about how good it is. One
+              row has at most one coloured icon, at its start; beside a state sign, the icon of a
+              file keeps its format's colour, because it is part of the file's name.
+            </p>
+          </div>
+          <div class="icl">
+            <article class="card">
+              <h3>Keiko's own</h3>
+              <p>Brand green, <code style="white-space: nowrap">--accent-text</code></p>
+              <ul>
+                <li><span data-mark="pod" data-size="18"></span>Knowledge Pod</li>
+                <li><span data-mark="podSet" data-size="18"></span>Collection of pods</li>
+                <li><span data-mark="agent" data-size="18"></span>Agent</li>
+                <li><span data-mark="skill" data-size="18"></span>Skill</li>
+                <li><span data-mark="memory" data-size="18"></span>Memory</li>
+                <li><span data-mark="workbench" data-size="18"></span>Coding Workbench</li>
+                <li><span data-mark="chat" data-size="18"></span>Chat</li>
+              </ul>
+            </article>
+            <article class="card">
+              <h3>A file</h3>
+              <p>The format's colour, <a href="files.html">Files</a></p>
+              <ul>
+                <li><span data-file="export.ts" data-size="18"></span>export.ts</li>
+                <li><span data-file="index.js" data-size="18"></span>index.js</li>
+                <li><span data-file="guide.pdf" data-size="18"></span>guide.pdf</li>
+                <li><span data-file="letter.docx" data-size="18"></span>letter.docx</li>
+                <li><span data-file="figures.xlsx" data-size="18"></span>figures.xlsx</li>
+              </ul>
+            </article>
+            <article class="card">
+              <h3>Another product</h3>
+              <p>Its official mark, never redrawn</p>
+              <ul>
+                <li><span data-mark="jira" data-size="18"></span>Jira</li>
+                <li><span data-mark="confluence" data-size="18"></span>Confluence</li>
+                <li><span data-mark="github" data-size="18"></span>GitHub, in the text colour</li>
+              </ul>
+            </article>
+            <article class="card">
+              <h3>A state</h3>
+              <p>Its sign and its state colour</p>
+              <ul>
+                <li>
+                  <span class="icl-ok" data-licon="success" data-size="18"></span>Passed, connected
+                </li>
+                <li><span class="icl-warn" data-licon="alert" data-size="18"></span>Needs you</li>
+                <li><span class="icl-bad" data-licon="error" data-size="18"></span>Failed</li>
+                <li><span class="icl-info" data-licon="info" data-size="18"></span>Good to know</li>
+              </ul>
+            </article>
+            <article class="card">
+              <h3>A control</h3>
+              <p>Grey, <code>--fg-muted</code></p>
+              <ul class="icl-grey">
+                <li><span data-licon="search" data-size="18"></span>Search</li>
+                <li><span data-licon="copy" data-size="18"></span>Copy</li>
+                <li><span data-licon="external" data-size="18"></span>Open outside</li>
+                <li><span data-licon="chevronR" data-size="18"></span>Open</li>
+                <li><span data-licon="close" data-size="18"></span>Close</li>
+              </ul>
+            </article>
+          </div>
+          <div class="card icl-pair">
+            <div>
+              <h3>Two greens that stay apart</h3>
+              <p>
+                Brand green and success green are close in hue. The shape separates them: a state is
+                always a sign in a ring or a check mark with its word, a thing is never one. Nothing
+                that passed, connected or finished uses the brand colour.
+              </p>
+            </div>
+            <ul>
+              <li>
+                <span data-mark="pod" data-size="18"></span>Accounting rules<span class="icl-end"
+                  ><span class="icl-ok" data-licon="check" data-size="14"></span>ready</span
+                >
+              </li>
+              <li>
+                <span data-mark="agent" data-size="18"></span>Change the CSV export<span
+                  class="icl-end"
+                  ><span data-licon="check" data-size="14"></span>report received</span
+                >
+              </li>
+              <li>
+                <span data-file="tax.ts" data-size="18"></span>tax.ts<span class="icl-end"
+                  ><span class="icl-ok">+9</span></span
+                >
+              </li>
+            </ul>
+          </div>
+        </section>
+
+        <!-- ── 06 — GUARDRAILS ── -->
         <section id="guardrails">
           <div class="sec-head">
-            <div class="sec-num">05 &mdash; GUARDRAILS</div>
+            <div class="sec-num">06 &mdash; GUARDRAILS</div>
             <h2>Do &amp; don&rsquo;t</h2>
           </div>
           <div class="dd">
@@ -371,8 +478,8 @@
               <div class="dd-row">
                 <span class="dd-ico"><span data-licon="settings" data-size="24"></span></span>
                 <p>
-                  Monochrome &mdash; <b style="color: var(--fg)">currentColor</b>, colour only on
-                  interaction.
+                  Grey for everything that does something; colour only for
+                  <a href="#colour">a thing or a state</a>.
                 </p>
               </div>
             </div>
@@ -424,16 +531,16 @@
                     ><span data-licon="settings" data-size="24"></span
                   ></span>
                 </span>
-                <p>No permanent green and no filled areas.</p>
+                <p>No green control: a green gear says "Keiko's own" and does something.</p>
               </div>
             </div>
           </div>
         </section>
 
-        <!-- ── 06 — IMPLEMENTATION ── -->
+        <!-- ── 07 — IMPLEMENTATION ── -->
         <section id="implementation">
           <div class="sec-head">
-            <div class="sec-num">06 &mdash; IMPLEMENTATION</div>
+            <div class="sec-num">07 &mdash; IMPLEMENTATION</div>
             <h2>How it lands in code</h2>
             <p>
               The same
@@ -630,6 +737,8 @@ export const maximize = (
               "AI · models & reasoning",
               [
                 "llm",
+                "comment",
+                "model",
                 "modelLarge",
                 "modelSmall",
                 "embedding",

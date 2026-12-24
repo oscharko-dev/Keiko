@@ -1,7 +1,9 @@
 # Local gate environment (Issue #2699). See docs/qa/local-gates.md.
 #
-#   npm run gates:local          # the checks that most often turn required CI red
-#   npm run gates:local:shell    # interactive session in the same environment
+#   npm run gates:local:performance    # the wall-clock pins no hosted run judges
+#   npm run gates:local:shell          # interactive session in the same environment
+#
+# The pull-request CI itself runs through `npm run ci:local` (docs/qa/local-ci.md), not here.
 #
 # node_modules is a named volume, not a bind mount: the host tree may be macOS/arm64 while this
 # container is Linux, and sharing one install swaps platform-native binaries under both.

@@ -956,23 +956,32 @@ interface NoProxyRule {
   readonly port: string | undefined;
 }
 
+// The target's host comes from the WHATWG URL parser, which writes an IPv6 address in its one short
+// form. A rule's address goes through the same parser, so `0:0:0:0:0:0:0:1` and `::1` are the same
+// rule. An address that parser refuses (one with a zone, which no URL can name) matches nothing.
+function canonicalIpv6(address: string): string | undefined {
+  const authority = `http://[${address}]/`;
+  return isIP(address) === 6 && URL.canParse(authority)
+    ? normalizeHost(new URL(authority).hostname)
+    : undefined;
+}
+
 // A `NO_PROXY` rule is a host part and an optional port. An IPv6 literal is bracketed when it
 // carries a port (`[::1]:8443`) and may be bracketed or bare without one; the address is validated,
 // so a malformed `[*]` stays a literal that matches nothing. Any other `name:port` splits at its
-// one colon.
+// one colon. The port is a number, so `:0443` and `:443` name the same one.
 function parseNoProxyRule(rule: string): NoProxyRule {
   const bracketed = /^\[([^\]]+)\](?::(\d+))?$/u.exec(rule);
-  if (bracketed !== null) {
-    const address = bracketed[1] ?? "";
-    return isIP(address) === 6
-      ? { host: address, port: bracketed[2] }
-      : { host: rule, port: undefined };
-  }
-  if (isIP(rule) === 6) return { host: rule, port: undefined };
-  const named = /^([^:]+):(\d+)$/u.exec(rule);
+  const address = canonicalIpv6(bracketed?.[1] ?? rule);
+  if (address !== undefined) return { host: address, port: rulePort(bracketed?.[2]) };
+  const named = bracketed === null ? /^([^:]+):(\d+)$/u.exec(rule) : null;
   return named === null
     ? { host: rule, port: undefined }
-    : { host: named[1] ?? rule, port: named[2] };
+    : { host: named[1] ?? rule, port: rulePort(named[2]) };
+}
+
+function rulePort(digits: string | undefined): string | undefined {
+  return digits === undefined ? undefined : String(Number(digits));
 }
 
 function noProxyRuleMatches(rawRule: string, host: string, port: string): boolean {
@@ -1018,7 +1027,8 @@ function parseProxyUrl(raw: string): URL {
   return url;
 }
 
-function proxyForTarget(
+/** The forward proxy a target is reached through: by the target's scheme, unless `noProxy` exempts it. */
+export function proxyForTarget(
   target: URL,
   egress: OutboundHttpEgressConfig | undefined,
 ): string | undefined {
@@ -2614,8 +2624,8 @@ async function nextRead(
 // The data payloads of complete SSE lines, up to `data: [DONE]`, which sets `ended.done`.
 //
 // `complete` marks lines the provider terminated with a newline. A complete line that is not JSON is
-// a deterministic fault of the provider's frame (GatewayResponseBodyValidationError, not retried as a
-// transport cut). The unterminated remainder at the end of the body can be a connection cut mid-frame,
+// a fault of that one answer (GatewayResponseBodyValidationError, retried by attempt count and never
+// as a transport cut). The unterminated remainder at the end of the body can be a connection cut mid-frame,
 // so its SyntaxError stays a plain transport-class fault.
 function* dataPayloads(
   lines: readonly string[],

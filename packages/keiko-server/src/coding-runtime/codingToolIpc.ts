@@ -178,9 +178,18 @@ export type CodingToolCommitProofResult =
       /** `buffers-dirty`: nothing is unstaged, but unsaved editor buffers keep the candidate from
        * equalling the working tree; staging cannot resolve that (#3612). */
       readonly reasonCode:
-        "candidate-not-staged" | "buffers-dirty" | "candidate-drift" | "proof-unavailable";
+        | "candidate-not-staged"
+        | "buffers-dirty"
+        | "candidate-drift"
+        | "proof-unavailable"
+        /** Another check is still red on this state of the files; this pass does not answer it. */
+        | "earlier-check-failed";
       readonly nextAction:
-        "stage-then-verify" | "save-then-verify" | "verify-again" | "resolve-then-verify";
+        | "stage-then-verify"
+        | "save-then-verify"
+        | "verify-again"
+        | "resolve-then-verify"
+        | "repair-then-verify";
       /**
        * For `proof-unavailable` after a failed worktree read: the closed cause. A permanent cause
        * answers `resolve-then-verify` (change the repository first), a transient one `verify-again`.
@@ -235,6 +244,8 @@ export type VerificationResourceLimitWord = (typeof VERIFICATION_RESOURCE_LIMIT_
 export interface VerificationNotRunStep {
   readonly kind: VerificationKind;
   readonly reason: VerificationNotRunReason;
+  /** A closed Windows preparation or supervisor explanation, checked again at projection. */
+  readonly windowsIssue?: string;
 }
 
 /**
@@ -366,6 +377,7 @@ export type CodingToolResult =
       readonly status: "completed";
       readonly evidence: readonly CodingToolEvidence[];
       readonly verification: CodingToolVerificationResult;
+      readonly windowsNotice?: string;
     }
   | {
       readonly status: "completed";
@@ -422,6 +434,7 @@ export type CodingToolResult =
       /** The fixed recovery instruction for a refused edit's reason code. */
       readonly guidance?: string | undefined;
       readonly verificationFailure?: CodingToolVerificationFailure | undefined;
+      readonly windowsNotice?: string;
     }
   | {
       readonly status: "completed";

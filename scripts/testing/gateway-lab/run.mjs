@@ -92,7 +92,8 @@ function hasClient(command, args) {
 }
 
 function writeLabConfiguration(home, nexus, credentials) {
-  const { npmRegistry, pypiIndex } = labSources(nexus);
+  const { npmRegistry, pypiIndex, mavenRepository } = labSources(nexus);
+  writeMavenSettings(home, mavenRepository, credentials);
   const registry = new URL(npmRegistry);
   const auth = Buffer.from(`${credentials.user}:${credentials.password}`, "utf8").toString(
     "base64",
@@ -109,6 +110,21 @@ function writeLabConfiguration(home, nexus, credentials) {
   writeFileSync(join(home, ".config", "pip", "pip.conf"), `[global]\nindex-url = ${index.href}\n`, {
     mode: 0o600,
   });
+}
+
+function xml(value) {
+  return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+}
+
+function writeMavenSettings(home, repository, credentials) {
+  mkdirSync(join(home, ".m2"), { recursive: true });
+  writeFileSync(
+    join(home, ".m2", "settings.xml"),
+    `<settings><servers><server><id>lab</id><username>${xml(credentials.user)}</username>` +
+      `<password>${xml(credentials.password)}</password></server></servers><mirrors><mirror>` +
+      `<id>lab</id><mirrorOf>*</mirrorOf><url>${xml(repository)}</url></mirror></mirrors></settings>`,
+    { mode: 0o600 },
+  );
 }
 
 function keikoEnvironment(home, nexus, denyProxy) {
@@ -207,6 +223,8 @@ function requireClients(python) {
     ["npm", ["--version"]],
     [python, ["-m", "pip", "--version"]],
     ["uv", ["--version"]],
+    ["mvn", ["--version"]],
+    ["gradle", ["--version"]],
   ]) {
     if (!hasClient(command, args)) throw new Error(`client-missing:${command}`);
   }

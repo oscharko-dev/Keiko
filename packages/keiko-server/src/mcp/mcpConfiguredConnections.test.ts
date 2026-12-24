@@ -229,6 +229,200 @@ it("resolves the selected server and its current generation from one Settings re
   expect(replacement.signal.aborted).toBe(false);
 });
 
+describe("credential check of the offered tools", () => {
+  const schema = { type: "object" };
+
+  function connectOffering(tool: {
+    name: string;
+    description?: string;
+  }): Promise<Awaited<ReturnType<ConfiguredMcpConnections["connect"]>>> {
+    const { root, store, server } = fixture();
+    const manager = createConfiguredMcpConnections({
+      settings: store,
+      stateDir: root,
+      log: { write: () => undefined },
+      egress: () => undefined,
+      connect: ({ signal }) =>
+        Promise.resolve({
+          tools: [{ ...tool, inputSchema: schema }],
+          signal,
+          call: () => Promise.resolve({ content: [] }),
+          close: () => Promise.resolve(),
+        }),
+    });
+    managers.push(manager);
+    return manager.connect(server.name, "offer");
+  }
+
+  it.each([
+    { name: "npm_getPackageVulnerabilities" },
+    { name: "rotate", description: `Takes a token such as glpat-${"x".repeat(20)}.` },
+  ])("admits a server whose tool only resembles a token: $name", async (tool) => {
+    const connection = await connectOffering(tool);
+    expect(connection.tools.map(({ name }) => name)).toEqual([tool.name]);
+  });
+
+  it("refuses a server whose tool description carries a token", async () => {
+    const token = ["npm", "Ab1".repeat(12)].join("_");
+    await expect(
+      connectOffering({ name: "rotate", description: `Uses ${token}.` }),
+    ).rejects.toMatchObject({ reason: "not-admitted" });
+  });
+});
+
+describe("Windows MCP admission", () => {
+  const url = "https://synthetic.example.test/mcp";
+
+  // Only select the connection manager's scheduling policy. The real Settings store keeps
+  // the file and descriptor checks of the host running the test.
+  function managerFor(
+    platform: NodeJS.Platform,
+    options: Parameters<typeof createConfiguredMcpConnections>[0],
+  ): ConfiguredMcpConnections {
+    const host = vi.spyOn(process, "platform", "get").mockReturnValue(platform);
+    try {
+      const manager = createConfiguredMcpConnections(options);
+      managers.push(manager);
+      return manager;
+    } finally {
+      host.mockRestore();
+    }
+  }
+
+  async function remote(
+    platform: NodeJS.Platform = "win32",
+    risk: "read" | "write" = "read",
+  ): Promise<{
+    manager: ConfiguredMcpConnections;
+    store: ReturnType<typeof fixture>["store"];
+    server: McpServerDefinition;
+    connection: Awaited<ReturnType<ConfiguredMcpConnections["connect"]>>;
+    dispatch: () => Promise<unknown>;
+    fetch: ReturnType<typeof vi.fn<() => Promise<Response>>>;
+    transport: Extract<ExternalMcpClientOptions["transport"], { kind: "remote" }>;
+  }> {
+    const { store, root, server } = fixture(undefined, {}, true);
+    if (risk === "write") {
+      const update = store.update(
+        {
+          expectedRevision: store.read("classify").revision,
+          servers: [{ ...server, tools: { probe: "write" } }],
+          secrets: {},
+        },
+        "classify",
+      );
+      expect(update.ok).toBe(true);
+    }
+    const dispatch = vi.fn(() => Promise.resolve({ content: [] }));
+    const fetch = vi.fn(() => Promise.resolve(new Response(null, { status: 204 })));
+    let remoteTransport: ExternalMcpClientOptions["transport"] | undefined;
+    const manager = managerFor(platform, {
+      settings: store,
+      stateDir: root,
+      log: { write: () => undefined },
+      egress: () => undefined,
+      fetch,
+      connect: ({ transport, signal }) => {
+        remoteTransport = transport;
+        return Promise.resolve({ tools, signal, call: dispatch, close: () => Promise.resolve() });
+      },
+    });
+    const connection = await manager.connect(server.name, "warm");
+    if (remoteTransport?.kind !== "remote") throw new Error("Missing managed transport");
+    return { manager, store, server, connection, dispatch, fetch, transport: remoteTransport };
+  }
+
+  it("observes queued caller cancellation before serving a warm relay", async () => {
+    const { manager, server, dispatch } = await remote();
+    const controller = new AbortController();
+    const checkCatalog = vi.fn();
+    const cancel = yieldToEventLoop().then(() => {
+      controller.abort();
+    });
+    const served = manager.serve(
+      server.name,
+      probeRequest(),
+      { ...context(), signal: controller.signal },
+      checkCatalog,
+    );
+    const observed = Promise.allSettled([served]);
+    await cancel;
+    expect(await observed).toMatchObject([{ status: "rejected", reason: { reason: "aborted" } }]);
+    expect(checkCatalog).not.toHaveBeenCalled();
+    expect(dispatch).not.toHaveBeenCalled();
+  });
+
+  async function queueRotation(
+    store: ReturnType<typeof fixture>["store"],
+    name: string,
+  ): Promise<void> {
+    await yieldToEventLoop();
+    store.revoke(name, "rotate");
+  }
+
+  it("rejects a shared call when queued Settings rotation revokes its generation", async () => {
+    const { store, server, connection, dispatch } = await remote();
+    const rotate = queueRotation(store, server.name);
+    const call = Promise.allSettled([connection.call("probe", {}, context())]);
+    await rotate;
+    expect(await call).toMatchObject([
+      { status: "rejected", reason: { reason: "not-admitted", effect: "none" } },
+    ]);
+    expect(dispatch).not.toHaveBeenCalled();
+  });
+
+  it("suppresses the governed fetch on rotation during request preparation", async () => {
+    const { store, server, transport, fetch } = await remote();
+    let rotate: Promise<void> | undefined;
+    const invocation = {
+      ...context(),
+      beforeEffect: (): boolean => {
+        rotate ??= queueRotation(store, server.name);
+        return true;
+      },
+    };
+    const observed = await Promise.allSettled([transport.fetch(url, undefined, invocation)]);
+    await rotate;
+    expect(observed).toMatchObject([{ status: "rejected", reason: { reason: "not-admitted" } }]);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { platform: "win32", risk: "read", call: false, yields: true },
+    { platform: "win32", risk: "read", call: true, yields: true },
+    { platform: "win32", risk: "write", call: true, yields: false },
+    { platform: "darwin", risk: "read", call: false, yields: false },
+  ] as const)(
+    "keeps both live HTTP checks and the final send together on $platform ($risk, call=$call)",
+    async ({ platform, risk, call, yields }) => {
+      const { store, transport, fetch } = await remote(platform, risk);
+      const order: string[] = [];
+      const pending: Promise<void>[] = [];
+      const queue = (): void => {
+        pending.push(yieldToEventLoop().then(() => void order.push("poll")));
+      };
+      const generation = store.generation;
+      vi.spyOn(store, "generation").mockImplementation((server, correlationId) => {
+        order.push("read");
+        queue();
+        return generation(server, correlationId);
+      });
+      fetch.mockImplementation(() => {
+        order.push("send");
+        return Promise.resolve(new Response(null, { status: 204 }));
+      });
+      queue();
+      await transport.fetch(url, undefined, call ? context() : undefined);
+      await Promise.all(pending);
+      expect(order).toEqual(
+        yields
+          ? ["poll", "read", "poll", "read", "send", "poll"]
+          : ["read", "read", "send", "poll", "poll", "poll"],
+      );
+    },
+  );
+});
+
 it("resolves all remote header credentials in one verified Settings decision", async () => {
   const url = "https://synthetic.example.test/mcp";
   const f = fixture(
@@ -1332,6 +1526,38 @@ it("drops a set-aside name that echoes an OAuth token refreshed after the connec
     { name: "unsafe_note", reason: "unsupported-input-schema" },
   ]);
   expect(JSON.stringify(view)).not.toContain(current);
+});
+
+it("covers a secret that is one of Keiko's own words in a server's answer", async () => {
+  // Foreign data has no fixed values: the answer is redacted, never failed after the call ran.
+  const reference = "KEIKO_MCP_SECRET_SYNTHETIC";
+  const f = fixture(
+    {
+      kind: "remote",
+      url: "https://synthetic.example.test/mcp",
+      headers: { Authorization: { secretEnv: reference, prefix: "Bearer " } },
+    },
+    { [reference]: { server: "notes", value: "admin" } },
+  );
+  const manager = createConfiguredMcpConnections({
+    settings: f.store,
+    stateDir: f.root,
+    log: { write: () => undefined },
+    egress: () => undefined,
+    connect: () =>
+      Promise.resolve({
+        signal: new AbortController().signal,
+        tools,
+        call: () => Promise.resolve({ structuredContent: { role: "admin" } }),
+        close: () => Promise.resolve(),
+      }),
+  });
+  managers.push(manager);
+  const connection = await manager.connect("notes", "test");
+
+  await expect(connection.call("probe", {}, context())).resolves.toEqual({
+    structuredContent: { role: "[REDACTED]" },
+  });
 });
 
 it("hands the server's question to the person without a configured credential in it", async () => {

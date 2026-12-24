@@ -74,7 +74,11 @@ export function resolvePlannedVerification(
 // so an installed Docker that is not running yields Seatbelt or Bubblewrap (ADR-0043 D22).
 export type VerificationStepScopeDeps = Pick<
   VerificationDeps,
-  "windowsStepSupervisor" | "sandboxAvailability" | "stepWorkspace" | "stepsShareHostTree"
+  | "windowsStepSupervisor"
+  | "sandboxAvailability"
+  | "stepWorkspace"
+  | "prepareStepWorkspace"
+  | "stepsShareHostTree"
 >;
 
 export type VerificationStepScope = <T>(

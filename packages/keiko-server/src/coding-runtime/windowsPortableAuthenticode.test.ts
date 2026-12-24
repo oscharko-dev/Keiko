@@ -151,11 +151,45 @@ function signerRunner(...identities: readonly string[]): {
 }
 
 describe("Windows portable Authenticode identity", (): void => {
+  it.each([
+    ["signer", windowsAuthenticodeIdentityScript()],
+    ["publisher", windowsAuthenticodePublisherIdentityScript()],
+  ] as const)("resolves every %s cmdlet without a module search", (kind, script) => {
+    expect(script).toMatch(/^\$PSModuleAutoLoadingPreference\s*=\s*'None';/u);
+    expect(script).toContain(
+      'Import-Module "$PSHOME\\Modules\\Microsoft.PowerShell.Security\\Microsoft.PowerShell.Security.psd1" -ErrorAction Stop',
+    );
+    expect(script).toContain(
+      "Microsoft.PowerShell.Security\\Get-AuthenticodeSignature -LiteralPath",
+    );
+    expect(script).not.toMatch(
+      /(?:^|[^\\])(?:Get-AuthenticodeSignature|Get-Item|Get-ChildItem|Write-Output|Out-Null)\b|PSModulePath|Get-CimInstance/u,
+    );
+    if (kind === "publisher") {
+      expect(script).toContain(
+        'Import-Module "$PSHOME\\Modules\\Microsoft.PowerShell.Management\\Microsoft.PowerShell.Management.psd1" -ErrorAction Stop',
+      );
+      expect(script).toContain("Microsoft.PowerShell.Management\\Get-ChildItem -LiteralPath Cert:");
+      expect(script).toContain(
+        "Microsoft.PowerShell.Management\\Get-Item -LiteralPath $env:KEIKO_SIGNER_TARGET",
+      );
+      expect(script).not.toContain("$args[0]");
+      const guard = script.indexOf(
+        "$ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage'",
+      );
+      expect(guard).toBeGreaterThan(0);
+      expect(guard).toBeLessThan(script.indexOf("[Console]::In"));
+    }
+  });
+
   it("keeps PowerShell boolean operators separated across script fragments", (): void => {
     const script = windowsAuthenticodeIdentityScript();
 
     expect(script).toContain("$s.SignerCertificate -or $null");
     expect(script).not.toContain("$s.SignerCertificate-or");
+    expect(script).toMatch(/;\$s\.SignerCertificate\.Thumbprint$/u);
+    expect(script).toContain("Get-AuthenticodeSignature -LiteralPath $env:KEIKO_SIGNER_TARGET");
+    expect(script).not.toContain("::");
   });
 
   it("derives durable publisher identity from chain, code-signing, subscriber EKU, and timestamp checks", (): void => {
@@ -175,6 +209,57 @@ describe("Windows portable Authenticode identity", (): void => {
     expect(script).not.toContain("IgnoreNotTimeValid");
   });
 
+  it("uses unambiguous publisher helper names for both certificate chains", () => {
+    const script = windowsAuthenticodePublisherIdentityScript();
+    expect(Array.from(script.matchAll(/\bfunction\s+([^\s(]+)/giu), (match) => match[1])).toEqual([
+      "Get-KeikoSignerUsage",
+      "Test-KeikoTrustedRoot",
+      "Get-KeikoTrustedRoot",
+    ]);
+    expect(windowsAuthenticodeIdentityScript()).not.toMatch(/\bfunction\s/iu);
+    expect(script).toContain("$sr=Get-KeikoTrustedRoot $s.SignerCertificate");
+    expect(script).toContain("$tr=Get-KeikoTrustedRoot $q.Certificates[0]");
+  });
+
+  it("keeps the OID insertion index out of the publisher thumbprint", () => {
+    expect(windowsAuthenticodePublisherIdentityScript()).toContain(
+      "$null=$x.ChainPolicy.ApplicationPolicy.Add(",
+    );
+  });
+
+  it.runIf(process.platform === "win32")(
+    "returns one value from Windows chain setup",
+    () => {
+      // Exercise the real chain policy up to the online build. No trust store or network query.
+      const script = windowsAuthenticodePublisherIdentityScript();
+      const start = script.indexOf("function Get-KeikoTrustedRoot(");
+      const end = script.indexOf("if(-not $x.Build", start);
+      expect(start).toBeGreaterThan(0);
+      expect(end).toBeGreaterThan(start);
+      const system = resolveWindowsAuthenticodeSystem();
+      const setup = script.slice(0, script.indexOf("$n="));
+      const probe =
+        "$ExecutionContext.SessionState.LanguageMode;" +
+        setup +
+        script.slice(start, end) +
+        "'thumbprint'}finally{$x.Dispose()}};" +
+        "Get-KeikoTrustedRoot $null ([DateTimeOffset]::UtcNow) '1.3.6.1.5.5.7.3.3'";
+      const result = spawnSync(
+        system.command,
+        ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", probe],
+        { encoding: "utf8", env: system.env, timeout: RUNTIME_DER_PROBE_TIMEOUT_MS },
+      );
+      expect(result.stderr).toBe("");
+      if (result.stdout.trim() === "ConstrainedLanguage") {
+        expect(result.status).toBe(1);
+        return;
+      }
+      expect(result.status).toBe(0);
+      expect(result.stdout.trim().split(/\r?\n/u)).toEqual(["FullLanguage", "thumbprint"]);
+    },
+    RUNTIME_DER_PROBE_TIMEOUT_MS + PROBE_TEST_MARGIN_MS,
+  );
+
   it("binds the precompiled verifier to exact source and assembly hashes", (): void => {
     const input = windowsAuthenticodeVerifierAssemblyInput();
     const loader = windowsAuthenticodeVerifierLoaderScript();
@@ -188,7 +273,7 @@ describe("Windows portable Authenticode identity", (): void => {
     );
     expect(loader).toContain("[Console]::In");
     expect(loader).toContain("$r.Peek() -ne -1");
-    expect(loader).toContain("[Reflection.Assembly]::Load($b)");
+    expect(loader).toContain("$null=[Reflection.Assembly]::Load($b)");
     expect(loader).not.toContain("Add-Type");
   });
 
@@ -238,7 +323,7 @@ describe("Windows portable Authenticode identity", (): void => {
     const script = windowsAuthenticodePublisherIdentityScript();
 
     expect(script).toContain("Get-ChildItem -LiteralPath Cert:\\LocalMachine\\AuthRoot");
-    expect(script).toContain("if(-not (P $z)){return $null}");
+    expect(script).toContain("if(-not (Test-KeikoTrustedRoot $z)){return $null}");
     expect(script).toContain("$r -ne $sr -or $l -ne $sl");
   });
 
@@ -387,6 +472,30 @@ describe("Windows portable Authenticode identity", (): void => {
       formatActivityLogProofLine(events[0] ?? {}),
     );
     expect(persisted).toMatchObject({ failure: "system-directory-refused" });
+  });
+
+  it("reports executable inspection exhaustion as unavailability under an approved root", () => {
+    const events: SecurityLogEvent[] = [];
+    expect(() =>
+      resolveWindowsAuthenticodeSystem({
+        env: { SystemRoot: "D:\\Windows" },
+        identityCheck: () => true,
+        existsAsFile: () => {
+          throw Object.assign(new Error("PRIVATE_inspection_directory"), { code: "EMFILE" });
+        },
+        securityLogSink: {
+          write: (event): void => {
+            events.push(event);
+          },
+        },
+      }),
+    ).toThrow(WindowsSystemBinaryMissingError);
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({
+      errorKind: "unavailable",
+      extra: { failure: "system-binary-missing" },
+    });
+    expect(JSON.stringify(events)).not.toContain("PRIVATE_inspection_directory");
   });
 
   it("emits body-free diagnostic evidence when a trusted system binary is missing", (): void => {

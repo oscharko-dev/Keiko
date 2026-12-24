@@ -6,6 +6,7 @@ import {
   buildCspHeader,
   buildUiHandlerDeps,
   checkActivityLogReadiness,
+  createLiveCspHeaderProvider,
   createUiServer,
   flushClientDiagnosticsIngestCounts,
   KEIKO_RUNTIME_PORT_ENV,
@@ -99,6 +100,10 @@ if (readiness.readiness !== "ready") {
 const server = createUiServer({
   staticRoot,
   csp: buildCspHeader([]),
+  // The shipped export starts from inline scripts the policy admits by hash, as `keiko ui` does.
+  ...(staticUiRoot === undefined
+    ? {}
+    : { cspProvider: createLiveCspHeaderProvider(join(staticUiRoot, "..", "csp-hashes.json")) }),
   port,
   handlerDeps,
   runtimeLoopback,

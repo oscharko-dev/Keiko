@@ -43,6 +43,8 @@ interface Start {
   readonly events: SecurityLogEvent[];
   /** How often the launcher read the UI process's progress record. */
   readonly reads: number;
+  /** The process record the command left behind. */
+  readonly record: ReturnType<typeof readPidRecord>;
 }
 
 interface Scenario {
@@ -51,10 +53,13 @@ interface Scenario {
   /** The second from which the health check answers; never when omitted. */
   readonly healthyFromSeconds?: number;
   readonly startTimeoutSeconds?: number;
+  /** The second at which the UI process ends by itself; never when omitted. */
+  readonly exitsAtSeconds?: number;
   /** Every read finds a record it cannot read as one (a link at the record's name). */
   readonly unreadable?: boolean;
   /** The launcher's platform; Windows unless stated. */
   readonly platform?: NodeJS.Platform;
+  readonly env?: Record<string, string>;
   /** The launch id the health check answers with; the tracked one unless stated. */
   readonly healthLaunchId?: string;
 }
@@ -97,7 +102,7 @@ async function start(scenario: Scenario): Promise<Start> {
             }),
           )
         : Promise.reject(new Error("connection refused")),
-    isProcessAlive: () => !killed,
+    isProcessAlive: () => !killed && now < (scenario.exitsAtSeconds ?? Infinity) * 1_000,
     killProcess: () => {
       killed = true;
     },
@@ -134,10 +139,11 @@ async function start(scenario: Scenario): Promise<Start> {
       "1",
     ],
     io,
-    {},
+    scenario.env ?? {},
     deps,
   );
-  return { code, out, err, endedAtSeconds: now / 1_000, killed, events, reads };
+  const record = readPidRecord(join(root, ".keiko", "ui.pid"));
+  return { code, out, err, endedAtSeconds: now / 1_000, killed, events, reads, record };
 }
 
 /** A UI process that records work every second until `untilSeconds`, then nothing more. */
@@ -172,43 +178,71 @@ describe("keiko start waits on a UI process that shows life", () => {
     expect(persisted.lifeSigns).toBeGreaterThan(150);
   });
 
-  it("ends a UI process one window after its last sign of life", async () => {
+  it("stops waiting one window after the last sign of life, and never ends the process", async () => {
     const result = await start({ sign: workingUntil(60) });
     expect(result.code).toBe(1);
-    expect(result.killed).toBe(true);
-    expect(result.err).toContain("UI did not become healthy (health-timeout)");
-    // Last record at 60 s, window 20 s; the teardown adds at most the 1 s stop window.
+    expect(result.killed).toBe(false);
+    expect(result.record?.pid).toBe(PID);
+    expect(result.err).toContain("was left running");
+    // Last record at 60 s, window 20 s.
     expect(result.endedAtSeconds).toBeGreaterThanOrEqual(80);
     expect(result.endedAtSeconds).toBeLessThan(83);
     expect(healthEvent(result.events)).toMatchObject({
       level: "warn",
       errorKind: "timeout",
-      extra: { outcome: "health-timeout" },
+      extra: { outcome: "still-starting" },
     });
   });
 
-  it("keeps the unchanged 20 s window for a UI process that never shows life", async () => {
-    const result = await start({ sign: () => undefined });
-    expect(result.code).toBe(1);
-    expect(result.endedAtSeconds).toBeGreaterThanOrEqual(20);
-    expect(result.endedAtSeconds).toBeLessThan(23);
-    expect(result.out).not.toContain("still starting");
-    expect(healthEvent(result.events)?.extra).toMatchObject({ lifeSigns: 0 });
+  // Measured on Windows with 300 other programs: the launcher ended a living Keiko after 33 s that
+  // had not reported its first step yet.
+  it("waits for a UI process that is still being loaded and has not reported anything", async () => {
+    const result = await start({ sign: () => undefined, healthyFromSeconds: 95 });
+    expect(result.code).toBe(0);
+    expect(result.killed).toBe(false);
+    expect(result.err).toBe("");
+    expect(result.out.split("Keiko is still starting.")).toHaveLength(2);
   });
 
-  it("counts a record it cannot read, and waits no longer for it", async () => {
+  it("stops waiting after five minutes without a report, and leaves the process running", async () => {
+    const result = await start({ sign: () => undefined });
+    expect(result.code).toBe(1);
+    expect(result.killed).toBe(false);
+    expect(result.endedAtSeconds).toBeGreaterThanOrEqual(300);
+    expect(result.endedAtSeconds).toBeLessThan(303);
+    expect(result.record?.pid).toBe(PID);
+    expect(result.err).toContain(`Keiko is still starting (process id ${String(PID)})`);
+    expect(result.err).toContain("was left running");
+    expect(result.err).toContain("Run `keiko start` again");
+    expect(result.err).toContain("http://127.0.0.1:4391");
+    expect(healthEvent(result.events)).toMatchObject({
+      level: "warn",
+      errorKind: "timeout",
+      extra: { outcome: "still-starting", lifeSigns: 0, launchBound: false },
+    });
+  });
+
+  it("reports a silent UI process that ended at once, without waiting for it", async () => {
+    const result = await start({ sign: () => undefined, exitsAtSeconds: 3 });
+    expect(result.code).toBe(1);
+    expect(result.endedAtSeconds).toBeLessThan(6);
+    expect(result.err).toContain("Keiko stopped while it was starting.");
+  });
+
+  it("counts a record it cannot read like a missing one", async () => {
     const result = await start({ sign: () => undefined, unreadable: true });
     expect(result.code).toBe(1);
-    expect(result.endedAtSeconds).toBeLessThan(23);
+    expect(result.killed).toBe(false);
     const extra = healthEvent(result.events)?.extra;
     expect(extra).toMatchObject({ lifeSigns: 0 });
     expect(extra?.unreadableSigns).toBeGreaterThan(10);
   });
 
-  it("waits out the bound a blocking step announced, then ends a process that stays silent", async () => {
+  it("waits out the bound a blocking step announced, then stops waiting", async () => {
     const announced: UiStartupSign = { token: "1", horizonMs: 70_000 };
     const result = await start({ sign: () => announced });
     expect(result.code).toBe(1);
+    expect(result.killed).toBe(false);
     expect(result.endedAtSeconds).toBeGreaterThanOrEqual(70);
     expect(result.endedAtSeconds).toBeLessThan(73);
   });
@@ -229,10 +263,10 @@ describe("keiko start waits on a UI process that shows life", () => {
     expect(result.code).toBe(0);
   });
 
-  it("ends a UI process that shows life for fifteen minutes without ever becoming healthy", async () => {
+  it("stops waiting after fifteen minutes of signs without an answer", async () => {
     const result = await start({ sign: workingUntil(Infinity) });
     expect(result.code).toBe(1);
-    expect(result.killed).toBe(true);
+    expect(result.killed).toBe(false);
     expect(result.endedAtSeconds).toBeGreaterThanOrEqual(900);
     expect(result.endedAtSeconds).toBeLessThan(903);
   });
@@ -258,25 +292,35 @@ describe("a forged progress record", () => {
     });
     expect(result.code).toBe(1);
     expect(result.out).not.toContain("Keiko UI running");
-    expect(healthEvent(result.events)?.extra).toMatchObject({ outcome: "health-timeout" });
+    expect(healthEvent(result.events)?.extra).toMatchObject({ outcome: "still-starting" });
   });
 
   it("never yields a healthy start when nothing answers the health check", async () => {
     const result = await start({ sign: workingUntil(Infinity) });
     expect(result.code).toBe(1);
-    expect(result.killed).toBe(true);
+    expect(result.out).not.toContain("Keiko UI running");
   });
 });
 
 // The waiting behaviour is Windows-only: every other platform keeps its fixed window, reads no
 // record and writes the health line it always wrote.
 describe.each(["linux", "darwin"] as const)("keiko start on %s", (platform) => {
+  it("tells a waiting update switch that the slow UI was left running", async () => {
+    const env = { KEIKO_UPDATE_ACTIVATION: "1" };
+    const sign = workingUntil(Infinity);
+    const result = await start({ sign, healthyFromSeconds: 60, platform, env });
+    expect(result.code).toBe(76);
+    expect(result.killed).toBe(false);
+  });
+
   it("keeps the fixed 20 s window even when a progress record exists, and never reads it", async () => {
     const result = await start({ sign: workingUntil(Infinity), healthyFromSeconds: 60, platform });
     expect(result.code).toBe(1);
     expect(result.reads).toBe(0);
     expect(result.endedAtSeconds).toBeGreaterThanOrEqual(20);
     expect(result.endedAtSeconds).toBeLessThan(23);
+    expect(result.killed).toBe(false);
+    expect(result.err).toContain("was left running");
     expect(result.out).not.toContain("still starting");
     const extra = healthEvent(result.events)?.extra ?? {};
     expect(Object.keys(extra).sort()).toEqual([

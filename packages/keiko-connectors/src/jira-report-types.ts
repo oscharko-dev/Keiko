@@ -1,3 +1,4 @@
+import type { JiraReportSprintSeries, JiraReportSprintTrace } from "./jira-report-sprints.js";
 import type {
   JiraReportEstimateUnit,
   JiraReportEstimateSource,
@@ -33,6 +34,11 @@ export interface JiraReportIssue {
   /** Targets of every issue link of the issue, either direction. */
   readonly linkedKeys: readonly string[];
   readonly assigned: boolean;
+  /** Who holds the issue: the account and the name Jira shows for it. */
+  readonly assignee?: { readonly id: string; readonly name: string };
+  /** Jira's remaining estimate and logged time, in seconds, when the issue carries them. */
+  readonly remaining?: number;
+  readonly spent?: number;
   readonly dueDate: string | undefined;
   readonly estimate: number | undefined;
   /**
@@ -58,6 +64,8 @@ export interface JiraReportIssue {
   readonly requirementIds: readonly string[];
   /** The issue's labels, bounded; the trace a write left on the issue is read back from them. */
   readonly labels: readonly string[];
+  /** What the issue was to each sprint of a sprint history report. */
+  readonly sprintTrace?: JiraReportSprintTrace;
 }
 
 /** What a template checker sees: derived facts plus the raw values of the fields it asked for. */
@@ -130,7 +138,34 @@ export interface JiraReportEstimate {
   readonly unestimated: number;
 }
 
+/** Time tracking beside the original estimate, in seconds. */
+export interface JiraReportTime {
+  /** The remaining estimate of the open issues; absent when none of them states one. */
+  readonly remaining?: number;
+  /** Open issues that state no remaining estimate: they are not in `remaining`. */
+  readonly withoutRemaining: number;
+  /** Time logged on all issues. */
+  readonly spent: number;
+}
+
+/** The open work one person holds. It is never a measure of anyone's speed. */
+export interface JiraReportAssignee {
+  /** The name Jira shows, with the account beside it where two share a name; empty: unassigned. */
+  readonly name: string;
+  readonly open: number;
+  /** The report's estimate of those issues, in `scope.estimateUnit`. */
+  readonly estimate: number;
+  /** Their remaining estimate in seconds; absent when none of those issues states one. */
+  readonly remaining?: number;
+  /** Open issues of theirs that state no remaining estimate. */
+  readonly withoutRemaining: number;
+  /** Open issues of theirs without an estimate. */
+  readonly unestimated: number;
+}
+
 export interface JiraReportProgress extends JiraReportStatusCounts {
+  /** Null when no issue of the set states a remaining estimate or logged time. */
+  readonly time: JiraReportTime | null;
   /** Done issues over all issues, in percent with one decimal; 0 for an empty set. */
   readonly donePercent: number;
   /** Null when no project estimate field could be established; never an invented zero. */
@@ -201,6 +236,14 @@ export interface JiraReportRequirementCoverage {
 
 export type JiraReportIssueClass = "container" | "member" | "linked" | "orphan";
 
+export interface JiraReportDeviationCount {
+  readonly ruleId: string;
+  readonly subject: string;
+  /** Issues not done among `total`. */
+  readonly open: number;
+  readonly total: number;
+}
+
 export interface JiraReportCompleteness {
   readonly complete: boolean;
   readonly reason?: JiraReportIncompleteReason;
@@ -219,6 +262,8 @@ export interface JiraReportEstimateFieldRef {
 
 export interface JiraReportScope {
   readonly projectKey?: string;
+  /** The board of a sprint history report; `jql` then names the sprints read. */
+  readonly sprintBoardId?: string;
   /** The Epic a report was scoped to; `jql` states the clause that selects it and its members. */
   readonly epicKey?: string;
   /** Members of the Epic that can hold sub-tasks, and the digest of their sorted keys. */
@@ -233,6 +278,10 @@ export interface JiraReportScope {
   readonly estimateUnavailableReason?: JiraReportEstimateUnavailableReason;
   /** Seconds of original time estimate, or the named field's own unit. */
   readonly estimateUnit: JiraReportEstimateUnit;
+  /** Jira's time tracking setting; absent when Jira did not state it, and never assumed. */
+  readonly workingHoursPerDay?: number;
+  /** The read of that setting failed, so nothing says whether Jira states it. */
+  readonly workingHoursUnread?: true;
   /**
    * Set when the report took another estimate field than the configured one because the
    * configured field holds no value on any issue in scope: the configured field, named here.
@@ -281,10 +330,14 @@ export interface JiraReport {
     readonly byType: readonly JiraReportTypeProgress[];
     /** Issues per issue type and status name, so a status the instance names can be read back. */
     readonly byStatus: readonly JiraReportStatusCount[];
+    /** Open issues per person, by name, the unassigned ones last. */
+    readonly byAssignee: readonly JiraReportAssignee[];
     readonly unassigned: number;
     readonly overdue: number;
   };
   readonly epics: readonly JiraReportContainer[];
+  /** Present for a sprint history report only. */
+  readonly sprints?: JiraReportSprintSeries;
   readonly compliance: {
     readonly requiredFieldRules: "applied" | "partial" | "unavailable" | "not-requested";
     readonly checker: "applied" | "none" | "unavailable";
@@ -317,6 +370,8 @@ export interface JiraReport {
     readonly deviationCount: number;
     /** Issues per rule, each issue once however many of its fields or sections break it. */
     readonly byRule: readonly { readonly ruleId: string; readonly count: number }[];
+    /** Issues per rule and the section or field it names, such as a missing acceptance section. */
+    readonly byDetail: readonly JiraReportDeviationCount[];
     readonly deviations: readonly JiraReportDeviationRecord[];
   };
   readonly coverage: {

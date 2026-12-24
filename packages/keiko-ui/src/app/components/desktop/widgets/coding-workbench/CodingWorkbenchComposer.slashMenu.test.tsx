@@ -549,7 +549,9 @@ describe("sending a command", () => {
     const user = userEvent.setup();
     const idle = renderNewTask();
     await user.click(screen.getByRole("button", { name: "Start coding run" }));
-    expect(screen.getByRole("alert")).toHaveTextContent("Describe what Keiko should do first.");
+    expect(
+      screen.getByText("Describe what Keiko should do first.").closest("output:not([role])"),
+    ).toHaveAttribute("data-tone", "hint");
     expect(idle.onStart).not.toHaveBeenCalled();
   });
 
@@ -604,9 +606,11 @@ describe("sending a command", () => {
 
     await user.click(screen.getByRole("button", { name: "Send follow-up" }));
 
-    expect(screen.getByRole("alert")).toHaveTextContent(
-      "Keiko is still loading this task's commands. Send again in a moment.",
-    );
+    expect(
+      screen
+        .getByText("Keiko is still loading this task's commands. Send again in a moment.")
+        .closest("output:not([role])"),
+    ).toHaveAttribute("data-tone", "hint");
     expect(paused.onSend).not.toHaveBeenCalled();
 
     settle?.(active());

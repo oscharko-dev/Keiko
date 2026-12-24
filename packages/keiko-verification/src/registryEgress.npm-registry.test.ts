@@ -7,21 +7,42 @@
 import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { createServer, type Server } from "node:https";
-import { connect } from "node:net";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { createServer as createHttpServer } from "node:http";
+import { createServer } from "node:https";
+import { connect, type Server } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { DEPENDENCY_APPROVED_REGISTRY, DEPENDENCY_INSTALL_ARGS } from "./dependencies.js";
+import { nodeSpawnFn } from "@oscharko-dev/keiko-tools/internal/exec";
+import type { WorkspaceInfo } from "@oscharko-dev/keiko-workspace";
+import { nodeWorkspaceFs } from "@oscharko-dev/keiko-workspace/internal/fs";
+import {
+  DEPENDENCY_APPROVED_REGISTRY,
+  DEPENDENCY_INSTALL_ARGS,
+  runDependencyBootstrap,
+  type DependencyBootstrapDeps,
+  type DependencyBootstrapOutcome,
+  type DependencyRegistry,
+} from "./dependencies.js";
 import {
   registryEgressEnv,
   startRegistryEgressProxy,
+  UNUSABLE_SCOPE_REGISTRY,
   type RegistryEgressProxy,
 } from "./registryEgress.js";
 import { writeRegistryEgressUserconfig } from "./registryEgressUserconfig.js";
 
 const PACKAGE = "keiko-egress-fixture";
+const SCOPED_PACKAGE = "@corp/egress-fixture";
 const VERSION = "1.0.0";
 const REGISTRY_HOST = new URL(DEPENDENCY_APPROVED_REGISTRY).hostname;
 
@@ -31,6 +52,8 @@ interface Fixture {
   readonly proxy: RegistryEgressProxy;
   readonly env: NodeJS.ProcessEnv;
   readonly requests: string[];
+  readonly port: number;
+  readonly cafile: string;
   readonly dialled: () => number;
 }
 
@@ -42,7 +65,12 @@ function registryCertificate(root: string): { readonly key: string; readonly cer
     "openssl",
     [
       ...["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1"],
-      ...["-subj", `/CN=${REGISTRY_HOST}`, "-addext", `subjectAltName=DNS:${REGISTRY_HOST}`],
+      ...[
+        "-subj",
+        `/CN=${REGISTRY_HOST}`,
+        "-addext",
+        `subjectAltName=DNS:${REGISTRY_HOST},IP:127.0.0.1`,
+      ],
       ...["-keyout", key, "-out", cert],
     ],
     { stdio: "ignore" },
@@ -51,10 +79,10 @@ function registryCertificate(root: string): { readonly key: string; readonly cer
 }
 
 // The package's tarball, packed by the same npm from a one-file package.
-function packedTarball(root: string): Buffer {
+function packedTarball(root: string, name = PACKAGE): Buffer {
   const source = join(root, "source");
   mkdirSync(source);
-  writeFileSync(join(source, "package.json"), JSON.stringify({ name: PACKAGE, version: VERSION }));
+  writeFileSync(join(source, "package.json"), JSON.stringify({ name, version: VERSION }));
   const packed = join(root, "packed");
   mkdirSync(packed);
   execFileSync("npm", ["pack", "--silent", "--pack-destination", packed], {
@@ -67,13 +95,16 @@ function packedTarball(root: string): Buffer {
   return readFileSync(join(packed, file));
 }
 
-function packument(tarball: Buffer): string {
+function packument(
+  tarball: Buffer,
+  name = PACKAGE,
+  url = new URL(`${PACKAGE}/-/${PACKAGE}-${VERSION}.tgz`, DEPENDENCY_APPROVED_REGISTRY).href,
+): string {
   const integrity = `sha512-${createHash("sha512").update(tarball).digest("base64")}`;
-  const url = new URL(`${PACKAGE}/-/${PACKAGE}-${VERSION}.tgz`, DEPENDENCY_APPROVED_REGISTRY).href;
   return JSON.stringify({
-    name: PACKAGE,
+    name,
     "dist-tags": { latest: VERSION },
-    versions: { [VERSION]: { name: PACKAGE, version: VERSION, dist: { tarball: url, integrity } } },
+    versions: { [VERSION]: { name, version: VERSION, dist: { tarball: url, integrity } } },
   });
 }
 
@@ -151,13 +182,61 @@ async function startFixture(releases: Release[]): Promise<Fixture> {
     npm_config_cache: join(root, "cache"),
     npm_config_update_notifier: "false",
     npm_config_fetch_retries: "0",
-    npm_config_cafile: cafile,
     ...registryEgressEnv(
       writeRegistryEgressUserconfig(root, proxy).path,
       DEPENDENCY_APPROVED_REGISTRY,
+      cafile,
     ),
   };
-  return { root, server, proxy, env, requests, dialled: () => dialled };
+  return { root, server, proxy, env, requests, port: address.port, cafile, dialled: () => dialled };
+}
+
+function workspaceWith(parent: string, dependencies: Readonly<Record<string, string>>): string {
+  const root = realpathSync(mkdtempSync(join(parent, "bootstrap-")));
+  writeFileSync(
+    join(root, "package.json"),
+    JSON.stringify({ name: "trust", version: "1.0.0", dependencies }),
+  );
+  return root;
+}
+
+function installDepsFor(root: string, registry: DependencyRegistry): DependencyBootstrapDeps {
+  return {
+    workspace: { root } as WorkspaceInfo,
+    fs: nodeWorkspaceFs,
+    spawn: nodeSpawnFn,
+    processEnv: process.env,
+    now: Date.now,
+    registry,
+  };
+}
+
+/** A plain-http registry that serves the one scoped package. */
+async function startScopeRegistry(parent: string): Promise<{
+  readonly server: Server;
+  readonly port: number;
+  readonly requests: string[];
+  readonly logins: Set<string | undefined>;
+}> {
+  const tarball = packedTarball(mkdtempSync(join(parent, "scope-")), SCOPED_PACKAGE);
+  const requests: string[] = [];
+  const logins = new Set<string | undefined>();
+  const server = createHttpServer((request, response) => {
+    requests.push(request.url ?? "");
+    // The proxy's own look at the registry carries no login; npm's reads do.
+    if (request.method === "GET") logins.add(request.headers.authorization);
+    const base = `http://${request.headers.host ?? ""}/`;
+    response.end(
+      request.url?.endsWith(".tgz") === true
+        ? tarball
+        : packument(tarball, SCOPED_PACKAGE, `${base}corp.tgz`),
+    );
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const address = server.address();
+  if (address === null || typeof address === "string") throw new Error("no TCP address");
+  return { server, port: address.port, requests, logins };
 }
 
 async function npmInstall(fixture: Fixture, env: NodeJS.ProcessEnv): Promise<number> {
@@ -203,6 +282,99 @@ describe.skipIf(process.platform === "win32")(
       expect(fixture.proxy.counts().refused).toBe(0);
       expect(fixture.dialled()).toBe(fixture.proxy.counts().allowed);
     }, 120_000);
+
+    // #4885: the same registry, first without its certificate authority. npm alone retried in silence
+    // for minutes; the wall time of this test proves that nothing waits for those retries.
+    it("ends the install at once when npm does not trust the registry's certificate", async () => {
+      const bootstrap = (extraCaFile?: string): Promise<DependencyBootstrapOutcome> => {
+        const registry = { url: DEPENDENCY_APPROVED_REGISTRY, extraCaFile };
+        const root = workspaceWith(fixture.root, { [PACKAGE]: VERSION });
+        return runDependencyBootstrap(
+          { kind: "install", lockfile: "absent" },
+          {
+            ...installDepsFor(root, registry),
+            startEgressProxy: (watch) =>
+              startRegistryEgressProxy({
+                registry: registry.url,
+                extraCaFile,
+                ...watch,
+                connectUpstream: () => connect({ host: "127.0.0.1", port: fixture.port }),
+              }),
+          },
+        );
+      };
+      const untrusted = await bootstrap();
+      expect(untrusted.summary).toMatchObject({
+        state: "refused",
+        refusalReason: "registry-certificate-untrusted",
+      });
+      expect((await bootstrap(fixture.cafile)).summary).toMatchObject({ state: "installed" });
+    }, 60_000);
+
+    // #4885: `@corp:registry` names a host of its own; the install refused it as unapproved. Both
+    // registries are read in one install, one over https and one over http.
+    it.each([
+      ["usable", (port: number): string => `http://127.0.0.1:${String(port)}/`, "installed"],
+      ["unusable", (): string => UNUSABLE_SCOPE_REGISTRY, "refused"],
+    ] as const)(
+      "reads a scope from its own %s registry",
+      async (_name, address, state) => {
+        const scoped = await startScopeRegistry(fixture.root);
+        releases.push(() => closeServer(scoped.server));
+        const dependencies = { [PACKAGE]: VERSION, [SCOPED_PACKAGE]: VERSION };
+        const url = address(scoped.port);
+        const outcome = await runDependencyBootstrap(
+          { kind: "install", lockfile: "absent" },
+          {
+            ...installDepsFor(workspaceWith(fixture.root, dependencies), {
+              url: DEPENDENCY_APPROVED_REGISTRY,
+              extraCaFile: fixture.cafile,
+              scopes: [{ scope: "@corp", url }],
+            }),
+            startEgressProxy: (watch) =>
+              startRegistryEgressProxy({
+                ...watch,
+                registry: DEPENDENCY_APPROVED_REGISTRY,
+                extraCaFile: fixture.cafile,
+                connectUpstream: () => connect({ host: "127.0.0.1", port: fixture.port }),
+                scopedRoutes: state === "installed" ? [{ registry: url }] : [],
+              }),
+          },
+        );
+        expect(outcome.summary.state).toBe(state);
+        expect(scoped.requests.length > 0).toBe(state === "installed");
+      },
+      60_000,
+    );
+
+    // Nothing of the way is injected: the install itself builds it from its configuration.
+    it("builds the ways from the configuration: proxy, authorities, scopes and logins", async () => {
+      const scoped = await startScopeRegistry(fixture.root);
+      releases.push(() => closeServer(scoped.server));
+      const token = ["scope;token", "0123456789"].join("#");
+      const before = fixture.requests.length;
+      const dependencies = { [PACKAGE]: VERSION, [SCOPED_PACKAGE]: VERSION };
+      const outcome = await runDependencyBootstrap(
+        { kind: "install", lockfile: "absent" },
+        installDepsFor(workspaceWith(fixture.root, dependencies), {
+          // The https fixture stands for the company proxy and answers for the registry behind it.
+          url: "http://npm.example.test/",
+          upstreamProxy: `https://127.0.0.1:${String(fixture.port)}`,
+          extraCaFile: fixture.cafile,
+          scopes: [
+            {
+              scope: "@corp",
+              url: `http://127.0.0.1:${String(scoped.port)}/`,
+              credential: { kind: "bearer", token },
+            },
+            { scope: "@gone", url: UNUSABLE_SCOPE_REGISTRY },
+          ],
+        }),
+      );
+      expect(outcome.summary).toMatchObject({ state: "installed", egress: { refused: 0 } });
+      expect(fixture.requests.length).toBeGreaterThan(before);
+      expect([...scoped.logins]).toEqual([`Bearer ${token}`]);
+    }, 60_000);
 
     // The negative twin: the same install without the proxy credential reaches nothing.
     it("reaches the registry with nothing when the proxy credential is missing", async () => {

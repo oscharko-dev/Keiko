@@ -25,6 +25,7 @@ import type { QualifiedPortableOpenCodeRuntime } from "./productionPortableCodin
 export interface PackagedSecureWorkspaceTextReadInput {
   readonly runtime: QualifiedPortableOpenCodeRuntime;
   readonly resolveWorkspaceRoot: SecureWorkspaceTextReadDeps["resolveWorkspaceRoot"];
+  readonly allowContainedReadOnLaunchRefusal?: boolean | undefined;
   readonly safeCwd: string;
 }
 
@@ -41,6 +42,7 @@ export function createPackagedSecureWorkspaceTextReadPort(
   if (binding === undefined) return undefined;
   return createSecureWorkspaceTextReadPort({
     resolveWorkspaceRoot: input.resolveWorkspaceRoot,
+    allowContainedReadOnLaunchRefusal: input.allowContainedReadOnLaunchRefusal,
     artifact: binding.artifact,
     artifactVerifier: createPortableSecureWorkspaceReadVerifier(
       binding,

@@ -2,18 +2,23 @@ import { nullSecurityLogSink } from "./log-port.js";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, win32 } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import {
   inheritWindowsParentDacl,
   inspectWindowsOwnerPrivateFiles,
+  windowsOwnerInspectionDidNotStart,
   protectWindowsOwnerPrivateFile,
   windowsOwnerPrivateVerdict,
   type WindowsOwnerPrivateFacts,
+  WINDOWS_OWNER_PRIVATE_TIMEOUT_MS,
 } from "./windows-owner-private.js";
 import type { WindowsLocalVolumeRunner } from "./windows-local-volume.js";
-import { WINDOWS_PROGRAM_STARTED_MARKER } from "./windows-powershell-program.js";
+import {
+  setWindowsProgramObserver,
+  WINDOWS_PROGRAM_STARTED_MARKER,
+} from "./windows-powershell-program.js";
 import type { SecurityLogEvent, SecurityLogSink } from "./log-port.js";
 import {
   expectActivityLogProof,
@@ -77,6 +82,33 @@ function ownerOnlyDescriptor(): string {
 const FILE = String.raw`C:\Users\dev\AppData\Local\Keiko\mcp-servers.json`;
 
 describe("inspecting files through the fixed PowerShell program", () => {
+  it.each([
+    ["no start marker", "", 1, true],
+    ["host timeout", "", 0, true],
+    ["refused after start", WINDOWS_PROGRAM_STARTED_MARKER + "\n", 1, false],
+    ["invalid response", WINDOWS_PROGRAM_STARTED_MARKER + "\nmalformed", 0, false],
+    ["work timeout", WINDOWS_PROGRAM_STARTED_MARKER + "\n", -1, false],
+  ] as const)(
+    "identifies an unavailable inspection only before its start (%s)",
+    (name, stdout, status, expected) => {
+      const error =
+        name === "host timeout"
+          ? Object.assign(new Error("timeout"), { code: "ETIMEDOUT" })
+          : undefined;
+      try {
+        inspectWindowsOwnerPrivateFiles([FILE], {
+          securityLogSink: nullSecurityLogSink(),
+          runner: () => ({ status, stdout, stderr: "", error }),
+          resolvePowerShell: () => POWERSHELL,
+        });
+      } catch (failure) {
+        expect(windowsOwnerInspectionDidNotStart(failure)).toBe(expected);
+        return;
+      }
+      throw new Error("expected refusal");
+    },
+  );
+
   it("sends paths only as Base64 input lines and parses facts per file in order", () => {
     const { run, calls } = runner(
       `P|${USER}|${USER}\nF|0|32|7|1|1|2|${ownerOnlyDescriptor()}\nE|1\n`,
@@ -310,6 +342,25 @@ describe("protecting a file Keiko writes", () => {
     expect(lines.join("")).not.toContain(FILE);
   });
 
+  it("announces how long each Windows program may block before it runs", () => {
+    const order: string[] = [];
+    setWindowsProgramObserver((boundMs) => void order.push(String(boundMs)));
+    try {
+      protectWindowsOwnerPrivateFile("C:\\Users\\me\\state.json", {
+        runner: (command) => {
+          order.push(win32.basename(command));
+          return { status: 0, stdout: `"pc\\me","S-1-5-21-1-2-3-1001"\r\n`, stderr: "" };
+        },
+        resolveSystemBinary: binaries,
+        securityLogSink: nullSecurityLogSink(),
+      });
+    } finally {
+      setWindowsProgramObserver(undefined);
+    }
+    const bound = String(WINDOWS_OWNER_PRIVATE_TIMEOUT_MS);
+    expect(order).toEqual([bound, "whoami.exe", bound, "icacls.exe", bound, "icacls.exe"]);
+  });
+
   it("fails closed when icacls fails or no SID can be read, and logs body-free", () => {
     const { sink, lines } = recordingSink();
     const failing: WindowsLocalVolumeRunner = (command) =>
@@ -330,8 +381,9 @@ describe("protecting a file Keiko writes", () => {
         resolveSystemBinary: binaries,
         securityLogSink: sink,
       });
-    }).toThrow("windows-owner-private-protect-failed");
+    }).toThrow(expect.objectContaining({ code: "account-unknown" }));
     expect(lines).toHaveLength(2);
+    expect(lines[1]).toContain("account-unknown");
     expect(lines.join("\n")).not.toMatch(/mcp-servers|Zugriff|S-1-5-21/u);
   });
 

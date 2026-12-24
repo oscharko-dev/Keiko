@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { VerificationResult } from "@oscharko-dev/keiko-contracts";
+import type { VerificationReport, VerificationResult } from "@oscharko-dev/keiko-contracts";
 import type { EditorDiagnostic } from "@oscharko-dev/keiko-editor";
 import {
   diagnosticToProblem,
@@ -11,6 +11,7 @@ import {
   setVerificationReport,
   setVerificationSourceHealth,
   subscribeEditorProblems,
+  dependencyProblems,
   verificationResultToProblems,
 } from "./editorProblemsStore";
 import { EDITOR_PROBLEM_MESSAGE_MAX_CHARS } from "@oscharko-dev/keiko-contracts/runtime/editor-problems";
@@ -111,6 +112,39 @@ describe("verificationResultToProblems", () => {
     );
     expect(summary[0]?.message.length).toBeLessThanOrEqual(EDITOR_PROBLEM_MESSAGE_MAX_CHARS);
     expect(located[0]?.message.length).toBeLessThanOrEqual(EDITOR_PROBLEM_MESSAGE_MAX_CHARS);
+  });
+});
+
+// #4885: a refused install left every check skipped and the panel empty.
+describe("dependencyProblems", () => {
+  const report = (dependencies: VerificationReport["dependencies"]): VerificationReport => ({
+    workspaceRoot: "/ws",
+    results: [result({ status: "skipped", outputSummary: "" })],
+    overallStatus: "failed",
+    startedAtMs: 0,
+    durationMs: 1,
+    counts: {} as VerificationReport["counts"],
+    dependencies,
+  });
+  const base = { lockfile: "absent", exitCode: null, durationMs: 1, detail: "why" } as const;
+
+  it.each(["refused", "failed", "timed-out"] as const)("warns once why it is %s", (state) => {
+    expect(dependencyProblems(report({ ...base, state }))).toEqual([
+      {
+        id: "v:dependencies",
+        severity: "warning",
+        source: "verification",
+        file: "(npm install)",
+        message: "why",
+        kind: "typecheck",
+      },
+    ]);
+  });
+
+  it("stays silent for an install that worked, was stopped or was not needed", () => {
+    expect(dependencyProblems(report(undefined))).toEqual([]);
+    for (const state of ["installed", "cancelled", "none"] as const)
+      expect(dependencyProblems(report({ ...base, state }))).toEqual([]);
   });
 });
 

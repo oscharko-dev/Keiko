@@ -17,6 +17,7 @@ import {
   retryDelayMs,
 } from "./atlassian-sync-lane.js";
 import {
+  ATLASSIAN_READ_RESPONSE_MAX_BYTES,
   ATLASSIAN_WRITE_ACTION_TOTAL_TIMEOUT_MS,
   executeAtlassianWriteRequest,
   type AtlassianWriteHttpRequest,
@@ -177,6 +178,63 @@ describe("executeAtlassianWriteRequest — classification", () => {
       request({ method: "POST" }),
     );
     expect(network).toEqual({ ok: false, reason: "unavailable" });
+  });
+
+  // A read may be large: a big instance answers its project list, field catalog or a search with far
+  // more than a write ever returns. The cap for reads is its own, bounded one.
+  describe("response cap by effect", () => {
+    const capped =
+      (bodyText: string): ScriptedPort["port"] =>
+      (request) =>
+        Promise.resolve(
+          response(200, bodyText.slice(0, request.maxBodyBytes), {
+            truncated: bodyText.length > request.maxBodyBytes,
+          }),
+        );
+    const large = JSON.stringify(
+      Array.from({ length: 450 }, (_, id) => ({ id: String(id), name: "P".repeat(800) })),
+    );
+
+    it.each([
+      ["GET", "https://jira.example.com/rest/api/2/project"],
+      ["POST", "https://jira.example.com/rest/api/2/search"],
+      ["POST", "https://jira.example.com/jira/rest/api/2/search"],
+    ] as const)(
+      "reads a %s answer of %s that is larger than a write answer",
+      async (method, url) => {
+        const outcome = await executeAtlassianWriteRequest(
+          { http: capped(large) },
+          request({
+            method,
+            url,
+            expect: "json-array",
+            ...(method === "GET" ? { bodyJson: undefined } : {}),
+          }),
+        );
+        expect(outcome).toMatchObject({ ok: true });
+      },
+    );
+
+    it("asks the transport for no more than the read cap", async () => {
+      const { port, requests } = scriptedPort([response(200, "[]")]);
+      await executeAtlassianWriteRequest(
+        { http: port },
+        request({ method: "GET", bodyJson: undefined, expect: "json-array" }),
+      );
+      expect(requests[0]?.maxBodyBytes).toBe(ATLASSIAN_READ_RESPONSE_MAX_BYTES);
+    });
+
+    it("keeps the small cap for the answer of a write", async () => {
+      const outcome = await executeAtlassianWriteRequest(
+        { http: capped(large) },
+        request({
+          method: "POST",
+          url: "https://jira.example.com/rest/api/2/issue",
+          expect: "json-array",
+        }),
+      );
+      expect(outcome).toEqual({ ok: false, reason: "malformed-payload", httpStatus: 200 });
+    });
   });
 
   it("classifies truncated and unparseable JSON responses as malformed-payload", async () => {

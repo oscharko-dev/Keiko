@@ -7,15 +7,18 @@
 import { redact } from "@oscharko-dev/keiko-security";
 import type { CommandTerminationEvidence } from "@oscharko-dev/keiko-contracts";
 import {
-  VERIFICATION_DEPENDENCY_FAILURE_STATES,
+  verificationOverallStatus,
   VERIFICATION_RUNAWAY_OUTPUT_BYTES,
   type VerificationDependencyConsumer,
   type VerificationDependencySummary,
 } from "@oscharko-dev/keiko-contracts/runtime/verification";
 import {
+  CommandTimeoutError,
+  CommandDeniedError,
   DEFAULT_COMMAND_RULES,
   DEFAULT_SANDBOX_POLICY,
   runCommand,
+  servedHostBackends,
   type CommandRule,
   type CommandResult,
   type NetworkPolicy,
@@ -24,6 +27,9 @@ import {
   type SpawnFn,
 } from "@oscharko-dev/keiko-tools";
 import {
+  WINDOWS_SCRIPT_REFUSAL,
+  WindowsStepToolchainError,
+  WindowsStepUnavailableError,
   defaultResolveExecutable,
   executionRootBackendFor,
   nodeSpawnFn,
@@ -32,11 +38,21 @@ import { nodeWorkspaceFs } from "@oscharko-dev/keiko-workspace/internal/fs";
 import { join } from "node:path";
 import {
   assertContainedRealPath,
+  isWithinWorkspace,
   resolveWithinWorkspace,
   type WorkspaceFs,
   type WorkspaceInfo,
 } from "@oscharko-dev/keiko-workspace";
 import { classifyOutcome, type AbortReason } from "./classify.js";
+import {
+  isScriptProbe,
+  type ScriptLauncher,
+  SCRIPT_PROBE_COMMAND_RULES,
+  scriptProbeArgs,
+  scriptProbeOutcome,
+  silentScriptLauncher,
+  type WindowsScriptProbeOutcome,
+} from "./windowsScriptProbe.js";
 import {
   otherManagerBootstrapRefusal,
   planDependencyBootstrap,
@@ -59,6 +75,9 @@ import { buildAppliedLimits, type BreachedDimension } from "./limits.js";
 import { detectPackageManager } from "./package-dir.js";
 import { nodeResourceMonitor, type ResourceMonitor } from "./monitor.js";
 import { isPlannedMavenStep, MAVEN_EXECUTABLE, MAVEN_STEP_ENVIRONMENT } from "./maven.js";
+import { isPlannedPythonStep, PYTHON_EXECUTABLE, PYTHON_TEST_PROGRAM } from "./python.js";
+import { fetchPythonPackages, type PythonPackageSource } from "./python-fetch.js";
+import { fetchMavenPackages } from "./maven-fetch.js";
 import { ISOLATION_UNAVAILABLE_DENIAL_PREFIX, NATIVE_SHELL_SKIP_PREFIX } from "./plan.js";
 import type {
   VerificationKind,
@@ -99,10 +118,27 @@ export interface VerificationDeps {
   readonly securityLogSink?: DependencyBootstrapDeps["securityLogSink"];
   // #4496: the pinned Windows runtime supervisor, which runs each step in a per-run AppContainer.
   readonly windowsStepSupervisor?: RunCommandDeps["windowsStepSupervisor"];
+  // Set only by the Windows Workbench after it rules out a served container and a usable
+  // supervisor. Check live authority and script trust again when the command gets its slot.
+  readonly windowsWorkbenchHost?: (() => boolean) | undefined;
+  // A started but inconclusive probe permits only a new isolated preparation.
+  readonly windowsWorkbenchNarrow?: (() => boolean) | undefined;
+  // Only for the Workbench's positively probed Windows supervisor, before any step effect.
+  readonly windowsWorkbenchFallback?:
+    | {
+        readonly admit: () => boolean;
+        readonly select: (reason: WindowsStepUnavailableError["reason"]) => void;
+      }
+    | undefined;
   // #4496: the workspace the steps run in, when it is not `workspace` itself: a private copy that
   // leaves credential-named entries out. Asked for at each step, after the dependency bootstrap
-  // installed into `workspace`, so the first step's request makes the copy and the others share it.
+  // installed into `workspace`.
   readonly stepWorkspace?: (() => WorkspaceInfo) | undefined;
+  // Makes `stepWorkspace` ready (#4842): awaited before each admitted step, so the first one makes
+  // the copy, after the bootstrap, and a run without an admitted step never makes one. The approved
+  // scripts are proved against the copy, so it is there first. It rejects when the run's signal ends
+  // it, and the step is then cancelled.
+  readonly prepareStepWorkspace?: ((signal?: AbortSignal) => Promise<void>) | undefined;
   // Egress-enforcement policy for `network:"none"` steps. Default is "enforce-or-fail-closed": a
   // no-network verification step does not execute unless the caller attests an enforcing backend.
   readonly networkEnforcement?: NetworkEnforcementMode | undefined;
@@ -117,6 +153,9 @@ export interface VerificationDeps {
   // #4878: receives each macOS step's descendant sweep, so the server records that every process
   // the step started was proven ended (RunCommandDeps deps-level seam, keiko-tools exec.ts).
   readonly onDescendantsSwept?: RunCommandDeps["onDescendantsSwept"];
+  // Told of an installed Docker or Podman that does not answer and is therefore not used (#4947),
+  // when the run asked itself because its caller pinned no backends.
+  readonly onContainerEnginePassedOver?: ((engine: "docker" | "podman") => void) | undefined;
   readonly onDependencyBootstrapFailure?: DependencyBootstrapDeps["onFailure"];
   // Original cause of a refused final targeted-project guard, before it becomes a failed report.
   // The server owns redacted diagnostics; this port carries neither routine output nor a body.
@@ -135,6 +174,8 @@ export interface VerificationDeps {
   // #4877: the npm registry the dependency install reads from, resolved by the composing server from
   // the person's and administrator's npm configuration; npm's public registry when absent.
   readonly dependencyRegistry?: DependencyBootstrapDeps["registry"];
+  /** How a Python step's fetch reaches its packages (#4931). */
+  readonly pythonSource?: PythonPackageSource | undefined;
   // The bounded, redacted output of a step that did not pass (and of a failed dependency
   // bootstrap), handed over as it happens and never written into the report: the report is
   // persisted as body-free evidence, while the caller may forward the excerpt to the actor that
@@ -151,6 +192,9 @@ export interface VerificationDeps {
   // Called once per script step with the closed outcome of binding it to the approved bytes, for the
   // body-free activity log line; it carries no script, name or path.
   readonly onScriptBinding?: ((outcome: ScriptBindingOutcome) => void) | undefined;
+  // Called once per probe of whether Windows runs script files where a silent step failed.
+  readonly onWindowsScriptProbe?:
+    ((outcome: WindowsScriptProbeOutcome, durationMs: number) => void) | undefined;
 }
 
 export interface VerificationStepOutput {
@@ -210,6 +254,13 @@ export const VERIFICATION_COMMAND_RULES: readonly CommandRule[] = Object.freeze(
       "--define",
     ]),
   },
+  // A Python project's tests (#4931): the constant program that puts the fetched packages first and
+  // runs pytest, nothing else (isPlannedPythonStep).
+  {
+    executable: PYTHON_EXECUTABLE,
+    allowedSubcommands: Object.freeze([PYTHON_TEST_PROGRAM]),
+    requiredLeadingFlags: Object.freeze(["-B", "-c"]),
+  },
   ...DEFAULT_COMMAND_RULES,
 ]);
 
@@ -242,8 +293,8 @@ const ALL_STATUSES: readonly VerificationStatus[] = [
 // handled by the SpawnFn-wrapper monitor, so it does not appear here. The network policy is resolved by
 // `resolveStepNetwork` from the run's enforcement mode and probed backend availability (ADR-0043); for
 // an enforced "none" run, runCommand wraps the spawn through keiko-sandbox and records the attestation,
-// which `buildAppliedLimits` reports honestly. Repository execution always requests the existing
-// execution-root filesystem boundary, independently of any network compatibility setting.
+// which `buildAppliedLimits` reports honestly. An inherited network on its own still requires the
+// execution-root boundary. Only an explicitly admitted Windows Workbench step uses the host.
 function policyForStep(step: VerificationStep, network: NetworkPolicy): SandboxPolicy {
   const { limits } = step;
   return {
@@ -366,6 +417,12 @@ function scriptsMatchApproval(step: VerificationStep, deps: VerificationDeps): b
   if (deps.approvedScriptsDigest === undefined || step.scriptName === undefined) return true;
   const workspace = deps.stepWorkspace?.() ?? deps.workspace;
   const scripts = detectScripts(workspace, deps.fs, step.cwd).scripts;
+  if (
+    deps.windowsWorkbenchHost !== undefined &&
+    isScriptStep(step) &&
+    !Object.hasOwn(scripts, step.scriptName)
+  )
+    return false;
   return scriptTableDigest(scripts) === deps.approvedScriptsDigest;
 }
 
@@ -386,7 +443,7 @@ function bindStep(step: VerificationStep, deps: VerificationDeps): BoundScript |
       : undefined;
   }
   // A Linux container runs `sh` on any host, a Windows one included: the approved bytes bind there.
-  // Only the Windows AppContainer runs the package manager itself, against the private step copy.
+  // Both Windows runners invoke the package manager on the private step copy.
   const inContainer = executionRootBackend(deps).startsWith("container-");
   if (!inContainer && (deps.platform ?? process.platform) === "win32") return windowsFence(deps);
   return bindOnHostOrContainer(step, deps, digest, inContainer);
@@ -415,9 +472,7 @@ function bindOnHostOrContainer(
   });
 }
 
-// The Windows AppContainer runs the package manager against the run's private step copy, which only
-// earlier steps can write, under the digest fence. Without that copy the fence would read the live folder, so the
-// step is refused instead.
+// A Windows step needs the run's private copy. Without one the digest check would read the live folder.
 function windowsFence(deps: VerificationDeps): BoundScript | undefined {
   return deps.stepWorkspace === undefined
     ? { kind: "refused", reason: "windows-step-copy-missing" }
@@ -556,7 +611,16 @@ function isValidVerificationStep(step: VerificationStep): boolean {
     return true;
   }
   if (step.command === MAVEN_EXECUTABLE) return isPlannedMavenStep(step);
+  if (step.command === PYTHON_EXECUTABLE) return isPlannedPythonStep(step);
   return step.kind === "targeted-test" ? isValidTargetedStep(step) : isValidScriptStep(step);
+}
+
+// Include the first slot wait, custody and non-start in the step's original wall-time budget.
+function commandBudget(step: VerificationStep, deadline: number | undefined): number {
+  if (deadline === undefined) return step.limits.wallTimeMs;
+  const remaining = Math.floor(deadline - globalThis.performance.now());
+  if (remaining < 1) throw new CommandTimeoutError("command timed out", step.limits.wallTimeMs);
+  return remaining;
 }
 
 // Runs one command step through #6, wrapping the base SpawnFn with the memory monitor and owning
@@ -570,6 +634,7 @@ async function runStep(
   monitor: ResourceMonitor,
   network: NetworkPolicy,
   bound?: Extract<BoundScript, { readonly kind: "bound" }>,
+  deadline?: number,
 ): Promise<StepRun> {
   const now = deps.now ?? Date.now;
   const startedAt = now();
@@ -583,6 +648,8 @@ async function runStep(
   let stop: (() => void) | undefined;
   const spawn: SpawnFn = (cmd, args, opts) => {
     const child = baseSpawn(cmd, args, opts);
+    // A Windows step refused before it ran may be started once more inside the same command.
+    stop?.();
     stop = monitor.watch(child.pid, step.limits.maxMemoryBytes, () => {
       abortReason ??= "memory";
       ac.abort();
@@ -598,7 +665,7 @@ async function runStep(
         command: bound === undefined ? step.command : "sh",
         args: bound === undefined ? invocation.args : bound.args,
         cwd: bound === undefined ? invocation.cwd : undefined,
-        timeoutMs: step.limits.wallTimeMs,
+        timeoutMs: commandBudget(step, deadline),
         signal: ac.signal,
       },
       buildRunDeps(deps, step, spawn, network, bound),
@@ -662,6 +729,38 @@ function assertTargetedProjectRoot(step: VerificationStep, deps: VerificationDep
   }
 }
 
+// An inherited-network project step uses only the packages prepared by the existing bootstrap.
+// These package manager settings keep a missing local tool from triggering its own download.
+// They make no OS-level network guarantee about the project's code.
+const WORKBENCH_PACKAGE_ENVIRONMENT = Object.freeze({
+  npm_config_offline: "true",
+  npm_config_yes: "false",
+  npm_config_update_notifier: "false",
+  YARN_ENABLE_NETWORK: "0",
+  COREPACK_ENABLE_NETWORK: "0",
+});
+
+function stepPolicy(
+  step: VerificationStep,
+  network: NetworkPolicy,
+  deps: VerificationDeps,
+  bound: Extract<BoundScript, { readonly kind: "bound" }> | undefined,
+): SandboxPolicy {
+  const policy = policyForStep(step, network);
+  if (deps.windowsWorkbenchHost !== undefined) {
+    return { ...policy, filesystem: "inherit", pinnedEnv: WORKBENCH_PACKAGE_ENVIRONMENT };
+  }
+  return bound === undefined ? policy : { ...policy, pinnedEnv: bound.env };
+}
+
+function stepCommandRules(
+  step: VerificationStep,
+  bound: Extract<BoundScript, { readonly kind: "bound" }> | undefined,
+): readonly CommandRule[] {
+  if (isScriptProbe(step)) return SCRIPT_PROBE_COMMAND_RULES;
+  return bound === undefined ? VERIFICATION_COMMAND_RULES : BOUND_SCRIPT_COMMAND_RULES;
+}
+
 function buildRunDeps(
   deps: VerificationDeps,
   step: VerificationStep,
@@ -669,11 +768,15 @@ function buildRunDeps(
   network: NetworkPolicy,
   bound?: Extract<BoundScript, { readonly kind: "bound" }>,
 ): RunCommandDeps {
-  const policy = policyForStep(step, network);
+  const admit = deps.windowsWorkbenchHost;
   return {
     workspace: deps.stepWorkspace?.() ?? deps.workspace,
-    policy: bound === undefined ? policy : { ...policy, pinnedEnv: bound.env },
-    commandRules: bound === undefined ? VERIFICATION_COMMAND_RULES : BOUND_SCRIPT_COMMAND_RULES,
+    policy: stepPolicy(step, network, deps, bound),
+    // runCommand calls this after its Windows slot wait, immediately before spawn.
+    ...(admit === undefined
+      ? {}
+      : { windowsWorkbenchHost: () => admit() && scriptsMatchApproval(step, deps) }),
+    commandRules: stepCommandRules(step, bound),
     spawn,
     processEnv: deps.processEnv ?? process.env,
     now: deps.now ?? Date.now,
@@ -690,9 +793,14 @@ function hostRunDeps(
   deps: VerificationDeps,
 ): Pick<
   RunCommandDeps,
-  "sandboxAvailability" | "platform" | "windowsStepSupervisor" | "onDescendantsSwept"
+  | "sandboxAvailability"
+  | "platform"
+  | "windowsStepSupervisor"
+  | "windowsStepRetry"
+  | "onDescendantsSwept"
 > {
   return {
+    windowsStepRetry: deps.windowsWorkbenchNarrow,
     ...(deps.onDescendantsSwept === undefined
       ? {}
       : { onDescendantsSwept: deps.onDescendantsSwept }),
@@ -754,6 +862,7 @@ function toResult(
   run: StepRun,
   workspaceRoot: string,
   processTreeMemoryEnforced: boolean,
+  windowsHost: boolean,
 ): VerificationResult {
   const status = classifyOutcome({
     skipped: false,
@@ -785,6 +894,7 @@ function toResult(
       breached,
       networkEnforced,
       processTreeMemoryEnforced,
+      windowsHost,
     ),
     detail: detailFor(status, run),
     ...(locations.length > 0 ? { locations } : {}),
@@ -833,41 +943,6 @@ function detailFor(status: VerificationStatus, run: StepRun): string | undefined
   return undefined;
 }
 
-function overallStatus(
-  results: readonly VerificationResult[],
-  cancelled: boolean,
-  dependencies: VerificationDependencySummary | undefined,
-): VerificationStatus {
-  if (cancelled || dependencies?.state === "cancelled") {
-    return "cancelled";
-  }
-  // A bootstrap that left the steps without their dependencies fails the report whatever the
-  // (all skipped) steps would otherwise say (ADR-0043 D17); the same rule the wire guard applies.
-  if (
-    dependencies !== undefined &&
-    VERIFICATION_DEPENDENCY_FAILURE_STATES.has(dependencies.state)
-  ) {
-    return "failed";
-  }
-  // Array.prototype.every is vacuously true on an empty array: without this guard, a plan with
-  // zero steps would report "passed" — the worst possible answer to "nothing ran" for a gate whose
-  // output decides whether generated code is considered correct (KEIKO-0848). Every caller reaches
-  // this function through finishReport (both the normal path and the root-mismatch path), so this
-  // one guard closes the gap for every runVerification caller, including SDK consumers that have
-  // no guard of their own.
-  if (results.length === 0) {
-    return "failed";
-  }
-  const allOk = results.every((r) => r.status === "passed" || r.status === "skipped");
-  if (!allOk) return "failed";
-  // The same KEIKO-0848 class one step further (#3390): a report whose EVERY step was skipped
-  // executed nothing either. Reporting it as "passed" told the coding model its verification had
-  // succeeded, while the verified-commit proof -- which requires at least one executed, passing
-  // step -- refused that very report; the model then abandoned the delivery (rehearsal run-16).
-  // "skipped" is the honest word: nothing failed, and nothing was proven.
-  return results.some((r) => r.status === "passed") ? "passed" : "skipped";
-}
-
 function countByStatus(results: readonly VerificationResult[]): Record<VerificationStatus, number> {
   const counts = Object.fromEntries(ALL_STATUSES.map((s) => [s, 0])) as Record<
     VerificationStatus,
@@ -890,7 +965,7 @@ function finishReport(
   return {
     workspaceRoot,
     results,
-    overallStatus: overallStatus(results, cancelled, dependencies),
+    overallStatus: verificationOverallStatus(results, dependencies, cancelled),
     startedAtMs,
     durationMs: now() - startedAtMs,
     counts: countByStatus(results),
@@ -913,6 +988,12 @@ function dependenciesReady(outcome: DependencyBootstrapOutcome | undefined): boo
 // enforcing backend every isolated step is refused, and installing for it would spend a registry
 // read and could name missing dependencies as the cause instead of the missing isolation.
 function stepCanRun(step: VerificationStep, deps: VerificationDeps): boolean {
+  if (
+    deps.windowsWorkbenchHost !== undefined &&
+    (deps.stepWorkspace === undefined ||
+      (isScriptStep(step) && deps.approvedScriptsDigest === undefined))
+  )
+    return false;
   const mode = deps.networkEnforcement ?? "enforce-or-fail-closed";
   const available = deps.enforcedNetworkAvailable ?? false;
   return (
@@ -979,15 +1060,57 @@ function otherManagerTreeMissing(
   return !fs.exists(join(root, "node_modules")) && !fs.exists(join(root, ".pnp.cjs"));
 }
 
+// A Python or Maven plan fetches its packages; every other plan installs with npm where it needs to.
+// Whichever ran, one that did not succeed hands its redacted output tail to the caller's seam
+// exactly like a failed step does.
+async function dependenciesFor(
+  plan: VerificationPlan,
+  host: StepHost,
+): Promise<DependencyBootstrapOutcome | undefined> {
+  const outcome = await preparedDependencies(plan, host);
+  if (outcome?.excerpt !== undefined) {
+    const { excerpt } = outcome;
+    host.deps.onStepOutput?.({ step: "dependencies", scriptName: undefined, excerpt });
+  }
+  return outcome;
+}
+
+function preparedDependencies(
+  plan: VerificationPlan,
+  host: StepHost,
+): Promise<DependencyBootstrapOutcome | undefined> {
+  const planned = (command: string): boolean =>
+    plan.steps.some((step) => step.command === command && step.skipReason === undefined);
+  const python = planned(PYTHON_EXECUTABLE);
+  if ((!python && !planned(MAVEN_EXECUTABLE)) || !someStepCanRun(plan, host.deps)) {
+    return bootstrapDependencies(plan, host);
+  }
+  const { deps } = host;
+  const fetch = {
+    workspace: deps.workspace,
+    fs: deps.fs ?? nodeWorkspaceFs,
+    spawn: host.baseSpawn,
+    processEnv: deps.processEnv ?? process.env,
+    now: deps.now ?? Date.now,
+    signal: deps.signal,
+    resolveExecutable: deps.resolveExecutable,
+    platform: deps.platform,
+    onTerminated: deps.onTerminated,
+    onFailure: deps.onDependencyBootstrapFailure,
+  };
+  return python
+    ? fetchPythonPackages({ ...fetch, source: deps.pythonSource })
+    : fetchMavenPackages(fetch);
+}
+
 // ADR-0043 D17: decide about, and if needed install, the workspace's dependencies before the first
 // script step. Nothing is done for a plan without a consumer, or when the caller left the bootstrap
-// off; a bootstrap that did not succeed hands its redacted output tail to the caller's seam exactly
-// like a failed step does.
+// off.
 async function bootstrapDependencies(
   plan: VerificationPlan,
-  deps: VerificationDeps,
-  baseSpawn: SpawnFn,
+  host: StepHost,
 ): Promise<DependencyBootstrapOutcome | undefined> {
+  const { deps, baseSpawn } = host;
   const consumer = bootstrapConsumer(plan, deps);
   if (consumer === undefined) return undefined;
   const fs = deps.fs ?? nodeWorkspaceFs;
@@ -1010,11 +1133,16 @@ async function bootstrapDependencies(
     bootstrap.registry,
   );
   if (bootstrapPlan.kind === "none") return undefined;
-  const outcome = await runDependencyBootstrap(bootstrapPlan, bootstrap);
-  if (outcome.excerpt !== undefined) {
-    deps.onStepOutput?.({ step: "dependencies", scriptName: undefined, excerpt: outcome.excerpt });
-  }
-  return outcome;
+  return runDependencyBootstrap(bootstrapPlan, {
+    ...bootstrap,
+    windowsHostAfterProbe: (error) => {
+      if (!selectWorkbenchHost(host, error) || !someStepCanRun(plan, host.deps)) return undefined;
+      return {
+        windowsWorkbenchHost: host.deps.windowsWorkbenchHost,
+        sandboxAvailability: host.deps.sandboxAvailability,
+      };
+    },
+  });
 }
 
 // A nested npm package installs into its own folder, still behind the same workspace boundary.
@@ -1059,6 +1187,7 @@ function bootstrapDeps(
     processEnv: deps.processEnv ?? process.env,
     now: deps.now ?? Date.now,
     ...bootstrapTarget(deps, consumer),
+    windowsWorkbenchHost: deps.windowsWorkbenchHost,
     // Every optional hook accepts `undefined`, and the bootstrap reads each one by that test.
     signal: deps.signal,
     resolveExecutable: deps.resolveExecutable,
@@ -1092,6 +1221,16 @@ function dependenciesUnavailableResults(
   plan: VerificationPlan,
   outcome: DependencyBootstrapOutcome,
 ): readonly VerificationResult[] {
+  const { state, detail, refusalReason } = outcome.summary;
+  if (
+    state === "refused" &&
+    refusalReason === "install-target-invalid" &&
+    detail?.startsWith(ISOLATION_UNAVAILABLE_DENIAL_PREFIX) === true
+  ) {
+    return plan.steps.map((step) =>
+      step.skipReason === undefined ? deniedResult(step, detail) : skippedResult(step),
+    );
+  }
   return plan.steps.map((step) =>
     skippedResult({
       ...step,
@@ -1115,16 +1254,16 @@ function reportStepOutput(
   });
 }
 
-function rootMismatchReport(
-  plan: VerificationPlan,
-  workspaceRoot: string,
-  startedAtMs: number,
-  now: () => number,
-): VerificationReport {
-  const results = plan.steps.map((step) =>
-    deniedResult(step, "verification plan rejected: workspace root mismatch"),
-  );
-  return finishReport(workspaceRoot, results, false, startedAtMs, now);
+function planRefusal(plan: VerificationPlan, deps: VerificationDeps): string | undefined {
+  if (plan.workspaceRoot !== deps.workspace.root)
+    return "verification plan rejected: workspace root mismatch";
+  if (
+    deps.windowsWorkbenchHost !== undefined &&
+    (!validWorkbenchHost(deps) || !deps.windowsWorkbenchHost())
+  ) {
+    return "Windows Workbench execution is unavailable or no longer authorized.";
+  }
+  return undefined;
 }
 
 function preExecutionResult(
@@ -1155,6 +1294,10 @@ const SCRIPTS_CHANGED_TEXT =
 const SCRIPTS_CHANGED_DURING_TEXT =
   "the package scripts changed while the step ran, so its result is not reported as the approved scripts' outcome; review them and start the check again.";
 
+function unboundReason(bound: Extract<BoundScript, { readonly kind: "refused" }>): string {
+  return `${SCRIPTS_UNBOUND_DENIAL_PREFIX}${bound.reason}. ${BOUND_SCRIPT_REFUSAL_TEXT[bound.reason]}`;
+}
+
 // Why a script step must not run: its scripts differ from the approved bytes, or the approved bytes
 // cannot be run unbound. Undefined when it may run.
 function scriptsRefusal(
@@ -1163,7 +1306,7 @@ function scriptsRefusal(
   bound: BoundScript | undefined,
 ): string | undefined {
   if (bound?.kind === "refused") {
-    return `${SCRIPTS_UNBOUND_DENIAL_PREFIX}${bound.reason}. ${BOUND_SCRIPT_REFUSAL_TEXT[bound.reason]}`;
+    return unboundReason(bound);
   }
   // A bound step read the manifest once already; only an unbound one is proved here.
   if (bound?.kind === "changed" || (bound === undefined && !scriptsMatchApproval(step, deps))) {
@@ -1180,7 +1323,120 @@ function refusalOutcome(bound: BoundScript | undefined): ScriptBindingOutcome {
 interface StepHost {
   readonly baseSpawn: SpawnFn;
   readonly monitor: ResourceMonitor;
-  readonly resolution: Extract<NetworkResolution, { readonly kind: "run" }>;
+  deps: VerificationDeps;
+}
+
+// The only transition is from the selected supervisor to a private Windows Workbench step.
+// Consume the selection once for this plan. No other error, even one with the same errno,
+// proves that a command did not start.
+function selectWorkbenchHost(host: StepHost, error: unknown, abortReason?: AbortReason): boolean {
+  const { deps } = host;
+  const fallback = deps.windowsWorkbenchFallback;
+  if (
+    fallback === undefined ||
+    deps.sandboxAvailability === undefined ||
+    !(error instanceof WindowsStepUnavailableError) ||
+    abortReason !== undefined ||
+    deps.signal?.aborted ||
+    executionRootBackend(deps) !== "windows-appcontainer"
+  )
+    return false;
+  const next: VerificationDeps = {
+    ...deps,
+    windowsStepSupervisor: undefined,
+    windowsWorkbenchFallback: undefined,
+    windowsWorkbenchHost: fallback.admit,
+    networkEnforcement: "inherit",
+    enforcedNetworkAvailable: false,
+    sandboxAvailability: { ...deps.sandboxAvailability, windowsAppContainer: false },
+  };
+  if (!validWorkbenchHost(next) || !fallback.admit()) return false;
+  host.deps = next;
+  fallback.select(error.reason);
+  return true;
+}
+
+// Resolve the copy once after the dependency install. The folder checks, digest reads and
+// actual command must all use that same copy, including for targeted tests and Maven.
+function workbenchStepDeps(deps: VerificationDeps): VerificationDeps | undefined {
+  if (deps.windowsWorkbenchHost === undefined) return deps;
+  const copy = deps.stepWorkspace?.();
+  if (copy === undefined) return undefined;
+  const fs = deps.fs ?? nodeWorkspaceFs;
+  const source = fs.realPath(deps.workspace.root);
+  const target = fs.realPath(copy.root);
+  if (isWithinWorkspace(source, target) || isWithinWorkspace(target, source)) return undefined;
+  return { ...deps, workspace: copy, stepWorkspace: () => copy, requireApprovedScripts: true };
+}
+
+function stepNetwork(step: VerificationStep, input: VerificationDeps): NetworkResolution {
+  return resolveStepNetwork(
+    step.limits,
+    input.networkEnforcement ?? "enforce-or-fail-closed",
+    input.enforcedNetworkAvailable ?? false,
+  );
+}
+
+function missingStepCopy(step: VerificationStep, input: VerificationDeps): VerificationResult {
+  const missing = { kind: "refused", reason: "windows-step-copy-missing" } as const;
+  if (isScriptStep(step)) input.onScriptBinding?.(refusalOutcome(missing));
+  return deniedResult(step, unboundReason(missing));
+}
+
+function refusedStep(
+  step: VerificationStep,
+  deps: VerificationDeps,
+  bound: BoundScript | undefined,
+  reason: string,
+): VerificationResult {
+  if (isScriptStep(step)) deps.onScriptBinding?.(refusalOutcome(bound));
+  return deniedResult(step, reason);
+}
+
+function mavenAdmission(
+  step: VerificationStep,
+  deps: VerificationDeps,
+): (() => boolean) | undefined {
+  if (step.command !== MAVEN_EXECUTABLE || deps.signal?.aborted) return undefined;
+  return deps.windowsWorkbenchNarrow;
+}
+
+// A Workbench grant refusal cannot select the host. A fresh supervisor gets the
+// same private workspace and required grants, without optional toolchain homes.
+// No fallback on this attempt, even if its own supervisor cannot be created.
+function narrowerWorkbenchStep(
+  step: VerificationStep,
+  host: StepHost,
+  run: StepRun,
+  started: number,
+): Promise<VerificationResult> | undefined {
+  const refusal = run.error;
+  if (!(refusal instanceof WindowsStepToolchainError) || run.abortReason !== undefined)
+    return undefined;
+  const { deps } = host;
+  const supervisor = deps.windowsStepSupervisor;
+  const admit = mavenAdmission(step, deps);
+  if (!supervisor || !admit || executionRootBackend(deps) !== "windows-appcontainer" || !admit())
+    return undefined;
+  const narrow: VerificationDeps = {
+    ...deps,
+    windowsStepSupervisor: refusal.narrow(supervisor, admit),
+    windowsWorkbenchNarrow: undefined,
+    windowsWorkbenchFallback: undefined,
+  };
+  return executeStep(step, { ...host, deps: narrow }, started + step.limits.wallTimeMs).then(
+    (result) => ({ ...result, detail: [refusal.notice, result.detail].filter(Boolean).join("\n") }),
+  );
+}
+
+// Whether the workspace of the steps is ready; false when the run was cancelled meanwhile.
+async function stepWorkspacePrepared(deps: VerificationDeps): Promise<boolean> {
+  try {
+    await deps.prepareStepWorkspace?.(deps.signal);
+  } catch (error) {
+    if (deps.signal?.aborted !== true) throw error;
+  }
+  return deps.signal?.aborted !== true;
 }
 
 // One admitted step: bind the approved script bytes where the host runs them itself, refuse a step
@@ -1188,23 +1444,125 @@ interface StepHost {
 // package-manager call may have read a changed file) and report its output.
 async function executeStep(
   step: VerificationStep,
-  deps: VerificationDeps,
   host: StepHost,
+  deadline?: number,
 ): Promise<VerificationResult> {
+  const input = host.deps;
+  const resolution = stepNetwork(step, input);
+  if (resolution.kind === "fail-closed") {
+    return deniedResult(
+      step,
+      `${ISOLATION_UNAVAILABLE_DENIAL_PREFIX}network egress isolation required but no enforcing sandbox backend is available on this host; refusing to execute untrusted code`,
+    );
+  }
+  // Awaited only when a copy has to be made, so every other step keeps its scheduling.
+  if (input.prepareStepWorkspace !== undefined && !(await stepWorkspacePrepared(input)))
+    return cancelledResult(step);
+  return executePreparedStep(step, host, resolution.network, deadline);
+}
+
+async function executePreparedStep(
+  step: VerificationStep,
+  host: StepHost,
+  network: NetworkPolicy,
+  deadline: number | undefined,
+): Promise<VerificationResult> {
+  const input = host.deps;
+  const deps = workbenchStepDeps(input);
+  if (deps === undefined) return missingStepCopy(step, input);
   const bound = bindStep(step, deps);
   const refusal = scriptsRefusal(step, deps, bound);
-  if (refusal !== undefined) {
-    if (isScriptStep(step)) deps.onScriptBinding?.(refusalOutcome(bound));
-    return deniedResult(step, refusal);
-  }
+  if (refusal !== undefined) return refusedStep(step, deps, bound, refusal);
   const boundRun = bound?.kind === "bound" ? bound : undefined;
-  const { baseSpawn, monitor, resolution } = host;
-  const run = await runStep(step, deps, baseSpawn, monitor, resolution.network, boundRun); // NOSONAR typescript:S9382 -- verification steps run one after another by contract.
+  const { baseSpawn, monitor } = host;
+  const started = globalThis.performance.now();
+  const run = await runStep(step, deps, baseSpawn, monitor, network, boundRun, deadline);
+  const narrowed = narrowerWorkbenchStep(step, host, run, started);
+  if (narrowed !== undefined) return narrowed;
+  if (selectWorkbenchHost(host, run.error, run.abortReason)) {
+    if (input.signal?.aborted) return cancelledResult(step);
+    return executeStep(step, host, started + step.limits.wallTimeMs);
+  }
+  const settled = settleStep(step, deps, run, monitor, boundRun !== undefined);
+  return explainScriptRefusal(settled, step, { ...host, deps }, run, started, network);
+}
+
+const SCRIPT_PROBE_TIMEOUT_MS = 30_000;
+
+function runsOnWindowsItself(deps: VerificationDeps): boolean {
+  if ((deps.platform ?? process.platform) !== "win32") return false;
+  return deps.windowsWorkbenchHost !== undefined || deps.windowsStepSupervisor !== undefined;
+}
+
+function startedLauncher(
+  step: VerificationStep,
+  run: StepRun,
+  deps: VerificationDeps,
+  recordUnreadable: () => void,
+): ScriptLauncher | undefined {
+  if (run.result === undefined) return undefined;
+  const { root } = deps.stepWorkspace?.() ?? deps.workspace;
+  const fs = deps.fs ?? nodeWorkspaceFs;
+  return silentScriptLauncher(step, run.result, { root, fs, recordUnreadable });
+}
+
+// A check that ended silently because Windows refused a script file is still a failed step for every
+// authority decision. Only its detail names the cause, so nobody repairs code that is not broken.
+async function explainScriptRefusal(
+  settled: VerificationResult,
+  step: VerificationStep,
+  host: StepHost,
+  run: StepRun,
+  started: number,
+  network: NetworkPolicy,
+): Promise<VerificationResult> {
+  const { deps } = host;
+  const record = deps.onWindowsScriptProbe;
+  // A caller that does not record the answer is not asked for one, and a container runs no `.cmd`.
+  if (record === undefined || !runsOnWindowsItself(deps)) return settled;
+  const unreadable = (): void => {
+    record("inconclusive", 0);
+  };
+  const launcher =
+    settled.status === "failed" ? startedLauncher(step, run, deps, unreadable) : undefined;
+  if (run.result === undefined || launcher === undefined) return settled;
+  const probe: VerificationStep = { ...step, command: "npm", args: scriptProbeArgs(launcher) };
+  const asked = globalThis.performance.now();
+  const deadline = Math.min(started + step.limits.wallTimeMs, asked + SCRIPT_PROBE_TIMEOUT_MS);
+  const answer = await runStep(
+    probe,
+    deps,
+    host.baseSpawn,
+    host.monitor,
+    network,
+    undefined,
+    deadline,
+  );
+  const outcome = scriptProbeOutcome(run.result, answer.result);
+  record(outcome, Math.round(globalThis.performance.now() - asked));
+  return outcome === "refused" ? { ...settled, detail: WINDOWS_SCRIPT_REFUSAL } : settled;
+}
+
+function settleStep(
+  step: VerificationStep,
+  deps: VerificationDeps,
+  run: StepRun,
+  monitor: ResourceMonitor,
+  bound: boolean,
+): VerificationResult {
   const unchanged = scriptsMatchApproval(step, deps);
+  const hostStep = deps.windowsWorkbenchHost !== undefined;
+  const changedText =
+    hostStep && run.result === undefined ? SCRIPTS_CHANGED_TEXT : SCRIPTS_CHANGED_DURING_TEXT;
   const result = unchanged
-    ? toResult(step, run, deps.workspace.root, monitor.canEnforceProcessTreeMemory())
-    : deniedResult(step, `${SCRIPTS_CHANGED_DENIAL_PREFIX}${SCRIPTS_CHANGED_DURING_TEXT}`);
-  reportRanBinding(step, deps, ranBindingOutcome(unchanged, boundRun !== undefined));
+    ? toResult(step, run, deps.workspace.root, monitor.canEnforceProcessTreeMemory(), hostStep)
+    : deniedResult(step, `${SCRIPTS_CHANGED_DENIAL_PREFIX}${changedText}`);
+  const unstarted =
+    hostStep ||
+    run.error instanceof WindowsStepUnavailableError ||
+    (deps.windowsStepSupervisor !== undefined && run.error instanceof CommandDeniedError);
+  if (!unstarted || run.result !== undefined || !unchanged)
+    reportRanBinding(step, deps, ranBindingOutcome(unchanged, bound));
   reportStepOutput(deps, step, run, result);
   return result;
 }
@@ -1228,22 +1586,18 @@ function reportRanBinding(
 
 async function runPlanSteps(
   plan: VerificationPlan,
-  deps: VerificationDeps,
-  baseSpawn: SpawnFn,
-  monitor: ResourceMonitor,
+  host: StepHost,
 ): Promise<{ readonly results: readonly VerificationResult[]; readonly cancelled: boolean }> {
   const results: VerificationResult[] = [];
-  const mode = deps.networkEnforcement ?? "enforce-or-fail-closed";
-  const available = deps.enforcedNetworkAvailable ?? false;
   let cancelled = false;
   for (const step of plan.steps) {
-    const early = preExecutionResult(step, cancelled, deps.signal);
+    const early = preExecutionResult(step, cancelled, host.deps.signal);
     if (early !== undefined) {
       results.push(early.result);
       cancelled = early.cancelled;
       continue;
     }
-    const processTreeMemoryEnforced = monitor.canEnforceProcessTreeMemory();
+    const processTreeMemoryEnforced = host.monitor.canEnforceProcessTreeMemory();
     if (step.limits.maxMemoryBytes !== undefined && !processTreeMemoryEnforced) {
       results.push(
         deniedResult(
@@ -1254,49 +1608,81 @@ async function runPlanSteps(
       );
       continue;
     }
-    const resolution = resolveStepNetwork(step.limits, mode, available);
-    if (resolution.kind === "fail-closed") {
-      results.push(
-        deniedResult(
-          step,
-          `${ISOLATION_UNAVAILABLE_DENIAL_PREFIX}network egress isolation required but no enforcing sandbox backend is available on this host; refusing to execute untrusted code`,
-        ),
-      );
-      continue;
-    }
-    const result = await executeStep(step, deps, { baseSpawn, monitor, resolution }); // NOSONAR typescript:S9382 -- verification steps run one after another by contract.
+    const result = await executeStep(step, host); // NOSONAR typescript:S9382 -- verification steps run one after another by contract.
     results.push(result);
     cancelled ||= result.status === "cancelled";
   }
   return { results, cancelled };
 }
 
-export async function runVerification(
+// Never infer a host selection from a failed launch, a missing probe or an inherited network.
+// The ordinary SDK and editor paths keep the execution-root requirement.
+function validWorkbenchHost(deps: VerificationDeps): boolean {
+  const availability = deps.sandboxAvailability;
+  return (
+    (deps.platform ?? process.platform) === "win32" &&
+    deps.networkEnforcement === "inherit" &&
+    deps.enforcedNetworkAvailable === false &&
+    availability?.docker !== undefined &&
+    !availability.docker &&
+    !availability.podman &&
+    availability.windowsAppContainer !== true &&
+    deps.windowsStepSupervisor === undefined
+  );
+}
+
+// A caller that pinned no backends (`keiko verify`, a workflow) gets the host's, without a Docker or
+// Podman that is installed and does not answer (#4947).
+function servedBackendsFor(deps: VerificationDeps): ReturnType<typeof servedHostBackends> {
+  if (deps.sandboxAvailability !== undefined) return undefined;
+  return servedHostBackends({
+    cwd: deps.workspace.root,
+    processEnv: deps.processEnv ?? process.env,
+    platform: deps.platform ?? process.platform,
+    windowsAppContainer: deps.windowsStepSupervisor !== undefined,
+    onTerminated: deps.onTerminated,
+  });
+}
+
+export function runVerification(
+  plan: VerificationPlan,
+  deps: VerificationDeps,
+): Promise<VerificationReport> {
+  // Awaited only when a container engine has to be asked, for the reason the bootstrap gives below.
+  const served = servedBackendsFor(deps);
+  if (served === undefined) return runVerificationOn(plan, deps);
+  return served.then(({ availability: sandboxAvailability, engines }) => {
+    for (const { engine, answer } of engines)
+      if (answer !== "answered") deps.onContainerEnginePassedOver?.(engine);
+    return runVerificationOn(plan, { ...deps, sandboxAvailability });
+  });
+}
+
+async function runVerificationOn(
   plan: VerificationPlan,
   deps: VerificationDeps,
 ): Promise<VerificationReport> {
   const now = deps.now ?? Date.now;
   const startedAtMs = now();
   const workspaceRoot = deps.workspace.root;
-  if (plan.workspaceRoot !== workspaceRoot) {
-    return rootMismatchReport(plan, workspaceRoot, startedAtMs, now);
+  const refusal = planRefusal(plan, deps);
+  if (refusal !== undefined) {
+    const results = plan.steps.map((step) => deniedResult(step, refusal));
+    return finishReport(workspaceRoot, results, false, startedAtMs, now);
   }
-  const baseSpawn = deps.spawn ?? nodeSpawnFn;
+  const host: StepHost = {
+    deps,
+    baseSpawn: deps.spawn ?? nodeSpawnFn,
+    monitor: deps.monitor ?? nodeResourceMonitor,
+  };
   // Awaited only when enabled: the default path keeps the exact scheduling it always had, so a
   // caller that aborts or advances timers right after starting a run sees no extra tick.
   const bootstrap =
-    (deps.dependencyBootstrap ?? "off") === "auto"
-      ? await bootstrapDependencies(plan, deps, baseSpawn)
-      : undefined;
-  if (bootstrap !== undefined && stepsLackDependencies(bootstrap, deps)) {
+    (deps.dependencyBootstrap ?? "off") === "auto" ? await dependenciesFor(plan, host) : undefined;
+  if (bootstrap !== undefined && stepsLackDependencies(bootstrap, host.deps)) {
     const results = dependenciesUnavailableResults(plan, bootstrap);
     return finishReport(workspaceRoot, results, false, startedAtMs, now, bootstrap.summary);
   }
-  const { results, cancelled } = await runPlanSteps(
-    plan,
-    deps,
-    baseSpawn,
-    deps.monitor ?? nodeResourceMonitor,
-  );
+  const { results, cancelled } = await runPlanSteps(plan, host);
   return finishReport(workspaceRoot, results, cancelled, startedAtMs, now, bootstrap?.summary);
 }

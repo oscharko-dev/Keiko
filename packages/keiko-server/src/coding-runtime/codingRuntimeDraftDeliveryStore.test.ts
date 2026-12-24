@@ -230,7 +230,7 @@ describe("durable draft delivery in the owning runtime store", () => {
       store.recordDraftDelivery(proposed, null);
       const pushing = { ...proposed, phase: "pushing", reason: "in-flight", revision: 1 } as const;
       store.recordDraftDelivery(pushing, 0);
-      store.markNonterminalRecoveryRequired(at);
+      store.closeInterruptedRuns(at);
       const restored = createCodingRuntimeSnapshotStore(db).get("run-1");
       expect(restored?.state).toBe("recovery-required");
       expect(restored?.draftDelivery).toEqual(pushing);
@@ -245,21 +245,13 @@ function successor(
   predecessorRunId = "run-1",
   runId = "run-2",
 ): CodingRuntimeSnapshot {
-  store.markNonterminalRecoveryRequired(at);
-  store.acknowledgeRecovery(predecessorRunId, at);
-  // Linked successor creation settles this acknowledged predecessor atomically with its insert.
+  store.closeInterruptedRuns(at);
   const prior = store.get(predecessorRunId);
   if (prior === undefined) throw new Error("missing test predecessor");
   const shared = Object.fromEntries(
     Object.entries(prior).filter(
       ([key]) =>
-        !new Set([
-          "draftDelivery",
-          "verifiedCommitResult",
-          "terminalAt",
-          "recoveryAcknowledgedAt",
-          "failureCode",
-        ]).has(key),
+        !new Set(["draftDelivery", "verifiedCommitResult", "terminalAt", "failureCode"]).has(key),
     ),
   ) as Omit<
     CodingRuntimeSnapshot,
@@ -373,7 +365,7 @@ describe("draft delivery predecessor recovery", () => {
     }
   });
 
-  it("retains the original verified provenance across a second acknowledged restart", () => {
+  it("retains the original verified provenance across a second restart", () => {
     const db = new DatabaseSync(":memory:");
     try {
       const store = storeWithRun(db);
@@ -430,8 +422,8 @@ describe("draft delivery predecessor recovery", () => {
         "' WHERE run_id='run-2'",
     ],
     [
-      "unacknowledged recovery",
-      "UPDATE coding_runtime_snapshots SET recovery_acknowledged_at=NULL WHERE run_id='run-1'",
+      "a run that is still open",
+      "UPDATE coding_runtime_snapshots SET terminal_at=NULL, workbench_slot=1 WHERE run_id='run-1'",
     ],
     [
       "source authority mismatch",

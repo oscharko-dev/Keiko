@@ -74,6 +74,6 @@
   "ignoreStatic": false,
   "timeoutMS": 30000,
   "timeoutFactor": 2.5,
-  "concurrency": 16,
+  "concurrency": "75%",
   "tempDirName": ".stryker-debug-launch-tmp"
 }

@@ -3,9 +3,8 @@ import { currentJiraChatCredential, type JiraChatAuthorityDeps } from "./jiraCha
 import type { JiraLivePodCredential } from "./jiraPodAccess.js";
 
 /**
- * The one definition of a Jira connection's identity inside Chat: the credential and its
- * generation, never the credential itself. Everything that binds work to a connection (the
- * managed connection a tool runs on, the fingerprint a staged draft is stored under) reads it here.
+ * The identity of the credential a tool runs on: the connection and the token's generation, never
+ * the credential itself. A running report is bound to it.
  */
 export function jiraConnectionIdentity(
   credential: Pick<JiraLivePodCredential, "authRef" | "generation">,
@@ -13,14 +12,15 @@ export function jiraConnectionIdentity(
   return `${credential.authRef}:${String(credential.generation)}`;
 }
 
-/** The fingerprint a draft is stored under and must be resolved under. */
+/**
+ * The fingerprint a draft is stored under and must be resolved under: the instance and the
+ * connection, not the token's generation, so a renewed token keeps the draft. A write of it still
+ * needs an approval bound to the current generation.
+ */
 export function jiraChatConnectionFingerprint(
-  credential: Pick<JiraLivePodCredential, "baseUrl" | "authRef" | "generation">,
+  credential: Pick<JiraLivePodCredential, "baseUrl" | "authRef">,
 ): string {
-  return connectionFingerprint({
-    baseUrl: credential.baseUrl,
-    identity: jiraConnectionIdentity(credential),
-  });
+  return connectionFingerprint({ baseUrl: credential.baseUrl, identity: credential.authRef });
 }
 
 /** The Chat's connection now, by its Pod binding; undefined when it has no ready Jira Pod. */

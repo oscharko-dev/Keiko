@@ -877,7 +877,10 @@ function admitExisting(
   existing: WorkspaceInstance | undefined,
 ): void {
   if (existing === undefined) return;
-  request.admit?.({ kind: "workspace-transition", workspaceId: existing.workspaceId });
+  // Reusing a healthy worktree only binds it; anything that may rebuild it is a write.
+  const binds = existing.health === "healthy" && request.operatorApprovedRepair !== true;
+  const kind = binds ? "workspace-binding" : "workspace-transition";
+  request.admit?.({ kind, workspaceId: existing.workspaceId });
 }
 
 async function provisionLocked(

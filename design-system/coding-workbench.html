@@ -113,7 +113,7 @@
         font-variant-numeric: tabular-nums;
       }
       .wb-add {
-        color: var(--accent-text);
+        color: var(--feedback-success);
         font-family: var(--font-mono);
       }
       .wb-del {
@@ -130,7 +130,7 @@
         background: var(--card);
       }
       .wb-cmd.fail {
-        border-color: var(--feedback-danger);
+        border-color: var(--line-strong);
       }
       .wb-cmd .hd {
         display: flex;
@@ -269,7 +269,10 @@
           A professional developer hands a task to an agent and wants to watch it work: what it
           thinks, which tool it calls with which arguments, how long each step takes, what it
           changed and where it waits. The transcript shows every step the run's public event stream
-          reports, in one calm column, and never invents a fact the stream did not carry.
+          reports, in one calm column, and never invents a fact the stream did not carry. The window
+          around it (header, dock, decisions, turn summary and review) is specified in
+          <a href="coding-workbench-frame.html">Workbench Frame</a>, which wins where the two
+          differ.
         </p>
       </header>
 
@@ -286,14 +289,30 @@
           </p>
         </div>
         <p>
-          When the macOS process guard is unavailable, the run status shows a quiet information icon
-          and the notice
-          <b>
-            Process protection is unavailable. The macOS sandbox confines this run. Endpoint
-            Security cannot verify when the run's processes end.
-          </b>
-          The notice follows the displayed run and waits while a new Start is pending. The run
-          retains its own progress and Stop control.
+          When a successful run has check results, the live status line names the latest result of
+          each check in that run. <b>Run finished. Tests: Not run</b> tells the person that the task
+          ended while a test request was blocked. A check interrupted before a verdict reads
+          <b>Incomplete</b>. Without current results from the server, the status reads
+          <b>Run finished</b>. Starting the next run clears the previous results.
+        </p>
+        <p>
+          A run without its process guard shows a <a href="messages.html#notices">notice</a> that a
+          person can close: <b>This run works without the Windows sandbox</b> on Windows,
+          <b>The macOS sandbox confines this run</b> on macOS. It appears in the run status, belongs
+          to the displayed run and waits while a new Start is pending. Closing it closes it in every
+          window, task and tab until Keiko is started again. The notice stays at two short
+          sentences. <b>Readiness details</b> give the full explanation with the same link. When the
+          notice closes, they take the focus, or the status line of the run while they sit in the
+          closed information panel. The run retains its own progress and Stop control.
+        </p>
+        <p>
+          When the runtime offers Build alone, the information panel names the agent and explains
+          the available tools above Details. The agent can edit files when the selected mode allows
+          it. Checks require a protected runner. The composer only shows an agent switch when there
+          is a choice. On Windows, Plan lets the agent inspect the project. Build permits file
+          changes and project checks within the selected mode. The panel explains that checks may
+          run with the signed-in account’s file and network access. On macOS the Plan description
+          explains the task and the selected permissions. Switching agents keeps those permissions.
         </p>
         <figure class="wb-run" aria-label="Specimen of a coding run transcript">
           <div class="wb-you"><small>You</small>Durations under 10 s should show one decimal.</div>
@@ -302,10 +321,14 @@
             ><i>The formatter lives in src/format/duration.ts. I should read it first…</i>
           </div>
           <div>I'll read the formatter and its callers first.</div>
-          <div class="wb-group">Read 1 file · Ran 1 search ⌄</div>
+          <div class="wb-group">
+            Read 1 file · Ran 1 search
+            <span class="ico" data-licon="chevron" data-size="12" aria-hidden="true"></span>
+          </div>
           <div class="wb-row">
-            <span class="ic">✓</span><span class="nm">Edit file</span
-            ><span class="sub">src/format/duration.ts</span
+            <span class="ic"
+              ><span class="ico" data-licon="check" data-size="12" aria-hidden="true"></span></span
+            ><span class="nm">Edit file</span><span class="sub">src/format/duration.ts</span
             ><span class="end"><span class="wb-add">+4</span> <span class="wb-del">-2</span></span>
           </div>
           <div class="wb-cmd fail">
@@ -316,13 +339,16 @@
             </div>
           </div>
           <div class="wb-row">
-            <span class="ic">✓</span><span class="nm">Subagent</span
+            <span class="ic"
+              ><span class="ico" data-licon="check" data-size="12" aria-hidden="true"></span></span
+            ><span class="nm">Subagent</span
             ><span class="sub">explore — Find every caller of formatDuration</span
             ><span class="end">Took 18.4 s</span>
           </div>
           <div class="wb-row">
-            <span class="ic run">◌</span><span class="nm">Run command</span
-            ><span class="sub">npm test -- duration</span><span class="end">Running for 3 s</span>
+            <span class="ic run"><span class="c-live" aria-hidden="true"></span></span
+            ><span class="nm">Run command</span><span class="sub">npm test -- duration</span
+            ><span class="end">Running for 3 s</span>
           </div>
         </figure>
       </section>
@@ -366,7 +392,10 @@
             <ul>
               <li>Announce streaming reasoning to screen readers (the stream is a live log).</li>
               <li>Label it "Unverified" in warning colour; the timeline states that once.</li>
-              <li>Show a thinking duration: the stream carries no reasoning timestamps.</li>
+              <li>
+                Show how long it thought: the stream carries no reasoning timestamps. The living
+                line may count the time since the last event, because Keiko measures that itself.
+              </li>
               <li>Keep it in history, evidence or the Activity Log. It is live content only.</li>
             </ul>
           </div>
@@ -390,20 +419,23 @@
         </div>
         <div class="wb-run">
           <div class="wb-row">
-            <span class="ic">✓</span><span class="nm">Read file</span
-            ><span class="sub">src/format/duration.ts</span>
+            <span class="ic"
+              ><span class="ico" data-licon="check" data-size="12" aria-hidden="true"></span></span
+            ><span class="nm">Read file</span><span class="sub">src/format/duration.ts</span>
           </div>
           <div class="wb-row">
-            <span class="ic">✓</span><span class="nm">Search in files</span
-            ><span class="sub">formatDuration\(</span>
+            <span class="ic"
+              ><span class="ico" data-licon="check" data-size="12" aria-hidden="true"></span></span
+            ><span class="nm">Search in files</span><span class="sub">formatDuration\(</span>
           </div>
           <div class="wb-row">
-            <span class="ic">✓</span><span class="nm">Read file</span
-            ><span class="sub">…/src/ui/RunHeader.tsx</span>
+            <span class="ic"
+              ><span class="ico" data-licon="check" data-size="12" aria-hidden="true"></span></span
+            ><span class="nm">Read file</span><span class="sub">…/src/ui/RunHeader.tsx</span>
           </div>
           <div class="wb-row">
-            <span class="ic run">◌</span><span class="nm">Fetch web page</span
-            ><span class="sub">https://vitest.dev/api/</span
+            <span class="ic run"><span class="c-live" aria-hidden="true"></span></span
+            ><span class="nm">Fetch web page</span><span class="sub">https://vitest.dev/api/</span
             ><span class="end">Running for 2 s</span>
           </div>
         </div>
@@ -462,7 +494,63 @@
           Every call opens to what went in and what came out (owner decision 2026-11-30): a shell's
           command or any other tool's arguments as indented JSON, the result as its first and last
           lines with the lines between counted, and the error the tool returned. All of it is
-          untrusted workspace text: rendered as text, under the credential floor, never logged.
+          untrusted workspace text: rendered as text, under the credential floor, never logged. A
+          refused edit opens with the reason, including a failed read when known, and one next step.
+          A lost connection or an expired wait can leave the result unknown. Ask the person to check
+          the files before continuing. Distinguish this from a change that never started or a write
+          that Keiko restored. Only ask for a decision on an actual pending review.
+        </p>
+        <p style="color: var(--fg-muted); max-width: 66ch">
+          An earlier edit can leave a temporary file that Keiko may not remove yet. The read or edit
+          it holds up keeps the amber “Blocked by Keiko” label, because the person can act now. The
+          row names the temporary file, its folder and what to do, and never claims that another
+          program has the file open. Such a file is a second name of the person’s own file, so
+          moving it changes nothing:
+        </p>
+        <ul style="color: var(--fg-muted); max-width: 66ch">
+          <li lang="en">
+            “Keiko changed no files. An earlier edit left the temporary file {name} in the folder
+            {folder}, and Keiko can’t remove it yet. Close other programs that use its folder, then
+            ask Keiko to try again. If this comes back, save a copy of the temporary file elsewhere,
+            then delete the temporary file.”
+          </li>
+          <li lang="de">
+            „Keiko hat keine Datei geändert. Eine frühere Änderung hat die temporäre Datei {name} im
+            Ordner {folder} hinterlassen, und Keiko kann sie noch nicht entfernen. Schließe andere
+            Programme, die ihren Ordner verwenden, und bitte Keiko dann um einen neuen Versuch.
+            Kommt die Meldung wieder, speichere eine Kopie der temporären Datei an einem anderen Ort
+            und lösche dann die temporäre Datei.“
+          </li>
+        </ul>
+        <p style="color: var(--fg-muted); max-width: 66ch">
+          A blocked read starts with “Keiko didn’t read the file.” / „Keiko hat die Datei nicht
+          gelesen.“ At the top level, or where the page cannot show the folder, the place is “this
+          project” / „in diesem Projekt“.
+        </p>
+        <p style="color: var(--fg-muted); max-width: 66ch">
+          When Keiko can’t put a file back after a failed edit, it keeps the person’s original under
+          a temporary name. This row keeps the red “Tool error” / „Werkzeug-Fehler“ label, because
+          the person’s file has changed. It says that the kept file is the original, names its
+          folder and what to do, and never calls it a leftover. Without a kept original the row only
+          asks for a review of the workspace:
+        </p>
+        <ul style="color: var(--fg-muted); max-width: 66ch">
+          <li lang="en">
+            “Some files could not be restored. Keiko kept your original file as {name} in the folder
+            {folder}. Copy back what is missing before you delete it. Other files named
+            “.keiko-remove…” can be originals too.”
+          </li>
+          <li lang="de">
+            „Einige Dateien konnten nicht wiederhergestellt werden. Keiko hat deine ursprüngliche
+            Datei als {name} im Ordner {folder} behalten. Übernimm daraus, was fehlt, bevor du sie
+            löschst. Auch andere Dateien mit dem Namen ‚.keiko-remove…‘ können Originale sein.“
+          </li>
+        </ul>
+        <p style="color: var(--fg-muted); max-width: 66ch">
+          When a run ends, each window that still showed its approval, file change or build-file
+          trust request replaces the controls with a calm message saying that the request expired. A
+          cancelled or timed-out edit also suggests checking the files. A completed decision closes
+          quietly. Project trust stays independent of the run.
         </p>
       </section>
 
@@ -521,8 +609,9 @@
         </div>
         <div class="wb-run">
           <div class="wb-row">
-            <span class="ic">✓</span><span class="nm">Edit file</span
-            ><span class="sub">src/format/duration.ts</span
+            <span class="ic"
+              ><span class="ico" data-licon="check" data-size="12" aria-hidden="true"></span></span
+            ><span class="nm">Edit file</span><span class="sub">src/format/duration.ts</span
             ><span class="end"><span class="wb-add">+4</span> <span class="wb-del">-2</span></span>
           </div>
           <div class="wb-diff">
@@ -603,13 +692,15 @@
           <p>
             The row names the agent and its task ("explore — Find every caller"), runs its clock
             while the child works and opens to the prompt it was given and the report it sent back.
-            When the public event stream carries the child's own steps, they nest under this row
-            with the same row anatomy, indented one level; until then Keiko does not fake them.
+            Many agents, their order, the opened agent and stopping a single one are on
+            <a href="coding-workbench-run.html#agents">Workbench Run</a>. A child's own steps appear
+            only when the runtime delivers them; Keiko does not fake them.
           </p>
         </div>
         <div class="wb-run">
           <div class="wb-row">
-            <span class="ic run">◌</span><span class="nm">Subagent</span
+            <span class="ic run"><span class="c-live" aria-hidden="true"></span></span
+            ><span class="nm">Subagent</span
             ><span class="sub">explore — Find every caller of formatDuration</span
             ><span class="end">Running for 9 s</span>
           </div>
@@ -640,17 +731,118 @@
         </p>
         <p style="color: var(--fg-muted); max-width: 66ch; margin-top: 16px">
           A restored workspace can stay available for reading while Coding holds it. The status
-          names startup, Undo, another Coding operation, or pending recovery. Check again reads the
-          binding after a temporary hold. A pending recovery points to Acknowledge recovery on the
-          matching run, or opens Coding History when that run is elsewhere. Start and Retry wait for
-          the binding to be verified again. A deliberate repository, branch or location choice goes
-          through the workspace guard while a hold is shown.
+          names startup, Undo or another Coding operation, and Check again reads the binding after
+          the temporary hold. Start and Retry wait for the binding to be verified again. A
+          deliberate repository, branch or location choice goes through the workspace guard while a
+          hold is shown. When Start or Retry is refused, keep the draft. Show the reported cause and
+          next step as a quiet status even if a refresh has replaced the refusal. Only mention
+          another window when the server confirms it.
         </p>
+        <p style="color: var(--fg-muted); max-width: 66ch; margin-top: 16px">
+          An interrupted run holds nothing back. Every window can start its next run at once, in the
+          same task or in a new one, and nobody confirms anything first. The run leaves one compact
+          info message (<a href="messages.html#mapping">Messages · Mapping</a>, drawn in
+          <a href="coding-workbench-frame.html#calm">Frame · Situations</a>): what ended it when
+          that is known, that the changes so far stay, and what to check. Name the last action only
+          when it was still open as the run ended, and never promise that the interrupted run comes
+          back. When Keiko could not confirm that all programs of a run have ended, the message says
+          that one may still change files and offers a new worktree; this holds for a finished run
+          too, whose result stands. The message carries the error report beside its other actions.
+          It stays with its run, also in the conversation opened from Coding History, until the
+          person closes it. Only one action of Keiko itself that still writes in the same folder can
+          delay the next run there, for a minute at most, and the status says so.
+        </p>
+        <p style="color: var(--fg-muted); max-width: 66ch; margin-top: 16px">
+          If a workspace switch from Coding History is refused, show the selected task title and
+          saved conversation read-only, starting at its newest message. A calm notice explains why.
+          Try again requests the switch, Coding History opens the task list and Back to Workbench
+          returns to the current workspace. Hide the composer, task and run actions, file links and
+          interactive tool details until the workspace opens.
+        </p>
+        <p style="color: var(--fg-muted); max-width: 66ch; margin-top: 16px">
+          When a connected Workbench cannot read its model source or catalog, Refresh models appears
+          beside the error. It rereads availability and keeps the draft for the person to start.
+          Reconnecting the browser checks each open Workbench's run status again. A failed
+          run-status read offers Retry status check in the affected window. It reads the current run
+          again without sending the task or repeating a Stop request. A recovery Retry needs a
+          current run status. Check tool calling shows progress for an explicit check and keeps the
+          draft. If Keiko cannot fully undo an edit, the first failure stops the run and asks the
+          person to review the workspace before continuing. The message explains that Keiko could
+          not safely apply an edit. A check that could not start keeps its own status. Say that
+          edits are preserved and offer a manual check if permitted. Name an operating system only
+          when the run identifies it.
+        </p>
+        <figure class="wb-run" aria-label="Browser session check and keyboard focus">
+          <figcaption>
+            <b>Browser session check failed</b>. After the automatic checks end, show one quiet
+            status and a button. In this example the check stays unavailable. Try the button with
+            Enter or Space to return to the draft.
+          </figcaption>
+          <div class="wb-wait" style="flex-wrap: wrap">
+            <output>Keiko could not check this browser session.</output>
+            <button type="button" class="c-btn c-btn--sm" id="wb-check-session">
+              Check browser session again
+            </button>
+          </div>
+          <label for="wb-check-draft">Task instructions</label>
+          <textarea id="wb-check-draft" class="c-field c-field--area">
+Review the parser tests.</textarea>
+          <div class="wb-wait" style="flex-wrap: wrap">
+            <button type="button" class="c-btn" id="wb-start-example" aria-disabled="true">
+              Start coding run
+            </button>
+            <output id="wb-start-reason" hidden>Keiko could not check this browser session.</output>
+          </div>
+        </figure>
+        <script>
+          document.getElementById("wb-check-session").addEventListener("click", () => {
+            document.getElementById("wb-check-draft").focus();
+          });
+          document.getElementById("wb-start-example").addEventListener("click", (event) => {
+            document.getElementById("wb-start-reason").hidden = false;
+            event.currentTarget.setAttribute("aria-describedby", "wb-start-reason");
+          });
+        </script>
+        <div class="wb-rules" style="margin-top: var(--space-5)">
+          <div class="card">
+            <h3>While Start is unavailable</h3>
+            <ul>
+              <li>
+                Keep Start keyboard reachable. When the person tries to send, explain the reason
+                beside the composer and connect it with <code>aria-describedby</code>. Say “still
+                checking” only for a pending read, such as “Keiko is still checking the current run
+                state.”
+              </li>
+              <li>
+                When a read fails, name the failed check and its retry action. If the browser is
+                unpaired, tell the person to open Keiko through the launcher.
+              </li>
+              <li>
+                A missing model or workspace gets a setup hint. A model gateway that cannot be
+                reached points to Settings &gt; Models.
+              </li>
+            </ul>
+          </div>
+          <div class="card">
+            <h3>Once the cause is known</h3>
+            <ul>
+              <li>
+                Name the workspace condition or the operation holding it. A run waiting for input
+                says “The current Coding run waits for your decision. Answer its request first.”
+              </li>
+              <li>
+                Refresh models, Check browser session again and Check tool calling return focus to
+                this window’s draft before the control disappears. Keep the text and never send it
+                automatically.
+              </li>
+            </ul>
+          </div>
+        </div>
         <p style="color: var(--fg-muted); max-width: 66ch; margin-top: 16px">
           Retry names the mode it requests and shows the previous run's retained connector choices,
           including Jira administration. Start a new task to choose other access. If Keiko cannot
-          read the previous run's settings, acknowledge recovery first. Until then, the current
-          draft and its attachments stay in the composer.
+          read the previous run's settings, the message says so and offers a new task; the draft and
+          its attachments stay in the composer.
         </p>
         <p style="color: var(--fg-muted); max-width: 66ch; margin-top: 16px">
           A Chat handoff that would exceed the task limit leaves the full handoff pending and keeps
@@ -675,6 +867,22 @@
           stay. Before that acknowledgment it directs the reader to Coding History. The visible
           explanation uses an info icon and body-small text on the secondary surface. A single
           standing status outside the scrollable activity log announces the explanation.
+        </p>
+        <p style="color: var(--fg-muted); max-width: 66ch; margin-top: 16px">
+          A read that fails says so where its result would appear, with the control that asks again.
+          When the changes list or a file diff reaches its deadline, the message says that reading
+          took too long, not only that it failed. In the Changes view this is the inline message of
+          messages.html, with what happened as its title and the retry as its action. A step whose
+          details were left out of the feed and cannot be read shows one quiet line with "Load
+          again", as a command row does; details that are no longer held say so without a control.
+          Where the composer is too narrow for the model's name, the model button's accessible name
+          and tooltip carry it, in Chat and in the Workbench alike.
+        </p>
+        <p style="color: var(--fg-muted); max-width: 66ch; margin-top: 16px">
+          If Keiko cannot load a saved session to continue or fork a task, the run failure gives the
+          observed reason. The session was unavailable, loading took too long, or the response was
+          incomplete, invalid or too large. The message suggests trying the task again, or starting
+          a new task if the response was too large.
         </p>
         <p style="color: var(--fg-muted); max-width: 66ch; margin-top: 16px">
           While #4846 hides memory, omit this disclosure and all related notices. If re-enabled, the
@@ -751,6 +959,11 @@
             switch follows its Settings eligibility for this runtime. Ineligible servers show the
             Settings change needed. A server already picked stays visible and can be removed. New
             picks wait for the current Settings read. A failed read offers Load again.
+          </p>
+          <p>
+            When the Windows Workbench offers Knowledge Pods alone, the menu keeps the Knowledge
+            switches and hides the Jira and GitHub pickers. The run can read only the selected
+            Knowledge Pods. Selecting a Pod leaves every configured MCP server switch as it was.
           </p>
           <p>
             Chat and Coding Workbench keep the last Jira rows visible while the list reloads. A

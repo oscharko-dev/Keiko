@@ -181,7 +181,16 @@ export class RateLimitError extends GatewayError {
 
 export class TimeoutError extends GatewayError {
   readonly code = ERROR_CODES.TIMEOUT;
-  readonly retryable = true;
+  readonly retryable: boolean = true;
+}
+
+/**
+ * The time the CALLER allowed ran out, such as the short limit around an optional query rewrite. The
+ * provider was not given its own time to answer, so this says nothing about the provider: it is
+ * never retried and never counts against the model.
+ */
+export class CallerDeadlineError extends TimeoutError {
+  override readonly retryable = false;
 }
 
 export class CancelledError extends GatewayError {
@@ -271,6 +280,27 @@ export class ProviderEmptyAnswerError extends ProviderError {
   constructor(modelId: string, secrets: readonly string[] = [], afterReasoning = false) {
     super(`provider returned an empty assistant response for '${modelId}'`, 200, secrets);
     this.afterReasoning = afterReasoning;
+  }
+}
+
+// A provider answer the gateway cannot read, although the provider answered (HTTP 200): neither a
+// transport cut nor an outage, so it never counts toward the circuit breaker and never opens the
+// outage window. `json-invalid` is one complete SSE data line that is not JSON: a fault of that one
+// answer, so it is retried with the provider's attempt count, like any other answer nothing could be
+// done with. `size-exceeded` is an answer over the body size limit: the identical request produces
+// the identical oversized answer, so it is final. `reason` is the closed class, never provider text.
+export class ProviderResponseInvalidError extends ProviderError {
+  override readonly retryable: boolean;
+  readonly reason: "json-invalid" | "size-exceeded";
+
+  constructor(
+    modelId: string,
+    reason: "json-invalid" | "size-exceeded",
+    secrets: readonly string[] = [],
+  ) {
+    super(`provider response for '${modelId}' was unusable (${reason})`, 200, secrets);
+    this.reason = reason;
+    this.retryable = reason === "json-invalid";
   }
 }
 

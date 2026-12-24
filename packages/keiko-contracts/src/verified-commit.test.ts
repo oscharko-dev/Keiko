@@ -74,6 +74,19 @@ describe("closed verified commit receipt", () => {
   ])("rejects a contradictory or malformed receipt %j", (change) => {
     expect(isVerifiedCommitResult({ ...receipt, ...change })).toBe(false);
   });
+  it("names the red checks on the one reason that holds a commit on them, and only there", () => {
+    const held = {
+      ...receipt,
+      status: "verification-failed",
+      reason: "earlier-check-failed",
+      failedChecks: ["test"],
+    };
+    expect(isVerifiedCommitResult(held)).toBe(true);
+    for (const failedChecks of [undefined, [], ["test", "test"], ["invented"]])
+      expect(isVerifiedCommitResult({ ...held, failedChecks })).toBe(false);
+    expect(isVerifiedCommitResult({ ...held, reason: "verification-failed" })).toBe(false);
+    expect(isVerifiedCommitResult({ ...held, status: "blocked" })).toBe(false);
+  });
 });
 
 describe("message-policy violation codes on a blocked receipt (#3390)", () => {

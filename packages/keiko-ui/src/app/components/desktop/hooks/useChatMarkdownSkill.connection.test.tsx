@@ -75,7 +75,9 @@ describe("Chat skill recovery after a browser connection ends (#4407)", () => {
     render(<Harness />);
     await waitFor(() => expect(fetchMarkdownSkillSelection).toHaveBeenCalledTimes(1));
     await act(async () => fireEvent.focus(window));
-    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent(CONNECTION_HINT));
+    await waitFor(() => expect(reportClientDiagnostic).toHaveBeenCalled());
+    // The header's one notice says that the browser is not connected; a chat does not repeat it.
+    expect(screen.queryByText(CONNECTION_HINT)).toBeNull();
     expect(
       screen.queryByText("Skills could not be updated. Reload the selection and try again."),
     ).toBeNull();
@@ -85,7 +87,8 @@ describe("Chat skill recovery after a browser connection ends (#4407)", () => {
       expect.objectContaining({ composerActivity: "skill-connection-unavailable" }),
     );
     act(() => notifyCodingAppSessionChanged());
-    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+    await waitFor(() => expect(fetchMarkdownSkillSelection).toHaveBeenCalledTimes(3));
+    expect(screen.queryByRole("alert")).toBeNull();
     expect(changeMarkdownSkillSelection).not.toHaveBeenCalled();
   });
 
@@ -176,13 +179,15 @@ describe("Chat skill recovery after a browser connection ends (#4407)", () => {
     );
   });
 
-  it("shows the reconnect hint before an unpaired Chat can load its selection", async () => {
+  it("leaves the reconnect hint to the header while an unpaired Chat cannot load its selection", async () => {
     vi.mocked(fetchMarkdownSkillSelection).mockRejectedValue(accessRefused());
     render(<Harness />);
-    expect(await screen.findByRole("alert")).toHaveTextContent(CONNECTION_HINT);
+    await waitFor(() => expect(reportClientDiagnostic).toHaveBeenCalled());
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByText(CONNECTION_HINT)).toBeNull();
   });
 
-  it("keeps the reconnect hint out of the control itself, so the composer bar never wraps", async () => {
+  it("keeps the reconnect hint out of the control and the notices, so the composer bar never wraps", async () => {
     vi.mocked(fetchMarkdownSkillSelection).mockRejectedValue(accessRefused());
     function ControlAndNotice(): ReactNode {
       const skill = useChatMarkdownSkill("chat-a");
@@ -198,10 +203,10 @@ describe("Chat skill recovery after a browser connection ends (#4407)", () => {
       );
     }
     render(<ControlAndNotice />);
-    // Positive control: the hook reached the reconnect state and the hint is on screen…
-    expect(await screen.findByRole("alert")).toHaveTextContent(CONNECTION_HINT);
-    expect(screen.getByTestId("notices")).toHaveTextContent(CONNECTION_HINT);
-    // …but only under the input, never inside the control in the bar.
+    // Positive control: the hook reached the reconnect state…
+    await waitFor(() => expect(reportClientDiagnostic).toHaveBeenCalled());
+    // …and the control says nothing about it, neither in the bar nor under the input.
+    expect(screen.getByTestId("notices")).toBeEmptyDOMElement();
     expect(screen.getByTestId("bar")).not.toHaveTextContent(CONNECTION_HINT);
     expect(screen.getByTestId("bar")).toContainElement(
       screen.getByRole("button", { name: "Skills" }),

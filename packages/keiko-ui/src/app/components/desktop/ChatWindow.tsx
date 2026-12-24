@@ -1,6 +1,8 @@
 "use client";
 
 import { formatClockTime, formatDate } from "@/lib/format";
+import { isBrowserSessionWait } from "@/lib/browser-session-wait";
+import { isBrowserSessionRequired } from "@/lib/http";
 import { useLocale } from "@/lib/i18n";
 import { isToolCallingVerificationFresh } from "@oscharko-dev/keiko-contracts/runtime/gateway";
 import {
@@ -48,6 +50,7 @@ import { updateGroundingScopes } from "@/lib/chat-grounding-mutation";
 import Image from "next/image";
 import { flushSync } from "react-dom";
 import {
+  Fragment,
   memo,
   useCallback,
   useEffect,
@@ -57,6 +60,7 @@ import {
   useRef,
   useState,
   type ChangeEvent,
+  type ComponentProps,
   type CSSProperties,
   type Dispatch,
   type PointerEvent,
@@ -90,10 +94,13 @@ import {
   useChatSessionCatalog,
   useChatSessionComposer,
   useChatSessionContext,
-  type ChatSessionComposerApi,
 } from "./context/ChatSessionContext";
+import { BrowserSessionWait } from "./BrowserSessionWait";
+import { InlineMessage } from "./widgets/shared/InlineMessage";
 import { ErrorNoticeFromError } from "./ErrorNotice";
 import { GroundedAnswer } from "./GroundedAnswer";
+import { useBrowserReconnect } from "./hooks/useBrowserReconnect";
+import type { ChatDraftPersistence } from "./hooks/useChatDraft";
 import { useConnectedEvidenceReferences } from "./hooks/useConnectedEvidenceReferences";
 import { ChatContextMeterContainer } from "./ChatContextMeterContainer";
 import {
@@ -112,7 +119,7 @@ import {
   ModelSpeedReadingProvider,
   useReportModelSpeed,
 } from "./model-speed/ModelSpeedReadingContext";
-import { AnswerCopyButton } from "./AnswerCopyButton";
+import { CopyButton } from "./copy/CopyButton";
 import {
   answerReadingText,
   answerWithClaimNotice,
@@ -153,22 +160,25 @@ import {
   AttachDropZone,
   AttachmentStrip,
   AttachRejectionAlert,
-  SentDocumentsNote,
-  SentImagesNote,
+  OmittedDocumentsNote,
 } from "./AttachmentStrip";
+import { ChatSentFiles } from "./files/ChatSentFiles";
 import { exceedsAttachmentLimit } from "./hooks/attachment-limits";
 import { voiceAttachmentNotice } from "./voice-attachment-i18n";
 import { isRunSummaryMessage, RunSummaryCard } from "./WorkflowHandoff";
-import { FileIcon } from "./widgets/shared/projectTree";
+import { FileTypeIcon } from "./files/FileTypeIcon";
+import { useFileText } from "./files/file-text";
+import { useChatFileIntake, userTurnCount } from "./files/useChatFileIntake";
+import type { ShownFile } from "./files/file-model";
+import { useReadingFiles, type ReadingFiles } from "./files/useReadingFiles";
 import {
+  gatewayModelsAwaitBrowser,
   isInFlight,
-  type AttachmentRejectionReason,
   type ChatSessionApi,
   type PendingAttachment,
   type SendMessageOutcome,
   type SendStatus,
   type SentDocumentDisclosure,
-  type SentImageDisclosure,
 } from "./hooks/useChatSession";
 import {
   supportsDictation,
@@ -222,11 +232,24 @@ import type {
 } from "./hooks/useWorkspace.types";
 import { ApiError, fetchFilesSearch } from "@/lib/api";
 import { GitChangeScopePill } from "./GitChangeScopePill";
+import { EarlierMessages, HiddenTurns, type LoadEarlierMessages } from "./EarlierMessages";
+import {
+  CHAT_TURN_ESTIMATED_BLOCK_SIZE_PX,
+  useConversationTurnWindow,
+  type ConversationTurn,
+} from "./conversationTurnWindow";
 import { ConnectedScopePill } from "./ConnectedScopePill";
 import { ConnectorScopePill } from "./ConnectorScopePill";
 
 import { useFollowNewest } from "@/lib/useFollowNewest";
-import { COMPOSER_WRAP_CLASS, ComposerShell, composerEnterSubmits } from "./composer/ComposerShell";
+import {
+  COMPOSER_BOX_CLASS,
+  COMPOSER_SEND_CLASS,
+  COMPOSER_WRAP_CLASS,
+  ComposerNotice,
+  ComposerShell,
+  composerEnterSubmits,
+} from "./composer/ComposerShell";
 import { MarkdownComposer } from "./composer/MarkdownComposer";
 import type { ComposerInputHandle, ComposerKeyEvent } from "./composer/composer-editor-types";
 import {
@@ -254,6 +277,7 @@ import {
 import {
   capsuleNameWithState,
   isReadyCapsule,
+  isReadyCapsuleSet,
   useKnowledgeCatalog,
   type KnowledgeCatalog,
 } from "./knowledge-catalog";
@@ -332,14 +356,10 @@ const REPO_FILE_PICKER_RESULTS_ID = "repo-file-picker-results";
 const REPOSITORY_RESULT_ITEM_STYLE: CSSProperties = { display: "block" };
 const REPOSITORY_RESULT_BUTTON_STYLE: CSSProperties = { width: "100%" };
 
-const CHAT_TURN_WINDOW_THRESHOLD = 120;
-const CHAT_TURN_WINDOW_SIZE = 80;
-const CHAT_TURN_WINDOW_OVERSCAN = 8;
 const CHAT_CONTEXT_COMPACTION_BOUNDARY_TURNS = 48;
 // Debounce for the spoken-dialogue status live region: rapid aura transitions in a fast turn exchange
 // settle before a screen reader announces, so it hears the meaningful state, not every flicker.
 const DIALOG_ANNOUNCE_DEBOUNCE_MS = 400;
-const CHAT_TURN_ESTIMATED_BLOCK_SIZE_PX = 132;
 const MAX_ADMITTED_CANONICAL_VOICE_TURNS = 128;
 
 interface PendingVoiceAnswer {
@@ -466,12 +486,6 @@ function visibleOnly(messages: readonly ChatMessage[]): ChatMessage[] {
   );
 }
 
-interface ConversationTurn {
-  readonly id: string;
-  readonly user: ChatMessage | null;
-  readonly responses: readonly ChatMessage[];
-}
-
 function conversationTurns(messages: readonly ChatMessage[]): readonly ConversationTurn[] {
   const turns: ConversationTurn[] = [];
   let current: { id: string; user: ChatMessage | null; responses: ChatMessage[] } | null = null;
@@ -491,47 +505,6 @@ function conversationTurns(messages: readonly ChatMessage[]): readonly Conversat
   }
 
   return turns;
-}
-
-interface ConversationTurnWindow {
-  readonly turns: readonly ConversationTurn[];
-  readonly beforeCount: number;
-  readonly afterCount: number;
-}
-
-function turnContainsMessage(turn: ConversationTurn, messageId: string): boolean {
-  if (turn.user?.id === messageId) return true;
-  return turn.responses.some((response) => response.id === messageId);
-}
-
-function conversationTurnWindow(
-  turns: readonly ConversationTurn[],
-  focusedMessageId: string | null,
-): ConversationTurnWindow {
-  if (turns.length <= CHAT_TURN_WINDOW_THRESHOLD) {
-    return { turns, beforeCount: 0, afterCount: 0 };
-  }
-
-  let start = Math.max(0, turns.length - CHAT_TURN_WINDOW_SIZE);
-  if (focusedMessageId !== null) {
-    const focusedIndex = turns.findIndex((turn) => turnContainsMessage(turn, focusedMessageId));
-    if (
-      focusedIndex >= 0 &&
-      (focusedIndex < start || focusedIndex >= start + CHAT_TURN_WINDOW_SIZE)
-    ) {
-      start = Math.max(0, focusedIndex - CHAT_TURN_WINDOW_OVERSCAN);
-    }
-  }
-  const end = Math.min(turns.length, start + CHAT_TURN_WINDOW_SIZE);
-  return {
-    turns: turns.slice(start, end),
-    beforeCount: start,
-    afterCount: turns.length - end,
-  };
-}
-
-function conversationTurnSpacerStyle(hiddenTurns: number): CSSProperties {
-  return { blockSize: `${String(hiddenTurns * CHAT_TURN_ESTIMATED_BLOCK_SIZE_PX)}px` };
 }
 
 // No fallback to a placeholder model id — when no eligible models are
@@ -769,7 +742,7 @@ function isCollapsibleAssistantAnswer(content: string): boolean {
 }
 
 // uiux-fix F042 (C208) — quiet per-bubble copy affordance for assistant responses, shared with the
-// Coding Workbench (AnswerCopyButton). The copied text drops the citation markers the grounded
+// Coding Workbench (CopyButton). The copied text drops the citation markers the grounded
 // answer's references cannot resolve.
 function MessageCopyButton({
   content,
@@ -780,16 +753,6 @@ function MessageCopyButton({
   readonly citationCeiling: number;
   readonly grounded: boolean;
 }): ReactNode {
-  const t = useTranslate();
-  const labels = useMemo(
-    () => ({
-      copy: t("chat.copy.message"),
-      copied: t("chat.copy.copied"),
-      copiedStatus: t("chat.copy.copiedStatus"),
-      failedStatus: t("chat.copy.failedStatus"),
-    }),
-    [t],
-  );
   const onOutcome = useCallback(
     (error?: unknown) => {
       reportAnswerCopy({ content, citationCeiling, grounded }, error);
@@ -797,9 +760,10 @@ function MessageCopyButton({
     [citationCeiling, content, grounded],
   );
   return (
-    <AnswerCopyButton
+    <CopyButton
+      what="answer"
+      place="row"
       text={copyableMessageText(content, citationCeiling)}
-      labels={labels}
       onOutcome={onOutcome}
     />
   );
@@ -1186,6 +1150,19 @@ function showToolsBelowBubble(message: ChatMessage): boolean {
   );
 }
 
+function answersWithoutSources(message: ChatMessage, chat: Chat | undefined): boolean {
+  return message.groundedAnswer === undefined && !hasGroundingScope(chat);
+}
+
+function chatBubbleClasses(isUser: boolean): { readonly row: string; readonly bubble: string } {
+  return isUser
+    ? {
+        row: `chat-msg ${styles.cmpUserMessage}`,
+        bubble: `chat-msg-bubble ${styles.cmpUserMessageBubble}`,
+      }
+    : { row: "chat-msg", bubble: "chat-msg-bubble" };
+}
+
 function ChatBubbleImpl({
   message,
   onOpenRunResult,
@@ -1284,6 +1261,7 @@ function ChatBubbleImpl({
   if (isRunSummary) {
     return <RunSummaryCard message={message} onOpenResult={onOpenRunResult} />;
   }
+  const classes = chatBubbleClasses(isUser);
   const separateTools = showToolsBelowBubble(message);
   const tools = (
     <JiraChatTools
@@ -1299,15 +1277,13 @@ function ChatBubbleImpl({
   return (
     <article
       ref={bubbleRef}
-      className={isUser ? `chat-msg ${styles.cmpUserMessage}` : "chat-msg"}
+      className={classes.row}
       data-role={message.role}
       data-separate-tools={separateTools ? "true" : undefined}
       data-layout={layout}
       tabIndex={isUser ? undefined : -1}
     >
-      <div
-        className={isUser ? `chat-msg-bubble ${styles.cmpUserMessageBubble}` : "chat-msg-bubble"}
-      >
+      <div className={classes.bubble}>
         {isUser ? <div className="chat-msg-role">{t("chat.role.user")}</div> : <KeikoMessageMark />}
         <ChatTurnStatus state={message.turnState} />
         <ChatBubbleContentArea
@@ -1322,6 +1298,7 @@ function ChatBubbleImpl({
           openRepositoryReference={openRepositoryReference}
           citationPreview={citationPreview}
         />
+        {isUser ? <ChatSentFiles message={message} /> : null}
         <ClaimNoticeLine text={claimNoticeText} />
         <ContextElisionLine text={contextElisionText} />
         {separateTools ? null : tools}
@@ -1352,11 +1329,7 @@ function ChatBubbleImpl({
               provisional,
               turnUserMessageId,
             )}
-            showRegenerate={
-              showRegenerate &&
-              message.groundedAnswer === undefined &&
-              !hasGroundingScope(activeChat)
-            }
+            showRegenerate={showRegenerate && answersWithoutSources(message, activeChat)}
             regenerating={regenerating}
             onRegenerate={onRegenerate}
             onCancelRegenerate={onCancelRegenerate}
@@ -1440,6 +1413,7 @@ interface ConversationThreadProps {
   readonly showRegenerateControls: boolean;
   readonly registerQuestionAnchor?: (messageId: string, node: HTMLDivElement | null) => void;
   readonly focusedMessageId: string | null;
+  readonly loadEarlierMessages: LoadEarlierMessages | undefined;
 }
 
 function ConversationThreadImpl({
@@ -1460,13 +1434,16 @@ function ConversationThreadImpl({
   showRegenerateControls,
   registerQuestionAnchor,
   focusedMessageId,
+  loadEarlierMessages,
 }: ConversationThreadProps): ReactNode {
   const optionalT = useOptionalWidgetTranslate();
   const turns = useMemo(() => conversationTurns(messages), [messages]);
-  const turnWindow = useMemo(
-    () => conversationTurnWindow(turns, focusedMessageId),
-    [focusedMessageId, turns],
-  );
+  const threadRef = useRef<HTMLDivElement>(null);
+  const {
+    window: turnWindow,
+    reveal,
+    holdRows,
+  } = useConversationTurnWindow(turns, focusedMessageId, threadRef);
   const liveAssistant =
     streamingAssistantMessage !== undefined && streamingAssistantMessage.content.length > 0
       ? streamingAssistantMessage
@@ -1475,6 +1452,7 @@ function ConversationThreadImpl({
   const latestAssistantId = useMemo(() => latestRegenerableAssistantId(messages), [messages]);
   return (
     <div
+      ref={threadRef}
       className="chatw-thread"
       data-windowed={turnWindow.beforeCount > 0 || turnWindow.afterCount > 0 ? "true" : "false"}
     >
@@ -1488,13 +1466,10 @@ function ConversationThreadImpl({
         </output>
       ) : null}
       {turnWindow.beforeCount > 0 ? (
-        <div
-          className="chat-turn-spacer"
-          aria-hidden="true"
-          data-position="before"
-          data-hidden-turns={turnWindow.beforeCount}
-          style={conversationTurnSpacerStyle(turnWindow.beforeCount)}
-        />
+        <HiddenTurns position="before" count={turnWindow.beforeCount} onReach={reveal} />
+      ) : null}
+      {turnWindow.beforeCount === 0 && loadEarlierMessages !== undefined ? (
+        <EarlierMessages key={activeChat?.id} load={loadEarlierMessages} beforeInsert={holdRows} />
       ) : null}
       {turnWindow.turns.map((turn) => {
         const userMessage = turn.user;
@@ -1567,13 +1542,7 @@ function ConversationThreadImpl({
         );
       })}
       {turnWindow.afterCount > 0 ? (
-        <div
-          className="chat-turn-spacer"
-          aria-hidden="true"
-          data-position="after"
-          data-hidden-turns={turnWindow.afterCount}
-          style={conversationTurnSpacerStyle(turnWindow.afterCount)}
-        />
+        <HiddenTurns position="after" count={turnWindow.afterCount} onReach={reveal} />
       ) : null}
       {liveAssistant !== undefined && turns.length === 0 ? (
         <div className="chat-turn" key={liveAssistant.id}>
@@ -2312,7 +2281,7 @@ function RepositoryReferenceStrip({
           }
         >
           <span className="repo-token-icon" aria-hidden="true">
-            <FileIcon name={reference.name} />
+            <FileTypeIcon name={reference.name} />
           </span>
           <span className="repo-token-main">
             <span className="repo-token-name">
@@ -2372,6 +2341,8 @@ interface ComposerBarProps {
   // #4371 — the composer's own handling of the running answer: a send refused while it runs, and
   // where focus goes when the stop control that held it disappears.
   readonly onSendRefusedWhileRunning?: () => void;
+  /** Present while an added file is still being read. */
+  readonly onSendRefusedWhileReading?: (() => void) | undefined;
   readonly onStopFocusReleased?: () => void;
 }
 
@@ -2474,6 +2445,22 @@ function composerModelCatalogReady(status: ChatSessionApi["modelCatalogStatus"])
   return status === undefined || status === "ready";
 }
 
+// The compact chip shows only its icon, so its accessible name and tip carry the selected model
+// (#4883), as the Coding Workbench chip does.
+function composerModelNaming(
+  status: string | undefined,
+  selected: string | undefined,
+  compact: boolean,
+  t: I18nTranslate,
+): { readonly modelName: string; readonly modelTip: string | undefined } {
+  const menu = t("chat.model.menuTitle");
+  if (!compact) return { modelName: menu, modelTip: undefined };
+  if (status !== undefined) return { modelName: menu, modelTip: status };
+  if (selected === undefined) return { modelName: menu, modelTip: t("chat.model.change") };
+  const named = t("chat.model.selected", { model: selected });
+  return { modelName: named, modelTip: named };
+}
+
 function composerModelValue(status: string | undefined, selected: string | undefined): string {
   return status === undefined ? (selected ?? "") : "";
 }
@@ -2500,19 +2487,19 @@ function ComposerContextControls({
   const status = composerModelStatus(session, t);
   const selectDescribedBy = noEligibleModels ? NO_MODEL_ALERT_ID : undefined;
   const selectValue = composerModelValue(status, selectedModel);
-  const compactModelTip = status ?? t("chat.model.change");
+  const { modelName, modelTip } = composerModelNaming(status, selectedModel, controlsNarrow, t);
 
   return (
     <div className={`cmp-bar-model ${COMPOSER_WRAP_CLASS}`}>
       <AttachButton model={selectedModelCapability} onFiles={onAttachFiles} />
       <div
-        className={`cmp-model mono ui-tip ${controlsNarrow ? "cmp-model-compact" : (composerParts.cmpModelChip ?? "")}`}
-        data-tip={controlsNarrow ? compactModelTip : undefined}
+        className={`cmp-model mono ui-tip ${controlsNarrow ? "cmp-model-compact cmp-tip-start" : (composerParts.cmpModelChip ?? "")}`}
+        data-tip={modelTip}
       >
         <KeikoSelect
           triggerClassName={MODEL_CHIP_SELECT_CLASS}
           value={selectValue}
-          ariaLabel={t("chat.model.menuTitle")}
+          ariaLabel={modelName}
           ariaDescribedBy={selectDescribedBy}
           disabled={loading}
           placeholder={status ?? t("chat.model.menuTitle")}
@@ -2555,15 +2542,11 @@ function ModelCheckNotice({ model }: { readonly model: ModelCapability | undefin
   if (model === undefined) return null;
   if (model.conversationCheckPending === true)
     return (
-      <output className={composerParts.cmpComposerNotice}>
-        {t("chat.model.checking", { model: model.id })}
-      </output>
+      <ComposerNotice tone="hint">{t("chat.model.checking", { model: model.id })}</ComposerNotice>
     );
   if (model.conversationReady !== false) return null;
   return (
-    <output className={composerParts.cmpComposerNotice} data-state="danger">
-      {t("chat.model.notReady", { model: model.id })}
-    </output>
+    <ComposerNotice tone="error">{t("chat.model.notReady", { model: model.id })}</ComposerNotice>
   );
 }
 
@@ -2576,11 +2559,7 @@ function GitHubModelNotice({ session }: { readonly session: ChatSessionApi }): R
   if (model === undefined) return null;
   if (model.toolCalling === true && isToolCallingVerificationFresh(model.toolCallingVerification))
     return null;
-  return (
-    <output className={composerParts.cmpComposerNotice} data-state="failed">
-      {t("chat.connectors.githubModelUnavailable")}
-    </output>
-  );
+  return <ComposerNotice tone="hint">{t("chat.connectors.githubModelUnavailable")}</ComposerNotice>;
 }
 
 // What the composer's controls have to say stands in one line each under the input, never in the
@@ -2802,10 +2781,33 @@ function useFocusFlag(): {
   return { focused, handlers };
 }
 
+/** A press on a send button that cannot send says why; one that can submits the form. */
+function refusedSendClick(
+  sending: boolean,
+  inert: boolean,
+  running: (() => void) | undefined,
+  blocked: (() => void) | undefined,
+): (() => void) | undefined {
+  if (sending) return running;
+  return inert ? blocked : undefined;
+}
+
 // Extracted from ComposerBar (SonarCloud S3776) — the primary action button. While a response runs
 // it stays in place, as the same element, as an inert control (aria-disabled, never a submit) that
 // says why it cannot send and records the refusal; the cancel control is the separate
 // ComposerStopButton (#4371).
+// A blocked send sends nothing; while only the browser connection is missing a click still answers.
+// While files are still being read the click says so, as Enter does.
+function blockedSendAnswer(
+  session: ComposerBarProps["session"],
+  draftEmpty: boolean,
+  whileReading: (() => void) | undefined,
+): (() => void) | undefined {
+  const disconnected =
+    session.markdownSkill?.connectionRequired === true || gatewayModelsAwaitBrowser() !== undefined;
+  return disconnected && !draftEmpty ? session.sayBrowserWait : whileReading;
+}
+
 function ComposerSendButton({
   sending,
   cancelSend,
@@ -2814,6 +2816,7 @@ function ComposerSendButton({
   loading,
   sendDescribedBy,
   onRefusedWhileRunning,
+  onRefusedWhileBlocked,
   onFocusReleased,
 }: {
   readonly sending: boolean;
@@ -2823,6 +2826,7 @@ function ComposerSendButton({
   readonly loading: boolean;
   readonly sendDescribedBy: string | undefined;
   readonly onRefusedWhileRunning: (() => void) | undefined;
+  readonly onRefusedWhileBlocked: (() => void) | undefined;
   readonly onFocusReleased: (() => void) | undefined;
 }): ReactNode {
   const t = useTranslate();
@@ -2840,14 +2844,14 @@ function ComposerSendButton({
       ) : null}
       <button
         type={inert ? "button" : "submit"}
-        className="cmp-send cmp-tip-end"
+        className={`cmp-send cmp-tip-end ${COMPOSER_SEND_CLASS}`}
         data-on={!inert}
         data-tip={sending ? runningLabel : sendButtonTip(noEligibleModels, loading, t)}
         aria-disabled={inert}
         aria-describedby={sending ? undefined : sendDescribedBy}
         aria-label={sending ? runningLabel : t("chat.send.label")}
         {...focusTracking.handlers}
-        onClick={sending ? onRefusedWhileRunning : undefined}
+        onClick={refusedSendClick(sending, inert, onRefusedWhileRunning, onRefusedWhileBlocked)}
       >
         <ArrowUpIcon size={16} />
       </button>
@@ -2879,6 +2883,7 @@ function ComposerBar({
   onToggleVoiceDialog,
   voiceDialogButtonRef,
   onSendRefusedWhileRunning,
+  onSendRefusedWhileReading,
   onStopFocusReleased,
 }: ComposerBarProps): ReactNode {
   const t = useTranslate();
@@ -2959,6 +2964,7 @@ function ComposerBar({
           loading={loading}
           sendDescribedBy={sendDescribedBy}
           onRefusedWhileRunning={onSendRefusedWhileRunning}
+          onRefusedWhileBlocked={blockedSendAnswer(session, draftEmpty, onSendRefusedWhileReading)}
           onFocusReleased={onStopFocusReleased}
         />
       </div>
@@ -2981,28 +2987,37 @@ function ComposerBar({
 // role="alert" so screen readers announce immediately on mount. Uses gw-error
 // CSS class (var(--fg) text) for WCAG AA contrast compliance.
 // Stable id enables aria-describedby wiring from disabled controls (AC #2).
+// design-system/messages.html#mapping: "Running, waiting, syncing, or stopped by you" → Info while
+// the sources update; "Failed — an action could not complete" → Error when they could not.
 function ChatSourceTransitionStatus({
   transition,
 }: {
   readonly transition: ChatSessionApi["groundingScopeTransition"];
 }): ReactNode {
-  const t = useTranslate();
+  const t = useOptionalWidgetTranslate();
   if (transition === undefined) return null;
+  const pending = transition === "pending";
+  const Mark = pending ? Icons.info : Icons.error;
   return (
-    <p className={styles.cmpDraftNotice} role="status" aria-live="polite">
-      {t(
-        transition === "pending"
-          ? "chat.grounding.sourceUpdatePending"
-          : "chat.grounding.sourceUpdateFailed",
+    <InlineMessage
+      role={pending ? "status" : "alert"}
+      compact
+      tone={pending ? "info" : "danger"}
+      icon={<Mark size={18} />}
+      title={t(
+        pending
+          ? "chat.grounding.sourceUpdatePendingTitle"
+          : "chat.grounding.sourceUpdateFailedTitle",
       )}
-    </p>
+      body={t(pending ? "chat.grounding.sourceUpdatePending" : "chat.grounding.sourceUpdateFailed")}
+    />
   );
 }
 
 // #4848: no activated model is a setup step while nothing was checked and failed (a first start,
 // an update, a changed connection): a calm hint that names the next step and opens Settings >
-// Models. A catalog that proves a failure (every model failed its check, or none could be read)
-// keeps the alert. `lib/setup-condition.ts` decides it for Chat and the Workbench alike.
+// Models. A catalog that proves a failure (a model failed its check, or none could be read) keeps
+// the alert, with the same way to Settings > Models. `lib/setup-condition.ts` decides it for Chat and the Workbench alike.
 function chatModelSetup(capabilities: readonly ModelCapability[] | undefined): SetupCondition {
   return classifySetup({
     modelBlocker: chatModelBlocker(capabilities),
@@ -3025,8 +3040,15 @@ function NoModelAlert({
   }, [step]);
   if (step === null) {
     return (
-      <div id={NO_MODEL_ALERT_ID} role="alert" className="gw-error cmp-no-model">
-        {t("chat.noModelAlert")}
+      <div className="gw-error cmp-no-model">
+        <span id={NO_MODEL_ALERT_ID} role="alert">
+          {t("chat.noModelAlert")}
+        </span>
+        {onOpenModelSettings === undefined ? null : (
+          <button type="button" className="gw-error-retry" onClick={onOpenModelSettings}>
+            {t("chat.setupHint.action.activate-model")}
+          </button>
+        )}
       </div>
     );
   }
@@ -3167,29 +3189,9 @@ interface ComposerCoreProps {
   readonly compact?: boolean;
   readonly controlsNarrow?: boolean;
   readonly barCompact?: boolean;
-}
-
-// Extracted from ComposerCoreImpl (SonarCloud S3776) — attachment intake: adds each dropped or
-// picked file via the session API and reports only the first rejection encountered, matching the
-// original loop's behavior (later rejections in the same batch don't overwrite the first).
-function collectFirstAttachmentRejection(
-  files: readonly File[],
-  addPendingAttachment: ChatSessionComposerApi["addPendingAttachment"],
-): Promise<{
-  readonly reason: AttachmentRejectionReason | undefined;
-  readonly mime: string | undefined;
-}> {
-  const initial: { reason: AttachmentRejectionReason | undefined; mime: string | undefined } = {
-    reason: undefined,
-    mime: undefined,
-  };
-  return files.reduce<Promise<typeof initial>>(async (previous, file) => {
-    const first = await previous;
-    const result = await addPendingAttachment(file);
-    return !result.ok && first.reason === undefined
-      ? { reason: result.reason, mime: file.type }
-      : first;
-  }, Promise.resolve(initial));
+  /** The added files still being read; a typed message waits for them. */
+  readonly reading: ReadingFiles;
+  readonly sendAfterFiles: FilesBeforeSend["send"];
 }
 
 // Extracted from ComposerCoreImpl (SonarCloud S3776) — the realtime voice session's chat context
@@ -3284,6 +3286,7 @@ function resolveRepositoryMentionInsertion(
 function composerBoxClassNameFor(compact: boolean, voiceDialogActive: boolean): string {
   return [
     "cmp-box",
+    COMPOSER_BOX_CLASS,
     styles.cmpBox,
     compact ? "cmp-box-compact" : "",
     voiceDialogActive ? styles.voiceDialogBox : "",
@@ -3392,21 +3395,6 @@ function ComposerStatusRow({
   );
 }
 
-function ChatAttachmentStrip({
-  attachments,
-  onRemove,
-}: {
-  readonly attachments: readonly PendingAttachment[];
-  readonly onRemove: (id: string) => void;
-}): ReactNode {
-  if (attachments.length === 0) return null;
-  return (
-    <div className={styles.cmpAttachmentStrip}>
-      <AttachmentStrip attachments={attachments} onRemove={onRemove} />
-    </div>
-  );
-}
-
 // Extracted from ComposerCoreImpl (SonarCloud S3776) — the voice-dialogue overlay: the announced
 // headline live region (only while the aura is active) and the Voice Dialogue control layer
 // (only while available), each independently gated.
@@ -3417,22 +3405,27 @@ function ChatAttachmentStrip({
 // dialogue. Rendered only while dialogue is active so the accessible chip set is never duplicated.
 function VoiceDialogAttachments({
   attachments,
+  reading,
   onRemove,
 }: {
   readonly attachments: readonly PendingAttachment[];
+  readonly reading: readonly ShownFile[];
   readonly onRemove: (id: string) => void;
 }): ReactNode {
   const t = useTranslate();
   const locale = useLocale();
-  if (attachments.length === 0) return null;
+  if (attachments.length + reading.length === 0) return null;
+  // A spoken turn does not wait: a file still being read goes with a later one.
+  const stillReading = reading.length > 0 ? "reading" : undefined;
+  const note = exceedsAttachmentLimit(attachments.length + reading.length)
+    ? "staged"
+    : stillReading;
   return (
     <div className={styles["cmp-voice-attachments"]}>
       <p className={styles["cmp-voice-attachments-label"]} aria-live="polite">
-        {exceedsAttachmentLimit(attachments.length)
-          ? voiceAttachmentNotice(locale, "staged")
-          : t("attachment.voiceStaged")}
+        {note === undefined ? t("attachment.voiceStaged") : voiceAttachmentNotice(locale, note)}
       </p>
-      <ChatAttachmentStrip attachments={attachments} onRemove={onRemove} />
+      <AttachmentStrip attachments={attachments} reading={reading} onRemove={onRemove} />
     </div>
   );
 }
@@ -3615,6 +3608,7 @@ function ComposerVoiceOverlay({
   voiceDialogButtonRef,
   compact,
   pendingAttachments,
+  readingFiles,
   onRemoveAttachment,
 }: {
   readonly voiceAuraActive: boolean;
@@ -3635,6 +3629,7 @@ function ComposerVoiceOverlay({
   readonly voiceDialogButtonRef: Ref<HTMLButtonElement>;
   readonly compact: boolean;
   readonly pendingAttachments: readonly PendingAttachment[];
+  readonly readingFiles: readonly ShownFile[];
   readonly onRemoveAttachment: (id: string) => void;
 }): ReactNode {
   return (
@@ -3671,6 +3666,7 @@ function ComposerVoiceOverlay({
             {voiceDialogActive ? (
               <VoiceDialogAttachments
                 attachments={pendingAttachments}
+                reading={readingFiles}
                 onRemove={onRemoveAttachment}
               />
             ) : null}
@@ -3700,51 +3696,17 @@ function ComposerVoiceOverlay({
   );
 }
 
-/**
- * The refusal of the files last added, the chat they were added in, and how many turns the person had
- * sent there when they were.
- */
-interface AttachmentRefusal {
-  readonly reason: AttachmentRejectionReason | undefined;
-  readonly mime: string | undefined;
-  readonly chatId: string | undefined;
-  readonly atUserTurns: number;
-}
-
-/** Where the composer stands now: the active chat and the turns the person sent in it. */
-interface ComposerTurn {
-  readonly chatId: string | undefined;
-  readonly userTurns: number;
-}
-
-/** The turns the person sent; an answer that completes adds none. */
-function userTurnCount(messages: readonly { readonly role: string }[]): number {
-  return messages.reduce((count, message) => (message.role === "user" ? count + 1 : count), 0);
-}
-
-/**
- * A refusal belongs to the files added for the next turn of its chat: once the person sends that
- * turn, or another chat becomes active (the composer stays mounted), it is old. An answer completing
- * meanwhile keeps it, since the person has not sent anything yet.
- */
-function shownRefusal(
-  refusal: AttachmentRefusal | undefined,
-  turn: ComposerTurn,
-): {
-  readonly reason: AttachmentRejectionReason | undefined;
-  readonly mimeType: string | undefined;
-} {
-  if (
-    refusal === undefined ||
-    refusal.chatId !== turn.chatId ||
-    refusal.atUserTurns !== turn.userTurns
-  )
-    return { reason: undefined, mimeType: undefined };
-  return { reason: refusal.reason, mimeType: refusal.mime };
+function voiceTurnModelId(
+  selected: ModelCapability | undefined,
+  chat: Chat | undefined,
+): string | undefined {
+  return selected?.kind === "chat" ? selected.id : chat?.selectedModel;
 }
 
 function ComposerCoreImpl({
   ready,
+  reading,
+  sendAfterFiles,
   placeholder,
   inputRef,
   suspended = false,
@@ -3773,23 +3735,14 @@ function ComposerCoreImpl({
     models,
     selectedModel,
     pendingAttachments,
-    addPendingAttachment,
-    removePendingAttachment,
     error,
     messages,
     activeChat,
     replaceChat,
   } = session;
   const taRef = inputRef;
-
-  // Rejection state for the inline alert (AC #2 / Part 2).
-  const [refusal, setRefusal] = useState<AttachmentRefusal | undefined>();
-
   const selectedModelCapability = models.find((m) => m.id === selectedModel);
-  const canonicalVoiceTargetModelId =
-    selectedModelCapability?.kind === "chat"
-      ? selectedModelCapability.id
-      : activeChat?.selectedModel;
+  const canonicalVoiceTargetModelId = voiceTurnModelId(selectedModelCapability, activeChat);
   const canonicalVoiceModelReady = models.some(
     (model) => model.id === canonicalVoiceTargetModelId && model.kind === "chat",
   );
@@ -3797,15 +3750,11 @@ function ComposerCoreImpl({
   // Derive whether any attachment kinds are supported by the selected model.
   const attachEnabled = composerAttachEnabled(selectedModelCapability);
 
-  const userTurns = userTurnCount(messages);
   const activeChatId = activeChat?.id;
-  const handleFiles = useCallback(
-    async (files: readonly File[]) => {
-      const { reason, mime } = await collectFirstAttachmentRejection(files, addPendingAttachment);
-      setRefusal({ reason, mime, chatId: activeChatId, atUserTurns: userTurns });
-    },
-    [addPendingAttachment, activeChatId, userTurns],
-  );
+  const intake = useChatFileIntake(session, reading.cards, {
+    chatId: activeChatId,
+    userTurns: userTurnCount(messages),
+  });
 
   // Issue #495 — capability-gated composer dictation. The probe is non-blocking: the composer
   // renders fully while `useVoiceCapability` resolves, and the mic affordance appears only once the
@@ -4318,10 +4267,14 @@ function ComposerCoreImpl({
       if (!composerEnterSubmits(event) || skillSelectionLoading) return;
       // A send while an answer runs is refused with a reason, and the draft stays (#4371).
       if (sending) refuseSend();
-      else void sendMessage({ text: value, clearDraftOnAdmission: true });
+      else
+        sendAfterFiles(() => {
+          void sendMessage({ text: value, clearDraftOnAdmission: true });
+        });
     },
     [
       refuseSend,
+      sendAfterFiles,
       sending,
       pickRepositoryResult,
       repositoryHighlightedIndex,
@@ -4401,9 +4354,18 @@ function ComposerCoreImpl({
             />
           }
           // Keep editing the next draft while the preceding answer streams.
-          aboveInput={<AttachDropZone enabled={attachEnabled} onFiles={handleFiles} />}
+          aboveInput={
+            <>
+              <AttachDropZone enabled={attachEnabled} onFiles={intake.add} />
+              <AttachmentStrip
+                attachments={pendingAttachments}
+                reading={reading.files}
+                onRemove={intake.remove}
+              />
+            </>
+          }
           // A pasted screenshot or file joins the attachments like a dropped one.
-          onPasteFiles={attachEnabled ? handleFiles : undefined}
+          onPasteFiles={attachEnabled ? intake.add : undefined}
           belowInput={
             <>
               {repositoryPickerOpen ? (
@@ -4426,20 +4388,12 @@ function ComposerCoreImpl({
                 references={repositoryReferences}
                 onRemove={removeRepositoryReference}
               />
-              {/* Chip strip below the textarea, above the composer bar (AC #3) */}
-              <ChatAttachmentStrip
-                attachments={pendingAttachments}
-                onRemove={removePendingAttachment}
-              />
               <ComposerControlNotices
                 session={session}
                 selectedModelCapability={selectedModelCapability}
               />
-              {/* Inline rejection alert — role="alert" announces immediately (AC #2) */}
-              <AttachRejectionAlert
-                {...shownRefusal(refusal, { chatId: activeChatId, userTurns })}
-                className={composerParts.cmpComposerNotice}
-              />
+              {/* Inline rejection notice above the draft; it is announced politely (AC #2) */}
+              <AttachRejectionAlert reason={undefined} {...intake.refusal} />
               {/* Issue #152 / AC#1 + AC#4 — lifecycle status announcement next to the textarea so
                 SR users hear the state without losing composer focus. Issue #495 — dictation
                 inline dictation error. */}
@@ -4457,7 +4411,7 @@ function ComposerCoreImpl({
               session={session}
               ready={ready}
               selectedModelCapability={selectedModelCapability}
-              onAttachFiles={handleFiles}
+              onAttachFiles={intake.add}
               controlsNarrow={controlsNarrow}
               barCompact={barCompact}
               voiceDictationVisible={voiceDictationVisible}
@@ -4472,6 +4426,9 @@ function ComposerCoreImpl({
               onToggleVoiceDialog={toggleVoiceDialog}
               voiceDialogButtonRef={normalVoiceDialogButtonRef}
               onSendRefusedWhileRunning={refuseSend}
+              onSendRefusedWhileReading={
+                reading.files.length > 0 ? (): void => sendAfterFiles(() => undefined) : undefined
+              }
               onStopFocusReleased={() => inputRef.current?.focus()}
             />
           }
@@ -4496,7 +4453,8 @@ function ComposerCoreImpl({
         voiceDialogButtonRef={voiceDialogButtonRef}
         compact={controlsNarrow}
         pendingAttachments={pendingAttachments}
-        onRemoveAttachment={removePendingAttachment}
+        readingFiles={reading.files}
+        onRemoveAttachment={intake.remove}
       />
     </div>
   );
@@ -4738,16 +4696,6 @@ function capsuleSetOptions(
 // shared by the grounding select and the connector pills; its cache, refresh policy and
 // diagnostics live in ./knowledge-catalog.
 export { clearKnowledgeCatalogCacheForTests } from "./knowledge-catalog";
-
-const SELECTABLE_CAPSULE_SET_READINESS: ReadonlySet<string> = new Set(["ready", "degraded"]);
-
-function isSelectableGroundingCapsuleSet(capsuleSet: CapsuleSetListEntry): boolean {
-  const readiness = capsuleSet.knowledgePod?.readiness;
-  return (
-    capsuleSet.capsuleCount > 0 &&
-    (readiness === undefined || SELECTABLE_CAPSULE_SET_READINESS.has(readiness))
-  );
-}
 
 // The "Model only" branch clears active sources after explicit confirmation.
 async function disconnectAllGroundingScopes(
@@ -4995,7 +4943,7 @@ function knowledgeScopeChoices(
   const { capsules, capsuleSets, loadError } = catalog;
   const loading = catalog.loading && !catalog.refreshing;
   const readyCapsules = loading ? [] : capsules.filter(isReadyCapsule);
-  const selectableSets = loading ? [] : capsuleSets.filter(isSelectableGroundingCapsuleSet);
+  const selectableSets = loading ? [] : capsuleSets.filter(isReadyCapsuleSet);
   const capsuleSetChoices = capsuleSetOptions(chat, selectableSets, t, lk);
   return {
     capsuleChoices: capsuleOptions(chat, readyCapsules, capsules, t, lk),
@@ -5084,8 +5032,11 @@ function LocalKnowledgeScopeControl({
   // for the greyed-out "Live Files context" entry is otherwise undiscoverable.
   const liveFilesAvailable = hasFolderGroundingScope(chat);
   // C172 — a catalog load failure surfaces here too, with a retry; an update error wins.
+  // A lost browser connection is the header's to say; the catalog reloads once it is back.
   const loadFailure =
-    catalog.loadError === null ? null : formatScopeUpdateError(catalog.loadError, t);
+    catalog.loadError === null || isBrowserSessionRequired(catalog.loadError)
+      ? null
+      : formatScopeUpdateError(catalog.loadError, t);
   const displayedError = error ?? loadFailure;
   const controlsDisabled = busy || loading;
   // uiux-fix F041 (C178) — classed instead of inline-styled (theme/hover/focus
@@ -5528,32 +5479,54 @@ function memoryStatementSentenceKeys(
   return [];
 }
 
+function memoryStatementKeys(
+  actions: readonly ConversationMemoryActionWire[],
+): readonly MemoryRefusalSentenceKey[] {
+  return [...new Set(actions.flatMap((action) => memoryStatementSentenceKeys(action)))];
+}
+
 // What a clear "Merke dir" or "Vergiss das" did. The person said it in the chat, so the answer is
-// in the chat, not behind the memory disclosure.
+// in the chat, not behind the memory disclosure. The region is mounted before any result exists,
+// because a screen reader announces only a change inside a region it already knows. A new turn
+// remounts the sentences, so the same answer twice is announced twice; opening the disclosure,
+// whose cards show the same results, only hides them and announces nothing.
 function MemoryStatementResults({
-  actions,
+  latestMemory,
+  shown,
 }: {
-  readonly actions: readonly ConversationMemoryActionWire[];
+  readonly latestMemory: ConversationMemoryResultWire | undefined;
+  readonly shown: boolean;
 }): ReactNode {
   const t = useTranslate();
-  const keys = [...new Set(actions.flatMap((action) => memoryStatementSentenceKeys(action)))];
-  if (keys.length === 0) return null;
+  const [announced, setAnnounced] = useState({ memory: latestMemory, turn: 0 });
+  if (announced.memory !== latestMemory) {
+    setAnnounced({ memory: latestMemory, turn: announced.turn + 1 });
+  }
+  const keys = memoryStatementKeys(latestMemory?.actions ?? []);
   return (
-    <section className="chat-memory-panel" aria-label={t("chat.memory.panel")}>
-      {keys.map((key) => (
-        <p
-          key={key}
-          className={
-            // The live-task warning reads as body text that follows the reader's size.
-            key.startsWith("memory.liveCodingSession")
-              ? `chat-memory-summary ${LIVE_CODING_SESSION_WARNING_CLASS}`
-              : "chat-memory-summary"
-          }
-        >
-          <output>{t(key)}</output>
-        </p>
-      ))}
-    </section>
+    <div
+      className={shown && keys.length > 0 ? "chat-memory-panel" : "sr-only"}
+      role="status"
+      aria-live="polite"
+      aria-atomic="true"
+      data-testid="chat-memory-statements"
+    >
+      <Fragment key={announced.turn}>
+        {keys.map((key) => (
+          <p
+            key={key}
+            className={
+              // The live-task warning reads as body text that follows the reader's size.
+              key.startsWith("memory.liveCodingSession")
+                ? `chat-memory-summary ${LIVE_CODING_SESSION_WARNING_CLASS}`
+                : "chat-memory-summary"
+            }
+          >
+            {t(key)}
+          </p>
+        ))}
+      </Fragment>
+    </div>
   );
 }
 
@@ -5995,7 +5968,7 @@ function MemoryPanelImpl({
   readonly disclosure: MemoryDisclosureState;
 }): ReactNode {
   const t = useTranslate();
-  if (!disclosure.open) return <MemoryStatementResults actions={latestMemory?.actions ?? []} />;
+  if (!disclosure.open) return null;
 
   return (
     <section className="chat-memory-panel" aria-label={t("chat.memory.panel")}>
@@ -6143,13 +6116,16 @@ function ChatWindowStatusHeader({
         />
       ) : null}
       {activeChat !== undefined ? (
-        <MemoryPanel
-          latestMemory={latestMemory}
-          memoryBudgetTokens={memoryBudgetTokens}
-          setMemoryBudgetTokens={setMemoryBudgetTokens}
-          forgetMemoryAction={forgetMemoryAction}
-          disclosure={memoryDisclosure}
-        />
+        <>
+          <MemoryStatementResults latestMemory={latestMemory} shown={!memoryDisclosure.open} />
+          <MemoryPanel
+            latestMemory={latestMemory}
+            memoryBudgetTokens={memoryBudgetTokens}
+            setMemoryBudgetTokens={setMemoryBudgetTokens}
+            forgetMemoryAction={forgetMemoryAction}
+            disclosure={memoryDisclosure}
+          />
+        </>
       ) : null}
       {noEligibleModels ? (
         <div className="chatw-foot">
@@ -6210,7 +6186,6 @@ function ChatWindowLog({
   cancelSend,
   registerQuestionAnchor,
   lastSentDocuments,
-  lastSentImages,
 }: {
   readonly regionRef: Ref<HTMLDivElement>;
   readonly stickRef: CurrentRef<boolean>;
@@ -6239,8 +6214,8 @@ function ChatWindowLog({
   readonly cancelSend: () => void;
   readonly registerQuestionAnchor: (messageId: string, node: HTMLDivElement | null) => void;
   readonly lastSentDocuments: readonly SentDocumentDisclosure[];
-  readonly lastSentImages: readonly SentImageDisclosure[];
 }): ReactNode {
+  const { loadEarlierMessages } = useChatSessionComposer();
   const t = useTranslate();
   return (
     <div
@@ -6260,7 +6235,7 @@ function ChatWindowLog({
         );
       }}
     >
-      {visible.length === 0 && !hasLiveStreamingAssistant ? (
+      {visible.length === 0 && !hasLiveStreamingAssistant && loadEarlierMessages === undefined ? (
         <EmptyOrNoChatState activeChat={activeChat} effectiveMinimal={effectiveMinimal} />
       ) : (
         <div className={`chatw-log-shell${showQuestionMap ? " chatw-log-shell-with-map" : ""}`}>
@@ -6287,12 +6262,12 @@ function ChatWindowLog({
                 showRegenerateControls={!effectiveMinimal}
                 registerQuestionAnchor={registerQuestionAnchor}
                 focusedMessageId={focusedQuestionId}
+                loadEarlierMessages={loadEarlierMessages}
               />
             </ChatJiraNames>
             <GroundedAnswerPanel chat={activeChat} busy={sending} />
-            {/* Issue #148 — disclose which attached documents contributed extracted context. */}
-            <SentDocumentsNote documents={lastSentDocuments} />
-            <SentImagesNote images={lastSentImages} />
+            {/* Issue #148 — disclose which attached documents the model was not given. */}
+            <OmittedDocumentsNote documents={lastSentDocuments} />
           </div>
         </div>
       )}
@@ -6348,7 +6323,9 @@ function EmptySessionFeedback({
 function ComposerSkillNotice(): ReactNode {
   const { markdownSkill } = useChatSessionComposer();
   const t = useTranslate();
-  if (!chatSkillBlocksSend(markdownSkill)) return null;
+  // A missing browser connection is the header's to say, not every chat's (#4407).
+  if (markdownSkill?.connectionRequired === true || !chatSkillBlocksSend(markdownSkill))
+    return null;
   return <output className={styles.sessionNotice}>{skillSendHint(markdownSkill, t)}</output>;
 }
 
@@ -6399,6 +6376,70 @@ function ComposerSendNotice({
   return <SessionNotice notice={notice} onDismiss={clearNotice} />;
 }
 
+// While the browser is not connected the composer says so once, under the input. That one notice
+// stands in for the refusal of a request and for the draft's own save notice; every other error and
+// notice, and a draft that has a choice to make, still speak.
+function ComposerStateNotices({
+  draftPersistence,
+  draftEmpty,
+  ...send
+}: ComponentProps<typeof ComposerSendNotice> & {
+  readonly draftPersistence: ChatDraftPersistence | undefined;
+  readonly draftEmpty: boolean;
+}): ReactNode {
+  const draftWaits = draftPersistence?.awaitsBrowser === true && draftPersistence.hasUnsavedChanges;
+  const refused = isBrowserSessionWait(send.error);
+  return (
+    <>
+      {draftWaits || refused ? (
+        <BrowserSessionWait
+          draft={!draftEmpty && !send.canonicalVoiceTurnRequiresRetry}
+          holds={draftWaits}
+        />
+      ) : null}
+      {draftPersistence?.lostSession === true ? null : (
+        <ChatDraftStatus persistence={draftPersistence} composer />
+      )}
+      <ComposerSendNotice {...send} error={refused ? undefined : send.error} />
+    </>
+  );
+}
+
+/**
+ * The files being added to a chat, and the gate a typed message goes through. A spoken turn and a
+ * result card's own request do not wait: a file still being read stays for the next message.
+ */
+interface FilesBeforeSend {
+  readonly reading: ReadingFiles;
+  /** Sends, or says that the files are still being read; Send and Enter both come here. */
+  readonly send: (go: () => void) => void;
+  /** A send was pressed while a file was still being read. */
+  readonly held: boolean;
+}
+
+function useFilesBeforeSend(chatId: string | undefined): FilesBeforeSend {
+  const reading = useReadingFiles();
+  const { cards } = reading;
+  const waits = reading.files.length > 0;
+  // Files being added belong to the chat they were added in: another chat never gets them.
+  useEffect(() => cards.clear, [chatId, cards]);
+  const [held, setHeld] = useState(false);
+  if (held && !waits) setHeld(false);
+  const send = useCallback(
+    (go: () => void): void => {
+      if (waits) setHeld(true);
+      else go();
+    },
+    [waits],
+  );
+  return { reading, send, held };
+}
+
+function FilesBeingReadNotice({ shown }: { readonly shown: boolean }): ReactNode {
+  const t = useFileText();
+  return shown ? <ComposerNotice tone="hint">{t("send.waits")}</ComposerNotice> : null;
+}
+
 function ChatWindowComposerFooter({
   visible,
   activeChat,
@@ -6411,6 +6452,9 @@ function ChatWindowComposerFooter({
   loading,
   onSubmit,
   inputRef,
+  draftPersistence,
+  draftEmpty,
+  sourceTransition,
   error,
   clearError,
   notice,
@@ -6419,6 +6463,9 @@ function ChatWindowComposerFooter({
   retryPendingCanonicalVoiceTurn,
   discardPendingCanonicalVoiceTurn,
 }: {
+  readonly draftPersistence: ChatDraftPersistence | undefined;
+  readonly draftEmpty: boolean;
+  readonly sourceTransition: ChatSessionApi["groundingScopeTransition"];
   readonly visible: readonly ChatMessage[];
   readonly activeChat: Chat | undefined;
   readonly suspended: boolean;
@@ -6439,6 +6486,7 @@ function ChatWindowComposerFooter({
   readonly discardPendingCanonicalVoiceTurn: (() => void) | undefined;
 }): ReactNode {
   const t = useTranslate();
+  const files = useFilesBeforeSend(activeChat?.id);
   return (
     <>
       {visible.length > 0 || activeChat !== undefined ? (
@@ -6447,11 +6495,13 @@ function ChatWindowComposerFooter({
             className={`composer${effectiveCompact ? " composer-chat-compact" : ""}`}
             onSubmit={(event) => {
               event.preventDefault();
-              onSubmit();
+              files.send(onSubmit);
             }}
           >
             <ComposerCore
-              ready={ready}
+              ready={ready && files.reading.files.length === 0}
+              reading={files.reading}
+              sendAfterFiles={files.send}
               placeholder={composerPlaceholder(visible.length, loading, t)}
               inputRef={inputRef}
               suspended={suspended}
@@ -6460,8 +6510,12 @@ function ChatWindowComposerFooter({
               controlsNarrow={effectiveControlsNarrow}
               barCompact={effectiveBarCompact}
             />
+            <FilesBeingReadNotice shown={files.held} />
             <ComposerSkillNotice />
-            <ComposerSendNotice
+            <ChatSourceTransitionStatus transition={sourceTransition} />
+            <ComposerStateNotices
+              draftPersistence={draftPersistence}
+              draftEmpty={draftEmpty}
               canonicalVoiceTurnRequiresRetry={canonicalVoiceTurnRequiresRetry}
               retryPendingCanonicalVoiceTurn={retryPendingCanonicalVoiceTurn}
               discardPendingCanonicalVoiceTurn={discardPendingCanonicalVoiceTurn}
@@ -6537,7 +6591,6 @@ export function ChatWindow({
     setMemoryBudgetTokens,
     latestMemory,
     lastSentDocuments,
-    lastSentImages = [],
     forgetMemoryAction,
   } = session;
   const submitComposer = (): void => {
@@ -6554,6 +6607,7 @@ export function ChatWindow({
     }
     void sendMessage({ text: live, clearDraftOnAdmission: true });
   };
+  useBrowserReconnect(error, session.clearError);
   const displayedError = presentChatSessionError(error, optionalT);
   const ready =
     composerModelCatalogReady(session.modelCatalogStatus) &&
@@ -6732,7 +6786,6 @@ export function ChatWindow({
             cancelSend={cancelSend}
             registerQuestionAnchor={registerQuestionAnchor}
             lastSentDocuments={lastSentDocuments}
-            lastSentImages={lastSentImages}
           />
 
           {/* Issue #1560 — ONE composer render site across the empty→populated transition. The composer was
@@ -6758,8 +6811,6 @@ export function ChatWindow({
             draft={draft}
             focusComposer={() => composerInputRef.current?.focus()}
           />
-          <ChatDraftStatus persistence={session.draftPersistence} />
-          <ChatSourceTransitionStatus transition={session.groundingScopeTransition} />
           <ChatWindowComposerFooter
             visible={visible}
             activeChat={activeChat}
@@ -6772,6 +6823,9 @@ export function ChatWindow({
             loading={loading}
             onSubmit={submitComposer}
             inputRef={composerInputRef}
+            draftPersistence={session.draftPersistence}
+            sourceTransition={session.groundingScopeTransition}
+            draftEmpty={draft.trim() === ""}
             error={displayedError}
             clearError={session.clearError}
             notice={notice}

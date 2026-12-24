@@ -13,6 +13,7 @@ import {
   type RefObject,
   type SetStateAction,
 } from "react";
+import { takesTextInput } from "../interactionGuards";
 import type { SnapZone } from "../windows/connectionUtils";
 import { WIN_TYPES, type WindowType } from "../windows/WindowsRegistry";
 import { windowClosePreparation } from "../windows/chatWindowActivity";
@@ -285,6 +286,11 @@ function clampContentZoom(z: number): number {
 function isFormField(el: Element | null): boolean {
   if (el === null) return false;
   return el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT";
+}
+
+function textSurfaceFocused(): boolean {
+  const focused = document.activeElement;
+  return focused !== null && takesTextInput(focused);
 }
 
 function persistList<T>(key: string, value: T, storageScope: string | undefined): void {
@@ -2397,7 +2403,9 @@ function useKeyboardCtrls({
         runSnapChordKey(e, snapRef, targetId);
         return;
       }
-      if (!isArrowChordActive(e)) return;
+      // Cmd/Ctrl+Arrow and Alt+Arrow move the caret or a line in a text surface (#75), also in one
+      // that is no form field, as the code editor's is.
+      if (!isArrowChordActive(e) || textSurfaceFocused()) return;
       runArrowChordKey(e, setWins, rect, targetId);
     };
     window.addEventListener("keydown", onKey);

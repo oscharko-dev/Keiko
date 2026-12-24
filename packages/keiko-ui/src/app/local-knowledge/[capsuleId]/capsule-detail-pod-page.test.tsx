@@ -132,6 +132,29 @@ const PARTLY_READ: CapsuleDetailData = {
   } as CapsuleHealth,
 };
 
+// The central model changed while the pod was processed: the run stopped as a whole.
+const MODEL_CHANGED_UNDER_RUN: CapsuleDetailData = {
+  ...PARTLY_READ,
+  capsule: { ...CAPSULE, lifecycleState: "error" } as KnowledgeCapsule,
+  health: { ...PARTLY_READ.health, lifecycleState: "error" } as CapsuleHealth,
+  sources: PARTLY_READ.sources.map((source) => ({ ...source, indexedCount: 1, failedCount: 2 })),
+  indexingJobs: [
+    {
+      id: "job-identity",
+      capsuleId: ID,
+      sourceIds: ["src-1"],
+      status: "failed",
+      startedAt: 1,
+      finishedAt: 2,
+      totalDocuments: 3,
+      processedDocuments: 1,
+      failedDocuments: 2,
+      skippedDocuments: 0,
+      lastError: { code: "INCOMPATIBLE_EMBEDDING_IDENTITY", message: "server sentence" },
+    },
+  ] as unknown as CapsuleDetailData["indexingJobs"],
+};
+
 // The same two failed documents, but the run's last error says the search model was not reached.
 const PARTLY_READ_SEARCH_MODEL: CapsuleDetailData = {
   ...PARTLY_READ,
@@ -258,6 +281,26 @@ describe("CapsuleDetail — the pod page header", () => {
     expect(await screen.findByTestId("pod-page-state")).toHaveTextContent(
       /^Processing 9 of 12 documents$/u,
     );
+  });
+
+  // The chat picker offers a pod that is processed again; its own page must not say otherwise.
+  it("offers the chat beside Pause while the pod is processed again and keeps answering", async () => {
+    const again: CapsuleDetailData = {
+      ...PROCESSING_ONE,
+      health: { ...PROCESSING_ONE.health, answersWhileIndexing: true },
+    };
+    render(
+      <CapsuleDetail
+        fetchDetailImpl={() => Promise.resolve(again)}
+        actionImpls={{ fetchCapsuleDetailImpl: () => Promise.resolve(again) }}
+      />,
+    );
+
+    expect(await screen.findByRole("button", { name: "Pause" })).toBeEnabled();
+    const use = screen.getByRole("button", { name: "Use in chat: Fresh Pod" });
+    expect(use).not.toHaveAttribute("aria-disabled");
+    expect(use).toHaveAttribute("data-variant", "ghost");
+    expect(await screen.findByText(/this pod keeps answering/u)).toBeInTheDocument();
   });
 
   it("makes Pause the one next step while the pod is processed, with no chat to open", async () => {
@@ -509,6 +552,29 @@ describe("CapsuleDetail — partly read and search model hints", () => {
     await waitFor(() => expect(repairCapsuleImpl).toHaveBeenCalledExactlyOnceWith(ID));
   });
 
+  it("does not say that the other documents answer while the pod waits for a new search model", async () => {
+    const data: CapsuleDetailData = {
+      ...PARTLY_READ,
+      health: {
+        ...PARTLY_READ.health,
+        embeddingCompatibility: {
+          ...PARTLY_READ.health.embeddingCompatibility,
+          status: "incompatible",
+          reason: "pinned-model-not-central",
+        },
+      } as CapsuleHealth,
+    };
+    render(<CapsuleDetail fetchDetailImpl={() => Promise.resolve(data)} />);
+    const hint = (await screen.findByText("This pod needs processing")).closest("[data-tone]");
+    expect(hint).toHaveAttribute("data-tone", "warn");
+    expect(hint).toHaveTextContent(/processed with a different search model/u);
+    expect(screen.queryByText(/answer normally/u)).toBeNull();
+    // One notice and one next step: the unreadable files come back once the pod answers again.
+    expect(screen.queryByText("2 documents could not be read")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    expect(screen.getByTestId("pod-page-state")).toHaveTextContent(/^Needs processing/u);
+  });
+
   it("names a search model outage as the cause instead of unreadable documents", async () => {
     render(<CapsuleDetail fetchDetailImpl={() => Promise.resolve(PARTLY_READ_SEARCH_MODEL)} />);
     const title = await screen.findByText("The search model did not process 2 documents");
@@ -517,6 +583,103 @@ describe("CapsuleDetail — partly read and search model hints", () => {
     expect(within(hint as HTMLElement).getByText(/The files themselves are fine/u)).toBeVisible();
     expect(screen.queryByText("2 documents could not be read")).toBeNull();
     expect(within(hint as HTMLElement).getByRole("button", { name: "Try again" })).toBeVisible();
+  });
+
+  it("says once, in amber, that the search model changed under the run", async () => {
+    render(<CapsuleDetail fetchDetailImpl={() => Promise.resolve(MODEL_CHANGED_UNDER_RUN)} />);
+    const title = await screen.findByText("The search model changed during processing");
+    const hint = title.closest("[data-tone]");
+    expect(hint).toHaveAttribute("data-tone", "warn");
+    expect(hint).toHaveTextContent(/2 documents were not processed\./u);
+    // One next step: the header's Process now. Repairing single files would not help.
+    expect(within(hint as HTMLElement).queryByRole("button")).toBeNull();
+    expect(screen.getByRole("button", { name: "Process this Knowledge Pod now" })).toBeVisible();
+    expect(screen.getByTestId("pod-page-state")).toHaveTextContent(/^Needs processing/u);
+    // A document that kept its previous text is not a file that could not be read.
+    expect(screen.getByTestId("pod-source-state")).toHaveTextContent("2 documents not processed");
+    expect(screen.queryByText("2 documents could not be read")).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+    // Technical details say the same as the header, not that the pod failed.
+    expect(screen.getByLabelText(/^Status: /u)).toHaveTextContent("Needs processing");
+    expect(screen.queryByText("The last run ended with errors.")).toBeNull();
+    expect(screen.queryByText(/Use Repair failed files/u)).toBeNull();
+  });
+
+  it("leaves nothing amber when the pod answers with the current model again", async () => {
+    const data: CapsuleDetailData = {
+      ...MODEL_CHANGED_UNDER_RUN,
+      capsule: { ...CAPSULE, lifecycleState: "ready" } as KnowledgeCapsule,
+      health: { ...HEALTH, lifecycleState: "ready", failedDocuments: 0 } as CapsuleHealth,
+    };
+    render(<CapsuleDetail fetchDetailImpl={() => Promise.resolve(data)} />);
+    const title = await screen.findByText("The search model changed during processing");
+    const hint = title.closest("[data-tone]");
+    expect(hint).toHaveAttribute("data-tone", "hint");
+    expect(hint).toHaveTextContent(/The pod answers with the current model/u);
+  });
+
+  // The run was refused before it read a document: the two files were unreadable in an earlier run.
+  describe("when the run stopped before its first document", () => {
+    const stoppedEarly = (
+      code: string,
+      lifecycleState: "ready" | "error",
+      health: Partial<CapsuleHealth> = {},
+    ): CapsuleDetailData => ({
+      ...MODEL_CHANGED_UNDER_RUN,
+      capsule: { ...CAPSULE, lifecycleState } as KnowledgeCapsule,
+      health: { ...MODEL_CHANGED_UNDER_RUN.health, lifecycleState, ...health } as CapsuleHealth,
+      indexingJobs: MODEL_CHANGED_UNDER_RUN.indexingJobs.map((job) => ({
+        ...job,
+        processedDocuments: 0,
+        failedDocuments: 0,
+        lastError: { code, message: "server sentence" },
+      })) as unknown as CapsuleDetailData["indexingJobs"],
+    });
+
+    it("offers the repair of the unreadable files while the pod answers", async () => {
+      const data = stoppedEarly("INCOMPATIBLE_EMBEDDING_IDENTITY", "ready");
+      render(<CapsuleDetail fetchDetailImpl={() => Promise.resolve(data)} />);
+      const hint = (await screen.findByText("2 documents could not be read")).closest(
+        "[data-tone]",
+      );
+      expect(within(hint as HTMLElement).getByRole("button", { name: "Try again" })).toBeVisible();
+      expect(screen.getByTestId("pod-source-state")).toHaveTextContent("2 documents unreadable");
+      const status = screen.getByText(/Use Repair failed files/u);
+      // The status in Technical details agrees with the page: the pod answers with this model.
+      expect(status).toHaveTextContent(/^The pod answers with the current model\./u);
+      expect(status.closest("[data-tone]")).toHaveAttribute("data-tone", "warn");
+    });
+
+    it("counts no document as not processed by the run", async () => {
+      const data = stoppedEarly("INCOMPATIBLE_EMBEDDING_IDENTITY", "error");
+      render(<CapsuleDetail fetchDetailImpl={() => Promise.resolve(data)} />);
+      const title = await screen.findByText("The search model changed during processing");
+      expect(title.closest("[data-tone]")).not.toHaveTextContent(/not processed/u);
+      expect(screen.getByTestId("pod-source-state")).toHaveTextContent("2 documents unreadable");
+    });
+
+    it("says that a change was under way and that the next run waits for its end", async () => {
+      const data = stoppedEarly("SEARCH_MODEL_CHANGE_RUNNING", "error", { failedDocuments: 0 });
+      render(<CapsuleDetail fetchDetailImpl={() => Promise.resolve(data)} />);
+      const title = await screen.findByText("The search model was being changed");
+      const hint = title.closest("[data-tone]");
+      expect(hint).toHaveAttribute("data-tone", "warn");
+      expect(hint).toHaveTextContent(/once the change has ended/u);
+      expect(screen.queryByText("The search model changed during processing")).toBeNull();
+      expect(screen.getAllByText("Stopped: search model was being changed")).not.toHaveLength(0);
+    });
+  });
+
+  it("does not name the search model when the pod waits for another reason", async () => {
+    const data: CapsuleDetailData = {
+      ...PARTLY_READ,
+      capsule: { ...CAPSULE, lifecycleState: "stale" } as KnowledgeCapsule,
+      health: { ...PARTLY_READ.health, lifecycleState: "stale" } as CapsuleHealth,
+    };
+    render(<CapsuleDetail fetchDetailImpl={() => Promise.resolve(data)} />);
+    const hint = (await screen.findByText("2 documents could not be read")).closest("[data-tone]");
+    expect(hint).toHaveTextContent(/The pod answers again once it has been processed again/u);
+    expect(hint).not.toHaveTextContent(/search model/u);
   });
 
   it("shows the calm search model hint, with one action, when no search model is active", async () => {

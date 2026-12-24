@@ -19,6 +19,8 @@ interface ReportFields {
   readonly updateAvailable: boolean;
   readonly status: UpdatePreflightReport["status"];
   readonly registryStatus: UpdatePreflightReport["registryStatus"];
+  readonly packageSourceCause?: UpdatePreflightReport["packageSourceCause"];
+  readonly packageSourceHttpStatus?: number;
   readonly releaseMetadataStatus: UpdatePreflightReport["releaseMetadataStatus"];
   readonly installabilitySource?: UpdatePreflightReport["installabilitySource"];
   readonly portableAsset?: UpdatePreflightPortableInstallability;
@@ -133,6 +135,13 @@ const MANUAL_BLOCKER_CODES = new Set<UpdatePreflightBlocker["code"]>([
   "portable-checksum-mismatch",
   "portable-signing-unverified",
   "portable-sidecar-verification-failed",
+  "package-manager-unavailable",
+  "package-folder-not-writable",
+  "package-disk-space-low",
+  "package-sign-in-required",
+  "package-checksum-mismatch",
+  "package-unreadable",
+  "package-download-failed",
 ]);
 
 function manualRequired(blockers: readonly UpdatePreflightBlocker[]): boolean {
@@ -167,6 +176,12 @@ function buildReport(base: ReportBase, fields: ReportFields): UpdatePreflightRep
     availabilityState: fields.status,
     severity: maxSeverity([fields.severity, ...blockers.map((item) => item.severity)]),
     registryStatus: fields.registryStatus,
+    ...(fields.packageSourceCause === undefined
+      ? {}
+      : { packageSourceCause: fields.packageSourceCause }),
+    ...(fields.packageSourceHttpStatus === undefined
+      ? {}
+      : { packageSourceHttpStatus: fields.packageSourceHttpStatus }),
     releaseMetadataStatus: fields.releaseMetadataStatus,
     userActionRequired,
     affectedStateStores,
@@ -209,6 +224,10 @@ export function degradedRegistryReport(
     updateAvailable: false,
     status: "degraded",
     registryStatus: registry.status,
+    ...(registry.sourceCause === undefined ? {} : { packageSourceCause: registry.sourceCause }),
+    ...(registry.sourceCause === undefined || registry.httpStatus === undefined
+      ? {}
+      : { packageSourceHttpStatus: registry.httpStatus }),
     releaseMetadataStatus: "not-needed",
     severity: "low",
     blockers: [

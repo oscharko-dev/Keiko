@@ -66,6 +66,7 @@ import {
 } from "../coding-runtime/codingRuntimeSnapshotStore.js";
 import { createCodingRunAdmission } from "../coding-runtime/codingRunAdmission.js";
 import { runMigrations } from "../store/schema.js";
+import { OpenFailedChecks, type VerificationCheckScope } from "./openFailedChecks.js";
 import { createVerifiedCommitService } from "./verifiedCommitService.js";
 import { createInMemoryGitDeliveryApprovalStore } from "./approvalStore.js";
 import { executeGovernedMutation } from "./execution.js";
@@ -1013,6 +1014,441 @@ describe("verified Code-task commit service", () => {
   // Owner decision 2026-10-30 (#3907 AC3, lab lane T6): Full access commits what the human asked
   // for even when the candidate's checks ran red, as standalone OpenCode does. The failing evidence
   // stays bound to the commit and its approval line; nothing reports it as a pass.
+  describe("a red check is not answered by another green one", () => {
+    async function verify(
+      verification: VerificationReport,
+      scope?: VerificationCheckScope,
+    ): Promise<boolean> {
+      // Every check starts after what was recorded before it: the same instant proves no order.
+      const run = { ...verification, startedAtMs: (now += 1) };
+      const ticket = ticketOf(await service.beginVerification());
+      if (ticket === undefined) throw new Error("verification ticket unavailable");
+      return service.completeVerification(ticket, run, undefined, scope);
+    }
+    const lint = (): VerificationReport => {
+      const green = report();
+      return {
+        ...green,
+        results: green.results.map((r): VerificationResult => ({ ...r, kind: "lint" })),
+      };
+    };
+    const passingTests = (): VerificationReport => {
+      const green = report();
+      return {
+        ...green,
+        results: green.results.map((r): VerificationResult => ({ ...r, kind: "test" })),
+      };
+    };
+
+    const fullAccess = (): VerifiedCommitService =>
+      createVerifiedCommitService({ ...options, policyAllowsWithoutApproval: (): boolean => true });
+
+    it("keeps failing tests open after lint passes on the same candidate", async () => {
+      await verify(redReport({ kind: "test" }));
+
+      expect(await verify(lint())).toBe(false);
+
+      expect(service.heldByEarlierFailure?.()).toBe(true);
+      expect((await service.propose("feat: x"))?.status).toBe("verification-failed");
+      expect(events.filter((e) => e.extra?.phase === "verification").at(-1)).toMatchObject({
+        op: "git.verified-commit",
+        correlationId: "verified-commit-test",
+        extra: { passed: false, failedCheckCount: 0, openFailedCheckCount: 1 },
+      });
+    });
+
+    it("commits in Full access and records the candidate as failed, never as passed", async () => {
+      service = fullAccess();
+      await verify(redReport({ kind: "test" }));
+      await verify(lint());
+
+      const proposal = await service.propose("feat: x");
+
+      expect(proposal?.status).toBe("approval-required");
+      const id = proposal?.verificationEvidenceId ?? "";
+      expect(JSON.parse(evidence.get(id) ?? "{}")).toMatchObject({ status: "failed" });
+    });
+
+    it("clears once the same check passes", async () => {
+      await verify(redReport({ kind: "test" }), { targetOf: () => "tests" });
+      await verify(lint(), { targetOf: () => "lint" });
+
+      expect(await verify(passingTests(), { targetOf: () => "tests" })).toBe(true);
+      expect(service.heldByEarlierFailure?.()).toBe(false);
+    });
+
+    it("holds a narrower check of the same kind apart from the red one", async () => {
+      await verify(redReport({ kind: "test" }), { targetOf: () => "tests-package-a" });
+
+      expect(await verify(passingTests(), { targetOf: () => "tests-package-b" })).toBe(false);
+    });
+
+    it("holds a red check of unstaged work at the same edit revision", async () => {
+      service.observeVerification(redReport({ kind: "test" }), { editRevision: 3 });
+
+      expect(await verify(lint(), { editRevision: 3 })).toBe(false);
+      expect(await verify(lint(), { editRevision: 4 })).toBe(true);
+    });
+
+    it("starts over for a changed candidate", async () => {
+      await verify(redReport({ kind: "test" }));
+      writeFileSync(join(root, "code.js"), "export const fixed = 1;\n");
+      git(["add", "code.js"]);
+
+      expect(await verify(lint())).toBe(true);
+    });
+
+    const open = async (): Promise<object> => {
+      now += 1;
+      const ticket = ticketOf(await service.beginVerification());
+      if (ticket === undefined) throw new Error("verification ticket unavailable");
+      return ticket;
+    };
+
+    it("holds a red check that a later, overlapping check had overtaken", async () => {
+      const tests = await open();
+      const linting = await open();
+
+      await service.completeVerification(tests, redReport({ kind: "test" }));
+
+      expect(await service.completeVerification(linting, lint())).toBe(false);
+      expect((await service.propose("feat: x"))?.reason).toBe("earlier-check-failed");
+    });
+
+    it("holds the standing proof and its proposal when the red result arrives last", async () => {
+      const tests = await open();
+      expect(await verify(lint())).toBe(true);
+      const proposalId = (await service.propose("feat: x"))?.proposalId ?? "";
+
+      await service.completeVerification(tests, redReport({ kind: "test" }));
+
+      expect(service.heldByEarlierFailure?.()).toBe(true);
+      const head = git(["rev-parse", "HEAD"]);
+      const approval = await claim(proposalId);
+      expect(await service.execute(proposalId, approval, { check: () => true })).toMatchObject({
+        reason: "earlier-check-failed",
+      });
+      expect(git(["rev-parse", "HEAD"])).toBe(head);
+      expect((await service.propose("feat: x"))?.reason).toBe("earlier-check-failed");
+    });
+
+    function stage(content: string): void {
+      writeFileSync(join(root, "code.js"), content);
+      git(["add", "code.js"]);
+    }
+
+    it("keeps one candidate's red check when another candidate fails the same one", async () => {
+      const original = readFileSync(join(root, "code.js"), "utf8");
+      await verify(redReport({ kind: "test" }), { editRevision: 2 });
+      stage(`${original}// documented\n`);
+      await verify(redReport({ kind: "test" }), { editRevision: 2 });
+
+      expect(await verify(passingTests(), { editRevision: 2 })).toBe(true);
+      stage(original);
+
+      expect(await verify(lint(), { editRevision: 2 })).toBe(false);
+    });
+
+    it("lifts a revision's red check on the candidate the same check passes on", async () => {
+      const original = readFileSync(join(root, "code.js"), "utf8");
+      await verify(redReport({ kind: "test" }), { editRevision: 2 });
+      stage(`${original}// documented\n`);
+
+      expect(await verify(passingTests(), { editRevision: 2 })).toBe(true);
+    });
+
+    it("binds a proposal to failing evidence when the red result arrives last", async () => {
+      service = fullAccess();
+      const tests = await open();
+      await verify(lint());
+      await service.completeVerification(tests, redReport({ kind: "test" }));
+
+      const id = (await service.propose("feat: x"))?.verificationEvidenceId ?? "";
+
+      expect(JSON.parse(evidence.get(id) ?? "{}")).toMatchObject({ status: "failed" });
+    });
+
+    it("does not commit a Full-access proposal whose evidence still says passed", async () => {
+      service = fullAccess();
+      const tests = await open();
+      await verify(lint());
+      const proposalId = (await service.propose("feat: x"))?.proposalId ?? "";
+      await service.completeVerification(tests, redReport({ kind: "test" }));
+      const head = git(["rev-parse", "HEAD"]);
+
+      const executed = await service.execute(proposalId, undefined, { check: () => true });
+
+      expect(executed).toMatchObject({
+        status: "verification-failed",
+        reason: "earlier-check-failed",
+      });
+      expect(git(["rev-parse", "HEAD"])).toBe(head);
+    });
+
+    it("lifts the hold by a passing rerun that another check overtook", async () => {
+      await verify(redReport({ kind: "test" }));
+      const tests = await open();
+      const linting = await open();
+
+      await service.completeVerification(tests, passingTests());
+
+      expect(await service.completeVerification(linting, lint())).toBe(true);
+    });
+
+    it("keeps a red result that an older, overlapping pass had not seen", async () => {
+      const older = await open();
+      const newer = await open();
+      now += 10;
+      await service.completeVerification(newer, redReport({ kind: "test" }));
+
+      await service.completeVerification(older, { ...passingTests(), startedAtMs: now - 10 });
+
+      expect(await verify(lint())).toBe(false);
+    });
+
+    it("keeps the candidate of a check overtaken while its facts were still read", async () => {
+      const openFailures = new OpenFailedChecks();
+      service = createVerifiedCommitService({ ...options, openFailures });
+      const first = service.beginVerification();
+      const second = service.beginVerification();
+      const tests = ticketOf(await first);
+      await second;
+      if (tests === undefined) throw new Error("verification ticket unavailable");
+      await service.completeVerification(tests, redReport({ kind: "test" }));
+      service = createVerifiedCommitService({
+        ...options,
+        openFailures,
+        context: () => ({ ...context(), runId: "follow-up-run" }),
+      });
+
+      expect(await verify(lint())).toBe(false);
+    });
+
+    it("holds a red result of a run that lost its authority meanwhile", async () => {
+      const tests = await open();
+      live = false;
+      service.recordRefusedRun?.(tests, redReport({ kind: "test" }));
+      live = true;
+
+      expect(await verify(lint())).toBe(false);
+    });
+
+    it("holds an unstaged red result that arrives while the run is paused", async () => {
+      live = false;
+      service.observeVerification(redReport({ kind: "test" }), { editRevision: 1 });
+      live = true;
+
+      expect(await verify(lint(), { editRevision: 1 })).toBe(false);
+    });
+
+    it.each(["Ask", "Full access"])(
+      "stops the ref update when a check turns red while the commit is written (%s)",
+      async (mode) => {
+        if (mode === "Full access") service = fullAccess();
+        const tests = await open();
+        await verify(lint());
+        const proposalId = (await service.propose("feat: x"))?.proposalId ?? "";
+        const approval = mode === "Ask" ? await claim(proposalId) : undefined;
+        const head = git(["rev-parse", "HEAD"]);
+        const push = events.push.bind(events);
+        vi.spyOn(events, "push").mockImplementation((event) => {
+          if (event.extra?.phase === "write-ahead")
+            void service.completeVerification(tests, redReport({ kind: "test" }));
+          return push(event);
+        });
+
+        const executed = await service.execute(proposalId, approval, { check: () => true });
+
+        expect(executed).toMatchObject({
+          reason: "earlier-check-failed",
+          failedChecks: ["test"],
+        });
+        expect(git(["rev-parse", "HEAD"])).toBe(head);
+      },
+    );
+
+    const besideUntracked = async (): Promise<object> => {
+      service = fullAccess();
+      writeFileSync(join(root, "extra.txt"), "untracked\n");
+      const tests = await open();
+      await verify(lint());
+      return tests;
+    };
+
+    it("never binds passed evidence beside untracked files (red before the proposal)", async () => {
+      const tests = await besideUntracked();
+      await service.completeVerification(tests, redReport({ kind: "test" }));
+
+      const id = (await service.propose("feat: x"))?.verificationEvidenceId ?? "";
+
+      expect(JSON.parse(evidence.get(id) ?? "{}")).toMatchObject({ status: "failed" });
+    });
+
+    it("never commits passed evidence beside untracked files (red after the proposal)", async () => {
+      const tests = await besideUntracked();
+      const early = (await service.propose("feat: x"))?.proposalId ?? "";
+      await service.completeVerification(tests, redReport({ kind: "test" }));
+
+      expect(await service.execute(early, undefined, { check: () => true })).toMatchObject({
+        status: "verification-failed",
+        reason: "earlier-check-failed",
+      });
+      // Not stuck: a new proposal binds the failing evidence and Full access commits it.
+      const renewed = (await service.propose("feat: x"))?.proposalId ?? "";
+      expect(await service.execute(renewed, undefined, { check: () => true })).toMatchObject({
+        status: "succeeded",
+      });
+    });
+
+    it("names the passing rerun in the evidence of a commit proof that was held before it", async () => {
+      await verify(redReport({ kind: "test" }));
+      const tests = await open();
+      const linting = await open();
+      await service.completeVerification(linting, lint());
+      await service.completeVerification(tests, passingTests());
+
+      const id = (await service.propose("feat: x"))?.verificationEvidenceId ?? "";
+
+      const stored = JSON.parse(evidence.get(id) ?? "{}") as {
+        readonly checks: { readonly records: readonly unknown[] };
+      };
+      expect(stored.checks.records).toHaveLength(3);
+    });
+
+    it("does not lift a hold by an overtaken pass whose output was cut", async () => {
+      await verify(redReport({ kind: "test" }));
+      const tests = await open();
+      const linting = await open();
+      const green = passingTests();
+      await service.completeVerification(tests, {
+        ...green,
+        results: green.results.map((r): VerificationResult => ({ ...r, truncated: true })),
+      });
+
+      expect(await service.completeVerification(linting, lint())).toBe(false);
+    });
+
+    it("keeps the newer check when the overtaken one cannot read the candidate", async () => {
+      await verify(redReport({ kind: "test" }));
+      const tests = await open();
+      const linting = await open();
+      const reader = service as unknown as { facts: () => Promise<unknown> };
+      vi.spyOn(reader, "facts").mockRejectedValueOnce(new Error("unreadable"));
+
+      await expect(service.completeVerification(tests, passingTests())).resolves.toBe(false);
+
+      expect(await service.completeVerification(linting, lint())).toBe(false);
+      expect(events.filter((e) => e.extra?.phase === "verification-discarded")).toHaveLength(1);
+    });
+
+    it("lifts no hold by an overtaken pass whose caller lost its authority during the read", async () => {
+      await verify(redReport({ kind: "test" }));
+      const tests = await open();
+      const linting = await open();
+      const reader = service as unknown as { facts: (context: unknown) => Promise<unknown> };
+      const read = reader.facts.bind(service);
+      let authorized = true;
+      vi.spyOn(reader, "facts").mockImplementationOnce(async (context) => {
+        const facts = await read(context);
+        authorized = false;
+        return facts;
+      });
+
+      await service.completeVerification(tests, passingTests(), { check: () => authorized });
+
+      expect(await service.completeVerification(linting, lint())).toBe(false);
+    });
+
+    it("refuses a Full access commit once a second check of a named kind is red", async () => {
+      service = fullAccess();
+      await verify(redReport({ kind: "test" }), { targetOf: () => "tests-package-a" });
+      const other = await open();
+      await verify(lint());
+      const proposalId = (await service.propose("feat: x"))?.proposalId ?? "";
+      await service.completeVerification(other, redReport({ kind: "test" }), undefined, {
+        targetOf: () => "tests-package-b",
+      });
+
+      expect(await service.execute(proposalId, undefined, { check: () => true })).toMatchObject({
+        reason: "earlier-check-failed",
+        failedChecks: ["test"],
+      });
+    });
+
+    it("writes a line for a red result it holds for a caller that lost its authority", async () => {
+      const tests = await open();
+
+      service.recordRefusedRun?.(tests, redReport({ kind: "test" }));
+
+      expect(events.at(-1)).toMatchObject({
+        op: "git.verified-commit",
+        correlationId: "verified-commit-test",
+        extra: { phase: "verification-observed", openFailedCheckCount: 1 },
+      });
+    });
+
+    it("releases a line that named a file by the whole run of the same call only", async () => {
+      await verify(redReport({ kind: "test" }), {
+        targetOf: () => "vitest-on-a-mistyped-file",
+        wholeRunOf: () => "vitest",
+      });
+      const green = report();
+      const tests: VerificationReport = {
+        ...green,
+        results: green.results.map((r): VerificationResult => ({ ...r, kind: "test" })),
+      };
+
+      expect(await verify(tests, { targetOf: () => "another-script" })).toBe(false);
+      expect(await verify(tests, { targetOf: () => "vitest" })).toBe(true);
+    });
+
+    it("does not release a staged red by a pass on other files at the same revision", async () => {
+      await verify(redReport({ kind: "test" }), { editRevision: 3 });
+      writeFileSync(join(root, "code.js"), "export const other = 1;\n");
+      now += 1;
+      service.observeVerification(passingTests(), { editRevision: 3 });
+      git(["checkout", "--", "code.js"]);
+
+      expect(await verify(lint(), { editRevision: 3 })).toBe(false);
+    });
+
+    it("keeps a red check open when the passing run saw other files", async () => {
+      await verify(redReport({ kind: "test" }));
+      const ticket = await open();
+      writeFileSync(join(root, "code.js"), "export const drifted = 1;\n");
+      await service.completeVerification(ticket, passingTests());
+      git(["checkout", "--", "code.js"]);
+
+      expect(await verify(lint())).toBe(false);
+    });
+
+    it("keeps a red check across a staged change at the same edit revision", async () => {
+      await verify(redReport({ kind: "test" }), { editRevision: 2 });
+      writeFileSync(join(root, "notes.md"), "note\n");
+      git(["add", "notes.md"]);
+
+      expect(await verify(lint(), { editRevision: 2 })).toBe(false);
+    });
+
+    it("owes the red check to a follow-up run on the same files", async () => {
+      const openFailures = new OpenFailedChecks();
+      service = createVerifiedCommitService({ ...options, openFailures });
+      await verify(redReport({ kind: "test" }));
+      service = createVerifiedCommitService({
+        ...options,
+        openFailures,
+        context: () => ({ ...context(), runId: "follow-up-run" }),
+      });
+
+      expect(await verify(lint())).toBe(false);
+    });
+
+    it("never holds a commit for a check that did not run", async () => {
+      await verify(redReport({ kind: "test", status: "denied", exitCode: null }, "failed"));
+
+      expect(await verify(lint())).toBe(true);
+    });
+  });
   it("commits a candidate whose verification ran red in Full access and keeps the failing evidence", async () => {
     service = createVerifiedCommitService({
       ...options,
@@ -1912,6 +2348,35 @@ describe("verified Code-task commit service", () => {
       expect(thirty.execute - two.execute).toBeLessThanOrEqual(spawnBudget.perPathGrowth);
     });
 
+    it.each(["repositoryDigest", "headRef", "baseRef"] as const)(
+      "retires a stage review when %s changes with identical bytes",
+      async (field) => {
+        let active = context();
+        const runtime = new RuntimeGitService({
+          ...options,
+          context: (): VerifiedCommitRunContext => active,
+          mode: (): "governed-assist" => "governed-assist",
+          invalidateVerification: (): void => {
+            service.invalidate();
+          },
+        });
+        writeFileSync(join(root, "drift.js"), "before\n");
+        const proposed = await runtime.execute(
+          request("stage", "propose", { paths: ["drift.js"] }),
+          guard,
+        );
+        if (proposed.kind !== "stage") throw new Error("stage proposal unavailable");
+        const { proposalId } = proposed;
+        expect(runtime.review(proposalId)).toBeDefined();
+        active = {
+          ...active,
+          [field]: field === "repositoryDigest" ? "f".repeat(64) : "other-branch",
+        };
+        expect(runtime.issueApproval(proposalId)).toBeUndefined();
+        expect(git(["ls-files", "--", "drift.js"])).toBe("");
+      },
+    );
+
     it("still refuses a redemption whose staged tree moved after the proposal", async () => {
       writeFileSync(join(root, "other.js"), "export const other = 3;\n");
       const runtime = runtimeService("supervised-coding");
@@ -2144,6 +2609,7 @@ describe("verified Code-task commit service", () => {
           }),
         ]);
         expect(bridge.issueCommit?.("run-1", pendingId)).toBeDefined();
+        expect(bridge.issueCommit?.("run-1", pendingId)).toBeUndefined();
       }
       const proposed = await pendingProposal;
       expect(proposed.status).toBe("completed");
@@ -2186,6 +2652,90 @@ describe("verified Code-task commit service", () => {
       expect(git(["rev-list", "--count", "dev..HEAD"])).toBe("1");
     },
   );
+  it.each(["commit", "stage"] as const)(
+    "cannot execute a withdrawn %s proposal through its separate Git call",
+    async (intent) => {
+      const gitService = new RuntimeGitService({
+        ...options,
+        mode: (): "governed-assist" => "governed-assist",
+        invalidateVerification: (): void => {
+          service.invalidate();
+        },
+      });
+      const controller = new AbortController();
+      const before = git(["rev-parse", "HEAD"]);
+      if (intent === "stage") writeFileSync(join(root, "further.txt"), "more\n");
+      const initialIndex = git(["write-tree"]);
+      let offer = (_id: string): void => {
+        throw new Error("Missing Git review listener");
+      };
+      const offered = new Promise<string>((resolve) => {
+        offer = resolve;
+      });
+      const { bridge, facade, verification } = commitFacadeFixture({
+        service,
+        gitService,
+        root,
+        mode: "governed-assist",
+        live: () => live,
+        report,
+        onRuntimeEvent: (event) => {
+          if (event.permissionRequest) offer(event.permissionRequest.requestId);
+        },
+      });
+      if (intent === "commit")
+        expect(
+          (
+            await facade.execute({
+              capability: "server-capability",
+              body: JSON.stringify(verification),
+            })
+          ).status,
+        ).toBe("completed");
+      const action =
+        intent === "commit" ? { action: "delivery", intent } : { action: "git", operation: intent };
+      const request =
+        intent === "commit" ? { message: "feat: cancelled review" } : { paths: ["further.txt"] };
+      const pending = facade.execute({
+        capability: "server-capability",
+        signal: controller.signal,
+        body: JSON.stringify({
+          ...action,
+          ...request,
+          phase: "propose",
+          actionId: "cancel-ask",
+          idempotencyKey: "cancel-ask",
+        }),
+      });
+      const proposalId = await Promise.race([
+        offered,
+        pending.then((): never => {
+          throw new Error("Missing Git review");
+        }),
+      ]);
+      controller.abort();
+      expect((await pending).status).toBe("cancelled");
+      const issued =
+        intent === "commit"
+          ? bridge.issueCommit?.("run-1", proposalId)
+          : bridge.issueStage?.("run-1", proposalId);
+      const late = await facade.execute({
+        capability: "server-capability",
+        body: JSON.stringify({
+          ...action,
+          phase: "execute",
+          proposalId,
+          actionId: "late-execute",
+          idempotencyKey: "late-execute",
+        }),
+      });
+      expect(git(["rev-parse", "HEAD"])).toBe(before);
+      expect(git(["write-tree"])).toBe(initialIndex);
+      expect(late.status).toBe("denied");
+      expect(issued).toBeUndefined();
+    },
+  );
+
   it("does not turn a forged client proof into the server-held approved binding", async () => {
     const id = await verifiedProposal();
     service.issueApproval(id);
@@ -2867,6 +3417,27 @@ describe("productive runtime status/diff/stage lane", () => {
       await execute(gitService, "stage", proposed.proposalId);
       expect(git(["status", "--porcelain"])).not.toMatch(/^.[MD?]/mu);
       expect(git(["ls-files", "deep", "top.js"]).split("\n")).toEqual(["deep/a.js", "top.js"]);
+    });
+
+    it("keeps locked writer copies out of a whole-project stage", async () => {
+      mkdirSync(join(root, "deep"));
+      const id = "e374b1f1-37fc-43bc-9eba-fb9dc33b7aea";
+      const names = [`.keiko-remove.${id}.tmp`, `deep/.value.js.keiko-write.42.${id}.tmp`];
+      for (const name of names) writeFileSync(join(root, name), "before\n");
+      writeFileSync(join(root, "deep", "value.js"), "after\n");
+      writeFileSync(join(root, "ordinary.tmp"), "project data\n");
+      const gitService = indexService();
+      const proposed = await index(gitService, "stage", ["."]);
+      if (proposed.kind !== "stage") throw new Error("stage proposal unavailable");
+      const paths = gitService.review(proposed.proposalId)?.review.paths ?? [];
+      expect(paths).toEqual(expect.arrayContaining(["deep/value.js", "ordinary.tmp"]));
+      for (const name of names) expect(paths).not.toContain(name);
+      await execute(gitService, "stage", proposed.proposalId);
+      expect(git(["ls-files", "--", ...names])).toBe("");
+      expect(git(["ls-files", "deep", "ordinary.tmp"]).split("\n")).toEqual([
+        "deep/value.js",
+        "ordinary.tmp",
+      ]);
     });
 
     it('leaves denied files out of a "." selection at every depth', async () => {
@@ -4041,6 +4612,7 @@ describe("productive runtime status/diff/stage lane", () => {
         if (pendingId === undefined) throw new Error("stage permission missing");
         expect(fixture.bridge.issueStage?.("foreign-run", pendingId)).toBeUndefined();
         expect(fixture.bridge.issueStage?.("run-1", pendingId)).toBeDefined();
+        expect(fixture.bridge.issueStage?.("run-1", pendingId)).toBeUndefined();
       }
       const proposed = await pendingStage;
       if (!("git" in proposed) || proposed.git.kind !== "stage")

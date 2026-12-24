@@ -150,7 +150,11 @@ const OVERSIZED_MESSAGE =
  * version needs this generator keyed by version first.
  */
 export function createGeneratedOpenCodeNativePolicyPlugin(
-  options: { readonly programReviewed?: boolean; readonly mcpOnly?: boolean } = {},
+  options: {
+    readonly programReviewed?: boolean;
+    readonly mcpOnly?: boolean;
+    readonly windowsShell?: boolean;
+  } = {},
 ): string {
   const programReviewed = options.programReviewed ?? true;
   return [
@@ -158,7 +162,7 @@ export function createGeneratedOpenCodeNativePolicyPlugin(
     ...mcpMutationSource(),
     ...facadeFetchSource(),
     ...policyEvaluationSource(),
-    ...pluginBodySource(options.mcpOnly === true),
+    ...pluginBodySource(options.mcpOnly === true, options.windowsShell === true),
   ].join("\n");
 }
 
@@ -370,7 +374,16 @@ function policyEvaluationSource(): readonly string[] {
   ];
 }
 
-function pluginBodySource(mcpOnly: boolean): readonly string[] {
+function mappedPermissionFilter(mcp: boolean, windowsShell: boolean): readonly string[] {
+  if (!windowsShell) return mcp ? ["      if (!isMcpTool(event.action)) return;"] : [];
+  return [
+    mcp
+      ? '      if (event.action !== "shell" && !isMcpTool(event.action)) return;'
+      : '      if (event.action !== "shell") return;',
+  ];
+}
+
+function pluginBodySource(mcpOnly: boolean, windowsShell: boolean): readonly string[] {
   const permissionHook = [
     "export default {",
     '  id: "keiko.native-policy",',
@@ -378,25 +391,39 @@ function pluginBodySource(mcpOnly: boolean): readonly string[] {
     '    await ctx.permission.hook("evaluate", async (event) => {',
     "      // An earlier hook's deny stands: this hook can only keep or narrow the configured effect.",
     '      if (event.effect === "deny") return;',
-    ...(mcpOnly ? ["      if (!isMcpTool(event.action)) return;"] : []),
+    ...mappedPermissionFilter(mcpOnly, windowsShell),
     "      const decision = await evaluate(event);",
     "      event.effect = decision.effect;",
     "      if (decision.effect === 'allow') bindGitHubNativeCall(event);",
     "      if (decision.message !== undefined) event.message = decision.message;",
     "    });",
   ];
-  return [...permissionHook, ...(mcpOnly ? [] : nativeEffectHooksSource()), "  },", "};"];
+  return [
+    ...permissionHook,
+    ...(mcpOnly && !windowsShell ? [] : nativeEffectHooksSource(windowsShell)),
+    "  },",
+    "};",
+  ];
 }
 
-function nativeEffectHooksSource(): readonly string[] {
+function nativeEffectHooksSource(windowsShell: boolean): readonly string[] {
   return [
     '    await ctx.shell.hook("create.before", (event) => {',
     "      for (const name of Object.keys(event.env ?? {})) {",
-    '        if (ENV_DENYLIST.has(name) || name.startsWith("KEIKO_")) delete event.env[name];',
+    ...(windowsShell
+      ? [
+          "        const key = name.toUpperCase();",
+          '        if (ENV_DENYLIST.has(key) || key.startsWith("KEIKO_")) delete event.env[name];',
+        ]
+      : [
+          '        if (ENV_DENYLIST.has(name) || name.startsWith("KEIKO_")) delete event.env[name];',
+        ]),
     "      }",
     "      // The runtime's own package manager stays offline; a shell may reach registries at Full access",
     "      // or, below it, only the relay that a bound npm registry of the person names.",
-    "      if ((fullAccess || npmRelayBound) && event.env) delete event.env.npm_config_offline;",
+    windowsShell
+      ? '      if (event.env) event.env.npm_config_offline = "true";'
+      : "      if ((fullAccess || npmRelayBound) && event.env) delete event.env.npm_config_offline;",
     "    });",
     "    // Code Mode stays available. The producer asserts no permission for a Code Mode program",
     "    // (`execute`) nor for the nested management tools that change state, so the same policy",

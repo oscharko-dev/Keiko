@@ -16,7 +16,11 @@ import { chatAuthorityFixture } from "../editor/chatAuthority.test-support.js";
 // Hermetic tests for the bounded pending-approval registry (Issue #2244): injected clock (no
 // wall-clock races), TTL eviction, capacity, and single-use consumption.
 
+import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, vi } from "vitest";
+import { createChatReadGrantStore } from "../store/chatToolReadGrants.js";
+import { runMigrations } from "../store/schema.js";
+import { ATLASSIAN_ACTION_APPROVAL_MAX_RETAINED } from "./actionApprovalLimits.js";
 import type { AtlassianConnectorPendingApproval } from "@oscharko-dev/keiko-contracts";
 import {
   ATLASSIAN_APPROVAL_CONTENT_PREVIEW_MAX_CHARS,
@@ -620,6 +624,54 @@ describe("the existing approval owner retains isolated Chat read grants", () => 
     });
     expect(registry.createChatReadGrant(readGrantEntry()).ok).toBe(false);
     expect(registry.create(entry("legacy-overflow")).ok).toBe(false);
+  });
+
+  it("lets a revoked grant take no place from a new approval, and still reports it", () => {
+    const registry = new AtlassianActionApprovalRegistry(() => T0);
+    for (let i = 0; i < ATLASSIAN_ACTION_APPROVAL_MAX_PENDING; i++) {
+      expect(registry.createChatReadGrant(readGrantEntry(`grant-${String(i)}`)).ok).toBe(true);
+      expect(registry.revokeChatReadGrant(`grant-${String(i)}`)).toBe(true);
+    }
+
+    expect(registry.create(entry("after-revocations"))).toEqual({ ok: true });
+    expect(registry.getChatReadGrant("grant-0")?.grant.state).toBe("revoked");
+  });
+
+  it("lets a revoked grant give its place in the store to a new one, never an open one (#4885)", () => {
+    const db = new DatabaseSync(":memory:");
+    runMigrations(db);
+    db.exec("PRAGMA foreign_keys = OFF");
+    const store = createChatReadGrantStore(db);
+    const registry = new AtlassianActionApprovalRegistry(() => T0, store);
+    for (let i = 0; i < ATLASSIAN_ACTION_APPROVAL_MAX_PENDING * 3; i++) {
+      expect(registry.createChatReadGrant(readGrantEntry(`closed-${String(i)}`))).toEqual({
+        ok: true,
+      });
+      expect(registry.revokeChatReadGrant(`closed-${String(i)}`)).toBe(true);
+    }
+    for (let i = 0; i < ATLASSIAN_ACTION_APPROVAL_MAX_PENDING; i++) {
+      expect(registry.createChatReadGrant(readGrantEntry(`open-${String(i)}`)).ok).toBe(true);
+    }
+
+    expect(registry.createChatReadGrant(readGrantEntry("overflow")).ok).toBe(false);
+    expect(store.list().map(({ grant }) => grant.state)).toEqual(
+      Array.from({ length: ATLASSIAN_ACTION_APPROVAL_MAX_PENDING }, () => "pending"),
+    );
+  });
+
+  it("drops the oldest decided entry past the memory bound, never an open one (#4885)", () => {
+    const registry = new AtlassianActionApprovalRegistry(() => T0);
+    expect(registry.createChatReadGrant(readGrantEntry("open")).ok).toBe(true);
+    for (let i = 0; i < ATLASSIAN_ACTION_APPROVAL_MAX_RETAINED; i++) {
+      expect(registry.createChatReadGrant(readGrantEntry(`closed-${String(i)}`)).ok).toBe(true);
+      expect(registry.revokeChatReadGrant(`closed-${String(i)}`)).toBe(true);
+    }
+
+    expect(registry.getChatReadGrant("closed-0")).toBeUndefined();
+    expect(
+      registry.getChatReadGrant(`closed-${String(ATLASSIAN_ACTION_APPROVAL_MAX_RETAINED - 1)}`),
+    ).toBeDefined();
+    expect(registry.getChatReadGrant("open")?.grant.state).toBe("pending");
   });
 
   it("snapshots subject and authority facts instead of retaining caller objects", () => {

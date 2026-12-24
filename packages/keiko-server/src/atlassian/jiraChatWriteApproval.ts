@@ -50,15 +50,19 @@ function pendingApproval(
   };
 }
 
-/** The two native destinations of a reciprocal link each need a person-confirmed write. */
+/**
+ * A person confirms each of the two native destinations of a reciprocal link, and any write that
+ * may repeat an unconfirmed earlier one, even where the mode would send it without asking.
+ */
 export function jiraChatWriteDisposition(
   operation: JiraChatWriteActionIdentity["operation"],
   envelope: JiraChatAuthorityEnvelope,
-  reciprocalLink: boolean,
+  marks: { readonly reciprocalLink: boolean; readonly sentBefore: boolean },
 ): "denied" | "allowed" | "review-required" {
   const policy = decideAtlassianEnvelopeAction(JIRA_MANAGED_ACTION_TYPES[operation], envelope);
-  if (policy.kind === "allowed" && reciprocalLink && operation === "jira.upsert-remote-link")
-    return "review-required";
+  const confirm =
+    marks.sentBefore || (marks.reciprocalLink && operation === "jira.upsert-remote-link");
+  if (policy.kind === "allowed" && confirm) return "review-required";
   return policy.kind === "allowed" || policy.kind === "review-required" ? policy.kind : "denied";
 }
 
@@ -72,11 +76,10 @@ const owner = createChatWriteApprovalOwner<
   matchesEntry: (entry) => entry.approval.kind === "jira-chat-write",
   policy: (entry, envelope) => {
     if (entry.approval.kind !== "jira-chat-write") return "denied";
-    return jiraChatWriteDisposition(
-      entry.approval.operation,
-      envelope,
-      entry.reciprocalLink === true,
-    );
+    return jiraChatWriteDisposition(entry.approval.operation, envelope, {
+      reciprocalLink: entry.reciprocalLink === true,
+      sentBefore: entry.approval.sentBefore === true,
+    });
   },
   pending: pendingApproval,
 });

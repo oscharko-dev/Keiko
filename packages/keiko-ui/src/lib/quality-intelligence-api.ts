@@ -24,6 +24,7 @@ import type {
 // ---------------------------------------------------------------------------
 
 import { ApiError } from "./api";
+import { serverApiError } from "./api-shared-primitives";
 import { bffFetchJson } from "./http";
 
 export const QI_RUN_SSE_BUFFER_LIMIT_CHARS = 256 * 1024;
@@ -73,7 +74,7 @@ async function readPreStreamError(res: Response): Promise<ApiError> {
   } catch {
     // parse failure — never log the body
   }
-  return new ApiError(code, message, res.status);
+  return serverApiError(code, message, res.status);
 }
 
 /**

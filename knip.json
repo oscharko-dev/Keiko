@@ -40,6 +40,7 @@
         "scripts/testing/jira-chat-lab/mixed-chat.mjs",
         "scripts/testing/jira-chat-lab/preflight.mjs",
         "scripts/testing/jira-chat-lab/qualify-fields.mjs",
+        "scripts/testing/jira-chat-lab/report-figures.mjs",
         "scripts/testing/jira-chat-lab/restricted-chat.mjs",
         "scripts/testing/jira-chat-lab/seed-content.mjs",
         "scripts/testing/jira-chat-lab/seed.mjs",

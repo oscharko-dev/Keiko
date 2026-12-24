@@ -1180,7 +1180,7 @@ export const CLIENT_STAGE_IDS = [
   "gateway catalog adoption",
   "gateway profile refresh",
   "model selection availability",
-  "markdown copy feedback",
+  "copy feedback",
   "transcript navigation",
   "modal focus restoration",
   "browser approval",
@@ -1864,6 +1864,8 @@ export function isClientBindingIngestRequest(value: unknown): value is ClientBin
 
 export const CLIENT_SESSION_REPAIR_OUTCOMES = [
   "replayed",
+  // Reads this window withheld after a failed repair reach the server again.
+  "reads-resumed",
   "stream-repaired",
   "repair-acknowledged",
   "replay-failed",
@@ -1876,7 +1878,7 @@ export type ClientSessionRepairOutcome = (typeof CLIENT_SESSION_REPAIR_OUTCOMES)
 // A replayed read, a reopened stream and an acknowledged repair are routine evidence; the browser
 // and the server budget repair reports by this one rule.
 export const CLIENT_SESSION_REPAIR_ROUTINE_OUTCOMES: ReadonlySet<ClientSessionRepairOutcome> =
-  new Set(["replayed", "stream-repaired", "repair-acknowledged"]);
+  new Set(["replayed", "reads-resumed", "stream-repaired", "repair-acknowledged"]);
 
 export interface ClientSessionRepairIngestRequest {
   readonly kind: "session-repair";
@@ -1891,6 +1893,9 @@ export interface ClientSessionRepairIngestRequest {
   readonly errorKind?: ActivityLogErrorKind | undefined;
   // The stream whose failure streak asked for the repair.
   readonly stream?: ClientSessionRepairStream | undefined;
+  // Reads the window held back or answered with the standing refusal since the session was
+  // lost (a failed repair reports the running count), so a quiet stretch in the log is told apart from a page that stopped working.
+  readonly withheldReads?: number | undefined;
   // The reporting page load's own random reference (#4068), as on `ClientDiagnosticIngestRequest`.
   readonly documentRef?: string | undefined;
 }
@@ -1902,8 +1907,20 @@ const CLIENT_SESSION_REPAIR_INGEST_REQUEST_KEYS: ReadonlySet<string> = new Set([
   "repairCorrelationId",
   "errorKind",
   "stream",
+  "withheldReads",
   "documentRef",
 ]);
+
+export const CLIENT_WITHHELD_READS_MAX = 1_000_000;
+
+function isWithheldReadCount(value: unknown): value is number {
+  return (
+    typeof value === "number" &&
+    Number.isInteger(value) &&
+    value >= 0 &&
+    value <= CLIENT_WITHHELD_READS_MAX
+  );
+}
 
 // Only a repair's own outcome can name a stream (a stream is never replayed), and a stream-only
 // outcome always names one.
@@ -1922,6 +1939,13 @@ function hasConsistentRepairStream(outcome: ClientSessionRepairOutcome, stream: 
   return isOneOf(stream, CLIENT_SESSION_REPAIR_STREAMS) && STREAM_REPAIR_OUTCOMES.has(outcome);
 }
 
+// Only a read repair counts withheld reads; a stream holds none.
+function hasConsistentWithheldReads(withheldReads: unknown, stream: unknown): boolean {
+  return (
+    withheldReads === undefined || (stream === undefined && isWithheldReadCount(withheldReads))
+  );
+}
+
 export function isClientSessionRepairIngestRequest(
   value: unknown,
 ): value is ClientSessionRepairIngestRequest {
@@ -1932,6 +1956,7 @@ export function isClientSessionRepairIngestRequest(
   if (!isOneOf(value.outcome, CLIENT_SESSION_REPAIR_OUTCOMES)) return false;
   if (!isOptional(value.errorKind, isActivityLogErrorKind)) return false;
   if (!hasConsistentRepairStream(value.outcome, value.stream)) return false;
+  if (!hasConsistentWithheldReads(value.withheldReads, value.stream)) return false;
   if (!isOptional(value.documentRef, isActivityLogCorrelationId)) return false;
   return (
     isCorrelationIdShape(value.correlationId) && isCorrelationIdShape(value.repairCorrelationId)
@@ -1942,7 +1967,7 @@ export function isClientSessionRepairIngestRequest(
 //
 // A Git-client dialog or manual retry can settle after the surface that asked for it is already
 // gone: the Add-repository dialog can be closed while its clone/register request is still in
-// flight, and a manual retry of the status/branches/summary/remotes reads can recover or fail after its own
+// flight, and a manual retry of the Git reads can recover or fail after its own
 // panel unmounted. Reporting only a generic failure-shaped message collapses every one of these
 // into one indistinguishable warn-level digest — it cannot show that a repository was created but
 // deliberately not activated, tell a discarded clone from a discarded register, or tell a recovered
@@ -1957,6 +1982,8 @@ export const CLIENT_GIT_CLIENT_OPERATION_KINDS = [
   "branches-read",
   "summary-read",
   "remotes-read",
+  "history-read",
+  "diff-read",
 ] as const;
 export type ClientGitClientOperationKind = (typeof CLIENT_GIT_CLIENT_OPERATION_KINDS)[number];
 
@@ -1976,7 +2003,7 @@ export const CLIENT_GIT_CLIENT_OPERATION_OUTCOMES = [
 export type ClientGitClientOperationOutcome = (typeof CLIENT_GIT_CLIENT_OPERATION_OUTCOMES)[number];
 
 // The two families never mix: a discarded settlement always names the clone/register operation it
-// discarded, a retry settlement always names the status/branches/summary read it retried.
+// discarded, a retry settlement always names the read it retried.
 // `isClientDiagnosticGitClientOperation` enforces the pairing rather than trusting the browser to
 // send a matching pair.
 const GIT_CLIENT_DISCARD_OPERATIONS: ReadonlySet<ClientGitClientOperationKind> = new Set([
@@ -2136,12 +2163,12 @@ export function isClientDiagnosticGitClientOperation(
 // or a mutation's revision bump starting a newer read first): the settlement callback then simply
 // returned without reporting anything, leaving no trace that the operator ever retried or why its
 // result was discarded. This minimal report is sent the moment Retry starts, carrying a correlation
-// id GitClientWindow.tsx mints before the request goes out; the settlement — `client.git-operation.
+// id beginGitReadRetry mints before the request goes out; the settlement — `client.git-operation.
 // settled` on a recovery or a supersession, `client.diagnostic` on a genuine failure — carries the
 // SAME id, so the pair joins on one timeline exactly like `client.stage.started`/`.settled`
 // (KEIKO-3557) join theirs.
 
-// Narrower than `ClientGitClientOperationKind`: only the three reads a manual Retry control ever
+// Narrower than `ClientGitClientOperationKind`: only the reads a manual Retry control ever
 // attempts (an add-repository clone/register has no retry concept). Typing the field itself this
 // way — rather than the full kind and a runtime-only restriction — keeps a consumer that
 // narrows on `isClientGitRetryAttemptIngestRequest` assignable directly into a registration whose
@@ -2155,12 +2182,17 @@ export type ClientGitRetryOperation = Exclude<
 // call pure, so it kept the call and the discard set it reads in the browser's first-load chunk,
 // which imports this module for unrelated constants (PR #3625, measured against the first-load
 // ceiling). diagnostics.test.ts pins this set against every `ClientGitRetryOperation`.
-const GIT_RETRY_OPERATIONS: ReadonlySet<string> = new Set<ClientGitRetryOperation>([
+export const CLIENT_GIT_RETRY_OPERATION_KINDS = [
   "status-read",
   "branches-read",
   "summary-read",
   "remotes-read",
-]);
+  "history-read",
+  "diff-read",
+] as const satisfies readonly ClientGitRetryOperation[];
+const GIT_RETRY_OPERATIONS: ReadonlySet<string> = new Set<ClientGitRetryOperation>(
+  CLIENT_GIT_RETRY_OPERATION_KINDS,
+);
 
 export interface ClientGitRetryAttemptIngestRequest {
   readonly kind: "git-retry-attempt";
@@ -2175,7 +2207,7 @@ const CLIENT_GIT_RETRY_ATTEMPT_KEYS: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * True for a closed, minimal retry-attempt report: one of the three retriable reads, paired with a
+ * True for a closed, minimal retry-attempt report: one of the retriable reads, paired with a
  * well-formed client-minted correlation id, and no undeclared field.
  */
 export function isClientGitRetryAttemptIngestRequest(
@@ -2433,11 +2465,11 @@ export function isClientDiagnosticAnswerSpeech(
 // After a reload the Coding Workbench rebuilds a settled run's conversation from Coding History and
 // shows the newest part of it in the timeline, within the safe-activity contract's own bounds. What
 // the feed cannot carry stays in the transcript above it, so the only text shown nowhere is a
-// message cut to the per-message bound and what Coding History itself never listed — and those two
+// message cut to the per-message bound and what Coding History itself could not read — and those two
 // alone make the page say the activity is truncated. Counts only — never a message, a path or a
 // run name — so the log tells where every message of the run went and whether the page said so.
 
-/** Bounds the message and turn counts: Coding History lists at most 200 messages per task. */
+/** Bounds the message and turn counts: Coding History reads a task page by page, 200 rows a page. */
 export const CLIENT_CODING_RUN_RESTORE_COUNT_MAX = 100_000;
 /**
  * Bounds the sizes: the feed's bytes, and the transcript's characters — 200 messages of 65,536
@@ -2574,6 +2606,8 @@ export const CLIENT_CODING_WORKBENCH_INTERACTIONS = [
   // run of another task: the runtime status names the process's latest run, not the window's task
   // (#4271). Once per pick; a run that becomes active afterwards owns the window again.
   "history-run-held",
+  // The selected task is shown read-only because the workspace switch was refused (#4944).
+  "history-preview-opened",
   // A person left a run that needed recovery with New task (F30): the run stays recoverable from
   // Coding History and no longer holds the window. Once per departure.
   "recovery-left",
@@ -2582,6 +2616,11 @@ export const CLIENT_CODING_WORKBENCH_INTERACTIONS = [
   // active task binding and follows that (`repository-seed-skipped`). Once per window.
   "repository-seeded",
   "repository-seed-skipped",
+  // The worktree a window worked in is gone (#4931): the window asks where the next run works, once
+  // per question, and the person's answer follows under the same correlation id.
+  "worktree-choice-asked",
+  "worktree-choice-new",
+  "worktree-choice-local",
   // The Git window handed a repository the person just added or cloned back to the window that
   // asked for the folder (its return window); no other window changes (#4371). Once per return.
   "repository-returned",
@@ -2627,6 +2666,12 @@ export const CLIENT_CODING_WORKBENCH_INTERACTIONS = [
   "workspace-activation-requested",
   // A failed runtime readiness read was read again (U-37): which attempt, and how it ended.
   "runtime-readiness-retry",
+  // The person sent a task and Start was withheld: the closed condition the composer named (#4630).
+  // `unclassified` means Start was off with no condition to name, which is a defect. Once per try.
+  "start-blocked",
+  // A run status read was bound to a Start or Retry that ended before its answer came, so the
+  // window dropped the answer and read the run again (#4630). Correlated with that request.
+  "run-read-superseded",
 ] as const;
 export type ClientCodingWorkbenchInteractionName =
   (typeof CLIENT_CODING_WORKBENCH_INTERACTIONS)[number];
@@ -2836,6 +2881,38 @@ export type ClientCodingWorkbenchReadinessRetryOutcome =
 /** Bounds the attempt number of a readiness retry. */
 export const CLIENT_CODING_WORKBENCH_READINESS_RETRY_ATTEMPT_MAX = 16;
 
+/** The conditions that withhold Start, each with a sentence of its own in the composer (#4630). */
+export const CLIENT_CODING_WORKBENCH_START_BLOCKERS = [
+  "action-pending",
+  "pairing-checking",
+  "pairing-failed",
+  "unpaired",
+  "source-checking",
+  "source-read-failed",
+  "source-unverified",
+  "source-unavailable",
+  "source-unreachable",
+  "workspace-checking",
+  "workspace-read-failed",
+  "workspace-unbound",
+  "workspace-unhealthy",
+  "workspace-held",
+  "runtime-checking",
+  "runtime-read-failed",
+  "runtime-unavailable",
+  "run-checking",
+  "run-read-failed",
+  "run-active",
+  "run-decision",
+  "run-recovery",
+  "model-selection",
+  "location-unavailable",
+  "task-branch-moved",
+  "unclassified",
+] as const;
+export type ClientCodingWorkbenchStartBlocker =
+  (typeof CLIENT_CODING_WORKBENCH_START_BLOCKERS)[number];
+
 /** Bounds a changeset's file count, like the restored-run counts above. */
 export const CLIENT_CODING_WORKBENCH_FILE_COUNT_MAX = 100_000;
 /** Bounds a windowed diff's total line and byte counts (16 Mi lines, 1 GiB). */
@@ -2861,14 +2938,20 @@ export type ClientDiagnosticCodingWorkbenchInteraction =
     }
   | { readonly interaction: "changeset-review-prepared"; readonly fileCount: number }
   | { readonly interaction: "start-cancelled" }
+  | { readonly interaction: "run-read-superseded" }
   | { readonly interaction: "tool-check-requested" }
   | { readonly interaction: "history-repository-switched" }
   | { readonly interaction: "event-stream-reconnecting" }
   | { readonly interaction: "history-workspace-switched" }
   | { readonly interaction: "history-run-held" }
+  | { readonly interaction: "history-preview-opened" }
   | { readonly interaction: "recovery-left" }
   | { readonly interaction: "repository-seeded" }
   | { readonly interaction: "repository-seed-skipped" }
+  | {
+      readonly interaction:
+        "worktree-choice-asked" | "worktree-choice-new" | "worktree-choice-local";
+    }
   | { readonly interaction: "repository-returned" }
   | {
       readonly interaction: "repository-reconnected";
@@ -2921,6 +3004,10 @@ export type ClientDiagnosticCodingWorkbenchInteraction =
       readonly interaction: "runtime-readiness-retry";
       readonly readinessRetryOutcome: ClientCodingWorkbenchReadinessRetryOutcome;
       readonly attempt: number;
+    }
+  | {
+      readonly interaction: "start-blocked";
+      readonly startBlocker: ClientCodingWorkbenchStartBlocker;
     };
 
 const CODING_WORKBENCH_INTERACTION_SET: ReadonlySet<string> = new Set(
@@ -2956,6 +3043,9 @@ const CODING_WORKBENCH_ACTIVATION_TRIGGER_SET: ReadonlySet<string> = new Set(
 const CODING_WORKBENCH_READINESS_RETRY_OUTCOME_SET: ReadonlySet<string> = new Set(
   CLIENT_CODING_WORKBENCH_READINESS_RETRY_OUTCOMES,
 );
+const CODING_WORKBENCH_START_BLOCKER_SET: ReadonlySet<string> = new Set(
+  CLIENT_CODING_WORKBENCH_START_BLOCKERS,
+);
 const CODING_WORKBENCH_REPOSITORY_SOURCE_SET: ReadonlySet<string> = new Set(
   CLIENT_CODING_WORKBENCH_REPOSITORY_SOURCES,
 );
@@ -2983,14 +3073,19 @@ const CODING_WORKBENCH_INTERACTION_FIELDS: Readonly<
   "agent-selected": { agent: (value) => isSetMember(value, CODING_WORKBENCH_AGENT_KIND_SET) },
   "pending-decision-focused": {},
   "start-cancelled": {},
+  "run-read-superseded": {},
   "tool-check-requested": {},
   "history-repository-switched": {},
   "event-stream-reconnecting": {},
   "history-workspace-switched": {},
   "history-run-held": {},
+  "history-preview-opened": {},
   "recovery-left": {},
   "repository-seeded": {},
   "repository-seed-skipped": {},
+  "worktree-choice-asked": {},
+  "worktree-choice-new": {},
+  "worktree-choice-local": {},
   "repository-returned": {},
   "repository-reconnected": {
     outcome: (value) => isSetMember(value, CODING_WORKBENCH_RECONNECT_OUTCOME_SET),
@@ -3048,6 +3143,9 @@ const CODING_WORKBENCH_INTERACTION_FIELDS: Readonly<
     attempt: (value) =>
       isBoundedNonNegativeInteger(value, CLIENT_CODING_WORKBENCH_READINESS_RETRY_ATTEMPT_MAX),
   },
+  "start-blocked": {
+    startBlocker: (value) => isSetMember(value, CODING_WORKBENCH_START_BLOCKER_SET),
+  },
 };
 
 const CODING_WORKBENCH_DELIVERY_STATE_SET: ReadonlySet<string> = new Set(
@@ -3100,7 +3198,6 @@ export const CLIENT_CODING_RUNTIME_CALLS = [
   "stop",
   "takeover",
   "retry",
-  "recovery-ack",
   "pause",
   "resume",
   "follow-up",
@@ -3212,7 +3309,8 @@ export function isServerInstanceId(value: unknown): value is string {
  *   protected   the directory was not private and Keiko made it private; the key was not readable.
  *   exposed     a key file was readable by another account before Keiko protected it: stored
  *               secrets, such as a Jira token, should be replaced.
- *   unattested  Windows could not be asked; nothing is known. Never the same as `attested`.
+ *   unattested  Keiko could not confirm it: Windows could not be asked or gave no usable answer, or
+ *               a folder above the key file may be changed by another account or is a link. Never the same as `attested`.
  */
 export const CREDENTIAL_CUSTODY_STATES = [
   "attested",

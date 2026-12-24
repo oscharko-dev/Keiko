@@ -148,6 +148,40 @@ describe("codingSafeActivityProjection finalizeIngest invariant-violation purge 
     expect(JSON.stringify(projection.currentContent())).toContain("msg_answer");
   });
 
+  it("restores the pictures of the message a rolled-back signal pushed out", async () => {
+    validateMock.mockReset();
+    const { validateCodingSafeActivityFeed: realValidate } = await vi.importActual<
+      typeof import("@oscharko-dev/keiko-contracts/runtime/coding-safe-activity")
+    >("@oscharko-dev/keiko-contracts/runtime/coding-safe-activity");
+    validateMock.mockImplementation(realValidate);
+    const { createCodingSafeActivityProjection } =
+      await import("./codingSafeActivityProjection.js");
+    const projection = createCodingSafeActivityProjection({
+      now: () => 1_721_323_200_000,
+      limits: { maxTurns: 1 },
+    });
+    projection.open({
+      runId: RUN_ID,
+      workspaceId: WORKSPACE_ID,
+      authorityExpiresAt: "2026-07-18T18:00:00.000Z",
+      workspaceIsCurrent: () => true,
+    });
+    const send = (messageId: string): boolean =>
+      projection.ingest(RUN_ID, {
+        kind: "message",
+        messageId,
+        role: "user",
+        occurredAt: "2026-07-18T17:00:00.000Z",
+        attachments: [{ name: "curve.png", kind: "image" }],
+        pictures: [{ index: 0, mime: "image/png", base64: "iVBORw0KGgo=" }],
+      });
+    expect(send("msg_user_0")).toBe(true);
+    validateMock.mockReturnValueOnce({ ok: false, value: undefined, errors: ["forced for test"] });
+    expect(send("msg_user_1")).toBe(false);
+    expect(projection.sentPicture(RUN_ID, "msg_user_0", 0)).toMatchObject({ mime: "image/png" });
+    expect(projection.sentPicture(RUN_ID, "msg_user_1", 0)).toBeNull();
+  });
+
   it("restores each call's owning message with a rolled-back eviction (#4491)", async () => {
     validateMock.mockReset();
     const { validateCodingSafeActivityFeed: realValidate } = await vi.importActual<

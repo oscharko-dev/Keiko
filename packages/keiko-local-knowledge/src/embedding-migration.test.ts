@@ -24,7 +24,7 @@ import {
   getCapsule,
   updateCapsuleDetails,
 } from "./capsule-lifecycle.js";
-import { DEFAULT_EMBEDDING, freshStore, sampleCapsuleInput } from "./_support.js";
+import { DEFAULT_EMBEDDING, freshStore, sampleCapsuleInput, secondConnection } from "./_support.js";
 import { folderScope, memoryFs } from "./discovery/test-support.js";
 import {
   adoptActiveCentralEmbedding,
@@ -284,6 +284,31 @@ describe("central embedding-model migration (#4821)", () => {
     expect(cutOverEmbeddingMigration(store)).toEqual({ ok: false, reason: "no-migration" });
     startEmbeddingMigration(store, TARGET, [{ capsuleId: POD_A, choice: "leave" }]);
     expect(cutOverEmbeddingMigration(store)).toEqual({ ok: false, reason: "undecided-pods" });
+  });
+
+  // Keiko writes to the store all the time: another pod is processed, a source is synced.
+  it("embeds a pod while another connection writes to the store", async () => {
+    const store = await twoPodStore();
+    adoptActiveCentralEmbedding(store, DEFAULT_EMBEDDING);
+    startEmbeddingMigration(store, TARGET, [
+      { capsuleId: POD_A, choice: "reindex" },
+      { capsuleId: POD_B, choice: "leave" },
+    ]);
+    const other = secondConnection(store);
+    cleanups.unshift(() => {
+      other.close();
+    });
+    let writes = 0;
+    const adapter = adapterFor(TARGET, () => {
+      writeMeta(other._internal.db, "test:other-writer", { writes: (writes += 1) });
+      return undefined;
+    });
+
+    const pod = await reembedPodIntoShadow(store, POD_A, options(adapter, { batchSize: 1 }));
+
+    expect(writes).toBeGreaterThan(1);
+    expect(pod).toMatchObject({ state: "ready", chunkCount: 2, embeddedCount: 2 });
+    expect(cutOverEmbeddingMigration(store)).toMatchObject({ ok: true });
   });
 
   it("marks a pod failed when the target model refuses its text and keeps the old model active", async () => {

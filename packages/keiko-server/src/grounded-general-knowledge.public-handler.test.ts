@@ -26,6 +26,7 @@ import {
   type UiHandlerDeps,
 } from "./deps.js";
 import { handleGroundedAsk } from "./grounded-qa.js";
+import { installKnowledgeChatCatalogRuntime } from "./knowledge-chat-catalog.js";
 import { createRunRegistry } from "./runs.js";
 import { createInMemoryUiStore } from "./store/index.js";
 import { mockRequest, mockResponse } from "./_support.js";
@@ -710,5 +711,30 @@ describe("an admitted source answer retains its bounded citation repair", () => 
     } finally {
       await admitted.owner.dispose?.();
     }
+  });
+});
+
+it("answers a Pod question in plain text with a model that has no verified tool calling", async () => {
+  const setup = await fixture("pod", ["Feature is true [1]."]);
+  const deps = installKnowledgeChatCatalogRuntime(setup.deps, {
+    primary: createBufferedServerLogSink(),
+    diagnostics: { record: () => undefined },
+  });
+  const sink = createBufferedServerLogSink();
+  setServerLogger(createServerLogger({ sink, level: "info" }));
+
+  const answer = await ask({ ...setup, deps }, "Is Feature true?");
+
+  expect(answer.content).toContain("Feature is true");
+  expect(sourceCitationCount(answer)).toBe(1);
+  expect(synthesisCalls(setup).every((request) => request.toolCatalog === undefined)).toBe(true);
+  const admission = sink.events.find(
+    (event) =>
+      event.op === "gateway.conversation.admission" &&
+      event.extra?.disposition === "allowed-without-tools",
+  );
+  expect(admission).toMatchObject({
+    correlationId: "general-knowledge-public",
+    extra: { reason: "unverified" },
   });
 });

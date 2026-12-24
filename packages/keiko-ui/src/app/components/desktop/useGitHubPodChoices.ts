@@ -1,11 +1,11 @@
 "use client";
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import type { GitHubPodView } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
-import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { GITHUB_CONNECTORS_CHANGED_EVENT, listGitHubPods } from "@/lib/github-pods-api";
-import { bffRequestErrorKind } from "@/lib/http";
+import { reportConnectorListFailure } from "./connectorListFailure";
 
 import type { PodChoice } from "./useJiraPodChoices";
+import { admitsNewPick } from "./podPickAdmission";
 
 export function gitHubPodChoices(pods: readonly GitHubPodView[]): readonly PodChoice[] {
   return pods.map(({ id, displayName, connectionCurrent }) => ({
@@ -20,68 +20,105 @@ export interface GitHubPodsCatalog {
   readonly loading: boolean;
   readonly failed: boolean;
   readonly reload: () => void;
+  readonly admitPick: (podId: string | null) => boolean;
+}
+
+type CatalogRead = Pick<GitHubPodsCatalog, "pods" | "loading" | "failed">;
+
+interface CatalogAdmission {
+  generation: number;
+  confirmed: readonly PodChoice[] | undefined;
 }
 
 // The list follows the shared connectors-changed event and a window that regains the focus.
-function useRefreshOnChange(active: { readonly current: boolean }, reload: () => void): void {
+function useRefreshOnChange(
+  active: { readonly current: boolean },
+  reload: (reason?: "changed") => void,
+): void {
   useEffect(() => {
     const refresh = (): void => {
       if (active.current) reload();
     };
-    window.addEventListener(GITHUB_CONNECTORS_CHANGED_EVENT, refresh);
+    const changed = (): void => {
+      if (active.current) reload("changed");
+    };
+    window.addEventListener(GITHUB_CONNECTORS_CHANGED_EVENT, changed);
     window.addEventListener("focus", refresh);
     return (): void => {
-      window.removeEventListener(GITHUB_CONNECTORS_CHANGED_EVENT, refresh);
+      window.removeEventListener(GITHUB_CONNECTORS_CHANGED_EVENT, changed);
       window.removeEventListener("focus", refresh);
     };
   }, [active, reload]);
 }
 
-export function useGitHubPodsCatalog(
-  initiallyActive: boolean,
-  list = listGitHubPods,
-): GitHubPodsCatalog {
-  const [pods, setPods] = useState<readonly GitHubPodView[]>([]);
-  const [loading, setLoading] = useState(initiallyActive);
-  const [failed, setFailed] = useState(false);
-  const active = useRef(initiallyActive);
-  /** A list was read and is shown; a refresh of it needs no loading state. */
-  const known = useRef(false);
-  const [revision, setRevision] = useState(initiallyActive ? 1 : 0);
-  // A refresh of a list that is already shown stays quiet: only a first read, or a read after a
-  // failure, shows the loading state. A window that regains the focus must not flicker.
-  const reload = useCallback((): void => {
-    active.current = true;
-    setLoading((current) => current || !known.current);
-    setRevision((value) => value + 1);
-  }, []);
-  useRefreshOnChange(active, reload);
+function useReadGitHubCatalog(
+  revision: number,
+  list: typeof listGitHubPods,
+  admission: { readonly current: CatalogAdmission },
+  setView: React.Dispatch<React.SetStateAction<CatalogRead>>,
+): void {
   // Only a new revision reads again. The reader is an effect event, so a reader that is a new
   // function on every render, as a production bundle may make of the default, never loops.
   const read = useEffectEvent((signal: AbortSignal) => list(signal));
   useEffect(() => {
     if (revision === 0) return;
     const controller = new AbortController();
+    const generation = admission.current.generation;
+    const current = (): boolean =>
+      !controller.signal.aborted && generation === admission.current.generation;
     void read(controller.signal)
       .then((items) => {
-        if (controller.signal.aborted) return;
-        known.current = true;
-        setPods(items);
-        setFailed(false);
+        if (!current()) return;
+        admission.current.confirmed = gitHubPodChoices(items);
+        setView({ pods: items, failed: false, loading: false });
       })
       .catch((error: unknown) => {
-        if (controller.signal.aborted) return;
-        reportClientDiagnostic("GitHub Pods could not be loaded.", {
-          kind: "other",
-          errorKind: bffRequestErrorKind(error),
-        });
-        known.current = false;
-        setFailed(true);
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setLoading(false);
+        if (!current()) return;
+        reportConnectorListFailure("GitHub Pods", error);
+        admission.current.confirmed = undefined;
+        setView((previous) => ({ ...previous, loading: false, failed: true }));
       });
     return (): void => controller.abort();
-  }, [revision]);
-  return { pods, loading, failed, reload };
+  }, [revision, admission, setView]);
+}
+
+export function useGitHubPodsCatalog(
+  initiallyActive: boolean,
+  list = listGitHubPods,
+  enabled = true,
+): GitHubPodsCatalog {
+  const [view, setView] = useState<CatalogRead>({
+    pods: [],
+    loading: initiallyActive,
+    failed: false,
+  });
+  const active = useRef(initiallyActive);
+  const admission = useRef<CatalogAdmission>({ generation: 0, confirmed: undefined });
+  const [revision, setRevision] = useState(initiallyActive ? 1 : 0);
+  // Focus refreshes stay quiet while a confirmed list is available. A connector change withdraws
+  // admission immediately, even while the old rows stay visible.
+  const reload = useCallback((reason?: "changed"): void => {
+    active.current = true;
+    if (reason === "changed") {
+      admission.current.confirmed = undefined;
+      admission.current.generation += 1;
+    }
+    if (admission.current.confirmed === undefined)
+      setView((previous) => ({ ...previous, loading: true, failed: false }));
+    setRevision((value) => value + 1);
+  }, []);
+  useRefreshOnChange(active, reload);
+  useReadGitHubCatalog(enabled ? revision : 0, list, admission, setView);
+  return {
+    ...view,
+    reload,
+    admitPick: (podId): boolean =>
+      admitsNewPick(
+        {
+          failed: admission.current.confirmed === undefined,
+          pods: admission.current.confirmed ?? [],
+        },
+        podId,
+      ),
+  };
 }

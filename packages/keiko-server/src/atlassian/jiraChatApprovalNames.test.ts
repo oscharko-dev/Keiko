@@ -261,6 +261,24 @@ describe("which fields an approval's action carries", () => {
       [],
     );
   });
+  // The card names the field that carries a draft item's parent ("Epic Link"), so it is read too.
+  it("lists the field that carries a draft item's parent", () => {
+    const store = { connectorDraftStore: undefined } as unknown as typeof none;
+    expect(
+      jiraApprovalFieldReferences(store, "chat-1", "jira.draft", {
+        items: [
+          { ref: "epic", projectId: "10000", issueTypeId: "10000", fields: { summary: "E" } },
+          {
+            ref: "story",
+            projectId: "10000",
+            issueTypeId: "10001",
+            fields: { summary: "S" },
+            parent: { fieldId: "customfield_10101", ref: "epic" },
+          },
+        ],
+      }),
+    ).toEqual(["summary", "customfield_10101"]);
+  });
   it("never takes a key that is not a field id", () => {
     expect(
       jiraApprovalFieldReferences(none, "chat-1", "jira.edit", {

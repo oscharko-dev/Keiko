@@ -2,6 +2,9 @@ import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { parse as parseYaml } from "yaml";
+
+import { pullRequestJobNames } from "../lib/workflow-trigger-scenarios.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(here, "..", "..");
@@ -60,6 +63,9 @@ const GATE_STEPS = [
   "Verify the branch trigger lists agree across ci, codeql and dependency-review",
   "Run zizmor",
   "Scan dependency manifests with OSV Scanner",
+  // ADR-0178 D6: ci.yml does not run for an edit, so the text and the base are judged here.
+  "Reject review-bot suppression in the pull-request metadata",
+  "Refuse a base branch that CI has not measured",
 ];
 
 // Every guard is exactly this, optionally followed by the step's own trigger. `!cancelled()` alone
@@ -125,8 +131,16 @@ const TOOL_INVOCATIONS = [
 describe("bundled workflow hygiene job", () => {
   it("produces the check context named in the branch-protection required list", () => {
     // The context string is the job's `name:` byte for byte (ADR-0002). A typo here is not a failing
-    // check, it is a required context that never reports and a pull request blocked forever.
-    expect(jobBlock(hygiene, BUNDLED_JOB)).toContain("name: workflow hygiene\n");
+    // check, it is a required context that never reports and a pull request blocked forever. An edit
+    // of a closed pull request has nothing to judge, so it must not publish the context at all.
+    const { name, if: condition } = parseYaml(hygiene).jobs[BUNDLED_JOB];
+    expect(pullRequestJobNames(name)).toEqual({
+      admitted: "workflow hygiene",
+      inactive: "inactive PR - workflow hygiene",
+    });
+    expect(condition).toBe(
+      "${{ (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') }}",
+    );
   });
 
   it.each(TOOL_INVOCATIONS)("runs $tool at the pinned version it ran at before", (invocation) => {
@@ -199,10 +213,13 @@ describe("bundled workflow hygiene job", () => {
 
   it("uses read-only repository permissions and disables checkout credentials", () => {
     const bundled = jobBlock(hygiene, BUNDLED_JOB);
-    // The whole mapping, not a substring hunt: `contents: read` is the only key, so the job cannot
-    // quietly gain a write scope. Searching the block for "write" would instead fail on the word
-    // appearing in a comment, and pass on a scope smuggled in above the first `permissions:`.
-    expect(bundled).toMatch(/\n {4}permissions:\n {6}contents: read\n {4}\S/u);
+    // The whole mapping, not a substring hunt, so the job cannot quietly gain a scope. The two reads
+    // beside the checkout's serve the base check: the pull request's events and the head's CI runs.
+    expect(parseYaml(hygiene).jobs[BUNDLED_JOB].permissions).toEqual({
+      actions: "read",
+      contents: "read",
+      "pull-requests": "read",
+    });
     expect(bundled).toContain("persist-credentials: false");
   });
 
@@ -218,6 +235,20 @@ describe("bundled workflow hygiene job", () => {
 // micro-jobs are gone, and the bundle owns its own workflow file so its trigger surface can be the
 // union of the four it replaced instead of ci.yml's.
 describe("workflow hygiene trigger surface", () => {
+  it("judges the title, the description and the base of every pull-request event", () => {
+    const { jobs, on } = parseYaml(hygiene);
+    expect(on.pull_request.types).toContain("edited");
+    const steps = jobs[BUNDLED_JOB].steps.slice(-2);
+    expect(steps.map((step) => step.run)).toEqual([
+      "node scripts/check-review-bot-suppression.mjs",
+      "node scripts/check-pull-request-base.mjs",
+    ]);
+    expect(steps[1].env).toEqual({ GH_TOKEN: "${{ github.token }}" });
+    for (const step of steps) {
+      expect(step.if).toBe(`\${{ ${GATE_GUARD} && github.event_name == 'pull_request' }}`);
+    }
+  });
+
   it("keeps the deny-all default and a manual lane", () => {
     expect(hygiene).toMatch(/\npermissions: \{\}\n/u);
     expect(hygiene).toMatch(/\n {2}workflow_dispatch:\n/u);

@@ -19,8 +19,8 @@ The stable protected set contains nine checks:
 8. `Socket Security: Project Report`
 9. `Socket Security: Pull Request Alerts`
 
-Socket is independently required. The full SonarCloud analysis runs after integration on every push
-to `dev`, not on pull requests (ADR-0131, amended 2026-11-21); a pull request is held by the
+Socket is independently required. The full SonarCloud analysis runs once a night on `dev`,
+not on pull requests (ADR-0131, amended 2026-12-23); a pull request is held by the
 `SonarJS rules on the changed files` step and by the SonarCloud analysis of its changed files inside
 `ci` (ADR-0131, amended 2026-12-05); the local `gates:sonar` scan supplements them; it is mandatory for the author, but no workflow enforces it. CodeRabbit is supplemental: its provider status
 is not required because quota can omit current-head review. When it emits an inline finding, the
@@ -53,9 +53,17 @@ workflow, validator, package command, or protected context.
   `npm run test:e2e:editor-run-verification-2215`, `npm run test:e2e:editor-debugging-2348`, and
   `npm run test:e2e:editor-m11-closeout-2533`.
 - `check:external-quality-config` semantically validates CodeRabbit's no-write, every-update,
-  no-excluded-author policy and verifies that required `ci` still runs the repository-owned gates.
+  no-excluded-author policy and verifies that required `ci` and `workflow hygiene` still run the repository-owned gates.
 - `check:review-bot-suppression` rejects pull-request metadata that asks CodeRabbit to ignore,
-  pause, or resolve review.
+  pause, or resolve review. It runs in the required `workflow hygiene` context, also after an edit
+  of the title or the description (ADR-0178 D6).
+
+Published advisories against pinned GitHub Actions are a daily signal, not a gate. Dependabot
+[raises no alert](https://docs.github.com/en/code-security/concepts/supply-chain-security/dependabot-alerts)
+for an action pinned by commit SHA, and OSV reads lockfiles only. The `action-advisories` job in
+`osv-scanner.yml` (`scripts/action-advisory-watch.mjs`) asks the GitHub Advisory Database and each
+action repository's own published advisories, and keeps one issue open while a pin is affected. npm
+dependencies need no such watch: Dependabot alerts and the daily OSV scan cover them.
 
 Local verification:
 
@@ -84,9 +92,9 @@ cross-repository context, and post-merge features remain disabled.
 ### SonarCloud and Socket
 
 SonarCloud is no longer required (ADR-0131 amendment 2026-11-21). Its full analysis and the
-exact-SHA validator `scripts/check-sonar-main-quality-gate.mjs` run in `sonar-dev-analysis.yml` after
-every green CI run of a `dev` push or dispatch, as a signal that gates no release (ADR-0131 amendment
-2026-12-19); pull requests are held by `check:sonar-rules` and by the SonarCloud analysis of
+exact-SHA validator `scripts/check-sonar-main-quality-gate.mjs` run in `sonar-dev-analysis.yml` once
+a night on the newest green `dev` run, as a signal that gates no release (ADR-0131 amendment
+2026-12-23); pull requests are held by `check:sonar-rules` and by the SonarCloud analysis of
 their changed files with `scripts/check-sonar-pr-quality-gate.mjs` inside `ci` (ADR-0131 amendment
 2026-12-05), supplemented by the local `gates:sonar` scan. Socket retains its two independently App-bound required contexts. Their current plan and
 producer identities are checked during branch-protection audits; repository secrets, endpoints, and

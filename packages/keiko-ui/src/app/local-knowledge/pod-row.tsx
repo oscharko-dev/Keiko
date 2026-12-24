@@ -16,10 +16,10 @@ import { newClientCorrelationId } from "@/lib/bff-correlation";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import {
   dispatchConnectorDrop,
-  dispatchUseInChat,
   getWorkspaceCenter,
   type LocalKnowledgeConnectorDragPayload,
 } from "./connector-drag";
+import { dispatchUseInChat } from "./use-in-chat-request";
 import { PodGlyphs } from "./pod-glyphs";
 import type { PodRowGlyph, PodRowTone } from "./pod-row-state";
 import styles from "./pod-row.module.css";

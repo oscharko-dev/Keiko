@@ -1083,10 +1083,6 @@
     "en": "Review updates",
     "de": "Updates prüfen"
   },
-  "settings.security.placeholder": {
-    "en": "SSO · audit log · data residency - coming soon.",
-    "de": "SSO · Audit-Log · Datenresidenz - bald verfügbar."
-  },
   "settings.autonomy.title": {
     "en": "Autonomy and governance",
     "de": "Autonomie und Governance"
@@ -1902,6 +1898,30 @@
   "settings.models.roleCheckPending": {
     "en": "Checking the model…",
     "de": "Modell wird geprüft…"
+  },
+  "settings.models.roleUnknown": {
+    "en": "Not loaded",
+    "de": "Nicht geladen"
+  },
+  "settings.models.deactivateRefused": {
+    "en": "The model could not be deactivated",
+    "de": "Das Modell konnte nicht deaktiviert werden"
+  },
+  "settings.models.checkNotRun": {
+    "en": "The check could not run",
+    "de": "Die Prüfung konnte nicht durchgeführt werden"
+  },
+  "settings.models.deactivateNotSaved": {
+    "en": "Deactivation not saved",
+    "de": "Deaktivierung nicht gespeichert"
+  },
+  "settings.models.deactivateUnconfirmed": {
+    "en": "Deactivation not confirmed",
+    "de": "Deaktivierung nicht bestätigt"
+  },
+  "settings.models.deactivateFailed": {
+    "en": "Keiko could not confirm that the model was deactivated. Try again.",
+    "de": "Keiko konnte nicht bestätigen, dass das Modell deaktiviert wurde. Versuche es erneut."
   },
   "settings.models.roleLoadFailed": {
     "en": "The retrieval model settings could not be loaded.",

@@ -1108,7 +1108,7 @@ function redactDraftProgress(
   const redactedProgress =
     update.draftProgress === undefined
       ? undefined
-      : deepRedactStrings(update.draftProgress, redact);
+      : deepRedactStrings(update.draftProgress, redact, { keepFixedValues: true });
   if (redactedProgress !== undefined && !object(redactedProgress))
     throw invalidRequest("Invalid draft receipt data.");
   const draftProgress = redactedProgress;
@@ -1156,7 +1156,9 @@ function redactCall(
   update: Extract<ChatToolTranscriptUpdate, { kind: "started" | "captured" }>,
   redact: (value: string) => string,
 ): ChatToolExchange["call"] {
-  const call = deepRedactStrings(update.call, redact);
+  // The name was bound to an offered tool and the id pairs the call with its result: both are
+  // Keiko's to keep, and a marker in either is refused below. Only the model's arguments are text.
+  const call = { ...update.call, arguments: deepRedactStrings(update.call.arguments, redact) };
   if (
     !validCall(call) ||
     (update.operationBinding !== undefined &&

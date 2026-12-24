@@ -960,6 +960,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "atlassianConnectors.live.refresh": "Refresh status",
   "atlassianConnectors.live.more": "More actions: {name}",
   "atlassianConnectors.live.state.unknown": "Status unknown",
+  "atlassianConnectors.live.state.renewAccess": "Renew access",
   "atlassianConnectors.live.state.ready": "Ready",
   "atlassianConnectors.live.refreshRequired": "Refresh the status before using this Pod.",
   "atlassianConnectors.live.verifyRequired": "Verify the connection before using this Pod.",
@@ -1139,6 +1140,9 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
     "The approval was revoked, so nothing was changed in Jira. Ask again if you still want the change, then approve it.",
   "chat.jira.writeApproval.outcomeUnknownHint":
     "This card cannot show whether the action ran. Its result shows the outcome; if there is none, check the issue in Jira.",
+  "chat.jira.writeApproval.sentBefore.title": "Earlier attempt not confirmed",
+  "chat.jira.writeApproval.sentBefore.body":
+    "Jira did not confirm an earlier change of this kind, so it may be there already. Check in Jira before you approve.",
   "chat.jira.writeApproval.preview": "Proposed action details",
   "chat.jira.writeApproval.working": "Checking this action…",
   "chat.jira.writeApproval.failed":
@@ -1167,6 +1171,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "chat.jira.draft.loading": "Loading the draft so you can review every issue before approving…",
   "chat.jira.draft.unavailable":
     "This draft is no longer available, so it cannot be approved. Ask Keiko to prepare it again.",
+  "chat.jira.draft.loadFailed":
+    "The draft could not be loaded, so it cannot be approved yet. Load it again.",
   "chat.jira.fact.issue": "Issue",
   "chat.jira.field.summary": "Summary",
   "chat.jira.field.description": "Description",
@@ -2416,6 +2422,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
     "The requested result exceeded a limit. Narrow the request or request a smaller page.",
   "chat.jira.outcome.failure.response":
     "Jira returned an unreadable response. Check the Jira connection and requested operation.",
+  "chat.jira.outcome.failure.refused":
+    "Jira declined the change and gives the reason above. If you lack a permission for it, your Jira administrator can help.",
   "chat.jira.outcome.failure.fields":
     "Review the required Jira fields and template rules before requesting the change again.",
   "chat.jira.outcome.failure.readParameters":
@@ -2566,6 +2574,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "chat.processing.input": "Waiting for your input",
   "chat.processing.failed": "Failed",
   "chat.processing.cancelled": "Cancelled",
+  "chat.processing.partial": "Partly done",
   "chat.processing.attention": "Outcome unconfirmed",
   "chat.processing.blocked": "Not performed",
   "chat.processing.current": "Current step: {steps}",
@@ -2589,6 +2598,9 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "chat.jira.write.rejected": "Jira action rejected",
   "chat.jira.write.unchanged": "Already up to date",
   "chat.jira.write.unchangedHelp": "The requested values already match Jira. No change was made.",
+  "chat.jira.write.partial": "Not everything was created in Jira",
+  "chat.jira.write.partialHelp":
+    "The created issues stay. Check them in Jira before requesting the rest again.",
   "chat.jira.write.succeeded": "Jira change confirmed",
   "chat.jira.write.unconfirmed": "Jira accepted the change; confirmation incomplete",
   "chat.jira.write.unknown": "Jira outcome unknown",
@@ -3209,13 +3221,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "githubResults.textLeftOut": "The text of this entry does not fit on this page.",
   "githubResults.diffDialogTitle": "Combined diff",
   "githubResults.diffDialogClose": "Close diff window",
-  "githubResults.diffCopy": "Copy diff",
-  "githubResults.diffCopied": "Diff copied.",
   "githubResults.diffPartial":
     "Only a part of this diff is shown. The rest was left out to stay within the limit.",
-  "githubResults.diffCopyShown": "Copy shown part",
-  "githubResults.diffCopyFailed":
-    "The diff could not be copied. Select the text and copy it yourself.",
   "githubResults.diffWindowPartial":
     "This window shows only a part of the diff. Copy takes the whole text.",
   "githubResults.diffLayout": "View",
@@ -3272,6 +3279,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "githubResults.scopeAddMissing": "This GitHub Pod no longer exists.",
   "githubResults.scopeAddDisconnected":
     "Verify this GitHub Pod's connection in Knowledge Pods before requesting the repository again.",
+  "githubResults.scopeAddUnconfirmed":
+    "Keiko could not confirm whether the repository was added. Select Add again to check.",
   "githubResults.scopeAddFailed":
     "The repository could not be added. Check the GitHub Pod and its connection, then try the request again.",
   "chat.connectors.jiraAdministration": "Administer the Jira instance",
@@ -3291,8 +3300,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "chat.connectors.jiraAdministrationWaiting":
     "The Jira Pod is not ready right now. The grant stays stored and applies again once the Pod is ready; you can switch it off here.",
   "chat.connectors.pods": "Pods",
-  "chat.connectors.podsUnsupported":
-    "Pods need OpenCode's own tools, which this coding runtime does not run.",
+  "chat.connectors.podsUnsupported": "This coding runtime does not offer Pods.",
   "chat.connectors.noPods": "No Jira Pods yet",
   "chat.connectors.attention": "Check",
   "chat.connectors.access": "Access",
@@ -3460,9 +3468,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
     "Connect this browser to save private drafts and use protected features.",
   "browserApproval.launchNotice": "Keiko opens a connected window in this browser.",
   "browserApproval.restarted":
-    "Keiko was restarted, so this browser has to be connected again. One click on Connect browser does it. Your open chat and its draft are kept. A browser you remembered under Settings → Security → Browser approvals reconnects on its own.",
-  "browserApproval.restartedCompact":
-    "Keiko was restarted. Connect again; your chat and draft are kept.",
+    "Keiko was restarted, so this browser has to be connected again. One click on Connect browser does it. Your chats are kept. Text you have not sent stays in this window. A browser you remembered under Settings → Security → Browser approvals reconnects on its own.",
+  "browserApproval.restartedCompact": "Keiko was restarted. Connect again; your chats are kept.",
   "browserApproval.launchFailed":
     "Keiko could not connect this browser. Try again or reopen Keiko from its launcher.",
   "browserApproval.launchOpenedElsewhere":
@@ -3561,6 +3568,16 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "chat.draft.loadFailedUnsaved":
     "The saved draft could not be loaded. Your changes have not been saved. Keep this window open and retry.",
   "chat.draft.failed": "This draft could not be saved. Keep this window open and retry.",
+  "chat.draft.awaitsBrowser": "Your draft stays in this window.",
+  "jiraWait.openPods": "Open Knowledge Pods",
+  "browserApproval.connectToSend": "Connect the browser to send",
+  "browserApproval.connectToContinue": "Connect the browser to continue",
+  "browserApproval.notConnected": "This browser is not connected.",
+  "chat.draft.title.notSaved": "Draft not saved",
+  "chat.draft.title.notLoaded": "Saved draft not loaded",
+  "chat.draft.title.conflict": "Choose which draft to keep",
+  "chat.grounding.sourceUpdatePendingTitle": "Updating connected sources",
+  "chat.grounding.sourceUpdateFailedTitle": "Sources not updated",
   "chat.draft.conflict":
     "Another window changed the saved draft. Keep this draft to replace it, or use the saved draft to replace this text.",
   "chat.draft.retry": "Retry draft save",
@@ -3869,7 +3886,6 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
 
   "attachment.rejection.deliveryRefused":
     "The image could not be stored or authorized for delivery. Add it again and retry.",
-  "attachment.imagesDelivered": "Images delivered to the selected model",
   "attachment.cleanupDeferred":
     "The encrypted local image copy could not be removed now and will expire automatically.",
   "agentRunWidget.workflow.verify": "Verify",
@@ -3917,6 +3933,16 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "agentRunWidget.summary.evidenceOutcome": "{label} evidence loaded: {outcome}.",
   "agentRunWidget.summary.unknownOutcome": "unknown",
   "agentRunWidget.verification.title": "Verification",
+  "verificationVerdict.status": "Verification: {verdict}",
+  "verificationVerdict.passed": "passed",
+  "verificationVerdict.passedOneNotRun": "passed, 1 check did not run",
+  "verificationVerdict.passedSomeNotRun": "passed, {count} checks did not run",
+  "verificationVerdict.failed": "failed",
+  "verificationVerdict.timedOut": "timed-out",
+  "verificationVerdict.resourceExceeded": "resource-exceeded",
+  "verificationVerdict.cancelled": "cancelled",
+  "verificationVerdict.denied": "not verified (denied)",
+  "verificationVerdict.skipped": "not fully checked",
   "agentRunWidget.field.status": "Status",
   "agentRunWidget.field.duration": "Duration",
   "agentRunWidget.field.confidence": "Confidence",
@@ -4076,6 +4102,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
     "The requested commit is not available in bounded history.",
   "gitClientWindow.history.loadFailed": "Could not load commit history.",
   "gitClientWindow.status.loadFailed": "Could not load the repository status.",
+  "gitClientWindow.read.retryNamed": "Retry: {read}",
   "gitClientWindow.remotes.loadFailed": "Could not load the Git remotes.",
   "gitClientWindow.branch.loadFailed": "Could not load branches.",
   "gitClientWindow.sync.summaryUnavailable": "Could not read the sync state.",
@@ -4142,6 +4169,70 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "chat.contextWindow.label": "Context window notice",
   "chat.contextWindow.notice":
     "This transcript shows {count} turns. Context beyond the 48-turn boundary may be compacted.",
+  "grounded.files.capabilityUnattached":
+    "This model does not reliably add citations itself. No evidence citations were attached to this answer.",
+  "grounded.files.inspection": "Connected evidence inspection",
+  "grounded.files.inspect": "Inspect files",
+  "grounded.files.assembled": "Files assembled for this answer",
+  "grounded.files.omitted": "Omitted files",
+  "grounded.files.path": "Scope-relative file",
+  "grounded.files.lines": "Lines",
+  "grounded.files.bytes": "Excerpt bytes",
+  "grounded.files.reason": "Reason",
+  "grounded.files.scope": "Scope: {scope}",
+  "grounded.files.root": "Connected root folder",
+  "grounded.files.loading": "Loading evidence…",
+  "grounded.files.failed": "Unable to load evidence. Close and reopen this section to retry.",
+  "grounded.files.manifestBoundary":
+    "These are the files recorded by retrieval before prompt fitting. The prompt counter above records how many files actually reached the model.",
+  "grounded.files.boundedDetail":
+    "The manifest retains a bounded list of omissions. The summary reports the full recorded total.",
+  "grounded.files.capability": "This model does not add citations itself; Keiko attaches evidence.",
+  "grounded.files.copy": "Copy",
+  "grounded.files.copyPath": "Copy path: {path}",
+  "grounded.files.copied": "Path copied.",
+  "grounded.files.copyFailed": "Copy failed. Select the path and copy it manually.",
+  "grounded.uncertainty.memoryKind": "Memory context",
+  "grounded.uncertainty.warningReference": "See the citation warning above.",
+  "grounded.uncertainty.memoryContext": "The answer used memory context without citing it.",
+  "grounded.coverage.file":
+    "This answer covers the connected file. It could not be fully searched (recorded exclusions: {detail}).",
+  "grounded.promptCounters.one":
+    "{citations} citation · {inPrompt} files in prompt · {ranking} omitted for relevance or budget · {eligibility} ineligible",
+  "grounded.promptCounters.other":
+    "{citations} citations · {inPrompt} files in prompt · {ranking} omitted for relevance or budget · {eligibility} ineligible",
+  "grounded.promptCounters.unrecorded": "not recorded",
+  "grounded.retrieval.semantic": "Semantic retrieval was used.",
+  "grounded.retrieval.lexical": "Retrieval used text matching only.",
+  "grounded.retrieval.reranker":
+    "Relevance refinement was unavailable; the initial ranking was used.",
+  "grounded.retrieval.scopeApplied": "Folder context was included.",
+  "grounded.retrieval.scopeOverflow": "The folder context exceeded the request capacity.",
+  "grounded.retrieval.scopeRefused":
+    "Additional whole-folder context was not used for this request.",
+  "grounded.retrieval.scopeIncomplete": "The folder could not be fully inspected.",
+  "grounded.retrieval.lowConfidence": "No confident evidence match was found.",
+  "grounded.reference.cited": "Cited evidence",
+  "grounded.reference.readUncited": "Read, not cited",
+  "grounded.reference.unknown": "Read status unknown",
+  "grounded.reference.unread": "Not read",
+  "voiceDialog.interrupt.action": "Interrupt",
+  "voiceDialog.interrupt.ariaLabel": "Interrupt the assistant",
+  "voiceDialog.interrupt.unavailableHint": "Available only while the assistant is speaking",
+  "chat.grounding.sourceUpdatePending": "Your draft is preserved.",
+  "chat.grounding.sourceUpdateFailed":
+    "Reconnect the source before sending. Your draft is preserved.",
+  "chat.grounding.help":
+    "Keiko searches connected sources for source-specific answers and labels general knowledge as its own assessment. The model has no file tools. Open a file in Files or mention it with @ to include it in the scope.",
+  "scope.missing.add": "Add file to scope",
+  "scope.missing.folder": "Connected folder",
+  "scope.missing.chooseFolder": "Choose the connected folder",
+  "scope.missing.title": "Missing evidence",
+  "scope.missing.count": "Keiko has not read {count} declared file(s).",
+  "scope.missing.help": "How connected-file search works",
+  "scope.missing.failed": "The file could not be added to the scope.",
+  "chat.earlier.show": "Show earlier messages",
+  "chat.earlier.loading": "Loading earlier messages…",
   "chat.history.purge": "Delete permanently",
   "chat.history.renameEmptyTitle": "Title cannot be empty.",
   "chat.history.renameFailed": "Rename failed.",
@@ -4159,141 +4250,6 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "commandPalette.empty": "No matching commands.",
   "commandPalette.result.singular": "{count} command",
   "commandPalette.result.plural": "{count} commands",
-  "browserWidget.error.unexpected": "Unexpected error.",
-  "browserWidget.error.streamUnavailable":
-    "Live events: no connection could be established. Keiko retries automatically; no events are shown until then.",
-  "browserWidget.error.streamDisconnected":
-    "Live browser events disconnected. Reopen the session to resume the feed.",
-  "browserWidget.event.sessionOpened": "session opened",
-  "browserWidget.event.navigated": "navigated",
-  "browserWidget.event.screenshotCaptured": "screenshot captured",
-  "browserWidget.event.contentCaptured": "content captured",
-  "browserWidget.event.sessionClosed": "session closed",
-  "browserWidget.event.trustWarning": "trust warning",
-  "browserWidget.event.error": "error",
-  "browserWidget.event.persisted": "persisted",
-  "browserWidget.event.dryRun": "dry-run",
-  "browserWidget.event.bytes": "{count} bytes",
-  "browserWidget.common.yes": "yes",
-  "browserWidget.common.no": "no",
-  "browserWidget.status.screenshotReady": "Screenshot ready (dry-run) — press Apply to persist.",
-  "browserWidget.status.eventsGap":
-    "Live events were paused briefly while another stream needed the connection. Events from that gap are not shown.",
-  "browserWidget.status.persistedAs": "Persisted as {path}.",
-  "browserWidget.status.persistedAsPrefix": "Persisted as",
-  "browserWidget.status.currentOrigin": "Current origin: {origin}",
-  "browserWidget.status.currentOriginPrefix": "Current origin:",
-  "browserWidget.status.reachable": "Reachable: {state}",
-  "browserWidget.preview.alt": "Pending screenshot preview",
-  "browserWidget.preview.noSession": "No session — choose a port and press Open session",
-  "browserWidget.preview.sessionOpen": "Session open — use Screenshot to capture a preview",
-  "browserWidget.field.port": "Port",
-  "browserWidget.field.url": "URL",
-  "browserWidget.actions.group": "Browser actions",
-  "browserWidget.busy.check": "Checking Chrome…",
-  "browserWidget.busy.open": "Opening session…",
-  "browserWidget.busy.navigate": "Navigating…",
-  "browserWidget.busy.screenshot": "Capturing screenshot…",
-  "browserWidget.busy.apply": "Applying screenshot…",
-  "browserWidget.busy.captureHtml": "Capturing HTML…",
-  "browserWidget.busy.close": "Closing session…",
-  "browserWidget.action.check": "Check",
-  "browserWidget.action.open": "Open session",
-  "browserWidget.action.navigate": "Navigate",
-  "browserWidget.action.screenshot": "Screenshot",
-  "browserWidget.action.apply": "Apply",
-  "browserWidget.action.captureHtml": "Capture HTML",
-  "browserWidget.action.close": "Close",
-  "browserWidget.log.ariaLabel": "Browser event log",
-  "commandsWidget.error.unexpected": "Unexpected error.",
-  "commandsWidget.error.dismiss": "Dismiss error",
-  "commandsWidget.task.approvalRequiredSuffix": " · approval required",
-  "commandsWidget.event.started": "started",
-  "commandsWidget.event.completed": "completed",
-  "commandsWidget.event.failed": "failed",
-  "commandsWidget.event.cancelled": "cancelled",
-  "commandsWidget.result.exit": "exit {code}",
-  "commandsWidget.result.duration": "{duration} ms",
-  "commandsWidget.result.outputTruncated": "output truncated",
-  "commandsWidget.result.truncated": "truncated",
-  "commandsWidget.result.timedOut": "timed out",
-  "commandsWidget.result.run": "run {id}",
-  "commandsWidget.result.task": "task {id}",
-  "commandsWidget.result.finished": "Run finished: {details}",
-  "commandsWidget.result.stdoutAriaLabel": "Task stdout",
-  "commandsWidget.result.stderrAriaLabel": "Task stderr",
-  "commandsWidget.field.projectPath": "Project path",
-  "commandsWidget.field.projectPathPlaceholder": "/absolute/path/to/project",
-  "commandsWidget.field.task": "Task",
-  "commandsWidget.field.discoveredTasks": "Discovered tasks",
-  "commandsWidget.action.running": "Running…",
-  "commandsWidget.action.run": "Run task",
-  "commandsWidget.action.cancel": "Cancel",
-  "commandsWidget.empty.noRunnableTasks":
-    "No runnable test, build, or run tasks were discovered for this project.",
-  "commandsWidget.trust.required":
-    "Server-side workspace trust is required before this repository-authored script can run.",
-  "commandsWidget.log.ariaLabel": "Recent command run events",
-  "containerStatusWidget.engine.available": "Available",
-  "containerStatusWidget.engine.missing": "Not installed",
-  "containerStatusWidget.engine.unsupported": "Unsupported version",
-  "containerStatusWidget.engine.permissionDenied": "Permission denied",
-  "containerStatusWidget.engine.notRunning": "Engine not running",
-  "containerStatusWidget.engine.policyBlocked": "Blocked by policy",
-  "containerStatusWidget.error.unexpected": "Unexpected error.",
-  "containerStatusWidget.error.dismiss": "Dismiss error",
-  "containerStatusWidget.event.started": "started",
-  "containerStatusWidget.event.completed": "completed",
-  "containerStatusWidget.event.failed": "failed",
-  "containerStatusWidget.event.cancelled": "cancelled",
-  "containerStatusWidget.result.exit": "exit {code}",
-  "containerStatusWidget.result.notAvailable": "n/a",
-  "containerStatusWidget.result.duration": "{duration} ms",
-  "containerStatusWidget.result.outputTruncated": "output truncated",
-  "containerStatusWidget.result.truncated": "truncated",
-  "containerStatusWidget.result.timedOut": "timed out",
-  "containerStatusWidget.result.run": "run {id}",
-  "containerStatusWidget.result.task": "task {id}",
-  "containerStatusWidget.result.finished": "Run finished: {details}",
-  "containerStatusWidget.engines.ariaLabel": "Container engines",
-  "containerStatusWidget.capability.checking": "Checking for a container engine…",
-  "containerStatusWidget.capability.noneDetected":
-    "No container engine was detected. Container diagnostics are unavailable; the rest of Keiko is unaffected.",
-  "containerStatusWidget.status.ariaLabel": "Container engine status",
-  "containerStatusWidget.field.diagnosticTask": "Diagnostic task",
-  "containerStatusWidget.field.allowlistedTasks": "Allowlisted tasks",
-  "containerStatusWidget.action.running": "Running…",
-  "containerStatusWidget.action.run": "Run diagnostic",
-  "containerStatusWidget.action.cancel": "Cancel",
-  "containerStatusWidget.log.ariaLabel": "Recent container run events",
-  "terminalWidget.error.unexpected": "Unexpected error.",
-  "terminalWidget.error.dismiss": "Dismiss error",
-  "terminalWidget.event.started": "started",
-  "terminalWidget.event.completed": "completed",
-  "terminalWidget.event.failed": "failed",
-  "terminalWidget.event.cancelled": "cancelled",
-  "terminalWidget.result.exit": "exit {code}",
-  "terminalWidget.result.truncated": "truncated",
-  "terminalWidget.result.timedOut": "timed out",
-  "terminalWidget.result.truncatedSuffix": ", output truncated",
-  "terminalWidget.result.timedOutSuffix": ", timed out",
-  "terminalWidget.result.finished":
-    "Command finished: exit {code}, {duration} ms{truncated}{timedOut}",
-  "terminalWidget.result.stdoutAriaLabel": "Command stdout",
-  "terminalWidget.result.stderrAriaLabel": "Command stderr",
-  "terminalWidget.field.projectPath": "Project path",
-  "terminalWidget.field.projectPathPlaceholder": "/absolute/path/to/project",
-  "terminalWidget.field.command": "Command",
-  "terminalWidget.field.allowedCommands": "Allowed commands",
-  "terminalWidget.field.args": "Args (space-separated)",
-  "terminalWidget.field.argsPlaceholder": "e.g. -la src",
-  "terminalWidget.field.cwd": "Working directory (optional)",
-  "terminalWidget.field.cwdPlaceholder": "(project root)",
-  "terminalWidget.action.running": "Running…",
-  "terminalWidget.action.run": "Run",
-  "terminalWidget.action.cancel": "Cancel",
-  "terminalWidget.limits": "Limits: {output} output · {timeout} timeout",
-  "terminalWidget.log.ariaLabel": "Recent terminal events",
   "commitComposer.hint.selectRepository": "Select a repository to commit.",
   "commitComposer.hint.stageChanges": "Stage changes to prepare a commit draft.",
   "commitComposer.hint.enterSummary": "Enter a commit summary.",
@@ -5174,7 +5130,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "grounded.omission.unsupported-format": "unsupported format",
   "grounded.omission.no-text-layer": "no text layer",
   "grounded.omission.malformed-document": "malformed document",
-  "grounded.omission.encrypted-document": "password-protected document",
+  "grounded.omission.encrypted-document": "protected document or old Office format",
   "grounded.reviewBadge": "Needs review",
   "grounded.ownAssessment.label": "Keiko's own assessment · not from the sources",
   "grounded.citation.unverified": "unverified",
@@ -5303,6 +5259,10 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "grounded.search.empty": "No matching evidence was found for this search.",
   "grounded.search.emptyCoverage":
     "{scanned} / {eligible} eligible files searched across the search scopes. Overlapping scopes may count the same file more than once.",
+  "grounded.keywordOnly.title": "Searched by keywords only",
+  "grounded.keywordOnly.body":
+    "The search model did not answer for {pods}. Passages worded differently may be missing.",
+  "grounded.keywordOnly.action": "Check search model",
   "grounded.warning.rerankerUnavailable":
     "Ranking: reranker unavailable — showing fused retrieval order.",
   "grounded.count.unsupportedCitation.one": "{count} unsupported citation",
@@ -5382,10 +5342,6 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "chat.role.user": "You",
   "chat.keikoLogo": "Keiko logo",
   "chat.keikoResponding": "Keiko is responding",
-  "chat.copy.copiedStatus": "Answer copied",
-  "chat.copy.failedStatus": "Clipboard access failed. Select the answer manually and copy it.",
-  "chat.copy.copied": "Copied",
-  "chat.copy.message": "Copy answer",
   "chat.answer.startCodingTask": "Start a coding task from this answer",
   "chat.regenerate.cancelled": "Regeneration cancelled",
   "chat.regenerate.running": "Regenerating response",
@@ -5491,6 +5447,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "chat.model.unavailable": "Model list unavailable",
   "chat.model.noEligible": "No conversation-eligible model",
   "chat.model.change": "Change model",
+  "chat.model.selected": "Chat model: {model}",
   "chat.model.checking": "Checking {model}…",
   "chat.model.notReady":
     "{model} is not ready. Pick another model or check it in Settings > Models.",
@@ -5516,7 +5473,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "chat.send.statusQueued": "Submitting your message…",
   "chat.send.statusContacting": "Preparing response…",
   "chat.send.statusWaitingForConnection":
-    "Waiting for a free connection. Other chats and Workbenches are answering right now; this answer starts as soon as one finishes.",
+    "Waiting for a free connection. Other work in Keiko is using them; this answer starts as soon as one is free.",
   "chat.send.statusAwaitingDecision": "Waiting for your decision",
   "chat.send.statusStreaming": "Receiving response…",
   "chat.send.statusCancelled": "Response cancelled.",
@@ -5788,17 +5745,14 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "attachment.rejection.oversized":
     "File is larger than the 8 MiB limit. Choose a smaller file or summarize the content as text.",
   "attachment.rejection.empty": "Empty file. Add a file with content to attach.",
-  "attachment.remove": "Remove attachment {name}",
-  "attachment.pending": "Pending attachments",
   "attachment.voiceStaged": "Sent with your next spoken turn",
 
   "attachment.drop": "Drop files here to attach",
   "attachment.attachFile": "Attach file",
-  "attachment.docsContext": "Documents included as context",
-  "attachment.docContextLabel": "Document included as context:",
-  "attachment.docsContextLabel": "Documents included as context:",
-  "attachment.truncated": " (truncated)",
-  "attachment.truncatedHint": "Some document text was truncated to fit the context limit.",
+  "attachment.docOmittedLabel": "Document not included in this answer:",
+  "attachment.docsOmittedLabel": "Documents not included in this answer:",
+  "attachment.docsOmittedHint":
+    "One question has limited space for documents. Attach fewer or shorter documents.",
   "updates.versionLine": "Current {current} -> target {target}",
   "updates.versionUnavailable": "Current {current}; latest version could not be verified.",
   "updates.versionReleaseUnavailable":
@@ -5811,6 +5765,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "updates.error.title": "Update status unavailable",
   "updates.error.load": "Could not load update status from the local Keiko backend.",
   "updates.window.kicker": "Governed update",
+  "updates.backupBeforeInstall":
+    "To go back after a database upgrade, you need a pre-update backup and its matching keys. Stop Keiko and copy its data folder before updating.",
   "updates.primary.title": "Recommended action",
   "updates.primary.available": "Review the state impact, then install when you are ready.",
   "updates.primary.portableAvailable":
@@ -5838,15 +5794,32 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "updates.primary.cancelled": "The update was cancelled. Retry when you are ready.",
   "updates.primary.failed":
     "The update did not complete. Review the failure details before retrying.",
+  "updates.primary.restartNow":
+    "Keiko {version} is ready. A restart ends running answers and tasks; saved chats, tasks and files stay.",
+  "updates.primary.running":
+    "The update is being prepared. Until you restart, nothing changes for you.",
+  "updates.primary.reviewPending":
+    "Keiko reads what the new version changes before it offers to install it.",
   "updates.primary.restart": "Restart and verification are needed to finish the update.",
   "updates.action.check": "Check again",
   "updates.action.install": "Install update",
   "updates.action.updatePortable": "Update Keiko",
   "updates.action.retry": "Retry update",
+  "updates.action.restart": "Restart Keiko",
   "updates.action.cancel": "Cancel update",
   "updates.action.verifyRestart": "Verify restart",
+  "updates.restart.summaryByHand": "Restart it yourself",
+  "updates.restart.running": "Keiko is restarting. It opens in a new browser window in a moment.",
+  "updates.restart.notStarted": "Keiko did not restart by itself. Use the command below.",
+  "updates.restart.noAnswer":
+    "Keiko does not answer yet. If no browser window opens, use the command below.",
+  "updates.restart.otherRunning":
+    "Another Keiko from the same installation is still running. Stop it first, then restart this one.",
+  "updates.restart.stopFirst": "First stop Keiko in the terminal it runs in with Ctrl+C.",
+  "updates.restart.reopenedTitle": "Keiko has restarted",
+  "updates.restart.reopenedBody": "Keiko opened in a new browser window. You can close this one.",
   "updates.restart.summary": "Restart instructions",
-  "updates.restart.ready": "Keiko {version} is installed. Finish with one restart.",
+  "updates.restart.ready": "Keiko {version} is ready. Finish with one restart.",
   "updates.restart.notDetected":
     "Restart not detected yet. Run the restart command, then try Verify restart again.",
   "updates.restart.verifyHelp": "When Keiko opens again, click Verify restart.",
@@ -5858,6 +5831,10 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "updates.restart.commandLabel": "Restart Keiko",
   "updates.check.checking": "Checking for updates...",
   "updates.check.current": "Checked just now. No newer update is available.",
+  "updates.check.reading":
+    "Keiko loads version {version} and reads what it changes. On a slow connection this can take a few minutes; you can keep working.",
+  "updates.check.packageIssue":
+    "Checked just now. Keiko cannot install the update itself; the reason is shown below.",
   "updates.check.available": "Checked just now. A newer update is available.",
   "updates.check.unavailable": "Checked just now. Update status could not be verified.",
   "updates.check.releaseUnavailable":
@@ -5894,6 +5871,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "updates.action.defer": "Defer",
   "updates.progress.label": "Update progress",
   "updates.impact.title": "Impact",
+  "updates.impact.goingBack":
+    "If the new version does not start, Keiko returns to the current one by itself, as long as this data was not converted yet. After that, an earlier version may no longer be able to open it.",
   "updates.impact.body": "This update affects local state.",
   "updates.manualReview.title": "Local-state risk before install",
   "updates.manualReview.body":
@@ -5918,6 +5897,40 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "updates.manual.title": "Manual update path",
   "updates.manual.body":
     "Keiko cannot safely update itself from this installation. Follow the approved manual instructions, restart Keiko, then verify the version here.",
+  "updates.package.installing":
+    "The new version is installed beside the current one. You can keep working.",
+  "updates.package.checking": "The new version is being checked.",
+  "updates.package.cancelled": "The update was cancelled. The current version is unchanged.",
+  "updates.package.failed.install":
+    "npm could not install Keiko {version}. The current version is unchanged.",
+  "updates.package.failed.verification":
+    "The downloaded Keiko {version} is incomplete or not the version you reviewed. It was discarded; the current version is unchanged.",
+  "updates.package.failed.preparation":
+    "Keiko could not write version {version} beside the current one, which is unchanged. Check the free disk space and try again.",
+  "updates.package.failed.elsewhere":
+    "Another Keiko from the same installation is preparing an update. Wait until it has finished and try again.",
+  "updates.package.failed.other":
+    "The update to Keiko {version} did not finish. The current version is unchanged; you can try again.",
+  "updates.package.failed.activation":
+    "Keiko {version} could not be started or switched in. The installed version stays in use and nothing was lost.",
+  "updates.package.failed.filesInUse":
+    "Another program was using Keiko's files, so the switch to {version} did not happen. The installed version stays in use and nothing was lost. Close other Keiko windows and terminals, then try again.",
+  "updates.package.failed.replaced":
+    "Another version of Keiko was installed meanwhile and stays in use, so the prepared {version} was dropped. Check again to see whether an update is available.",
+  "updates.package.issue.npmUnavailable":
+    "npm could not be started on this computer. Ask your IT whether npm is allowed for this account, then check again.",
+  "updates.package.issue.folderNotWritable":
+    "This account may not write to the folder Keiko is installed in. Nothing was changed. Ask the person who installed Keiko to run the command below.",
+  "updates.package.issue.diskSpaceLow":
+    "The new version needs about 1.5 GB of free disk space beside the current one. Free some space and check again.",
+  "updates.package.issue.signInRequired":
+    "Your npm registry asks for a sign-in or does not allow this account to load Keiko. Sign in to npm in a terminal and check again.",
+  "updates.package.issue.checksumMismatch":
+    "The downloaded package does not match its published checksum. Keiko discarded it. Check again later.",
+  "updates.package.issue.unreadable":
+    "The downloaded package could not be read, so Keiko cannot tell what it changes. Keiko discarded it.",
+  "updates.package.issue.downloadFailed":
+    "Keiko could not load the new version from your npm registry. Check the connection and check again.",
   "updates.manual.default":
     "Use your approved package-management process, then restart Keiko and check again.",
   "updates.manual.stepCommand": "Follow the approved manual instructions outside Keiko.",
@@ -5985,6 +5998,29 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "updates.portablePolicy.checkAgain": "Check again after the policy changes.",
   "updates.portablePolicy.finish": "After the policy changes, check again from here.",
   "updates.patchNotes.summary": "Patch notes",
+  "sourceNotice.login-missing.title": "Set up access to the package source",
+  "sourceNotice.login-missing.text": "Enter your credentials or ask IT to do it.",
+  "sourceNotice.login-rejected.title": "Sign-in to the package source expired or wrong",
+  "sourceNotice.login-rejected.text": "Renew your credentials or ask IT to do it.",
+  "sourceNotice.access-denied.title": "No access to a package",
+  "sourceNotice.access-denied.text":
+    "Ask the administrator of your package source for read access.",
+  "sourceNotice.unreachable.title": "The package source cannot be reached",
+  "sourceNotice.unreachable.text": "Check your network or VPN and try again.",
+  "sourceNotice.certificate-unknown.title": "The package source's certificate is unknown",
+  "sourceNotice.certificate-unknown.text": "Ask IT to install the company certificate.",
+  "sourceNotice.certificate-invalid.title": "The package source's certificate is not valid",
+  "sourceNotice.certificate-invalid.text":
+    "It has expired or does not match the address. Pass the details to IT.",
+  "sourceNotice.login-unusable.title": "Add an access token for the package source",
+  "sourceNotice.login-unusable.text":
+    "Your password is too short, incomplete or unreadable. IT can give you a token.",
+  "sourceNotice.safe": "Your files and task are safe.",
+  "sourceNotice.retry": "Try again",
+  "sourceNotice.details": "Technical details",
+  "sourceNotice.cause": "Cause",
+  "sourceNotice.status": "Status",
+  "sourceNotice.file": "File",
   "updates.details.summary": "Technical details and logs",
   "updates.details.registry": "Registry",
   "updates.details.releaseMetadata": "Release metadata",
@@ -6102,7 +6138,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "taskWorkspace.status.updating": "Updating task workspace…",
   "taskWorkspace.status.reconciled": "Task workspaces refreshed.",
   "taskWorkspace.error.runActive":
-    "A Coding run is still active or waits for you to acknowledge its recovery. Open that run in the Coding Workbench and choose “Acknowledge recovery” or “Stop run”, then try again.",
+    "A Coding run is still active. Open that run in the Coding Workbench and choose “Stop run”, then try again.",
   "taskWorkspace.reason.busy": "Another workspace action is in progress.",
   "taskWorkspace.reason.switchUnavailable":
     "Only active, paused, handoff-ready, or recovery-required workspaces can be switched to.",
@@ -6189,7 +6225,16 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
     "Register Confluence and Jira connectors, sync scopes, and review governed write actions.",
   "atlassianConnectors.section.connectors": "Connectors",
   "atlassianConnectors.loading": "Loading connectors…",
+  "atlassianConnectors.loadFailed": "Connectors could not be loaded.",
   "atlassianConnectors.retry": "Retry",
+  "atlassianConnectors.createFailed.invalid":
+    "Keiko did not accept these details. Check the address and the access token, then create the Pod again.",
+  "atlassianConnectors.createFailed.limit":
+    "There is no room for another connection. Remove one you no longer use, then create the Pod again.",
+  "atlassianConnectors.createFailed.conflict":
+    "This connection was already being created. Close this dialog and check the list.",
+  "atlassianConnectors.createFailed.other":
+    "The connection could not be added. Create the Pod again; if it keeps failing, export the Activity Log for support.",
   "atlassianConnectors.empty":
     "No connectors yet. Add one to sync Confluence spaces or Jira projects.",
   "atlassianConnectors.provider.confluence": "Confluence",
@@ -6236,9 +6281,12 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "atlassianConnectors.verify.auth-unverified.label": "Could not confirm",
   "atlassianConnectors.verify.auth-unverified.copy":
     "The answer did not come from Jira itself, for example because a sign-in proxy or a security check answered. The token was not rejected and nothing was changed. Sign in again or try again later; you can replace the token at any time.",
+  "atlassianConnectors.verify.busy.label": "The server is busy",
+  "atlassianConnectors.verify.busy.copy":
+    "The server asked to wait or had an error of its own, so the connection was not checked. Nothing was changed; check again in a moment.",
   "atlassianConnectors.verify.forbidden.label": "Access forbidden",
   "atlassianConnectors.verify.forbidden.copy":
-    "Atlassian denied access. Check the account permissions and any site or license restrictions, then verify again.",
+    "Atlassian denied access. Check the account permissions and any site or license restrictions, then verify again. If the token lacks the rights, replace it.",
   "atlassianConnectors.verify.unreachable.label": "Site unreachable",
   "atlassianConnectors.verify.unreachable.copy":
     "The base URL could not be reached. Check the URL and your network, then verify again.",
@@ -6247,7 +6295,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
     "The site did not respond in time. Try verifying again in a moment.",
   "atlassianConnectors.verify.redirect-refused.label": "Redirect refused",
   "atlassianConnectors.verify.redirect-refused.copy":
-    "The address redirects elsewhere. Enter the final HTTPS address of the Atlassian site.",
+    "The address redirects elsewhere, often to a sign-in page in between. Enter the final HTTPS address of the Atlassian site, or sign in there and verify again.",
   "atlassianConnectors.verify.invalid-response.label": "Invalid Atlassian response",
   "atlassianConnectors.verify.invalid-response.copy":
     "The address returned no valid Atlassian JSON response. Check the address and login gateway.",
@@ -6316,6 +6364,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "atlassianConnectors.sync.reason.cancelled": "The sync was cancelled before it finished.",
   "atlassianConnectors.sync.reason.malformed-payload":
     "Some items returned unexpected data and were skipped.",
+  "atlassianConnectors.sync.reason.indexing-failed":
+    "Some content could not be indexed. Sync again. If it stays, check the search model in Settings.",
   "atlassianConnectors.approvals.title": "Write-action approvals",
   "atlassianConnectors.approvals.empty": "No write actions are waiting for review.",
   "atlassianConnectors.approvals.target": "Target",
@@ -6436,6 +6486,16 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "chat.jira.report.parentUnverified":
     "Epic membership comes from a custom field whose role Jira does not state.",
   "chat.jira.report.exportMarkdown": "Export Markdown",
+  "chat.jira.report.effort.open": "Open estimate",
+  "chat.jira.report.effort.remaining": "Left to do",
+  "chat.jira.report.effort.unestimated": "Open without estimate",
+  "chat.jira.report.effort.perSprint": "Done per sprint",
+  "chat.jira.report.effort.personDays": "{value} PD",
+  "chat.jira.report.effort.hours": "{value} h",
+  "chat.jira.report.effort.dayLength":
+    "1 person day = {hours} hours (Jira's time tracking setting).",
+  "chat.jira.report.effort.hoursOnly":
+    "Jira did not state its working hours per day, so these are hours, not person days.",
   "chat.jira.report.exportCsv": "Export CSV",
   "chat.jira.report.exportFailed": "The report could not be exported. Run it again to export it.",
   "atlassianConnectors.action.assign-issue": "Assign Jira issue",
@@ -6739,34 +6799,6 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "pdfCitationPreviewWindow.loading.rendering": "Rendering verified PDF preview...",
   "pdfCitationPreviewWindow.loading.opening": "Opening verified PDF preview...",
   "pdfCitationPreviewWindow.scrollRegionLabel": "{documentLabel} PDF preview",
-  "reviewWidget.evidence": "Evidence",
-  "reviewWidget.evidenceError": "Evidence error: {message}",
-  "reviewWidget.diffReviewLabel": "Diff review",
-  "reviewWidget.heading": "Review",
-  "reviewWidget.pasteRunId": "Paste a run ID below to load a proposed diff.",
-  "reviewWidget.runIdLabel": "Run ID",
-  "reviewWidget.runIdPlaceholder": "e.g. 7f3a9c12…",
-  "reviewWidget.loadRun": "Load run",
-  "reviewWidget.enterRunIdWindowConfig":
-    "Enter a run ID in the window configuration to load a proposed diff.",
-  "reviewWidget.loadingDiff": "Loading diff",
-  "reviewWidget.notFound": "No run with that ID was found.",
-  "reviewWidget.stillRunning":
-    "Run is still running. The proposed diff will appear when the run completes.",
-  "reviewWidget.noDiff": "This run has no proposed diff to review.",
-  "reviewWidget.changedFilesLabel": "Changed files",
-  "reviewWidget.elevatedReview": "Elevated review",
-  "reviewWidget.truncated.prefix": "Diff truncated at 512 KB. Open the",
-  "reviewWidget.truncated.linkText": "evidence manifest",
-  "reviewWidget.truncated.suffix": "for the full record.",
-  "reviewWidget.applying": "Applying…",
-  "reviewWidget.applied": "Applied",
-  "reviewWidget.apply": "Apply",
-  "reviewWidget.fileCountSingular": "{count} file",
-  "reviewWidget.fileCountPlural": "{count} files",
-  "reviewWidget.confirmApplySingular": "Confirm apply ({count} file)",
-  "reviewWidget.confirmApplyPlural": "Confirm apply ({count} files)",
-  "reviewWidget.unexpectedError": "Unexpected error.",
   "gitClientWindow.changes.countOne": "{count} change",
   "gitClientWindow.changes.countMany": "{count} changes",
   "gitClientWindow.changes.stagedCount": "{count} staged",
@@ -7042,18 +7074,13 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "inspectorPanel.ui.activeWindow": "Active window",
   "inspectorPanel.ui.noWindowFocused": "No window focused",
   "inspectorPanel.ui.openWindows": "Open windows",
-  "projectPanel.ui.noRegisteredProjects": "No registered projects",
   "searchResults.ui.workspaceSearchResults": "Workspace search results",
   "voiceDialog.ui.stopVoiceDialogue": "Stop voice dialogue",
   "voiceDialog.ui.leaveVoiceDialogue": "Leave voice dialogue",
-  "voiceDialog.ui.interruptTheAssistant": "Interrupt the assistant",
   "chatWindow.ui.whenMutedKeikoCannotHear":
     "When muted, Keiko cannot hear your microphone until you unmute.",
   "workflowHandoff.ui.workflowResultActions": "Workflow result actions",
   "workflowHandoff.ui.openResult": "Open result",
-  "runtimeHub.ui.projectPath": "Project path",
-  "runtimeHub.ui.runtimeActions": "Runtime actions",
-  "runtimeHub.ui.addAProjectPathTo": "Add a project path to enable task and Git workflows.",
   "agentGate.ui.grantAppliesOnlyToThis": "Grant applies only to this queued action.",
   "agentGate.ui.permissionScope": "Permission scope",
   "figmaJson.ui.figmaJson": "Figma JSON",
@@ -7071,6 +7098,11 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "relationshipPanel.ui.focusModeOn": "Focus mode: on",
   "relationshipPanel.ui.focusModeOff": "Focus mode: off",
   "voiceDialog.ui.voiceProfile": "Voice profile: {profile}",
+  "voiceDialog.ui.voiceProfileTitle": "Voice profile",
+  "voiceDialog.ui.mode": "Voice dialogue mode",
+  "voiceDialog.ui.speak": "Speak",
+  "voiceDialog.ui.startSpeaking": "Start speaking",
+  "voiceDialog.ui.stopSpeakingAndSend": "Stop speaking and send",
   "workflowHandoff.ui.run": "Workflow run {label} - {status}",
   "governedDelivery.ui.confirmHighRisk": "I confirm this high-risk merge",
   "governedDelivery.ui.createPr": "Create Pull Request",
@@ -7093,8 +7125,6 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "voiceDialog.ui.personaNeutral": "Neutral voice",
   "gitClientWindow.sync.run": "Run sync: {state}",
   "gitClientWindow.sync.syncing": "syncing",
-  "projectPanel.ui.projects": "Projects",
-  "voiceDialog.ui.interrupt": "Interrupt",
   "voiceDialog.ui.stop": "Stop",
   "workflowHandoff.ui.evidence": "Evidence",
   "relationshipDialog.ui.cancel": "Cancel",
@@ -7126,8 +7156,6 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "governedDelivery.ui.create": "Create",
   "governedDelivery.ui.pullRequest": "Pull Request",
   "governedDelivery.ui.update": "Update",
-  "runtimeHub.ui.commands": "Commands",
-  "runtimeHub.ui.containers": "Containers",
   "gitClientWindow.ui.recent": "Recent",
   "gitClientWindow.ui.repositoryUnavailable": "Unavailable",
   "gitClientWindow.ui.repositoryUnreadableNote":
@@ -7299,15 +7327,61 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "modelSpeed.gauge.firstText": "First output after {time}",
   "modelSpeed.gauge.bounds":
     "Green from {fast} tokens/s, amber from {slow}, red below {slow}. Estimated from the text the model streams.",
-  "modelSpeed.gauge.last": "Last answer: {rate} tokens/s",
+  "modelSpeed.gauge.last": "Last measured speed: {rate} tokens/s",
   "modelSpeed.gauge.none": "No answer measured yet.",
+  "modelSpeed.gauge.unrated": "Output received. Too few samples to estimate speed.",
+  "modelSpeed.gauge.unratedLabel":
+    "Model speed. Output received. Too few samples to estimate speed.",
   "modelSpeed.gauge.live": "Shown live while the model answers.",
-  "modelSpeed.gauge.restLabel": "Model speed. Last answer: about {rate} tokens per second.",
+  "modelSpeed.gauge.restLabel": "Model speed. Last measured speed: about {rate} tokens per second.",
   "modelSpeed.gauge.noneLabel": "Model speed. No answer measured yet.",
   "modelWait.slow": "The model is answering slowly right now. Keiko keeps waiting.",
   "modelWait.retrying": "The model service is busy right now. Keiko keeps trying.",
   "modelWait.elapsed": "waiting {elapsed}",
   "modelWait.tool": "{tool} is still answering. Keiko keeps waiting.",
+  // Texts that only lazily loaded windows and dialogs read. They live here rather than in the
+  // core catalog, which every page loads before it starts.
+  "common.on": "on",
+  "common.off": "off",
+  "common.advanced": "advanced",
+  "gatewaySetup.workflowEligibleModels": "Coding-safe workflow models",
+  "gatewaySetup.workflowEligibleModelsPlaceholder":
+    "Paste explicitly approved coding model names, one per line",
+  "gatewaySetup.unusable.unsupported": " Not used (mode declared by the gateway): {models}.",
+  "gatewaySetup.unusable.dropped": " Embedding verification failed, not stored: {models}.",
+  "gatewaySetup.unusable.unverified": " Kept but unverified as embedding models: {models}.",
+  "gatewaySetup.unusable.unverifiedChat":
+    " Kept, but not verified as chat models: {models}. Choose one in Chat or the Coding Workbench to check it, or verify it in Settings > Models.",
+  "updates.versionUnknown": "unknown",
+  "updates.status.available": "Update available",
+  "updates.status.critical": "Critical update available",
+  "updates.status.unavailable": "Update status unavailable",
+  "updates.status.releaseUnavailable": "Update check unavailable",
+  "updates.status.installing": "Installing update",
+  "updates.status.restart": "Restart required",
+  "updates.status.success": "Update installed",
+  "updates.status.failed": "Update failed",
+  "updates.remediation.restart": "Restart required",
+  "updates.remediation.repair": "Local state repair",
+  "updates.remediation.reindex": "Local Knowledge Reindex",
+  "updates.remediation.migration": "Migration required",
+  "updates.remediation.manualReview": "Review required",
+  "updates.actionStatus.pending": "Pending",
+  "updates.actionStatus.running": "Running",
+  "updates.actionStatus.completed": "Completed",
+  "updates.actionStatus.failed": "Failed",
+  "updates.actionStatus.deferred": "Deferred",
+  "updates.actionStatus.manualReview": "Review required",
+  "updates.featureState.ready": "Ready",
+  "updates.featureState.degraded": "Degraded",
+  "updates.featureState.unavailable": "Unavailable",
+  "updates.featureState.manualReview": "Review required",
+  "updates.phase.preparing": "Preparing update",
+  "updates.phase.running": "Installing update",
+  "updates.phase.restartRequired": "Restart required",
+  "updates.phase.succeeded": "Update installed",
+  "updates.phase.failed": "Update failed",
+  "updates.phase.cancelled": "Update cancelled",
 } as const;
 
 export type OptionalWidgetMessageKey = keyof typeof OPTIONAL_WIDGET_EN_MESSAGES;

@@ -13,11 +13,16 @@ import {
   readJsonCapped,
 } from "@oscharko-dev/keiko-model-gateway/internal/http";
 import type {
+  PackageSourceCause,
   UpdatePreflightImpactSummary,
   UpdatePreflightPatchNoteSection,
   UpdatePreflightReleaseSummary,
 } from "@oscharko-dev/keiko-contracts";
 import type { UiHandlerDeps } from "./deps.js";
+import {
+  packageSourceCauseForError,
+  packageSourceCauseForStatus,
+} from "./package-source-failure.js";
 import { currentGatewayEgressConfig } from "./redaction-secrets.js";
 import {
   portableFetchFailureReason,
@@ -69,10 +74,12 @@ export type RegistrySourceKind = NpmPackageSource["status"];
 export interface RegistryOutcome {
   readonly status: "ok" | "unavailable" | "malformed";
   readonly source?: RegistrySourceKind;
+  readonly manualUpdateReason?: string;
   readonly latestVersion?: string;
   readonly warning?: string;
   readonly failure?: RegistryCheckFailure;
   readonly httpStatus?: number;
+  readonly sourceCause?: PackageSourceCause;
 }
 
 export interface GitHubReleaseOutcome {
@@ -287,6 +294,16 @@ function registryFailure(error: unknown): RegistryCheckFailure {
   return portableFetchFailureReason(error);
 }
 
+// Only a source the person configured can ask them for a login.
+function statusCause(
+  source: NpmPackageSource,
+  status: number,
+): Pick<RegistryOutcome, "sourceCause"> {
+  if (source.status !== "configured") return {};
+  const cause = packageSourceCauseForStatus(status, source.credential !== undefined);
+  return cause === undefined ? {} : { sourceCause: cause };
+}
+
 function registryLatest(latest: unknown, currentVersion: string): RegistryOutcome {
   if (!isProductVersion(latest)) {
     return {
@@ -377,7 +394,8 @@ export async function fetchRegistryLatestVersion(
       status: "unavailable",
       source: "refused",
       failure: "registry-config-refused",
-      warning: "The configured npm registry for Keiko could not be used.",
+      warning:
+        source.manualUpdateReason ?? "The configured npm registry for Keiko could not be used.",
     };
   try {
     const { response, latest } = await readLatestTag({ deps, source, correlationId });
@@ -387,26 +405,41 @@ export async function fetchRegistryLatestVersion(
         source: source.status,
         failure: "http-status",
         httpStatus: response.status,
+        ...statusCause(source, response.status),
         warning: "The update registry did not return package metadata.",
       };
     }
-    return { ...registryLatest(latest, currentVersion), source: source.status };
+    return {
+      ...registryLatest(latest, currentVersion),
+      source: source.status,
+      ...(source.manualUpdateReason === undefined
+        ? {}
+        : { manualUpdateReason: source.manualUpdateReason }),
+    };
   } catch (error) {
-    const failure = registryFailure(error);
-    return failure === "json-invalid"
-      ? {
-          status: "malformed",
-          source: source.status,
-          failure,
-          warning: "The update registry returned malformed metadata.",
-        }
-      : {
-          status: "unavailable",
-          source: source.status,
-          failure,
-          warning: "The update registry could not be reached.",
-        };
+    return thrownOutcome(source.status, error);
   }
+}
+
+// An answer that could not be read is not an unreachable source.
+function thrownOutcome(source: RegistrySourceKind, error: unknown): RegistryOutcome {
+  const failure = registryFailure(error);
+  if (failure === "json-invalid") {
+    return {
+      status: "malformed",
+      source,
+      failure,
+      warning: "The update registry returned malformed metadata.",
+    };
+  }
+  const cause = failure === "size-exceeded" ? undefined : packageSourceCauseForError(error);
+  return {
+    status: "unavailable",
+    source,
+    failure,
+    ...(cause === undefined ? {} : { sourceCause: cause }),
+    warning: "The update registry could not be reached.",
+  };
 }
 
 function githubReleaseUrl(targetVersion: string): string {

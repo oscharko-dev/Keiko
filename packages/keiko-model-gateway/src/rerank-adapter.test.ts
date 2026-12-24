@@ -344,6 +344,9 @@ describe("requestLiteLLMRerank", () => {
     [403, "wrong-header"],
     [404, "unsupported-model"],
     [429, "rate-limited"],
+    // A proxy that gave up waiting for the reranker: it was not answered.
+    [408, "timeout"],
+    [504, "timeout"],
   ] as const)("maps HTTP %i to %s", async (status, kind) => {
     const outcome = await requestLiteLLMRerank(
       baseRequest({
@@ -362,6 +365,19 @@ describe("requestLiteLLMRerank", () => {
       baseRequest({
         fetchImpl: () => Promise.reject(new DOMException("deadline", "TimeoutError")),
       }),
+    );
+
+    expect(outcome).toEqual({ ok: false, kind: "timeout" });
+  });
+
+  it("maps a deadline that passes while the body is still arriving to timeout", async () => {
+    const stalled = new ReadableStream<Uint8Array>({
+      start: (controller): void => {
+        controller.error(new DOMException("deadline", "TimeoutError"));
+      },
+    });
+    const outcome = await requestLiteLLMRerank(
+      baseRequest({ fetchImpl: () => Promise.resolve(new Response(stalled, { status: 200 })) }),
     );
 
     expect(outcome).toEqual({ ok: false, kind: "timeout" });

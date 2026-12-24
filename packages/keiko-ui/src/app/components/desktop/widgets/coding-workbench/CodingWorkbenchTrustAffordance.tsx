@@ -21,6 +21,8 @@
 // status just makes the one exit visible instead of requiring the operator to already know it exists.
 
 import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { Icons } from "../../Icons";
+import { InlineMessage } from "../shared/InlineMessage";
 import type { CodingWorkbenchOperatorDecision } from "@oscharko-dev/keiko-contracts";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { reportCodingWorkbenchInteraction } from "@/lib/coding-workbench-interaction";
@@ -34,7 +36,13 @@ import {
   type CodingWorkbenchTranslate,
 } from "./coding-workbench-i18n";
 import type { CodingWorkbenchRepositoryTrustBinding } from "./useCodingWorkbenchRunWorkspace";
+import {
+  useCodingWorkbenchApprovalExpiry,
+  type ApprovalRun,
+} from "./useCodingWorkbenchApprovalExpiry";
 import styles from "./CodingWorkbenchWindow.module.css";
+
+const InfoIcon = Icons.info;
 
 export interface CodingWorkbenchTrustAffordanceProps {
   /** The settled run-bound repository identity, or null while its binding is unavailable. */
@@ -47,6 +55,8 @@ export interface CodingWorkbenchTrustAffordanceProps {
    * held rather than merely that scripts could be allowed.
    */
   readonly pauseReason?: CodingWorkbenchOperatorDecision | undefined;
+  /** Only a decision shown for this run can expire. A project's trust record is independent. */
+  readonly runState?: ApprovalRun | undefined;
 }
 
 interface WorktreeTrustGrant {
@@ -86,6 +96,7 @@ export function CodingWorkbenchTrustAffordance({
   binding,
   runRevision,
   pauseReason,
+  runState,
 }: CodingWorkbenchTrustAffordanceProps): ReactNode {
   const t = useCodingWorkbenchTranslate();
   const [acceptedPauseKey, setAcceptedPauseKey] = useState<string>();
@@ -94,6 +105,17 @@ export function CodingWorkbenchTrustAffordance({
   const worktreeGrant = useWorktreeTrustGrant(target.worktreeRoot, target.correlationId);
   useTrustBindingDiagnostic(binding);
   const pending = visiblePendingTrustDecision(repository, worktreeGrant, target, acceptedPauseKey);
+  const expired = useCodingWorkbenchApprovalExpiry(runState, pending !== undefined);
+  if (expired)
+    return (
+      <InlineMessage
+        tone="info"
+        compact
+        announce
+        icon={<InfoIcon size={18} />}
+        title={t("codingWorkbench.trust.expired")}
+      />
+    );
   if (pending === undefined) return null;
   const onAllow = (): void => {
     acceptDecision(pending.onAllow, pending.pauseKey, setAcceptedPauseKey);

@@ -66,6 +66,7 @@ export {
   discoverNpmRuntimeWindowsGatewayHelper,
 } from "./coding-runtime/devLanePortableCodingRuntime.js";
 export { createUpdateCandidateAuthority } from "./update-candidate-authority.js";
+export { createPackageUpdates } from "./update-package-updates.js";
 export {
   createUpdateLocalStateManager,
   type CreateUpdateSnapshotInput,

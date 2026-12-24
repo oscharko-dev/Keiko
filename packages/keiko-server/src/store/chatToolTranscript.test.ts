@@ -50,7 +50,10 @@ afterEach(() => {
   for (const dispose of disposals.splice(0)) dispose();
   vi.restoreAllMocks();
 });
-function fixture(): {
+function fixture(
+  redactString: (value: string) => string = (value) =>
+    value.replaceAll("private-token", "[REDACTED]"),
+): {
   store: UiStore;
   db: DatabaseSync;
   id: string;
@@ -60,9 +63,7 @@ function fixture(): {
   const db = new DatabaseSync(":memory:");
   runMigrations(db);
   const logs = createBufferedServerLogSink();
-  const store = buildUiStoreOverDatabase(db, {
-    redactString: (value) => value.replaceAll("private-token", "[REDACTED]"),
-  });
+  const store = buildUiStoreOverDatabase(db, { redactString });
   disposals.push(() => {
     store.close();
   });
@@ -103,6 +104,24 @@ function persistedCall(store: UiStore, id: string): ChatToolExchange["call"] | u
   return store.findMessageById(id)?.toolTranscript?.exchanges[0]?.call;
 }
 describe("ordinary Chat structured tool transcript", () => {
+  it.each([
+    ["local", "mcp_local_files_read_ab12"],
+    ["jira", "jira_issue"],
+    ["read", "read_file"],
+  ])("stores a call whose tool name contains the configured key %s", (key, name) => {
+    const { store, id } = fixture((value) => value.replaceAll(key, "[REDACTED]"));
+    store.updateChatToolTranscript(
+      id,
+      { kind: "started", call: { id: "call-1", name, arguments: { text: `a ${key} b` } } },
+      "key-named-tool-proof",
+    );
+    expect(persistedCall(store, id)).toEqual({
+      id: "call-1",
+      name,
+      arguments: { text: "a [REDACTED] b" },
+    });
+  });
+
   it("keeps runtime calls rollback-compatible and rejects unknown call origins", () => {
     const { store, db, id } = fixture();
     store.updateChatToolTranscript(

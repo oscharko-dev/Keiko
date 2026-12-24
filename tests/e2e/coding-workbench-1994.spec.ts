@@ -16,7 +16,7 @@ async function dropFirstWorkbenchLauncherClick(page: Page): Promise<void> {
   });
 }
 
-test("stop, recovery acknowledgement, and fresh retry follow server lifecycle truth @smoke", async ({
+test("stop, the note of the interrupted run, and a fresh retry follow server lifecycle truth @smoke", async ({
   page,
 }) => {
   // Run 33404765910 observed a completed cold WebKit click with the toggle still closed. Drop that
@@ -31,8 +31,7 @@ test("stop, recovery acknowledgement, and fresh retry follow server lifecycle tr
 
   await page.getByRole("button", { name: "Stop run" }).click();
   await expect(fixture.workbench).toHaveAttribute("data-state", "recovery-required");
-  await expect(page.getByRole("button", { name: "Acknowledge recovery" })).toBeVisible();
-  await page.getByRole("button", { name: "Acknowledge recovery" }).click();
+  await expect(page.getByText("The run was interrupted", { exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Retry as a fresh run" })).toBeVisible();
   await page.getByLabel("Task instructions").fill("Retry safely");
   await page.getByRole("button", { name: "Retry as a fresh run" }).click();
@@ -65,15 +64,16 @@ test.describe("refused Retry", () => {
       });
       await fixture.open();
       await page.getByRole("button", { name: "Stop run" }).click();
-      await page.getByRole("button", { name: "Acknowledge recovery" }).click();
       const instructions = page.getByLabel("Task instructions");
       await instructions.fill("Retry safely");
       await page.getByRole("button", { name: "Retry as a fresh run" }).click();
 
-      const alert = fixture.workbench.getByRole("alert").filter({ hasText: refusal.sentence });
-      await expect(alert).toBeVisible();
-      await expect(alert).toContainText(refusal.code);
-      await expect(alert).not.toContainText("Pods menu");
+      const notice = fixture.workbench.locator('output[data-tone="warning"]').filter({
+        hasText: refusal.sentence,
+      });
+      await expect(notice).toBeVisible();
+      await expect(notice).toContainText(refusal.code);
+      await expect(notice).not.toContainText("Pods menu");
       await expect(fixture.workbench).toHaveAttribute("data-state", "recovery-required");
       await expect(instructions).toHaveValue("Retry safely");
       const directory = process.env.KEIKO_E2E_SCREENSHOT_DIR;
@@ -121,7 +121,7 @@ test("autonomous closeout narrow viewport has no horizontal overflow @smoke", as
   expect(await fixture.workbench.evaluate((node) => node.scrollWidth > node.clientWidth + 1)).toBe(
     false,
   );
-  await expect(page.getByRole("button", { name: "Acknowledge recovery" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Retry as a fresh run" })).toBeVisible();
   fixture.assertValidRequests();
 });
 
@@ -138,10 +138,15 @@ test.describe("slow MCP servers", () => {
     });
     await fixture.open();
     await expect(fixture.workbench).toHaveAttribute("data-state", "running");
-    const phase = fixture.workbench.getByTestId("coding-runtime-phase");
-    await expect(phase).toHaveText("Waiting for 1 MCP server to start");
-    // A calm fact beside the run, never an alert.
-    await expect(fixture.workbench.getByRole("alert")).toHaveCount(0);
+    // The transcript's wait line says it, once and in place of the wait for the model.
+    await expect(
+      fixture.workbench.getByRole("log").getByText("Waiting for 1 MCP server to start"),
+    ).toBeVisible();
+    await expect(fixture.workbench.getByText(/Waiting for the model/u)).toHaveCount(0);
+    // A calm fact, never an alert. This fixture serves no questions channel, whose own failure is one.
+    await expect(
+      fixture.workbench.getByRole("alert").filter({ hasNotText: /^Questions could not/u }),
+    ).toHaveCount(0);
     const directory = process.env.KEIKO_E2E_SCREENSHOT_DIR;
     if (directory !== undefined && directory !== "") {
       await fixture.workbench.screenshot({ path: `${directory}/workbench-mcp-starting.png` });

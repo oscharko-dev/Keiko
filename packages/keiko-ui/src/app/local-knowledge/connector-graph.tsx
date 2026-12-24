@@ -90,6 +90,7 @@ import manualRefreshStyles from "./manual-refresh-panel.module.css";
 import setCountsStyles from "./set-counts.module.css";
 import detailStyles from "./capsule-detail.module.css";
 import { NATIVE_BLOCK_STYLE } from "../components/desktop/native-element-styles";
+import { PodErrorNotice } from "./pod-error-notice";
 
 // PascalCase names for the shared glyphs used as JSX components here.
 const { back: BackIcon, chevron: ChevronIcon, plus: PlusIcon } = Icons;
@@ -99,41 +100,42 @@ const { back: BackIcon, chevron: ChevronIcon, plus: PlusIcon } = Icons;
 // ---------------------------------------------------------------------------
 
 function AlertBanner({
+  failed,
   message,
   onRetry,
   onDismiss,
 }: {
+  readonly failed: "loadList" | "create" | "action";
   readonly message: string;
   readonly onRetry?: () => void;
   readonly onDismiss?: () => void;
 }): ReactNode {
   const t = useTranslate();
   return (
-    <div role="alert" aria-live="assertive" className="lk-alert">
-      {message}
-      {onRetry !== undefined ? (
-        <button
-          type="button"
-          onClick={onRetry}
-          aria-label={t("localKnowledge.overview.retryLoadingPods")}
-          className="lk-alert-retry"
-        >
-          {t("common.retry")}
-        </button>
-      ) : null}
-      {/* Banners without a retry action used to be sticky until the next
-          action replaced them (uiux-fix F032, C230). */}
-      {onDismiss !== undefined ? (
-        <button
-          type="button"
-          onClick={onDismiss}
-          aria-label={t("common.dismissError")}
-          className="lk-alert-retry"
-        >
-          {t("common.dismissError")}
-        </button>
-      ) : null}
-    </div>
+    <PodErrorNotice
+      failed={failed}
+      message={message}
+      actions={
+        <>
+          {onRetry !== undefined ? (
+            <Button
+              size="sm"
+              variant="primary"
+              onClick={onRetry}
+              aria-label={t("localKnowledge.overview.retryLoadingPods")}
+            >
+              {t("common.retry")}
+            </Button>
+          ) : null}
+          {/* Without a retry the person can still put the message away (uiux-fix F032, C230). */}
+          {onDismiss !== undefined ? (
+            <Button size="sm" variant="ghost" onClick={onDismiss}>
+              {t("common.dismissError")}
+            </Button>
+          ) : null}
+        </>
+      }
+    />
   );
 }
 
@@ -207,6 +209,7 @@ function CreateCapsuleDialog({
   }
 
   const dialogError = validationError ?? error;
+  // A missing entry is said at the field; a create the server refused is a failed action.
   return (
     <KnowledgePodDialog
       dialogRef={dialogRef}
@@ -238,10 +241,13 @@ function CreateCapsuleDialog({
           />
         </label>
         {/* role=alert + field link, matching the Compose dialog (uiux-fix F032, C103). */}
-        {dialogError !== null ? (
+        {validationError !== null ? (
           <div id={errorId} role="alert" aria-live="assertive" className="mc-dialog-error">
-            {dialogError}
+            {validationError}
           </div>
+        ) : null}
+        {validationError === null && error !== null ? (
+          <PodErrorNotice id={errorId} failed="create" message={error} />
         ) : null}
         <div className="mc-dialog-actions">
           <Button type="button" variant="ghost" disabled={busy} onClick={onCancel}>
@@ -508,7 +514,15 @@ function capsuleMeta(
   if (capsule.sourceCount === 0) return t("localKnowledge.pod.meta.empty");
   const documents = documentCountText(capsule, t);
   const run = rowRunMeta(
-    { kind: state.kind, run: capsule.latestRun, documents, remainingMs, now: Date.now(), locale },
+    {
+      kind: state.kind,
+      run: capsule.latestRun,
+      documents,
+      remainingMs,
+      answering: capsule.knowledgePod?.answersWhileIndexing === true,
+      now: Date.now(),
+      locale,
+    },
     t,
   );
   if (run !== undefined) return run;
@@ -1091,14 +1105,14 @@ function GraphPageHeader(props: GraphPageHeaderProps): ReactNode {
         </div>
       </header>
       {loadStatus === "error" && loadError !== null ? (
-        <AlertBanner message={loadError} onRetry={props.reload} />
+        <AlertBanner failed="loadList" message={loadError} onRetry={props.reload} />
       ) : null}
       {/* While the create dialog is open the same message already shows inside it (C230). */}
       {createError !== null && !props.createDialogOpen ? (
-        <AlertBanner message={createError} onDismiss={props.onDismissCreateError} />
+        <AlertBanner failed="create" message={createError} onDismiss={props.onDismissCreateError} />
       ) : null}
       {actionError !== null ? (
-        <AlertBanner message={actionError} onDismiss={props.onDismissActionError} />
+        <AlertBanner failed="action" message={actionError} onDismiss={props.onDismissActionError} />
       ) : null}
     </>
   );
@@ -1427,6 +1441,7 @@ export function ConnectorGraph(props: ConnectorGraphProps): ReactNode {
       </output>
       {graph.capsuleSetActionError !== null ? (
         <AlertBanner
+          failed="action"
           message={graph.capsuleSetActionError}
           onDismiss={graph.clearCapsuleSetActionError}
         />

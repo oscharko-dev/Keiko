@@ -57,6 +57,19 @@ export function clearChatScopeTransitions(chatId: string): void {
   for (const listener of listeners) listener();
 }
 
+/**
+ * The removal of an edge that is still running, or was refused or failed. Only a removal carries no
+ * owner of a new binding. No later layout change may bind the edge again over it: it ends with the
+ * edge gone, or stays until the person removes the connection again or forgets it.
+ */
+export function heldChatScopeRemoval(
+  chatId: string,
+  sourceId: string,
+): { readonly correlationId: string } | undefined {
+  const intent = scopeIntents.get(chatId)?.get(sourceId);
+  return intent !== undefined && intent.ownerKey === undefined ? intent : undefined;
+}
+
 /** Explicitly forgetting a failed edge retains the server's unchanged canonical sources. */
 export function releaseFailedChatScopeTransition(chatId: string, sourceId: string): boolean {
   const intents = scopeIntents.get(chatId);

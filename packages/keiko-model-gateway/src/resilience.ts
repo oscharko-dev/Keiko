@@ -3,6 +3,7 @@
 // flows through the injectable Clock so tests are deterministic and instant.
 
 import {
+  CallerDeadlineError,
   CancelledError,
   CircuitOpenError,
   ConfigInvalidError,
@@ -11,6 +12,7 @@ import {
   ProviderEmptyAnswerError,
   ProviderError,
   ProviderOutputExhaustedError,
+  ProviderResponseInvalidError,
   RateLimitError,
   TimeoutError,
 } from "@oscharko-dev/keiko-security/errors/gateway";
@@ -19,6 +21,7 @@ import {
   activityLogEvent,
   defineActivityLogOperation,
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
+import { abortError } from "./caller-abort.js";
 import { MAX_TIMER_DELAY_MS } from "./config.js";
 import { CallerAttemptAdmissionError } from "./gateway-attempt-admission.js";
 import { SendHeldError, type CallPause } from "./gateway-physical-send.js";
@@ -527,11 +530,15 @@ export function steeredAnswerRepair(error: Error): SteeredAnswerRepairReason | u
 // (`decisionWindowMs`, #3873 review).
 const NON_PROVIDER_FAULTS = [
   CallerAttemptAdmissionError,
+  // The caller stopped waiting: the provider was not given its own time.
+  CallerDeadlineError,
   CancelledError,
   ConfigInvalidError,
   MalformedToolCallError,
   ProviderOutputExhaustedError,
   ProviderEmptyAnswerError,
+  // The provider answered, but not readably: one damaged answer, or one over the size limit.
+  ProviderResponseInvalidError,
   // A send its caller held after admission: nothing went out, the provider was never asked.
   SendHeldError,
 ] as const;
@@ -664,9 +671,17 @@ function retryStopDetail(
     : { reason: decision.stop };
 }
 
+// Only the caller's own signal reaches the retry loop and the admission wait.
+function callerAbortError(signal: AbortSignal, phase: string): CancelledError | TimeoutError {
+  return abortError(signal, {
+    timedOut: `request timed out ${phase}`,
+    cancelled: `request cancelled ${phase}`,
+  });
+}
+
 function assertNotAborted(signal?: AbortSignal): void {
   if (signal?.aborted === true) {
-    throw new CancelledError("request cancelled during retry");
+    throw callerAbortError(signal, "during retry");
   }
 }
 
@@ -701,7 +716,7 @@ async function sleepWithCancellation(
     await clock.sleep(delayMs, signal);
   } catch (error) {
     if (signal?.aborted === true) {
-      throw new CancelledError("request cancelled during retry backoff");
+      throw callerAbortError(signal, "during retry backoff");
     }
     throw error;
   }
@@ -1584,7 +1599,7 @@ export class CircuitBreaker {
         options,
       );
       if (options.signal?.aborted === true)
-        throw new CancelledError("request cancelled while waiting for provider admission");
+        throw callerAbortError(options.signal, "while waiting for provider admission");
       throw error;
     } finally {
       unsubscribeHeld?.();
@@ -1634,9 +1649,8 @@ export class CircuitBreaker {
   // parallel recovery minima may extend only the open outage caused by that generation.
   //
   // An attempt whose CALLER's own signal has fired ended by the caller's decision, whatever error it
-  // surfaced, so it is never a provider failure. A caller deadline such as `AbortSignal.timeout`
-  // around an auxiliary call aborts with a `TimeoutError` DOMException, which the adapter reports as
-  // a provider-class `TimeoutError`, yet the provider was never given the time to answer. Counting it
+  // surfaced, so it is never a provider failure. The adapter names a caller's deadline
+  // (`CallerDeadlineError`), but an attempt can end with another error in the same moment. Counting it
   // let five parallel grounded chats on a slower gateway open the breaker through their own 750 ms
   // query-rewrite deadline and lock the model for every caller for 30 s (1.6.0 smoke test with five
   // sessions). The gateway's own silence and budget deadlines never fire the caller's signal, so a
@@ -1655,7 +1669,9 @@ export class CircuitBreaker {
         settled = true;
         const counted =
           outcome === "failure" && callerSignal?.aborted === true ? "non-provider-fault" : outcome;
-        this.settleAdmission(origin, counted, error, correlationId);
+        // The wait a provider asked for holds whether or not the caller that heard it still waits.
+        const refusal = outcome === "failure" ? error : undefined;
+        this.settleAdmission(origin, counted, refusal, correlationId);
       },
     };
   }
@@ -1663,7 +1679,7 @@ export class CircuitBreaker {
   private settleAdmission(
     origin: { readonly generation: number; readonly halfOpen: boolean },
     outcome: "success" | "failure" | "non-provider-fault",
-    error: unknown,
+    refusal: unknown,
     correlationId: string | undefined,
   ): void {
     const current = origin.generation === this.generation;
@@ -1671,7 +1687,7 @@ export class CircuitBreaker {
     // minima. Once a probe generation has begun, earlier responses have no authority over it.
     if (!current && !this.canExtendClosedGenerationOutage(origin)) return;
     const before = this.admissionState();
-    this.announceProviderCooldown(outcome, error);
+    this.announceProviderCooldown(refusal);
     if (current) {
       if (outcome === "success") this.recordSuccess(correlationId);
       else if (outcome === "failure") this.recordFailure(correlationId);
@@ -1689,8 +1705,7 @@ export class CircuitBreaker {
     return !origin.halfOpen && this.state === "open" && this.generation === origin.generation + 1;
   }
 
-  private announceProviderCooldown(outcome: string, error: unknown): void {
-    if (outcome !== "failure") return;
+  private announceProviderCooldown(error: unknown): void {
     if (!(error instanceof ProviderError || error instanceof RateLimitError) || !error.retryable)
       return;
     const cooldown = error.retryAfterMs;

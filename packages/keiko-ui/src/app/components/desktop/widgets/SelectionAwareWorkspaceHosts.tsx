@@ -1705,7 +1705,6 @@ function BoundChatAlerts({
       <ErrorNoticeFromError
         error={sessionError}
         fallback={agentT("chat.creation.openFailed")}
-        className="lk-alert"
         dismissible={false}
       />
     );

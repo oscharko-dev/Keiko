@@ -296,6 +296,43 @@ describe("isEditorAgentVerificationResult", () => {
     ).toBe(false);
   });
 
+  it("reads back a report whose packages could not be installed, with the reason", () => {
+    const refused: VerificationReport = {
+      ...report({ status: "skipped", exitCode: null }),
+      counts: { ...report().counts, failed: 0, skipped: 1 },
+      dependencies: {
+        state: "refused",
+        lockfile: "present",
+        exitCode: null,
+        durationMs: 5,
+        detail: "SECRET_DETAIL",
+        refusalReason: "registry-certificate-invalid",
+      },
+    };
+    const result = { outcome: "completed", report: toRedactedVerificationReport(refused) };
+    expect(parseEditorAgentVerificationResult(result)).toEqual(result);
+    expect(result.report.dependencies).toEqual({
+      state: "refused",
+      refusalReason: "registry-certificate-invalid",
+    });
+    expect(JSON.stringify(result)).not.toContain("SECRET");
+  });
+
+  it.each([
+    ["an unknown state", { state: "broken" }],
+    ["an unknown reason", { state: "refused", refusalReason: "because" }],
+    [
+      "a reason beside a state that has none",
+      { state: "failed", refusalReason: "registry-unreachable" },
+    ],
+    ["no object", "refused"],
+  ])("rejects a dependency outcome with %s", (_label, dependencies) => {
+    const base = toRedactedVerificationReport(report());
+    expect(
+      isEditorAgentVerificationResult({ outcome: "completed", report: { ...base, dependencies } }),
+    ).toBe(false);
+  });
+
   it("rejects internally inconsistent counts and overall status", () => {
     const base = toRedactedVerificationReport(report());
     expect(

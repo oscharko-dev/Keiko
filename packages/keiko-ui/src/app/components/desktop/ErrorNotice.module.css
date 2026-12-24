@@ -1,4 +1,21 @@
-.cmpText {
-  flex: 1 1 auto;
-  min-width: 0;
+.cmpNotice > [data-compact] {
+  margin-top: 10px;
+}
+
+/* The code and the support id: for the person who helps, each on its own line. */
+.cmpReference {
+  display: block;
+  color: var(--text-tertiary);
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+}
+
+/* The calm card stands where the error box would: the same distance, and no box of its own, so
+   nothing is left once the card goes. */
+.cmpSessionWait {
+  display: contents;
+}
+
+.cmpSessionWait > [data-compact] {
+  margin-top: 10px;
 }

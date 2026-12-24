@@ -864,48 +864,53 @@ function emittedRegistrationSymbol(checker, expression) {
     : symbol;
 }
 
+const TYPED_REGISTRY_PATHS = {
+  "@oscharko-dev/keiko-contracts/runtime/atlassian-connectors": [
+    "packages/keiko-contracts/src/atlassian-connectors.ts",
+  ],
+  "@oscharko-dev/keiko-contracts/runtime/github-connectors": [
+    "packages/keiko-contracts/src/github-connectors.ts",
+  ],
+  "@oscharko-dev/keiko-connectors/github-provider": [
+    "packages/keiko-connectors/src/github-provider.ts",
+  ],
+  "@oscharko-dev/keiko-contracts/runtime/activity-log-diagnostic-fields": [
+    "packages/keiko-contracts/src/activity-log-diagnostic-fields.ts",
+  ],
+  "@oscharko-dev/keiko-contracts/runtime/observability": [
+    "packages/keiko-contracts/src/observability.ts",
+  ],
+  "@oscharko-dev/keiko-contracts/runtime/local-knowledge-preview": [
+    "packages/keiko-contracts/src/local-knowledge-preview.ts",
+  ],
+  "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api": [
+    "packages/keiko-contracts/src/coding-workbench-runtime-api.ts",
+  ],
+  "@oscharko-dev/keiko-contracts/runtime/coding-safe-activity": [
+    "packages/keiko-contracts/src/coding-safe-activity.ts",
+  ],
+  "@oscharko-dev/keiko-contracts/runtime/diagnostics": [
+    "packages/keiko-contracts/src/diagnostics.ts",
+  ],
+  "@oscharko-dev/keiko-contracts/runtime/knowledge-turn-coverage": [
+    "packages/keiko-contracts/src/knowledge-turn-coverage.ts",
+  ],
+  "@oscharko-dev/keiko-contracts/runtime/pr-description": [
+    "packages/keiko-contracts/src/pr-description.ts",
+  ],
+  "@oscharko-dev/keiko-contracts/runtime/verification": [
+    "packages/keiko-contracts/src/verification.ts",
+  ],
+  "@oscharko-dev/keiko-model-gateway": ["packages/keiko-model-gateway/src/index.ts"],
+};
+
 function typedRegistryProgram(repoRoot) {
   const rootNames = sourceFilesForRegistry(repoRoot);
   return ts.createProgram({
     rootNames,
     options: {
       baseUrl: repoRoot,
-      paths: {
-        "@oscharko-dev/keiko-contracts/runtime/atlassian-connectors": [
-          "packages/keiko-contracts/src/atlassian-connectors.ts",
-        ],
-        "@oscharko-dev/keiko-contracts/runtime/github-connectors": [
-          "packages/keiko-contracts/src/github-connectors.ts",
-        ],
-        "@oscharko-dev/keiko-connectors/github-provider": [
-          "packages/keiko-connectors/src/github-provider.ts",
-        ],
-        "@oscharko-dev/keiko-contracts/runtime/activity-log-diagnostic-fields": [
-          "packages/keiko-contracts/src/activity-log-diagnostic-fields.ts",
-        ],
-        "@oscharko-dev/keiko-contracts/runtime/observability": [
-          "packages/keiko-contracts/src/observability.ts",
-        ],
-        "@oscharko-dev/keiko-contracts/runtime/local-knowledge-preview": [
-          "packages/keiko-contracts/src/local-knowledge-preview.ts",
-        ],
-        "@oscharko-dev/keiko-contracts/runtime/coding-safe-activity": [
-          "packages/keiko-contracts/src/coding-safe-activity.ts",
-        ],
-        "@oscharko-dev/keiko-contracts/runtime/diagnostics": [
-          "packages/keiko-contracts/src/diagnostics.ts",
-        ],
-        "@oscharko-dev/keiko-contracts/runtime/knowledge-turn-coverage": [
-          "packages/keiko-contracts/src/knowledge-turn-coverage.ts",
-        ],
-        "@oscharko-dev/keiko-contracts/runtime/pr-description": [
-          "packages/keiko-contracts/src/pr-description.ts",
-        ],
-        "@oscharko-dev/keiko-contracts/runtime/verification": [
-          "packages/keiko-contracts/src/verification.ts",
-        ],
-        "@oscharko-dev/keiko-model-gateway": ["packages/keiko-model-gateway/src/index.ts"],
-      },
+      paths: TYPED_REGISTRY_PATHS,
       target: ts.ScriptTarget.ES2022,
       module: ts.ModuleKind.NodeNext,
       moduleResolution: ts.ModuleResolutionKind.NodeNext,

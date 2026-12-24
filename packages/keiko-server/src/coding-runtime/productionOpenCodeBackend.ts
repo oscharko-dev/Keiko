@@ -1,9 +1,13 @@
+import { unavailableWindowsSupervisor } from "./windowsHelperAvailability.js";
+import type { RuntimeSandboxObservation } from "./runtimeSandboxObservation.js";
 import { codingToolCallIdFromActionId } from "./codingToolIpc.js";
 import {
   GATEWAY_NATIVE_TOOL_ADVERTISEMENT_LIMITS,
   gatewayMappedMcpServerEligibility,
 } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-bridge";
 import { OPENCODE_MCP_READINESS_MAX_MS } from "./opencodeNativeMcpReadiness.js";
+import { isWindowsMappedWorkbench, windowsWorkbenchShellEnabled } from "./opencodeAgents.js";
+import type { OpenCodeMcpRelayInput } from "./opencodeNativeMcpRelay.js";
 import type { NativeMcpMutationJournal } from "./opencodeNativeMcpMutationJournal.js";
 import { sidecarExecutedMcpServers } from "./opencodeNativeMcp.js";
 import type { ConfiguredMcpConnections } from "../mcp/mcpConfiguredConnections.js";
@@ -42,8 +46,16 @@ import { keikoDataFolders } from "../keiko-data-folders.js";
 import { nativeBuildCacheAdmitted } from "./nativeBuildSettings.js";
 import { homedir, totalmem } from "node:os";
 import { NativeRuntimeStartupMemoryAdmission } from "./nativeRuntimeStartupMemoryAdmission.js";
-import { darwinMemoryPressured } from "./hostMemoryPressure.js";
-import { delimiter, dirname, join, win32 } from "node:path";
+import { darwinMemoryPressure } from "./hostMemoryPressure.js";
+import { delimiter, dirname, isAbsolute, join, win32 } from "node:path";
+import {
+  environmentVariableNames,
+  environmentVariableValue,
+} from "@oscharko-dev/keiko-contracts/runtime/process-environment";
+import {
+  resolveWindowsSystemBinary,
+  resolveWindowsSystemDirectory,
+} from "@oscharko-dev/keiko-security";
 
 import type {
   CodingWorkbenchSidecarGatewayRunMetadata,
@@ -68,7 +80,6 @@ import {
   nativeOpenSslReadRoots,
   nativeToolchainReadRoots,
   planWindowsGatewayRuntimeSandbox,
-  type LongLivedRuntimeSandboxAttestation,
   type NativeDeveloperDirectoryDisposition,
   type RuntimeGatewayConfinement,
   type RuntimeGatewayEgress,
@@ -76,7 +87,14 @@ import {
 } from "@oscharko-dev/keiko-sandbox";
 
 import type { OpenCodeGatewayReadinessRegistry } from "../coding-sidecar-gateway.js";
-import type { ServerDiagnosticSink } from "../diagnostics-log.js";
+import {
+  emitServerDiagnostic,
+  serverDiagnosticFromError,
+  type ServerDiagnosticSink,
+} from "../diagnostics-log.js";
+import { correlationIdOrUnknown } from "../correlation.js";
+import { probeWindowsHelperLaunch } from "./windowsUnguardedRuntime.js";
+import { reopenWindowsProgramProbes } from "./windowsProgramProbe.js";
 import type { PortableSidecarRuntimeVerification } from "../update-portable-sidecar-verification.js";
 import type { CodingRuntimeEvidenceAggregator } from "./codingRuntimeEvidenceAggregator.js";
 import { openCodeNativeEgress } from "./opencodeNativeEgress.js";
@@ -128,7 +146,12 @@ import {
   createDevLaneRuntimeProcessBackend,
   type DevLaneRuntimeProcessBackendOptions,
 } from "./devLaneRuntimeProcessBackend.js";
-import { createNativeRuntimeProcessBackend } from "./nativeRuntimeProcessBackend.js";
+import {
+  createNativeRuntimeProcessBackend,
+  discardVerifiedHelperCopy,
+  prepareVerifiedHelperExecutionCopy,
+  WINDOWS_SUPERVISOR_LAUNCH_MS,
+} from "./nativeRuntimeProcessBackend.js";
 import { pathIsContained } from "./nativeRuntimeProcessPaths.js";
 import type { WindowsFilesystemGrant } from "./nativeRuntimeProcessProtocol.js";
 import type { McpOAuthCredentialStore } from "../mcp/mcpOAuthCredentialStore.js";
@@ -213,6 +236,7 @@ export type ResolvedPortableOpenCodeRuntime =
   | DevLanePortableOpenCodeRuntime;
 
 export interface ProductionOpenCodeBackendInput {
+  readonly scheduleWorkspacePatchCleanup?: OpenCodeRuntimeCompositionInput["scheduleWorkspacePatchCleanup"];
   readonly portable: ResolvedPortableOpenCodeRuntime;
   readonly runtimeStateRoot: string;
   readonly gatewayUrl: string;
@@ -240,10 +264,13 @@ export interface ProductionOpenCodeBackendInput {
     "waitForObservedRequest" | "verifyObserved" | "clear" | "toolProfile" | "bindContinuationRoute"
   > &
     Partial<
-      Pick<OpenCodeGatewayReadinessRegistry, "bindMappedMcpTools" | "mappedMcpReadinessRejected">
+      Pick<
+        OpenCodeGatewayReadinessRegistry,
+        "bindMappedMcpTools" | "mappedMcpReadinessRejected" | "bindWindowsShell"
+      >
     >;
   readonly fetch?: typeof globalThis.fetch | undefined;
-  /** The host environment the native profile inherits its allowlisted names from (#3897). */
+  /** The host environment from which the runtime inherits only allowlisted names. */
   readonly processEnv?: NodeJS.ProcessEnv | undefined;
   /**
    * The runtime host's secure workspace read port, which the native profile reads the workspace's
@@ -292,7 +319,7 @@ export interface ProductionOpenCodeBackendInput {
    */
   readonly codingJiraPods?: CodingJiraPods | undefined;
   readonly codingGitHubPods?: CodingGitHubPods | undefined;
-  /** The Knowledge Pods a native run may read through the same managed relay. */
+  /** The Knowledge Pods a run may read through the same managed relay. */
   readonly codingKnowledgePods?: CodingKnowledgePods | undefined;
   /** MemoriaViva's mid-run recall, served through the same managed relay. */
   readonly codingMemoryRecall?: CodingMemoryRecall | undefined;
@@ -329,6 +356,17 @@ export interface ProductionOpenCodeBackendInput {
     | undefined;
 }
 
+function windowsShellBindingAvailable(
+  input: ProductionOpenCodeBackendInput,
+  toolProfile: OpenCodeToolProfile,
+): boolean {
+  return (
+    windowsWorkbenchShellEnabled() &&
+    isWindowsMappedWorkbench(toolProfile, input.portable.target) &&
+    input.gatewayReadiness.bindWindowsShell !== undefined
+  );
+}
+
 /**
  * Concrete OpenCode process backend for the production coding-runtime resolver. It turns one
  * minted run into a supervised managed OpenCode composition: verified portable artifact, owned
@@ -353,11 +391,15 @@ export function createProductionOpenCodeBackend(
   const safeActivityProjection = input.safeActivityProjection ?? directory?.projection;
   if (safeActivityProjection === undefined) throw new TypeError("safe-activity-projection-missing");
   const configuredMcpSelection = configuredMcpSelectionFor(input, toolProfile);
-  const backend = { ...input, configuredMcpSelection };
+  const windowsMappedShell = windowsShellBindingAvailable(input, toolProfile);
+  const backend = { ...input, configuredMcpSelection, windowsMappedShell };
   return Object.freeze({
     toolProfile,
+    portableTarget: input.portable.target,
+    windowsMappedShell,
     configuredMcpSelection,
     startupMemoryAdmission: nativeHostMemoryAdmission(input),
+    warmWindowsSupervisor: windowsSupervisorWarmup(input),
     safeActivityProjection,
     scopeSafeActivityProjection: directory?.forWorkbench,
     createRun: (run: ProductionRuntimeBackendInput): QualifiedProductionRuntimeRun =>
@@ -381,6 +423,60 @@ export function createProductionOpenCodeBackend(
   });
 }
 
+function windowsSupervisorWarmup(
+  input: ProductionOpenCodeBackendInput,
+): ProductionRuntimeBackendResolver["warmWindowsSupervisor"] {
+  const { nativeHelperPath } = input.portable;
+  const pin = windowsGatewayHelperPin(input.portable);
+  if (
+    process.platform !== "win32" ||
+    input.portable.target !== "windows-x64" ||
+    input.createSupervisor
+  )
+    return undefined;
+  let opening = false;
+  return (correlationId): void => {
+    if (opening) return;
+    reopenWindowsProgramProbes();
+    if (!nativeHelperPath || !pin) return;
+    opening = true;
+    void warmPinnedWindowsSupervisor(nativeHelperPath, pin, correlationId)
+      .catch((error: unknown) => {
+        emitServerDiagnostic(
+          input.diagnostics,
+          serverDiagnosticFromError({
+            correlationId: correlationIdOrUnknown(correlationId),
+            operation: "coding-runtime.windows-program-probe",
+            source: "workbench-open",
+            error,
+            redact: () => "The Windows supervisor start check could not run.",
+          }),
+        );
+      })
+      .finally(() => {
+        opening = false;
+      });
+  };
+}
+
+async function warmPinnedWindowsSupervisor(
+  executable: string,
+  pin: string,
+  correlationId: string | undefined,
+): Promise<void> {
+  const signal = AbortSignal.timeout(WINDOWS_SUPERVISOR_LAUNCH_MS);
+  const copy = await prepareVerifiedHelperExecutionCopy(executable, pin, { signal, correlationId });
+  try {
+    await probeWindowsHelperLaunch(copy.path, signal, copy.source, "workbench-open", correlationId);
+  } finally {
+    await discardVerifiedHelperCopy(copy, {
+      operation: "coding.runtime.native-helper.cleanup",
+      source: "workbench-open",
+      correlationId,
+    });
+  }
+}
+
 function nativeHostMemoryAdmission(
   input: ProductionOpenCodeBackendInput,
 ): NativeRuntimeStartupMemoryAdmission | undefined {
@@ -389,7 +485,7 @@ function nativeHostMemoryAdmission(
   return new NativeRuntimeStartupMemoryAdmission({
     physicalBytes: totalmem(),
     availableBytes: () => process.availableMemory(),
-    ...(process.platform === "darwin" ? { pressured: () => darwinMemoryPressured() } : {}),
+    ...(process.platform === "darwin" ? { pressure: () => darwinMemoryPressure() } : {}),
     activityLog: input.activityLog ?? processServerLogSink(),
   });
 }
@@ -399,16 +495,15 @@ function nativeHostMemoryAdmission(
  * operator's own checkout or folder are both granted to the run's workspace capability, as on macOS
  * either can be the workspace. An own folder that is a drive root, the user's profile or a folder
  * above it, or one that holds Keiko's own state is refused: an inheritable read grant there would
- * hand the run credentials and Keiko's state. An AppContainer cannot resolve a path on another
- * volume than Windows. Each is refused before anything spawns, with its own code, so the Workbench
- * can name what to change. A workspace whose access cannot be resolved at all is left to the
- * existing checks, which name that cause.
+ * hand the run credentials and Keiko's state. The same protected locations stay refused when
+ * the helper is unavailable. The AppContainer volume check belongs to the confined launch.
+ * A workspace whose access cannot be resolved is left to the existing checks for that cause.
  */
 export function assertWindowsWorkspaceLocation(
   input: Pick<ProductionOpenCodeBackendInput, "portable" | "processEnv" | "runtimeStateRoot">,
   run: Pick<ProductionRuntimeBackendInput, "context" | "resolveWorkspaceRootAccess">,
 ): void {
-  if (windowsGatewayHelperPin(input.portable) === undefined) return;
+  if (input.portable.target !== "windows-x64") return;
   if (
     run.resolveWorkspaceRootAccess()?.kind === "ordinary" &&
     !grantableWindowsCheckout(run.context.workspaceRoot, input)
@@ -417,13 +512,6 @@ export function assertWindowsWorkspaceLocation(
       "workspace-location-unsupported",
       false,
       "protected-folder",
-    );
-  }
-  if (onAnotherWindowsVolume(run.context.workspaceRoot, input.processEnv ?? process.env)) {
-    throw new CodingRuntimeLaunchRejectedError(
-      "workspace-volume-unsupported",
-      false,
-      "non-system-volume",
     );
   }
 }
@@ -500,8 +588,8 @@ function createOpenCodeRun(
     input.historyCapture,
     run.onRuntimeEvent,
   );
-  const launchInput = withVerifiedRipgrep(input, run, toolProfile);
   try {
+    const launchInput = withVerifiedRipgrep(input, run, toolProfile);
     input.gatewayReadiness.bindContinuationRoute(
       run.minted.authorityRef.runId,
       contextGeometry.continuationRouteDigest,
@@ -541,6 +629,7 @@ type ConfiguredMcpSelection = NonNullable<
 >;
 type QualifiedMcpBackendInput = ProductionOpenCodeBackendInput & {
   readonly configuredMcpSelection: ConfiguredMcpSelection;
+  readonly windowsMappedShell: boolean;
 };
 
 /**
@@ -593,7 +682,10 @@ function withVerifiedRipgrep(
     native,
     ripgrep,
   );
-  const processEnv = ripgrepLaunchEnvironment(input.processEnv, ripgrep, native);
+  const host = input.windowsMappedShell
+    ? windowsShellEnvironment(input.processEnv ?? {})
+    : input.processEnv;
+  const processEnv = ripgrepLaunchEnvironment(host, ripgrep, native || input.windowsMappedShell);
   return { ...input, ...(processEnv === undefined ? {} : { processEnv }), ripgrep };
 }
 
@@ -616,11 +708,12 @@ function composeOpenCodeRun(
   toolProfile: OpenCodeToolProfile,
 ): ReturnType<typeof createOpenCodeRuntimeComposition> {
   return createOpenCodeRuntimeComposition({
+    scheduleWorkspacePatchCleanup: input.scheduleWorkspacePatchCleanup,
     toolProfile,
     ripgrepVerified: input.ripgrep.outcome === "verified",
     ...(input.processEnv === undefined ? {} : { processEnv: input.processEnv }),
     ...nativeRunInputs(input, run, toolProfile, contextGeometry),
-    ...mappedMcpInputs(input, run),
+    ...mappedMcpInputs(input, run, contextGeometry),
     portable: compositionPortableInput(input),
     stateBaseRoot: openCodeStateBaseRoot(input.runtimeStateRoot),
     contextGeometry,
@@ -684,6 +777,18 @@ function withMcpExecutableDirectories(
   return [...(path === undefined ? [] : [path]), ...directories].join(delimiter);
 }
 
+/** A selected Pod's catalog comes only from the same run host that executes its reads. */
+function mappedCatalogReader(
+  configured: ConfiguredMcpConnections | undefined,
+  knowledge: ReturnType<CodingKnowledgePods["connections"]> | undefined,
+): OpenCodeMcpRelayInput["connectMappedCatalog"] {
+  if (configured === undefined || knowledge === undefined) return configured?.connect;
+  return (name, runId) =>
+    name === CODING_KNOWLEDGE_SERVER_NAME
+      ? knowledge.readCatalog(runId)
+      : configured.connect(name, runId);
+}
+
 // The relay answers on the gateway's own attested origin, which the native sandbox already admits.
 function mcpRelayFor(
   input: LaunchInput,
@@ -700,21 +805,22 @@ function mcpRelayFor(
     pods.github === undefined
       ? withJira
       : pods.github.pods.connections(withJira, pods.github.binding, pods.github.authority);
-  const withKnowledge =
-    pods.knowledge === undefined
-      ? withGitHub
-      : pods.knowledge.pods.connections(
-          withGitHub,
-          pods.knowledge.binding,
-          pods.knowledge.authority,
-        );
+  const knowledge = pods.knowledge?.pods.connections(
+    withGitHub,
+    pods.knowledge.binding,
+    pods.knowledge.authority,
+    pods.knowledge.modelWindowTokens,
+  );
+  const withKnowledge = knowledge ?? withGitHub;
   const { memory } = pods;
   return {
     mcpRelay: {
       relay: input.mcpRelay,
       origin: new URL(input.gatewayUrl).origin,
       secrets: input.processEnv ?? {},
-      connectMappedCatalog: mapped ? input.mcpConnections?.connect : undefined,
+      connectMappedCatalog: mapped
+        ? mappedCatalogReader(input.mcpConnections, knowledge)
+        : undefined,
       managed:
         memory === undefined
           ? withKnowledge
@@ -816,11 +922,13 @@ interface BoundKnowledge {
   readonly pods: CodingKnowledgePods;
   readonly authority: CodingJiraRunAuthority;
   readonly binding: CodingKnowledgePodBinding;
+  readonly modelWindowTokens: number;
 }
 
 function boundKnowledge(
   input: LaunchInput,
   run: ProductionRuntimeBackendInput,
+  geometry: OpenCodeRuntimeCompositionInput["contextGeometry"],
 ): BoundKnowledge | undefined {
   const binding = run.request.knowledgePod;
   if (binding === undefined) return undefined;
@@ -830,7 +938,12 @@ function boundKnowledge(
     run.jiraAuthority === undefined
   )
     throw new Error("knowledge-pod-unavailable");
-  return { pods: input.codingKnowledgePods, binding, authority: run.jiraAuthority };
+  return {
+    pods: input.codingKnowledgePods,
+    binding,
+    authority: run.jiraAuthority,
+    modelWindowTokens: geometry.contextWindowTokens,
+  };
 }
 
 interface BoundMemory {
@@ -846,9 +959,9 @@ function configuredMcpSelectionFor(
 ): ConfiguredMcpSelection {
   if (input.mcpServers === undefined) return "unavailable";
   if (profile === "native") return "implicit";
-  return profile === "direct" &&
-    input.portable.target === "windows-x64" &&
-    windowsGatewayHelperPin(input.portable) !== undefined &&
+  return isWindowsMappedWorkbench(profile, input.portable.target) &&
+    (windowsGatewayHelperPin(input.portable) !== undefined ||
+      unavailableWindowsSupervisor(input.portable) !== undefined) &&
     input.gatewayReadiness.bindMappedMcpTools !== undefined &&
     hostRunsConfiguredMcp(input)
     ? "explicit"
@@ -859,40 +972,48 @@ function servesMappedMcp(
   input: QualifiedMcpBackendInput,
   request: ProductionRuntimeBackendInput["request"],
 ): boolean {
-  return input.configuredMcpSelection === "explicit" && (request.mcpServers?.length ?? 0) > 0;
+  return (
+    input.configuredMcpSelection === "explicit" &&
+    ((request.mcpServers?.length ?? 0) > 0 || request.knowledgePod !== undefined)
+  );
 }
 
 function mappedMcpInputs(
   input: LaunchInput,
   run: ProductionRuntimeBackendInput,
+  contextGeometry: OpenCodeRuntimeCompositionInput["contextGeometry"],
 ): Pick<
   OpenCodeRuntimeCompositionInput,
-  "mappedMcp" | "mcpServers" | "mcpRelay" | "mcpMutations" | "memoryRecallRows"
+  | "mappedMcp"
+  | "mcpServers"
+  | "mcpGrantedServers"
+  | "mcpRelay"
+  | "mcpMutations"
+  | "memoryRecallRows"
 > {
   if (!servesMappedMcp(input, run.request)) return {};
+  const pods: RunPods = {
+    github: undefined,
+    knowledge: boundKnowledge(input, run, contextGeometry),
+    memory: undefined,
+  };
   return {
     mappedMcp: true,
     memoryRecallRows: memoryRecallRowsFor(run),
-    mcpServers: selectedRunMcpServers(runMcpRegistry(run.request), run.request.mcpServers),
+    ...mcpServersFor(run, undefined, pods),
     mcpMutations: input.mcpMutations,
-    ...mcpRelayFor(
-      input,
-      undefined,
-      {
-        github: undefined,
-        knowledge: undefined,
-        memory: undefined,
-      },
-      true,
-    ),
+    ...mcpRelayFor(input, undefined, pods, true),
   };
 }
 
 /** Settings records names and risk classes. Prepare checks the selected live catalogues' bytes. */
 function requireMappedMcpToolBudget(request: ProductionRuntimeBackendInput["request"]): void {
   const servers = admittedRunMcpServers(request.mcpServerDefinitions ?? [], request.mcpServers);
+  const knowledge = request.knowledgePod;
+  const offered =
+    knowledge === undefined ? servers : [...servers, codingKnowledgeServerDefinition(knowledge)];
   let count = 0;
-  for (const server of servers) {
+  for (const server of offered) {
     count += Object.keys(server.tools).length;
     if (count > GATEWAY_NATIVE_TOOL_ADVERTISEMENT_LIMITS.maxTools) {
       throw new CodingRuntimeMcpServerUnavailableError();
@@ -908,7 +1029,9 @@ function admittedOpenCodeMcpRequest(
   const mapped = servesMappedMcp(input, request);
   const snapshot = withMcpServerSnapshot(
     input,
-    input.configuredMcpSelection === "implicit" || mapped,
+    // A Pod by itself selects no Settings server, even when the client omitted mcpServers.
+    input.configuredMcpSelection === "implicit" ||
+      (mapped && (request.mcpServers?.length ?? 0) > 0),
     request,
   );
   const admitted =
@@ -1101,7 +1224,7 @@ function nativeConnectorInputs(
   const github = boundGitHub(input, run);
   const pods: RunPods = {
     github,
-    knowledge: boundKnowledge(input, run),
+    knowledge: boundKnowledge(input, run, contextGeometry),
     memory: boundMemory(input, run),
   };
   return {
@@ -1449,7 +1572,7 @@ function runtimeLaunchSafety(
 function observeOpenCodeSandboxAttestation(
   input: ProductionOpenCodeBackendInput,
   run: ProductionRuntimeBackendInput,
-): (runId: string, attestation: LongLivedRuntimeSandboxAttestation) => void {
+): (runId: string, attestation: RuntimeSandboxObservation) => void {
   return (runId, attestation): void => {
     if (runId !== run.minted.authorityRef.runId) {
       throw new Error("sandbox-attestation-run-mismatch");
@@ -1529,6 +1652,7 @@ function safeActivityController(
       tools.armed = false;
       tools.binding = undefined;
       retryObserver.clear();
+      flushInterruptedEdits(tools);
       clearCorrelations(tools.terminal);
       clearCorrelations(tools.knownCalls);
     },
@@ -1536,8 +1660,13 @@ function safeActivityController(
     recordDrops: (count): void => {
       if (tools.armed) projection.recordDrops(runId, "validation-rejected", count);
     },
+    amendInterruptedEdit: ({ actionId, presentation }): void => {
+      amendInterruptedEdit(tools, actionId, presentation);
+    },
     settleTool: (input): void => {
       if (tools.armed) rememberSettledTool(tools, input);
+      else if (input.delegateStarted && isInterruptedEditState(input.state))
+        settleDrainingEdit(tools, settledToolSignal(input));
     },
   };
 }
@@ -1635,6 +1764,85 @@ function rememberAdmittedChild(
     occurredAt: input.occurredAt,
   });
   schedulePendingTerminal(tools, callId);
+}
+
+// A stop can close the sidecar before the writer reports its undo. Keep the
+// existing state and timestamp, changing only the explanation of this run's edit.
+function amendInterruptedEdit(
+  tools: ActivityToolCorrelations,
+  actionId: string,
+  detail: NonNullable<ToolSignal["presentation"]>,
+): void {
+  const callId = codingToolCallIdFromActionId(actionId);
+  if (!callId || !isCodingSafeActivityToolPresentation(detail)) return;
+  const { refusalReason, failureOrigin } = detail;
+  if (!refusalReason || !failureOrigin) return;
+  const presentation = { refusalReason, failureOrigin };
+  const pending = tools.terminal.values.get(callId);
+  if (pending) {
+    if (isInterruptedEditState(pending.state))
+      rememberTerminal(tools, callId, {
+        ...pending,
+        presentation: { ...pending.presentation, ...presentation },
+      });
+    return;
+  }
+  clarifyEditRow(tools, callId, presentation);
+}
+
+function visibleEditStates(
+  tools: ActivityToolCorrelations,
+): ReadonlyMap<string, ToolSignal["state"]> {
+  const states = new Map<string, ToolSignal["state"]>();
+  const feed = tools.projection.currentContent(tools.runId)?.feed;
+  if (feed?.availability === "available") {
+    for (const turn of feed.turns)
+      for (const tool of turn.tools)
+        if (tool.tool === "keiko_changeset_edit") states.set(tool.callId, tool.state);
+  }
+  return states;
+}
+
+function flushInterruptedEdits(tools: ActivityToolCorrelations): void {
+  let states: ReturnType<typeof visibleEditStates> | undefined;
+  for (const signal of tools.terminal.values.values()) {
+    if (!isInterruptedEditState(signal.state)) continue;
+    states ??= visibleEditStates(tools);
+    settleDrainingEdit(tools, signal, states);
+  }
+}
+
+// Disposing aborts the bridge and clears its correlations before the delegate drains.
+// A visible edit can still close or receive its own receipt. Never add or reopen a row.
+function settleDrainingEdit(
+  tools: ActivityToolCorrelations,
+  signal: ToolSignal | undefined,
+  states = visibleEditStates(tools),
+): void {
+  if (!signal) return;
+  const state = states.get(signal.callId);
+  if (state === "pending" || state === "running" || state === signal.state)
+    tools.projection.ingest(tools.runId, signal);
+}
+
+function clarifyEditRow(
+  tools: ActivityToolCorrelations,
+  callId: string,
+  presentation: NonNullable<ToolSignal["presentation"]>,
+): void {
+  const state = visibleEditStates(tools).get(callId);
+  if (!state || !isInterruptedEditState(state)) return;
+  tools.projection.ingest(tools.runId, {
+    kind: "tool",
+    callId,
+    state,
+    presentation,
+    occurredAt: new Date().toISOString(),
+  });
+}
+
+function isInterruptedEditState(state: ToolSignal["state"]): boolean {
+  return state === "cancelled" || state === "failed" || state === "denied";
 }
 
 function rememberSettledTool(
@@ -1925,10 +2133,61 @@ function correlationBytes(callId: string, value: unknown): number {
   return Buffer.byteLength(callId, "utf8") + Buffer.byteLength(JSON.stringify(value), "utf8");
 }
 
+// Only executable lookup, locale and tool homes reach a Windows mapped shell. The supervisor
+// pins SystemRoot itself. The plain child needs it too. Both use the OS-owned command interpreter
+// and private launch profile, without the caller's shell, package, proxy or startup overrides.
+function windowsShellEnvironment(source: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const resolved = { ...source };
+  const inherited = environmentVariableValue(source, "PATH", "win32");
+  const path = inherited
+    ?.split(delimiter)
+    .filter((entry) => isAbsolute(entry))
+    .join(delimiter);
+  for (const name of ["PATH", "SystemRoot", "WINDIR", "ComSpec", "PATHEXT"]) {
+    for (const alias of environmentVariableNames(source, name, "win32"))
+      Reflect.deleteProperty(resolved, alias);
+  }
+  try {
+    const root = resolveWindowsSystemDirectory(source);
+    const command = resolveWindowsSystemBinary("cmd.exe", source);
+    return {
+      ...resolved,
+      PATH: path === undefined || path === "" ? win32.dirname(command) : path,
+      SystemRoot: root,
+      WINDIR: root,
+      ComSpec: command,
+      PATHEXT: ".COM;.EXE;.BAT;.CMD",
+    };
+  } catch {
+    throw new CodingRuntimeLaunchRejectedError(
+      "host-unavailable",
+      false,
+      "windows-system-shell-unavailable",
+    );
+  }
+}
+
+function windowsShellInheritedEnvAllowlist(env: NodeJS.ProcessEnv): readonly string[] {
+  const homes = new Set(["JAVA_HOME", "MAVEN_HOME", "M2_HOME", "GRADLE_HOME"]);
+  return [
+    "PATH",
+    "SystemRoot",
+    "WINDIR",
+    "ComSpec",
+    "PATHEXT",
+    "LANG",
+    "LC_ALL",
+    "LC_CTYPE",
+    "TZ",
+    "TERM",
+    ...nativeBuildInheritedEnvNames(env).filter((name) => homes.has(name)),
+  ];
+}
+
 /**
  * The environment names the native profile (#3897) inherits from the launcher: the toolchain
  * search path and locale facts a standalone shell would see. Never a credential name
- * (`buildRuntimeEnv` refuses those), and the mapped profiles inherit nothing.
+ * (`buildRuntimeEnv` refuses those). The Windows mapped shell has a narrower allowlist above.
  */
 const NATIVE_INHERITED_ENV_ALLOWLIST: readonly string[] = Object.freeze([
   "PATH",
@@ -1953,6 +2212,15 @@ function nativeInheritedEnvAllowlist(env: NodeJS.ProcessEnv): readonly string[] 
   return nativeOpenSslNodeOptions(env.NODE_OPTIONS) ? [...base, "NODE_OPTIONS"] : base;
 }
 
+function launchEnvAllowlist(
+  input: LaunchInput,
+  toolProfile: OpenCodeToolProfile,
+): readonly string[] {
+  if (toolProfile === "native") return nativeInheritedEnvAllowlist(input.processEnv ?? process.env);
+  if (input.windowsMappedShell) return windowsShellInheritedEnvAllowlist(input.processEnv ?? {});
+  return ripgrepMappedInheritedEnvNames(input.ripgrep);
+}
+
 function openCodeLaunchMaterial(
   input: LaunchInput,
   run: ProductionRuntimeBackendInput,
@@ -1968,13 +2236,11 @@ function openCodeLaunchMaterial(
     gatewayUrl: input.gatewayUrl,
     modelProfileId: run.context.modelProfile.profileId,
     args: [],
-    inheritedEnvAllowlist:
-      toolProfile === "native"
-        ? nativeInheritedEnvAllowlist(input.processEnv ?? process.env)
-        : ripgrepMappedInheritedEnvNames(input.ripgrep),
+    inheritedEnvAllowlist: launchEnvAllowlist(input, toolProfile),
     shutdownTimeoutMs: 5_000,
     startTimeoutMs:
       OPEN_CODE_START_TIMEOUT_MS +
+      (windowsGatewayHelperPin(input.portable) === undefined ? 0 : WINDOWS_SUPERVISOR_LAUNCH_MS) +
       (servesMappedMcp(input, run.request) ? OPENCODE_MCP_READINESS_MAX_MS : 0),
     confinement: input.portable.qualification,
   };
@@ -2002,26 +2268,47 @@ function runtimeSupervisor(
   if (input.createSupervisor) {
     return input.createSupervisor({ workspaceRoot, portable: input.portable });
   }
-  if (isDevLaneRuntime(input.portable)) {
-    return devLaneSupervisor(input.portable, input, run, toolProfile);
+  const portable = input.portable;
+  if (portable.target === "linux-x64") {
+    return linuxNamespaceGatewaySupervisor(portable, input, run, toolProfile);
   }
-  if (input.portable.target === "linux-x64") {
-    return linuxNamespaceGatewaySupervisor(input.portable, input, run, toolProfile);
-  }
-  const supervisorPin = windowsGatewayHelperPin(input.portable);
-  if (isEvaluationLaneRuntime(input.portable) && input.portable.target !== "windows-x64") {
-    return appSandboxSupervisor(input.portable, input, run, toolProfile);
-  }
+  if (
+    portable.target !== "windows-x64" &&
+    (isDevLaneRuntime(portable) || isEvaluationLaneRuntime(portable))
+  )
+    return appSandboxSupervisor(portable, input, run, toolProfile);
+  const supervisorPin = windowsGatewayHelperPin(portable);
+  const unavailable = unavailableWindowsSupervisor(portable);
+  if (!unavailable && isDevLaneRuntime(portable) && portable.nativeHelperPath === undefined)
+    throw new Error("dev-lane-supervisor-missing");
+  return composedSupervisor(input, run, toolProfile, supervisorPin, unavailable);
+}
+
+function composedSupervisor(
+  input: LaunchInput,
+  run: ProductionRuntimeBackendInput,
+  toolProfile: OpenCodeToolProfile,
+  supervisorPin: string | undefined,
+  unavailable: ReturnType<typeof unavailableWindowsSupervisor>,
+): RuntimeProcessSupervisor {
+  const workspaceRoot = run.context.workspaceRoot;
   const gatewayConfinement = runtimeGatewayConfinement(input.portable, input, run, toolProfile);
   return createRuntimeProcessSupervisor({
     runId: run.minted.authorityRef.runId,
-    ...(supervisorPin ? { planSandbox: planWindowsGatewayRuntimeSandbox } : {}),
+    ...(supervisorPin || unavailable ? { planSandbox: planWindowsGatewayRuntimeSandbox } : {}),
     backend: createNativeRuntimeProcessBackend({
       helperPath: input.portable.nativeHelperPath,
+      ...(unavailable
+        ? { windowsSupervisorUnavailable: unavailable, useWindowsRelayConfinement: true }
+        : {}),
       ...(supervisorPin
         ? {
             useWindowsRelayConfinement: true,
             expectedHelperSha256: supervisorPin,
+            windowsWorkspaceOnAnotherVolume: onAnotherWindowsVolume(
+              workspaceRoot,
+              input.processEnv ?? process.env,
+            ),
             windowsFilesystemGrants: windowsFilesystemGrants(input.portable, input, run),
           }
         : {}),
@@ -2045,7 +2332,7 @@ function runtimeSupervisor(
 
 /**
  * The digest the verified runtime supervisor must carry for this runtime, or `undefined` when no
- * supervisor may confine its gateway policy, which refuses every Windows start (ADR-0043 D14/D20). A
+ * supervisor may confine its gateway policy. Only verified unavailability admits plain operation. A
  * release-qualified package, an independently pinned Windows evaluation artifact, a Windows dev
  * checkout and the Windows npm runtime package yield one; other evaluation artifacts and the
  * functional test runtime do not. A compiled artifact pin never claims platform qualification.
@@ -2072,40 +2359,6 @@ function linuxNamespaceGatewaySupervisor(
         backend: "linux-namespace-gateway",
       },
       runtimeRoot: join(portable.installRoot, portable.sidecar.payloadRootPath),
-      gatewayConfinement: runtimeGatewayConfinement(portable, input, run, toolProfile),
-    }),
-    qualifications: [portable.qualification],
-  });
-}
-
-function devLaneSupervisor(
-  portable: DevLanePortableOpenCodeRuntime,
-  input: LaunchInput,
-  run: ProductionRuntimeBackendInput,
-  toolProfile: OpenCodeToolProfile,
-): RuntimeProcessSupervisor {
-  if (portable.target !== "windows-x64")
-    return appSandboxSupervisor(portable, input, run, toolProfile);
-  if (portable.nativeHelperPath === undefined) throw new Error("dev-lane-supervisor-missing");
-  // A checkout's runs go through the supervisor it built and pinned, which confines the tree itself
-  // exactly as a release's does; without that pin the native backend refuses the gateway launch
-  // (ADR-0043 D21).
-  const supervisorPin = localLaneWindowsGatewayHelperPin(portable);
-  return createRuntimeProcessSupervisor({
-    runId: run.minted.authorityRef.runId,
-    ...(supervisorPin ? { planSandbox: planWindowsGatewayRuntimeSandbox } : {}),
-    backend: createNativeRuntimeProcessBackend({
-      helperPath: portable.nativeHelperPath,
-      ...(supervisorPin
-        ? {
-            useWindowsRelayConfinement: true,
-            windowsFilesystemGrants: windowsFilesystemGrants(portable, input, run),
-          }
-        : {}),
-      expectedHelperSha256: portable.nativeHelperSha256,
-      runtimeRoots: [join(portable.installRoot, portable.sidecar.payloadRootPath)],
-      workspaceRoot: run.context.workspaceRoot,
-      identity: portable.qualification,
       gatewayConfinement: runtimeGatewayConfinement(portable, input, run, toolProfile),
     }),
     qualifications: [portable.qualification],
@@ -2284,7 +2537,7 @@ export function windowsFilesystemGrants(
     { path: runtimeRoot, access: "read", principal: "tree" },
     { path: nativePrivateStateRoot(input, run), access: "modify", principal: "tree" },
   ];
-  // The verified ripgrep directory is the only entry on the runtime's PATH. A checkout keeps it
+  // Only the verified ripgrep directory can get a PATH-derived grant. A checkout keeps it
   // in its own `.ripgrep`, outside the runtime root, where the tree could not run it (#4068).
   // The developer override may name any directory whose `rg` verifies; granting the AppContainer a
   // read of that whole directory (say a user's bin folder) would expose it, so only the Keiko-owned

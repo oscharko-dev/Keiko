@@ -26,6 +26,7 @@ import {
   useRef,
   useState,
   type Dispatch,
+  type RefObject,
   type SetStateAction,
 } from "react";
 import {
@@ -76,6 +77,7 @@ import {
   sendDesktopChatStream,
   updateChat,
 } from "@/lib/api";
+import { browserSessionWaitText, serverApiError } from "@/lib/api-shared-primitives";
 import type { SseDonePayload, SseErrorPayload } from "@/lib/api";
 
 import { forgetMemory, loadMemoryAutonomyMode } from "@/lib/memory-session-api";
@@ -85,6 +87,7 @@ import {
   GATEWAY_MODEL_READINESS_UPDATED_EVENT,
   attachGatewayModelCatalogRefreshConsumer,
   detachGatewayModelCatalogRefreshConsumer,
+  gatewayModelCatalogAfterProof,
   gatewayModelCatalogCheckRequested,
   notifyGatewayModelCatalogUpdated,
 } from "../widgets/shared/gatewaySetupBus";
@@ -99,16 +102,19 @@ import {
 } from "@/lib/client-diagnostics";
 import type { ClientModelCatalogEvidence } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
 import { sha256Hex } from "./canonical-voice-hasher-runtime";
-import { bffRequestErrorKind } from "@/lib/http";
+import { bffRequestErrorKind, isBrowserSessionRequired } from "@/lib/http";
 import type { ActivityLogErrorKind } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import type {
   Chat,
   ChatMessage,
   ConversationDocumentContextWire,
+  ConversationDocumentDeliveryWire,
+  DesktopChatSendResponse,
   ConversationMemoryCaptureSurfaceWire,
   ConversationMemoryRequestWire,
   ConversationMemoryResultWire,
   GroundedAnswer as GroundedAnswerWire,
+  MessagesResponse,
   ModelCapability,
   ProjectWithAvailability,
 } from "@/lib/types";
@@ -116,6 +122,7 @@ import { electConversationDefault, isConversationEligibleModel } from "@/lib/typ
 import { canonicalVoiceSha256Hex } from "./canonical-voice-hasher";
 import { voiceAttachmentNotice } from "../voice-attachment-i18n";
 import { exceedsAttachmentLimit } from "./attachment-limits";
+import { keepSentPreview, sentPreview } from "../files/sentPreviews";
 import type { PendingDocument } from "./documentContext";
 import { sleepUnlessAborted } from "./abortable-sleep";
 export { RUN_SUMMARY_SYNC_INTERVAL_MS } from "./abortable-sleep";
@@ -162,6 +169,10 @@ export interface PendingAttachment {
   readonly name: string;
   readonly mimeType: string;
   readonly sizeBytes: number;
+  // The file as the person chose it, where something else is sent for it: its text (Workbench).
+  readonly original?: { readonly name: string; readonly sizeBytes: number } | undefined;
+  // Only the file's beginning goes to the model (Workbench: known once the text is read).
+  readonly shortened?: boolean | undefined;
   // Defined for image kind; undefined for document kind (AC #4 — no path leaked).
   // GEN-PERF-MEMORY-001 — this is an object URL (URL.createObjectURL) rather than a base64 data
   // URL: it gives the same path-safety guarantee (it carries no filesystem path) without the
@@ -181,17 +192,28 @@ export interface PendingAttachment {
 }
 
 // Issue #148 — disclosure projection for documents that contributed extracted text to the most
-// recent send. Carries only basename + truncation flag (never a path or bytes) so the UI can
-// tell the user which documents were included and whether any was cut.
+// recent send. Carries only basename + flags (never a path or bytes) so the UI can tell the user
+// which documents the model was given, whether any was cut, and which did not fit at all.
 export interface SentDocumentDisclosure {
   readonly id: string;
   readonly displayName: string;
   readonly truncated: boolean;
+  readonly omitted?: boolean;
 }
 
-export interface SentImageDisclosure {
-  readonly id: string;
-  readonly displayName: string;
+type DocumentDeliveries = readonly ConversationDocumentDeliveryWire[];
+
+// Only the server's receipt says what reached the model. A document without one (a replayed or
+// recovered turn) is not named: extraction and dispatch prove a submission, not a delivery.
+function confirmedDocuments(
+  deliveries: DocumentDeliveries = [],
+): readonly SentDocumentDisclosure[] {
+  return deliveries.map(({ id, displayName, truncated, status }) => ({
+    id,
+    displayName,
+    truncated,
+    omitted: status === "omitted",
+  }));
 }
 
 // Hard 8 MiB byte limit + the MIME allowlist/classifier are the canonical policy from
@@ -237,10 +259,34 @@ function isAttachmentSupported(
 
 // GEN-PERF-MEMORY-001 — revoke a pending attachment's object-URL preview if it carries one. Safe to
 // call on any attachment (documents have no previewUrl) and idempotent enough for the removal paths.
+// The preview of a sent picture belongs to the conversation, which shows it (`sentPreviews.ts`).
 function revokeAttachmentPreview(attachment: PendingAttachment): void {
-  if (attachment.previewUrl !== undefined && typeof URL.revokeObjectURL === "function") {
-    URL.revokeObjectURL(attachment.previewUrl);
-  }
+  if (attachment.previewUrl === undefined || sentPreview(attachment.id) !== undefined) return;
+  if (typeof URL.revokeObjectURL === "function") URL.revokeObjectURL(attachment.previewUrl);
+}
+
+const NO_ATTACHMENTS: readonly PendingAttachment[] = [];
+
+// The files a turn really carries. A chat with a connected scope takes none, and a spoken turn
+// never sends a part of a staging area that is too large for one request (ADR-0154 D1/D5).
+function deliverableAttachments(
+  chat: Chat,
+  spoken: boolean,
+  staged: readonly PendingAttachment[],
+): readonly PendingAttachment[] {
+  const omitted = hasGroundingScope(chat) || (spoken && exceedsAttachmentLimit(staged.length));
+  return omitted ? NO_ATTACHMENTS : staged;
+}
+
+// The question shows its files from the moment it is sent, pictures first as the server keeps them.
+function withSentFiles(message: ChatMessage, sent: readonly PendingAttachment[]): ChatMessage {
+  if (sent.length === 0) return message;
+  for (const { id, previewUrl } of sent)
+    if (previewUrl !== undefined) keepSentPreview(id, previewUrl);
+  const wire = sent.map(({ id, kind, name, sizeBytes }) => ({ id, kind, name, sizeBytes }));
+  const pictures = wire.filter(({ kind }) => kind === "image");
+  const documents = wire.filter(({ kind }) => kind !== "image");
+  return { ...message, attachments: [...pictures, ...documents] };
 }
 
 type PendingAttachmentValidation =
@@ -418,7 +464,11 @@ function isContextOversizedError(error: unknown): boolean {
 }
 
 function isEmptyModelResponseError(error: unknown): boolean {
-  const text = error instanceof Error ? error.message.toLowerCase() : "";
+  if (!(error instanceof Error)) return false;
+  // The phrases are the server's own; the message is in the interface language.
+  const text = (
+    (error instanceof ApiError ? error.serverMessage : undefined) ?? error.message
+  ).toLowerCase();
   if (text.length === 0) return false;
   return EMPTY_MODEL_RESPONSE_PHRASES.some((phrase) => text.includes(phrase));
 }
@@ -494,7 +544,9 @@ function retainStreamFailure(error: unknown, context: StreamFailureContext): voi
   });
 }
 
-function errorMessage(error: unknown): string | DeferredChatError {
+function errorMessage(error: unknown): ChatError {
+  // Already the calm sentence (ApiError): ErrorNotice shows it as a wait, not as a failure.
+  if (isBrowserSessionRequired(error)) return error.message;
   // AC#3 — context-overflow provider errors map to a single actionable message. The trailing code
   // lets the notice localize it (format-error GATEWAY_ERROR_KEYS) and keeps the support id.
   if (isContextOversizedError(error)) return contextOversizedMessage(error);
@@ -505,6 +557,13 @@ function errorMessage(error: unknown): string | DeferredChatError {
   }
   // uiux-fix F041 (C171) — message first, machine code as trailing detail.
   return formatChatError(error, "Something went wrong. Try again.");
+}
+
+// Why a send waits for Skills: without a browser connection that is the whole story, told calmly.
+function skillRefusal(skill: ChatMarkdownSkill | undefined): string {
+  return skill?.connectionRequired === true
+    ? browserSessionWaitText()
+    : SKILL_SELECTION_UNAVAILABLE_ERROR;
 }
 
 function sortChats(chats: readonly Chat[]): Chat[] {
@@ -657,6 +716,65 @@ function mergeCanonicalVoiceProjections(
     .map((projection) => projection.message);
   const result = retainUnconfirmedQuestions(messages, previous, chatId, excluded);
   return pending.length === 0 ? result : [...result, ...pending];
+}
+
+type TranscriptPage = Pick<MessagesResponse, "messages" | "earlierCursor">;
+
+interface EarlierMessages {
+  readonly chatId: string;
+  readonly cursor: string;
+}
+
+function earlierMessagesOf(chatId: string, page: TranscriptPage): EarlierMessages | undefined {
+  return page.earlierCursor === undefined ? undefined : { chatId, cursor: page.earlierCursor };
+}
+
+/**
+ * The loaded rows that lie before a freshly read page. The page holds only the newest rows, so
+ * replacing the transcript with it would drop what the reader already had. When the page does not
+ * reach back to a loaded row, rows in between are unknown and the page starts the transcript anew.
+ */
+function rowsBeforePage(
+  previous: readonly ChatMessage[],
+  page: TranscriptPage,
+): readonly ChatMessage[] {
+  const first = page.messages[0]?.id;
+  if (page.earlierCursor === undefined || first === undefined) return [];
+  const known = previous.findIndex((row) => row.id === first);
+  // Only saved rows: whoever merges the page decides which local rows still stand, and where.
+  return previous.slice(0, Math.max(0, known)).filter((row) => !row.id.startsWith("local-"));
+}
+
+/** The one rule that puts a page of the newest rows into the open conversation. */
+function refreshedTranscript(
+  previous: SessionState,
+  page: TranscriptPage,
+  chatId: string,
+  merge: (messages: readonly ChatMessage[]) => ChatMessage[],
+): Pick<SessionState, "messages" | "earlierMessages"> {
+  const kept = rowsBeforePage(previous.messages, page);
+  const from = previous.earlierMessages;
+  // The same place keeps its identity, so a read of the page before it stays welcome.
+  const unchanged =
+    kept.length > 0 || (from?.chatId === chatId && from.cursor === page.earlierCursor);
+  return {
+    messages: merge([...kept, ...page.messages]),
+    earlierMessages: unchanged ? from : earlierMessagesOf(chatId, page),
+  };
+}
+
+function sessionWithEarlierPage(
+  previous: SessionState,
+  from: EarlierMessages,
+  page: TranscriptPage,
+): SessionState {
+  if (previous.earlierMessages !== from) return previous;
+  const loaded = new Set(previous.messages.map((row) => row.id));
+  return {
+    ...previous,
+    messages: [...page.messages.filter((row) => !loaded.has(row.id)), ...previous.messages],
+    earlierMessages: earlierMessagesOf(from.chatId, page),
+  };
 }
 
 function canonicalVoiceDeliveryKey(chatId: string, clientTurnId: string): string {
@@ -1255,7 +1373,6 @@ interface SendAttemptExecution extends SentAttachmentContext {
 
 interface SentAttachmentContext {
   readonly voiceAttachmentsOmitted?: boolean;
-  readonly disclosures: readonly SentDocumentDisclosure[];
   // #2843 — the staged attachments this attempt actually put on the wire. A settled send releases
   // exactly these, so files staged while the send was in flight (the composer stays editable, F041,
   // and a queued Voice turn can settle much later) are never dropped unsent.
@@ -1265,7 +1382,7 @@ interface SentAttachmentContext {
 interface CompletedSendOutcome {
   readonly status: "completed";
   readonly assistantMessageId: string;
-  readonly deliveredImageIds?: readonly string[] | undefined;
+  readonly documentDeliveries?: DocumentDeliveries | undefined;
 }
 
 interface FailedSendOutcome {
@@ -1319,7 +1436,7 @@ function canDispatchBuffered(
 // An earlier attempt with this identity may already have an answer. Its receipt says
 // nothing about the files staged for a retry that never reached the server.
 function localAttempt(terminal: SendAttemptOutcome): SendAttemptExecution {
-  return { terminal, disclosures: [], consumedAttachmentIds: [] };
+  return { terminal, consumedAttachmentIds: [] };
 }
 
 function undispatchedFailure(correlationId = newClientCorrelationId()): FailedSendOutcome {
@@ -1644,10 +1761,10 @@ function canonicalVoicePageOutboxHasPendingTurn(chatId: string): boolean {
   return canonicalVoicePageOutbox.queueRef.current.some((item) => item.target.chat.id === chatId);
 }
 
-function completedSendOutcome(
-  messages: readonly ChatMessage[],
-  attachmentDeliveries?: readonly { readonly id: string; readonly status: "delivered" }[],
-): SendAttemptOutcome {
+function completedSendOutcome({
+  messages,
+  documentDeliveries,
+}: Pick<DesktopChatSendResponse, "messages" | "documentDeliveries">): SendAttemptOutcome {
   const assistantMessages = messages.filter((message) => message.role === "assistant");
   const assistantMessage = assistantMessages.length === 1 ? assistantMessages[0] : undefined;
   return assistantMessage === undefined
@@ -1655,9 +1772,7 @@ function completedSendOutcome(
     : {
         status: "completed",
         assistantMessageId: assistantMessage.id,
-        ...(attachmentDeliveries === undefined || attachmentDeliveries.length === 0
-          ? {}
-          : { deliveredImageIds: attachmentDeliveries.map((delivery) => delivery.id) }),
+        ...(documentDeliveries === undefined ? {} : { documentDeliveries }),
       };
 }
 
@@ -1825,6 +1940,8 @@ export interface UseChatSessionResult {
   error: string | undefined;
   notice?: string | undefined;
   clearError?: (() => void) | undefined;
+  /** Says calmly in this chat that nothing was sent because the browser is not connected. */
+  sayBrowserWait?: (() => void) | undefined;
   clearNotice?: (() => void) | undefined;
   setDraft: (value: string) => number | void;
   setSelectedModel: (id: string) => void;
@@ -1860,6 +1977,9 @@ export interface UseChatSessionResult {
   // interrupted utterance so the Chat-owned queue never re-sends it.
   interruptCanonicalVoiceDelivery?: (() => void) | undefined;
   regenerateMessage: (assistantMessageId: string) => Promise<void>;
+  // Reads the rows before the first loaded one. Absent when the conversation starts there.
+  // `beforeInsert` runs right before the rows are shown, so the view can keep its place.
+  loadEarlierMessages?: ((beforeInsert?: () => void) => Promise<void>) | undefined;
   // Issue #152 — cancel the in-flight send (grounded OR ungrounded). No-op
   // when sendStatus is terminal/idle. Sets sendStatus to "cancelled" and
   // preserves the user message so the user can retry without retyping.
@@ -1882,13 +2002,14 @@ export interface UseChatSessionResult {
   readonly pendingAttachments: readonly PendingAttachment[];
   readonly addPendingAttachment: (
     file: File,
+    /** The id of the card that already stands for the file while it is read. */
+    id?: string,
   ) => Promise<{ ok: true } | { ok: false; reason: AttachmentRejectionReason }>;
   readonly removePendingAttachment: (id: string) => void;
   readonly clearPendingAttachments: () => void;
   // Issue #148 — documents that contributed extracted text to the most recent send, for the
   // post-send disclosure note. Empty until a send includes at least one readable document.
   readonly lastSentDocuments: readonly SentDocumentDisclosure[];
-  readonly lastSentImages?: readonly SentImageDisclosure[] | undefined;
   readonly memoryEnabled: boolean;
   readonly setMemoryEnabled: (next: boolean) => void;
   readonly memoryBudgetTokens: number;
@@ -1925,6 +2046,8 @@ interface SessionState {
   projects: ProjectWithAvailability[];
   chats: Chat[];
   messages: ChatMessage[];
+  // Where this conversation continues before its first loaded row; absent when nothing is before it.
+  earlierMessages?: EarlierMessages | undefined;
   models: ModelCapability[];
   configuredModelsAvailable: boolean;
   configuredModelIds: readonly string[];
@@ -2038,6 +2161,7 @@ function sessionAfterChatCreate(
     projects: Array.from(created.projects),
     chats: sortChats(created.chats),
     messages: Array.from(created.messages),
+    earlierMessages: undefined,
     activeProject: created.project,
     activeChat: created.chat,
     selectedModel: created.chat.selectedModel,
@@ -2108,7 +2232,7 @@ function sessionAfterProjectMessages(
   project: ProjectWithAvailability,
   chats: Chat[],
   chat: Chat | undefined,
-  messages: readonly ChatMessage[],
+  page: TranscriptPage,
   projections: ReadonlyMap<string, CanonicalVoiceProjection>,
 ): SessionState {
   if (chat === undefined) return sessionForEmptyProject(previous, project, chats);
@@ -2117,7 +2241,8 @@ function sessionAfterProjectMessages(
     chats,
     activeChat: chat,
     ...selectionForPersistedChat(previous, chat),
-    messages: mergeCanonicalVoiceProjections(messages, chat.id, projections),
+    messages: mergeCanonicalVoiceProjections(page.messages, chat.id, projections),
+    earlierMessages: earlierMessagesOf(chat.id, page),
   };
 }
 
@@ -2209,10 +2334,17 @@ type GatewayModelRefreshResult =
       readonly correlationId: string;
       readonly startupReadinessPending?: boolean;
     }
-  | { readonly kind: "failure"; readonly message: string | DeferredChatError }
+  | { readonly kind: "failure"; readonly message: ChatError }
   | { readonly kind: "startup-observation-unavailable" };
 const gatewayModelRefreshSubscribers = new Set<(result: GatewayModelRefreshResult) => void>();
 let gatewayModelRefreshGeneration = 0;
+// Set while the last model refresh was refused because the browser was not connected.
+let modelRefreshRefusedAt: number | undefined;
+
+/** When the model list was refused for a missing browser connection; unset once it is read again. */
+export function gatewayModelsAwaitBrowser(): number | undefined {
+  return modelRefreshRefusedAt;
+}
 let gatewayModelSnapshot: string | undefined;
 
 interface StartupModelSettlement {
@@ -2341,6 +2473,7 @@ function joinsForegroundRefresh(event: Event | undefined, check: boolean): boole
   if (inflight === undefined || event?.type !== GATEWAY_MODEL_CATALOG_REFRESH_REQUESTED_EVENT) {
     return false;
   }
+  if (gatewayModelCatalogAfterProof(event)) return false;
   return inflight.generation === gatewayModelRefreshGeneration && (inflight.check || !check);
 }
 
@@ -2360,6 +2493,7 @@ function refreshGatewayModels(event?: Event): void {
   // A gateway change makes the prior catalog untrustworthy immediately. Keep the picker empty
   // until this exact refresh succeeds so a stale model can never be selected during a request or
   // after its failure.
+  modelRefreshRefusedAt = undefined;
   publishGatewayModelRefresh({ kind: "pending" });
   const correlationId = newClientCorrelationId();
   const startedAt = performance.now();
@@ -2386,7 +2520,12 @@ function refreshGatewayModels(event?: Event): void {
     (error_: unknown): void => {
       settleForegroundRefresh(generation);
       if (generation === gatewayModelRefreshGeneration) {
-        publishGatewayModelRefresh({ kind: "failure", message: errorMessage(error_) });
+        // One refresh serves every chat: the header says once that the browser is not connected.
+        // The catalog is asked for again as soon as this window has a session.
+        const lost = isBrowserSessionRequired(error_);
+        if (lost) modelRefreshRefusedAt = performance.now();
+        const message = lost ? undefined : errorMessage(error_);
+        publishGatewayModelRefresh({ kind: "failure", message });
       }
     },
   );
@@ -2463,10 +2602,8 @@ function cloneChatListPayload(payload: ChatListLoad): ChatListLoad {
   return { chats: Array.from(payload.chats), correlationId: payload.correlationId };
 }
 
-function cloneChatMessagesPayload(payload: { readonly messages: readonly ChatMessage[] }): {
-  readonly messages: readonly ChatMessage[];
-} {
-  return { messages: Array.from(payload.messages) };
+function cloneChatMessagesPayload(payload: TranscriptPage): TranscriptPage {
+  return { ...payload, messages: Array.from(payload.messages) };
 }
 
 // The correlation id of each project's last successful chat list load (#3557). A restored chat
@@ -2587,10 +2724,7 @@ export async function sharedFetchChatsWithEvidence(projectPath: string): Promise
   }
 }
 
-function sharedFetchChatMessages(
-  chatId: string,
-  projectPath: string,
-): Promise<{ readonly messages: readonly ChatMessage[] }> {
+function sharedFetchChatMessages(chatId: string, projectPath: string): Promise<TranscriptPage> {
   const key = `${projectPath}\u0000${chatId}`;
   const existing = sharedChatMessagesInflight.get(key);
   if (existing !== undefined) return existing.then(cloneChatMessagesPayload);
@@ -2799,6 +2933,7 @@ async function bootstrapSession(autoCreate: boolean): Promise<Partial<SessionSta
       chats: sortedChats,
       activeChat: latestChat,
       messages: Array.from(messagePayload.messages),
+      earlierMessages: earlierMessagesOf(latestChat.id, messagePayload),
     };
   }
 
@@ -3059,7 +3194,7 @@ function hydrateBootstrapModels(
 function sessionAfterOpenedChat(
   previous: SessionState,
   chat: Chat,
-  messages: readonly ChatMessage[],
+  page: TranscriptPage,
   projections: ReadonlyMap<string, CanonicalVoiceProjection>,
 ): SessionState {
   const project = previous.projects.find((item) => item.path === chat.projectPath);
@@ -3071,7 +3206,8 @@ function sessionAfterOpenedChat(
     activeChat: chat,
     chats: project !== undefined && missing ? upsertChatIntoList(chats, chat) : chats,
     ...selectionForPersistedChat(previous, chat),
-    messages: mergeCanonicalVoiceProjections(messages, chat.id, projections),
+    messages: mergeCanonicalVoiceProjections(page.messages, chat.id, projections),
+    earlierMessages: earlierMessagesOf(chat.id, page),
   };
 }
 
@@ -3207,6 +3343,17 @@ function skillSelectionBlocksSend(
   return canonicalTarget === undefined && skill.chatId === chatId && chatSkillBlocksSend(skill);
 }
 
+// The request is sound, only the model is not: activating or configuring it repairs the turn, so a
+// queued spoken turn stays recoverable instead of ending (feature-contracts.md, Voice queue).
+const MODEL_SETUP_REFUSALS: ReadonlySet<string> = new Set([
+  "CONVERSATION_MODEL_NOT_READY",
+  "NO_MODEL",
+]);
+
+function isPermanentRefusal(error: ApiError): boolean {
+  return [400, 404, 413, 422].includes(error.status) && !MODEL_SETUP_REFUSALS.has(error.code);
+}
+
 function canonicalTurnInProgressFailure(error: unknown): FailedSendOutcome {
   if (!(error instanceof ApiError)) return { status: "failed" };
   if (error.code === "CHAT_TURN_IN_PROGRESS") {
@@ -3231,7 +3378,7 @@ function canonicalTurnInProgressFailure(error: unknown): FailedSendOutcome {
   if (error.code === "CHAT_CLOSED") {
     return { status: "failed", permanentFailure: true, chatClosed: true };
   }
-  return [400, 404, 413, 422].includes(error.status)
+  return isPermanentRefusal(error)
     ? { status: "failed", permanentFailure: true }
     : { status: "failed" };
 }
@@ -3907,6 +4054,44 @@ function applyStreamToolEvent(
   };
 }
 
+/** Reads the rows before the first loaded one; absent when the open conversation starts there. */
+function useEarlierMessages(
+  { activeChat: chat, earlierMessages: from }: SessionState,
+  stateRef: RefObject<SessionState>,
+  setState: Dispatch<SetStateAction<SessionState>>,
+  reportError: Dispatch<SetStateAction<ChatError | undefined>>,
+): UseChatSessionResult["loadEarlierMessages"] {
+  const failure = useRef<ChatError | undefined>(undefined);
+  const read = useCallback(
+    async (beforeInsert?: () => void): Promise<void> => {
+      if (from === undefined || chat === undefined) return;
+      const current = (): boolean => stateRef.current.earlierMessages === from;
+      // Asking again takes back what the last failed attempt reported, and nothing else.
+      const reported = failure.current;
+      failure.current = undefined;
+      if (reported !== undefined) reportError((shown) => (shown === reported ? undefined : shown));
+      try {
+        const page = await fetchChatMessages(
+          chat.id,
+          chat.projectPath,
+          undefined,
+          undefined,
+          from.cursor,
+        );
+        if (!current()) return;
+        beforeInsert?.();
+        setState((previous) => sessionWithEarlierPage(previous, from, page));
+      } catch (error_) {
+        if (!current()) return;
+        failure.current = errorMessage(error_);
+        reportError(failure.current);
+      }
+    },
+    [chat, from, reportError, setState, stateRef],
+  );
+  return from !== undefined && from.chatId === chat?.id ? read : undefined;
+}
+
 export function useChatSession(options: UseChatSessionOptions = {}): UseChatSessionResult {
   // 0.3.0 release audit — the pre-send attachment notices are user-facing text and were hardcoded
   // English. `documentContext` is not a component and cannot call a hook, so the session hook
@@ -4089,6 +4274,14 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
   modelsRef.current = state.models;
   // Issue #147 — pending-attachment state. Cleared after a successful send (AC #3).
   const [pendingAttachments, setPendingAttachments] = useState<readonly PendingAttachment[]>([]);
+  // The files of the turn on its way: its question shows them, so the composer does not.
+  const [submittedAttachments, setSubmittedAttachments] = useState(NO_ATTACHMENTS);
+  const composerAttachments = useMemo(
+    () => pendingAttachments.filter((attachment) => !submittedAttachments.includes(attachment)),
+    [pendingAttachments, submittedAttachments],
+  );
+  const composerAttachmentsRef = useRef(composerAttachments);
+  composerAttachmentsRef.current = composerAttachments;
   // GEN-PERF-MEMORY-001 — live mirror of pendingAttachments so the unmount cleanup can revoke any
   // outstanding object-URL previews without re-subscribing the mount effect to attachment changes.
   const pendingAttachmentsRef = useRef<readonly PendingAttachment[]>([]);
@@ -4117,7 +4310,6 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
   // Issue #148 — documents that contributed extracted context to the most recent send. Drives
   // the post-send disclosure note (which docs were included + whether any was truncated).
   const [lastSentDocuments, setLastSentDocuments] = useState<readonly SentDocumentDisclosure[]>([]);
-  const [lastSentImages, setLastSentImages] = useState<readonly SentImageDisclosure[]>([]);
 
   // addPendingAttachment validates MIME type, model capability, and byte limit before
   // adding the attachment to state. Returns ok:false + reason on rejection (AC #1/#2).
@@ -4126,6 +4318,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
   const addPendingAttachment = useCallback(
     async (
       file: File,
+      id: string = crypto.randomUUID(),
     ): Promise<{ ok: true } | { ok: false; reason: AttachmentRejectionReason }> => {
       const selectedModelCapability = state.models.find((m) => m.id === state.selectedModel);
       const validation = validatePendingAttachment(file, selectedModelCapability);
@@ -4133,7 +4326,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       const prepared = await preparePendingAttachment(file, validation.kind, state.activeChat);
       if (!prepared.ok) return prepared;
       const attachment: PendingAttachment = {
-        id: crypto.randomUUID(),
+        id,
         kind: validation.kind,
         name: file.name,
         mimeType: attachmentMimeOf(file),
@@ -4142,6 +4335,8 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         ...(validation.kind === "document" ? { file } : {}),
         ...prepared.upload,
       };
+      // Known before the next render, so a file taken away at once is still found and released.
+      pendingAttachmentsRef.current = [...pendingAttachmentsRef.current, attachment];
       setPendingAttachments((previous) => [...previous, attachment]);
       return { ok: true };
     },
@@ -4204,8 +4399,10 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
     });
   }, []);
 
-  // Text drafts remain private and keyed by chat. Transient attachments never cross chats.
+  // Text drafts remain private and keyed by chat. Transient attachments never cross chats, and
+  // neither does the note that names what the newest answer read (Issue #148).
   const resetComposerForConversationSwitch = useCallback((): void => {
+    setLastSentDocuments([]);
     restoredDraftRef.current = undefined;
     setSubmittedDraft(undefined);
     clearPendingAttachments();
@@ -4218,18 +4415,12 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       staged: readonly PendingAttachment[],
       signal: AbortSignal,
       correlationId?: string,
-    ): Promise<
-      | undefined
-      | {
-          readonly entries: readonly ConversationDocumentContextWire[];
-          readonly disclosures: readonly SentDocumentDisclosure[];
-        }
-    > => {
+    ): Promise<readonly ConversationDocumentContextWire[] | undefined> => {
       const documents = staged.filter(
         (attachment): attachment is PendingAttachment & PendingDocument =>
           attachment.kind === "document" && attachment.file !== undefined,
       );
-      if (documents.length === 0) return { entries: [], disclosures: [] };
+      if (documents.length === 0) return [];
       const reader = await loadChatModule(
         "chat-document-context",
         "Chat document reader unavailable.",
@@ -4243,12 +4434,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       const notices = extracted.failures;
       // A cancelled send reads no further file and reports no notice for the one it stopped.
       if (notices.length > 0 && !signal.aborted) setReportedError(notices.join(" "));
-      const disclosures = extracted.entries.map((e) => ({
-        id: e.id,
-        displayName: e.displayName,
-        truncated: e.truncated,
-      }));
-      return { entries: extracted.entries, disclosures };
+      return extracted.entries;
     },
     [t],
   );
@@ -4462,22 +4648,17 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
           activeChatIdRef.current === chatId &&
           latestSendSignalRef.current === signal
         ) {
-          const visibleMessages = canonicalTurnPresentation(
-            payload.messages,
-            canonicalTurnRef,
-            presentation.canonicalUser,
-          );
           setState((previous) => ({
             ...previous,
-            messages: [
-              ...visibleMessages,
+            ...refreshedTranscript(previous, payload, chatId, (messages) => [
+              ...canonicalTurnPresentation(messages, canonicalTurnRef, presentation.canonicalUser),
               ...(persistence === "missing" && presentation.missingOptimistic === "preserve"
                 ? [optimistic]
                 : []),
               ...previous.messages.filter((message) =>
                 stillLocal(message, optimistic.id, payload.messages),
               ),
-            ],
+            ]),
           }));
         }
         return {
@@ -4915,7 +5096,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
             project,
             chats,
             active,
-            messagePayload.messages,
+            messagePayload,
             canonicalVoiceProjectionRef.current,
           ),
         );
@@ -4958,10 +5139,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       // citations from a previous conversation's last grounded turn.
       setLatestGrounded(undefined);
       setLatestMemory(undefined);
-      // Issue #148 — clear the document-disclosure note so it never bleeds across chats.
-      setLastSentDocuments([]);
-      setLastSentImages([]);
-      // 0.3.0 release audit — and neither may the draft or the staged attachments.
+      // 0.3.0 release audit — neither the draft nor the staged attachments may bleed across chats.
       resetComposerForConversationSwitch();
       try {
         const messagePayload = await sharedFetchChatMessages(chat.id, chat.projectPath);
@@ -4970,7 +5148,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
           sessionAfterOpenedChat(
             previous,
             chat,
-            messagePayload.messages,
+            messagePayload,
             canonicalVoiceProjectionRef.current,
           ),
         );
@@ -5140,7 +5318,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
           }));
           notifyTurnChat(payload.chat, beforeTurn, acknowledgedChatRef.current);
           if (payload.memory !== undefined) setLatestMemory(payload.memory);
-          const outcome = completedSendOutcome(payload.messages, payload.attachmentDeliveries);
+          const outcome = completedSendOutcome(payload);
           if (outcome.status === "failed") setReportedError(EMPTY_MODEL_RESPONSE_USER_MESSAGE);
           resolve(outcome);
         },
@@ -5162,7 +5340,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
           // RB-6 / ADR-0173 D5 — the stream error event carries the same correlation id as every
           // other diagnostic for this request; keep it on the ApiError instead of dropping it, so
           // formatUserError can surface it as a copyable support id.
-          const apiError = new ApiError(code, message, 0);
+          const apiError = serverApiError(code, message, 0);
           if (correlationId !== undefined) apiError.correlationId = correlationId;
           retainStreamFailure(apiError, { ...context, kind: "sse-error" });
           setReportedError(errorMessage(apiError));
@@ -5358,7 +5536,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         );
         notifyCompletedChatMemoryChanges(result.memory);
         if (signal.aborted) return { status: "cancelled" };
-        const outcome = completedSendOutcome(result.messages, result.attachmentDeliveries);
+        const outcome = completedSendOutcome(result);
         if (!isStillActiveChat(chat.id)) return outcome;
         setState((previous) => ({
           ...previous,
@@ -5488,12 +5666,14 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
             ? previous
             : {
                 ...previous,
-                messages: mergeCanonicalVoiceProjections(
-                  messagePayload.messages,
-                  chat.id,
-                  canonicalVoiceProjectionRef.current,
-                  [optimisticId],
-                  previous.messages,
+                ...refreshedTranscript(previous, messagePayload, chat.id, (messages) =>
+                  mergeCanonicalVoiceProjections(
+                    messages,
+                    chat.id,
+                    canonicalVoiceProjectionRef.current,
+                    [optimisticId],
+                    previous.messages,
+                  ),
                 ),
                 chats: sortChats(refreshedChats),
                 activeChat: refreshedActive ?? previous.activeChat,
@@ -5533,18 +5713,14 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       // BFF admission stays staged as a whole. Never read or claim delivery of a subset.
       const voiceAttachmentsOmitted =
         !grounded && canonicalTarget !== undefined && exceedsAttachmentLimit(staged.length);
-      const omitAttachments = grounded || voiceAttachmentsOmitted;
-      const documentBundle = omitAttachments
-        ? { entries: [] as readonly ConversationDocumentContextWire[], disclosures: [] }
-        : await buildDocumentContext(staged, signal, request.correlationId);
-      if (signal.aborted || documentBundle === undefined)
+      const sent = deliverableAttachments(chat, canonicalTarget !== undefined, staged);
+      const documentContext =
+        sent.length === 0 ? [] : await buildDocumentContext(sent, signal, request.correlationId);
+      if (signal.aborted || documentContext === undefined)
         return localAttempt(failedPreparation(signal, request.correlationId));
-      const attachments: readonly ConversationAttachmentDescriptorWire[] = omitAttachments
-        ? []
-        : buildAttachmentDescriptors(staged);
-      const consumedAttachmentIds = omitAttachments
-        ? []
-        : staged.map((attachment) => attachment.id);
+      const attachments: readonly ConversationAttachmentDescriptorWire[] =
+        buildAttachmentDescriptors(sent);
+      const consumedAttachmentIds = sent.map((attachment) => attachment.id);
       const memory = canonicalTarget?.memory ?? buildMemoryRequest(chat, request.project);
       // A typed send in this state is rejected before admission (resolveSendMessageAdmission), so
       // only a spoken turn can reach here with files staged. A settled final transcript must never
@@ -5557,7 +5733,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       const delivery = sendDelivery(request, memory);
       if (hasGroundedRouteScope(chat)) {
         const terminal = await sendGrounded({ ...delivery, correlationId: request.correlationId });
-        return { terminal, disclosures: documentBundle.disclosures, consumedAttachmentIds };
+        return { terminal, consumedAttachmentIds };
       }
       const correlationId = voiceAttachmentsOmitted
         ? reportVoiceAttachmentsOmitted(request.correlationId)
@@ -5565,7 +5741,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       const ungroundedRequest: UngroundedSendRequest = {
         ...delivery,
         project: request.project,
-        documentContext: documentBundle.entries,
+        documentContext,
         attachments,
         correlationId,
       };
@@ -5577,7 +5753,6 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         return localAttempt(terminal);
       return {
         terminal,
-        disclosures: documentBundle.disclosures,
         consumedAttachmentIds,
         voiceAttachmentsOmitted,
       };
@@ -5594,32 +5769,27 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
   );
 
   // Every confirmed send releases exactly what it submitted. Only the current turn can
-  // replace the visible context note. A transcript confirms the reply and the submitted
-  // document context but does not attest to individual image deliveries.
+  // replace the visible context note. A transcript confirms the reply but carries no receipt for
+  // the documents or images the model was given, so a recovered turn makes no claim about them.
   const presentCompletedSend = useCallback(
     (
       attachments: SentAttachmentContext,
       ownsDisclosure: boolean,
-      deliveredImageIds: readonly string[] = [],
+      receipts: Pick<CompletedSendOutcome, "documentDeliveries"> = {},
     ): void => {
       if (!mountedRef.current) return;
       releasePendingAttachments(attachments.consumedAttachmentIds);
       if (!ownsDisclosure) return;
       if (attachments.voiceAttachmentsOmitted === true) setSessionNotice(VOICE_ATTACHMENTS_OMITTED);
-      setLastSentDocuments(attachments.disclosures);
-      const delivered = new Set(deliveredImageIds);
-      setLastSentImages(
-        pendingAttachmentsRef.current
-          .filter((attachment) => delivered.has(attachment.id))
-          .map((attachment) => ({ id: attachment.id, displayName: attachment.name })),
-      );
+      setLastSentDocuments(confirmedDocuments(receipts.documentDeliveries));
     },
     [releasePendingAttachments],
   );
 
   const settleTranscript = useCallback(
-    (read: TranscriptRead, messages: readonly ChatMessage[]): void => {
+    (read: TranscriptRead, page: TranscriptPage): void => {
       const { turn } = read;
+      const { messages } = page;
       // The same server evidence settles a direct completion and a reply recovered after
       // reconnect. Earlier unadmitted questions stay in the private draft even when it is late.
       const decision = transcriptDecision(turn, messages);
@@ -5641,14 +5811,20 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       const restored = turn.draftRevision === revision && draftRevisionRef.current !== revision;
       setState((previous) => {
         if (previous.activeChat?.id !== read.chatId) return previous;
-        const transcript = mergeCanonicalVoiceProjections(
-          messages,
-          read.chatId,
-          canonicalVoiceProjectionRef.current,
-          excludedTranscriptRows(turn, revision),
-          previous.messages,
+        const transcript = refreshedTranscript(previous, page, read.chatId, (rows) =>
+          mergeCanonicalVoiceProjections(
+            rows,
+            read.chatId,
+            canonicalVoiceProjectionRef.current,
+            excludedTranscriptRows(turn, revision),
+            previous.messages,
+          ),
         );
-        return { ...previous, messages: restored ? transcript.map(markDraftRestored) : transcript };
+        return {
+          ...previous,
+          ...transcript,
+          ...(restored ? { messages: transcript.messages.map(markDraftRestored) } : {}),
+        };
       });
     },
     [canonicalVoiceProjectionRef, presentCompletedSend, setDraft, updateSendStatus],
@@ -5667,7 +5843,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       if (!current() || read.reading) return;
       read.reading = true;
       try {
-        const { messages } = await (read.turn.kind === "completed"
+        const page = await (read.turn.kind === "completed"
           ? fetchChatMessages(read.chatId, read.projectPath, read.controller.signal)
           : canonicalReconciliationPayload({
               chatId: read.chatId,
@@ -5678,7 +5854,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
               waitForTerminal: true,
               signal: read.controller.signal,
             }));
-        if (current()) settleTranscript(read, messages);
+        if (current()) settleTranscript(read, page);
       } catch (error) {
         if (current()) throw error;
       } finally {
@@ -6091,7 +6267,6 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
             correlationId: input.correlationId,
             attachments: {
               consumedAttachmentIds: input.consumedAttachmentIds,
-              disclosures: input.disclosures,
             },
             optimisticId,
             reference,
@@ -6111,7 +6286,10 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
     ): void => {
       if (selectionUnavailable && options?.canonicalVoiceTarget === undefined)
         refuseHeldSelection();
-      if (admission.error !== undefined) setReportedError(admission.error);
+      const refusal =
+        admission.error ??
+        (modelRefreshRefusedAt === undefined ? undefined : browserSessionWaitText());
+      if (refusal !== undefined) setReportedError(refusal);
     },
     [selectionUnavailable, refuseHeldSelection],
   );
@@ -6137,7 +6315,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       }
       const { canonicalTarget, chat, project, content, modelId } = admission;
       if (skillSelectionBlocksSend(markdownSkill, chat.id, canonicalTarget)) {
-        setReportedError(SKILL_SELECTION_UNAVAILABLE_ERROR);
+        setReportedError(skillRefusal(markdownSkill));
         return { status: "not-sent" };
       }
       const expectedSkillSelectionRevision =
@@ -6146,8 +6324,11 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
           : canonicalTarget.expectedSkillSelectionRevision;
       const clientTurnId = options?.clientTurnId ?? crypto.randomUUID();
       const correlationId = options?.correlationId ?? newClientCorrelationId();
+      const sent = deliverableAttachments(chat, canonicalTarget !== undefined, attachmentSnapshot);
       const optimistic =
-        options?.optimisticMessage ?? canonicalVoiceOptimisticMessage(chat.id, content);
+        options?.optimisticMessage ??
+        withSentFiles(canonicalVoiceOptimisticMessage(chat.id, content), sent);
+      setSubmittedAttachments(sent);
       // Synchronously commit to "queued" so a re-entrant call in the same tick
       // hits the isInFlight guard above (AC#2).
       updateSendStatus("queued");
@@ -6183,6 +6364,8 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       // Warm the optional recovery code in parallel. Transcript reads never wait for it.
       void loadChatTurnRecovery(correlationId);
       setLatestMemory(undefined);
+      // What an earlier answer was given is no statement about this question.
+      setLastSentDocuments([]);
       try {
         const { terminal, ...attachments } = await executeSendAttempt({
           chat,
@@ -6243,7 +6426,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
             recovery,
             activeChatIdRef.current === chat.id &&
               latestSendSignalRef.current === controller.signal,
-            settled.deliveredImageIds,
+            settled,
           );
         return settledSendMessageOutcome({
           settled,
@@ -6260,6 +6443,8 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         if (latestSendSignalRef.current === controller.signal) {
           latestSendSignalRef.current = null;
         }
+        // Whatever this turn did not use up is back in the composer.
+        setSubmittedAttachments((current) => (current === sent ? NO_ATTACHMENTS : current));
         if (interruptedSendSignalRef.current === controller.signal) {
           interruptedSendSignalRef.current = null;
         }
@@ -6302,12 +6487,14 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
             ? previous
             : {
                 ...previous,
-                messages: mergeCanonicalVoiceProjections(
-                  messagePayload.messages,
-                  chatId,
-                  canonicalVoiceProjectionRef.current,
-                  [],
-                  previous.messages,
+                ...refreshedTranscript(previous, messagePayload, chatId, (messages) =>
+                  mergeCanonicalVoiceProjections(
+                    messages,
+                    chatId,
+                    canonicalVoiceProjectionRef.current,
+                    [],
+                    previous.messages,
+                  ),
                 ),
                 chats: sortChats(chatsPayload.chats),
                 activeChat: refreshedActive ?? previous.activeChat,
@@ -6601,7 +6788,11 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         return undefined;
       }
       const optimistic =
-        existingProjection?.message ?? canonicalVoiceOptimisticMessage(chat.id, content);
+        existingProjection?.message ??
+        withSentFiles(
+          canonicalVoiceOptimisticMessage(chat.id, content),
+          deliverableAttachments(chat, true, composerAttachmentsRef.current),
+        );
       let resolveOutcome: (outcome: SendMessageOutcome) => void = () => undefined;
       const promise = new Promise<SendMessageOutcome>((resolve) => {
         resolveOutcome = resolve;
@@ -6621,7 +6812,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
           // #2843 — snapshot the staged attachments with the rest of the immutable target so the
           // spoken turn carries the files the user had staged when the transcript settled, not
           // whatever the composer happens to hold whenever the FIFO drains.
-          attachments: pendingAttachmentsRef.current,
+          attachments: composerAttachmentsRef.current,
         },
         optimistic,
         byteLength,
@@ -6693,6 +6884,13 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
     canonicalVoiceOutboxStatus.has(state.activeChat.id) &&
     canonicalVoicePageOutboxHasPendingTurn(state.activeChat.id);
 
+  const loadEarlierMessages = useEarlierMessages(
+    state,
+    sessionStateRef,
+    setState,
+    setReportedError,
+  );
+
   const regenerateMessage = useCallback(
     async (assistantMessageId: string): Promise<void> => {
       if (isInFlight(sendStatusRef.current)) return;
@@ -6755,6 +6953,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         }));
         notifyTurnChat(result.chat, beforeTurn, acknowledgedChatRef.current);
         setLatestMemory(result.memory);
+        setLastSentDocuments(confirmedDocuments(result.documentDeliveries));
         observeTranscript(result.chat, { kind: "completed", assistantId: assistantMessageId });
         updateOwnedSendStatus(controller.signal, "completed");
       } catch (error_) {
@@ -6805,6 +7004,9 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
   const clearError = useCallback((): void => {
     setReportedError(undefined);
   }, []);
+  const sayBrowserWait = useCallback((): void => {
+    setReportedError(browserSessionWaitText());
+  }, []);
   const clearNotice = useCallback((): void => {
     setSessionNotice(undefined);
   }, []);
@@ -6852,6 +7054,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       error,
       notice,
       clearError,
+      sayBrowserWait,
       clearNotice,
       setDraft,
       setSelectedModel,
@@ -6867,17 +7070,17 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       discardPendingCanonicalVoiceTurn,
       interruptCanonicalVoiceDelivery,
       regenerateMessage,
+      loadEarlierMessages,
       cancelSend,
       replaceChat,
       latestGrounded,
       cancelGrounded,
       groundingScopeTransition,
-      pendingAttachments,
+      pendingAttachments: composerAttachments,
       addPendingAttachment,
       removePendingAttachment,
       clearPendingAttachments,
       lastSentDocuments,
-      lastSentImages,
       memoryEnabled,
       setMemoryEnabled,
       memoryBudgetTokens,
@@ -6915,6 +7118,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       error,
       notice,
       clearError,
+      sayBrowserWait,
       clearNotice,
       setSelectedModel,
       openNewChat,
@@ -6929,17 +7133,17 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       discardPendingCanonicalVoiceTurn,
       interruptCanonicalVoiceDelivery,
       regenerateMessage,
+      loadEarlierMessages,
       cancelSend,
       replaceChat,
       latestGrounded,
       cancelGrounded,
       groundingScopeTransition,
-      pendingAttachments,
+      composerAttachments,
       addPendingAttachment,
       removePendingAttachment,
       clearPendingAttachments,
       lastSentDocuments,
-      lastSentImages,
       memoryEnabled,
       setMemoryEnabled,
       memoryBudgetTokens,

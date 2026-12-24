@@ -888,7 +888,7 @@ function workspaceWriteHold(
   instance: WorkspaceInstance,
 ): WorkspaceRunHoldReason | undefined {
   try {
-    ctx.admit?.({ kind: "workspace-transition", workspaceId: instance.workspaceId });
+    ctx.admit?.({ kind: "workspace-binding", workspaceId: instance.workspaceId });
     return undefined;
   } catch (error) {
     if (!(error instanceof TaskWorkspaceError) || error.code !== "RUN_ACTIVE") throw error;

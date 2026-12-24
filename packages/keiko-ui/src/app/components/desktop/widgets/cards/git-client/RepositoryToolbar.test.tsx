@@ -62,6 +62,7 @@ function baseProps(): Omit<
     syncOutcome: null,
     syncError: null,
     summaryError: null,
+    summaryBusy: false,
     onSelectRepository: vi.fn(),
     onSwitchBranch: vi.fn(),
     onCreateBranch: vi.fn(),

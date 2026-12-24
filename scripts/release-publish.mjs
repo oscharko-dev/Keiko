@@ -49,6 +49,7 @@ import {
   normalizePortableSetupCompanion,
   portableSetupCompanionRecord,
 } from "./lib/portable-setup-companion.mjs";
+import { isStageAttemptOfRun } from "./lib/portable-stage-attempt.mjs";
 import { PORTABLE_EVALUATION_MANIFEST_ASSET_NAME } from "./lib/portable-evaluation-manifest.mjs";
 import { FIRST_CLASS_ARCHIVE_NAME, folderPackageUploads } from "./lib/folder-package-release.mjs";
 import {
@@ -937,12 +938,16 @@ function validateQualificationBinding(manifest, target, qualification, failures)
     [manifest.provenance?.sourceCommitSha, qualification.sourceSha, "provenance source SHA"],
     [manifest.release?.releaseTag, qualification.tag, "release tag"],
     [manifest.provenance?.buildWorkflowRunId, qualification.runId, "workflow run id"],
-    [manifest.provenance?.buildWorkflowAttempt, qualification.runAttempt, "workflow run attempt"],
   ];
   for (const [actual, expected, label] of checks) {
     if (actual !== expected) {
       failures.push(`${target.platformTarget}.${label} must match the downloaded workflow run.`);
     }
+  }
+  if (!isStageAttemptOfRun(manifest.provenance?.buildWorkflowAttempt, qualification.runAttempt)) {
+    failures.push(
+      `${target.platformTarget}.workflow run attempt must be one of the downloaded workflow run.`,
+    );
   }
 }
 
@@ -2031,7 +2036,8 @@ function readNpmTagBuild(coordinates) {
   const runPath = `${base}/runs/${String(coordinates.runId)}`;
   const workflowRun = readFound(npmQualificationGithub, runPath, "the npm qualification run");
   assertNpmQualificationRun(workflowRun, coordinates);
-  // The portable assets are bound to the attempt authorize named; the npm root must be too.
+  // Authorize named the run's current attempt. The npm root is judged against it; like a portable
+  // target it may stem from an earlier attempt of the same run.
   if (workflowRun.run_attempt !== Number(process.env.KEIKO_PORTABLE_ASSETS_RUN_ATTEMPT)) {
     fail("the npm qualification run attempt is not the one the release authorized.");
   }

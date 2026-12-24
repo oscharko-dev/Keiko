@@ -1,4 +1,6 @@
+import { createPatchCleanupStore } from "./patchCleanup.js";
 import { chatToolTranscriptSize, updateChatToolTranscript } from "./chatToolTranscript.js";
+import { readTurnImages, recordTurnImages, type ChatTurnImage } from "./chatTurnImages.js";
 import { readContinuityCheckpoint, writeContinuityCheckpoint } from "./chatContinuity.js";
 import { createChatToolMutationStore } from "./chatToolMutations.js";
 import { afterCommit, withImmediateTransaction } from "./transaction.js";
@@ -80,6 +82,7 @@ import type {
   WorkspaceManifestRecordRow,
   WorkspaceTrustRecordRow,
   WorkspaceTrustRecordRowInput,
+  ChatMessagePage,
 } from "./types.js";
 import { newReferenceId } from "../reference-id.js";
 import { runMigrations, SCHEMA_VERSION } from "./schema.js";
@@ -115,11 +118,13 @@ import {
   findGroundedPreviewCitations as sqlFindGroundedPreviewCitations,
   discardLegacyTurnUserMessage as sqlDiscardLegacyTurnUserMessage,
   insertMessage as sqlInsertMessage,
+  messageInserter as sqlMessageInserter,
   isLatestChatMessage as sqlIsLatestChatMessage,
   listMessages as sqlListMessages,
   listGatewayMessagesLimited as sqlListGatewayMessagesLimited,
   visitGatewayMessageUnits as sqlVisitGatewayMessageUnits,
   chatHistoryRevision as sqlChatHistoryRevision,
+  listMessagePage as sqlListMessagePage,
   listMessagesLimited as sqlListMessagesLimited,
   listMessagesPrefixLimited as sqlListMessagesPrefixLimited,
   linkAssistantToClientTurn as sqlLinkAssistantToClientTurn,
@@ -848,18 +853,40 @@ function createMessageBatch(
   if (messages.length === 0) {
     throw invalidRequest("At least one message is required.");
   }
-  db.exec("BEGIN");
-  try {
-    const created = messages.map((msg) => createMessageRecord(db, options, msg));
+  return withImmediateTransaction(db, () => {
+    const created = messages.map(messageBatchWriter(db, options));
     for (const chatId of new Set(messages.map((msg) => msg.chatId))) {
       sqlTouchChat(db, chatId, options.now());
     }
-    db.exec("COMMIT");
     return created;
-  } catch (error) {
-    db.exec("ROLLBACK");
-    throw error;
-  }
+  });
+}
+
+/**
+ * Writes the messages of one transaction like `createMessageRecord`, with the statements and each
+ * chat's skill selection read once: a long batch costs its rows, not a set-up per row.
+ */
+function messageBatchWriter(
+  db: DatabaseSync,
+  options: ResolvedFactoryOptions,
+): (msg: NewChatMessage) => ChatMessage {
+  const library = createMarkdownSkillStore(db, options.now);
+  const insert = sqlMessageInserter(db, options);
+  const skills = new Map<string, ReturnType<typeof library.selection>["skill"]>();
+  const skillOf = (chatId: string): ReturnType<typeof library.selection>["skill"] => {
+    const known = skills.get(chatId);
+    if (known !== undefined) return known;
+    const { skill } = library.selection(chatId);
+    if (skill !== null) library.resolve(skill);
+    skills.set(chatId, skill);
+    return skill;
+  };
+  return (msg) => {
+    const selected = msg.role === "user" ? skillOf(msg.chatId) : null;
+    const message = insert(options.newId(), msg);
+    bindMarkdownSkillTurn(db, message.id, selected);
+    return message;
+  };
 }
 
 // Flat UiStore factory: one thin arrow per store method delegating to a sql* helper. No
@@ -868,6 +895,7 @@ function createMessageBatch(
 function buildStore(db: DatabaseSync, options: ResolvedFactoryOptions): UiStore {
   const stagedTurnAssistants: StagedTurnAssistants = new Map();
   const store: UiStore = {
+    patchCleanup: createPatchCleanupStore(db),
     chatToolReadGrants: createChatReadGrantStore(db),
     memoryLearning: createChatMemoryLearningStore(db),
     chatToolMutations: createChatToolMutationStore(db, options.now),
@@ -935,6 +963,11 @@ function buildStore(db: DatabaseSync, options: ResolvedFactoryOptions): UiStore 
     },
     listMessages: (chatId: string, limit?: number): readonly ChatMessage[] =>
       limit === undefined ? sqlListMessages(db, chatId) : sqlListMessagesLimited(db, chatId, limit),
+    listMessagePage: (
+      chatId: string,
+      limit: number,
+      beforeId?: string,
+    ): ChatMessagePage | undefined => sqlListMessagePage(db, chatId, limit, beforeId),
     listMessagesPrefix: (chatId: string, limit: number): readonly ChatMessage[] =>
       sqlListMessagesPrefixLimited(db, chatId, limit),
     listGatewayMessages: (
@@ -1014,6 +1047,14 @@ function buildStore(db: DatabaseSync, options: ResolvedFactoryOptions): UiStore 
         if (pending.clientTurnId === storedTurnId) stagedTurnAssistants.delete(id);
       }
     },
+    recordTurnImages: (
+      messageId: string,
+      images: readonly ChatTurnImage[],
+      correlationId?: string,
+    ): void => {
+      recordTurnImages(db, messageId, images, options.redactContentString, correlationId);
+    },
+    readTurnImages: (messageId: string): readonly ChatTurnImage[] => readTurnImages(db, messageId),
     discardLegacyTurnUserMessage: (
       chatId: string,
       id: string,

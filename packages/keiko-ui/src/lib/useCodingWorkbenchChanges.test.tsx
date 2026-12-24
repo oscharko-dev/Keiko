@@ -464,7 +464,11 @@ describe("useCodingWorkbenchChanges", () => {
     act(() => view.result.current.retryDiff());
     await flush();
     expect(view.result.current.diffStatus).toBe("ready");
-    expect(stub.getDiff.mock.calls[1]).toEqual(stub.getDiff.mock.calls[0]);
+    // The same read again, with the correlation id of the person's retry.
+    expect(stub.getDiff.mock.calls[1]).toEqual([
+      ...(stub.getDiff.mock.calls[0] ?? []),
+      { correlationId: expect.any(String) },
+    ]);
   });
 
   // #3635: a transient diff-read failure left the panel `status` "ready" (files and history both

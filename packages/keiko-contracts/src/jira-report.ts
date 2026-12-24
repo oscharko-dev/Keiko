@@ -46,7 +46,9 @@ export type JiraReportFailureReason = (typeof JIRA_REPORT_FAILURE_REASONS)[numbe
 export const JIRA_REPORT_SECTIONS = [
   "summary",
   "statuses",
+  "assignees",
   "epics",
+  "sprints",
   "deviations",
   "orphans",
   "uncovered",

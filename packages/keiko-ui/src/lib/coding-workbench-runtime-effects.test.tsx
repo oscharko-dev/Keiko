@@ -141,6 +141,51 @@ describe("useCodingWorkbenchPairingEffect (release-audit F-08/RG-12)", () => {
     warn.mockRestore();
   });
 
+  // #4630: after the machine slept, one failed read left "still checking whether this session is
+  // paired" on screen for good. The read is repeated, bounded, and stops at the first answer.
+  it("reads the pairing again after a failed read and stops once it is answered", async () => {
+    vi.useFakeTimers();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    try {
+      manifestAccessMock.mockReset();
+      manifestAccessMock
+        .mockRejectedValueOnce(new Error("redacted transport failure"))
+        .mockResolvedValue({ session: "paired", manifests: [] });
+      const dispatch = vi.fn();
+      const { unmount } = renderHook(() => useCodingWorkbenchPairingEffect(dispatch));
+      await act(() => vi.advanceTimersByTimeAsync(0));
+      expect(dispatch).toHaveBeenLastCalledWith({ kind: "pairing-set", pairing: "unknown" });
+      await act(() => vi.advanceTimersByTimeAsync(RUNTIME_READINESS_RETRY_DELAYS_MS[0]!));
+      expect(dispatch).toHaveBeenLastCalledWith({ kind: "pairing-set", pairing: "paired" });
+      await act(() => vi.advanceTimersByTimeAsync(120_000));
+      expect(manifestAccessMock).toHaveBeenCalledTimes(2);
+      unmount();
+
+      manifestAccessMock.mockReset().mockRejectedValue(new Error("redacted transport failure"));
+      const failing = renderHook(() => useCodingWorkbenchPairingEffect(dispatch));
+      await act(() => vi.advanceTimersByTimeAsync(120_000));
+      expect(manifestAccessMock).toHaveBeenCalledTimes(
+        RUNTIME_READINESS_RETRY_DELAYS_MS.length + 1,
+      );
+      expect(dispatch).toHaveBeenLastCalledWith({ kind: "pairing-set", pairing: "failed" });
+      manifestAccessMock.mockResolvedValueOnce({ session: "paired", manifests: [] });
+      act(() => requestCodingAppSessionReinspection());
+      await act(() => vi.advanceTimersByTimeAsync(0));
+      expect(dispatch).toHaveBeenLastCalledWith({ kind: "pairing-set", pairing: "paired" });
+      failing.unmount();
+
+      manifestAccessMock.mockClear();
+      const left = renderHook(() => useCodingWorkbenchPairingEffect(dispatch));
+      await act(() => vi.advanceTimersByTimeAsync(0));
+      left.unmount();
+      await act(() => vi.advanceTimersByTimeAsync(120_000));
+      expect(manifestAccessMock).toHaveBeenCalledOnce();
+    } finally {
+      warn.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
   // #2843 review: both cleanup guards. A settled read after unmount must dispatch nothing, or a
   // late answer would revive the pairing dimension of a destroyed workbench.
   it.each(["resolve", "reject"] as const)(
@@ -753,6 +798,54 @@ describe("useCodingWorkbenchRuntimeRefreshEffects", () => {
     vi.unstubAllGlobals();
     window.dispatchEvent(new CustomEvent(GATEWAY_CONFIG_UPDATED_EVENT));
   });
+});
+
+it("quietly re-reads an ended run a few times until its programs are proven to be gone", async () => {
+  vi.useFakeTimers();
+  try {
+    const refreshRun = vi.fn<(quiet?: boolean) => Promise<void>>().mockResolvedValue(undefined);
+    const refresh = vi.fn(() => Promise.resolve());
+    const ended = (processEnd?: "unconfirmed"): CodingWorkbenchRuntimeState => ({
+      ...createInitialCodingWorkbenchRuntimeState(),
+      run: {
+        status: "ready",
+        error: null,
+        value: {
+          schemaVersion: "1",
+          runId: "run-1",
+          state: "succeeded",
+          revision: 1,
+          updatedAt: "2026-07-13T12:00:00.000Z",
+          ...(processEnd === undefined ? {} : { processEnd }),
+        },
+      },
+    });
+    const { rerender, unmount } = renderHook(
+      (state: CodingWorkbenchRuntimeState) =>
+        useCodingWorkbenchRuntimeRefreshEffects({
+          state,
+          intent: { current: { pickedModelId: null } },
+          refreshRun,
+          refreshSource: refresh,
+          refreshRuntime: refresh,
+        }),
+      { initialProps: ended("unconfirmed") },
+    );
+    refreshRun.mockClear();
+    await act(() => vi.advanceTimersByTimeAsync(2_000));
+    expect(refreshRun).toHaveBeenCalledExactlyOnceWith(true);
+    await act(() => vi.advanceTimersByTimeAsync(600_000));
+    expect(refreshRun).toHaveBeenCalledTimes(3);
+
+    rerender(ended());
+    rerender(ended("unconfirmed"));
+    rerender(ended());
+    await act(() => vi.advanceTimersByTimeAsync(600_000));
+    expect(refreshRun).toHaveBeenCalledTimes(3);
+    unmount();
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 // #3390: the description job is dispatched AT the terminal transition and generates a few seconds

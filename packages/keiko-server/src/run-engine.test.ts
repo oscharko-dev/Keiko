@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
 import type { CodingWorkbenchMode } from "@oscharko-dev/keiko-contracts";
-import { startRun, workflowFingerprint } from "./run-engine.js";
+import { startRun, verifyStatusToRun, workflowFingerprint } from "./run-engine.js";
 import { createRunRegistry, type RunRegistry } from "./runs.js";
 import { parseRunRequest, type RunRequest } from "./run-request.js";
 import type { ModelPort } from "@oscharko-dev/keiko-harness";
@@ -251,6 +251,18 @@ describe("startRun verify dispatch", () => {
     expect(record?.status).toBe("completed");
     const completed = record?.sink.buffered().find((e) => e.type === "run:completed");
     expect(completed).toMatchObject({ report: "verify overall=skipped" });
+  });
+
+  it.each([
+    ["passed", "completed"],
+    ["skipped", "completed"],
+    ["denied", "completed"],
+    ["cancelled", "cancelled"],
+    ["failed", "failed"],
+    ["timed-out", "failed"],
+    ["resource-exceeded", "failed"],
+  ] as const)("a verification that ended %s leaves the run %s", (status, run) => {
+    expect(verifyStatusToRun(status)).toBe(run);
   });
 
   it("emits a run:started SSE event with taskType=verify before the run completes", () => {

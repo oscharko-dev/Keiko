@@ -1,4 +1,4 @@
-import { exportJiraReport } from "@oscharko-dev/keiko-connectors";
+import { exportJiraReport, jiraReportSpreadsheetCsv } from "@oscharko-dev/keiko-connectors";
 import {
   JIRA_REPORT_EXPORT_FORMATS,
   JIRA_REPORT_ID_PATTERN,
@@ -58,6 +58,16 @@ function reportFile(
     : { file: exportJiraReport(report, format), source: "memory" };
 }
 
+/** A German spreadsheet reads semicolons and a decimal comma; every other locale keeps RFC 4180. */
+function forLocale(
+  file: JiraReportExportResponse,
+  locale: string | null,
+): JiraReportExportResponse {
+  if (file.format !== "csv" || locale !== "de") return file;
+  const content = jiraReportSpreadsheetCsv(file.content);
+  return { ...file, content, byteCount: Buffer.byteLength(content) };
+}
+
 /**
  * The user-controlled local export of a finished Jira report (#4181): the server renders the stored,
  * computed report as Markdown or CSV and the browser saves the file. A model's prose is never the
@@ -72,7 +82,8 @@ export function exportJiraReportRoute(ctx: RouteContext, deps: UiHandlerDeps): R
     return refused(ctx, deps, "invalid-format", startedAt);
   const exported = reportFile(deps, reportId, chatId, format);
   if (exported === undefined) return refused(ctx, deps, "export-unavailable", startedAt);
-  const { file, source } = exported;
+  const { source } = exported;
+  const file = forLocale(exported.file, ctx.url.searchParams.get("locale"));
   recordJiraReportActivity(deps.activityLog, correlationIdOrUnknown(ctx.correlationId), {
     phase: "export",
     format,

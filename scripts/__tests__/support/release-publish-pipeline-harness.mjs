@@ -127,6 +127,11 @@ function authorizedBuildAttempt(env) {
   return Number.isSafeInteger(attempt) && attempt > 0 ? attempt : 1;
 }
 
+// The attempt that staged the portable targets: a test's own, or the one authorize names.
+function fixtureStageAttempt(stageAttempt, env) {
+  return stageAttempt ?? authorizedBuildAttempt(env);
+}
+
 function portableManifest(target, archivePath, assetId) {
   const archiveBytes = readFileSync(archivePath);
   const archiveSha256 = digestFor(archiveBytes);
@@ -1841,6 +1846,8 @@ export function runPublish({
   extraArgs = [],
   codingRuntimeReleases = codingRuntimeReleasesForPublishTest(),
   signingKeyPair = generateKeyPairSync("ed25519"),
+  // The attempt that staged the portable targets; by default the one authorize names.
+  stageAttempt,
 }) {
   const { binDir, logFile, stateFile, catalogFile, runtimeReleasesFile } = prepareStubDirectory({
     npmBody,
@@ -1858,7 +1865,7 @@ export function runPublish({
       ...qualificationEnv,
     },
   });
-  fixtureBuildAttempt = authorizedBuildAttempt(env);
+  fixtureBuildAttempt = fixtureStageAttempt(stageAttempt, env);
   if (portableAssets) {
     env.KEIKO_PORTABLE_ASSETS_MANIFEST = writePortableAssetsFixture(
       portableDir,

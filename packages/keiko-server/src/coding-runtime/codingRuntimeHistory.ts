@@ -13,9 +13,11 @@ import type {
   CodingWorkbenchRuntimeStartRequest,
   WorkspaceInstance,
 } from "@oscharko-dev/keiko-contracts";
-import type {
-  CodingHistoryDetail,
-  CodingHistoryTask,
+import {
+  isCodingTaskAutomaticMessageType,
+  type ChatMessage,
+  type CodingHistoryDetail,
+  type CodingHistoryTask,
 } from "@oscharko-dev/keiko-contracts/bff-wire";
 import {
   activityLogEvent,
@@ -24,6 +26,7 @@ import {
 import type {
   CodingHistoryFork,
   CodingHistoryForkPlan,
+  CodingHistoryStore,
   CodingHistoryTaskScope,
 } from "../store/codingHistory.js";
 import type { UiStore } from "../store/types.js";
@@ -75,6 +78,8 @@ const HISTORY_OPERATION = defineActivityLogOperation({
     conversationId: { type: "string", dataClass: "opaque-id", required: false, maxLength: 128 },
     runId: { type: "string", dataClass: "opaque-id", required: false, maxLength: 128 },
     messageCount: { type: "integer", dataClass: "count", required: true },
+    taskCount: { type: "integer", dataClass: "count", required: false },
+    earlierPage: { type: "boolean", dataClass: "closed-enum", required: false },
     truncated: { type: "boolean", dataClass: "closed-enum", required: true },
     captureSource: {
       type: "string",
@@ -101,6 +106,7 @@ const HISTORY_OPERATION = defineActivityLogOperation({
     },
     titleChanged: { type: "boolean", dataClass: "closed-enum", required: false },
     branchChanged: { type: "boolean", dataClass: "closed-enum", required: false },
+    noteClosed: { type: "boolean", dataClass: "closed-enum", required: false },
     errorClass: { type: "string", dataClass: "error-kind", required: false, maxLength: 64 },
     frames: {
       type: "string-array",
@@ -149,6 +155,8 @@ interface HistoryLogInput {
   readonly conversationId?: string;
   readonly runId?: string;
   readonly messageCount?: number;
+  readonly taskCount?: number;
+  readonly earlierPage?: boolean;
   readonly truncated?: boolean;
   readonly captureSource?: "native-history" | "display-projection";
   readonly projectRegistered?: boolean;
@@ -271,25 +279,48 @@ function digest(value: string): string {
   return createHash("sha256").update(value).digest("hex");
 }
 
-function boundedContext(messages: readonly { readonly role: string; readonly content: string }[]): {
+type ContextMessage = Pick<ChatMessage, "role" | "content"> &
+  Partial<Pick<ChatMessage, "taskType">>;
+
+function boundedContext(
+  pages: Iterable<{ readonly messages: readonly ChatMessage[]; readonly before?: string }>,
+): {
   readonly text: string;
   readonly truncated: boolean;
   readonly count: number;
+  readonly sourceCount?: number;
 } {
-  const selected: { role: string; content: string }[] = [];
+  const selected: ContextMessage[] = [];
   let size = 2;
-  let truncated = false;
-  for (const message of [...messages].reverse()) {
-    const next = { role: message.role, content: message.content };
-    const length = JSON.stringify(next).length + 1;
-    if (size + length > 24_000) {
-      truncated = true;
-      break;
+  let sourceCount = 0;
+  for (const page of pages) {
+    sourceCount += page.messages.length;
+    for (const { role, content, taskType } of [...page.messages].reverse()) {
+      const next = {
+        role,
+        content,
+        ...(isCodingTaskAutomaticMessageType(taskType) ? { taskType } : {}),
+      };
+      size += JSON.stringify(next).length + 1;
+      if (size > 24_000) {
+        selected.reverse();
+        return {
+          text: JSON.stringify(selected),
+          truncated: true,
+          count: selected.length,
+          ...(page.before === undefined ? { sourceCount } : {}),
+        };
+      }
+      selected.push(next);
     }
-    selected.unshift(next);
-    size += length;
   }
-  return { text: JSON.stringify(selected), truncated, count: selected.length };
+  selected.reverse();
+  return {
+    text: JSON.stringify(selected),
+    truncated: false,
+    count: selected.length,
+    sourceCount,
+  };
 }
 
 export interface CodingHistoryMessage {
@@ -317,7 +348,7 @@ function isReadinessHandshake(role: string, content: string): boolean {
  * run's intent. Later operator messages of the same run stay — they are follow-ups, not echoes.
  * A source that no longer holds the task prompt (`intentEchoPresent` false) skips no message.
  */
-function operatorConversation<T extends { readonly role: string }>(
+function operatorConversation<T extends { readonly role: string; readonly origin?: "keiko" }>(
   messages: readonly T[],
   contentOf: (message: T) => string,
   intentEchoPresent = true,
@@ -332,7 +363,7 @@ function operatorConversation<T extends { readonly role: string }>(
     }
     if (message.role === "user") inHandshake = false;
     if (inHandshake) continue;
-    if (message.role === "user" && !intentEchoed) {
+    if (message.role === "user" && message.origin !== "keiko" && !intentEchoed) {
       intentEchoed = true;
       continue;
     }
@@ -409,20 +440,26 @@ export class CodingRuntimeHistory {
   public list(correlationId: string): readonly CodingHistoryTask[] {
     const operator = this.operator();
     const tasks = operator === undefined ? [] : (this.store.codingHistory?.list(operator) ?? []);
-    recordHistory(this.log, "read", { correlationId });
+    recordHistory(this.log, "read", { correlationId, taskCount: tasks.length });
     return tasks;
   }
 
-  public detail(id: string, correlationId: string): CodingHistoryDetail | undefined {
+  public detail(
+    id: string,
+    correlationId: string,
+    before?: string,
+  ): CodingHistoryDetail | undefined {
     const operator = this.operator();
     const detail =
-      operator === undefined ? undefined : this.store.codingHistory?.detail(id, operator);
+      operator === undefined ? undefined : this.store.codingHistory?.detail(id, operator, before);
     if (detail !== undefined)
       recordHistory(this.log, "read", {
         correlationId,
         conversationId: id,
         messageCount: detail.messages.length,
-        truncated: detail.truncated,
+        earlierPage: before !== undefined,
+        // A page is a complete read: the store marks older messages only with the cursor to them.
+        truncated: false,
       });
     return detail;
   }
@@ -460,16 +497,23 @@ export class CodingRuntimeHistory {
     request: CodingTaskExportRequest,
     options: Omit<CodingTaskExportOptions, "format">,
   ): CodingTaskExportResult {
+    let read: ReturnType<CodingHistoryStore["detailReader"]> | undefined;
     return runCodingTaskExport(
       this.log,
       request,
+      (before) => {
+        const operator = this.operator();
+        if (operator === undefined) return undefined;
+        read ??= this.store.codingHistory?.detailReader(request.taskId, operator);
+        return read?.(before);
+      },
+      options,
       () => {
         const operator = this.operator();
         return operator === undefined
           ? undefined
-          : this.store.codingHistory?.detail(request.taskId, operator);
+          : this.store.codingHistory?.messageCount(request.taskId, operator);
       },
-      options,
     );
   }
 
@@ -625,7 +669,8 @@ export class CodingRuntimeHistory {
 
   /**
    * What a fork of another task would inherit, or `undefined` when it cannot be made: the source is
-   * not this operator's, not in the active workspace, or the fork point is not one of its user turns.
+   * not this operator's, not in the active workspace, or the fork point is not a message the
+   * person wrote.
    */
   public planFork(
     fork: CodingWorkbenchRuntimeForkRequest,
@@ -676,14 +721,14 @@ export class CodingRuntimeHistory {
   public initialContext(runId: string): string | undefined {
     const task = this.forRun(runId);
     if (task === undefined) return undefined;
-    const messages = this.store.codingHistory?.messagesBeforeRun(task.id, runId) ?? [];
-    if (messages.length === 0) return undefined;
-    const context = boundedContext(messages);
+    const pages = this.store.codingHistory?.messagesBeforeRun(task.id, runId) ?? [];
+    const context = boundedContext(pages);
+    if (context.sourceCount === 0) return undefined;
     recordHistory(this.log, "context-restored", {
       correlationId: runId,
       runId,
       conversationId: task.id,
-      sourceMessageCount: messages.length,
+      ...(context.sourceCount === undefined ? {} : { sourceMessageCount: context.sourceCount }),
       messageCount: context.count,
       contextByteCount: Buffer.byteLength(context.text, "utf8"),
       contextDigest: digest(context.text),
@@ -854,7 +899,11 @@ export class CodingRuntimeHistory {
 
   public update(
     id: string,
-    patch: { readonly title?: string; readonly status?: "active" | "completed" },
+    patch: {
+      readonly title?: string;
+      readonly status?: "active" | "completed";
+      readonly closedRunNote?: string;
+    },
     correlationId: string,
   ): CodingHistoryTask | undefined {
     const operator = this.operator();
@@ -868,6 +917,9 @@ export class CodingRuntimeHistory {
         previousStatus: before.status,
         status: task.status,
         titleChanged: before.title !== task.title,
+        ...(patch.closedRunNote === undefined
+          ? {}
+          : { runId: patch.closedRunNote, noteClosed: true }),
       });
     return task;
   }

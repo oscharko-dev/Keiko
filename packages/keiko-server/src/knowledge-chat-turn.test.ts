@@ -458,6 +458,39 @@ it("refuses connected Knowledge-only tools with an accurate service-neutral mess
   expect(factory).not.toHaveBeenCalled();
 });
 
+it("leaves a Pod question to the plain-text path when the route searches the Pods itself", async () => {
+  const { pod, deps } = await fixture();
+  configure(deps, 1024, 4096, false);
+  const accepted = deps.store.admitChatTurn("knowledge-plain-text", {
+    chatId: pod.chatId,
+    role: "user",
+    content: "Read the attached document",
+    timestamp: Date.now(),
+    runId: undefined,
+    workflowId: undefined,
+    workflowStatus: undefined,
+    shortResult: undefined,
+    taskType: undefined,
+  });
+  if (accepted.kind !== "admitted") throw new TypeError("Expected accepted human turn");
+  const turn = (): ReturnType<typeof createChatToolTurn> =>
+    createChatToolTurn(
+      deps,
+      MODEL,
+      accepted.userMessage,
+      new AbortController().signal,
+      "knowledge-plain-text",
+      { searchesKnowledge: true },
+    );
+
+  await expect(turn()).resolves.toBeUndefined();
+  // The same Chat with a GitHub Pod switched on: its content is reachable only through tools, so the
+  // question is refused instead of answered without it.
+  const githubPodId = "aa6262ad-003d-4440-8519-5b84c3f87f01";
+  deps.store.updateChat(pod.chatId, { githubPodId }, { verifiedGitHubPodId: githubPodId });
+  await expect(turn()).rejects.toBeInstanceOf(ConversationModelNotReadyError);
+});
+
 it.each([
   { tool: "knowledge.requirements", args: {} },
   { tool: "knowledge.documents", args: { view: "inventory" } },

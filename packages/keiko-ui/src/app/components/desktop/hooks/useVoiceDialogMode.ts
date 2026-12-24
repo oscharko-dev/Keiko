@@ -95,11 +95,20 @@ export function writeVoicePersonaPreference(persona: VoicePersona): void {
   try {
     if (typeof window !== "undefined") {
       window.localStorage.setItem(VOICE_PERSONA_STORAGE_KEY, persona);
-      window.dispatchEvent(new CustomEvent(VOICE_PERSONA_CHANGED_EVENT, { detail: persona }));
     }
   } catch {
     // best-effort: a non-persisted preference is acceptable; the in-memory selection still applies.
   }
+  // Announced also when storage refused the write: an open Chat must follow the change either way.
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent(VOICE_PERSONA_CHANGED_EVENT, { detail: persona }));
+  }
+}
+
+function personaOrUndefined(value: unknown): VoicePersona | undefined {
+  return typeof value === "string" && VALID_PERSONAS.has(value)
+    ? (value as VoicePersona)
+    : undefined;
 }
 
 export function useVoiceDialogMode(options: UseVoiceDialogModeOptions): VoiceDialogMode {
@@ -153,25 +162,24 @@ export function useVoiceDialogMode(options: UseVoiceDialogModeOptions): VoiceDia
     );
   }, [availablePersonas]);
 
+  // The announced voice is the person's latest choice, so it is kept even while an empty probe
+  // offers nothing to validate it against; the effect above and `persona` validate it as soon as
+  // the list returns. Without a usable value the stored preference decides again.
   useEffect(() => {
-    if (typeof window === "undefined" || availablePersonas.length === 0) {
-      return;
-    }
-    const applyStoredPreference = (): void => {
-      setChoice(readVoicePersonaPreference(availablePersonas) ?? availablePersonas[0]!);
+    if (typeof window === "undefined") return;
+    const applyAnnounced = (event: Event): void => {
+      setChoice(personaOrUndefined((event as CustomEvent<unknown>).detail));
     };
-    const applyStoragePreference = (event: StorageEvent): void => {
-      if (event.key === VOICE_PERSONA_STORAGE_KEY) {
-        applyStoredPreference();
-      }
+    const applyStored = (event: StorageEvent): void => {
+      if (event.key === VOICE_PERSONA_STORAGE_KEY) setChoice(personaOrUndefined(event.newValue));
     };
-    window.addEventListener(VOICE_PERSONA_CHANGED_EVENT, applyStoredPreference);
-    window.addEventListener("storage", applyStoragePreference);
+    window.addEventListener(VOICE_PERSONA_CHANGED_EVENT, applyAnnounced);
+    window.addEventListener("storage", applyStored);
     return () => {
-      window.removeEventListener(VOICE_PERSONA_CHANGED_EVENT, applyStoredPreference);
-      window.removeEventListener("storage", applyStoragePreference);
+      window.removeEventListener(VOICE_PERSONA_CHANGED_EVENT, applyAnnounced);
+      window.removeEventListener("storage", applyStored);
     };
-  }, [availablePersonas]);
+  }, []);
 
   // Leaving is forced the moment the deployment stops offering dialogue, so a capability that flips to
   // unavailable mid-session can never leave the controls stranded in an active state (AC3).

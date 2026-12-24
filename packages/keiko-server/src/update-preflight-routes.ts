@@ -21,7 +21,13 @@ import {
   type RegistryOutcome,
 } from "./update-preflight-registry.js";
 import { readBundledCatalogFromDisk, validateBundledCatalog } from "./update-preflight-catalog.js";
-import { impactFromCatalog } from "./update-preflight-impact.js";
+import {
+  blocker,
+  impactFromCatalog,
+  packageReviewBlocked,
+  type CatalogImpactResolution,
+} from "./update-preflight-impact.js";
+import type { PackageImpactSource } from "./update-package-updates.js";
 import {
   currentVersionReport,
   degradedRegistryReport,
@@ -41,7 +47,12 @@ interface UpdatePreflightRuntimeOptions {
   readonly clock?: (() => Date) | undefined;
   readonly installMode?: (() => UpdateInstallMode) | undefined;
   readonly candidateAuthority?: UpdateCandidateAuthority | undefined;
+  /** Reads what a newer npm version changes from that version's own package (ADR-0099, npm updates). */
+  readonly packageImpact?: PackageImpactSource | undefined;
 }
+
+/** A passive read never downloads: it only reports what a check the person asked for has learned. */
+type PreflightReading = "passive" | "asked";
 
 export interface UpdatePreflightService {
   getStartupReport(deps: UiHandlerDeps, correlationId?: string): Promise<UpdatePreflightReport>;
@@ -49,28 +60,61 @@ export interface UpdatePreflightService {
   runValidationCheck?(deps: UiHandlerDeps): Promise<UpdatePreflightReport>;
 }
 
+interface PreflightRun {
+  readonly deps: UiHandlerDeps;
+  readonly options: UpdatePreflightRuntimeOptions;
+  readonly mode: UpdateInstallMode;
+  readonly reading: PreflightReading;
+  readonly correlationId: string | undefined;
+}
+
+/**
+ * What the target version changes. The catalog inside the running package only knows the versions
+ * up to its own, so for a newer one the reviewed catalog of that version itself is read. Without
+ * this step every npm installation refused every update as "release-impact-missing".
+ */
+async function packageImpactResolution(
+  run: PreflightRun,
+  currentVersion: string,
+  targetVersion: string,
+): Promise<CatalogImpactResolution> {
+  const { deps, options, mode, reading, correlationId } = run;
+  const bundled = impactFromCatalog(
+    validateBundledCatalog(options.bundledCatalog) ?? readBundledCatalogFromDisk(deps.diagnostics),
+    currentVersion,
+    targetVersion,
+  );
+  if (bundled.targetReviewed || options.packageImpact === undefined) return bundled;
+  const review =
+    reading === "asked"
+      ? await options.packageImpact.review(mode, targetVersion, correlationId)
+      : options.packageImpact.known(mode, targetVersion);
+  if (review === undefined) return bundled;
+  if (review === "not-loaded") return packageReviewBlocked("release-impact-not-loaded");
+  return review.status === "reviewed"
+    ? impactFromCatalog(review.catalog, currentVersion, targetVersion)
+    : packageReviewBlocked(review.code);
+}
+
 async function updateAvailableReport(
-  deps: UiHandlerDeps,
+  run: PreflightRun,
   base: ReturnType<typeof reportBase>,
   currentVersion: string,
   targetVersion: string,
   registry: Awaited<ReturnType<typeof fetchRegistryLatestVersion>>,
-  options: UpdatePreflightRuntimeOptions,
-  correlationId: string | undefined,
 ): Promise<UpdatePreflightReport> {
-  const catalog =
-    validateBundledCatalog(options.bundledCatalog) ?? readBundledCatalogFromDisk(deps.diagnostics);
-  const impactResolution = impactFromCatalog(catalog, currentVersion, targetVersion);
+  const { deps, correlationId } = run;
+  const impactResolution = await packageImpactResolution(run, currentVersion, targetVersion);
+  const blockers = [...impactResolution.blockers];
+  if (registry.manualUpdateReason !== undefined) {
+    blockers.push(blocker("one-click-ineligible", registry.manualUpdateReason, "normal", true));
+  }
   const github = await fetchGitHubRelease(deps, targetVersion, correlationId);
   const fallbackRelease = fallbackReleaseFromImpact(targetVersion, impactResolution.impact);
-  return updateAvailableReportFromOutcomes(
-    base,
-    targetVersion,
-    registry,
-    github,
-    fallbackRelease,
-    impactResolution,
-  );
+  return updateAvailableReportFromOutcomes(base, targetVersion, registry, github, fallbackRelease, {
+    ...impactResolution,
+    blockers,
+  });
 }
 
 function processEnvFrom(deps: UiHandlerDeps): NodeJS.ProcessEnv {
@@ -233,12 +277,11 @@ async function checkedRegistry(
 }
 
 async function packageManagerPreflightReport(
-  deps: UiHandlerDeps,
+  run: PreflightRun,
   base: ReturnType<typeof reportBase>,
   currentVersion: string,
-  options: UpdatePreflightRuntimeOptions,
-  correlationId: string | undefined,
 ): Promise<UpdatePreflightReport> {
+  const { deps, correlationId } = run;
   const registry = await checkedRegistry(deps, currentVersion, correlationId);
   if (registry.status !== "ok" || registry.latestVersion === undefined) {
     return degradedRegistryReport(base, registry);
@@ -249,21 +292,14 @@ async function packageManagerPreflightReport(
     const github = await fetchGitHubRelease(deps, reportedVersion, correlationId);
     return currentVersionReport(base, reportedVersion, registry, github);
   }
-  return updateAvailableReport(
-    deps,
-    base,
-    currentVersion,
-    registry.latestVersion,
-    registry,
-    options,
-    correlationId,
-  );
+  return updateAvailableReport(run, base, currentVersion, registry.latestVersion, registry);
 }
 
 export async function runUpdatePreflight(
   deps: UiHandlerDeps,
   options: UpdatePreflightRuntimeOptions = {},
   correlationId?: string,
+  reading: PreflightReading = "asked",
 ): Promise<UpdatePreflightReport> {
   const currentVersion =
     typeof options.currentVersion === "function"
@@ -290,25 +326,79 @@ export async function runUpdatePreflight(
   );
   const report =
     portableReport ??
-    (await packageManagerPreflightReport(deps, base, currentVersion, options, correlationId));
+    (await packageManagerPreflightReport(
+      { deps, options, mode, reading, correlationId },
+      base,
+      currentVersion,
+    ));
   const candidate = options.candidateAuthority?.issue(report, mode, correlationId);
   return candidate === undefined ? report : { ...report, candidate };
+}
+
+/** What the registry did not hand over now. A full disk or a locked folder is news, not a gap. */
+const UNREAD_PACKAGE: ReadonlySet<string> = new Set([
+  "package-sign-in-required",
+  "package-checksum-mismatch",
+  "package-unreadable",
+  "package-download-failed",
+]);
+
+/** A check that could not read something now; an earlier one that could is worth more than it. */
+function readingFailed(report: UpdatePreflightReport): boolean {
+  // The portable kind reads its release from GitHub and does not use the registry.
+  const source =
+    report.registryStatus === "not-used" ? report.releaseMetadataStatus : report.registryStatus;
+  return (
+    source === "unavailable" ||
+    source === "malformed" ||
+    report.blockers.some(({ code }) => UNREAD_PACKAGE.has(code))
+  );
 }
 
 export function createUpdatePreflightService(
   options: UpdatePreflightRuntimeOptions = {},
 ): UpdatePreflightService {
-  let startupPromise: Promise<UpdatePreflightReport> | undefined;
+  let latest: Promise<UpdatePreflightReport> | undefined;
+  let shown: UpdatePreflightReport | undefined;
+  // A candidate is valid for minutes, the window may be opened again hours later.
+  const withLiveCandidate = (
+    deps: UiHandlerDeps,
+    report: UpdatePreflightReport,
+    correlationId: string | undefined,
+  ): UpdatePreflightReport => {
+    const { candidate, ...bare } = report;
+    const now = (options.clock?.() ?? new Date()).getTime();
+    if (candidate === undefined || Date.parse(candidate.expiresAt) > now) return report;
+    const mode = installModeForPreflight(deps, options);
+    const renewed = options.candidateAuthority?.issue(bare, mode, correlationId);
+    return renewed === undefined ? bare : { ...bare, candidate: renewed };
+  };
   return {
-    getStartupReport(deps, correlationId): Promise<UpdatePreflightReport> {
-      startupPromise ??= runUpdatePreflight(deps, options, correlationId);
-      return startupPromise;
+    async getStartupReport(deps, correlationId): Promise<UpdatePreflightReport> {
+      latest ??= runUpdatePreflight(deps, options, correlationId, "passive");
+      const cached = await latest;
+      const report = withLiveCandidate(deps, cached, correlationId);
+      if (report !== cached) latest = Promise.resolve(report);
+      shown = report;
+      return report;
     },
-    runManualCheck(deps, correlationId): Promise<UpdatePreflightReport> {
-      return runUpdatePreflight(deps, options, correlationId);
+    async runManualCheck(deps, correlationId): Promise<UpdatePreflightReport> {
+      const report = await runUpdatePreflight(deps, options, correlationId);
+      const gap = latest === undefined || (shown !== undefined && readingFailed(shown));
+      if (gap || !readingFailed(report)) {
+        latest = Promise.resolve(report);
+        shown = report;
+      }
+      return report;
     },
+    // Asks again before the update starts. It never loads a version the person has not seen.
     runValidationCheck(deps): Promise<UpdatePreflightReport> {
-      return runUpdatePreflight(deps, { ...options, candidateAuthority: undefined });
+      return runUpdatePreflight(
+        deps,
+        { ...options, candidateAuthority: undefined },
+        undefined,
+        "passive",
+      );
     },
   };
 }

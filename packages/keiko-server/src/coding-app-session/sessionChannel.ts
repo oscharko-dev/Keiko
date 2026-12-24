@@ -11,19 +11,23 @@ import { UNKNOWN_CORRELATION_ID } from "../correlation.js";
 import type {
   CodingSafeActivityAnswerPage,
   CodingSafeActivityTextPart,
+  CodingSafeActivitySentPicture,
   CodingSafeActivityToolDetail,
 } from "@oscharko-dev/keiko-contracts";
 import {
   contentFreeCodingAppSessionAnswerResponse,
   contentFreeCodingAppSessionChannelSnapshot,
+  contentFreeCodingAppSessionSentPictureResponse,
   contentFreeCodingAppSessionToolDetailResponse,
   validateCodingAppSessionAnswerResponse,
   validateCodingAppSessionChannelContent,
   validateCodingAppSessionChannelSnapshot,
+  validateCodingAppSessionSentPictureResponse,
   validateCodingAppSessionToolDetailResponse,
   type CodingAppSessionAnswerResponse,
   type CodingAppSessionChannelContent,
   type CodingAppSessionChannelSnapshot,
+  type CodingAppSessionSentPictureResponse,
   type CodingAppSessionToolDetailResponse,
 } from "./channelContract.js";
 import {
@@ -64,6 +68,17 @@ export interface CodingAppSessionContentSource {
   readonly toolDetailFor?:
     | ((request: CodingAppSessionToolDetailRequest) => CodingSafeActivityToolDetail | null)
     | undefined;
+  /** One picture a listed message was sent with; absent serves none. */
+  readonly sentPictureFor?:
+    | ((request: CodingAppSessionSentPictureRequest) => CodingSafeActivitySentPicture | null)
+    | undefined;
+}
+
+/** Which sent picture a paired session asks for; read from the request, so untrusted. */
+export interface CodingAppSessionSentPictureRequest {
+  readonly runId: string;
+  readonly messageId: string;
+  readonly index: number;
 }
 
 /** Which call's detail a paired session asks for; read from the request, so untrusted. */
@@ -169,6 +184,15 @@ export interface CodingAppSessionChannel {
     request: CodingAppSessionToolDetailRequest,
     observation?: SessionProofObservation,
   ) => CodingAppSessionToolDetailResponse;
+  /**
+   * One sent picture for a valid session; the same picture-free response for every invalid
+   * presentation and every picture there is none of (ADR-0141 D6).
+   */
+  readonly sentPicture: (
+    cookieToken: string | undefined,
+    request: CodingAppSessionSentPictureRequest,
+    observation?: SessionProofObservation,
+  ) => CodingAppSessionSentPictureResponse;
   readonly rotate: (
     cookieToken: string | undefined,
     correlationId?: string,
@@ -302,6 +326,24 @@ function projectToolDetail(
     validateCodingAppSessionToolDetailResponse(response).ok
     ? response
     : contentFreeCodingAppSessionToolDetailResponse();
+}
+
+function projectSentPicture(
+  contentSource: CodingAppSessionContentSource | undefined,
+  request: CodingAppSessionSentPictureRequest,
+): CodingAppSessionSentPictureResponse {
+  const picture = contentSource?.sentPictureFor?.(request) ?? null;
+  const response: CodingAppSessionSentPictureResponse = {
+    ...contentFreeCodingAppSessionSentPictureResponse(),
+    picture,
+  };
+  // Never serve a picture that breaks the published contract or answers another question.
+  return picture?.runId === request.runId &&
+    picture.messageId === request.messageId &&
+    picture.index === request.index &&
+    validateCodingAppSessionSentPictureResponse(response).ok
+    ? response
+    : contentFreeCodingAppSessionSentPictureResponse();
 }
 
 function projectAnswerPage(
@@ -663,7 +705,7 @@ function rotateSession(
 function verifiedReads(
   registry: CodingAppSessionChannelDeps["registry"],
   contentSource: CodingAppSessionChannelDeps["contentSource"],
-): Pick<CodingAppSessionChannel, "snapshot" | "answerPage" | "toolDetail"> {
+): Pick<CodingAppSessionChannel, "snapshot" | "answerPage" | "toolDetail" | "sentPicture"> {
   return {
     snapshot: (cookieToken, observation): CodingAppSessionChannelSnapshot => {
       const session = registry.verify(cookieToken, observation);
@@ -679,6 +721,12 @@ function verifiedReads(
       const session = registry.verify(cookieToken, observation);
       if (session === undefined) return contentFreeCodingAppSessionToolDetailResponse();
       return projectToolDetail(contentSource, request);
+    },
+    // The history loads its pictures by itself, so a read never renews the session (ADR-0141).
+    sentPicture: (cookieToken, request, observation): CodingAppSessionSentPictureResponse => {
+      const session = registry.inspect(cookieToken, observation);
+      if (session === undefined) return contentFreeCodingAppSessionSentPictureResponse();
+      return projectSentPicture(contentSource, request);
     },
   };
 }

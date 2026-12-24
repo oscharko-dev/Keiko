@@ -261,6 +261,14 @@ export const INDEXING_EMBEDDING_STOPPED_ERROR_CODES = Object.freeze([
   "MAJORITY_DOCUMENTS_FAILED",
 ] as const);
 
+// A run ends with one of these because the central search model changed under it, or is being
+// changed. Nothing in the pod is broken: it needs processing again, and no surface calls it failed.
+export const INDEXING_SEARCH_MODEL_CHANGED_ERROR_CODES = Object.freeze([
+  "INCOMPATIBLE_EMBEDDING_IDENTITY",
+  "SEARCH_MODEL_CHANGED",
+  "SEARCH_MODEL_CHANGE_RUNNING",
+] as const);
+
 export interface IndexingJobError {
   readonly code: string;
   readonly message: string;
@@ -273,6 +281,8 @@ export interface IndexingJobError {
    * ladder for every remaining document. Absent means "deterministic or unclassified".
    */
   readonly transient?: boolean | undefined;
+  /** True when the model answered and refused this text itself (too long, not acceptable input). */
+  readonly inputRefused?: boolean | undefined;
 }
 
 export interface IndexingJobRecord {
@@ -364,6 +374,8 @@ export interface CapsuleHealth {
   readonly capsuleId: KnowledgeCapsuleId;
   readonly sourceIds: readonly KnowledgeSourceId[];
   readonly lifecycleState: CapsuleLifecycleState;
+  // Present only while the pod is processed again and still answers from a complete index.
+  readonly answersWhileIndexing?: true;
   readonly storageSizeBytes: number;
   readonly documentCount: number;
   readonly chunkCount: number;

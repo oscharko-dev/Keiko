@@ -661,7 +661,7 @@ describe("GroundedAnswer", () => {
     expect(screen.getAllByText(/Partial coverage/).length).toBeGreaterThan(0);
     expect(screen.getByText(/At least 5 files were not searched/)).toBeInTheDocument();
     expect(screen.getByText(/1 no text layer/)).toBeInTheDocument();
-    expect(screen.getByText(/1 password-protected document/)).toBeInTheDocument();
+    expect(screen.getByText(/1 protected document or old Office format/)).toBeInTheDocument();
     expect(screen.getByText(/2 unsupported format/)).toBeInTheDocument();
     expect(screen.getByText(/1 malformed document/)).toBeInTheDocument();
     expect(
@@ -804,6 +804,60 @@ describe("GroundedAnswer", () => {
     else expect(notice).not.toHaveTextContent("more Knowledge Pod");
     fireEvent.click(within(notice).getByRole("button", { name: "Open Knowledge Pods" }));
     expect(managePods).toHaveBeenCalledExactlyOnceWith(true);
+  });
+
+  // #4963: when the search model stops answering, only the keyword lane finds passages. The answer
+  // has to say so where the person reads it, not only inside the closed activity panel.
+  function keywordOnlyActivity(
+    pod: Partial<KnowledgePodRetrievalActivity["pods"][number]>,
+  ): KnowledgePodRetrievalActivity {
+    return retrievalActivity({ pods: [{ ...retrievalActivityPod(), ...pod }] });
+  }
+
+  it("says that an answer was searched by keywords only and leads to the search model", () => {
+    const manageModels = vi.fn();
+    render(
+      <ConnectorWindowsProvider
+        value={{ managePods: vi.fn(), manageServers: vi.fn(), manageModels }}
+      >
+        <GroundedAnswer
+          answer={{
+            ...localKnowledgeAnswer(),
+            retrievalActivity: keywordOnlyActivity({
+              state: "degraded",
+              reasonCodes: ["embedding-failed"],
+              keywordOnly: true,
+            }),
+          }}
+          busy={false}
+        />
+      </ConnectorWindowsProvider>,
+    );
+
+    const notice = screen.getByRole("note", { name: "Searched by keywords only" });
+    expect(notice).toHaveTextContent(
+      `The search model did not answer for ${retrievalActivityPod().displayName}. Passages worded differently may be missing.`,
+    );
+    fireEvent.click(within(notice).getByRole("button", { name: "Check search model" }));
+    expect(manageModels).toHaveBeenCalledOnce();
+  });
+
+  // A degraded search the model did answer carries the same reason code and must not say this.
+  it("shows no search-model notice for a degraded search that the model answered", () => {
+    render(
+      <GroundedAnswer
+        answer={{
+          ...localKnowledgeAnswer(),
+          retrievalActivity: keywordOnlyActivity({
+            state: "degraded",
+            reasonCodes: ["embedding-failed"],
+          }),
+        }}
+        busy={false}
+      />,
+    );
+
+    expect(screen.queryByText("Searched by keywords only")).toBeNull();
   });
 
   it("omits Knowledge Pod retrieval activity when no activity or pod rows exist", () => {

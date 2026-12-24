@@ -94,6 +94,7 @@ export interface NativeQuestionPortDeps {
   readonly tree: NativeSessionTreeRun;
   /** False once the run closed: an answer or rejection finished after that is not acknowledged. */
   readonly open: () => boolean;
+  readonly signal?: AbortSignal | undefined;
   readonly activityLog: ServerLogSink | undefined;
   /** Called with the error of a failed read or reply before it is rethrown. */
   readonly onFailure: (error: unknown) => void;
@@ -105,6 +106,14 @@ export interface NativeQuestionPort {
   readonly list: () => Promise<readonly OpenCodeQuestionRequest[]>;
   readonly answer: (requestId: string, answers: readonly (readonly string[])[]) => Promise<boolean>;
   readonly reject: (requestId: string) => Promise<boolean>;
+}
+
+/** Only cancellation by the closing run is routine. Other transport failures remain visible. */
+export function nativeReplyAborted(signal: AbortSignal | undefined, error: unknown): boolean {
+  return (
+    signal?.aborted === true &&
+    (error === signal.reason || (error instanceof Error && error.name === "AbortError"))
+  );
 }
 
 export function createNativeQuestionPort(deps: NativeQuestionPortDeps): NativeQuestionPort {
@@ -124,11 +133,15 @@ async function routeForms(deps: NativeQuestionPortDeps): Promise<FormRouting> {
   const byId = new Map<string, V2Form>();
   const directories = [...new Set([tree.workspaceRoot, ...(tree.locations ?? [])])];
   // Each location's forms are an independent read; they are merged in the locations' order.
-  const listedForms = await Promise.all(directories.map((directory) => client.forms(directory)));
+  const listedForms = await Promise.all(
+    directories.map((directory) => client.forms(directory, deps.signal)),
+  );
   for (const form of listedForms.flat()) if (typeof form.id === "string") byId.set(form.id, form);
   const listed = [...byId.values()];
   const asking = [...new Set(listed.flatMap(formSession))].filter((id) => id !== tree.sessionId);
-  const children = new Set(await admitNativeChildren(client, tree, asking, undefined));
+  const children = new Set(
+    deps.open() ? await admitNativeChildren(client, tree, asking, deps.signal) : [],
+  );
   const routed = listed.flatMap((form): readonly RoutedForm[] => {
     const [sessionId] = formSession(form);
     const formId = form.id;
@@ -163,6 +176,7 @@ async function listQuestions(
 ): Promise<readonly OpenCodeQuestionRequest[]> {
   try {
     const routing = await routeForms(deps);
+    if (!deps.open()) return [];
     noteListed(deps, routing);
     // One form at a time: the Activity Log records each refused form's dismissal right after its
     // refusal, so the evidence of every form stays together.
@@ -170,6 +184,7 @@ async function listQuestions(
       index: number,
       requests: readonly OpenCodeQuestionRequest[],
     ): Promise<readonly OpenCodeQuestionRequest[]> => {
+      if (!deps.open()) return [];
       const routed = routing.routed[index];
       if (routed === undefined) return requests;
       const request = representedForm(deps, routing, routed);
@@ -178,6 +193,7 @@ async function listQuestions(
     };
     return await represent(0, []);
   } catch (error) {
+    if (nativeReplyAborted(deps.signal, error)) return [];
     deps.onFailure(error);
     throw error;
   }
@@ -218,7 +234,9 @@ async function dismissForm(
   routing: FormRouting,
   routed: RoutedForm,
 ): Promise<void> {
-  await deps.client.cancelForm(routed.sessionId, routed.formId);
+  if (!deps.open()) return;
+  await deps.client.cancelForm(routed.sessionId, routed.formId, deps.signal);
+  if (!deps.open()) return;
   recordRouted(deps, {
     action: "dismiss",
     outcome: "dismissed",
@@ -244,15 +262,25 @@ async function answerQuestion(
     if (!answersMatchQuestions(projectOpenCodeV2Form(form), answers))
       throw new CodingRuntimeQuestionAnswerRejectedError();
     // The answer goes to the session that asked, whichever of the run's sessions it is.
-    await deps.client.replyForm(sessionId, formId, answerOpenCodeV2Form(form, answers));
+    await deps.client.replyForm(
+      sessionId,
+      formId,
+      answerOpenCodeV2Form(form, answers),
+      deps.signal,
+    );
+    if (!deps.open()) {
+      recordRefusal(deps, "answer", routing, target);
+      return false;
+    }
     recordRouted(deps, {
       action: "answer",
       outcome: "answered",
       sessionRelation: relation,
       routing,
     });
-    return deps.open();
+    return true;
   } catch (error) {
+    if (nativeReplyAborted(deps.signal, error)) return false;
     if (error instanceof CodingRuntimeQuestionAnswerRejectedError) throw error;
     deps.onFailure(error);
     throw error;
@@ -263,19 +291,24 @@ async function rejectQuestion(deps: NativeQuestionPortDeps, requestId: string): 
   try {
     const routing = await routeForms(deps);
     const target = findRoutedForm(routing, v2FormId(requestId));
-    if ("refusal" in target) {
+    if ("refusal" in target || !deps.open()) {
       recordRefusal(deps, "reject", routing, target);
       return false;
     }
-    await deps.client.cancelForm(target.form.sessionId, target.form.formId);
+    await deps.client.cancelForm(target.form.sessionId, target.form.formId, deps.signal);
+    if (!deps.open()) {
+      recordRefusal(deps, "reject", routing, target);
+      return false;
+    }
     recordRouted(deps, {
       action: "reject",
       outcome: "rejected",
       sessionRelation: target.form.relation,
       routing,
     });
-    return deps.open();
+    return true;
   } catch (error) {
+    if (nativeReplyAborted(deps.signal, error)) return false;
     deps.onFailure(error);
     throw error;
   }
@@ -344,7 +377,7 @@ function recordRefusal(
   recordRouted(deps, {
     action,
     outcome: "refused",
-    refusal: "refusal" in target ? target.refusal : "run-closed",
+    refusal: "refusal" in target && deps.open() ? target.refusal : "run-closed",
     routing,
   });
 }

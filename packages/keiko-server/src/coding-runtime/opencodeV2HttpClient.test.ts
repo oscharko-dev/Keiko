@@ -1433,6 +1433,79 @@ describe("OpenCode V2 session list", () => {
     expect(urls).toHaveLength(1);
   });
 
+  it("keeps the first page and repeats only the interrupted cursor under its original deadline", async () => {
+    const pages = pagedFetch([
+      { data: rows(0, 100), cursor: { next: "page-2" } },
+      { data: rows(100, 1) },
+    ]);
+    const retry = vi.fn(() => true);
+    const observe = vi.fn();
+    const fetch = vi
+      .fn<FetchStub>((url, init) => pages.fetch(url, init))
+      .mockImplementationOnce((url, init) => pages.fetch(url, init))
+      .mockResolvedValueOnce(
+        new Response('{"data":[]}', {
+          headers: { "content-type": "application/json", "content-length": "100" },
+        }),
+      );
+    const api = createOpenCodeV2HttpClient({
+      endpoint: "http://127.0.0.1:1984/",
+      password: "test-only",
+      fetch,
+      retrySessionRead: retry,
+      onSessionReadFailure: observe,
+    });
+    await expect(api.sessions()).resolves.toEqual(rows(0, 101));
+    expect(
+      fetch.mock.calls.map(([url]) =>
+        new URL(url instanceof Request ? url.url : url).search.slice(1),
+      ),
+    ).toEqual(["limit=100", "limit=100&cursor=page-2", "limit=100&cursor=page-2"]);
+    expect(fetch.mock.calls[2]?.[1]?.signal).toBe(fetch.mock.calls[1]?.[1]?.signal);
+    expect(retry).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        phase: "session-list",
+        httpStatus: 200,
+      }),
+    );
+    expect(observe).not.toHaveBeenCalled();
+  });
+
+  it("does not report the first page status when the second loses its connection", async () => {
+    const first = pagedFetch([{ data: rows(0, 100), cursor: { next: "next" } }]);
+    const error = new TypeError("fetch failed");
+    const fetch = vi
+      .fn<FetchStub>(first.fetch)
+      .mockImplementationOnce(first.fetch)
+      .mockRejectedValueOnce(error);
+    const observe = vi.fn();
+    const api = createOpenCodeV2HttpClient({
+      endpoint: "http://127.0.0.1:1984/",
+      password: "test-only",
+      fetch,
+      onSessionReadFailure: observe,
+    });
+    await expect(api.sessions()).rejects.toBe(error);
+    expect(observe).toHaveBeenCalledOnce();
+    expect(observe.mock.calls[0]?.[0]).toMatchObject({ phase: "session-list", error });
+    expect(observe.mock.calls[0]?.[0]).not.toHaveProperty("httpStatus");
+  });
+
+  it("checks the decoded body size independently of compression", async () => {
+    const api = client(() =>
+      Promise.resolve(
+        new Response('{"data":[]}', {
+          headers: {
+            "content-type": "application/json",
+            "content-encoding": "gzip",
+            "content-length": "31",
+          },
+        }),
+      ),
+    );
+    await expect(api.sessions()).resolves.toEqual([]);
+  });
+
   it("refuses a repeated cursor and a list beyond its bound", async () => {
     const repeated = pagedFetch([{ data: rows(0, 100), cursor: { next: "same" } }]);
     await expect(client(repeated.fetch).sessions()).rejects.toThrow("opencode-v2-cursor-invalid");

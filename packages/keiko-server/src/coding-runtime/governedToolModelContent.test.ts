@@ -161,6 +161,7 @@ describe("the closed verification outcome on the rendering record (#3579)", () =
         "no-runnable-steps",
         "not-run",
         "isolation-unavailable",
+        "scripts-refused",
         "dependencies-unavailable",
       ],
     });
@@ -189,6 +190,7 @@ describe("the closed verification outcome on the rendering record (#3579)", () =
       "run-isolation-unavailable",
       "run-no-runnable-steps",
       "run-not-run",
+      "run-scripts-refused",
       "run-waiting-for-trust",
     ]);
     expect(result.truncation.omittedContextEventCount).toBeGreaterThan(0);

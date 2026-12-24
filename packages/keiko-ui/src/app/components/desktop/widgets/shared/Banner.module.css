@@ -1,0 +1,93 @@
+/* `.c-banner` (design-system/components.css): a neutral strip under the header; the icon carries the
+   level, and only an error tints it. */
+.cmpBanner {
+  --cmp-banner-accent: var(--feedback-info);
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 11px;
+  padding: 11px 15px;
+  border-bottom: 1px solid var(--border-default);
+  background: var(--surface-primary);
+  color: var(--text-primary);
+  font-size: var(--text-body-sm);
+}
+
+.cmpBanner[data-tone="warn"] {
+  --cmp-banner-accent: var(--feedback-warning);
+}
+
+.cmpBanner[data-tone="danger"] {
+  --cmp-banner-accent: var(--feedback-danger);
+  border-bottom-color: color-mix(in srgb, var(--feedback-danger) 45%, transparent);
+  background: color-mix(in srgb, var(--feedback-danger) 7%, var(--surface-primary));
+}
+
+.cmpIcon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  inline-size: 20px;
+  block-size: 20px;
+  color: var(--cmp-banner-accent, var(--feedback-info));
+}
+
+.cmpText {
+  flex: 1;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+/* In the application header: one line in the header's own height, so that nothing on the canvas
+   moves when the banner arrives (messages.html#banners). */
+.cmpBanner[data-in-header] {
+  flex: 0 1 auto;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  gap: 9px;
+  block-size: 100%;
+  padding: 0 4px 0 10px;
+  border: 1px solid var(--border-default);
+  border-radius: 8px;
+}
+
+.cmpBanner[data-in-header][data-tone="danger"] {
+  border-color: color-mix(in srgb, var(--feedback-danger) 45%, transparent);
+}
+
+.cmpBanner[data-in-header] .cmpText {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cmpBanner[data-in-header] button {
+  flex: 0 1 auto;
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@container (max-width: 340px) {
+  .cmpBanner[data-in-header] {
+    padding: 0;
+    border: 0;
+    background: transparent;
+  }
+
+  /* The mark keeps the level; the line stays for assistive technology, and the button's tooltip
+     carries it for the eye. */
+  .cmpBanner[data-in-header] .cmpText {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    clip-path: inset(50%);
+  }
+}
+
+@media (forced-colors: active) {
+  .cmpBanner[data-tone="danger"] {
+    border-bottom-width: 2px;
+  }
+}

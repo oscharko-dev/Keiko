@@ -31,6 +31,8 @@ export interface JiraChatWriteActionIdentity extends ChatToolWriteActionIdentity
   readonly transition?: JiraApprovalTransition;
   /** The names of the fields the call carries, read when requested; never identity. */
   readonly fields?: readonly JiraApprovalNamedId[];
+  /** An earlier write of this kind is unconfirmed; the card says so and a person decides (#4905). */
+  readonly sentBefore?: true;
 }
 export interface ChatWriteApprovalEntry {
   readonly approval: ChatToolWriteApprovalView;

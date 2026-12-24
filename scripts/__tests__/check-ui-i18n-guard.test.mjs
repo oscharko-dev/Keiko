@@ -2774,6 +2774,7 @@ const I18N_API_USAGE_LINES = [
   '  return localizedWindowTitle(t, "files");',
   "  const t = useProblemsTranslate();",
   "  const t = useFilesWidgetTranslate();",
+  "  const t = useFileText();",
   "export function labelFor(t: FilesWidgetTranslate): string {",
   '  return translateFilesWidget(locale, "x");',
 ];

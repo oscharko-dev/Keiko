@@ -420,7 +420,7 @@ describe("the strict floor over the person's message background", () => {
   // Counts as a word index of the person's messages gives them: one set of written words each.
   function background(messages: readonly string[]): MemoryWordBackground {
     const documents = messages.map(
-      (message) => new Set(message.toLocaleLowerCase("und").split(/[^\p{L}\p{N}]+/u)),
+      (message) => new Set(message.toLocaleLowerCase("und").split(/[^\p{L}\p{N}\p{M}]+/u)),
     );
     return {
       documentCount: documents.length,
@@ -466,6 +466,17 @@ describe("the strict floor over the person's message background", () => {
         record("bonn", "Ich fahre für eine Woche nach Bonn."),
       ]),
     ).toEqual([]);
+  });
+
+  it("reads a word written with combining marks as one word", () => {
+    const writesPlease = Array.from(
+      { length: 60 },
+      (_, index) => `कृपया फ़ाइल ${String(index)} खोलो`,
+    );
+    const request = strict("कृपया रिपोर्ट दिखाओ", { wordBackground: background(writesPlease) });
+    expect(included(request, [record("tea", "कृपया चाय बनाओ")])).toEqual([]);
+    const topic = strict("दार्जिलिंग कब", { wordBackground: background(writesPlease) });
+    expect(included(topic, [record("tea", "दार्जिलिंग चाय बनाओ")])).toEqual(["tea"]);
   });
 
   it.each([0, 1, MIN_BACKGROUND_DOCUMENTS - 1])(

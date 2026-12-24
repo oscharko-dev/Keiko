@@ -7,6 +7,7 @@ import {
   setClientDiagnosticWriter,
   type ClientDiagnosticMeta,
 } from "@/lib/client-diagnostics";
+import { I18N_STORAGE_KEY, I18nProvider, loadLocaleMessages } from "@/lib/i18n";
 import KeikoSelect from "./KeikoSelect";
 
 interface CapturedDiagnostic {
@@ -841,6 +842,41 @@ describe("KeikoSelect interactions", () => {
     expect(onValueChange).not.toHaveBeenCalled();
     expect(screen.getByRole("option", { name: "Disabled option" })).toBeVisible();
   });
+
+  it.each([
+    ["en", 1, "1 option"],
+    ["en", 3, "3 options"],
+    ["de", 1, "1 Option"],
+    ["de", 3, "3 Optionen"],
+  ] as const)(
+    "counts the menu's options in the interface language (%s, %i)",
+    async (locale, count, label) => {
+      window.localStorage.setItem(I18N_STORAGE_KEY, locale);
+      await loadLocaleMessages(locale);
+      const user = userEvent.setup();
+      render(
+        <I18nProvider>
+          <KeikoSelect
+            ariaLabel="Strategy"
+            menuTitle="Strategy"
+            onValueChange={vi.fn()}
+            sections={[
+              {
+                options: Array.from({ length: count }, (_, index) => ({
+                  value: String(index),
+                  label: `Choice ${String(index)}`,
+                })),
+              },
+            ]}
+            value="0"
+          />
+        </I18nProvider>,
+      );
+      await user.click(screen.getByRole("combobox", { name: "Strategy" }));
+      expect(await screen.findByText(label)).toBeVisible();
+      window.localStorage.removeItem(I18N_STORAGE_KEY);
+    },
+  );
 
   it("closes on outside pointer and window blur while keeping optional chrome removable", async () => {
     const user = userEvent.setup();

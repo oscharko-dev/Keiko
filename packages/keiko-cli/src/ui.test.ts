@@ -1,4 +1,5 @@
 import { observedFailureQuery } from "../../../tests/support/observed-failure-query.js";
+import { ChildProcess } from "node:child_process";
 import { existsSync, realpathSync } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -15,6 +16,7 @@ import {
   armProcessExitFallback,
   createLiveCspSource,
   createPortableHandoffShutdownTrigger,
+  endLingeringUiProcess,
   parseUiArgs,
   ProcessExitLatch,
   runUiCli,
@@ -402,6 +404,56 @@ describe("runUiCli", () => {
     }
   });
 
+  it.each([true, false])(
+    "keeps the active published CLI and assets beside an older local package (sqlite available: %s)",
+    async (sqliteAvailable) => {
+      const { io } = captureIo();
+      const cwd = join(staticRoot, "workspace");
+      const localDist = join(cwd, "node_modules", "@oscharko-dev", "keiko", "dist");
+      await mkdir(join(localDist, "cli"), { recursive: true });
+      await mkdir(join(localDist, "ui", "static"), { recursive: true });
+      await writeFile(join(localDist, "cli", "index.js"), "");
+      await writeFile(join(localDist, "ui", "static", "index.html"), "");
+      const binPath = join(staticRoot, "published-cli.js");
+      await writeFile(binPath, "");
+      const captured: { root?: string; deps?: UiHandlerDeps; args?: readonly string[] } = {};
+      const createServer: NonNullable<UiCliDeps["createServer"]> = ({
+        staticRoot: resolvedRoot,
+        handlerDeps,
+      }) => {
+        captured.root = resolvedRoot;
+        captured.deps = handlerDeps;
+        return fakeServer({});
+      };
+      try {
+        const code = await runUiCli(
+          [],
+          io,
+          { KEIKO_CLI_BIN_PATH: binPath, KEIKO_UI_STATIC_ROOT: staticRoot },
+          {
+            cwd,
+            hashesFile: join(staticRoot, "csp-hashes.json"),
+            currentExecArgv: () => [],
+            sqliteProbe: () => sqliteAvailable,
+            // An injected server intentionally bypasses the SQLite re-exec guard.
+            ...(sqliteAvailable ? { createServer } : {}),
+            spawnFn: (_command, args) => {
+              captured.args = args;
+              const child = new ChildProcess();
+              queueMicrotask(() => child.emit("exit", 0, null));
+              return child;
+            },
+          },
+        );
+        expect(code).toBe(0);
+        if (sqliteAvailable) expect(captured.root).toBe(staticRoot);
+        else expect(captured.args).toContain(binPath);
+      } finally {
+        closeHandlerDeps(captured.deps);
+      }
+    },
+  );
+
   it("starts the server, listens on the parsed port, and prints the URL", async () => {
     const { io, out } = captureIo();
     const record: { port?: number; csp?: string } = {};
@@ -507,6 +559,10 @@ describe("runUiCli", () => {
         },
         createServer: ({ readiness, handlerDeps: createdHandlerDeps }) => {
           handlerDeps = createdHandlerDeps;
+          // The update of a restarted Keiko is settled once this Keiko answers, never before.
+          Object.assign(createdHandlerDeps.updateSession ?? {}, {
+            settleAfterRestart: (): void => void phases.push("npm update settled"),
+          });
           return {
             once(): Server {
               return this as unknown as Server;
@@ -526,7 +582,7 @@ describe("runUiCli", () => {
     );
     try {
       expect(code).toBe(0);
-      expect(phases).toEqual(["pre-listen", "post-listen"]);
+      expect(phases).toEqual(["pre-listen", "post-listen", "npm update settled"]);
       expect(readinessDuringListen).toEqual([false]);
       expect(out.join("")).toContain("http://127.0.0.1:4399");
     } finally {
@@ -2108,6 +2164,22 @@ describe("runUiCli — node:sqlite re-exec guard (ADR-0013 D2)", () => {
     } finally {
       closeHandlerDeps(handlerDeps);
       await rm(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("endLingeringUiProcess", () => {
+  it("ends the process a second later if something else still keeps it alive", () => {
+    vi.useFakeTimers();
+    try {
+      const end = vi.fn();
+      endLingeringUiProcess(end);
+      vi.advanceTimersByTime(999);
+      expect(end).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(1);
+      expect(end).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
     }
   });
 });

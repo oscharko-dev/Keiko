@@ -44,7 +44,12 @@ import {
   type RepositoryFileFingerprint,
 } from "./indexing/repository-fingerprints.js";
 import type { ContextualRetrievalOptions } from "./indexing/contextual-retrieval.js";
-import { runIndexingJob, type IndexingEvent, type IndexingResult } from "./indexing/index.js";
+import {
+  runIndexingJob,
+  type IndexingEvent,
+  type IndexingResult,
+  type PodReplacementIdentity,
+} from "./indexing/index.js";
 import {
   emitKnowledgeLogEvent,
   knowledgeLogCorrelationId,
@@ -54,6 +59,7 @@ import { buildKnowledgePodSummary } from "./knowledge-pods.js";
 import type { ParserRegistry } from "./parsers/index.js";
 import type { AuditEventSink } from "./privacy/index.js";
 import { addSourceToCapsule, listCapsuleSources } from "./source-lifecycle.js";
+import type { SearchModelReader } from "./indexing/active-runs.js";
 import type { KnowledgeStore } from "./store.js";
 
 const REPOSITORY_FINGERPRINT_DIFF_COMPLETED_OPERATION = defineActivityLogOperation({
@@ -107,6 +113,8 @@ export interface RepositoryPodIndexingDeps extends RepositoryPodDeps {
   // unchanged file keeps vectors from the previous embedding model while the capsule already
   // names the new one (#4885 FU-1219-11).
   readonly force?: boolean | undefined;
+  readonly replacementIdentity?: PodReplacementIdentity | undefined;
+  readonly searchModel?: SearchModelReader | undefined;
 }
 
 export interface CreateRepositoryPodShellInput {
@@ -247,6 +255,12 @@ const COMPLETE_DISCOVERY_FAILURE_CODES: ReadonlySet<DiscoveryFailureCode> = new 
   "DISCOVERY_FAILED:PATH_ESCAPE",
   "DISCOVERY_FAILED:OVERSIZED_FILE",
   "DISCOVERY_FAILED:UNSUPPORTED_FORMAT",
+  // A discovered file whose content could not be processed. One damaged file must not keep the
+  // documents of every deleted file searchable.
+  "DISCOVERY_FAILED:MALFORMED_INPUT",
+  "DISCOVERY_FAILED:PARSER_FAILED",
+  "DISCOVERY_FAILED:PARSER_TIMEOUT",
+  "DISCOVERY_FAILED:ENCRYPTED_DOCUMENT",
 ]);
 
 function marksEnumerationIncomplete(code: string): boolean {
@@ -305,6 +319,10 @@ function runRepositoryIndexing(
         : { embeddingPreflightCacheScope: deps.embeddingPreflightCacheScope }),
       store: deps.store,
       force: deps.force === true,
+      ...(deps.replacementIdentity === undefined
+        ? {}
+        : { replacementIdentity: deps.replacementIdentity }),
+      ...(deps.searchModel === undefined ? {} : { searchModel: deps.searchModel }),
       discoveryOptions,
       ...(deps.auditSink === undefined ? {} : { auditSink: deps.auditSink }),
       ...(deps.logSink === undefined ? {} : { logSink: deps.logSink }),
@@ -339,20 +357,10 @@ function failedWithheldBaseline(
 // one document fails and another succeeds applies with failures present (verified: applied=true,
 // status="succeeded", failedRelativePaths non-empty).
 //
-// No fixture in this suite reproduces the destructive case, because the only non-fatal per-document
-// failure available here is the escaping symlink, which the walk already rejects before it becomes a
-// fingerprint — so `next` and the scan agree and the two keyings coincide. An embedding failure is
-// fatal to the whole job and never applies. The prune is keyed on the scan anyway: removal is a
-// statement about the filesystem, and deriving it from a baseline that deliberately withholds
-// entries conflates "failed this run" with "gone".
-function pruneRemovedDocuments(
-  deps: RepositoryPodDeps,
-  prior: ReadonlyMap<string, RepositoryFileFingerprint>,
-  scanned: readonly RepositoryFileFingerprint[],
-): void {
-  const scannedPaths = new Set(scanned.map((item) => item.relativePath));
-  for (const relativePath of prior.keys()) {
-    if (scannedPaths.has(relativePath)) continue;
+// The removal is keyed on the scan: it is a statement about the filesystem, and deriving it from a
+// baseline that deliberately withholds entries conflates "failed this run" with "gone".
+function pruneRemovedDocuments(deps: RepositoryPodDeps, removedPaths: readonly string[]): void {
+  for (const relativePath of removedPaths) {
     const documentId = documentIdFor({
       capsuleId: deps.capsuleId,
       sourceId: deps.sourceId,
@@ -360,6 +368,14 @@ function pruneRemovedDocuments(
     });
     deleteDocumentRow(deps.store._internal.db, deps.capsuleId, documentId);
   }
+}
+
+function pathsRemovedSince(
+  prior: ReadonlyMap<string, RepositoryFileFingerprint>,
+  scanned: readonly RepositoryFileFingerprint[],
+): readonly string[] {
+  const scannedPaths = new Set(scanned.map((item) => item.relativePath));
+  return [...prior.keys()].filter((relativePath) => !scannedPaths.has(relativePath));
 }
 
 // Job-scoped: correlated to the refresh run, not the document, since a fingerprint diff is a
@@ -388,19 +404,19 @@ function logFingerprintDiffCompleted(
 }
 
 // The one delta this run reports — from `prior` to the EFFECTIVE next baseline (the
-// failure-withheld set the caller is about to persist, never the raw scan), with `removed`
-// suppressed to 0 whenever enumeration is incomplete. Computed once and reused for both the
+// failure-withheld set the caller is about to persist, never the raw scan). `removed` is the one
+// count taken from the scan: a withheld file is still there. Computed once and reused for both the
 // logged event and the persisted `RepositoryPodChangeCounts` so the two can never disagree with
 // each other about whether something was removed.
 function effectiveFingerprintDelta(
   prior: ReadonlyMap<string, RepositoryFileFingerprint>,
   next: readonly RepositoryFileFingerprint[],
-  enumerationComplete: boolean,
+  removed: number,
 ): FingerprintSetDelta {
   const delta = diffFingerprintSets(fingerprintMap([...prior.values()]), fingerprintMap(next), {
     detectMoves: false,
   });
-  return enumerationComplete ? delta : { ...delta, removed: 0 };
+  return { ...delta, removed };
 }
 
 function runCounts(
@@ -410,9 +426,9 @@ function runCounts(
   next: readonly RepositoryFileFingerprint[],
   result: IndexingResult,
   rejectedEntries: number,
-  enumerationComplete: boolean,
+  removed: number,
 ): RepositoryPodChangeCounts {
-  const delta = effectiveFingerprintDelta(prior, next, enumerationComplete);
+  const delta = effectiveFingerprintDelta(prior, next, removed);
   logFingerprintDiffCompleted(deps, runId, delta);
   return {
     addedFiles: delta.added,
@@ -507,6 +523,7 @@ export async function refreshRepositoryPod(
   const next = failedWithheldBaseline(scan.fingerprints, drained.failedRelativePaths);
   const enumerationComplete = scan.complete && drained.enumerationComplete;
   const applied = indexingResultCanApply(drained.result, scan.rejectedEntries, enumerationComplete);
+  const removedPaths = enumerationComplete ? pathsRemovedSince(prior, scan.fingerprints) : [];
   if (applied) {
     replaceRepositoryFileFingerprints(
       deps.store,
@@ -515,7 +532,7 @@ export async function refreshRepositoryPod(
       next,
       runId,
       () => {
-        pruneRemovedDocuments(deps, prior, scan.fingerprints);
+        pruneRemovedDocuments(deps, removedPaths);
       },
     );
   }
@@ -527,7 +544,7 @@ export async function refreshRepositoryPod(
     next,
     drained.result,
     scan.rejectedEntries,
-    enumerationComplete,
+    removedPaths.length,
   );
   const run = buildRunRecord(deps, runId, drained.result, counts, persisted, applied);
   persistRun(deps, run);

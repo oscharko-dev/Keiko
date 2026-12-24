@@ -93,6 +93,10 @@ itself (#4871), the release-cut pull request checks that both say the same. Sect
 | New               | `new-additions`                                  |
 | Improved          | `improvements`, `ui-polish`                      |
 | Fixed             | `fixes`                                          |
+| Known limits      | `update-notes`                                   |
+
+**Known limits** says plainly what does not work yet or works only partly in this release and
+matters to users. In a section with many lines, lines about the same area stand together.
 
 `internal-only` rows stay out unless the catalog marks them as observable for users; then they go
 into the section their effect belongs to. Each line says in plain language what changed for the user and

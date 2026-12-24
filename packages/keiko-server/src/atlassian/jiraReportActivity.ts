@@ -100,7 +100,7 @@ const JIRA_REPORT_OPERATION = defineActivityLogOperation({
       type: "string",
       dataClass: "closed-enum",
       required: true,
-      values: ["project", "jql", "project-jql", "epic", "report"],
+      values: ["project", "jql", "project-jql", "epic", "sprint", "report"],
     },
     continued: { type: "boolean", dataClass: "closed-enum", required: true },
     estimateSource: {
@@ -115,6 +115,7 @@ const JIRA_REPORT_OPERATION = defineActivityLogOperation({
       required: false,
       values: JIRA_REPORT_ESTIMATE_UNAVAILABLE_REASONS,
     },
+    workingHoursUnread: { type: "boolean", dataClass: "closed-enum", required: false },
     format: {
       type: "string",
       dataClass: "closed-enum",
@@ -146,6 +147,9 @@ const JIRA_REPORT_OPERATION = defineActivityLogOperation({
       values: ["memory", "retained"],
     },
     invalidArgumentCount: OPTIONAL_COUNT,
+    sprintCount: OPTIONAL_COUNT,
+    partialHistoryCount: OPTIONAL_COUNT,
+    estimateProbeCount: OPTIONAL_COUNT,
     sectionItemCount: OPTIONAL_COUNT,
     sectionItemTotal: OPTIONAL_COUNT,
     sectionByteFitted: { type: "boolean", dataClass: "closed-enum", required: false },
@@ -208,12 +212,13 @@ function errorKindOf(input: JiraReportLogInput): ActivityLogErrorKind | undefine
 }
 interface JiraReportLine {
   readonly phase: "read" | "section" | "refused" | "export" | "retain";
-  readonly scopeKind: "project" | "jql" | "project-jql" | "epic" | "report";
+  readonly scopeKind: "project" | "jql" | "project-jql" | "epic" | "sprint" | "report";
   readonly continued: boolean;
   readonly durationMs: number;
   readonly status?: JiraReportStatus;
   readonly estimateSource?: JiraReportEstimateSource;
   readonly estimateUnavailableReason?: JiraReportEstimateUnavailableReason;
+  readonly workingHoursUnread?: boolean;
   readonly reason?: JiraReportIncompleteReason;
   readonly failure?: JiraReportFailureReason;
   readonly refusal?: JiraReportRefusalKind;
@@ -233,6 +238,9 @@ interface JiraReportLine {
   readonly retainedReportCount?: number;
   readonly exportSource?: "memory" | "retained";
   readonly invalidArgumentCount?: number;
+  readonly sprintCount?: number;
+  readonly partialHistoryCount?: number;
+  readonly estimateProbeCount?: number;
   readonly sectionItemCount?: number;
   readonly sectionItemTotal?: number;
   readonly sectionByteFitted?: boolean;
@@ -262,6 +270,17 @@ function hierarchyOf(
       };
 }
 
+function sprintCounts(
+  input: JiraReportActivity,
+): Pick<JiraReportLine, "sprintCount" | "partialHistoryCount"> {
+  return input.sprintCount === undefined
+    ? {}
+    : {
+        sprintCount: input.sprintCount,
+        partialHistoryCount: input.partialHistoryCount ?? 0,
+      };
+}
+
 function invalidArguments(input: JiraReportActivity): Pick<JiraReportLine, "invalidArgumentCount"> {
   return input.invalidArgumentCount === undefined
     ? {}
@@ -270,8 +289,17 @@ function invalidArguments(input: JiraReportActivity): Pick<JiraReportLine, "inva
 
 function estimateOf(
   input: JiraReportActivity,
-): Pick<JiraReportLine, "estimateSource" | "estimateUnavailableReason"> {
+): Pick<
+  JiraReportLine,
+  "estimateSource" | "estimateUnavailableReason" | "workingHoursUnread" | "estimateProbeCount"
+> {
   return {
+    ...(input.workingHoursUnread === undefined
+      ? {}
+      : { workingHoursUnread: input.workingHoursUnread }),
+    ...(input.estimateProbeCount === undefined
+      ? {}
+      : { estimateProbeCount: input.estimateProbeCount }),
     ...(input.estimateSource === undefined ? {} : { estimateSource: input.estimateSource }),
     ...(input.estimateUnavailableReason === undefined
       ? {}
@@ -314,6 +342,7 @@ function lineOf(input: JiraReportLogInput): JiraReportLine {
     ...hierarchyOf(input),
     ...estimateOf(input),
     ...invalidArguments(input),
+    ...sprintCounts(input),
     ...sectionPageOf(input),
     ruleIds: input.ruleIds,
   };

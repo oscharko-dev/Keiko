@@ -110,6 +110,9 @@ export interface CommandTaskRunResult {
   // Already redacted + byte-capped by the server; never raw secret content.
   readonly stdout: string;
   readonly stderr: string;
+  // Present when the task ran in a private copy of the project (#4885): the files it wrote were
+  // discarded with the copy, so a green build has left no build output behind.
+  readonly ranInPrivateCopy?: true;
 }
 
 export type CommandRunnerEventKind =
@@ -248,6 +251,7 @@ const RUN_RESULT_KEYS = [
   "failureReason",
   "stdout",
   "stderr",
+  "ranInPrivateCopy",
 ] as const;
 
 function isBoundedNonEmptyString(value: unknown, maxLength: number): value is string {
@@ -388,6 +392,9 @@ export function validateCommandTaskRunResult(value: unknown): CommandTaskRunResu
     },
     errors,
   );
+  if (value.ranInPrivateCopy !== undefined && value.ranInPrivateCopy !== true) {
+    errors.push("ranInPrivateCopy must be true when present");
+  }
   if (errors.length > 0) {
     return { ok: false, errors };
   }

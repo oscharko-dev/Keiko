@@ -1,0 +1,851 @@
+{
+  "schemaVersion": 1,
+  "instruments": [
+    {
+      "id": "release-lab-selected-controls",
+      "title": "Installed journey selection and historical PDF control",
+      "kind": "release-lab",
+      "repository": "oscharko-dev/Keiko",
+      "entryPoints": [
+        "scripts/testing/release-lab/qualify.mjs",
+        "scripts/testing/release-lab/qualification/selection.mjs",
+        "scripts/testing/release-lab/qualification/selection-probe.mjs",
+        "scripts/testing/release-lab/qualification/tier-one.mjs",
+        "scripts/testing/release-lab/qualification/pdf-regression.mjs",
+        "scripts/testing/release-lab/qualification/desktop-pair.mjs",
+        "scripts/testing/release-lab/qualification/regressions.mjs"
+      ],
+      "versionSource": "The labVersion in each receipt binds the lab inputs, contract documents and compiled helpers. Installed receipts also identify the package and host.",
+      "releaseCritical": false,
+      "judgedByModel": false,
+      "status": "provisional",
+      "statusReason": "The instrument distinguishes selected execution from catalogue completeness. It uses Chromium, a scripted model and a real installation. It also records every result of the cases command that qualification/installed.mjs gives no header of its own, and every such run of several cases. Calibration covers the PDF assertion only, not those cases.",
+      "trackingIssue": 4857,
+      "reference": {
+        "knownGood": "Published 1.5.18, uf-4757",
+        "knownBad": "Published 1.5.15, uf-4757",
+        "evidence": "docs/qa/release-lab.md"
+      },
+      "msa": {
+        "repeatability": null,
+        "minimalDetectableEffect": null,
+        "stability": null,
+        "agreement": null,
+        "evidence": null
+      },
+      "verification": {
+        "lastVerified": null,
+        "intervalDays": 30
+      }
+    },
+    {
+      "id": "release-lab-desktop-controls",
+      "title": "Installed desktop lifecycle and packaged support analysis",
+      "kind": "release-lab",
+      "repository": "oscharko-dev/Keiko",
+      "entryPoints": [
+        "scripts/testing/release-lab/qualify.mjs",
+        "scripts/testing/release-lab/desktop/index.mjs",
+        "scripts/testing/release-lab/desktop/boot.mjs",
+        "scripts/testing/release-lab/desktop/custody.mjs",
+        "scripts/testing/release-lab/desktop/installed-desktop.mjs",
+        "scripts/testing/release-lab/desktop/support.mjs",
+        "scripts/testing/release-lab/desktop/quota.mjs"
+      ],
+      "versionSource": "The labVersion in each receipt binds the lab inputs, contract documents and compiled helpers. Installed receipts also identify the package and host.",
+      "releaseCritical": false,
+      "judgedByModel": false,
+      "status": "provisional",
+      "statusReason": "Loopback model responses are scripted. Native restart, recovery and browser storage checks require both desktop platforms and both themes.",
+      "trackingIssue": 4857,
+      "reference": {
+        "knownGood": null,
+        "knownBad": null,
+        "evidence": null
+      },
+      "msa": {
+        "repeatability": null,
+        "minimalDetectableEffect": null,
+        "stability": null,
+        "agreement": null,
+        "evidence": null
+      },
+      "verification": {
+        "lastVerified": null,
+        "intervalDays": 30
+      }
+    },
+    {
+      "id": "release-lab-chat-controls",
+      "title": "Installed Chat delivery, document budgets and evidence retention",
+      "kind": "release-lab",
+      "repository": "oscharko-dev/Keiko",
+      "entryPoints": [
+        "scripts/testing/release-lab/qualify.mjs",
+        "scripts/testing/release-lab/chat/attachments.mjs",
+        "scripts/testing/release-lab/chat/session.mjs",
+        "scripts/testing/release-lab/chat/aggregate.mjs",
+        "scripts/testing/release-lab/chat/draft-conflicts.mjs",
+        "scripts/testing/release-lab/chat/message-size.mjs",
+        "scripts/testing/release-lab/chat/cancellation.mjs",
+        "scripts/testing/release-lab/chat/retention.mjs",
+        "scripts/testing/release-lab/chat/retention-history.mjs",
+        "scripts/testing/release-lab/chat/grounded-evidence.mjs",
+        "scripts/testing/release-lab/chat/history.mjs"
+      ],
+      "versionSource": "The labVersion in each receipt binds the lab inputs, contract documents and compiled helpers. Installed receipts also identify the package and host.",
+      "releaseCritical": false,
+      "judgedByModel": false,
+      "status": "provisional",
+      "statusReason": "Chat document and message cases require an operator-provided local inference profile. The two-tab draft case uses a scripted provider for activation. Workbench file delivery is outside this scope. Package 1 refuses the retention and purge cases LAB-0023 and LAB-0038.",
+      "trackingIssue": 4857,
+      "reference": {
+        "knownGood": null,
+        "knownBad": null,
+        "evidence": null
+      },
+      "msa": {
+        "repeatability": null,
+        "minimalDetectableEffect": null,
+        "stability": null,
+        "agreement": null,
+        "evidence": null
+      },
+      "verification": {
+        "lastVerified": null,
+        "intervalDays": 30
+      }
+    },
+    {
+      "id": "release-lab-speech-preparation",
+      "title": "Installed Voice answer preparation and synthesis correlation",
+      "kind": "release-lab",
+      "repository": "oscharko-dev/Keiko",
+      "entryPoints": [
+        "scripts/testing/release-lab/qualify.mjs",
+        "scripts/testing/release-lab/qualification/dispatch.mjs",
+        "scripts/testing/release-lab/chat/grounded-evidence.mjs",
+        "scripts/testing/release-lab/chat/attachments.mjs"
+      ],
+      "versionSource": "Each receipt binds the lab version, installed subject and observed marker counts for both variants.",
+      "releaseCritical": false,
+      "judgedByModel": false,
+      "status": "provisional",
+      "statusReason": "LAB-0425 passed with installed npm 1.7.0 in both macOS themes using a virtual microphone and named loopback Chat and speech providers. Windows remains open.",
+      "trackingIssue": 4857,
+      "reference": {
+        "knownGood": null,
+        "knownBad": null,
+        "evidence": null
+      },
+      "msa": {
+        "repeatability": null,
+        "minimalDetectableEffect": null,
+        "stability": null,
+        "agreement": null,
+        "evidence": null
+      },
+      "verification": {
+        "lastVerified": null,
+        "intervalDays": 30
+      }
+    },
+    {
+      "id": "release-lab-voice-readiness-refusal",
+      "title": "Installed Voice queue behavior after model deactivation",
+      "kind": "release-lab",
+      "repository": "oscharko-dev/Keiko",
+      "entryPoints": [
+        "scripts/testing/release-lab/qualify.mjs",
+        "scripts/testing/release-lab/qualification/dispatch.mjs",
+        "scripts/testing/release-lab/chat/grounded-evidence.mjs",
+        "scripts/testing/release-lab/chat/attachments.mjs"
+      ],
+      "versionSource": "The receipt binds the lab version, installed subject and host. If a recording fails, its private diagnostic records closed outcomes of the refusal and healthy recording.",
+      "releaseCritical": false,
+      "judgedByModel": false,
+      "status": "provisional",
+      "statusReason": "Installed npm 1.7.0 ended the buffered Voice turn after the first readiness refusal in Light and Dark on macOS arm64. The healthy arm delivered once in both themes. The suspension failure is tracked in #4931. Windows remains unqualified.",
+      "trackingIssue": 4857,
+      "reference": {
+        "knownGood": null,
+        "knownBad": null,
+        "evidence": null
+      },
+      "msa": {
+        "repeatability": null,
+        "minimalDetectableEffect": null,
+        "stability": null,
+        "agreement": null,
+        "evidence": null
+      },
+      "verification": {
+        "lastVerified": null,
+        "intervalDays": 30
+      }
+    },
+    {
+      "id": "release-lab-workbench-controls",
+      "title": "Workbench evidence validation and published checkout regression",
+      "kind": "release-lab",
+      "repository": "oscharko-dev/Keiko",
+      "entryPoints": [
+        "scripts/testing/release-lab/qualify.mjs",
+        "scripts/testing/release-lab/workbench/index.mjs",
+        "scripts/testing/release-lab/workbench/modes.mjs",
+        "scripts/testing/release-lab/workbench/actions.mjs",
+        "scripts/testing/release-lab/workbench/chaos.mjs",
+        "scripts/testing/release-lab/workbench/repository.mjs",
+        "scripts/testing/release-lab/chat/draft-conflicts.mjs"
+      ],
+      "versionSource": "The labVersion in each receipt binds the lab inputs, contract documents and compiled helpers. Installed receipts also identify the package and host.",
+      "releaseCritical": false,
+      "judgedByModel": false,
+      "status": "provisional",
+      "statusReason": "LAB-0004 and LAB-0005 passed separate approval decisions after a browser reconnect and a concurrent Retry race with one successor and one effect. LAB-0405, LAB-0407, LAB-0426 and LAB-0429 passed recovery, queued Resume discard, deactivated model refusal and built-in agent logging on installed npm 1.7.0 in both macOS arm64 themes. Windows remains open.",
+      "trackingIssue": 4857,
+      "reference": {
+        "knownGood": null,
+        "knownBad": null,
+        "evidence": null
+      },
+      "msa": {
+        "repeatability": null,
+        "minimalDetectableEffect": null,
+        "stability": null,
+        "agreement": null,
+        "evidence": null
+      },
+      "verification": {
+        "lastVerified": null,
+        "intervalDays": 30
+      }
+    },
+    {
+      "id": "release-lab-customer-memory",
+      "title": "Installed Coding Workbench admission on a 32 GiB customer machine",
+      "kind": "release-lab",
+      "repository": "oscharko-dev/Keiko",
+      "entryPoints": [
+        "scripts/testing/release-lab/qualify.mjs",
+        "scripts/testing/release-lab/qualification/dispatch.mjs",
+        "scripts/testing/release-lab/workbench/modes.mjs",
+        "scripts/testing/release-lab/models/transport.mjs"
+      ],
+      "versionSource": "The receipt identifies the lab version, installed reference and candidate artifacts, native runtime and remote deployment, and records host and pressure windows.",
+      "releaseCritical": false,
+      "judgedByModel": false,
+      "status": "provisional",
+      "statusReason": "Package 1 refuses LAB-0412. It can simulate a 32 GiB customer view on a larger Mac with a separate resident workload and actual macOS memory pressure. Both official npm releases are prepared. The paired installed comparison awaits an authorized remote LiteLLM profile and in-memory credential.",
+      "trackingIssue": 4857,
+      "reference": {
+        "knownGood": null,
+        "knownBad": null,
+        "evidence": null
+      },
+      "msa": {
+        "repeatability": null,
+        "minimalDetectableEffect": null,
+        "stability": null,
+        "agreement": null,
+        "evidence": null
+      },
+      "verification": {
+        "lastVerified": null,
+        "intervalDays": 30
+      }
+    },
+    {
+      "id": "release-lab-contracts-controls",
+      "title": "Feature contract lab coverage",
+      "kind": "release-lab",
+      "repository": "oscharko-dev/Keiko",
+      "entryPoints": [
+        "tests/e2e/release-lab/contracts/coverage.test.ts",
+        "docs/qa/instruments/release-lab/contracts/inventory.json",
+        "scripts/testing/release-lab/contracts/audit.mjs",
+        "scripts/testing/release-lab/contracts/controls.mjs"
+      ],
+      "versionSource": "Line-normalized feature contract and case hashes in the coverage inventory, at the checkout revision.",
+      "releaseCritical": false,
+      "judgedByModel": false,
+      "status": "provisional",
+      "statusReason": "Each mapped promise requires a positive case and a negative control. A matching inventory does not establish that the referenced installations ran.",
+      "trackingIssue": 4857,
+      "reference": {
+        "knownGood": null,
+        "knownBad": null,
+        "evidence": null
+      },
+      "msa": {
+        "repeatability": null,
+        "minimalDetectableEffect": null,
+        "stability": null,
+        "agreement": null,
+        "evidence": null
+      },
+      "verification": {
+        "lastVerified": null,
+        "intervalDays": 30
+      }
+    },
+    {
+      "id": "release-lab-models-controls",
+      "title": "Installed model activation and deactivation",
+      "kind": "release-lab",
+      "repository": "oscharko-dev/Keiko",
+      "entryPoints": [
+        "scripts/testing/release-lab/qualify.mjs",
+        "scripts/testing/release-lab/models/lifetime.mjs",
+        "scripts/testing/release-lab/models/deactivation.mjs",
+        "scripts/testing/release-lab/models/unverified.mjs",
+        "scripts/testing/release-lab/models/transport.mjs"
+      ],
+      "versionSource": "The labVersion in each receipt binds the lab inputs, contract documents and compiled helpers. Installed receipts also identify the package and host.",
+      "releaseCritical": false,
+      "judgedByModel": false,
+      "status": "provisional",
+      "statusReason": "Installed npm 1.7.0 LAB-0111 and LAB-0303 passed gateway setup, deployment routing and the bound transport controls in both macOS themes. LAB-0009 passed the upgrade from npm 1.6.0 to 1.7.0 with two real local models in both macOS themes. Changing a connection and Windows remain open.",
+      "trackingIssue": 4857,
+      "reference": {
+        "knownGood": null,
+        "knownBad": null,
+        "evidence": null
+      },
+      "msa": {
+        "repeatability": null,
+        "minimalDetectableEffect": null,
+        "stability": null,
+        "agreement": null,
+        "evidence": null
+      },
+      "verification": {
+        "lastVerified": null,
+        "intervalDays": 30
+      }
+    },
+    {
+      "id": "release-lab-journeys-controls",
+      "title": "Chat operation identity and client health",
+      "kind": "release-lab",
+      "repository": "oscharko-dev/Keiko",
+      "entryPoints": [
+        "scripts/testing/release-lab/qualify.mjs",
+        "scripts/testing/release-lab/journeys/answer.mjs",
+        "scripts/testing/release-lab/journeys/surface.mjs"
+      ],
+      "versionSource": "The labVersion in each receipt binds the lab inputs, contract documents and compiled helpers. Installed receipts also identify the package and host.",
+      "releaseCritical": false,
+      "judgedByModel": false,
+      "status": "provisional",
+      "statusReason": "The scripted counterexample and real model leg cover the installed Chat surface. Native launch and voice need independent witnesses.",
+      "trackingIssue": 4857,
+      "reference": {
+        "knownGood": null,
+        "knownBad": null,
+        "evidence": null
+      },
+      "msa": {
+        "repeatability": null,
+        "minimalDetectableEffect": null,
+        "stability": null,
+        "agreement": null,
+        "evidence": null
+      },
+      "verification": {
+        "lastVerified": null,
+        "intervalDays": 30
+      }
+    },
+    {
+      "id": "release-lab-publication-controls",
+      "title": "Release job, asset and registry checks",
+      "kind": "release-lab",
+      "repository": "oscharko-dev/Keiko",
+      "entryPoints": [
+        "scripts/testing/release-lab/qualify.mjs",
+        "scripts/testing/release-lab/publication/index.mjs"
+      ],
+      "versionSource": "The labVersion in each receipt binds the lab inputs, contract documents and compiled helpers. Installed receipts also identify the package and host.",
+      "releaseCritical": false,
+      "judgedByModel": false,
+      "status": "provisional",
+      "statusReason": "LAB-0130 passed four 80-probe campaigns and the full wait budget on macOS arm64 with genuine npm and curl against disposable loopback registries. The public registry and GitHub reference behavior require separate evidence.",
+      "trackingIssue": 4857,
+      "reference": {
+        "knownGood": null,
+        "knownBad": null,
+        "evidence": null
+      },
+      "msa": {
+        "repeatability": null,
+        "minimalDetectableEffect": null,
+        "stability": null,
+        "agreement": null,
+        "evidence": null
+      },
+      "verification": {
+        "lastVerified": null,
+        "intervalDays": 30
+      }
+    },
+    {
+      "id": "release-lab-files-controls",
+      "title": "Installed Files navigation and Chat scope",
+      "kind": "release-lab",
+      "repository": "oscharko-dev/Keiko",
+      "entryPoints": [
+        "scripts/testing/release-lab/qualify.mjs",
+        "scripts/testing/release-lab/files/active-responses.mjs",
+        "scripts/testing/release-lab/files/navigation.mjs",
+        "scripts/testing/release-lab/files/intents.mjs",
+        "scripts/testing/release-lab/files/failed-edge.mjs",
+        "scripts/testing/release-lab/files/source-limit.mjs"
+      ],
+      "versionSource": "The labVersion in each receipt binds the lab inputs, contract documents and compiled helpers. Installed receipts also identify the package and host.",
+      "releaseCritical": false,
+      "judgedByModel": false,
+      "status": "provisional",
+      "statusReason": "Installed npm 1.7.0 passed LAB-0428 scope replay and all five LAB-0431 bind and compensation arms on macOS arm64 in both themes. LAB-0033 passed with one real local model. An installed keyboard replay reached the selected source and another real local model in both themes but missed the original answer deadline. LAB-0238 exposed a retained old worktree entry. Windows and outstanding native watch variants remain open.",
+      "trackingIssue": 4857,
+      "reference": {
+        "knownGood": null,
+        "knownBad": null,
+        "evidence": null
+      },
+      "msa": {
+        "repeatability": null,
+        "minimalDetectableEffect": null,
+        "stability": null,
+        "agreement": null,
+        "evidence": null
+      },
+      "verification": {
+        "lastVerified": null,
+        "intervalDays": 30
+      }
+    },
+    {
+      "id": "release-lab-editor-controls",
+      "title": "Installed manual Editor recovery and replacement",
+      "kind": "release-lab",
+      "repository": "oscharko-dev/Keiko",
+      "entryPoints": [
+        "scripts/testing/release-lab/qualify.mjs",
+        "scripts/testing/release-lab/editor/index.mjs"
+      ],
+      "versionSource": "The labVersion in each receipt binds the lab inputs, contract documents and compiled helpers. Installed receipts also identify the package and host.",
+      "releaseCritical": false,
+      "judgedByModel": false,
+      "status": "provisional",
+      "statusReason": "LAB-0046, LAB-0049 and LAB-0051 passed installed npm 1.7.0 and their negative controls on macOS arm64 in both themes. LAB-0052 reproduced the known replacement boundary failure. Windows remains unqualified.",
+      "trackingIssue": 4857,
+      "reference": {
+        "knownGood": null,
+        "knownBad": null,
+        "evidence": null
+      },
+      "msa": {
+        "repeatability": null,
+        "minimalDetectableEffect": null,
+        "stability": null,
+        "agreement": null,
+        "evidence": null
+      },
+      "verification": {
+        "lastVerified": null,
+        "intervalDays": 30
+      }
+    },
+    {
+      "id": "release-lab-folders-controls",
+      "title": "Folder archives and npm runtime comparison",
+      "kind": "release-lab",
+      "repository": "oscharko-dev/Keiko",
+      "entryPoints": [
+        "scripts/testing/release-lab/qualify.mjs",
+        "scripts/testing/release-lab/folders/index.mjs"
+      ],
+      "versionSource": "The labVersion in each receipt binds the lab inputs, contract documents and compiled helpers. Installed receipts also identify the package and host.",
+      "releaseCritical": false,
+      "judgedByModel": false,
+      "status": "provisional",
+      "statusReason": "LAB-0141 verified all three v1.7.0 standalone payloads and controls. LAB-0113 verified the v1.6.0 macOS arm64 npm archive and lockfile. Startup, installation and monitoring require native qualification.",
+      "trackingIssue": 4857,
+      "reference": {
+        "knownGood": null,
+        "knownBad": null,
+        "evidence": null
+      },
+      "msa": {
+        "repeatability": null,
+        "minimalDetectableEffect": null,
+        "stability": null,
+        "agreement": null,
+        "evidence": null
+      },
+      "verification": {
+        "lastVerified": null,
+        "intervalDays": 30
+      }
+    },
+    {
+      "id": "release-lab-native-folders",
+      "title": "Native folder startup and npm consumer controls",
+      "kind": "release-lab",
+      "repository": "oscharko-dev/Keiko",
+      "entryPoints": [
+        "scripts/testing/release-lab/qualify.mjs",
+        "scripts/testing/release-lab/folders/index.mjs"
+      ],
+      "versionSource": "Each receipt binds the lab source version, the two archive digests, the bundled Node and the host.",
+      "releaseCritical": false,
+      "judgedByModel": false,
+      "status": "provisional",
+      "statusReason": "On macOS arm64, LAB-0141 passed the v1.7.0 standalone folder and LAB-0113 passed the v1.6.0 npm folder's corrupt-transfer, clean-install and offline-restart controls in both themes. Intel Mac and Windows need native evidence.",
+      "trackingIssue": 4857,
+      "reference": {
+        "knownGood": null,
+        "knownBad": null,
+        "evidence": null
+      },
+      "msa": {
+        "repeatability": null,
+        "minimalDetectableEffect": null,
+        "stability": null,
+        "agreement": null,
+        "evidence": null
+      },
+      "verification": {
+        "lastVerified": null,
+        "intervalDays": 30
+      }
+    },
+    {
+      "id": "release-lab-portable-staging",
+      "title": "Installed macOS portable release admission and staging",
+      "kind": "release-lab",
+      "repository": "oscharko-dev/Keiko",
+      "entryPoints": [
+        "scripts/testing/release-lab/qualify.mjs",
+        "scripts/testing/release-lab/qualification/dispatch.mjs",
+        "scripts/testing/release-lab/folders/index.mjs",
+        "scripts/testing/release-lab/folders/archives.mjs",
+        "scripts/testing/release-lab/folders/comparison.mjs"
+      ],
+      "versionSource": "The receipt identifies the lab version, host, verified archive, and signed manifests for both releases.",
+      "releaseCritical": false,
+      "judgedByModel": false,
+      "status": "provisional",
+      "statusReason": "LAB-0154 passed native macOS arm64 setup and staging with captured release bytes. LAB-0430 passed live GitHub transport, native cutover, same-origin relaunch and the backup-path control for 1.7.0 to 1.7.1 in Light and Dark. macOS x64, external volumes and browser session resumption remain open.",
+      "trackingIssue": 4857,
+      "reference": {
+        "knownGood": null,
+        "knownBad": null,
+        "evidence": null
+      },
+      "msa": {
+        "repeatability": null,
+        "minimalDetectableEffect": null,
+        "stability": null,
+        "agreement": null,
+        "evidence": null
+      },
+      "verification": {
+        "lastVerified": null,
+        "intervalDays": 30
+      }
+    },
+    {
+      "id": "release-lab-published-standalone",
+      "title": "Published macOS and Windows standalone archive companions",
+      "kind": "release-lab",
+      "repository": "oscharko-dev/Keiko",
+      "entryPoints": [
+        "scripts/testing/release-lab/qualify.mjs",
+        "scripts/testing/release-lab/qualification/dispatch.mjs",
+        "scripts/testing/release-lab/folders/archives.mjs"
+      ],
+      "versionSource": "The receipt identifies the lab version, immutable release and exact GitHub archive sizes and digests for all three pairs.",
+      "releaseCritical": false,
+      "judgedByModel": false,
+      "status": "provisional",
+      "statusReason": "LAB-0413 passed all six official archives and negative controls for v1.7.1 and v1.7.0. LAB-0141 separately verified the v1.7.0 payloads.",
+      "trackingIssue": 4857,
+      "reference": {
+        "knownGood": null,
+        "knownBad": null,
+        "evidence": null
+      },
+      "msa": {
+        "repeatability": null,
+        "minimalDetectableEffect": null,
+        "stability": null,
+        "agreement": null,
+        "evidence": null
+      },
+      "verification": {
+        "lastVerified": null,
+        "intervalDays": 30
+      }
+    },
+    {
+      "id": "release-lab-npm-prerelease",
+      "title": "PR eligibility and installed prerelease discovery",
+      "kind": "release-lab",
+      "repository": "oscharko-dev/Keiko",
+      "entryPoints": [
+        "scripts/testing/release-lab/qualify.mjs",
+        "scripts/testing/release-lab/qualification/dispatch.mjs",
+        "scripts/testing/release-lab/publication/release-tree.mjs"
+      ],
+      "versionSource": "The lab version binds the resolver code, and successful receipts identify the workflow digest or installed subject and official release digests.",
+      "releaseCritical": false,
+      "judgedByModel": false,
+      "status": "provisional",
+      "statusReason": "LAB-0422 exposed false-green qualification on lookup failure and passes since the resolver script fails on it. Installed npm v1.6.0 LAB-0423 passed updater discovery and the controls on macOS arm64 using the original stable and companion captures. Windows and native update application remain open.",
+      "trackingIssue": 4857,
+      "reference": {
+        "knownGood": null,
+        "knownBad": null,
+        "evidence": null
+      },
+      "msa": {
+        "repeatability": null,
+        "minimalDetectableEffect": null,
+        "stability": null,
+        "agreement": null,
+        "evidence": null
+      },
+      "verification": {
+        "lastVerified": null,
+        "intervalDays": 30
+      }
+    },
+    {
+      "id": "release-lab-checkout-gates",
+      "title": "Hosted checkout gates and functional native prerequisites",
+      "kind": "release-lab",
+      "repository": "oscharko-dev/Keiko",
+      "entryPoints": [
+        "scripts/testing/release-lab/qualify.mjs",
+        "scripts/testing/release-lab/qualification/dispatch.mjs",
+        "scripts/testing/release-lab/qualification/rehearsal.mjs"
+      ],
+      "versionSource": "The receipt binds the original hosted runs, same source tree and both verified native file digests.",
+      "releaseCritical": false,
+      "judgedByModel": false,
+      "status": "provisional",
+      "statusReason": "LAB-0421 passed the hosted checks and both native dependency controls. A fresh macOS arm64 checkout at 000e97a77a80 passed literal npm install, both provisions, build, typecheck, lint, formatting, architecture checks and the root npm test entry scoped to native USearch. The Windows-only case was inapplicable. The separate full suite retains two failures.",
+      "trackingIssue": 4857,
+      "reference": {
+        "knownGood": null,
+        "knownBad": null,
+        "evidence": null
+      },
+      "msa": {
+        "repeatability": null,
+        "minimalDetectableEffect": null,
+        "stability": null,
+        "agreement": null,
+        "evidence": null
+      },
+      "verification": {
+        "lastVerified": null,
+        "intervalDays": 30
+      }
+    },
+    {
+      "id": "release-lab-desktop-platforms",
+      "title": "Pinned desktop platform qualification matrix",
+      "kind": "release-lab",
+      "repository": "oscharko-dev/Keiko",
+      "entryPoints": [
+        "scripts/testing/release-lab/qualify.mjs",
+        "scripts/testing/release-lab/qualification/dispatch.mjs",
+        "scripts/testing/release-lab/publication/index.mjs",
+        "scripts/testing/release-lab/desktop/custody.mjs"
+      ],
+      "versionSource": "The receipt binds the release and CI run IDs, tree and complete selected platform matrix.",
+      "releaseCritical": false,
+      "judgedByModel": false,
+      "status": "provisional",
+      "statusReason": "LAB-0420 passed on the genuine v1.7.0 metadata. Linux fallback and individual new feature parity remain open.",
+      "trackingIssue": 4857,
+      "reference": {
+        "knownGood": null,
+        "knownBad": null,
+        "evidence": null
+      },
+      "msa": {
+        "repeatability": null,
+        "minimalDetectableEffect": null,
+        "stability": null,
+        "agreement": null,
+        "evidence": null
+      },
+      "verification": {
+        "lastVerified": null,
+        "intervalDays": 30
+      }
+    },
+    {
+      "id": "release-lab-published-npm-folders",
+      "title": "Native-tested public npm folder packages",
+      "kind": "release-lab",
+      "repository": "oscharko-dev/Keiko",
+      "entryPoints": [
+        "scripts/testing/release-lab/qualify.mjs",
+        "scripts/testing/release-lab/qualification/dispatch.mjs",
+        "scripts/testing/release-lab/publication/archives.mjs"
+      ],
+      "versionSource": "The receipt binds the pinned immutable transport release and native Actions run to all three tested and published target archives.",
+      "releaseCritical": false,
+      "judgedByModel": false,
+      "status": "provisional",
+      "statusReason": "LAB-0418 passed the original npm-folder-1.6.0 archives and controls for both Mac architectures and Windows. Independent attestation verification and refusal of a non-owner remain open.",
+      "trackingIssue": 4857,
+      "reference": {
+        "knownGood": null,
+        "knownBad": null,
+        "evidence": null
+      },
+      "msa": {
+        "repeatability": null,
+        "minimalDetectableEffect": null,
+        "stability": null,
+        "agreement": null,
+        "evidence": null
+      },
+      "verification": {
+        "lastVerified": null,
+        "intervalDays": 30
+      }
+    },
+    {
+      "id": "release-lab-npm-closure",
+      "title": "Native package-manager installation of the staged npm dependency closure",
+      "kind": "release-lab",
+      "repository": "oscharko-dev/Keiko",
+      "entryPoints": [
+        "scripts/testing/release-lab/qualify.mjs",
+        "scripts/testing/release-lab/qualification/dispatch.mjs",
+        "scripts/testing/release-lab/publication/integration.mjs"
+      ],
+      "versionSource": "The receipt identifies the lab version, staged artifact and lockfile, and the two modified control archives.",
+      "releaseCritical": false,
+      "judgedByModel": false,
+      "status": "provisional",
+      "statusReason": "LAB-0419 passed the assembled macOS arm64 checkout with project npm, isolated global npm, pinned Yarn and the negative controls. Windows remains open.",
+      "trackingIssue": 4857,
+      "reference": {
+        "knownGood": null,
+        "knownBad": null,
+        "evidence": null
+      },
+      "msa": {
+        "repeatability": null,
+        "minimalDetectableEffect": null,
+        "stability": null,
+        "agreement": null,
+        "evidence": null
+      },
+      "verification": {
+        "lastVerified": null,
+        "intervalDays": 30
+      }
+    },
+    {
+      "id": "release-lab-critical-rehearsal",
+      "title": "Critical measurement gate rehearsal",
+      "kind": "release-lab",
+      "repository": "oscharko-dev/Keiko",
+      "entryPoints": ["scripts/testing/release-lab/qualification/rehearsal.mjs"],
+      "versionSource": "The labVersion in each receipt binds the lab inputs, contract documents and compiled helpers. Installed receipts also identify the package and host.",
+      "releaseCritical": false,
+      "judgedByModel": false,
+      "status": "provisional",
+      "statusReason": "LAB-0081 compares automated gate results to the independent verification and expiry of the four release-critical instruments. A rehearsal cannot qualify an instrument.",
+      "trackingIssue": 4857,
+      "reference": {
+        "knownGood": null,
+        "knownBad": null,
+        "evidence": null
+      },
+      "msa": {
+        "repeatability": null,
+        "minimalDetectableEffect": null,
+        "stability": null,
+        "agreement": null,
+        "evidence": null
+      },
+      "verification": {
+        "lastVerified": null,
+        "intervalDays": 30
+      }
+    },
+    {
+      "id": "release-lab-pod-controls",
+      "title": "Installed local document Pod and cross-file Chat evidence",
+      "kind": "release-lab",
+      "repository": "oscharko-dev/Keiko",
+      "entryPoints": [
+        "scripts/testing/release-lab/qualify.mjs",
+        "scripts/testing/release-lab/pods/create.mjs",
+        "scripts/testing/release-lab/pods/grounding.mjs",
+        "scripts/testing/release-lab/pods/catalogue.mjs"
+      ],
+      "versionSource": "The labVersion in each receipt binds the lab inputs, contract documents and compiled helpers. Installed receipts also identify the package and host.",
+      "releaseCritical": false,
+      "judgedByModel": false,
+      "status": "provisional",
+      "statusReason": "LAB-0012 pairs the installed Pod creation and Chat UI with local inference. Files are connected and indexed via the server. Native file selection and multi-page source accuracy require separate proof.",
+      "trackingIssue": 4857,
+      "reference": {
+        "knownGood": null,
+        "knownBad": null,
+        "evidence": null
+      },
+      "msa": {
+        "repeatability": null,
+        "minimalDetectableEffect": null,
+        "stability": null,
+        "agreement": null,
+        "evidence": null
+      },
+      "verification": {
+        "lastVerified": null,
+        "intervalDays": 30
+      }
+    },
+    {
+      "id": "release-lab-installed-vector-service",
+      "title": "Installed vector search, index admission and aggregate eviction",
+      "kind": "release-lab",
+      "repository": "oscharko-dev/Keiko",
+      "entryPoints": ["scripts/testing/release-lab/vectors/verify.mjs"],
+      "versionSource": "The labVersion in each receipt binds the lab inputs, contract documents and compiled helpers. Installed receipts also identify the package and host.",
+      "releaseCritical": false,
+      "judgedByModel": false,
+      "status": "provisional",
+      "statusReason": "LAB-0036 exercises the installed vector service with the approved native addon, independent exact references, concurrent queries and separate estimated and observed memory bounds. Qualification receipts are required for each supported target.",
+      "trackingIssue": 4857,
+      "reference": {
+        "knownGood": null,
+        "knownBad": null,
+        "evidence": null
+      },
+      "msa": {
+        "repeatability": null,
+        "minimalDetectableEffect": null,
+        "stability": null,
+        "agreement": null,
+        "evidence": null
+      },
+      "verification": {
+        "lastVerified": null,
+        "intervalDays": 30
+      }
+    }
+  ]
+}

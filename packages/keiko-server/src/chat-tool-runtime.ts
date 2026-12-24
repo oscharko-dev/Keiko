@@ -27,6 +27,8 @@ export type { ChatToolTurnPort } from "./chat-tool-turn.js";
 export interface ChatToolTurnSources extends GitHubChatReviewRequest {
   /** The grounded route's admission of the Chat's one connected folder for the folder tool. */
   readonly connectedFolder?: ConnectedFolderToolSourceAdmission | undefined;
+  /** The Chat asks Pods alone, which the route searches itself: a model without tools can answer. */
+  readonly searchesKnowledge?: boolean | undefined;
 }
 
 // Whether earlier GitHub content is before the model is decided from the stored history alone, so
@@ -139,7 +141,14 @@ async function createUnboundChatToolTurn(
     signal,
   );
   return mcp === undefined
-    ? createKnowledgeChatToolTurn(deps, modelId, message, signal, correlationId)
+    ? createKnowledgeChatToolTurn(
+        deps,
+        modelId,
+        message,
+        signal,
+        correlationId,
+        sources?.searchesKnowledge === true,
+      )
     : createChatSourcesToolTurn(deps, modelId, message, signal, correlationId, mcp, "knowledge");
 }
 export function scopeChatToolTurn(

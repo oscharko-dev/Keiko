@@ -22,12 +22,12 @@ const V = EDITOR_VERIFICATION_SCHEMA_VERSION;
 function report(): VerificationReport {
   return {
     workspaceRoot: "/ws",
-    results: [],
+    results: [passedResult()],
     overallStatus: "passed",
     startedAtMs: 1,
     durationMs: 2,
     counts: {
-      passed: 0,
+      passed: 1,
       failed: 0,
       skipped: 0,
       denied: 0,
@@ -35,6 +35,16 @@ function report(): VerificationReport {
       cancelled: 0,
       "resource-exceeded": 0,
     },
+  };
+}
+
+function passedResult(): VerificationResult {
+  return {
+    ...failedResult(),
+    status: "passed",
+    exitCode: 0,
+    outputSummary: "",
+    locations: undefined,
   };
 }
 
@@ -66,7 +76,7 @@ function failedReport(overrides: Partial<VerificationReport> = {}): Verification
     ...report(),
     results: [failedResult()],
     overallStatus: "failed",
-    counts: { ...report().counts, failed: 1 },
+    counts: { ...report().counts, passed: 0, failed: 1 },
     ...overrides,
   };
 }
@@ -225,6 +235,29 @@ describe("isEditorVerificationEvent", () => {
     for (const event of events) expect(isEditorVerificationEvent(event)).toBe(true);
   });
 
+  // The panel drops an event this guard rejects: a run whose checks were all skipped or refused then
+  // never left "running".
+  it.each(["skipped", "denied"] as const)(
+    "accepts a completed run whose checks were %s",
+    (status) => {
+      const base = report();
+      const completed = {
+        ...base,
+        overallStatus: status,
+        results: [{ ...passedResult(), status, exitCode: null }],
+        counts: { ...base.counts, passed: 0, [status]: 1 },
+      };
+      expect(
+        isEditorVerificationEvent({
+          schemaVersion: V,
+          kind: "run-completed",
+          runId: "r",
+          report: completed,
+        }),
+      ).toBe(true);
+    },
+  );
+
   it("accepts a run-started event with an echoed requestId and rejects an invalid one", () => {
     expect(
       isEditorVerificationEvent({
@@ -323,7 +356,13 @@ describe("isEditorVerificationEvent", () => {
         status: "passed",
         durationMs: 1,
       },
-      { schemaVersion: V, kind: "run-completed", runId: "r", report: report() },
+      // A report with no step proved nothing, so only a failed one is valid without results.
+      {
+        schemaVersion: V,
+        kind: "run-completed",
+        runId: "r",
+        report: { ...report(), overallStatus: "failed" },
+      },
       { schemaVersion: V, kind: "run-cancelled", runId: "r" },
       { schemaVersion: V, kind: "run-failed", runId: "r", reason: "backend" },
     ];

@@ -35,6 +35,11 @@ function renderScene(props: {
 }
 
 describe("CodingWorkbenchProgress decision focus (#3637)", () => {
+  it("withdraws a decision link as soon as the run fails", () => {
+    render(<CodingWorkbenchProgress state="failed" review questions={1} starting={false} />);
+    expect(screen.queryByRole("button")).toBeNull();
+  });
+
   it("moves focus to the pending-approval heading when Review is activated", async () => {
     const user = userEvent.setup();
     renderScene({
@@ -71,7 +76,7 @@ describe("CodingWorkbenchProgress decision focus (#3637)", () => {
       state: "running",
       review: false,
       questions: 1,
-      headingId: "coding-workbench-questions-title",
+      headingId: "coding-workbench-question-prompt",
       headingText: "Question from the run",
     });
 
@@ -90,7 +95,7 @@ describe("CodingWorkbenchProgress with several Workbenches open", () => {
       <WorkbenchSlotProvider slot={slot}>
         <section aria-label={`Workbench ${String(slot + 1)}`}>
           <CodingWorkbenchProgress state="running" review={false} questions={1} starting={false} />
-          <PanelTitle eyebrow="Eyebrow" id="coding-workbench-questions-title" focusable>
+          <PanelTitle eyebrow="Eyebrow" id="coding-workbench-question-prompt" focusable>
             {`Question ${String(slot + 1)}`}
           </PanelTitle>
         </section>

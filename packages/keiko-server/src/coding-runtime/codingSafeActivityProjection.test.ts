@@ -1,10 +1,13 @@
 import { createBufferedServerLogSink } from "../../../../tests/support/buffered-server-log.js";
+import { codingToolEditPresentation } from "./codingToolFacade.js";
 
 import { describe, expect, it, vi } from "vitest";
 import {
   CODING_SAFE_ACTIVITY_MAX_MESSAGE_UTF8_BYTES,
   CODING_SAFE_ACTIVITY_MAX_REASONING_UTF8_BYTES,
+  CODING_SAFE_ACTIVITY_MAX_PICTURE_BASE64_CHARS,
   CODING_SAFE_ACTIVITY_MAX_TEXT_SEGMENT_CHARS,
+  CODING_SAFE_ACTIVITY_MAX_TURNS,
   CODING_SAFE_ACTIVITY_MAX_TURN_UTF8_BYTES,
   validateCodingSafeActivityAnswerPage,
   validateCodingSafeActivityFeed,
@@ -95,10 +98,12 @@ function firstTurnToolStates(
 // #4491: a user message Keiko dispatched itself keeps its closed origin in the feed; the person's
 // own message never carries one, and an origin on an assistant message is refused.
 describe("coding safe-activity projection: the origin of a user message", () => {
-  function openProjection(): ReturnType<typeof createCodingSafeActivityProjection> {
+  function openProjection(
+    record: (event: ServerDiagnosticRecord) => void = () => undefined,
+  ): ReturnType<typeof createCodingSafeActivityProjection> {
     const projection = createCodingSafeActivityProjection({
       now: () => 1_721_323_200_000,
-      diagnostics: { record: (): void => undefined },
+      diagnostics: { record },
     });
     projection.open({
       runId: RUN_ID,
@@ -108,6 +113,68 @@ describe("coding safe-activity projection: the origin of a user message", () => 
     });
     return projection;
   }
+
+  it("reports a broken progress subscriber once without interrupting or changing history", () => {
+    const record = vi.fn();
+    const projection = openProjection(record);
+    const healthy = vi.fn();
+    const before = projection.currentContent();
+    projection.subscribeContent(vi.fn(), () => {
+      throw new Error("private-progress-body");
+    });
+    projection.subscribeContent(vi.fn(), healthy);
+    const step = projection.beginModelStep?.(RUN_ID);
+    step?.write({ step: 1, chars: 4 });
+    step?.write({ step: 1, chars: 8 });
+    expect(healthy).toHaveBeenCalledTimes(2);
+    expect(projection.currentContent()).toEqual(before);
+    expect(record).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        correlationId: RUN_ID,
+        operation: "coding-runtime.safe-activity",
+        source: "coding-runtime.progress-subscriber",
+        errorClass: "Error",
+      }),
+    );
+    expect(JSON.stringify(record.mock.calls)).not.toContain("private-progress-body");
+  });
+
+  it("starts a subscriber attached during progress delivery on the next frame", () => {
+    const projection = openProjection();
+    const late = vi.fn();
+    const register = vi.fn().mockImplementationOnce(() => {
+      projection.subscribeContent(vi.fn(), late);
+    });
+    projection.subscribeContent(vi.fn(), register);
+    const step = projection.beginModelStep?.(RUN_ID);
+    step?.write({ step: 1, chars: 4 });
+    expect(register).toHaveBeenCalledOnce();
+    expect(late).not.toHaveBeenCalled();
+    step?.write({ step: 1, chars: 12 });
+    expect(late).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ runId: RUN_ID, chars: 12 }),
+    );
+  });
+
+  it("routes live counts only to the current step and never stores them in history", () => {
+    const projection = openProjection();
+    const activity = vi.fn();
+    const counts = vi.fn();
+    projection.subscribeContent(activity, counts);
+    expect(projection.beginModelStep?.("foreign")).toBeUndefined();
+    const first = projection.beginModelStep?.(RUN_ID);
+    const second = projection.beginModelStep?.(RUN_ID);
+    first?.write({ step: 1, chars: 12 });
+    second?.write({ step: 2, chars: 24 });
+    expect(activity).not.toHaveBeenCalled();
+    expect(counts.mock.calls).toEqual([
+      [{ kind: "model-progress", runId: RUN_ID, step: 2, chars: 24 }],
+    ]);
+    expect(projection.currentContent()?.feed).not.toHaveProperty("chars");
+    projection.interrupt(RUN_ID, "run-ended");
+    second?.write({ step: 2, chars: 36 });
+    expect(counts).toHaveBeenCalledTimes(1);
+  });
 
   it("projects a Keiko turn with its origin, the person's without one, and validates the feed", () => {
     const projection = openProjection();
@@ -2874,6 +2941,36 @@ describe("failed tool rows", () => {
     expect(failedLines(log)).toEqual([]);
   });
 
+  it.each([
+    ["POLICY_DENIED", "keiko-refused"],
+    ["EDIT_LEASE_REFUSED", "keiko-refused"],
+    ["EDIT_COMMIT_FAILED", "tool-error"],
+    ["TIMED_OUT", "timed-out"],
+  ] as const)(
+    "keeps the origin of %s in both the timeline and the failed call log",
+    (code, failureOrigin) => {
+      const log = createBufferedServerLogSink();
+      const projection = assistantTurn({ activityLog: log });
+      const presentation = codingToolEditPresentation({
+        status: "failed",
+        evidence: [{ kind: "governed-delegate", code }],
+      });
+      projection.ingest(RUN_ID, {
+        kind: "tool",
+        messageId: "msg_answer",
+        callId: "call_edit",
+        tool: "keiko_changeset_edit",
+        occurredAt: "2026-07-18T17:00:00.002Z",
+        state: "failed",
+        presentation,
+      });
+      expect(projection.currentContent()?.feed).toMatchObject({
+        turns: [{ tools: [{ presentation: { refusalReason: code, failureOrigin } }] }],
+      });
+      expect(failedLines(log)).toMatchObject([{ correlationId: RUN_ID, extra: { failureOrigin } }]);
+    },
+  );
+
   it("writes the line of a failed call the full turn had no room for", () => {
     const log = createBufferedServerLogSink();
     const projection = assistantTurn({ activityLog: log, limits: { maxToolsPerTurn: 1 } });
@@ -3281,5 +3378,67 @@ describe("a running call's start in the live feed (U-18)", () => {
       state: "succeeded",
       occurredAt: "2026-07-18T17:00:45.000Z",
     });
+  });
+});
+
+// 2026-12-22: the bytes of a sent picture stand beside the feed for as long as it lists the message.
+describe("coding safe-activity projection — sent pictures", () => {
+  function sent(messageId: string, base64 = "iVBORw0KGgo="): CodingSafeActivitySignal {
+    return {
+      ...message(messageId, "user"),
+      attachments: [
+        { name: "spec.pdf", kind: "document" },
+        { name: "diagram.png", kind: "image" },
+      ],
+      pictures: [{ index: 1, mime: "image/png", base64 }],
+    } as CodingSafeActivitySignal;
+  }
+
+  it("reads a picture back and keeps its bytes out of the feed", () => {
+    const projection = openProjection();
+    expect(projection.ingest(RUN_ID, sent("msg_user"))).toBe(true);
+    expect(projection.sentPicture(RUN_ID, "msg_user", 1)).toEqual({
+      schemaVersion: "1",
+      runId: RUN_ID,
+      messageId: "msg_user",
+      index: 1,
+      mime: "image/png",
+      base64: "iVBORw0KGgo=",
+    });
+    expect(JSON.stringify(projection.currentContent())).not.toContain("iVBOR");
+    expect(projection.sentPicture(RUN_ID, "msg_user", 0)).toBeNull();
+    expect(projection.sentPicture(RUN_ID, "msg_other", 1)).toBeNull();
+    expect(projection.sentPicture("run-other", "msg_user", 1)).toBeNull();
+  });
+
+  it.each([
+    ["a file it does not name", { index: 2 }],
+    ["a file that is no image", { index: 0 }],
+    ["a format it does not hold", { mime: "image/svg+xml" }],
+    ["bytes that are not base64", { base64: "<svg>" }],
+  ])("refuses a message whose picture is %s", (_label, fields) => {
+    const projection = openProjection();
+    const signal = sent("msg_user") as { pictures: readonly object[] };
+    const [picture] = signal.pictures;
+    const hostile = { ...signal, pictures: [{ ...picture, ...fields }] };
+    expect(projection.ingest(RUN_ID, hostile as never)).toBe(false);
+  });
+
+  it("releases a picture with the message the feed no longer lists", () => {
+    const projection = openProjection();
+    projection.ingest(RUN_ID, sent("msg_first"));
+    for (let index = 0; index < CODING_SAFE_ACTIVITY_MAX_TURNS; index += 1) {
+      projection.ingest(RUN_ID, message(`msg_later_${String(index)}`, "user"));
+    }
+    expect(projection.sentPicture(RUN_ID, "msg_first", 1)).toBeNull();
+  });
+
+  it("drops the oldest message's pictures at the memory bound and keeps the newest", () => {
+    const projection = openProjection();
+    const large = "A".repeat(CODING_SAFE_ACTIVITY_MAX_PICTURE_BASE64_CHARS - 4);
+    for (const id of ["msg_1", "msg_2", "msg_3"]) projection.ingest(RUN_ID, sent(id, large));
+    expect(projection.sentPicture(RUN_ID, "msg_1", 1)).toBeNull();
+    expect(projection.sentPicture(RUN_ID, "msg_2", 1)).not.toBeNull();
+    expect(projection.sentPicture(RUN_ID, "msg_3", 1)).not.toBeNull();
   });
 });

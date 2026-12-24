@@ -23,6 +23,7 @@
     <link rel="stylesheet" href="keiko-editor-tokens.css" />
     <link rel="stylesheet" href="ds.css" />
     <link rel="stylesheet" href="keiko-editor-views.css" />
+    <link rel="stylesheet" href="file-types.css" />
     <style>
       .ev-stage {
         background: var(--bg);
@@ -44,6 +45,7 @@
     <nav class="nav" data-ds-nav aria-label="Design system"></nav>
     <script src="lift-glyphs.js"></script>
     <script src="ds-nav.js"></script>
+    <script src="file-types.js"></script>
 
     <main class="main" id="main">
       <header class="phero">
@@ -111,9 +113,7 @@
               </div>
               <div class="ev-mlabel" style="padding: 9px 18px 4px">Files</div>
               <div class="ev-ores">
-                <span class="fi"
-                  ><span class="ev-ft ts" style="width: 16px; height: 16px">TS</span></span
-                >
+                <span class="fi"><span data-file="a.ts" data-size="16"></span></span>
                 <div>
                   <div class="nm">client.ts</div>
                   <div class="path">src/runtime</div>
@@ -170,27 +170,21 @@
               </div>
               <div class="ev-oresults">
                 <div class="ev-ores on">
-                  <span class="fi"
-                    ><span class="ev-ft ts" style="width: 16px; height: 16px">TS</span></span
-                  >
+                  <span class="fi"><span data-file="a.ts" data-size="16"></span></span>
                   <div>
                     <div class="nm"><em>client</em>.<em>ts</em></div>
                     <div class="path">src/runtime</div>
                   </div>
                 </div>
                 <div class="ev-ores">
-                  <span class="fi"
-                    ><span class="ev-ft ts" style="width: 16px; height: 16px">TS</span></span
-                  >
+                  <span class="fi"><span data-file="a.ts" data-size="16"></span></span>
                   <div>
                     <div class="nm"><em>client</em>.<em>t</em>e<em>s</em>t.ts</div>
                     <div class="path">src/runtime</div>
                   </div>
                 </div>
                 <div class="ev-ores">
-                  <span class="fi"
-                    ><span class="ev-ft ts" style="width: 16px; height: 16px">TS</span></span
-                  >
+                  <span class="fi"><span data-file="a.ts" data-size="16"></span></span>
                   <div>
                     <div class="nm">api<em>Client</em>.<em>ts</em></div>
                     <div class="path">packages/keiko-bff</div>
@@ -294,7 +288,7 @@
             <div class="ev-tree" style="padding: 6px 0">
               <div class="ev-row">
                 <span class="tw"><span class="ico" data-licon="chevron" data-size="12"></span></span
-                ><span class="fi"><span class="ev-ft ts">TS</span></span
+                ><span class="fi"><span data-file="a.ts" data-size="16"></span></span
                 ><span class="nm">client.ts</span><span class="tag">3</span>
               </div>
               <div class="ev-row" style="padding-left: 32px">
@@ -316,7 +310,7 @@
               <div class="ev-row">
                 <span class="tw"
                   ><span class="ico" data-licon="chevronR" data-size="12"></span></span
-                ><span class="fi"><span class="ev-ft ts">TS</span></span
+                ><span class="fi"><span data-file="a.ts" data-size="16"></span></span
                 ><span class="nm">client.test.ts</span><span class="tag">2</span>
               </div>
             </div>
@@ -357,7 +351,13 @@
                   ><span class="ty">Policy</span>
                 </div>
                 <div class="ev-citem">
-                  <span class="kind k-ai">★</span
+                  <span class="kind k-ai"
+                    ><span
+                      class="ico"
+                      data-licon="spark"
+                      data-size="11"
+                      aria-hidden="true"
+                    ></span></span
                   ><span class="nm"><em>fetch</em>Agents().filter(running)</span
                   ><span class="badge-ai">Keiko</span>
                 </div>
@@ -407,7 +407,11 @@
                 </tr>
                 <tr>
                   <td class="tok">Keiko AI</td>
-                  <td><span class="kind k-ai" style="display: inline-grid">★</span></td>
+                  <td>
+                    <span class="kind k-ai" style="display: inline-grid"
+                      ><span class="ico" data-licon="spark" data-size="11" aria-hidden="true"></span
+                    ></span>
+                  </td>
                   <td class="scope">--accent</td>
                 </tr>
               </tbody>
@@ -558,13 +562,11 @@
               ><span class="mt">Directory</span>
             </div>
             <div class="ev-mi">
-              <span class="mic"
-                ><span class="ev-ft ts" style="width: 14px; height: 14px">TS</span></span
+              <span class="mic"><span data-file="a.ts" data-size="14"></span></span
               ><span class="mt">TypeScript File</span>
             </div>
             <div class="ev-mi">
-              <span class="mic"
-                ><span class="ev-ft cfg" style="width: 14px; height: 14px">{}</span></span
+              <span class="mic"><span data-file="tsconfig.json" data-size="14"></span></span
               ><span class="mt">JSON File</span>
             </div>
             <div class="ev-msep"></div>

@@ -1,4 +1,4 @@
-import { CancelledError } from "@oscharko-dev/keiko-security/errors/gateway";
+import { abortError } from "./caller-abort.js";
 import type { GatewayCallRequest } from "./gateway.js";
 import type { Clock } from "./types.js";
 
@@ -46,6 +46,13 @@ export function physicalSendRequest<T extends GatewayCallRequest>(request: T): T
 // How long a gate that answered `released` while still held waits before it is asked again.
 const GATE_RECHECK_MS = 50;
 
+function heldAbortError(signal: AbortSignal): Error {
+  return abortError(signal, {
+    timedOut: "request timed out while its send was held",
+    cancelled: "request cancelled while its send was held",
+  });
+}
+
 async function untilReleasedOrCancelled(
   gate: GatewaySendGate,
   signal: AbortSignal | undefined,
@@ -54,11 +61,11 @@ async function untilReleasedOrCancelled(
     await gate.released(undefined);
     return;
   }
-  if (signal.aborted) throw new CancelledError("request cancelled while its send was held");
+  if (signal.aborted) throw heldAbortError(signal);
   let onAbort: (() => void) | undefined;
   const cancelled = new Promise<never>((_resolve, reject) => {
     onAbort = (): void => {
-      reject(new CancelledError("request cancelled while its send was held"));
+      reject(heldAbortError(signal));
     };
     signal.addEventListener("abort", onAbort, { once: true });
   });
@@ -125,7 +132,11 @@ export class CallPause {
   async #untilFree(gate: GatewaySendGate, signal: AbortSignal | undefined): Promise<void> {
     await untilReleasedOrCancelled(gate, signal);
     if (!gate.held()) return;
-    await this.base.sleep(GATE_RECHECK_MS, signal);
+    try {
+      await this.base.sleep(GATE_RECHECK_MS, signal);
+    } catch (error) {
+      throw signal?.aborted === true ? heldAbortError(signal) : error;
+    }
     return this.#untilFree(gate, signal);
   }
 

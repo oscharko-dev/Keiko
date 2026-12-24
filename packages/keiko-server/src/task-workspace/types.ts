@@ -231,7 +231,10 @@ export type WorkspaceWrite =
   // The pointer moves onto a Local checkout, which is switched to `branch` in place.
   | ({ readonly kind: "local-checkout" } & LocalWorkspaceSelection)
   // A workspace changes state under whoever uses it (pause, handoff, repair).
-  | { readonly kind: "workspace-transition"; readonly workspaceId: string };
+  | { readonly kind: "workspace-transition"; readonly workspaceId: string }
+  // Binds or re-verifies a workspace: it writes Keiko's own records and never a file, so a settled
+  // run's Undo window does not hold it (#3904). Reading a task is never blocked by an offered Undo.
+  | { readonly kind: "workspace-binding"; readonly workspaceId: string };
 
 /**
  * The server's one guard of a workspace write (`workspace-write-guard.ts`); it throws to refuse the
@@ -250,6 +253,8 @@ export interface SetActiveWorkspaceRequest {
   readonly requestedBy: string;
   // When true, the activation acquires the workspace lock for the actor (cross-actor exclusivity).
   readonly acquireLock: boolean;
+  /** The person chose this workspace themselves; asked only when it is their own folder. */
+  readonly placeChosen?: boolean | undefined;
   readonly checkoutRelease?: (() => void) | undefined;
   // See WorkspaceProvisionRequest.correlationId.
   readonly correlationId?: string | undefined;
@@ -307,11 +312,17 @@ export interface WorkspaceLifecycleService {
   readonly prepareLocalSelection?: ((root: string) => Promise<void>) | undefined;
   readonly verifyLocalSelection?:
     ((selection: LocalWorkspaceSelection, workspaceId?: string) => void) | undefined;
+  /**
+   * Refuses the person's own folder at this root before a selection gives up anything for it, when
+   * this Workbench last worked in a worktree there and the person did not choose the folder (#4931).
+   */
+  readonly assertOwnFolder?: ((repositoryRoot: string, placeChosen: boolean) => void) | undefined;
   readonly selectLocal?:
     | ((
         request: LocalWorkspaceSelection & {
           readonly requestedBy: string;
           readonly correlationId?: string;
+          readonly placeChosen?: boolean | undefined;
         },
       ) => ActiveWorkspaceView)
     | undefined;
@@ -321,6 +332,7 @@ export interface WorkspaceLifecycleService {
         readonly root: string;
         readonly requestedBy: string;
         readonly correlationId?: string;
+        readonly placeChosen?: boolean | undefined;
       }) => ActiveWorkspaceView)
     | undefined;
   // List the persisted instances for an already-resolved repository root.

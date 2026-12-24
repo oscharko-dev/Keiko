@@ -22,6 +22,8 @@ export class RelayRefusal extends Error {
   public constructor(
     public readonly status: number,
     public readonly reason: RepositoryRelayReason,
+    /** The HTTP reason phrase a client prints; the standard one when absent. */
+    public readonly phrase?: string,
   ) {
     super(reason);
     this.name = "RelayRefusal";

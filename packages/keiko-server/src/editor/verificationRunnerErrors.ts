@@ -72,13 +72,15 @@ export type ScriptTrustRefusal = (typeof SCRIPT_TRUST_REFUSALS)[number];
 
 export class WorkspaceTrustRequiredError extends VerificationRunnerError {
   public readonly trustRefusal: ScriptTrustRefusal;
+  public readonly trustScope: "host" | undefined;
 
-  public constructor(trustRefusal: ScriptTrustRefusal) {
+  public constructor(trustRefusal: ScriptTrustRefusal, trustScope?: "host") {
     super(
       "WORKSPACE_TRUST_REQUIRED",
       "Repository package scripts require server-side workspace trust before execution.",
     );
     this.trustRefusal = trustRefusal;
+    this.trustScope = trustScope;
   }
 }
 
@@ -119,5 +121,14 @@ export class StepNodePinMismatchError extends VerificationRunnerError {
       "The Windows step Node.js is not the pinned build; the verification was not run.",
     );
     this.outcome = outcome;
+  }
+}
+
+export class StepNodeStartUnavailableError extends VerificationRunnerError {
+  public constructor() {
+    super(
+      "VERIFICATION_RUNNER_UNAVAILABLE",
+      "Keiko could not confirm the Windows Node.js used for isolated project checks. The check did not start. If Windows blocked Keiko, ask your administrator to allow it, then reopen the Workbench before trying again.",
+    );
   }
 }

@@ -14,17 +14,23 @@ import type {
   CodingWorkbenchRuntimeRevertState,
 } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 
+import { Button } from "../shared/Button";
 import {
   useCodingWorkbenchTranslate,
   type CodingWorkbenchTranslate,
 } from "./coding-workbench-i18n";
 import type { CodingWorkbenchMessageKey } from "./coding-workbench-i18n.en";
-import windowStyles from "./CodingWorkbenchWindow.module.css";
 import styles from "./CodingWorkbenchRevert.module.css";
 
 export interface CodingWorkbenchRevertBarProps {
   /** Counts of the newest turn or of the staged undo; `null` when the run offers no undo. */
   readonly revert: CodingWorkbenchRuntimeRevertState | null;
+  /** The observed run revision and worktree refresh this confirmation describes. */
+  readonly scope?: string | undefined;
+  /** The run has ended: nothing is stopped, and the next request makes an undo final. */
+  readonly settled?: boolean;
+  /** The result card around it already names the files, so the row is only its quiet last action. */
+  readonly inCard?: boolean;
   /** A runtime mutation is in flight: the control waits instead of racing it. */
   readonly busy: boolean;
   /**
@@ -80,6 +86,33 @@ function indexOnlySummary(
 
 function summaryText(
   revert: CodingWorkbenchRuntimeRevertState,
+  settled: boolean,
+  t: CodingWorkbenchTranslate,
+): string {
+  const done = turnSummary(revert, t);
+  if (!revert.staged) return done;
+  const next = t(`codingWorkbench.revert.staged.${phaseOf(settled)}`);
+  return `${done} ${next}`;
+}
+
+/** The result card says which files changed, but not what an undo did, nor that only Git moved. */
+function rowText(
+  revert: CodingWorkbenchRuntimeRevertState,
+  { applying, inCard, settled }: Readonly<Record<"applying" | "inCard" | "settled", boolean>>,
+  t: CodingWorkbenchTranslate,
+): string {
+  if (applying) return t("codingWorkbench.revert.busy");
+  const cardSaysIt = inCard && !revert.staged && revert.fileCount > 0;
+  return cardSaysIt ? "" : summaryText(revert, settled, t);
+}
+
+/** How long an undo can be taken back depends on whether the run is still open. */
+function phaseOf(settled: boolean): "settled" | "live" {
+  return settled ? "settled" : "live";
+}
+
+function turnSummary(
+  revert: CodingWorkbenchRuntimeRevertState,
   t: CodingWorkbenchTranslate,
 ): string {
   const indexOnly = indexOnlySummary(revert, t);
@@ -132,27 +165,37 @@ interface RevertConfirmationState {
   readonly triggerRef: RefObject<HTMLButtonElement | null>;
 }
 
-// A confirmation belongs to the action it was opened for: when the server flips between undo and
-// restore, it is dropped rather than confirming something else. Closing returns focus to the
-// control once nothing is in flight, so a keyboard user is never left on a removed element.
+// The confirmation describes one observed undo target, even when a new turn offers the same verb.
 function useRevertConfirmation(
   action: CodingWorkbenchRuntimeRevertAction,
+  scope: string | undefined,
+  targetReady: boolean,
   busy: boolean,
 ): RevertConfirmationState {
-  const [confirming, setConfirming] = useState<CodingWorkbenchRuntimeRevertAction | null>(null);
+  const [confirming, setConfirming] = useState<{
+    readonly action: CodingWorkbenchRuntimeRevertAction;
+    readonly scope: string | undefined;
+  } | null>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
-  const returnFocus = useRef(false);
-  const open = confirming === action ? confirming : null;
+  const returnFocus = useRef<"no" | "always" | "if-lost">("no");
+  const open =
+    targetReady && confirming?.action === action && confirming.scope === scope ? action : null;
   useEffect(() => {
-    if (!returnFocus.current || open !== null || busy) return;
-    returnFocus.current = false;
-    triggerRef.current?.focus();
-  }, [open, busy]);
+    if (confirming !== null && open === null) {
+      // Nobody asked for this: focus returns only when it went down with the confirmation.
+      returnFocus.current = "if-lost";
+      setConfirming(null);
+    }
+    if (returnFocus.current === "no" || open !== null || busy || !targetReady) return;
+    const wanted = returnFocus.current === "always" || document.activeElement === document.body;
+    returnFocus.current = "no";
+    if (wanted) triggerRef.current?.focus();
+  }, [confirming, open, busy, targetReady]);
   return {
     open,
-    ask: (): void => setConfirming(action),
+    ask: (): void => setConfirming({ action, scope }),
     close: (): void => {
-      returnFocus.current = true;
+      returnFocus.current = "always";
       setConfirming(null);
     },
     triggerRef,
@@ -162,7 +205,11 @@ function useRevertConfirmation(
 function UnsettledNotice({ sendRefused }: { readonly sendRefused: boolean }): ReactNode {
   const t = useCodingWorkbenchTranslate();
   return (
-    <section className={styles.cmpRevert} aria-label={t("codingWorkbench.revert.region")}>
+    <section
+      className={styles.cmpRevert}
+      data-wide="true"
+      aria-label={t("codingWorkbench.revert.region")}
+    >
       <p role="alert" className={styles.cmpRevertSummary}>
         {t("codingWorkbench.revert.unsettled")}
         {sendRefused ? ` ${t("codingWorkbench.revert.unsettled.sendRefused")}` : ""}
@@ -172,7 +219,7 @@ function UnsettledNotice({ sendRefused }: { readonly sendRefused: boolean }): Re
 }
 
 /**
- * Undo last turn / Restore changes (B3, S04). One action is offered at a time: Restore while an
+ * Undo last request / Restore changes (B3, S04). One action is offered at a time: Restore while an
  * undo is staged, Undo otherwise. Each asks for a confirmation first, because both rewrite
  * workspace files; the confirmation is keyboard-operable (focus lands on Cancel, Escape cancels and
  * returns to the control). The outcome arrives as the run's next revision, which re-reads the
@@ -192,67 +239,142 @@ export function CodingWorkbenchRevertBar({
 
 function RevertRow({
   revert,
+  scope,
+  settled = false,
+  inCard = false,
   busy,
   applying = busy,
   onRevert,
 }: Omit<CodingWorkbenchRevertBarProps, "sendRefused">): ReactNode {
   const t = useCodingWorkbenchTranslate();
   const action: CodingWorkbenchRuntimeRevertAction = revert?.staged === true ? "restore" : "undo";
-  const confirmation = useRevertConfirmation(action, busy);
-  const { open } = confirmation;
-  if (revert === null || !isRevertRowShown(revert, applying || open !== null)) return null;
+  const confirmation = useRevertConfirmation(action, scope, revert !== null, busy);
+  const engaged = applying || confirmation.open !== null;
+  if (revert === null || !isRevertRowShown(revert, engaged)) return null;
+  const summary = rowText(revert, { applying, inCard, settled }, t);
   return (
-    <section className={styles.cmpRevert} aria-label={t("codingWorkbench.revert.region")}>
-      <output className={styles.cmpRevertSummary}>
-        {applying ? t("codingWorkbench.revert.busy") : summaryText(revert, t)}
-      </output>
-      {open === null ? (
-        <button
-          ref={confirmation.triggerRef}
-          className={windowStyles.button}
-          type="button"
-          disabled={busy || !hasRevertTarget(revert)}
-          onClick={confirmation.ask}
-        >
-          {t(TRIGGER_KEYS[action])}
-        </button>
-      ) : (
-        <RevertConfirmation
-          action={open}
-          busy={busy}
-          onConfirm={() => {
-            confirmation.close();
-            onRevert(open);
-          }}
-          onCancel={confirmation.close}
-          t={t}
-        />
-      )}
+    <section
+      className={styles.cmpRevert}
+      data-wide={summary !== "" || engaged}
+      aria-label={t("codingWorkbench.revert.region")}
+    >
+      <output className={styles.cmpRevertSummary}>{summary}</output>
+      <RevertControl
+        action={action}
+        revert={revert}
+        settled={settled}
+        inCard={inCard}
+        busy={busy}
+        confirmation={confirmation}
+        onRevert={onRevert}
+      />
     </section>
   );
 }
 
-const TRIGGER_KEYS = {
-  undo: "codingWorkbench.revert.undo",
-  restore: "codingWorkbench.revert.restore",
-} as const satisfies Record<CodingWorkbenchRuntimeRevertAction, CodingWorkbenchMessageKey>;
+function RevertControl({
+  action,
+  revert,
+  settled,
+  inCard,
+  busy,
+  confirmation,
+  onRevert,
+}: {
+  readonly action: CodingWorkbenchRuntimeRevertAction;
+  readonly revert: CodingWorkbenchRuntimeRevertState;
+  readonly settled: boolean;
+  readonly inCard: boolean;
+  readonly busy: boolean;
+  readonly confirmation: RevertConfirmationState;
+  readonly onRevert: CodingWorkbenchRevertBarProps["onRevert"];
+}): ReactNode {
+  const t = useCodingWorkbenchTranslate();
+  const { open, close } = confirmation;
+  if (open === null)
+    return (
+      <RevertTrigger
+        action={action}
+        quiet={inCard && action === "undo"}
+        blocked={busy || !hasRevertTarget(revert)}
+        confirmation={confirmation}
+        t={t}
+      />
+    );
+  return (
+    <RevertConfirmation
+      action={open}
+      text={confirmationText(open, revert, settled, t)}
+      busy={busy}
+      onConfirm={() => {
+        close();
+        onRevert(open);
+      }}
+      onCancel={close}
+      t={t}
+    />
+  );
+}
 
-const CONFIRMATION_KEYS = {
-  undo: {
-    text: "codingWorkbench.revert.undo.confirm",
-    action: "codingWorkbench.revert.undo.confirmAction",
-  },
-  restore: {
-    text: "codingWorkbench.revert.restore.confirm",
-    action: "codingWorkbench.revert.restore.confirmAction",
-  },
+/** Not natively disabled: a short refresh would drop the focus a person has here. */
+function RevertTrigger({
+  action,
+  quiet,
+  blocked,
+  confirmation,
+  t,
+}: {
+  readonly action: CodingWorkbenchRuntimeRevertAction;
+  readonly quiet: boolean;
+  readonly blocked: boolean;
+  readonly confirmation: RevertConfirmationState;
+  readonly t: CodingWorkbenchTranslate;
+}): ReactNode {
+  return (
+    <Button
+      ref={confirmation.triggerRef}
+      variant={quiet ? "ghost" : "default"}
+      aria-label={t(TRIGGER_KEYS[action].name)}
+      aria-disabled={blocked}
+      onClick={blocked ? undefined : confirmation.ask}
+    >
+      {t(TRIGGER_KEYS[action].label)}
+    </Button>
+  );
+}
+
+const TRIGGER_KEYS = {
+  undo: { label: "codingWorkbench.revert.undo.short", name: "codingWorkbench.revert.undo" },
+  restore: { label: "codingWorkbench.revert.restore", name: "codingWorkbench.revert.restore" },
 } as const satisfies Record<
   CodingWorkbenchRuntimeRevertAction,
-  Record<"text" | "action", CodingWorkbenchMessageKey>
+  Record<"label" | "name", CodingWorkbenchMessageKey>
 >;
+
+function undoLead(
+  { fileCount }: CodingWorkbenchRuntimeRevertState,
+  t: CodingWorkbenchTranslate,
+): string {
+  if (fileCount === 0) return t("codingWorkbench.revert.undo.confirm.index");
+  return fileCount === 1
+    ? t("codingWorkbench.revert.undo.confirm.one")
+    : t("codingWorkbench.revert.undo.confirm", { count: fileCount });
+}
+
+function confirmationText(
+  action: CodingWorkbenchRuntimeRevertAction,
+  revert: CodingWorkbenchRuntimeRevertState,
+  settled: boolean,
+  t: CodingWorkbenchTranslate,
+): string {
+  if (action === "restore") return t("codingWorkbench.revert.restore.confirm");
+  const next = t(`codingWorkbench.revert.undo.confirm.${phaseOf(settled)}`);
+  return `${undoLead(revert, t)} ${next}`;
+}
 
 interface RevertConfirmationProps {
   readonly action: CodingWorkbenchRuntimeRevertAction;
+  readonly text: string;
   readonly busy: boolean;
   readonly onConfirm: () => void;
   readonly onCancel: () => void;
@@ -261,6 +383,7 @@ interface RevertConfirmationProps {
 
 function RevertConfirmation({
   action,
+  text,
   busy,
   onConfirm,
   onCancel,
@@ -281,20 +404,15 @@ function RevertConfirmation({
     // eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- Escape cancels from any control inside the group; the buttons are the interactive elements.
     <fieldset className={styles.cmpRevertConfirm} aria-labelledby={textId} onKeyDown={onKeyDown}>
       <p id={textId} className={styles.cmpRevertConfirmText}>
-        {t(CONFIRMATION_KEYS[action].text)}
+        {text}
       </p>
       <div className={styles.cmpRevertActions}>
-        <button ref={cancelRef} className={windowStyles.button} type="button" onClick={onCancel}>
+        <Button ref={cancelRef} onClick={onCancel}>
           {t("codingWorkbench.revert.cancel")}
-        </button>
-        <button
-          className={`${windowStyles.button} ${windowStyles.buttonPrimary}`}
-          type="button"
-          disabled={busy}
-          onClick={onConfirm}
-        >
-          {t(CONFIRMATION_KEYS[action].action)}
-        </button>
+        </Button>
+        <Button disabled={busy} onClick={onConfirm}>
+          {t(`codingWorkbench.revert.${action}.confirmAction`)}
+        </Button>
       </div>
     </fieldset>
   );

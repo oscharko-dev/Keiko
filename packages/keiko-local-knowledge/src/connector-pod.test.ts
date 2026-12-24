@@ -6,7 +6,7 @@
 // retrieval with page-title citations and provider click-through links → re-sync diff with
 // indexing-call-count evidence → removals leave the index → degradation and redaction.
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { OpenAIEmbeddingOutcome } from "@oscharko-dev/keiko-model-gateway";
 import type {
   DocumentId,
@@ -17,6 +17,7 @@ import { DEFAULT_ATLASSIAN_SYNC_BOUNDS } from "@oscharko-dev/keiko-contracts/run
 import { DEFAULT_EMBEDDING, freshStore } from "./_support.js";
 import {
   applyConnectorSyncRun,
+  readIndexedConnectorItemKeys,
   createConnectorPodShell,
   recordUnappliedConnectorSyncRun,
   type ConnectorPodIndexingDeps,
@@ -28,10 +29,11 @@ import {
   resolveConnectorCitationTarget,
 } from "./connector-source-metadata.js";
 import { buildKnowledgePodSummary } from "./knowledge-pods.js";
+import { capsuleCanAnswer } from "./capsule-answerability.js";
 import { getCapsule } from "./capsule-lifecycle.js";
 import { listCapsuleSources } from "./source-lifecycle.js";
 import { createDefaultParserRegistry } from "./parsers/index.js";
-import { runLocalKnowledgeRetrieval } from "./retrieval/index.js";
+import { runLocalKnowledgeRetrieval } from "./retrieval/_support.js";
 import { scriptedAdapter } from "./testing.js";
 import type { KnowledgeStore } from "./store.js";
 
@@ -355,6 +357,31 @@ describe("applyConnectorSyncRun — explicit re-sync", () => {
     expect(titles).not.toContain("Page 4");
   });
 
+  it("asks which model questions are asked with while it re-indexes", async () => {
+    createShell();
+    const adapter = countingAdapter();
+    const items = await initialSync(adapter);
+    const searchModel = vi.fn(() => ({ modelId: "another", provider: "p" }));
+    await applyConnectorSyncRun(
+      {
+        ...indexingDeps(adapter),
+        searchModel,
+        onIndexEvent: () => {
+          const pod = getCapsule(store, CAPSULE_ID);
+          if (pod?.lifecycleState === "indexing") expect(capsuleCanAnswer(store, pod)).toBe(false);
+        },
+      },
+      {
+        runId: "run-search-model",
+        items,
+        enumeratedItemKeys: keysOf(items),
+        deniedItemKeys: [],
+        failedItemKeys: [],
+      },
+    );
+    expect(searchModel).toHaveBeenCalled();
+  });
+
   it("never counts a denied/failed item as removed (enumeration keeps it within scope)", async () => {
     createShell();
     const adapter = countingAdapter();
@@ -375,6 +402,57 @@ describe("applyConnectorSyncRun — explicit re-sync", () => {
     expect(result.changeSummary.counts.removedItems).toBe(0);
     expect(result.changeSummary.counts.deniedItems).toBe(1);
     expect(result.changeSummary.outcome).toBe("partial");
+  });
+
+  it("removes a denied page although another page fails to index in the same run", async () => {
+    createShell();
+    const items = await initialSync(countingAdapter());
+    const adapter = scriptedAdapter({
+      identity: DEFAULT_EMBEDDING,
+      responder: (request): OpenAIEmbeddingOutcome =>
+        request.input.includes("REFUSED")
+          ? { ok: false, kind: "unsupported-model" }
+          : { ok: true, value: { vector: CONSTANT_VECTOR, modelId: DEFAULT_EMBEDDING.modelId } },
+    });
+
+    await applyConnectorSyncRun(indexingDeps({ adapter, calls: () => 0 }), {
+      runId: "run-mixed-failure",
+      items: [pageItem(1, "REFUSED content."), ...items.slice(1, 3)],
+      enumeratedItemKeys: keysOf(items),
+      deniedItemKeys: [`confluence:${CONNECTOR_ID}:4`],
+      failedItemKeys: [],
+    });
+
+    const paths = store._internal.db
+      .prepare("SELECT document_path AS path FROM documents ORDER BY document_path")
+      .all()
+      .map((row) => (row as { readonly path: string }).path);
+    expect(paths).toEqual(["pages/1.html", "pages/2.html", "pages/3.html"]);
+  });
+
+  it("keeps indexing as the reason when one page of a run cannot be indexed", async () => {
+    createShell();
+    const items = await initialSync(countingAdapter());
+    const adapter = scriptedAdapter({
+      identity: DEFAULT_EMBEDDING,
+      responder: (request): OpenAIEmbeddingOutcome =>
+        request.input.includes("REFUSED")
+          ? { ok: false, kind: "unsupported-model" }
+          : { ok: true, value: { vector: CONSTANT_VECTOR, modelId: DEFAULT_EMBEDDING.modelId } },
+    });
+
+    const result = await applyConnectorSyncRun(indexingDeps({ adapter, calls: () => 0 }), {
+      runId: "run-one-refused",
+      items: [pageItem(1, "REFUSED content."), ...items.slice(1)],
+      enumeratedItemKeys: keysOf(items),
+      deniedItemKeys: [],
+      failedItemKeys: [],
+    });
+
+    expect(result.changeSummary.outcome).toBe("partial");
+    expect(readConnectorSourceMetadata(store, CAPSULE_ID, SOURCE_ID)?.lastFailureReason).toBe(
+      "indexing-failed",
+    );
   });
 
   it("applies an empty enumerated scope as full removal without touching the indexing pipeline", async () => {
@@ -751,6 +829,83 @@ describe("applyConnectorSyncRun — Jira incremental carry-forward (#2243)", () 
     });
     expect(corrupt.ok).toBe(true);
     if (corrupt.ok) expect(corrupt.citationMetadata).toBeUndefined();
+  });
+
+  describe("applyConnectorSyncRun — a sync that only moves the search model (#4821)", () => {
+    const NEXT = { ...DEFAULT_EMBEDDING, modelId: "next-embedding-model" };
+
+    function movingDeps(outcome: () => OpenAIEmbeddingOutcome): ConnectorPodIndexingDeps {
+      return {
+        ...indexingDeps(countingAdapter()),
+        embeddingAdapter: scriptedAdapter({ identity: NEXT, responder: outcome }),
+        replacementIdentity: { identity: NEXT, modelEpoch: 0, reembedOnly: true },
+      };
+    }
+
+    const answered = (): OpenAIEmbeddingOutcome => ({
+      ok: true,
+      value: { vector: CONSTANT_VECTOR, modelId: NEXT.modelId },
+    });
+
+    async function syncNothingNew(
+      deps: ConnectorPodIndexingDeps,
+      carried: readonly string[],
+    ): Promise<Awaited<ReturnType<typeof applyConnectorSyncRun>>> {
+      return applyConnectorSyncRun(deps, {
+        runId: "run-model-only",
+        items: [],
+        enumeratedItemKeys: [],
+        deniedItemKeys: [],
+        failedItemKeys: [],
+        carriedItemKeys: carried,
+        providerWatermark: WATERMARK_2,
+      });
+    }
+
+    it("reports a failed move as a failed run and keeps the pod on its earlier model", async () => {
+      createJiraShell();
+      const initial = await initialJiraSync(countingAdapter());
+
+      const result = await syncNothingNew(
+        movingDeps(() => ({ ok: false, kind: "wrong-header" })),
+        keysOf(initial),
+      );
+
+      expect(result.changeSummary.outcome).toBe("failed");
+      expect(readConnectorSourceMetadata(store, CAPSULE_ID, SOURCE_ID)?.lastFailureReason).toBe(
+        "indexing-failed",
+      );
+      expect(getCapsule(store, CAPSULE_ID)?.embeddingModelIdentity.modelId).toBe(
+        DEFAULT_EMBEDDING.modelId,
+      );
+      expect(readConnectorSourceMetadata(store, CAPSULE_ID, SOURCE_ID)?.providerWatermark).toBe(
+        WATERMARK_1,
+      );
+    });
+
+    // Without the stored text only a new extraction can build the index, and a carried item is not
+    // fetched: it must leave the baseline, or no later sync would read it again.
+    it("forgets the items whose stored text is gone, so the next sync fetches them", async () => {
+      createJiraShell();
+      const initial = await initialJiraSync(countingAdapter());
+      store._internal.db.exec(
+        "DELETE FROM document_texts; UPDATE chunks SET augmented_text = NULL",
+      );
+
+      const result = await syncNothingNew(movingDeps(answered), keysOf(initial));
+
+      expect(getCapsule(store, CAPSULE_ID)?.embeddingModelIdentity.modelId).toBe(NEXT.modelId);
+      expect(readIndexedConnectorItemKeys(store, CAPSULE_ID, SOURCE_ID)).toEqual([]);
+      // The pod answers nothing now, so the run does not report success.
+      expect(result.changeSummary.outcome).toBe("partial");
+      expect(result.changeSummary.counts).toMatchObject({
+        failedItems: keysOf(initial).length,
+        unchangedItems: 0,
+      });
+      expect(readConnectorSourceMetadata(store, CAPSULE_ID, SOURCE_ID)?.lastFailureReason).toBe(
+        "indexing-failed",
+      );
+    });
   });
 });
 

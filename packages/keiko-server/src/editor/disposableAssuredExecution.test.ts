@@ -1,5 +1,8 @@
-import { describe, it, expect } from "vitest";
+import { afterEach, describe, it, expect, vi } from "vitest";
+import * as sandbox from "@oscharko-dev/keiko-sandbox";
+import type { ContainerEngineAnswer } from "@oscharko-dev/keiko-tools";
 import {
+  planAssuredIsolation,
   runDisposableAssuredPreFilter,
   type DisposableExecutionPorts,
 } from "./disposableAssuredExecution.js";
@@ -93,5 +96,58 @@ describe("runDisposableAssuredPreFilter", () => {
     });
     await expect(runDisposableAssuredPreFilter(p)).rejects.toThrow("toolchain blew up");
     expect(trace()).toContain("dispose");
+  });
+});
+
+describe("planAssuredIsolation (#4947)", () => {
+  const NONE = {
+    bubblewrap: false,
+    unshare: false,
+    seatbelt: false,
+    docker: false,
+    podman: false,
+  };
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  function host(platform: NodeJS.Platform, installed: Partial<sandbox.BackendAvailability>): void {
+    vi.spyOn(sandbox, "currentPlatform").mockReturnValue(platform);
+    vi.spyOn(sandbox, "probeBackends").mockReturnValue({ ...NONE, ...installed });
+  }
+
+  function engines(docker: ContainerEngineAnswer): Parameters<typeof planAssuredIsolation>[1] {
+    return {
+      docker: () => Promise.resolve(docker),
+      podman: () => Promise.reject(new Error("no Podman on this host")),
+    };
+  }
+
+  it("runs a Mac whose Docker is not running under Seatbelt", async () => {
+    host("darwin", { docker: true, seatbelt: true, seatbeltDescendantOwner: true });
+    expect(await planAssuredIsolation("/work", engines("refused"))).toMatchObject({
+      enforced: true,
+      backend: "seatbelt",
+      backends: { docker: false },
+    });
+    expect(await planAssuredIsolation("/work", engines("answered"))).toMatchObject({
+      enforced: true,
+      backend: "container-docker",
+    });
+  });
+
+  // FU-1218-04.4: the pre-filter has no Windows step supervisor. Until the shared rule for checks
+  // without the helper program covers it, it runs nothing there and reports nothing as assured.
+  it("fails closed on Windows without a served container engine", async () => {
+    host("win32", {});
+    expect(await planAssuredIsolation("C:\\work", engines("refused"))).toMatchObject({
+      enforced: false,
+    });
+    host("win32", { docker: true });
+    expect(await planAssuredIsolation("C:\\work", engines("refused"))).toMatchObject({
+      enforced: false,
+      backends: { docker: false },
+    });
   });
 });

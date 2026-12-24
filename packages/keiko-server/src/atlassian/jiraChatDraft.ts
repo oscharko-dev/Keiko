@@ -1,3 +1,4 @@
+import { JIRA_DRAFT_PARTLY_REJECTED_GUIDANCE } from "@oscharko-dev/keiko-contracts/runtime/atlassian-connectors";
 import {
   checkJiraDraft,
   excludedJiraDraftRefs,
@@ -145,8 +146,11 @@ const PROGRESS_EVERY = 100;
 export interface DraftItemResult {
   readonly ref: string;
   readonly state: JiraDraftItemState;
-  /** A proven settlement is displayable even when it cannot supply a dependency key. */
-  readonly recovery?: "identity" | "link-read" | "missing-links";
+  /**
+   * A proven settlement is displayable even when it cannot supply a dependency key. `unproven`: the
+   * journal says only that nothing was sent, not whether the issue was already there or refused.
+   */
+  readonly recovery?: "identity" | "link-read" | "missing-links" | "unproven";
   readonly issueKey?: string;
   readonly detail?: CatalogJsonObject;
   /**
@@ -353,7 +357,8 @@ function draftRecord(
 }
 
 /** A past write is a fact even when its parent cannot be verified now. Never dispatch
- * from this projection. A no-write result alone cannot establish that the issue existed. */
+ * from this projection. A no-write result alone cannot establish that the issue existed (a journal
+ * from before schema 107 kept no receipt of it), so it asks for a check in Jira on every path. */
 function priorSettlement(
   input: JiraChatDraftExecution,
   ref: string,
@@ -364,9 +369,18 @@ function priorSettlement(
   if (isUncertainOutcome(outcome)) return { ref, state: "uncertain", detail: { replayed: true } };
   if (outcome === "rejected") return { ref, state: "failed", detail: { replayed: true } };
   if (outcome === "succeeded") return historicalItem(ref, "created");
-  if (outcome === "not-dispatched" && input.journal?.jiraDraftIssueReceipt?.(record.invocationId))
-    return historicalItem(ref, "existing");
-  return undefined;
+  return outcome === "not-dispatched" ? unwrittenSettlement(input, ref, record) : undefined;
+}
+
+function unwrittenSettlement(
+  input: JiraChatDraftExecution,
+  ref: string,
+  record: NonNullable<ReturnType<typeof draftRecord>>,
+): DraftItemResult | undefined {
+  if (record.phase !== "settled") return undefined;
+  return input.journal?.jiraDraftIssueReceipt?.(record.invocationId)
+    ? historicalItem(ref, "existing")
+    : { ref, state: "failed", recovery: "unproven", detail: { replayed: true } };
 }
 
 function recoveredItem(prior: DraftItemResult, found: JiraMutationAttempt): DraftItemResult {
@@ -390,6 +404,15 @@ function recoveredItem(prior: DraftItemResult, found: JiraMutationAttempt): Draf
   };
 }
 
+// A key that cannot be recovered: an unproven settlement asks for a check in Jira.
+function withUnproven(
+  prior: DraftItemResult | undefined,
+  settled: DraftItemResult,
+  fallback: DraftItemResult,
+): DraftItemResult {
+  return prior?.recovery === "unproven" ? { ...settled, recovery: "unproven" } : fallback;
+}
+
 /**
  * Older settlements without a receipt cannot identify a sibling. Keep dependents paused.
  */
@@ -407,7 +430,7 @@ async function recoveredKey(
     const record = draftRecord(input.journal, jiraDraftChildIntent(input.intent, item.ref));
     if (!record) return fallback;
     const prior = priorSettlement(input, item.ref, record);
-    if (prior?.state !== state) return fallback;
+    if (prior?.state !== state) return withUnproven(prior, settled, fallback);
     verified = prior;
     const receipt = input.journal?.jiraDraftIssueReceipt?.(record.invocationId);
     if (!receipt) return prior;
@@ -709,7 +732,9 @@ export function jiraDraftOutcome(
   if (present.has("succeeded")) return "succeeded";
   return present.has("rejected") ? "rejected" : "not-dispatched";
 }
-function itemOutcome(state: JiraDraftItemState): JiraMutationOutcome {
+function itemOutcome({ state, recovery }: DraftItemResult): JiraMutationOutcome {
+  // Nothing was sent; whether the issue existed or was refused stays unproven.
+  if (recovery === "unproven") return "not-dispatched";
   if (state === "created") return "succeeded";
   if (state === "uncertain") return "unknown";
   return state === "failed" ? "rejected" : "not-dispatched";
@@ -743,15 +768,12 @@ export const JIRA_DRAFT_EXISTING_GUIDANCE =
   "Report the existing keys as the result. Do not create these issues again with jira.create. " +
   "This draft is complete: issues it does not contain need a new draft, so call jira.draft with items and without draftId. " +
   "Do not show this message.";
-/**
- * Jira refused some items while others are in Jira: "nothing was changed" would be false, so the
- * words name both and scope the correction to the refused items (#4178).
- */
-export const JIRA_DRAFT_PARTLY_REJECTED_GUIDANCE =
-  "Jira refused the items marked failed; the items with an issueKey are in Jira. " +
-  "Correct the fields named in each failed item's fieldErrors or messages, then send the corrected draft once: " +
-  "issues already in Jira are recognised, so nothing is created twice. " +
-  "Tell the user in plain language which issues were created and which item Jira refused and why.";
+export { JIRA_DRAFT_PARTLY_REJECTED_GUIDANCE };
+/** Nothing was sent for some items, and the journal cannot say whether Jira already had them. */
+export const JIRA_DRAFT_UNPROVEN_GUIDANCE =
+  "Keiko sent nothing for the items marked failed with replayed when they were handled earlier, and its record does not say whether their issue already existed in Jira or the item was refused. " +
+  "Do not report them as created or as missing. Ask the user to verify in Jira whether these issues exist, including their keys, before anything is created for them. " +
+  "Request a new approval only for the remaining work with verified parent keys.";
 /** What failed items without Jira's own words need: why, or that the same request cannot help. */
 function refusedAgainGuidance(failed: readonly DraftItemResult[]): string | undefined {
   if (failed.some((item) => item.detail?.replayed === true)) return JIRA_ALREADY_REFUSED_GUIDANCE;
@@ -785,14 +807,17 @@ export const JIRA_DRAFT_UNKNOWN_SOURCE_REFUSAL_GUIDANCE =
   "Do what each failed item's fieldErrors or messages say, then send the corrected draft once: " +
   "issues already in Jira are recognised, so nothing is created twice. " +
   "Tell the user in plain language what was created, if anything, and which item was refused and why.";
-/** The words for failed items that carry an explanation, by who refused them. */
+/**
+ * The words for failed items that carry an explanation, by who refused them. Keiko's share counts
+ * over every failed item: a template refusal explains itself through violations, not messages.
+ */
 function explainedDraftGuidance(
   items: readonly DraftItemResult[],
   explained: readonly DraftItemResult[],
 ): string {
   const created = items.some((item) => item.issueKey !== undefined);
   const jira = explained.some((item) => item.refusedBy === "jira");
-  const keiko = explained.some((item) => item.refusedBy === "keiko");
+  const keiko = items.some((item) => item.state === "failed" && item.refusedBy === "keiko");
   if (explained.some((item) => item.refusedBy === undefined))
     return JIRA_DRAFT_UNKNOWN_SOURCE_REFUSAL_GUIDANCE;
   if (jira && keiko) return JIRA_DRAFT_MIXED_REFUSAL_GUIDANCE;
@@ -806,6 +831,7 @@ function recoveryGuidance(items: readonly DraftItemResult[]): string | undefined
     return "Jira confirmed missing links on an existing issue. Verify and repair those links before continuing. Do not recreate settled items.";
   if (items.some((item) => item.recovery === "identity"))
     return "Verify the previously settled issues in Jira, including their keys, descriptions, parents and links. Request a new approval only for the remaining work with verified parent keys. Do not recreate settled items.";
+  if (items.some((item) => item.recovery === "unproven")) return JIRA_DRAFT_UNPROVEN_GUIDANCE;
   return undefined;
 }
 
@@ -907,9 +933,7 @@ export function draftResult(
   );
   for (const item of items)
     counts[STATE_COUNTS[item.state]] = (counts[STATE_COUNTS[item.state]] ?? 0) + 1;
-  const outcome: JiraMutationResultState = jiraDraftOutcome(
-    items.map((item) => itemOutcome(item.state)),
-  );
+  const outcome: JiraMutationResultState = jiraDraftOutcome(items.map(itemOutcome));
   // The outcome says whether Jira changed; the call succeeds when every item is settled — created,
   // already existing or deselected — so a rerun that finds everything in place writes nothing and
   // is still no error. An item that did not land (failed, uncertain, skipped, pending) makes it one.

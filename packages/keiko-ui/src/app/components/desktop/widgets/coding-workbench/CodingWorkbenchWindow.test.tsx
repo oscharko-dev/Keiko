@@ -1,6 +1,10 @@
 import { sha256Hex } from "../../hooks/canonical-voice-hasher-runtime";
 import { draftDeliveryReview, draftDeliverySnapshot } from "./_draftDeliveryTestSupport";
-import { loadSavedCodingModel, resetSavedCodingModelForTests } from "./codingModelPreference";
+import {
+  loadSavedCodingModel,
+  rememberCodingModel,
+  resetSavedCodingModelForTests,
+} from "./codingModelPreference";
 import { descriptionStatusSnapshot } from "./_workbenchDescriptionStatusTestSupport";
 import { journeyFixture } from "./_journeyOutcomeTestSupport";
 import {
@@ -20,7 +24,14 @@ import { WorkbenchSlotProvider } from "@/lib/workbench-slot";
 import { axe } from "jest-axe";
 import * as reportApi from "@/lib/support-report-api";
 import { ApiError } from "@/lib/api-shared-primitives";
-import { useEffect, useReducer, useRef, type ReactElement } from "react";
+import {
+  cloneElement,
+  useEffect,
+  useReducer,
+  useRef,
+  type ReactElement,
+  type ReactNode,
+} from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   CODING_SAFE_ACTIVITY_MAX_MESSAGE_UTF8_BYTES,
@@ -30,15 +41,18 @@ import {
 } from "@oscharko-dev/keiko-contracts/runtime/coding-safe-activity";
 import { CODING_WORKBENCH_TASK_INTENT_MAX_CHARS } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime";
 import { ACTIVITY_LOG_UNKNOWN_CORRELATION_ID } from "@oscharko-dev/keiko-contracts/runtime/observability";
+import { TOOL_CALLING_VERIFICATION_MAX_AGE_MS } from "@oscharko-dev/keiko-contracts/runtime/gateway";
 import { UNVERIFIED_GATEWAY } from "@oscharko-dev/keiko-contracts/runtime/gateway-verification";
 import { WORKSPACE_TRUST_SCHEMA_VERSION } from "@oscharko-dev/keiko-contracts/runtime/workspace-trust";
 import type {
   AvailableCodingSafeActivityFeed,
+  CodingSafeActivityTool,
   CodingWorkbenchMode,
   CodingWorkbenchRuntimePendingApprovalReview,
   CodingWorkbenchRuntimeSnapshot,
   CodingWorkbenchRuntimeSseEvent,
   CodingWorkbenchRuntimeStateName,
+  CodingWorkbenchSidecarGatewayResult,
   ModelCapability,
   WorkspaceBinding,
   WorkspaceInstance,
@@ -53,6 +67,8 @@ import {
   useCodingWorkbenchRuntimeResources,
 } from "@/lib/coding-workbench-runtime-hooks";
 import * as runtimeApi from "@/lib/coding-workbench-runtime-api";
+import * as providerApi from "@/lib/coding-workbench-provider-api";
+import { useCodingWorkbenchRuntimeActions } from "@/lib/coding-workbench-runtime-actions";
 import * as taskWorkspaceApi from "@/lib/task-workspace-api";
 import type { UseCodingWorkbenchQuestionsResult } from "@/lib/useCodingWorkbenchQuestions";
 import type { UseCodingWorkbenchSafeActivityResult } from "@/lib/useCodingWorkbenchSafeActivity";
@@ -80,6 +96,7 @@ import {
   sessionGrowthKey,
   type CodingWorkbenchGitTarget,
 } from "./CodingWorkbenchWindow";
+import type { StartPlaceQuestion } from "./workbenchWorkPlace";
 import type { CodingTaskSession } from "./useCodingTaskSession";
 import type { CodingWorkbenchRunWorkspaceBinding } from "./useCodingWorkbenchRunWorkspace";
 import * as codingHistoryApi from "@/lib/coding-history-api";
@@ -132,6 +149,8 @@ const chatCatalogMock = vi.hoisted(() => ({
   // `clearSessionModelsForPendingRefresh`, useChatSession.ts) publishing an empty list mid-flight.
   models: [] as ModelCapability[],
   configuredModelIds: undefined as readonly string[] | undefined,
+  modelCatalogStatus:
+    undefined as import("../../hooks/useChatSession").UseChatSessionResult["modelCatalogStatus"],
   modelCatalogRead:
     undefined as import("../../hooks/useChatSession").UseChatSessionResult["modelCatalogRead"],
 }));
@@ -259,16 +278,26 @@ const locationInputs = vi.hoisted(
       readonly folderMode: boolean;
       readonly location: string;
       readonly locationsPending: boolean | undefined;
+      readonly question?: string;
       readonly workspaceHold?: ActiveWorkspaceApi["runHold"];
       readonly workspaceLoading?: boolean | undefined;
     }[],
 );
 const requestWorkspaceSelection = vi.hoisted(() => vi.fn());
+const requestFreshWorktree = vi.hoisted(() => vi.fn());
+// What a Workbench window created by this version knows about where it worked: nothing yet.
+const NEW_WINDOW_PLACES = { complete: true, worktreeRoots: [], localRoots: [], openRoots: [] };
+const lostWorktree = vi.hoisted(() => ({ current: false }));
+// The real hook shows the question it is given, once everything was read.
+const showsQuestion = vi.hoisted(() => ({ current: false }));
 vi.mock("./useWorkbenchExecutionLocation", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./useWorkbenchExecutionLocation")>()),
   useWorkbenchExecutionLocation: (input: {
     readonly folderMode: boolean;
     readonly location: string;
+    readonly question?: StartPlaceQuestion | undefined;
+    readonly branchUnread?: boolean | undefined;
+    readonly gitMissing?: boolean | undefined;
     readonly locationsPending?: boolean | undefined;
     readonly workspaceHold?: ActiveWorkspaceApi["runHold"];
     readonly workspaceLoading?: boolean | undefined;
@@ -276,28 +305,35 @@ vi.mock("./useWorkbenchExecutionLocation", async (importOriginal) => ({
     ready: boolean;
     pending: boolean;
     error: boolean;
+    question: StartPlaceQuestion | undefined;
+    placeOpen: boolean;
+    gitMissing: boolean;
     retry: () => void;
     retrySelection: () => void;
     requestSelection: (...args: unknown[]) => void;
+    requestFreshWorktree: () => void;
   } => {
     locationInputs.push({
       folderMode: input.folderMode,
       location: input.location,
       locationsPending: input.locationsPending,
-      ...(input.workspaceHold === undefined
-        ? {}
-        : {
-            workspaceHold: input.workspaceHold,
-            workspaceLoading: input.workspaceLoading,
-          }),
+      ...(input.question === undefined ? {} : { question: input.question }),
+      ...(input.workspaceHold === undefined ? {} : { workspaceHold: input.workspaceHold }),
+      workspaceLoading: input.workspaceLoading,
+      ...(input.branchUnread === true ? { branchUnread: true } : {}),
     });
+    const shown = showsQuestion.current ? input.question : undefined;
     return {
-      ready: input.workspaceHold === undefined,
+      ready: input.workspaceHold === undefined && !lostWorktree.current,
       pending: input.workspaceHold !== undefined && input.workspaceLoading === true,
       error: false,
+      question: lostWorktree.current ? "lost" : shown,
+      placeOpen: lostWorktree.current || input.question !== undefined,
+      gitMissing: input.gitMissing === true,
       retry: vi.fn(),
       retrySelection: vi.fn(),
       requestSelection: requestWorkspaceSelection,
+      requestFreshWorktree,
     };
   },
 }));
@@ -385,6 +421,7 @@ vi.mock("../../context/ChatSessionContext", async (importOriginal) => {
       models: chatCatalogMock.models,
       configuredModelIds: chatCatalogMock.configuredModelIds,
       modelCatalogRead: chatCatalogMock.modelCatalogRead,
+      modelCatalogStatus: chatCatalogMock.modelCatalogStatus,
       noEligibleModels: true,
     }),
   };
@@ -429,7 +466,6 @@ function actions(): CodingWorkbenchRuntimeActions {
     stop: vi.fn(() => Promise.resolve()),
     takeover: vi.fn(() => Promise.resolve()),
     retry: vi.fn(() => Promise.resolve()),
-    acknowledgeRecovery: vi.fn(() => Promise.resolve()),
     pause: vi.fn(() => Promise.resolve()),
     resume: vi.fn(() => Promise.resolve()),
     submitFollowUp: vi.fn(() => Promise.resolve()),
@@ -514,6 +550,23 @@ function liveState(
   };
 }
 
+function runStatusEvent(
+  runId: string,
+  state: CodingWorkbenchRuntimeStateName,
+  revision: number,
+): CodingWorkbenchRuntimeSseEvent {
+  return {
+    schemaVersion: "1",
+    cursor: String(revision),
+    sequence: revision,
+    occurredAt: AT,
+    kind: "status",
+    runId,
+    state,
+    revision,
+  };
+}
+
 function scriptTrustPausedState(
   overrides: Partial<CodingWorkbenchRuntimeSnapshot> = {},
 ): CodingWorkbenchRuntimeState {
@@ -562,8 +615,16 @@ function renderWorkbench(
 }
 
 function openWorkbenchInformation(): HTMLElement {
-  fireEvent.click(screen.getByRole("button", { name: "Open Coding Workbench information" }));
+  fireEvent.click(screen.getByRole("button", { name: "Task actions" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "Information" }));
   return screen.getByRole("dialog", { name: "Coding Workbench information" });
+}
+
+function workbenchReadiness(): HTMLElement {
+  const panel =
+    screen.queryByRole("dialog", { name: "Coding Workbench information" }) ??
+    openWorkbenchInformation();
+  return within(panel).getByTestId("coding-runtime-readiness");
 }
 
 // The run status sentence is the one live region that speaks for the run: polite and atomic.
@@ -672,6 +733,7 @@ beforeEach(async () => {
   chatCatalogMock.models = [];
   chatCatalogMock.configuredModelIds = undefined;
   chatCatalogMock.modelCatalogRead = undefined;
+  chatCatalogMock.modelCatalogStatus = undefined;
   catalogRefreshMock.settled = false;
   mcpServerChoices.servers = [];
   // Every other suite in this file leaves the journey read unmocked-in-spirit: it never sets up an
@@ -692,7 +754,7 @@ beforeEach(async () => {
   questionsHookMock.mockReturnValue(EMPTY_QUESTIONS);
   activityHookMock.mockReturnValue(IDLE_ACTIVITY);
   approvalReviewHookMock.mockReturnValue({ status: "idle", review: null, retry: vi.fn() });
-  revertHookMock.mockReset().mockReturnValue({ revert: null });
+  revertHookMock.mockReset().mockReturnValue({ revert: null, refreshing: false });
   inboxHookMock.mockReset().mockReturnValue({ status: "idle", items: [], retry: vi.fn() });
   // The commands listing is read only for a paused run the `/` menu asked about.
   commandsHookMock
@@ -728,6 +790,8 @@ beforeEach(async () => {
     branches: [],
     currentBranch: root === null ? null : "dev",
     ordinaryFolder: false,
+    gitRefusal: undefined,
+    gitMissing: false,
     refresh: vi.fn(() => Promise.resolve()),
   }));
   editorBridgeHookMock.mockReturnValue({
@@ -784,6 +848,152 @@ describe("CodingWorkbenchWindow", () => {
     await userEvent.setup().type(screen.getByLabelText("Task instructions"), "Repair Vitest");
     expect(screen.getByRole("button", { name: "Start coding run" })).toBeEnabled();
     expect(screen.getByText(/coding task could not be loaded/iu)).toBeInTheDocument();
+  });
+
+  it("does not submit the retained draft after a task switch fails", async () => {
+    const callbacks = actions();
+    taskSessionHookMock.mockReturnValue({
+      ...defaultTaskSession(),
+      visibleRun: false,
+      error: true,
+      draftHeld: true,
+    });
+    renderWorkbench(
+      liveState({ run: { status: "ready", value: null, error: null } }),
+      callbacks,
+      undefined,
+      activeWorkspaceWithBinding("/repos/keiko", "/worktrees/task-1"),
+    );
+    expect(screen.getByLabelText("Task instructions")).toHaveAttribute("readonly");
+    await userEvent.setup().type(screen.getByLabelText("Task instructions"), "Do not send{Enter}");
+    expect(callbacks.start).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: /^New task$/u })).toBeEnabled();
+  });
+
+  // Review of #4923: a draft of files without text counted as empty, so another task became its owner.
+  it("keeps a draft of files alone with the task it was written for", async () => {
+    const onDraftHoldChange = vi.fn();
+    runtimeHookMock.mockReturnValue({
+      state: liveState({
+        promptInputs: { delivery: true, references: true },
+        run: { status: "ready", value: null, error: null },
+      }),
+      actions: actions(),
+    });
+    const shown = (id: string): CodingTaskSession => ({
+      ...defaultTaskSession(),
+      detail: {
+        task: {
+          id,
+          title: id,
+          projectPath: "/repo",
+          modelId: "coding",
+          branch: "dev",
+          workspaceId: "workspace-1",
+          taskId: "task-1",
+          status: "active",
+          createdAt: 1,
+          updatedAt: 1,
+        },
+        messages: [],
+        truncated: false,
+      },
+    });
+    const window = (
+      <CodingWorkbenchWindow
+        selectedRoot="/repo"
+        heldDraftTaskId="chat-one"
+        onDraftHoldChange={onDraftHoldChange}
+      />
+    );
+    taskSessionHookMock.mockReturnValue(shown("chat-one"));
+    const view = render(window);
+    const files = [new File(["a = 1\n"], "notes.txt", { type: "text/plain" })];
+    fireEvent.paste(screen.getByLabelText("Task instructions"), {
+      clipboardData: { files, items: [], getData: (): string => "" },
+    });
+    await screen.findByText("notes.txt");
+    // A preview from History hides the composer for a while; the files stay this task's (review of
+    // 005a6d5c5: they were sent as a new task afterwards).
+    const chosen = shown("chat-one");
+    if (chosen.detail === null) throw new TypeError("Missing shown task");
+    onDraftHoldChange.mockClear();
+    taskSessionHookMock.mockClear();
+    taskSessionHookMock.mockReturnValue({
+      ...chosen,
+      preview: { detail: chosen.detail, close: vi.fn() },
+    });
+    view.rerender(cloneElement(window));
+    expect(screen.getByText(/read-only/iu)).toBeVisible();
+    taskSessionHookMock.mockReturnValue(chosen);
+    view.rerender(cloneElement(window));
+    expect(screen.getByText("notes.txt")).toBeVisible();
+    expect(onDraftHoldChange).not.toHaveBeenCalled();
+    const emptySeen = taskSessionHookMock.mock.calls.map(
+      ([input]: readonly { readonly draftEmpty: boolean }[]) => input?.draftEmpty,
+    );
+    expect(new Set(emptySeen)).toEqual(new Set([false]));
+    taskSessionHookMock.mockReturnValue(shown("chat-two"));
+    view.rerender(cloneElement(window));
+    expect(onDraftHoldChange).not.toHaveBeenCalled();
+    expect(screen.getByLabelText("Task instructions")).toHaveAttribute("readonly");
+  });
+
+  // Review of #4923: Retry sent the text another task's composer had left, into the shown run.
+  it("offers no Retry while the composer holds another task's draft", async () => {
+    const callbacks = actions();
+    const recovery = liveState({
+      canStart: true,
+      canRetry: true,
+      run: {
+        status: "ready",
+        error: null,
+        value: snapshot({
+          state: "recovery-required",
+          runId: "run-1",
+          failureCode: "recovery-required",
+        }),
+      },
+    });
+    runtimeHookMock.mockReturnValue({ state: recovery, actions: callbacks });
+    const view = render(<CodingWorkbenchWindow selectedRoot="/repo" />);
+    const user = userEvent.setup();
+    await user.type(screen.getByLabelText("Task instructions"), "Written for another task");
+    const retry = screen.getByRole("button", { name: "Retry as a fresh run" });
+    expect(retry).toBeEnabled();
+    taskSessionHookMock.mockReturnValue({ ...defaultTaskSession(), draftHeld: true });
+    view.rerender(<CodingWorkbenchWindow selectedRoot="/repo" />);
+    expect(retry).toBeDisabled();
+    await user.click(retry);
+    expect(callbacks.retry).not.toHaveBeenCalled();
+  });
+
+  // Review of #4923: a draft held for another task locked the shown run's own controls and blamed "a
+  // runtime action" for it.
+  it("keeps Pause working while a draft is held for another task, and names the hold", async () => {
+    const user = userEvent.setup();
+    const callbacks = actions();
+    taskSessionHookMock.mockReturnValue({ ...defaultTaskSession(), draftHeld: true });
+    renderWorkbench(
+      liveState({
+        run: {
+          status: "ready",
+          error: null,
+          value: snapshot({ state: "running", runId: "run-1" }),
+        },
+      }),
+      callbacks,
+      undefined,
+      activeWorkspaceWithBinding("/repos/keiko", "/worktrees/task-1"),
+    );
+    await user.type(screen.getByLabelText("Task instructions"), "{Enter}");
+    const held =
+      "Open the original task from History to continue its saved draft, or choose New task.";
+    expect(screen.getAllByText(held).length).toBeGreaterThan(1);
+    expect(screen.queryByText("Keiko is already processing a runtime action.")).toBeNull();
+    expect(callbacks.pause).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Pause run" }));
+    expect(callbacks.pause).toHaveBeenCalledOnce();
   });
 
   // The composer is the sole issue entry point after every terminal outcome. End-to-end issue
@@ -894,6 +1104,39 @@ describe("CodingWorkbenchWindow", () => {
       );
     }
 
+    it("warns on a reopened task even when the slot snapshot belongs elsewhere", () => {
+      const session = restoredSession();
+      if (!session.detail) throw new Error("Missing history detail");
+      taskSessionHookMock.mockReturnValue({
+        ...session,
+        visibleRun: false,
+        detail: { ...session.detail, task: { ...session.detail.task, rollbackIncomplete: true } },
+      });
+      const other = restoredRun();
+      runtimeHookMock.mockReturnValue({
+        state: {
+          ...other,
+          run: {
+            ...other.run,
+            value: snapshot({
+              state: "cancelled",
+              runId: "other-run",
+              conversationId: "other-task",
+            }),
+          },
+        },
+        actions: actions(),
+      });
+      activityHookMock.mockReturnValue({ ...IDLE_ACTIVITY, status: "ended" });
+      const view = render(<CodingWorkbenchWindow selectedRoot="/repo" />);
+      expect(screen.getByTestId("coding-runtime-rollback-incomplete")).toHaveTextContent(
+        "Some files could not be restored. Review the workspace before continuing.",
+      );
+      taskSessionHookMock.mockReturnValue({ ...session, visibleRun: false });
+      view.rerender(<CodingWorkbenchWindow selectedRoot="/repo" />);
+      expect(screen.queryByTestId("coding-runtime-rollback-incomplete")).toBeNull();
+    });
+
     it("keeps the short fresh-session reason at the composer and the full explanation in the transcript", async () => {
       taskSessionHookMock.mockReturnValue(restoredSession());
       const run = restoredRun();
@@ -938,7 +1181,9 @@ describe("CodingWorkbenchWindow", () => {
       expect(timeline).toHaveTextContent("I read the parser and ran the tests.");
       expect(settledRows()).toHaveLength(1);
       expect(settledRows()[0]).toHaveAttribute("data-event-tone", "attention");
-      expect(settledRows()[0]).toHaveTextContent("because of an internal error");
+      expect(settledRows()[0]).toHaveTextContent(
+        "ended unexpectedly after the actions shown above",
+      );
       expect(
         within(settledRows()[0] as HTMLElement).getByRole("button", {
           name: "Create error report",
@@ -947,6 +1192,91 @@ describe("CodingWorkbenchWindow", () => {
       const transcript = screen.getByRole("region", { name: "Previous conversation" });
       expect(transcript).toHaveTextContent("Earlier request");
       expect(transcript).not.toHaveTextContent("I read the parser");
+    });
+
+    it("shows only the picked transcript if the workspace switch is refused after recovery", async () => {
+      const actual =
+        await vi.importActual<typeof import("./useCodingTaskSession")>("./useCodingTaskSession");
+      taskSessionHookMock.mockImplementation(actual.useCodingTaskSession);
+      const chosen = restoredSession().detail;
+      if (chosen === null) throw new TypeError("Missing chosen task");
+      vi.spyOn(codingHistoryApi, "fetchCodingTask").mockResolvedValue({
+        ...chosen,
+        task: { ...chosen.task, rollbackIncomplete: true },
+      });
+      const workspace = activeWorkspaceWithBinding("/other", "/other/work", {
+        workspaceId: "other",
+      });
+      vi.mocked(workspace.switchTo).mockResolvedValue(false);
+      const onOpenHistory = vi.fn();
+      const onSelectRepository = vi.fn();
+      const liveActions = actions();
+      const run = restoredRun();
+      runtimeHookMock.mockReturnValue({
+        state: {
+          ...run,
+          run: {
+            ...run.run,
+            value: snapshot({
+              state: "recovery-required",
+              runId: "run-7",
+              conversationId: "task-7",
+            }),
+          },
+        },
+        actions: liveActions,
+      });
+      const handled = vi.fn();
+      function workbench(selection?: string): ReactElement {
+        return (
+          <ActiveWorkspaceProvider value={workspace}>
+            <CodingWorkbenchWindow
+              selectedRoot="/repo"
+              historySelection={selection}
+              onHistorySelectionHandled={handled}
+              onOpenHistory={onOpenHistory}
+              onSelectRepository={onSelectRepository}
+            />
+          </ActiveWorkspaceProvider>
+        );
+      }
+      const view = render(workbench("task-7"));
+      expect(handled).toHaveBeenCalledOnce();
+      // The window host immediately consumes the pick. The preview itself must keep
+      // automatic workspace activation on hold once the task read has settled.
+      view.rerender(workbench());
+      expect(await screen.findByText(/read-only/iu)).toBeVisible();
+      expect(screen.getByTestId("coding-runtime-rollback-incomplete")).toHaveTextContent(
+        "Some files could not be restored. Review the workspace before continuing.",
+      );
+      expect(locationInputs.at(-1)?.workspaceLoading).toBe(true);
+      const transcript = screen.getByRole("region", { name: "Previous conversation" });
+      expect(transcript).toHaveTextContent("Earlier request");
+      expect(transcript).toHaveTextContent("I read the parser and ran the tests.");
+      expect(screen.queryByRole("textbox", { name: "Task instructions" })).toBeNull();
+      expect(
+        screen.queryByRole("button", { name: /start coding run|fork|complete task|new task/iu }),
+      ).toBeNull();
+      expect(workspace.switchTo).toHaveBeenCalledTimes(1);
+      expect(workspace.switchTo).toHaveBeenCalledWith("workspace-1", expect.any(Function));
+      expect(workspace.provision).not.toHaveBeenCalled();
+      expect(workspace.clearActive).not.toHaveBeenCalled();
+      expect(onSelectRepository).not.toHaveBeenCalled();
+      await userEvent.click(screen.getByRole("button", { name: "Coding History" }));
+      expect(onOpenHistory).toHaveBeenCalledOnce();
+      const retry = screen.getByRole("button", { name: "Try again" });
+      retry.focus();
+      await userEvent.keyboard("{Enter}");
+      await waitFor(() => expect(workspace.switchTo).toHaveBeenCalledTimes(2));
+      await waitFor(() => expect(retry).toBeEnabled());
+      expect(retry).toHaveFocus();
+      const back = screen.getByRole("button", { name: "Back to Workbench" });
+      back.focus();
+      await userEvent.keyboard("{Enter}");
+      expect(onSelectRepository).toHaveBeenCalledWith("/other");
+      expect(screen.queryByText(/read-only/iu)).toBeNull();
+      expect(view.container.querySelector("section[data-state]")).toHaveFocus();
+      expect(liveActions.start).not.toHaveBeenCalled();
     });
 
     // Seen in a real-model walk on 2026-11-24: a task opened from Coding History rendered its stored
@@ -1013,7 +1343,7 @@ describe("CodingWorkbenchWindow", () => {
 
     // Follows the 2026-11-28 owner decision: a stored run of an older version (failed,
     // verification-not-evidenced, no-check-run) carries no "Changes not checked" notice and no "Run
-    // the check now" button any more; it reads as the ordinary failed run with its gap sentence.
+    // the check now" button any more; its result card alone says what is missing.
     it("renders an older stored not-checked run without the notice and without a check button", () => {
       taskSessionHookMock.mockReturnValue(restoredSession());
       activityHookMock.mockReturnValue({ ...IDLE_ACTIVITY, status: "ended" });
@@ -1036,13 +1366,12 @@ describe("CodingWorkbenchWindow", () => {
         }),
       );
 
-      const [card] = settledRows("Coding run failed");
-      expect(card).toHaveTextContent("no check ran after the last change");
+      expect(settledRows("Done, not fully checked")).toEqual([]);
+      const card = screen.getByRole("region", { name: "Result" });
+      expect(card).toHaveTextContent("Keiko ran no check after the last change.");
       expect(screen.queryByText("Changes not checked")).toBeNull();
       expect(screen.queryByRole("button", { name: "Run the check now" })).toBeNull();
-      expect(
-        within(card as HTMLElement).queryByRole("button", { name: "Create error report" }),
-      ).toBeNull();
+      expect(within(card).queryByRole("button", { name: "Create error report" })).toBeNull();
     });
 
     it("keeps the server's own activity projection while it is still held", () => {
@@ -1058,12 +1387,11 @@ describe("CodingWorkbenchWindow", () => {
       expect(timeline).toHaveTextContent("Review the repository");
       expect(timeline).not.toHaveTextContent("I read the parser and ran the tests.");
       expect(settledRows()).toHaveLength(1);
-      // The feed the server holds carries the run's whole conversation, so the transcript keeps
-      // hiding the run's own history messages — their ids are not the feed's — and shows the rest.
+      // The retained feed can lack stored messages of the same run. Those remain readable.
       const transcript = screen.getByRole("region", { name: "Previous conversation" });
       expect(transcript).toHaveTextContent("Earlier request");
-      expect(transcript).not.toHaveTextContent("Repair the parser");
-      expect(transcript).not.toHaveTextContent("I read the parser and ran the tests.");
+      expect(transcript).toHaveTextContent("Repair the parser");
+      expect(transcript).toHaveTextContent("I read the parser and ran the tests.");
     });
 
     it("adds no second settlement to a run whose settlement was streamed", () => {
@@ -1204,7 +1532,7 @@ describe("CodingWorkbenchWindow", () => {
         expect(endShown(timelineText(), "A1")).toBe(true);
         expect(screen.queryByText(/Text shortened/u)).not.toBeInTheDocument();
         expect(screen.queryByText("Activity truncated.")).not.toBeInTheDocument();
-        expect(screen.getByRole("button", { name: "Copy answer as Markdown" })).toBeInTheDocument();
+        expect(screen.getByRole("button", { name: "Copy answer" })).toBeInTheDocument();
       });
 
       it("says the activity is truncated when Coding History itself cut the task's messages", () => {
@@ -1528,9 +1856,9 @@ describe("CodingWorkbenchWindow", () => {
       await user.click(screen.getByRole("button", { name: initialLabel }));
       if (prior === "pending readiness") {
         const pendingWiki = screen.getByRole("switch", { name: "wiki" });
-        expect(pendingWiki).toBeDisabled();
-        expect(pendingWiki).not.toBeChecked();
+        expect(pendingWiki).toHaveAttribute("aria-disabled", "true");
         await user.click(pendingWiki);
+        expect(pendingWiki).not.toBeChecked();
       }
       if (prior === "implicit readiness") {
         const implicitWiki = screen.getByRole("switch", { name: "wiki" });
@@ -1545,7 +1873,7 @@ describe("CodingWorkbenchWindow", () => {
       }
       const wiki = screen.getByRole("switch", { name: "wiki" });
       expect(wiki).not.toBeChecked();
-      expect(wiki).toBeEnabled();
+      expect(wiki).not.toHaveAttribute("aria-disabled");
       await user.click(wiki);
       expect(wiki).toBeChecked();
       await user.click(screen.getByRole("button", { name: "Connectors: 1 selected" }));
@@ -1634,12 +1962,21 @@ describe("CodingWorkbenchWindow", () => {
       }),
       actions: liveActions,
     });
-    render(<CodingWorkbenchWindow selectedRoot="/repo" selectedLocation="local" />);
+    const onDraftHoldChange = vi.fn();
+    render(
+      <CodingWorkbenchWindow
+        selectedRoot="/repo"
+        selectedLocation="local"
+        onDraftHoldChange={onDraftHoldChange}
+      />,
+    );
     const taskInput = screen.getByRole("textbox", { name: "Task instructions" });
     await screen.findByRole("button", { name: "New task" });
     await user.type(taskInput, "Old unsent instruction{Shift>}{Enter}{/Shift}Old second line");
     await user.click(screen.getByRole("button", { name: "New task" }));
     expect(taskInput).toHaveValue("");
+    // The owner goes with the text: a new draft typed before the empty one is saved is its own.
+    expect(onDraftHoldChange).toHaveBeenLastCalledWith(undefined);
     await user.type(taskInput, "Create one focused test");
     await user.click(screen.getByRole("button", { name: "Start coding run" }));
     expect(liveActions.start).toHaveBeenCalledWith("Create one focused test", {
@@ -1702,6 +2039,101 @@ describe("CodingWorkbenchWindow", () => {
       "[keiko] coding workbench start blocked: task-branch-moved",
     ]);
     resetClientDiagnosticWriter();
+  });
+
+  // The slot's workspace belongs to another repository than the one this window shows (#4931).
+  it("remembers no worktree of a repository it does not show", async () => {
+    const onRecordWorkPlace = vi.fn();
+    runtimeHookMock.mockReturnValue({ state: liveState(), actions: actions() });
+    const shown = (selectedRoot: string): ReactNode => (
+      <ActiveWorkspaceProvider value={activeWorkspaceWithBinding("/other", "/worktrees/task-1")}>
+        <CodingWorkbenchWindow
+          selectedRoot={selectedRoot}
+          workPlaces={NEW_WINDOW_PLACES}
+          onRecordWorkPlace={onRecordWorkPlace}
+        />
+      </ActiveWorkspaceProvider>
+    );
+    const { rerender } = render(shown("/repo"));
+    await screen.findByLabelText("Task instructions");
+    expect(onRecordWorkPlace).not.toHaveBeenCalled();
+    rerender(shown("/other"));
+    await waitFor(() => {
+      expect(onRecordWorkPlace).toHaveBeenCalledWith({
+        ...NEW_WINDOW_PLACES,
+        worktreeRoots: ["/other"],
+      });
+    });
+  });
+
+  // An older window records no Local it merely finds. What the person answered there before counts
+  // again once a task from Coding History opened in the same place.
+  it.each([
+    ["repeats", ["/repo"], true],
+    ["does not invent", [], false],
+  ])("%s the person's answer when a Local task opened", async (_what, localRoots, recorded) => {
+    const onRecordWorkPlace = vi.fn();
+    runtimeHookMock.mockReturnValue({ state: liveState(), actions: actions() });
+    const workspace = activeWorkspaceWithBinding("/repo", "/repo");
+    const local = { ...workspace.activeInstance, executionLocation: "local" };
+    render(
+      <ActiveWorkspaceProvider value={{ ...workspace, activeInstance: local } as typeof workspace}>
+        <CodingWorkbenchWindow
+          selectedRoot="/repo"
+          workPlaces={{ complete: false, worktreeRoots: [], localRoots, openRoots: ["/repo"] }}
+          onRecordWorkPlace={onRecordWorkPlace}
+        />
+      </ActiveWorkspaceProvider>,
+    );
+    await screen.findByLabelText("Task instructions");
+    const answered = {
+      complete: false,
+      worktreeRoots: [],
+      localRoots: ["/repo"],
+      openRoots: [],
+    };
+    expect(onRecordWorkPlace.mock.calls).toEqual(recorded ? [[answered]] : []);
+  });
+
+  // #4931: the next run must not land in a folder the person did not choose.
+  it("starts nothing while the window's worktree is gone and the choice is open", async () => {
+    lostWorktree.current = true;
+    try {
+      const liveActions = actions();
+      runtimeHookMock.mockReturnValue({ state: liveState(), actions: liveActions });
+      const onSelectLocation = vi.fn();
+      render(
+        <CodingWorkbenchWindow
+          selectedRoot="/repo"
+          workPlaces={{ ...NEW_WINDOW_PLACES, worktreeRoots: ["/repo"] }}
+          onSelectLocation={onSelectLocation}
+        />,
+      );
+      expect(locationInputs.at(-1)).toMatchObject({
+        location: "worktree",
+        question: "lost",
+      });
+      const notice = await screen.findByTestId("coding-worktree-lost");
+      // The dock treats it as what the person decides, so the answers stay in view.
+      expect(notice.closest("[data-decision]")).toHaveAttribute("data-decision", "notice");
+      const user = userEvent.setup();
+      await user.type(screen.getByLabelText("Task instructions"), "Continue");
+      const start = screen.getByRole("button", { name: "Start coding run" });
+      expect(start).toHaveAttribute("aria-disabled", "true");
+      await user.click(start);
+      expect(liveActions.start).not.toHaveBeenCalled();
+      // The place control names no place, and a worktree picked there is the notice's own answer.
+      const place = screen.getByRole("combobox", { name: "Work in" });
+      expect(place).toHaveTextContent("Select an option");
+      await user.click(place);
+      await user.click(screen.getByRole("option", { name: "New local worktree" }));
+      expect(requestFreshWorktree).toHaveBeenCalledOnce();
+      expect(onSelectLocation).not.toHaveBeenCalled();
+      await user.click(within(notice).getByRole("button", { name: "Work in Local" }));
+      expect(onSelectLocation).toHaveBeenCalledExactlyOnceWith("local");
+    } finally {
+      lostWorktree.current = false;
+    }
   });
 
   // Workbench audit, 2026-09-03: the draft used to persist after Start succeeded — indistinguishable
@@ -1965,6 +2397,8 @@ describe("CodingWorkbenchWindow", () => {
       ],
       currentBranch: root === null ? null : "fix/elsewhere",
       ordinaryFolder: false,
+      gitRefusal: undefined,
+      gitMissing: false,
       refresh: vi.fn(() => Promise.resolve()),
     }));
     selectableRepositoriesMock.mockResolvedValue([
@@ -2181,6 +2615,53 @@ describe("CodingWorkbenchWindow", () => {
     expect(within(dialog).queryByText("verified")).not.toBeInTheDocument();
   });
 
+  // Lab 2026-12-22: after a refused push the last visible lines were "Ran 3 Git steps" and a green
+  // "Run finished", so the person took the push for done.
+  it("names a refused push in the result card, the status line and the panel", () => {
+    const feed = activityFeed();
+    const [turn] = feed.turns;
+    if (turn === undefined) throw new Error("expected a turn");
+    const push = {
+      callId: "call-push",
+      tool: "keiko_git_push",
+      state: "succeeded",
+      occurredAt: AT,
+      presentation: { gitOutcome: "blocked" },
+    } as const;
+    const request = {
+      messageId: "message-0",
+      role: "user",
+      occurredAt: AT,
+      segments: [{ kind: "text", text: "Push the branch", truncated: false }],
+      truncated: false,
+    } as const;
+    activityHookMock.mockReturnValue({
+      ...IDLE_ACTIVITY,
+      status: "ended",
+      feed: {
+        ...feed,
+        turns: [{ ...turn, messages: [request, ...turn.messages], tools: [push] }],
+      },
+    });
+    renderWorkbench(
+      liveState({
+        run: {
+          status: "ready",
+          error: null,
+          value: snapshot({ state: "succeeded", runId: "run-1", revision: 4 }),
+        },
+      }),
+    );
+
+    const card = screen.getByRole("region", { name: "Result" });
+    expect(card).toHaveTextContent("Not pushed");
+    expect(card).toHaveTextContent("This run was not allowed to do it.");
+    const missing = "Done, one step is still open";
+    expect(screen.getByTestId("coding-runtime-status")).toHaveTextContent(missing);
+    const dialog = openWorkbenchInformation();
+    expect(within(dialog).getByText("Run state").nextElementSibling).toHaveTextContent(missing);
+  });
+
   // #4667: "Ready to start" stood in the panel while the status line said Keiko could not start.
   it("says not ready, never ready to start, when the Workbench cannot start", () => {
     renderWorkbench(liveState({ canStart: false }));
@@ -2226,7 +2707,7 @@ describe("CodingWorkbenchWindow", () => {
     expect(dialog).toHaveTextContent("task-1 · issue/2257 · changed outside Keiko");
     expect(dialog).not.toHaveTextContent("drifted");
     expect(within(dialog).getByText("Run failure").nextElementSibling).toHaveTextContent(
-      "because of an internal error",
+      "ended unexpectedly after the actions shown above",
     );
     expect(dialog).not.toHaveTextContent("runtime-failed");
   });
@@ -2361,8 +2842,8 @@ describe("CodingWorkbenchWindow", () => {
     expect(authority).toHaveTextContent(label);
     expect(authority.getAttribute("title")).toContain(
       {
-        "governed-assist": "every command asks",
-        "supervised-coding": "vetted project commands",
+        "governed-assist": "asks before file edits and project checks",
+        "supervised-coding": "vetted project checks",
         "autonomous-delivery": "without asking",
       }[mode],
     );
@@ -2529,29 +3010,32 @@ describe("CodingWorkbenchWindow", () => {
     // The bootstrap setup section is absent once a workspace is bound, so this is the only place
     // left that can explain why the start control is disabled — and it must not repeat the setup
     // copy, which invites binding a workspace that is already bound.
-    expect(screen.getByRole("alert")).toHaveTextContent(
+    const notice = screen.getByText(/Starting a coding run stays unavailable/u, {
+      selector: 'output[data-tone="hint"]',
+    });
+    expect(notice).toHaveTextContent(
       "Starting a coding run stays unavailable until this installation's coding runtime is confirmed active.",
     );
     // An unknown prerequisite does not establish the platform, package or repair command.
-    expect(screen.getByRole("alert")).toHaveTextContent(
-      "Check startup diagnostics in the Activity Log",
-    );
-    expect(screen.getByRole("alert")).not.toHaveTextContent(/npm install|darwin|Windows|Mac/u);
+    expect(notice).toHaveTextContent("Check startup diagnostics in the Activity Log");
+    expect(notice).not.toHaveTextContent(/npm install|darwin|Windows|Mac/u);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(screen.queryByText(/You can bind a workspace now/u)).not.toBeInTheDocument();
   });
 
   it.each([
-    ["payload-missing", "Files required by the coding runtime are missing"],
-    ["payload-tampered", "could not verify the integrity of its coding runtime files"],
-    ["runtime-disabled", "disabled in this installation's configuration"],
-    ["gateway-service-unqualified", "only a release-qualified Keiko package can use"],
-    ["npm-runtime-package-missing", "This Keiko was installed with npm"],
-    ["managed-runtime-package-missing", "This Keiko folder brings no coding runtime"],
-    ["portable-runtime-unverified", "could not verify its bundled coding runtime"],
-    ["managed-runtime-unverified", "Your administrator can provide a fresh Keiko package"],
+    ["payload-missing", "Files required by the coding runtime are missing", "error"],
+    ["payload-tampered", "could not verify the integrity of its coding runtime files", "error"],
+    ["runtime-disabled", "disabled in this installation's configuration", "info"],
+    ["gateway-service-unqualified", "only a release-qualified Keiko package can use", "hint"],
+    ["npm-runtime-package-missing", "This Keiko was installed with npm", "hint"],
+    ["managed-runtime-package-missing", "This Keiko folder brings no coding runtime", "hint"],
+    ["portable-runtime-unverified", "could not verify its bundled coding runtime", "error"],
+    ["managed-runtime-unverified", "Your administrator can provide a fresh Keiko package", "error"],
+    ["install-volume-unverified", "because Windows gave no answer", "hint"],
   ] as const)(
     "keeps Start refused and shows the actual runtime prerequisite: %s",
-    (reason, explanation) => {
+    (reason, explanation, tone) => {
       const state = liveState();
       const controls = renderWorkbench(
         liveState({
@@ -2571,9 +3055,15 @@ describe("CodingWorkbenchWindow", () => {
           },
         }),
       );
-      const alert = screen.getByRole("alert");
-      expect(alert).toHaveTextContent(explanation);
-      expect(alert).not.toHaveTextContent(/npm install|darwin|Mac/u);
+      const notice = screen.getByText(explanation, {
+        exact: false,
+        selector: `[data-tone="${tone}"]`,
+      });
+      expect(notice).toBeVisible();
+      expect(notice).not.toHaveTextContent(/npm install|darwin|Mac/u);
+      expect(screen.queryByRole("alert")).toBe(tone === "error" ? notice : null);
+      const transcript = screen.getByRole("log", { name: "Event stream" });
+      expect(transcript.contains(notice)).toBe(tone !== "error");
       const start = screen.getByRole("button", { name: "Start coding run" });
       expect(start).toHaveAttribute("aria-disabled", "true");
       fireEvent.click(start);
@@ -2693,6 +3183,28 @@ describe("CodingWorkbenchWindow", () => {
     expect(within(alert).getByRole("button", { name: "Create error report" })).toBeInTheDocument();
   });
 
+  it.each([
+    ["CODING_RUNTIME_INVALID_INTENT", "warning"],
+    ["CODING_RUNTIME_EDITS_BLOCKED", "info"],
+  ] as const)(
+    "keeps the support report reachable for %s without asserting an error",
+    (code, tone) => {
+      renderWorkbench(
+        liveState({
+          mutation: {
+            status: "error",
+            kind: "follow-up",
+            requestId: "refused-request",
+            error: { code, message: "refused", retryable: false },
+          },
+        }),
+      );
+      const report = screen.getByRole("button", { name: "Create error report" });
+      expect(report.closest("output")).toHaveAttribute("data-tone", tone);
+      expect(report.closest('[role="alert"]')).toBeNull();
+    },
+  );
+
   it("keeps the unpaired browser state out of the standing workbench banner", (): void => {
     renderWorkbench(liveState({ canStart: false, pairing: "unpaired" }));
 
@@ -2729,6 +3241,56 @@ describe("CodingWorkbenchWindow", () => {
     }
     expect(alert.parentElement).toHaveClass(bodyClass);
     expect(alert.nextElementSibling).toHaveClass(sessionClass);
+  });
+
+  // #4931: the notice can be closed once for good, so its words stay with the run's facts.
+  it("keeps the missing protection of a run readable in the information panel", (): void => {
+    const state = liveState();
+    renderWorkbench(
+      liveState({
+        run: {
+          ...state.run,
+          status: "ready",
+          value: {
+            schemaVersion: "1",
+            state: "running",
+            revision: 2,
+            updatedAt: "2026-12-22T10:00:00.000Z",
+            runId: "run-unprotected",
+            processGuardUnavailable: true,
+            windowsProcessTracking: true,
+          },
+        },
+      }),
+    );
+    const fact = within(openWorkbenchInformation()).getByTestId("coding-runtime-protection");
+    expect(fact).toHaveTextContent("This run works without the Windows sandbox.");
+  });
+
+  // Review of 005a6d5c5: the details named the previous run's missing protection during a new Start.
+  it("names no missing protection in the information panel while a new start is pending", (): void => {
+    const state = liveState();
+    renderWorkbench(
+      liveState({
+        run: {
+          ...state.run,
+          status: "ready",
+          value: {
+            schemaVersion: "1",
+            state: "succeeded",
+            revision: 2,
+            updatedAt: "2026-12-22T10:00:00.000Z",
+            runId: "run-unprotected",
+            processGuardUnavailable: true,
+            windowsProcessTracking: true,
+          },
+        },
+        mutation: { status: "pending", kind: "start", requestId: "start-1", error: null },
+      }),
+    );
+    expect(
+      within(openWorkbenchInformation()).queryByTestId("coding-runtime-protection"),
+    ).toBeNull();
   });
 
   // #3873 live review: the run status region opened with "Model source ready. Subscription
@@ -2777,7 +3339,7 @@ describe("CodingWorkbenchWindow", () => {
     expect(screen.getByTestId("coding-runtime-announcement")).toHaveTextContent(/^Running$/u);
     expect(screen.getByTestId("coding-runtime-elapsed")).toHaveTextContent(/^Elapsed /u);
     expect(screen.getByTestId("coding-runtime-phase")).toHaveTextContent("Running a verifier");
-    const readiness = screen.getByTestId("coding-runtime-readiness");
+    const readiness = workbenchReadiness();
     expect(readiness).toHaveTextContent("Model source ready.");
     expect(readiness).toHaveTextContent("Workspace ready.");
     expect(readiness.closest("details")).not.toHaveAttribute("open");
@@ -2839,7 +3401,7 @@ describe("CodingWorkbenchWindow", () => {
       expectPoliteAtomicStatus(announcement);
       expect(announcement).toHaveTextContent(/^Not ready to start\. Runtime unavailable\.$/u);
       expect(announcement).not.toHaveTextContent(/Model source ready|Workspace ready/u);
-      const readiness = screen.getByTestId("coding-runtime-readiness");
+      const readiness = workbenchReadiness();
       expect(readiness).toHaveTextContent("Runtime unavailable.");
       expect(readiness).toHaveTextContent("Model source ready.");
       expect(readiness.closest("details")).not.toHaveAttribute("open");
@@ -2939,9 +3501,7 @@ describe("CodingWorkbenchWindow", () => {
       expect(announcement).toHaveTextContent(/^Running\. Model gateway unavailable, retrying\.$/u);
       expect(announcement).toBeVisible();
       expect(screen.queryByTestId("coding-runtime-phase")).toBeNull();
-      expect(screen.getByTestId("coding-runtime-status")).not.toHaveTextContent(
-        "Waiting for the model",
-      );
+      expect(screen.queryByText("Waiting for the model's first step…")).toBeNull();
     });
 
     it("waits for the model again once the gateway answered", (): void => {
@@ -2950,7 +3510,8 @@ describe("CodingWorkbenchWindow", () => {
         gatewayFact(2, "model-gateway-recovered"),
       ]);
 
-      expect(screen.getByTestId("coding-runtime-phase")).toHaveTextContent("Waiting for the model");
+      expect(screen.queryByTestId("coding-runtime-phase")).toBeNull();
+      expect(screen.getByText("Waiting for the model's first step…")).toBeVisible();
       expect(screen.getByTestId("coding-runtime-announcement")).toHaveTextContent(/^Running$/u);
     });
 
@@ -2962,10 +3523,9 @@ describe("CodingWorkbenchWindow", () => {
         gatewayFact(2, "model-gateway-retry-stopped"),
       ]);
 
-      expect(screen.getByTestId("coding-runtime-phase")).toHaveTextContent("Waiting for the model");
-      expect(screen.getByTestId("coding-runtime-phase")).not.toHaveTextContent(
-        "Model gateway unavailable, retrying",
-      );
+      expect(screen.queryByTestId("coding-runtime-phase")).toBeNull();
+      expect(screen.getByText("Waiting for the model's first step…")).toBeVisible();
+      expect(screen.getByTestId("coding-runtime-announcement")).toHaveTextContent(/^Running$/u);
     });
 
     it("lists the facts among the run's details, apart from attention-grade failures", async (): Promise<void> => {
@@ -2975,8 +3535,10 @@ describe("CodingWorkbenchWindow", () => {
       ]);
 
       expect(document.querySelector('[data-event-tone="attention"]')).toBeNull();
-      await userEvent.setup().click(screen.getByRole("button", { name: "Run details" }));
-      const rows = screen.getByRole("list", { name: "Coding run event timeline" });
+      fireEvent.click(screen.getByRole("button", { name: "Task actions" }));
+      fireEvent.click(screen.getByRole("menuitem", { name: "Technical events" }));
+      const dialog = screen.getByRole("dialog", { name: "Technical events" });
+      const rows = within(dialog).getByRole("list", { name: "Coding run event timeline" });
       expect(rows).toHaveTextContent("Model gateway unavailable, retrying");
       expect(rows).toHaveTextContent("Model gateway answered again");
     });
@@ -3009,7 +3571,7 @@ describe("CodingWorkbenchWindow", () => {
     it("never renders the plain Ready to start label over an evaluation runtime", (): void => {
       renderWorkbench(evaluationState({ run: { status: "ready", value: null, error: null } }));
 
-      expect(screen.getByTestId("coding-runtime-readiness")).toHaveTextContent(
+      expect(workbenchReadiness()).toHaveTextContent(
         "Runtime available as an unverified evaluation runtime",
       );
       expect(screen.getByTestId("coding-runtime-status")).not.toHaveTextContent(
@@ -3021,7 +3583,7 @@ describe("CodingWorkbenchWindow", () => {
       renderWorkbench(evaluationState());
 
       expect(document.querySelector('[data-assurance="evaluation"]')).toBeNull();
-      expect(screen.getByTestId("coding-runtime-readiness")).toHaveTextContent(
+      expect(workbenchReadiness()).toHaveTextContent(
         "Runtime available as an unverified evaluation runtime",
       );
     });
@@ -3032,9 +3594,9 @@ describe("CodingWorkbenchWindow", () => {
       openWorkbenchInformation();
       expect(screen.getByText("Runtime verification")).toBeInTheDocument();
       expect(
-        screen.getByText("Unverified evaluation runtime — no platform signature"),
+        screen.getByText("Unverified evaluation runtime — platform signature unconfirmed"),
       ).toBeInTheDocument();
-      expect(screen.getByTestId("coding-runtime-readiness")).toHaveTextContent(
+      expect(workbenchReadiness()).toHaveTextContent(
         "Runtime available as an unverified evaluation runtime",
       );
     });
@@ -3056,7 +3618,7 @@ describe("CodingWorkbenchWindow", () => {
     it("keeps a platform-qualified runtime rendering exactly as before", (): void => {
       renderWorkbench(liveState({ run: { status: "ready", value: null, error: null } }));
 
-      expect(screen.getByTestId("coding-runtime-readiness")).toHaveTextContent("Runtime ready");
+      expect(workbenchReadiness()).toHaveTextContent("Runtime ready");
       expect(document.querySelector('[data-assurance="evaluation"]')).toBeNull();
       openWorkbenchInformation();
       expect(
@@ -3091,7 +3653,7 @@ describe("CodingWorkbenchWindow", () => {
       openWorkbenchInformation();
       expect(screen.getByText("Coding runtime unavailable")).toBeInTheDocument();
       expect(
-        screen.queryByText("Unverified evaluation runtime — no platform signature"),
+        screen.queryByText("Unverified evaluation runtime — platform signature unconfirmed"),
       ).not.toBeInTheDocument();
       expect(
         screen.queryByText("Platform-verified — signed and notarized runtime"),
@@ -3167,7 +3729,7 @@ describe("CodingWorkbenchWindow", () => {
 
       openWorkbenchInformation();
       expect(
-        screen.queryByText("Unverified evaluation runtime — no platform signature"),
+        screen.queryByText("Unverified evaluation runtime — platform signature unconfirmed"),
       ).not.toBeInTheDocument();
       expect(
         screen.queryByText("Platform-verified — signed and notarized runtime"),
@@ -3349,9 +3911,7 @@ describe("CodingWorkbenchWindow", () => {
         },
       }),
     );
-    expect(screen.getByTestId("coding-runtime-readiness")).toHaveTextContent(
-      "Workspace unavailable",
-    );
+    expect(workbenchReadiness()).toHaveTextContent("Workspace unavailable");
     openWorkbenchInformation();
     expect(screen.getByText("task-1 · issue/2257 · changed outside Keiko")).toBeInTheDocument();
   });
@@ -3712,7 +4272,23 @@ describe("CodingWorkbenchWindow", () => {
     expect(onTaskSeedHandled).toHaveBeenCalledTimes(1);
   });
 
-  it("brings a newly raised question into view even when the reader had scrolled up", () => {
+  it("shows the first model wait once while keeping the run status and Stop available", () => {
+    renderWorkbench(
+      liveState({
+        run: {
+          status: "ready",
+          error: null,
+          value: snapshot({ state: "running", runId: "run-1" }),
+        },
+      }),
+    );
+    expect(screen.getByText("Waiting for the model's first step…")).toBeVisible();
+    expect(screen.getByTestId("coding-runtime-announcement")).toHaveTextContent("Running");
+    expect(screen.queryByTestId("coding-runtime-phase")).toBeNull();
+    expect(screen.getByRole("button", { name: "Stop run" })).toBeVisible();
+  });
+
+  it("docks a newly raised question without moving the reader to the latest activity", () => {
     activityHookMock.mockReturnValue({
       status: "live",
       feed: activityFeed(),
@@ -3748,7 +4324,10 @@ describe("CodingWorkbenchWindow", () => {
     } satisfies UseCodingWorkbenchQuestionsResult);
     view.rerender(<CodingWorkbenchWindow selectedRoot="/repo" />);
 
-    expect(scrollTop.value).toBe(1720);
+    expect(scrollTop.value).toBe(100);
+    expect(screen.getByRole("button", { name: "Jump to latest" })).toBeVisible();
+    expect(screen.getByRole("region", { name: "Runtime questions" })).toBeVisible();
+    expect(log).not.toContainElement(screen.getByRole("region", { name: "Runtime questions" }));
   });
 
   // Seen in the 1.5.9 release walk (#4491): the approval card sits above the live timeline, so
@@ -3849,6 +4428,8 @@ describe("CodingWorkbenchWindow", () => {
         branches: [],
         currentBranch: root === null ? null : checkoutBranch,
         ordinaryFolder: false,
+        gitRefusal: undefined,
+        gitMissing: false,
         refresh: vi.fn(() => Promise.resolve()),
       }));
       runtimeHookMock.mockReturnValue({ state: refusedState(), actions: actions() });
@@ -3861,7 +4442,12 @@ describe("CodingWorkbenchWindow", () => {
 
     it("does not blame an outside branch change while the checkout is on the bound branch", async () => {
       renderRefusal("chore/mark-reviewed");
-      expect(await screen.findByText(/not the one Keiko had open for this start/u)).toBeVisible();
+      const notice = await screen.findByText(/not the one Keiko had open for this start/u);
+      expect(notice).toBeVisible();
+      expect(screen.getByRole("log", { name: "Event stream" })).not.toContainElement(notice);
+      expect(notice.closest("[data-decision]")?.parentElement).toContainElement(
+        screen.getByRole("textbox", { name: "Task instructions" }),
+      );
       expect(screen.queryByText(/outside Keiko/u)).toBeNull();
     });
 
@@ -4416,6 +5002,194 @@ describe("CodingWorkbenchWindow", () => {
 
     expect(screen.getByRole("button", { name: "Approve once" })).toBeEnabled();
     expect(screen.queryByText(/Approval is unavailable|Approval stays unavailable/u)).toBeNull();
+  });
+
+  describe("expired run decisions", () => {
+    const notice = "This approval request has expired.";
+    function windows(): ReactElement {
+      return (
+        <>
+          <WorkbenchSlotProvider slot={0}>
+            <CodingWorkbenchWindow selectedRoot="/repo" />
+          </WorkbenchSlotProvider>
+          <WorkbenchSlotProvider slot={1}>
+            <CodingWorkbenchWindow selectedRoot="/repo" windowFrontmost={false} />
+          </WorkbenchSlotProvider>
+        </>
+      );
+    }
+    function show(state: CodingWorkbenchRuntimeState): void {
+      runtimeHookMock.mockReturnValue({ state, actions: actions() });
+    }
+    it.each(["failed", "cancelled", "succeeded", "taken-over"] as const)(
+      "replaces the open request in both windows after a %s status",
+      (end) => {
+        const waiting = nativeAskState("shell");
+        show(waiting);
+        const view = render(windows());
+        expect(screen.getAllByRole("button", { name: "Approve once" })).toHaveLength(2);
+        show(
+          codingWorkbenchRuntimeReducer(waiting, {
+            kind: "events-received",
+            events: [runStatusEvent("run-1", end, 3)],
+          }),
+        );
+        view.rerender(windows());
+        expect(screen.queryAllByRole("button", { name: "Approve once" })).toHaveLength(0);
+        expect(screen.getAllByText(notice)).toHaveLength(2);
+        show(nativeAskState("shell", "next-request"));
+        view.rerender(windows());
+        expect(screen.queryByText(notice)).toBeNull();
+      },
+    );
+
+    it.each(["stopping", "recovery-required"] as const)(
+      "expires the hold on %s and keeps it with the original run",
+      (state) => {
+        show(nativeAskState("shell"));
+        const view = render(<CodingWorkbenchWindow selectedRoot="/repo" />);
+        show(
+          liveState({
+            run: {
+              status: "ready",
+              error: null,
+              value: snapshot({ runId: "run-1", state, revision: 2 }),
+            },
+          }),
+        );
+        view.rerender(<CodingWorkbenchWindow selectedRoot="/repo" />);
+        expect(screen.getByText(notice).closest("output")).toHaveRole("status");
+        expect(editorBridgeHookMock).toHaveBeenLastCalledWith(
+          expect.objectContaining({ active: false }),
+        );
+        show(
+          liveState({
+            run: {
+              status: "ready",
+              error: null,
+              value: snapshot({ runId: "run-2", state: "failed", revision: 3 }),
+            },
+          }),
+        );
+        view.rerender(<CodingWorkbenchWindow selectedRoot="/repo" />);
+        expect(screen.queryByText(notice)).toBeNull();
+      },
+    );
+
+    it("keeps an expiry visible when only the final snapshot is available", () => {
+      show(nativeAskState("shell"));
+      const view = render(<CodingWorkbenchWindow selectedRoot="/repo" />);
+      show(
+        liveState({
+          run: {
+            status: "ready",
+            error: null,
+            value: snapshot({ runId: "run-1", state: "failed", revision: 2 }),
+          },
+        }),
+      );
+      view.rerender(<CodingWorkbenchWindow selectedRoot="/repo" />);
+      expect(screen.getByText(notice)).toBeInTheDocument();
+    });
+
+    it("does not expire a decision settled in another window just before the run ended", () => {
+      const waiting = nativeAskState("shell");
+      show(waiting);
+      const view = render(<CodingWorkbenchWindow selectedRoot="/repo" />);
+      show(
+        codingWorkbenchRuntimeReducer(waiting, {
+          kind: "events-received",
+          events: [runStatusEvent("run-1", "running", 2), runStatusEvent("run-1", "succeeded", 3)],
+        }),
+      );
+      view.rerender(<CodingWorkbenchWindow selectedRoot="/repo" />);
+      expect(screen.queryByText(notice)).toBeNull();
+    });
+
+    it("does not decide a request based on an earlier run or status", () => {
+      const waiting = nativeAskState("shell");
+      show(waiting);
+      const view = render(<CodingWorkbenchWindow selectedRoot="/repo" />);
+      show(
+        codingWorkbenchRuntimeReducer(waiting, {
+          kind: "events-received",
+          events: [
+            runStatusEvent("run-1", "running", 1),
+            runStatusEvent("run-2", "running", 2),
+            runStatusEvent("run-1", "cancelled", 3),
+          ],
+        }),
+      );
+      view.rerender(<CodingWorkbenchWindow selectedRoot="/repo" />);
+      expect(screen.getByText(notice)).toBeInTheDocument();
+    });
+
+    it("asks the person to check files when a closed review has no confirmed result", () => {
+      show(
+        liveState({
+          run: {
+            status: "ready",
+            error: null,
+            value: snapshot({ runId: "run-1", state: "running", revision: 2 }),
+          },
+        }),
+      );
+      editorBridgeHookMock.mockReturnValue({
+        pendingReview: null,
+        reviewExpired: false,
+        reviewUnconfirmed: true,
+        approve: vi.fn(),
+        deny: vi.fn(),
+        retry: vi.fn(),
+        bridgeUnavailable: false,
+      });
+      render(<CodingWorkbenchWindow selectedRoot="/repo" />);
+      const words = screen.getByText("This review is closed.").closest("output");
+      expect(words).toHaveRole("status");
+      expect(words).toHaveTextContent(
+        "Keiko could not confirm the result. Check the files before asking Keiko to try again.",
+      );
+      expect(screen.queryByRole("button", { name: "Reject change" })).toBeNull();
+    });
+
+    it("says that an expired edit needs a file check in German", async () => {
+      await loadLocaleMessages("de");
+      window.localStorage.setItem(I18N_STORAGE_KEY, "de");
+      try {
+        show(
+          liveState({
+            run: {
+              status: "ready",
+              error: null,
+              value: snapshot({ runId: "run-1", state: "running", revision: 2 }),
+            },
+          }),
+        );
+        editorBridgeHookMock.mockReturnValue({
+          pendingReview: null,
+          reviewExpired: true,
+          approve: vi.fn(),
+          deny: vi.fn(),
+          retry: vi.fn(),
+          bridgeUnavailable: false,
+        });
+        render(
+          <I18nProvider>
+            <CodingWorkbenchWindow selectedRoot="/repo" />
+          </I18nProvider>,
+        );
+        const words = screen
+          .getByText("Die Anfrage für diese Dateiänderung ist abgelaufen.")
+          .closest("output");
+        expect(words).toHaveRole("status");
+        expect(words).toHaveTextContent(
+          "Prüfe die Dateien, bevor du Keiko um einen neuen Versuch bittest.",
+        );
+      } finally {
+        window.localStorage.removeItem(I18N_STORAGE_KEY);
+        resetLoadedMessageCatalogs();
+      }
+    });
   });
 
   // #3897 review: request A -> B left the same Approve button mounted, so a keyboard user focused on
@@ -5370,36 +6144,66 @@ describe("CodingWorkbenchWindow", () => {
     expect(screen.queryByText("Files this change would write")).not.toBeInTheDocument();
   });
 
-  it("renders recovery acknowledgement before allowing a fresh retry", async () => {
-    const user = userEvent.setup();
-    const liveActions = renderWorkbench(
-      liveState({
-        canStart: false,
-        canRetry: false,
-        run: {
-          status: "ready",
-          error: null,
-          value: snapshot({
-            state: "recovery-required",
-            runId: "run-1",
-            failureCode: "recovery-required",
+  it.each([
+    ["en", "start", "Check the current run", "Keiko cannot confirm cleanup"],
+    ["de", "retry", "Prüfe den aktuellen Lauf", "Keiko kann das Aufräumen"],
+  ] as const)(
+    "keeps a %s conflict polite through a status refresh",
+    async (locale, kind, fallback, cause) => {
+      await loadLocaleMessages(locale);
+      window.localStorage.setItem(I18N_STORAGE_KEY, locale);
+      const code = "CODING_RUNTIME_ACTIVE_RUN_CONFLICT";
+      const failure = { code, correlationId: "support-1" };
+      const hold = { ...failure, slotHold: "runtime-slot-held" } as const;
+      const liveActions = actions();
+      const show = (mutation: CodingWorkbenchRuntimeState["mutation"]): ReactElement => {
+        runtimeHookMock.mockReturnValue({ state: liveState({ mutation }), actions: liveActions });
+        return (
+          <I18nProvider>
+            <CodingWorkbenchWindow selectedRoot="/repo" />
+          </I18nProvider>
+        );
+      };
+      const expectNotice = (message: string): void => {
+        const notice = screen.getByText(/CODING_RUNTIME_ACTIVE_RUN_CONFLICT/u);
+        expect(notice).toHaveRole("status");
+        expect(notice.closest('[class*="cmpStreamNotice"]')).toBeVisible();
+        expect(notice).toHaveTextContent(message);
+        expect(notice).toHaveTextContent("support-1");
+      };
+      const error = { ...failure, message: "raw", retryable: false };
+      const current = { status: "error", kind, requestId: "request-1", error } as const;
+      try {
+        const view = render(show(current));
+        expectNotice(fallback);
+        view.rerender(show({ ...current, error: { ...error, ...hold } }));
+        expectNotice(cause);
+        view.rerender(
+          show({
+            status: "idle",
+            kind: null,
+            requestId: null,
+            error: null,
+            supersededFailure: { ...hold, kind },
           }),
-        },
-      }),
-    );
+        );
+        expectNotice(cause);
+      } finally {
+        cleanup();
+        window.localStorage.removeItem(I18N_STORAGE_KEY);
+        resetLoadedMessageCatalogs();
+      }
+    },
+  );
 
-    await user.click(screen.getByRole("button", { name: "Acknowledge recovery" }));
-    expect(liveActions.acknowledgeRecovery).toHaveBeenCalledOnce();
-  });
-
-  // F30: after an outcome-unknown Jira write the window stuck on "Recovery required" with no
-  // control left. Every recovery state names a way forward: acknowledge, retry with a description
-  // or leave with a new task, and nothing is sent again by itself.
-  describe("the way out of Recovery required (F30)", () => {
-    const recoveryState = (acknowledged: boolean, runId = "run-1"): ReturnType<typeof liveState> =>
+  // F30: after an outcome-unknown Jira write the window stuck on "Interrupted" with no
+  // control left. An interrupted run holds nothing back: its note names the ways on, a message, a
+  // retry with a description or a new task, and nothing is sent again by itself.
+  describe("the way out of Interrupted (F30)", () => {
+    const recoveryState = (runId = "run-1"): ReturnType<typeof liveState> =>
       liveState({
-        canStart: acknowledged,
-        canRetry: acknowledged,
+        canStart: true,
+        canRetry: true,
         run: {
           status: "ready",
           error: null,
@@ -5407,18 +6211,183 @@ describe("CodingWorkbenchWindow", () => {
             state: "recovery-required",
             runId,
             failureCode: "recovery-required",
-            ...(acknowledged ? { recoveryAcknowledged: true } : {}),
           }),
         },
       });
 
+    it("says what ended the run beside the open question", () => {
+      const state = recoveryState();
+      const show = (recoveryCause: "model-turn-failed" | "runtime-failed"): void => {
+        const value = { ...state.run.value, recoveryCause } as typeof state.run.value;
+        runtimeHookMock.mockReturnValue({
+          state: { ...state, run: { ...state.run, value } },
+          actions: actions(),
+        });
+        const view = render(<CodingWorkbenchWindow selectedRoot="/repo" />);
+        const panel = screen.getByRole("region", { name: "The run was interrupted" });
+        if (recoveryCause === "model-turn-failed")
+          expect(panel).toHaveTextContent("its last model step failed");
+        else expect(panel).not.toHaveTextContent("internal");
+        expect(panel).toHaveTextContent("does not know whether the last action went through");
+        view.unmount();
+      };
+      show("model-turn-failed");
+      show("runtime-failed");
+    });
+
+    it.each([
+      {
+        locale: "en",
+        title: "The run was interrupted",
+        goOn: "You can go on right away: your next message starts a new run.",
+        instructions: "Task instructions",
+        start: "Start coding run",
+      },
+      {
+        locale: "de",
+        title: "Der Lauf wurde unterbrochen",
+        goOn: "Du kannst sofort weiterarbeiten: Deine nächste Nachricht startet einen neuen Lauf.",
+        instructions: "Aufgabenanweisungen",
+        start: "Coding-Lauf starten",
+      },
+    ] as const)(
+      "asks for no confirmation in $locale: the next message starts a run",
+      async (copy) => {
+        await loadLocaleMessages(copy.locale);
+        window.localStorage.setItem(I18N_STORAGE_KEY, copy.locale);
+        const liveActions = actions();
+        runtimeHookMock.mockReturnValue({ state: recoveryState(), actions: liveActions });
+        try {
+          const user = userEvent.setup();
+          render(
+            <I18nProvider>
+              <CodingWorkbenchWindow selectedRoot="/repo" />
+            </I18nProvider>,
+          );
+          const note = screen.getByRole("region", { name: copy.title });
+          expect(note).toHaveAttribute("data-tone", "info");
+          expect(note).toHaveTextContent(copy.goOn);
+          expect(await axe(document.body)).toHaveNoViolations();
+          await user.type(screen.getByLabelText(copy.instructions), "Go on");
+          await user.click(screen.getByRole("button", { name: copy.start }));
+          expect(liveActions.start).toHaveBeenCalledOnce();
+        } finally {
+          cleanup();
+          window.localStorage.removeItem(I18N_STORAGE_KEY);
+          resetLoadedMessageCatalogs();
+        }
+      },
+    );
+
+    it("keeps a run's own result when only the end of its programs is unproven", () => {
+      renderWorkbench(
+        liveState({
+          canStart: true,
+          run: {
+            status: "ready",
+            error: null,
+            value: snapshot({ state: "succeeded", runId: "run-1", processEnd: "unconfirmed" }),
+          },
+        }),
+      );
+      const note = screen.getByRole("region", {
+        name: "A program of this run may still be running",
+      });
+      expect(note).toHaveTextContent("The result of the run stands");
+      expect(note).not.toHaveTextContent("last action");
+      expect(within(note).queryByRole("button", { name: "Retry as a fresh run" })).toBeNull();
+      expect(within(note).getByRole("button", { name: "Create error report" })).toBeEnabled();
+      expect(within(note).queryByRole("button", { name: "New worktree" })).toBeNull();
+    });
+
+    it("offers a new worktree while a program of the run may still write into the folder", async () => {
+      const user = userEvent.setup();
+      const state = recoveryState();
+      renderWorkbench({
+        ...state,
+        run: {
+          ...state.run,
+          value: snapshot({
+            state: "recovery-required",
+            runId: "run-1",
+            processEnd: "unconfirmed",
+          }),
+        },
+        runtime: {
+          ...state.runtime,
+          value: { ...state.runtime.value, executionLocations: ["local", "worktree"] } as never,
+        },
+      });
+      const note = screen.getByRole("region", { name: "The run was interrupted" });
+      expect(note).toHaveTextContent("one of them may still change files in this folder");
+      await user.click(within(note).getByRole("button", { name: "New worktree" }));
+      expect(requestFreshWorktree).toHaveBeenCalledOnce();
+    });
+
+    it.each([
+      ["closed on the server", { state: "recovery-required", noteClosed: true }],
+      ["a run with nothing left to say", { state: "succeeded" }],
+    ] as const)("shows no note: %s", (_name, value) => {
+      const state = recoveryState();
+      renderWorkbench({
+        ...state,
+        run: { ...state.run, value: snapshot({ runId: "run-1", ...value }) },
+      });
+      expect(screen.queryByTestId("coding-run-note")).toBeNull();
+    });
+
+    it("closes the note for good and hands the focus to the conversation", async () => {
+      const user = userEvent.setup();
+      const close = vi
+        .spyOn(codingHistoryApi, "closeCodingRunNote")
+        .mockRejectedValue(new Error("offline"));
+      const state = recoveryState("run-closing");
+      if (state.run.value === null) throw new Error("expected a run");
+      const value = { ...state.run.value, conversationId: "task-1" };
+      renderWorkbench({ ...state, run: { ...state.run, value } });
+      await user.click(screen.getByRole("button", { name: "Close note" }));
+      expect(screen.queryByTestId("coding-run-note")).toBeNull();
+      expect(close).toHaveBeenCalledExactlyOnceWith("task-1", "run-closing");
+      expect(document.activeElement).toHaveAttribute("role", "log");
+      expect(screen.getByRole("button", { name: "Start coding run" })).toBeVisible();
+    });
+
+    it("shows the notes of earlier runs of the task, without a second one for the shown run", () => {
+      const session = defaultTaskSession();
+      const detail = {
+        task: {
+          id: "task-1",
+          title: "Task",
+          projectPath: "/repo",
+          modelId: "coding",
+          branch: "dev",
+          workspaceId: "workspace-1",
+          taskId: "task-1",
+          status: "active" as const,
+          createdAt: 1,
+          updatedAt: 1,
+          runNotes: [
+            { runId: "run-1", interrupted: true as const },
+            { runId: "run-0", interrupted: true as const, cause: "model-turn-failed" as const },
+          ],
+        },
+        messages: [],
+        truncated: false,
+      };
+      taskSessionHookMock.mockReturnValue({ ...session, detail });
+      renderWorkbench(recoveryState());
+      const notes = screen.getAllByTestId("coding-run-note");
+      expect(notes).toHaveLength(2);
+      expect(notes[0]).toHaveTextContent("its last model step failed");
+    });
+
     it("says plainly that Keiko does not know whether the change went through", () => {
-      renderWorkbench(recoveryState(false));
+      renderWorkbench(recoveryState());
       expect(screen.getByText(/does not know whether the last action went through/)).toBeVisible();
     });
 
     it("explains an unavailable host-memory reading while Retry waits", async () => {
-      const state = recoveryState(true);
+      const state = recoveryState();
       if (state.run.value === null) throw new Error("expected recovery status");
       renderWorkbench({
         ...state,
@@ -5429,19 +6398,23 @@ describe("CodingWorkbenchWindow", () => {
         mutation: { status: "pending", kind: "retry", requestId: "retry-1", error: null },
       });
 
-      const panel = screen.getByRole("region", { name: "Reconcile before retrying" });
+      const panel = screen.getByRole("region", { name: "The run was interrupted" });
       expect(
-        within(panel).getByRole("status", { name: "Reconcile before retrying" }),
-      ).toHaveTextContent("Available memory could not be measured. Waiting to retry.");
+        within(panel).getByRole("status", { name: "The run was interrupted" }),
+      ).toHaveTextContent(
+        "Available memory could not be measured. Keiko tries again and starts the run after one minute at the latest.",
+      );
       expect(within(panel).getByRole("button", { name: "Cancel retry" })).toBeEnabled();
       expect(await axe(document.body)).toHaveNoViolations();
     });
+
+    type ToolState = CodingSafeActivityTool["state"];
 
     // U-22a: the card claimed the last action may have gone through even when the run never started
     // a tool. The activity feed says so; when it cannot, the fail-safe wording stays.
     function recoveryFeed(
       toolCount: number,
-      over: { readonly feed?: object; readonly turn?: object; readonly toolState?: "denied" } = {},
+      over: { readonly feed?: object; readonly turn?: object; readonly toolState?: ToolState } = {},
     ): AvailableCodingSafeActivityFeed {
       const feed = activityFeed();
       const [turn] = feed.turns;
@@ -5461,6 +6434,25 @@ describe("CodingWorkbenchWindow", () => {
       };
     }
 
+    it.each(["pending", "running", "cancelled"] as const)(
+      "names the call that was still %s when the run ended",
+      (toolState) => {
+        const feed = recoveryFeed(1, { toolState });
+        activityHookMock.mockReturnValue({ ...IDLE_ACTIVITY, status: "live", feed });
+        renderWorkbench(recoveryState());
+        expect(
+          screen.getByText(/still open when the run ended: .+\. Check its result first/u),
+        ).toBeVisible();
+      },
+    );
+
+    it("says that all actions had finished when the last call has its result", () => {
+      activityHookMock.mockReturnValue({ ...IDLE_ACTIVITY, status: "live", feed: recoveryFeed(1) });
+      renderWorkbench(recoveryState());
+      expect(screen.getByText(/All actions of this run had finished/u)).toBeVisible();
+      expect(screen.queryByText(FAIL_SAFE)).toBeNull();
+    });
+
     const FAIL_SAFE = /does not know whether the last action went through/;
     const RECORD_SHOWS_NONE = /activity record shows no action had started/;
 
@@ -5468,7 +6460,7 @@ describe("CodingWorkbenchWindow", () => {
       "says the record shows no action when a complete feed is %s and holds no tool",
       (status) => {
         activityHookMock.mockReturnValue({ ...IDLE_ACTIVITY, status, feed: recoveryFeed(0) });
-        renderWorkbench(recoveryState(false));
+        renderWorkbench(recoveryState());
         expect(screen.getByText(RECORD_SHOWS_NONE)).toBeVisible();
       },
     );
@@ -5485,13 +6477,16 @@ describe("CodingWorkbenchWindow", () => {
       "error",
     ] as const)("keeps the fail-safe wording while the activity channel is %s", (status) => {
       activityHookMock.mockReturnValue({ ...IDLE_ACTIVITY, status, feed: recoveryFeed(0) });
-      renderWorkbench(recoveryState(false));
+      renderWorkbench(recoveryState());
       expect(screen.getByText(FAIL_SAFE)).toBeVisible();
     });
 
     it.each([
-      ["a started tool", recoveryFeed(1)],
       ["a denied call, which may have done partial work", recoveryFeed(1, { toolState: "denied" })],
+      [
+        "a failed call, whose write may have gone through",
+        recoveryFeed(1, { toolState: "failed" }),
+      ],
       ["no feed at all", null],
       ["a shortened feed", recoveryFeed(0, { feed: { truncated: true } })],
       ["dropped events", recoveryFeed(0, { feed: { droppedEventCount: 2 } })],
@@ -5499,7 +6494,7 @@ describe("CodingWorkbenchWindow", () => {
       ["another run's feed", recoveryFeed(0, { feed: { runId: "run-2" } })],
     ] as const)("keeps the fail-safe wording for %s", (_name, feed) => {
       activityHookMock.mockReturnValue({ ...IDLE_ACTIVITY, status: "live", feed });
-      renderWorkbench(recoveryState(false));
+      renderWorkbench(recoveryState());
       expect(screen.getByText(FAIL_SAFE)).toBeVisible();
     });
 
@@ -5512,29 +6507,18 @@ describe("CodingWorkbenchWindow", () => {
         href: "blob:run-report",
         dispose: vi.fn(),
       });
-      renderWorkbench(recoveryState(false, runId));
+      renderWorkbench(recoveryState(runId));
       fireEvent.click(screen.getByRole("button", { name: "Create error report" }));
       await screen.findByRole("link", { name: "Download report" });
       expect(create).toHaveBeenCalledWith(runId, expect.any(AbortSignal));
       expect(await axe(document.body)).toHaveNoViolations();
     });
 
-    it("offers a new task before the recovery is acknowledged", async () => {
+    it("explains why Retry waits and still offers a new task", async () => {
       const user = userEvent.setup();
       const newTask = vi.fn(() => Promise.resolve());
       taskSessionHookMock.mockReturnValue({ ...defaultTaskSession(), newTask });
-      const liveActions = renderWorkbench(recoveryState(false));
-      await user.click(screen.getByRole("button", { name: "Start a new task" }));
-      expect(newTask).toHaveBeenCalledOnce();
-      expect(liveActions.acknowledgeRecovery).not.toHaveBeenCalled();
-      expect(liveActions.retry).not.toHaveBeenCalled();
-    });
-
-    it("explains why Retry waits and still offers a new task once acknowledged", async () => {
-      const user = userEvent.setup();
-      const newTask = vi.fn(() => Promise.resolve());
-      taskSessionHookMock.mockReturnValue({ ...defaultTaskSession(), newTask });
-      const liveActions = renderWorkbench(recoveryState(true));
+      const liveActions = renderWorkbench(recoveryState());
       expect(screen.getByRole("button", { name: "Retry as a fresh run" })).toBeDisabled();
       expect(screen.getByText(/describe it in the box below/)).toBeVisible();
       expect(
@@ -5547,7 +6531,7 @@ describe("CodingWorkbenchWindow", () => {
 
     it("describes the narrower mode and retained administrative access on an actionable Retry", async () => {
       const user = userEvent.setup();
-      const state = recoveryState(true);
+      const state = recoveryState();
       if (state.run.value === null) throw new Error("expected recovery status");
       const liveActions = renderWorkbench({
         ...state,
@@ -5578,33 +6562,12 @@ describe("CodingWorkbenchWindow", () => {
       expect(liveActions.retry).toHaveBeenCalledOnce();
     });
 
-    it("asks for acknowledgment before offering New Task for an unreadable recovery", async () => {
-      const user = userEvent.setup();
-      const newTask = vi.fn(() => Promise.resolve());
-      taskSessionHookMock.mockReturnValue({ ...defaultTaskSession(), newTask });
-      const state = recoveryState(false);
-      if (state.run.value === null) throw new Error("expected recovery status");
-      renderWorkbench({
-        ...state,
-        canRetry: false,
-        run: {
-          ...state.run,
-          value: { ...state.run.value, retryUnavailable: "start-selection-unreadable" },
-        },
-      });
-      const action = screen.getByRole("button", { name: "Start a new task" });
-      expect(action).toBeDisabled();
-      expect(screen.getByText(/Acknowledge recovery before starting a new task/u)).toBeVisible();
-      await user.click(action);
-      expect(newTask).not.toHaveBeenCalled();
-    });
-
     // #4698 review: a run with nothing to inherit offers no Retry and points at a new task.
     it("offers a new task instead of a Retry when the run's start selection is unreadable", async () => {
       const user = userEvent.setup();
       const newTask = vi.fn(() => Promise.resolve());
       taskSessionHookMock.mockReturnValue({ ...defaultTaskSession(), newTask });
-      const state = recoveryState(true);
+      const state = recoveryState();
       if (state.run.value === null) throw new Error("expected recovery status");
       const liveActions = renderWorkbench({
         ...state,
@@ -5614,9 +6577,10 @@ describe("CodingWorkbenchWindow", () => {
           value: { ...state.run.value, retryUnavailable: "start-selection-unreadable" },
         },
       });
-      expect(screen.getByRole("button", { name: "Retry as a fresh run" })).toBeDisabled();
+      expect(screen.queryByRole("button", { name: "Retry as a fresh run" })).toBeNull();
+      expect(screen.getByRole("region", { name: "The run was interrupted" })).toBeVisible();
       expect(
-        screen.getByText(/Keiko can no longer read the settings used for this run/u),
+        screen.getByText(/Keiko can no longer read the settings this run started with/u),
       ).toBeVisible();
       expect(screen.queryByText(/describe it in the box below/)).toBeNull();
       await user.click(screen.getByRole("button", { name: "Start a new task" }));
@@ -5639,7 +6603,7 @@ describe("CodingWorkbenchWindow", () => {
       {
         locale: "en",
         instructions: "Task instructions",
-        recovery: "Reconcile before retrying",
+        recovery: "The run was interrupted",
         retry: "Retry as a fresh run",
         status: "Starting a fresh run…",
         cancel: "Cancel retry",
@@ -5649,7 +6613,7 @@ describe("CodingWorkbenchWindow", () => {
       {
         locale: "de",
         instructions: "Aufgabenanweisungen",
-        recovery: "Vor erneutem Versuch abgleichen",
+        recovery: "Der Lauf wurde unterbrochen",
         retry: "Als neuen Lauf wiederholen",
         status: "Ein neuer Lauf wird gestartet …",
         cancel: "Wiederholung abbrechen",
@@ -5674,7 +6638,7 @@ describe("CodingWorkbenchWindow", () => {
           const [state, dispatch] = useReducer(
             codingWorkbenchRuntimeReducer,
             {
-              ...recoveryState(true),
+              ...recoveryState(),
               requestedMode: "governed-assist",
             } satisfies CodingWorkbenchRuntimeState,
             (initial): CodingWorkbenchRuntimeState =>
@@ -5748,7 +6712,7 @@ describe("CodingWorkbenchWindow", () => {
 
     it("retries only with the person's own description", async () => {
       const user = userEvent.setup();
-      const liveActions = renderWorkbench(recoveryState(true));
+      const liveActions = renderWorkbench(recoveryState());
       await user.type(screen.getByLabelText("Task instructions"), "Try again");
       await user.click(screen.getByRole("button", { name: "Retry as a fresh run" }));
       expect(liveActions.retry).toHaveBeenCalledWith("Try again", {
@@ -5763,7 +6727,7 @@ describe("CodingWorkbenchWindow", () => {
     // selection and the server inherits the run's own, while the primary Start on the same window
     // carries none of the recovered Pods, grants or MCP servers.
     const recoveredWithSelection = (): ReturnType<typeof liveState> => {
-      const state = recoveryState(true);
+      const state = recoveryState();
       if (state.run.value === null) throw new Error("expected recovery status");
       return {
         ...state,
@@ -5833,7 +6797,7 @@ describe("CodingWorkbenchWindow", () => {
     it("retries with the branch the window shows the checkout on", async () => {
       const user = userEvent.setup();
       const liveActions = renderWorkbench(
-        recoveryState(true),
+        recoveryState(),
         actions(),
         undefined,
         activeWorkspaceWithBinding("/repo", "/repo", { taskBranch: "main" }),
@@ -5868,89 +6832,12 @@ describe("CodingWorkbenchWindow", () => {
     expect(refresh).toHaveBeenCalledOnce();
   });
 
-  it("uses the matching run's existing acknowledgement and refreshes the held workspace", async () => {
-    const user = userEvent.setup();
-    const refresh = vi.fn(() => Promise.resolve(true));
-    const workspace = {
-      ...activeWorkspaceWithBinding("/repo", "/worktrees/task-1"),
-      runHold: "recovery-unacknowledged" as const,
-      refresh,
-    };
-    const recovery = (acknowledged: boolean): CodingWorkbenchRuntimeState =>
-      liveState({
-        run: {
-          status: "ready",
-          error: null,
-          value: snapshot({
-            state: "recovery-required",
-            runId: "run-1",
-            workspaceId: "workspace-1",
-            ...(acknowledged ? { recoveryAcknowledged: true } : {}),
-          }),
-        },
-      });
-    const liveActions = actions();
-    runtimeHookMock.mockReturnValue({ state: recovery(false), actions: liveActions });
-    const workbench = (
-      <ActiveWorkspaceProvider value={workspace}>
-        <CodingWorkbenchWindow />
-      </ActiveWorkspaceProvider>
-    );
-    const view = render(workbench);
-    expect(
-      screen.getByText(
-        "The workspace is read-only until you acknowledge the Coding run’s recovery.",
-        {
-          selector: "output",
-        },
-      ),
-    ).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Acknowledge recovery" }));
-    expect(liveActions.acknowledgeRecovery).toHaveBeenCalledOnce();
-
-    runtimeHookMock.mockReturnValue({ state: recovery(true), actions: liveActions });
-    view.rerender(
-      <ActiveWorkspaceProvider value={workspace}>
-        <CodingWorkbenchWindow />
-      </ActiveWorkspaceProvider>,
-    );
-    await waitFor(() => expect(refresh).toHaveBeenCalledOnce());
-  });
-
-  it("opens Coding History when the held workspace's recovery is elsewhere", async () => {
-    const user = userEvent.setup();
-    const openHistory = vi.fn();
-    const liveActions = actions();
-    runtimeHookMock.mockReturnValue({ state: liveState(), actions: liveActions });
-    render(
-      <ActiveWorkspaceProvider
-        value={{
-          ...activeWorkspaceWithBinding("/repo", "/worktrees/task-1"),
-          runHold: "recovery-unacknowledged",
-        }}
-      >
-        <CodingWorkbenchWindow onOpenHistory={openHistory} />
-      </ActiveWorkspaceProvider>,
-    );
-
-    const notice = screen.getByText(
-      "The workspace is read-only until you acknowledge the Coding run’s recovery.",
-      {
-        selector: "output",
-      },
-    );
-    if (notice.parentElement === null) throw new Error("Missing workspace hold notice");
-    await user.click(within(notice.parentElement).getByRole("button", { name: "Coding History" }));
-    expect(openHistory).toHaveBeenCalledOnce();
-    expect(liveActions.acknowledgeRecovery).not.toHaveBeenCalled();
-  });
-
   // #3390: after a server restart the operator's actual control was the composer's single "Start
   // coding run" action, not the recovery panel's separate Retry button. Once the live-state guard
-  // reports the acknowledged predecessor as startable (`canStart: true`), that primary action must
+  // reports the interrupted predecessor as startable (`canStart: true`), that primary action must
   // reach `actions.start` exactly like any other startable state — a hidden runState-specific
   // guard here would leave the button visually enabled but silently inert.
-  it("lets the primary Start action fire once an acknowledged recovery-required predecessor is startable", async () => {
+  it("lets the primary Start action fire after an interrupted predecessor", async () => {
     const user = userEvent.setup();
     const liveActions = renderWorkbench(
       liveState({
@@ -5963,7 +6850,6 @@ describe("CodingWorkbenchWindow", () => {
             state: "recovery-required",
             runId: "run-1",
             failureCode: "recovery-required",
-            recoveryAcknowledged: true,
           }),
         },
       }),
@@ -6319,25 +7205,21 @@ describe("CodingWorkbenchWindow", () => {
     expect(announcement).toHaveAttribute("role", "status");
     expect(announcement).toHaveAttribute("aria-live", "polite");
     expect(announcement).toHaveAttribute("aria-atomic", "true");
-    expect(screen.getByTestId("coding-runtime-readiness")).toHaveTextContent(
-      "Authentication setup plan unavailable.",
-    );
+    expect(workbenchReadiness()).toHaveTextContent("Authentication setup plan unavailable.");
   });
 
   it("virtualizes a 1,000-event timeline to at most 96 rendered event rows", async () => {
     const events = Array.from({ length: 1_000 }, (_, index) => event(index + 1));
     runtimeHookMock.mockReturnValue({ state: liveState({ events }), actions: actions() });
-    const { container } = render(<CodingWorkbenchWindow selectedRoot="/repo" />);
-    await userEvent.setup().click(screen.getByRole("button", { name: "Run details" }));
+    render(<CodingWorkbenchWindow selectedRoot="/repo" />);
+    fireEvent.click(screen.getByRole("button", { name: "Task actions" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Technical events" }));
 
-    expect(
-      container.querySelectorAll(
-        'ol[aria-label="Coding run event timeline"] > li:not([aria-hidden])',
-      ),
-    ).toHaveLength(96);
+    const dialog = screen.getByRole("dialog", { name: "Technical events" });
+    expect(within(dialog).getAllByRole("listitem")).toHaveLength(96);
   });
 
-  it("renders authenticated conversation, terminal tools, plan, truncation, and an inline question", async () => {
+  it("renders authenticated activity and a separate, safely escaped question above the composer", async () => {
     const user = userEvent.setup();
     const answer = vi.fn(() => Promise.resolve(true));
     activityHookMock.mockReturnValue({
@@ -6387,13 +7269,175 @@ describe("CodingWorkbenchWindow", () => {
     expect(timeline).toHaveTextContent("Text shortened");
     expect(document.querySelector("img")).toBeNull();
     const questions = screen.getByRole("region", { name: "Runtime questions" });
-    expect(questions.closest('ol[aria-label="Coding run event timeline"]')).toBe(timeline);
+    expect(timeline).not.toContainElement(questions);
+    const composer = screen.getByRole("textbox", { name: "Task instructions" }).closest("form");
+    if (composer === null) throw new Error("Missing composer form");
+    expect(questions.closest('[data-state="running"]')).toContainElement(composer);
+    expect(
+      questions.compareDocumentPosition(composer) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Proceed/u })).toBeEnabled();
+    expect(answer).not.toHaveBeenCalled();
+    expect(screen.getByRole("heading", { name: /Use <img/u })).toHaveFocus();
 
-    await user.click(screen.getByRole("radio", { name: /Proceed/u }));
-    await user.click(screen.getByRole("button", { name: "Send answer" }));
+    await user.keyboard("1");
     expect(answer).toHaveBeenCalledWith("question-1", [["Proceed"]]);
     expect(screen.getByRole("heading", { name: "Activity" })).toHaveFocus();
   });
+
+  it("finds a loaded message and returns to the composer when Find closes", async () => {
+    const user = userEvent.setup();
+    activityHookMock.mockReturnValue({
+      status: "live",
+      feed: activityFeed(),
+      errorCode: null,
+      retry: vi.fn(),
+    } satisfies UseCodingWorkbenchSafeActivityResult);
+    renderWorkbench(liveState());
+    const composer = screen.getByRole("textbox", { name: "Task instructions" });
+    composer.focus();
+    await user.keyboard("{Control>}f{/Control}");
+    const find = screen.getByRole("searchbox", { name: "Find in transcript" });
+    expect(find).toHaveFocus();
+    await user.type(find, "REVIEW THE REPOSITORY");
+    const list = screen.getByRole("list", { name: "Coding run event timeline" });
+    expect(list).toHaveTextContent("Review the repository");
+    expect(list).not.toHaveTextContent("Current plan");
+    await user.keyboard("{Escape}");
+    expect(find).not.toBeInTheDocument();
+    expect(composer).toHaveFocus();
+    expect(list).toHaveTextContent("Current plan");
+  });
+
+  it("opens Review above the frame and restores focus without opening an inline changes disclosure", async () => {
+    const user = userEvent.setup();
+    renderWorkbench(liveState());
+    const change = screen.getByRole("button", { name: "Changes" });
+    change.focus();
+    await user.keyboard("{Control>}{Shift>}d{/Shift}{/Control}");
+    const review = screen.getByRole("dialog", { name: "Changes" });
+    expect(review).toBeVisible();
+    await user.keyboard("{Escape}");
+    expect(review).not.toBeInTheDocument();
+    await waitFor(() => expect(change).toHaveFocus());
+    expect(screen.queryByText("Changes", { selector: "summary" })).not.toBeInTheDocument();
+  });
+
+  it("uses Escape to dismiss Information without stopping an active run", async () => {
+    const user = userEvent.setup();
+    const liveActions = renderWorkbench(
+      liveState({
+        run: {
+          status: "ready",
+          value: snapshot({ state: "running", runId: "run-1" }),
+          error: null,
+        },
+      }),
+    );
+    const info = openWorkbenchInformation();
+    expect(info).toBeVisible();
+    await user.keyboard("{Escape}");
+    expect(info).not.toBeInTheDocument();
+    expect(liveActions.stop).not.toHaveBeenCalled();
+  });
+
+  it.each(["task", "keiko_git_execute", "keiko_verify", "jira_create_issue", "shell", "edit"])(
+    "asks before the Escape shortcut stops an active %s call",
+    async (tool) => {
+      const user = userEvent.setup();
+      const feed = activityFeed();
+      const turn = feed.turns[0];
+      if (turn === undefined) throw new Error("Missing turn");
+      activityHookMock.mockReturnValue({
+        ...IDLE_ACTIVITY,
+        status: "live",
+        feed: {
+          ...feed,
+          runId: "run-1",
+          turns: [
+            {
+              ...turn,
+              tools: [
+                {
+                  callId: "write-1",
+                  tool,
+                  state: "running",
+                  occurredAt: feed.updatedAt,
+                },
+              ],
+            },
+          ],
+        },
+      });
+      const liveActions = renderWorkbench(
+        liveState({
+          run: {
+            status: "ready",
+            value: snapshot({ state: "running", runId: "run-1" }),
+            error: null,
+          },
+        }),
+      );
+      screen.getByRole("log").focus();
+      await user.keyboard("{Escape}");
+      expect(liveActions.stop).not.toHaveBeenCalled();
+      const stop = screen.getByRole("dialog", { name: "Stop run" });
+      await user.click(within(stop).getByRole("button", { name: "Stop run" }));
+      expect(liveActions.stop).toHaveBeenCalledOnce();
+    },
+  );
+
+  it("stops at once on Escape while a tool only reads", async () => {
+    const user = userEvent.setup();
+    const feed = activityFeed();
+    const [turn] = feed.turns;
+    if (turn === undefined) throw new Error("Missing turn");
+    const tools = [{ callId: "r-1", tool: "grep", state: "running", occurredAt: AT }] as const;
+    activityHookMock.mockReturnValue({
+      ...IDLE_ACTIVITY,
+      status: "live",
+      feed: { ...feed, turns: [{ ...turn, tools }] },
+    });
+    const liveActions = renderWorkbench(
+      liveState({
+        run: {
+          status: "ready",
+          value: snapshot({ state: "running", runId: "run-1" }),
+          error: null,
+        },
+      }),
+    );
+    screen.getByRole("log").focus();
+    await user.keyboard("{Escape}");
+    expect(liveActions.stop).toHaveBeenCalledOnce();
+  });
+
+  // Review of #4923: after a reload the run's only event is its restored settlement, which the
+  // viewer lists, while the menu said there was none.
+  it.each([
+    ["a run restored after a reload", "/repo", false],
+    ["the setup view, which has no viewer", null, true],
+  ] as const)(
+    "offers Technical events by what the viewer can show: %s",
+    (_name, root, disabled) => {
+      runtimeHookMock.mockReturnValue({
+        state: liveState({
+          events: [],
+          run: {
+            status: "ready",
+            value: snapshot({ state: "succeeded", runId: "run-1" }),
+            error: null,
+          },
+        }),
+        actions: actions(),
+      });
+      render(<CodingWorkbenchWindow {...(root === null ? {} : { selectedRoot: root })} />);
+      fireEvent.click(screen.getByRole("button", { name: "Task actions" }));
+      const item = screen.getByRole("menuitem", { name: "Technical events" });
+      if (disabled) expect(item).toHaveAttribute("aria-disabled", "true");
+      else expect(item).not.toHaveAttribute("aria-disabled", "true");
+    },
+  );
 
   it("has no serious or critical axe violations in the live ready state", async () => {
     runtimeHookMock.mockReturnValue({ state: liveState(), actions: actions() });
@@ -6663,6 +7707,53 @@ describe("Codex subscription sign-in surface", () => {
 // WORKSPACE_TRUST_REQUIRED (2026-09-05 real run).
 describe("CodingWorkbenchWindow #3390 verification trust affordance", () => {
   afterEach(resetClientDiagnosticWriter);
+
+  it.each(["open", "accepted"] as const)(
+    "expires only an open build-file request when the last status arrives (%s)",
+    async (decision) => {
+      const workspace = activeWorkspaceWithBinding(
+        "/repos/keiko",
+        "/state/.keiko/task-workspaces/task-1",
+      );
+      trustStatusMock.mockResolvedValue(trustStatus("/repos/keiko", "trusted"));
+      trustMutateMock.mockResolvedValue(
+        trustStatus("/state/.keiko/task-workspaces/task-1", "trusted"),
+      );
+      const waiting = scriptTrustPausedState();
+      runtimeHookMock.mockReturnValue({ state: waiting, actions: actions() });
+      function windowView(): ReactElement {
+        return (
+          <ActiveWorkspaceProvider value={workspace}>
+            <CodingWorkbenchWindow />
+          </ActiveWorkspaceProvider>
+        );
+      }
+      const view = render(windowView());
+      const allow = await screen.findByRole("button", {
+        name: "Trust this repository's build files",
+      });
+      await waitFor(() => expect(allow).toBeEnabled());
+      if (decision === "accepted") {
+        await userEvent.setup().click(allow);
+        await waitFor(() => expect(allow).not.toBeInTheDocument());
+      }
+      const state = codingWorkbenchRuntimeReducer(waiting, {
+        kind: "events-received",
+        events: [runStatusEvent("run-script-trust", "cancelled", 3)],
+      });
+      runtimeHookMock.mockReturnValue({ state, actions: actions() });
+      view.rerender(windowView());
+      expect(
+        screen.queryByRole("button", { name: "Trust this repository's build files" }),
+      ).toBeNull();
+      const notice = screen.queryByText(
+        "The request to trust build files for this run has expired.",
+      );
+      if (decision === "open") expect(notice?.closest("output")).toHaveRole("status");
+      else expect(notice).toBeNull();
+      expect(trustMutateMock).toHaveBeenCalledTimes(decision === "open" ? 0 : 1);
+    },
+  );
 
   it("reads and grants a managed task's repository trust rather than its private worktree", async () => {
     const diagnostic = vi.fn();
@@ -7813,7 +8904,8 @@ describe("CodingWorkbenchWindow approved-skills channel state (#3417)", () => {
       activeWorkspaceWithBinding("/repos/keiko-checkout", "/repos/keiko-checkout"),
     );
 
-    await userEvent.click(await screen.findByRole("button", { name: "Try again" }));
+    const information = openWorkbenchInformation();
+    await userEvent.click(within(information).getByRole("button", { name: "Try again" }));
 
     expect(retry).toHaveBeenCalledOnce();
   });
@@ -7834,7 +8926,9 @@ describe("CodingWorkbenchWindow approved-skills channel state (#3417)", () => {
       activeWorkspaceWithBinding("/repos/keiko-checkout", "/repos/keiko-checkout"),
     );
 
-    expect(screen.queryByRole("button", { name: "Try again" })).not.toBeInTheDocument();
+    expect(
+      within(openWorkbenchInformation()).queryByRole("button", { name: "Try again" }),
+    ).not.toBeInTheDocument();
   });
 });
 
@@ -8048,15 +9142,707 @@ describe("CodingWorkbenchWindow model selection stability (#3642)", () => {
         actions: liveActions,
       });
       render(<CodingWorkbenchWindow selectedRoot="/repo" />);
-      expect(screen.getByRole("alert")).toHaveTextContent(
-        /Choose Check tool calling to check it now/u,
-      );
+      expect(
+        screen.getByText(/Choose Check tool calling to check it now/u, { selector: "output" }),
+      ).toBeVisible();
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
       expect(screen.getByRole("combobox", { name: /Coding model/u })).toHaveTextContent("model-a");
       expect(liveActions.setSelectedModel).not.toHaveBeenCalled();
 
       await userEvent.setup().click(screen.getByRole("button", { name: "Check tool calling" }));
 
       expect(liveActions.setSelectedModel).toHaveBeenCalledExactlyOnceWith("model-a");
+    });
+
+    function renderToolCheck(mutations = actions()): CodingWorkbenchRuntimeActions {
+      publishCatalog([UNCONFIRMED]);
+      let live = mutations;
+      runtimeHookMock.mockImplementation(
+        function useFixtureRuntime(): UseCodingWorkbenchRuntimeResult {
+          const [state, dispatch] = useReducer(
+            codingWorkbenchRuntimeReducer,
+            liveState({
+              pairing: "paired",
+              selectedModelId: MODEL_A.id,
+              canStart: false,
+              source: unconfirmedSource(),
+            }),
+          );
+          const stateRef = useRef(state);
+          stateRef.current = state;
+          const resources = useCodingWorkbenchRuntimeResources(stateRef, dispatch);
+          live = useCodingWorkbenchRuntimeActions({
+            stateRef,
+            dispatch,
+            resources,
+            mutations,
+            intent: useRef({ pickedModelId: null, startWait: null }),
+          });
+          return { state, actions: live };
+        },
+      );
+      render(<CodingWorkbenchWindow selectedRoot="/repo" />);
+      return live;
+    }
+
+    it("announces an explicit tool check until it settles and preserves the draft", async () => {
+      let answer: (result: CodingWorkbenchSidecarGatewayResult) => void = () => undefined;
+      const check = new Promise<CodingWorkbenchSidecarGatewayResult>((resolve) => {
+        answer = resolve;
+      });
+      const profile = vi
+        .spyOn(providerApi, "fetchCodingWorkbenchSidecarGatewayProfile")
+        .mockReturnValueOnce(check)
+        .mockResolvedValue({ status: "unavailable", reason: "tool-calling-unverified" });
+      try {
+        const mutations = actions();
+        const live = renderToolCheck(mutations);
+        const draft = screen.getByLabelText("Task instructions");
+        fireEvent.change(draft, { target: { value: "Keep my draft" } });
+        const button = (): HTMLElement =>
+          screen.getByRole("button", { name: "Check tool calling" });
+        fireEvent.click(button());
+        const progress = screen.getByText(/Checking tool calling for model-a/u, {
+          selector: "output",
+        });
+        expect(progress).toBeVisible();
+        expect(button()).toBeDisabled();
+        expect(draft).toHaveValue("Keep my draft");
+        expect(draft).not.toHaveAttribute("readonly");
+        fireEvent.change(draft, { target: { value: "Keep my edited draft" } });
+        fireEvent.click(button());
+        act(() => live.setSelectedModel(MODEL_A.id));
+        expect(profile).toHaveBeenCalledExactlyOnceWith(expect.any(String), MODEL_A.id, true);
+        await act(async () => {
+          answer({ status: "unavailable", reason: "model-verification-pending" });
+          await check;
+        });
+        expect(progress).toBeVisible();
+        expect(button()).toBeDisabled();
+        await act(() => live.refreshSource());
+        expect(screen.queryByText(/Checking tool calling/u)).toBeNull();
+        expect(button()).toBeEnabled();
+        expect(draft).toHaveValue("Keep my edited draft");
+        expect(mutations.start).not.toHaveBeenCalled();
+      } finally {
+        profile.mockRestore();
+      }
+    });
+
+    it("never announces an explicit tool check on a passive read or for a different model", async () => {
+      const profile = vi
+        .spyOn(providerApi, "fetchCodingWorkbenchSidecarGatewayProfile")
+        .mockResolvedValue({ status: "unavailable", reason: "model-verification-pending" });
+      try {
+        const live = renderToolCheck();
+        await act(() => live.refreshSource());
+        expect(screen.queryByTestId("coding-workbench-tool-check")).toBeNull();
+        await act(async () => live.setSelectedModel(MODEL_A.id));
+        expect(screen.getByText(/Checking tool calling for model-a/u)).toBeVisible();
+        publishCatalog([MODEL_B]);
+        act(() => live.adoptModel(MODEL_B.id));
+        expect(screen.queryByTestId("coding-workbench-tool-check")).toBeNull();
+      } finally {
+        profile.mockRestore();
+      }
+    });
+
+    it.each(["Refresh models", "Check browser session again", "Check tool calling"])(
+      "returns keyboard focus to the same Workbench draft when %s goes away",
+      async (name) => {
+        const user = userEvent.setup();
+        const checkingTools = name === "Check tool calling";
+        publishCatalog([checkingTools ? UNCONFIRMED : MODEL_A]);
+        const liveActions = actions();
+        const ready = liveState({ selectedModelId: MODEL_A.id, pairing: "paired" });
+        const failed = {
+          ...ready,
+          canStart: false,
+          pairing:
+            name === "Check browser session again" ? ("failed" as const) : ("paired" as const),
+          source:
+            name === "Refresh models"
+              ? {
+                  status: "error" as const,
+                  value: null,
+                  error: { code: "NETWORK_ERROR", message: "unavailable", retryable: true },
+                }
+              : checkingTools
+                ? unconfirmedSource()
+                : ready.source,
+        };
+        runtimeHookMock.mockReturnValue({ state: failed, actions: liveActions });
+        function workbenches(): ReactElement {
+          return (
+            <>
+              <WorkbenchSlotProvider slot={0}>
+                <CodingWorkbenchWindow selectedRoot="/repo" />
+              </WorkbenchSlotProvider>
+              <section aria-label="Target Workbench">
+                <WorkbenchSlotProvider slot={1}>
+                  <CodingWorkbenchWindow selectedRoot="/repo" />
+                </WorkbenchSlotProvider>
+              </section>
+            </>
+          );
+        }
+        const view = render(workbenches());
+        const target = within(screen.getByRole("region", { name: "Target Workbench" }));
+        const draft = target.getByRole("textbox", { name: "Task instructions" });
+        fireEvent.change(draft, { target: { value: "Keep this draft" } });
+        const action = target.getByRole("button", { name });
+        action.focus();
+        await user.keyboard("{Enter}");
+        publishCatalog([MODEL_A]);
+        runtimeHookMock.mockReturnValue({ state: ready, actions: liveActions });
+        view.rerender(workbenches());
+        expect(target.queryByRole("button", { name })).toBeNull();
+        expect(draft).toHaveFocus();
+        expect(draft).toHaveValue("Keep this draft");
+        expect(liveActions.start).not.toHaveBeenCalled();
+      },
+    );
+
+    it("refreshes the failed model source after pairing without sending the draft", async () => {
+      const source = {
+        status: "error" as const,
+        value: null,
+        error: { code: "NETWORK_ERROR", message: "unavailable", retryable: true },
+      };
+      publishCatalog([]);
+      const model = { pairing: "paired" as const, selectedModelId: "model-a" };
+      const live = renderNewTask(liveState({ ...model, canStart: false, source }));
+      const input = screen.getByRole("textbox", { name: "Task instructions" });
+      fireEvent.change(input, { target: { value: "keep this edit" } });
+      const alert = screen.getByRole("alert");
+      expect(alert).toHaveTextContent("Model source could not be refreshed.");
+      const refresh = within(alert).getByRole("button", { name: "Refresh models" });
+      await userEvent.setup().click(refresh);
+      expect(live.refreshSource).toHaveBeenCalledExactlyOnceWith();
+      expect(live.setSelectedModel).not.toHaveBeenCalled();
+      expect(live.start).not.toHaveBeenCalled();
+      expect(input).toHaveValue("keep this edit");
+    });
+
+    it("offers a passive refresh if only the shared catalog failed after idle and keeps the original draft", async () => {
+      publishCatalog([MODEL_A, MODEL_B]);
+      const live = actions();
+      const state = liveState({ pairing: "paired", selectedModelId: MODEL_A.id });
+      runtimeHookMock.mockReturnValue({ state, actions: live });
+      taskSessionHookMock.mockReturnValue({ ...defaultTaskSession(), visibleRun: false });
+      const workspace = activeWorkspaceWithBinding("/repos/keiko", "/worktrees/t");
+      const show = (): ReactElement => (
+        <ActiveWorkspaceProvider value={workspace}>
+          <CodingWorkbenchWindow selectedRoot={undefined} />
+        </ActiveWorkspaceProvider>
+      );
+      const view = render(show());
+      const input = screen.getByRole("textbox", { name: "Task instructions" });
+      fireEvent.change(input, { target: { value: "kept after sleep" } });
+      const start = screen.getByRole("button", { name: "Start coding run" });
+      expect(start).not.toHaveAttribute("aria-disabled", "true");
+      chatCatalogMock.models = [];
+      chatCatalogMock.modelCatalogRead = undefined;
+      chatCatalogMock.modelCatalogStatus = "loading";
+      view.rerender(show());
+      expect(start).toHaveAttribute("aria-disabled", "true");
+      expect(screen.queryByRole("button", { name: "Refresh models" })).toBeNull();
+      chatCatalogMock.modelCatalogStatus = "failed";
+      view.rerender(show());
+      const refresh = screen.getByRole("button", { name: "Refresh models" });
+      expect(start).toHaveAttribute("aria-disabled", "true");
+      await userEvent.setup().click(refresh);
+      expect(live.refreshSource).toHaveBeenCalledExactlyOnceWith();
+      publishCatalog([MODEL_A, MODEL_B]);
+      chatCatalogMock.modelCatalogStatus = "ready";
+      view.rerender(show());
+      expect(start).not.toHaveAttribute("aria-disabled", "true");
+      expect(input).toHaveValue("kept after sleep");
+      expect(live.setSelectedModel).not.toHaveBeenCalled();
+      expect(live.adoptModel).not.toHaveBeenCalled();
+      expect(live.start).not.toHaveBeenCalled();
+    });
+
+    it("offers a session recheck after all pairing reads fail", () => {
+      publishCatalog([MODEL_A]);
+      renderNewTask(liveState({ pairing: "failed", canStart: false, selectedModelId: "model-a" }));
+      expect(screen.getByRole("button", { name: "Check browser session again" })).toBeEnabled();
+      expect(
+        screen.getByText(/could not check this browser session/i, { selector: "output" }),
+      ).toBeInTheDocument();
+    });
+
+    it.each([
+      ["keiko-model-gateway", "model-b"],
+      ["chatgpt-codex-subscription-profile", "model-a"],
+    ] as const)(
+      "keeps %s speed on the live model and clears it for a different selection",
+      (source, next) => {
+        vi.useFakeTimers({ now: Date.parse(MODEL_A.toolCallingVerification!.checkedAt) });
+        try {
+          publishCatalog([MODEL_A, MODEL_B]);
+          const liveActions = actions();
+          const show = (selectedModelId: string, chars: number, ended = false): ReactElement => {
+            const value = snapshot({
+              runId: "run-1",
+              state: ended ? "succeeded" : "running",
+              modelSource: source,
+              modelId: "model-a",
+            });
+            runtimeHookMock.mockReturnValue({
+              state: liveState({ selectedModelId, run: { status: "ready", value, error: null } }),
+              actions: liveActions,
+            });
+            activityHookMock.mockReturnValue({
+              ...IDLE_ACTIVITY,
+              status: ended ? "ended" : "live",
+              feed: activityFeed(),
+              modelProgress: ended
+                ? undefined
+                : { kind: "model-progress", runId: "run-1", step: 1, chars },
+            });
+            return <CodingWorkbenchWindow selectedRoot="/repo" />;
+          };
+          const view = render(show("model-a", 0));
+          const gauge = (): HTMLElement => screen.getByRole("button", { name: /^Model speed/u });
+          for (let n = 1; n <= 8; n += 1) {
+            act(() => {
+              vi.advanceTimersByTime(500);
+            });
+            view.rerender(show("model-a", n * 60));
+          }
+          expect(gauge()).toHaveAccessibleName(/30 tokens per second/u);
+          view.rerender(show(next, 480));
+          expect(gauge()).toHaveAccessibleName(/30 tokens per second/u);
+          act(() => {
+            vi.advanceTimersByTime(500);
+          });
+          view.rerender(show(next, 540));
+          view.rerender(show(next, 540, true));
+          act(() => {
+            vi.advanceTimersByTime(2000);
+          });
+          expect(gauge()).toHaveAccessibleName("Model speed. No answer measured yet.");
+        } finally {
+          vi.useRealTimers();
+        }
+      },
+    );
+
+    it("removes a lapsed alternative from the open picker while preserving the selected proof", () => {
+      const now = Date.parse(MODEL_A.toolCallingVerification!.checkedAt);
+      const diagnostic = vi.fn();
+      setClientDiagnosticWriter(diagnostic);
+      vi.useFakeTimers({ now });
+      try {
+        publishCatalog([
+          MODEL_A,
+          {
+            ...MODEL_B,
+            toolCallingVerification: {
+              ...MODEL_B.toolCallingVerification!,
+              checkedAt: new Date(now - TOOL_CALLING_VERIFICATION_MAX_AGE_MS + 1000).toISOString(),
+            },
+          },
+        ]);
+        const liveActions = renderNewTask(
+          liveState({ canStart: true, pairing: "paired", selectedModelId: "model-a" }),
+        );
+        fireEvent.click(screen.getByRole("combobox", { name: /Coding model/u }));
+        act(() => {
+          vi.advanceTimersByTime(1000);
+        });
+        expect(screen.getByRole("option", { name: "model-b" })).toBeInTheDocument();
+        diagnostic.mockClear();
+        act(() => {
+          vi.advanceTimersByTime(1);
+        });
+        expect(screen.queryByRole("option", { name: "model-b" })).not.toBeInTheDocument();
+        expect(screen.getByRole("option", { name: "model-a" })).toBeInTheDocument();
+        expect(diagnostic).toHaveBeenCalledWith(
+          expect.any(String),
+          expect.objectContaining({
+            stageReport: expect.objectContaining({
+              modelCatalog: expect.objectContaining({ usableModelCount: 1, outcome: "changed" }),
+            }),
+          }),
+        );
+        expect(liveActions.setSelectedModel).not.toHaveBeenCalled();
+        expect(liveActions.adoptModel).not.toHaveBeenCalled();
+      } finally {
+        resetClientDiagnosticWriter();
+        vi.useRealTimers();
+      }
+    });
+
+    it("withdraws Retry at proof expiry and restores it only after a fresh check", () => {
+      const deadline =
+        Date.parse(MODEL_A.toolCallingVerification!.checkedAt) +
+        TOOL_CALLING_VERIFICATION_MAX_AGE_MS;
+      vi.useFakeTimers({ now: deadline - 1000 });
+      try {
+        publishCatalog([MODEL_A]);
+        const liveActions = actions();
+        const state = liveState({
+          canStart: true,
+          canRetry: true,
+          pairing: "paired",
+          selectedModelId: "model-a",
+          run: {
+            status: "ready",
+            error: null,
+            value: snapshot({
+              state: "recovery-required",
+              runId: "run-1",
+              failureCode: "recovery-required",
+            }),
+          },
+        });
+        runtimeHookMock.mockReturnValue({ state, actions: liveActions });
+        const view = render(<CodingWorkbenchWindow selectedRoot="/repo" />);
+        fireEvent.change(screen.getByLabelText("Task instructions"), {
+          target: { value: "Reconcile the previous run." },
+        });
+        const retry = (): HTMLElement =>
+          screen.getByRole("button", { name: "Retry as a fresh run" });
+        act(() => {
+          vi.advanceTimersByTime(1000);
+        });
+        expect(retry()).toBeEnabled();
+        act(() => {
+          vi.advanceTimersByTime(1);
+        });
+        expect(retry()).toBeDisabled();
+        fireEvent.click(retry());
+        expect(liveActions.retry).not.toHaveBeenCalled();
+        fireEvent.click(screen.getByRole("button", { name: "Check tool calling" }));
+        expect(liveActions.setSelectedModel).toHaveBeenCalledExactlyOnceWith("model-a");
+        publishCatalog([
+          {
+            ...MODEL_A,
+            toolCallingVerification: {
+              ...MODEL_A.toolCallingVerification!,
+              checkedAt: new Date().toISOString(),
+            },
+          },
+        ]);
+        view.rerender(<CodingWorkbenchWindow selectedRoot="/repo" />);
+        expect(retry()).toBeEnabled();
+        fireEvent.click(retry());
+        expect(liveActions.retry).toHaveBeenCalledOnce();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("keeps a draft on its model when the proof expires beside a ready alternative", () => {
+      const diagnostic = vi.fn();
+      setClientDiagnosticWriter(diagnostic);
+      const deadline =
+        Date.parse(MODEL_A.toolCallingVerification!.checkedAt) +
+        TOOL_CALLING_VERIFICATION_MAX_AGE_MS;
+      vi.useFakeTimers({ now: deadline });
+      try {
+        publishCatalog([
+          MODEL_A,
+          {
+            ...MODEL_B,
+            toolCallingVerification: {
+              ...MODEL_B.toolCallingVerification!,
+              checkedAt: new Date(deadline).toISOString(),
+            },
+          },
+        ]);
+        const liveActions = renderNewTask(
+          liveState({ canStart: true, pairing: "paired", selectedModelId: MODEL_A.id }),
+        );
+        const input = screen.getByLabelText("Task instructions");
+        fireEvent.change(input, { target: { value: "Only on model A" } });
+        const start = screen.getByRole("button", { name: "Start coding run" });
+        expect(start).toBeEnabled();
+        act(() => {
+          vi.advanceTimersByTime(1);
+        });
+        expect(liveActions.adoptModel).not.toHaveBeenCalled();
+        expect(liveActions.setSelectedModel).not.toHaveBeenCalled();
+        expect(start).toHaveAttribute("aria-disabled", "true");
+        fireEvent.click(start);
+        expect(liveActions.start).not.toHaveBeenCalled();
+        expect(input).toHaveValue("Only on model A");
+        const held = diagnostic.mock.calls
+          .map(([, meta]) => meta?.stageReport?.modelCatalog)
+          .filter((report) => report?.outcome === "held");
+        expect(held).toEqual([
+          expect.objectContaining({ selectionDigest: sha256Hex(MODEL_A.id), usableModelCount: 1 }),
+        ]);
+        const picker = screen.getByRole("combobox", { name: "Coding model: model-a" });
+        fireEvent.click(picker);
+        expect(screen.getByRole("option", { name: MODEL_B.id })).toBeVisible();
+        fireEvent.keyDown(picker, { key: "Escape" });
+        fireEvent.click(screen.getByRole("button", { name: "Check tool calling" }));
+        expect(liveActions.setSelectedModel).toHaveBeenCalledExactlyOnceWith(MODEL_A.id);
+        expect(liveActions.start).not.toHaveBeenCalled();
+      } finally {
+        resetClientDiagnosticWriter();
+        vi.useRealTimers();
+      }
+    });
+
+    it("restores a saved lapsed choice for recheck even beside a ready alternative", async () => {
+      await serverChoice(MODEL_B.id);
+      publishCatalog([
+        MODEL_A,
+        { ...MODEL_B, toolCalling: false, toolCallingVerification: HELD_B.toolCallingVerification },
+      ]);
+      const liveActions = renderWorkbench(liveState({ selectedModelId: null }));
+      expect(liveActions.adoptModel).toHaveBeenCalledExactlyOnceWith(MODEL_B.id);
+      expect(liveActions.setSelectedModel).not.toHaveBeenCalled();
+      expect(codingModelServer.writes).toEqual([]);
+    });
+
+    it("keeps a restored expired choice when a peer changes the saved model", async () => {
+      await serverChoice(MODEL_B.id);
+      publishCatalog([
+        MODEL_A,
+        { ...MODEL_B, toolCalling: false, toolCallingVerification: HELD_B.toolCallingVerification },
+      ]);
+      const liveActions = renderNewTask(
+        liveState({ canStart: true, pairing: "paired", selectedModelId: MODEL_B.id }),
+      );
+      const input = screen.getByLabelText("Task instructions");
+      fireEvent.change(input, { target: { value: "Only on model B" } });
+      act(() => {
+        rememberCodingModel(MODEL_A.id);
+      });
+      expect(liveActions.adoptModel).not.toHaveBeenCalled();
+      expect(screen.getByRole("combobox", { name: "Coding model: model-b" })).toBeVisible();
+      expect(input).toHaveValue("Only on model B");
+      fireEvent.click(screen.getByRole("button", { name: "Start coding run" }));
+      expect(liveActions.start).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole("button", { name: "Check tool calling" }));
+      expect(liveActions.setSelectedModel).toHaveBeenCalledExactlyOnceWith(MODEL_B.id);
+    });
+
+    it("preserves other checkable options while a peer renews the only saved choice", async () => {
+      await serverChoice(MODEL_B.id);
+      publishCatalog([UNCONFIRMED, HELD_B]);
+      const liveActions = renderNewTask(
+        liveState({ canStart: true, pairing: "paired", selectedModelId: MODEL_B.id }),
+      );
+      fireEvent.click(screen.getByRole("combobox", { name: "Coding model: model-b" }));
+      expect(screen.getByRole("option", { name: MODEL_A.id })).toBeVisible();
+      expect(liveActions.setSelectedModel).not.toHaveBeenCalled();
+      expect(liveActions.adoptModel).not.toHaveBeenCalled();
+    });
+
+    it("restores a saved model being checked by a peer without dispatching a second probe", async () => {
+      await serverChoice(MODEL_B.id);
+      publishCatalog([MODEL_A, HELD_B]);
+      const liveActions = actions();
+      runtimeHookMock.mockReturnValue({
+        state: liveState({ selectedModelId: null }),
+        actions: liveActions,
+      });
+      const view = render(<CodingWorkbenchWindow selectedRoot="/repo" />);
+      expect(liveActions.adoptModel).toHaveBeenCalledExactlyOnceWith(MODEL_B.id);
+      runtimeHookMock.mockReturnValue({
+        state: liveState({ selectedModelId: MODEL_B.id }),
+        actions: liveActions,
+      });
+      view.rerender(<CodingWorkbenchWindow selectedRoot="/repo" />);
+      expect(screen.queryByRole("button", { name: "Check tool calling" })).toBeNull();
+      publishCatalog([MODEL_A, MODEL_B]);
+      view.rerender(<CodingWorkbenchWindow selectedRoot="/repo" />);
+      expect(screen.getByRole("combobox", { name: "Coding model: model-b" })).toBeVisible();
+      expect(liveActions.adoptModel).toHaveBeenCalledTimes(1);
+      expect(liveActions.setSelectedModel).not.toHaveBeenCalled();
+      expect(codingModelServer.writes).toEqual([]);
+    });
+
+    it("withdraws Start on the first expired millisecond without a keystroke or an unsolicited check", () => {
+      const expiresAt =
+        Date.parse(MODEL_A.toolCallingVerification!.checkedAt) +
+        TOOL_CALLING_VERIFICATION_MAX_AGE_MS;
+      vi.useFakeTimers({ now: expiresAt - 1000 });
+      try {
+        publishCatalog([MODEL_A]);
+        const liveActions = renderNewTask(
+          liveState({ canStart: true, pairing: "paired", selectedModelId: "model-a" }),
+        );
+        const input = screen.getByLabelText("Task instructions");
+        fireEvent.change(input, { target: { value: "Keep my draft" } });
+        const start = screen.getByRole("button", { name: "Start coding run" });
+        act(() => {
+          vi.advanceTimersByTime(1000);
+        });
+        expect(start).toBeEnabled();
+        expect(
+          screen.queryByRole("button", { name: "Check tool calling" }),
+        ).not.toBeInTheDocument();
+        act(() => {
+          vi.advanceTimersByTime(1);
+        });
+        expect(screen.getByRole("button", { name: "Check tool calling" })).toBeEnabled();
+        expect(input).toHaveValue("Keep my draft");
+        expect(liveActions.setSelectedModel).not.toHaveBeenCalled();
+        fireEvent.click(start);
+        expect(liveActions.start).not.toHaveBeenCalled();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    // #4630: the window stayed open for a day. Its source was read while the proof was fresh, so it
+    // still says available, and nothing re-reads it; the proof then aged out. No check runs, so
+    // "still checking" was untrue, and the one action that renews the proof was missing.
+    it("names the lapsed proof of a window left open and offers the check that renews it", async () => {
+      const aged = new Date(Date.now() - 25 * 60 * 60 * 1_000).toISOString();
+      const lapsed: ModelCapability = {
+        ...MODEL_A,
+        toolCallingVerification: { ...MODEL_A.toolCallingVerification!, checkedAt: aged },
+      };
+      publishCatalog([lapsed]);
+      const liveActions = actions();
+      const state = liveState({ canStart: true, selectedModelId: "model-a" });
+      expect(state.source.value?.available).toBe(true);
+      runtimeHookMock.mockReturnValue({ state, actions: liveActions });
+      render(<CodingWorkbenchWindow selectedRoot="/repo" />);
+
+      expect(
+        screen.getByText(/Choose Check tool calling to check it now/u, { selector: "output" }),
+      ).not.toBeNull();
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      expect(screen.queryByText(/still checking this model/u)).not.toBeInTheDocument();
+      expect(liveActions.setSelectedModel).not.toHaveBeenCalled();
+
+      await userEvent.setup().click(screen.getByRole("button", { name: "Check tool calling" }));
+
+      expect(liveActions.setSelectedModel).toHaveBeenCalledExactlyOnceWith("model-a");
+    });
+
+    const blockedStarts = (diagnostic: ReturnType<typeof vi.fn>): readonly unknown[] =>
+      diagnostic.mock.calls
+        .map(([, meta]) => meta?.codingWorkbenchInteraction)
+        .filter((report) => report?.interaction === "start-blocked");
+
+    // A new task: the last run is no task's on screen, so the window hides it.
+    function renderNewTask(state: ReturnType<typeof liveState>): ReturnType<typeof actions> {
+      taskSessionHookMock.mockReturnValue({ ...defaultTaskSession(), visibleRun: false });
+      const liveActions = actions();
+      runtimeHookMock.mockReturnValue({ state, actions: liveActions });
+      render(
+        <ActiveWorkspaceProvider value={activeWorkspaceWithBinding("/repos/keiko", "/worktrees/t")}>
+          <CodingWorkbenchWindow selectedRoot={undefined} />
+        </ActiveWorkspaceProvider>,
+      );
+      return liveActions;
+    }
+
+    describe("the condition recorded for a withheld Start", () => {
+      const diagnostic = vi.fn();
+      beforeEach(() => {
+        diagnostic.mockReset();
+        setClientDiagnosticWriter(diagnostic);
+      });
+      afterEach(() => resetClientDiagnosticWriter());
+
+      it("records the lapsed proof once the person asked for a Start", async () => {
+        const aged = new Date(Date.now() - 25 * 60 * 60 * 1_000).toISOString();
+        publishCatalog([
+          {
+            ...MODEL_A,
+            toolCallingVerification: { ...MODEL_A.toolCallingVerification!, checkedAt: aged },
+          },
+        ]);
+        const liveActions = renderNewTask(
+          liveState({ canStart: true, pairing: "paired", selectedModelId: "model-a" }),
+        );
+        const user = userEvent.setup();
+        const start = screen.getByRole("button", { name: "Start coding run" });
+        await user.click(start);
+        expect(blockedStarts(diagnostic)).toEqual([]);
+        await user.type(screen.getByLabelText("Task instructions"), "Add a unit test");
+        await user.click(start);
+        expect(blockedStarts(diagnostic)).toEqual([
+          { interaction: "start-blocked", startBlocker: "source-unverified" },
+        ]);
+        expect(liveActions.start).not.toHaveBeenCalled();
+      });
+
+      // The hidden run was taken for one that was never read, so a new task without a model said
+      // that Keiko was still checking the run state, and nothing was being checked.
+      it("names the missing model on a new task whose last run is hidden", async () => {
+        publishCatalog([]);
+        const idleRun = { ...liveState({}).run.value, state: "idle" } as never;
+        renderNewTask(
+          liveState({
+            canStart: false,
+            requestedMode: "governed-assist",
+            pairing: "paired",
+            selectedModelId: null,
+            run: { status: "ready", value: idleRun, error: null },
+          }),
+        );
+        const user = userEvent.setup();
+        await user.type(screen.getByLabelText("Task instructions"), "Add a unit test");
+        await user.click(screen.getByRole("button", { name: "Start coding run" }));
+        expect(screen.getAllByText(/No coding model is selected yet/u).length).toBeGreaterThan(0);
+        expect(screen.queryByText(/still checking the current run state/u)).not.toBeInTheDocument();
+        expect(blockedStarts(diagnostic)).toEqual([
+          { interaction: "start-blocked", startBlocker: "model-selection" },
+        ]);
+      });
+    });
+
+    it("reconciles an unarmed pending selection once when the source has already settled", () => {
+      const requests: boolean[] = [];
+      const record = (event: Event): void => {
+        requests.push(gatewayModelCatalogCheckRequested(event));
+      };
+      window.addEventListener(GATEWAY_MODEL_CATALOG_REFRESH_REQUESTED_EVENT, record);
+      try {
+        publishCatalog([HELD_B]);
+        runtimeHookMock.mockReturnValue({
+          state: liveState({ canStart: true, pairing: "paired", selectedModelId: MODEL_B.id }),
+          actions: actions(),
+        });
+        const view = render(<CodingWorkbenchWindow selectedRoot="/repo" />);
+        publishCatalog([{ ...HELD_B }]);
+        view.rerender(<CodingWorkbenchWindow selectedRoot="/repo" />);
+        expect(requests.filter((check) => !check)).toHaveLength(1);
+        publishCatalog([MODEL_B]);
+        view.rerender(<CodingWorkbenchWindow selectedRoot="/repo" />);
+        fireEvent.change(screen.getByLabelText("Task instructions"), {
+          target: { value: "Review package.json" },
+        });
+        expect(screen.getByRole("button", { name: "Start coding run" })).toBeEnabled();
+        expect(requests.filter(Boolean)).toHaveLength(1);
+      } finally {
+        window.removeEventListener(GATEWAY_MODEL_CATALOG_REFRESH_REQUESTED_EVENT, record);
+      }
+    });
+
+    it("keeps saying that a check runs while the server renews the proof", async () => {
+      publishCatalog([HELD_B]);
+      renderNewTask(liveState({ canStart: true, pairing: "paired", selectedModelId: "model-b" }));
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Check tool calling" })).not.toBeInTheDocument();
+      const user = userEvent.setup();
+      await user.type(screen.getByLabelText("Task instructions"), "Add a unit test");
+      await user.click(screen.getByRole("button", { name: "Start coding run" }));
+      expect(screen.getAllByText(/still checking this model/u).length).toBeGreaterThan(0);
+    });
+
+    it("says so when the check refuted the model's tool calling", () => {
+      publishCatalog([
+        {
+          ...MODEL_A,
+          toolCallingVerification: { ...MODEL_A.toolCallingVerification!, status: "unsupported" },
+        },
+      ]);
+      renderNewTask(liveState({ canStart: true, pairing: "paired", selectedModelId: "model-a" }));
+      expect(screen.getByRole("alert")).toHaveTextContent(/did not confirm a compatible coding/u);
+      expect(screen.queryByRole("button", { name: "Check tool calling" })).not.toBeInTheDocument();
     });
 
     it("offers no check while the source names another reason", () => {
@@ -8146,7 +9932,7 @@ describe("CodingWorkbenchWindow model selection stability (#3642)", () => {
 
       expect(screen.queryByRole("alert")).not.toBeInTheDocument();
       const hint = screen.getByTestId("coding-workbench-setup-hint");
-      expect(within(hint).getByRole("status")).toHaveTextContent(scenario.title);
+      expect(hint).toHaveTextContent(scenario.title);
       const announcement = screen.getByTestId("coding-runtime-announcement");
       expect(announcement).toHaveTextContent(/^No active coding run\.$/u);
       expect(announcement).not.toHaveTextContent(/unavailable/iu);
@@ -8190,11 +9976,16 @@ describe("CodingWorkbenchWindow model selection stability (#3642)", () => {
       expect(screen.queryByTestId("coding-workbench-setup-hint")).not.toBeInTheDocument();
     });
 
-    it("keeps the red alert for a deployment policy that disables the source", () => {
+    it("explains a source disabled by policy as information", () => {
       publishCatalog([FRESH]);
       renderFirstStart("deployment-policy-disabled", { root: "/repo" });
 
-      expect(screen.getByRole("alert")).toHaveTextContent(/deployment policy disables/u);
+      expect(
+        screen.getByText(/deployment policy disables/u, {
+          selector: 'output[data-tone="info"]',
+        }),
+      ).toBeVisible();
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
       expect(screen.queryByTestId("coding-workbench-setup-hint")).not.toBeInTheDocument();
     });
   });
@@ -8257,9 +10048,8 @@ describe("CodingWorkbenchWindow model selection stability (#3642)", () => {
       renderNotReady(NOT_ACTIVATED);
       expect(screen.queryByRole("alert")).not.toBeInTheDocument();
       const hint = screen.getByTestId("coding-workbench-setup-hint");
-      const status = within(hint).getByRole("status");
-      expect(status).toHaveTextContent("Activate a model to get started");
-      expect(status).toHaveTextContent("model-a is not activated yet in this session.");
+      expect(hint).toHaveTextContent("Activate a model to get started");
+      expect(hint).toHaveTextContent("model-a is not activated yet in this session.");
       expect(screen.getByRole("button", { name: "Activate model-a" })).toBeEnabled();
       expect(screen.queryByRole("button", { name: /Settings > Models/u })).not.toBeInTheDocument();
       expect(await axe(document.body)).toHaveNoViolations();
@@ -8280,6 +10070,35 @@ describe("CodingWorkbenchWindow model selection stability (#3642)", () => {
       expect(columns?.contains(hint)).toBe(false);
       expect(hint.getAttribute("style")).toBeNull();
       expect(activation.getAttribute("style")).toBeNull();
+    });
+
+    // FU-1218-38.1: before the saved choice has arrived, the elected default is not the person's model.
+    it("names no model until the saved choice has arrived, then names the saved one", async () => {
+      let answer: (modelId: string) => void = () => undefined;
+      resetSavedCodingModelForTests();
+      // The mocked read adopts this promise, so the choice stays unread until the test answers.
+      codingModelServer.choice = new Promise<string>((resolve) => (answer = resolve)) as never;
+      publishCatalog([NOT_ACTIVATED, { ...NOT_ACTIVATED, id: "model-b" }]);
+      runtimeHookMock.mockReturnValue({
+        state: liveState({ canStart: false, selectedModelId: null, source: notReadySource() }),
+        actions: actions(),
+      });
+      render(<CodingWorkbenchWindow selectedRoot="/repo" />);
+      expect(screen.queryByText(/is not activated yet/u)).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: /^Activate /u })).not.toBeInTheDocument();
+      const diagnostic = vi.fn();
+      setClientDiagnosticWriter(diagnostic);
+      const user = userEvent.setup();
+      await user.type(screen.getByRole("textbox"), "Explain the build");
+      expect(screen.queryByText(/did not pass its readiness check/u)).not.toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: /^Start/u }));
+      expect(
+        diagnostic.mock.calls.map(([, meta]) => meta?.codingWorkbenchInteraction),
+      ).toContainEqual({ interaction: "start-blocked", startBlocker: "source-checking" });
+      await act(async () => answer("model-b"));
+      expect(
+        await screen.findByText("model-b is not activated yet in this session."),
+      ).toBeInTheDocument();
     });
 
     it("says a failed check is a failure and offers no activation, only the details", async () => {
@@ -8465,7 +10284,7 @@ describe("CodingWorkbenchWindow model selection stability (#3642)", () => {
       });
     });
 
-    it("keeps the generic alert when no configured chat model exists to activate", () => {
+    it("keeps the generic activation hint when no configured chat model exists to activate", () => {
       publishCatalog([]);
       runtimeHookMock.mockReturnValue({
         state: liveState({ canStart: false, selectedModelId: null, source: notReadySource() }),
@@ -8473,7 +10292,12 @@ describe("CodingWorkbenchWindow model selection stability (#3642)", () => {
       });
       render(<CodingWorkbenchWindow selectedRoot="/repo" />);
       expect(screen.queryByRole("button", { name: /^Activate / })).not.toBeInTheDocument();
-      expect(screen.getByRole("alert")).toHaveTextContent(/not activated or did not pass/u);
+      expect(
+        screen.getByText(/not activated or did not pass/u, {
+          selector: 'output[data-tone="hint"]',
+        }),
+      ).toBeVisible();
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     });
 
     it("offers the activation for a held selection that nobody activated", () => {
@@ -8612,8 +10436,8 @@ describe("CodingWorkbenchWindow model selection stability (#3642)", () => {
 
   // #3905 AC4: a human choice whose forced tool-call proof lapsed, or was withdrawn because the
   // gateway re-pointed the alias, is not a refused choice. The server renews it by itself and says
-  // so on the models wire; until then the choice stays pending with Start withheld, and a choice
-  // that is NOT being renewed keeps falling back (the pin above).
+  // so on the models wire. The window waits for that check. A saved or previously eligible
+  // choice whose proof expired can also be held for an explicit recheck (#4630).
   describe("a human choice whose tool proof the server is renewing", () => {
     const LAPSED_PROOF = {
       status: "verified" as const,
@@ -9063,13 +10887,13 @@ describe("sessionGrowthKey", () => {
 
   it("changes as streamed text and reasoning grow under an unchanged activity timestamp", () => {
     const keys = [
-      sessionGrowthKey(4, streamingFeed("Hel"), 0),
-      sessionGrowthKey(4, streamingFeed("Hello"), 0),
-      sessionGrowthKey(4, streamingFeed("Hello", "Thinking"), 0),
+      sessionGrowthKey(4, streamingFeed("Hel")),
+      sessionGrowthKey(4, streamingFeed("Hello")),
+      sessionGrowthKey(4, streamingFeed("Hello", "Thinking")),
     ];
     expect(new Set(keys).size).toBe(3);
-    expect(sessionGrowthKey(4, streamingFeed("Hello"), 0)).toBe(keys[1]);
-    expect(sessionGrowthKey(4, null, 0)).toBe("4::0:0");
+    expect(sessionGrowthKey(4, streamingFeed("Hello"))).toBe(keys[1]);
+    expect(sessionGrowthKey(4, null)).toBe("4::0");
   });
 });
 
@@ -9168,7 +10992,7 @@ describe("CodingWorkbenchWindow finished answers", () => {
   function copyButtons(): readonly HTMLElement[] {
     return within(screen.getByRole("list", { name: "Coding run event timeline" })).queryAllByRole(
       "button",
-      { name: "Copy code block" },
+      { name: "Copy code" },
     );
   }
 
@@ -9300,6 +11124,77 @@ describe("CodingWorkbenchWindow primary agent switch (#3897)", () => {
     expect(screen.queryByTestId("coding-runtime-agent")).not.toBeInTheDocument();
   });
 
+  it("explains Build-only tools before Start without offering a Plan action the runtime refuses", async () => {
+    const user = userEvent.setup();
+    const liveActions = renderWorkbench(
+      liveState({ toolProfile: "mapped", selectableAgents: ["build"] }),
+    );
+    const dialog = openWorkbenchInformation();
+    expect(dialog).toHaveTextContent("AgentBuild");
+    expect(within(dialog).getByText("Build")).toBeVisible();
+    expect(
+      within(dialog).getByText(
+        "The agent can edit files when the selected mode allows it. Available project checks depend on the runner. Plan is unavailable.",
+      ),
+    ).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Plan" })).not.toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    expect(dialog).not.toBeInTheDocument();
+    expect(liveActions.setAgent).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [
+      "en",
+      { menu: "Task actions", item: "Information" },
+      "Plan",
+      "Plan reads the project. In Build, the agent can edit files and request project checks within the selected mode. Checks may run with your account’s file and network access.",
+    ],
+    [
+      "de",
+      { menu: "Aufgabenaktionen", item: "Informationen" },
+      "Planen",
+      "In Planen liest der Agent das Projekt. In Bauen kann er im gewählten Modus Dateien ändern und Projektprüfungen anfordern. Prüfungen können mit den Datei- und Netzwerkrechten deines Kontos laufen.",
+    ],
+  ] as const)(
+    "explains mapped Plan and Build capabilities in %s",
+    async (locale, label, name, text) => {
+      const user = userEvent.setup();
+      await loadLocaleMessages(locale);
+      window.localStorage.setItem(I18N_STORAGE_KEY, locale);
+      try {
+        const state = planOffered({ agent: "plan", toolProfile: "mapped" });
+        runtimeHookMock.mockReturnValue({ state, actions: actions() });
+        render(
+          <I18nProvider>
+            <CodingWorkbenchWindow selectedRoot="/repo" />
+          </I18nProvider>,
+        );
+        expect(screen.getByRole("button", { name })).toHaveAttribute("aria-pressed", "true");
+        await user.click(screen.getByRole("button", { name: label.menu }));
+        await user.click(screen.getByRole("menuitem", { name: label.item }));
+        const panel = screen.getByRole("dialog");
+        expect(within(panel).getByText(text)).toBeVisible();
+        expect(panel).not.toHaveTextContent(/unavailable|nicht verfügbar/u);
+        expect(panel).not.toHaveTextContent(/shell/iu);
+      } finally {
+        window.localStorage.removeItem(I18N_STORAGE_KEY);
+        resetLoadedMessageCatalogs();
+      }
+    },
+  );
+
+  it("does not list custom agents when paused on the mapped Plan profile", () => {
+    renderWorkbench(
+      planOffered({
+        toolProfile: "mapped",
+        run: runIn("paused"),
+        promptInputs: { delivery: false, references: false, commands: false, mentions: false },
+      }),
+    );
+    expect(commandsHookMock).not.toHaveBeenCalledWith(expect.objectContaining({ wanted: true }));
+  });
+
   it("selects the plan agent through the runtime and reports only the closed agent id", async () => {
     const user = userEvent.setup();
     const reports: unknown[] = [];
@@ -9408,8 +11303,8 @@ describe("turn revert (B3, S04)", () => {
     expect(revertHookMock).toHaveBeenCalledWith(
       expect.objectContaining({ runId: "run-1", live: true, revision: 4 }),
     );
-    expect(screen.queryByRole("region", { name: "Last turn" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Undo last turn" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Last request" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Undo last request" })).not.toBeInTheDocument();
   });
 
   // #3904 AC3: the server may still hold a healthy settled run's runtime for the undo window, so its
@@ -9422,7 +11317,7 @@ describe("turn revert (B3, S04)", () => {
       expect(revertHookMock).toHaveBeenCalledWith(
         expect.objectContaining({ runId: "run-1", live: true, revision: 4 }),
       );
-      expect(screen.queryByRole("button", { name: "Undo last turn" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Undo last request" })).not.toBeInTheDocument();
     },
   );
 
@@ -9448,11 +11343,14 @@ describe("turn revert (B3, S04)", () => {
       revertHookMock.mockReturnValue({ revert: NEWEST });
       const liveActions = renderWorkbench(runningState(state));
 
-      await user.click(screen.getByRole("button", { name: "Undo last turn" }));
+      await user.click(screen.getByRole("button", { name: "Undo last request" }));
       expect(liveActions.revert).not.toHaveBeenCalled();
-      await user.click(screen.getByRole("button", { name: "Confirm undo" }));
+      await user.click(screen.getByRole("button", { name: "Undo now" }));
 
-      expect(liveActions.revert).toHaveBeenCalledExactlyOnceWith("undo");
+      expect(liveActions.revert).toHaveBeenCalledExactlyOnceWith("undo", {
+        runId: "run-1",
+        revision: runningState(state).run.value?.revision,
+      });
     },
   );
 
@@ -9461,11 +11359,14 @@ describe("turn revert (B3, S04)", () => {
     revertHookMock.mockReturnValue({ revert: { ...NEWEST, staged: true } });
     const liveActions = renderWorkbench(runningState());
 
-    expect(screen.queryByRole("button", { name: "Undo last turn" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Undo last request" })).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Restore changes" }));
-    await user.click(screen.getByRole("button", { name: "Confirm restore" }));
+    await user.click(screen.getByRole("button", { name: "Restore now" }));
 
-    expect(liveActions.revert).toHaveBeenCalledExactlyOnceWith("restore");
+    expect(liveActions.revert).toHaveBeenCalledExactlyOnceWith("restore", {
+      runId: "run-1",
+      revision: runningState().run.value?.revision,
+    });
   });
 
   it("holds the control while a runtime mutation is in flight", () => {
@@ -9477,7 +11378,10 @@ describe("turn revert (B3, S04)", () => {
       }),
     );
 
-    expect(screen.getByRole("button", { name: "Undo last turn" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Undo last request" })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
   });
 
   it("labels the control in German", async () => {
@@ -9491,9 +11395,9 @@ describe("turn revert (B3, S04)", () => {
           <CodingWorkbenchWindow selectedRoot="/repo" />
         </I18nProvider>,
       );
-      expect(screen.getByRole("region", { name: "Letzter Durchgang" })).toBeInTheDocument();
+      expect(screen.getByRole("region", { name: "Letzte Anfrage" })).toBeInTheDocument();
       expect(
-        screen.getByRole("button", { name: "Letzten Durchgang rückgängig machen" }),
+        screen.getByRole("button", { name: "Letzte Anfrage rückgängig machen" }),
       ).toBeInTheDocument();
     } finally {
       window.localStorage.removeItem(I18N_STORAGE_KEY);
@@ -9532,6 +11436,12 @@ describe("messages waiting for the running turn (S07)", () => {
 
   function waiting(items: readonly (typeof STEERED | typeof QUEUED)[]): void {
     inboxHookMock.mockReturnValue({ status: "ready", items, retry: vi.fn() });
+  }
+
+  function openInbox(): HTMLElement {
+    fireEvent.click(screen.getByRole("button", { name: "Task actions" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Inbox" }));
+    return screen.getByRole("dialog", { name: "Inbox" });
   }
 
   it("reads the inbox of the live run with its revision and the signal that the turn took a message", () => {
@@ -9594,27 +11504,47 @@ describe("messages waiting for the running turn (S07)", () => {
     },
   );
 
-  it("lists the waiting messages above the composer with their delivery", () => {
+  it("shows a composer notice and lists queued messages with their delivery in the Inbox", () => {
     waiting([STEERED, QUEUED]);
     renderWorkbench(runningState());
 
-    const region = screen.getByRole("region", { name: "Messages waiting for this task" });
+    const notice = screen.getByRole("button", {
+      name: "2 messages are waiting for the running task.",
+    });
+    expect(
+      notice.compareDocumentPosition(screen.getByRole("textbox")) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    const region = within(openInbox()).getByRole("region", {
+      name: "Messages waiting for this task",
+    });
     const rows = within(region).getAllByRole("listitem");
     expect(rows).toHaveLength(2);
     expect(rows[0]).toHaveTextContent("Use the new logger");
     expect(rows[1]).toHaveTextContent("Queued");
-    expect(
-      region.compareDocumentPosition(screen.getByRole("textbox")) &
-        Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
+  });
+
+  it("says a waiting message to a screen reader while the Inbox is closed, and once only", () => {
+    waiting([STEERED]);
+    renderWorkbench(runningState());
+    const said = (): number =>
+      screen
+        .getAllByRole("status")
+        .filter((status) => status.textContent === "1 message is waiting for the running task.")
+        .length;
+    expect(said()).toBe(1);
+    openInbox();
+    expect(said()).toBe(1);
   });
 
   it("cancels a waiting message through the window's one mutation queue", async () => {
     const user = userEvent.setup();
     waiting([STEERED, QUEUED]);
     const liveActions = renderWorkbench(runningState());
-
-    await user.click(screen.getByRole("button", { name: "Cancel message: Then update the docs" }));
+    const inbox = openInbox();
+    await user.click(
+      within(inbox).getByRole("button", { name: "Cancel message: Then update the docs" }),
+    );
 
     expect(liveActions.inboxAction).toHaveBeenCalledExactlyOnceWith("cancel", QUEUED.itemId);
   });
@@ -9623,8 +11553,8 @@ describe("messages waiting for the running turn (S07)", () => {
     const user = userEvent.setup();
     waiting([STEERED, QUEUED]);
     const liveActions = renderWorkbench(runningState());
-
-    await user.click(screen.getByRole("button", { name: "Send now: Then update the docs" }));
+    const inbox = openInbox();
+    await user.click(within(inbox).getByRole("button", { name: "Send now: Then update the docs" }));
 
     expect(liveActions.inboxAction).toHaveBeenCalledExactlyOnceWith("promote", QUEUED.itemId);
   });
@@ -9638,7 +11568,9 @@ describe("messages waiting for the running turn (S07)", () => {
       }),
     );
 
-    const region = screen.getByRole("region", { name: "Messages waiting for this task" });
+    const region = within(openInbox()).getByRole("region", {
+      name: "Messages waiting for this task",
+    });
     for (const button of within(region).getAllByRole("button")) expect(button).toBeDisabled();
   });
 
@@ -9648,11 +11580,13 @@ describe("messages waiting for the running turn (S07)", () => {
     inboxHookMock.mockReturnValue({ status: "error", items: [], retry });
     renderWorkbench(runningState());
 
-    const region = screen.getByRole("region", { name: "Messages waiting for this task" });
+    const region = within(openInbox()).getByRole("region", {
+      name: "Messages waiting for this task",
+    });
     expect(within(region).getByRole("alert")).toHaveTextContent(
       "The waiting messages could not be read.",
     );
-    await user.click(screen.getByRole("button", { name: "Retry" }));
+    await user.click(within(region).getByRole("button", { name: "Retry" }));
 
     expect(retry).toHaveBeenCalledOnce();
   });
@@ -9668,6 +11602,8 @@ describe("messages waiting for the running turn (S07)", () => {
           <CodingWorkbenchWindow selectedRoot="/repo" />
         </I18nProvider>,
       );
+      fireEvent.click(screen.getByRole("button", { name: "Aufgabenaktionen" }));
+      fireEvent.click(screen.getByRole("menuitem", { name: "Posteingang" }));
       expect(
         screen.getByRole("region", { name: "Nachrichten, die auf diese Aufgabe warten" }),
       ).toBeInTheDocument();
@@ -10360,6 +12296,7 @@ describe("CodingWorkbenchWindow unpaired notice hold (#3880)", () => {
 
   it("shows the one pairing state and holds every secondary notice", (): void => {
     renderRun("unpaired");
+    openWorkbenchInformation();
 
     expect(screen.getByTestId("coding-runtime-announcement")).toHaveTextContent(
       "Workbench is not paired. Open Keiko from the launcher.",
@@ -10380,6 +12317,7 @@ describe("CodingWorkbenchWindow unpaired notice hold (#3880)", () => {
 
   it("shows each notice of a paired window that cannot read its channels", (): void => {
     renderRun("paired");
+    openWorkbenchInformation();
 
     for (const notice of SECONDARY_NOTICES) {
       expect(screen.getAllByText(notice).length).toBeGreaterThan(0);
@@ -10389,10 +12327,29 @@ describe("CodingWorkbenchWindow unpaired notice hold (#3880)", () => {
 });
 
 // Owner decision 2026-10-30: the Workbench works in any folder. An ordinary folder (the branch read
-// answers `available: false`) is handed to the binding hook as a folder, always Local, and its
-// repository is no failure.
+// answers `available: false`) is handed to the binding hook as a folder, and its repository is no
+// failure.
 describe("CodingWorkbenchWindow in an ordinary folder", () => {
-  it("hands an ordinary folder to the binding hook as a folder, always Local", async () => {
+  function ordinaryFolder(answer: {
+    readonly response: unknown;
+    readonly gitMissing?: boolean;
+  }): void {
+    repositoryBranchHookMock.mockImplementation((root) => ({
+      root,
+      response: answer.response as never,
+      loading: false,
+      error: null,
+      denied: false,
+      branches: [],
+      currentBranch: null,
+      ordinaryFolder: root !== null,
+      gitRefusal: undefined,
+      gitMissing: answer.gitMissing === true,
+      refresh: vi.fn(() => Promise.resolve()),
+    }));
+  }
+
+  it("hands an ordinary folder to the binding hook as a folder, and asks an older window", async () => {
     repositoryBranchHookMock.mockImplementation((root) => ({
       root,
       response: { available: false } as never,
@@ -10402,14 +12359,111 @@ describe("CodingWorkbenchWindow in an ordinary folder", () => {
       branches: [],
       currentBranch: null,
       ordinaryFolder: root !== null,
+      gitRefusal: undefined,
+      gitMissing: false,
       refresh: vi.fn(() => Promise.resolve()),
     }));
     locationInputs.length = 0;
-    renderWorkbench();
+    runtimeHookMock.mockReturnValue({ state: liveState(), actions: actions() });
+    const view = render(
+      <CodingWorkbenchWindow selectedRoot="/repo" workPlaces={NEW_WINDOW_PLACES} />,
+    );
     await screen.findByRole("button", { name: "Start coding run" });
-    const last = locationInputs.at(-1);
-    expect(last).toEqual({ folderMode: true, location: "local", locationsPending: false });
+    const inFolder = { folderMode: true, locationsPending: false, workspaceLoading: false };
+    expect(locationInputs.at(-1)).toEqual({ ...inFolder, location: "local" });
+    view.rerender(<CodingWorkbenchWindow selectedRoot="/repo" />);
+    expect(locationInputs.at(-1)).toEqual({
+      ...inFolder,
+      location: "worktree",
+      question: "folder",
+    });
     expect(screen.queryByRole("button", { name: "Open Git" })).not.toBeInTheDocument();
+  });
+
+  it("tells the binding hook while the branch was never read", async () => {
+    const inventory = {
+      root: "/repo",
+      response: null,
+      loading: true,
+      error: null,
+      denied: false,
+      branches: [],
+      currentBranch: null,
+      ordinaryFolder: false,
+      gitRefusal: undefined,
+      gitMissing: false,
+      refresh: vi.fn(() => Promise.resolve()),
+    };
+    repositoryBranchHookMock.mockReturnValue(inventory);
+    runtimeHookMock.mockReturnValue({ state: liveState(), actions: actions() });
+    const { rerender } = render(<CodingWorkbenchWindow selectedRoot="/repo" />);
+    expect(locationInputs.at(-1)).toMatchObject({ branchUnread: true });
+    repositoryBranchHookMock.mockReturnValue({
+      ...inventory,
+      response: { available: true, branches: [] } as never,
+    });
+    rerender(<CodingWorkbenchWindow selectedRoot="/repo" />);
+    expect(locationInputs.at(-1)).not.toHaveProperty("branchUnread");
+  });
+
+  // The place control reads the repositories and the branch for itself. While that read was missing it
+  // offered a worktree in a folder the window knew to be ordinary, and that opened the folder (#4931).
+  it.each([
+    ["is still under way", (): Promise<never> => new Promise(() => undefined)],
+    ["failed", (): Promise<never> => Promise.reject(new Error("Projects are unavailable."))],
+  ])("offers no worktree in an ordinary folder while its own list %s", async (_what, read) => {
+    ordinaryFolder({ response: { available: false, reason: "not-a-repository" } });
+    selectableRepositoriesMock.mockImplementation(read);
+    runtimeHookMock.mockReturnValue({ state: liveState(), actions: actions() });
+    render(<CodingWorkbenchWindow selectedRoot="/repo" />);
+    const place = await screen.findByRole("combobox", { name: "Work in" });
+    expect(locationInputs.at(-1)).toMatchObject({ folderMode: true, question: "folder" });
+    expect(place).toBeDisabled();
+    expect(place).toHaveTextContent("Select an option");
+  });
+
+  it("names Local, not an open choice, in a folder the runtime cannot work in", async () => {
+    ordinaryFolder({ response: { available: false, reason: "not-a-repository" } });
+    selectableRepositoriesMock.mockResolvedValue([
+      { path: "/repo", name: "repo", available: true, workspaceAvailable: true } as never,
+    ]);
+    const base = liveState();
+    runtimeHookMock.mockReturnValue({
+      state: liveState({
+        runtime: {
+          ...base.runtime,
+          value: { ...base.runtime.value, executionLocations: ["worktree"] } as never,
+        },
+      }),
+      actions: actions(),
+    });
+    showsQuestion.current = true;
+    try {
+      render(<CodingWorkbenchWindow selectedRoot="/repo" />);
+      expect(await screen.findByTestId("coding-workbench-folder-unsupported")).toBeVisible();
+      const place = screen.getByRole("combobox", { name: "Work in" });
+      expect(place).toBeDisabled();
+      expect(place).toHaveTextContent("Local");
+      // There is nothing the person could decide here, so the dock holds no decision.
+      expect(screen.queryByTestId("coding-worktree-lost")).toBeNull();
+      expect(document.querySelector('[data-decision="notice"]')).toBeNull();
+    } finally {
+      showsQuestion.current = false;
+    }
+  });
+
+  // Without Git nobody knows whether the folder is a repository, so no text may say that it is none.
+  it("says that Git is not installed instead of that the folder is no repository", async () => {
+    ordinaryFolder({ response: { available: false, reason: "git-missing" }, gitMissing: true });
+    selectableRepositoriesMock.mockResolvedValue([
+      { path: "/repo", name: "repo", available: true, workspaceAvailable: true } as never,
+    ]);
+    runtimeHookMock.mockReturnValue({ state: liveState(), actions: actions() });
+    render(<CodingWorkbenchWindow selectedRoot="/repo" />);
+    expect(await screen.findByTestId("coding-workbench-folder-hint")).toHaveTextContent(
+      /^Git is not installed/u,
+    );
+    expect(screen.queryByText(/not a Git repository|no Git repository/iu)).toBeNull();
   });
 
   // U-3: a remounted window reads as idle until its run is read, and an automatic activation then
@@ -10436,5 +12490,235 @@ describe("CodingWorkbenchWindow in an ordinary folder", () => {
     renderWorkbench();
     await screen.findByRole("button", { name: "Start coding run" });
     expect(locationInputs.at(-1)?.folderMode).toBe(false);
+  });
+});
+
+describe("the result card of the window", () => {
+  const RUN = "run-7";
+  const UNDO = {
+    staged: false,
+    fileCount: 1,
+    additions: 4,
+    deletions: 0,
+    files: [{ path: "src/parser.ts", additions: 4, deletions: 0 }],
+  } as const;
+
+  function askedFeed(gitOutcome?: "blocked"): AvailableCodingSafeActivityFeed {
+    const feed = activityFeed();
+    const [turn] = feed.turns;
+    if (turn === undefined) throw new Error("expected a turn");
+    const request = {
+      messageId: "message-0",
+      role: "user",
+      occurredAt: AT,
+      segments: [{ kind: "text", text: "Repair the parser", truncated: false }],
+      truncated: false,
+    } as const;
+    const push = {
+      callId: "call-push",
+      tool: "keiko_git_push",
+      state: "succeeded",
+      occurredAt: AT,
+      presentation: { gitOutcome: "blocked" },
+    } as const;
+    return {
+      ...feed,
+      runId: RUN,
+      turns: [
+        {
+          ...turn,
+          messages: [request, ...turn.messages],
+          tools: gitOutcome === undefined ? turn.tools : [push],
+        },
+      ],
+    };
+  }
+
+  function boundSession(): CodingTaskSession {
+    const task = {
+      id: "task-7",
+      title: "Repair the parser",
+      projectPath: "/repo",
+      modelId: "gemma-4-31b-it",
+      branch: "issue/7",
+      workspaceId: "workspace-1",
+      taskId: "task-1",
+      status: "active",
+      createdAt: Date.parse(AT),
+      updatedAt: Date.parse(AT),
+      latestRunId: RUN,
+    } as const;
+    return {
+      ...defaultTaskSession(),
+      conversationId: "task-7",
+      detail: { task, messages: [], truncated: false },
+    };
+  }
+
+  function settled(
+    state: CodingWorkbenchRuntimeSnapshot["state"],
+    facts: Partial<CodingWorkbenchRuntimeSnapshot> = {},
+  ): CodingWorkbenchRuntimeState {
+    return liveState({
+      canStart: true,
+      run: {
+        status: "ready",
+        error: null,
+        value: snapshot({
+          state,
+          runId: RUN,
+          revision: 4,
+          workspaceId: "workspace-1",
+          conversationId: "task-7",
+          ...facts,
+        }),
+      },
+    });
+  }
+
+  interface Shown {
+    readonly state?: CodingWorkbenchRuntimeState;
+    readonly root?: string;
+    readonly feed?: AvailableCodingSafeActivityFeed;
+  }
+
+  function show({
+    state = settled("succeeded"),
+    root = "/worktrees/task-1",
+    feed = askedFeed(),
+  }: Shown = {}): {
+    readonly onOpenGit: ReturnType<typeof vi.fn<(target: CodingWorkbenchGitTarget) => void>>;
+    readonly rerender: (next: CodingWorkbenchRuntimeState) => void;
+  } {
+    const paths = ["src/other.ts", "src/parser.ts"];
+    gitStatusMock.mockResolvedValue({
+      schemaVersion: "1",
+      root,
+      state: "available",
+      available: true,
+      detached: false,
+      clean: false,
+      stagedCount: 0,
+      unstagedCount: paths.length,
+      untrackedCount: 0,
+      conflictedCount: 0,
+      changes: paths.map((path) => ({
+        path,
+        indexStatus: " ",
+        worktreeStatus: "M",
+        staged: false,
+        unstaged: true,
+        untracked: false,
+        conflicted: false,
+      })),
+      truncated: false,
+      maxChanges: 500,
+    });
+    gitHistoryMock.mockResolvedValue({ available: false, entries: [] });
+    taskSessionHookMock.mockReturnValue(boundSession());
+    activityHookMock.mockReturnValue({ ...IDLE_ACTIVITY, status: "ended", feed });
+    const binding = activeWorkspaceWithBinding("/repo", root, { taskBranch: "issue/7" });
+    const onOpenGit = vi.fn<(target: CodingWorkbenchGitTarget) => void>();
+    const ui = (current: CodingWorkbenchRuntimeState): ReactElement => {
+      runtimeHookMock.mockReturnValue({ state: current, actions: actions() });
+      return (
+        <ActiveWorkspaceProvider value={binding}>
+          <CodingWorkbenchWindow onOpenGit={onOpenGit} />
+        </ActiveWorkspaceProvider>
+      );
+    };
+    const view = render(ui(state));
+    return {
+      onOpenGit,
+      rerender: (next): void => {
+        view.rerender(ui(next));
+      },
+    };
+  }
+
+  const card = (): HTMLElement => screen.getByRole("region", { name: "Result" });
+  const changesList = (): HTMLElement | null =>
+    screen.queryByText(/changed files?$/u, { selector: "summary" });
+
+  it("lists the files itself, and opens the review on the one that was chosen", async () => {
+    revertHookMock.mockReturnValue({ revert: UNDO, refreshing: false });
+    show();
+    const file = await within(card()).findByRole("button", { name: /parser\.ts/u });
+    expect(within(card()).getByRole("heading", { name: "1 file changed" })).toBeVisible();
+    expect(changesList()).toBeNull();
+    fireEvent.click(file);
+    const review = await screen.findByRole("dialog", { name: "Changes" });
+    // The review would open on the first file of the folder.
+    expect(within(review).getByRole("button", { name: /parser\.ts/u })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+  });
+
+  it("drafts the commit into the message field, and says while text of the person is in it", async () => {
+    const user = userEvent.setup();
+    show();
+    await user.click(await within(card()).findByRole("button", { name: "Prepare commit" }));
+    const field = screen.getByRole("textbox", { name: "Task instructions" });
+    await waitFor(() => {
+      expect(field).toHaveTextContent(/^Prepare a commit proposal/u);
+    });
+    expect(within(card()).getByRole("button", { name: "Prepare commit" })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
+  });
+
+  it("prepares the commit of the person's own checkout in the Git window", async () => {
+    const { onOpenGit } = show({ root: "/repo" });
+    fireEvent.click(await within(card()).findByRole("button", { name: "Prepare commit" }));
+    expect(onOpenGit).toHaveBeenCalledExactlyOnceWith({ root: "/repo", binding: "repository" });
+  });
+
+  it("opens Git on the run's own folder for a step only Git can settle", async () => {
+    const { onOpenGit } = show({ feed: askedFeed("blocked") });
+    fireEvent.click(await within(card()).findByRole("button", { name: "Open Git" }));
+    expect(onOpenGit).toHaveBeenCalledExactlyOnceWith({
+      root: "/worktrees/task-1",
+      binding: "task-workspace",
+    });
+  });
+
+  // A refused commit settles the run as failed. The person asked for more than happened, but nothing broke.
+  it("does not call a run failed that only lacks its delivery", async () => {
+    show({
+      state: settled("failed", { failureCode: "delivery-not-evidenced" }),
+      feed: askedFeed("blocked"),
+    });
+    expect(await within(card()).findByText("Not pushed")).toBeVisible();
+    expect(within(card()).queryByText("Run failed")).toBeNull();
+    expect(screen.getByTestId("coding-runtime-status")).toHaveTextContent(
+      "Done, one step is still open",
+    );
+  });
+
+  it("holds the undo of a settled run, and none of its own while the run goes on", async () => {
+    revertHookMock.mockReturnValue({ revert: UNDO, refreshing: false });
+    const { rerender } = show({ state: settled("running") });
+    expect(screen.queryByRole("region", { name: "Result" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Undo last request" })).toBeVisible();
+    rerender(settled("succeeded"));
+    expect(await within(card()).findByRole("button", { name: "Undo last request" })).toBeVisible();
+    expect(screen.getAllByRole("button", { name: "Undo last request" })).toHaveLength(1);
+  });
+
+  // Stop makes an undo final, and the server then no longer tells of it.
+  it("still says undone when the run is stopped after an undo", async () => {
+    revertHookMock.mockReturnValue({ revert: { ...UNDO, staged: true }, refreshing: false });
+    const { rerender } = show({ state: settled("running") });
+    revertHookMock.mockReturnValue({ revert: null, refreshing: false });
+    rerender(settled("cancelled"));
+    expect(await within(card()).findByRole("heading", { name: "Undone" })).toBeVisible();
+  });
+
+  it("names the open changes of the folder once a stopped run has no undo to offer", async () => {
+    show({ state: settled("cancelled") });
+    expect(await within(card()).findByRole("heading", { name: "2 open changes" })).toBeVisible();
+    expect(within(card()).getByText(/^Stopped after/u)).toBeVisible();
   });
 });

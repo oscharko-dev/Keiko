@@ -10,6 +10,13 @@
  */
 
 import type { GitCloneKept } from "@oscharko-dev/keiko-contracts/bff-wire";
+import { readStoredLocale, translate } from "./i18n";
+import { localizedServerMessage } from "./server-message-localizer";
+
+/** The one sentence a window may show while its browser is not connected. */
+export function browserSessionWaitText(): string {
+  return translate(readStoredLocale(), "browserApproval.windowWaiting");
+}
 
 export class ApiError extends Error {
   // RB-6 (GEN-OBS-CORRELATION-103/601): the server-issued request correlation id for this failure,
@@ -20,6 +27,8 @@ export class ApiError extends Error {
   public correlationId?: string;
   /** Where the server kept a finished clone it could not move (`GIT_CLONE_PUBLISH_FAILED`). */
   public keptClone?: GitCloneKept;
+  /** The server's own sentence where `message` is its translation, for a rule that reads it. */
+  public serverMessage?: string;
 
   constructor(
     public readonly code: string,
@@ -28,7 +37,20 @@ export class ApiError extends Error {
   ) {
     super(message);
     this.name = "ApiError";
+    // A browser that has to connect again: see lib/browser-session-wait.ts.
+    if (code === "BROWSER_SESSION_REQUIRED") this.message = browserSessionWaitText();
   }
+}
+
+/**
+ * Where a server's error answer becomes an ApiError: every surface that shows its message
+ * then speaks the interface language without translating on its own.
+ */
+export function serverApiError(code: string, message: string, status: number): ApiError {
+  const shown = localizedServerMessage(code, message);
+  const error = new ApiError(code, shown, status);
+  if (shown !== message) error.serverMessage = message;
+  return error;
 }
 
 export const GITHUB_ISSUE_BINDING_ID_MAX_CHARS = 128;

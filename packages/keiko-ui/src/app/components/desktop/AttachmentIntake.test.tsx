@@ -11,19 +11,32 @@
 //   - Static top-level imports from "@/lib/types" only.
 //   - All session deps injected via ChatSessionProvider.
 
-import { act, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  renderHook,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import { ChatWindow } from "./ChatWindow";
 import { ChatSessionProvider } from "./context/ChatSessionContext";
-import type { ChatSessionApi } from "./hooks/useChatSession";
+import type { SentDocumentDisclosure, ChatSessionApi } from "./hooks/useChatSession";
 import {
   MAX_ATTACHMENT_BYTES,
   useChatSession,
   type AttachmentRejectionReason,
   type PendingAttachment,
 } from "./hooks/useChatSession";
-import { AttachButton, AttachRejectionAlert, rejectionMessage } from "./AttachmentStrip";
+import {
+  AttachButton,
+  AttachRejectionAlert,
+  rejectionMessage,
+  OmittedDocumentsNote,
+} from "./AttachmentStrip";
 import * as api from "@/lib/api";
 import type { Chat, ModelCapability } from "@/lib/types";
 
@@ -268,7 +281,10 @@ describe("AC #2 — unsupported and oversized files rejected", () => {
     const input = document.querySelector<HTMLInputElement>('input[type="file"]');
     if (input === null) throw new Error("file input missing");
     fireEvent.change(input, { target: { files: [makeFile("big.bin", "")] } });
-    expect(await screen.findByText(/8 MiB/u)).toHaveAttribute("role", "alert");
+    expect((await screen.findByText(/8 MiB/u)).closest("output:not([role])")).toHaveAttribute(
+      "data-tone",
+      "warning",
+    );
 
     const sent = {
       id: "sent-user",
@@ -290,6 +306,188 @@ describe("AC #2 — unsupported and oversized files rejected", () => {
     expect(screen.queryByText(/8 MiB/u)).toBeNull();
   });
 
+  describe("while a file is read", () => {
+    type Outcome = { ok: true } | { ok: false; reason: "oversized" };
+    type Add = (file: File, id?: string) => Promise<Outcome>;
+
+    function deferredIntake(): {
+      readonly add: Mock<Add>;
+      readonly settle: (at: number, outcome: Outcome) => Promise<void>;
+    } {
+      const pending: ((outcome: Outcome) => void)[] = [];
+      const add = vi.fn<Add>(
+        () =>
+          new Promise<Outcome>((resolve) => {
+            pending.push(resolve);
+          }),
+      );
+      return {
+        add,
+        settle: async (at, outcome): Promise<void> => {
+          await waitFor(() => {
+            expect(pending.length).toBeGreaterThan(at);
+          });
+          await act(async () => {
+            pending[at]?.(outcome);
+            await Promise.resolve();
+          });
+        },
+      };
+    }
+
+    function choose(names: readonly string[]): void {
+      const input = document.querySelector<HTMLInputElement>('input[type="file"]');
+      if (input === null) throw new Error("file input missing");
+      fireEvent.change(input, {
+        target: { files: names.map((name) => makeFile(name, "text/plain")) },
+      });
+    }
+
+    it("shows every file as a card and holds the send until all are read", async () => {
+      const { add, settle } = deferredIntake();
+      const session = makeSession({ addPendingAttachment: add, draft: "Compare them" });
+      render(
+        <ChatSessionProvider value={session}>
+          <ChatWindow />
+        </ChatSessionProvider>,
+      );
+      choose(["a.txt", "b.txt"]);
+      expect(screen.getAllByText("Reading …")).toHaveLength(2);
+      const form = document.querySelector("form");
+      if (form === null) throw new Error("form missing");
+      fireEvent.submit(form);
+      expect(session.sendMessage).not.toHaveBeenCalled();
+      // Enter does not go through the form; it waits for the files as Send does.
+      fireEvent.keyDown(screen.getByRole("textbox", { name: "Chat message" }), { key: "Enter" });
+      expect(session.sendMessage).not.toHaveBeenCalled();
+      expect(screen.getByText(/still being read/u)).toBeInTheDocument();
+      await settle(0, { ok: true });
+      await settle(1, { ok: true });
+      await waitFor(() => {
+        expect(screen.queryByText("Reading …")).toBeNull();
+      });
+      expect(screen.queryByText(/still being read/u)).toBeNull();
+      fireEvent.submit(form);
+      expect(session.sendMessage).toHaveBeenCalledTimes(1);
+    });
+
+    it("says why nothing was sent when Send is clicked, and then sends", async () => {
+      const { add, settle } = deferredIntake();
+      const session = makeSession({ addPendingAttachment: add, draft: "Compare them" });
+      render(
+        <ChatSessionProvider value={session}>
+          <ChatWindow />
+        </ChatSessionProvider>,
+      );
+      choose(["a.txt"]);
+      const send = screen.getByRole("button", { name: "Send message" });
+      expect(send).toHaveAttribute("aria-disabled", "true");
+      fireEvent.click(send);
+      expect(session.sendMessage).not.toHaveBeenCalled();
+      expect(screen.getByText(/still being read/u)).toBeInTheDocument();
+      await settle(0, { ok: true });
+      await waitFor(() => {
+        expect(send).toHaveAttribute("aria-disabled", "false");
+      });
+      fireEvent.click(send);
+      expect(session.sendMessage).toHaveBeenCalledTimes(1);
+    });
+
+    it("reads files in the order they were added and names what overlapping additions refused", async () => {
+      const { add, settle } = deferredIntake();
+      render(
+        <ChatSessionProvider value={makeSession({ addPendingAttachment: add })}>
+          <ChatWindow />
+        </ChatSessionProvider>,
+      );
+      choose(["a.txt"]);
+      choose(["b.txt", "c.txt"]);
+      await waitFor(() => {
+        expect(add).toHaveBeenCalledTimes(1);
+      });
+      await settle(0, { ok: false, reason: "oversized" });
+      await settle(1, { ok: false, reason: "oversized" });
+      await settle(2, { ok: true });
+      expect(add.mock.calls.map(([file]) => file.name)).toEqual(["a.txt", "b.txt", "c.txt"]);
+      expect(screen.getByText(/8 MiB/u)).toHaveTextContent(/^a\.txt was .*Also .*: b\.txt\.$/u);
+      choose(["d.txt"]);
+      expect(screen.queryByText(/8 MiB/u)).toBeNull();
+    });
+
+    it("counts the refused files past the ones it lists", async () => {
+      const { add, settle } = deferredIntake();
+      render(
+        <ChatSessionProvider value={makeSession({ addPendingAttachment: add })}>
+          <ChatWindow />
+        </ChatSessionProvider>,
+      );
+      const names = ["a", "b", "c", "d", "e", "f"].map((name) => `${name}.txt`);
+      choose(names);
+      for (const at of names.keys()) await settle(at, { ok: false, reason: "oversized" });
+      expect(screen.getByText(/8 MiB/u)).toHaveTextContent(
+        /Also not attached: b\.txt, c\.txt, d\.txt and 2 more\.$/u,
+      );
+    });
+
+    it("releases a file whose card was taken away, and never reads one taken away before its turn", async () => {
+      const { add, settle } = deferredIntake();
+      const session = makeSession({ addPendingAttachment: add });
+      render(
+        <ChatSessionProvider value={session}>
+          <ChatWindow />
+        </ChatSessionProvider>,
+      );
+      choose(["a.txt", "b.txt"]);
+      await waitFor(() => {
+        expect(add).toHaveBeenCalledTimes(1);
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Remove a.txt" }));
+      fireEvent.click(screen.getByRole("button", { name: "Remove b.txt" }));
+      await settle(0, { ok: true });
+      expect(add).toHaveBeenCalledTimes(1);
+      expect(session.removePendingAttachment).toHaveBeenCalledWith(add.mock.calls[0]?.[1]);
+    });
+
+    it("never gives a file to a chat opened while it was read", async () => {
+      const { add, settle } = deferredIntake();
+      const session = makeSession({ addPendingAttachment: add });
+      const view = render(
+        <ChatSessionProvider value={session}>
+          <ChatWindow />
+        </ChatSessionProvider>,
+      );
+      choose(["a.txt"]);
+      await waitFor(() => {
+        expect(add).toHaveBeenCalledTimes(1);
+      });
+      view.rerender(
+        <ChatSessionProvider value={{ ...session, activeChat: makeChat({ id: "chat-2" }) }}>
+          <ChatWindow />
+        </ChatSessionProvider>,
+      );
+      expect(screen.queryByText("Reading …")).toBeNull();
+      await settle(0, { ok: true });
+      expect(session.removePendingAttachment).toHaveBeenCalledWith(add.mock.calls[0]?.[1]);
+    });
+
+    it("names every file it did not attach", async () => {
+      const { add, settle } = deferredIntake();
+      render(
+        <ChatSessionProvider value={makeSession({ addPendingAttachment: add })}>
+          <ChatWindow />
+        </ChatSessionProvider>,
+      );
+      choose(["a.txt", "b.txt", "c.txt"]);
+      await settle(0, { ok: false, reason: "oversized" });
+      await settle(1, { ok: true });
+      await settle(2, { ok: false, reason: "oversized" });
+      const notice = await screen.findByText(/8 MiB/u);
+      expect(notice).toHaveTextContent(
+        /^a\.txt was not attached\. .*Also not attached: c\.txt\.$/u,
+      );
+    });
+  });
+
   // Review of #4581: the composer stays mounted across a chat switch, so a refusal bound only to
   // the turn count showed chat A's notice in chat B with as many turns.
   it("drops a refusal notice when another chat becomes active", async () => {
@@ -304,7 +502,10 @@ describe("AC #2 — unsupported and oversized files rejected", () => {
     const input = document.querySelector<HTMLInputElement>('input[type="file"]');
     if (input === null) throw new Error("file input missing");
     fireEvent.change(input, { target: { files: [makeFile("big.bin", "")] } });
-    expect(await screen.findByText(/8 MiB/u)).toHaveAttribute("role", "alert");
+    expect((await screen.findByText(/8 MiB/u)).closest("output:not([role])")).toHaveAttribute(
+      "data-tone",
+      "warning",
+    );
     view.rerender(
       <ChatSessionProvider value={{ ...session, activeChat: makeChat({ id: "chat-2" }) }}>
         <ChatWindow />
@@ -327,7 +528,10 @@ describe("AC #2 — unsupported and oversized files rejected", () => {
     const input = document.querySelector<HTMLInputElement>('input[type="file"]');
     if (input === null) throw new Error("file input missing");
     fireEvent.change(input, { target: { files: [makeFile("big.bin", "")] } });
-    expect(await screen.findByText(/8 MiB/u)).toHaveAttribute("role", "alert");
+    expect((await screen.findByText(/8 MiB/u)).closest("output:not([role])")).toHaveAttribute(
+      "data-tone",
+      "warning",
+    );
     const message = (
       id: string,
       role: "user" | "assistant",
@@ -350,7 +554,10 @@ describe("AC #2 — unsupported and oversized files rejected", () => {
         <ChatWindow />
       </ChatSessionProvider>,
     );
-    expect(screen.getByText(/8 MiB/u)).toHaveAttribute("role", "alert");
+    expect(screen.getByText(/8 MiB/u).closest("output:not([role])")).toHaveAttribute(
+      "data-tone",
+      "warning",
+    );
     view.rerender(
       <ChatSessionProvider
         value={{ ...session, messages: [...answered, message("sent", "user", 4)] }}
@@ -361,10 +568,10 @@ describe("AC #2 — unsupported and oversized files rejected", () => {
     expect(screen.queryByText(/8 MiB/u)).toBeNull();
   });
 
-  it("AttachRejectionAlert renders role='alert' with the rejection message (AC #2)", () => {
-    // Test the alert component directly — it is the sole source of rejection announcements.
+  it("announces an attachment rejection politely as a composer warning", () => {
     render(<AttachRejectionAlert reason="unsupported-type" mimeType="image/svg+xml" />);
-    const alert = screen.getByRole("alert");
+    const alert = screen.getByRole("status");
+    expect(alert).toHaveAttribute("data-tone", "warning");
     expect(alert.textContent).toContain("cannot be attached");
     expect(alert.textContent).toContain("image/svg+xml");
   });
@@ -382,7 +589,7 @@ describe("AC #3 — pending attachment removal", () => {
     api.resetModelRequestCache();
   });
 
-  it("renders a remove button for each pending attachment", () => {
+  it("renders removable pending attachments above the chat draft", () => {
     const attachment: PendingAttachment = {
       id: "att-1",
       kind: "document",
@@ -395,7 +602,11 @@ describe("AC #3 — pending attachment removal", () => {
 
     renderWindow(session);
 
-    expect(screen.getByRole("button", { name: "Remove attachment README.md" })).toBeInTheDocument();
+    const attachmentButton = screen.getByRole("button", { name: "Remove README.md" });
+    const draft = screen.getByRole("textbox", { name: "Chat message" });
+    expect(
+      attachmentButton.compareDocumentPosition(draft) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
   });
 
   it("calls removePendingAttachment with the attachment id when remove button clicked", async () => {
@@ -416,7 +627,7 @@ describe("AC #3 — pending attachment removal", () => {
     renderWindow(session);
 
     const user = userEvent.setup();
-    await user.click(screen.getByRole("button", { name: "Remove attachment spec.txt" }));
+    await user.click(screen.getByRole("button", { name: "Remove spec.txt" }));
 
     expect(removePendingAttachment).toHaveBeenCalledOnce();
     expect(removePendingAttachment).toHaveBeenCalledWith("att-42");
@@ -645,7 +856,7 @@ describe("AC #4 — no absolute paths leaked in chip display", () => {
 
     // uiux-fix F040 C320 — the thumbnail is decorative (alt="", filename is
     // adjacent text), so it carries no img role; query by class instead.
-    const img = document.querySelector("img.attach-chip-thumb");
+    const img = screen.getByRole("button", { name: "Open avatar.png large" }).querySelector("img");
     expect(img).not.toBeNull();
     expect(img).toHaveAttribute("alt", "");
     const src = img?.getAttribute("src") ?? "";
@@ -801,3 +1012,46 @@ vi.mock("@/lib/markdown-skills-api", () => ({
     .mockResolvedValue({ availability: "none", selection: { revision: 0, skill: null } }),
   changeMarkdownSkillSelection: vi.fn(),
 }));
+
+describe("OmittedDocumentsNote", () => {
+  const sent = (
+    displayName: string,
+    flags: { truncated?: boolean; omitted?: boolean } = {},
+  ): SentDocumentDisclosure => ({
+    id: displayName,
+    displayName,
+    truncated: flags.truncated ?? false,
+    omitted: flags.omitted ?? false,
+  });
+
+  it("keeps the documents the model was given apart from those it was not", () => {
+    render(
+      <OmittedDocumentsNote
+        documents={[
+          sent("small.txt"),
+          sent("cut.txt", { truncated: true }),
+          sent("large.txt", { truncated: true, omitted: true }),
+        ]}
+      />,
+    );
+    const omitted = screen.getByRole("note", { name: "Document not included in this answer:" });
+    expect(
+      within(omitted)
+        .getAllByRole("listitem")
+        .map((item) => item.textContent),
+    ).toEqual(["large.txt"]);
+    expect(omitted.textContent).toContain("Attach fewer or shorter documents.");
+  });
+
+  it("claims nothing as included when no document reached the model", () => {
+    render(<OmittedDocumentsNote documents={[sent("large.txt", { omitted: true })]} />);
+    expect(screen.getAllByRole("note")).toEqual([
+      screen.getByRole("note", { name: "Document not included in this answer:" }),
+    ]);
+  });
+
+  it("shows nothing without documents", () => {
+    const { container } = render(<OmittedDocumentsNote documents={[]} />);
+    expect(container.textContent).toBe("");
+  });
+});

@@ -1062,3 +1062,41 @@ describe("delivery receipts", () => {
     expect(possible).not.toHaveBeenCalled();
   });
 });
+
+it.each([true, false])(
+  "keeps the run going only for a refusal Keiko's own provider states applied nothing: %s",
+  async (refused) => {
+    const f = fixture("write", undefined, true, "jira");
+    const p = retainingPermit(f);
+    const reject = vi.fn();
+    const admitted = p.context.beginMutation;
+    const context: ManagedMcpInvocationContext = {
+      ...p.context,
+      beginMutation: (request) => {
+        const permit = admitted?.(request);
+        return permit === undefined ? undefined : { ...permit, reject };
+      },
+    };
+    const data = { outcome: refused ? "rejected" : "unknown" };
+    f.call.mockImplementation((_name, _args, invocation) => {
+      expect(invocation.beforeDispatch?.()).toBe(true);
+      invocation.retainProviderResult?.({ data, isError: true });
+      if (refused) invocation.onRejectedWithoutEffect?.();
+      return Promise.resolve({
+        isError: true,
+        structuredContent: data,
+        content: [{ type: "text", text: JSON.stringify(data) }],
+      });
+    });
+    const response = await legacy(
+      f,
+      "tools/call",
+      { name: "echo", arguments: { text: "value" } },
+      context,
+    );
+    expect(response.result?.isError).toBe(true);
+    expect(reject).toHaveBeenCalledTimes(refused ? 1 : 0);
+    expect(p.fail).toHaveBeenCalledTimes(refused ? 0 : 1);
+    expect(f.recover).toHaveBeenCalledTimes(refused ? 0 : 1);
+  },
+);

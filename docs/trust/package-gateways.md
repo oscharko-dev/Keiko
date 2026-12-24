@@ -13,7 +13,7 @@ project.
 | Path                                               | Source                                                   |
 | -------------------------------------------------- | -------------------------------------------------------- |
 | Update check and in-app update (npm installations) | npm configuration, for the `@oscharko-dev` scope         |
-| Dependency install of a governed check             | npm configuration, default `registry`                    |
+| Dependency install of a governed check             | npm configuration, `registry` and `@scope:registry`      |
 | npm builds in a Coding run                         | npm configuration                                        |
 | `pip` and `uv` in a Coding run                     | pip and uv configuration; an index one names serves both |
 | Maven builds in a Coding run                       | `~/.m2/settings.xml` and `~/.m2/settings-security.xml`   |
@@ -34,11 +34,19 @@ registry.
 
 ## 2. Configure each computer
 
+For updates, dependency checks and native runs, use absolute paths or explicit home references
+for npm user configuration, global configuration and prefix settings. Use absolute paths for
+pip and uv configuration files and their configuration directories. Keiko rejects paths relative
+to the launch directory. It also rejects merged npm settings longer than 262,144 characters.
+Shorten the configuration or use your package manager in a configured terminal.
+
 1. **npm:** set `registry=` to the npm group in the global npm config (`<npm prefix>/etc/npmrc`) or
    in each person's `~/.npmrc`. Put the person's credential under the group's path in `~/.npmrc`:
    `//<gateway host>/<group path>/:_authToken=<token>`, or `:_auth=` with base64 of
    `user:password`. A separate `@oscharko-dev:registry=` is needed only when Keiko's scope comes
-   from another repository.
+   from another repository. A governed check also reads your own scopes from the registry that
+   `@<scope>:registry=` names; a scope whose registry Keiko cannot use fails and is never looked up
+   in the default registry.
 2. **pip and uv:** set `index-url` in `pip.conf` (`pip.ini` on Windows), or `index-url` or a default
    `[[index]]` in `uv.toml`, to the PyPI repository's `simple/` URL. A credential goes in the URL
    (`https://user:token@host/...`) or, for a named uv index, in `UV_INDEX_<NAME>_USERNAME` and
@@ -52,7 +60,11 @@ registry.
    host in `KEIKO_NO_PROXY` when the computers reach it directly. If the gateway is reached through
    the proxy and the computers cannot resolve public host names, confirm in the gateway
    configuration file that your proxy applies Keiko's blocked-address policy
-   (`egress.acknowledgeProxiedHostnamePolicy: true`).
+   (`egress.acknowledgeProxiedHostnamePolicy: true`). The proxy may be an `http://` or `https://`
+   address. For npm, Keiko also trusts the operating system's certificate store and the file in
+   `NODE_EXTRA_CA_CERTS`; a governed check and the in-app update also trust the
+   `cafile` or `ca` of your npm configuration. The update check and the Coding run's package
+   sources do not read those two settings.
 
 ## 3. Checklist
 
@@ -63,16 +75,24 @@ registry.
 - [ ] A Coding run that installs an npm and a Python package succeeds. Its
       `coding-runtime.native-build-settings.admitted` line counts the bound sources in
       `relayNpmBoundCount` and `relayPypiBoundCount`, with no `relayRefusalReasons`.
-- [ ] A governed check on a project with npm dependencies installs them.
+- [ ] A governed check on a project with npm dependencies installs them. If it cannot, the editor's
+      Problems panel names the reason: an untrusted certificate, a proxy that refuses or does not
+      answer, a registry that does not answer, or a scope whose registry cannot be used. See
+      [a governed check cannot install the project's packages](../troubleshooting/governed-check-package-registry.md).
 
 If a step fails, see
 [repository dependencies in Coding runs](../troubleshooting/coding-workbench-repository-dependencies.md).
 
 ## Not supported yet
 
+- A registry address that answers with a redirect. Keiko's update check does not follow it, so that
+  no credential reaches another address, and reports the failed read as `failure: http-status` in
+  `update.registry.checked`. Set `registry=` to the final address.
 - A forward proxy that requires a login
   ([#4879](https://github.com/oscharko-dev/Keiko/issues/4879)).
 - Updates of the portable installation through a mirror; they download from GitHub releases
   ([#4880](https://github.com/oscharko-dev/Keiko/issues/4880)).
+- Installing packages from `keiko verify` on the command line; it checks what is installed. Only the
+  checks inside the Keiko application install a project's packages.
 - Package managers other than npm, pip, uv and Maven in a Coding run, for example Yarn Berry, Go,
   Cargo, NuGet, or Gradle repositories declared in build scripts.

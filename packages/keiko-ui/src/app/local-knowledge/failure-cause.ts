@@ -1,6 +1,9 @@
 // Why a pod's documents failed, from the run's closed error code (never its message). One rule for
 // the row's meta line and the pod page's hint, so neither calls a model failure an unreadable file.
 
+import type { LocalKnowledgeCapsuleRunSummary } from "@oscharko-dev/keiko-contracts";
+import { INDEXING_SEARCH_MODEL_CHANGED_ERROR_CODES } from "@oscharko-dev/keiko-contracts/runtime/local-knowledge-records";
+
 /**
  * The codes the indexer reports when the search (embedding) model did not take a document: it was
  * not reachable, or its adapter refused or failed. Either way the file itself is not at fault.
@@ -10,8 +13,51 @@ const SEARCH_MODEL_FAILURE: ReadonlySet<string> = new Set([
   "EMBEDDING_ADAPTER_FAILED",
 ]);
 
-export type FailureCause = "search-model" | "document";
+/** The central search model changed, or was being changed: nothing is broken, the pod is processed again. */
+const SEARCH_MODEL_CHANGED: ReadonlySet<string> = new Set(
+  INDEXING_SEARCH_MODEL_CHANGED_ERROR_CODES,
+);
+
+export type FailureCause = "search-model" | "search-model-changed" | "document";
 
 export function failureCause(code: string | undefined): FailureCause {
-  return code !== undefined && SEARCH_MODEL_FAILURE.has(code) ? "search-model" : "document";
+  if (code === undefined) return "document";
+  if (SEARCH_MODEL_CHANGED.has(code)) return "search-model-changed";
+  return SEARCH_MODEL_FAILURE.has(code) ? "search-model" : "document";
+}
+
+/** The change to another search model was still under way: a new run waits for its end. */
+export function searchModelBeingChanged(code: string | undefined): boolean {
+  return code === "SEARCH_MODEL_CHANGE_RUNNING";
+}
+
+/** The search model changed under the newest run: the pod is processed again, nothing is broken. */
+export function stoppedByChangedModel(
+  run: Pick<LocalKnowledgeCapsuleRunSummary, "status" | "lastErrorCode"> | undefined,
+): boolean {
+  return run?.status === "failed" && failureCause(run.lastErrorCode) === "search-model-changed";
+}
+
+/** The pod was processed with a search model that is no longer the active one: it answers nothing. */
+export function onEarlierSearchModel(capsule: {
+  readonly knowledgePod?:
+    { readonly embeddingCompatibilityStatus?: string | undefined } | undefined;
+}): boolean {
+  return capsule.knowledgePod?.embeddingCompatibilityStatus === "incompatible";
+}
+
+/**
+ * The lifecycle state a pod is named with. The server marks a pod whose run ended on a changed
+ * search model as an error; for a person it needs processing, and no surface may call it failed. A
+ * ready pod that was left behind by a change of the search model needs processing as well.
+ */
+export function shownLifecycleState<State extends string>(capsule: {
+  readonly lifecycleState: State;
+  readonly latestRun?: LocalKnowledgeCapsuleRunSummary | undefined;
+  readonly knowledgePod?:
+    { readonly embeddingCompatibilityStatus?: string | undefined } | undefined;
+}): State | "stale" {
+  const { lifecycleState, latestRun } = capsule;
+  if (lifecycleState === "ready" && onEarlierSearchModel(capsule)) return "stale";
+  return lifecycleState === "error" && stoppedByChangedModel(latestRun) ? "stale" : lifecycleState;
 }

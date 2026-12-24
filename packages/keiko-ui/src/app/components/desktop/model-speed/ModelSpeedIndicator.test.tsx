@@ -16,6 +16,7 @@ import {
   chatModelMeterInput,
   chatModelStepKey,
   runningChatToolExchange,
+  useChatModelProgress,
 } from "./useChatModelProgress";
 
 function view(overrides: Partial<ModelSpeedView>): ModelSpeedView {
@@ -245,6 +246,31 @@ describe("useModelSpeed", () => {
     expect(result.current?.firstTokenMs).toBe(2_000);
     expect(result.current?.level).toBe("slow");
     expect(result.current?.tokensPerSecond).toBeLessThan(5);
+  });
+
+  it("omits a Chat first-output time after joining a step already in progress", () => {
+    let chars = 40;
+    const { result, rerender } = renderHook(
+      () =>
+        useChatModelProgress({
+          live: true,
+          measuring: true,
+          chatKey: "chat-1",
+          messages: [],
+          streamingAssistantMessage: undefined,
+          progress: { step: 2, chars },
+        }).modelSpeed,
+      { wrapper: I18nProvider },
+    );
+    for (let index = 0; index < 8; index += 1) {
+      act(() => {
+        vi.advanceTimersByTime(500);
+      });
+      chars += 60;
+      rerender();
+    }
+    expect(result.current?.tokensPerSecond).toBe(30);
+    expect(result.current?.firstTokenMs).toBeUndefined();
   });
 
   it("starts over for a new answer and stops when the answer ends", () => {

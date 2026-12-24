@@ -58,8 +58,7 @@ function readOnlyRunHold(
     return undefined;
   // The report preserves structural faults even when Coding holds the write boundary. Its
   // hold-specific status identifies a usable binding that still needs verification.
-  const heldStatus = reason === "recovery-unacknowledged" ? "recovery-required" : "locked";
-  return entry.status === heldStatus ? reason : undefined;
+  return entry.status === "locked" ? reason : undefined;
 }
 
 /**

@@ -6,7 +6,7 @@
 // severity mapping (design-system/messages.html#mapping): red only when a check ran and failed.
 
 import { useEffect, useEffectEvent, useId, useRef, useState } from "react";
-import type { ReactNode } from "react";
+import type { ReactNode, RefObject } from "react";
 import type { GatewayVerificationState } from "@oscharko-dev/keiko-contracts";
 import { isInconclusiveReadinessProbe } from "@oscharko-dev/keiko-contracts/bff-wire";
 import {
@@ -30,6 +30,8 @@ import {
   isConversationEligibleModel,
 } from "@/lib/types";
 import { Icons } from "../../Icons";
+import { PodGlyphs } from "@/app/local-knowledge/pod-glyphs";
+import { InlineMessage } from "../shared/InlineMessage";
 import { SetupHint } from "../../SetupHint";
 import { useDialogTabTrap } from "../../hooks/useDialogTabTrap";
 import { ActionsMenu, type ActionsMenuItem } from "../shared/ActionsMenu";
@@ -44,6 +46,7 @@ import {
   chatReadinessPassed,
   firstActionableProbeMessage,
   formatGatewayReadinessReport,
+  isDeactivationFailed,
   isDeactivationPending,
   readinessErrorMessage,
   readinessResult,
@@ -53,6 +56,9 @@ import {
   type ReadinessRunState,
 } from "./modelReadiness";
 import { useSettingsTranslate as useTranslate, type I18nTranslate } from "./settings-i18n";
+import { LevelGlyph } from "@/app/local-knowledge/level-glyph";
+
+const { alert: AlertGlyph } = PodGlyphs;
 
 type ObservableCapabilityField = keyof VerifiedGatewayCapabilityFields;
 
@@ -305,6 +311,17 @@ function ReadinessNotes({ report }: { readonly report: GatewayReadinessReport })
   );
 }
 
+/**
+ * A deactivation that failed or could not be recorded says nothing about the gateway, and a check
+ * that did not finish (timeout, unreachable, busy) is no verdict: neither may paint the gateway red.
+ */
+function saysNothingAboutGateway(run: ReadinessRunState): boolean {
+  const result = readinessResult(run);
+  return (
+    isDeactivationPending(result) || isDeactivationFailed(result) || chatReadinessInconclusive(run)
+  );
+}
+
 const FAILED_VERIFICATION: GatewayVerificationState = "failed";
 const PARTIAL_VERIFICATION: GatewayVerificationState = "partial";
 const VERIFIED_GATEWAY: GatewayVerificationState = "verified";
@@ -324,9 +341,7 @@ function gatewayVerificationFromRuns(
   let best = gatewayVerificationFromServerObservations(models, runs);
   for (const run of Object.values(runs)) {
     const result = readinessResult(run);
-    // A deactivation that could not be recorded says nothing about the gateway, and a check that
-    // did not finish (timeout, unreachable, busy) is no verdict: neither may paint the gateway red.
-    if (isDeactivationPending(run) || chatReadinessInconclusive(run)) continue;
+    if (saysNothingAboutGateway(run)) continue;
     if (result?.status === "error") return FAILED_VERIFICATION;
     if (result?.status !== "done") continue;
     const state = gatewayVerificationFromProbeOutcome(result.report.overallStatus);
@@ -359,9 +374,9 @@ function gatewayVerificationFromServerObservations(
   let observed: GatewayVerificationState = UNVERIFIED_GATEWAY;
   for (const model of models) {
     const localResult = readinessResult(runs[model.id]);
-    if (!isConversationEligibleModel(model) || localResult !== undefined) {
-      continue;
-    }
+    // A deactivation that failed says nothing about the gateway: the server's observation stands.
+    const checkedHere = localResult !== undefined && !isDeactivationFailed(localResult);
+    if (!isConversationEligibleModel(model) || checkedHere) continue;
     if (model.conversationReady === false) return FAILED_VERIFICATION;
     if (model.conversationReady === true) observed = VERIFIED_GATEWAY;
   }
@@ -670,12 +685,34 @@ function ReadinessDetails(props: {
   readonly onCapabilityApplied: (model: ModelCapability, observedGeneration: number) => void;
 }): ReactNode {
   const { readiness } = props;
+  const t = useTranslate();
   if (readiness === undefined || readiness.status === "idle") return null;
   if (readiness.status === "running") return <CheckProgress deep={readiness.deep} />;
   if (readiness.status === "error") {
-    return (
-      <div className={styles.cmpModelDetails} role="alert">
-        {readiness.message}
+    // A deactivation without a confirmed answer breaks nothing: it waits for another try.
+    return isDeactivationFailed(readiness) ? (
+      <div className={styles.cmpModelNotice}>
+        <InlineMessage
+          role="status"
+          tone="warn"
+          title={readiness.deactivationFailed?.title ?? readiness.message}
+          body={readiness.message}
+          icon={<AlertGlyph size={16} />}
+        />
+      </div>
+    ) : (
+      <div className={styles.cmpModelNotice}>
+        <InlineMessage
+          role="alert"
+          tone="danger"
+          title={t(
+            isDeactivationPending(readiness)
+              ? "settings.models.deactivateNotSaved"
+              : "settings.models.checkNotRun",
+          )}
+          body={readiness.message}
+          icon={<LevelGlyph level="danger" />}
+        />
       </div>
     );
   }
@@ -1106,13 +1143,17 @@ function SearchRoleRow({
   settings,
   publish,
   embeddingModelId,
+  known,
 }: Pick<RoleSettings, "settings" | "publish"> & {
   readonly embeddingModelId: string | undefined;
+  readonly known: boolean;
 }): ReactNode {
   const t = useTranslate();
+  const none = t(known ? "settings.models.roleNone" : "settings.models.roleUnknown");
+  const current = known ? embeddingModelId : undefined;
   const value =
     settings === null || settings.embeddingModelIds.length === 0 ? (
-      (embeddingModelId ?? t("settings.models.roleNone"))
+      (current ?? none)
     ) : (
       <SearchModelControl settings={settings} onSaved={publish} />
     );
@@ -1131,18 +1172,23 @@ function RerankerRoleRow({
   settings,
   publish,
   config,
+  known,
 }: Pick<RoleSettings, "settings" | "publish"> & {
   readonly config: SafeGatewayConfig | null;
+  readonly known: boolean;
 }): ReactNode {
   const t = useTranslate();
-  const rerankerModelId = settings === null ? config?.reranker?.modelId : settings.rerankerModelId;
+  const configured = known ? (config?.reranker?.modelId ?? null) : undefined;
+  // Null: no reranker is chosen. Undefined: the settings could not be read.
+  const rerankerModelId = settings === null ? configured : settings.rerankerModelId;
+  const none = t(known ? "settings.models.roleOff" : "settings.models.roleUnknown");
   const meta =
-    rerankerModelId == null
+    rerankerModelId === null
       ? t("settings.models.roleRerankerOffHint")
       : t("settings.models.roleRerankerHint");
   const value =
     settings === null ? (
-      (rerankerModelId ?? t("settings.models.roleOff"))
+      (rerankerModelId ?? none)
     ) : (
       <RerankerControl settings={settings} onSaved={publish} />
     );
@@ -1157,16 +1203,84 @@ function RerankerRoleRow({
   );
 }
 
+// The retry button is disabled while the check runs and leaves when it succeeds. Once the check has
+// ended, focus returns to it or goes to its section, unless the person has moved on meanwhile.
+function useRetryFocus(
+  failed: boolean,
+  checking: boolean,
+  retry: () => void,
+): {
+  readonly sectionRef: RefObject<HTMLElement | null>;
+  readonly retryRef: RefObject<HTMLButtonElement | null>;
+  readonly onRetry: () => void;
+} {
+  const sectionRef = useRef<HTMLElement>(null);
+  const retryRef = useRef<HTMLButtonElement>(null);
+  const retried = useRef(false);
+  useEffect(() => {
+    if (checking || !retried.current) return;
+    retried.current = false;
+    const { activeElement, body } = document;
+    if (activeElement !== body && sectionRef.current?.contains(activeElement) !== true) return;
+    (failed ? retryRef : sectionRef).current?.focus();
+  }, [failed, checking]);
+  return {
+    sectionRef,
+    retryRef,
+    onRetry: (): void => {
+      retried.current = true;
+      retry();
+    },
+  };
+}
+
+function RolesLoadFailed({
+  checking,
+  retryRef,
+  onRetry,
+}: {
+  readonly checking: boolean;
+  readonly retryRef: RefObject<HTMLButtonElement | null>;
+  readonly onRetry: () => void;
+}): ReactNode {
+  const t = useTranslate();
+  return (
+    <InlineMessage
+      role="status"
+      tone="warn"
+      title={t("settings.models.roleLoadFailed")}
+      icon={<AlertGlyph size={16} />}
+      actions={
+        <Button ref={retryRef} size="sm" disabled={checking} onClick={onRetry}>
+          {t("settings.models.retry")}
+        </Button>
+      }
+    />
+  );
+}
+
 function RolesSection({
   embeddingModelId,
+  modelError,
   config,
   configGeneration,
-}: Pick<ModelsTabContentProps, "embeddingModelId" | "config" | "configGeneration">): ReactNode {
+}: Pick<
+  ModelsTabContentProps,
+  "embeddingModelId" | "modelError" | "config" | "configGeneration"
+>): ReactNode {
   const t = useTranslate();
   const headingId = useId();
-  const { settings, failed, publish } = useRoleSettings(configGeneration);
+  const { settings, failed, checking, retry, publish } = useRoleSettings(configGeneration);
+  const { sectionRef, retryRef, onRetry } = useRetryFocus(failed, checking, retry);
+  // After a failed load nothing is claimed: neither the earlier model nor that there is none.
+  const known = modelError === undefined && !failed;
   return (
-    <section className={styles.cmpSection} aria-labelledby={headingId}>
+    <section
+      ref={sectionRef}
+      className={styles.cmpSection}
+      aria-labelledby={headingId}
+      tabIndex={-1}
+    >
       <SectionHead
         id={headingId}
         title={t("settings.models.sectionRoles")}
@@ -1180,10 +1294,17 @@ function RolesSection({
           value={t("settings.models.roleChatValue")}
           testId="model-role-chat"
         />
-        <SearchRoleRow embeddingModelId={embeddingModelId} settings={settings} publish={publish} />
-        <RerankerRoleRow config={config} settings={settings} publish={publish} />
+        <SearchRoleRow
+          known={known}
+          embeddingModelId={embeddingModelId}
+          settings={settings}
+          publish={publish}
+        />
+        <RerankerRoleRow known={known} config={config} settings={settings} publish={publish} />
       </ul>
-      {failed ? <output>{t("settings.models.roleLoadFailed")}</output> : null}
+      {failed ? (
+        <RolesLoadFailed checking={checking} retryRef={retryRef} onRetry={onRetry} />
+      ) : null}
     </section>
   );
 }

@@ -22,6 +22,7 @@ import { validateCodingWorkbenchPermissionRequest } from "./coding-workbench-val
 import {
   exactKeys,
   invalid,
+  isCodingWorkbenchVerificationSummary,
   isOneOf,
   isRecord,
   result,
@@ -31,6 +32,7 @@ import {
   validateStrictUtcInstant,
   validateUntrustedDisplayText,
 } from "./coding-workbench-runtime-api-validation.js";
+import { EDITOR_VERIFICATION_KINDS } from "./editor-verification.js";
 import {
   CODING_WORKBENCH_RUNTIME_CONTRACT_VERSION,
   CODING_WORKBENCH_RUNTIME_FAILURE_CODES,
@@ -53,6 +55,7 @@ import { MODEL_REASONING_EFFORTS, type ModelReasoningEffort } from "./gateway.js
 import { isChatJiraPodId, MAX_LOCAL_KNOWLEDGE_SOURCES } from "./bff-wire.js";
 import { isMcpServerName, MCP_SERVER_MAX } from "./mcp-servers.js";
 export {
+  CODING_SESSION_READ_FAILURE_CODES,
   CODING_WORKBENCH_GATEWAY_EVENT_KINDS,
   CODING_WORKBENCH_STOP_CAUSES,
   CODING_WORKBENCH_VERIFICATION_GAP_DETAILS,
@@ -751,9 +754,9 @@ export interface CodingWorkbenchRuntimeReadiness {
   readonly runtimeEvidenceClass?: CodingWorkbenchRuntimeEvidenceClass | undefined;
   /**
    * The primary agents this deployment's OpenCode tool profile can honour, computed server-side
-   * (#3897). Always carries the default agent (`build`); `plan` is listed only where OpenCode runs
-   * its own tools (the native profile), because a mapped profile would run a read-only request as
-   * an editing agent. The browser offers an agent switch only for what is listed here, and the
+   * (#3897). Always carries the default agent (`build`). Plan requires either the native agent
+   * policy or the Windows Workbench's read-only controls on mapped tools.
+   * The browser offers an agent switch only for what is listed here, and the
    * server refuses (`invalid-intent`) any start or follow-up that names an agent outside it.
    */
   readonly selectableAgents: readonly CodingWorkbenchBuiltInAgent[];
@@ -771,11 +774,12 @@ export interface CodingWorkbenchRuntimeReadiness {
    */
   readonly toolProfile?: CodingWorkbenchRuntimeToolProfile | undefined;
   /**
-   * Whether the composed Keiko sidecar runtime serves Jira, GitHub and Knowledge Pods to a run
-   * (#4698 review): only OpenCode's native tools carry them, and a Codex subscription run never does. Absent or false reads as no Pods: the browser offers none and
-   * the server refuses a selected Pod as `pod-runtime-unsupported`.
+   * The full Pod set (Jira, GitHub and Knowledge) on the native sidecar. A subscription run
+   * never serves Pods. The mapped sidecar reports Knowledge separately.
    */
   readonly podTools?: boolean | undefined;
+  /** A qualified mapped sidecar may offer selected Knowledge Pods for read-only context. */
+  readonly knowledgePodTools?: boolean | undefined;
   /**
    * Configured MCP choice reported by the qualified backend. Implicit starts with the enabled
    * registry, explicit starts with no picks, and unavailable offers no configured servers.
@@ -1188,16 +1192,29 @@ export interface CodingWorkbenchRuntimeRevertRequest {
 /** Upper bound on a revert file or line count; matches the approval-review count bound. */
 export const CODING_WORKBENCH_RUNTIME_REVERT_MAX_COUNT = 1_000_000;
 
+/** The most files one turn names; `fileCount` stays the whole count. */
+export const CODING_WORKBENCH_RUNTIME_REVERT_MAX_FILES = 100;
+export const CODING_WORKBENCH_RUNTIME_REVERT_MAX_PATH_CHARS = 1_024;
+
+/** One file the turn changed, by its path in the workspace and its changed lines. */
+export interface CodingWorkbenchRuntimeTurnFile {
+  readonly path: string;
+  readonly additions: number;
+  readonly deletions: number;
+}
+
 /**
- * What an undo would do or has done: counts only. `staged` says an undo is in place and a
- * `restore` can bring the changes back; otherwise the counts describe the run's newest turn. No
- * path, patch or message ever rides this projection.
+ * What an undo would do or has done. `staged` says an undo is in place and a `restore` can bring
+ * the changes back; otherwise the counts and files describe the run's newest turn. No patch or
+ * message ever rides this projection; the paths reach only the paired browser that reads the run.
  */
 export interface CodingWorkbenchRuntimeRevertState {
   readonly staged: boolean;
   readonly fileCount: number;
   readonly additions: number;
   readonly deletions: number;
+  /** The first files of the newest turn, in the runtime's order; absent for a staged undo. */
+  readonly files?: readonly CodingWorkbenchRuntimeTurnFile[] | undefined;
   /** What the undo did to the Git index; absent when the turn staged nothing (U-34b). */
   readonly index?: CodingWorkbenchRuntimeRevertIndexOutcome | undefined;
   /**
@@ -1282,6 +1299,7 @@ function validateRevertState(value: unknown, errors: string[]): void {
         "fileCount",
         "additions",
         "deletions",
+        "files",
         "index",
         "indexPathCount",
         "indexIncomplete",
@@ -1301,7 +1319,47 @@ function validateRevertState(value: unknown, errors: string[]): void {
   }
   if (value.indexPathCount !== undefined && !revertCountValid(value.indexPathCount))
     errors.push("revertChannelPayload.indexPathCount is invalid");
+  validateRevertFiles(value, errors);
   validateRevertFlags(value, errors);
+}
+
+function validateRevertFiles(value: Record<string, unknown>, errors: string[]): void {
+  if (value.files !== undefined && !turnFilesValid(value.files, value.fileCount))
+    errors.push("revertChannelPayload.files is invalid");
+}
+
+function turnFilesValid(value: unknown, fileCount: unknown): boolean {
+  return (
+    Array.isArray(value) &&
+    value.length <= CODING_WORKBENCH_RUNTIME_REVERT_MAX_FILES &&
+    value.length <= Number(fileCount) &&
+    value.every(turnFileValid)
+  );
+}
+
+function turnFileValid(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    exactKeys(value, ["path", "additions", "deletions"], "file").length === 0 &&
+    isCodingWorkbenchTurnFilePath(value.path) &&
+    revertCountValid(value.additions) &&
+    revertCountValid(value.deletions)
+  );
+}
+
+// What a reader of a path cannot see. Joiners and the two emoji presentation marks stay: Persian
+// words and emoji are written with them.
+const HIDDEN_IN_PATH =
+  /(?![\u200c\u200d]|[\ufe0e\ufe0f])[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/u;
+
+/** A path a list can show on one line as what it is: bounded, and with nothing hidden in it. */
+export function isCodingWorkbenchTurnFilePath(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    value.length > 0 &&
+    value.length <= CODING_WORKBENCH_RUNTIME_REVERT_MAX_PATH_CHARS &&
+    !HIDDEN_IN_PATH.test(value)
+  );
 }
 
 function validateRevertFlags(value: Readonly<Record<string, unknown>>, errors: string[]): void {
@@ -1530,11 +1588,6 @@ export interface CodingWorkbenchRuntimeResearchRevokeRequest {
   readonly grantId: string;
 }
 
-export interface CodingWorkbenchRuntimeRecoveryAcknowledgementRequest {
-  readonly requestId: string;
-  readonly acknowledged: true;
-}
-
 export type CodingWorkbenchRuntimeResultStatus = "cancelled" | "failed" | "signalled" | "succeeded";
 
 export interface CodingWorkbenchRuntimeProcessSummary {
@@ -1630,10 +1683,18 @@ export interface CodingWorkbenchRuntimeSnapshot {
   readonly state: CodingWorkbenchRuntimeStateName;
   readonly revision: number;
   readonly updatedAt: string;
+  /** When the run settled. Present only when `updatedAt` has moved on since, as after an undo. */
+  readonly settledAt?: string | undefined;
+  /** Latest measured attempts by verifier in this live server's completed run. No delivery authority. */
+  readonly latestChecks?: readonly CodingWorkbenchVerificationSummary[] | undefined;
   /** Present only on the owning paired browser's status read for its pending admission. */
   readonly startupMemoryWait?: CodingWorkbenchStartupMemoryWaitReason | undefined;
-  /** The macOS run used Seatbelt while the native process guard was unavailable. */
+  /** The optional supervisor was unavailable. Existing macOS receipts use Seatbelt. */
   readonly processGuardUnavailable?: true | undefined;
+  /** A confirmed incomplete rollback is independent of the run's terminal reason. */
+  readonly rollbackIncomplete?: true | undefined;
+  /** Present only for the Windows process-tree fallback. */
+  readonly windowsProcessTracking?: true | undefined;
   /** Set when the run asked to continue its task's session and started a fresh one instead. */
   readonly freshSessionReason?: CodingWorkbenchFreshSessionReason | undefined;
   /** The native runtime acknowledged a prompt carrying an excerpt of the earlier conversation. */
@@ -1670,10 +1731,20 @@ export interface CodingWorkbenchRuntimeSnapshot {
    * person's own Stop and on a run settled by an older Keiko.
    */
   readonly stopCause?: CodingWorkbenchStopCause | undefined;
+  /**
+   * Present only on a `recovery-required` run whose first cause is on record (#4944): what ended the
+   * run before its process end could not be confirmed. `failureCode` keeps naming the open question.
+   */
+  readonly recoveryCause?: CodingWorkbenchRuntimeFailureCode | undefined;
   /** Honest runtime/provider accounting; unavailable never implies a guessed model limit. */
   readonly contextUsage?: CodingWorkbenchContextUsage | undefined;
-  /** Present only when durable server truth records acknowledgement for a recovery-required run. */
-  readonly recoveryAcknowledged?: true | undefined;
+  /**
+   * Present only on an ended run whose programs were not proven to be gone. It never changes the
+   * result, and a later proof removes it. The process identity stays in the server ledger.
+   */
+  readonly processEnd?: "unconfirmed" | undefined;
+  /** The person closed the note of this ended run; every window then leaves it out. */
+  readonly noteClosed?: true | undefined;
   /** Present exactly while the runtime is awaiting an operator decision. */
   readonly pendingPermission?: CodingWorkbenchRuntimePendingPermission | undefined;
   /**
@@ -2106,6 +2177,17 @@ export const CODING_WORKBENCH_RETRY_WIDENED_FIELDS = ["requestedMode"] as const;
 export type CodingWorkbenchRetryWidenedField =
   (typeof CODING_WORKBENCH_RETRY_WIDENED_FIELDS)[number];
 
+/** Closed causes shared by admission, the Activity Log and the Workbench. */
+export const CODING_WORKBENCH_SLOT_HOLDS = [
+  "runtime-slot-held",
+  "action-finishing",
+  "run-executing",
+  "run-starting",
+  "task-held-elsewhere",
+  "checkout-switching",
+] as const;
+export type CodingWorkbenchSlotHold = (typeof CODING_WORKBENCH_SLOT_HOLDS)[number];
+
 /** The selection an admitted start request froze; an absent start field is its stated default. */
 export function codingWorkbenchRunStartSelection(
   request: CodingWorkbenchRuntimeStartRequest,
@@ -2383,23 +2465,17 @@ export function parseCodingWorkbenchRuntimeResearchRevokeRequest(
   return result(value, errors);
 }
 
-export function parseCodingWorkbenchRuntimeRecoveryAcknowledgementRequest(
-  value: unknown,
-): CodingWorkbenchValidationResult<CodingWorkbenchRuntimeRecoveryAcknowledgementRequest> {
-  if (!isRecord(value)) return invalid("recovery acknowledgement must be an object");
-  const errors = exactKeys(value, ["requestId", "acknowledged"], "recoveryAcknowledgement");
-  validateRequestId(value.requestId, errors);
-  if (value.acknowledged !== true) errors.push("acknowledged must be true");
-  return result(value, errors);
-}
-
 const CODING_WORKBENCH_RUNTIME_SNAPSHOT_KEYS = [
   "schemaVersion",
   "state",
   "revision",
   "updatedAt",
+  "settledAt",
+  "latestChecks",
   "startupMemoryWait",
   "processGuardUnavailable",
+  "rollbackIncomplete",
+  "windowsProcessTracking",
   "freshSessionReason",
   "freshSessionHistoryDispatched",
   "runId",
@@ -2413,8 +2489,10 @@ const CODING_WORKBENCH_RUNTIME_SNAPSHOT_KEYS = [
   "verificationGap",
   "verificationGapDetail",
   "stopCause",
+  "recoveryCause",
   "contextUsage",
-  "recoveryAcknowledged",
+  "processEnd",
+  "noteClosed",
   "pendingPermission",
   "pauseReason",
   "result",
@@ -2430,13 +2508,27 @@ const CODING_WORKBENCH_RUNTIME_SNAPSHOT_KEYS = [
   "allowedMode",
 ] as const;
 
-/** The snapshot's closed reason fields: each absent or one of its own vocabulary. */
-function validateSnapshotReasons(value: Record<string, unknown>, errors: string[]): void {
+function validateGuardStatus(value: Record<string, unknown>, errors: string[]): void {
   if (
     value.processGuardUnavailable !== undefined &&
     (value.processGuardUnavailable !== true || value.runId === undefined || value.state === "idle")
   )
     errors.push("processGuardUnavailable must be true and bound to a run");
+  if (
+    value.windowsProcessTracking !== undefined &&
+    (value.windowsProcessTracking !== true || value.processGuardUnavailable !== true)
+  )
+    errors.push("windowsProcessTracking requires the run's missing guard marker");
+}
+
+/** The snapshot's closed reason fields: each absent or one of its own vocabulary. */
+function validateSnapshotReasons(value: Record<string, unknown>, errors: string[]): void {
+  validateGuardStatus(value, errors);
+  if (
+    value.rollbackIncomplete !== undefined &&
+    (value.rollbackIncomplete !== true || value.runId === undefined || value.state === "idle")
+  )
+    errors.push("rollbackIncomplete must be true and bound to a run");
   validateOptionalEnum(
     value.startupMemoryWait,
     CODING_WORKBENCH_STARTUP_MEMORY_WAIT_REASONS,
@@ -2471,6 +2563,7 @@ export function validateCodingWorkbenchRuntimeSnapshot(
   const errors = exactKeys(value, CODING_WORKBENCH_RUNTIME_SNAPSHOT_KEYS, "runtimeSnapshot");
   validateSnapshotFields(value, errors);
   validateSnapshotReasons(value, errors);
+  validateLatestChecks(value, errors);
   if (value.conversationId !== undefined)
     validateSafeId(value.conversationId, "conversationId", errors, 128);
   if (value.workspaceId !== undefined)
@@ -2493,6 +2586,36 @@ export function validateCodingWorkbenchRuntimeSnapshot(
     errors.push("result is permitted only on a terminal snapshot");
   }
   return result(value, errors);
+}
+
+function canShowLatestChecks(snapshot: Record<string, unknown>): boolean {
+  return (
+    snapshot.state === "succeeded" &&
+    snapshot.rollbackIncomplete !== true &&
+    snapshot.runId !== undefined
+  );
+}
+
+function validateLatestChecks(snapshot: Record<string, unknown>, errors: string[]): void {
+  const checks = snapshot.latestChecks;
+  if (checks === undefined) return;
+  if (
+    !canShowLatestChecks(snapshot) ||
+    !Array.isArray(checks) ||
+    checks.length === 0 ||
+    checks.length > EDITOR_VERIFICATION_KINDS.length
+  ) {
+    errors.push("latestChecks requires a completed run and a bounded list");
+    return;
+  }
+  const seen = new Set<string>();
+  for (const check of checks) {
+    if (!isCodingWorkbenchVerificationSummary(check) || seen.has(check.verifierId)) {
+      errors.push("latestChecks requires distinct measured verifier summaries");
+      return;
+    }
+    seen.add(check.verifierId);
+  }
 }
 
 function validateContextUsage(value: unknown, errors: string[]): void {
@@ -2782,6 +2905,7 @@ const CODING_WORKBENCH_RUNTIME_READINESS_KEYS = [
   "promptInputs",
   "toolProfile",
   "podTools",
+  "knowledgePodTools",
   "configuredMcpSelection",
   "runtimeVersion",
   "executionLocations",
@@ -2808,8 +2932,9 @@ export function validateCodingWorkbenchRuntimeReadiness(
     "toolProfile",
     errors,
   );
-  if (value.podTools !== undefined && typeof value.podTools !== "boolean") {
-    errors.push("podTools is invalid");
+  for (const key of ["podTools", "knowledgePodTools"]) {
+    if (value[key] !== undefined && typeof value[key] !== "boolean")
+      errors.push(`${key} is invalid`);
   }
   validateOptionalEnum(
     value.configuredMcpSelection,
@@ -3007,12 +3132,17 @@ function validateSnapshotFields(value: Record<string, unknown>, errors: string[]
     errors.push("revision must be a non-negative safe integer");
   }
   validateStrictUtcInstant(value.updatedAt, "updatedAt", errors);
+  if (value.settledAt !== undefined) {
+    validateStrictUtcInstant(value.settledAt, "settledAt", errors);
+  }
   validateOptionalSnapshotFields(value, errors);
   validateFailureCode(value.failureCode, errors);
   validateVerificationGap(value, errors);
   validateVerificationGapDetail(value, errors);
   validateStopCause(value, errors);
-  validateRecoveryAcknowledgement(value, errors);
+  validateRecoveryCause(value, errors);
+  validateProcessEnd(value, errors);
+  validateNoteClosed(value, errors);
   validatePendingPermission(value, errors);
   validatePauseReason(value, errors);
 }
@@ -3029,12 +3159,24 @@ function validatePauseReason(value: Record<string, unknown>, errors: string[]): 
   if (value.state !== "paused") errors.push("pauseReason is only allowed when state is paused");
 }
 
-function validateRecoveryAcknowledgement(value: Record<string, unknown>, errors: string[]): void {
-  if (value.recoveryAcknowledged === undefined) return;
-  if (value.recoveryAcknowledged !== true) errors.push("recoveryAcknowledged must be true");
-  if (value.state !== "recovery-required") {
-    errors.push("recoveryAcknowledged is only allowed when state is recovery-required");
-  }
+const ENDED_RUN_STATES = [
+  "succeeded",
+  "failed",
+  "cancelled",
+  "taken-over",
+  "recovery-required",
+] as const satisfies readonly CodingWorkbenchRuntimeStateName[];
+
+function validateProcessEnd(value: Record<string, unknown>, errors: string[]): void {
+  if (value.processEnd === undefined) return;
+  if (!isOneOf(value.state, ENDED_RUN_STATES) || value.processEnd !== "unconfirmed")
+    errors.push("processEnd requires an ended run");
+}
+
+function validateNoteClosed(value: Record<string, unknown>, errors: string[]): void {
+  if (value.noteClosed === undefined) return;
+  if (!isOneOf(value.state, ENDED_RUN_STATES) || value.noteClosed !== true)
+    errors.push("noteClosed requires an ended run");
 }
 
 function validateOptionalSnapshotFields(value: Record<string, unknown>, errors: string[]): void {
@@ -3131,6 +3273,18 @@ function validateStopCause(value: Record<string, unknown>, errors: string[]): vo
     return;
   }
   if (value.state !== "cancelled") errors.push("stopCause is only allowed on a cancelled run");
+}
+
+// The first cause explains an open recovery; on any other state `failureCode` already is the cause.
+function validateRecoveryCause(value: Record<string, unknown>, errors: string[]): void {
+  if (value.recoveryCause === undefined) return;
+  if (
+    value.recoveryCause === "recovery-required" ||
+    !isOneOf(value.recoveryCause, CODING_WORKBENCH_RUNTIME_FAILURE_CODES)
+  )
+    errors.push("recoveryCause is invalid");
+  if (value.state !== "recovery-required")
+    errors.push("recoveryCause is only allowed when state is recovery-required");
 }
 
 function validateFailureCode(value: unknown, errors: string[]): void {

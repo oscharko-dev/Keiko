@@ -82,7 +82,7 @@ export const EN_LOCAL_KNOWLEDGE_MESSAGES = {
   "localKnowledge.pod.meta.partlyReadSearchModel":
     "{done} of {total} processed · {count} not processed by the search model",
   "localKnowledge.pod.meta.failedSearchModel": "Stopped: the search model is not reachable",
-  "localKnowledge.pod.meta.failed": "Stopped before it was finished",
+  "localKnowledge.pod.meta.failed": "Open the pod to see why",
   "localKnowledge.pod.meta.processedToday": "processed today, {time}",
   "localKnowledge.pod.meta.processedYesterday": "processed yesterday, {time}",
   "localKnowledge.pod.meta.processedOn": "processed on {date}, {time}",
@@ -109,6 +109,11 @@ export const EN_LOCAL_KNOWLEDGE_MESSAGES = {
   "localKnowledge.run.timeLeft": "Running for {elapsed} · about {remaining} left",
   "localKnowledge.run.done": "Done",
   "localKnowledge.run.now": "Now",
+  "localKnowledge.run.noteAnswering":
+    "You can close this window and keep working. While it processes, this pod keeps answering.",
+  "localKnowledge.run.noteAnsweringLarge":
+    "You can close this window and keep working. If Keiko is closed, you continue from this point next time. While it processes, this pod keeps answering.",
+  "localKnowledge.pod.meta.keepsAnswering": "keeps answering",
   "localKnowledge.run.note":
     "You can close this window and keep working. If Keiko is closed, you continue from this point next time. While it processes, this pod answers no questions yet.",
   "localKnowledge.add.button": "Add documents",
@@ -189,6 +194,14 @@ export const EN_LOCAL_KNOWLEDGE_MESSAGES = {
     "The files themselves are fine and the other documents answer normally. Try again once the search model answers.",
   "localKnowledge.detail.partial.description":
     "The other documents answer normally. File notes under Technical details say why.",
+  "localKnowledge.detail.partial.needsProcessing.description":
+    "The pod answers again once it is processed with the current search model. File notes under Technical details say why a document could not be read.",
+  "localKnowledge.detail.partial.needsProcessing.description.again":
+    "The pod answers again once it has been processed again. File notes under Technical details say why a document could not be read.",
+  "localKnowledge.detail.partial.needsProcessing.description.noModel":
+    "The pod answers again once its search model is connected. File notes under Technical details say why a document could not be read.",
+  "localKnowledge.detail.partial.needsProcessing.description.waiting":
+    "The pod answers once processing is complete. File notes under Technical details say why a document could not be read.",
   "localKnowledge.disconnect.title": "Remove documents from pod",
   "localKnowledge.disconnect.description":
     'Remove the documents from "{name}"? The pod forgets what Keiko read from them and no longer answers from them. Your folder and files stay untouched.',
@@ -258,7 +271,7 @@ export const EN_LOCAL_KNOWLEDGE_MESSAGES = {
   "localKnowledge.set.reason.futureFederatedMember": "federated placeholder",
   "localKnowledge.set.reason.futureEphemeralMember": "ephemeral placeholder",
   "localKnowledge.guidance.summary": "Knowledge Pod guidance: {label}. {description}",
-  "localKnowledge.guidance.label.embeddingMismatch": "Embedding mismatch",
+  "localKnowledge.guidance.label.embeddingMismatch": "Needs processing",
   "localKnowledge.guidance.label.embeddingUnavailable": "Embedding unavailable",
   "localKnowledge.guidance.label.reindexRecommended": "Processing again recommended",
   "localKnowledge.guidance.label.embeddingOpaque": "Embedding opaque",
@@ -423,6 +436,99 @@ export const EN_LOCAL_KNOWLEDGE_MESSAGES = {
   "localKnowledge.detail.sources.kind.files": "Files",
   "localKnowledge.detail.sources.kind.repository": "Code repository",
   "localKnowledge.error.api": "Something went wrong. Try again. ({code})",
+  "localKnowledge.runError.searchModelUnreachable":
+    "The search model could not be reached. Documents processed before are kept. Start processing again once the model answers.",
+  "localKnowledge.runError.searchModelRefused":
+    "The search model did not process the text. Check the model in Settings › Models, then try again.",
+  "localKnowledge.runError.searchModelChanged":
+    "The search model changed while the pod was being processed. Process the pod again so that it uses the current model.",
+  "localKnowledge.runError.searchModelChangeRunning":
+    "The search model was being changed for all pods. Process this pod again once the change has ended.",
+  "localKnowledge.runError.previousIndexKept":
+    "The pod could not be moved to the current search model. It keeps what it had. Process it again.",
+  "localKnowledge.runError.majorityFailed":
+    "More documents failed than were processed. File notes under Technical details say why.",
+  "localKnowledge.runError.interrupted":
+    "Keiko was closed while the pod was being processed. Process it again to continue.",
+  "localKnowledge.runError.cancelled": "Processing was stopped.",
+  "localKnowledge.runError.sourceMissing":
+    "The folder or file no longer exists or cannot be opened. Connect it again.",
+  "localKnowledge.runError.sourceRefused":
+    "Keiko may not read this location. Choose another folder or file.",
+  "localKnowledge.runError.entryOutside":
+    "The chosen folder, or a link in it, leads to a place Keiko may not read from here. It was not read. Add a folder Keiko may read if you need its content.",
+  "localKnowledge.runError.policyDenied":
+    "The rules of this pod do not allow a model to process its content.",
+  "localKnowledge.runError.unreadable":
+    "A document could not be opened. Check that it still exists and that you may read it.",
+  "localKnowledge.runError.oversized": "A document is larger than Keiko can process.",
+  "localKnowledge.runError.unsupported": "A document has a format Keiko cannot read.",
+  "localKnowledge.runError.notParsed":
+    "The text of a document could not be read. The file may be damaged.",
+  "localKnowledge.runError.documentInternal":
+    "A document caused an unexpected error and was not processed. The other documents are not affected.",
+  "localKnowledge.runError.encrypted":
+    "A document is protected (password or certificate) or stored in an old Office format. Save it without protection or in a current format, then process the pod again.",
+  "localKnowledge.runError.internal":
+    "Processing stopped on an unexpected error. The documents processed so far are kept. Try again. If it happens again, export a support report.",
+  "localKnowledge.runError.limit":
+    "A size limit was reached. Split the folder or the document into smaller parts.",
+  "localKnowledge.runError.contextModel":
+    "The context model did not answer. Check it in Settings › Models, then try again.",
+  "localKnowledge.runError.notSaved":
+    "The result could not be saved. Check that there is free disk space, then try again.",
+  "localKnowledge.runError.other": "Processing stopped because of an unexpected error. Try again.",
+  "localKnowledge.compatibility.noGateway":
+    "No model connection is set up. Connect a search model in Settings › Models. The pod answers again once the current search model is connected; if it is on an earlier one, it has to be processed again.",
+  "localKnowledge.compatibility.noModel":
+    "No search model is active. Activate one in Settings › Models before processing this pod.",
+  "localKnowledge.compatibility.modelChanged":
+    "The pod was processed with a different search model than the one active now. Process it again.",
+  "localKnowledge.compatibility.notASearchModel":
+    "The model this pod was processed with is set up, but not as a search model.",
+  "localKnowledge.compatibility.endpointChanged":
+    "The connection of the search model changed. Process the pod again.",
+  "localKnowledge.contextual.disabled": "Contextual retrieval is off.",
+  "localKnowledge.contextual.ready":
+    "Contextual retrieval is on and is used the next time the pod is processed.",
+  "localKnowledge.contextual.rebuildRequired":
+    "The settings for contextual retrieval changed. Run Full rebuild / rechunk so that the pod uses them.",
+  "localKnowledge.contextual.degraded":
+    "The context model is not available. The pod is processed without added context until it answers.",
+  "localKnowledge.contextual.unavailable":
+    "The context model is not available and strict mode is on. The pod cannot be processed until the model is set up.",
+  "localKnowledge.staleReason.stale": "The pod is out of date and should be processed again.",
+  "localKnowledge.staleReason.error": "The last run ended with errors.",
+  "localKnowledge.detail.partial.modelChanged.title": "The search model changed during processing",
+  "localKnowledge.detail.partial.modelChanging.title": "The search model was being changed",
+  "localKnowledge.detail.partial.earlierModel.title": "This pod needs processing",
+  "localKnowledge.detail.partial.failed.title": "Processing failed",
+  "localKnowledge.detail.partial.modelChanged.description.one":
+    "1 document was not processed. Process the pod again so that it answers with the current model.",
+  "localKnowledge.detail.partial.modelChanged.description.many":
+    "{count} documents were not processed. Process the pod again so that it answers with the current model.",
+  "localKnowledge.detail.partial.modelChanged.description.current":
+    "The pod answers with the current model. Process it again if its documents have changed since.",
+  "localKnowledge.detail.partial.modelChanged.description.none":
+    "Process the pod again so that it answers with the current model.",
+  "localKnowledge.source.state.notProcessed.one": "1 document not processed",
+  "localKnowledge.source.state.notProcessed.many": "{count} documents not processed",
+  "localKnowledge.failed.load": "Could not load the pod",
+  "localKnowledge.failed.loadList": "Could not load your pods",
+  "localKnowledge.failed.refresh": "Could not update the view",
+  "localKnowledge.failed.create": "Could not create the pod",
+  "localKnowledge.failed.createSet": "Could not create the Knowledge Pod Set",
+  "localKnowledge.failed.action": "The action did not complete",
+  "localKnowledge.failed.resume": "Could not continue processing",
+  "localKnowledge.failed.settings": "Could not save the settings",
+  "localKnowledge.failed.rename": "Could not save the name",
+  "localKnowledge.failed.add": "Could not add the documents",
+  "localKnowledge.failed.reconnect": "Could not connect the source again",
+  "localKnowledge.failed.pause": "Could not pause processing",
+  "localKnowledge.failed.remove": "Could not delete the pod",
+  "localKnowledge.failed.manual": "Could not refresh the manual",
+  "localKnowledge.error.unreachable":
+    "Keiko did not answer. Check that Keiko is still running, then try again.",
   "localKnowledge.error.unexpected": "An unexpected error occurred.",
   "localKnowledge.nativeDialog.busy": "A native dialog is already open. Close it first.",
   "localKnowledge.nativeDialog.unavailable":
@@ -439,7 +545,6 @@ export const EN_LOCAL_KNOWLEDGE_MESSAGES = {
   "localKnowledge.detail.noSelection":
     "No Knowledge Pod selected. Open one in the Knowledge Pods window.",
   "localKnowledge.detail.notFound": "This Knowledge Pod no longer exists. Choose All pods.",
-  "localKnowledge.detail.loadFailed": "Failed to load Knowledge Pod.",
   "localKnowledge.detail.retryLoad": "Retry loading Knowledge Pod detail",
   "localKnowledge.detail.routeError.title": "This Knowledge Pod page hit an error",
   "localKnowledge.detail.routeError.body":
@@ -620,7 +725,12 @@ export const EN_LOCAL_KNOWLEDGE_MESSAGES = {
     "This Knowledge Pod was removed from {count} Knowledge Pod Sets it belonged to.",
   "localKnowledge.detail.index.title": "Index status",
   "localKnowledge.detail.index.noJobRecorded": "No job recorded",
-  "localKnowledge.detail.index.runFailed": "Processing failed: {message}",
+  "localKnowledge.detail.index.notice.complete": "Index is complete",
+  "localKnowledge.detail.index.notice.incomplete": "Index is incomplete",
+  "localKnowledge.detail.compatibility.notice.ready": "Search model is ready",
+  "localKnowledge.detail.context.attention": "Contextual retrieval needs attention",
+  "localKnowledge.detail.context.savedTitle": "Saved",
+  "localKnowledge.detail.large.partialCoverage.title": "Partly covered",
   "localKnowledge.detail.index.eta": "ETA {duration}",
   "localKnowledge.detail.index.updating": "Updating every 2s",
   "localKnowledge.detail.index.latestRun": "Latest run",
@@ -637,7 +747,7 @@ export const EN_LOCAL_KNOWLEDGE_MESSAGES = {
   "localKnowledge.detail.index.failedDocuments.many":
     "{count} documents could not be processed. Successfully processed documents remain available. Use Repair failed files under Technical details › Maintenance to retry.",
   "localKnowledge.detail.index.embeddingStopped":
-    "Embedding stopped early: {message}. {count} chunks still need vectors.",
+    "Embedding stopped early: {message} {count} chunks still need vectors.",
   "localKnowledge.detail.index.missingVectors":
     "{count} chunks still need vectors for semantic search.",
   "localKnowledge.detail.index.unsupportedDocuments":
@@ -692,7 +802,7 @@ export const EN_LOCAL_KNOWLEDGE_MESSAGES = {
   "localKnowledge.detail.context.status.unavailable": "Unavailable",
   "localKnowledge.detail.context.status.disabled": "Disabled",
   "localKnowledge.detail.context.saved":
-    "Saved. Full rebuild / rechunk this pod to apply retrieval text changes.",
+    "Run Full rebuild / rechunk on this pod to apply the retrieval text changes.",
   "localKnowledge.detail.context.saveFailed": "Failed to save contextual retrieval.",
   "localKnowledge.detail.context.retrievalContext": "Retrieval context",
   "localKnowledge.detail.context.settingsSource": "settings: {source}",
@@ -742,6 +852,8 @@ export const EN_LOCAL_KNOWLEDGE_MESSAGES = {
   "localKnowledge.detail.jobs.status.running": "Running",
   "localKnowledge.detail.jobs.status.succeeded": "Succeeded",
   "localKnowledge.detail.jobs.status.completedWithErrors": "Completed with file errors",
+  "localKnowledge.detail.jobs.status.modelChanged": "Stopped: search model changed",
+  "localKnowledge.detail.jobs.status.modelChanging": "Stopped: search model was being changed",
   "localKnowledge.detail.jobs.status.failed": "Failed",
   "localKnowledge.detail.jobs.status.cancelled": "Cancelled",
   "localKnowledge.detail.large.title": "Large documents",
@@ -789,13 +901,17 @@ export const EN_LOCAL_KNOWLEDGE_MESSAGES = {
     "Processing with {to} failed for {failed} of {total} Knowledge Pods. The change completes once every pod is ready, deleted or left as it is.",
   "localKnowledge.migration.repair":
     "These Knowledge Pods used a different search model. They can answer again once they are processed with {to}: {names}.",
+  "localKnowledge.migration.repairNoTarget":
+    "These Knowledge Pods used a different search model. They need to be processed again before they can answer: {names}.",
+  "localKnowledge.migration.unknown.outdated":
+    "What is shown below may be out of date. Check again to see the current state.",
   "localKnowledge.migration.choose": "Choose what happens to each pod",
   "localKnowledge.migration.retry": "Retry",
   "localKnowledge.migration.repairAction": "Process these pods again",
   "localKnowledge.migration.running":
-    "Processing Knowledge Pods again with {to}. Until every chosen pod is ready, pods processed with {from} keep answering with it. Then ready pods answer with {to}. Pods left as they are need to be processed again before they can answer.",
+    "Processing Knowledge Pods again with {to}. Until every chosen pod is ready, pods processed with {from} keep answering with it. Then ready pods answer with {to}. Pods left on another model need to be processed again before they can answer.",
   "localKnowledge.migration.runningUnconfigured":
-    "Processing Knowledge Pods again with {to}. Processed pods answer again once every chosen pod is ready. Pods left as they are need to be processed again before they can answer.",
+    "Processing Knowledge Pods again with {to}. Processed pods answer again once every chosen pod is ready. Pods left on another model need to be processed again before they can answer.",
   "localKnowledge.migration.runningRepair":
     "Processing Knowledge Pods again with {to}. These pods answer again once all of them are ready. Every other pod keeps answering.",
   "localKnowledge.migration.stop": "Stop processing",
@@ -805,14 +921,25 @@ export const EN_LOCAL_KNOWLEDGE_MESSAGES = {
   "localKnowledge.migration.stopFailed": "Processing could not be stopped. Try again.",
   "localKnowledge.migration.confirm.title": "Change the search model?",
   "localKnowledge.migration.confirm.body":
-    "Pods processed with {from} keep answering with it until the change completes. Then ready pods answer with {to}. Pods left as they are need to be processed again before they can answer.",
+    "Pods processed with {from} keep answering with it until the change completes. Then ready pods answer with {to}. Pods left on another model need to be processed again before they can answer.",
   "localKnowledge.migration.confirm.bodyUnconfigured":
-    "Your Knowledge Pods were processed with {from}, which is no longer configured. Ready pods answer with {to} once the change completes. Pods left as they are need to be processed again before they can answer.",
+    "Your Knowledge Pods were processed with {from}, which is no longer configured. Ready pods answer with {to} once the change completes. Pods left on another model need to be processed again before they can answer.",
   "localKnowledge.migration.confirm.counts":
     "Knowledge Pods affected: {podCount}. Documents: {documentCount}.",
   "localKnowledge.migration.choose.title": "What should happen to each Knowledge Pod?",
   "localKnowledge.migration.choose.all": "For all pods",
   "localKnowledge.migration.choose.pod": "{name} · {documentCount} documents",
+  "localKnowledge.migration.choose.pod.one": "{name} · 1 document",
+  "localKnowledge.migration.choose.podCurrent":
+    "{name} · {documentCount} documents · already on {to}",
+  "localKnowledge.migration.choose.podCurrent.one": "{name} · 1 document · already on {to}",
+  "localKnowledge.migration.noTarget":
+    "No search model is configured. Choose one in Settings › Models to process these pods.",
+  "localKnowledge.migration.unknown.title": "Keiko could not check the search model",
+  "localKnowledge.migration.unknown.body":
+    "Check again to see whether one of them needs processing.",
+  "localKnowledge.migration.unknown.retry": "Check again",
+  "localKnowledge.migration.state.waiting": "Waiting: documents of this pod are being processed",
   "localKnowledge.migration.choose.missing":
     "Choose an option for every pod to continue. Still open: {count}.",
   "localKnowledge.migration.choice.reindex": "Process again",
@@ -840,7 +967,12 @@ export const EN_LOCAL_KNOWLEDGE_MESSAGES = {
   "localKnowledge.migration.state.stopped": "Stopped",
   "localKnowledge.migration.state.failed": "Failed: {reason}",
   "localKnowledge.migration.state.left": "Left as is: needs processing before it can answer",
+  "localKnowledge.migration.state.leftAnswering":
+    "Left as is: answers until the change is complete, then needs processing",
   "localKnowledge.migration.state.current": "Already on {to}: keeps answering",
+  "localKnowledge.migration.state.currentUnconfigured": "Already on {to}",
+  "localKnowledge.migration.state.currentAfterChange":
+    "Already on {to}: answers once the change is complete",
   "localKnowledge.migration.reason.incomplete": "some passages could not be processed",
   "localKnowledge.migration.reason.changed":
     "the pod changed during processing. Try again to include it",
@@ -848,6 +980,12 @@ export const EN_LOCAL_KNOWLEDGE_MESSAGES = {
     "the change was interrupted, for example by a restart. Try again to continue",
   "localKnowledge.migration.reason.policyDenied":
     "this pod's settings do not allow its content to be sent to a search model",
+  "localKnowledge.migration.reason.sourceRefused":
+    "Keiko does not read one of its sources. Open the pod and reconnect that source from another folder",
+  "localKnowledge.migration.reason.textMissing":
+    "part of its stored text is missing. Open the pod and choose Full rebuild / rechunk under Technical details › Maintenance",
+  "localKnowledge.migration.reason.textMissingUnconfigured":
+    "part of its stored text is missing. Retry and leave this pod as is. Then open it and choose Full rebuild / rechunk under Technical details › Maintenance",
   "localKnowledge.migration.reason.other":
     "the new model could not process it. Try again, or check the model connection if it fails again",
 } as const;

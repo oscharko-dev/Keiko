@@ -6,7 +6,7 @@ import { chatConnectedScopeIdentity } from "@oscharko-dev/keiko-contracts/bff-wi
 import type { Dispatch, RefObject, SetStateAction } from "react";
 import { canConnect, snapMap } from "../windows/connectionUtils";
 import type { SnapZone } from "../windows/connectionUtils";
-import { WIN_TYPES, type WindowType } from "../windows/WindowsRegistry";
+import { WINDOW_FRAME_BORDER_PX, WIN_TYPES, type WindowType } from "../windows/WindowsRegistry";
 import { isWindowTypeOffered } from "../windows/interfaceOffer";
 import type { AppWindow, Connection, ConnectingState, SnapPrev, View } from "../windows/types";
 import { clampWorkspaceGroupOrigin } from "../windowRecovery";
@@ -343,6 +343,14 @@ function fallbackRestoreGeometry(type: WindowType, vp: ViewportWorld): SnapPrev 
   };
 }
 
+function maximizedGeometry(
+  window: SnapPrev,
+  viewport: ViewportWorld,
+): SnapPrev & { readonly max: true; readonly prev: SnapPrev } {
+  const { x, y, w, h } = window;
+  return { ...viewport, max: true, prev: { x, y, w, h } };
+}
+
 function makeMaximize(args: MutateArgs): WorkspaceApi["maximize"] {
   const { setWins, zc, worldVP } = args;
   return (id) =>
@@ -368,12 +376,7 @@ function makeMaximize(args: MutateArgs): WorkspaceApi["maximize"] {
         }
         return {
           ...w,
-          max: true,
-          prev: { x: w.x, y: w.y, w: w.w, h: w.h },
-          x: vp.x,
-          y: vp.y,
-          w: vp.w,
-          h: vp.h,
+          ...maximizedGeometry(w, vp),
           z: ++zc.current,
         };
       });
@@ -476,16 +479,21 @@ function allocateNewWindow(args: NewWindowAllocationArgs): WindowAllocation {
   const identity = allocatedIdentity(args);
   if (identity === null) return { id: null, windows: args.list, refusal: "type-limit" };
   const { id, cfg } = identity;
+  const bounds = { x, y, w, h };
+  // The full Workbench can use a compact canvas even below its floating resize minimum.
+  const compact = WIN_TYPES.coding.tiny;
+  const firstWorkbench =
+    args.type === "coding" &&
+    args.vp.w - WINDOW_FRAME_BORDER_PX >= compact.w &&
+    args.vp.h - WINDOW_FRAME_BORDER_PX >= compact.h &&
+    !args.list.some(({ type }) => type === "coding");
+  const geometry = firstWorkbench ? maximizedGeometry(bounds, args.vp) : { ...bounds, max: false };
   const window: AppWindow = {
     id,
     type: args.type,
-    x,
-    y,
-    w,
-    h,
+    ...geometry,
     z: ++args.zc.current,
     cfg,
-    max: false,
     zoom: 1,
   };
   return {

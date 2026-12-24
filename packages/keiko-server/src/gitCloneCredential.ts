@@ -1,6 +1,3 @@
-import { createHash, randomBytes } from "node:crypto";
-import { mkdirSync, renameSync, statSync, writeFileSync, rmSync } from "node:fs";
-import { join } from "node:path";
 import { resolveRuntimeStateDir } from "@oscharko-dev/keiko-activity-log";
 import {
   gatewayTrustedCaCertificates,
@@ -21,6 +18,7 @@ import type { UiHandlerDeps } from "./deps.js";
 import { emitServerDiagnostic, serverDiagnosticFromError } from "./diagnostics-log.js";
 import { inspectGitHubWorkspaceRemote } from "./github/workspaceBinding.js";
 import { currentGatewayEgressConfig } from "./redaction-secrets.js";
+import { writeTrustedCaFile } from "./trusted-ca-file.js";
 
 /**
  * How one clone authenticates. A repository inside a verified GitHub Pod is cloned with that
@@ -102,9 +100,8 @@ const GIT_TRUST_DIRECTORY = "git-trust";
 
 /**
  * Git's `http.sslCAInfo` REPLACES Git's own roots, while Keiko's gateway ADDS its bundle to Node's.
- * So the file handed to Git holds the same combined list the gateway trusts, named by the SHA-256
- * of its content (concurrent clones write the same bytes to the same name), written atomically
- * with owner-only access and reused when present. Returns undefined when it cannot be written.
+ * So the file handed to Git holds the same combined list the gateway trusts. Returns undefined when
+ * it cannot be written.
  */
 function writeCombinedCaFile(
   stateDir: string,
@@ -112,21 +109,11 @@ function writeCombinedCaFile(
   report: TransportReport,
 ): string | undefined {
   try {
-    const pem = gatewayTrustedCaCertificates(caBundlePath).join("\n");
-    const digest = createHash("sha256").update(pem).digest("hex");
-    const directory = join(stateDir, GIT_TRUST_DIRECTORY);
-    const target = join(directory, `ca-${digest}.pem`);
-    mkdirSync(directory, { recursive: true, mode: 0o700 });
-    if (statSync(target, { throwIfNoEntry: false })?.isFile() === true) return target;
-    const temporary = `${target}.${randomBytes(6).toString("hex")}.tmp`;
-    try {
-      writeFileSync(temporary, `${pem}\n`, { mode: 0o600, flag: "wx" });
-      renameSync(temporary, target);
-    } catch (error) {
-      rmSync(temporary, { force: true });
-      throw error;
-    }
-    return target;
+    return writeTrustedCaFile(
+      stateDir,
+      GIT_TRUST_DIRECTORY,
+      gatewayTrustedCaCertificates(caBundlePath),
+    );
   } catch (error) {
     // Recorded, never silent: the transfer then refuses closed (an unusable CA path), and this line
     // names why under the transfer's correlation id.

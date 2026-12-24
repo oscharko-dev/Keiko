@@ -1,4 +1,4 @@
-// Knowledge Pods in a native Coding run. The human picks local Knowledge Pods (capsules or capsule
+// Knowledge Pods in a Coding run. The human picks local Knowledge Pods (capsules or capsule
 // sets) for the run; the run reads exactly those through Keiko's read-only Knowledge documents tool,
 // served by Keiko's managed MCP relay like the Jira and GitHub Pods. OpenCode sees an ordinary MCP
 // server: nothing here depends on its internals.
@@ -29,12 +29,14 @@ import {
   CODING_RUN_TOOL_LOG_OUTCOME_FIELDS,
   CODING_RUN_TOOL_LOG_SHAPE,
   CodingRunToolRelay,
+  type CodingRunToolConnections,
   type CodingRunToolInvocationContext,
   closeAllRuns,
   closeBoundRun,
   codingRunToolServerDefinition,
   type CodingRunToolAuthority,
 } from "./codingRunToolRelay.js";
+import type { CodingRuntimeTaskDispatcher } from "./productionCodingRuntimeHost.js";
 
 export const CODING_KNOWLEDGE_SERVER_NAME = "keiko-knowledge";
 /**
@@ -71,7 +73,10 @@ export interface CodingKnowledgePods {
     base: CodingJiraConnections | undefined,
     binding: CodingKnowledgePodBinding,
     authority: CodingKnowledgeRunAuthority,
-  ) => CodingJiraConnections;
+    modelWindowTokens?: number,
+  ) => CodingRunToolConnections;
+  /** A message of the person starts a new search turn of the run. */
+  readonly newSearchTurn: (runId: string) => void;
   readonly closeRun: (runId: string) => Promise<void>;
   readonly close: () => Promise<void>;
 }
@@ -98,7 +103,7 @@ const CODING_KNOWLEDGE_POD_OPERATION = defineActivityLogOperation({
       type: "string",
       dataClass: "closed-enum",
       required: true,
-      values: ["bind", "unbind"],
+      values: ["bind", "unbind", "search-turn"],
     },
     reason: {
       type: "string",
@@ -118,7 +123,7 @@ const CODING_KNOWLEDGE_POD_OPERATION = defineActivityLogOperation({
 function recordCodingKnowledgePod(
   log: ServerLogSink | undefined,
   runId: string,
-  action: "bind" | "unbind",
+  action: "bind" | "unbind" | "search-turn",
   reason: (typeof KNOWLEDGE_POD_REASONS)[number] | undefined,
   count?: number,
 ): void {
@@ -172,8 +177,10 @@ class CodingKnowledgePodService implements CodingKnowledgePods {
   readonly #log: ServerLogSink | undefined;
   readonly #bound = new Set<string>();
   readonly #relay: CodingRunToolRelay<CodingKnowledgePodBinding, KnowledgeContext>;
-  // One follow-up search state per run binding (#4799); it ends with the binding.
-  readonly #retrievalTurns = new WeakMap<CodingKnowledgePodBinding, KnowledgeRetrievalTurn>();
+  // One follow-up search state per message of a run (#4799); it ends with the run.
+  readonly #retrievalTurns = new Map<string, KnowledgeRetrievalTurn>();
+  // The window of each run's model, which decides how many passages a search returns.
+  readonly #modelWindows = new Map<string, number>();
 
   constructor(log: ServerLogSink | undefined) {
     this.#log = log;
@@ -191,19 +198,27 @@ class CodingKnowledgePodService implements CodingKnowledgePods {
         ...context,
         chatId: codingKnowledgeReader(authority.runId),
         knowledgeScopes: binding.scopes.map(scopeQuery),
-        knowledgeRetrievalTurn: this.#retrievalTurn(binding),
+        knowledgeRetrievalTurn: this.#retrievalTurn(authority.runId),
       }),
       log,
     });
   }
 
-  #retrievalTurn(binding: CodingKnowledgePodBinding): KnowledgeRetrievalTurn {
-    let turn = this.#retrievalTurns.get(binding);
+  #retrievalTurn(runId: string): KnowledgeRetrievalTurn {
+    let turn = this.#retrievalTurns.get(runId);
     if (turn === undefined) {
-      turn = createKnowledgeRetrievalTurn();
-      this.#retrievalTurns.set(binding, turn);
+      turn = createKnowledgeRetrievalTurn("run");
+      turn.modelWindowTokens = this.#modelWindows.get(runId);
+      this.#retrievalTurns.set(runId, turn);
     }
     return turn;
+  }
+
+  // Searches still running keep the turn they started in; the next one opens a fresh turn, which
+  // also takes the search model that is central then.
+  newSearchTurn(runId: string): void {
+    if (this.#retrievalTurns.delete(runId))
+      recordCodingKnowledgePod(this.#log, runId, "search-turn", undefined);
   }
 
   attach(deps: UiHandlerDeps): void {
@@ -262,11 +277,15 @@ class CodingKnowledgePodService implements CodingKnowledgePods {
     base: CodingJiraConnections | undefined,
     binding: CodingKnowledgePodBinding,
     authority: CodingKnowledgeRunAuthority,
-  ): CodingJiraConnections {
+    modelWindowTokens?: number,
+  ): CodingRunToolConnections {
+    if (modelWindowTokens !== undefined) this.#modelWindows.set(authority.runId, modelWindowTokens);
     return this.#relay.connections(base, binding, authority);
   }
 
   closeRun(runId: string): Promise<void> {
+    this.#retrievalTurns.delete(runId);
+    this.#modelWindows.delete(runId);
     return closeBoundRun(this.#relay, this.#bound, runId, () => {
       recordCodingKnowledgePod(this.#log, runId, "unbind", undefined);
     });
@@ -279,4 +298,28 @@ class CodingKnowledgePodService implements CodingKnowledgePods {
 
 export function createCodingKnowledgePods(log: ServerLogSink | undefined): CodingKnowledgePods {
   return new CodingKnowledgePodService(log);
+}
+
+/**
+ * The run's task dispatcher, telling the Knowledge Pods about every message it hands to the run: a
+ * follow-up, a replacement into a pause or a message into a running turn starts a new search turn.
+ */
+export function withKnowledgeSearchTurns(
+  dispatcher: CodingRuntimeTaskDispatcher,
+  pods: CodingKnowledgePods | undefined,
+): CodingRuntimeTaskDispatcher {
+  if (pods === undefined) return dispatcher;
+  const { dispatch, replace, deliver } = dispatcher;
+  const inNewTurn =
+    <Request extends { readonly runId: string }, Result>(send: (request: Request) => Result) =>
+    (request: Request): Result => {
+      pods.newSearchTurn(request.runId);
+      return send(request);
+    };
+  return {
+    ...dispatcher,
+    dispatch: inNewTurn(dispatch),
+    ...(replace === undefined ? {} : { replace: inNewTurn(replace) }),
+    ...(deliver === undefined ? {} : { deliver: inNewTurn(deliver) }),
+  };
 }

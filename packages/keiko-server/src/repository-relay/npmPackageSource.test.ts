@@ -61,6 +61,18 @@ describe("resolveNpmPackageSource", () => {
 });
 
 describe("mergedNpmConfig", () => {
+  it.each(["user", "global"])(
+    "adds nothing for an absent layer and reads a single %s file of any length",
+    (layer) => {
+      const source = ("registry=" + NEXUS + "\n#").padEnd(262144, "x");
+      const merged = mergedNpmConfig({ ...FILES, [layer]: source });
+      expect(merged).toHaveLength(source.length);
+      expect(resolveNpmPackageSource(merged, {})).toMatchObject({ registryUrl: NEXUS });
+      const longer = mergedNpmConfig({ ...FILES, [layer]: source + "x" });
+      expect(resolveNpmPackageSource(longer, {})).toMatchObject({ registryUrl: NEXUS });
+    },
+  );
+
   it("layers the global file, the user file and the environment in npm's precedence", () => {
     const merged = mergedNpmConfig(
       {

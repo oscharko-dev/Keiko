@@ -19,6 +19,8 @@ export interface PodSpec {
   readonly capsuleId: string;
   readonly text: string;
   readonly name?: string;
+  /** The chunk size the Pod was indexed with; small by default, so a short text has many chunks. */
+  readonly maxChunkTokens?: number;
 }
 
 /** A specification of `count` requirements in the Markdown layout of the lab corpus. */
@@ -102,7 +104,7 @@ function podSeedSpec(pod: PodSpec): Parameters<typeof seedCapsuleWithVectors>[1]
       characterStart: 0,
       characterEnd: pod.text.length,
     },
-    chunkingOptions: { maxTokens: 120, minTokens: 0, overlapTokens: 0 },
+    chunkingOptions: { maxTokens: pod.maxChunkTokens ?? 120, minTokens: 0, overlapTokens: 0 },
   };
 }
 
@@ -239,9 +241,11 @@ function progressOf(count: number): JiraReport["progress"] {
       noCategory: 0,
       donePercent: 0,
       estimate: { total: 0, done: 0, remaining: 0, unestimated: count },
+      time: null,
     },
     byType: [],
     byStatus: [],
+    byAssignee: [],
     unassigned: count,
     overdue: 0,
   };
@@ -265,6 +269,7 @@ function noCompliance(): JiraReport["compliance"] {
     issuesWithDeviations: 0,
     deviationCount: 0,
     byRule: [],
+    byDetail: [],
     deviations: [],
   };
 }

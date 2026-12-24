@@ -223,6 +223,19 @@ describe("planReleaseCandidate", () => {
     expect(gather(fakeGithub(), published).reason).toContain("already published");
   });
 
+  // Exit 0 with anything but the version was read as "not published" until #4931.
+  it.each([
+    ["no output", { status: 0, stdout: "", stderr: "" }],
+    ["another version", { status: 0, stdout: '"1.0.2"\n', stderr: "" }],
+    ["a login page", { status: 0, stdout: "<html>", stderr: "" }],
+    ["a not-found code of a lookup that succeeded", { status: 0, stdout: "", stderr: "E404" }],
+    ["an outage", { status: 1, stdout: "", stderr: "npm error code ECONNRESET" }],
+    ["a stopped lookup", { status: null, stdout: "", stderr: "E404" }],
+    ["a failed start", { status: null, error: new Error("ENOENT") }],
+  ])("decides nothing when npm answers with %s", (_label, answer) => {
+    expect(() => gather(fakeGithub(), () => answer)).toThrow("npm could not say whether");
+  });
+
   it("treats a version with a GitHub release as published", () => {
     const github = fakeGithub({ [`repos/${REPO}/releases/tags/${TAG}`]: ok({ id: 1 }) });
     expect(gather(github).reason).toContain("already published");

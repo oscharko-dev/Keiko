@@ -129,6 +129,52 @@ describe("verified commit outcome in the Code task", () => {
     ).toBeInTheDocument();
   });
 
+  // One place says it: the result card has the reason and the way on.
+  it("gives way to the result card that states a commit that did not happen", () => {
+    const refused = { ...blocked(), reason: "buffers-dirty" } as const;
+    Reflect.deleteProperty(refused, "blockReason");
+    const { rerender } = render(
+      <CodingWorkbenchCommitResult result={refused} runId="run-1" statedInCard />,
+    );
+    expect(screen.queryByTestId("cwb-commit-result")).toBeNull();
+    // What was not shown is not reported as shown.
+    expect(shown).toEqual([]);
+    rerender(<CodingWorkbenchCommitResult result={refused} runId="run-1" />);
+    expect(screen.getByTestId("cwb-commit-result")).toBeVisible();
+  });
+
+  it("keeps the receipt of a commit that happened beside a later one that did not", () => {
+    render(<CodingWorkbenchCommitResult result={receipt()} runId="run-1" statedInCard />);
+    expect(screen.getByTestId("cwb-commit-result")).toHaveAttribute("data-state", "succeeded");
+  });
+
+  it("stays beside the result card for what the project's rules found", () => {
+    render(<CodingWorkbenchCommitResult result={blocked()} runId="run-1" statedInCard />);
+    expect(screen.getByTestId("cwb-commit-result")).toHaveAttribute("data-state", "blocked");
+  });
+
+  it("names the red check that holds the commit and the next step", async () => {
+    const base = blocked();
+    Reflect.deleteProperty(base, "blockReason");
+    render(
+      <CodingWorkbenchCommitResult
+        result={{
+          ...base,
+          status: "verification-failed",
+          reason: "earlier-check-failed",
+          failedChecks: ["test", "lint"],
+        }}
+        runId="run-1"
+      />,
+    );
+    const message = screen.getByTestId("cwb-commit-red-check");
+    expect(message).toHaveAttribute("data-tone", "warn");
+    expect(message).toHaveTextContent("Failed and not passed since: Tests, Lint");
+    expect(message).toHaveTextContent("Once it passes, ask Keiko to commit again.");
+    expect(screen.queryByRole("button", { name: /approve/iu })).not.toBeInTheDocument();
+    expect(await axe(document.body)).toHaveNoViolations();
+  });
+
   it("removes an old receipt on a run switch and does not repeat its diagnostic on a reread", () => {
     const { rerender } = render(<CodingWorkbenchCommitResult result={receipt()} runId="run-1" />);
     rerender(<CodingWorkbenchCommitResult result={receipt()} runId="run-1" />);

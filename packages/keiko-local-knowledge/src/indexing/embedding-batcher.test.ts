@@ -1743,7 +1743,8 @@ describe("embedChunkBatch — activity log", () => {
         chunkCount: chunks.length,
         vectorCount: 0,
         capsuleIdDigest: CONTEXT.capsuleIdDigest,
-        failureKind: "PERSISTENCE_FAILED",
+        // What stopped the write; that it was a write is the operation's name.
+        failureKind: "RangeError",
       });
       // The whole point: the run must NOT look like it completed.
       expect(log.ops()).not.toContain("embedding.batch.completed");

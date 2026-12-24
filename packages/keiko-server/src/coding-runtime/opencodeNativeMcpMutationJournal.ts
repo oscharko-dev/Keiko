@@ -119,6 +119,47 @@ function releaseUndispatched(journal: ChatToolMutationStore, invocationId: strin
   else retainUnconfirmed(journal, invocationId);
 }
 
+/** Jira refused the dispatched write with its error document: it is settled as rejected. */
+function settleRejected(journal: ChatToolMutationStore, invocationId: string): void {
+  const current = journal.find(invocationId);
+  if (current === undefined || current.phase === "settled") return;
+  journal.settle(invocationId, "rejected", undefined, { jiraErrorDocument: true });
+}
+
+type Settlements = Pick<
+  ManagedMcpMutationInvocation,
+  "release" | "reject" | "acknowledge" | "fail"
+>;
+
+/** How one permitted write ends; each ending but an acknowledged one frees the result reservation. */
+function settlements(
+  journal: ChatToolMutationStore,
+  invocationId: string,
+  releaseReservation: (() => void) | undefined,
+): Settlements {
+  const then = (settle: () => void) => (): void => {
+    try {
+      settle();
+    } finally {
+      releaseReservation?.();
+    }
+  };
+  return {
+    release: then(() => {
+      releaseUndispatched(journal, invocationId);
+    }),
+    reject: then(() => {
+      settleRejected(journal, invocationId);
+    }),
+    acknowledge: (): void => {
+      journal.acknowledgeMcp(invocationId, true);
+    },
+    fail: then(() => {
+      retainUnconfirmed(journal, invocationId);
+    }),
+  };
+}
+
 interface NativeMcpJournalInput {
   readonly store: UiStore;
   readonly snapshots: Pick<CodingRuntimeSnapshotStore, "get">;
@@ -275,23 +316,7 @@ class NativeMutationJournal implements NativeMcpMutationJournal {
             mcpActionDigest: consumer.mcpActionDigest,
           }),
         ),
-      release: (): void => {
-        try {
-          releaseUndispatched(this.#journal, record.invocationId);
-        } finally {
-          releaseReservation?.();
-        }
-      },
-      acknowledge: (): void => {
-        this.#journal.acknowledgeMcp(record.invocationId, true);
-      },
-      fail: (): void => {
-        try {
-          retainUnconfirmed(this.#journal, record.invocationId);
-        } finally {
-          releaseReservation?.();
-        }
-      },
+      ...settlements(this.#journal, record.invocationId, releaseReservation),
     };
   }
   private resultCapture(

@@ -91,7 +91,7 @@ interface Installed {
   readonly workspace: string;
 }
 
-// Installs a fresh workspace made of `files`, each a JSON document at its relative path, and returns
+// Installs a fresh workspace made of `files`, a raw string or a JSON document at its relative path, and returns
 // npm's exit code and output. `env` overrides the lane's configuration for this one install, and
 // `args` the install's own argument vector.
 async function npmInstallTree(
@@ -103,7 +103,10 @@ async function npmInstallTree(
   const workspace = mkdtempSync(join(lane.root, "workspace-"));
   for (const [path, content] of Object.entries(files)) {
     mkdirSync(dirname(join(workspace, path)), { recursive: true });
-    writeFileSync(join(workspace, path), JSON.stringify(content));
+    writeFileSync(
+      join(workspace, path),
+      typeof content === "string" ? content : JSON.stringify(content),
+    );
   }
   const child = spawn("npm", [...args], {
     cwd: workspace,
@@ -118,6 +121,19 @@ async function npmInstallTree(
   child.stderr.on("data", collect);
   const [code] = (await once(child, "close")) as [number | null];
   return { code: code ?? -1, output, workspace };
+}
+
+/** One setting as npm itself resolves it under the lane's configuration. */
+async function npmSetting(lane: Lane, name: string, env: NodeJS.ProcessEnv): Promise<string> {
+  const child = spawn("npm", ["config", "get", name], {
+    cwd: mkdtempSync(join(lane.root, "config-")),
+    env: { ...lane.env, ...env },
+    stdio: ["ignore", "pipe", "ignore"],
+  });
+  let output = "";
+  child.stdout.on("data", (chunk: Buffer) => (output += chunk.toString("utf8")));
+  await once(child, "close");
+  return output.trim();
 }
 
 // Installs one dependency in a fresh workspace.
@@ -169,6 +185,21 @@ describe.skipIf(process.platform === "win32")("npm under the registry egress con
     expect(lane.dialled()).toBe(0);
   }, 60_000);
 
+  // npm passes over an empty variable, so a global `noproxy` once led past the egress proxy.
+  it.each([
+    ["noproxy", "example.test", ""],
+    ["cafile", "/corp/ca.pem", "null"],
+    ["ca", "corp", "null"],
+    ["strict-ssl", "false", "true"],
+  ])("lets no global npm configuration decide %s", async (name, value, expected) => {
+    const file = join(mkdtempSync(join(lane.root, "global-")), "npmrc");
+    writeFileSync(file, `${name}=${value}\n`);
+    // Without the egress configuration the global one decides, so the test sees what it guards.
+    const bare = { npm_config_globalconfig: file, npm_config_userconfig: "/dev/null" };
+    expect(await npmSetting(lane, name, bare)).toBe(value);
+    expect(await npmSetting(lane, name, { npm_config_globalconfig: file })).toBe(expected);
+  });
+
   it("refuses a tarball file before reading it", async () => {
     const before = lane.proxy.counts();
 
@@ -218,43 +249,49 @@ describe.skipIf(process.platform === "win32")("npm under the registry egress con
   // #4522, #4878 canary: a governed install, for the run's own shell or for the governed steps, runs no
   // lifecycle script, neither a package's in the tree nor the project's own, and with `--no-save`
   // writes no lockfile the project did not have.
-  it("runs no lifecycle script and writes no lockfile (#4522, #4878)", async () => {
-    const before = lane.proxy.counts();
-    const marker = (name: string): string => `node -e "require('fs').writeFileSync('${name}', '')"`;
-    const lifecycle = (prefix: string): Readonly<Record<string, string>> => ({
-      preinstall: marker(`${prefix}-preinstall`),
-      install: marker(`${prefix}-install`),
-      postinstall: marker(`${prefix}-postinstall`),
-      prepare: marker(`${prefix}-prepare`),
-    });
+  it.each(["", "package-lock=false"])(
+    "runs no lifecycle script and writes no lockfile (#4522, #4878) %s",
+    async (setting) => {
+      const before = lane.proxy.counts();
+      const marker = (name: string): string =>
+        `node -e "require('fs').writeFileSync('${name}', '')"`;
+      const lifecycle = (prefix: string): Readonly<Record<string, string>> => ({
+        preinstall: marker(`${prefix}-preinstall`),
+        install: marker(`${prefix}-install`),
+        postinstall: marker(`${prefix}-postinstall`),
+        prepare: marker(`${prefix}-prepare`),
+      });
 
-    const { code, output, workspace } = await npmInstallTree(
-      lane,
-      {
-        "package.json": {
-          name: "egress-probe",
-          private: true,
-          workspaces: ["packages/*"],
-          scripts: lifecycle("root"),
-          dependencies: { a: "1.0.0" },
+      const { code, output, workspace } = await npmInstallTree(
+        lane,
+        {
+          "package.json": {
+            name: "egress-probe",
+            private: true,
+            workspaces: ["packages/*"],
+            scripts: lifecycle("root"),
+            dependencies: { a: "1.0.0" },
+          },
+          ...(setting ? { ".npmrc": setting + "\n" } : {}),
+          "packages/a/package.json": { name: "a", version: "1.0.0", scripts: lifecycle("member") },
         },
-        "packages/a/package.json": { name: "a", version: "1.0.0", scripts: lifecycle("member") },
-      },
-      {},
-      DEPENDENCY_INSTALL_ARGS,
-    );
+        {},
+        DEPENDENCY_INSTALL_ARGS,
+      );
 
-    expect({ code, output }).toMatchObject({ code: 0 });
-    expect(lstatSync(join(workspace, "node_modules", "a")).isSymbolicLink()).toBe(true);
-    for (const stage of ["preinstall", "install", "postinstall", "prepare"]) {
-      expect(existsSync(join(workspace, `root-${stage}`))).toBe(false);
-      expect(existsSync(join(workspace, "packages", "a", `member-${stage}`))).toBe(false);
-    }
-    expect(existsSync(join(workspace, "package-lock.json"))).toBe(false);
-    expect(existsSync(join(workspace, "node_modules", ".package-lock.json"))).toBe(true);
-    expect(lane.proxy.counts()).toEqual(before);
-    expect(lane.dialled()).toBe(0);
-  }, 60_000);
+      expect({ code, output }).toMatchObject({ code: 0 });
+      expect(lstatSync(join(workspace, "node_modules", "a")).isSymbolicLink()).toBe(true);
+      for (const stage of ["preinstall", "install", "postinstall", "prepare"]) {
+        expect(existsSync(join(workspace, `root-${stage}`))).toBe(false);
+        expect(existsSync(join(workspace, "packages", "a", `member-${stage}`))).toBe(false);
+      }
+      expect(existsSync(join(workspace, "package-lock.json"))).toBe(false);
+      expect(existsSync(join(workspace, "node_modules", ".package-lock.json"))).toBe(true);
+      expect(lane.proxy.counts()).toEqual(before);
+      expect(lane.dialled()).toBe(0);
+    },
+    60_000,
+  );
 
   it.each([
     ["git+https", (loopback: string): string => `git+https://${loopback}/probe.git`],

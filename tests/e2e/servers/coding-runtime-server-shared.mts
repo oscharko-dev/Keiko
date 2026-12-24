@@ -38,6 +38,7 @@ import { createCodingRuntimeEvidenceAggregator } from "../../../packages/keiko-s
 import { createCodingRuntimeEditorMutationLeaseBroker } from "../../../packages/keiko-server/src/coding-runtime/codingRuntimeEditorMutationLeaseCoordinator.js";
 import {
   createScriptedOpenCodeHarness,
+  type ScriptedTurnFileDiff,
   scriptedFunctionalPortable,
   type ScriptedOpenCodeHarness,
 } from "../../../packages/keiko-server/src/coding-runtime/opencodeFunctionalHarness/_support.js";
@@ -81,6 +82,7 @@ import { runMigrations } from "../../../packages/keiko-server/src/store/schema.j
 import { HERMETIC_OUTBOUND_ENV } from "../support/dev-server-env.js";
 import { buildActiveWorkspacePointerStoreOverDatabase } from "../../../packages/keiko-server/src/task-workspace/active-store.js";
 import { createWorkspaceLifecycleService } from "../../../packages/keiko-server/src/task-workspace/lifecycle.js";
+import { withLocalCheckout } from "../../../packages/keiko-server/src/task-workspace/local-checkout.js";
 import { createWorkspaceMutexRegistry } from "../../../packages/keiko-server/src/task-workspace/mutex.js";
 import { createWorkspaceProvisioningService } from "../../../packages/keiko-server/src/task-workspace/provisioning.js";
 import { createWorkspaceReconciliationService } from "../../../packages/keiko-server/src/task-workspace/reconciliation.js";
@@ -165,6 +167,11 @@ export interface CodingRuntimeJourneyServerConfig {
   /** Hold after the real verification tool completes so the journey can prove cancellation. */
   readonly holdAfterVerification?: boolean;
   /**
+   * As a macOS native run: every turn only answers and reports a changed file, so the settled run
+   * keeps its Undo window open.
+   */
+  readonly undoableTurn?: boolean;
+  /**
    * Wires the scripted governed verification tool to the SAME real, persisted
    * `WorkspaceScriptTrustService` decision the Editor's own trust routes read (ADR-0147 D3),
    * instead of the fixture's default `() => true` stand-in. A repository starts `restricted`
@@ -177,6 +184,8 @@ export interface CodingRuntimeJourneyServerConfig {
   readonly requireVerificationScriptTrust?: boolean;
   /** Actual runtime search result must determine the model boundary's subsequent read. */
   readonly proveRepositorySearch?: boolean;
+  /** The repository's tests are red once and green afterwards (commit journeys). */
+  readonly redTestsOnce?: boolean;
   /** #3417: the runtime's own skill discovery must determine the skill the model invokes. */
   readonly proveSkillDiscovery?: boolean;
   readonly defaultPort: number;
@@ -255,6 +264,20 @@ function writeRepositorySkillFixture(repository: string): void {
   writeFileSync(join(directory, "SKILL.md"), functionalRepositorySkillText());
 }
 
+// Tests that are red on their first run in a workspace and green on every later one, without a
+// change to the files under commit: the marker is ignored by Git.
+function writeRedOnceTests(repository: string): void {
+  writeFileSync(join(repository, ".gitignore"), ".red-once\n");
+  writeFileSync(
+    join(repository, "red-once.cjs"),
+    'const fs = require("node:fs");\n' +
+      'if (!fs.existsSync(".red-once")) {\n' +
+      '  fs.writeFileSync(".red-once", "");\n' +
+      "  process.exit(1);\n" +
+      "}\n",
+  );
+}
+
 function createRepositoryFixture(config: CodingRuntimeJourneyServerConfig, stateDir: string): void {
   const repository = config.repositoryRoot(stateDir);
   mkdirSync(dirname(join(repository, config.targetRelativePath)), { recursive: true });
@@ -269,10 +292,12 @@ function createRepositoryFixture(config: CodingRuntimeJourneyServerConfig, state
       scripts: {
         typecheck:
           config.commit === true ? "node --check src/example.ts" : 'node -e "process.exit(0)"',
+        ...(config.redTestsOnce === true ? { test: "node red-once.cjs" } : {}),
       },
     }),
   );
   if (config.proveSkillDiscovery === true) writeRepositorySkillFixture(repository);
+  if (config.redTestsOnce === true) writeRedOnceTests(repository);
   git(repository, ["add", "."]);
   git(repository, ["commit", "-q", "-m", `${config.fixtureId} fixture`]);
   if (config.commit === true) {
@@ -284,6 +309,23 @@ function createRepositoryFixture(config: CodingRuntimeJourneyServerConfig, state
     git(repository, ["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"]);
     config.issue.initialize(stateDir);
   }
+}
+
+// The composed product wraps the managed lifecycle with the Local and folder selections
+// (`deps.ts`). The Workbench binds the Local checkout as soon as it opens, so a journey server
+// without them answers that with 503 and the window shows a failed checkout.
+function createJourneyLifecycle(
+  options: Parameters<typeof createWorkspaceLifecycleService>[0],
+  uiStore: Parameters<typeof withLocalCheckout>[2],
+): JourneyWorkspaceServices["lifecycle"] {
+  const { activePointerStore, store, evidenceStore, redactString, now } = options;
+  return withLocalCheckout(
+    createWorkspaceLifecycleService(options),
+    activePointerStore,
+    uiStore,
+    store,
+    { evidenceStore, redactString, now },
+  );
 }
 
 function createWorkspaceServices(managedRoot: string): JourneyWorkspaceServices {
@@ -311,12 +353,10 @@ function createWorkspaceServices(managedRoot: string): JourneyWorkspaceServices 
     },
     mutex,
   });
-  const lifecycle = createWorkspaceLifecycleService({
-    ...shared,
-    activePointerStore,
-    provisioning,
-    mutex,
-  });
+  const lifecycle = createJourneyLifecycle(
+    { ...shared, activePointerStore, provisioning, mutex },
+    uiStore,
+  );
   const reconciliation = createWorkspaceReconciliationService({
     ...shared,
     activePointerStore,
@@ -551,6 +591,7 @@ function scriptedResolver(
     verifiedCommit,
     createSupervisor: scripted.createSupervisor,
     resolveManagedModelProfile: scriptedManagedModelProfile,
+    ...(config.undoableTurn === true ? { toolProfile: "native" as const } : {}),
     ...(commit === undefined
       ? {}
       : {
@@ -688,6 +729,21 @@ function deferredJourneyCommit(
   });
 }
 
+function journeyHarness(
+  config: CodingRuntimeJourneyServerConfig,
+  commit: CodingIssueCommitFixture | undefined,
+): ScriptedOpenCodeHarness {
+  const turnDiff: readonly ScriptedTurnFileDiff[] = [
+    { file: config.targetRelativePath, status: "modified", additions: 1, deletions: 1 },
+  ];
+  return createScriptedOpenCodeHarness({
+    generatedTools: config.commit === true,
+    pluginVersion: "v2",
+    ...(config.undoableTurn === true ? { turnDiff } : {}),
+    ...(commit === undefined ? {} : { observePhase: commit.observeToolPhase.bind(commit) }),
+  });
+}
+
 function scriptedComposition(
   config: CodingRuntimeJourneyServerConfig,
   stateDir: string,
@@ -699,14 +755,10 @@ function scriptedComposition(
     mkdirSync(join(bffStateRoot, dir), { recursive: true, mode: 0o700 });
   }
   writeJourneyGatewayConfig(config, bffStateRoot);
-  const script = journeyScript(config, stateDir);
+  const script = compositionScript(config, stateDir);
   const holder: { deps?: UiHandlerDeps } = {};
   const commit = commitFixtureFor(config, stateDir, services, holder);
-  const scripted = createScriptedOpenCodeHarness({
-    generatedTools: config.commit === true,
-    pluginVersion: "v2",
-    ...(commit === undefined ? {} : { observePhase: commit.observeToolPhase.bind(commit) }),
-  });
+  const scripted = journeyHarness(config, commit);
   const runtimeMutationLeaseBroker = createCodingRuntimeEditorMutationLeaseBroker();
   // Every prompt proves its live pre-PR lineage through the production snapshot owner, including
   // read/edit-only journeys. Omitting delivery controls must not omit that budget dependency.
@@ -784,6 +836,15 @@ function pairingSecretEnvironment(secret: string | undefined): NodeJS.ProcessEnv
   return secret === undefined || secret.length === 0
     ? {}
     : { [SESSION_PAIRING_LAUNCHER_SECRET_ENV]: secret };
+}
+
+function compositionScript(
+  config: CodingRuntimeJourneyServerConfig,
+  stateDir: string,
+): ScriptState {
+  if (config.undoableTurn !== true) return journeyScript(config, stateDir);
+  const { originalContent: old, editedContent: next } = config;
+  return { mode: "answer", calls: 0, old, next };
 }
 
 function journeyScript(config: CodingRuntimeJourneyServerConfig, stateDir: string): ScriptState {

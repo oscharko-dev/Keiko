@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { evidenceArtifactPath, evidenceScreenshotPath } from "./evidence.js";
 import { formatViolations, runAxe, seriousOrCritical } from "./axe.js";
+import { settleAnimations } from "./settle-animations.js";
 import { join } from "node:path";
 import { readActivityLogText } from "../../../scripts/lib/activity-log-files.mjs";
 
@@ -166,11 +167,7 @@ async function captureApprovalModes(
   for (const mode of MODES) {
     await applyMode(page, frameSelector, mode);
     await page.getByRole("region", { name: reviewLabel }).scrollIntoViewIfNeeded();
-    await page.locator(surface).evaluate(async (element) => {
-      await Promise.allSettled(
-        element.getAnimations({ subtree: true }).map((animation) => animation.finished),
-      );
-    });
+    await settleAnimations(page.locator(surface));
     const violations = await runAxe(page, surface);
     expect(seriousOrCritical(violations), formatViolations(violations)).toEqual([]);
     const overflow = await page

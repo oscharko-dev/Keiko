@@ -81,19 +81,20 @@ export function observeModelText(
 }
 
 // The sample the window starts at: the newest one at or before its start, else the oldest one. The
-// sample of the first output is never a base: it is written the moment the output starts, while
-// every later count arrives on the producer's own interval, up to one interval after its text
-// (audit 2026-12-18), so measuring from it under-reads by that lag over the whole first window.
+// sample of the first output is never a base, nor is the first one after a pause: each is written the
+// moment the text starts (again), while every later count arrives on the producer's own interval, up
+// to one interval after its text (audit 2026-12-18), so measuring from it under-reads by that lag
+// over the whole first window. The first count after a pause also holds text from before it.
 function windowBase(trace: ModelSpeedTrace, windowStart: number): Sample | undefined {
-  const usable = trace.samples.filter((sample) => sample.at !== trace.firstTokenAt);
-  let base = usable[0];
-  let previous: Sample | undefined;
-  for (const sample of usable) {
+  let base: Sample | undefined;
+  let previousAt: number | undefined;
+  for (const sample of trace.samples) {
     // A pause longer than the freeze (a tool call, a thinking stretch) is no slow model: the rate
     // starts again after it, as `tickModelSpeed` held it still during it.
-    const resumed = previous !== undefined && sample.at - previous.at > MODEL_SPEED_FREEZE_MS;
-    if (resumed || sample.at <= windowStart) base = sample;
-    previous = sample;
+    const resumed = previousAt !== undefined && sample.at - previousAt > MODEL_SPEED_FREEZE_MS;
+    if (resumed || sample.at === trace.firstTokenAt) base = undefined;
+    else if (base === undefined || sample.at <= windowStart) base = sample;
+    previousAt = sample.at;
   }
   return base;
 }

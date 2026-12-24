@@ -5,12 +5,14 @@
 import { StrictMode } from "react";
 import * as errorEvidence from "@/lib/client-error-evidence";
 import * as clientDiagnostics from "@/lib/client-diagnostics";
-import { existsSync, readFileSync } from "node:fs";
-import { dirname, resolve } from "node:path";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { axe } from "jest-axe";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "@/lib/api";
+import { onBrowserConnectRequest } from "@/lib/browser-connect-request";
+import { notifyCodingAppSessionEstablished } from "@/lib/coding-app-session-client";
 import { EN_MESSAGES } from "@/lib/i18n-messages.en";
 import { DE_MESSAGES } from "@/lib/i18n-messages.de";
 import {
@@ -19,13 +21,15 @@ import {
   loadLocaleMessages,
   resetLoadedMessageCatalogs,
 } from "@/lib/i18n";
+import { loadOptionalWidgetMessages } from "@/lib/optional-widget-i18n";
+import styles from "./ErrorNotice.module.css";
 import { canonicalSupportReportFixture } from "@/test-utils/support-report-fixture";
 import * as reportApi from "@/lib/support-report-api";
 import { resetSupportReportOutcomesForTests } from "./SupportReportButton";
 import { ErrorNoticeFromError } from "./ErrorNotice";
+import { ConnectorWindowsProvider } from "./connector-windows-context";
 import { formatUserError } from "./format-error";
 import { OPEN_MODEL_SETTINGS_EVENT } from "./widgets/panels/settingsPanelEvents";
-import styles from "./ErrorNotice.module.css";
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -34,34 +38,46 @@ afterEach(() => {
   resetLoadedMessageCatalogs();
 });
 
-function renderInLocale(error: unknown, locale: "en" | "de"): ReturnType<typeof render> {
+function renderInLocale(
+  error: unknown,
+  locale: "en" | "de",
+  onDismiss?: () => void,
+): ReturnType<typeof render> {
   window.localStorage.setItem(I18N_STORAGE_KEY, locale);
   return render(
     <I18nProvider>
-      <ErrorNoticeFromError error={error} fallback="Could not send message." />
+      <ErrorNoticeFromError
+        error={error}
+        fallback="Could not send message."
+        onDismiss={onDismiss}
+      />
     </I18nProvider>,
   );
 }
 
-function errorNoticeLayoutStyle(): HTMLStyleElement {
-  const path = ["src/app/globals.css", "packages/keiko-ui/src/app/globals.css"]
-    .map((candidate) => resolve(process.cwd(), candidate))
-    .find((candidate) => existsSync(candidate));
-  if (path === undefined) throw new Error("Missing production stylesheet");
-  const css = readFileSync(path, "utf8");
-  const start = css.indexOf(".ui-error-notice-title-row {");
-  const end = css.indexOf(".ui-error-notice-close:hover", start);
-  if (start < 0 || end < 0) throw new Error("Missing production notice layout rules");
-  const localCss = readFileSync(
-    resolve(dirname(path), "components/desktop/ErrorNotice.module.css"),
-    "utf8",
-  );
-  const style = document.createElement("style");
-  // Apply the real module rule with its loader-assigned class in the jsdom stylesheet.
-  style.textContent = css.slice(start, end) + localCss.replaceAll(".cmpText", `.${styles.cmpText}`);
-  document.head.append(style);
-  return style;
-}
+describe("the copy button of an error", () => {
+  it("copies what the notice says, and has copied nothing of the next error", async () => {
+    const writeText = vi.fn((_text: string) => Promise.resolve());
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+    try {
+      const { rerender } = renderInLocale(new ApiError("CODE_A", "First failure.", 500), "en");
+      fireEvent.click(screen.getByRole("button", { name: "Copy error text" }));
+      await screen.findByRole("button", { name: "Copied" });
+      expect(writeText.mock.calls[0]?.[0]).toContain("CODE_A");
+      rerender(
+        <I18nProvider>
+          <ErrorNoticeFromError
+            error={new ApiError("CODE_B", "Second failure.", 500)}
+            fallback="Could not send message."
+          />
+        </I18nProvider>,
+      );
+      expect(screen.getByRole("button", { name: "Copy error text" })).toBeInTheDocument();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
 
 describe("ErrorNoticeFromError — correlation support id", () => {
   it("prepares a direct download for the support id displayed in the chat error", async () => {
@@ -129,7 +145,7 @@ describe("ErrorNoticeFromError — correlation support id", () => {
     );
     const notices = screen
       .getAllByRole("alert")
-      .map((alert) => alert.closest<HTMLElement>(".ui-error-notice"));
+      .map((alert) => alert.closest<HTMLElement>("[data-error-notice]"));
     const firstNotice = notices[0];
     const secondNotice = notices[1];
     expect(firstNotice).toBeDefined();
@@ -274,23 +290,35 @@ it("announces error text separately from report and dismissal controls", async (
   expect(await axe(container)).toHaveNoViolations();
 });
 
-it("gives the text-only alert remaining row width before its sibling dismiss control", () => {
-  const style = errorNoticeLayoutStyle();
+it("keeps every control outside the announced alert text", async () => {
+  const { container } = renderInLocale(new ApiError("BAD_REQUEST", "Invalid request", 400), "en");
+  const card = container.querySelector<HTMLElement>('[data-error-notice] [data-tone="danger"]');
+  if (card === null) throw new Error("Missing error card");
+  expect(card).toHaveAttribute("data-compact");
+  const alert = within(card).getByRole("alert");
+  expect(alert).toHaveTextContent("BAD_REQUEST");
+  expect(alert.querySelector("button, a, output")).toBeNull();
+  for (const name of ["Dismiss error", "Create error report", "Copy error text"]) {
+    expect(within(card).getByRole("button", { name })).toBeInTheDocument();
+  }
+  expect(await axe(container)).toHaveNoViolations();
+});
+
+it("copies the whole error text with its code and support ID", async () => {
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  vi.stubGlobal("navigator", { ...window.navigator, clipboard: { writeText } });
   try {
-    renderInLocale(new ApiError("BAD_REQUEST", "Invalid request", 400), "en");
-    const alert = screen.getByRole("alert");
-    const dismiss = screen.getByRole("button", { name: "Dismiss error" });
-    const row = alert.parentElement;
-    if (row === null) throw new Error("Missing notice row");
-    expect(row).toHaveClass("ui-error-notice-title-row");
-    expect(dismiss.parentElement).toBe(row);
-    expect(window.getComputedStyle(row).display).toBe("flex");
-    expect(window.getComputedStyle(alert).flexGrow).toBe("1");
-    expect(window.getComputedStyle(alert).minWidth).toBe("0px");
-    expect(alert.querySelector("button, a, output")).toBeNull();
-    expect(row).not.toContainElement(screen.getByRole("button", { name: "Create error report" }));
+    const error = Object.assign(new ApiError("BAD_REQUEST", "Invalid request", 400), {
+      correlationId: "corr-1",
+    });
+    renderInLocale(error, "en");
+    fireEvent.click(screen.getByRole("button", { name: "Copy error text" }));
+    expect(await screen.findAllByText("Copied")).not.toHaveLength(0);
+    const copied = String(writeText.mock.calls[0]?.[0]).split("\n");
+    expect(copied).toEqual(expect.arrayContaining(["BAD_REQUEST", "Support ID: corr-1"]));
+    expect(copied.join(" ")).toContain("Invalid request");
   } finally {
-    style.remove();
+    vi.unstubAllGlobals();
   }
 });
 
@@ -452,20 +480,140 @@ describe("unknown pending review notice", () => {
   });
 });
 
-// Codex review of #4681: the #1300 browser evidence counts visible error notices by one stable
-// marker, so a notice styled with another class (the Chat lookup's `lk-alert`) is never missed.
-describe("ErrorNoticeFromError — stable error notice marker", () => {
-  it.each([
-    ["the default styling", undefined],
-    ["a caller's own styling class", "lk-alert"],
-  ])("marks a notice with %s as an error notice", (_label, className) => {
-    const { container } = render(
+// The #1300 browser evidence counts visible error notices by this one marker.
+it("marks every notice as an error notice", () => {
+  const { container } = render(
+    <I18nProvider>
+      <ErrorNoticeFromError error="failed" fallback="Could not open." />
+    </I18nProvider>,
+  );
+  expect(container.querySelectorAll("[data-error-notice]")).toHaveLength(1);
+});
+
+describe("ErrorNoticeFromError while the browser is not connected", () => {
+  const refused = new ApiError("BROWSER_SESSION_REQUIRED", "Connect a browser.", 401);
+  const title = "Connect the browser to continue";
+
+  it.each([refused, formatUserError(refused, "Could not send.")])(
+    "states the wait calmly, without alert, title, code or report",
+    (error) => {
+      const { container } = renderInLocale(error, "en");
+
+      const card = screen.getByRole("status");
+      expect(card).toHaveAttribute("data-tone", "warn");
+      expect(card).toHaveAttribute("data-compact");
+      expect(card).toHaveTextContent(title);
+      expect(card).toHaveTextContent("This browser is not connected.");
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(screen.getAllByRole("button")).toHaveLength(1);
+      expect(container.querySelector("[data-error-notice]")).toBeNull();
+      expect(container).not.toHaveTextContent("BROWSER_SESSION_REQUIRED");
+    },
+  );
+
+  // The card replaces the error box and keeps the box's distance to what stands above it.
+  it("keeps the replaced error box's distance, without a box of its own", () => {
+    renderInLocale(refused, "en");
+
+    const css = readFileSync(resolve(__dirname, "ErrorNotice.module.css"), "utf8");
+    expect(screen.getByRole("status").parentElement).toHaveClass(String(styles.cmpSessionWait));
+    expect(css).toMatch(/\.cmpSessionWait \{\s*display: contents;/u);
+    expect(css).toMatch(/\.cmpSessionWait > \[data-compact\] \{\s*margin-top: 10px;/u);
+  });
+
+  // messages.html#mapping "Waiting on you, or blocked until you act": no dismiss, it goes by itself.
+  it("asks for the connection from the card and has no dismiss", () => {
+    const connect = vi.fn();
+    const stop = onBrowserConnectRequest(connect);
+    renderInLocale(refused, "en", vi.fn());
+
+    fireEvent.click(screen.getByRole("button", { name: "Connect browser" }));
+    stop();
+
+    expect(connect).toHaveBeenCalledOnce();
+    expect(screen.queryByRole("button", { name: "Dismiss" })).toBeNull();
+  });
+
+  it("goes by itself once the browser is connected", () => {
+    renderInLocale(refused, "en");
+    expect(screen.getByText(title)).toBeVisible();
+
+    act(() => notifyCodingAppSessionEstablished());
+
+    expect(screen.queryByText(title)).toBeNull();
+  });
+});
+
+// design-system/messages.html#mapping: "Waiting on you, or blocked until you act" is a Warning. A
+// Jira connection only the person can repair is that state, not a failure.
+describe("a Jira connection that waits for the person", () => {
+  async function renderWait(code: string): Promise<{ readonly managePods: () => void }> {
+    await Promise.all([loadLocaleMessages("de"), loadOptionalWidgetMessages("de")]);
+    window.localStorage.setItem(I18N_STORAGE_KEY, "de");
+    const managePods = vi.fn();
+    render(
+      <ConnectorWindowsProvider value={{ manageServers: vi.fn(), managePods }}>
+        <I18nProvider>
+          <ErrorNoticeFromError
+            error={new ApiError(code, "Private provider detail", 409)}
+            fallback="x"
+          />
+        </I18nProvider>
+      </ConnectorWindowsProvider>,
+    );
+    return { managePods };
+  }
+
+  it("shows a rejected token as a warning with the way to the Pod, without a code", async () => {
+    const { managePods } = await renderWait("JIRA_AUTHENTICATION_FAILED");
+    const card = await screen.findByRole("status", { name: "Neues Jira-Token nötig" });
+    expect(card).toHaveAttribute("data-tone", "warn");
+    expect(card).toHaveTextContent("Prüfe vor einer weiteren Änderung den Stand in Jira.");
+    expect(card).not.toHaveTextContent("JIRA_AUTHENTICATION_FAILED");
+    expect(screen.queryByRole("alert")).toBeNull();
+    fireEvent.click(within(card).getByRole("button", { name: "Knowledge Pods öffnen" }));
+    expect(managePods).toHaveBeenCalledOnce();
+  });
+
+  // The chat hands the notice the formatted sentence, not the refusal itself, and can dismiss it.
+  it("shows the same card for a formatted refusal and lets the person dismiss it", async () => {
+    await Promise.all([loadLocaleMessages("de"), loadOptionalWidgetMessages("de")]);
+    window.localStorage.setItem(I18N_STORAGE_KEY, "de");
+    const onDismiss = vi.fn();
+    render(
       <I18nProvider>
-        <ErrorNoticeFromError error="failed" fallback="Could not open." className={className} />
+        <ErrorNoticeFromError
+          error={formatUserError(
+            new ApiError("JIRA_AUTHENTICATION_FAILED", "Private provider detail", 409),
+            "x",
+          )}
+          fallback="x"
+          onDismiss={onDismiss}
+        />
       </I18nProvider>,
     );
-    const notices = container.querySelectorAll("[data-error-notice]");
-    expect(notices).toHaveLength(1);
-    expect(notices[0]).toHaveClass(className ?? "ui-error-notice");
+    const card = await screen.findByRole("status", { name: "Neues Jira-Token nötig" });
+    expect(card).toHaveTextContent("ersetze das Token am Jira Pod und verifiziere die Verbindung");
+    fireEvent.click(within(card).getByRole("button", { name: "Ausblenden" }));
+    expect(onDismiss).toHaveBeenCalledOnce();
+    expect(screen.queryByRole("status", { name: "Neues Jira-Token nötig" })).toBeNull();
+  });
+
+  it.each([
+    ["JIRA_POD_VERIFICATION_REQUIRED", "Jira Pod muss geprüft werden", true],
+    ["JIRA_POD_CONNECTION_CHANGED", "Jira-Verbindung geändert", false],
+    ["JIRA_POD_UNAVAILABLE", "Jira Pod nicht mehr verfügbar", false],
+  ])("shows %s the same calm way", async (code, title, opensPods) => {
+    await renderWait(code);
+    const card = await screen.findByRole("status", { name: title });
+    expect(card).toHaveAttribute("data-tone", "warn");
+    expect(within(card).queryByRole("button", { name: "Knowledge Pods öffnen" }) !== null).toBe(
+      opensPods,
+    );
+  });
+
+  it("keeps the failure notice for a state the person cannot wait out", async () => {
+    await renderWait("JIRA_POD_UNSUPPORTED_VERSION");
+    expect(screen.getByRole("alert")).toHaveTextContent("JIRA_POD_UNSUPPORTED_VERSION");
   });
 });

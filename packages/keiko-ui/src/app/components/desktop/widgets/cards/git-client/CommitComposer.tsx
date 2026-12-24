@@ -48,10 +48,10 @@ import {
   FLOW_ROW_STYLE,
   MONO_INLINE_STYLE,
   PREVIEW_STYLE,
-  PRIMARY_BTN,
   SECONDARY_BTN,
   SUBTLE_TEXT_STYLE,
   summaryFieldStyle,
+  WRAPPING_PRIMARY_BTN,
 } from "./git-client-styles";
 
 // PascalCase aliases so the JSX tag itself signals "component", not member access (S6770).
@@ -445,7 +445,11 @@ function PrimaryCommitAction({
     return (
       <button
         type="button"
-        style={{ ...PRIMARY_BTN, width: "100%", ...disabledStyle(!canOpenBranchDialog) }}
+        style={{
+          ...WRAPPING_PRIMARY_BTN,
+          width: "100%",
+          ...disabledStyle(!canOpenBranchDialog),
+        }}
         disabled={!canOpenBranchDialog}
         aria-describedby={hintId}
         onClick={(event) => onCreateBranch?.(event.currentTarget)}
@@ -458,7 +462,7 @@ function PrimaryCommitAction({
     <button
       type="button"
       style={{
-        ...PRIMARY_BTN,
+        ...WRAPPING_PRIMARY_BTN,
         width: "100%",
         ...disabledStyle(commitDisabled || operation !== undefined),
       }}

@@ -20,7 +20,7 @@
   color: var(--text-primary);
   background: transparent;
   overflow: hidden;
-  container-type: inline-size;
+  container-type: size;
   /* #4586: every scroller in the Workbench draws its thumb in the line tokens, in dark and light.
      The property inherits, so no nested region falls back to a light platform thumb. */
   scrollbar-color: var(--border-strong) transparent;
@@ -60,9 +60,9 @@
 
 .statusBadge[data-tone="warning"],
 .resourceState[data-tone="warning"],
-.activityBadge[data-state="cancelled"],
 .activityBadge[data-state="waiting-for-trust"],
 .activityBadge[data-state="isolation-unavailable"],
+.activityBadge[data-state="scripts-refused"],
 .activityBadge[data-state="dependencies-unavailable"],
 .activityBadge[data-state="waiting-for-approval"],
 .activityBadge[data-state="not-done"] {
@@ -71,9 +71,13 @@
 
 .statusBadge[data-tone="danger"],
 .resourceState[data-tone="danger"],
-.activityBadge[data-state="failed"],
-.activityBadge[data-state="denied"] {
+.activityBadge[data-state="failed"] {
   color: var(--feedback-danger);
+}
+
+.activityBadge[data-state="denied"],
+.activityBadge[data-state="running"] {
+  color: var(--feedback-info);
 }
 
 .cmp-workbench-header {
@@ -172,6 +176,22 @@
   padding: var(--space-1) var(--space-4);
 }
 
+.cmpInfoBar[data-task-actions] {
+  min-inline-size: 0;
+  flex: 1;
+  padding: 0;
+}
+
+/* Opened from the actions menu, the information stays beside that menu's button. */
+.cmpInfoBar[data-task-actions] > .cmpInfoPopover {
+  inset-inline: auto var(--space-4);
+}
+
+.questionOptionText kbd,
+.permission [data-decision-key] kbd {
+  margin-inline-end: var(--space-2);
+}
+
 .cmpInfoTrigger {
   display: inline-flex;
   min-height: 2rem;
@@ -211,8 +231,10 @@
   z-index: 70;
   inset-block-start: calc(100% + var(--space-2));
   inset-inline-start: var(--space-4);
-  width: min(22rem, calc(100vw - 8rem));
-  max-height: min(28rem, calc(100vh - 10rem));
+  /* Bounded by the Workbench window, which clips what reaches past it, never by the screen. A
+     percentage is the row it hangs from: its width, and the height that row takes from the shell. */
+  width: min(22rem, calc(100% - 2 * var(--space-4)));
+  max-height: min(28rem, calc(100cqb - 100% - 2 * var(--space-4)));
   margin: 0;
   overflow: auto;
   border: 1px solid var(--border-subtle);
@@ -417,26 +439,41 @@
 
 .session {
   /* The reading column the stream and the composer dock share (#4586). */
-  --workbench-column: 64rem;
+  --workbench-column: 70rem;
   display: grid;
   min-width: 0;
   min-height: 0;
   grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: minmax(6rem, 1fr) minmax(0, auto);
+  /* The compact dock gives the transcript the remaining height. If the composer wraps or
+     readiness expands, the dock has room to show its controls and scrolls long notices. */
+  --workbench-dock-share: 50%;
+  grid-template-rows: minmax(var(--workbench-stream-floor, 3rem), 1fr) fit-content(
+      var(--workbench-dock-share, 50%)
+    );
   border-end-start-radius: inherit;
   border-end-end-radius: inherit;
   overflow: hidden;
   background: transparent;
 }
 
+/* The run stands still until the person decides, so the decision card may take more of the window. */
+.session:has(.cmpDockNotices[data-decision="true"]) {
+  --workbench-dock-share: 75%;
+}
+
+/* A question about the place of work is shown whole. Without an answer there is no next run, so in
+   a small window it may take the room of the transcript as well. */
+.session:has(.cmpDockNotices[data-decision="notice"]) {
+  --workbench-dock-share: 100%;
+  --workbench-stream-floor: 0px;
+}
+
 /* Readiness can reflow without moving controls in the separate composer grid row. */
 .cmpSessionContent {
-  display: grid;
+  display: flex;
+  flex-direction: column;
   min-width: 0;
   min-height: 0;
-  /* The stream alone: the run status line sits in the composer dock (#4586). */
-  grid-template-rows: minmax(3rem, 1fr);
-  overflow: clip;
 }
 
 .sessionStream {
@@ -444,9 +481,9 @@
   width: 100%;
   min-width: 0;
   min-height: 0;
+  flex: 1 1 0;
   flex-direction: column;
   gap: var(--space-7);
-  justify-self: center;
   padding: var(--space-5);
   align-items: center;
   overflow-y: auto;
@@ -459,7 +496,7 @@
    dropping the 760 px column) and keeps row facts and chevrons next to what they describe instead
    of at the far edge of a wide window. `--workbench-column` is set on `.session`. */
 .sessionStream > * {
-  width: min(100%, var(--workbench-column, 64rem));
+  width: min(100%, var(--workbench-column, 70rem));
   flex: 0 0 auto;
 }
 
@@ -478,7 +515,8 @@
   width: min(100%, 24rem);
   min-width: 0;
   min-height: 0;
-  align-self: stretch;
+  flex: 1 1 0;
+  align-self: center;
   justify-self: center;
   place-items: center;
   padding: var(--space-5);
@@ -503,28 +541,11 @@
   box-shadow: var(--card-shadow);
 }
 
-.permission,
-.recovery {
+.permission {
   border-radius: var(--radius-surface);
   padding: var(--space-5);
-}
-
-.permission {
-  border: 1px solid var(--ai-permission-border);
-  background: var(--ai-permission-surface);
-}
-
-.recovery {
-  border: 1px solid color-mix(in oklch, var(--feedback-danger) 45%, transparent);
-  background: color-mix(in oklch, var(--feedback-danger) 7%, var(--surface-primary));
-}
-
-.cmpRecoveryCancelSlot {
-  display: inline-block;
-}
-
-.cmpRecoveryCancelUnavailable {
-  visibility: hidden;
+  border: thin solid var(--border-subtle);
+  background: var(--surface-inset);
 }
 
 .eyebrow,
@@ -582,7 +603,8 @@
   margin: var(--space-3) 0 0;
 }
 
-output.summary {
+output.summary,
+output.helpText {
   display: block;
 }
 
@@ -593,11 +615,9 @@ output.summary {
   gap: var(--space-2);
   align-items: flex-start;
   margin: var(--space-3) var(--space-6);
-  border: 1px solid var(--feedback-danger);
-  border-radius: var(--radius-control);
+  border-inline-start: var(--focus-w) solid var(--feedback-danger);
   padding: var(--space-2) var(--space-4);
   color: var(--text-primary);
-  background: var(--feedback-danger-surface);
   font-size: var(--text-label);
   line-height: var(--leading-normal);
   overflow-wrap: anywhere;
@@ -605,6 +625,39 @@ output.summary {
 
 .card .alert {
   margin-inline: 0;
+}
+
+.alert > svg,
+.cmpStreamNotice > svg {
+  flex: none;
+}
+
+.alert > svg {
+  color: var(--feedback-danger);
+}
+
+.alert[data-tone="warning"] {
+  border-inline-start-color: var(--feedback-warning);
+}
+
+.alert[data-tone="warning"] > svg {
+  color: var(--feedback-warning);
+}
+
+.alert[data-tone="info"] {
+  border-inline-start-color: var(--feedback-info);
+}
+
+.alert[data-tone="info"] > svg {
+  color: var(--feedback-info);
+}
+
+.alert[data-tone="hint"] {
+  border-inline-start-color: var(--border-subtle);
+}
+
+.alert[data-tone="hint"] > svg {
+  color: var(--text-tertiary);
 }
 
 /* A polite status (a stream the browser is reconnecting): present, but not an alarm. */
@@ -626,10 +679,18 @@ output.summary {
   border-radius: var(--radius-control);
   padding: var(--space-2) var(--space-4);
   color: var(--text-secondary);
-  background: var(--surface-inset);
+  background: transparent;
   font-size: var(--text-label);
   line-height: var(--leading-normal);
   overflow-wrap: anywhere;
+}
+
+.cmpStreamNotice[data-tone="info"] > svg {
+  color: var(--feedback-info);
+}
+
+.cmpStreamNotice[data-tone="warning"] > svg {
+  color: var(--feedback-warning);
 }
 
 .cmpTaskSeedOverflow {
@@ -655,37 +716,146 @@ output.summary {
 }
 
 .composerDock {
+  /* Reserve the wrapped controls before growing the draft in short Workbench windows. */
+  --composer-draft-room: max(var(--space-6), calc(50cqh - var(--space-16) - var(--space-10)));
+  --composer-attachments-max: min(
+    var(--composer-draft-room, var(--space-8)),
+    calc(var(--space-10) + var(--space-10) + var(--space-8))
+  );
   position: relative;
   z-index: 2;
+  display: flex;
+  flex-direction: column;
   border-end-start-radius: inherit;
   border-end-end-radius: inherit;
   /* The stream's reading column, inside the stream's gutter (#4586). */
-  width: min(calc(100% - 2 * var(--space-5)), var(--workbench-column, 64rem));
+  width: min(calc(100% - 2 * var(--space-5)), var(--workbench-column, 70rem));
   min-width: 0;
   min-height: 0;
   max-height: 100%;
-  overflow-y: auto;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
   justify-self: center;
-  padding: var(--space-2) 0 var(--space-4);
   background: transparent;
+}
+
+.cmpDockNotices {
+  min-block-size: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.cmpDockNotices:has(> [data-tone]) {
+  min-block-size: var(--space-10);
+}
+
+/* The answers of a decision card stay in view; its text scrolls above them. They stick within the
+   part below the title, so they never cover it. The dock keeps room for a title of one line and one
+   row of answers; the composer below gives way first. A message about a missing answer joins the
+   row, and the dock makes room for it. */
+.cmpDockNotices[data-decision="true"] {
+  --decision-surface: var(--surface-inset);
+  --decision-message: 0px;
+  min-block-size: calc(
+    var(--space-16) + var(--control-height) + 2 * var(--space-3) + var(--decision-message, 0px)
+  );
+}
+
+/* What takes the focus outside the answers stops above them, also where their buttons wrap to two
+   lines. As a scroll padding of the dock this would hold for the answers too, which are in view
+   already, and focusing one would scroll the title away. */
+.cmpDockNotices[data-decision="true"] :not(.cmpDecisionAnswers, .cmpDecisionAnswers *) {
+  scroll-margin-block-end: calc(
+    2 * var(--control-height) + 2 * var(--space-4) + var(--space-3) + var(--decision-message, 0px)
+  );
+}
+
+.cmpDockNotices[data-decision="true"]:has(.cmpDecisionAnswers > p) {
+  --decision-message: calc(4 * var(--space-6));
+}
+
+.cmpDockNotices[data-decision="true"] .cmpDecisionAnswers {
+  position: sticky;
+  z-index: 1;
+  bottom: 0;
+  margin-block-start: var(--space-3);
+  border-block-start: thin solid var(--border-subtle);
+  padding-block: var(--space-3);
+  background: var(--decision-surface, var(--surface-inset));
+}
+
+/* A message that waits on the person is short: it is shown whole, answers included, and the composer
+   below gives way. */
+.cmpDockNotices[data-decision="notice"] {
+  flex: none;
+}
+
+.cmpDecisionAnswers > p {
+  flex: 1 1 100%;
+  margin: 0;
+}
+
+.cmpDockContent {
+  flex: none;
+  min-width: 0;
+  padding-block-end: var(--space-1);
+}
+
+.cmpToolDetails {
+  margin-block: var(--space-2);
+  color: var(--text-secondary);
+  font-size: var(--text-caption);
+}
+
+.cmpToolDetails > summary {
+  width: fit-content;
+  cursor: pointer;
 }
 
 .cmpRepositorySelector {
   display: flex;
   width: fit-content;
-  max-width: calc(100% - 2 * var(--space-5));
+  max-width: 100%;
   min-width: 0;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2);
-  margin-inline-start: var(--space-5);
-  margin-bottom: var(--space-3);
   justify-content: flex-start;
 }
 
 .cmpRepositorySelectorChip {
   display: flex;
   min-width: 0;
+}
+
+/* In the composer every chip shares one row: each starts short and grows to its whole name while
+   the row has room, the branch first, and only a tight row shortens a name or wraps. */
+.cmpComposerConfiguration {
+  /* No basis of its own: long names never push the send button onto a row of its own. */
+  flex: 1 1 0;
+  min-width: min(100%, 20rem);
+}
+
+.cmpComposerConfiguration > .cmpRepositorySelector {
+  display: contents;
+}
+
+.cmpComposerConfiguration .cmpRepositorySelectorChip {
+  flex: 1 1 7.5rem;
+  max-width: max-content;
+}
+
+.cmpComposerConfiguration .cmpRepositorySelectorChip[data-chip="branch"] {
+  flex-grow: 3;
+}
+
+.cmpComposerConfiguration .cmpRepositorySelectorChip > [role="combobox"] {
+  width: auto;
+  max-width: 22rem;
+}
+
+.cmpComposerConfiguration .cmpRepositorySelectorNotice {
+  order: 1;
 }
 
 .cmpSetupSelector {
@@ -734,31 +904,6 @@ output.summary {
   position: absolute;
 }
 
-/* The trigger hugs its label: the shared select trigger stretches to its container and pushes the
-   caret to the far edge, which left a wide gap after a short name such as "main" (#3897 UI
-   review). */
-.cmpRepositorySelectorTrigger {
-  flex: 0 1 auto;
-  width: auto;
-  gap: var(--space-1);
-  max-width: min(100%, 19rem);
-  min-width: 0;
-  min-height: 1.75rem;
-  border: 1px solid transparent;
-  border-radius: var(--radius-control);
-  padding: 0 var(--space-1);
-  color: var(--text-secondary);
-  background: transparent;
-  font: var(--weight-medium) var(--text-label) var(--font-ui);
-  cursor: pointer;
-}
-
-.cmpRepositorySelectorTrigger:hover,
-.cmpRepositorySelectorTrigger:focus-visible {
-  border-color: var(--border-subtle);
-  background: var(--button-secondary-surface);
-}
-
 .cmpRepositorySelectorGit {
   border: 0;
   padding: var(--space-1);
@@ -766,10 +911,6 @@ output.summary {
   background: transparent;
   font: var(--text-caption) var(--font-ui);
   cursor: pointer;
-}
-
-.cmpRepositorySelectorTrigger:disabled {
-  cursor: default;
 }
 
 .cmpRepositorySelectorGit:hover {
@@ -785,6 +926,35 @@ output.summary {
   font-size: var(--text-caption);
 }
 
+.cmpRepositorySelectorNotice[data-tone="hint"] {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  color: var(--text-secondary);
+}
+
+.cmpRepositorySelectorNotice[data-tone="hint"] > svg {
+  flex: none;
+  color: var(--text-tertiary);
+}
+
+.cmpRepositorySelectorNotice[data-tone="danger"],
+.cmpRepositorySelectorNotice[data-tone="info"] {
+  color: var(--text-primary);
+}
+
+.cmpRepositorySelectorNotice[data-tone="info"] > p > svg {
+  margin-inline-end: var(--space-2);
+  color: var(--feedback-info);
+  vertical-align: text-bottom;
+}
+
+.cmpRepositorySelectorNotice[data-tone="danger"] > p > svg {
+  margin-inline-end: var(--space-2);
+  color: var(--feedback-danger);
+  vertical-align: text-bottom;
+}
+
 .composerContext {
   display: flex;
   width: 100%;
@@ -797,15 +967,6 @@ output.summary {
   color: var(--text-tertiary);
   font-family: var(--font-mono);
   font-size: var(--text-caption);
-}
-
-.composerConfiguration {
-  min-width: 0;
-  gap: var(--space-2);
-}
-
-.composerConfiguration > div {
-  min-width: 0;
 }
 
 /* The reasoning chip, like the model chip (composer/composerParts.module.css), shows its whole
@@ -834,10 +995,6 @@ output.summary {
 .authorityControl > .cmpAuthorityTrigger {
   width: auto;
   max-width: none;
-}
-
-.authorityControl[data-full-access="true"] :global(.ksel-trigger) {
-  color: var(--text-accent);
 }
 
 .inlineActions,
@@ -908,7 +1065,7 @@ output.summary {
   cursor: pointer;
 }
 
-.button:hover:not(:disabled) {
+.button:hover:not(:disabled, [aria-disabled="true"]) {
   background: var(--button-secondary-surface-hover);
 }
 
@@ -930,7 +1087,8 @@ output.summary {
   font: var(--text-body-sm);
 }
 
-.button:disabled {
+.button:disabled,
+.button[aria-disabled="true"] {
   color: var(--text-disabled);
   opacity: var(--opacity-disabled);
   cursor: not-allowed;
@@ -1302,6 +1460,12 @@ output.summary {
   padding-block: var(--space-2);
 }
 
+.timelineBody[data-message-role="assistant"] {
+  --workbench-answer-prose-width: 72ch;
+  position: relative;
+  padding-inline-end: var(--space-10);
+}
+
 .timelineBody[data-message-role="user"] {
   width: fit-content;
   max-width: 100%;
@@ -1366,6 +1530,7 @@ output.summary {
 }
 
 .messageText :global(.sm-p) {
+  max-inline-size: var(--workbench-answer-prose-width, none);
   margin-block-end: var(--space-3);
 }
 
@@ -1503,8 +1668,17 @@ summary:has(> .cmpDisclosureChevron)::-webkit-details-marker {
 }
 
 .toolCard[data-tool-state="running"] .toolIcon {
-  color: var(--text-accent);
+  color: var(--feedback-info);
   animation: workbench-tool-pulse 1.6s var(--ease-standard) infinite;
+}
+
+.toolCard[data-tool-state="succeeded"] .toolIcon {
+  color: var(--feedback-success);
+}
+
+.toolCard[data-tool-state="waiting-for-trust"] .toolIcon,
+.toolCard[data-tool-state="waiting-for-approval"] .toolIcon {
+  color: var(--feedback-warning);
 }
 
 @keyframes workbench-tool-pulse {
@@ -1565,6 +1739,7 @@ summary:has(> .cmpDisclosureChevron)::-webkit-details-marker {
 
 /* Why a call ended as it did: a plain fact in the card's secondary text, not a second alarm. */
 .cmpToolOutcome {
+  overflow-wrap: anywhere;
   margin: var(--space-1) 0 0;
   color: var(--text-secondary);
   font-size: var(--text-body-sm);
@@ -1589,21 +1764,25 @@ summary:has(> .cmpDisclosureChevron)::-webkit-details-marker {
 }
 
 .cmpChangeRemoved {
-  color: var(--danger);
+  color: var(--text-tertiary);
 }
 
-/* A failed row says who caused it. Only a Keiko refusal that blocks the work is red; a command or
-   a tool that failed is the agent's ordinary way forward and reads amber; a stopped step is muted.
-   The label always carries words and an icon, never colour alone. */
+/* Tool state and failure origin use the same severity as the result in the command card. A step
+   Keiko refused states a boundary and is information; one that waits for the person to move a
+   leftover file is a warning, because they can act now. */
 .toolCard[data-tool-state="failed"] .toolIcon,
 .toolCard[data-tool-state="exited"] .toolIcon,
 .toolCard[data-failure-origin] .toolIcon {
-  color: var(--feedback-warning);
+  color: var(--feedback-danger);
 }
 
 .toolCard[data-tool-state="denied"] .toolIcon,
 .toolCard[data-failure-origin="keiko-refused"] .toolIcon {
-  color: var(--feedback-danger);
+  color: var(--feedback-info);
+}
+
+.toolCard[data-failure-origin="keiko-refused"][data-held-up] .toolIcon {
+  color: var(--feedback-warning);
 }
 
 .toolCard[data-failure-origin="cancelled"] .toolIcon {
@@ -1622,14 +1801,18 @@ summary:has(> .cmpDisclosureChevron)::-webkit-details-marker {
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
-  color: var(--feedback-warning);
+  color: var(--feedback-danger);
   font-size: var(--text-caption);
   font-weight: var(--weight-medium);
   white-space: nowrap;
 }
 
 .cmpToolFailureOrigin[data-origin="keiko-refused"] {
-  color: var(--feedback-danger);
+  color: var(--feedback-info);
+}
+
+.cmpToolFailureOrigin[data-origin="keiko-refused"][data-held-up] {
+  color: var(--feedback-warning);
 }
 
 .cmpToolFailureOrigin[data-origin="cancelled"] {
@@ -1694,9 +1877,15 @@ summary:has(> .cmpDisclosureChevron)::-webkit-details-marker {
   min-width: 0;
 }
 
+/* The caption of an output and, at its end, the button that copies it. */
+.cmpToolBlockHead {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  justify-content: space-between;
+}
+
 .cmpToolBlockLabel {
-  display: block;
-  margin: 0 0 var(--space-1);
   color: var(--text-tertiary);
   font-size: var(--text-caption);
 }
@@ -1740,13 +1929,18 @@ summary:has(> .cmpDisclosureChevron)::-webkit-details-marker {
 .cmpCmdCard[data-tool-state="exited"],
 .cmpCmdCard[data-tool-state="failed"],
 .cmpCmdCard[data-failure-origin="command-failed"],
-.cmpCmdCard[data-failure-origin="keiko-refused"] {
-  border-color: color-mix(in oklch, var(--feedback-danger) 55%, var(--border-subtle));
-}
-
 .cmpCmdCard[data-failure-origin="timed-out"],
 .cmpCmdCard[data-failure-origin="tool-error"] {
-  border-color: color-mix(in oklch, var(--feedback-warning) 55%, var(--border-subtle));
+  border-color: var(--feedback-danger);
+}
+
+.cmpCmdCard[data-tool-state="denied"],
+.cmpCmdCard[data-failure-origin="keiko-refused"] {
+  border-color: var(--feedback-info);
+}
+
+.cmpCmdCard[data-failure-origin="cancelled"] {
+  border-color: var(--ai-tool-border, var(--border-subtle));
 }
 
 .cmpCmdSummary {
@@ -1852,7 +2046,6 @@ details[open] > .cmpCmdSummary {
 
 .cmpCmdExit[data-exit="non-zero"] {
   color: var(--feedback-danger);
-  background: var(--feedback-danger-surface, transparent);
   font-weight: var(--weight-medium);
 }
 
@@ -1933,16 +2126,15 @@ details[open] > .cmpCmdSummary {
 .cmpCmdError {
   min-width: 0;
   margin: 0;
-  border: 1px solid color-mix(in oklch, var(--feedback-danger) 45%, var(--border-subtle));
-  border-radius: var(--radius-control);
+  border-inline-start: var(--focus-w) solid var(--border-subtle);
   padding: var(--space-2) var(--space-3);
-  background: var(--feedback-danger-surface, var(--surface-inset));
 }
 
 .cmpCmdErrorLabel {
-  display: block;
-  margin-bottom: var(--space-1);
-  color: var(--feedback-danger);
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--text-secondary);
   font-size: var(--text-caption);
   font-weight: var(--weight-medium);
 }
@@ -2037,7 +2229,7 @@ details[open] > .cmpCmdSummary {
 }
 
 .planSteps li[data-plan-state="cancelled"]::before {
-  background: var(--feedback-warning);
+  background: var(--text-tertiary);
 }
 
 .planSteps .activityBadge {
@@ -2066,8 +2258,21 @@ details[open] > .cmpCmdSummary {
   background: var(--surface-primary);
 }
 
+.timelineItem[data-event-tone="attention"][data-severity="error"] .eventCard {
+  border-inline-start-color: var(--feedback-danger);
+}
+
 .timelineItem[data-event-tone="attention"] .eventCard > .cmpActivitySummary {
   color: var(--text-primary);
+}
+
+.cmpEventAttentionMark {
+  flex: none;
+  color: var(--feedback-warning);
+}
+
+.timelineItem[data-severity="error"] .cmpEventAttentionMark {
+  color: var(--feedback-danger);
 }
 
 .timelineItem[data-event-tone="success"] .eventCard .timelineTitle {
@@ -2127,16 +2332,32 @@ details[open] > .cmpCmdSummary {
 
 .questionInline {
   width: 100%;
-  border: 1px solid var(--feedback-warning);
+  border: thin solid var(--border-subtle);
   border-radius: var(--radius-control);
   padding: var(--space-3);
-  background: var(--feedback-warning-surface);
+  background: var(--surface-inset);
 }
 
 .questionStatus {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
   margin: 0;
   color: var(--text-secondary);
   font-size: var(--text-body-sm);
+}
+
+.questionStatus > svg {
+  flex: none;
+  color: var(--text-tertiary);
+}
+
+.questionStatus[data-tone="warning"] > svg {
+  color: var(--feedback-warning);
+}
+
+.questionStatus[data-tone="danger"] > svg {
+  color: var(--feedback-danger);
 }
 
 .questionRequests,
@@ -2147,6 +2368,13 @@ details[open] > .cmpCmdSummary {
   margin-top: var(--space-3);
 }
 
+fieldset.questionOptions {
+  min-width: 0;
+  margin-inline: 0;
+  border: 0;
+  padding: 0;
+}
+
 .questionRequest {
   display: flex;
   flex-direction: column;
@@ -2155,6 +2383,14 @@ details[open] > .cmpCmdSummary {
   border-radius: var(--radius-control);
   padding: var(--space-3);
   background: var(--surface-primary);
+  --decision-surface: var(--surface-primary);
+}
+
+.cmpDecisionBody {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: var(--space-3);
 }
 
 .questionFieldset {
@@ -2172,11 +2408,23 @@ details[open] > .cmpCmdSummary {
   overflow-wrap: anywhere;
 }
 
+.questionRequest .cardTitle {
+  overflow-wrap: anywhere;
+}
+
 .questionOption {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
   gap: var(--space-2);
   align-items: start;
+}
+
+.cmpQuestionChoice {
+  justify-content: flex-start;
+  height: auto;
+  padding-block: var(--space-2);
+  text-align: start;
+  white-space: normal;
 }
 
 .questionOptionText {
@@ -2190,21 +2438,23 @@ details[open] > .cmpCmdSummary {
 .changesMessage,
 .changesNotice {
   margin: var(--space-4) 0 0;
-  border-inline-start: 3px solid var(--feedback-info);
+  border-inline-start: var(--focus-w) solid var(--border-subtle);
   padding: var(--space-3);
   color: var(--text-primary);
-  background: var(--feedback-info-surface);
+  background: transparent;
   font-size: var(--text-label);
   line-height: var(--leading-normal);
 }
 
-.changesMessage[role="alert"] {
-  border-inline-start-color: var(--feedback-warning);
-  background: var(--feedback-warning-surface);
+.changesMessage[data-tone="info"] {
+  border-inline-start-color: var(--feedback-info);
 }
 
-.changesMessage p {
-  margin: 0 0 var(--space-3);
+.changesMessage > svg {
+  display: inline-block;
+  margin-inline-end: var(--space-2);
+  color: var(--feedback-info);
+  vertical-align: text-bottom;
 }
 
 .changesRevision {
@@ -2234,6 +2484,31 @@ details[open] > .cmpCmdSummary {
   min-width: 0;
   min-height: 0;
   flex-direction: column;
+}
+
+.cmpReviewFileJump {
+  display: none;
+}
+
+.cmpReviewFileMeta {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.cmpViewedFile {
+  display: inline-flex;
+  flex: none;
+  color: var(--feedback-success);
+}
+
+.cmpReviewFooter {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-4);
+  border-block-start: 1px solid var(--border-subtle);
 }
 
 .changesFiles {
@@ -2292,6 +2567,37 @@ details[open] > .cmpCmdSummary {
   font-weight: var(--weight-semibold);
 }
 
+.cmpDiffHeader {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: var(--space-2);
+}
+
+.cmpDiffViewerBody {
+  flex: 1 1 auto;
+  overflow: auto;
+  min-block-size: 0;
+  color: var(--text-primary);
+}
+
+.cmpReadPanelBody {
+  composes: cmpDiffViewerBody;
+  padding: var(--space-4) var(--space-5);
+}
+
+.cmpReviewViewerBody {
+  composes: cmpDiffViewerBody;
+  container-type: inline-size;
+  padding: var(--space-5);
+}
+
+.cmpDiffViewerBody:focus-visible {
+  outline: var(--focus-w) solid var(--focus-ring);
+  outline-offset: calc(-1 * var(--focus-w));
+}
+
 .changesFileList {
   flex: 1 1 auto;
   min-height: 0;
@@ -2348,12 +2654,17 @@ details[open] > .cmpCmdSummary {
 }
 
 .changesPath {
+  display: flex;
+  gap: var(--space-3);
+  align-items: center;
   max-width: 100%;
+  min-width: 0;
   font-family: var(--font-mono);
   font-size: var(--text-caption);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  overflow: hidden;
+}
+
+.changesPath > svg {
+  flex: none;
 }
 
 .changesFileState {
@@ -2406,10 +2717,26 @@ details[open] > .cmpCmdSummary {
   outline-offset: 2px;
 }
 
-.cmpMessageActions {
-  display: flex;
-  justify-content: flex-end;
-  margin-top: var(--space-1);
+/* Copy sits beside the answer's last line, always in view, in room the text leaves free; it never
+   takes a line of its own. Only the sentence after a refused copy does, beneath the answer. */
+.cmpMessageActions > span {
+  display: contents;
+}
+
+.cmpMessageActions > span > button {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  background: var(--surface-primary);
+}
+
+.cmpMessageActions > span > button:hover {
+  background: var(--surface-secondary);
+}
+
+.cmpMessageActions > span > output {
+  display: block;
+  padding-inline-end: var(--space-10);
 }
 
 /* #4586: a cut text ends in a quiet, attached mark — a fact about that text, not an alarm. */
@@ -2426,6 +2753,40 @@ details[open] > .cmpCmdSummary {
   color: var(--text-tertiary);
   font-size: var(--text-caption);
   font-style: italic;
+}
+
+/* A narrow frame wraps the configuration chips; a short one has no height for them beside the draft. */
+@container (max-width: 720px) or (max-height: 30rem) {
+  .session {
+    /* Reserve the status, draft and action rows before growing the wrapped configuration or
+       transcript. A short frame scrolls the configuration chips and the notices independently. */
+    --workbench-wrapped-room: calc(100cqh - 3 * var(--space-16));
+    --workbench-stream-min: clamp(
+      var(--space-10),
+      var(--workbench-wrapped-room, var(--space-10)),
+      var(--space-16)
+    );
+    grid-template-rows:
+      minmax(var(--workbench-stream-floor, var(--space-10)), 1fr)
+      fit-content(
+        max(
+          var(--workbench-dock-share, 50%),
+          calc(100% - var(--workbench-stream-min, var(--space-16)))
+        )
+      );
+  }
+
+  .cmpComposerConfiguration {
+    /* Contains the hidden labels of its chips: otherwise they add height to the dock, which then
+       follows an end nobody sees and scrolls the draft away. */
+    position: relative;
+    /* Leave room for an additional line of translated composer guidance. */
+    max-block-size: max(
+      var(--control-height),
+      calc(var(--workbench-wrapped-room, var(--control-height)) - var(--space-7))
+    );
+    overflow-y: auto;
+  }
 }
 
 @container (max-width: 720px) {
@@ -2461,6 +2822,41 @@ details[open] > .cmpCmdSummary {
 
   .cmpChangesResizer {
     display: none;
+  }
+
+  .changesLayout[data-review="true"] .changesFiles {
+    display: none;
+  }
+
+  .cmpReviewFileJump {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: end;
+    gap: var(--space-2);
+  }
+
+  .cmpReviewFileJump label {
+    display: grid;
+    flex: 1;
+    min-width: 0;
+    gap: var(--space-1);
+    color: var(--text-secondary);
+    font-size: var(--text-caption);
+  }
+
+  .cmpReviewFileJump select,
+  .cmpReviewFileJump button {
+    min-width: 0;
+    padding: var(--space-2);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-control);
+    background: var(--surface-primary);
+    color: var(--text-primary);
+    font: inherit;
+  }
+
+  .cmpReviewFileJump :is(select, button):focus-visible {
+    outline: var(--focus-w) solid var(--focus-ring);
   }
 
   .changesFileList,
@@ -2698,7 +3094,7 @@ details[open] > .cmpCmdSummary {
   min-width: 0;
   border: 1px solid var(--ai-tool-border);
   border-radius: var(--radius-control);
-  padding: var(--space-1) var(--space-3);
+  padding: var(--space-1) var(--space-5);
   background: var(--ai-tool-surface);
 }
 
@@ -2734,38 +3130,28 @@ details[open] > .cmpCmdSummary {
 }
 
 .cmpRunStop:hover:not(:disabled) {
-  border-color: color-mix(in oklch, var(--feedback-danger) 42%, transparent);
-  color: var(--feedback-danger);
-  background: color-mix(in oklch, var(--feedback-danger) 12%, transparent);
+  border-color: var(--button-secondary-border);
+  color: var(--button-secondary-text);
+  background: var(--button-secondary-surface-hover);
 }
 
-/* The way back to the newest activity: pinned to the stream's lower edge while the reader is up in
-   the history, never covering the content it points to with more than the button itself. */
+/* Keep the way back in its own row so it cannot cover transcript text. */
 .cmpJumpToLatest {
-  position: sticky;
-  bottom: var(--space-3);
   display: flex;
-  justify-content: center;
-  pointer-events: none;
+  flex: none;
+  align-self: center;
+  justify-content: flex-end;
+  width: min(calc(100% - 2 * var(--space-5)), var(--workbench-column, 70rem));
+  padding-block: var(--space-1);
 }
 
 .cmpJumpToLatest > .button {
   display: inline-flex;
   align-items: center;
   gap: var(--space-2);
-  pointer-events: auto;
-  box-shadow: 0 10px 24px -18px rgb(var(--shadow-ink-rgb) / 0.75);
 }
 
-.cmpJumpToLatestIcon {
-  inline-size: 0.5rem;
-  block-size: 0.5rem;
-  border-inline-end: 2px solid currentColor;
-  border-block-end: 2px solid currentColor;
-  transform: translateY(-2px) rotate(45deg);
-}
-
-/* A run waiting for the model's first step: one muted line with a calm pulse. */
+/* Keep the specific first-step wait in the stream and the working spinner in the dock. */
 .cmpFirstStepWait {
   display: flex;
   align-items: center;
@@ -2780,27 +3166,6 @@ details[open] > .cmpCmdSummary {
   color: var(--text-tertiary);
 }
 
-.cmpFirstStepPulse {
-  inline-size: 0.5rem;
-  block-size: 0.5rem;
-  border-radius: 50%;
-  background: currentColor;
-  animation: cmpFirstStepPulse 1.6s ease-in-out infinite;
-}
-
-@keyframes cmpFirstStepPulse {
-  0%,
-  100% {
-    opacity: 0.3;
-  }
-
-  50% {
-    opacity: 1;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .cmpFirstStepPulse {
-    animation: none;
-  }
+.cmpFirstStepWait > svg {
+  flex: none;
 }

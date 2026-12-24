@@ -30,7 +30,7 @@ import {
   readDocumentTextSpan,
 } from "./discovery/persist.js";
 import { listCapsuleDocumentTexts } from "./qualityIntelligence/capsuleCorpus.js";
-import { searchVectorsForScope } from "./retrieval/scoped-vector-search.js";
+import { searchVectorsForScope } from "./retrieval/_support.js";
 import type { KnowledgeLogEvent, KnowledgeLogSink } from "./knowledge-log.js";
 import { KnowledgeStoreError } from "./errors.js";
 import { openKnowledgeStore, type KnowledgeStoreKeyProvider } from "./store.js";

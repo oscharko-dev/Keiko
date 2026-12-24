@@ -23,6 +23,7 @@
     <link rel="stylesheet" href="keiko-editor-tokens.css" />
     <link rel="stylesheet" href="ds.css" />
     <link rel="stylesheet" href="components.css" />
+    <link rel="stylesheet" href="file-types.css" />
     <style>
       /* Git-window showcase — scoped to this page only; every value reads a design token. */
       .gw-frame {
@@ -384,6 +385,9 @@
       .gw-status.M {
         color: var(--info);
         background: color-mix(in oklch, var(--info) 16%, transparent);
+      }
+      .gw-file.sel .gw-status {
+        background: var(--surface);
       }
       .gw-status.A {
         color: var(--ok);
@@ -1083,6 +1087,7 @@
     <nav class="nav" data-ds-nav aria-label="Design system"></nav>
     <script src="lift-glyphs.js"></script>
     <script src="ds-nav.js"></script>
+    <script src="file-types.js"></script>
 
     <main class="main" id="main">
       <header class="phero">
@@ -1099,10 +1104,9 @@
         </p>
         <p class="lead">
           If Git takes too long to read status, branches, remotes, history, a diff or sync details,
-          show a calm message and Retry beside the affected read. Any other failed read of status,
-          branches, remotes or sync details says that it failed and also offers Retry. Dismissing
-          the initialization question leaves the request running. A new question never shows an
-          earlier failure.
+          show a calm message and Retry beside the affected read. Any other failed read of them says
+          that it failed and also offers Retry. Dismissing the initialization question leaves the
+          request running. A new question never shows an earlier failure.
         </p>
       </header>
 
@@ -1321,6 +1325,7 @@
                     >
                       <span class="gw-stagebox on"
                         ><span class="ico" data-licon="check" data-size="11"></span></span
+                      ><span data-file="seamless-diff-switcher.tsx" data-size="18"></span
                       ><span
                         style="
                           display: flex;
@@ -1341,6 +1346,7 @@
                     >
                       <span class="gw-stagebox on"
                         ><span class="ico" data-licon="check" data-size="11"></span></span
+                      ><span data-file="side-by-side-diff.tsx" data-size="18"></span
                       ><span
                         style="
                           display: flex;
@@ -1361,6 +1367,7 @@
                     >
                       <span class="gw-stagebox on"
                         ><span class="ico" data-licon="check" data-size="11"></span></span
+                      ><span data-file="diff-helpers.ts" data-size="18"></span
                       ><span
                         style="
                           display: flex;
@@ -1380,6 +1387,7 @@
                       data-explanation="The working tree adds more space between diff rows. This change is outside the staged commit."
                     >
                       <span class="gw-stagebox off"></span
+                      ><span data-file="globals.css" data-size="18"></span
                       ><span
                         style="
                           display: flex;
@@ -1590,13 +1598,12 @@
                     <div class="gw-detail">
                       <div style="display: flex; align-items: center; gap: 8px; margin-bottom: 3px">
                         <span class="nm">Keiko</span>
-                        <span class="gw-conf"><span class="dot"></span>High confidence</span>
+                        <span class="gw-conf">read from this diff</span>
                       </div>
                       <div class="bd"></div>
                       <div style="display: flex; align-items: center; gap: 8px; margin-top: 8px">
                         <span class="gw-cite"
-                          ><span style="color: var(--fg-dim)"
-                            ><span class="ico" data-licon="code" data-size="12"></span></span
+                          ><span data-file="seamless-diff-switcher.tsx" data-size="14"></span
                           ><span class="gw-location"></span
                         ></span>
                         <button class="gw-open">
@@ -1817,6 +1824,67 @@ export function textDiffEquals(a: TextDiff, b: TextDiff) {</pre>
             </div>
           </div>
         </div>
+      </section>
+
+      <section class="sec" id="reads">
+        <h2>A read that failed</h2>
+        <p>
+          The message stands where the answer should have been and says how to get it. A failed read
+          is an error. A read that ran out of time is a calm hint (see the table on the messages
+          page). Retry stays in place while the read it asked for runs, keeps the keyboard focus,
+          and names its read for assistive technology. In the toolbar and in Files, where no card
+          fits, the same Retry stands beside the failed line.
+        </p>
+        <div style="display: grid; gap: 12px; max-width: 420px">
+          <div class="c-msg c-msg--danger c-msg--compact" role="alert">
+            <span class="c-msg-ico" aria-hidden="true">
+              <span class="ico" data-licon="error" data-size="16"></span>
+            </span>
+            <div class="c-msg-bd">
+              <div class="c-msg-tt">Could not load commit history.</div>
+              <div class="c-msg-act">
+                <button class="c-btn" aria-label="Retry: Read history">Retry</button>
+              </div>
+            </div>
+          </div>
+          <div class="c-msg c-msg--hint c-msg--compact">
+            <span class="c-msg-ico" aria-hidden="true">
+              <span class="ico" data-licon="clock" data-size="16"></span>
+            </span>
+            <div class="c-msg-bd">
+              <output class="c-msg-tt">Git took too long, so Keiko stopped.</output>
+              <div class="c-msg-act">
+                <button class="c-btn" aria-label="Retry: List remotes" aria-disabled="true">
+                  Retry
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+        <p lang="de">
+          Deutsch: „Der Commit-Verlauf konnte nicht geladen werden.“ und „Git hat zu lange
+          gebraucht, deshalb hat Keiko abgebrochen.“, Schaltfläche „Erneut versuchen“.
+        </p>
+      </section>
+
+      <section class="sec" id="narrow">
+        <h2>Small windows</h2>
+        <p>
+          Below 56rem of content width (a higher window zoom leaves less of it) the two columns
+          become two rows: the file or commit list first, the diff, commit or panel below it. The
+          body scrolls vertically and only long diff lines scroll sideways, inside the diff. The
+          column resizer is gone, and choosing a file or a commit brings what it opens into sight.
+        </p>
+        <p>
+          Toolbar cells share a row while they fit and take their own row otherwise. A branch, file
+          or commit name that is longer than its place ends with an ellipsis and keeps the whole
+          name in its title. A button or sentence that carries such a name wraps, and nothing
+          overlaps.
+        </p>
+        <p lang="de">
+          Deutsch: Unter 56rem Inhaltsbreite stehen Liste und Inhalt untereinander. Seitlich rollen
+          nur lange Zeilen im Diff.
+        </p>
       </section>
 
       <section class="sec" id="anatomy">

@@ -1,0 +1,1164 @@
+/* Specimen styles of a run in the Coding Workbench (coding-workbench-run.html). Tokens only; the
+   product never imports this file. Prefix wr- (workbench run); the window itself is wf-. */
+.wr-win {
+  position: relative;
+  /* enlarged text may need more than the window has: then the window scrolls, nothing vanishes */
+  grid-template-rows: auto auto minmax(96px, 1fr) auto;
+  overflow: hidden auto;
+  grid-template-columns: minmax(0, 1fr);
+  height: var(--win);
+  margin: 0;
+  --win: 820px;
+  container-type: inline-size;
+}
+.wr-win[data-size="half"] {
+  width: 640px;
+  max-width: 100%;
+  --win: 720px;
+}
+.wr-win[data-size="small"] {
+  width: 390px;
+  max-width: 100%;
+  --win: 640px;
+}
+.wr-win button {
+  cursor: pointer;
+}
+.wr-win .wf-col {
+  gap: 6px;
+}
+.wr-done {
+  color: var(--fg-faint);
+}
+.wr-warn {
+  color: var(--feedback-warning);
+}
+.wr-bad {
+  color: var(--feedback-danger);
+}
+.wr-info {
+  color: var(--feedback-info);
+}
+
+/* the strip: how it goes in words, and one sentence on where it is */
+.wr-strip {
+  grid-column: 1 / -1;
+  padding: 10px 24px;
+  border-bottom: 1px solid var(--line-soft);
+  background: var(--bg);
+}
+/* The same places in every window: sign, words, "Explain this" at the end; what the person can do
+   stands under the words, so it never moves them. Only a headline that can be closed adds its × after
+   the question. */
+.wr-strip-in {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) auto;
+  gap: 0 1px;
+  align-items: start;
+  max-width: 730px;
+  margin: 0 auto;
+}
+.wr-strip-in > :is(.ico, .c-live) {
+  justify-self: center;
+  margin-top: 5px;
+}
+.wr-strip-in > h3 {
+  min-width: 0;
+  margin: 0;
+  font: inherit;
+}
+.wr-strip-end {
+  display: flex;
+  align-items: center;
+}
+.wr-strip-act {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  grid-column: 2 / -1;
+  padding: 6px 0 2px 6px;
+}
+.wr-strip-act .wr-since {
+  align-self: center;
+  color: var(--fg-muted);
+  font-size: 13px;
+}
+/* large text: a button takes a second line rather than leave the window */
+.wr-strip-act .wf-btn {
+  max-width: 100%;
+  text-align: left;
+  white-space: normal;
+}
+.wr-plan {
+  display: grid;
+  width: 100%;
+  gap: 1px;
+  min-width: 0;
+  padding: 2px 6px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--fg-muted);
+  font: 13px/1.4 var(--font-ui);
+  text-align: left;
+}
+.wr-plan span {
+  text-wrap: pretty;
+}
+.wr-plan:hover {
+  background: var(--card-2);
+}
+.wr-plan b {
+  color: var(--fg);
+  font-size: 17px;
+  font-weight: 600;
+}
+.wr-ok {
+  color: var(--feedback-success);
+}
+.wr-ch-hd > .c-badge {
+  flex: none;
+}
+.wr-win .wr-held {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: max(160px, min(20em, calc(var(--win) * 0.42)));
+  overflow: auto;
+}
+/* the text scrolls, the answers stand under it and cover nothing */
+.wr-held > .tx {
+  display: grid;
+  flex: 1 1 auto;
+  gap: 8px;
+  align-content: start;
+  /* large text takes the room from the text, which scrolls, not from the answers */
+  min-height: min(11em, calc(var(--win) * 0.2), max(64px, calc(var(--win) * 0.5 - 15em)));
+  /* room for the focus ring of what stands at the edge */
+  margin: -4px;
+  padding: 4px;
+  overflow: auto;
+}
+.wr-held > .wf-spec-actions {
+  flex: none;
+}
+/* the model's own answers, each with what it says about it */
+.wr-held > .wr-options {
+  flex-direction: column;
+  align-items: stretch;
+}
+.wr-options > .wf-spec-btn {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  text-align: start;
+}
+.wr-options small {
+  display: block;
+  margin-top: 1px;
+  color: var(--fg-muted);
+  font-size: 12.5px;
+}
+.wr-options > .wf-btn {
+  align-self: start;
+}
+/* no room for the whole effect above the answers: the card scrolls in one piece with the dock */
+.wr-win .wf-dock-in > .wr-held[data-whole] {
+  flex: none;
+  min-height: 0;
+  overflow: visible;
+}
+.wr-win .wr-held[data-whole] > .tx {
+  flex: none;
+  min-height: 0;
+  overflow: visible;
+}
+/* what gets the focus stops above "Read on", not under it */
+.wr-win .wf-dock:has(.wr-held[data-whole] > .wr-on:not(.read)) {
+  scroll-padding-bottom: calc(28px + 2em);
+}
+.wr-held[data-whole] > .wr-on:not(.read) {
+  position: sticky;
+  /* down to the edge of the dock, so that no line of text looks out under it */
+  bottom: -12px;
+  justify-content: flex-start;
+  height: auto;
+  min-height: 28px;
+  margin: 0;
+  padding: 4px 0 14px;
+  background: var(--card);
+}
+/* text of the question is still hidden: said between it and the answers, in a place that stays */
+.wr-on:not([hidden]) {
+  display: flex;
+  flex: none;
+  gap: 6px;
+  align-items: center;
+  height: 24px;
+  margin: -6px 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--fg);
+  font: 500 13px var(--font-ui);
+}
+.wr-on.read {
+  visibility: hidden;
+}
+.wr-held :is(h3, p) {
+  margin: 0;
+}
+.wr-held h3 {
+  font-size: 14px;
+}
+.wr-held h3 small {
+  margin-left: 4px;
+  white-space: nowrap;
+  color: var(--fg-muted);
+  font-size: 12px;
+  font-weight: 400;
+}
+.wr-held p {
+  max-width: 72ch;
+  color: var(--fg-muted);
+  font-size: 13px;
+}
+.wr-held .wf-spec-facts {
+  align-items: baseline;
+}
+.wr-held dd > span {
+  color: var(--fg-muted);
+}
+/* the rest of a long list, a control and no file */
+.wf-files .wf-btn {
+  justify-content: flex-start;
+  font: 13px var(--font-ui);
+}
+/* a place that opens: a file, a line of a file, an agent */
+.wr-at {
+  min-height: 24px;
+  margin: -3px 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--fg);
+  font: inherit;
+  text-align: left;
+  text-decoration: underline;
+  text-decoration-color: var(--fg-muted);
+  text-underline-offset: 3px;
+  overflow-wrap: anywhere;
+}
+.wr-at:hover {
+  text-decoration-color: currentColor;
+}
+.wr-field .wr-at {
+  font: 12.5px var(--font-mono);
+}
+.wr-field pre .wr-at,
+.wr-raw .wr-at {
+  min-height: 0;
+  margin: -4px 0;
+  padding: 4px 0;
+  font: inherit;
+}
+.wr-source {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  min-height: 28px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--fg-muted);
+  font: 13px var(--font-ui);
+}
+.wr-source > span:last-child {
+  text-decoration: underline;
+  text-decoration-color: var(--fg-muted);
+  text-underline-offset: 3px;
+}
+.wr-source:hover {
+  background: var(--card-2);
+}
+.wr-win mark {
+  border-radius: 2px;
+  color: inherit;
+  background: var(--accent-dim);
+  box-shadow: 0 2px 0 var(--accent-text);
+}
+.wr-win .wr-asks .right .wf-btn:last-child {
+  margin-right: 0;
+}
+.wr-asks .ico {
+  flex: none;
+}
+.wr-win .wr-asks .tx {
+  flex: 1 1 11em;
+  min-width: 0;
+}
+.wr-held :is(dd, p) > .wf-btn {
+  margin: 2px 0;
+}
+.wr-held .wf-btn {
+  min-height: 24px;
+  white-space: normal;
+  padding: 0 6px;
+  vertical-align: middle;
+}
+/* an output or a change with its copy button in the corner */
+.wr-block {
+  position: relative;
+}
+.wr-block .wr-copy {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  background: var(--inset);
+}
+.wr-block > :first-child {
+  padding-right: 36px;
+}
+.wr-block .wf-diff {
+  padding-right: 0;
+}
+.wr-answer small {
+  display: block;
+  padding: 8px 6px 0;
+  color: var(--fg-muted);
+  font-size: 12px;
+}
+.wr-answer .wf-btn {
+  min-height: 24px;
+  vertical-align: middle;
+}
+.wr-part {
+  margin: 14px 0 2px;
+  color: var(--fg-muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+/* chapters */
+.wr-ch-hd,
+.wr-row,
+.wr-think-hd {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  width: 100%;
+  min-width: 0;
+  min-height: 28px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--fg);
+  font: 13px var(--font-ui);
+  text-align: left;
+}
+.wr-ch h3 {
+  margin: 0;
+  font: inherit;
+}
+button:is(.wr-ch-hd, .wr-row, .wr-think-hd):hover {
+  background: var(--card-2);
+}
+.wr-ch-hd {
+  min-height: 32px;
+}
+.wr-ch-hd > .nm {
+  flex: 0 1 auto;
+  min-width: min(100%, 8em);
+  font-weight: 500;
+}
+.wr-ch-hd .last {
+  flex: 1 1000 0;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--fg-muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wr-win .end:not(.wf-checks .end) {
+  display: inline-flex;
+  flex: none;
+  gap: 10px;
+  align-items: center;
+  margin-left: auto;
+  color: var(--fg-muted);
+  font: 12px var(--font-ui);
+  font-variant-numeric: tabular-nums;
+}
+/* large text: the end of a head takes a second line rather than leave the window */
+.wr-win .wr-ch-hd.wr-ch-hd > .end,
+.wr-win .wf-turn.wf-turn .hd > .end {
+  flex: 0 1 auto;
+  min-width: min-content;
+  white-space: normal;
+}
+.wr-ch-hd .end .wr-bad {
+  font-weight: 400;
+}
+.wr-row .end .wf-add,
+.wr-row .end .wf-del {
+  margin-right: -4px;
+}
+.wr-ch[data-state="next"] .wr-ch-hd > .nm {
+  color: var(--fg-muted);
+  font-weight: 400;
+}
+.wr-ch-bd {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+  margin: 2px 0 8px 12px;
+  padding-left: 12px;
+  border-left: 1px solid var(--line);
+}
+.wr-win .wf-prose {
+  margin: 0;
+  padding: 4px 6px;
+}
+.wr-row .nm {
+  flex: none;
+  color: var(--fg-muted);
+}
+/* a sentence instead of a name may wrap */
+.wr-row .nm:has(+ .end) {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+.wr-row b.nm {
+  color: var(--fg);
+  font-weight: 600;
+}
+
+.wr-row .sub,
+.wr-row .wr-sub {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.wr-row .sub {
+  font: 12.5px var(--font-mono);
+}
+.wr-mark {
+  display: grid;
+  flex: none;
+  width: 14px;
+  place-items: center;
+}
+.wr-win [data-file] {
+  display: inline-grid;
+  flex: none;
+}
+.wr-think {
+  margin: 2px 0;
+  border-left: 2px solid var(--line-strong);
+}
+.wr-think-hd {
+  color: var(--fg-muted);
+}
+.wr-think-hd b {
+  flex: none;
+  font-weight: 500;
+}
+.wr-think-hd i {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wr-think-hd .ico {
+  flex: none;
+  margin-left: auto;
+}
+.wr-think.open .wr-think-hd .ico {
+  transform: rotate(90deg);
+}
+.wr-think p {
+  margin: 0;
+  padding: 0 10px 6px 8px;
+  color: var(--fg-muted);
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+/* attempts */
+.wr-tries ol {
+  display: grid;
+  gap: 2px;
+  margin: 0 0 6px 28px;
+  padding: 0;
+  list-style: none;
+}
+.wr-tries li .wr-row {
+  gap: 0 10px;
+  color: var(--fg-muted);
+  font-size: 13px;
+}
+.wr-tries :is(.at, .wr-bad, .wr-ok) {
+  flex: none;
+}
+.wr-tries .at {
+  font-variant-numeric: tabular-nums;
+}
+.wr-tries .why {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font: 12px var(--font-mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wr-tries .since {
+  display: inline-flex;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  gap: 5px;
+  align-items: center;
+}
+
+/* one step, opened */
+.wr-open {
+  display: grid;
+  gap: 10px;
+  margin: 2px 0 8px 28px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--card);
+  font-size: 13px;
+}
+.wr-field {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr);
+  gap: 12px;
+}
+.wr-field .k {
+  color: var(--fg-muted);
+}
+.wr-field p {
+  margin: 0;
+  line-height: 1.55;
+}
+.wr-field pre,
+.wr-raw pre {
+  margin: 0;
+  padding: 8px 10px;
+  overflow-x: auto;
+  border-radius: var(--radius-sm);
+  background: var(--inset);
+  font: 12px/1.6 var(--font-mono);
+  white-space: pre-wrap;
+}
+.wr-code {
+  font: 12.5px var(--font-mono);
+}
+.wr-field .more {
+  padding: 4px 0;
+  border: 0;
+  background: none;
+  color: var(--fg-muted);
+  font: 12px var(--font-ui);
+  cursor: pointer;
+}
+.wr-field blockquote {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  line-height: 1.55;
+}
+.wr-facts,
+.wr-facts > div {
+  display: flex;
+  gap: 2px 14px;
+  align-items: start;
+  justify-content: space-between;
+}
+.wr-facts > div {
+  flex-wrap: wrap;
+  justify-content: start;
+}
+.wr-facts {
+  padding-bottom: 2px;
+  color: var(--fg-muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.wr-facts .wf-explain {
+  margin: -4px -6px -4px auto;
+}
+/* the next thing inside: a row like every other, at the bottom of what is open */
+.wr-deeper {
+  border-top: 1px solid var(--line-soft);
+}
+.wr-held-hd {
+  display: flex;
+  gap: 8px;
+  align-items: start;
+  justify-content: space-between;
+}
+.wr-held-hd h3 {
+  line-height: 1.7;
+}
+/* beside the count, not beside "Explain this" */
+.wr-held-hd :is(.wr-next, .wr-split) {
+  flex: none;
+  margin-right: auto;
+}
+.wr-split {
+  gap: 0.3em;
+  white-space: nowrap;
+}
+/* with a question the conversation keeps two lines, the answers come first */
+.wr-win:has(.wr-held) {
+  grid-template-rows: auto auto minmax(64px, 1fr) auto;
+}
+/* few facts: the card is only as high as they are */
+.wr-win .wr-held.short {
+  min-height: min(15em, calc(var(--win) * 0.4));
+}
+.wr-win .wr-held.few {
+  min-height: min(12em, calc(var(--win) * 0.4));
+}
+.wr-held.few > .tx {
+  min-height: min(max(64px, 7em), calc(var(--win) * 0.2));
+}
+.wr-find {
+  margin: 0 0 4px;
+}
+.wr-find .wf-btn {
+  min-height: 24px;
+  padding: 0 6px;
+}
+
+/* the living line, with the controls of the run at its end */
+.wr-now {
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  min-height: 28px;
+  font-size: 13px;
+}
+.wr-now .tx {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+.wr-now .right {
+  display: flex;
+}
+.wr-now .right .wf-btn:last-child {
+  margin-right: -8px;
+}
+.wr-mute .right .wf-btn:last-child {
+  margin-right: 0;
+}
+.wr-since {
+  font-variant-numeric: tabular-nums;
+}
+
+/* the mode is the one setting nobody may mistake: it keeps its word, the model name gives way */
+.wr-win .wf-chip .wf-lb {
+  position: static;
+  width: auto;
+  height: auto;
+  clip-path: none;
+}
+
+/* raw data in the shared viewer: it floats, the window stays visible around it */
+.wr-shade {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  padding: var(--space-9);
+  background: var(--modal-backdrop);
+}
+.wr-raw {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto auto minmax(0, 1fr);
+  height: 100%;
+  overflow: hidden;
+  border: 1px solid var(--modal-border);
+  border-radius: var(--radius);
+  background: var(--modal-surface);
+  box-shadow: var(--modal-shadow);
+}
+.wr-raw .hd {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  align-items: center;
+  padding: 12px 12px 12px 18px;
+}
+.wr-raw .act .wf-btn {
+  width: 32px;
+  height: 32px;
+}
+.wr-raw .bd {
+  padding: 4px 18px 18px;
+  overflow: auto;
+}
+.wr-raw .bd:focus-visible {
+  outline-offset: -2px;
+}
+.wr-prev .ico {
+  transform: rotate(180deg);
+}
+.wr-raw .wr-strip {
+  padding: 4px 18px 12px 14px;
+  background: none;
+}
+.wr-raw .wr-strip-in {
+  max-width: none;
+}
+.wr-raw .hd .act {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  margin-left: auto;
+}
+.wr-raw dl {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr);
+  gap: 4px 12px;
+  margin: 0;
+  font-size: 13px;
+}
+.wr-raw dt {
+  color: var(--fg-muted);
+}
+.wr-raw dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+.wr-raw .bd h3 {
+  display: flex;
+  justify-content: space-between;
+  margin: 16px 0 6px;
+  font-size: 13px;
+}
+.wr-raw .bd h3 span,
+.wr-raw p {
+  color: var(--fg-muted);
+  font-size: 12px;
+  font-weight: 400;
+}
+.wr-hid {
+  padding: 0 5px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  color: var(--fg-muted);
+}
+
+/* agents */
+.wr-win[data-side] {
+  grid-template-columns: minmax(0, 1fr) 320px;
+}
+.wr-win[data-side] > .wf-head {
+  grid-column: 1 / -1;
+}
+.wr-win[data-side] .wr-strip {
+  grid-column: 1;
+}
+
+/* The pinned request never hides the line that has the focus. It stays in view only while it takes no more than a third of the conversation, also with large
+   text; otherwise it scrolls and never covers what is being read. */
+.wr-win .wf-scroll {
+  scroll-padding-block: min(72px, 25%) 12px;
+  outline-offset: -2px;
+  container: conversation / size;
+}
+.wr-win .wf-you:not(.wr-later) {
+  top: min(0px, calc((36cqh - 5.6em) * 99));
+}
+/* its own button shows the focus, also after it has scrolled away */
+.wr-win .wf-you:not(.wr-later):focus-within {
+  top: 0;
+}
+/* Only the request at the top stays; a later message scrolls with its step. */
+.wr-win .wf-you:is(.wr-later, [data-open]) {
+  position: static;
+  z-index: auto;
+}
+.wr-whole {
+  display: none;
+}
+.wf-you[data-cut] > .wr-whole {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  margin: -2px -6px -2px auto;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--fg-muted);
+}
+.wf-you[data-open] {
+  flex-wrap: wrap;
+}
+.wf-you[data-open] > small {
+  flex: 1;
+}
+.wf-you[data-open] > span {
+  display: block;
+  flex-basis: 100%;
+  order: 1;
+  white-space: normal;
+}
+.wf-you[data-open] > .wr-whole {
+  transform: rotate(90deg);
+}
+/* what scrolls under the pinned request fades out instead of being cut */
+.wr-win .wf-you:not(.wr-later)::after {
+  position: absolute;
+  top: calc(100% + 1px);
+  right: 0;
+  left: 0;
+  height: 10px;
+  background: linear-gradient(var(--bg), transparent);
+  content: "";
+  pointer-events: none;
+}
+/* The dock never takes the window: the text of a question scrolls, its answers stay. */
+/* with large text, or below 340 px, the window scrolls as a whole; the composer keeps its height */
+.wr-win .wf-dock:has(.wf-box) {
+  min-height: max(5.5em, clamp(0px, (340px - var(--win)) * 99, 12em));
+}
+.wr-win .wf-dock {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(var(--win) * 0.66);
+  overflow-y: auto;
+}
+/* over the conversation the list takes its place, and the dock leaves it room with large text */
+.wr-win:not([data-side]) > .wr-side ~ .wf-dock {
+  max-height: max(calc(var(--win) * 0.2), calc(var(--win) - 29em));
+}
+.wr-win .wf-dock-in {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.wr-win .wf-dock-in > * {
+  flex: none;
+}
+.wr-win .wf-dock-in > .wr-held {
+  flex: 0 1 auto;
+}
+.wr-side {
+  grid-row: 3;
+  min-height: min(15em, calc(var(--win) * 0.33));
+  padding: 10px 12px;
+  overflow: auto;
+  background: var(--card);
+}
+.wr-win[data-side] .wr-side {
+  grid-row: 2 / 5;
+  grid-column: 2;
+  border-left: 1px solid var(--line);
+}
+.wr-side h3 {
+  flex-wrap: wrap;
+  gap: 0 8px;
+  margin-top: 14px;
+}
+.wr-ags {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.wr-ag {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  margin: 0 -6px;
+  border-radius: var(--radius-sm);
+}
+.wr-ag:is(:hover, :has([aria-current="true"])) {
+  background: var(--card-2);
+}
+.wr-ag:has([aria-current="true"]) {
+  box-shadow: inset 2px 0 0 var(--fg-muted);
+}
+.wr-ag.child {
+  margin-left: 16px;
+}
+.wr-ag.child::before {
+  position: absolute;
+  top: -6px;
+  left: -3px;
+  width: 8px;
+  height: 20px;
+  border-bottom: 1px solid var(--line-strong);
+  border-left: 1px solid var(--line-strong);
+  border-radius: 0 0 0 4px;
+  content: "";
+}
+.wr-ag-open {
+  display: grid;
+  align-items: start;
+  flex: 1;
+  grid-template-columns: 14px minmax(0, 1fr) auto;
+  gap: 0 8px;
+  min-width: 0;
+  padding: 6px;
+  border: 0;
+  background: none;
+  color: var(--fg);
+  font: 13px/1.45 var(--font-ui);
+  text-align: left;
+}
+.wr-ag-open > .ico {
+  align-self: start;
+  margin-top: 2px;
+}
+.wr-ag-open > .c-live {
+  margin-top: 2px;
+}
+.wr-ag-open > .ico:last-child,
+.wr-deeper > .ico {
+  color: var(--fg-muted);
+}
+.wr-ag .tx {
+  display: grid;
+}
+.wr-ag .nm {
+  font-weight: 500;
+}
+/* a long task or path takes two lines at most, the whole text is its tooltip */
+.wr-ag :is(.nm, .nw) {
+  display: -webkit-box;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.wr-ag .nw {
+  color: var(--fg-muted);
+}
+.wr-ag[data-state="you"] .nw,
+.wr-ag[data-state="still"] .nw {
+  color: var(--fg);
+}
+
+.wr-side .wr-rest {
+  width: calc(100% + 12px);
+  margin: 6px -6px 0;
+}
+
+/* without the words the number still says how many files changed */
+.wr-n {
+  display: none;
+  font-variant-numeric: tabular-nums;
+}
+@container (max-width: 760px) {
+  .wr-n {
+    display: inline;
+  }
+}
+/* a narrow window keeps the plan and the clock; the rest moves to the menu */
+@container (max-width: 700px) {
+  .wr-field {
+    grid-template-columns: 1fr;
+    gap: 2px;
+  }
+  .wr-ch-hd .last {
+    display: none;
+  }
+}
+@container (max-width: 480px) {
+  .wr-strip {
+    padding: 4px 12px;
+  }
+  .wr-strip-end .wf-explain {
+    padding-inline: 6px;
+  }
+  .wr-held .wf-spec-key {
+    display: none;
+  }
+  /* the effect has the whole width, so that it is read before the answers */
+  .wr-held .wf-spec-facts {
+    display: block;
+  }
+  .wr-held :is(dt, dd) {
+    display: inline;
+  }
+  .wr-held dt::after {
+    content: ": ";
+  }
+  .wr-held-hd h3 {
+    line-height: 1.5;
+  }
+  .wr-held dd::after {
+    display: block;
+    height: 6px;
+    content: "";
+  }
+  .wr-held .wf-spec-btn {
+    padding: 5px 8px;
+    font-size: 13px;
+  }
+  .wr-held .wf-spec-actions {
+    gap: 6px;
+  }
+  .wr-tries .since {
+    flex-basis: 100%;
+    order: 1;
+    padding-left: 45px;
+  }
+  .wr-tries li .wr-row {
+    flex-wrap: wrap;
+  }
+  .wr-shade {
+    padding: 8px;
+  }
+  .wr-raw .bd {
+    padding: 0 12px 12px;
+  }
+  .wr-raw .hd {
+    padding: 10px 8px 10px 12px;
+  }
+  .wr-raw .hd .act {
+    gap: 0;
+  }
+  .wr-now .tx {
+    flex-basis: 100%;
+  }
+  /* Stop is always the last one on the right, with or without Pause before it */
+  .wr-now .right {
+    margin-left: auto;
+  }
+  /* while a question waits, the living line and the composer give way first */
+  .wr-now:has(+ .wr-held) .tx {
+    display: none;
+  }
+  .wr-held + .wf-box {
+    display: flex;
+    align-items: center;
+  }
+  .wr-held:not(.few) + .wf-box > .ph {
+    display: none;
+  }
+  .wr-held + .wf-box > :is(.wr-goes, .ph) {
+    flex: 1;
+  }
+  /* an own answer is possible here, and the field says so; its note stays for the screen reader */
+  .wr-held.few + .wf-box > .wr-goes {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .wr-held + .wf-box .wf-chip:not(.wr-mode) {
+    display: none;
+  }
+  .wr-ch-bd,
+  .wr-open,
+  .wr-tries ol {
+    margin-left: 6px;
+  }
+  .wr-split .wr-long {
+    display: none;
+  }
+}
+.wr-heads {
+  display: grid;
+  padding: 0;
+  overflow: hidden;
+}
+.wr-heads .wr-strip:last-child {
+  border-bottom: 0;
+}
+.wr-table th,
+.wr-table td {
+  vertical-align: top;
+}
+.wf-stage[data-wr] {
+  grid-template-columns: minmax(0, 1fr);
+}
+.wf-stage[data-wr] .wf-switch {
+  min-width: 0;
+}
+.sec > :is(.card, .wf-rules, .wf-stage) + :is(.card, .wf-rules, .wf-stage) {
+  margin-top: 20px;
+}
+
+/* Forced colours drop every background: the dots and the open agent need their own ink. */
+@media (forced-colors: active) {
+  .wr-win .c-live::before {
+    background: CanvasText;
+    forced-color-adjust: none;
+  }
+  .wr-ag:has([aria-current="true"]) {
+    outline: 1px solid Highlight;
+  }
+}
+
+/* A narrow window: the state of a step takes its own line rather than leave the window. */
+@container (max-width: 400px) {
+  .wr-win .wr-ch-hd {
+    flex-wrap: wrap;
+    row-gap: 0;
+  }
+  .wr-win .wr-ch-hd > .nm {
+    max-width: calc(100% - 3em);
+  }
+}
+/* Large text in a narrow conversation: the same for every row. */
+@container conversation (max-width: 22em) {
+  .wr-win :is(.wr-row, .wr-ch-hd) {
+    flex-wrap: wrap;
+    row-gap: 0;
+  }
+  .wr-win :is(.wr-row, .wr-ch-hd) > :is(.nm, .sub, .wr-sub) {
+    max-width: calc(100% - 3em);
+  }
+}
+
+/* the original leaves the question its place at the foot */
+.wr-raw > .wr-asks {
+  padding: 8px 18px;
+  border-top: 1px solid var(--line);
+}
+
+.wr-tablecard {
+  padding: 8px 24px;
+}
+
+/* where the text goes, under it, also while the person types */
+.wr-goes {
+  color: var(--fg-muted);
+  font-size: 12px;
+}
+.wr-loose {
+  padding: 20px 24px;
+}
+
+/* one command can be stopped alone, with what happens then beside it */
+.wr-cancel {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  align-items: center;
+  color: var(--fg-muted);
+  font-size: 13px;
+}
+.wr-quiet {
+  color: var(--fg-muted);
+  font-size: 13px;
+}
+
+/* a line that opens nothing has no folded text behind it, so it breaks instead of hiding any */
+div.wr-row {
+  flex-wrap: wrap;
+}

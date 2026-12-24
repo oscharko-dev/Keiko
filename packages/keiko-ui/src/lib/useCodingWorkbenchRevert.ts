@@ -27,35 +27,44 @@ export interface UseCodingWorkbenchRevertInput {
 export interface UseCodingWorkbenchRevertResult {
   /** Counts of the newest turn, or of the staged undo; `null` when the run offers no undo. */
   readonly revert: CodingWorkbenchRuntimeRevertState | null;
+  readonly scope?: string;
+  /** The counts are being read again, so they may be a moment old: nothing may act on them. */
+  readonly refreshing: boolean;
 }
 
 interface ScopedRevert {
-  readonly runId: string | undefined;
+  readonly runId: string;
+  readonly scope: string;
   readonly value: CodingWorkbenchRuntimeRevertState | null;
 }
 
 /**
- * Reads what an undo would do or has done from its one authenticated channel (B3, S04). Counts
- * only: the channel carries no path. An unpaired, unsupported or failing read renders no control at
- * all, never a stale or guessed count, and a read for another run is never shown.
+ * Reads what an undo would do or has done from its one authenticated channel (B3, S04), with
+ * the files of the newest turn. An unpaired, unsupported or failing read renders no control at
+ * all, and a read for another run is never shown. While the same run is read again its last counts
+ * stay, marked `refreshing`: taking the control away for every revision dropped the person's focus
+ * and announced the same summary again and again.
  */
 export function useCodingWorkbenchRevert(
   input: UseCodingWorkbenchRevertInput,
 ): UseCodingWorkbenchRevertResult {
   const { runId, live, revision, changeSignal } = input;
-  const [scoped, setScoped] = useState<ScopedRevert>({ runId: undefined, value: null });
+  const [scoped, setScoped] = useState<ScopedRevert | null>(null);
   // A re-pair without a page load reads the counts again.
   const redemptions = useCodingAppSessionRedemptions();
+  const scope = JSON.stringify([runId, revision, changeSignal, redemptions]);
 
   useEffect(() => {
     if (runId === undefined || !live) {
-      setScoped({ runId, value: null });
+      setScoped(null);
       return;
     }
-    return startRevertSync(runId, (value) => setScoped({ runId, value }));
-  }, [runId, live, revision, changeSignal, redemptions]);
+    return startRevertSync(runId, (value) => setScoped({ runId, scope, value }));
+  }, [runId, live, scope]);
 
-  return { revert: live && scoped.runId === runId ? scoped.value : null };
+  if (!live || scoped === null || scoped.runId !== runId)
+    return { revert: null, refreshing: false };
+  return { revert: scoped.value, scope, refreshing: scoped.scope !== scope };
 }
 
 function startRevertSync(

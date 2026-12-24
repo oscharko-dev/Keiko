@@ -1,6 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CodingRuntimeDeliveryResult } from "@oscharko-dev/keiko-contracts/runtime/coding-runtime-delivery";
+import { DraftDeliveryController } from "./draftDeliveryService.js";
 import { DraftDeliveryFixture } from "./draftDeliveryServiceTestSupport.js";
+import type { DraftDeliveryRunContext } from "./draftDeliveryTypes.js";
+
+const GIT_FIXTURE_TIMEOUT_MS = 30_000;
 
 let fixture: DraftDeliveryFixture;
 beforeEach(async () => {
@@ -18,13 +22,16 @@ function proposalId(value: CodingRuntimeDeliveryResult): string {
   if (value.status !== "recorded") throw new Error("missing record");
   return value.record.proposalId;
 }
-async function execute(value: CodingRuntimeDeliveryResult): Promise<CodingRuntimeDeliveryResult> {
+async function execute(
+  value: CodingRuntimeDeliveryResult,
+  service = fixture.service,
+): Promise<CodingRuntimeDeliveryResult> {
   const id = proposalId(value);
-  expect(fixture.service.issueApproval(id)).toBeDefined();
-  const lease = fixture.service.consumeApproval(id);
+  expect(service.issueApproval(id)).toBeDefined();
+  const lease = service.consumeApproval(id);
   expect(lease).toBeDefined();
   if (lease === undefined) throw new Error("missing lease");
-  return fixture.service.executeApproved(id, lease, { check: () => true });
+  return service.executeApproved(id, lease, { check: () => true });
 }
 // Configures the pushed-to branch's upstream tracking ref one commit AHEAD of local HEAD, purely
 // through local git plumbing (no network) — the same local state `git status --porcelain=v2
@@ -73,4 +80,89 @@ describe("push effect preflight snapshot", () => {
     });
     expect(fixture.pushCount).toBe(1);
   });
+});
+
+// Runs `change` while the effect re-reads its target for the `read`-th time after the approval.
+function duringExecutionRead(read: number, change: () => void): void {
+  let reads = 0;
+  fixture.asyncBeforeTarget = (): Promise<void> => {
+    reads += 1;
+    if (reads === read) change();
+    return Promise.resolve();
+  };
+}
+
+describe("a change between the approval and the remote effect", () => {
+  it.each([
+    ["the checkout", "remote-drift"],
+    ["the approval's lifetime", "approval-invalid"],
+    ["the authority", "authority-denied"],
+  ] as const)(
+    "names %s as the cause: %s",
+    async (changed, reason) => {
+      let context = fixture.context;
+      const service = new DraftDeliveryController({
+        ...fixture.options,
+        context: (): DraftDeliveryRunContext => context,
+      });
+      const proposal = await service.proposePush();
+      duringExecutionRead(1, () => {
+        if (changed === "the checkout") context = { ...context, headRef: "feature/other" };
+        else if (changed === "the authority") fixture.live = false;
+        else fixture.now += 24 * 60 * 60 * 1000;
+      });
+      expect(await execute(proposal, service), JSON.stringify(fixture.events)).toMatchObject({
+        record: { reason },
+      });
+      expect(fixture.pushCount).toBe(0);
+    },
+    GIT_FIXTURE_TIMEOUT_MS,
+  );
+
+  it(
+    "never pushes when the target drifts at the check inside the push",
+    async () => {
+      const proposal = await fixture.service.proposePush();
+      const drifted = vi.fn(() => {
+        fixture.targetReason = "remote-drift";
+      });
+      duringExecutionRead(2, drifted);
+      expect(await execute(proposal)).toMatchObject({ record: { phase: "recovery-required" } });
+      expect(drifted).toHaveBeenCalledOnce();
+      expect(fixture.pushCount).toBe(0);
+    },
+    GIT_FIXTURE_TIMEOUT_MS,
+  );
+
+  it(
+    "never creates a pull request when the target drifts at the check inside the create",
+    async () => {
+      await execute(await fixture.service.proposePush());
+      const proposal = await fixture.service.proposePullRequest("feat: bounded change");
+      const drifted = vi.fn(() => {
+        fixture.targetReason = "remote-drift";
+      });
+      duringExecutionRead(2, drifted);
+      expect(await execute(proposal)).toMatchObject({ record: { phase: "recovery-required" } });
+      expect(drifted).toHaveBeenCalledOnce();
+      expect(fixture.createCount).toBe(0);
+    },
+    GIT_FIXTURE_TIMEOUT_MS,
+  );
+
+  it(
+    "keeps the first error as evidence when the approval expired beside it",
+    async () => {
+      const proposal = await fixture.service.proposePush();
+      duringExecutionRead(1, () => {
+        fixture.now += 24 * 60 * 60 * 1000;
+        throw new TypeError("target read failed");
+      });
+      expect(await execute(proposal)).toMatchObject({ record: { reason: "approval-invalid" } });
+      const chains = fixture.events.map((event) => JSON.stringify(event.extra?.causeChain ?? ""));
+      expect(chains.some((chain) => chain.includes("TypeError"))).toBe(true);
+      expect(fixture.pushCount).toBe(0);
+    },
+    GIT_FIXTURE_TIMEOUT_MS,
+  );
 });

@@ -13,6 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { validateCodingWorkbenchRuntimeRevertChannelPayload } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 
 import { runHumanWorkspaceWrite } from "./nativeWriteGate.js";
 
@@ -820,7 +821,7 @@ describe("restore of an undo", () => {
 });
 
 describe("revert state", () => {
-  it("counts the newest turn's files while nothing is staged", async () => {
+  it("counts and names the newest turn's files while nothing is staged", async () => {
     const { port } = subject({ files: [diff("a.txt", 5, 0), diff("b.txt", 1, 1)] });
 
     await expect(port.revertState(RUN_ID)).resolves.toEqual({
@@ -828,7 +829,26 @@ describe("revert state", () => {
       fileCount: 2,
       additions: 6,
       deletions: 1,
+      files: [
+        { path: "a.txt", additions: 5, deletions: 0 },
+        { path: "b.txt", additions: 1, deletions: 1 },
+      ],
     });
+  });
+
+  it("names no path that hides something and no more files than a list may carry", async () => {
+    const many = Array.from({ length: 120 }, (_, index) => diff(`f${String(index)}.txt`, 1, 0));
+    const { port } = subject({
+      files: [diff("a\nb.txt", 1, 0), diff("x\u202eexe.ts", 1, 0), ...many],
+    });
+
+    const state = await port.revertState(RUN_ID);
+    expect(state?.fileCount).toBe(122);
+    expect(state?.files).toHaveLength(100);
+    expect(state?.files?.[0]?.path).toBe("f0.txt");
+    expect(
+      validateCodingWorkbenchRuntimeRevertChannelPayload({ session: "active", revert: state }).ok,
+    ).toBe(true);
   });
 
   it("counts from the human's request on, across Keiko's verification continuation", async () => {

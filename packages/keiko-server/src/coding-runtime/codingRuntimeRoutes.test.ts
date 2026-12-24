@@ -1,4 +1,5 @@
 /* eslint-disable @typescript-eslint/explicit-function-return-type -- Local test fixture callbacks are contextually typed. */
+import { windowsPowerShellHost } from "@oscharko-dev/keiko-security";
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import { describe, expect, it, vi } from "vitest";
@@ -50,7 +51,6 @@ import {
   handleCodingRuntimeQuestionList,
   handleCodingRuntimeQuestionReject,
   handleCodingRuntimeReadiness,
-  handleCodingRuntimeRecoveryAcknowledgement,
   handleCodingRuntimeResearch,
   handleCodingRuntimeResearchRevoke,
   handleCodingRuntimeResume,
@@ -224,7 +224,6 @@ function runtime(
     decideApproval: () => Promise.resolve({ ok: true as const, snapshot: runtimeSnapshot }),
     stop: () => Promise.resolve({ ok: true as const, snapshot: runtimeSnapshot }),
     takeover: () => Promise.resolve({ ok: true as const, snapshot: runtimeSnapshot }),
-    acknowledgeRecovery: () => Promise.resolve({ ok: true as const, snapshot: runtimeSnapshot }),
     pause: () => Promise.resolve({ ok: true as const, snapshot: runtimeSnapshot }),
     resume: () => Promise.resolve({ ok: true as const, snapshot: runtimeSnapshot }),
     revokeResearch: () => Promise.resolve({ ok: true as const, snapshot: runtimeSnapshot }),
@@ -389,7 +388,6 @@ describe("coding runtime routes", () => {
         "POST /api/coding-workbench/runtime/runs/:runId/stop",
         "POST /api/coding-workbench/runtime/runs/:runId/takeover",
         "POST /api/coding-workbench/runtime/runs/:runId/retry",
-        "POST /api/coding-workbench/runtime/runs/:runId/recovery-ack",
         "POST /api/coding-workbench/runtime/runs/:runId/pause",
         "POST /api/coding-workbench/runtime/runs/:runId/resume",
         "POST /api/coding-workbench/runtime/runs/:runId/follow-up",
@@ -644,6 +642,90 @@ describe("coding runtime routes", () => {
       }),
     ]);
     expectRequestLease(records, "start-corr-1");
+  });
+
+  it.each([
+    ["session-read-timeout", "timeout"],
+    ["session-read-unavailable", "unavailable"],
+    ["session-read-incomplete", "unavailable"],
+    ["session-read-invalid", "validation-failed"],
+    ["session-read-oversized", "validation-failed"],
+  ] as const)(
+    "retains %s on the refusal line and in the start response",
+    async (failureCode, errorKind) => {
+      const session = pairedAppSession();
+      const records: { readonly op: string }[] = [];
+      const deps = runtime({
+        codingAppSessionChannel: session.channel,
+        activityLog: { write: (event: { readonly op: string }) => void records.push(event) },
+      });
+      const runtimeHost = deps.codingRuntimeOrchestrator;
+      if (runtimeHost === undefined) throw new Error("Missing runtime host");
+      vi.spyOn(runtimeHost, "start").mockResolvedValueOnce({
+        ok: false,
+        failureCode,
+        runId: "run-9",
+      });
+      const refused = await handleCreateCodingRuntimeRun(
+        context("{}", {}, "/api/coding-workbench/runtime/runs", session.cookie, "start-corr-1"),
+        deps,
+      );
+      expect(refused.status).toBe(409);
+      expect(JSON.stringify(refused.body)).toContain(
+        `CODING_RUNTIME_${failureCode.replaceAll("-", "_").toUpperCase()}`,
+      );
+      const line = records.find((event) => event.op === "coding-runtime.operation.refused");
+      expect(line).toMatchObject({
+        errorKind,
+        correlationId: "start-corr-1",
+        extra: {
+          operation: "start",
+          runId: "run-9",
+          reason: "session-read-failed",
+          readFailure: failureCode,
+        },
+      });
+      expectActivityLogProof(
+        "coding-runtime.operation.refused.emitted-line",
+        formatActivityLogProofLine(line ?? {}),
+      );
+    },
+  );
+
+  it("names the active slot hold in the start response and Activity Log (#4931)", async () => {
+    const session = pairedAppSession();
+    const records: { readonly op: string }[] = [];
+    const deps = runtime({
+      codingAppSessionChannel: session.channel,
+      activityLog: { write: (event: { readonly op: string }) => void records.push(event) },
+    });
+    const host = deps.codingRuntimeOrchestrator;
+    if (host === undefined) throw new Error("Missing runtime host");
+    vi.spyOn(host, "start").mockResolvedValueOnce({
+      ok: false,
+      failureCode: "active-run-conflict",
+      slotHold: "run-executing",
+    });
+    const refused = await handleCreateCodingRuntimeRun(
+      context("{}", {}, "/api/coding-workbench/runtime/runs", session.cookie, "slot-corr-1"),
+      deps,
+    );
+    expect(refused.status).toBe(409);
+    expect(refused.body).toMatchObject({ slotHold: "run-executing" });
+    const line = records.find((event) => event.op === "coding-runtime.operation.refused");
+    expect(line).toMatchObject({
+      correlationId: "slot-corr-1",
+      errorKind: "conflict",
+      extra: {
+        operation: "start",
+        reason: "active-run-conflict",
+        slotHold: "run-executing",
+      },
+    });
+    expectActivityLogProof(
+      "coding-runtime.operation.refused.emitted-line",
+      formatActivityLogProofLine(line ?? {}),
+    );
   });
 
   // #3603: a start refused because of the chosen model's window names that reason in the body the
@@ -1806,6 +1888,32 @@ describe("coding runtime routes", () => {
     ).resolves.toEqual({ status: 200, body: { session: "unpaired", questions: [] } });
   });
 
+  // The Workbench reads readiness often; a message window that stands in PowerShell's place may open once
+  // per opened Workbench, not once per read.
+  it("lets a silent Windows PowerShell be asked again only by the first read after opening", async () => {
+    const read = (query: string): Promise<{ readonly status: number }> =>
+      handleCodingRuntimeReadiness(
+        context(
+          "",
+          {},
+          `/api/coding-workbench/runtime/readiness?requestedMode=supervised-coding${query}`,
+        ),
+        runtime({ codingRuntimeOrchestrator: undefined }),
+      );
+    const host = windowsPowerShellHost("powershell.exe");
+    host.endedWithoutAnswer();
+    for (const [query, status] of [
+      ["", 200],
+      ["&opened=false", 400],
+      ["&opened=1&opened=1", 400],
+    ] as const) {
+      expect((await read(query)).status).toBe(status);
+      expect(host.refusal).toBe("refused-earlier");
+    }
+    expect((await read("&opened=1")).status).toBe(200);
+    expect(host.refusal).toBeUndefined();
+  });
+
   it("projects only server-owned readiness facts and computes the effective mode fail-closed", async () => {
     const result = await handleCodingRuntimeReadiness(
       context("", {}, "/api/coding-workbench/runtime/readiness?requestedMode=autonomous-delivery"),
@@ -1860,7 +1968,24 @@ describe("coding runtime routes", () => {
       openCodeGatewayReadinessRegistry: { toolProfile },
     });
 
-    // Only the native service can honour OpenCode's read-only plan agent.
+    // A qualified Windows deployment advertises read-only Plan on the direct profile.
+    const windows = {
+      codingRuntimeHostQualified: true,
+      codingRuntimePortableTarget: "windows-x64",
+    };
+    expect(await selectable({ ...windows, ...registry("direct") })).toEqual(["build", "plan"]);
+    expect(await selectable({ ...windows, ...registry("code-mode") })).toEqual(["build"]);
+    expect(await selectable(windows)).toEqual(["build"]);
+    expect(
+      await selectable({ ...windows, ...registry("direct"), codingRuntimeHostQualified: false }),
+    ).toEqual(["build"]);
+    expect(
+      await selectable({
+        ...windows,
+        ...registry("direct"),
+        codingRuntimePortableTarget: "linux-x64",
+      }),
+    ).toEqual(["build"]);
     expect(await selectable({ codingRuntimeHostQualified: true, ...registry("native") })).toEqual([
       "build",
       "plan",
@@ -1880,6 +2005,42 @@ describe("coding runtime routes", () => {
   });
 
   // #4698 review: the picker offers Pods only where the resolver would bind them.
+  it("offers Knowledge alone on the qualified Windows mapped relay", async () => {
+    const read = async (
+      target: string,
+      profile: string | undefined,
+      qualified: boolean,
+      selection: string,
+    ): Promise<unknown> => {
+      const result = await handleCodingRuntimeReadiness(
+        context("", {}, "/api/coding-workbench/runtime/readiness?requestedMode=supervised-coding"),
+        runtime({
+          codingRuntimeOrchestrator: undefined,
+          codingRuntimeHostQualified: qualified,
+          codingRuntimePortableTarget: target,
+          codingRuntimeConfiguredMcpSelection: selection,
+          openCodeGatewayReadinessRegistry: { toolProfile: profile },
+        }),
+      );
+      return result.body;
+    };
+    expect(await read("windows-x64", "direct", true, "explicit")).toMatchObject({
+      podTools: false,
+      knowledgePodTools: true,
+    });
+    for (const [target, profile, qualified, selection] of [
+      ["windows-x64", undefined, true, "explicit"],
+      ["windows-x64", "code-mode", true, "explicit"],
+      ["windows-x64", "direct", false, "explicit"],
+      ["windows-x64", "direct", true, "unavailable"],
+      ["macos-arm64", "direct", true, "explicit"],
+    ] as const) {
+      expect(await read(target, profile, qualified, selection)).not.toHaveProperty(
+        "knowledgePodTools",
+      );
+    }
+  });
+
   it("reports Pod tools only for the native profile", async () => {
     const podTools = async (overrides: Partial<Record<string, unknown>>): Promise<unknown> => {
       const result = await handleCodingRuntimeReadiness(
@@ -2181,6 +2342,24 @@ describe("coding runtime routes", () => {
         body: { error: { code: "CODING_RUNTIME_INVALID_INTENT" } },
       });
     }
+  });
+
+  it("kicks off the shared supervisor check only on a Workbench open", async () => {
+    const warm = vi.fn();
+    const deps = runtime({
+      codingRuntimeHostQualified: true,
+      codingRuntimeWarmWindowsSupervisor: warm,
+    });
+    const path = "/api/coding-workbench/runtime/readiness?requestedMode=governed-assist";
+    await expect(handleCodingRuntimeReadiness(context("", {}, path), deps)).resolves.toMatchObject({
+      status: 200,
+    });
+    expect(warm).not.toHaveBeenCalled();
+    const opening = context("", {}, path + "&opened=1", undefined, "workbench-open");
+    await expect(handleCodingRuntimeReadiness(opening, deps)).resolves.toMatchObject({
+      status: 200,
+    });
+    expect(warm).toHaveBeenCalledExactlyOnceWith("workbench-open");
   });
 
   it("reports the runtime unavailable when lifecycle collaborators exist without a qualified host", async () => {
@@ -2684,7 +2863,6 @@ describe("coding runtime routes", () => {
     ["stop", handleCodingRuntimeStop],
     ["takeover", handleCodingRuntimeTakeover],
     ["retry", handleCodingRuntimeRetry],
-    ["recovery acknowledgement", handleCodingRuntimeRecoveryAcknowledgement],
   ] as const)("routes the %s mutation to the live run only", async (_label, handler) => {
     const session = pairedAppSession();
     const runPath = "/api/coding-workbench/runtime/runs";
@@ -2700,12 +2878,15 @@ describe("coding runtime routes", () => {
     ).resolves.toMatchObject({ status: 404 });
   });
 
-  it.each([
-    ["pause", handleCodingRuntimePause],
-    ["resume", handleCodingRuntimeResume],
-  ] as const)(
+  const pairedControls = [
+    ["pause", handleCodingRuntimePause, "pause"],
+    ["resume", handleCodingRuntimeResume, "resume"],
+    ["approval", handleCodingRuntimeApproval, "decideApproval"],
+  ] as const;
+
+  it.each(pairedControls)(
     "carries the paired proof for %s and conceals lost admission",
-    async (operation, handler) => {
+    async (operation, handler, method) => {
       const session = pairedAppSession();
       const expires = new AbortController();
       const proof = {
@@ -2720,7 +2901,7 @@ describe("coding runtime routes", () => {
       });
       const actor = deps.codingRuntimeOrchestrator;
       if (actor === undefined) throw new Error("Missing test actor");
-      const control = vi.spyOn(actor, operation).mockImplementation(() => {
+      const control = vi.spyOn(actor, method).mockImplementation(() => {
         expires.abort();
         const refusal = {
           ok: false,
@@ -2729,7 +2910,7 @@ describe("coding runtime routes", () => {
         } as const;
         return Promise.resolve(refusal);
       });
-      const route = `/api/coding-workbench/runtime/runs/run-1/${operation}`;
+      const route = `/api/coding-workbench/runtime/runs/run-1/${operation === "approval" ? "approvals" : operation}`;
       const correlationId = "paired-control-fixture";
       const result = await handler(
         context("{}", { runId: "run-1" }, route, session.cookie, correlationId),
@@ -2754,10 +2935,35 @@ describe("coding runtime routes", () => {
     },
   );
 
-  describe.each([
-    ["pause", handleCodingRuntimePause],
-    ["resume", handleCodingRuntimeResume],
-  ] as const)("%s paired admission", (operation, handler) => {
+  describe.each(pairedControls)("%s paired admission", (operation, handler, method) => {
+    const route = `/api/coding-workbench/runtime/runs/run-1/${operation === "approval" ? "approvals" : operation}`;
+
+    it("rechecks a real paired session lost while the request body was being read", async () => {
+      const session = pairedAppSession();
+      const deps = runtime({ codingAppSessionChannel: session.channel });
+      const actor = deps.codingRuntimeOrchestrator;
+      if (!actor) throw new Error("Missing test actor");
+      const control = vi.spyOn(actor, method);
+      const ctx = context("{}", { runId: "run-1" }, route, session.cookie);
+      ctx.req.once("end", () => {
+        session.channel?.signOut(session.cookie.split("=")[1]);
+      });
+      expect(await handler(ctx, deps)).toMatchObject({ status: 404 });
+      expect(control).not.toHaveBeenCalled();
+    });
+
+    it("refuses a connection that closed before the handler attached its listener", async () => {
+      const session = pairedAppSession();
+      const deps = runtime({ codingAppSessionChannel: session.channel });
+      const actor = deps.codingRuntimeOrchestrator;
+      if (!actor) throw new Error("Missing test actor");
+      const control = vi.spyOn(actor, method);
+      const ctx = context("{}", { runId: "run-1" }, route, session.cookie);
+      ctx.res.destroy();
+      expect(await handler(ctx, deps)).toMatchObject({ status: 404 });
+      expect(control).not.toHaveBeenCalled();
+    });
+
     it("conceals the run when the proof is unavailable after a bounded body rejection", async () => {
       const session = pairedAppSession();
       const channel = { ...session.channel, observeAdmissionAuthority: vi.fn(() => undefined) };
@@ -2766,13 +2972,12 @@ describe("coding runtime routes", () => {
         codingAppSessionChannel: channel,
         activityLog: { write: (event: { readonly op: string }) => void records.push(event) },
       });
-      const path = `/api/coding-workbench/runtime/runs/run-1/${operation}`;
       const correlationId = "control-body-refusal";
       const result = await handler(
         context(
           " ".repeat(64 * 1024) + "{}",
           { runId: "run-1" },
-          path,
+          route,
           session.cookie,
           correlationId,
         ),
@@ -2793,7 +2998,7 @@ describe("coding runtime routes", () => {
       ]);
       expect(result).toEqual(
         await handler(
-          context("{}", { runId: "missing" }, path, session.cookie, correlationId),
+          context("{}", { runId: "missing" }, route, session.cookie, correlationId),
           deps,
         ),
       );
@@ -2802,13 +3007,12 @@ describe("coding runtime routes", () => {
     it("keeps the existing bounded response for a current paired session", async () => {
       const session = pairedAppSession();
       const deps = runtime({ codingAppSessionChannel: session.channel });
-      const path = `/api/coding-workbench/runtime/runs/run-1/${operation}`;
       const atLimit = " ".repeat(64 * 1024 - 2) + "{}";
       expect(
-        await handler(context(atLimit, { runId: "run-1" }, path, session.cookie), deps),
+        await handler(context(atLimit, { runId: "run-1" }, route, session.cookie), deps),
       ).toMatchObject({ status: 200 });
       expect(
-        await handler(context(atLimit + " ", { runId: "run-1" }, path, session.cookie), deps),
+        await handler(context(atLimit + " ", { runId: "run-1" }, route, session.cookie), deps),
       ).toMatchObject({ status: 413, body: { error: { code: "PAYLOAD_TOO_LARGE" } } });
     });
 
@@ -2816,7 +3020,6 @@ describe("coding runtime routes", () => {
       const session = pairedAppSession();
       const channel = { ...session.channel, observeAdmissionAuthority: vi.fn(() => undefined) };
       const deps = runtime({ codingAppSessionChannel: channel });
-      const route = `/api/coding-workbench/runtime/runs/run-1/${operation}`;
       const result = await handler(
         context("malformed", { runId: "run-1" }, route, session.cookie),
         deps,
@@ -2838,7 +3041,6 @@ describe("coding runtime routes", () => {
         codingAppSessionChannel: session.channel,
         activityLog: { write: (event: { readonly op: string }) => void records.push(event) },
       });
-      const route = `/api/coding-workbench/runtime/runs/run-1/${operation}`;
       const ctx = context("{}", { runId: "run-1" }, route, session.cookie);
       const pending = handler(ctx, deps);
       ctx.res.destroy();
@@ -2865,9 +3067,8 @@ describe("coding runtime routes", () => {
       });
       const actor = deps.codingRuntimeOrchestrator;
       if (actor === undefined) throw new Error("Missing test actor");
-      const route = `/api/coding-workbench/runtime/runs/run-1/${operation}`;
       const ctx = context("{}", { runId: "run-1" }, route, session.cookie);
-      vi.spyOn(actor, operation).mockImplementation(
+      vi.spyOn(actor, method).mockImplementation(
         (_runId, _body, _proof, abandoned?: AbortSignal) => {
           ctx.res.destroy();
           const result =
@@ -2913,7 +3114,7 @@ describe("coding runtime routes", () => {
 });
 
 // Release-audit P0: every authority-granting coding-runtime mutation — start, approve, stop,
-// takeover, retry, recovery-ack, pause, resume, follow-up, research revoke — was reachable by any
+// takeover, retry, pause, resume, follow-up, research revoke — was reachable by any
 // same-user local process that could set the constant CSRF header. ADR-0141 D1 fixes loopback,
 // Origin, CSRF and runId knowledge as routing facts that never grant a route; D2 makes the
 // launcher-attested app session the authority. These routes bind to it and fail closed.
@@ -2949,7 +3150,6 @@ function spyingRuntime(channel: UiHandlerDeps["codingAppSessionChannel"]): Spyin
     decideApproval: settle("decideApproval"),
     stop: settle("stop"),
     takeover: settle("takeover"),
-    acknowledgeRecovery: settle("acknowledgeRecovery"),
     pause: settle("pause"),
     resume: settle("resume"),
     revokeResearch: settle("revokeResearch"),

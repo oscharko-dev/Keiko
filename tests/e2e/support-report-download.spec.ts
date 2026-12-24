@@ -103,7 +103,7 @@ async function failChat(
   await expect(alert).toBeVisible();
   await expect(alert.getByRole("button")).toHaveCount(0);
   await expect(alert.getByRole("link")).toHaveCount(0);
-  const notice = window.locator(".ui-error-notice").filter({
+  const notice = window.locator("[data-error-notice]").filter({
     has: page.getByRole("alert").filter({ hasText: "Support ID:" }),
   });
   await expect(notice).toHaveCount(1);
@@ -132,16 +132,17 @@ async function assertIdleReportControlLayout(notice: Locator): Promise<void> {
 }
 
 async function assertNoticeDismissAlignment(notice: Locator): Promise<void> {
-  const row = notice.locator(".ui-error-notice-title-row");
-  const bounds = await row.boundingBox();
+  const card = notice.locator('[data-tone="danger"]');
+  const bounds = await card.boundingBox();
+  const text = await notice.getByRole("alert").boundingBox();
   const dismiss = await notice.getByRole("button", { name: "Dismiss error" }).boundingBox();
-  if (bounds === null || dismiss === null) throw new Error("Missing notice layout bounds");
-  // The existing close-control margin extends five pixels beyond the row's content edge.
-  expect(Math.abs(dismiss.x + dismiss.width - (bounds.x + bounds.width + 5))).toBeLessThanOrEqual(
-    1,
-  );
-  await expect(row.getByRole("alert")).toHaveCSS("flex-grow", "1");
-  await expect(row.getByRole("alert")).toHaveCSS("min-width", "0px");
+  if (bounds === null || text === null || dismiss === null)
+    throw new Error("Missing notice layout bounds");
+  // The close control stands in the card's top right corner and never over the words.
+  expect(dismiss.x + dismiss.width).toBeLessThanOrEqual(bounds.x + bounds.width);
+  expect(bounds.x + bounds.width - (dismiss.x + dismiss.width)).toBeLessThanOrEqual(16);
+  expect(dismiss.y - bounds.y).toBeLessThanOrEqual(16);
+  expect(text.x + text.width).toBeLessThanOrEqual(dismiss.x);
 }
 
 async function saveClickedReport(
@@ -195,8 +196,8 @@ async function assertCliAnalysis(
 async function prepareReport(notice: Locator): Promise<void> {
   await notice.getByRole("button", { name: "Create error report", exact: true }).click();
   await expect(notice.getByRole("link", { name: "Download report", exact: true })).toBeVisible();
-  await expect(notice.getByRole("status")).toBeVisible();
-  await expect(notice.getByRole("status")).not.toHaveText("");
+  // The copy button beside it keeps an empty status of its own for screen readers.
+  await expect(notice.getByRole("status").filter({ hasText: /\S/u })).toBeVisible();
 }
 
 function assertOriginalFailure(artifact: AnalyzedSupportReport): void {

@@ -549,7 +549,7 @@ function runDirectTransition(
 function activationAdmission(request: SetActiveWorkspaceRequest): () => void {
   return (): void => {
     request.admit?.({ kind: "pointer" });
-    request.admit?.({ kind: "workspace-transition", workspaceId: request.workspaceId });
+    request.admit?.({ kind: "workspace-binding", workspaceId: request.workspaceId });
   };
 }
 

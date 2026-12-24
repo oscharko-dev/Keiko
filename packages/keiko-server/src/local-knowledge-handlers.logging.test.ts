@@ -25,9 +25,11 @@ import type { KnowledgeCapsuleId, KnowledgeSourceId } from "@oscharko-dev/keiko-
 import { activityLogEventRegistration } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import {
   addSourceToCapsule,
+  getCapsule,
   listCapsuleSources,
   openKnowledgeStore,
   resolveKnowledgeStorePath,
+  startEmbeddingMigration,
   type OcrPageResult,
 } from "@oscharko-dev/keiko-local-knowledge";
 import type {
@@ -44,6 +46,7 @@ import {
   handleConnectLocalKnowledgeCapsule,
   handleCreateLocalKnowledgeCapsule,
   handleRebindLocalKnowledgeCapsuleSource,
+  handleReindexLocalKnowledgeCapsule,
   handleStartLocalKnowledgeCapsuleIndexing,
   localKnowledgeEmbeddingAdapterForProvider,
 } from "./local-knowledge-handlers.js";
@@ -60,6 +63,7 @@ import {
 const EMBEDDING_MODEL = "text-embedding-3-small";
 const EMBEDDING_DIMENSIONS = 1536;
 const ENDPOINT = "https://gateway.example.test/v1";
+const MOVED_MODEL = "text-embedding-3-large";
 
 const tempDirs: string[] = [];
 
@@ -191,6 +195,21 @@ async function startIndexing(
 ): Promise<RouteResult> {
   return handleStartLocalKnowledgeCapsuleIndexing(
     { ...ctx("POST"), correlationId, params: { capsuleId } },
+    deps,
+  );
+}
+
+async function refreshIndex(
+  deps: UiHandlerDeps,
+  capsuleId: string,
+  body: Record<string, unknown> = {},
+): Promise<RouteResult> {
+  return handleReindexLocalKnowledgeCapsule(
+    {
+      ...ctx("POST", { mode: "changed-files", ...body }),
+      correlationId: "corr-refresh",
+      params: { capsuleId },
+    },
     deps,
   );
 }
@@ -484,17 +503,18 @@ describe("the start-indexing route is on the record", () => {
   });
 });
 
-// Five refusals, three of which answer 409. A status number cannot tell them apart, so each one
-// has to name itself — that is the whole of item 2.
+// Several refusals share one status. A status number cannot tell them apart, so each one has to name
+// itself — that is the whole of item 2.
 describe("every refusal of a start names which refusal it was", () => {
   it("records an unknown capsule as capsule-not-found", async () => {
     const deps = scalarEmbeddingDeps(tempWorkspace());
     const sink = capture();
 
-    const result = await startIndexing(deps, "no-such-capsule");
+    const result = await startIndexing(deps, "no-such-capsule", "corr-refused");
 
     expect(result.status).toBe(404);
     expect(lineFor(sink, START_REFUSED)).toMatchObject({
+      correlationId: "corr-refused",
       level: "warn",
       category: "indexing",
       status: 404,
@@ -544,6 +564,99 @@ describe("every refusal of a start names which refusal it was", () => {
       status: 409,
       errorKind: "unavailable",
       extra: { reason: "no-embedding-capable-model" },
+    });
+  });
+
+  // An open change of the search model is one thing, a model that does not answer another: neither
+  // is a missing model, and the reindex route says no as audibly as the start route.
+  it.each([
+    ["Process now", startIndexing],
+    ["Refresh", refreshIndex],
+  ] as const)("names why no model can process the pod on %s", async (_name, processPod) => {
+    const tmp = tempWorkspace();
+    const deps = scalarEmbeddingDeps(tmp);
+    const capsuleId = String(await createIndexableCapsule(deps, tmp));
+    const moved: UiHandlerDeps = {
+      ...deps,
+      config: {
+        ...gatewayConfig(),
+        providers: gatewayConfig().providers.map((entry) => ({ ...entry, modelId: MOVED_MODEL })),
+      },
+    };
+    const refusal = async (processed: UiHandlerDeps): Promise<ServerLogEvent> => {
+      const sink = capture();
+      expect((await processPod(processed, capsuleId)).status).toBe(409);
+      return lineFor(sink, START_REFUSED);
+    };
+
+    const unanswered = (): Promise<OpenAIEmbeddingOutcome> =>
+      Promise.resolve({ ok: false as const, kind: "transport" as const });
+    expect(await refusal({ ...moved, localKnowledgeEmbeddingRequest: unanswered })).toMatchObject({
+      errorKind: "unavailable",
+      extra: { reason: "embedding-preflight-failed" },
+    });
+
+    const store = openKnowledgeStore({
+      dbPath: resolveKnowledgeStorePath({ runtimeStateDir: tmp }),
+    });
+    const identity = getCapsule(store, capsuleId as KnowledgeCapsuleId)?.embeddingModelIdentity;
+    if (identity === undefined) throw new TypeError("expected the pod");
+    startEmbeddingMigration(store, { ...identity, modelId: MOVED_MODEL }, [
+      { capsuleId: capsuleId as KnowledgeCapsuleId, choice: "reindex" },
+    ]);
+    store.close();
+    const answers: UiHandlerDeps = {
+      ...moved,
+      localKnowledgeEmbeddingRequest: (request) =>
+        Promise.resolve({
+          ok: true as const,
+          value: {
+            vector: Float32Array.from({ length: EMBEDDING_DIMENSIONS }, (_, i) => i / 1000),
+            modelId: request.modelId,
+          },
+        }),
+    };
+    expect(await refusal(answers)).toMatchObject({
+      errorKind: "conflict",
+      extra: { reason: "search-model-change-open" },
+    });
+  });
+
+  it("records why a refresh was refused before any model was asked", async () => {
+    const tmp = tempWorkspace();
+    const deps = scalarEmbeddingDeps(tmp);
+    const refusal = async (
+      capsuleId: string,
+      body: Record<string, unknown> = {},
+    ): Promise<ServerLogEvent> => {
+      const sink = capture();
+      await refreshIndex(deps, capsuleId, body);
+      return lineFor(sink, START_REFUSED);
+    };
+    expect((await refusal("cap-missing")).extra).toMatchObject({ reason: "capsule-not-found" });
+    const empty = String(await createCapsule(deps));
+    expect((await refusal(empty)).extra).toMatchObject({ reason: "capsule-has-no-sources" });
+    const pod = String(await createIndexableCapsule(deps, tmp));
+    expect(await refusal(pod, { mode: "resume", resumeJobId: "job-gone" })).toMatchObject({
+      correlationId: "corr-refresh",
+      errorKind: "conflict",
+      extra: { reason: "resume-job-unavailable" },
+    });
+    const store = openKnowledgeStore({
+      dbPath: resolveKnowledgeStorePath({ runtimeStateDir: tmp }),
+    });
+    store._internal.db
+      .prepare(
+        "INSERT INTO indexing_jobs (id, capsule_id, source_ids_json, started_at, finished_at, status, total_documents, processed_documents, failed_documents, skipped_documents, last_error_code, last_error_message, resume_token, cancellation_requested) VALUES ('job-running-elsewhere', :c, '[]', 10, NULL, 'running', 1, 0, 0, 0, NULL, NULL, NULL, 0)",
+      )
+      .run({ c: pod });
+    store.close();
+    localKnowledgeIndexingRegistry.start(pod);
+    localKnowledgeIndexingRegistry.attachJobId(pod, "job-running-elsewhere");
+    expect(await refusal(pod)).toMatchObject({
+      correlationId: "job-running-elsewhere",
+      errorKind: "conflict",
+      extra: { reason: "job-already-running" },
     });
   });
 

@@ -28,6 +28,7 @@ import { applyPatch, inspectPatch } from "@oscharko-dev/keiko-tools";
 import { nodeWorkspaceFs } from "@oscharko-dev/keiko-workspace/internal/fs";
 
 import { createOpenCodeGatewayReadinessRegistry } from "../../coding-sidecar-gateway.js";
+import type { OpenCodeToolProfile } from "../opencodeToolSchemas.js";
 import {
   RESEARCH_UNTRUSTED_BEGIN_FENCE,
   RESEARCH_UNTRUSTED_END_FENCE,
@@ -41,7 +42,7 @@ import {
   type ServerDiagnosticSink,
 } from "../../diagnostics-log.js";
 import type { VerificationRunnerManager } from "../../editor/verificationRunner.js";
-import { editorAgentWorkspaceRootDigest } from "../../editor/agentAuthorityRegistry.js";
+import { reviewedEditIdentity } from "../runtimeEditIdentity.js";
 import type { WorkspaceLifecycleService } from "../../task-workspace/types.js";
 import type { CodingRuntimeEvidenceAggregator } from "../codingRuntimeEvidenceAggregator.js";
 import type {
@@ -95,7 +96,9 @@ export interface ScriptState {
     | "index"
     | "sync"
     | "branch"
-    | "websearch";
+    | "websearch"
+    /** A turn that only answers: it settles at once, whatever the runtime's tool profile. */
+    | "answer";
   calls: number;
   readonly old: string;
   readonly next: string;
@@ -128,6 +131,8 @@ interface FunctionalRuntimeResolverBaseInput {
   readonly draftDelivery?: ProductionCodingRuntimeResolverInput["draftDelivery"];
   /** A composed fixture can invoke the admitted facade without inventing a model tool catalog. */
   readonly observeBackendRun?: (input: ProductionRuntimeBackendInput) => void;
+  /** `native` records turn snapshots, so a settled run can offer Undo; `direct` by default. */
+  readonly toolProfile?: OpenCodeToolProfile;
   readonly portable: ResolvedPortableOpenCodeRuntime;
   readonly runtimeStateRoot: string;
   readonly gatewayUrl: string;
@@ -212,7 +217,7 @@ function isChildModelId(value: unknown): value is string {
 export function createFunctionalRuntimeResolver(
   input: FunctionalRuntimeResolverInput,
 ): ProductionCodingRuntimeResolver {
-  const readiness = createOpenCodeGatewayReadinessRegistry();
+  const readiness = createOpenCodeGatewayReadinessRegistry(input.toolProfile);
   const activeRoot = (): string | undefined =>
     input.workspaceLifecycle.getActive()?.binding.activeRoot;
   const resolver = createProductionCodingRuntimeResolver({
@@ -599,14 +604,7 @@ function functionalMutationLeaseRequest(
 ): CodingRuntimeEditorMutationLeaseRequest | undefined {
   const authorityRef = action.authorityRef;
   if (authorityRef === undefined) return undefined;
-  return {
-    authorityRef,
-    runId: authorityRef.runId,
-    envelopeDigest: authorityRef.envelopeDigest,
-    workspaceRootDigest: editorAgentWorkspaceRootDigest(workspaceRoot),
-    actionId: action.actionId,
-    idempotencyKey: action.idempotencyKey,
-  };
+  return reviewedEditIdentity(action, authorityRef, workspaceRoot);
 }
 
 function editorDenied(code: string): FunctionalEditorActionResult {
@@ -762,6 +760,7 @@ export function scriptedResponse(script: ScriptState, transcript = ""): Normaliz
 
 function scriptedResponseFor(script: ScriptState, transcript: string): NormalizedResponse {
   const step = script.calls++;
+  if (script.mode === "answer") return normal();
   if (script.mode === "productive-search")
     return productiveSearchResponse(step, script, transcript);
   if (script.mode === "research") return researchScriptedResponse(step, transcript, script);

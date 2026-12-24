@@ -710,7 +710,7 @@ function containedRealFileTarget(
   if (isDenied(realRelativePath)) {
     return targetError(
       {
-        code: "READ_FAILED",
+        code: "POLICY_DENIED",
         message: "resolved file is denied by workspace policy",
         relativePath,
       },
@@ -1170,12 +1170,16 @@ function statusForResult(result: InternalParserResult): DocumentRecord["status"]
   return "extracted";
 }
 
+function isEncryptedDiagnostic(diagnostic: ParserDiagnostic): boolean {
+  return diagnostic.code === "ENCRYPTED_PDF" || diagnostic.code === "ENCRYPTED_DOCUMENT";
+}
+
 function discoveryErrorCodeForParserDiagnostic(diagnostic: ParserDiagnostic): DiscoveryErrorCode {
   if (diagnostic.code === "OVERSIZED_FILE") return "OVERSIZED_FILE";
   if (diagnostic.code === "PARSER_CANCELLED") return "CANCELLED";
   if (diagnostic.code === "MALFORMED_INPUT") return "MALFORMED_INPUT";
   if (diagnostic.code === "PARSER_TIMEOUT") return "PARSER_TIMEOUT";
-  return "PARSER_FAILED";
+  return isEncryptedDiagnostic(diagnostic) ? "ENCRYPTED_DOCUMENT" : "PARSER_FAILED";
 }
 
 function parserFailureOutcome(

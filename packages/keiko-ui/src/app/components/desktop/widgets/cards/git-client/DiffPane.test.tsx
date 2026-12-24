@@ -164,10 +164,17 @@ describe("DiffPane — states", () => {
       .mockRejectedValueOnce(new ApiError("GIT_READ_TIMEOUT", "server detail", 504))
       .mockResolvedValueOnce(makeDiffResponse());
     renderPane({ client: makeSeam({ getStructuredDiff }) });
-    expect(await screen.findByText("Git took too long, so Keiko stopped.")).toHaveRole("status");
-    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(
+      (await screen.findByText("Git took too long, so Keiko stopped.")).closest("output"),
+    ).not.toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /^Retry/ }));
     expect(await screen.findByText("No diff content for this change.")).toBeInTheDocument();
-    expect(getStructuredDiff.mock.calls[1]).toEqual(getStructuredDiff.mock.calls[0]);
+    // The retry asks for the same diff and sends its own id with the request.
+    expect(getStructuredDiff.mock.calls[1]).toEqual([
+      ...(getStructuredDiff.mock.calls[0] ?? []),
+      undefined,
+      expect.any(String),
+    ]);
   });
 
   it("shows an error state when the diff request rejects", async () => {
@@ -179,6 +186,25 @@ describe("DiffPane — states", () => {
       }),
     });
     expect(await screen.findByRole("alert")).toHaveTextContent("diff failed");
+  });
+
+  // FU-1222-06.3 and FU-1222-02.3: a rejected diff read can be repeated without losing the focus.
+  it("offers Retry after a rejected diff read and keeps it focused while reading", async () => {
+    const getStructuredDiff = vi
+      .fn<GitClientSeam["getStructuredDiff"]>()
+      .mockRejectedValueOnce(new Error("diff failed"))
+      .mockImplementation(() => new Promise(() => undefined));
+    renderPane({ client: makeSeam({ getStructuredDiff }) });
+    const retry = await screen.findByRole("button", { name: "Retry: Compare changes" });
+    retry.focus();
+
+    fireEvent.click(retry);
+
+    expect(retry).toHaveAttribute("aria-busy", "true");
+    expect(retry).toHaveFocus();
+    expect(screen.getByRole("alert")).toHaveTextContent("diff failed");
+    fireEvent.click(retry);
+    expect(getStructuredDiff).toHaveBeenCalledTimes(2);
   });
 
   it("shows the no-diff state for an empty diff", async () => {

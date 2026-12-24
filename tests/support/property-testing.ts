@@ -372,13 +372,16 @@ export interface ScalingOptions<Input = string> {
   readonly size: number;
   readonly maximumSize: number;
   readonly minimumMs?: number;
+  // The clock, for a test of the measurement itself; the CPU time of this thread by default.
+  readonly cpuMs?: () => number;
 }
 
 export interface Scaling {
   readonly size: number;
-  // How often the rule ran per timing, the same at both sizes.
+  // How often the rule runs in `smallMs` and in `largeMs`.
   readonly repetitions: number;
-  // The fastest of three runs at `size` and at four times `size`: noise only ever adds time.
+  // The time of that many runs at `size` and at four times `size`, from the fastest of three
+  // timings: noise only ever adds time.
   readonly smallMs: number;
   readonly largeMs: number;
   // False when even the largest size and repetition count ran faster than timer noise allows to
@@ -398,44 +401,79 @@ const REPETITIONS_MAX = 1 << 20;
 
 // The CPU time of this thread, not the wall clock: a busy runner pauses the thread for longer than a
 // whole measurement, and that pause says nothing about the rule.
-function threadCpuMs(): number {
+export function threadCpuMs(): number {
   const { user, system } = process.threadCpuUsage();
   return (user + system) / 1_000;
 }
 
-function fastestMs(run: () => unknown): number {
-  let fastest = Number.POSITIVE_INFINITY;
-  for (let attempt = 0; attempt < 3; attempt += 1) {
-    const started = threadCpuMs();
-    run();
-    fastest = Math.min(fastest, threadCpuMs() - started);
+// Some kernels advance the thread's CPU time only once per scheduler tick, every 4 ms on common ones.
+// A timing of three ticks is then wrong by up to a third, which alone can double a ratio (#4923). A
+// timing that is compared therefore spans at least this many steps of the clock.
+const CLOCK_STEPS_MIN = 12;
+
+// The largest of a few steps the clock takes while the thread works.
+function clockStepMs(cpuMs: () => number): number {
+  let largest = 0;
+  let last = cpuMs();
+  for (let steps = 0; steps < 3;) {
+    const now = cpuMs();
+    if (now === last) continue;
+    // The first step began before the loop did, so it says nothing about the length of one.
+    if (steps > 0) largest = Math.max(largest, now - last);
+    last = now;
+    steps += 1;
   }
-  return fastest;
+  return largest;
 }
 
-// Builds the input first and runs it once untimed, so only the rule's own, warmed work is timed.
-function timedAt<Input>(options: ScalingOptions<Input>, size: number, repetitions: number): number {
+interface Timing {
+  readonly repetitions: number;
+  readonly ms: number;
+}
+
+// Builds the input first, so only the rule's own work is timed.
+// Each size is repeated until its own timing is long enough, so a fast one is not read off noise.
+function timedAt<Input>(options: ScalingOptions<Input>, size: number, minimumMs: number): Timing {
   const input = options.build(size);
-  options.run(input);
-  return fastestMs(() => {
+  const cpuMs = options.cpuMs ?? threadCpuMs;
+  const timed = (repetitions: number): number => {
+    const started = cpuMs();
     for (let count = 0; count < repetitions; count += 1) options.run(input);
-  });
+    return cpuMs() - started;
+  };
+  let repetitions = 1;
+  for (;;) {
+    let ms = timed(repetitions);
+    // A first timing can be slow because the engine had not optimised the rule yet.
+    if (ms >= minimumMs) ms = Math.min(ms, timed(repetitions), timed(repetitions));
+    if (ms >= minimumMs || repetitions >= REPETITIONS_MAX) return { repetitions, ms };
+    repetitions *= 2;
+  }
+}
+
+// The first size at which one run takes `minimumMs`, or the largest one allowed.
+function sizeToTime<Input>(options: ScalingOptions<Input>, minimumMs: number): number {
+  let size = options.size;
+  while (size * SCALING_FACTOR <= options.maximumSize && timedAt(options, size, 0).ms < minimumMs)
+    size *= SCALING_FACTOR;
+  return size;
 }
 
 function measureOnce<Input>(options: ScalingOptions<Input>, minimumMs: number): Scaling {
-  let size = options.size;
-  let repetitions = 1;
-  let smallMs = timedAt(options, size, repetitions);
-  while (smallMs < minimumMs && size * SCALING_FACTOR <= options.maximumSize) {
-    size *= SCALING_FACTOR;
-    smallMs = timedAt(options, size, repetitions);
-  }
-  while (smallMs < minimumMs && repetitions * SCALING_FACTOR <= REPETITIONS_MAX) {
-    repetitions *= SCALING_FACTOR;
-    smallMs = timedAt(options, size, repetitions);
-  }
-  const largeMs = timedAt(options, size * SCALING_FACTOR, repetitions);
-  return { size, repetitions, smallMs, largeMs, measurable: smallMs >= minimumMs };
+  const size = sizeToTime(options, minimumMs);
+  const comparableMs = Math.max(
+    minimumMs,
+    CLOCK_STEPS_MIN * clockStepMs(options.cpuMs ?? threadCpuMs),
+  );
+  const small = timedAt(options, size, comparableMs);
+  const large = timedAt(options, size * SCALING_FACTOR, comparableMs);
+  return {
+    size,
+    repetitions: small.repetitions,
+    smallMs: small.ms,
+    largeMs: (large.ms / large.repetitions) * small.repetitions,
+    measurable: small.ms >= minimumMs,
+  };
 }
 
 export function scalingRatio(scaling: Scaling): number {

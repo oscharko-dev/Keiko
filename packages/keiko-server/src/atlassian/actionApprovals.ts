@@ -73,6 +73,7 @@ import type { AtlassianActionAuthorityContext } from "./actionPolicy.js";
 import {
   ATLASSIAN_ACTION_APPROVAL_TTL_MS,
   ATLASSIAN_ACTION_APPROVAL_MAX_PENDING,
+  ATLASSIAN_ACTION_APPROVAL_MAX_RETAINED,
 } from "./actionApprovalLimits.js";
 export { ATLASSIAN_ACTION_APPROVAL_TTL_MS, ATLASSIAN_ACTION_APPROVAL_MAX_PENDING };
 
@@ -236,6 +237,18 @@ type RetainedApproval =
   | RetainedChatReadGrant
   | RetainedChatWriteApproval;
 
+const OPEN_WRITE_STATES: ReadonlySet<string> = new Set(["pending", "approved"]);
+const OPEN_GRANT_STATES: ReadonlySet<string> = new Set(["pending", "granted"]);
+
+function isOpen(record: RetainedApproval): boolean {
+  if (record.kind === "chat-read") return OPEN_GRANT_STATES.has(record.entry.grant.state);
+  return record.kind === "connector" || OPEN_WRITE_STATES.has(record.entry.approval.state);
+}
+
+function isRunningWrite(record: RetainedApproval): boolean {
+  return record.kind === "chat-write" && record.entry.approval.state === "claimed";
+}
+
 /**
  * A call's own approval and an external MCP server's question about that same call are two
  * approvals of one invocation (ADR-0181 D2): approving the call never answers the server.
@@ -267,10 +280,29 @@ export class AtlassianActionApprovalRegistry {
     this.now = now;
   }
 
+  // The bound holds what can still grant something. A decided entry is only kept to report its
+  // outcome until it expires, and takes no place from a new one.
+  private atCapacity(): boolean {
+    this.dropOldestDecided();
+    let open = 0;
+    for (const record of this.entries.values()) if (isOpen(record)) open++;
+    return open >= ATLASSIAN_ACTION_APPROVAL_MAX_PENDING;
+  }
+
+  // Decided entries stay readable until they expire, but never without a bound: past it the oldest
+  // decided one goes first. An entry that can still grant something is never dropped here.
+  private dropOldestDecided(): void {
+    for (const [id, record] of this.entries) {
+      if (this.entries.size < ATLASSIAN_ACTION_APPROVAL_MAX_RETAINED) return;
+      // A claimed write is running: its entry is what the running call checks itself against.
+      if (!isOpen(record) && !isRunningWrite(record)) this.entries.delete(id);
+    }
+  }
+
   public create(entry: PendingAtlassianActionEntry): PendingApprovalCreation {
     this.evictExpired();
     if (
-      this.entries.size >= ATLASSIAN_ACTION_APPROVAL_MAX_PENDING ||
+      this.atCapacity() ||
       (this.entries.has(entry.approval.approvalId) &&
         this.entries.get(entry.approval.approvalId)?.kind !== "connector")
     )
@@ -312,7 +344,7 @@ export class AtlassianActionApprovalRegistry {
       this.entries.has(entry.approval.approvalId)
     )
       return invalidWriteApproval(correlationId);
-    if (this.entries.size >= ATLASSIAN_ACTION_APPROVAL_MAX_PENDING) {
+    if (this.atCapacity()) {
       invalidWriteApproval(correlationId);
       return { ok: false, reason: "capacity-exhausted" };
     }
@@ -539,7 +571,7 @@ export class AtlassianActionApprovalRegistry {
       this.entries.has(entry.grant.grantId)
     )
       return invalidReadGrant(correlationId);
-    if (this.entries.size >= ATLASSIAN_ACTION_APPROVAL_MAX_PENDING) {
+    if (this.atCapacity()) {
       invalidReadGrant(correlationId);
       return { ok: false, reason: "capacity-exhausted" };
     }

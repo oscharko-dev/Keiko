@@ -113,6 +113,14 @@ describe("useActiveRunConflictNotice (U-14)", () => {
     expect(setTaskIntent).not.toHaveBeenCalled();
   });
 
+  it("keeps a draft when a status read supersedes a refused Retry", () => {
+    const mutation = superseded("retry", CONFLICT);
+    const { hook } = mount({ mutation, runState: "running", draft: TASK });
+    hook.rerender({ mutation, runState: "running", draft: "" });
+    expect(hook.result.current.visible).toBe(true);
+    expect(hook.result.current.taskIntent).toBe(TASK);
+  });
+
   it("holds nothing when the composer was empty at the refusal", () => {
     const { hook } = mount({ mutation: IDLE, runState: null, draft: "" });
     hook.rerender({ mutation: superseded("start", CONFLICT), runState: "running", draft: "" });

@@ -218,7 +218,7 @@ import {
   useRegisterWorkspaceReplaceBuffer,
   type WorkspaceReplaceOpenBufferResult,
 } from "../../WorkspaceReplaceBufferContext";
-import { FileIcon } from "../shared/projectTree";
+import { FileTypeIcon } from "../../files/FileTypeIcon";
 import { AgentConflictBanner, type AgentConflictCode } from "./AgentConflictBanner";
 import { useEditorAgentTranslate, type EditorAgentTranslate } from "./editor-agent-i18n";
 import {
@@ -4872,7 +4872,7 @@ function EditorRuntimeWidget({
         onKeyDown={tabHandle?.onKeyDown}
         onClick={() => handleChooseSummaryTab(path)}
       >
-        <FileIcon name={path} />
+        <FileTypeIcon name={path} />
         <span className="ed-tab-summary-label">{path}</span>
         {tabDirty ? (
           <span className="ed-dirty" aria-hidden="true">
@@ -4985,7 +4985,7 @@ function EditorRuntimeWidget({
             }
           }}
         >
-          <FileIcon name={path} />
+          <FileTypeIcon name={path} />
           <span className="ed-tab-label">{path}</span>
           {tabConflictCount > 0 ? (
             <span className={conflictStyles.badge} aria-hidden="true">

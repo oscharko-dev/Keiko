@@ -1,3 +1,4 @@
+import { distinctiveSecrets } from "./redaction.js";
 import { describe, expect, it } from "vitest";
 import {
   containsCredentialShape,
@@ -637,5 +638,46 @@ describe("containsCredentialShape", () => {
     expect(containsCredentialShape(secret)).toBe(true);
     expect(containsCredentialShape(secret)).toBe(true);
     expect(containsCredentialShape(secret)).toBe(true);
+  });
+});
+
+describe("deepRedactStrings and Keiko's fixed values", () => {
+  // Built here so that no scanner reads an invented key as a real one.
+  const realKey = ["sk-live-", "4f9b2c71", "a8d3e655", "0a1b"].join("");
+  const redactWith =
+    (secret: string): ((text: string) => string) =>
+    (text) =>
+      redact(text, [secret]);
+
+  it("leaves a mode, state, kind or schema version as it is", () => {
+    const value = {
+      groundingKind: "local-knowledge",
+      schemaVersion: "local-knowledge-index-lifecycle-v1",
+      modes: ["local-only"],
+    };
+    expect(deepRedactStrings(value, redactWith("local"), { keepFixedValues: true })).toEqual(value);
+  });
+
+  it("still redacts the same letters in free text", () => {
+    expect(deepRedactStrings({ answer: "Runs on localhost" }, redactWith("local"))).toEqual({
+      answer: "Runs on [REDACTED]host",
+    });
+  });
+
+  it("never lets a real key through, whatever the field is called", () => {
+    const fields = ["content", "title", "kind", "state", "modes", "groundingKind", "id", "error"];
+    const value = Object.fromEntries(fields.map((field) => [field, [realKey, `x ${realKey} y`]]));
+    const redacted = deepRedactStrings(value, redactWith(realKey), { keepFixedValues: true });
+    expect(JSON.stringify(redacted)).not.toContain(realKey);
+  });
+
+  it("rewrites everything in foreign data, which has no fixed values", () => {
+    expect(deepRedactStrings({ role: "admin" }, redactWith("admin"))).toEqual({
+      role: "[REDACTED]",
+    });
+  });
+
+  it("leaves out only the secrets that are Keiko's own words", () => {
+    expect(distinctiveSecrets(["local", realKey])).toEqual([realKey]);
   });
 });

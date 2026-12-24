@@ -13,6 +13,8 @@ import {
 import {
   reportGitClientOperationDiagnostic,
   reportGitClientRetryAttempt,
+  settleGitReadRetry,
+  beginGitReadRetry,
 } from "./git-client-operation-diagnostics";
 
 interface CapturedDiagnostic {
@@ -177,5 +179,33 @@ describe("reportGitClientRetryAttempt", () => {
       "ui_git-retry-0002",
     );
     expect(sawIt).toBe(true);
+  });
+});
+
+// The history, diff and Files retries settle with the read's own answer.
+describe("settleGitReadRetry", () => {
+  const settled = (answer: { available: boolean; reason?: string }): unknown => {
+    const diagnostics = captureDiagnostics();
+    settleGitReadRetry(beginGitReadRetry("diff-read"), answer);
+    return diagnostics.at(-1)?.meta?.gitClientOperation;
+  };
+
+  it.each([
+    ["git-error", "git-error"],
+    ["timeout", "git-error"],
+    ["not-a-repository", "not-a-repository"],
+  ])("records the reason of an unavailable answer: %s", (reason, recorded) => {
+    expect(settled({ available: false, reason })).toEqual({
+      operation: "diff-read",
+      outcome: "retry-failed",
+      reason: recorded,
+    });
+  });
+
+  it("drops a reason outside the closed vocabulary", () => {
+    expect(settled({ available: false, reason: "/private/path" })).toEqual({
+      operation: "diff-read",
+      outcome: "retry-failed",
+    });
   });
 });

@@ -53,7 +53,7 @@ describe("BranchSelector", () => {
         loading={false}
         disabled={false}
         busy={false}
-        branchesError={{ message: "Branch list unavailable.", timedOut: false }}
+        branchesError={{ message: "Branch list unavailable.", timedOut: false, busy: false }}
         onSwitchBranch={vi.fn()}
         onCreateBranch={vi.fn()}
         onRetryBranches={onRetryBranches}
@@ -64,7 +64,7 @@ describe("BranchSelector", () => {
     expect(screen.queryByRole("button", { name: /^Branch:/ })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "New branch" })).not.toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: "Retry" }));
+    await user.click(screen.getByRole("button", { name: /^Retry/ }));
     expect(onRetryBranches).toHaveBeenCalledTimes(1);
   });
   it("disables both switching and New branch while an operation is unfinished, naming why", async () => {

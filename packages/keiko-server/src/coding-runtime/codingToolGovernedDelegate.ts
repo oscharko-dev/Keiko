@@ -1,10 +1,13 @@
 import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
+import { isWriterStagingName } from "../gitPorcelainStatus.js";
 import { processServerLogSink } from "../process-log-sink.js";
 import { UNKNOWN_CORRELATION_ID } from "../correlation.js";
 import type { CodingRuntimeDeliveryResult } from "@oscharko-dev/keiko-contracts/runtime/coding-runtime-delivery";
 import type { CodingRuntimeCiResult } from "@oscharko-dev/keiko-contracts/runtime/coding-runtime-ci";
 import type { CodingRepositoryResult } from "@oscharko-dev/keiko-contracts/runtime/coding-repository-search";
 import { activityLogEvent } from "@oscharko-dev/keiko-contracts/runtime/observability";
+import { isCodingSafeActivityPresentationPath } from "@oscharko-dev/keiko-contracts/runtime/coding-safe-activity";
+import { isDenied } from "@oscharko-dev/keiko-workspace";
 import type {
   AuxiliaryCapabilityOutcomeV1,
   VerifiedCommitResult,
@@ -12,11 +15,13 @@ import type {
   SkillDiscoveryResultV1,
 } from "@oscharko-dev/keiko-contracts";
 
-import type {
-  CodingToolDelegatePort,
-  CodingToolMutationGuard,
-  EditPrepareCause,
-  EditReadReason,
+import {
+  EDIT_PREPARE_CAUSES,
+  EDIT_READ_REASONS,
+  type CodingToolDelegatePort,
+  type CodingToolMutationGuard,
+  type EditPrepareCause,
+  type EditReadReason,
 } from "./codingToolFacadePorts.js";
 import type {
   CiRepairExecutionBudget,
@@ -31,6 +36,7 @@ import type {
   VerificationNotRunStep,
   VerificationResourceLimitWord,
 } from "./codingToolIpc.js";
+import { FILE_DIRECTORY_TRANSITION_GUIDANCE } from "./codingToolReplacementEdits.js";
 import { CODING_RUNTIME_TOOL_RESULT_OPERATION } from "./codingRuntimeActivityOperations.js";
 
 export type CodingToolActionOf<Kind extends CodingToolActionRequest["action"]> = Extract<
@@ -58,6 +64,7 @@ export type GovernedCodingToolResult =
       readonly ci?: CodingRuntimeCiResult;
       readonly search?: CodingRepositoryResult;
       readonly verification?: CodingToolVerificationResult;
+      readonly windowsNotice?: string;
       readonly skills?: SkillDiscoveryResultV1 | undefined;
       /** Fresh server-only approval-store observation; the immutable domain receipt is unchanged. */
       readonly approvalDisposition?: "ready" | undefined;
@@ -73,8 +80,13 @@ export type GovernedCodingToolResult =
       readonly reasonCode?: string | undefined;
       readonly message?: string | undefined;
       readonly prepareCause?: EditPrepareCause | undefined;
+      readonly stage?: "session-list";
       readonly readReason?: EditReadReason | undefined;
+      /** Only the authenticated live UI may display this validated path. */
+      readonly affectedRelativePath?: string | undefined;
+      readonly windowsSharingPath?: string | undefined;
       readonly verificationFailure?: CodingToolVerificationFailure | undefined;
+      readonly windowsNotice?: string;
       /** The steps of a verification that never executed, each with its closed reason (F74). */
       readonly notRun?: readonly VerificationNotRunStep[] | undefined;
       /** Keiko installed the npm dependencies for the run's own shell while refusing (#4522). */
@@ -211,6 +223,21 @@ function governedOutcome(
   return { outcome: "completed" };
 }
 
+export const WORKSPACE_READ_CLEANUP_PENDING = "workspace-read-cleanup-pending";
+
+// These exact names are denied to file tools. Only such a name can label a pending cleanup, with its
+// folder where the run may read it: the person needs both to find the file.
+export function patchCleanupPresentationName(path: unknown): string | undefined {
+  if (typeof path !== "string") return undefined;
+  const cut = path.lastIndexOf("/") + 1;
+  const name = path.slice(cut);
+  if (!isCodingSafeActivityPresentationPath(name) || !isWriterStagingName(name)) return undefined;
+  if (cut === 0) return name;
+  if (isDenied(path.slice(0, cut - 1))) return undefined;
+  // A folder the page cannot show safely never hides the file itself.
+  return isCodingSafeActivityPresentationPath(path) ? path : name;
+}
+
 function governedFailureOutcome(
   action: CodingToolActionRequest["action"],
   result: Extract<GovernedCodingToolResult, { readonly status: "failed" }>,
@@ -218,11 +245,23 @@ function governedFailureOutcome(
   if (result.reasonCode === undefined) return { outcome: "failed" };
   if (action === "verification") {
     const verification = verificationFailureOutcome(result, result.reasonCode);
+    if (result.windowsNotice !== undefined)
+      return {
+        outcome: "failed",
+        reasonCode: result.reasonCode,
+        ...verification,
+        windowsNotice: result.windowsNotice,
+      };
     if (verification !== undefined) return verification;
   }
-  return action === "edit"
-    ? editFailureOutcome(result)
-    : { outcome: "failed", reasonCode: result.reasonCode };
+  if (action === "edit") return editFailureOutcome(result);
+  const failure = { outcome: "failed", reasonCode: result.reasonCode };
+  return action === "read" && result.reasonCode === WORKSPACE_READ_CLEANUP_PENDING
+    ? {
+        ...failure,
+        affectedRelativePath: patchCleanupPresentationName(result.affectedRelativePath),
+      }
+    : failure;
 }
 
 // The one detail a failed verification carries to the facade, in the order the model needs it: a
@@ -231,7 +270,7 @@ function governedFailureOutcome(
 function verificationFailureOutcome(
   result: Extract<GovernedCodingToolResult, { readonly status: "failed" }>,
   reasonCode: string,
-): unknown {
+): Record<string, unknown> | undefined {
   if (result.verificationFailure !== undefined) {
     return { outcome: "failed", reasonCode, verificationFailure: result.verificationFailure };
   }
@@ -254,6 +293,59 @@ function verificationFailureOutcome(
   return undefined;
 }
 
+export interface EditRefusalCause {
+  readonly prepareCause?: EditPrepareCause;
+  readonly readReason?: EditReadReason;
+  readonly affectedRelativePath?: string;
+  readonly windowsSharingPath?: string;
+  readonly fileDirectoryTransition?: true;
+}
+
+function sharingCause(value: Record<string, unknown>): EditRefusalCause | undefined {
+  const { reasonCode, windowsSharingPath } = value;
+  if (reasonCode !== "EDIT_WRITE_NOT_APPLIED" && reasonCode !== "EDIT_WRITE_ROLLED_BACK")
+    return undefined;
+  return isCodingSafeActivityPresentationPath(windowsSharingPath) && !isDenied(windowsSharingPath)
+    ? { windowsSharingPath }
+    : undefined;
+}
+
+function writeRefusalCause(value: Record<string, unknown>): EditRefusalCause | undefined {
+  const sharing = sharingCause(value);
+  if (sharing !== undefined) return sharing;
+  if (
+    value.reasonCode === "EDIT_WRITE_NOT_APPLIED" &&
+    value.message === FILE_DIRECTORY_TRANSITION_GUIDANCE
+  )
+    return { fileDirectoryTransition: true };
+  if (
+    value.reasonCode !== "EDIT_WRITE_NOT_APPLIED" &&
+    value.reasonCode !== "EDIT_ROLLBACK_INCOMPLETE"
+  )
+    return undefined;
+  const name = patchCleanupPresentationName(value.affectedRelativePath);
+  return name === undefined ? undefined : { affectedRelativePath: name };
+}
+
+/** Both the governed delegate and the facade's staged edit port use the same presentation checks. */
+export function editRefusalCause(value: Record<string, unknown>): EditRefusalCause | undefined {
+  if (value.reasonCode !== "EDIT_PREPARE_FAILED") return writeRefusalCause(value);
+  const prepareCause = EDIT_PREPARE_CAUSES.find((word) => word === value.prepareCause);
+  if (prepareCause === undefined) return undefined;
+  const readReason = EDIT_READ_REASONS.find((word) => word === value.readReason);
+  if (readReason === undefined) return { prepareCause };
+  const cancelledRead = prepareCause === "cancelled" && readReason === "cancelled";
+  if (prepareCause !== "replacement-read-failed" && !cancelledRead) return { prepareCause };
+  const path = value.affectedRelativePath;
+  return {
+    prepareCause,
+    readReason,
+    ...(isCodingSafeActivityPresentationPath(path) && !isDenied(path)
+      ? { affectedRelativePath: path }
+      : {}),
+  };
+}
+
 // A refused edit keeps the editor route's sentence and, for a refusal raised while preparing the
 // edit, its closed cause: the facade decides what the model sees, and tells the run's refusal bound
 // the rest.
@@ -264,8 +356,8 @@ function editFailureOutcome(
     outcome: "failed",
     reasonCode: result.reasonCode,
     ...(result.message === undefined ? {} : { message: result.message }),
-    ...(result.prepareCause === undefined ? {} : { prepareCause: result.prepareCause }),
-    ...(result.readReason === undefined ? {} : { readReason: result.readReason }),
+    ...(result.stage === "session-list" ? { stage: result.stage } : {}),
+    ...editRefusalCause(result),
   };
 }
 
@@ -286,7 +378,11 @@ function verificationOutcome(
   result: Extract<GovernedCodingToolResult, { readonly status: "completed" }>,
 ): unknown {
   return action === "verification" && result.verification !== undefined
-    ? { outcome: "completed", verification: result.verification }
+    ? {
+        outcome: "completed",
+        verification: result.verification,
+        ...(result.windowsNotice === undefined ? {} : { windowsNotice: result.windowsNotice }),
+      }
     : undefined;
 }
 

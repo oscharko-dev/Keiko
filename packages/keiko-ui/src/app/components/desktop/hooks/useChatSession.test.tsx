@@ -25,6 +25,7 @@ import type {
   Chat,
   ChatGitChangeScope,
   ChatMessage,
+  DesktopChatSendResponse,
   ModelCapability,
   ProjectWithAvailability,
 } from "@/lib/types";
@@ -50,6 +51,8 @@ import {
   updateChat,
   uploadConversationAttachment,
 } from "@/lib/api";
+import { notifyCodingAppSessionActive } from "@/lib/coding-app-session-client";
+import { useBrowserReconnect } from "./useBrowserReconnect";
 import {
   CONTEXT_OVERSIZED_USER_MESSAGE,
   DESKTOP_CHAT_INPUT_TOO_LARGE_ERROR,
@@ -74,6 +77,7 @@ import {
   type UseChatSessionResult,
   type ChatSessionApi,
   useChatSession,
+  gatewayModelsAwaitBrowser,
   useGatewayModelCatalogSettled,
 } from "./useChatSession";
 import {
@@ -94,7 +98,10 @@ import {
 } from "../widgets/shared/gatewaySetupBus";
 
 import { sha256Hex } from "./canonical-voice-hasher-runtime";
-import { RESTORED_TURN_POLL_MAX_ATTEMPTS, restoredTurnPollDelayMs } from "./useRestoredToolTurn";
+import {
+  RESTORED_TURN_POLL_MAX_ATTEMPTS,
+  restoredTurnPollDelayMs,
+} from "./restored-turn-observation";
 import { resetClientDiagnosticWriter, setClientDiagnosticWriter } from "@/lib/client-diagnostics";
 import {
   beginChatScopeTransition,
@@ -779,6 +786,38 @@ describe("useChatSession bootstrap", () => {
     expect(result.current.noEligibleModels).toBe(false);
   });
 
+  it("keeps a catalog refused for a lost browser connection quiet and reads it again once back", async () => {
+    vi.mocked(fetchModels).mockResolvedValue({ models: [model({ id: "chat-live" })] });
+    vi.mocked(fetchProjects).mockResolvedValue({ projects: [project("/repo")] });
+    vi.mocked(fetchChats).mockResolvedValue({ chats: [] });
+    const { result } = renderHook(() => useChatSession({ autoCreate: false }));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    vi.mocked(fetchModels).mockRejectedValueOnce(
+      new ApiError("BROWSER_SESSION_REQUIRED", "Connect a browser to use this route.", 401),
+    );
+    act(() => requestGatewayModelCatalogRefresh());
+    await waitFor(() => expect(result.current.modelCatalogStatus).toBe("failed"));
+    expect(result.current.error).toBeUndefined();
+    expect(gatewayModelsAwaitBrowser()).toBeDefined();
+    // A send now says why nothing is sent, and keeps what was typed.
+    act(() => {
+      result.current.setDraft("A draft that must survive");
+    });
+    await act(async () => {
+      await result.current.sendMessage();
+    });
+    expect(result.current.error).toBe(
+      "The browser is not connected. Connect it at the top, then try again.",
+    );
+    expect(result.current.draft).toBe("A draft that must survive");
+
+    renderHook(() => useBrowserReconnect(undefined, undefined));
+    act(() => notifyCodingAppSessionActive());
+
+    await waitFor(() => expect(result.current.selectedModel).toBe("chat-live"));
+    expect(gatewayModelsAwaitBrowser()).toBeUndefined();
+  });
+
   // PR #3625 review: a consumer must tell a refresh in flight (empty catalog) from a settled one.
   it("reports the model catalog settled only after a successful refresh", async () => {
     let settle: (value: Awaited<ReturnType<typeof fetchModels>>) => void = () => undefined;
@@ -850,6 +889,40 @@ describe("useChatSession bootstrap", () => {
         },
       };
     }
+
+    it("keeps a completed proof in both windows when an older picker read returns last", async () => {
+      const first = renderHook(() => useChatSession({ autoCreate: false }));
+      const second = renderHook(() => useChatSession({ autoCreate: false }));
+      await waitFor(() =>
+        expect(first.result.current.loading || second.result.current.loading).toBe(false),
+      );
+      const other = model({ id: "another" });
+      const stale = model({ toolCallingRenewalPending: true });
+      const current = model({ toolCalling: true });
+      let completeOld = (): void => undefined;
+      const reads = vi.mocked(fetchModels);
+      reads
+        .mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              completeOld = (): void => resolve({ models: [stale, other] });
+            }),
+        )
+        .mockResolvedValueOnce({ models: [current, other] });
+      const before = reads.mock.calls.length;
+      act(() => {
+        requestGatewayModelCatalogRefresh({ check: true });
+      });
+      await act(async () => {
+        requestGatewayModelCatalogRefresh({ afterProof: true });
+      });
+      await act(async () => {
+        completeOld();
+      });
+      for (const window of [first, second])
+        expect(window.result.current.modelCatalogRead?.capabilities).toEqual([current, other]);
+      expect(reads.mock.calls.slice(before).map((call) => call[1])).toEqual([true, false]);
+    });
 
     it("joins an equal request instead of reading the catalog again", async () => {
       const held = holdCatalogReads();
@@ -5367,6 +5440,19 @@ describe("useChatSession sendMessage — ungrounded attachment descriptors", () 
     objectUrlSpy.mockRestore();
   });
 
+  /** The server's receipt: every document it was sent, unless named here as left out. */
+  function documentReceipts(
+    request: Parameters<typeof sendDesktopChat>[0],
+    omitted: readonly string[] = [],
+  ): NonNullable<DesktopChatSendResponse["documentDeliveries"]> {
+    return (request.documentContext ?? []).map(({ id, displayName, truncated }) => ({
+      id,
+      displayName,
+      truncated,
+      status: omitted.includes(displayName) ? ("omitted" as const) : ("delivered" as const),
+    }));
+  }
+
   async function setupUngroundedAttachmentSession(
     streaming = false,
   ): Promise<ReturnType<typeof renderHook<ReturnType<typeof useChatSession>, never>>> {
@@ -5407,6 +5493,7 @@ describe("useChatSession sendMessage — ungrounded attachment descriptors", () 
       attachmentDeliveries: (request.attachments ?? [])
         .filter((attachment) => attachment.kind === "image")
         .map((attachment) => ({ id: attachment.id, status: "delivered" as const })),
+      documentDeliveries: documentReceipts(request),
     }));
 
     const rendered = renderHook(() => useChatSession({ autoCreate: false }));
@@ -5516,6 +5603,7 @@ describe("useChatSession sendMessage — ungrounded attachment descriptors", () 
         attachmentDeliveries: (request.attachments ?? [])
           .filter((attachment) => attachment.kind === "image")
           .map(({ id }) => ({ id, status: "delivered" as const })),
+        documentDeliveries: documentReceipts(request),
       };
     });
     return result;
@@ -5549,7 +5637,6 @@ describe("useChatSession sendMessage — ungrounded attachment descriptors", () 
       expect(readAttachmentText).not.toHaveBeenCalled();
       expect(result.current.pendingAttachments).toEqual(staged);
       expect(result.current.lastSentDocuments).toEqual([]);
-      expect(result.current.lastSentImages).toEqual([]);
       expect(result.current.messages.filter((row) => row.content === final)).toHaveLength(1);
       expect(result.current.notice).toBe(
         "Your spoken question was sent without attachments because more than 16 files were selected. Try again with up to 16.",
@@ -5591,7 +5678,6 @@ describe("useChatSession sendMessage — ungrounded attachment descriptors", () 
     expect(readAttachmentText).toHaveBeenCalledOnce();
     expect(result.current.pendingAttachments).toEqual([]);
     expect(result.current.lastSentDocuments).toHaveLength(15);
-    expect(result.current.lastSentImages).toHaveLength(1);
     expect(result.current.notice).toBeUndefined();
   });
 
@@ -5680,11 +5766,54 @@ describe("useChatSession sendMessage — ungrounded attachment descriptors", () 
       memory: { mode: "autonomous-delivery" },
     });
     expect(result.current.pendingAttachments).toHaveLength(0);
-    expect(result.current.lastSentImages).toEqual([
-      expect.objectContaining({ displayName: "screen.png" }),
-    ]);
     expect(deleteConversationAttachment).toHaveBeenCalledTimes(1);
   });
+
+  // The question shows its files from the moment it is sent; the composer shows what is not sent yet.
+  it.each(["answered", "refused"])(
+    "moves the files from the composer to the question while it is %s",
+    async (end) => {
+      vi.spyOn(URL, "createObjectURL").mockReturnValue(`blob:sent-${end}`);
+      const revoke = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => undefined);
+      const { result } = await setupUngroundedAttachmentSession();
+      await act(async () => {
+        for (const file of [
+          new File(["hello"], "notes.txt", { type: "text/plain" }),
+          new File(["image"], "screen.png", { type: "image/png" }),
+        ])
+          expect(await result.current.addPendingAttachment(file)).toEqual({ ok: true });
+      });
+      const staged = result.current.pendingAttachments;
+      const answer = vi.mocked(sendDesktopChat).getMockImplementation();
+      let settle: () => void = () => undefined;
+      vi.mocked(sendDesktopChat).mockImplementation(async (request, ...rest) => {
+        await new Promise<void>((resolve) => {
+          settle = resolve;
+        });
+        if (end === "refused") throw new ApiError("BAD_REQUEST", "Refused.", 400);
+        return answer!(request, ...rest);
+      });
+      let sent: Promise<unknown> = Promise.resolve();
+      act(() => {
+        sent = result.current.sendMessage({ text: "Use both." });
+      });
+      await waitFor(() => expect(sendDesktopChat).toHaveBeenCalledOnce());
+      expect(result.current.pendingAttachments).toEqual([]);
+      const question = result.current.messages.find(({ content }) => content === "Use both.");
+      expect(question?.attachments).toEqual([
+        { id: staged[1]?.id, kind: "image", name: "screen.png", sizeBytes: 5 },
+        { id: staged[0]?.id, kind: "document", name: "notes.txt", sizeBytes: 5 },
+      ]);
+      await act(async () => {
+        settle();
+        await sent;
+      });
+      expect(result.current.pendingAttachments).toEqual(end === "refused" ? staged : []);
+      // The conversation shows the picture from the composer's own object URL.
+      expect(staged[1]?.previewUrl).toBe(`blob:sent-${end}`);
+      expect(revoke).not.toHaveBeenCalled();
+    },
+  );
 
   it("refuses an image when governed local upload is unavailable", async (): Promise<void> => {
     const { result } = await setupUngroundedAttachmentSession();
@@ -5727,8 +5856,9 @@ describe("useChatSession sendMessage — ungrounded attachment descriptors", () 
     expect(result.current.error).toBeUndefined();
   });
 
+  // FU-1219-16.1: a recovered transcript proves the answer, not what its prompt carried.
   it.each([true, false])(
-    "shows only the confirmed attachment context after reconnect (document: %s)",
+    "claims no attachment context for a turn recovered after reconnect (document: %s)",
     async (withDocument) => {
       const { result } = await setupUngroundedAttachmentSession();
       const stage = async (name: string): Promise<void> => {
@@ -5754,7 +5884,6 @@ describe("useChatSession sendMessage — ungrounded attachment descriptors", () 
           await result.current.sendMessage();
         });
         expect(result.current.lastSentDocuments).toHaveLength(1);
-        expect(result.current.lastSentImages).toHaveLength(1);
       }
       vi.mocked(sendDesktopChat).mockRejectedValueOnce(new TypeError("disconnected"));
       vi.mocked(fetchChatMessages).mockRejectedValueOnce(new TypeError("offline"));
@@ -5779,10 +5908,7 @@ describe("useChatSession sendMessage — ungrounded attachment descriptors", () 
       });
       expect(result.current.sendStatus).toBe("completed");
       expect(result.current.pendingAttachments.map(({ name }) => name)).toEqual(["later.txt"]);
-      expect(result.current.lastSentDocuments.map(({ displayName }) => displayName)).toEqual(
-        withDocument ? ["delivered.txt"] : [],
-      );
-      expect(result.current.lastSentImages).toEqual([]);
+      expect(result.current.lastSentDocuments).toEqual([]);
     },
   );
 
@@ -5834,13 +5960,119 @@ describe("useChatSession sendMessage — ungrounded attachment descriptors", () 
       assistantMessageId: "recovered-attachment-assistant",
     });
     expect(result.current.pendingAttachments).toHaveLength(0);
+    expect(result.current.lastSentDocuments).toEqual([]);
+  });
+
+  it("does not carry the note of what an answer read into another project", async () => {
+    const { result } = await setupUngroundedAttachmentSession();
+    for (const file of [
+      new File(["notes"], "notes.txt", { type: "text/plain" }),
+      new File([new Uint8Array([1])], "photo.png", { type: "image/png" }),
+    ])
+      await act(async () => {
+        expect(await result.current.addPendingAttachment(file)).toEqual({ ok: true });
+      });
+    act(() => result.current.setDraft("Use both."));
+    await act(async () => {
+      await result.current.sendMessage();
+    });
+    expect(result.current.lastSentDocuments).toHaveLength(1);
+    await act(async () => result.current.openProject(project("/other")));
+    expect(result.current.lastSentDocuments).toEqual([]);
+  });
+
+  it("names the documents of a regenerated answer on a page that never submitted them", async () => {
+    const { result } = await setupUngroundedAttachmentSession();
+    vi.mocked(regenerateDesktopChat).mockResolvedValue({
+      chat: chat({ selectedModel: "chat-attachments" }),
+      messages: [message({ id: "a", role: "assistant", content: "Another answer." })],
+      documentDeliveries: [
+        { id: "large", displayName: "large.txt", truncated: false, status: "omitted" },
+      ],
+    });
+    await act(async () => {
+      await result.current.regenerateMessage("a");
+    });
     expect(result.current.lastSentDocuments).toEqual([
-      expect.objectContaining({
-        displayName: "release.txt",
-        truncated: false,
-      }),
+      { id: "large", displayName: "large.txt", truncated: false, omitted: true },
     ]);
   });
+
+  // FU-1219-16.1: the note said "included" for every document that was sent, also for one the server
+  // had to leave out of the prompt. Only its receipt decides.
+  it.each([false, true])(
+    "names a document the model was never given, also after another answer (streamed: %s)",
+    async (streamed) => {
+      const { result } = await setupUngroundedAttachmentSession(streamed);
+      const omitted = ["large.txt"];
+      let request: Parameters<typeof sendDesktopChat>[0] | undefined;
+      const answer = (sent: Parameters<typeof sendDesktopChat>[0]): DesktopChatSendResponse => {
+        request = sent;
+        return {
+          chat: chat({ selectedModel: "chat-attachments" }),
+          messages: [
+            message({ id: "u", role: "user", content: sent.content }),
+            message({ id: "a", role: "assistant", content: "Answer." }),
+          ],
+          documentDeliveries: documentReceipts(sent, omitted),
+        };
+      };
+      vi.mocked(sendDesktopChat).mockImplementation(async (sent) => answer(sent));
+      vi.mocked(sendDesktopChatStream).mockImplementation(async (sent, _signal, handlers) => {
+        handlers.onDone(answer(sent));
+      });
+      for (const name of ["small.txt", "large.txt"])
+        await act(async () => {
+          await result.current.addPendingAttachment(new File(["t"], name, { type: "text/plain" }));
+        });
+      act(() => result.current.setDraft("Compare them."));
+      await act(async () => {
+        await result.current.sendMessage();
+      });
+      expect(streamed ? sendDesktopChatStream : sendDesktopChat).toHaveBeenCalledOnce();
+      const shown = (): readonly (readonly [string, boolean | undefined])[] =>
+        result.current.lastSentDocuments.map((sent) => [sent.displayName, sent.omitted]);
+      expect(shown()).toEqual([
+        ["small.txt", false],
+        ["large.txt", true],
+      ]);
+
+      const asked = request;
+      if (asked === undefined) throw new Error("The documents were not sent.");
+      vi.mocked(regenerateDesktopChat).mockResolvedValue({
+        chat: chat({ selectedModel: "chat-attachments" }),
+        messages: [message({ id: "a", role: "assistant", content: "Another answer." })],
+        documentDeliveries: documentReceipts(asked),
+      });
+      await act(async () => {
+        await result.current.regenerateMessage("a");
+      });
+      expect(shown()).toEqual([
+        ["small.txt", false],
+        ["large.txt", false],
+      ]);
+
+      // The next question starts without the note of the last answer.
+      let finish: () => void = () => undefined;
+      const unanswered = new Promise<DesktopChatSendResponse>((resolve) => {
+        finish = (): void => resolve(answer(asked));
+      });
+      vi.mocked(sendDesktopChat).mockReturnValue(unanswered);
+      vi.mocked(sendDesktopChatStream).mockImplementation(async (_sent, _signal, handlers) => {
+        handlers.onDone(await unanswered);
+      });
+      act(() => result.current.setDraft("And now?"));
+      let sending: Promise<unknown> = Promise.resolve();
+      act(() => {
+        sending = result.current.sendMessage();
+      });
+      expect(shown()).toEqual([]);
+      await act(async () => {
+        finish();
+        await sending;
+      });
+    },
+  );
 
   // #2843 — a spoken turn used to send `attachments: []` and no `documentContext` while the contract
   // comment above SendMessageOptions promised the identical context a typed turn carries, and the
@@ -5870,7 +6102,18 @@ describe("useChatSession sendMessage — ungrounded attachment descriptors", () 
       );
     });
 
-    expect(outcome).toEqual({ status: "completed", assistantMessageId: "attachment-assistant" });
+    expect(outcome).toEqual({
+      status: "completed",
+      assistantMessageId: "attachment-assistant",
+      documentDeliveries: [
+        {
+          id: expect.any(String) as unknown,
+          displayName: "spec.txt",
+          truncated: false,
+          status: "delivered",
+        },
+      ],
+    });
     expect(sendDesktopChat).toHaveBeenCalledTimes(1);
     expect(vi.mocked(sendDesktopChat).mock.calls[0]?.[0]).toMatchObject({
       content: "what does the attached spec say?",
@@ -5933,6 +6176,7 @@ describe("useChatSession sendMessage — ungrounded attachment descriptors", () 
       readonly chat: Chat;
       readonly messages: readonly ChatMessage[];
       readonly memory: undefined;
+      readonly documentDeliveries: DesktopChatSendResponse["documentDeliveries"];
     }>();
     vi.mocked(sendDesktopChat).mockImplementationOnce(async () => gate.promise as never);
     await act(async (): Promise<void> => {
@@ -5965,6 +6209,7 @@ describe("useChatSession sendMessage — ungrounded attachment descriptors", () 
         ),
       ).toEqual({ ok: true });
     });
+    const sentRequest = vi.mocked(sendDesktopChat).mock.calls[0]?.[0];
     gate.resolve({
       chat: chat({ selectedModel: "chat-attachments" }),
       messages: [
@@ -5972,13 +6217,18 @@ describe("useChatSession sendMessage — ungrounded attachment descriptors", () 
         message({ id: "attachment-assistant", chatId: "chat-1", role: "assistant" }),
       ],
       memory: undefined,
+      documentDeliveries: sentRequest === undefined ? undefined : documentReceipts(sentRequest),
     });
     let outcome: SendMessageOutcome | undefined;
     await act(async (): Promise<void> => {
       outcome = await delivery;
     });
 
-    expect(outcome).toEqual({ status: "completed", assistantMessageId: "attachment-assistant" });
+    expect(outcome).toEqual({
+      status: "completed",
+      assistantMessageId: "attachment-assistant",
+      documentDeliveries: sentRequest === undefined ? [] : documentReceipts(sentRequest),
+    });
     expect(vi.mocked(sendDesktopChat).mock.calls[0]?.[0]).toMatchObject({
       attachments: [{ name: "first.txt" }],
       documentContext: [{ displayName: "first.txt", text: "first spec" }],
@@ -6332,6 +6582,257 @@ describe("Chat transcript recovery across browser tabs", () => {
       expect(result.current.messages).toEqual(messages);
     },
   );
+
+  // A conversation longer than one page (FU-1219-16.3): the route serves its newest rows and says
+  // where it continues; every later refresh is again only the newest page.
+  describe("beyond one page", () => {
+    const row = (index: number): ChatMessage =>
+      message({
+        id: `row-${String(index)}`,
+        role: index % 2 === 0 ? "user" : "assistant",
+        content: `row ${String(index)}`,
+      });
+    const rows = (from: number, to: number): ChatMessage[] =>
+      Array.from({ length: to - from }, (_, index) => row(from + index));
+    const ids = (messages: readonly ChatMessage[]): readonly string[] =>
+      messages.map(({ id }) => id);
+
+    /** The server's rule over a growing list of rows, with a page of four. */
+    function serve(all: () => readonly ChatMessage[]): void {
+      vi.mocked(fetchChatMessages).mockImplementation(
+        async (_id, _path, _signal, _limit, before) => {
+          const end = before === undefined ? all().length : ids(all()).indexOf(before);
+          const start = Math.max(0, end - 4);
+          const messages = all().slice(start, end);
+          const oldest = messages[0];
+          return {
+            messages,
+            ...(start === 0 || oldest === undefined ? {} : { earlierCursor: oldest.id }),
+          };
+        },
+      );
+    }
+
+    /** Mounts over what `serve` answers, as a page load finds a conversation that is long already. */
+    function mountServed(
+      open: Chat = chat(),
+    ): ReturnType<typeof renderHook<ReturnType<typeof useChatSession>, never>> {
+      vi.mocked(fetchModels).mockResolvedValue({ models: [model({ streaming: false })] });
+      vi.mocked(fetchProjects).mockResolvedValue({ projects: [project()] });
+      vi.mocked(fetchChats).mockResolvedValue({ chats: [open] });
+      return renderHook(() => useChatSession({ autoCreate: false }));
+    }
+
+    it("reaches the first message and then offers nothing more", async () => {
+      const { result } = await mountChat(false);
+      serve(() => rows(0, 10));
+      await act(() => result.current.openChat(chat({ id: "long" })));
+      expect(ids(result.current.messages)).toEqual(ids(rows(6, 10)));
+      const beforeInsert = vi.fn();
+      await act(async () => result.current.loadEarlierMessages?.(beforeInsert));
+      expect(beforeInsert).toHaveBeenCalledTimes(1);
+      expect(ids(result.current.messages)).toEqual(ids(rows(2, 10)));
+      await act(async () => result.current.loadEarlierMessages?.());
+      expect(ids(result.current.messages)).toEqual(ids(rows(0, 10)));
+      expect(result.current.loadEarlierMessages).toBeUndefined();
+    });
+
+    it.each([false, true])(
+      "keeps the loaded rows when a finished turn moves the newest page (streaming %s)",
+      async (streaming) => {
+        const { result } = await mountChat(streaming);
+        let stored: readonly ChatMessage[] = rows(0, 10);
+        serve(() => stored);
+        await act(() => result.current.openChat(chat({ id: "long" })));
+        const [question, answer] = await pair("current", "Next", "Done");
+        const latest: [ChatMessage, ChatMessage] = [
+          { ...question, chatId: "long" },
+          { ...answer, chatId: "long" },
+        ];
+        stored = [...stored, ...latest];
+        complete(streaming, latest);
+        await act(async () => {
+          await result.current.sendMessage({ text: "Next", clientTurnId: "current" });
+        });
+        await waitFor(() =>
+          expect(ids(result.current.messages)).toEqual([...ids(rows(6, 10)), ...ids(latest)]),
+        );
+        await act(async () => result.current.loadEarlierMessages?.());
+        expect(ids(result.current.messages)).toEqual([...ids(rows(2, 10)), ...ids(latest)]);
+      },
+    );
+
+    it("keeps its place and says so when an earlier page cannot be read", async () => {
+      const { result } = await mountChat(false);
+      serve(() => rows(0, 10));
+      await act(() => result.current.openChat(chat({ id: "long" })));
+      vi.mocked(fetchChatMessages).mockRejectedValueOnce(new TypeError("offline"));
+      const beforeInsert = vi.fn();
+      await act(async () => result.current.loadEarlierMessages?.(beforeInsert));
+      expect(beforeInsert).not.toHaveBeenCalled();
+      expect(result.current.error).toBeDefined();
+      expect(ids(result.current.messages)).toEqual(ids(rows(6, 10)));
+      await act(async () => result.current.loadEarlierMessages?.());
+      expect(ids(result.current.messages)).toEqual(ids(rows(2, 10)));
+      expect(result.current.error).toBeUndefined();
+    });
+
+    it("does not report a failed earlier page of a chat the reader has left", async () => {
+      const { result } = await mountChat(false);
+      serve(() => rows(0, 10));
+      await act(() => result.current.openChat(chat({ id: "long" })));
+      const late = deferred<{ messages: readonly ChatMessage[] }>();
+      vi.mocked(fetchChatMessages).mockReturnValueOnce(late.promise);
+      const loading = result.current.loadEarlierMessages?.();
+      await act(() => result.current.openChat(chat({ id: "another" })));
+      await act(async () => {
+        late.reject(new TypeError("offline"));
+        await loading;
+      });
+      expect(result.current.error).toBeUndefined();
+    });
+
+    it("offers the earlier rows of the chat the page starts with, and of an opened project", async () => {
+      serve(() => rows(0, 10));
+      const mounted = mountServed();
+      await waitFor(() => expect(mounted.result.current.loading).toBe(false));
+      expect(ids(mounted.result.current.messages)).toEqual(ids(rows(6, 10)));
+      await act(async () => mounted.result.current.loadEarlierMessages?.());
+      expect(ids(mounted.result.current.messages)).toEqual(ids(rows(2, 10)));
+
+      vi.mocked(fetchChats).mockResolvedValue({
+        chats: [chat({ id: "other", projectPath: "/other" })],
+      });
+      await act(async () => mounted.result.current.openProject(project("/other")));
+      expect(ids(mounted.result.current.messages)).toEqual(ids(rows(6, 10)));
+      await act(async () => mounted.result.current.loadEarlierMessages?.());
+      expect(ids(mounted.result.current.messages)).toEqual(ids(rows(2, 10)));
+    });
+
+    it("keeps the loaded rows after a grounded answer", async () => {
+      let stored: readonly ChatMessage[] = rows(0, 10);
+      serve(() => stored);
+      const grounded = chat({
+        connectedScopes: [{ kind: "files", relativePaths: ["README.md"], connectedAtMs: 1 }],
+      });
+      const { result } = mountServed(grounded);
+      await waitFor(() => expect(result.current.loading).toBe(false));
+      await act(async () => result.current.loadEarlierMessages?.());
+      vi.mocked(askGrounded).mockImplementation(async () => {
+        stored = rows(0, 12);
+        return { assistantMessageId: "row-11", content: "row 11", citations: [] } as never;
+      });
+      await act(async () => {
+        await result.current.sendMessage({ text: "row 10" });
+      });
+      expect(askGrounded).toHaveBeenCalledOnce();
+      expect(ids(result.current.messages)).toEqual(ids(rows(2, 12)));
+    });
+
+    it("keeps the loaded rows when a lost answer is found again", async () => {
+      let stored: readonly ChatMessage[] = rows(0, 10);
+      serve(() => stored);
+      const { result } = mountServed();
+      await waitFor(() => expect(result.current.loading).toBe(false));
+      await act(async () => result.current.loadEarlierMessages?.());
+      const latest = await pair("current", "Next", "Done");
+      vi.mocked(sendDesktopChat).mockImplementationOnce(() => {
+        stored = [...stored, ...latest];
+        return Promise.reject(new TypeError("response lost"));
+      });
+      await act(async () => {
+        await result.current.sendMessage({
+          text: "Next",
+          clientTurnId: "current",
+          reportOutcome: true,
+        });
+      });
+      expect(ids(result.current.messages)).toEqual([...ids(rows(2, 10)), ...ids(latest)]);
+    });
+
+    it("keeps the loaded rows in a second window when the first one's spoken turn ends", async () => {
+      let stored: readonly ChatMessage[] = rows(0, 10);
+      serve(() => stored);
+      const speaking = mountServed();
+      const reading = mountServed();
+      await waitFor(() => expect(speaking.result.current.loading).toBe(false));
+      await waitFor(() => expect(reading.result.current.loading).toBe(false));
+      await act(async () => reading.result.current.loadEarlierMessages?.());
+      const latest = await pair("spoken", "Next", "Done");
+      vi.mocked(sendDesktopChat).mockImplementationOnce(() => {
+        stored = [...stored, ...latest];
+        return Promise.resolve({ chat: chat(), messages: latest });
+      });
+      await act(async () => {
+        await speaking.result.current.enqueueCanonicalVoiceTurn?.(
+          canonicalVoiceTurn("Next", "spoken"),
+        );
+      });
+      await waitFor(() =>
+        expect(ids(reading.result.current.messages)).toEqual([...ids(rows(2, 10)), ...ids(latest)]),
+      );
+    });
+
+    it("starts anew instead of hiding a gap when more than a page has arrived", async () => {
+      const { result } = await mountChat(false);
+      let stored: readonly ChatMessage[] = rows(0, 10);
+      serve(() => stored);
+      await act(() => result.current.openChat(chat({ id: "long" })));
+      const [question, answer] = await pair("current", "Next", "Done");
+      const latest: [ChatMessage, ChatMessage] = [
+        { ...question, chatId: "long" },
+        { ...answer, chatId: "long" },
+      ];
+      // Another tab wrote eight rows meanwhile: this page's newest four no longer reach row-9.
+      stored = [...rows(0, 18), ...latest];
+      complete(false, latest);
+      await act(async () => {
+        await result.current.sendMessage({ text: "Next", clientTurnId: "current" });
+      });
+      await waitFor(() =>
+        expect(ids(result.current.messages)).toEqual([...ids(rows(16, 18)), ...ids(latest)]),
+      );
+      await act(async () => result.current.loadEarlierMessages?.());
+      expect(ids(result.current.messages)).toEqual([...ids(rows(12, 18)), ...ids(latest)]);
+    });
+
+    it("still takes an earlier page when the newest one was refreshed meanwhile", async () => {
+      const { result } = await mountChat(false);
+      serve(() => rows(0, 10));
+      await act(() => result.current.openChat(chat({ id: "long" })));
+      const late = deferred<{ messages: readonly ChatMessage[]; earlierCursor?: string }>();
+      vi.mocked(fetchChatMessages).mockReturnValueOnce(late.promise);
+      const loading = result.current.loadEarlierMessages?.();
+      vi.mocked(sendDesktopChat).mockRejectedValueOnce(new ApiError("BUSY", "busy", 429));
+      await act(async () => {
+        await result.current.sendMessage({ text: "Refused", clientTurnId: "refused" });
+      });
+      await act(async () => {
+        late.resolve({ messages: rows(2, 6), earlierCursor: "row-2" });
+        await loading;
+      });
+      const saved = ids(result.current.messages).filter((id) => id.startsWith("row-"));
+      expect(saved).toEqual(ids(rows(2, 10)));
+      expect(new Set(ids(result.current.messages)).size).toBe(result.current.messages.length);
+    });
+
+    it("drops an earlier page that arrives after the reader opened another chat", async () => {
+      const { result } = await mountChat(false);
+      serve(() => rows(0, 10));
+      await act(() => result.current.openChat(chat({ id: "long" })));
+      const late = deferred<{ messages: readonly ChatMessage[] }>();
+      vi.mocked(fetchChatMessages).mockReturnValueOnce(late.promise);
+      const loading = result.current.loadEarlierMessages?.();
+      vi.mocked(fetchChatMessages).mockResolvedValue({ messages: [message({ id: "short" })] });
+      await act(() => result.current.openChat(chat({ id: "another" })));
+      expect(result.current.loadEarlierMessages).toBeUndefined();
+      await act(async () => {
+        late.resolve({ messages: rows(2, 6) });
+        await loading;
+      });
+      expect(ids(result.current.messages)).toEqual(["short"]);
+    });
+  });
 
   it.each([false, true])(
     "recovers a lost reply on focus after a failed lookup (streaming %s)",
@@ -8452,6 +8953,48 @@ describe("useChatSession canonical Voice FIFO", () => {
     }
   });
 
+  it("keeps a spoken turn recoverable while its model is deactivated, and delivers it on Retry", async () => {
+    const rendered = await setupVoiceQueueSession();
+    let active = false;
+    vi.mocked(sendDesktopChat).mockImplementation((request) =>
+      active
+        ? Promise.resolve(completedTurn(request.content, "reactivated-assistant"))
+        : Promise.reject(
+            new ApiError("CONVERSATION_MODEL_NOT_READY", "The model is not activated.", 400),
+          ),
+    );
+    vi.useFakeTimers();
+    try {
+      let delivery: Promise<SendMessageOutcome> | undefined;
+      const settled = vi.fn();
+      act(() => {
+        delivery = rendered.result.current.enqueueCanonicalVoiceTurn?.(
+          canonicalVoiceTurn("recorded words", "voice-model-off"),
+        );
+        void delivery?.then(settled);
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(30_000);
+      });
+      expect(settled).not.toHaveBeenCalled();
+      expect(rendered.result.current.canonicalVoiceTurnRequiresRetry).toBe(true);
+      expect(
+        vi.mocked(sendDesktopChat).mock.calls.map(([request]) => request.clientTurnId),
+      ).toEqual(["voice-model-off", "voice-model-off", "voice-model-off"]);
+
+      active = true;
+      act(() => {
+        rendered.result.current.retryPendingCanonicalVoiceTurn?.();
+      });
+      await expect(delivery).resolves.toEqual({
+        status: "completed",
+        assistantMessageId: "reactivated-assistant",
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("lets an admitted Voice request finish against its captured chat after navigation", async () => {
     const chatA = chat({ id: "chat-a", updatedAt: 2 });
     const chatB = chat({ id: "chat-b", updatedAt: 1 });
@@ -10007,6 +10550,8 @@ describe("ungrounded streaming refusal recovery", () => {
     ["CHAT_CLOSED", 409, { status: "failed", suspend: true }],
     ["CHAT_TURN_IDEMPOTENCY_CONFLICT", 409, { status: "failed", retryable: false }],
     ["BAD_REQUEST", 422, { status: "failed", retryable: false }],
+    ["CONVERSATION_MODEL_NOT_READY", 400, { status: "failed" }],
+    ["NO_MODEL", 400, { status: "failed" }],
   ] as const)(
     "preserves %s terminal classification on the stream transport",
     async (code, status, expected) => {

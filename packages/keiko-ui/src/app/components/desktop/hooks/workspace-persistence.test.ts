@@ -23,6 +23,7 @@ import { isSecretShapedString } from "./isSecretShapedString";
 import { chatReferenceFingerprint } from "../widgets/chatReferenceFingerprint";
 import { connectedScopeFingerprint } from "./workspaceScopeIdentity";
 import { allocatedCodingWindow } from "./codingWorkbenchSlots";
+import { workPlacesOf, workPlacesPatch } from "../widgets/coding-workbench/workbenchWorkPlace";
 
 // These tests exercise a surface the interface hides (#4846). The feature stays in the product, so
 // it is tested as if offered; interfaceOffer.entry-paths.test.ts proves the hide itself.
@@ -381,6 +382,12 @@ describe("workspace-persistence", () => {
       targetBranch: "feature/x",
       targetBranchRoot: "/repos/selected",
       executionLocation: "worktree",
+      executionLocationRoot: "/repos/selected",
+      // Without it a window whose worktree is gone would open its own checkout after a reload.
+      followedWorktreeRoots: ["/repos/selected", "/repos/other"],
+      localWorkRoots: ["/repos/place"],
+      openWorkRoots: ["/repos/asked"],
+      workPlacesRecorded: true,
     };
     const [retained] = sanitizePersistedWindows([
       win({
@@ -397,7 +404,14 @@ describe("workspace-persistence", () => {
       42,
     ]) {
       const [dropped] = sanitizePersistedWindows([
-        { ...win({ id: "coding-1", type: "coding" }), cfg: { repositoryPath } },
+        {
+          ...win({ id: "coding-1", type: "coding" }),
+          cfg: {
+            repositoryPath,
+            executionLocationRoot: repositoryPath,
+            followedWorktreeRoots: [repositoryPath],
+          },
+        },
       ]);
       expect(dropped?.cfg).toEqual({});
     }
@@ -407,6 +421,40 @@ describe("workspace-persistence", () => {
       ]);
       expect(rejected?.cfg).toEqual({});
     }
+  });
+
+  // Empty means "no worktree"; a list that lost an entry must not say the same.
+  it("retains an empty list of followed worktrees", () => {
+    const [retained] = sanitizePersistedWindows([
+      win({ id: "coding-1", type: "coding", cfg: { followedWorktreeRoots: [] } }),
+    ]);
+    expect(retained?.cfg).toEqual({ followedWorktreeRoots: [] });
+    const [damaged] = sanitizePersistedWindows([
+      win({
+        id: "coding-1",
+        type: "coding",
+        cfg: { workPlacesRecorded: true, followedWorktreeRoots: ["/repos/a", "/repos/.env"] },
+      }),
+    ]);
+    expect(damaged?.cfg).toEqual({ workPlacesRecorded: true });
+  });
+
+  // A field the record writes and the layout drops would answer the next start's question by itself.
+  it("brings the whole record of where a window worked through a reload", () => {
+    const record = {
+      complete: true,
+      worktreeRoots: ["/repos/a"],
+      localRoots: ["/repos/b"],
+      openRoots: ["/repos/c"],
+    };
+    const reloaded = (cfg: AppWindow["cfg"]): AppWindow["cfg"] =>
+      sanitizePersistedWindows([win({ id: "coding-1", type: "coding", cfg })])[0]?.cfg ?? {};
+    expect(workPlacesOf(reloaded(workPlacesPatch(record)))).toEqual(record);
+    const damaged = { ...record, openRoots: ["/repos/c", "/repos/.env"] };
+    expect(workPlacesOf(reloaded(workPlacesPatch(damaged)))).toMatchObject({
+      complete: false,
+      openRoots: [],
+    });
   });
 
   it("retains only the closed Coding Workbench Git binding marker", () => {
@@ -581,7 +629,7 @@ describe("workspace-persistence", () => {
 
   it("drops transient windows and preserves PDF preview as a safe shell only", () => {
     const persisted = sanitizePersistedWindows([
-      win({ id: "browser-1", type: "browser", cfg: { url: "https://example.test" } }),
+      win({ id: "browser-1", type: "debug", cfg: { url: "https://example.test" } }),
       win({
         id: "pdf-preview-1",
         type: "pdfCitationPreview",
@@ -598,7 +646,7 @@ describe("workspace-persistence", () => {
           pdfBytes: "JVBERi0xLjQK",
         },
       }),
-      win({ id: "review-1", type: "review", cfg: { runId: "run-123" } }),
+      win({ id: "review-1", type: "agents", cfg: { runId: "run-123" } }),
     ]);
 
     expect(persisted.map((entry) => entry.id)).toEqual(["pdf-preview-1", "review-1"]);
@@ -620,7 +668,7 @@ describe("workspace-persistence", () => {
     const persisted = sanitizePersistedWindows([
       win({
         id: "review-1",
-        type: "review",
+        type: "agents",
         cfg: {
           runId: "run-123",
           rawEvidence: '{"secret":"must-not-persist"}',
@@ -688,7 +736,7 @@ describe("workspace-persistence", () => {
         },
       }),
       win({ id: "editor-2", type: "editor", cfg: { file: "./.env.example" } }),
-      win({ id: "review-1", type: "review", cfg: { runId: "run-2026-06-07-001" } }),
+      win({ id: "review-1", type: "agents", cfg: { runId: "run-2026-06-07-001" } }),
     ]);
 
     expect(persisted.map((entry) => [entry.id, entry.cfg])).toEqual([
@@ -1069,7 +1117,7 @@ describe("workspace-persistence", () => {
     // outside every allowed ASCII range and be rejected, exactly as the pre-rename
     // charCodeAt(0) comparison did.
     const persisted = sanitizePersistedWindows([
-      win({ id: "review-1", type: "review", cfg: { runId: "run-😀-123" } }),
+      win({ id: "review-1", type: "agents", cfg: { runId: "run-😀-123" } }),
       win({
         id: "figma-json-1",
         type: "figmaJson",
@@ -1077,7 +1125,7 @@ describe("workspace-persistence", () => {
       }),
     ]);
 
-    expect(persisted.find((entry) => entry.id === "review-1")?.cfg).toEqual({});
+    expect(persisted.find((entry) => entry.id === "review-1")).toBeUndefined();
     expect(persisted.find((entry) => entry.id === "figma-json-1")?.cfg).toEqual({
       snapshotRunId: "fs-abc-123",
     });
@@ -1177,16 +1225,14 @@ describe("workspace-persistence", () => {
         type: "editor",
         cfg: { file: "./.env", openFiles: ["./.env", "src/app.ts"] },
       }),
-      win({ id: "review-1", type: "review", cfg: { runId: gitHubToken } }),
-      win({ id: "review-2", type: "review", cfg: { runId: slackToken, rawEvidence: openAiKey } }),
+      win({ id: "review-1", type: "agents", cfg: { runId: gitHubToken } }),
+      win({ id: "review-2", type: "agents", cfg: { runId: slackToken, rawEvidence: openAiKey } }),
     ]);
 
     expect(persisted.map((entry) => [entry.id, entry.cfg])).toEqual([
       ["chat-1", { title: "[REDACTED]" }],
       ["files-1", {}],
       ["editor-1", { openFiles: ["src/app.ts"] }],
-      ["review-1", {}],
-      ["review-2", {}],
     ]);
     expect(JSON.stringify(persisted)).not.toContain(openAiKey);
     expect(JSON.stringify(persisted)).not.toContain(gitHubToken);
@@ -1225,7 +1271,7 @@ describe("workspace-persistence", () => {
             descriptionSnapshotDigest: digest,
           },
         }),
-        win({ id: "review-1", type: "review", cfg: { runId: id } }),
+        win({ id: "review-1", type: "agents", cfg: { runId: id } }),
         win({ id: "qi-run-1", type: "qiRun", cfg: { runId: id } }),
         win({ id: "figma-1", type: "figma", cfg: { snapshotRunId: `fs-${id}` } }),
       ],
@@ -1243,7 +1289,6 @@ describe("workspace-persistence", () => {
           descriptionSnapshotDigest: digest,
         },
       ],
-      ["review-1", {}],
       ["qi-run-1", {}],
       ["figma-1", {}],
     ]);
@@ -1342,14 +1387,14 @@ describe("workspace-persistence", () => {
   // straight in and have it persist verbatim, unredacted — even though isSecretShapedString
   // correctly flags it. The prior regression test only covered an invalid-v4 lookalike, which never
   // reached the exemption branch at all and so proved nothing about this path.
-  it("never persists a v4-shaped PAN lookalike typed into the editable review.runId field", () => {
+  it("never persists a v4-shaped PAN lookalike typed into a persisted agent run reference", () => {
     const typedByUser = "deadbeef-cafe-4abe-8853-813867352087";
     expect(isSecretShapedString(typedByUser)).toBe(true);
     const persisted = sanitizePersistedWindows([
-      win({ id: "review-1", type: "review", cfg: { runId: typedByUser } }),
+      win({ id: "review-1", type: "agents", cfg: { runId: typedByUser } }),
     ]);
 
-    expect(persisted.map((entry) => [entry.id, entry.cfg])).toEqual([["review-1", {}]]);
+    expect(persisted).toEqual([]);
     expect(JSON.stringify(persisted)).not.toContain(typedByUser);
   });
 
@@ -1357,12 +1402,11 @@ describe("workspace-persistence", () => {
     const pan = "4111 1111 1111 1111";
     const persisted = sanitizePersistedWindows([
       win({ id: "chat-1", type: "chat", cfg: { chatId: pan, title: pan } }),
-      win({ id: "review-1", type: "review", cfg: { runId: "4111-1111-1111-1111" } }),
+      win({ id: "review-1", type: "agents", cfg: { runId: "4111-1111-1111-1111" } }),
     ]);
 
     expect(persisted.map((entry) => [entry.id, entry.cfg])).toEqual([
       ["chat-1", { chatId: "[REDACTED]", title: "[REDACTED]" }],
-      ["review-1", {}],
     ]);
   });
 
@@ -1375,7 +1419,7 @@ describe("workspace-persistence", () => {
     const { wins: persisted } = sanitizePersistedWorkspace(
       [
         win({ id: "chat-1", type: "chat", cfg: { chatId: lookalike, title: lookalike } }),
-        win({ id: "review-1", type: "review", cfg: { runId: lookalike } }),
+        win({ id: "review-1", type: "agents", cfg: { runId: lookalike } }),
         win({ id: "figma-1", type: "figma", cfg: { snapshotRunId: lookalike } }),
       ],
       [],
@@ -1383,7 +1427,6 @@ describe("workspace-persistence", () => {
 
     expect(persisted.map((entry) => [entry.id, entry.cfg])).toEqual([
       ["chat-1", { chatId: "[REDACTED]", title: "[REDACTED]" }],
-      ["review-1", {}],
       ["figma-1", {}],
     ]);
     expect(JSON.stringify(persisted)).not.toContain("4111-111111111111");
@@ -1399,25 +1442,25 @@ describe("workspace-persistence", () => {
   it("scrubs secret-shaped config values during browser-local restore", () => {
     const raw = JSON.stringify([
       win({ id: "files-1", type: "files", cfg: { root: `token=${"t".repeat(20)}` } }),
-      win({ id: "review-1", type: "review", cfg: { runId: "run-123" } }),
+      win({ id: "review-1", type: "agents", cfg: { runId: "run-123" } }),
     ]);
 
     expect(parsePersistedWindows(raw)).toEqual([
       win({ id: "files-1", type: "files", cfg: {} }),
-      win({ id: "review-1", type: "review", cfg: { runId: "run-123" } }),
+      win({ id: "review-1", type: "agents", cfg: { runId: "run-123" } }),
     ]);
   });
 
   it("rejects malformed or unsupported persisted window records on restore", () => {
     const raw = JSON.stringify([
-      win({ id: "review-1", type: "review", cfg: { runId: "run-123" } }),
-      { id: "browser-1", type: "browser", x: 1, y: 2, w: 3, h: 4, z: 5, cfg: {}, max: false },
+      win({ id: "review-1", type: "agents", cfg: { runId: "run-123" } }),
+      { id: "browser-1", type: "debug", x: 1, y: 2, w: 3, h: 4, z: 5, cfg: {}, max: false },
       { id: "bad-1", type: "not-a-window-type", x: 1, y: 2, w: 3, h: 4, z: 5, cfg: {}, max: false },
-      { id: "bad-2", type: "review", x: "oops", y: 2, w: 3, h: 4, z: 5, cfg: {}, max: false },
+      { id: "bad-2", type: "agents", x: "oops", y: 2, w: 3, h: 4, z: 5, cfg: {}, max: false },
     ]);
 
     expect(parsePersistedWindows(raw)).toEqual([
-      win({ id: "review-1", type: "review", cfg: { runId: "run-123" } }),
+      win({ id: "review-1", type: "agents", cfg: { runId: "run-123" } }),
     ]);
   });
 
@@ -1435,8 +1478,8 @@ describe("workspace-persistence", () => {
 
   it("drops stale persisted connections whose endpoints were removed by boundary enforcement", () => {
     const wins = sanitizePersistedWindows([
-      win({ id: "review-1", type: "review", cfg: { runId: "run-123" } }),
-      win({ id: "browser-1", type: "browser", cfg: { url: "https://example.test" } }),
+      win({ id: "review-1", type: "agents", cfg: { runId: "run-123" } }),
+      win({ id: "browser-1", type: "debug", cfg: { url: "https://example.test" } }),
     ]);
     const conns: Connection[] = [
       { id: "c-1", a: "review-1", b: "browser-1" },
@@ -1450,7 +1493,7 @@ describe("workspace-persistence", () => {
 
   it("restores only connections that still point at supported persisted windows", () => {
     const wins = [
-      win({ id: "review-1", type: "review", cfg: { runId: "run-123" } }),
+      win({ id: "review-1", type: "agents", cfg: { runId: "run-123" } }),
       win({ id: "files-1", type: "files", cfg: { root: "/repo" } }),
     ];
     const raw = JSON.stringify([

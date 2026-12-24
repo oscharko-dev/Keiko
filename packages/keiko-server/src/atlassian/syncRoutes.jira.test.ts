@@ -405,7 +405,7 @@ function openJiraPod(deps: UiHandlerDeps, capsuleId: string): OpenedJiraPod & { 
 // Retrieves with the pod's adapter and returns the document id cited under `title`.
 async function citedDocumentId(pod: OpenedJiraPod, query: string, title: string): Promise<string> {
   const retrieval = await runLocalKnowledgeRetrieval(
-    { store: pod.store, embeddingAdapter: pod.adapter },
+    { store: pod.store, embeddingAdapter: pod.adapter, centralEmbeddingModel: undefined },
     { text: query, capsuleId: pod.capsule.id, topK: 5 },
   );
   const reference = retrieval.references.find((ref) => ref.citation.safeDisplayName === title);
@@ -658,7 +658,7 @@ describe("Jira sync — incremental re-sync", () => {
     try {
       // Removed issues left the index; carried issues remain retrievable.
       const removed = await runLocalKnowledgeRetrieval(
-        { store: pod.store, embeddingAdapter: pod.adapter },
+        { store: pod.store, embeddingAdapter: pod.adapter, centralEmbeddingModel: undefined },
         { text: "Plain description of platform issue 49", capsuleId: pod.capsule.id, topK: 10 },
       );
       expect(
@@ -679,6 +679,190 @@ describe("Jira sync — incremental re-sync", () => {
     } finally {
       pod.close();
     }
+  });
+});
+
+// One central search model (#4821): a connector pod left on an older one is moved by the sync itself,
+// as a folder pod is by processing it. Indexing on with the pod's own model would leave it at
+// "needs processing" after the person synchronised it.
+describe("Jira sync — a pod left on an older search model", () => {
+  const OLDER = "text-embedding-3-small";
+  const CENTRAL = "text-embedding-3-large";
+
+  function bothModels(): GatewayConfig {
+    const base = gatewayConfig();
+    const [template] = base.providers;
+    if (template === undefined) throw new Error("missing provider template");
+    return { ...base, providers: [{ ...template, modelId: CENTRAL }, template] };
+  }
+
+  // The record a completed search-model change leaves behind, with this pod not taken along.
+  function recordCentralModel(deps: UiHandlerDeps, capsuleId: string): void {
+    const opened = openKnowledgeStoreForDeps(deps);
+    try {
+      const pod = getCapsule(opened.store, capsuleId as KnowledgeCapsuleId);
+      if (pod === undefined) throw new Error("capsule missing");
+      opened.store._internal.db
+        .prepare("INSERT OR REPLACE INTO schema_meta (key, value) VALUES (:k, :v)")
+        .run({
+          k: "central_embedding:active",
+          v: JSON.stringify({ modelId: CENTRAL, provider: pod.embeddingModelIdentity.provider }),
+        });
+    } finally {
+      opened.close();
+    }
+  }
+
+  function vectorModels(deps: UiHandlerDeps): readonly string[] {
+    const opened = openKnowledgeStoreForDeps(deps);
+    try {
+      const rows = opened.store._internal.db
+        .prepare("SELECT DISTINCT embedding_model_id AS id FROM vectors")
+        .all() as unknown as readonly { readonly id: string }[];
+      return rows.map((row) => row.id).sort();
+    } finally {
+      opened.close();
+    }
+  }
+
+  function indexedDocuments(deps: UiHandlerDeps): number {
+    const opened = openKnowledgeStoreForDeps(deps);
+    try {
+      const row = opened.store._internal.db
+        .prepare("SELECT COUNT(DISTINCT document_id) AS n FROM vectors")
+        .get() as unknown as { readonly n: number };
+      return row.n;
+    } finally {
+      opened.close();
+    }
+  }
+
+  it.each([
+    ["nothing changed upstream", UNCHANGED_UPDATED],
+    ["one issue changed upstream", RICH_ISSUE_UPDATED_RUN2],
+  ] as const)("moves it onto the central model when %s", async (_name, updated) => {
+    const issues = (richUpdated: string): readonly JiraFixtureIssue[] => [
+      richIssue(SECRET_BODY_MARKER, richUpdated),
+      plainIssue(7),
+    ];
+    const first = createInMemoryJiraFixture({
+      baseUrl: BASE_URL,
+      projects: [{ key: "PLAT", issues: issues(UNCHANGED_UPDATED) }],
+    });
+    const { deps, credential } = depsFor(first);
+    const started = await startSync(deps, credential, { projectKeys: ["PLAT"] });
+    expect((await awaitTerminal(started.job.jobId)).status).toBe("succeeded");
+    expect(vectorModels(deps)).toEqual([OLDER]);
+
+    recordCentralModel(deps, started.capsuleId);
+    const connectors = deps.atlassianConnectorCredentials;
+    if (connectors === undefined) throw new Error("connector deps missing");
+    const second = createInMemoryJiraFixture({
+      baseUrl: BASE_URL,
+      projects: [{ key: "PLAT", issues: issues(updated) }],
+    });
+    const resyncDeps: UiHandlerDeps = {
+      ...deps,
+      config: bothModels(),
+      atlassianConnectorCredentials: { ...connectors, httpBodyPortFactory: () => second },
+    };
+    const resync = await startSync(resyncDeps, credential, { capsuleId: started.capsuleId });
+
+    expect((await awaitTerminal(resync.job.jobId)).status).toBe("succeeded");
+    expect(vectorModels(resyncDeps)).toEqual([CENTRAL]);
+    const opened = openKnowledgeStoreForDeps(resyncDeps);
+    try {
+      const capsule = getCapsule(opened.store, started.capsuleId as KnowledgeCapsuleId);
+      expect(capsule?.embeddingModelIdentity.modelId).toBe(CENTRAL);
+      expect(capsule?.lifecycleState).toBe("ready");
+    } finally {
+      opened.close();
+    }
+  });
+
+  // Atlassian answered; no configured model can index the pod any more. The reason says so.
+  it("names indexing, not Atlassian, when the central model cannot be used", async () => {
+    const jira = (): ReturnType<typeof createInMemoryJiraFixture> =>
+      createInMemoryJiraFixture({
+        baseUrl: BASE_URL,
+        projects: [{ key: "PLAT", issues: [plainIssue(7)] }],
+      });
+    const { deps, credential } = depsFor(jira());
+    const started = await startSync(deps, credential, { projectKeys: ["PLAT"] });
+    await awaitTerminal(started.job.jobId);
+    const connectors = deps.atlassianConnectorCredentials;
+    if (connectors === undefined) throw new Error("connector deps missing");
+    const resyncDeps: UiHandlerDeps = {
+      ...deps,
+      config: { ...gatewayConfig(), providers: [] },
+      atlassianConnectorCredentials: { ...connectors, httpBodyPortFactory: jira },
+    };
+
+    const diagnostics = { record: vi.fn() };
+    const again = await startSync({ ...resyncDeps, diagnostics }, credential, {
+      capsuleId: started.capsuleId,
+    });
+
+    expect(await awaitTerminal(again.job.jobId)).toMatchObject({
+      status: "failed",
+      failureReason: "indexing-failed",
+    });
+    // What was indexed before stays, and so does the pod that answers from it.
+    expect(vectorModels(resyncDeps)).toEqual([OLDER]);
+    const opened = openKnowledgeStoreForDeps(resyncDeps);
+    try {
+      const pod = getCapsule(opened.store, started.capsuleId as KnowledgeCapsuleId);
+      expect(pod?.lifecycleState).toBe("ready");
+    } finally {
+      opened.close();
+    }
+    expect(diagnostics.record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        correlationId: again.job.jobId,
+        operation: "atlassian.sync-job",
+      }),
+    );
+  });
+
+  // Without the stored text the move drops the index, and an incremental sync carries unchanged
+  // issues over without fetching them.
+  it("reports the issues the move left unread and fetches them in the next sync", async () => {
+    // The later issue sets the watermark, so the other one is carried over, not fetched again.
+    const issues = [
+      richIssue(SECRET_BODY_MARKER, RICH_ISSUE_UPDATED_RUN2),
+      { ...plainIssue(7), updated: UNCHANGED_UPDATED },
+    ];
+    const jira = (): ReturnType<typeof createInMemoryJiraFixture> =>
+      createInMemoryJiraFixture({
+        baseUrl: BASE_URL,
+        projects: [{ key: "PLAT", issues }],
+      });
+    const { deps, credential } = depsFor(jira());
+    const started = await startSync(deps, credential, { projectKeys: ["PLAT"] });
+    await awaitTerminal(started.job.jobId);
+    recordCentralModel(deps, started.capsuleId);
+    const opened = openKnowledgeStoreForDeps(deps);
+    opened.store._internal.db.exec(
+      "DELETE FROM document_texts; UPDATE chunks SET augmented_text = NULL",
+    );
+    opened.close();
+    const connectors = deps.atlassianConnectorCredentials;
+    if (connectors === undefined) throw new Error("connector deps missing");
+    const resyncDeps: UiHandlerDeps = {
+      ...deps,
+      config: bothModels(),
+      atlassianConnectorCredentials: { ...connectors, httpBodyPortFactory: jira },
+    };
+
+    const move = await startSync(resyncDeps, credential, { capsuleId: started.capsuleId });
+    const moved = await awaitTerminal(move.job.jobId);
+    expect(moved).toMatchObject({ status: "partial", failureReasons: ["indexing-failed"] });
+    expect(indexedDocuments(resyncDeps)).toBe(1);
+
+    const next = await startSync(resyncDeps, credential, { capsuleId: started.capsuleId });
+    expect((await awaitTerminal(next.job.jobId)).status).toBe("succeeded");
+    expect(indexedDocuments(resyncDeps)).toBe(2);
+    expect(vectorModels(resyncDeps)).toEqual([CENTRAL]);
   });
 });
 

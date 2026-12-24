@@ -3,7 +3,7 @@
 //              destructive actions (delete, refresh changed files, repair failed files).
 // All routes hit the same-origin BFF; the CSRF header is added for mutating methods.
 
-import { ApiError } from "./api";
+import { serverApiError } from "./api-shared-primitives";
 import { bffFetchJson } from "./http";
 import type { HtmlManualCitationCheckResult } from "@oscharko-dev/keiko-contracts/bff-wire";
 import type {
@@ -30,8 +30,11 @@ import type {
   KnowledgePodModelUseOperation,
   KnowledgePodModelUsePolicy,
   ManualRefreshChangeSummary,
+  EmbeddingMigrationCancelRequest,
   EmbeddingMigrationPodRequest,
+  EmbeddingMigrationStartRequest,
   EmbeddingMigrationStatusResponse,
+  EmbeddingMigrationTargetModel,
 } from "@oscharko-dev/keiko-contracts";
 import {
   KNOWLEDGE_POD_MODEL_USE_OPERATIONS,
@@ -100,6 +103,8 @@ export interface KnowledgePodUiMetadata {
   // Epic #1856, Issue #1893 — read-only diagnostics for the most recent explicit HTML manual
   // refresh. Absent until the pod has been refreshed at least once, and for every non-manual pod.
   readonly manualRefresh?: ManualRefreshChangeSummary;
+  /** The pod is processed again and keeps answering from its previous index meanwhile. */
+  readonly answersWhileIndexing?: true;
   /** A collection's member pods, so its row can name them; absent for a single pod. */
   readonly memberIds?: readonly string[];
 }
@@ -126,7 +131,8 @@ function summariesById(
 function guidanceForSummary(summary: KnowledgePodSummary): KnowledgePodUiGuidance | undefined {
   const status = summary.retrieval.embeddingCompatibilityStatus;
   const scope = summary.kind;
-  if (status === "incompatible") return { code: "embedding-mismatch", scope, tone: "danger" };
+  // Blocked until it is processed again, but nothing is broken: amber, never red.
+  if (status === "incompatible") return { code: "embedding-mismatch", scope, tone: "warning" };
   if (status === "unavailable") return { code: "embedding-unavailable", scope, tone: "danger" };
   if (status === "unknown" || summary.retrieval.reindexRecommended === true) {
     return { code: "reindex-recommended", scope, tone: "warning" };
@@ -270,6 +276,12 @@ function memberIdsProperty(summary: KnowledgePodSummary): {
   return { memberIds: summary.compatibility.capsuleIds.map(String) };
 }
 
+function answersWhileIndexingProperty(
+  summary: KnowledgePodSummary,
+): Pick<KnowledgePodUiMetadata, "answersWhileIndexing"> {
+  return summary.answersWhileIndexing === true ? { answersWhileIndexing: true } : {};
+}
+
 function metadataForSummary(
   summary: KnowledgePodSummary | undefined,
 ): KnowledgePodUiMetadata | undefined {
@@ -283,6 +295,7 @@ function metadataForSummary(
   const deniedOperations = deniedModelOperations(modelUsePolicy);
   return {
     readiness: summary.readiness,
+    ...answersWhileIndexingProperty(summary),
     counts: summary.counts,
     ...(summary.setReadiness !== undefined ? { setReadiness: summary.setReadiness } : {}),
     sourceKinds: summary.sourceKinds,
@@ -705,7 +718,7 @@ export async function fetchCapsuleDetail(
   });
   if (!res.ok) {
     const { code, message } = await parseError(res);
-    throw new ApiError(code, message, res.status);
+    throw serverApiError(code, message, res.status);
   }
   return res.json() as Promise<CapsuleDetail>;
 }
@@ -831,21 +844,31 @@ export async function fetchEmbeddingMigration(options?: {
   );
 }
 
-// `targetModelId` is the model the dialog showed: the server refuses the start when the change
-// would now move to another one, so the person's choices never apply to a model they did not see.
+// `target` is the model and connection the dialog showed: the server refuses the start when the
+// change would now move to another one, so the choices never apply to a model nobody confirmed.
 export async function startEmbeddingMigration(
-  targetModelId: string,
+  target: EmbeddingMigrationTargetModel,
   pods: readonly EmbeddingMigrationPodRequest[],
 ): Promise<EmbeddingMigrationStatusResponse> {
   return fetchJson<EmbeddingMigrationStatusResponse>("/api/local-knowledge/embedding-migration", {
     method: "POST",
-    body: JSON.stringify({ targetModelId, pods }),
+    body: JSON.stringify({
+      targetModelId: target.modelId,
+      targetRevision: target.revision,
+      pods,
+    } satisfies EmbeddingMigrationStartRequest),
   });
 }
 
-export async function cancelEmbeddingMigration(): Promise<EmbeddingMigrationStatusResponse> {
+// Names the run the person saw, so a window that is out of date never stops a newer change.
+export async function cancelEmbeddingMigration(
+  runId: string,
+): Promise<EmbeddingMigrationStatusResponse> {
   return fetchJson<EmbeddingMigrationStatusResponse>(
     "/api/local-knowledge/embedding-migration/cancel",
-    { method: "POST", body: JSON.stringify({}) },
+    {
+      method: "POST",
+      body: JSON.stringify({ runId } satisfies EmbeddingMigrationCancelRequest),
+    },
   );
 }

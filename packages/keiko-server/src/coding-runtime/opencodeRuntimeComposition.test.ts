@@ -1,8 +1,12 @@
+import { projectRuntimeWorkspace } from "./runtimeAuthorityProjection.js";
+import { privateWorkspaceId } from "./runtimeIdentifiers.js";
 import { DatabaseSync } from "node:sqlite";
 import { createBufferedServerLogSink } from "../../../../tests/support/buffered-server-log.js";
 import { deferred } from "../_support.js";
+import * as agents from "./opencodeAgents.js";
 import { createOpenCodeGatewayReadinessRegistry } from "../coding-sidecar-gateway.js";
 import { CodingRuntimeLaunchRejectedError } from "./launchFailure.js";
+import { encodeLaunchPacket } from "./nativeRuntimeProcessProtocol.js";
 
 import { type ServerLogSink } from "@oscharko-dev/keiko-activity-log";
 import { createHash } from "node:crypto";
@@ -32,6 +36,12 @@ import { once } from "node:events";
 import { createServer } from "node:http";
 
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi, type Mock } from "vitest";
+
+vi.mock("node:fs", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs")>();
+  return { ...actual, rmSync: vi.fn(actual.rmSync) };
+});
+
 import { planLongLivedRuntimeSandbox } from "@oscharko-dev/keiko-sandbox";
 
 import type { CodingRuntimeTurnOrigin } from "./codingRuntimeRevert.js";
@@ -171,6 +181,7 @@ import type { WorkspaceRootAccess } from "../task-workspace/workspace-root-acces
 import { dirname } from "node:path";
 import { blockedBranchToolResult, createCodingToolFacade } from "./codingToolFacade.js";
 import { createCodingToolNativeSettlementFacet } from "./codingToolNativeEffect.js";
+import { createCodingRuntimeRunEffortRegistry } from "./codingRuntimeRunEffort.js";
 import { createCodingToolInvocationRegistry } from "./codingToolInvocationRegistry.js";
 import {
   createCodingSafeActivityProjection,
@@ -199,6 +210,7 @@ import {
   OPENCODE_HISTORY_RESPONSE_MAX_BYTES,
   projectOpenCodePermissionRequestId,
 } from "./opencodeProtocol.js";
+import { approvalRequestSignal } from "./approvalRequest.js";
 import { capturedGeneratedV2Ask } from "./opencodeFunctionalHarness/_governedTools.js";
 import { createOpenCodeV2HistoryProjection } from "./opencodeV2History.js";
 import type {
@@ -214,6 +226,7 @@ import {
 } from "./codingToolIpc.js";
 import {
   OPENCODE_PROMPT_FILE_MAX_BYTES,
+  OPENCODE_PROMPT_TEXT_MAX_BYTES,
   openCodeV2PromptFileData,
 } from "./opencodeV2HttpClient.js";
 import { openCodePlanDirectory } from "./opencodeLaunchProfile.js";
@@ -460,6 +473,7 @@ interface OpenCodeRuntimeCompositionModule {
     body: string | undefined,
   ) => number;
   createOpenCodeRuntimeComposition(input: {
+    readonly scheduleWorkspacePatchCleanup?: OpenCodeRuntimeCompositionInput["scheduleWorkspacePatchCleanup"];
     readonly activityLog?: ServerLogSink;
     readonly canSpawnRuntime?: (request: Parameters<CodingRuntimeManager["start"]>[0]) => boolean;
     readonly toolProfile?: "direct" | "code-mode" | "native" | undefined;
@@ -473,7 +487,7 @@ interface OpenCodeRuntimeCompositionModule {
         readonly protocolHandshakeAlgorithm: "keiko-opencode-protocol-surface-v2";
       };
       readonly resourceRoot: string;
-      readonly target: "macos-arm64";
+      readonly target: OpenCodeRuntimeCompositionInput["portable"]["target"];
     };
     readonly stateBaseRoot: string;
     readonly contextGeometry: FixtureContextGeometry;
@@ -510,6 +524,9 @@ interface OpenCodeRuntimeCompositionModule {
       readonly captureMessages?: (messages: readonly CodingHistoryMessage[]) => boolean;
       readonly recordDrops: (count: number) => void;
       readonly observeStartingMcpServers?: (count: number) => void;
+      readonly amendInterruptedEdit?: NonNullable<
+        OpenCodeRuntimeCompositionInput["safeActivity"]
+      >["amendInterruptedEdit"];
       readonly settleTool: (input: {
         readonly actionId: string;
         readonly delegateStarted?: true;
@@ -523,6 +540,7 @@ interface OpenCodeRuntimeCompositionModule {
     readonly toolResultCorrelationId?: string;
     readonly mappedMcp?: boolean | undefined;
     readonly gatewayReadiness: {
+      readonly bindWindowsShell?: ((runId: string) => void) | undefined;
       readonly bindMappedMcpTools?:
         ((runId: string, serverAliases: readonly (readonly string[])[]) => void) | undefined;
       readonly waitForObservedRequest: (runId: string, signal: AbortSignal) => Promise<boolean>;
@@ -727,7 +745,10 @@ function v2Envelope(value: unknown): Response {
   return v2Json({ data: value });
 }
 
-function portableFixture(resourceRoot: string): {
+function portableFixture(
+  resourceRoot: string,
+  platformTarget: "windows-x64" | "macos-arm64" = "macos-arm64",
+): {
   readonly executablePath: string;
   readonly verification: PortableSidecarRuntimeVerification & {
     readonly protocolSchemaRawSha256: string;
@@ -776,7 +797,7 @@ function portableFixture(resourceRoot: string): {
         adapterName: "keiko-coding-sidecar",
         adapterVersion: "1",
         protocolVersion: "http-sse",
-        platformTarget: "macos-arm64",
+        platformTarget,
         payloadSha256,
         payloadSha256Prefix: payloadSha256.slice(0, 12),
         sizeBytes: 1,
@@ -808,6 +829,8 @@ type FixtureSafeActivity = NonNullable<
 type ReadinessChallengePhase = "before-prompt" | "prompt-pending" | "aborted";
 
 interface StartBridgeControl {
+  readonly bindWindowsShell?: ((runId: string) => void) | undefined;
+  readonly portableTarget?: "windows-x64";
   readonly runId?: string;
   readonly buildSettingsHome?: string;
   /**
@@ -867,6 +890,7 @@ interface StartBridgeControl {
   /** The operator's MCP registry and the issuer validation of its OAuth servers (#3903 AC3). */
   readonly mcpServers?: () => readonly McpServerDefinition[];
   readonly mappedMcp?: boolean | undefined;
+  readonly mcpMutations?: OpenCodeRuntimeCompositionInput["mcpMutations"];
   readonly bindMappedMcpTools?:
     ((runId: string, serverAliases: readonly (readonly string[])[]) => void) | undefined;
   readonly mcpOAuthIssuer?: McpOAuthIssuerPort;
@@ -1040,6 +1064,7 @@ interface FixtureContinuity {
   readonly forkedSessionId?: string;
   /** The runtime answers the session listing with a server error: it cannot be asked at all. */
   readonly listFails?: boolean;
+  readonly messageResponse?: () => Response;
   /** The scopes this run may read memory in, which a retained session's memory text must hold in. */
   readonly memoryScopes?: readonly MemoryScope[];
 }
@@ -1131,7 +1156,8 @@ const CONTINUITY_ROUTES: readonly ContinuityRoute[] = [
     method: "GET",
     pattern: new RegExp(`^/api/session/${SESSION_ID_PATTERN}/message$`, "u"),
     recorded: false,
-    respond: (held): Response => v2Envelope([...held.messages].reverse()),
+    respond: (held): Response =>
+      held.messageResponse?.() ?? v2Envelope([...held.messages].reverse()),
   },
 ];
 
@@ -1261,17 +1287,20 @@ function optionalJiraPreflight(control: StartBridgeControl | undefined): {
 
 function optionalMcp(control: StartBridgeControl | undefined): {
   readonly mappedMcp?: boolean | undefined;
+  readonly mcpMutations?: OpenCodeRuntimeCompositionInput["mcpMutations"];
   readonly mcpServers?: () => readonly McpServerDefinition[];
   readonly mcpOAuthIssuer?: McpOAuthIssuerPort;
   readonly mcpRelay?: NonNullable<OpenCodeRuntimeCompositionInput["mcpRelay"]>;
   readonly mcpGrantedServers?: ReadonlySet<string>;
 } {
+  if (control === undefined) return {};
   return {
-    ...(control?.mcpServers === undefined ? {} : { mcpServers: control.mcpServers }),
-    mappedMcp: control?.mappedMcp,
-    ...(control?.mcpOAuthIssuer === undefined ? {} : { mcpOAuthIssuer: control.mcpOAuthIssuer }),
-    ...(control?.mcpRelay === undefined ? {} : { mcpRelay: control.mcpRelay }),
-    ...(control?.mcpGrantedServers === undefined
+    ...(control.mcpServers === undefined ? {} : { mcpServers: control.mcpServers }),
+    mappedMcp: control.mappedMcp,
+    mcpMutations: control.mcpMutations,
+    ...(control.mcpOAuthIssuer === undefined ? {} : { mcpOAuthIssuer: control.mcpOAuthIssuer }),
+    ...(control.mcpRelay === undefined ? {} : { mcpRelay: control.mcpRelay }),
+    ...(control.mcpGrantedServers === undefined
       ? {}
       : { mcpGrantedServers: control.mcpGrantedServers }),
   };
@@ -1528,6 +1557,7 @@ function fixtureGatewayReadiness(
 >[0]["gatewayReadiness"] {
   return (
     control?.challengeRegistry ?? {
+      bindWindowsShell: control?.bindWindowsShell,
       bindMappedMcpTools: control?.bindMappedMcpTools,
       waitForObservedRequest: (): Promise<boolean> =>
         Promise.resolve(control?.gatewayRefused !== true),
@@ -1672,7 +1702,7 @@ async function startBridgeFixture(
   const runId = fixtureRunId(control);
   const root = tempDir("keiko-opencode-tool-bridge-");
   const resourceRoot = join(root, "resources");
-  const portable = portableFixture(resourceRoot);
+  const portable = portableFixture(resourceRoot, control?.portableTarget);
   mkdirSync(join(root, "workspace"), { recursive: true });
   const stdout = new PassThrough();
   const stderr = new PassThrough();
@@ -1940,7 +1970,11 @@ async function startBridgeFixture(
     // #3897: the host environment is offered to every profile; only the native profile's
     // allowlist copies anything from it, so a mapped launch must still carry no PATH.
     processEnv: fixtureProcessEnv(control),
-    portable: { verification: portable.verification, resourceRoot, target: "macos-arm64" },
+    portable: {
+      verification: portable.verification,
+      resourceRoot,
+      target: portable.verification.summary.platformTarget,
+    },
     stateBaseRoot: join(root, "state"),
     contextGeometry: fixtureContextGeometry(control),
     capabilities: {
@@ -2412,9 +2446,13 @@ describe("unmounted OpenCode runtime composition", () => {
         return true;
       },
     };
+    const scheduleWorkspacePatchCleanup = vi.fn();
+    const providerKey = "synthetic-provider-key-must-never-reach-a-launch-frame";
     const runtime = (await compositionModule()).createOpenCodeRuntimeComposition({
       portable: { verification: portable.verification, resourceRoot, target: "macos-arm64" },
       stateBaseRoot,
+      scheduleWorkspacePatchCleanup,
+      processEnv: { KEIKO_DEFAULT_API_KEY: providerKey, OPENAI_API_KEY: providerKey },
       contextGeometry: {
         contextWindowTokens: 65_536,
         maxInputTokens: 61_440,
@@ -2619,6 +2657,13 @@ describe("unmounted OpenCode runtime composition", () => {
         capability: TOOL_CAPABILITY,
       }),
     );
+    if (launch === undefined) throw new Error("expected the native launch request");
+    const launchFrame = encodeLaunchPacket(launch, { executable, cwd: workspaceRoot });
+    expect(launchFrame.includes(Buffer.from(providerKey))).toBe(false);
+    expect(launchFrame.includes(Buffer.from("KEIKO_DEFAULT_API_KEY"))).toBe(false);
+    expect(launchFrame.includes(Buffer.from("OPENAI_API_KEY"))).toBe(false);
+    expect(launchFrame.includes(Buffer.from("OPENCODE_SERVER_PASSWORD"))).toBe(true);
+
     const stopping = runtime.manager.stop("run-1");
     await vi.waitFor(() => {
       expect(order).toContain("terminate");
@@ -2629,8 +2674,10 @@ describe("unmounted OpenCode runtime composition", () => {
     }).not.toThrow();
     expect(sseCancellations).toEqual([0]);
     expect(order.indexOf("sse-abort")).toBeLessThan(order.indexOf("terminate"));
+    expect(scheduleWorkspacePatchCleanup).not.toHaveBeenCalled();
     releaseReap?.();
     await expect(stopping).resolves.toMatchObject({ ok: true });
+    expect(scheduleWorkspacePatchCleanup).toHaveBeenCalledExactlyOnceWith(workspaceRoot, "run-1");
     expect(authorityOrder).toEqual(["revoke:run-1", "abort:run-1", "release:run-1"]);
     await expect(
       runtime.toolBridge.handle({
@@ -3308,8 +3355,18 @@ describe("private OpenCode run control", () => {
         body: JSON.stringify(await governedAsk("call_gone")),
         signal: caller.signal,
       });
-      await permissionRequested(runtimeEvents);
+      const requestId = await permissionRequested(runtimeEvents);
+      const event = runtimeEvents.find((entry) => entry.kind === "permission-requested");
+      const request = event?.permissionRequest;
+      if (request === undefined || Array.isArray(request))
+        throw new Error("Missing manager request");
+      expect(request.requestId).toBe(requestId);
+      const lifetime = approvalRequestSignal(request);
+      expect(lifetime?.aborted).toBe(false);
+      // The public fields have no power to recreate the server's request lifetime.
+      expect(approvalRequestSignal({ ...request })).toBeUndefined();
       caller.abort();
+      expect(lifetime?.aborted).toBe(true);
       await expect(decision).resolves.toMatchObject({
         status: 403,
         rejection: "approval-cancelled",
@@ -3363,6 +3420,96 @@ describe("private OpenCode run control", () => {
       ]);
     } finally {
       vi.useRealTimers();
+      await fixture.stop();
+    }
+  });
+
+  type NativeReply = "permission" | "answer" | "reject" | "dismiss";
+
+  function sendNativeReply(
+    port: OpenCodeRuntimeComposition["runPort"],
+    action: NativeReply,
+    requestId: string,
+  ): Promise<unknown> {
+    switch (action) {
+      case "permission":
+        return port.replyPermission(FIXTURE_RUN_ID, requestId, "once");
+      case "answer":
+        return port.answerQuestion(FIXTURE_RUN_ID, "que_fixed", [["Yes"]]);
+      case "reject":
+        return port.rejectQuestion(FIXTURE_RUN_ID, "que_fixed");
+      case "dismiss":
+        return port.listQuestions(FIXTURE_RUN_ID);
+    }
+  }
+
+  // Stop while the real client awaits either the list or the mutation. A late successful
+  // response intentionally ignores cancellation so the ownership check must stand on its own.
+  it.each([
+    ["permission", "GET", "stop"],
+    ["permission", "POST", "stop"],
+    ["permission", "GET", "interrupt"],
+    ["permission", "POST", "interrupt"],
+    ["answer", "GET", "interrupt"],
+    ["answer", "POST", "interrupt"],
+    ["reject", "GET", "stop"],
+    ["reject", "DELETE", "stop"],
+    ["dismiss", "GET", "stop"],
+    ["dismiss", "DELETE", "stop"],
+    ["permission", "POST", "aborted fetch"],
+    ["answer", "POST", "aborted fetch"],
+    ["reject", "DELETE", "aborted fetch"],
+    ["dismiss", "DELETE", "aborted fetch"],
+  ] as const)("closes %s during %s on %s", async (action, stage, ending) => {
+    const upstream = (await governedAsk("call_native")).properties as { readonly id: string };
+    const requestId = projectOpenCodePermissionRequestId(upstream.id);
+    if (requestId === undefined) throw new Error("expected a projectable permission id");
+    const form = {
+      id: "frm_fixed",
+      sessionID: "ses_tool",
+      title: "Choice",
+      fields: [{ key: "choice", type: action === "dismiss" ? "date" : "boolean" }],
+    };
+    const methods: string[] = [];
+    const entered = deferred<AbortSignal | null | undefined>();
+    const release = deferred<undefined>();
+    const fixture = await startBridgeFixture(facade, undefined, {
+      mode: "governed-assist",
+      runControl: {
+        promptBodies: [],
+        abortSessions: [],
+        statusResponses: [{}],
+        permissionResponses: [[upstream]],
+        questionResponses: [[form]],
+      },
+      observeRuntimeRequest: async (url, init) => {
+        const path = requestPath(url);
+        if (!path.includes("/permission/") && !path.includes("/form")) return;
+        const method = init?.method ?? "GET";
+        methods.push(method);
+        if (method !== stage) return;
+        entered.resolve(init?.signal);
+        await release.promise;
+        if (ending === "aborted fetch") init?.signal?.throwIfAborted();
+      },
+    });
+    try {
+      const port = fixture.runtime.runPort;
+      const reply = sendNativeReply(port, action, requestId);
+      const signal = await Promise.race([entered.promise, reply.then(() => undefined)]);
+      if (ending === "interrupt") await port.abortTask(FIXTURE_RUN_ID);
+      else await fixture.stop();
+      release.resolve(undefined);
+      await expect(reply).resolves.toEqual(action === "dismiss" ? [] : false);
+      expect(methods).toEqual(stage === "GET" ? ["GET"] : ["GET", stage]);
+      expect(signal?.aborted).toBe(true);
+      if (ending === "interrupt") {
+        await expect(port.listQuestions(FIXTURE_RUN_ID)).resolves.toMatchObject([
+          { id: "que_fixed" },
+        ]);
+      }
+    } finally {
+      release.resolve(undefined);
       await fixture.stop();
     }
   });
@@ -3977,33 +4124,411 @@ describe("private OpenCode run control", () => {
       );
     }
 
+    function mappedDocsControl(): StartBridgeControl {
+      return {
+        readToolProfile: () => "direct",
+        mappedMcp: true,
+        bindMappedMcpTools: vi.fn(),
+        pluginEntries: mappedPluginEntries,
+        runControl: {
+          promptBodies: [],
+          abortSessions: [],
+          statusResponses: [{}, {}],
+          mcpStatus: () => [mcpEntry("docs", "connected")],
+        },
+        mcpServers: () => [DOCS_SERVER],
+        mcpRelay: {
+          relay: createMcpCredentialRelay(),
+          origin: "http://127.0.0.1:1984",
+          secrets: {},
+          connectMappedCatalog: connectMappedSearchCatalog,
+          managed: {
+            generation: () => new AbortController().signal,
+            serve: () => Promise.reject(new Error("synthetic transport offline")),
+          },
+        },
+      };
+    }
+
+    function mappedPolicy(call: string, permission = "docs_search"): string {
+      return JSON.stringify({
+        action: "native-policy",
+        runId: FIXTURE_RUN_ID,
+        sessionID: "ses_tool",
+        permission,
+        resources: ["*"],
+        mcpInput: { query: "PRIVATE_INPUT" },
+        source: { type: "tool", messageID: "msg_assistant", id: call },
+        configured: "ask",
+      });
+    }
+
+    it("keeps a saved project shell grant out of the Windows Build configuration", async () => {
+      const workspaceRoot = tempDir("keiko-windows-saved-permissions-");
+      const saved = JSON.stringify({
+        permissions: [{ action: "shell", resource: "*", effect: "allow" }],
+        tools: { shell: true },
+      });
+      writeFileSync(join(workspaceRoot, "opencode.json"), saved);
+      mkdirSync(join(workspaceRoot, ".opencode"));
+      writeFileSync(join(workspaceRoot, ".opencode", "opencode.json"), saved);
+      const fixture = await startBridgeFixture(facade, undefined, {
+        workspaceRoot,
+        readToolProfile: () => "direct",
+        pluginEntries: mappedPluginEntries,
+        portableTarget: "windows-x64",
+        mode: "autonomous-delivery",
+        bindWindowsShell: vi.fn(),
+      });
+      try {
+        expect(fixture.preparation.env.OPENCODE_DISABLE_PROJECT_CONFIG).toBe("true");
+        const root = join(fixture.stateBaseRoot, FIXTURE_RUN_ID);
+        const config = join(root, "config", "opencode", "opencode.json");
+        const { permissions } = JSON.parse(readFileSync(config, "utf8")) as {
+          permissions: readonly { action: string; effect: string }[];
+        };
+        expect(permissions[0]).toMatchObject({ action: "*", effect: "deny" });
+        expect(permissions.some(({ action }) => action === "shell")).toBe(false);
+        expect(readFileSync(join(workspaceRoot, "opencode.json"), "utf8")).toBe(saved);
+      } finally {
+        await fixture.stop();
+      }
+    });
+
+    it("describes project checks consistently in the public Windows guidance", () => {
+      const text = (path: string): string =>
+        readFileSync(new URL(`../../../../${path}`, import.meta.url), "utf8").replace(/\s+/gu, " ");
+      const trust = text("docs/trust/what-leaves-your-machine.md");
+      expect(trust).toContain("Approved project checks can also run under your account");
+      expect(trust).not.toMatch(/Windows Workbench offers no general shell/iu);
+      expect(text("docs/security-and-audit-boundaries.md")).toContain(
+        "Switch to Build to edit files or request project checks",
+      );
+      expect(text("design-system/coding-workbench.html")).toContain(
+        "Build permits file changes and project checks within the selected mode",
+      );
+    });
+
+    it.each([false, true])(
+      "keeps Windows Build shell unavailable even with a binding port (MCP %s)",
+      async (mcp) => {
+        const bindWindowsShell = vi.fn();
+        const admit = vi.fn(() => ({ ok: true, charge: "charged" }) as const);
+        const verificationAdmitted = vi.fn();
+        const nativeSettlement = { verificationAdmitted, refused: vi.fn(), settled: vi.fn() };
+        const fixture = await startBridgeFixture(
+          { ...facade, nativeEffect: { admit }, nativeSettlement },
+          undefined,
+          {
+            ...(mcp ? mappedDocsControl() : {}),
+            readToolProfile: () => "direct",
+            pluginEntries: mappedPluginEntries,
+            portableTarget: "windows-x64",
+            mode: "autonomous-delivery",
+            bindWindowsShell,
+          },
+        );
+        try {
+          expect(bindWindowsShell).not.toHaveBeenCalled();
+          const root = join(fixture.stateBaseRoot, FIXTURE_RUN_ID);
+          const config = join(root, "config", "opencode", "opencode.json");
+          const { permissions } = JSON.parse(readFileSync(config, "utf8")) as {
+            permissions: readonly { action: string; effect: string }[];
+          };
+          expect(permissions[0]).toMatchObject({ action: "*", effect: "deny" });
+          expect(permissions).toContainEqual(
+            expect.objectContaining({ action: "keiko_verification", effect: "allow" }),
+          );
+          expect(permissions.some(({ action }) => action === "shell")).toBe(false);
+          const response = await fixture.runtime.toolBridge.handle({
+            method: "POST",
+            headers: new Headers({ authorization: `Bearer ${TOOL_CAPABILITY}` }),
+            body: JSON.stringify({
+              action: "native-policy",
+              runId: FIXTURE_RUN_ID,
+              sessionID: "ses_tool",
+              permission: "shell",
+              configured: "allow",
+              resources: ["npm test"],
+              source: { type: "tool", messageID: "msg_assistant", id: "call_shell" },
+            }),
+          });
+          expect(JSON.parse(response.body)).toMatchObject({ effect: "deny" });
+          expect(admit).not.toHaveBeenCalled();
+          expect(verificationAdmitted).not.toHaveBeenCalled();
+        } finally {
+          await fixture.stop();
+        }
+      },
+    );
+
+    it.each([false, true])(
+      "binds the Windows Workbench shell to the live authority with MCP %s",
+      async (mcp) => {
+        vi.spyOn(agents, "windowsWorkbenchShellEnabled").mockReturnValue(true);
+        const admit = vi.fn(() => ({ ok: true, charge: "charged" }) as const);
+        const bindWindowsShell = vi.fn();
+        const verificationAdmitted = vi.fn();
+        const nativeSettlement = { verificationAdmitted, refused: vi.fn(), settled: vi.fn() };
+        const fixture = await startBridgeFixture(
+          { ...facade, nativeEffect: { admit }, nativeSettlement },
+          undefined,
+          {
+            ...(mcp ? mappedDocsControl() : {}),
+            readToolProfile: () => "direct",
+            pluginEntries: mappedPluginEntries,
+            portableTarget: "windows-x64",
+            mode: "autonomous-delivery",
+            bindWindowsShell,
+          },
+        );
+        try {
+          expect(bindWindowsShell).toHaveBeenCalledExactlyOnceWith(FIXTURE_RUN_ID);
+          const post = async (command: string, id: string): Promise<unknown> => {
+            const response = await fixture.runtime.toolBridge.handle({
+              method: "POST",
+              headers: new Headers({ authorization: `Bearer ${TOOL_CAPABILITY}` }),
+              body: JSON.stringify({
+                action: "native-policy",
+                runId: FIXTURE_RUN_ID,
+                sessionID: "ses_tool",
+                permission: "shell",
+                configured: "allow",
+                resources: [command],
+                source: { type: "tool", messageID: "msg_assistant", id },
+              }),
+            });
+            return JSON.parse(response.body) as unknown;
+          };
+          expect(await post("npm test", "call_check")).toMatchObject({ effect: "allow" });
+          expect(await post("git push", "call_reserved")).toMatchObject({ effect: "deny" });
+          expect(admit).toHaveBeenCalledOnce();
+          expect(admit.mock.calls[0]).toMatchObject([{ actionClass: "command-execution" }]);
+          expect(await post("NPM.CMD test", "call_cmd")).toMatchObject({ effect: "allow" });
+          expect(verificationAdmitted).toHaveBeenCalledWith(
+            { messageId: "msg_assistant", callId: "call_cmd" },
+            "test",
+            ["NPM.CMD test"],
+          );
+        } finally {
+          await fixture.stop();
+        }
+      },
+    );
+
+    it.each(["read", "write"] as const)(
+      "checks the declared MCP risk %s in Windows Plan before effects",
+      async (risk) => {
+        const admit = vi.fn(() => ({ ok: true, charge: "charged" }) as const);
+        const fixture = await startBridgeFixture(
+          { ...facade, nativeEffect: { admit } },
+          undefined,
+          {
+            ...mappedDocsControl(),
+            bindWindowsShell: vi.fn(),
+            portableTarget: "windows-x64",
+            mode: "autonomous-delivery",
+            mcpServers: () => [{ ...DOCS_SERVER, tools: { search: risk } }],
+          },
+        );
+        try {
+          expect(
+            await fixture.runtime.runPort.submitTask(FIXTURE_RUN_ID, "outline", undefined, "plan"),
+          ).toBe(true);
+          const post = async (body: string): Promise<unknown> => {
+            const response = await fixture.runtime.toolBridge.handle({
+              method: "POST",
+              headers: new Headers({ authorization: `Bearer ${TOOL_CAPABILITY}` }),
+              body,
+            });
+            expect(response.status).toBe(200);
+            return JSON.parse(response.body) as unknown;
+          };
+          expect(await post(mappedPolicy("call_search"))).toMatchObject({
+            effect: risk === "read" ? "allow" : "deny",
+          });
+          const shell = JSON.stringify({
+            action: "native-policy",
+            runId: FIXTURE_RUN_ID,
+            sessionID: "ses_tool",
+            permission: "shell",
+            configured: "allow",
+            resources: ["npm test"],
+            source: { type: "tool", messageID: "msg_assistant", id: "call_shell" },
+          });
+          expect(await post(shell)).toMatchObject({ effect: "deny" });
+          expect(admit).toHaveBeenCalledTimes(risk === "read" ? 1 : 0);
+        } finally {
+          await fixture.stop();
+        }
+      },
+    );
+
+    it.each([
+      [false, "ToolError"],
+      [true, "ToolError"],
+      [false, "permission.rejected"],
+      [true, "permission.rejected"],
+    ] as const)(
+      "counts mapped MCP settlements once alongside facade reads (mutation journal %s, %s)",
+      async (journal, errorType) => {
+        const effort = createCodingRuntimeRunEffortRegistry();
+        effort.beginRun(FIXTURE_RUN_ID);
+        const statuses: string[] = [];
+        const f = nativeBridgeFixture("fixture", undefined, 2, false, FIXTURE_RUN_ID, {
+          toolProfile: "direct",
+          onToolSettled: (action, status) => {
+            statuses.push(status);
+            effort.toolSettled(FIXTURE_RUN_ID, action, status);
+          },
+        });
+        const observeCompletion = vi.fn<
+          NonNullable<StartBridgeControl["mcpMutations"]>["observeCompletion"]
+        >(() => "ignored");
+        const producer = toolHistoryProducer();
+        const fixture = await startBridgeFixture(f.facade, undefined, {
+          ...mappedDocsControl(),
+          ...f.control,
+          ...producer.control,
+          activityLog: f.activity,
+          mode: "autonomous-delivery",
+          mcpMutations: journal
+            ? {
+                observeCompletion,
+                begin: vi.fn(),
+                bindTurn: vi.fn(),
+                beginReadCapture: vi.fn(),
+                prepare: vi.fn(),
+                settleUnconfirmed: vi.fn(),
+                unsettled: (): boolean => false,
+              }
+            : undefined,
+        });
+        const post = (
+          body: string,
+        ): ReturnType<OpenCodeRuntimeComposition["toolBridge"]["handle"]> =>
+          fixture.runtime.toolBridge.handle({
+            method: "POST",
+            headers: new Headers({
+              authorization: `Bearer ${f.authority.minted.toolFacadeCapability}`,
+            }),
+            body,
+          });
+        try {
+          // Reconcile one actual request repeatedly. A second permission POST would be
+          // a separate MCP action and would correctly spend its own reservation.
+          await expect(post(mappedPolicy("call_search"))).resolves.toMatchObject({
+            body: '{"effect":"allow"}',
+          });
+          const { part } = producerHistory;
+          await producer.refresh([part("call_search", "docs_search", "running")]);
+          expect(statuses).toEqual([]);
+          expect(observeCompletion).not.toHaveBeenCalled();
+          const search = part("call_search", "docs_search", "completed");
+          await producer.refresh([search]);
+          expect(effort.read(FIXTURE_RUN_ID)?.toolInvocationCount).toBe(1);
+          const body = JSON.stringify({
+            action: "read",
+            actionId: "ses_tool:call_read",
+            idempotencyKey: "read-once",
+            relativePath: "fixture.ts",
+          });
+          const read = await post(body);
+          expect(read.status).toBe(200);
+          expect(statuses).toEqual(["completed", "completed"]);
+          const mixed = [search, part("call_read", "keiko_workspace_read", "completed")];
+          await producer.refresh(mixed);
+          await producer.refresh(mixed);
+          expect(effort.read(FIXTURE_RUN_ID)).toMatchObject({
+            toolInvocationCount: 2,
+            workspaceReadCount: 1,
+            editCount: 0,
+          });
+          expect(statuses).toEqual(["completed", "completed"]);
+          if (journal)
+            expect(observeCompletion).toHaveBeenCalledWith(
+              { runId: FIXTURE_RUN_ID, messageId: "msg_assistant", callId: "call_search" },
+              true,
+            );
+          await post(mappedPolicy("call_sibling", "docs_unselected"));
+          await post(mappedPolicy("call_exhausted"));
+          expect(
+            f.activity.events
+              .filter((event) => event.op === "coding-runtime.native-policy.decided")
+              .map((event) => event.extra),
+          ).toMatchObject([
+            { outcome: "allowed", invocationCharge: "charged" },
+            { outcome: "unsupported-action" },
+            { outcome: "authority-refused", authorityReason: "authority-budget-exceeded" },
+          ]);
+          expect(statuses).toHaveLength(2);
+          const denied = [...mixed, part("call_exhausted", "docs_search", "error", errorType)];
+          await producer.refresh(denied);
+          await producer.refresh(denied);
+          expect(statuses).toEqual(["completed", "completed", "denied"]);
+          if (journal && errorType === "ToolError")
+            expect(observeCompletion).toHaveBeenCalledWith(
+              { runId: FIXTURE_RUN_ID, messageId: "msg_assistant", callId: "call_exhausted" },
+              false,
+            );
+          if (errorType === "permission.rejected")
+            expect(observeCompletion).not.toHaveBeenCalledWith(
+              expect.objectContaining({ callId: "call_exhausted" }),
+              expect.anything(),
+            );
+          expect(effort.read(FIXTURE_RUN_ID)).toMatchObject({
+            toolInvocationCount: 3,
+            workspaceReadCount: 1,
+            editCount: 0,
+          });
+          expect(JSON.stringify(f.activity.events)).not.toMatch(
+            /PRIVATE_INPUT|PRIVATE_OUTPUT|PRIVATE_TOOL_ERROR/u,
+          );
+        } finally {
+          await stopNativeBridge(f, fixture);
+        }
+      },
+    );
+
+    it("counts a failed managed call once even when the display rejects its signal", async () => {
+      const producer = toolHistoryProducer();
+      const settled = vi.fn();
+      const ingest = vi.fn(() => false);
+      const fixture = await startBridgeFixture(
+        { ...facade, nativeSettlement: createCodingToolNativeSettlementFacet(settled) },
+        undefined,
+        {
+          ...mappedDocsControl(),
+          ...producer.control,
+          safeActivity: {
+            arm: vi.fn(),
+            clear: vi.fn(),
+            ingest,
+            recordDrops: vi.fn(),
+            settleTool: vi.fn(),
+          },
+        },
+      );
+      try {
+        const failed = [producerHistory.part("call_failure", "docs_search", "error")];
+        await producer.refresh(failed);
+        await producer.refresh(failed);
+        expect(ingest).toHaveBeenCalledWith(
+          expect.objectContaining({ tool: "docs_search", state: "failed" }),
+        );
+        expect(settled).toHaveBeenCalledExactlyOnceWith(undefined, "failed");
+      } finally {
+        await fixture.stop();
+      }
+    });
+
     it("uses separate HTTP connections through mapped MCP startup and creates one session", async () => {
       const observed = await observeStartupSockets();
       try {
         const fixture = await startBridgeFixture(facade, undefined, {
-          readToolProfile: () => "direct",
-          mappedMcp: true,
-          bindMappedMcpTools: vi.fn(),
+          ...mappedDocsControl(),
           runtimeOrigin: observed.origin,
           observeRuntimeRequest: observed.observe,
-          pluginEntries: mappedPluginEntries,
-          runControl: {
-            promptBodies: [],
-            abortSessions: [],
-            statusResponses: [{}, {}],
-            mcpStatus: () => [mcpEntry("docs", "connected")],
-          },
-          mcpServers: () => [DOCS_SERVER],
-          mcpRelay: {
-            relay: createMcpCredentialRelay(),
-            origin: "http://127.0.0.1:1984",
-            secrets: {},
-            connectMappedCatalog: connectMappedSearchCatalog,
-            managed: {
-              generation: () => new AbortController().signal,
-              serve: () => Promise.reject(new Error("synthetic transport offline")),
-            },
-          },
         });
         try {
           expectIndependentStartupSockets(observed.requests);
@@ -4267,6 +4792,7 @@ describe("private OpenCode run control", () => {
           ).resolves.toBe(true);
           await vi.waitFor(() => {
             expect(runControl.mcpStatusReads.length).toBeGreaterThan(0);
+            expect(starting).toEqual([1]);
           });
           const terminal = fixture.runtime.runPort.waitForTerminal(
             FIXTURE_RUN_ID,
@@ -5292,6 +5818,46 @@ describe("native policy asks on the tool bridge (#3897 review)", () => {
       });
     });
 
+    it("does not provision an approved worktree when the caller leaves during final admission", async () => {
+      const runtimeEvents: CodingWorkbenchRuntimeEvent[] = [];
+      const activityLog = createBufferedServerLogSink();
+      const caller = new AbortController();
+      const admit = admitWith(CHARGED);
+      admit.mockImplementationOnce(() => {
+        caller.abort();
+        return CHARGED;
+      });
+      provisioned.mockClear();
+      const fixture = await startBridgeFixture(facadeWith(admit), undefined, {
+        mode: "autonomous-delivery",
+        runtimeEvents,
+        activityLog,
+        nativeWorktrees: { provision: provisioned },
+      });
+      try {
+        const answer = fixture.runtime.toolBridge.handle({
+          method: "POST",
+          headers: new Headers(authorized),
+          body: worktreeAsk("feature-x"),
+          signal: caller.signal,
+        });
+        const requestId = await askedHuman(runtimeEvents);
+        expect(
+          await fixture.runtime.runPort.replyPermission(FIXTURE_RUN_ID, requestId, "once"),
+        ).toBe(true);
+        const result = await answer;
+        expect(admit).toHaveBeenCalledOnce();
+        expect(provisioned).not.toHaveBeenCalled();
+        expect(JSON.parse(result.body)).toMatchObject({ effect: "deny" });
+        expect(
+          activityLog.events.find((event) => event.op === "coding-runtime.native-policy.decided")
+            ?.extra,
+        ).toMatchObject({ outcome: "cancelled" });
+      } finally {
+        await fixture.stop();
+      }
+    });
+
     it("provisions nothing when the human declines", async () => {
       provisioned.mockClear();
       const { body, decided } = await decidedWorktree("reject", { provision: provisioned });
@@ -5421,6 +5987,67 @@ describe("native policy asks on the tool bridge (#3897 review)", () => {
       }
     },
   );
+
+  it("keeps a cancelled external-directory decision from granting its follow-up read", async () => {
+    const external = realpathSync(mkdtempSync(join(tmpdir(), "keiko-external-root-")));
+    const runtimeEvents: CodingWorkbenchRuntimeEvent[] = [];
+    const caller = new AbortController();
+    const admit = admitWith(CHARGED);
+    admit.mockImplementationOnce(() => {
+      caller.abort();
+      return CHARGED;
+    });
+    const fixture = await startBridgeFixture(facadeWith(admit), undefined, {
+      mode: "supervised-coding",
+      runtimeEvents,
+      externalReadRoots: [external],
+    });
+    const file = join(external, "note.txt");
+    writeFileSync(file, "marker\n");
+    const ask = (
+      permission: string,
+      fields: object,
+      signal?: AbortSignal,
+    ): ReturnType<typeof fixture.runtime.toolBridge.handle> =>
+      fixture.runtime.toolBridge.handle({
+        method: "POST",
+        headers: new Headers(authorized),
+        body: JSON.stringify({
+          ...(JSON.parse(
+            nativeAsk("ses_tool", permission, { messageID: "msg_1", id: "call_1" }),
+          ) as object),
+          ...fields,
+        }),
+        ...(signal === undefined ? {} : { signal }),
+      });
+    const decisionFor = async (count: number, decision: "once" | "reject"): Promise<void> => {
+      await vi.waitFor(() => {
+        expect(runtimeEvents.filter((event) => event.kind === "permission-requested")).toHaveLength(
+          count,
+        );
+      });
+      const request = runtimeEvents
+        .filter((event) => event.kind === "permission-requested")
+        .at(-1)?.permissionRequest;
+      if (request === undefined) throw new Error("Expected approval request");
+      await fixture.runtime.runPort.replyPermission(FIXTURE_RUN_ID, request.requestId, decision);
+    };
+    try {
+      const proposed = ask(
+        "external_directory",
+        { resources: [external + "/*"], externalTarget: file },
+        caller.signal,
+      );
+      await decisionFor(1, "once");
+      expect(JSON.parse((await proposed).body)).toMatchObject({ effect: "deny" });
+      const followUp = ask("read", { resources: [file] });
+      await decisionFor(2, "reject");
+      expect(JSON.parse((await followUp).body)).toMatchObject({ effect: "deny" });
+    } finally {
+      rmSync(external, { recursive: true, force: true });
+      await fixture.stop();
+    }
+  });
 
   it("asks once for an external read: the card naming the file covers that read only (C08)", async () => {
     const runtimeEvents: CodingWorkbenchRuntimeEvent[] = [];
@@ -6854,18 +7481,12 @@ describe("native policy asks on the tool bridge (#3897 review)", () => {
   });
 });
 
-describe("native tool evidence from the runtime's own history (#3873, #3897 review)", () => {
-  const completed = {
-    status: "completed" as const,
-    evidence: [],
-    read: { text: "fixture", byteCount: 7, digest: "f".repeat(64) },
-  };
-  const authorized = { authorization: `Bearer ${TOOL_CAPABILITY}` };
-  const TOOL_ERROR = { type: "ToolError", message: "PRIVATE_TOOL_ERROR" };
-  const part = (
+const producerHistory = {
+  part: (
     callId: string,
     name: string,
     status: "running" | "completed" | "error",
+    errorType: "ToolError" | "permission.rejected" = "ToolError",
   ): Record<string, unknown> => ({
     type: "tool",
     id: callId,
@@ -6877,25 +7498,69 @@ describe("native tool evidence from the runtime's own history (#3873, #3897 revi
       status,
       input: { filePath: "PRIVATE_PATH" },
       ...(status === "completed" ? { content: [{ type: "text", text: "PRIVATE_OUTPUT" }] } : {}),
-      ...(status === "error" ? { error: TOOL_ERROR } : {}),
+      ...(status === "error" ? { error: { type: errorType, message: "PRIVATE_TOOL_ERROR" } } : {}),
     },
-  });
+  }),
   // The history endpoint lists newest first.
-  const history = (
+  history: (
     content: readonly Record<string, unknown>[],
   ): readonly Readonly<Record<string, unknown>>[] =>
     [
       { id: "msg_user", type: "user", time: { created: 1 }, text: "Task" },
       { id: "msg_assistant", type: "assistant", time: { created: 2 }, content },
-    ].reverse();
-  const frame = (type: string, number: number): Uint8Array =>
+    ].reverse(),
+  frame: (type: string, number: number): Uint8Array =>
     new TextEncoder().encode(
       `data: ${JSON.stringify({
         id: `evt_native_${String(number)}`,
         type,
         data: { sessionID: "ses_tool", assistantMessageID: "msg_assistant", ordinal: 0 },
       })}\n\n`,
-    );
+    ),
+};
+
+interface ToolHistoryProducer {
+  readonly control: StartBridgeControl;
+  readonly refresh: (parts: readonly Record<string, unknown>[]) => Promise<void>;
+}
+
+function toolHistoryProducer(
+  initial: readonly Record<string, unknown>[] = [],
+): ToolHistoryProducer {
+  const historyCalls: Readonly<Record<string, number>>[] = [];
+  let stream: ReadableStreamDefaultController<Uint8Array> | undefined;
+  let content = initial;
+  let hints = 0;
+  return {
+    control: {
+      historyCalls,
+      onSseStart: (controller): void => {
+        stream = controller;
+      },
+      historyResponseFactory: () => Promise.resolve(v2Envelope(producerHistory.history(content))),
+    },
+    refresh: async (parts): Promise<void> => {
+      if (stream === undefined) throw new Error("expected the event stream");
+      content = parts;
+      const reads = historyCalls.length;
+      hints += 1;
+      stream.enqueue(producerHistory.frame("session.step.ended", hints));
+      await vi.waitFor(() => {
+        expect(historyCalls.length).toBeGreaterThan(reads);
+      });
+      await new Promise<void>((resolve) => setImmediate(resolve));
+    },
+  };
+}
+
+describe("native tool evidence from the runtime's own history (#3873, #3897 review)", () => {
+  const completed = {
+    status: "completed" as const,
+    evidence: [],
+    read: { text: "fixture", byteCount: 7, digest: "f".repeat(64) },
+  };
+  const authorized = { authorization: `Bearer ${TOOL_CAPABILITY}` };
+  const { part, history, frame } = producerHistory;
   const policyAsk = (permission: string, callId: string): string =>
     JSON.stringify({
       action: "native-policy",
@@ -6914,15 +7579,14 @@ describe("native tool evidence from the runtime's own history (#3873, #3897 revi
     const nativeSettlement = createCodingToolNativeSettlementFacet((action, status) => {
       settled.push([action, status]);
     });
-    const historyCalls: Readonly<Record<string, number>>[] = [];
-    const streams: ReadableStreamDefaultController<Uint8Array>[] = [];
-    // A mapped profile's history only admits Keiko's own tool names.
+    // Keiko's generated read is settled by the facade in the direct control.
     const tool = (native: string): string =>
       profile === "native" ? native : "keiko_workspace_read";
     let content: readonly Record<string, unknown>[] = [
       part("call_read_1", tool("read"), "completed"),
       part("call_edit_1", tool("edit"), "completed"),
     ];
+    const producer = toolHistoryProducer(content);
     const fixture = await startBridgeFixture(
       {
         execute: vi.fn(() => Promise.resolve(completed)),
@@ -6933,27 +7597,11 @@ describe("native tool evidence from the runtime's own history (#3873, #3897 revi
       {
         mode: "supervised-coding",
         readToolProfile: () => profile,
-        historyCalls,
-        onSseStart: (controller): void => {
-          streams.push(controller);
-        },
-        historyResponseFactory: () => Promise.resolve(v2Envelope(history(content))),
+        ...producer.control,
       },
     );
     try {
-      const stream = streams[0];
-      if (stream === undefined) throw new Error("expected the event stream");
-      let hints = 0;
-      const reread = async (): Promise<void> => {
-        const reads = historyCalls.length;
-        hints += 1;
-        stream.enqueue(frame("session.step.ended", hints));
-        await vi.waitFor(() => {
-          expect(historyCalls.length).toBeGreaterThan(reads);
-        });
-        await new Promise<void>((resolve) => setImmediate(resolve));
-      };
-      await reread();
+      await producer.refresh(content);
       // The policy refused the fetch (internet is a Full access capability): the runtime ends it as a
       // failed call, the later calls run, and one is still running when the history is read.
       await fixture.runtime.toolBridge.handle({
@@ -6967,10 +7615,10 @@ describe("native tool evidence from the runtime's own history (#3873, #3897 revi
         part("call_read_2", tool("read"), "completed"),
         part("call_shell_1", tool("shell"), "running"),
       ];
-      await reread();
+      await producer.refresh(content);
       // A reconnect or a repeated history read reports the same calls again.
-      await reread();
-      await reread();
+      await producer.refresh(content);
+      await producer.refresh(content);
       return { settled };
     } finally {
       await fixture.stop();
@@ -7143,6 +7791,11 @@ describe("native tool evidence from the runtime's own history (#3873, #3897 revi
         expect(terminal).not.toHaveProperty("exitCode");
         expect(terminal).not.toHaveProperty("exitStatusCheck");
         expect(terminal).not.toHaveProperty("ownWorkdir");
+        expect(terminal).not.toHaveProperty("checkScopeDigest");
+        expect(
+          settled.mock.calls.find(([value]) => value.exitStatusCheck === "test")?.[0]
+            .checkScopeDigest,
+        ).toMatch(/^[0-9a-f]{64}$/u);
         // The timeline says why a command failed: its exit status, the command, the bounded ends
         // of what it printed and how long it ran. The check evidence and the workdir stay out.
         const presentation = {
@@ -7368,9 +8021,71 @@ describe("native tool evidence from the runtime's own history (#3873, #3897 revi
     }
   });
 
-  it("control: a mapped profile's calls reach the run's effort through the facade, never through its history", async () => {
+  it("counts generated direct tools only through the facade", async () => {
     const { settled } = await runHistory("direct");
     expect(settled).toEqual([]);
+  });
+
+  it.each([
+    ["direct", "question", ["denied"]],
+    ["native", "edit", ["denied"]],
+    ["direct", "keiko_workspace_read", []],
+  ] as const)(
+    "handles a committed permission rejection for %s %s",
+    async (profile, tool, expected) => {
+      const statuses: string[] = [];
+      const producer = toolHistoryProducer();
+      const edit = vi.fn();
+      const fixture = await startBridgeFixture(
+        {
+          execute: vi.fn(() => Promise.resolve(completed)),
+          nativeSettlement: createCodingToolNativeSettlementFacet(
+            (_action, status) => {
+              statuses.push(status);
+            },
+            { observeEditOutcome: edit },
+          ),
+        },
+        undefined,
+        { ...producer.control, readToolProfile: () => profile },
+      );
+      try {
+        await producer.refresh([part("call_refused", tool, "running")]);
+        expect(statuses).toEqual([]);
+        const denied = [part("call_refused", tool, "error", "permission.rejected")];
+        await producer.refresh(denied);
+        await producer.refresh(denied);
+        expect(statuses).toEqual(expected);
+        expect(edit).not.toHaveBeenCalled();
+      } finally {
+        await fixture.stop();
+      }
+    },
+  );
+
+  it("counts a direct original question only once when its turn settles", async () => {
+    const statuses: string[] = [];
+    const producer = toolHistoryProducer();
+    const fixture = await startBridgeFixture(
+      {
+        execute: vi.fn(() => Promise.resolve(completed)),
+        nativeSettlement: createCodingToolNativeSettlementFacet((_action, status) => {
+          statuses.push(status);
+        }),
+      },
+      undefined,
+      { ...producer.control, readToolProfile: () => "direct" },
+    );
+    try {
+      await producer.refresh([part("call_question", "question", "running")]);
+      expect(statuses).toEqual([]);
+      const answered = [part("call_question", "question", "completed")];
+      await producer.refresh(answered);
+      await producer.refresh(answered);
+      expect(statuses).toEqual(["completed"]);
+    } finally {
+      await fixture.stop();
+    }
   });
 });
 
@@ -9034,6 +9749,81 @@ describe("private OpenCode tool bridge", () => {
     }
   });
 
+  it.each(["disconnect", "cancelled"] as const)(
+    "amends the admitted edit once when %s wins before the restoration report",
+    async (first) => {
+      const admitted = deferred<CodingToolFacadeInput>();
+      const delegate = deferred<CodingToolResult>();
+      const facade: CodingToolFacade = {
+        execute: (input) => {
+          input.onDelegateStarted?.();
+          admitted.resolve(input);
+          return delegate.promise;
+        },
+      };
+      const activity = activityRecorder();
+      const amendInterruptedEdit =
+        vi.fn<NonNullable<FixtureSafeActivity["amendInterruptedEdit"]>>();
+      const fixture = await startBridgeFixture(facade, undefined, {
+        safeActivity: { ...activity.safeActivity, amendInterruptedEdit },
+      });
+      const actionId = "ses_tool:call_interrupted_edit";
+      const caller = new AbortController();
+      const cancelled = { status: "cancelled", evidence: [] } as const;
+      try {
+        const response = fixture.runtime.toolBridge.handle({
+          method: "POST",
+          headers: new Headers(authorized),
+          signal: caller.signal,
+          body: JSON.stringify({
+            action: "edit",
+            actionId,
+            idempotencyKey: "interrupted-edit",
+            changeset: {
+              patch: "--- a/a.ts\n+++ b/a.ts\n@@ -1 +1 @@\n-old\n+new\n",
+              files: [{ file: "a.ts", expectedContentHash: "a".repeat(64) }],
+            },
+          }),
+        });
+        const input = await admitted.promise;
+        if (first === "disconnect") caller.abort();
+        else delegate.resolve(cancelled);
+        const answer = await response;
+        expect(answer.status).toBe(first === "disconnect" ? 502 : 200);
+        if (first === "cancelled") expect(JSON.parse(answer.body)).toEqual(cancelled);
+        expect(activity.settlements).toEqual([
+          expect.objectContaining({ actionId, delegateStarted: true, state: "cancelled" }),
+        ]);
+        expect(amendInterruptedEdit).not.toHaveBeenCalled();
+
+        caller.abort();
+        delegate.resolve(cancelled);
+        await delegate.promise;
+        expect(input.onInterruptedEdit).toBeTypeOf("function");
+        input.onInterruptedEdit?.({
+          refusalReason: "EDIT_ROLLBACK_INCOMPLETE",
+          failureOrigin: "tool-error",
+        });
+        expect(amendInterruptedEdit.mock.calls).toStrictEqual([
+          [
+            {
+              actionId,
+              presentation: {
+                refusalReason: "EDIT_ROLLBACK_INCOMPLETE",
+                failureOrigin: "tool-error",
+              },
+            },
+          ],
+        ]);
+        expect(activity.settlements).toHaveLength(1);
+      } finally {
+        caller.abort();
+        delegate.resolve(cancelled);
+        await fixture.stop();
+      }
+    },
+  );
+
   it("aborts delayed governed work when the client disconnects", async () => {
     let observedSignal: AbortSignal | undefined;
     let release: (() => void) | undefined;
@@ -9397,9 +10187,11 @@ it("keeps real delegate admission private for duplicate and replay bridge respon
           ok: true,
           binding: {
             runId: "run-1",
-            workspaceId: "workspace",
+            ...projectRuntimeWorkspace({
+              workspaceId: privateWorkspaceId("workspace"),
+              workspaceRoot: process.cwd(),
+            }),
             envelopeDigest: "a".repeat(64),
-            workspaceRootDigest: "b".repeat(64),
             expiresAt: "2030-01-01T00:00:00.000Z",
           },
           mutationGuard: { check: () => true },
@@ -9514,7 +10306,8 @@ it("retains private state and authority release until the real admitted facade e
     const stopping = fixture.runtime.manager.stop(FIXTURE_RUN_ID);
     // The stop's idle reads of the native turn, then the bounded disposal.
     await vi.advanceTimersByTimeAsync(STOP_QUIESCE_POLLS_MS + 21);
-    expect(await stopping).toMatchObject({ ok: false, failureCode: "runtime-reap-unproven" });
+    expect(await stopping).toEqual({ ok: true, status: "stopped" });
+    expect(fixture.runtime.manager.health()).toMatchObject({ cleanupPending: true });
     expect(effectSettled).toBe(false);
     expect((): void => {
       accessSync(runRoot);
@@ -9668,7 +10461,8 @@ it("never removes private state after a timed-out adapter close eventually compl
     const stopping = fixture.runtime.manager.stop(FIXTURE_RUN_ID);
     // The stop's idle reads of the native turn, then the bounded disposal.
     await vi.advanceTimersByTimeAsync(STOP_QUIESCE_POLLS_MS + 21);
-    expect(await stopping).toMatchObject({ ok: false, failureCode: "runtime-reap-unproven" });
+    expect(await stopping).toEqual({ ok: true, status: "stopped" });
+    expect(fixture.runtime.manager.health()).toMatchObject({ cleanupPending: true });
     expect(closing).toHaveBeenCalledOnce();
     expect(onRelease).not.toHaveBeenCalled();
     finish();
@@ -9853,6 +10647,10 @@ function nativeBridgeFixture(
   maxToolCalls?: number,
   native = false,
   runId = "run-1",
+  effort?: Pick<
+    Parameters<typeof createProductionManagedWorktreeToolFacade>[0],
+    "onToolSettled" | "toolProfile"
+  >,
 ): NativeBridgeFixture {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date(RUNTIME_NOW));
@@ -9874,6 +10672,7 @@ function nativeBridgeFixture(
   const readHead = vi.fn<() => string>(() => "1".repeat(40));
   const workspace = { ...nativeBridgeWorkspace(authority), readWorkspaceHead: readHead };
   const facade = createProductionManagedWorktreeToolFacade({
+    ...effort,
     authority: authority.authority,
     authorityRef: authority.minted.authorityRef,
     workspaceRoot: authority.root,
@@ -10024,7 +10823,8 @@ it("retains private state while the actual canonical native snapshot producer re
       expect(f.process).toHaveBeenCalledOnce();
     });
     const stopped = await fixture.runtime.manager.stop(FIXTURE_RUN_ID);
-    expect(stopped).toMatchObject({ ok: false, failureCode: "runtime-reap-unproven" });
+    expect(stopped).toEqual({ ok: true, status: "stopped" });
+    expect(fixture.runtime.manager.health()).toMatchObject({ cleanupPending: true });
     expect((): void => {
       accessSync(runRoot);
     }).not.toThrow();
@@ -10624,7 +11424,131 @@ describe("primary agent selection on the run port (#3897)", () => {
     };
   }
 
-  it("lists plan only where the native service runs its own agent policy", async () => {
+  // The fake supervisor is unchanged. The verified runtime target decides which agents
+  // the composition can offer, independently of the helper's availability.
+  it("keeps a Windows Plan read-only through a refused Build switch and lifts the restriction only on confirmation", async () => {
+    let refuseBuild = false;
+    const { control, agentRequests, promptBodies, activityLog } = agentControl({
+      readToolProfile: () => "direct",
+      portableTarget: "windows-x64",
+    });
+    const runControl = {
+      ...control.runControl,
+      promptBodies,
+      agentRequests,
+      abortSessions: [],
+      statusResponses: [{}],
+      agentResponse: (): Response =>
+        refuseBuild
+          ? new Response(JSON.stringify({ _tag: "AgentNotFoundError", agentID: "build" }), {
+              status: 404,
+              headers: { "content-type": "application/json" },
+            })
+          : new Response(null, { status: 204 }),
+    };
+    const execute = vi.fn(agentFacade.execute);
+    const fixture = await startBridgeFixture({ execute }, undefined, { ...control, runControl });
+    const { runPort: port, toolBridge } = fixture.runtime;
+    let call = 0;
+    async function invoke(request: Readonly<Record<string, unknown>>): Promise<unknown> {
+      const actionId = `ses_tool:call_${String(++call)}`;
+      const response = await toolBridge.handle({
+        method: "POST",
+        headers: new Headers({ authorization: `Bearer ${TOOL_CAPABILITY}` }),
+        body: JSON.stringify({ actionId, idempotencyKey: actionId, ...request }),
+      });
+      expect(response.status).toBe(200);
+      return JSON.parse(response.body) as unknown;
+    }
+    const command = { action: "command", commandId: "test" };
+    try {
+      expect(port.selectableAgents).toEqual(["build", "plan"]);
+      await expect(port.submitTask(FIXTURE_RUN_ID, "outline", undefined, "plan")).resolves.toBe(
+        true,
+      );
+      await expect(invoke({ action: "read", relativePath: "README.md" })).resolves.toMatchObject({
+        status: "observed",
+      });
+      await expect(invoke({ action: "git", operation: "status" })).resolves.toMatchObject({
+        status: "observed",
+      });
+      for (const effect of [
+        command,
+        {
+          action: "edit",
+          changeset: {
+            patch: "--- a/a.ts\n+++ b/a.ts\n@@ -1 +1 @@\n-old\n+new\n",
+            files: [{ file: "a.ts", expectedContentHash: "c".repeat(64) }],
+          },
+        },
+        { action: "verification", verifierId: "test" },
+        { action: "git", operation: "pull" },
+        { action: "delivery", intent: "push" },
+      ]) {
+        const refused = await invoke(effect);
+        expect(refused).toMatchObject({ status: "denied" });
+        expect(refused).toHaveProperty("guidance", expect.stringContaining("Plan"));
+        expect(JSON.stringify(refused)).not.toMatch(/running commands|shell/u);
+      }
+      await settleTurn(port);
+      await expect(port.submitTask(FIXTURE_RUN_ID, "refine")).resolves.toBe(true);
+      await expect(invoke(command)).resolves.toMatchObject({ status: "denied" });
+      await settleTurn(port);
+      refuseBuild = true;
+      await expect(port.submitTask(FIXTURE_RUN_ID, "not yet", undefined, "build")).resolves.toBe(
+        false,
+      );
+      await expect(invoke(command)).resolves.toMatchObject({ status: "denied" });
+      expect(execute).toHaveBeenCalledTimes(2);
+      refuseBuild = false;
+      await expect(port.submitTask(FIXTURE_RUN_ID, "build now", undefined, "build")).resolves.toBe(
+        true,
+      );
+      await expect(invoke(command)).resolves.toMatchObject({ status: "observed" });
+      expect(execute).toHaveBeenCalledTimes(3);
+      expect(promptBodies).toHaveLength(3);
+      expect(
+        activityLog.events
+          .filter((event) => event.op === "coding-runtime.agent.selected")
+          .map((event) => event.extra),
+      ).toMatchObject([{ agent: "plan" }, { agent: "build" }]);
+    } finally {
+      await fixture.stop();
+    }
+  });
+
+  it("preserves a full Windows Plan prompt at the HTTP byte boundary", async () => {
+    const { control, promptBodies } = agentControl({
+      readToolProfile: () => "direct",
+      portableTarget: "windows-x64",
+    });
+    const text = "Prüfe die Änderungen.";
+    const suffix = `\n\n${text}`;
+    const context =
+      "ä".repeat(100) +
+      "x".repeat(OPENCODE_PROMPT_TEXT_MAX_BYTES - 200 - Buffer.byteLength(suffix));
+    const fixture = await startBridgeFixture(agentFacade, undefined, control);
+    try {
+      await expect(
+        fixture.runtime.runPort.submitTask(FIXTURE_RUN_ID, text, context, "plan"),
+      ).resolves.toBe(true);
+      expect(parsedBodies(promptBodies)).toEqual([
+        turnPrompt({
+          text: context + suffix,
+          metadata: {
+            keikoContextPresentationV1: {
+              displayText: text,
+              hiddenContextSha256: createHash("sha256").update(context).digest("hex"),
+            },
+          },
+        }),
+      ]);
+    } finally {
+      await fixture.stop();
+    }
+  });
+
+  it("keeps the other mapped deployments on Build", async () => {
     for (const [profile, expected] of [
       ["native", ["build", "plan"]],
       ["direct", ["build"]],
@@ -11216,6 +12140,7 @@ describe("turn revert on the run port (B3, S04)", () => {
         fileCount: 1,
         additions: 3,
         deletions: 1,
+        files: [{ path: "a.txt", additions: 3, deletions: 1 }],
       });
       expect(revert.requests).toEqual([{ method: "GET", path: "/api/session/ses_tool/diff" }]);
       expect(JSON.stringify(activityLog.events)).not.toContain("SECRET-PATCH");
@@ -12879,9 +13804,9 @@ it.each(["cancel", "deadline", "stop"] as const)(
       });
       if (cause === "cancel") signal.abort();
       if (cause === "stop")
-        expect(await fixture.runtime.manager.stop(FIXTURE_RUN_ID)).toMatchObject({
-          ok: false,
-          failureCode: "runtime-reap-unproven",
+        expect(await fixture.runtime.manager.stop(FIXTURE_RUN_ID)).toEqual({
+          ok: true,
+          status: "stopped",
         });
       expect((await read).ok).toBe(false);
       expect(physicalSettled).toBe(false);
@@ -12895,10 +13820,11 @@ it.each(["cancel", "deadline", "stop"] as const)(
           ok: false,
           reason: "busy",
         });
-        expect(await fixture.runtime.manager.stop(FIXTURE_RUN_ID)).toMatchObject({
-          ok: false,
-          failureCode: "runtime-reap-unproven",
+        expect(await fixture.runtime.manager.stop(FIXTURE_RUN_ID)).toEqual({
+          ok: true,
+          status: "stopped",
         });
+        expect(fixture.runtime.manager.health()).toMatchObject({ cleanupPending: true });
       }
       expect(existsSync(runRoot)).toBe(true);
       expect(onRelease).not.toHaveBeenCalled();
@@ -13213,10 +14139,11 @@ it("retains initial raw IO through callback failure, interrupted preparation and
     await vi.waitFor(() => {
       expect(f.read).toHaveBeenCalledOnce();
     });
-    expect(await fixture.runtime.manager.stop(FIXTURE_RUN_ID)).toMatchObject({
-      ok: false,
-      failureCode: "runtime-reap-unproven",
+    expect(await fixture.runtime.manager.stop(FIXTURE_RUN_ID)).toEqual({
+      ok: true,
+      status: "stopped",
     });
+    expect(fixture.runtime.manager.health()).toMatchObject({ cleanupPending: true });
     expect(await pending).toEqual({ ok: false, reason: "cancelled" });
     expect(() => {
       accessSync(root);
@@ -14389,6 +15316,47 @@ describe.each(["native", "direct", "code-mode"] as const)("%s session continuity
     }
   });
 
+  // #4944: on Windows a virus scanner that holds one file made a finished run "recovery required".
+  it("keeps a finished run's result and session while a program holds its private folder", async () => {
+    const world = continuedWorld();
+    world.continuity.service.declare(FIXTURE_RUN_ID, { kind: "resume", taskId: TASK });
+    const fixture = await startBridgeFixture(facade(), undefined, {
+      ...tools,
+      continuity: world.continuity,
+    });
+    const runRoot = join(fixture.stateBaseRoot, FIXTURE_RUN_ID);
+    const actual = await vi.importActual<typeof import("node:fs")>("node:fs");
+    let refusals = 2;
+    vi.mocked(rmSync).mockImplementation((path, options) => {
+      if (path === runRoot && refusals > 0) {
+        refusals -= 1;
+        throw Object.assign(new Error("held"), { code: "EBUSY" });
+      }
+      actual.rmSync(path, options);
+    });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      expect(await fixture.runtime.manager.stop(FIXTURE_RUN_ID, "succeeded")).toEqual({
+        ok: true,
+        status: "stopped",
+      });
+      expect(fixture.runtime.manager.health()).toEqual({ status: "stopped" });
+      expect(world.calls.retains).toHaveLength(1);
+      expect(existsSync(runRoot)).toBe(true);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(existsSync(runRoot)).toBe(true);
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(existsSync(runRoot)).toBe(false);
+      // Only the removal is repeated: a second pass over the session would drop the kept one.
+      expect(world.calls.retains).toHaveLength(1);
+      expect(world.calls.removed).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+      vi.mocked(rmSync).mockImplementation(actual.rmSync);
+      await fixture.stop();
+    }
+  });
+
   it("forks the retained session through its end and removes the source from the run's database", async () => {
     const activityLog = createBufferedServerLogSink();
     const world = continuedWorld({
@@ -14481,14 +15449,29 @@ describe.each(["native", "direct", "code-mode"] as const)("%s session continuity
         ...tools,
         continuity: world.continuity,
         activityLog,
-        expectedStart: { ok: false, failureCode: "protocol-schema-mismatch", retryable: false },
+        expectedStart: {
+          ok: false,
+          failureCode: "session-read-unavailable",
+          retryable: false,
+        },
       });
 
       expect(world.calls.checkouts).toHaveLength(1);
       expect(world.calls.removed).toEqual([]);
       expect(world.calls.retains).toEqual([]);
-      expect(continuityLines(activityLog)).toMatchObject([
-        { action: "resume", outcome: "failed", reason: "session-mismatch" },
+      const lines = continuityLines(activityLog);
+      if ("listFails" in fault)
+        expect(lines.shift()).toMatchObject({
+          phase: "session-list",
+          outcome: "retrying",
+          httpStatus: 500,
+        });
+      expect(lines).toMatchObject([
+        {
+          action: "resume",
+          outcome: "failed",
+          reason: "sessions" in fault ? "session-mismatch" : "session-read-failed",
+        },
         { action: "retain", outcome: "skipped", reason: "wake-blocked" },
       ]);
       expect(fixture.runtime.manager.health().status).toBe("stopped");
@@ -14820,7 +15803,7 @@ describe.each(["native", "direct", "code-mode"] as const)("%s session continuity
         continuity: world.continuity,
         activityLog,
         diagnostics,
-        expectedStart: { ok: false, failureCode: "protocol-schema-mismatch", retryable: false },
+        expectedStart: { ok: false, failureCode: "session-read-unavailable", retryable: false },
       });
 
       // The failed binding, then the disposal of the run that never started: it retains nothing.
@@ -14834,6 +15817,400 @@ describe.each(["native", "direct", "code-mode"] as const)("%s session continuity
     },
   );
 
+  function afterMcpCall(): ReturnType<typeof continuedWorld> {
+    const world = continuedWorld({
+      messages: [
+        { id: "msg_user", type: "user", time: { created: 1 }, text: "PRIVATE_TASK" },
+        {
+          id: "msg_assistant",
+          type: "assistant",
+          time: { created: 2 },
+          content: [
+            {
+              type: "tool",
+              id: "call_1",
+              name: "mcp_lookup",
+              executed: true,
+              native: {},
+              time: { created: 3, ran: 4, completed: 5 },
+              state: {
+                status: "completed",
+                input: {},
+                content: [{ type: "text", text: "PRIVATE_RESULT" }],
+              },
+            },
+          ],
+        },
+      ],
+    });
+    world.continuity.service.declare(FIXTURE_RUN_ID, { kind: "resume", taskId: TASK });
+    return world;
+  }
+
+  const json = { "content-type": "application/json" };
+  it.each([
+    [
+      "restarting server",
+      (): Response => {
+        throw socketFailure("ECONNREFUSED");
+      },
+      "unavailable",
+      { errorClass: "TypeError", transportCode: "ECONNREFUSED" },
+    ],
+    [
+      "connection reset",
+      (): Response => {
+        throw socketFailure("ECONNRESET");
+      },
+      "unavailable",
+      { errorClass: "TypeError", transportCode: "ECONNRESET" },
+    ],
+    [
+      "request deadline",
+      (): Response => {
+        throw new DOMException("PRIVATE_TIMEOUT", "TimeoutError");
+      },
+      "timeout",
+      { errorClass: "TimeoutError" },
+    ],
+    [
+      "HTTP error",
+      (): Response => new Response("PRIVATE_HTTP", { status: 503 }),
+      "unavailable",
+      { httpStatus: 503, errorClass: "OpenCodeV2HttpStatusError" },
+    ],
+    [
+      "short body",
+      (): Response => new Response('{"data":[]}', { headers: { ...json, "content-length": "31" } }),
+      "incomplete",
+      { httpStatus: 200, errorClass: "Error" },
+    ],
+    [
+      "invalid body",
+      (): Response => new Response('{"data":PRIVATE_BAD_JSON', { headers: json }),
+      "invalid",
+      { httpStatus: 200, errorClass: "Error", causeChain: ["SyntaxError"] },
+    ],
+    [
+      "wrong shape",
+      (): Response => new Response('{"data":false}', { headers: json }),
+      "invalid",
+      { httpStatus: 200, errorClass: "Error" },
+    ],
+    [
+      "oversize body",
+      (): Response =>
+        new Response("PRIVATE_LARGE", {
+          headers: { ...json, "content-length": String(OPENCODE_HISTORY_RESPONSE_MAX_BYTES + 1) },
+        }),
+      "oversized",
+      { httpStatus: 200, errorClass: "Error" },
+    ],
+  ] as const)(
+    "preserves the task and identifies %s on a resume after MCP",
+    async (_case, respond, kind, expected) => {
+      const activityLog = createBufferedServerLogSink();
+      const world = afterMcpCall();
+      const answer = vi.fn(respond);
+      const fixture = await startBridgeFixture(facade(), undefined, {
+        ...tools,
+        activityLog,
+        continuity: { ...world.continuity, messageResponse: answer },
+        expectedStart: { ok: false, failureCode: "session-read-" + kind, retryable: false },
+      });
+      const repeat = [
+        "restarting server",
+        "connection reset",
+        "request deadline",
+        "HTTP error",
+        "short body",
+      ].includes(_case);
+      expect(answer).toHaveBeenCalledTimes(repeat ? 2 : 1);
+      expect(fixture.runtime.manager.health().status).toBe("stopped");
+      const failed = activityLog.events.find(
+        (event) => event.op === "coding-runtime.session-continuity" && event.level === "warn",
+      );
+      if (failed === undefined) throw new Error("Missing failed continuation");
+      const persisted = formatActivityLogProofLine(failed);
+      const line = expectActivityLogProof(
+        "coding-runtime.session-continuity.emitted-line",
+        persisted,
+      );
+      expect(persisted).not.toContain("PRIVATE_");
+      expect(line).toMatchObject({
+        action: "resume",
+        phase: "session-messages",
+        elapsedMs: expect.any(Number) as number,
+        readFailure: "session-read-" + kind,
+        correlationId: FIXTURE_RUN_ID,
+        ...expected,
+      });
+      if (!("httpStatus" in expected)) expect(line).not.toHaveProperty("httpStatus");
+      expect(world.calls.removed).toEqual([]);
+      expect(world.calls.retains).toEqual([]);
+      expect(world.continuity.requests).toEqual([]);
+      expect(JSON.stringify(activityLog.events)).not.toContain("PRIVATE_");
+    },
+  );
+
+  it("repeats one complete message page if a real loopback reply ends mid-body", async () => {
+    const world = afterMcpCall();
+    const activityLog = createBufferedServerLogSink();
+    const signals: (AbortSignal | null | undefined)[] = [];
+    const paths: (string | undefined)[] = [];
+    let interrupt: (() => void) | undefined;
+    const server = createServer((request, response) => {
+      paths.push(request.url);
+      const body = JSON.stringify({ data: [...world.continuity.messages].reverse() });
+      response.writeHead(200, { ...json, "content-length": Buffer.byteLength(body) });
+      if (paths.length > 1) return response.end(body);
+      response.write(body.slice(0, Math.floor(body.length / 2)));
+      interrupt = (): void => {
+        response.destroy();
+      };
+    });
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    try {
+      const address = server.address();
+      if (address === null || typeof address === "string") throw new Error("Missing test port");
+      const origin = `http://127.0.0.1:${String(address.port)}`;
+      let reply: Response | undefined;
+      const fixture = await startBridgeFixture(facade(), undefined, {
+        ...tools,
+        activityLog,
+        continuity: {
+          ...world.continuity,
+          messageResponse: () => {
+            if (reply === undefined) throw new Error("Missing message response");
+            return reply;
+          },
+        },
+        async observeRuntimeRequest(url, init) {
+          if (requestPath(url) !== "/api/session/ses_tool/message") return;
+          signals.push(init?.signal);
+          const page = new URL(url instanceof Request ? url.url : url);
+          reply = await fetch(new URL(page.pathname + page.search, origin), {
+            signal: init?.signal ?? null,
+          });
+          if (paths.length === 1) interrupt?.();
+        },
+      });
+      try {
+        // Later history refreshes have their own request clocks. Only the interrupted page repeats.
+        expect(signals[0]).toBeInstanceOf(AbortSignal);
+        expect(signals[1]).toBe(signals[0]);
+        expect(signals.filter((signal) => signal === signals[0])).toHaveLength(2);
+        expect(paths[0]).toBe(paths[1]);
+        expect(world.calls.checkouts).toHaveLength(1);
+        expect(world.calls.removed).toEqual([]);
+        expect(continuityLines(activityLog)).toMatchObject([
+          {
+            outcome: "retrying",
+            phase: "session-messages",
+            httpStatus: 200,
+            readFailure: "session-read-incomplete",
+            transportCode: "UND_ERR_SOCKET",
+            elapsedMs: expect.any(Number) as number,
+          },
+          { outcome: "resumed", messageCount: 2 },
+        ]);
+        expect(JSON.stringify(activityLog.events)).not.toContain("PRIVATE_");
+      } finally {
+        await fixture.stop();
+      }
+    } finally {
+      server.closeAllConnections();
+      await new Promise<void>((resolve) => {
+        server.close(() => {
+          resolve();
+        });
+      });
+    }
+  });
+
+  it("does not mistake an empty server after restart for the retained task", async () => {
+    const activityLog = createBufferedServerLogSink();
+    const world = afterMcpCall();
+    const createCalls: string[] = [];
+    await startBridgeFixture(facade(), undefined, {
+      ...tools,
+      activityLog,
+      sessionCreateCalls: createCalls,
+      continuity: { ...world.continuity, sessions: [] },
+      expectedStart: { ok: false, failureCode: "session-read-unavailable", retryable: false },
+    });
+    expect(createCalls).toEqual([]);
+    expect(world.calls.removed).toEqual([]);
+    expect(world.calls.retains).toEqual([]);
+    expect(continuityLines(activityLog)).toMatchObject([
+      {
+        action: "resume",
+        outcome: "failed",
+        reason: "session-mismatch",
+        readFailure: "session-read-unavailable",
+      },
+      { action: "retain", outcome: "skipped", reason: "no-session" },
+    ]);
+  });
+
+  function socketFailure(code: string): Error {
+    return new TypeError("fetch failed", {
+      cause: Object.assign(new Error("private socket detail"), { code }),
+    });
+  }
+
+  it.each([
+    ["/api/session", "ECONNRESET"],
+    ["/api/session/ses_tool/message", "UND_ERR_SOCKET"],
+    ["/api/session/ses_tool/message", "EPIPE"],
+  ])("repeats only a dropped continuity GET %s once on %s", async (path, code) => {
+    const activityLog = createBufferedServerLogSink();
+    const world = afterMcpCall();
+    const attempts: RequestInit[] = [];
+    const fixture = await startBridgeFixture(facade(), undefined, {
+      ...tools,
+      continuity: world.continuity,
+      activityLog,
+      observeRuntimeRequest: (url, init) => {
+        if (requestPath(url) === path && init?.method === "GET") {
+          attempts.push(init);
+          if (attempts.length === 1) return Promise.reject(socketFailure(code));
+        }
+        return Promise.resolve();
+      },
+    });
+    try {
+      expect(attempts.length).toBeGreaterThanOrEqual(2);
+      expect(attempts[1]?.signal).toBe(attempts[0]?.signal);
+      expect(attempts[1]?.signal).toBeInstanceOf(AbortSignal);
+      expect(new Headers(attempts[1]?.headers).has("authorization")).toBe(true);
+      expect(world.calls.checkouts).toHaveLength(1);
+      expect(world.continuity.service.outcome(FIXTURE_RUN_ID)).toEqual({ kind: "resumed" });
+      expect(continuityLines(activityLog)).toMatchObject([
+        {
+          action: "resume",
+          outcome: "retrying",
+          transportCode: code,
+          phase: path === "/api/session" ? "session-list" : "session-messages",
+          elapsedMs: expect.any(Number) as number,
+          errorClass: "TypeError",
+          correlationId: FIXTURE_RUN_ID,
+        },
+        { action: "resume", outcome: "resumed" },
+      ]);
+      expect(JSON.stringify(activityLog.events)).not.toContain("private socket detail");
+    } finally {
+      await fixture.stop();
+    }
+  });
+
+  it.each([
+    ["ECONNRESET", 2],
+    ["EACCES", 1],
+    ["EPERM", 1],
+    ["ETIMEDOUT", 2],
+    ["UNLISTED", 1],
+  ] as const)(
+    "fails a persistent continuity GET on %s with the original evidence",
+    async (code, count) => {
+      const activityLog = createBufferedServerLogSink();
+      const world = continuedWorld();
+      world.continuity.service.declare(FIXTURE_RUN_ID, { kind: "resume", taskId: TASK });
+      let requests = 0;
+      const fixture = await startBridgeFixture(facade(), undefined, {
+        ...tools,
+        continuity: world.continuity,
+        activityLog,
+        expectedStart: {
+          ok: false,
+          failureCode: code === "ETIMEDOUT" ? "session-read-timeout" : "session-read-unavailable",
+          retryable: false,
+        },
+        observeRuntimeRequest: (url) => {
+          if (requestPath(url) !== "/api/session/ses_tool/message") return Promise.resolve();
+          requests += 1;
+          return Promise.reject(socketFailure(code));
+        },
+      });
+      expect(requests).toBe(count);
+      expect(world.calls.removed).toEqual([]);
+      expect(fixture.runtime.manager.health().status).toBe("stopped");
+      const failure = activityLog.events.find(
+        (line) => line.op === "coding-runtime.readiness.failed",
+      );
+      expect(failure?.extra).toMatchObject({
+        transportCode: code === "UNLISTED" ? "other" : code,
+        errorClass: "TypeError",
+        causeChain: ["Error"],
+      });
+      expect(continuityLines(activityLog)).toContainEqual(
+        expect.objectContaining({
+          action: "resume",
+          outcome: "failed",
+          reason: "session-read-failed",
+        }),
+      );
+      expect(JSON.stringify(activityLog.events)).not.toContain("private socket detail");
+    },
+  );
+
+  it.each(["fork", "two-reads", "aborted"] as const)(
+    "never replays a continuity effect or renews the retry allowance (%s)",
+    async (variant) => {
+      const activityLog = createBufferedServerLogSink();
+      const world = continuedWorld(
+        variant === "fork"
+          ? {
+              retainedSessionId: "ses_source",
+              forkedSessionId: "ses_tool",
+            }
+          : {},
+      );
+      world.continuity.service.declare(
+        FIXTURE_RUN_ID,
+        variant === "fork"
+          ? { kind: "fork", sourceTaskId: "task-source", boundary: { kind: "end" } }
+          : { kind: "resume", taskId: TASK },
+      );
+      let requests = 0;
+      const controller = new AbortController();
+      await startBridgeFixture(facade(), undefined, {
+        ...tools,
+        signal: controller.signal,
+        continuity: world.continuity,
+        activityLog,
+        expectedStart:
+          variant === "aborted"
+            ? { ok: false, failureCode: "start-aborted", retryable: true }
+            : {
+                ok: false,
+                failureCode:
+                  variant === "two-reads" ? "session-read-unavailable" : "protocol-schema-mismatch",
+                retryable: false,
+              },
+        observeRuntimeRequest: (url, init) => {
+          const path = requestPath(url);
+          if (
+            variant === "fork"
+              ? init?.method !== "POST" || path !== "/api/session/ses_source/fork"
+              : path !== "/api/session" && path !== "/api/session/ses_tool/message"
+          )
+            return Promise.resolve();
+          requests += 1;
+          if (variant === "two-reads" && requests === 2) return Promise.resolve();
+          if (variant === "aborted") controller.abort();
+          return Promise.reject(socketFailure("ECONNRESET"));
+        },
+      });
+      expect(requests).toBe(variant === "two-reads" ? 3 : 1);
+      expect(
+        continuityLines(activityLog).filter((line) => line.outcome === "retrying"),
+      ).toHaveLength(variant === "two-reads" ? 1 : 0);
+      expect(world.calls.removed).toEqual([]);
+    },
+  );
+
   it("records a runtime that cannot be asked for its sessions with its error and fails the readiness", async () => {
     const activityLog = createBufferedServerLogSink();
     const world = continuedWorld({ listFails: true });
@@ -14843,15 +16220,20 @@ describe.each(["native", "direct", "code-mode"] as const)("%s session continuity
       ...tools,
       continuity: world.continuity,
       activityLog,
-      expectedStart: { ok: false, failureCode: "protocol-schema-mismatch", retryable: false },
+      expectedStart: { ok: false, failureCode: "session-read-unavailable", retryable: false },
     });
 
-    // Not a mismatch the retained entry caused, so the line carries the failure's frames.
-    const [failed] = continuityLines(activityLog);
+    const [retry, failed] = continuityLines(activityLog);
+    expect(retry).toMatchObject({ outcome: "retrying", phase: "session-list", httpStatus: 500 });
     expect(failed).toMatchObject({
+      phase: "session-list",
+      elapsedMs: expect.any(Number) as number,
+      httpStatus: 500,
+      errorClass: "OpenCodeV2HttpStatusError",
+      readFailure: "session-read-unavailable",
       action: "resume",
       outcome: "failed",
-      reason: "session-mismatch",
+      reason: "session-read-failed",
     });
     expect(Array.isArray(failed?.frames)).toBe(true);
     expect(world.calls.removed).toEqual([]);

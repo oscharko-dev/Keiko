@@ -60,7 +60,7 @@ import {
   createConnectorPodShell,
   createDefaultParserRegistry,
   getCapsule,
-  readConnectorItemFingerprints,
+  readIndexedConnectorItemKeys,
   recordUnappliedConnectorSyncRun,
   requireConnectorSourceMetadata,
   type ConnectorSourceMetadata,
@@ -69,13 +69,15 @@ import {
   type KnowledgeStore,
 } from "@oscharko-dev/keiko-local-knowledge";
 import type { UiHandlerDeps } from "../deps.js";
+import { currentGatewayConfig } from "../redaction-secrets.js";
 import { emitServerDiagnostic, serverDiagnosticFromError } from "../diagnostics-log.js";
 import { openKnowledgeStoreForDeps } from "../local-knowledge-store-open.js";
 import { processServerLogSink } from "../process-log-sink.js";
 import {
-  configuredProviderForCapsule,
   localKnowledgeEmbeddingAdapterForProvider,
   resolveNewCapsuleEmbeddingIdentity,
+  resolveProcessingModel,
+  searchModelReader,
 } from "../local-knowledge-handlers.js";
 
 const ACTIVITY_RING_LIMIT = 200;
@@ -332,7 +334,7 @@ function jiraIncrementalFor(
   if (metadata.provider !== "jira" || metadata.providerWatermark === undefined) return undefined;
   return {
     providerWatermark: metadata.providerWatermark,
-    knownItemKeys: [...readConnectorItemFingerprints(store, capsuleId, sourceId).keys()],
+    knownItemKeys: readIndexedConnectorItemKeys(store, capsuleId, sourceId),
   };
 }
 
@@ -524,6 +526,45 @@ interface FinalizedRun {
   readonly reason: AtlassianSyncFailureReason | undefined;
 }
 
+// A run that fetched everything can still fail to index it, and then needs a reason too.
+function appliedRunReason(
+  outcome: CompletedFetchOutcome,
+  { outcome: applied }: AtlassianSyncChangeSummary,
+): AtlassianSyncFailureReason | undefined {
+  const unindexed = applied === "partial" || applied === "failed" ? "indexing-failed" : undefined;
+  return failureReasonsOf(outcome)[0] ?? unindexed;
+}
+
+function reportSyncFailure(context: SyncRunContext, error: unknown): void {
+  emitServerDiagnostic(
+    context.deps.diagnostics,
+    serverDiagnosticFromError({
+      correlationId: context.job.jobId,
+      operation: "atlassian.sync-job",
+      source: "atlassian.sync-service",
+      error,
+      redact: () => "server-operation-failed",
+      now: context.now,
+    }),
+  );
+}
+
+// Atlassian delivered, but no configured model can index the pod: the run says which of the two it is.
+function recordUnindexable(
+  context: SyncRunContext,
+  store: KnowledgeStore,
+  progress: CompletedFetchOutcome["progress"],
+  message: string,
+): FinalizedRun {
+  reportSyncFailure(context, new AtlassianSyncRequestError(409, "EMBEDDING_UNAVAILABLE", message));
+  return recordUnappliedOutcome(context, store, {
+    status: "failed",
+    applicable: false,
+    reason: "indexing-failed",
+    progress,
+  });
+}
+
 async function applyCompletedOutcome(
   context: SyncRunContext,
   store: KnowledgeStore,
@@ -537,14 +578,11 @@ async function applyCompletedOutcome(
       "The connector pod no longer exists.",
     );
   }
-  const provider = configuredProviderForCapsule(context.deps, capsule);
-  if (provider === undefined) {
-    throw new AtlassianSyncRequestError(
-      409,
-      "EMBEDDING_UNAVAILABLE",
-      "No configured embedding-capable model is available for connector pods.",
-    );
-  }
+  // A pod left on an older search model is moved by the sync, as a folder pod is by processing it
+  // (#4885): indexing on with its own model would leave it at "needs processing".
+  const model = await resolveProcessingModel(context.deps, store, capsule, "refreshing");
+  if (!model.ok) return recordUnindexable(context, store, outcome.progress, model.message);
+  const { provider, replacement } = model.resolved;
   // Jira (#2243): carried keys re-join the enumerated view inside the sink; the watermark only
   // advances monotonically (never regresses on a re-sync that saw no newer update) and only on
   // applied runs.
@@ -561,6 +599,11 @@ async function applyCompletedOutcome(
       sourceId: context.job.sourceId,
       parserRegistry: createDefaultParserRegistry(),
       embeddingAdapter: localKnowledgeEmbeddingAdapterForProvider(context.deps, provider),
+      searchModel: searchModelReader(() => currentGatewayConfig(context.deps), store),
+      // The stored text of an unchanged item is all the new vectors need.
+      ...(replacement === undefined
+        ? {}
+        : { replacementIdentity: { ...replacement, reembedOnly: true } }),
       signal: context.job.controller.signal,
       // Connector pods index through the same orchestrator as folder pods; without this sink a
       // connector sync is silent even though the folder lane writes a full spine.
@@ -576,7 +619,7 @@ async function applyCompletedOutcome(
       ...(providerWatermark === undefined ? {} : { providerWatermark }),
     },
   );
-  return { apply, reason: failureReasonsOf(outcome)[0] };
+  return { apply, reason: appliedRunReason(outcome, apply.changeSummary) };
 }
 
 interface UnappliedRunMapping {
@@ -704,9 +747,9 @@ async function finalizeRun(
         ? await applyCompletedOutcome(context, opened.store, outcome)
         : recordUnappliedOutcome(context, opened.store, outcome);
     const completedAt = context.now();
-    const unappliedReasons = result.reason === undefined ? [] : [result.reason];
-    const failureReasons =
-      outcome.status === "completed" ? failureReasonsOf(outcome) : unappliedReasons;
+    const fetched = outcome.status === "completed" ? failureReasonsOf(outcome) : [];
+    const runReason = result.reason === undefined ? [] : [result.reason];
+    const failureReasons = fetched.length > 0 ? fetched : runReason;
     context.job.state = terminalJobState(
       context.job,
       progressWithIndexing(outcome.progress, result.apply),
@@ -776,17 +819,7 @@ async function executeSyncJob(context: SyncRunContext): Promise<void> {
     await finalizeRun(context, outcome);
   } catch (error) {
     if (!syncJobStillOwned(context.deps, context.job.jobId)) return;
-    emitServerDiagnostic(
-      context.deps.diagnostics,
-      serverDiagnosticFromError({
-        correlationId: context.job.jobId,
-        operation: "atlassian.sync-job",
-        source: "atlassian.sync-service",
-        error,
-        redact: () => "server-operation-failed",
-        now: context.now,
-      }),
-    );
+    reportSyncFailure(context, error);
     failJobClosed(context);
   }
 }

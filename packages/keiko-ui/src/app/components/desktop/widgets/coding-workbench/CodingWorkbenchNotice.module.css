@@ -1,0 +1,38 @@
+.cmpNotice {
+  --notice-mark: var(--feedback-danger);
+  --notice-rule: var(--notice-mark, var(--feedback-danger));
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  margin: 0;
+  border-inline-start: var(--focus-w) solid var(--notice-rule, var(--feedback-danger));
+  padding: var(--notice-padding, var(--space-2) var(--space-3));
+  color: var(--notice-text, var(--text-secondary));
+  font-size: var(--text-caption);
+  line-height: var(--leading-normal);
+  overflow-wrap: anywhere;
+}
+.cmpNotice[data-tone="warning"] {
+  --notice-mark: var(--feedback-warning);
+}
+.cmpNotice[data-tone="info"] {
+  --notice-mark: var(--feedback-info);
+}
+.cmpNotice[data-tone="hint"] {
+  --notice-mark: var(--text-tertiary);
+  --notice-rule: var(--border-subtle);
+}
+.cmpNotice > svg {
+  flex: none;
+  color: var(--notice-mark, var(--feedback-danger));
+}
+.cmpNotice:focus-visible {
+  outline: var(--focus-w) solid var(--focus-ring);
+  outline-offset: var(--focus-w);
+}
+@media (forced-colors: active) {
+  .cmpNotice {
+    border-color: CanvasText;
+    color: CanvasText;
+  }
+}

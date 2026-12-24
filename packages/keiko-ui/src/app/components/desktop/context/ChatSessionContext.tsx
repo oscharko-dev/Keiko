@@ -6,6 +6,7 @@ import type { ChatSessionApi } from "../hooks/useChatSession";
 
 type ChatSessionActionKeys =
   | "clearError"
+  | "sayBrowserWait"
   | "clearNotice"
   | "setDraft"
   | "setSelectedModel"
@@ -107,10 +108,12 @@ export function ChatSessionProvider({ value, children }: ChatSessionProviderProp
       clearLatestMemory: value.clearLatestMemory,
       forgetMemoryAction: value.forgetMemoryAction,
       ...(value.clearError === undefined ? {} : { clearError: value.clearError }),
+      ...(value.sayBrowserWait === undefined ? {} : { sayBrowserWait: value.sayBrowserWait }),
       ...(value.clearNotice === undefined ? {} : { clearNotice: value.clearNotice }),
     }),
     [
       value.clearError,
+      value.sayBrowserWait,
       value.clearNotice,
       value.setDraft,
       value.setSelectedModel,
@@ -196,12 +199,12 @@ export function ChatSessionProvider({ value, children }: ChatSessionProviderProp
       groundingScopeTransition: value.groundingScopeTransition,
       canonicalVoiceTurnRequiresRetry: value.canonicalVoiceTurnRequiresRetry,
       regeneratingMessageId: value.regeneratingMessageId,
+      loadEarlierMessages: value.loadEarlierMessages,
       error: value.error,
       notice: value.notice,
       latestGrounded: value.latestGrounded,
       pendingAttachments: value.pendingAttachments,
       lastSentDocuments: value.lastSentDocuments,
-      ...(value.lastSentImages === undefined ? {} : { lastSentImages: value.lastSentImages }),
       memoryEnabled: value.memoryEnabled,
       memoryBudgetTokens: value.memoryBudgetTokens,
       latestMemory: value.latestMemory,
@@ -228,12 +231,12 @@ export function ChatSessionProvider({ value, children }: ChatSessionProviderProp
       value.groundingScopeTransition,
       value.canonicalVoiceTurnRequiresRetry,
       value.regeneratingMessageId,
+      value.loadEarlierMessages,
       value.error,
       value.notice,
       value.latestGrounded,
       value.pendingAttachments,
       value.lastSentDocuments,
-      value.lastSentImages,
       value.memoryEnabled,
       value.memoryBudgetTokens,
       value.latestMemory,

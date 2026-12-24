@@ -23,7 +23,7 @@ function mode(): UpdateInstallMode {
     packageName: "@oscharko-dev/keiko",
     installKind: "package-manager",
     packageManager: "npm",
-    installRoot: "/opt/keiko",
+    installRoot: "/opt/lib/node_modules/@oscharko-dev/keiko",
   };
 }
 

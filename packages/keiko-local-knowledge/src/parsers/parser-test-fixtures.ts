@@ -267,8 +267,17 @@ function pdfStringLiteral(text: string): string {
 }
 
 export interface TextPdfOptions {
-  /** Adds a standard-security-handler /Encrypt dictionary that no empty password opens. */
-  readonly encrypted?: boolean;
+  /**
+   * Adds an /Encrypt dictionary: a password (`true`), a certificate, or a method no reader knows.
+   * None of them opens without its owner.
+   */
+  readonly encrypted?: boolean | "certificate" | "unknown-method";
+}
+
+function encryptDictionary(encrypted: Exclude<TextPdfOptions["encrypted"], undefined>): string {
+  if (encrypted === "certificate") return "<< /Filter /Adobe.PubSec /V 1 >>";
+  const version = encrypted === "unknown-method" ? "9" : "1";
+  return `<< /Filter /Standard /V ${version} /R 2 /P -4 /O <${"ab".repeat(32)}> /U <${"cd".repeat(32)}> >>`;
 }
 
 const FIRST_PAGE_OBJECT = 4;
@@ -296,18 +305,15 @@ export function buildTextPdf(pages: readonly string[], options: TextPdfOptions =
     "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
     ...pdfPageObjects(pages),
   ];
+  const encrypted = options.encrypted ?? false;
   const encryptEntries: readonly string[] =
-    options.encrypted === true
+    encrypted !== false
       ? [
           `/Encrypt ${String(bodies.length + 1)} 0 R`,
           "/ID [<00112233445566778899aabbccddeeff> <00112233445566778899aabbccddeeff>]",
         ]
       : [];
-  if (options.encrypted === true) {
-    bodies.push(
-      `<< /Filter /Standard /V 1 /R 2 /P -4 /O <${"ab".repeat(32)}> /U <${"cd".repeat(32)}> >>`,
-    );
-  }
+  if (encrypted !== false) bodies.push(encryptDictionary(encrypted));
   let document = "%PDF-1.4\n";
   const offsets: number[] = [];
   for (const [index, body] of bodies.entries()) {

@@ -22,6 +22,10 @@
   color: var(--feedback-warning);
 }
 
+.cmpCalmJobError.cmpCalmJobError {
+  color: var(--text-secondary);
+}
+
 .explainable {
   position: relative;
   min-width: 0;
@@ -74,8 +78,7 @@
 }
 
 .explainableBlock > :global(.lkd-metric-card),
-.explainableBlock > :global(.lkd-status-bar-row),
-.explainableBlock > :global(.lkd-status-callout) {
+.explainableBlock > :global(.lkd-status-bar-row) {
   height: 100%;
 }
 

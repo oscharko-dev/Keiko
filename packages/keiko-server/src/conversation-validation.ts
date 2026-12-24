@@ -36,6 +36,8 @@ export interface ConversationAttachment {
   readonly sizeBytes: number;
   readonly attachmentRef?: string | undefined;
   readonly sha256?: string | undefined;
+  /** Shown with the question it was sent with; never part of a decision or a log line. */
+  readonly name?: string | undefined;
 }
 
 export interface ConversationValidationInput {

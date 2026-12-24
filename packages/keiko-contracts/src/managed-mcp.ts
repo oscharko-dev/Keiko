@@ -48,6 +48,11 @@ export interface ManagedMcpInvocationContext {
         readonly localProvider: "jira";
       }) => ManagedMcpReadCapture | undefined)
     | undefined;
+  /**
+   * Keiko's own Jira provider states that Jira refused this write with its error document, so
+   * nothing was applied. Never set from a configured server's protocol data.
+   */
+  readonly onRejectedWithoutEffect?: (() => void) | undefined;
   /** Server-private recovery fence; never supplied by model tool arguments. */
   readonly onUncertainMutation?: (() => void | Promise<void>) | undefined;
   /**
@@ -112,6 +117,8 @@ export interface ManagedMcpMutationInvocation {
   readonly dispatch?: (() => boolean) | undefined;
   /** The call failed before `dispatch`: settle the record as not dispatched. */
   readonly release?: (() => void) | undefined;
+  /** The provider refused the dispatched write and applied nothing: settle it as rejected. */
+  readonly reject?: (() => void) | undefined;
   /** The upstream replied successfully; the consumer has not acknowledged receipt yet. */
   readonly acknowledge: () => void;
   /** Conservatively retain the observed outcome if delivery cannot be confirmed. */

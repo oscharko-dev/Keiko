@@ -3,6 +3,7 @@
 import { useEffect, useRef, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import type { WorkspaceTrustReason, WorkspaceTrustStatus } from "@oscharko-dev/keiko-contracts";
+import { BROWSER_SESSION_LOST_CODE } from "@/lib/browser-session-wait";
 import type { OptionalWidgetMessageKey as MessageKey } from "@/lib/i18n-messages.optional.en";
 // Only windows show these surfaces, so their words load with them, not with the shell.
 import { useOptionalWidgetTranslate as useTranslate } from "@/lib/optional-widget-i18n";
@@ -60,7 +61,7 @@ export function WorkspaceTrustFailureDetails({
   readonly failure: WorkspaceTrustFailure | undefined;
 }): ReactNode {
   const t = useTranslate();
-  if (failure === undefined) return null;
+  if (failure === undefined || failure.code === BROWSER_SESSION_LOST_CODE) return null;
   return (
     <p className={styles.cmpFailureDetails} data-testid="workspace-trust-failure-details">
       <span>{t("workspaceTrust.errorCode", { code: failure.code })}</span>

@@ -7,11 +7,12 @@ import {
   rmSync,
   symlinkSync,
   type Stats,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { closeFileServerLogSinks, createActivityLogSink } from "../observability/index.js";
 import type { ResolvedPortableOpenCodeRuntime } from "../coding-runtime/productionOpenCodeBackend.js";
 import { NPM_LANE_RUNTIME_APPROVALS } from "../coding-runtime/npmLaneRuntimeApprovals.js";
@@ -21,7 +22,10 @@ import {
   readPersistedActivityLog,
 } from "../../../../tests/support/activity-log-proof.js";
 import { resolveWindowsStepSupervisor } from "./windowsStepSupervisor.js";
+import type { WindowsLaunchProbeOutcome } from "../coding-runtime/windowsProgramProbe.js";
+import * as diagnostics from "../diagnostics-log.js";
 import {
+  nodeStepNodeCopyPorts,
   privateStepNode,
   resolveStepNode,
   windowsStepNodePin,
@@ -118,6 +122,7 @@ describe("the runtime's step Node.js (#4492)", () => {
     const supervisor = await resolve(stateRoot, runtime);
     expect(supervisor?.stepNode?.directory).toBe(directory);
     expect(supervisor?.stepNode?.executable).toBe(join(directory, "node.exe"));
+    expect(supervisor?.npmCopies?.required(directory)).toBe(false);
     expect(supervisorLines(stateRoot)[0]).toMatchObject({
       op: "editor.verification.windows-step-supervisor",
       correlationId: "step-node-proof",
@@ -174,7 +179,9 @@ describe("the runtime's step Node.js (#4492)", () => {
     const stateRoot = temporary("keiko-step-node-log-");
     const { root, runtime } = runtimeRoot();
     installStepNode(root);
-    expect((await resolve(stateRoot, runtime, () => undefined))?.stepNode).toBeUndefined();
+    const unpinned = await resolve(stateRoot, runtime, () => undefined);
+    expect(unpinned?.stepNode).toBeUndefined();
+    expect(unpinned?.npmCopies).toBeUndefined();
     expect(supervisorLines(stateRoot)[0]).toMatchObject({ stepNode: "absent" });
   });
 
@@ -439,6 +446,79 @@ describe("privateStepNode: the run executes its own copy, proven against the pin
     expect(port.removed).toEqual(["/private/run-1"]);
   });
 
+  it("disposes an attested copy that never identifies itself before granting it to a step", async () => {
+    const files = new Map([[installed.executable, GOOD]]);
+    const probeStart = vi.fn(() => Promise.resolve("probe-waiting" as const));
+    const port = ports(files, { probeStart });
+    const signal = new AbortController().signal;
+    const node = await privateStepNode(installed, port, signal);
+    expect(node).toMatchObject({
+      outcome: "start-unavailable",
+      startReason: "probe-waiting",
+      stepNode: undefined,
+    });
+    expect(probeStart).toHaveBeenCalledOnce();
+    await node.dispose();
+    expect(port.removed).toEqual(["/private/run-1"]);
+  });
+
+  // The installed file is the shipped program or it is not; its change time decides nothing (#4931).
+  describe.skipIf(process.platform === "win32")("the start check of the copy", () => {
+    const SCRIPT = Buffer.from("#!/bin/sh\necho v26.13.1\n");
+
+    interface InstalledStepNode {
+      readonly installedPath: string;
+      readonly start: () => Promise<WindowsLaunchProbeOutcome> | undefined;
+      readonly codes: () => readonly (string | undefined)[];
+    }
+
+    function installedStepNode(): InstalledStepNode {
+      const root = temporary("keiko-step-start-");
+      const [installedPath, executable] = [join(root, "installed"), join(root, "copy")];
+      writeFileSync(installedPath, SCRIPT, { mode: 0o755 });
+      writeFileSync(executable, SCRIPT, { mode: 0o755 });
+      const emit = vi
+        .spyOn(diagnostics, "emitServerDiagnostic")
+        .mockImplementation(() => undefined);
+      return {
+        installedPath,
+        start: (): Promise<WindowsLaunchProbeOutcome> | undefined =>
+          nodeStepNodeCopyPorts.probeStart?.({
+            installed: installedPath,
+            executable,
+            pin: { ...PIN, sha256: digest(SCRIPT), sizeBytes: SCRIPT.length },
+            signal: new AbortController().signal,
+            correlationId: "run-step-node-1",
+          }),
+        codes: (): readonly (string | undefined)[] => {
+          const events = emit.mock.calls.map(([, event]) => event);
+          expect(events.every((event) => event.correlationId === "run-step-node-1")).toBe(true);
+          return events.map((event) => event.code);
+        },
+      };
+    }
+
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    it("stands when only the change time of the installed program moved", async () => {
+      const node = installedStepNode();
+      await expect(node.start()).resolves.toBe("started");
+      const later = new Date(Date.now() + 5_000);
+      utimesSync(node.installedPath, later, later);
+      await expect(node.start()).resolves.toBe("started");
+      expect(node.codes()).toEqual(["READY", "SAME_PROGRAM_NEW_TIME"]);
+    });
+
+    it("is no answer for other bytes of the same size", async () => {
+      const node = installedStepNode();
+      writeFileSync(node.installedPath, "#!/bin/sh\necho v26.13.2\n");
+      await expect(node.start()).resolves.toBe("probe-failed");
+      expect(node.codes()).toEqual(["PROGRAM_OTHER_BYTES"]);
+    });
+  });
+
   it.each([
     ["same size, other bytes", Buffer.from("pinned step node bytez"), "hash"],
     ["other size", Buffer.from("short"), "size"],
@@ -463,7 +543,7 @@ describe("privateStepNode: the run executes its own copy, proven against the pin
     const failing = ports(files, { copyFile: () => Promise.reject(new Error("denied")) });
     const node = await privateStepNode(installed, failing);
     expect(node).toMatchObject({ outcome: "copy-failed", stepNode: undefined });
-    expect(node.stepNode === undefined ? node.failure : undefined).toBeInstanceOf(Error);
+    expect(node.outcome === "copy-failed" ? node.failure : undefined).toBeInstanceOf(Error);
     expect(failing.removed).toEqual(["/private/run-1"]);
   });
 });

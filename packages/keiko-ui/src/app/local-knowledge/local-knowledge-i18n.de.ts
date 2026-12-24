@@ -84,7 +84,7 @@ export const DE_LOCAL_KNOWLEDGE_MESSAGES: LocalKnowledgeMessageCatalog = {
   "localKnowledge.pod.meta.partlyReadSearchModel":
     "{done} von {total} eingelesen · {count} vom Suchmodell nicht verarbeitet",
   "localKnowledge.pod.meta.failedSearchModel": "Gestoppt: Das Suchmodell ist nicht erreichbar",
-  "localKnowledge.pod.meta.failed": "Vor dem Ende gestoppt",
+  "localKnowledge.pod.meta.failed": "Öffne den Pod, um den Grund zu sehen",
   "localKnowledge.pod.meta.processedToday": "eingelesen heute, {time}",
   "localKnowledge.pod.meta.processedYesterday": "eingelesen gestern, {time}",
   "localKnowledge.pod.meta.processedOn": "eingelesen am {date}, {time}",
@@ -111,6 +111,11 @@ export const DE_LOCAL_KNOWLEDGE_MESSAGES: LocalKnowledgeMessageCatalog = {
   "localKnowledge.run.timeLeft": "Läuft seit {elapsed} · noch etwa {remaining}",
   "localKnowledge.run.done": "Fertig",
   "localKnowledge.run.now": "Jetzt",
+  "localKnowledge.run.noteAnswering":
+    "Du kannst das Fenster schließen und weiterarbeiten. Während des Einlesens antwortet dieser Pod weiter.",
+  "localKnowledge.run.noteAnsweringLarge":
+    "Du kannst das Fenster schließen und weiterarbeiten. Wird Keiko beendet, machst du beim nächsten Mal an dieser Stelle weiter. Während des Einlesens antwortet dieser Pod weiter.",
+  "localKnowledge.pod.meta.keepsAnswering": "antwortet weiter",
   "localKnowledge.run.note":
     "Du kannst das Fenster schließen und weiterarbeiten. Wird Keiko beendet, machst du beim nächsten Mal an dieser Stelle weiter. Solange eingelesen wird, beantwortet dieser Pod noch keine Fragen.",
   "localKnowledge.add.button": "Dokumente hinzufügen",
@@ -192,6 +197,14 @@ export const DE_LOCAL_KNOWLEDGE_MESSAGES: LocalKnowledgeMessageCatalog = {
     "Die Dateien selbst sind in Ordnung, die übrigen Dokumente antworten normal. Versuche es erneut, sobald das Suchmodell antwortet.",
   "localKnowledge.detail.partial.description":
     "Die übrigen Dokumente antworten normal. Die Dateihinweise unter Technische Details nennen den Grund.",
+  "localKnowledge.detail.partial.needsProcessing.description":
+    "Der Pod antwortet wieder, sobald er mit dem aktuellen Suchmodell eingelesen ist. Die Dateihinweise unter Technische Details nennen den Grund, warum ein Dokument nicht gelesen werden konnte.",
+  "localKnowledge.detail.partial.needsProcessing.description.again":
+    "Der Pod antwortet wieder, sobald er erneut eingelesen ist. Die Dateihinweise unter Technische Details nennen den Grund, warum ein Dokument nicht gelesen werden konnte.",
+  "localKnowledge.detail.partial.needsProcessing.description.noModel":
+    "Der Pod antwortet wieder, sobald sein Suchmodell verbunden ist. Die Dateihinweise unter Technische Details nennen den Grund, warum ein Dokument nicht gelesen werden konnte.",
+  "localKnowledge.detail.partial.needsProcessing.description.waiting":
+    "Der Pod antwortet, sobald das Einlesen abgeschlossen ist. Die Dateihinweise unter Technische Details nennen den Grund, warum ein Dokument nicht gelesen werden konnte.",
   "localKnowledge.disconnect.title": "Dokumente aus dem Pod entfernen",
   "localKnowledge.disconnect.description":
     "Dokumente aus „{name}“ entfernen? Der Pod vergisst, was Keiko daraus eingelesen hat, und antwortet nicht mehr daraus. Dein Ordner und deine Dateien bleiben unverändert.",
@@ -261,7 +274,7 @@ export const DE_LOCAL_KNOWLEDGE_MESSAGES: LocalKnowledgeMessageCatalog = {
   "localKnowledge.set.reason.futureFederatedMember": "Föderations-Platzhalter",
   "localKnowledge.set.reason.futureEphemeralMember": "Platzhalter (ephemer)",
   "localKnowledge.guidance.summary": "Hinweis zum Knowledge Pod: {label}. {description}",
-  "localKnowledge.guidance.label.embeddingMismatch": "Embedding-Abweichung",
+  "localKnowledge.guidance.label.embeddingMismatch": "Neu einlesen nötig",
   "localKnowledge.guidance.label.embeddingUnavailable": "Embedding nicht verfügbar",
   "localKnowledge.guidance.label.reindexRecommended": "Neu einlesen empfohlen",
   "localKnowledge.guidance.label.embeddingOpaque": "Embedding nicht prüfbar",
@@ -429,6 +442,102 @@ export const DE_LOCAL_KNOWLEDGE_MESSAGES: LocalKnowledgeMessageCatalog = {
   "localKnowledge.detail.sources.kind.files": "Dateien",
   "localKnowledge.detail.sources.kind.repository": "Code-Repository",
   "localKnowledge.error.api": "Etwas ist schiefgelaufen. Versuche es erneut. ({code})",
+  "localKnowledge.runError.searchModelUnreachable":
+    "Das Suchmodell war nicht erreichbar. Bereits eingelesene Dokumente bleiben erhalten. Starte das Einlesen erneut, sobald das Modell antwortet.",
+  "localKnowledge.runError.searchModelRefused":
+    "Das Suchmodell hat den Text nicht verarbeitet. Prüfe das Modell unter „Einstellungen › Modelle“ und versuche es erneut.",
+  "localKnowledge.runError.searchModelChanged":
+    "Das Suchmodell wurde während des Einlesens geändert. Lies den Pod erneut ein, damit er das aktuelle Modell verwendet.",
+  "localKnowledge.runError.searchModelChangeRunning":
+    "Das Suchmodell wurde gerade für alle Pods gewechselt. Lies diesen Pod erneut ein, sobald der Wechsel beendet ist.",
+  "localKnowledge.runError.previousIndexKept":
+    "Der Pod konnte nicht auf das aktuelle Suchmodell umgestellt werden. Er behält seinen bisherigen Stand. Lies ihn erneut ein.",
+  "localKnowledge.runError.majorityFailed":
+    "Mehr Dokumente sind fehlgeschlagen als eingelesen wurden. Die Dateihinweise unter „Technische Details“ nennen den Grund.",
+  "localKnowledge.runError.interrupted":
+    "Keiko wurde während des Einlesens beendet. Lies den Pod erneut ein, um fortzufahren.",
+  "localKnowledge.runError.cancelled": "Das Einlesen wurde angehalten.",
+  "localKnowledge.runError.sourceMissing":
+    "Der Ordner oder die Datei existiert nicht mehr oder lässt sich nicht öffnen. Verbinde die Quelle neu.",
+  "localKnowledge.runError.sourceRefused":
+    "Keiko darf diesen Ort nicht lesen. Wähle einen anderen Ordner oder eine andere Datei.",
+  "localKnowledge.runError.entryOutside":
+    "Der gewählte Ordner oder eine Verknüpfung darin führt an einen Ort, den Keiko von hier aus nicht lesen darf. Dort wurde nichts gelesen. Füge einen Ordner hinzu, den Keiko lesen darf, wenn du den Inhalt brauchst.",
+  "localKnowledge.runError.policyDenied":
+    "Die Regeln dieses Pods erlauben nicht, dass ein Modell seine Inhalte verarbeitet.",
+  "localKnowledge.runError.unreadable":
+    "Ein Dokument ließ sich nicht öffnen. Prüfe, ob es noch existiert und ob du es lesen darfst.",
+  "localKnowledge.runError.oversized": "Ein Dokument ist größer, als Keiko verarbeiten kann.",
+  "localKnowledge.runError.unsupported": "Ein Dokument hat ein Format, das Keiko nicht lesen kann.",
+  "localKnowledge.runError.notParsed":
+    "Der Text eines Dokuments ließ sich nicht lesen. Die Datei ist möglicherweise beschädigt.",
+  "localKnowledge.runError.documentInternal":
+    "Ein Dokument hat einen unerwarteten Fehler ausgelöst und wurde nicht eingelesen. Die übrigen Dokumente sind nicht betroffen.",
+  "localKnowledge.runError.encrypted":
+    "Ein Dokument ist geschützt (Passwort oder Zertifikat) oder in einem alten Office-Format gespeichert. Speichere es ohne Schutz oder in einem aktuellen Format und lies den Pod dann erneut ein.",
+  "localKnowledge.runError.internal":
+    "Das Einlesen wurde durch einen unerwarteten Fehler beendet. Die bisher eingelesenen Dokumente bleiben erhalten. Versuche es erneut. Tritt der Fehler wieder auf, exportiere einen Supportbericht.",
+  "localKnowledge.runError.limit":
+    "Eine Größengrenze wurde erreicht. Teile den Ordner oder das Dokument in kleinere Teile auf.",
+  "localKnowledge.runError.contextModel":
+    "Das Kontextmodell hat nicht geantwortet. Prüfe es unter „Einstellungen › Modelle“ und versuche es erneut.",
+  "localKnowledge.runError.notSaved":
+    "Das Ergebnis konnte nicht gespeichert werden. Prüfe, ob noch Speicherplatz frei ist, und versuche es erneut.",
+  "localKnowledge.runError.other":
+    "Das Einlesen wurde durch einen unerwarteten Fehler beendet. Versuche es erneut.",
+  "localKnowledge.compatibility.noGateway":
+    "Es ist keine Modellverbindung eingerichtet. Verbinde unter „Einstellungen › Modelle“ ein Suchmodell. Der Pod antwortet wieder, sobald das aktuelle Suchmodell verbunden ist. Ist er noch mit einem früheren eingelesen, muss er erneut eingelesen werden.",
+  "localKnowledge.compatibility.noModel":
+    "Es ist kein Suchmodell aktiv. Aktiviere unter „Einstellungen › Modelle“ eines, bevor du diesen Pod einliest.",
+  "localKnowledge.compatibility.modelChanged":
+    "Der Pod wurde mit einem anderen Suchmodell eingelesen als dem jetzt aktiven. Lies ihn erneut ein.",
+  "localKnowledge.compatibility.notASearchModel":
+    "Das Modell, mit dem dieser Pod eingelesen wurde, ist eingerichtet, aber nicht als Suchmodell.",
+  "localKnowledge.compatibility.endpointChanged":
+    "Die Verbindung des Suchmodells hat sich geändert. Lies den Pod erneut ein.",
+  "localKnowledge.contextual.disabled": "Kontextuelles Retrieval ist aus.",
+  "localKnowledge.contextual.ready":
+    "Kontextuelles Retrieval ist an und gilt ab dem nächsten Einlesen.",
+  "localKnowledge.contextual.rebuildRequired":
+    "Die Einstellungen für kontextuelles Retrieval wurden geändert. Baue den Pod vollständig neu auf, damit er sie verwendet.",
+  "localKnowledge.contextual.degraded":
+    "Das Kontextmodell ist nicht verfügbar. Bis es antwortet, wird der Pod ohne zusätzlichen Kontext eingelesen.",
+  "localKnowledge.contextual.unavailable":
+    "Das Kontextmodell ist nicht verfügbar und der strikte Modus ist an. Der Pod kann erst eingelesen werden, wenn das Modell eingerichtet ist.",
+  "localKnowledge.staleReason.stale":
+    "Der Pod ist nicht mehr aktuell und sollte erneut eingelesen werden.",
+  "localKnowledge.staleReason.error": "Der letzte Lauf endete mit Fehlern.",
+  "localKnowledge.detail.partial.modelChanged.title":
+    "Das Suchmodell wurde während des Einlesens geändert",
+  "localKnowledge.detail.partial.modelChanging.title": "Das Suchmodell wurde gerade gewechselt",
+  "localKnowledge.detail.partial.earlierModel.title": "Dieser Pod muss neu eingelesen werden",
+  "localKnowledge.detail.partial.failed.title": "Einlesen fehlgeschlagen",
+  "localKnowledge.detail.partial.modelChanged.description.one":
+    "1 Dokument wurde nicht eingelesen. Lies den Pod erneut ein, damit er mit dem aktuellen Modell antwortet.",
+  "localKnowledge.detail.partial.modelChanged.description.many":
+    "{count} Dokumente wurden nicht eingelesen. Lies den Pod erneut ein, damit er mit dem aktuellen Modell antwortet.",
+  "localKnowledge.detail.partial.modelChanged.description.current":
+    "Der Pod antwortet mit dem aktuellen Modell. Lies ihn erneut ein, wenn sich seine Dokumente seitdem geändert haben.",
+  "localKnowledge.detail.partial.modelChanged.description.none":
+    "Lies den Pod erneut ein, damit er mit dem aktuellen Modell antwortet.",
+  "localKnowledge.source.state.notProcessed.one": "1 Dokument nicht eingelesen",
+  "localKnowledge.source.state.notProcessed.many": "{count} Dokumente nicht eingelesen",
+  "localKnowledge.failed.load": "Der Pod konnte nicht geladen werden",
+  "localKnowledge.failed.loadList": "Deine Pods konnten nicht geladen werden",
+  "localKnowledge.failed.refresh": "Die Ansicht konnte nicht aktualisiert werden",
+  "localKnowledge.failed.create": "Der Pod konnte nicht erstellt werden",
+  "localKnowledge.failed.createSet": "Das Knowledge Pod Set konnte nicht erstellt werden",
+  "localKnowledge.failed.action": "Die Aktion wurde nicht abgeschlossen",
+  "localKnowledge.failed.resume": "Das Einlesen konnte nicht fortgesetzt werden",
+  "localKnowledge.failed.settings": "Die Einstellungen konnten nicht gespeichert werden",
+  "localKnowledge.failed.rename": "Der Name konnte nicht gespeichert werden",
+  "localKnowledge.failed.add": "Die Dokumente konnten nicht hinzugefügt werden",
+  "localKnowledge.failed.reconnect": "Die Quelle konnte nicht neu verbunden werden",
+  "localKnowledge.failed.pause": "Das Einlesen konnte nicht pausiert werden",
+  "localKnowledge.failed.remove": "Der Pod konnte nicht gelöscht werden",
+  "localKnowledge.failed.manual": "Das Handbuch konnte nicht aktualisiert werden",
+  "localKnowledge.error.unreachable":
+    "Keiko hat nicht geantwortet. Prüfe, ob Keiko noch läuft, und versuche es erneut.",
   "localKnowledge.error.unexpected": "Ein unerwarteter Fehler ist aufgetreten.",
   "localKnowledge.nativeDialog.busy":
     "Es ist bereits ein nativer Dialog geöffnet. Schließe ihn zuerst.",
@@ -443,7 +552,6 @@ export const DE_LOCAL_KNOWLEDGE_MESSAGES: LocalKnowledgeMessageCatalog = {
   "localKnowledge.detail.noSelection":
     "Kein Knowledge Pod ausgewählt. Öffne einen im Fenster Knowledge Pods.",
   "localKnowledge.detail.notFound": "Dieser Knowledge Pod existiert nicht mehr. Wähle „Alle Pods“.",
-  "localKnowledge.detail.loadFailed": "Knowledge Pod konnte nicht geladen werden.",
   "localKnowledge.detail.retryLoad": "Knowledge Pod erneut laden",
   "localKnowledge.detail.routeError.title":
     "Bei dieser Knowledge-Pod-Seite ist ein Fehler aufgetreten",
@@ -628,7 +736,12 @@ export const DE_LOCAL_KNOWLEDGE_MESSAGES: LocalKnowledgeMessageCatalog = {
     "Dieser Knowledge Pod wurde aus {count} Knowledge Pod Sets entfernt, zu denen er gehörte.",
   "localKnowledge.detail.index.title": "Indexstatus",
   "localKnowledge.detail.index.noJobRecorded": "Kein Job aufgezeichnet",
-  "localKnowledge.detail.index.runFailed": "Einlesen fehlgeschlagen: {message}",
+  "localKnowledge.detail.index.notice.complete": "Der Index ist vollständig",
+  "localKnowledge.detail.index.notice.incomplete": "Der Index ist unvollständig",
+  "localKnowledge.detail.compatibility.notice.ready": "Das Suchmodell ist bereit",
+  "localKnowledge.detail.context.attention": "Das kontextuelle Retrieval braucht Aufmerksamkeit",
+  "localKnowledge.detail.context.savedTitle": "Gespeichert",
+  "localKnowledge.detail.large.partialCoverage.title": "Teilweise erfasst",
   "localKnowledge.detail.index.eta": "ETA {duration}",
   "localKnowledge.detail.index.updating": "Aktualisiert alle 2 s",
   "localKnowledge.detail.index.latestRun": "Letzter Lauf",
@@ -645,7 +758,7 @@ export const DE_LOCAL_KNOWLEDGE_MESSAGES: LocalKnowledgeMessageCatalog = {
   "localKnowledge.detail.index.failedDocuments.many":
     "{count} Dokumente konnten nicht eingelesen werden. Erfolgreich eingelesene Dokumente bleiben verfügbar. Wiederhole den Versuch mit „Fehlgeschlagene Dateien reparieren“ unter „Technische Details › Wartung“.",
   "localKnowledge.detail.index.embeddingStopped":
-    "Embedding wurde vorzeitig beendet: {message}. Für {count} Chunks fehlen noch Vektoren.",
+    "Embedding wurde vorzeitig beendet: {message} Für {count} Chunks fehlen noch Vektoren.",
   "localKnowledge.detail.index.missingVectors":
     "Für {count} Chunks fehlen noch Vektoren für die semantische Suche.",
   "localKnowledge.detail.index.unsupportedDocuments":
@@ -700,7 +813,7 @@ export const DE_LOCAL_KNOWLEDGE_MESSAGES: LocalKnowledgeMessageCatalog = {
   "localKnowledge.detail.context.status.unavailable": "Nicht verfügbar",
   "localKnowledge.detail.context.status.disabled": "Deaktiviert",
   "localKnowledge.detail.context.saved":
-    "Gespeichert. Baue diesen Knowledge Pod vollständig neu auf, damit die Retrieval-Texte aktualisiert werden.",
+    "Baue diesen Knowledge Pod vollständig neu auf, damit die Retrieval-Texte aktualisiert werden.",
   "localKnowledge.detail.context.saveFailed":
     "Kontextuelles Retrieval konnte nicht gespeichert werden.",
   "localKnowledge.detail.context.retrievalContext": "Retrieval-Kontext",
@@ -753,6 +866,8 @@ export const DE_LOCAL_KNOWLEDGE_MESSAGES: LocalKnowledgeMessageCatalog = {
   "localKnowledge.detail.jobs.status.running": "Läuft",
   "localKnowledge.detail.jobs.status.succeeded": "Erfolgreich",
   "localKnowledge.detail.jobs.status.completedWithErrors": "Mit Dateifehlern abgeschlossen",
+  "localKnowledge.detail.jobs.status.modelChanged": "Gestoppt: Suchmodell geändert",
+  "localKnowledge.detail.jobs.status.modelChanging": "Gestoppt: Suchmodell wurde gewechselt",
   "localKnowledge.detail.jobs.status.failed": "Fehlgeschlagen",
   "localKnowledge.detail.jobs.status.cancelled": "Abgebrochen",
   "localKnowledge.detail.large.title": "Große Dokumente",
@@ -800,13 +915,17 @@ export const DE_LOCAL_KNOWLEDGE_MESSAGES: LocalKnowledgeMessageCatalog = {
     "Bei {failed} von {total} Knowledge Pods ist das Einlesen mit {to} fehlgeschlagen. Der Wechsel ist abgeschlossen, sobald jeder Pod fertig, gelöscht oder unverändert gelassen ist.",
   "localKnowledge.migration.repair":
     "Diese Knowledge Pods wurden mit einem anderen Suchmodell eingelesen. Sie antworten wieder, sobald sie mit {to} neu eingelesen sind: {names}.",
+  "localKnowledge.migration.repairNoTarget":
+    "Diese Knowledge Pods wurden mit einem anderen Suchmodell eingelesen. Sie müssen neu eingelesen werden, bevor sie wieder antworten: {names}.",
+  "localKnowledge.migration.unknown.outdated":
+    "Die Anzeige unten ist möglicherweise nicht mehr aktuell. Prüfe erneut, um den aktuellen Stand zu sehen.",
   "localKnowledge.migration.choose": "Für jeden Pod entscheiden",
   "localKnowledge.migration.retry": "Erneut versuchen",
   "localKnowledge.migration.repairAction": "Diese Pods neu einlesen",
   "localKnowledge.migration.running":
-    "Die Knowledge Pods werden mit {to} neu eingelesen. Bis jeder gewählte Pod fertig ist, antworten Pods, die mit {from} eingelesen wurden, weiter mit diesem Modell. Danach antworten fertige Pods mit {to}. Unverändert gelassene Pods müssen neu eingelesen werden, bevor sie wieder antworten.",
+    "Die Knowledge Pods werden mit {to} neu eingelesen. Bis jeder gewählte Pod fertig ist, antworten Pods, die mit {from} eingelesen wurden, weiter mit diesem Modell. Danach antworten fertige Pods mit {to}. Unverändert gelassene Pods mit einem anderen Modell müssen neu eingelesen werden, bevor sie wieder antworten.",
   "localKnowledge.migration.runningUnconfigured":
-    "Die Knowledge Pods werden mit {to} neu eingelesen. Fertige Pods antworten wieder, sobald jeder gewählte Pod fertig ist. Unverändert gelassene Pods müssen neu eingelesen werden, bevor sie wieder antworten.",
+    "Die Knowledge Pods werden mit {to} neu eingelesen. Fertige Pods antworten wieder, sobald jeder gewählte Pod fertig ist. Unverändert gelassene Pods mit einem anderen Modell müssen neu eingelesen werden, bevor sie wieder antworten.",
   "localKnowledge.migration.runningRepair":
     "Die Knowledge Pods werden mit {to} neu eingelesen. Diese Pods antworten wieder, sobald alle fertig sind. Alle anderen Pods antworten weiter.",
   "localKnowledge.migration.stop": "Einlesen anhalten",
@@ -817,14 +936,27 @@ export const DE_LOCAL_KNOWLEDGE_MESSAGES: LocalKnowledgeMessageCatalog = {
     "Das Einlesen konnte nicht angehalten werden. Versuche es erneut.",
   "localKnowledge.migration.confirm.title": "Suchmodell wechseln?",
   "localKnowledge.migration.confirm.body":
-    "Pods, die mit {from} eingelesen wurden, antworten bis zum Abschluss weiter mit diesem Modell. Danach antworten fertige Pods mit {to}. Unverändert gelassene Pods müssen neu eingelesen werden, bevor sie wieder antworten.",
+    "Pods, die mit {from} eingelesen wurden, antworten bis zum Abschluss weiter mit diesem Modell. Danach antworten fertige Pods mit {to}. Unverändert gelassene Pods mit einem anderen Modell müssen neu eingelesen werden, bevor sie wieder antworten.",
   "localKnowledge.migration.confirm.bodyUnconfigured":
-    "Deine Knowledge Pods wurden mit {from} eingelesen. Dieses Modell ist nicht mehr konfiguriert. Fertige Pods antworten mit {to}, sobald der Wechsel abgeschlossen ist. Unverändert gelassene Pods müssen neu eingelesen werden, bevor sie wieder antworten.",
+    "Deine Knowledge Pods wurden mit {from} eingelesen. Dieses Modell ist nicht mehr konfiguriert. Fertige Pods antworten mit {to}, sobald der Wechsel abgeschlossen ist. Unverändert gelassene Pods mit einem anderen Modell müssen neu eingelesen werden, bevor sie wieder antworten.",
   "localKnowledge.migration.confirm.counts":
     "Betroffene Knowledge Pods: {podCount}. Dokumente: {documentCount}.",
   "localKnowledge.migration.choose.title": "Was soll mit jedem Knowledge Pod geschehen?",
   "localKnowledge.migration.choose.all": "Für alle Pods",
   "localKnowledge.migration.choose.pod": "{name} · {documentCount} Dokumente",
+  "localKnowledge.migration.choose.pod.one": "{name} · 1 Dokument",
+  "localKnowledge.migration.choose.podCurrent":
+    "{name} · {documentCount} Dokumente · bereits mit {to} eingelesen",
+  "localKnowledge.migration.choose.podCurrent.one":
+    "{name} · 1 Dokument · bereits mit {to} eingelesen",
+  "localKnowledge.migration.noTarget":
+    "Es ist kein Suchmodell konfiguriert. Wähle eines unter Einstellungen › Modelle, um diese Pods einzulesen.",
+  "localKnowledge.migration.unknown.title": "Keiko konnte das Suchmodell nicht prüfen",
+  "localKnowledge.migration.unknown.body":
+    "Prüfe erneut, ob einer davon neu eingelesen werden muss.",
+  "localKnowledge.migration.unknown.retry": "Erneut prüfen",
+  "localKnowledge.migration.state.waiting":
+    "Wartet: Dokumente dieses Pods werden gerade eingelesen",
   "localKnowledge.migration.choose.missing":
     "Wähle für jeden Pod eine Option, um fortzufahren. Noch offen: {count}.",
   "localKnowledge.migration.choice.reindex": "Neu einlesen",
@@ -854,7 +986,12 @@ export const DE_LOCAL_KNOWLEDGE_MESSAGES: LocalKnowledgeMessageCatalog = {
   "localKnowledge.migration.state.stopped": "Angehalten",
   "localKnowledge.migration.state.failed": "Fehlgeschlagen: {reason}",
   "localKnowledge.migration.state.current": "Bereits mit {to} eingelesen: antwortet weiter",
+  "localKnowledge.migration.state.leftAnswering":
+    "Unverändert: antwortet, bis die Änderung abgeschlossen ist, und muss dann erneut eingelesen werden",
   "localKnowledge.migration.state.left": "Unverändert: antwortet nach dem erneuten Einlesen wieder",
+  "localKnowledge.migration.state.currentUnconfigured": "Bereits mit {to} eingelesen",
+  "localKnowledge.migration.state.currentAfterChange":
+    "Bereits mit {to} eingelesen: antwortet, sobald die Änderung abgeschlossen ist",
   "localKnowledge.migration.reason.incomplete": "einige Abschnitte konnten nicht eingelesen werden",
   "localKnowledge.migration.reason.changed":
     "der Pod hat sich während des Einlesens geändert. Versuche es erneut, um ihn einzubeziehen",
@@ -862,6 +999,12 @@ export const DE_LOCAL_KNOWLEDGE_MESSAGES: LocalKnowledgeMessageCatalog = {
     "die Änderung wurde unterbrochen, zum Beispiel durch einen Neustart. Versuche es erneut, um fortzufahren",
   "localKnowledge.migration.reason.policyDenied":
     "die Einstellungen dieses Pods erlauben nicht, seinen Inhalt an ein Suchmodell zu senden",
+  "localKnowledge.migration.reason.sourceRefused":
+    "Keiko liest eine seiner Quellen nicht. Öffne den Pod und verbinde diese Quelle aus einem anderen Ordner",
+  "localKnowledge.migration.reason.textMissing":
+    "ein Teil seines gespeicherten Textes fehlt. Öffne den Pod und wähle „Vollständig neu aufbauen“ unter „Technische Details › Wartung“",
+  "localKnowledge.migration.reason.textMissingUnconfigured":
+    "ein Teil seines gespeicherten Textes fehlt. Versuche es erneut und lass diesen Pod unverändert. Öffne ihn danach und wähle „Vollständig neu aufbauen“ unter „Technische Details › Wartung“",
   "localKnowledge.migration.reason.other":
     "das neue Modell konnte ihn nicht verarbeiten. Versuche es erneut, und prüfe die Modellverbindung, wenn es wieder fehlschlägt",
 };

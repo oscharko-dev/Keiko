@@ -2,6 +2,7 @@ import { withToolResultsAsSource } from "./chat-tool-turn-ending.js";
 import {
   deploymentContentPolicy,
   currentContentRedactor,
+  excerptRedactor,
   withChatContentPolicy,
 } from "./content-redactor.js";
 import { withChatOutageWindow } from "./chat-model-wait.js";
@@ -39,12 +40,13 @@ import {
 import type { ModelPort } from "@oscharko-dev/keiko-harness";
 import { persistConnectedContextEvidence } from "@oscharko-dev/keiko-evidence";
 import {
-  readCitationExcerpt,
+  readRedactedCitationExcerpt,
   resolveScopeModelUsePolicy,
   runLocalKnowledgeRetrieval,
   type KnowledgeStore,
   type RetrievalResult,
   type VectorIndexOptions,
+  type ExcerptRedactor,
 } from "@oscharko-dev/keiko-local-knowledge";
 import type { KnowledgeCapsule, RetrievalReference } from "@oscharko-dev/keiko-contracts";
 import {
@@ -142,6 +144,7 @@ import {
   captureScopedKnowledgeEmbeddingEpoch,
   knowledgeEmbeddingEpochChangedResult,
   recordKnowledgeEmbeddingEpochChange,
+  centralEmbeddingModelOption,
   createEmbeddingAdapter,
   openStoreForDeps,
   projectLocalKnowledgeCitation,
@@ -468,7 +471,7 @@ function connectorRerankInput(
   reference: RetrievalReference,
   src: RetrievedConnector,
   store: KnowledgeStore,
-  redactor: Redactor,
+  redact: ExcerptRedactor,
   maxExcerptChars: number,
   lookup: ReturnType<typeof buildSelectedScopeSourceLookup>,
   includeExcerptText: boolean,
@@ -476,7 +479,7 @@ function connectorRerankInput(
   const shared = {
     kind: "connector" as const,
     engineScore: reference.score,
-    sourceLabel: redactString(redactor, src.label),
+    sourceLabel: redact(src.label),
     tieKey: String(reference.chunkId),
     payload: { kind: "connector" as const, reference, lookup },
   };
@@ -494,7 +497,7 @@ function connectorRerankInput(
     ...shared,
     redactedText:
       estimatedBytes === undefined
-        ? connectorRedactedText(store, reference, redactor, maxExcerptChars)
+        ? connectorRedactedText(store, reference, redact, maxExcerptChars)
         : "",
     ...(estimatedBytes === undefined ? {} : { estimatedBytes }),
   };
@@ -503,7 +506,7 @@ function connectorRerankInput(
 function connectorRerankInputs(
   connectors: readonly RetrievedConnector[],
   store: KnowledgeStore,
-  redactor: Redactor,
+  redact: ExcerptRedactor,
   maxExcerptChars: number,
   includeExcerptText: boolean,
 ): RerankInput<HybridPayload>[] {
@@ -514,7 +517,7 @@ function connectorRerankInputs(
         reference,
         src,
         store,
-        redactor,
+        redact,
         maxExcerptChars,
         lookup,
         includeExcerptText,
@@ -523,15 +526,23 @@ function connectorRerankInputs(
   });
 }
 
+function providerExcerptRedactor(deps: UiHandlerDeps): ExcerptRedactor {
+  const redactor = currentContentRedactor(deps);
+  return excerptRedactor(deps, (text) => redactString(redactor, text));
+}
+
 function connectorRedactedText(
   store: KnowledgeStore,
   reference: RetrievalReference,
-  redactor: Redactor,
+  redact: ExcerptRedactor,
   maxExcerptChars: number,
 ): string {
-  return redactString(
-    redactor,
-    readCitationExcerpt(store, reference.capsuleId, reference.citation, maxExcerptChars),
+  return readRedactedCitationExcerpt(
+    store,
+    reference.capsuleId,
+    reference.citation,
+    redact,
+    maxExcerptChars,
   );
 }
 
@@ -549,7 +560,7 @@ function buildUnifiedSelection(
     ...connectorRerankInputs(
       connectors,
       store,
-      redactor,
+      providerExcerptRedactor(ctx.deps),
       limits.maxExcerptChars,
       includeConnectorExcerptText,
     ),
@@ -563,7 +574,7 @@ function buildUnifiedSelection(
 function hydrateConnectorSelection(
   store: KnowledgeStore,
   candidate: SelectedCandidate<HybridPayload>,
-  redactor: Redactor,
+  redact: ExcerptRedactor,
   maxExcerptChars: number,
 ): SelectedCandidate<HybridPayload> {
   // Already-hydrated candidates (connectorRerankInput's eager-fallback branch) are a no-op here —
@@ -572,7 +583,7 @@ function hydrateConnectorSelection(
   const redactedText = connectorRedactedText(
     store,
     candidate.payload.reference,
-    redactor,
+    redact,
     maxExcerptChars,
   );
   return { ...candidate, redactedText, bytes: Buffer.byteLength(redactedText, "utf8") };
@@ -581,11 +592,11 @@ function hydrateConnectorSelection(
 function hydrateConnectorSelections(
   store: KnowledgeStore,
   selected: readonly SelectedCandidate<HybridPayload>[],
-  redactor: Redactor,
+  redact: ExcerptRedactor,
   maxExcerptChars: number,
 ): readonly SelectedCandidate<HybridPayload>[] {
   return selected.map((candidate) =>
-    hydrateConnectorSelection(store, candidate, redactor, maxExcerptChars),
+    hydrateConnectorSelection(store, candidate, redact, maxExcerptChars),
   );
 }
 
@@ -868,7 +879,8 @@ function defaultConnectorRetrieve(
         embeddingAdapter,
         signal,
         vectorIndex,
-        ...plan.epoch?.searchOptions,
+        // A plan without a captured epoch still refuses pods another model indexed.
+        ...(plan.epoch?.searchOptions ?? centralEmbeddingModelOption(ctx.deps, store)),
         ...(ctx.correlationId !== undefined
           ? { logContext: { correlationId: ctx.correlationId } }
           : {}),
@@ -906,7 +918,7 @@ async function retrieveConnectorIntoSlot(
     readonly label: string;
   },
 ): Promise<ConnectorSlot> {
-  const failure = scopeStateFailure(inputs.selected);
+  const failure = scopeStateFailure(store, inputs.selected);
   if (failure !== undefined) {
     return {
       kind: "skipped",
@@ -2658,7 +2670,7 @@ async function selectHybridPromptCandidates(
     : hydrateConnectorSelections(
         store,
         preliminary,
-        currentContentRedactor(ctx.deps),
+        providerExcerptRedactor(ctx.deps),
         limits.maxExcerptChars,
       );
   const { selected, diagnostics } = await rerankHybridSelection(
@@ -2674,7 +2686,7 @@ async function selectHybridPromptCandidates(
       ? hydrateConnectorSelections(
           store,
           selected,
-          currentContentRedactor(ctx.deps),
+          providerExcerptRedactor(ctx.deps),
           limits.maxExcerptChars,
         )
       : selected,

@@ -16,71 +16,120 @@
 //   * anything other than a `push` to a protected integration branch or a `merge_group` -> no reuse
 //   * no merged pull request whose `merge_commit_sha` is exactly this commit -> no reuse
 //   * the pull-request head tree differs from this commit's tree by one byte -> no reuse
-//   * no completed `pull_request` CI run on that head, or it did not conclude `success` -> no reuse
-//   * the candidate run SKIPPED any job whose result would now be reused -> no reuse
+//   * no `pull_request` CI run on that head -> no reuse
+//   * that run measured another pull request or another base -> no reuse
+//   * a job that did not run there, or did not conclude `success` -> on a push to `dev` THAT job runs
+//     here, everywhere else no reuse
 //   * any API error, malformed payload, or unreadable field -> no reuse
+// The unit of reuse on a push to `dev` is one job, one matrix leg. A pull-request run that is not
+// green as a whole still proves every job that succeeded in it: on 2026-12-23 one leg of #4969 got
+// no machine, and `dev` measured 28 proven jobs again (ADR-0178 D9).
 // Because a workflow file lives inside the tree, editing CI itself changes the tree and forces a
 // full run by construction. There is no path by which reuse can outlive the evidence it cites.
 //
-// One pull-request event may reuse evidence too (ADR-0178 D6): an `edited` event that changed only
-// the title or the body. It changes no byte a gate reads except the metadata the review-bot
-// suppression gate checks, and the `Verified tree` job runs that gate itself before this resolver.
-// The binding is the candidate MERGE tree, not the head commit: `dev` may have moved since the
-// earlier run, and a merge candidate built on another base is another tree. Every pull-request run
-// records its merge tree and its base as the name of an artifact, so a later edit run reuses an
-// earlier run only when that run measured exactly the tree, on the base, this run would measure:
-//   * any other pull-request action, a base retarget or an unreadable payload -> no reuse
-//   * no completed green `pull_request` run on this head that executed every reused job -> no reuse
-//   * that run recorded a different candidate merge tree or base, or none -> no reuse
+// A pull-request run never reuses evidence: it is the run that produces it. A title or description
+// edit starts no such run (ADR-0178 D6).
 
-import { readFileSync } from "node:fs";
 import { appendFile } from "node:fs/promises";
+import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 
-import { HOTFIX_LANE_JOB_NAME, HOTFIX_SKIPPED_JOB_NAMES } from "./lib/hotfix-lane.mjs";
+import { measuredPullRequest } from "./check-pull-request-base.mjs";
+import {
+  FULL_CROSS_PLATFORM_EXCLUDE,
+  HOTFIX_LANE_JOB_NAME,
+  HOTFIX_SKIPPED_JOB_NAMES,
+} from "./lib/hotfix-lane.mjs";
 
-/** Jobs whose verdict this run reuses. A candidate that skipped one of them is not evidence. */
-export const REUSED_JOB_NAMES = Object.freeze([
-  "Semantic duplication",
-  "Core quality",
-  "SonarJS rules after a rule engine change",
-  "Coverage suite (keiko-ui)",
-  "Coverage and SonarCloud",
-  "Build, scan, SBOM, smoke",
-  "Coverage shard (packages 1/6)",
-  "Coverage shard (packages 2/6)",
-  "Coverage shard (packages 3/6)",
-  "Coverage shard (packages 4/6)",
-  "Coverage shard (packages 5/6)",
-  "Coverage shard (packages 6/6)",
-  "Coverage shard (scripts 1/3)",
-  "Coverage shard (scripts 2/3)",
-  "Coverage shard (scripts 3/3)",
-  "Portable secure-read smoke (linux-x64)",
-  "Portable secure-read smoke (windows-x64)",
-  "Portable secure-read smoke (macos-arm64)",
-  "Portable secure-read smoke (macos-x64)",
-  "Firefox smoke (shard 1/2)",
-  "Firefox smoke (shard 2/2)",
-  "WebKit smoke (shard 1/2)",
-  "WebKit smoke (shard 2/2)",
-  "ui",
-]);
+const shardLegs = (name, count) =>
+  Array.from({ length: count }, (_, index) => ({
+    name: name.replace("#", String(index + 1)),
+    leg: { shard: index + 1 },
+  }));
+
+/**
+ * Every job of ci.yml whose verdict an integration run may reuse, under its workflow key. `legs`
+ * names the matrix legs with the matrix values that select them.
+ */
+export const REUSABLE_GATES = Object.freeze({
+  "semantic-duplication": { name: "Semantic duplication" },
+  "core-quality": { name: "Core quality" },
+  "repository-lint": { name: "Repository lint" },
+  "sonar-rules-engine": { name: "SonarJS rules after a rule engine change" },
+  "coverage-ui": { name: "Coverage suite (keiko-ui)" },
+  "coverage-sonar": { name: "Coverage and SonarCloud" },
+  "build-scan-sbom-smoke": { name: "Build, scan, SBOM, smoke" },
+  "coverage-packages": { legs: shardLegs("Coverage shard (packages #/6)", 6) },
+  "coverage-scripts": { legs: shardLegs("Coverage shard (scripts #/3)", 3) },
+  "portable-secure-read": {
+    legs: ["linux-x64", "windows-x64", "macos-arm64", "macos-x64"].map((target) => ({
+      name: `Portable secure-read smoke (${target})`,
+      leg: { platform_target: target },
+    })),
+  },
+  "firefox-smoke": { legs: shardLegs("Firefox smoke (shard #/2)", 2) },
+  "webkit-smoke": { legs: shardLegs("WebKit smoke (shard #/2)", 2) },
+  ui: { name: "ui" },
+});
+
+// The one leg a signed proof from the project's Mac can answer, and the step that then asks for it.
+// Such a success is not lent: on `dev` the switch, the key and the signer of that moment decide.
+export const MAC_PROOF_JOB = "Portable secure-read smoke (macos-arm64)";
+export const MAC_PROOF_STEP = "Require the signed proof of our Mac";
+
+/** Whether this success may rest on a Mac proof. A job without readable steps counts as one that may. */
+function mayRestOnMacProof(job) {
+  const { name, steps } = /** @type {{ name?: unknown, steps?: unknown }} */ (job);
+  if (name !== MAC_PROOF_JOB) return false;
+  if (!Array.isArray(steps) || steps.length === 0) return true;
+  return steps.some((step) => step?.name === MAC_PROOF_STEP && step.conclusion !== "skipped");
+}
+
+/**
+ * The one matrix whose legs depend on the change (a pull request may run macOS alone), so its legs
+ * are read from the run: it is proven when at least one ran and every one that ran succeeded.
+ */
+const CROSS_PLATFORM = Object.freeze({
+  gate: "cross-platform-smoke",
+  prefix: "Cross-platform smoke",
+  legs: [
+    { name: "Cross-platform smoke (macos-latest)", leg: { os: "macos-latest", leg: "full" } },
+    ...["full", "install", "install-optional"].map((leg) => {
+      const suffix = leg === "full" ? "" : `, ${leg}`;
+      return {
+        name: `Cross-platform smoke (windows-latest${suffix})`,
+        leg: { os: "windows-latest", leg },
+      };
+    }),
+  ],
+});
+
+/** The suites whose coverage files `dev` needs: resolve-reusable-coverage.mjs decides on them. */
+const COVERAGE_SUITES = Object.freeze(["coverage-packages", "coverage-scripts", "coverage-ui"]);
+
+const legsOf = (gate) => gate.legs ?? [{ name: gate.name }];
+
+/** Jobs whose verdict a whole run lends. One that skipped any of them is not green as a whole. */
+export const REUSED_JOB_NAMES = Object.freeze(
+  Object.values(REUSABLE_GATES).flatMap((gate) => legsOf(gate).map(({ name }) => name)),
+);
 
 /** Job-name prefixes whose verdict this run reuses (matrix legs carry a suffix). */
-export const REUSED_JOB_PREFIXES = Object.freeze(["Cross-platform smoke"]);
+export const REUSED_JOB_PREFIXES = Object.freeze([CROSS_PLATFORM.prefix]);
 
 const API_ROOT = "https://api.github.com";
 
-/** Prefix of the artifact whose name records the candidate merge tree a pull-request run measured. */
-export const CANDIDATE_TREE_ARTIFACT_PREFIX = "ci-candidate-tree-";
-
-/** The only `changes` keys of an `edited` event whose evidence a pull-request run may reuse. */
-const METADATA_ONLY_CHANGES = new Set(["title", "body"]);
 const SHA = /^[0-9a-f]{40}$/u;
 
 /** @typedef {{ verified: false, reason: string }} NotVerified */
-/** @typedef {{ verified: true, runId: number, headSha: string, treeSha: string, lane?: "full" | "hotfix" }} Verified */
+/** @typedef {{ number: number, headSha: string, base: string }} MergedPull */
+/**
+ * What a pull-request run proved. `gates` are the workflow keys of the jobs that need not run,
+ * `legs` the single proven legs of a matrix that is not proven as a whole, `unproven` the job names
+ * without a success.
+ * @typedef {{ gates: string[], legs: Record<string, object[]>, unproven: string[] }} Proof
+ */
+/** @typedef {{ verified: true, runId: number, headSha: string, treeSha: string, lane?: "full" | "hotfix", proof: Proof }} Verified */
 
 /**
  * Read a required environment variable, failing closed when it is absent or blank.
@@ -95,24 +144,55 @@ export function requireEnv(name) {
   return value.trim();
 }
 
+/** Milliseconds before the second and the third read. */
+const READ_AGAIN_AFTER = Object.freeze([2000, 5000]);
+const READ_TIMEOUT_MS = 15_000;
+
 /**
- * Call the GitHub REST API and parse the JSON body, failing closed on any non-2xx status.
+ * One read with its body. A server error, a lost connection or a broken body is no answer; every
+ * other status is one.
+ */
+async function read(path, token) {
+  try {
+    const response = await request(path, token);
+    const body = response.ok ? await response.json() : undefined;
+    return { answered: response.ok || response.status < 500, status: response.status, body };
+  } catch (error) {
+    return { answered: false, error };
+  }
+}
+
+/**
+ * Call the GitHub REST API and parse the JSON body, failing closed on any non-2xx status. A read
+ * without an answer is repeated twice: one lost read would otherwise measure a proven tree again.
  * @param {string} path
  * @param {string} token
+ * @param {(milliseconds: number) => Promise<unknown>} [wait]
  * @returns {Promise<unknown>}
  */
-export async function api(path, token) {
-  const response = await globalThis.fetch(`${API_ROOT}${path}`, {
+export async function api(path, token, wait = delay) {
+  let result = await read(path, token);
+  for (const milliseconds of READ_AGAIN_AFTER) {
+    if (result.answered) break;
+    await wait(milliseconds); // NOSONAR javascript:S9382 -- a retry: it follows the previous answer
+    result = await read(path, token); // NOSONAR javascript:S9382 -- the same retry
+  }
+  if (result.error !== undefined) throw result.error;
+  if (result.status < 200 || result.status > 299) {
+    throw new Error(`GitHub API ${result.status} for ${path}`);
+  }
+  return result.body;
+}
+
+function request(path, token) {
+  return globalThis.fetch(`${API_ROOT}${path}`, {
+    signal: globalThis.AbortSignal.timeout(READ_TIMEOUT_MS),
     headers: {
       accept: "application/vnd.github+json",
       authorization: `Bearer ${token}`,
       "x-github-api-version": "2022-11-28",
     },
   });
-  if (!response.ok) {
-    throw new Error(`GitHub API ${response.status} for ${path}`);
-  }
-  return response.json();
 }
 
 /**
@@ -137,7 +217,7 @@ export async function resolveTreeSha(repo, sha, token) {
  * @param {string} repo
  * @param {string} sha
  * @param {string} token
- * @returns {Promise<{ number: number, headSha: string } | null>}
+ * @returns {Promise<MergedPull | null>}
  */
 export async function resolveMergedPullRequest(repo, sha, token) {
   const pulls = await api(`/repos/${repo}/commits/${sha}/pulls?per_page=100`, token);
@@ -162,53 +242,79 @@ export async function resolveMergedPullRequest(repo, sha, token) {
  *     non-string field, letting an unmerged pull request satisfy it;
  *   * `merge_commit_sha` must be THIS commit — the endpoint also returns pull requests that merely
  *     CONTAIN the commit, whose green run would then stand in as evidence for a different tree;
- *   * `number` and `head.sha` must be usable, or there is nothing to look evidence up with.
+ *   * `number`, `head.sha` and `base.ref` must be usable, or there is nothing to look evidence up
+ *     with.
  * @param {unknown} pull
  * @param {string} sha
- * @returns {{ number: number, headSha: string } | null}
+ * @returns {MergedPull | null}
  */
 export function acceptMergedPullCandidate(pull, sha) {
   const candidate =
-    /** @type {{ number?: unknown, merged_at?: unknown, merge_commit_sha?: unknown, head?: { sha?: unknown } }} */ (
+    /** @type {{ number?: unknown, merged_at?: unknown, merge_commit_sha?: unknown, head?: { sha?: unknown }, base?: { ref?: unknown } }} */ (
       pull
     );
-  if (typeof candidate?.merged_at !== "string" || candidate.merged_at.length === 0) {
+  if (!isFilled(candidate?.merged_at)) {
     return null;
   }
-  if (typeof candidate.merge_commit_sha !== "string" || candidate.merge_commit_sha !== sha) {
+  if (candidate.merge_commit_sha !== sha) {
     return null;
   }
   const number = candidate.number;
   const headSha = candidate.head?.sha;
-  if (typeof number !== "number" || typeof headSha !== "string" || headSha.length === 0) {
+  const base = candidate.base?.ref;
+  if (typeof number !== "number" || !isFilled(headSha) || !isFilled(base)) {
     return null;
   }
-  return { number, headSha };
+  return { number, headSha, base };
 }
 
 /**
- * Find a completed, successful pull-request CI run on the given head that skipped none of the jobs
- * whose verdict would be reused.
+ * @param {unknown} value
+ * @returns {value is string}
+ */
+function isFilled(value) {
+  return typeof value === "string" && value.length > 0;
+}
+
+/**
+ * Whether a run measured this pull request on its head against the base it was merged into. A run
+ * measures the merge of head and base, so the same head against another base is another tree.
+ * @param {unknown} run
+ * @param {MergedPull} pull
+ * @returns {boolean}
+ */
+function measured(run, { number, headSha, base }) {
+  const { event, head_sha: sha } = /** @type {{ event?: unknown, head_sha?: unknown }} */ (
+    run ?? {}
+  );
+  const subject = measuredPullRequest(run);
+  return (
+    event === "pull_request" &&
+    sha === headSha &&
+    subject?.number === String(number) &&
+    subject.base === base
+  );
+}
+
+/**
+ * Find a completed, successful CI run of the merged pull request that skipped none of the jobs whose
+ * verdict would be reused.
  * @param {string} repo
- * @param {string} headSha
+ * @param {MergedPull} pull
  * @param {string} workflowFile
  * @param {string} token
- * @param {(runId: number) => Promise<boolean>} [alsoRequired] a further binding the run must prove
- * @param {readonly string[]} [omittedJobs] jobs intentionally absent from an identical scoped plan
  * @param {boolean} [separateDevCoverage] dev's coverage job independently requires complete artifacts
  * @returns {Promise<{ runId: number } | null>}
  */
 export async function resolveGreenPullRequestRun(
   repo,
-  headSha,
+  pull,
   workflowFile,
   token,
-  alsoRequired = async () => true,
-  omittedJobs = [],
   separateDevCoverage = false,
 ) {
   const runs = await api(
-    `/repos/${repo}/actions/workflows/${workflowFile}/runs?head_sha=${headSha}&event=pull_request&status=success&per_page=20`,
+    `/repos/${repo}/actions/workflows/${workflowFile}/runs?head_sha=${pull.headSha}&event=pull_request&status=success&per_page=20`,
     token,
   );
   const candidates = /** @type {{ workflow_runs?: unknown }} */ (runs).workflow_runs;
@@ -220,16 +326,11 @@ export async function resolveGreenPullRequestRun(
     if (typeof run.id !== "number" || run.conclusion !== "success") {
       continue;
     }
-    if (
-      (await candidateProvedEveryReusedJob(
-        repo,
-        run.id,
-        token,
-        omittedJobs,
-        separateDevCoverage,
-      )) &&
-      (await alsoRequired(run.id))
-    ) {
+    // Event and head are asked for in the query and checked again.
+    if (!measured(candidate, pull)) {
+      continue;
+    }
+    if (await candidateProvedEveryReusedJob(repo, run.id, token, separateDevCoverage)) {
       return { runId: run.id };
     }
   }
@@ -243,7 +344,6 @@ export async function resolveGreenPullRequestRun(
  * @param {string} repo
  * @param {number} runId
  * @param {string} token
- * @param {readonly string[]} [omittedJobs]
  * @param {boolean} [separateDevCoverage]
  * @returns {Promise<boolean>}
  */
@@ -251,7 +351,6 @@ export async function candidateProvedEveryReusedJob(
   repo,
   runId,
   token,
-  omittedJobs = [],
   separateDevCoverage = false,
 ) {
   const payload = await api(`/repos/${repo}/actions/runs/${runId}/jobs?per_page=100`, token);
@@ -262,12 +361,11 @@ export async function candidateProvedEveryReusedJob(
   const succeeded = new Set(
     jobs
       .filter((job) => /** @type {{ conclusion?: unknown }} */ (job).conclusion === "success")
+      .filter((job) => !mayRestOnMacProof(job))
       .map((job) => /** @type {{ name?: unknown }} */ (job).name)
       .filter((name) => typeof name === "string"),
   );
-  const missing = REUSED_JOB_NAMES.filter(
-    (name) => !omittedJobs.includes(name) && !succeeded.has(name),
-  );
+  const missing = REUSED_JOB_NAMES.filter((name) => !succeeded.has(name));
   const everyPrefixedJobPassed = REUSED_JOB_PREFIXES.every((prefix) =>
     [...succeeded].some((name) => name.startsWith(prefix)),
   );
@@ -319,78 +417,6 @@ function isOptionalScopedCoverageJob(name) {
   return name.startsWith("Coverage shard (scripts ") || name === "Coverage suite (keiko-ui)";
 }
 
-/**
- * Decide whether a pull-request event changed nothing but its title or body, and return the head
- * and base it binds. Pure, so every refusal is directly provable: any other action, a base
- * retarget, an empty or malformed `changes` object, or an unusable head or base yields `null`.
- * @param {unknown} event
- * @returns {{ headSha: string, baseSha: string } | null}
- */
-export function acceptMetadataOnlyEdit(event) {
-  const payload =
-    /** @type {{ action?: unknown, changes?: unknown, pull_request?: { head?: { sha?: unknown }, base?: { sha?: unknown } } }} */ (
-      event
-    );
-  if (payload?.action !== "edited" || !changesOnlyMetadata(payload.changes)) {
-    return null;
-  }
-  const headSha = payload.pull_request?.head?.sha;
-  const baseSha = payload.pull_request?.base?.sha;
-  return isSha(headSha) && isSha(baseSha) ? { headSha, baseSha } : null;
-}
-
-/**
- * @param {unknown} value
- * @returns {value is string}
- */
-function isSha(value) {
-  return typeof value === "string" && SHA.test(value);
-}
-
-/**
- * @param {unknown} changes
- * @returns {boolean}
- */
-function changesOnlyMetadata(changes) {
-  if (changes === null || typeof changes !== "object" || Array.isArray(changes)) {
-    return false;
-  }
-  const keys = Object.keys(changes);
-  return keys.length > 0 && keys.every((key) => METADATA_ONLY_CHANGES.has(key));
-}
-
-/**
- * The artifact name that records a candidate merge tree and the base it was built on. The base is
- * part of the binding because some gates read the event's base sha (the changed-file ranges), so
- * an identical tree on another base is not the same measurement.
- * @param {string} treeSha
- * @param {string} baseSha
- * @returns {string}
- */
-export function candidateTreeArtifactName(treeSha, baseSha) {
-  if (!isSha(treeSha) || !isSha(baseSha)) {
-    throw new TypeError("candidate tree and base sha must be 40 lowercase hex characters");
-  }
-  return `${CANDIDATE_TREE_ARTIFACT_PREFIX}${treeSha}-base-${baseSha}`;
-}
-
-/**
- * Whether a run recorded exactly this candidate merge tree on exactly this base.
- * @param {string} repo
- * @param {number} runId
- * @param {{ treeSha: string, baseSha: string }} candidate
- * @param {string} token
- * @returns {Promise<boolean>}
- */
-export async function runRecordedCandidateTree(repo, runId, candidate, token) {
-  return runRecordedArtifact(
-    repo,
-    runId,
-    candidateTreeArtifactName(candidate.treeSha, candidate.baseSha),
-    token,
-  );
-}
-
 async function runRecordedArtifact(repo, runId, name, token) {
   const payload = await api(
     `/repos/${repo}/actions/runs/${runId}/artifacts?name=${name}&per_page=100`,
@@ -408,58 +434,127 @@ async function runRecordedArtifact(repo, runId, name, token) {
   );
 }
 
+// GitHub gives up on a read after ten seconds. A page of 100 jobs of #4969's three attempts took ten
+// and failed in two of seven reads (2026-12-23); a page of 30 takes one and a half.
+const JOBS_PER_PAGE = 30;
+const MAX_JOB_PAGES = 30;
+
+/** Whether `job` replaces what is known about its name: a later attempt, or a worse result of one. */
+function supersedes(job, known) {
+  if (known === undefined || job.run_attempt > known.run_attempt) return true;
+  return job.run_attempt === known.run_attempt && known.conclusion === "success";
+}
+
 /**
- * Decide whether a title- or body-only edit may reuse an earlier run's evidence for the same
- * candidate merge tree.
+ * The newest result of every job of a run, over all its attempts. A job listed again without a
+ * conclusion proves nothing, whatever its earlier attempt said.
  * @param {string} repo
+ * @param {number} runId
  * @param {string} token
- * @param {string} workflowFile
- * @returns {Promise<Verified | NotVerified>}
+ * @returns {Promise<Map<string, unknown>>}
  */
-export async function resolvePullRequestEditEvidence(repo, token, workflowFile) {
-  const eventPath = process.env.GITHUB_EVENT_PATH?.trim() ?? "";
-  if (eventPath === "") {
-    return { verified: false, reason: "pull-request event payload is unavailable" };
+export async function newestConclusions(repo, runId, token) {
+  const newest = new Map();
+  for (let page = 1; page <= MAX_JOB_PAGES; page += 1) {
+    const { jobs } = /** @type {{ jobs?: unknown }} */ (
+      await api(
+        `/repos/${repo}/actions/runs/${runId}/jobs?filter=all&per_page=${JOBS_PER_PAGE}&page=${page}`,
+        token,
+      )
+    );
+    if (!Array.isArray(jobs)) throw new TypeError(`run ${runId} returned no job list`);
+    for (const job of jobs) {
+      if (typeof job?.name !== "string" || !Number.isInteger(job.run_attempt)) {
+        throw new TypeError(`run ${runId} returned an unreadable job`);
+      }
+      if (supersedes(job, newest.get(job.name))) newest.set(job.name, job);
+    }
+    if (jobs.length < JOBS_PER_PAGE) {
+      return new Map(
+        [...newest].map(([name, job]) => [
+          name,
+          mayRestOnMacProof(job) ? "rests-on-mac-proof" : job.conclusion,
+        ]),
+      );
+    }
   }
-  const edit = acceptMetadataOnlyEdit(JSON.parse(readFileSync(eventPath, "utf8")));
-  if (edit === null) {
-    return {
-      verified: false,
-      reason: "only a title or body edit may reuse pull-request evidence",
-    };
-  }
-  const treeSha = requireEnv("KEIKO_CANDIDATE_TREE_SHA");
-  const candidate = { treeSha, baseSha: edit.baseSha };
-  candidateTreeArtifactName(candidate.treeSha, candidate.baseSha);
-  const scope = process.env.KEIKO_TEST_SCOPE ?? "";
-  if (scope !== "full" && !/^[a-f0-9]{64}$/u.test(scope)) {
-    return { verified: false, reason: "test plan is unavailable" };
-  }
-  const omittedJobs =
-    scope === "full"
-      ? []
-      : REUSED_JOB_NAMES.filter(
-          (name) =>
-            name.startsWith("Coverage shard (scripts ") ||
-            (process.env.KEIKO_TEST_UI === "false" && name === "Coverage suite (keiko-ui)"),
-        );
-  const green = await resolveGreenPullRequestRun(
-    repo,
-    edit.headSha,
-    workflowFile,
-    token,
-    async (runId) =>
-      (await runRecordedCandidateTree(repo, runId, candidate, token)) &&
-      (await runRecordedArtifact(repo, runId, `ci-test-plan-${scope}`, token)),
-    omittedJobs,
+  throw new Error(`run ${runId} has more jobs than this resolver reads`);
+}
+
+/**
+ * An attempt that ended before GitHub expanded the matrix lists the job once under its raw name
+ * (`… (${{ matrix.os }})`). No later attempt ever replaces that entry, and it is no leg.
+ */
+function crossPlatformProven(conclusions) {
+  const ran = [...conclusions].filter(
+    ([name]) => name.startsWith(CROSS_PLATFORM.prefix) && !name.includes("${{"),
   );
-  if (green === null) {
-    return {
-      verified: false,
-      reason: `head ${edit.headSha} has no complete green CI run on candidate tree ${treeSha} and base ${edit.baseSha}`,
-    };
+  return ran.length > 0 && ran.every(([, conclusion]) => conclusion === "success");
+}
+
+/**
+ * Sort the reusable jobs into proven and unproven ones. A hotfix run that proved itself with its
+ * lane job counts for the jobs that lane replaces (docs/qa/hotfix-lane.md).
+ * @param {Map<string, unknown>} conclusions
+ * @returns {Proof & { lane: "full" | "hotfix" }}
+ */
+export function proofOf(conclusions) {
+  const hotfix = conclusions.get(HOTFIX_LANE_JOB_NAME) === "success";
+  const proven = ({ name }) =>
+    conclusions.get(name) === "success" || (hotfix && HOTFIX_SKIPPED_JOB_NAMES.includes(name));
+  /** @type {Proof} */
+  const proof = { gates: [], legs: {}, unproven: [] };
+  const sort = (key, legs, whole) => {
+    if (whole) {
+      proof.gates.push(key);
+      return;
+    }
+    // A gate that is not proven although all its known legs are failed in one this table does not
+    // know. All of them run then: a matrix without a single leg is no job at all.
+    const known = legs.filter(proven);
+    const done = known.length === legs.length ? [] : known;
+    if (done.length > 0) proof.legs[key] = done.map(({ leg }) => leg);
+    proof.unproven.push(...legs.filter((leg) => !done.includes(leg)).map(({ name }) => name));
+  };
+  for (const [key, gate] of Object.entries(REUSABLE_GATES)) {
+    const legs = legsOf(gate);
+    sort(key, legs, legs.every(proven));
   }
-  return { verified: true, runId: green.runId, headSha: edit.headSha, treeSha };
+  sort(CROSS_PLATFORM.gate, CROSS_PLATFORM.legs, crossPlatformProven(conclusions));
+  return { ...proof, lane: hotfix ? "hotfix" : "full" };
+}
+
+/** The proof of a run in which every reusable job succeeded. */
+function completeProof() {
+  return { gates: [...Object.keys(REUSABLE_GATES), CROSS_PLATFORM.gate], legs: {}, unproven: [] };
+}
+
+/**
+ * What the newest run of the merged pull request proved when none is green as a whole. Only the
+ * newest run counts, so an older success never outvotes a newer failure.
+ * @param {string} repo
+ * @param {MergedPull} pull
+ * @param {string} workflowFile
+ * @param {string} token
+ * @returns {Promise<{ runId: number, lane: "full" | "hotfix", proof: Proof } | null>}
+ */
+export async function resolvePartialPullRequestRun(repo, pull, workflowFile, token) {
+  const { workflow_runs: runs } = /** @type {{ workflow_runs?: unknown }} */ (
+    await api(
+      `/repos/${repo}/actions/workflows/${workflowFile}/runs?head_sha=${pull.headSha}&event=pull_request&per_page=100`,
+      token,
+    )
+  );
+  if (!Array.isArray(runs)) return null;
+  const runId = runs
+    .filter((run) => measured(run, pull))
+    .map(({ id }) => id)
+    .filter(Number.isSafeInteger)
+    .reduce((newest, id) => Math.max(newest, id), 0);
+  if (runId === 0) return null;
+  const { lane, ...proof } = proofOf(await newestConclusions(repo, runId, token));
+  const something = proof.gates.length > 0 || Object.keys(proof.legs).length > 0;
+  return something ? { runId, lane, proof } : null;
 }
 
 /**
@@ -469,13 +564,6 @@ export async function resolvePullRequestEditEvidence(repo, token, workflowFile) 
 export async function resolveEvidence() {
   const eventName = requireEnv("KEIKO_EVENT_NAME");
   const workflowFile = process.env.KEIKO_WORKFLOW_FILE?.trim() || "ci.yml";
-  if (eventName === "pull_request") {
-    return resolvePullRequestEditEvidence(
-      requireEnv("KEIKO_REPOSITORY"),
-      requireEnv("KEIKO_TOKEN"),
-      workflowFile,
-    );
-  }
   if (eventName !== "push" && eventName !== "merge_group") {
     return { verified: false, reason: `event ${eventName} always runs the full matrix` };
   }
@@ -504,7 +592,7 @@ export async function resolveEvidence() {
 /**
  * The verdict once the trees matched: the green pull-request run that proved them, and its lane.
  * @param {string} repo
- * @param {{ number: number, headSha: string }} pull
+ * @param {MergedPull} pull
  * @param {string} workflowFile
  * @param {string} token
  * @param {boolean} separateDevCoverage
@@ -514,21 +602,27 @@ export async function resolveEvidence() {
 async function provenIntegration(repo, pull, workflowFile, token, separateDevCoverage, treeSha) {
   const green = await resolveGreenPullRequestRun(
     repo,
-    pull.headSha,
+    pull,
     workflowFile,
     token,
-    undefined,
-    [],
     separateDevCoverage,
   );
-  if (green === null) {
+  const identity = { verified: /** @type {const} */ (true), headSha: pull.headSha, treeSha };
+  if (green !== null) {
+    const lane = await evidenceLane(repo, green.runId, token, separateDevCoverage);
+    return { ...identity, runId: green.runId, lane, proof: completeProof() };
+  }
+  // Only `dev` runs the coverage chain from files, so only there can single jobs be left out.
+  const partial = separateDevCoverage
+    ? await resolvePartialPullRequestRun(repo, pull, workflowFile, token)
+    : null;
+  if (partial === null) {
     return {
       verified: false,
       reason: `pull request #${pull.number} head ${pull.headSha} has no complete green CI run`,
     };
   }
-  const lane = await evidenceLane(repo, green.runId, token, separateDevCoverage);
-  return { verified: true, runId: green.runId, headSha: pull.headSha, treeSha, lane };
+  return { ...identity, ...partial };
 }
 
 /**
@@ -544,11 +638,47 @@ async function evidenceLane(repo, runId, token, devPush) {
 }
 
 /**
+ * The proven jobs as the workflow reads them: `,key,key/leg,`, so that `contains(…, ',ui,')` finds
+ * exactly one key and an absent output means "run". On `dev` the coverage suites are left to
+ * resolve-reusable-coverage.mjs, which knows whether their files can still be downloaded.
+ * @param {Proof} proof
+ * @param {boolean} devPush
+ * @returns {string}
+ */
+export function provenGates(proof, devPush) {
+  const suites = devPush ? COVERAGE_SUITES : [];
+  const secureRead = (proof.legs["portable-secure-read"] ?? []).map(
+    (leg) =>
+      `portable-secure-read/${/** @type {{ platform_target: string }} */ (leg).platform_target}`,
+  );
+  const keys = [...proof.gates.filter((gate) => !suites.includes(gate)), ...secureRead];
+  return keys.length === 0 ? "" : `,${keys.join(",")},`;
+}
+
+/**
+ * The matrix legs to leave out, per workflow key. The cross-platform list replaces the exclusions
+ * the workflow otherwise uses, so it repeats them.
+ * @param {Proof} proof
+ * @returns {Record<string, object[]>}
+ */
+export function provenLegs(proof) {
+  const crossPlatform = proof.legs[CROSS_PLATFORM.gate];
+  return {
+    ...proof.legs,
+    ...(crossPlatform === undefined
+      ? {}
+      : { [CROSS_PLATFORM.gate]: [...FULL_CROSS_PLATFORM_EXCLUDE, ...crossPlatform] }),
+  };
+}
+
+/**
  * Publish the verdict as step outputs and a human-readable line.
  * @param {Verified | NotVerified} evidence
  * @returns {Promise<void>}
  */
 export async function publish(evidence) {
+  const devPush =
+    process.env.KEIKO_EVENT_NAME === "push" && process.env.GITHUB_REF === "refs/heads/dev";
   const outputPath = process.env.GITHUB_OUTPUT;
   const lines = evidence.verified
     ? [
@@ -557,6 +687,9 @@ export async function publish(evidence) {
         `evidence-head-sha=${evidence.headSha}`,
         `evidence-tree-sha=${evidence.treeSha}`,
         `evidence-lane=${evidence.lane ?? "full"}`,
+        `proven-gates=${provenGates(evidence.proof, devPush)}`,
+        `proven-legs=${JSON.stringify(provenLegs(evidence.proof))}`,
+        `unproven-jobs=${JSON.stringify(evidence.proof.unproven)}`,
       ]
     : [
         "tree-verified=false",
@@ -564,9 +697,18 @@ export async function publish(evidence) {
         "evidence-head-sha=",
         "evidence-tree-sha=",
         "evidence-lane=",
+        "proven-gates=",
+        "proven-legs=",
+        "unproven-jobs=",
       ];
   if (typeof outputPath === "string" && outputPath !== "") {
     await appendFile(outputPath, `${lines.join("\n")}\n`, "utf8");
+  }
+  if (evidence.verified && evidence.proof.unproven.length > 0) {
+    console.log(
+      `tree ${evidence.treeSha}: run ${evidence.runId} on head ${evidence.headSha} proved all but these jobs, which run here: ${evidence.proof.unproven.join("; ")}`,
+    );
+    return;
   }
   if (evidence.verified) {
     console.log(

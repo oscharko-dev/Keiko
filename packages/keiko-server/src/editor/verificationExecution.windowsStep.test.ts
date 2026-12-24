@@ -21,6 +21,7 @@ const cleanup = vi.hoisted((): { gate: Promise<void>; events: string[] } => ({
 
 vi.mock("./windowsStepWorkspace.js", () => ({
   privateStepWorkspace: (): unknown => ({
+    prepare: (): never => notExercised(),
     workspace: (): never => notExercised(),
     dispose: async (): Promise<{ durationMs: number; retryCount: number }> => {
       cleanup.events.push("cleanup-started");
@@ -249,16 +250,119 @@ describe("the Windows step scope of a governed command (#4878)", () => {
     expect(cleanup.events).toEqual([]);
   });
 
+  const DOCKER_INSTALLED = {
+    docker: true,
+    podman: false,
+    bubblewrap: false,
+    unshare: false,
+    seatbelt: false,
+  };
+
+  it("refuses a command instead of failing inside a stopped Docker's client (#4947)", async () => {
+    const isolation = {
+      probe: { available: false, backend: "container-docker" },
+      durationMs: 1,
+      installed: DOCKER_INSTALLED,
+    };
+    const seen = await withGovernedWindowsStep(
+      { workspace: workspace(), isolation },
+      (step, host) => Promise.resolve({ step, host }),
+    );
+    expect(seen.step).toBeUndefined();
+    expect(seen.host?.containerEngineStopped).toBe(true);
+    expect(seen.host?.sandboxAvailability).toMatchObject({
+      docker: false,
+      podman: false,
+      windowsAppContainer: false,
+    });
+  });
+
+  it("gives a command whose changes must last no step, no copy and no wait for a check", async () => {
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const check = withGovernedWindowsStep({ workspace: workspace() }, () => held);
+    const seen = await withGovernedWindowsStep(
+      { workspace: workspace(), keepsFileChanges: true },
+      (step, host) => Promise.resolve({ step, host }),
+    );
+    expect(seen.step).toBeUndefined();
+    expect(seen.host?.sandboxAvailability).toMatchObject({
+      docker: false,
+      windowsAppContainer: false,
+    });
+    expect(cleanup.events).toEqual([]);
+    release();
+    await check;
+  });
+
+  it("says that a kept command misses the stopped engine the step backend stands in for", async () => {
+    const isolation = {
+      probe: { available: true, backend: "windows-appcontainer" },
+      durationMs: 1,
+      installed: { ...DOCKER_INSTALLED, windowsAppContainer: true },
+    };
+    const seen = await withGovernedWindowsStep(
+      { workspace: workspace(), keepsFileChanges: true, isolation },
+      (_step, host) => Promise.resolve(host),
+    );
+    expect(seen?.containerEngineStopped).toBe(true);
+    expect(seen?.sandboxAvailability).toMatchObject({ docker: false, windowsAppContainer: false });
+  });
+
+  it("asks for the backend once the workspace is free, and runs beside others on a container", async () => {
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let entered: () => void = () => undefined;
+    const inside = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    const check = withGovernedWindowsStep({ workspace: workspace() }, () => {
+      entered();
+      return held;
+    });
+    await inside;
+    const scan = vi.spyOn(sandbox, "probeBackends");
+    scan.mockClear();
+    const waiting = withGovernedWindowsStep({ workspace: workspace() }, () => Promise.resolve());
+    await new Promise<void>((resolve) => {
+      setImmediate(resolve);
+    });
+    expect(scan).not.toHaveBeenCalled();
+    release();
+    await Promise.all([check, waiting]);
+    expect(scan).toHaveBeenCalled();
+
+    const isolation = {
+      probe: { available: true, backend: "container-docker" },
+      durationMs: 1,
+      installed: DOCKER_INSTALLED,
+    };
+    // The second ends inside the first: neither holds the workspace.
+    await withGovernedWindowsStep({ workspace: workspace(), isolation }, () =>
+      withGovernedWindowsStep({ workspace: workspace(), isolation }, () => Promise.resolve()),
+    );
+  });
+
   it("gives no Windows step off Windows, and a served host runtime keeps its own plan", async () => {
     const seen = await withGovernedWindowsStep(
       {
         workspace: workspace(),
         platform: "darwin",
-        isolation: { probe: { available: true, backend: "container-docker" }, durationMs: 1 },
+        isolation: {
+          probe: { available: true, backend: "container-docker" },
+          durationMs: 1,
+          installed: DOCKER_INSTALLED,
+        },
       },
       (step, host) => Promise.resolve({ step, host }),
     );
-    expect(seen).toEqual({ step: undefined, host: {} });
+    expect(seen.step).toBeUndefined();
+    // Always named, so the planner does not scan and ask a second time.
+    expect(seen.host).toEqual({ sandboxAvailability: DOCKER_INSTALLED });
     expect(resolution.calls).toEqual([]);
   });
 
@@ -295,10 +399,16 @@ describe("the Windows step scope of a governed command (#4878)", () => {
       Promise.resolve({
         supervised: deps?.windowsStepSupervisor !== undefined,
         stepWorkspace: typeof deps?.stepWorkspace === "function",
+        prepared: typeof deps?.prepareStepWorkspace === "function",
         appContainer: deps?.sandboxAvailability?.windowsAppContainer,
       }),
     );
-    expect(seen).toEqual({ supervised: true, stepWorkspace: true, appContainer: true });
+    expect(seen).toEqual({
+      supervised: true,
+      stepWorkspace: true,
+      prepared: true,
+      appContainer: true,
+    });
     expect(resolution.calls).toEqual(["wf-1"]);
   });
 });
