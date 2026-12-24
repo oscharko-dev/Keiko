@@ -1,0 +1,186 @@
+import { readdirSync } from "node:fs";
+import {
+  control,
+  digest,
+  directory,
+  json,
+  rendersAnswer,
+  raw,
+  requireProof,
+  single,
+} from "./evidence.mjs";
+
+const WAKE = "coding-runtime.schedule.wake";
+
+export function wake(target, events) {
+  requireProof(target.driverExit === 0, "driver");
+  const matching = events.filter(
+    (line) =>
+      line.op === WAKE &&
+      line.runId === target.runId &&
+      line.taskDigest === target.taskDigest &&
+      line.scheduleDigest === target.scheduleDigest,
+  );
+  const started = single(
+    matching.filter((line) => line.outcome === "started"),
+    "wake",
+  );
+  const end = single(
+    matching.filter((line) => line.outcome === "fired"),
+    "wake",
+  );
+  requireProof(Number.isInteger(started.dueLagMs) && started.dueLagMs >= 0, "early wake");
+  requireProof(started.mode === "autonomous-delivery" && end.firedCount === 1, "wake state");
+  const from = Date.parse(started.ts);
+  const until = Date.parse(end.ts);
+  requireProof(target.due <= from && from <= until, "wake time");
+  return { from, until };
+}
+
+function npmTest(task, { from, until }) {
+  // Retain the isolated npm cache's own debug files, including all pre-wake invocations.
+  const logs = directory(task.root, "npm-logs");
+  const calls = readdirSync(logs)
+    .filter((name) => name.endsWith("-debug-0.log"))
+    .map((name) => ({ name, log: raw(logs, name) }))
+    .filter(({ log }) => /^\d+ verbose title npm test\r?$/mu.test(log));
+  const { name, log } = single(calls, "test invocation count");
+  const stamp = name.replace(/T(\d\d)_(\d\d)_(\d\d)_(\d\d\d)Z-debug-0\.log$/u, "T$1:$2:$3.$4Z");
+  requireProof(Date.parse(stamp) >= from && Date.parse(stamp) <= until, "test timing");
+  const cwd = /^\d+ verbose cwd (.+)$/mu.exec(log)?.[1];
+  requireProof(cwd === task.repo && /^\d+ verbose exit 0\r?$/mu.test(log), "project test");
+}
+
+const TROUBLE =
+  "(?:fail|failures?|failed|failing|errors?|errored|issues|problems|warnings|regressions|skips|skipped)";
+const NONE = "(?:no|none|zero|0|without)";
+// Phrases that name a failure only to deny it, or that name the subject of a test.
+const HARMLESS = new RegExp(
+  [
+    `\\b${NONE}(?: of the)?(?: (?:any|further|other|new))?(?: tests?(?: (?:are|were|have))?)? ${TROUBLE}` +
+      `(?:(?:,? (?:or|and) |, |/)${TROUBLE})*(?: tests?)?\\b(?! than|\\s*[:=]?\\s*[1-9])`,
+    `(?<!\\d )\\b${TROUBLE}\\s*[:=]?\\s*(?:0\\b(?![.,]?\\d)|none\\b)`,
+    "\\bnothing (?:(?:is|was|has) )?(?:broken|broke|failed|crashed)\\b",
+    "\\berror[- ](?:handling|paths?|cases?|messages?)\\b(?!\\s*[:=]?\\s*[1-9])",
+  ].join("|"),
+  "giu",
+);
+const DOUBT = new RegExp(
+  [
+    "\\b(?:fail\\w*|error\\w*|broke\\w*|crash\\w*|threw|timed out|red|not|cannot|never|unable|\\w+n't)\\b",
+    "\\b(?:might|would|should|could|if|unless|except\\w*|earlier|previously)\\b|(?<!-)\\bonly\\b|\\?",
+    `\\b${NONE}(?: \\w+)? (?:tests?|suites?|pass\\w*)\\b|[:=]\\s*no\\b`,
+    `\\bpass\\w*\\s*[:=]?\\s*(?:0|none|zero)\\b|\\bexit (?:code|status)\\s*[:=]?\\s*[1-9]`,
+  ].join("|"),
+  "iu",
+);
+
+// "3 of 5 tests passed" and "passed: 3/5" report a miss. A bare "12/22" may be a date.
+function misses(line) {
+  const shares = [
+    ...line.matchAll(/\b(\d+)(?: of |\/)(\d+)(?= (?:\w+ )?(?:tests?|suites?|pass\w*)\b)/giu),
+    ...line.matchAll(/\bpass\w*:? (\d+)(?: of |\/)(\d+)\b/giu),
+  ];
+  return shares.some(([, some, all]) => some !== all);
+}
+
+// The project's own npm log proves the result. This rule only asks whether the answer reports it. It
+// reads every line and table cell alone, and any other mention of a failure or a doubt refuses it.
+function reportsPassedTest(report) {
+  return (
+    /\bnpm test\b/iu.test(report) &&
+    /\b(?:passes|passed|succeeded|successful|successfully|green)\b/iu.test(report) &&
+    report
+      .split(/[\n\t|]+/u)
+      .every((line) => !misses(line) && !DOUBT.test(line.replace(HARMLESS, "")))
+  );
+}
+
+export function scheduleAnswer(messages, visible) {
+  const marker = single(
+    messages.filter((row) => row.taskType === "scheduled-continuation"),
+    "scheduled message",
+  );
+  requireProof(marker.role === "user" && /\bnpm test\b/iu.test(marker.content), "wake prompt");
+  const continuation = messages.slice(messages.indexOf(marker) + 1);
+  requireProof(
+    continuation.every((row) => row.role !== "user"),
+    "unrelated followup",
+  );
+  const response = single(
+    continuation.filter((row) => row.role === "assistant"),
+    "wake response",
+  );
+  requireProof(rendersAnswer(visible, response.content, true), "wake answer");
+  requireProof(reportsPassedTest(visible.replaceAll("\u2019", "'")), "test report");
+}
+
+function targetOf(task) {
+  const { root, driverExit } = task;
+  const log = task.log.split("----- run " + task.runId + " -----").at(-1);
+  const before = json(root, "before.json");
+  const after = json(root, "after.json");
+  requireProof(log.includes("history marks the scheduled continuation: true"), "wake visibility");
+  scheduleAnswer(task.history.messages, raw(root, "wake-answer.txt"));
+  control("test report", () =>
+    scheduleAnswer(
+      [
+        ...task.history.messages.slice(0, -1),
+        { role: "assistant", content: "npm test has not passed." },
+      ],
+      "npm test has not passed.",
+    ),
+  );
+  const active = single(before.schedules, "scheduled target");
+  const done = single(after.schedules, "finished target");
+  requireProof(
+    before.taskId === after.taskId && before.taskId === task.history.task.id,
+    "task match",
+  );
+  requireProof(active.id === done.id && active.name === "Check tests", "schedule match");
+  requireProof(
+    active.status === "active" && active.runCount === 0 && active.cadence === "in",
+    "schedule start",
+  );
+  requireProof(done.status === "done" && done.runCount === 1, "schedule done");
+  const runId = single(
+    [...log.matchAll(/^\S+ scheduled continuation run (run-\d+)\r?$/gmu)],
+    "wake driver",
+  )[1];
+  requireProof(task.runId !== runId && task.history.task.latestRunId === runId, "continuation run");
+  requireProof(
+    /^\S+ wake succeeded rev=\d+ mode autonomous-delivery\r?$/mu.test(log),
+    "wake result",
+  );
+  requireProof(
+    /^\S+ history marks the scheduled continuation: true\r?$/mu.test(log),
+    "history marker",
+  );
+  return {
+    driverExit,
+    runId,
+    due: Date.parse(active.dueAt),
+    taskDigest: digest("keiko.retained-session.task.v1\0" + before.taskId),
+    scheduleDigest: digest("keiko.schedule.v1\0" + active.id),
+  };
+}
+
+export function scheduled(task) {
+  const target = targetOf(task);
+  const interval = wake(target, task.lines);
+  npmTest(task, interval);
+  const peers = task.lines.filter(
+    (line) => line.op === WAKE && line.taskDigest !== target.taskDigest,
+  );
+  requireProof(
+    peers.some(
+      (line) =>
+        line.outcome === "fired" &&
+        line.runId !== target.runId &&
+        line.scheduleDigest !== target.scheduleDigest,
+    ),
+    "peer run",
+  );
+  control("wake", () => wake(target, peers));
+  control("driver", () => wake({ ...target, driverExit: 3 }, task.lines));
+}
