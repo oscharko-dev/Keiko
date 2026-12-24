@@ -16,6 +16,10 @@ described in the [release policy](docs/release/release-policy.md).
 
 - Several security gaps of the earlier version are closed. Update.
 
+### Fixed
+
+- Spaces typed in the Editor are kept.
+
 ### Added
 
 - Project checks for Python and Maven work behind a company package registry, and updates are more
