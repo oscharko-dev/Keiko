@@ -812,3 +812,58 @@ describe("what the second review found", () => {
     expect(found).toMatch(/is too large: 800 changed lines, tests allows 700/u);
   });
 });
+
+describe("what the third review found", () => {
+  const confirmed = (fix) => (record) => {
+    const finding = { part: "r1p1", summary: "s", status: "confirmed", cause: "c", proof: "p" };
+    record.rounds[0].findings = [{ ...finding, fix }];
+    record.rounds[0].verifier = "verifier";
+  };
+
+  it.each(["src/b.mjs", "src/nope.mjs", "/etc/x", "../x"])(
+    "takes no earlier read and no other path as the fix when the raised commit is gone: %s",
+    (path) => {
+      commit({ "src/b.mjs": "b\n" });
+      review();
+      commit({ "src/a.mjs": lines(21) });
+      review();
+      after((record) => {
+        const [first, second] = record.rounds;
+        record.rounds = [first, { ...second, to: "0".repeat(40) }];
+        const finding = { part: "r2p1", summary: "s", status: "confirmed", cause: "c" };
+        record.rounds[1].findings = [{ ...finding, proof: "p", fix: path }];
+        record.rounds[1].verifier = "verifier";
+      });
+      expect(problems().join()).toMatch(/no other round that read the fix|names no file/u);
+    },
+  );
+
+  it("takes no mistyped path as a file given back", () => {
+    reviewed();
+    expect(after(confirmed("src/nope.mjs"))).toMatch(/no other round that read the fix/u);
+  });
+
+  it("wants an author for a record that holds only a merge check", () => {
+    reviewed();
+    const only = { id: "2".repeat(16), rounds: [], mergeChecks: [{ base: base(), reader: "x" }] };
+    write("imported-2222222222222222.json", JSON.stringify(only), folder());
+    expect(problems().join()).toMatch(/imported-2+\.json: the record does not name its "author"/u);
+  });
+
+  it("does not let an older copy turn a confirmed finding into a refuted one", () => {
+    reviewed();
+    const finding = { part: "r1p1", summary: "s", status: "refuted", reason: "r" };
+    after((record) => {
+      record.rounds[0].findings = [finding];
+      record.rounds[0].verifier = "verifier";
+    });
+    const older = join(root, ".git", "older.json");
+    exportRecords({ cwd: root, target: older, env: {} });
+    after((record) => (record.rounds[0].findings[0].status = "confirmed"));
+    const newer = join(root, ".git", "newer.json");
+    exportRecords({ cwd: root, target: newer, env: {} });
+    git("switch", "--quiet", "-c", "other");
+    importRecords({ cwd: root, source: newer, env: {} });
+    expect(importRecords({ cwd: root, source: older, env: {} })).toEqual({ taken: 0, kept: 1 });
+  });
+});

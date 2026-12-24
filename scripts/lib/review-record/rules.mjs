@@ -124,8 +124,8 @@ function readerProblems(record) {
   const problems = twice(names).map((name) => `reader ${name} took more than one part`);
   const reports = readers.map(([, report]) => report).filter(filled);
   problems.push(...twice(reports).map((path) => `${path} is the report of two readers`));
-  if (record.rounds.length > 0 && !filled(record.author))
-    problems.push('the record does not name its "author"');
+  const read = record.rounds.length + (record.mergeChecks ?? []).length;
+  if (read > 0 && !filled(record.author)) problems.push('the record does not name its "author"');
   if (names.includes(record.author)) problems.push("the author is named as a reader");
   return problems;
 }
@@ -156,26 +156,37 @@ function raisedState(git, round, path) {
   return known ? stateIn(git, round.to, path) : undefined;
 }
 
-const insideRepository = (path) => filled(path) && !path.split("/").includes("..");
+const insideRepository = (path) =>
+  filled(path) && !path.startsWith("/") && !path.split("/").includes("..");
+
+const readsOf = (rounds, path) =>
+  rounds.flatMap(filesOf).flatMap((files) => (files[path] === undefined ? [] : [files[path]]));
 
 /**
  * The fix is a change that another round read, or the file is back to what `dev` has, so that there
  * is nothing to read. What is pushed did not go back to the state the finding was raised on, also not
- * as a merge with what `dev` brought since.
+ * as a merge with what `dev` brought since. Where this clone cannot tell that state, only a later
+ * round of the same record shows the fix.
  */
-function fixProblem({ git, rounds, head, onDev, merged }, round, finding) {
+function fixProblem({ git, rounds, own, head, onDev, merged }, round, finding) {
   if (!insideRepository(finding.fix)) return "names no file that fixes it";
   const raised = raisedState(git, round, finding.fix);
   const now = head(finding.fix);
   if (raised !== undefined && (now === raised || now === merged(finding.fix, raised, round.base))) {
     return `has ${finding.fix} as it was when the finding was raised: not fixed, or taken back`;
   }
-  const read = rounds
-    .filter((other) => other !== round)
-    .flatMap(filesOf)
-    .flatMap((files) => (files[finding.fix] === undefined ? [] : [files[finding.fix]]));
-  if (now === onDev(finding.fix)) return undefined;
-  if (read.some(([before, after]) => before !== after && after !== raised)) return undefined;
+  const others =
+    raised === undefined
+      ? own.slice(own.indexOf(round) + 1)
+      : rounds.filter((other) => other !== round);
+  if (
+    readsOf(others, finding.fix).some(([before, after]) => before !== after && after !== raised)
+  ) {
+    return undefined;
+  }
+  // Only a file that a round has read can be given back; a mistyped path is on `dev` as well.
+  const known = raised !== undefined && readsOf(rounds, finding.fix).length > 0;
+  if (known && now === onDev(finding.fix)) return undefined;
   return `has no other round that read the fix in ${finding.fix}`;
 }
 
@@ -205,7 +216,8 @@ function findingsOfRound(context, record, round) {
   if (!Array.isArray(round.findings)) return ['has no list "findings"'];
   if (round.findings.length === 0) return [];
   const readers = round.parts.flatMap(readersOf).map(([reader]) => reader);
-  const problems = round.findings.flatMap((finding) => findingProblems(context, round, finding));
+  const own = { ...context, own: record.rounds };
+  const problems = round.findings.flatMap((finding) => findingProblems(own, round, finding));
   if (!filled(round.verifier) || [...readers, record.author].includes(round.verifier)) {
     problems.push("has findings and no verifier who was neither one of its readers nor the author");
   }

@@ -160,19 +160,21 @@ export function exportRecords({ cwd, target, env = process.env }) {
   return records.length;
 }
 
-const findingsIn = (record) =>
-  record.rounds.reduce((sum, round) => sum + (round.findings?.length ?? 0), 0);
+const findingsIn = (record) => record.rounds.flatMap((round) => round.findings ?? []);
+const confirmedIn = (record) =>
+  findingsIn(record).filter((finding) => finding?.status === "confirmed").length;
 
 /**
  * Where an imported record goes, or undefined when it stays out: the record this clone wrote is
- * never replaced, and no copy that holds more rounds or findings by an older one.
+ * never replaced, and no copy that holds more rounds, findings or confirmed ones by an older one.
  */
 function targetOf(found, record) {
   const same = found.find((entry) => entry.record.id === record.id);
   if (same === undefined) return `imported-${record.id}.json`;
   const further =
     same.record.rounds.length > record.rounds.length ||
-    findingsIn(same.record) > findingsIn(record);
+    findingsIn(same.record).length > findingsIn(record).length ||
+    confirmedIn(same.record) > confirmedIn(record);
   return same.name === OWN || further ? undefined : same.name;
 }
 

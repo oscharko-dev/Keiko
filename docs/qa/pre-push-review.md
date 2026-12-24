@@ -81,7 +81,8 @@ generator or check proves them.
 `.git` travels in no bundle. `npm run review:record -- export <file>` writes the records and reports of the
 checked-out branch into one file that goes with it, and `import <file>` adds them to the checked-out branch of the
 other clone, where they count only for identical content. An import never replaces the record that clone wrote,
-nor a copy that holds more rounds or findings.
+nor a copy that holds more rounds,
+findings or confirmed findings.
 
 The record is demanded for content on its way to `dev`. A contributor whose work the maintainers review before it
 gets there is known by the `user.email` of their clone (the list is in `scripts/lib/review-record/check.mjs`); there

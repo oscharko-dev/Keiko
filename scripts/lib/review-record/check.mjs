@@ -53,7 +53,7 @@ export function readChanges(records) {
  * Whether reviewed steps lead to `head` on top of `base`. A step applies to a state that was
  * reached; a state reached over an older base also counts as what a clean merge makes of it.
  */
-export function isReviewed(git, steps, { base, head }) {
+function isReviewed(git, steps, { base, head }) {
   const bases = [...new Set([base, ...steps.map(([, , under]) => under)])];
   const reached = new Map();
   const queue = [];
