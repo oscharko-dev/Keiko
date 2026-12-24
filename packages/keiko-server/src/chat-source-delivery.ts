@@ -19,7 +19,7 @@ import { getServerLogger } from "./observability/index.js";
 import { bindDepsRoot } from "./request-deps-root.js";
 import type { RouteContext } from "./routes.js";
 
-// A grounded answer returns only when it ends, while its sources are searched at the start. The
+// A grounded answer returns only when it ends, while its sources are read before and during it. The
 // window polls what each source delivered so far, under the random status key of its request, and
 // moves the connection of that source. Nothing is recorded that a search did not return.
 

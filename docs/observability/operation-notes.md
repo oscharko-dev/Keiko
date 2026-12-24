@@ -676,6 +676,12 @@ operation and the serialized mutation correlation.
 failure emits WARN with the existing closed `errorKind` header and bounded `errorClass`, `frames`
 and `causeChain`; the other reasons emit INFO. Inspection evidence remains body-free.
 
+`search.grounded.source-delivered` records, under the request's correlation id, one delivery of a
+connected source to an open grounded request: `sourceKind` (`folder`, `capsule`, `capsule-set`),
+`passages` and the `sequence` within the request. It covers the searches of the answer and what the
+model reads through the Knowledge Pod and folder tools; a list of names, a withheld passage and a
+cached review record nothing. The window reads the same deliveries to move the source's connection.
+
 ## Bounded git reads
 
 `chat.git.read` records the selected repository view, its outcome and the returned byte count

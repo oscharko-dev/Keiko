@@ -40,6 +40,7 @@ import {
 } from "./content-redactor.js";
 import { withChatOutageWindow } from "./chat-model-wait.js";
 import { bufferedChatRequestDeps } from "./chat-buffered-model-status.js";
+import { releaseSourceDeliveryReporter } from "./chat-source-delivery-store.js";
 import { folderDeliveryObserver, withSourceDeliveryRequest } from "./chat-source-delivery.js";
 import { promptFitRedactor } from "./grounded-prompt-redactor.js";
 import {
@@ -4191,6 +4192,7 @@ export async function handleGroundedAsk(
     }
     return result;
   } finally {
+    releaseSourceDeliveryReporter(ctx.correlationId);
     cancellation.dispose();
   }
 }

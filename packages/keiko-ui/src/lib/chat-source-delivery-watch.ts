@@ -8,8 +8,8 @@ import { clientErrorEvidence } from "./client-error-evidence";
 import { reportClientDiagnostic } from "./client-diagnostics";
 import { bffFetchJson, bffRequestErrorKind } from "./http";
 
-// Searches run at the start of a grounded request and are over within seconds, so the window asks
-// often then and calmly afterwards, while the answer is written.
+// The first searches of a grounded request are over within seconds, so the window asks often then
+// and calmly afterwards, while the answer is written and the model may read more.
 const FAST_POLL_MS = 300;
 const FAST_POLLS = 20;
 const SLOW_POLL_MS = 2000;

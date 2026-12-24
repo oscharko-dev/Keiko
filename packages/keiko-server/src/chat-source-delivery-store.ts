@@ -72,3 +72,7 @@ export function sourceDeliveryReporter(
 ): SourceDeliveryReporter | undefined {
   return correlationId === undefined ? undefined : reportersByCorrelation.get(correlationId);
 }
+
+export function releaseSourceDeliveryReporter(correlationId: string | undefined): void {
+  if (correlationId !== undefined) reportersByCorrelation.delete(correlationId);
+}

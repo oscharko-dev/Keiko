@@ -204,9 +204,7 @@ export async function executeKnowledgeTool(
         operation,
         read,
       );
-      // An inventory lists names; no document text flows with it.
-      if (operation !== "inventory")
-        reportKnowledgeToolDelivery(deps, session.store, context, result.data);
+      reportKnowledgeToolDelivery(deps, session.store, context, result.data, snapshot.documents);
     }
   } catch (error) {
     emitServerDiagnostic(deps.diagnostics, knowledgeToolDiagnostic(context, error));

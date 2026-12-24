@@ -2291,6 +2291,27 @@ describe("what the model reads moves the source's connection", () => {
     expect(seen[1]?.passages).toBeGreaterThan(0);
   });
 
+  it("reports searches, but no list of documents and no review from its cache", async () => {
+    const f = await fixture();
+    const override = { correlationId: "delivery-views" };
+    const args = await documentArgs(f);
+    const seen = reads("delivery-views");
+
+    await call(f, "knowledge.requirements", { view: "documents" }, override);
+    expect(seen).toEqual([]);
+    await call(f, "knowledge.documents", { view: "search", query: "Schadenmeldungen" }, override);
+    expect(seen).toHaveLength(1);
+    const generated = vi.fn(() => Promise.resolve(response({ complete: true, findings: [] })));
+    Object.assign(f.deps, { modelPortFactory: () => ({ call: generated }) });
+    for (const passages of [2, 2]) {
+      // The first review reads the window; the second is served from its cache.
+      expect(await call(f, "knowledge.review", args, override)).toMatchObject({
+        outcome: "succeeded",
+      });
+      expect(seen).toHaveLength(passages);
+    }
+  });
+
   it("reports nothing for a refused read", async () => {
     const f = await fixture();
     const seen = reads("delivery-refused");
