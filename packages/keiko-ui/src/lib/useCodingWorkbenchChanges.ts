@@ -6,6 +6,7 @@ import {
   useRef,
   useState,
   type Dispatch,
+  type RefObject,
   type SetStateAction,
 } from "react";
 import type {
@@ -25,22 +26,34 @@ import {
   type DiffParseResult,
 } from "@/app/components/desktop/widgets/cards/shared/diffParser";
 import { notifyWorkspaceFileMutated } from "@/app/components/desktop/widgets/cards/workspace-file-events";
+import {
+  beginGitReadRetry,
+  settleGitReadRetry,
+  type GitReadRetryReport,
+} from "@/app/components/desktop/widgets/cards/git-client/git-client-operation-diagnostics";
 import { reportClientDiagnostic } from "./client-diagnostics";
 import { correlationIdOf } from "./client-error-summary";
-import { bffRequestErrorKind, isBrowserSessionRequired } from "./http";
+import { bffRequestErrorKind, isBrowserSessionRequired, isGitReadTimeout } from "./http";
 
 const CHANGE_SIGNAL_DEBOUNCE_MS = 400;
 
 export interface CodingWorkbenchChangesClient {
-  readonly getStatus: (root: string) => Promise<GitRepositoryStatusResponse>;
+  readonly getStatus: (
+    root: string,
+    options?: { readonly correlationId: string },
+  ) => Promise<GitRepositoryStatusResponse>;
   readonly getHistory: (root: string) => Promise<GitHistoryResponse>;
-  readonly getDiff: (root: string, path: string) => Promise<GitRepositoryDiffResponse>;
+  readonly getDiff: (
+    root: string,
+    path: string,
+    options?: { readonly correlationId: string },
+  ) => Promise<GitRepositoryDiffResponse>;
 }
 
 const DEFAULT_CLIENT: CodingWorkbenchChangesClient = {
   getStatus: fetchGitStatus,
   getHistory: (root) => fetchGitHistory({ root, limit: 1, skip: 0 }),
-  getDiff: (root, path) => fetchGitDiff({ root, path, scope: "all" }),
+  getDiff: (root, path, options) => fetchGitDiff({ root, path, scope: "all" }, options),
 };
 
 export type CodingWorkbenchChangesStatus =
@@ -63,6 +76,14 @@ export interface CodingWorkbenchChangesState {
   readonly diffRefreshing?: boolean;
   readonly diff: DiffParseResult | null;
   readonly diffTruncated: boolean;
+  /** The failed status read reached its deadline, at the server or in the browser. */
+  readonly timedOut?: boolean;
+  /** The same for the failed read of the selected file's diff. */
+  readonly diffTimedOut?: boolean;
+  /** The person asked for the failed read again and it has not answered yet. */
+  readonly retrying?: boolean;
+  /** The same for the diff. */
+  readonly diffRetrying?: boolean;
 }
 
 export interface UseCodingWorkbenchChangesInput {
@@ -102,6 +123,16 @@ function unavailable(status: CodingWorkbenchChangesStatus): CodingWorkbenchChang
   return { ...EMPTY_STATE, status };
 }
 
+// A spent deadline is its own explanation, not the general refusal or transport failure.
+function failedSnapshot(
+  cause: unknown,
+  otherwise: CodingWorkbenchChangesStatus,
+): CodingWorkbenchChangesState {
+  return isGitReadTimeout(cause)
+    ? { ...unavailable("error"), timedOut: true }
+    : unavailable(otherwise);
+}
+
 function headLabel(
   status: GitRepositoryStatusResponse,
   history: GitHistoryResponse | null,
@@ -139,6 +170,8 @@ function readyState(
     diff: sameSelection ? current.diff : null,
     diffTruncated: sameSelection ? current.diffTruncated : false,
     diffRefreshing: sameSelection && current.diffRefreshing === true,
+    diffTimedOut: sameSelection && current.diffTimedOut === true,
+    diffRetrying: sameSelection && current.diffRetrying === true,
   };
 }
 
@@ -176,9 +209,23 @@ async function loadHistory(
 async function loadChanges(
   client: CodingWorkbenchChangesClient,
   root: string,
+  retried: GitReadRetryReport | null,
 ): Promise<readonly [GitRepositoryStatusResponse, GitHistoryResponse | null]> {
   await codingAppSessionPairingSettled();
-  return Promise.all([client.getStatus(root), loadHistory(client, root)]);
+  const status =
+    retried === null
+      ? client.getStatus(root)
+      : client.getStatus(root, { correlationId: retried.correlationId });
+  return Promise.all([status, loadHistory(client, root)]);
+}
+
+type PendingRetry = RefObject<GitReadRetryReport | null>;
+
+// The read about to start answers the retry the person asked for, if one waits.
+function takeRetry(pending: PendingRetry): GitReadRetryReport | null {
+  const retried = pending.current;
+  pending.current = null;
+  return retried;
 }
 
 // Within one run a re-read keeps what the panel already settled on until the new read lands: the
@@ -189,32 +236,105 @@ function keepsSettledState(current: CodingWorkbenchChangesState, runIdChanged: b
   return !runIdChanged && current.status !== "idle" && current.status !== "loading";
 }
 
+// One read of the changes. A read that was replaced meanwhile settles nothing but its retry.
+function readSnapshot(input: {
+  readonly client: CodingWorkbenchChangesClient;
+  readonly root: string;
+  readonly retried: GitReadRetryReport | null;
+  readonly setState: Dispatch<SetStateAction<CodingWorkbenchChangesState>>;
+  readonly isCancelled: () => boolean;
+}): void {
+  const { client, root, retried, setState, isCancelled } = input;
+  void loadChanges(client, root, retried).then(
+    ([status, history]) => {
+      if (isCancelled()) {
+        retried?.superseded();
+        return;
+      }
+      settleGitReadRetry(retried, status);
+      if (!status.available) setState(failedSnapshot(status, "unavailable"));
+      else setState((current) => readyState(current, status, history));
+    },
+    (error: unknown) => {
+      if (isCancelled()) {
+        retried?.superseded();
+        return;
+      }
+      retried?.failed(error);
+      // #4673: the BFF refuses an unpaired window's read before Git runs. That is the same
+      // content-free "unavailable" a paired-session check used to answer, not a transport fault.
+      setState(failedSnapshot(error, isBrowserSessionRequired(error) ? "unavailable" : "error"));
+    },
+  );
+}
+
+// What the panel shows until the next read answers: what it had settled on within the run, marked
+// when the person's retry is under way, and otherwise the loading state.
+function awaitingState(
+  current: CodingWorkbenchChangesState,
+  runIdChanged: boolean,
+  retrying: boolean,
+): CodingWorkbenchChangesState {
+  if (!keepsSettledState(current, runIdChanged)) {
+    return { ...unavailable("loading"), selectedPath: runIdChanged ? null : current.selectedPath };
+  }
+  return retrying ? { ...current, retrying } : current;
+}
+
+// The retry the read about to start answers. One pressed while the binding is unresolved waits for
+// the read that follows; one that no read of its run can answer is superseded.
+function claimRetry(
+  pending: PendingRetry,
+  input: { readonly readable: boolean; readonly waits: boolean },
+): GitReadRetryReport | null {
+  if (input.waits) return null;
+  const retried = takeRetry(pending);
+  if (input.readable) return retried;
+  retried?.superseded();
+  return null;
+}
+
+// A retry still waiting when the panel closes has its end recorded too.
+function useSupersedeOnClose(pending: PendingRetry): void {
+  useEffect(
+    () => (): void => {
+      takeRetry(pending)?.superseded();
+    },
+    [pending],
+  );
+}
+
 function useChangesSnapshot(input: {
   readonly client: CodingWorkbenchChangesClient;
   readonly root: string | null;
   readonly runId: string | undefined;
   readonly bindingPending: boolean;
   readonly epoch: number;
+  readonly pendingRetry: PendingRetry;
   readonly setState: Dispatch<SetStateAction<CodingWorkbenchChangesState>>;
 }): void {
-  const { bindingPending, client, epoch, root, runId, setState } = input;
+  const { bindingPending, client, epoch, pendingRetry, root, runId, setState } = input;
   // A re-pair without a page load reads the changes again (F65).
   const redemptions = useCodingAppSessionRedemptions();
   const seenRunIdRef = useRef<string | undefined>(undefined);
+  useSupersedeOnClose(pendingRetry);
   useEffect(() => {
     // A runId change is a hard boundary: the stale-while-revalidate preservation only applies
     // within a single run, otherwise switching runs while the same file path is selected would
     // caption the previous run's diff, files and head as the new run's.
     const runIdChanged = seenRunIdRef.current !== runId;
     seenRunIdRef.current = runId;
+    const retried = claimRetry(pendingRetry, {
+      readable: runId !== undefined && !bindingPending && root !== null,
+      waits: bindingPending && !runIdChanged && runId !== undefined,
+    });
     if (runId === undefined) {
       setState(EMPTY_STATE);
       return undefined;
     }
     if (bindingPending) {
-      setState((current) =>
-        keepsSettledState(current, runIdChanged) ? current : unavailable("loading"),
-      );
+      const retrying = pendingRetry.current !== null;
+      setState((current) => awaitingState(current, runIdChanged, retrying));
       return undefined;
     }
     if (root === null) {
@@ -222,42 +342,52 @@ function useChangesSnapshot(input: {
       return undefined;
     }
     let cancelled = false;
-    setState((current) =>
-      keepsSettledState(current, runIdChanged)
-        ? current
-        : { ...unavailable("loading"), selectedPath: runIdChanged ? null : current.selectedPath },
-    );
-    void loadChanges(client, root).then(
-      ([status, history]) => {
-        if (cancelled) return;
-        if (!status.available) setState(unavailable("unavailable"));
-        else setState((current) => readyState(current, status, history));
-      },
-      (error: unknown) => {
-        if (cancelled) return;
-        // #4673: the BFF refuses an unpaired window's read before Git runs. That is the same
-        // content-free "unavailable" a paired-session check used to answer, not a transport fault.
-        setState(unavailable(isBrowserSessionRequired(error) ? "unavailable" : "error"));
-      },
-    );
+    setState((current) => awaitingState(current, runIdChanged, retried !== null));
+    readSnapshot({ client, root, retried, setState, isCancelled: () => cancelled });
     return () => {
       cancelled = true;
     };
-  }, [bindingPending, client, epoch, redemptions, root, runId, setState]);
+  }, [bindingPending, client, epoch, pendingRetry, redemptions, root, runId, setState]);
 }
 
-function diffState(
-  response: GitRepositoryDiffResponse,
-): Pick<CodingWorkbenchChangesState, "diff" | "diffStatus" | "diffTruncated" | "diffRefreshing"> {
-  if (!response.available)
-    return { diff: null, diffStatus: "error", diffTruncated: false, diffRefreshing: false };
+type DiffReadState = Pick<
+  CodingWorkbenchChangesState,
+  "diff" | "diffStatus" | "diffTruncated" | "diffRefreshing" | "diffTimedOut" | "diffRetrying"
+>;
+
+function failedDiff(cause: unknown): DiffReadState {
+  return {
+    diff: null,
+    diffStatus: "error",
+    diffTruncated: false,
+    diffRefreshing: false,
+    diffTimedOut: isGitReadTimeout(cause),
+    diffRetrying: false,
+  };
+}
+
+function diffState(response: GitRepositoryDiffResponse): DiffReadState {
+  if (!response.available) return failedDiff(response);
   const parsed = parseUnifiedDiff(response.diff);
   return {
     diff: parsed,
     diffStatus: parsed.files.length === 0 ? "empty" : "ready",
     diffTruncated: response.truncated || parsed.truncated,
     diffRefreshing: false,
+    diffRetrying: false,
   };
+}
+
+// The previous diff stays while a newer one is read. A retry keeps its failure on screen until it is
+// answered, so the control the person pressed keeps the keyboard focus.
+function startDiffRead(
+  current: CodingWorkbenchChangesState,
+  retried: boolean,
+): CodingWorkbenchChangesState {
+  const reading = { ...current, diffRefreshing: true };
+  if (retried) return { ...reading, diffRetrying: true };
+  if (current.diff !== null || current.diffRetrying === true) return reading;
+  return { ...reading, diffStatus: "loading" };
 }
 
 function useSelectedDiff(input: {
@@ -265,48 +395,55 @@ function useSelectedDiff(input: {
   readonly root: string | null;
   readonly epoch: number;
   readonly diffEpoch: number;
+  readonly pendingRetry: PendingRetry;
   readonly state: CodingWorkbenchChangesState;
   readonly setState: Dispatch<SetStateAction<CodingWorkbenchChangesState>>;
 }): void {
-  const { client, diffEpoch, epoch, root, setState, state } = input;
+  const { client, diffEpoch, epoch, pendingRetry, root, setState, state } = input;
   const path = state.selectedPath;
   // A re-pair keeps the snapshot ready and the selection, so the selected diff reads again on the
   // redemption count itself (F65, PR #3452 review).
   const redemptions = useCodingAppSessionRedemptions();
   useEffect(() => {
-    if (state.status !== "ready" || root === null || path === null) return undefined;
+    const retried = takeRetry(pendingRetry);
+    if (state.status !== "ready" || root === null || path === null) {
+      retried?.superseded();
+      return undefined;
+    }
     let cancelled = false;
     // Stale-while-revalidate: leave the previously rendered diff visible while a background
     // refresh fetches the new one. Only surface the loading placeholder when there is nothing
     // to fall back to (initial load or a fresh file selection); otherwise the diff pane would
     // unmount on every change signal, taking any focused control with it.
-    setState((current) => ({
-      ...current,
-      diffRefreshing: true,
-      ...(current.diff === null ? { diffStatus: "loading" as const } : {}),
-    }));
-    void client.getDiff(root, path).then(
+    setState((current) => startDiffRead(current, retried !== null));
+    const read =
+      retried === null
+        ? client.getDiff(root, path)
+        : client.getDiff(root, path, { correlationId: retried.correlationId });
+    void read.then(
       (response) => {
-        if (cancelled) return;
+        if (cancelled) {
+          retried?.superseded();
+          return;
+        }
+        settleGitReadRetry(retried, response);
         if (!response.available && response.reason !== "timeout")
           setState(unavailable("unavailable"));
         else setState((current) => ({ ...current, ...diffState(response) }));
       },
-      () => {
-        if (!cancelled) {
-          setState((current) => ({
-            ...current,
-            diffStatus: "error",
-            diff: null,
-            diffRefreshing: false,
-          }));
+      (error: unknown) => {
+        if (cancelled) {
+          retried?.superseded();
+          return;
         }
+        retried?.failed(error);
+        setState((current) => ({ ...current, ...failedDiff(error) }));
       },
     );
     return () => {
       cancelled = true;
     };
-  }, [client, diffEpoch, epoch, path, redemptions, root, setState, state.status]);
+  }, [client, diffEpoch, epoch, path, pendingRetry, redemptions, root, setState, state.status]);
 }
 
 /** The minimal shape the run-root lock needs. Any hook whose input carries these fields —
@@ -399,18 +536,41 @@ export function useCodingWorkbenchChanges(
   const [state, setState] = useState<CodingWorkbenchChangesState>(EMPTY_STATE);
   const [epoch, setEpoch] = useState(0);
   const [diffEpoch, setDiffEpoch] = useState(0);
-  const retry = useCallback((): void => setEpoch((value) => value + 1), []);
-  const retryDiff = useCallback((): void => setDiffEpoch((value) => value + 1), []);
+  const pendingRetry = useRef<GitReadRetryReport | null>(null);
+  const pendingDiffRetry = useRef<GitReadRetryReport | null>(null);
+  const refresh = useCallback((): void => setEpoch((value) => value + 1), []);
+  const retry = useCallback((): void => {
+    pendingRetry.current = beginGitReadRetry("status-read");
+    refresh();
+  }, [refresh]);
+  const retryDiff = useCallback((): void => {
+    pendingDiffRetry.current = beginGitReadRetry("diff-read");
+    setDiffEpoch((value) => value + 1);
+  }, []);
   const selectPath = useCallback((path: string): void => {
     setState((current) => {
       if (current.selectedPath === path) return current;
       if (!current.files.some((file) => file.path === path)) return current;
-      return { ...current, selectedPath: path, diffStatus: "loading", diff: null };
+      return {
+        ...current,
+        selectedPath: path,
+        diffStatus: "loading",
+        diff: null,
+        diffRetrying: false,
+      };
     });
   }, []);
-  useChangesSnapshot({ ...input, client, root, epoch, setState });
-  useSelectedDiff({ client, root, epoch, diffEpoch, state, setState });
-  useChangeSignalRefresh({ ...input, refresh: retry });
+  useChangesSnapshot({ ...input, client, root, epoch, pendingRetry, setState });
+  useSelectedDiff({
+    client,
+    root,
+    epoch,
+    diffEpoch,
+    pendingRetry: pendingDiffRetry,
+    state,
+    setState,
+  });
+  useChangeSignalRefresh({ ...input, refresh });
   useAgentChangeBroadcast(root, state);
   return { ...state, retry, retryDiff, selectPath };
 }
