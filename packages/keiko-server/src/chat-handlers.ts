@@ -3296,17 +3296,17 @@ async function finalizeAndRecordBufferedTurn(
   return finalized;
 }
 
+type BufferedTurnCommit = Pick<BufferedTurnResult, "userMessage" | "documentDeliveries"> & {
+  readonly response: Pick<NormalizedResponse, "content"> & {
+    readonly usage?: NormalizedResponse["usage"];
+  };
+};
+
 function commitBufferedTurn(
   deps: UiHandlerDeps,
   turn: BufferedTurnContext,
   memory: ConversationMemoryResultWire,
-  result: {
-    readonly userMessage: ChatMessage;
-    readonly response: Pick<NormalizedResponse, "content"> & {
-      readonly usage?: NormalizedResponse["usage"];
-    };
-    readonly documentDeliveries?: readonly ConversationDocumentDeliveryWire[];
-  },
+  result: BufferedTurnCommit,
   answer: KeptChatAnswer,
   memoryActions: readonly ConversationMemoryActionWire[],
   correlationId: string,

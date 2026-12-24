@@ -225,10 +225,8 @@ function rowToMessage(db: DatabaseSync, row: MessageRow): ChatMessage {
     groundedAnswer,
     documentContext,
     attachments: sentAttachments(row, documentContext),
-    toolTranscript:
-      row.role === "user"
-        ? withChatCutAnswers(row.cut_answers_json, history.transcript)
-        : history.transcript,
+    // Only user turns have cut records, so the column reads as empty on any other row.
+    toolTranscript: withChatCutAnswers(row.cut_answers_json, history.transcript),
   };
   return projectChatToolMutationHistory(
     db,

@@ -1467,10 +1467,9 @@ export function updateChatToolTranscript(
     // A regenerated answer of a completed turn may be cut as well.
     const settled = row.client_turn_state !== null && row.client_turn_state !== "pending";
     if (settled && !isCutUpdate(update)) throw invalidRequest("Tool turn is no longer pending.");
-    const current = decodeStoredTranscript(row.tool_transcript_json as string | null, {
-      messageId: id,
-      chatId: row.chat_id,
-    }) ?? {
+    const identity = { messageId: id, chatId: row.chat_id };
+    const stored = row.tool_transcript_json as string | null;
+    const current = decodeStoredTranscript(stored, identity) ?? {
       schemaVersion: 1,
       exchanges: [],
     };
@@ -1481,7 +1480,7 @@ export function updateChatToolTranscript(
     }
     const next = applyUpdate(current, redacted, row.chat_id, id);
     const json = encodeTranscript(next);
-    decodeChatToolTranscript(json, { messageId: id, chatId: row.chat_id });
+    decodeChatToolTranscript(json, identity);
     db.prepare("UPDATE chat_messages SET tool_transcript_json = ? WHERE id = ?").run(json, id);
     return next.exchanges.length;
   });
