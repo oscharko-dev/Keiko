@@ -954,7 +954,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.runtime.disabled":
     "Coding runs are disabled in this installation's configuration. Ask the operator to enable the coding runtime and restart Keiko.",
   "codingWorkbench.runtime.platformUnqualified":
-    "Keiko could not find a supported coding runtime for this installation. Install the Keiko package for this computer with its matching runtime, then restart Keiko.",
+    "Keiko found no coding runtime for this installation. The Coding Workbench runs on Windows and macOS. On one of them, install the Keiko desktop package and restart Keiko. Chat and the other windows work as usual.",
   "codingWorkbench.runtime.npmRuntimePackageMissing":
     "This Keiko was installed with npm, and the coding runtime package for this computer is not installed. Install the Keiko desktop package for this computer instead (on Windows: keiko-windows-x64-setup.exe from the Keiko release page); it brings the coding runtime with it.",
   "codingWorkbench.runtime.managedRuntimePackageMissing":

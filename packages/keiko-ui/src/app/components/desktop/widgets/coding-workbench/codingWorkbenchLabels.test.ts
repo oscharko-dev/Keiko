@@ -2009,6 +2009,18 @@ describe("readinessFacts runtime assurance", () => {
 });
 
 describe("runtimeUnavailableMessageKey", () => {
+  // FU-1224-06.5: a Linux npm installation reports this reason, and no runtime package exists for
+  // it. The sentence names where the Workbench runs before it advises any installation.
+  it.each([
+    ["en", "The Coding Workbench runs on Windows and macOS."],
+    ["de", "Die Coding Workbench läuft unter Windows und macOS."],
+  ] as const)("says where the Workbench runs when no runtime fits (%s)", (locale, sentence) => {
+    const message = translateCodingWorkbench(locale, "codingWorkbench.runtime.platformUnqualified");
+
+    expect(message).toContain(sentence);
+    expect(message).not.toContain("this computer with its matching runtime");
+  });
+
   it("keeps broker and installation causes distinct from an unknown prerequisite", () => {
     expect(runtimeUnavailableMessageKey("gateway-service-unqualified")).toBe(
       "codingWorkbench.gatewayService.unqualified",
