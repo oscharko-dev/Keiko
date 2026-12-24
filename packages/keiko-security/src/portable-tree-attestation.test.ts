@@ -11,6 +11,7 @@ import {
   readdirSync,
   rmSync,
   truncateSync,
+  statSync,
   writeFileSync,
   type PathLike,
   type Mode,
@@ -46,6 +47,7 @@ const observedIo = vi.hoisted(() => ({
   selectedPath: "",
   selectedOpens: 0,
   beforeSelectedOpen: undefined as (() => void) | undefined,
+  onOpen: undefined as ((path: string) => void) | undefined,
   openHandles: 0,
   directoryOrderRoot: "",
   directoryOrderReads: 0,
@@ -75,6 +77,7 @@ vi.mock("node:fs/promises", async (importOriginal) => {
     readdir: async (path: PathLike): Promise<string[]> =>
       observeDirectoryNames(path, await original.readdir(path, { encoding: "utf8" })),
     open: async (path: PathLike, flags: string | number, mode?: Mode): Promise<FileHandle> => {
+      observedIo.onOpen?.(String(path));
       if (path === observedIo.selectedPath) observedIo.beforeSelectedOpen?.();
       const handle = await original.open(path, flags, mode);
       observedIo.openHandles += 1;
@@ -99,6 +102,7 @@ afterEach(async () => {
   observedIo.selectedPath = "";
   observedIo.selectedOpens = 0;
   observedIo.beforeSelectedOpen = undefined;
+  observedIo.onOpen = undefined;
   observedIo.directoryOrderRoot = "";
   observedIo.directoryOrderReads = 0;
   observedIo.onDirectoryOrder = undefined;
@@ -323,7 +327,9 @@ describe("portable KHT1 tree attestation", () => {
         if (count === 1) utimesSync(first, epoch, epoch);
       });
 
-      await expect(result).resolves.toMatchObject({ selectedFileSha256: createHash("sha256").update("old").digest("hex") });
+      await expect(result).resolves.toMatchObject({
+        selectedFileSha256: createHash("sha256").update("old").digest("hex"),
+      });
       expect(events.map((event) => event.op)).toEqual([
         "security.portable-tree-attestation.repeated",
       ]);
@@ -335,20 +341,58 @@ describe("portable KHT1 tree attestation", () => {
     });
 
     it("refuses changed content whose size and write time were put back", async () => {
-      const { root, first } = changeTimeTree();
-      const big = join(root, "z.bin");
-      utimesSync(big, epoch, epoch);
-      // z.bin is hashed before a.txt is opened, so the first look has its old content.
-      observedIo.selectedPath = first;
-      observedIo.beforeSelectedOpen = (): void => {
-        if (observedIo.selectedOpens !== 0) return;
-        writeFileSync(big, Buffer.alloc(4 * 1024 * 1024 + 1, 1));
-        utimesSync(big, epoch, epoch);
+      const { root } = changeTimeTree();
+      utimesSync(join(root, "z.bin"), epoch, epoch);
+      let rewritten = false;
+      // Whatever the directory order: rewrite the file opened first once the second is opened, so
+      // the first look has its old content.
+      const opened: string[] = [];
+      observedIo.onOpen = (path): void => {
+        if (!opened.includes(path)) opened.push(path);
+        if (opened.length !== 2 || rewritten) return;
+        rewritten = true;
+        const read = opened[0] ?? "";
+        writeFileSync(read, Buffer.alloc(statSync(read).size, 1));
+        utimesSync(read, epoch, epoch);
       };
       const { events, result } = await attest(root, () => undefined);
 
       await expect(result).rejects.toThrow(/changed during attestation/u);
       expect(events.at(-1)).toMatchObject({ extra: { differs: ["content"] } });
+    });
+
+    it("refuses an empty folder that appeared between two looks", async () => {
+      const { root, first } = changeTimeTree();
+      let moved = false;
+      const { events, result } = await attest(root, () => {
+        if (moved) return;
+        moved = true;
+        utimesSync(first, epoch, epoch);
+      });
+      await expect(result).resolves.toBeDefined();
+      expect(events).toHaveLength(1);
+
+      const added = changeTimeTree();
+      let looks = 0;
+      const events2: SecurityLogEvent[] = [];
+      await expect(
+        attestPortableSidecarTree(
+          added.root,
+          "a.txt",
+          operation({
+            securityLogSink: {
+              write: (event): void => {
+                events2.push(event);
+                if ((looks += 1) === 1) mkdirSync(join(added.root, "later"));
+              },
+            },
+            yieldControl: () => {
+              if (looks === 0) utimesSync(added.first, epoch, epoch);
+              return Promise.resolve();
+            },
+          }),
+        ),
+      ).rejects.toThrow(/changed during attestation/u);
     });
 
     it("refuses after a bounded number of looks when the time never rests", async () => {
@@ -504,6 +548,7 @@ describe("portable KHT1 tree attestation", () => {
       const controller = new AbortController();
       observedIo.beforeSelectedOpen = (): void => {
         observedIo.beforeSelectedOpen = undefined;
+        observedIo.onOpen = undefined;
         rmSync(path);
         execFileSync("/usr/bin/mkfifo", [path]);
         controller.abort();
