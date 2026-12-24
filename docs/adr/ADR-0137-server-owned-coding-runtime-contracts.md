@@ -565,8 +565,9 @@ so a loop spends tokens and time on nothing.
 call that reaches a paused run waits at one place, the run authority's pause hold, and books
 nothing while it waits. Resume lets it through the ordinary admission; Stop or any other exit from
 the pause makes that admission refuse it; a caller that leaves ends its wait. A pause is the
-person's choice, so it is never counted as a failed turn. The hold ends when the run's own time
-limit runs out: a pause never extends the authority the person accepted. Every runtime-side bound
+person's choice, so it is never counted as a failed turn. A pause does not use up the run's working
+time: every limit of the run's duration moves by the time it was paused, at most 24 hours in all, and
+grants no further action or budget. The hold ends when the run's time limit, moved so, runs out. Every runtime-side bound
 on a call the pause may hold (the generated tool clients, the policy and approval asks, OpenCode's
 provider header wait) outlasts the longest hold through one rule, `outlastingPauseHold`, so the
 server and never the client ends a held call.

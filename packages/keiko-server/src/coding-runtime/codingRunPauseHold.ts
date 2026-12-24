@@ -8,14 +8,16 @@ import {
 import { MAX_RUNTIME_MAX_DURATION_MINUTES } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime";
 
 import { holdRequestReceiveDeadline } from "../runtime-loopback.js";
+import { CODING_RUN_PAUSE_CREDIT_MAX_MS } from "./codingRunActiveClock.js";
 import { PausePlacePool, type PlaceTicket } from "./codingRunPausePlaces.js";
 
 /**
  * The longest a pause can hold one of a run's model or tool calls (#4698 R10): the hold ends when
- * the run's own time limit runs out, and no run is admitted with a limit above this ceiling. A pause
- * never extends the authority the person accepted.
+ * the run's own time limit runs out. A pause does not use up that time, up to the credit's bound, so
+ * a call can be held for the longest admitted run plus the longest credited pause.
  */
-export const CODING_RUN_PAUSE_HOLD_MAX_MS = MAX_RUNTIME_MAX_DURATION_MINUTES * 60_000;
+export const CODING_RUN_PAUSE_HOLD_MAX_MS =
+  MAX_RUNTIME_MAX_DURATION_MINUTES * 60_000 + CODING_RUN_PAUSE_CREDIT_MAX_MS;
 
 /**
  * How many calls of one run may hold a place at its pause gate at once, read or held (#4698
