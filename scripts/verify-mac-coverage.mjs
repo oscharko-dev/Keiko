@@ -5,11 +5,12 @@
 //   node verify-mac-coverage.mjs --base <base commit>
 //
 // The scope of the pull request's tests comes from the environment (`TEST_PACKAGES`, `TEST_UI`,
-// `TEST_COMPLEMENT`), as the jobs before this one decided it. The command waits only while the Mac says,
-// signed and at most a few minutes old, that it is working on exactly this tree. A Mac that finished or
-// stopped and a claim nobody can read end the wait, and GitHub runs every job without an accepted
-// proof. Like verify-mac-proof.mjs,
-// whose rules for signer, register, base and changed files hold here too, a workflow runs dev's copy
+// `TEST_COMPLEMENT`), as the jobs before this one decided it. No proof counts while the lock on proof
+// reuse is closed (docs/qa/process-control.md), read with `GITHUB_REPOSITORY` and `GITHUB_TOKEN`
+// (`actions: read`). The command waits only while the Mac says, signed and at most a few minutes old,
+// that it is working on exactly this tree. A Mac that finished or stopped and a claim nobody can read
+// end the wait, and GitHub runs every job without an accepted proof. Like verify-mac-proof.mjs, whose
+// rules for signer, register, base and changed files hold here too, a workflow runs dev's copy
 // of both files. Node built-ins only.
 
 import { appendFileSync, realpathSync } from "node:fs";
@@ -52,6 +53,16 @@ const CLOCK_SKEW_MS = 5 * 60_000;
 const FAILED_LOOKS = 4;
 const UNREACHABLE = "it cannot be fetched";
 
+// The lock on proof reuse (docs/qa/process-control.md, "The lock on proof reuse").
+const LOCK_WORKFLOW = "process-control.yml";
+const LOCK_JOB = "Local proofs may count";
+const MEASURE_JOB = "Measure the delivery process";
+const LONGEST_SILENCE_MS = 36 * 60 * 60_000;
+/** A run of another event could bring jobs of these names that are not dev's. */
+const CONTROL_EVENTS = new Set(["schedule", "workflow_run", "workflow_dispatch"]);
+const ACTIONS_API = "https://api.github.com/repos";
+const ANSWER_MS = 30_000;
+
 /** The registered coverage jobs, one entry per matrix leg, with `{shard}` filled in. */
 export function coverageChecks(register) {
   return (register.coverage?.jobs ?? []).flatMap(({ legs, ...job }) =>
@@ -60,6 +71,54 @@ export function coverageChecks(register) {
       return { ...JSON.parse(filled), leg };
     }),
   );
+}
+
+async function askActions(path, { repository, token, fetch }) {
+  const response = await fetch(`${ACTIONS_API}/${repository}/actions/${path}`, {
+    headers: {
+      accept: "application/vnd.github+json",
+      authorization: `Bearer ${token}`,
+      "x-github-api-version": "2022-11-28",
+    },
+    signal: globalThis.AbortSignal.timeout(ANSWER_MS),
+  });
+  if (!response.ok) throw new Error(`GitHub answered ${String(response.status)}`);
+  return response.json();
+}
+
+/** A finished run of dev's process control that was not skipped. */
+function isControlOfDev(run, repository) {
+  return (
+    CONTROL_EVENTS.has(run.event) &&
+    run.head_branch === "dev" &&
+    run.head_repository?.full_name === repository &&
+    run.status === "completed" &&
+    run.conclusion !== "skipped"
+  );
+}
+
+/**
+ * Why no local proof may count now, or undefined when the newest process control of dev permits it.
+ * The conclusion of the run is never the permission: an open alarm only skips the job that gives it.
+ */
+async function lockRefusal(github, now) {
+  if (!github.repository || !github.token) return "the lock on proof reuse cannot be asked";
+  try {
+    const query = "branch=dev&status=completed&per_page=100";
+    const listed = await askActions(`workflows/${LOCK_WORKFLOW}/runs?${query}`, github);
+    const run = listed.workflow_runs.find((own) => isControlOfDev(own, github.repository));
+    if (run === undefined) return "dev has no finished process control";
+    const { jobs } = await askActions(`runs/${String(run.id)}/jobs?filter=latest`, github);
+    const named = (name) => jobs.find((job) => job.name === name);
+    if (named(LOCK_JOB)?.conclusion !== "success") {
+      return "the process control permits no local proof";
+    }
+    const age = now - Date.parse(named(MEASURE_JOB)?.completed_at);
+    // A missing time makes the age no number, which is not young enough either.
+    return age <= LONGEST_SILENCE_MS ? undefined : "the process control measured too long ago";
+  } catch (error) {
+    return `the lock on proof reuse cannot be read: ${error.message.split("\n")[0]}`;
+  }
 }
 
 /** What a job uploads under this scope: the failure inventory exists only for a full run. */
@@ -227,19 +286,37 @@ function established({ base, cwd, scope }) {
   return { context: { ...dev, tree, scope, cwd } };
 }
 
-const TIMERS = { now: Date.now, sleep: (ms) => delay(ms) };
+const OUTSIDE = { now: Date.now, sleep: (ms) => delay(ms), fetch: globalThis.fetch };
+
+/** The proofs of the established checkout, unless the lock on proof reuse is closed. */
+async function unlockedProofs(context, github, { now, sleep, fetch, log }) {
+  const locked = () => lockRefusal({ ...github, fetch }, now());
+  let refused = await locked();
+  if (refused === undefined) {
+    const proofs = await collect(coverageChecks(context.register), context, { now, sleep, log });
+    // An alarm may have come while this run waited.
+    if (Object.keys(proofs).length === 0) return proofs;
+    refused = await locked();
+    if (refused === undefined) return proofs;
+  }
+  log(`No coverage proof is accepted: ${refused}.`);
+  return {};
+}
 
 /**
  * The proven jobs of the checkout in `cwd` as `{ id: commit of the proof }`. A job that is missing
- * there runs on GitHub.
+ * there runs on GitHub. `github` names the repository and the token that read the lock.
  */
-export async function awaitProofs(options, { now, sleep, log: write = console.log } = TIMERS) {
+export async function awaitProofs(
+  { github = {}, ...checkout },
+  { now, sleep, fetch, log: write = console.log } = OUTSIDE,
+) {
   // The runner reads commands anywhere in a line, and a path of the change may hold one.
   const log = (text) => write(text.replaceAll(/[^\x20-\x7e]|#|::/gu, "?"));
   try {
-    const { refused, context } = established(options);
+    const { refused, context } = established(checkout);
     if (refused === undefined) {
-      return await collect(coverageChecks(context.register), context, { now, sleep, log });
+      return await unlockedProofs(context, github, { now, sleep, fetch, log });
     }
     log(`No coverage proof is accepted: ${refused}.`);
   } catch (error) {
@@ -248,11 +325,13 @@ export async function awaitProofs(options, { now, sleep, log: write = console.lo
   return {};
 }
 
-export async function main(argv, cwd, environment = process.env, timers = TIMERS) {
+export async function main(argv, cwd, environment = process.env, outside = OUTSIDE) {
   const base = argv[argv.indexOf("--base") + 1];
   const known = argv.includes("--base") && /^[0-9a-f]{40}$/u.test(base ?? "");
   if (!known) console.log("No coverage proof is accepted: --base <commit> is missing.");
-  const proofs = known ? await awaitProofs({ base, cwd, scope: scopeOf(environment) }, timers) : {};
+  const github = { repository: environment.GITHUB_REPOSITORY, token: environment.GITHUB_TOKEN };
+  const options = { base, cwd, scope: scopeOf(environment), github };
+  const proofs = known ? await awaitProofs(options, outside) : {};
   const line = `proofs=${JSON.stringify(proofs)}\n`;
   if (!environment.GITHUB_OUTPUT) process.stdout.write(line);
   else appendFileSync(environment.GITHUB_OUTPUT, line);

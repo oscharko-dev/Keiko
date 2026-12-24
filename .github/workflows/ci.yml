@@ -902,6 +902,9 @@ jobs:
     # Above the longest wait of the verifier, which ends by itself.
     timeout-minutes: 45
     permissions:
+      # The verifier reads the lock on proof reuse from the runs of the process control
+      # (docs/qa/process-control.md).
+      actions: read
       contents: read
     outputs:
       proofs: ${{ steps.verify.outputs.proofs }}
@@ -923,6 +926,7 @@ jobs:
         timeout-minutes: 41
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          GITHUB_TOKEN: ${{ github.token }}
           TEST_PACKAGES: ${{ needs.change-scope.outputs.test-packages }}
           TEST_UI: ${{ needs.change-scope.outputs.test-ui }}
           TEST_COMPLEMENT: ${{ needs.verified-tree.outputs.coverage-complement }}

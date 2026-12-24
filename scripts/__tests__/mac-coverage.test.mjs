@@ -268,6 +268,7 @@ function repository() {
 }
 
 function cleanUp() {
+  vi.useRealTimers();
   vi.restoreAllMocks();
   rmSync(root, { recursive: true, force: true });
 }
@@ -339,23 +340,61 @@ const claimFor = (pr, change = {}) => ({
   ...change,
 });
 
+const REPOSITORY = "oscharko-dev/Keiko";
+const GITHUB = { repository: REPOSITORY, token: "a-token" };
+
+const controlRun = (change) => ({
+  id: 1,
+  event: "schedule",
+  head_branch: "dev",
+  head_repository: { full_name: REPOSITORY },
+  status: "completed",
+  conclusion: "success",
+  ...change,
+});
+
+const controlJobs = (at, { permit = "success", measured = at - HOUR } = {}) => [
+  {
+    name: "Measure the delivery process",
+    conclusion: "success",
+    completed_at: new Date(measured).toISOString(),
+  },
+  { name: "Local proofs may count", conclusion: permit },
+];
+
+const answered = (body, status = 200) => ({
+  ok: status === 200,
+  status,
+  json: async () => body,
+});
+
+/** GitHub as the verifier asks it: the runs of the process control, and the jobs of one of them. */
+function processControl(clock, lock = {}) {
+  const { runs = [controlRun()], jobs = () => controlJobs(clock()), asked = [] } = lock;
+  return async (url, { headers }) => {
+    asked.push(`${headers.authorization} ${url}`);
+    const id = /\/runs\/(\d+)\/jobs/u.exec(url)?.[1];
+    return answered(id === undefined ? { workflow_runs: runs } : { jobs: jobs(Number(id)) });
+  };
+}
+
 /** Verifies with a clock that only the waiting moves; `onSleep` is what happens meanwhile. */
 // `pace` lets one sleep stand for several: a long wait then needs fewer looks, each of which runs git.
-async function verify(
-  pr,
-  { scope = SCOPE, onSleep = () => undefined, start = NOW, pace = 1 } = {},
-) {
+async function verify(pr, options = {}) {
+  const { scope = SCOPE, onSleep = () => undefined, start = NOW, pace = 1 } = options;
+  const { lock, fetch, github = GITHUB } = options;
   let clock = start;
   const lines = [];
   const timers = {
     now: () => clock,
     log: (line) => lines.push(line),
+    fetch: fetch ?? processControl(() => clock, lock),
     sleep: async (ms) => {
       clock += ms * pace;
       onSleep(clock);
     },
   };
-  const proofs = await awaitProofs({ base: pr.base, cwd: work, scope }, timers);
+  const proofs = await awaitProofs({ base: pr.base, cwd: work, scope, github }, timers);
   return { proofs, waited: clock - start, text: lines.join("\n") };
 }
 
@@ -460,6 +499,20 @@ posix("a proof of a coverage job", () => {
     expect((await verify(pr)).proofs).toEqual({});
   });
 
+  it("answers nothing once dev has another workflow than the checkout", async () => {
+    const pr = pullRequest();
+    const merged = git(work, "rev-parse", "HEAD");
+    const changed = WORKFLOW.replace("echo measure", "true");
+    git(work, "checkout", "-q", "dev");
+    commit(WORKFLOW_PATH, changed);
+    git(work, "push", "-q", "origin", "dev");
+    git(work, "checkout", "-q", "--detach", merged);
+    publish(pr, FIRST, statementFor(pr, { definition: definitionDigest(changed, CHECKS[0]) }));
+    const { proofs, text } = await verify(pr);
+    expect(proofs).toEqual({});
+    expect(text).toContain("the checkout has another workflow than dev");
+  });
+
   it("waits while the Mac says so, and takes the proofs as they come", async () => {
     const pr = pullRequest();
     publish(pr, CLAIM, claimFor(pr));
@@ -501,6 +554,7 @@ posix("a proof of a coverage job", () => {
   });
 
   it.each([
+    ["has another format", { schema: 2 }],
     ["promises more than ten minutes", { aliveUntil: new Date(NOW + 11 * MINUTE).toISOString() }],
     ["names another tree", { tree: "0".repeat(40) }],
     ["is a proof of a job", { check: FIRST }],
@@ -579,10 +633,144 @@ posix("a proof of a coverage job", () => {
     const pr = pullRequest();
     const own = publish(pr, FIRST, statementFor(pr, { at: new Date().toISOString() }));
     const file = join(root, "output");
-    const environment = { GITHUB_OUTPUT: file, TEST_UI: "true" };
-    expect(await verifyMain(["--base", pr.base], work, environment)).toBe(0);
-    expect(await verifyMain(["--base", "dev"], work, environment)).toBe(0);
+    const environment = {
+      GITHUB_OUTPUT: file,
+      GITHUB_REPOSITORY: REPOSITORY,
+      GITHUB_TOKEN: "a-token",
+      TEST_UI: "true",
+    };
+    const asked = [];
+    const fetch = processControl(Date.now, { asked });
+    const outside = { now: Date.now, sleep: async () => undefined, fetch };
+    expect(await verifyMain(["--base", pr.base], work, environment, outside)).toBe(0);
+    expect(await verifyMain(["--base", "dev"], work, environment, outside)).toBe(0);
     expect(readFileSync(file, "utf8")).toBe(`proofs={"${FIRST}":"${own}"}\nproofs={}\n`);
+    expect(asked[0]).toMatch(/^Bearer a-token /u);
+  });
+});
+
+posix("the lock on proof reuse", () => {
+  beforeEach(repository);
+  afterEach(cleanUp);
+
+  /** A pull request whose first job is proven and whose Mac still claims the tree. */
+  function proven() {
+    const pr = pullRequest();
+    const own = publish(pr, FIRST, statementFor(pr));
+    publish(pr, CLAIM, claimFor(pr));
+    return { pr, own };
+  }
+
+  const skipped = (change) => controlRun({ conclusion: "skipped", ...change });
+
+  it("is open while the newest process control of dev permits it, at most 36 hours old", async () => {
+    const { pr, own } = proven();
+    const asked = [];
+    const jobs = () => controlJobs(NOW, { measured: NOW - 36 * HOUR + 6 * MINUTE });
+    const { proofs } = await verify(pr, { lock: { jobs, asked } });
+    expect(proofs).toEqual({ [FIRST]: own });
+    const api = `Bearer a-token https://api.github.com/repos/${REPOSITORY}/actions`;
+    expect(asked.slice(0, 2)).toEqual([
+      `${api}/workflows/process-control.yml/runs?branch=dev&status=completed&per_page=100`,
+      `${api}/runs/1/jobs?filter=latest`,
+    ]);
+  });
+
+  it.each(["schedule", "workflow_run", "workflow_dispatch"])(
+    "takes the word of a run started by %s",
+    async (event) => {
+      const { pr, own } = proven();
+      const { proofs } = await verify(pr, { lock: { runs: [controlRun({ event })] } });
+      expect(proofs).toEqual({ [FIRST]: own });
+    },
+  );
+
+  it("passes over skipped runs and runs that are not dev's", async () => {
+    const { pr, own } = proven();
+    const runs = [
+      skipped({ id: 6, event: "workflow_run" }),
+      controlRun({ id: 5, event: "pull_request" }),
+      controlRun({ id: 4, head_repository: { full_name: "someone/Keiko" } }),
+      controlRun({ id: 3, head_branch: "feature" }),
+      controlRun({ id: 2, status: "in_progress", conclusion: null }),
+      controlRun({ id: 1 }),
+    ];
+    const jobs = (id) => controlJobs(NOW, { permit: id === 1 ? "success" : "failure" });
+    expect((await verify(pr, { lock: { runs, jobs } })).proofs).toEqual({ [FIRST]: own });
+  });
+
+  const closed = (change) => ({ jobs: () => controlJobs(NOW, change) });
+
+  it.each([
+    ["skipped the job that permits", closed({ permit: "skipped" }), "permits no local proof"],
+    ["failed the job that permits", closed({ permit: "failure" }), "permits no local proof"],
+    ["has no job that permits", { jobs: () => [] }, "permits no local proof"],
+    ["measured over 36 hours ago", closed({ measured: NOW - 36 * HOUR - 1 }), "too long ago"],
+    [
+      "names no time of its measurement",
+      { jobs: () => [{ name: "Local proofs may count", conclusion: "success" }] },
+      "too long ago",
+    ],
+    ["has no finished run", { runs: [] }, "no finished process control"],
+    ["has skipped runs only", { runs: [skipped()] }, "no finished process control"],
+    [
+      "permits in an older run only",
+      {
+        runs: [controlRun({ id: 2, conclusion: "failure" }), controlRun({ id: 1 })],
+        jobs: (id) => controlJobs(NOW, { permit: id === 1 ? "success" : "skipped" }),
+      },
+      "permits no local proof",
+    ],
+  ])("is closed when the process control %s", async (_, lock, reason) => {
+    const { pr } = proven();
+    const { proofs, waited, text } = await verify(pr, { lock });
+    expect(proofs).toEqual({});
+    // Nothing is waited for that could not count.
+    expect(waited).toBe(0);
+    expect(text).toContain(reason);
+  });
+
+  it.each([
+    ["GitHub refuses", async () => answered({}, 403), "GitHub answered 403"],
+    ["GitHub cannot be reached", async () => Promise.reject(new Error("no route")), "no route"],
+    ["the list of runs is none", async () => answered({}), "cannot be read"],
+    [
+      "the jobs cannot be listed",
+      async (url) =>
+        url.includes("/jobs") ? answered({}, 502) : answered({ workflow_runs: [controlRun()] }),
+      "GitHub answered 502",
+    ],
+  ])("is closed when %s", async (_, fetch, reason) => {
+    const { pr } = proven();
+    const { proofs, waited, text } = await verify(pr, { fetch });
+    expect({ proofs, waited }).toEqual({ proofs: {}, waited: 0 });
+    expect(text).toContain("the lock on proof reuse cannot be read");
+    expect(text).toContain(reason);
+  });
+
+  it.each([
+    ["no token", { repository: REPOSITORY }],
+    ["no repository", { token: "a-token" }],
+  ])("is closed with %s to ask with", async (_, github) => {
+    const { pr } = proven();
+    const asked = [];
+    const { proofs, text } = await verify(pr, { github, lock: { asked } });
+    expect(proofs).toEqual({});
+    expect(text).toContain("cannot be asked");
+    expect(asked).toEqual([]);
+  });
+
+  it("takes back what it has when an alarm comes while it waits", async () => {
+    const { pr } = proven();
+    let permit = "success";
+    const lock = { jobs: () => controlJobs(NOW, { permit }) };
+    const onSleep = () => {
+      permit = "skipped";
+    };
+    const { proofs, waited, text } = await verify(pr, { lock, onSleep });
+    expect(waited).toBeGreaterThan(0);
+    expect(proofs).toEqual({});
+    expect(text).toContain("permits no local proof");
   });
 });
 
@@ -592,24 +780,24 @@ posix("restoring the files", () => {
 
   const inventory = Buffer.from("[]\n");
 
-  function proofWith(pr, change = (list) => list, extra = {}) {
+  const WHOLE = ["report", "inventory"];
+
+  /** A published proof that carries the files named in `carried`, in that order. */
+  function proofWith(pr, change = (list) => list, extra = {}, carried = WHOLE) {
     const report = blob();
-    const packed = pack(report);
-    const shared = Object.entries(packed.shared).map(([name, bytes]) => [`shared-${name}`, bytes]);
-    const files = storeCommit(
-      work,
-      { "file-0": packed.bytes, "file-1": pack(inventory).bytes, ...Object.fromEntries(shared) },
-      "files",
-    );
-    const list = [
-      { artifact: BLOB, name: "blob.json", kind: "report", sha256: sha256(report) },
-      {
-        artifact: "ci-test-failures-unit-1",
-        name: "unit.json",
-        kind: "plain",
-        sha256: sha256(inventory),
-      },
-    ];
+    const parts = {
+      report: { artifact: BLOB, name: "blob.json", bytes: report },
+      inventory: { artifact: "ci-test-failures-unit-1", name: "unit.json", bytes: inventory },
+    };
+    const content = {};
+    const list = carried.map((part, index) => {
+      const { artifact, name, bytes } = parts[part];
+      const packed = pack(bytes);
+      content[`file-${String(index)}`] = packed.bytes;
+      for (const [group, own] of Object.entries(packed.shared)) content[`shared-${group}`] = own;
+      return { artifact, name, kind: packed.kind, sha256: sha256(bytes) };
+    });
+    const files = storeCommit(work, content, "files");
     pushRefs(work, { "refs/mac-coverage-files/20261223/x/y": files });
     const statement = statementFor(pr, { files: { commit: files, list: change(list) }, ...extra });
     return publish(pr, FIRST, statement);
@@ -650,15 +838,22 @@ posix("restoring the files", () => {
       "does not upload",
     ],
     ["no file", () => [], "carries no file"],
-    ["no report", ([report, inventory]) => [{ ...inventory, at: report.name }], "digest"],
+    ["no report", (list) => list, "the proof lacks blob.json", ["inventory"]],
     ["no inventory of a full run", (list) => [list[0]], "the proof lacks unit.json"],
     ["more files than it carries", (list) => [...list, list[0]], "file-2"],
-  ])("writes nothing for %s", (_, change, reason) => {
-    const result = restore(proofWith(pullRequest(), change));
+  ])("writes nothing for %s", (_, change, reason, carried) => {
+    const result = restore(proofWith(pullRequest(), change, {}, carried));
     expect(result).toMatchObject({ code: 1, output: "" });
     expect(result.text).toContain("this job measures itself");
     if (reason !== "file-2") expect(result.text).toContain(reason);
     expect(existsSync(measured())).toBe(false);
+  });
+
+  it("asks a proof of a scoped run for no inventory", () => {
+    const extra = { scope: { ...SCOPE, packages: "one" } };
+    const proof = proofWith(pullRequest(), undefined, extra, ["report"]);
+    expect(restore(proof)).toMatchObject({ code: 0, output: "restored=true\n" });
+    expect(readFileSync(measured()).equals(blob())).toBe(true);
   });
 
   it("writes nothing for a proof of another job, an unknown job, or a name instead of a commit", () => {
@@ -703,7 +898,7 @@ const put = (path, content) => {
   writeFileSync(join(uploads, path), content);
 };
 const planted = plan.planted.filter((path) => existsSync(path));
-const jobs = plan.jobs.map(({ shard, result, files, key }) => {
+const jobs = plan.jobs.map(({ shard, result, files, key, unchecked }) => {
   for (const [path, content] of Object.entries(files)) put(path, Buffer.from(content, "base64"));
   const red = planted.length > 0 && !plan.green;
   if (red) {
@@ -713,7 +908,7 @@ const jobs = plan.jobs.map(({ shard, result, files, key }) => {
   const own = red ? "failure" : result;
   return {
     key: key ?? "ci.yml/coverage/" + shard, name: "Coverage shard (unit " + shard + "/2)",
-    result: own, elapsed: 61000, steps: [{ name: "Measure", outcome: own }],
+    result: own, elapsed: 61000, steps: [{ name: "Measure", outcome: own, unchecked }],
   };
 });
 for (const [path, target] of Object.entries(plan.links)) symlinkSync(target, join(uploads, path));
@@ -726,7 +921,9 @@ if (plan.leftover) {
   writeFileSync(join(other, "result.json"), JSON.stringify({ identity, jobs: [] }));
 }
 writeFileSync(join(run, "result.json"), JSON.stringify({
-  identity: { base, tree: plan.tree ?? git("merge-tree", "--write-tree", base, "HEAD") },
+  identity: {
+    base: plan.base ?? base, tree: plan.tree ?? git("merge-tree", "--write-tree", base, "HEAD"),
+  },
   image: "sha256:x", limits: { arch: plan.arch ?? "arm64" }, lost: plan.lost,
   jobs: [
     ...jobs,
@@ -758,12 +955,11 @@ posix("a run on the Mac", () => {
     others: [],
     links: {},
   };
-  const TODAY = new Date().toISOString().slice(0, 10).replaceAll("-", "");
 
   // `isolated` stands for a Docker of the runner's own, which the steps around the containers need.
   // The fixture's origin is a folder, so it stands for this repository unless a test says otherwise.
   async function run(args, plan = {}, ways = {}) {
-    const { beatMs = HOUR, isolated = true, origins = /./u } = ways;
+    const { beatMs = HOUR, isolated = true, origins = /./u, onLine = () => undefined } = ways;
     const program = join(root, "ci-local.mjs");
     writeFileSync(program, LOCAL_CI);
     writeFileSync(join(root, "plan.json"), JSON.stringify({ ...PLAN, ...plan }));
@@ -771,7 +967,10 @@ posix("a run on the Mac", () => {
     git(work, "checkout", "-q", "dev");
     const lines = [];
     for (const name of ["log", "warn", "error"]) {
-      vi.spyOn(console, name).mockImplementation((line) => lines.push(line));
+      vi.spyOn(console, name).mockImplementation((line) => {
+        lines.push(line);
+        onLine(line);
+      });
     }
     const out = mkdtempSync(join(root, "out-"));
     const usual = ways.work ?? join(out, "work");
@@ -840,6 +1039,44 @@ posix("a run on the Mac", () => {
     const { waited } = await verify(pr, { start: Date.now() });
     expect(waited).toBeGreaterThan(5 * MINUTE);
     expect(waited).toBeLessThanOrEqual(6 * MINUTE);
+  });
+
+  /** The coverage refs origin holds after each push, written down by its receiving program. */
+  function watchPushes() {
+    const log = join(root, "pushes");
+    const program = join(root, "receive-pack");
+    writeFileSync(
+      program,
+      `#!/bin/sh
+git-receive-pack "$@" || exit
+echo push >> '${log}'
+git --git-dir="$1" for-each-ref --format='%(objectname) %(refname)' refs/mac-coverage >> '${log}'
+`,
+      { mode: 0o755 },
+    );
+    git(work, "config", "remote.origin.receivepack", program);
+    const held = (push) =>
+      new Map(
+        push
+          .split("\n")
+          .filter(Boolean)
+          .map((row) => row.split(" ").toReversed()),
+      );
+    return () => readFileSync(log, "utf8").split("push\n").slice(1).map(held);
+  }
+
+  it("says that it has finished only once the proofs are there", async () => {
+    const pr = pullRequest();
+    const pushes = watchPushes();
+    expect((await run(signing(pr))).code).toBe(0);
+    const done = (held) => {
+      const claim = held.get(coverageRef(pr.tree, CLAIM));
+      return JSON.parse(git(work, "show", `${claim}:proof.json`)).done;
+    };
+    const finished = pushes().find(done);
+    expect([...finished.keys()]).toEqual(
+      expect.arrayContaining([coverageRef(pr.tree, FIRST), coverageRef(pr.tree, SECOND)]),
+    );
   });
 
   it("answers only with the job of ci.yml, not with another of the same name", async () => {
@@ -937,6 +1174,65 @@ posix("a run on the Mac", () => {
     expect(refs()).toContain(coverageRef(pr.tree, SECOND));
   });
 
+  it("pushes no proof when no job is green", async () => {
+    const pr = pullRequest();
+    const red = (shard) => ({ shard, result: "failure", files: {} });
+    const { code, text } = await run(signing(pr), { jobs: [red(1), red(2)] });
+    expect(text).toContain("0 proven, published");
+    expect(code).toBe(1);
+    expect(refs()).toEqual([coverageRef(pr.tree, CLAIM)]);
+  });
+
+  it("publishes nothing when it is told to stop while it packs", async () => {
+    const pr = pullRequest();
+    // The first job left no file, so its warning comes while the second one is packed.
+    const onLine = (line) => {
+      if (line.includes("is not proven:")) process.emit("SIGTERM", "SIGTERM");
+    };
+    const jobs = [{ ...green(1), files: {} }, green(2)];
+    const { code, text } = await run(signing(pr), { jobs }, { onLine });
+    expect(text).toContain("the run was stopped");
+    expect(code).toBe(2);
+    expect(refs()).toEqual([coverageRef(pr.tree, CLAIM)]);
+  });
+
+  it("states an unanswered step, which the verifier then refuses", async () => {
+    const pr = pullRequest();
+    const jobs = [{ ...green(1), unchecked: "no local answer" }, green(2)];
+    await run(signing(pr), { jobs });
+    asPullRequest(pr);
+    const { proofs, text } = await verify(pr, { start: Date.now() });
+    expect(Object.keys(proofs)).toEqual([SECOND]);
+    expect(text).toContain("failed or was not checked");
+  });
+
+  it("publishes nothing when the local CI measured on another base", async () => {
+    const pr = pullRequest();
+    const { code, text } = await run(signing(pr), { base: "0".repeat(40) });
+    expect(text).toContain("the local CI measured another tree");
+    expect(code).toBe(2);
+    expect(refs()).toEqual([coverageRef(pr.tree, CLAIM)]);
+  });
+
+  it("measures on no base that dev does not hold", async () => {
+    const pr = pullRequest();
+    const { code, text } = await run(["--head", pr.head, "--no-sign", "--base", pr.head]);
+    expect(text).toContain("merge-base --is-ancestor");
+    expect(text).not.toContain("The run's folder");
+    expect(code).toBe(2);
+  });
+
+  it("takes its own result beside an earlier run of the same change", async () => {
+    const pr = pullRequest();
+    const usual = join(root, "shared-work");
+    mkdirSync(join(usual, "run-0"), { recursive: true });
+    const identity = { base: pr.base, tree: pr.tree };
+    writeFileSync(join(usual, "run-0", "result.json"), JSON.stringify({ identity, jobs: [] }));
+    const { code, text } = await run(signing(pr), {}, { work: usual });
+    expect(text).toContain("2 proven, published");
+    expect(code).toBe(0);
+  });
+
   it("publishes nothing when another tree was measured", async () => {
     const pr = pullRequest();
     expect(await run(signing(pr), { tree: "0".repeat(40) })).toMatchObject({ code: 2 });
@@ -1026,6 +1322,9 @@ readFile(import.meta.filename, async () => {
   });
 
   it("removes results older than two days and keeps the rest", async () => {
+    // One day for the old refs, the run and what is expected: midnight may pass meanwhile.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(NOW);
     const pr = pullRequest();
     const day = (age) => new Date(Date.now() - age * 24 * HOUR).toISOString().slice(0, 10);
     const filesOf = (age) => `refs/mac-coverage-files/${day(age).replaceAll("-", "")}/tree/check`;
@@ -1033,7 +1332,7 @@ readFile(import.meta.filename, async () => {
     const stored = storeCommit(work, { x: "x" }, "old");
     pushRefs(work, Object.fromEntries([...kept, filesOf(3)].map((ref) => [ref, stored])));
     expect((await run(signing(pr))).code).toBe(0);
-    const own = [FIRST, SECOND].map((id) => `refs/mac-coverage-files/${TODAY}/${pr.tree}/${id}`);
+    const own = [FIRST, SECOND].map((id) => `refs/mac-coverage-files/20261223/${pr.tree}/${id}`);
     expect(refs()).toEqual(expect.arrayContaining([...kept, ...own]));
     expect(refs()).not.toContain(filesOf(3));
   });
@@ -1333,6 +1632,8 @@ posix("the comparison with GitHub", () => {
     expect(compare(short, github, SHARDS).equal).toBe(false);
     expect(compare(short, short, SHARDS).equal).toBe(false);
     expect(compare(noUi, noUi, SHARDS).equal).toBe(false);
+    expect(compare(noUi, github, SHARDS).equal).toBe(false);
+    expect(compare(github, noUi, SHARDS).equal).toBe(false);
     expect(compare(github, github).equal).toBe(false);
     expect(registeredShards()).toHaveLength(9);
   });
@@ -1351,6 +1652,11 @@ posix("the comparison with GitHub", () => {
     const summary = join(folder, "summary.json.gz");
     expect(compareMain(["summarize", join(folder, "github"), summary])).toBe(0);
     expect(compareMain(["compare", summary, summary])).toBe(0);
+    const red = blob(1, [["passes", "fail"], ["left out"]]);
+    uploaded("red", Object.fromEntries(registeredShards().map((name) => [name, red])));
+    const differing = join(folder, "differing.json.gz");
+    expect(compareMain(["summarize", join(folder, "red"), differing])).toBe(0);
+    expect(compareMain(["compare", summary, differing])).toBe(1);
     writeFileSync(join(folder, "broken"), "x");
     expect(compareMain(["compare", summary, join(folder, "broken")])).toBe(2);
     expect(compareMain(["toString", summary, summary])).toBe(2);
@@ -1396,9 +1702,14 @@ describe("the registered coverage jobs", () => {
   });
 
   it("require every step that decides the measurement, under its present name", () => {
+    // What a restore skips decides the measurement, but for caches and another base's fast path.
+    const decides = ({ if: condition = "", uses = "" }) =>
+      condition.startsWith("${{ steps.mac-proof.outputs.restored != 'true'") &&
+      !condition.includes("github.base_ref == 'feat/keiko-editor'") &&
+      !uses.startsWith("actions/cache");
     for (const check of checks) {
-      const names = jobOf(check).steps.map(labelOf);
-      expect(names, check.id).toEqual(expect.arrayContaining(check.steps));
+      const names = jobOf(check).steps.filter(decides).map(labelOf);
+      expect(check.steps, check.id).toEqual(names);
       expect(check.steps.some((name) => name.startsWith("Measure "))).toBe(true);
     }
   });
@@ -1416,9 +1727,14 @@ describe("the registered coverage jobs", () => {
       expect([...new Set(check.files.map(({ artifact }) => artifact))].toSorted()).toEqual(
         names.toSorted(),
       );
-      for (const { artifact, name, to } of check.files) {
+      const listed = check.files.map(({ name, to }) => `${to}/${name}`);
+      for (const { artifact, name, to, whenFull } of check.files) {
         const upload = uploads.find((step) => fill(step.with.name, check.leg) === artifact);
         const paths = fill(upload.with.path, check.leg).trim().split("\n");
+        // A path that names a file, not a folder, is a file the proof has to carry.
+        expect(listed).toEqual(expect.arrayContaining(paths.filter((path) => !path.endsWith("/"))));
+        const onlyWhenFull = upload.if.includes("needs.change-scope.outputs.test-packages == ''");
+        expect(whenFull === true, `${artifact}/${name}`).toBe(onlyWhenFull);
         const covering = paths.some(
           (path) => `${to}/${name}` === path || `${to}/`.startsWith(`${path.replace(/\/$/u, "")}/`),
         );
@@ -1441,11 +1757,20 @@ describe("the registered coverage jobs", () => {
     ]) {
       expect(job.if).toContain(part);
     }
-    expect(job.permissions).toEqual({ contents: "read" });
+    // `actions: read` is what the verifier reads the lock on proof reuse with.
+    expect(job.permissions).toEqual({ actions: "read", contents: "read" });
     // The verifier is dev's: what the change brings along never judges its own proof.
-    const run = job.steps.at(-1).run;
-    expect(run).toContain('git show "FETCH_HEAD:scripts/$file"');
-    expect(run).not.toMatch(/node scripts\//u);
+    expect(job.steps.at(-1).run).toBe(
+      [
+        "git fetch --quiet --no-tags origin refs/heads/dev",
+        'mkdir "$RUNNER_TEMP/verifier"',
+        "for file in verify-mac-coverage.mjs verify-mac-proof.mjs; do",
+        '  git show "FETCH_HEAD:scripts/$file" > "$RUNNER_TEMP/verifier/$file"',
+        "done",
+        'node "$RUNNER_TEMP/verifier/verify-mac-coverage.mjs" --base "$BASE_SHA"',
+        "",
+      ].join("\n"),
+    );
     expect(job["timeout-minutes"]).toBeGreaterThan(40);
   });
 
@@ -1500,6 +1825,7 @@ describe("the registered coverage jobs", () => {
     );
     expect(job.steps.at(-1).env).toEqual({
       BASE_SHA: "${{ github.event.pull_request.base.sha }}",
+      GITHUB_TOKEN: "${{ github.token }}",
       TEST_PACKAGES: "${{ needs.change-scope.outputs.test-packages }}",
       TEST_UI: "${{ needs.change-scope.outputs.test-ui }}",
       TEST_COMPLEMENT: "${{ needs.verified-tree.outputs.coverage-complement }}",
@@ -1512,6 +1838,17 @@ describe("the registered coverage jobs", () => {
         expect(from === "./verify-mac-proof.mjs" || from.startsWith("node:"), from).toBe(true);
       }
     }
+  });
+
+  it("read the lock under the names the process control gives its jobs", () => {
+    const control = parse(
+      readFileSync(join(ROOT, ".github/workflows/process-control.yml"), "utf8"),
+    );
+    const names = Object.values(control.jobs).map(({ name }) => name);
+    const verifier = readFileSync(join(ROOT, "scripts/verify-mac-coverage.mjs"), "utf8");
+    for (const name of names) expect(verifier).toContain(`"${name}"`);
+    const events = Object.keys(control.on).toSorted();
+    expect(events).toEqual(["schedule", "workflow_dispatch", "workflow_run"]);
   });
 
   it("are calibrated for the Mac's processor only", () => {

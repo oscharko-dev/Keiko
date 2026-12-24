@@ -30,11 +30,11 @@ reaches the host's kernel settings, so use a virtual machine there.
 The base is `dev` of the remote named `origin`. In a fork, point `origin` at this repository or name
 the base with `--base`.
 
-| Exit | Meaning                                                               |
-| ---: | --------------------------------------------------------------------- |
-|    0 | Every check that ran here passed. Read the `NOT CHECKED` list.        |
-|    1 | A check failed. The report names the job, the step and the log.       |
-|    2 | Nothing was checked: no Docker, a conflict, a dirty tree, no such job |
+| Exit | Meaning                                                                                                                                                      |
+| ---: | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+|    0 | Every check that ran here passed. Read the `NOT CHECKED` list.                                                                                               |
+|    1 | A check failed. The report names the job, the step and the log.                                                                                              |
+|    2 | Nothing was checked: no Docker, a conflict, a dirty tree, no such job. With `--keep-artifacts` also: every check passed, but the uploads could not be copied |
 
 The headline says `PASSED: every job` only when nothing was left unchecked. Otherwise it says
 `PASSED HERE, BUT NOT COMPLETE`. A job with a step that could not be answered is listed under `PARTLY
@@ -84,9 +84,10 @@ names one of these packages as a path or a module, and any file that names a cha
 `packages/` or a script that imports it. A change to the root manifest, the lockfile, a root compiler
 setting, a test configuration, a script those load, `tests/fixtures` or `tests/support` reaches all
 packages. A change to a low package such as `keiko-contracts` therefore
-runs most of the suites and takes correspondingly long. A test that reads a folder or a generated
-result without naming what changed is not found this way. Every result ends with what did not run. The result covers your branch as it is, so fetch and merge `dev`
-first; the command warns when the fetched `dev` has commits the branch lacks.
+runs most of the suites and takes correspondingly long. On Windows the package tests are not run either;
+the result names them. A test that reads a folder or a generated result without naming what changed is
+not found this way. Every result ends with what did not run. The result covers your branch as it is, so
+fetch and merge `dev` first; the command warns when the fetched `dev` has commits the branch lacks.
 
 ## Where the checks come from
 
@@ -333,10 +334,14 @@ look ends, and GitHub measures everything.
 1. The command publishes a signed claim for the tree of head merged onto `dev` and renews it every
    minute. A claim promises six minutes. It reads only `ci.yml` of the change and runs its jobs only in
    containers, never on the Mac itself. The jobs run in the usual work directory of
-   `ci:local`, so only one run of either goes at a time.
+   `ci:local`, so only one run of either goes at a time. A second signed run of the same tree on that Mac
+   is refused while the first one still runs, because it would end the first one's claim.
 2. The job `Mac coverage proof` looks every 15 seconds. It waits only while such a claim holds, and
-   starts no new wait after 38 minutes. Without a claim it ends at once. A Mac that dies costs up to six
-   minutes more. The Mac publishes all proofs together, after its last job.
+   starts no new wait after 38 minutes. Without a claim, or while the lock below is closed, it ends at
+   once. A Mac that dies costs up to six minutes more. The Mac publishes all proofs together, after its
+   last job. It signs nothing measured on a processor the register does not list as calibrated. When every
+   job the change selects is proven, a signed run removes its copy of the uploads; when one is not, it
+   keeps them in its run folder, so the reason can be found.
 3. The results travel through Git, as packed files under `refs/mac-coverage-files/<day>/`. A signed run
    removes those of three or more days ago; `scripts/lib/mac-proof/pack.mjs` says how they are packed.
 4. The signed statement under `refs/mac-coverage/<tree>/<check>` names the tree, the definition of the
@@ -351,6 +356,12 @@ tree, 24 hours, no fork, no `dependabot/` branch, no change of the verification 
 proof also counts for no release and no `hotfix/` branch. A job that is red on the Mac is not a verdict:
 GitHub runs it. While `KEIKO_CI_FULL_TESTS` is set, a change for which `ci:local` would select only some
 packages gets no accepted proof, so do not start the Mac for it.
+
+A coverage proof also obeys [the lock on proof reuse](process-control.md#the-lock-on-proof-reuse). The
+job `Mac coverage proof` asks GitHub for the newest process control of `dev`, with `actions: read`, before
+it waits and again before it accepts what it has. An open stopping alarm, a failed or missing
+measurement, one older than 36 hours or an answer GitHub does not give means no proof, and GitHub runs
+every coverage job.
 
 Before the variable is set, one run of the Mac is compared with GitHub's for the same tree, and the red
 control has to go red. GitHub keeps its uploads for one day; fetch them in time with
@@ -381,10 +392,10 @@ that brings anything new can get a proof from it.
 What stays open:
 
 - The Mac's containers are arm64, GitHub's runners x64. A test that fails only on x64 is seen when a job
-  measures on GitHub: in every release pull request except a hotfix, which runs no coverage job. The
-  `dev` run after the merge reuses the pull request's uploads (ADR-0178), also those a job restored
-  from the Mac and whatever the switch and the register say by then, and while they still exist does
-  not see it.
+  measures on GitHub: in every release pull request except a hotfix, which runs no coverage job, and in
+  the nightly full run of `dev`. The `dev` run after the merge reuses the pull request's uploads
+  (ADR-0178), also those a job restored from the Mac and whatever the switch and the register say by
+  then, and while they still exist does not see it.
 - A proof is only as good as the head it measured, so only a head that the coordinator or the pull
   request's thread named is measured there.
 - The runner measures only a tree that a commit of `dev` holds, with `origin` set to this repository,
