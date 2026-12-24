@@ -1164,11 +1164,11 @@ function modelChipNaming(
   input: TaskStartSectionProps,
   t: CodingWorkbenchTranslate,
 ): { readonly name: string; readonly title: string | undefined } {
-  const selected = input.models.find((model) => model.id === input.selectedModelId);
-  if (selected === undefined) {
+  // A chosen model that cannot be used now is not among the options, and is named all the same.
+  if (input.selectedModelId === null) {
     return { name: t("codingWorkbench.composer.model.label"), title: undefined };
   }
-  const name = t("codingWorkbench.composer.model.selected", { model: selected.id });
+  const name = t("codingWorkbench.composer.model.selected", { model: input.selectedModelId });
   return { name, title: name };
 }
 
@@ -1183,11 +1183,11 @@ function CodingModelControl({ input, t }: ControlProps): ReactNode {
         triggerClassName={MODEL_CHIP_SELECT_CLASS}
         triggerTitle={naming.title}
         value={input.selectedModelId ?? ""}
-        placeholder={t(
+        placeholder={
           setupStep === null
-            ? "codingWorkbench.composer.model.none"
-            : `codingWorkbench.composer.model.setup.${setupStep}`,
-        )}
+            ? (input.selectedModelId ?? t("codingWorkbench.composer.model.none"))
+            : t(`codingWorkbench.composer.model.setup.${setupStep}`)
+        }
         ariaLabel={naming.name}
         menuTitle={t("codingWorkbench.composer.model.menu")}
         menuMinWidth={280}

@@ -1,13 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { act, renderHook, waitFor } from "@testing-library/react";
-import type { ModelCapability } from "@oscharko-dev/keiko-contracts";
 import { CODING_WORKBENCH_RUNTIME_MODEL_ID_MAX_CHARS } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 import { fetchCodingModelChoice, saveCodingModelChoice } from "@/lib/api";
 import {
   CODING_MODEL_CHANNEL,
   CODING_MODEL_STORAGE_KEY,
   loadSavedCodingModel,
-  offeredSavedCodingModel,
   rememberCodingModel,
   resetSavedCodingModelForTests,
   savedCodingModel,
@@ -39,10 +37,6 @@ vi.mock("@/lib/api", async (importOriginal) => ({
   }),
 }));
 
-function model(id: string): ModelCapability {
-  return { id } as ModelCapability;
-}
-
 beforeEach(() => {
   resetSavedCodingModelForTests();
   Object.assign(server, { choice: null, readFails: false, writeFails: false, writes: [] });
@@ -55,15 +49,11 @@ afterEach(() => {
 });
 
 describe("coding model preference (#4849: kept by the server)", () => {
-  it("offers the server's choice in a fresh browser, only while the gateway offers it", async () => {
+  it("offers the server's choice in a fresh browser", async () => {
     server.choice = "gemma-4-31b-it";
     await loadSavedCodingModel();
 
     expect(savedCodingModel()).toBe("gemma-4-31b-it");
-    expect(offeredSavedCodingModel([model("gpt-5.4"), model("gemma-4-31b-it")])?.id).toBe(
-      "gemma-4-31b-it",
-    );
-    expect(offeredSavedCodingModel([model("gpt-5.4")])).toBeUndefined();
   });
 
   it("saves an explicit pick on the server, so a restart or another browser finds it", async () => {

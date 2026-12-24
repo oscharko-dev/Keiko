@@ -122,6 +122,7 @@ import {
   electConversationDefault,
   isCodingWorkbenchModel,
   isCodingWorkbenchProofRenewing,
+  isCodingWorkbenchReadinessCandidate,
   isCodingWorkbenchToolCheckCandidate,
 } from "@oscharko-dev/keiko-contracts/runtime/gateway";
 import { useTranslate } from "@/lib/i18n";
@@ -342,7 +343,6 @@ import {
 } from "./codingWorkbenchRunFacts";
 import { eventsWithRestoredSettlement, useRestoredRunTimeline } from "./codingWorkbenchRestoredRun";
 import {
-  offeredSavedCodingModel,
   rememberCodingModel,
   type SavedCodingModelState,
   useSavedCodingModel,
@@ -1798,11 +1798,7 @@ export function CodingWorkbenchWindow({
 
   // Eligibility can change while the gateway keeps the same catalog object.
   const saved = useSavedCodingModel();
-  const { models: codingModels, heldId } = useCodingModelOffers(
-    chatCatalog,
-    state.selectedModelId,
-    saved.modelId,
-  );
+  const codingModels = useCodingModelOffers(chatCatalog, state.selectedModelId, saved.modelId);
   // Subscribed before the refresh below is requested, so that refresh's own outcome is observed.
   const catalogSettled = useGatewayModelCatalogSettled();
   useEffect(() => requestGatewayModelCatalogRefresh({ check: true }), []);
@@ -1815,7 +1811,7 @@ export function CodingWorkbenchWindow({
     saved,
     chatCatalog,
   );
-  useWorkbenchCatalogEvidence(state, chatCatalog, modelSelection, heldId);
+  useWorkbenchCatalogEvidence(state, chatCatalog, modelSelection);
   const { research, skills } = useRunChannels(state.run.value);
   // Run attribution is answered from the run's OWN workspace for its whole life, never from the
   // live pointer (#3381 review) — see `useCodingWorkbenchRunWorkspace`.
@@ -2194,14 +2190,15 @@ function pendingSelectedSource(
 
 // Why the held selection cannot start although the source still says available. A window left open
 // outlives the 24 h of a tool-calling proof, and nothing re-reads its source (#4630): the proof is
-// then lapsed and waits for the person's explicit check, and a model the check refuted says so. Every
-// other model stays "still checking": the server renews its proof, or the catalog and the source
-// disagree about it until the next read.
+// then lapsed and waits for the person's explicit check, and a model the check refuted says so, as
+// does one that is no chat model any more. Every other model stays "still checking": the server
+// renews its proof, or the catalog and the source disagree about it until the next read.
 function heldSelectionReason(selected: ModelCapability | undefined): string {
   if (selected === undefined) return "model-verification-pending";
   if (selected.conversationReady !== true) return "conversation-not-ready";
   const status = selected.toolCallingVerification?.status;
   if (status === "unsupported") return "no-tool-calling";
+  if (!isCodingWorkbenchReadinessCandidate(selected)) return "non-coding-capable";
   return status === "verified" && isCodingWorkbenchToolCheckCandidate(selected)
     ? "tool-calling-unverified"
     : "model-verification-pending";
@@ -2258,17 +2255,16 @@ function useCodingModelOffers(
   catalog: ChatSessionCatalog | null,
   selected: string | null,
   saved: string | null,
-): { readonly models: readonly ModelCapability[]; readonly heldId?: string } {
+): readonly ModelCapability[] {
   const [windowChoice, setWindowChoice] = useState<string | null>(null);
   const { models, eligible, options } = codingPickerOptions(catalog);
   const choice = models.find((model) => model.id === (selected ?? saved));
-  if (choice === undefined) return { models: options };
+  if (choice === undefined) return options;
   const known = choice.id === saved || choice.id === windowChoice;
   const ready = eligible.includes(choice);
-  if (!ready && !canHoldCodingChoice(choice, known)) return { models: options };
+  if (!ready && !canHoldCodingChoice(choice, known)) return options;
   if (selected !== null && windowChoice !== selected) setWindowChoice(selected);
-  if (ready) return { models: options };
-  return { models: options.includes(choice) ? options : [...options, choice], heldId: choice.id };
+  return ready || options.includes(choice) ? options : [...options, choice];
 }
 
 interface CodingModelSelection {
@@ -2307,17 +2303,17 @@ function useCodingModelSelection(
     loading,
     settled: settled && !loading,
   });
-  const { remembered, adopted } = choice;
+  const { listed, adopted } = choice;
   const next = codingModelToHold(selected?.id, models, choice);
   useEffect(() => {
     if (state.runtimePreference !== "managed-gateway" || !settled) return;
     if (next === state.selectedModelId) return;
     setHumanSelectedId(null);
-    adopted(next, next !== remembered);
+    adopted(next, next !== listed);
     // The window's own choice, not a person's pick: it is read with `check=use` (#4351).
     actions.adoptModel(next);
-  }, [actions, adopted, next, remembered, settled, state.runtimePreference, state.selectedModelId]);
-  useCodingReasoningEffortSelection(state, actions, selected, catalogUnavailable);
+  }, [actions, adopted, listed, next, settled, state.runtimePreference, state.selectedModelId]);
+  useCodingReasoningEffortSelection(state, actions, selected, next, catalogUnavailable);
   return {
     human: state.selectedModelId !== null && humanSelectedId === state.selectedModelId,
     lostChoice: choice.lost,
@@ -2331,34 +2327,37 @@ function useCodingModelSelection(
   };
 }
 
-// #3873: the held model, else the person's choice while the gateway still offers it, else the
-// default. A choice that is gone is never replaced: the person picks another model.
+// #3873: the held model, else the person's choice while the gateway lists it, else the default.
+// A choice that is gone is never replaced: the person picks another model.
 function codingModelToHold(
   selectedId: string | undefined,
   models: readonly ModelCapability[],
   choice: ChosenCodingModel,
 ): string | null {
-  const kept = selectedId ?? offeredSavedCodingModel(models, choice.remembered)?.id;
+  const kept = selectedId ?? choice.listed;
   if (kept !== undefined) return kept;
-  return choice.removed === undefined ? (electedCodingDefault(models)?.id ?? null) : null;
+  return choice.lost === undefined ? (electedCodingDefault(models)?.id ?? null) : null;
 }
 
 function useCodingReasoningEffortSelection(
   state: CodingWorkbenchRuntimeState,
   actions: CodingWorkbenchRuntimeActions,
   selected: ModelCapability | undefined,
+  next: string | null,
   catalogUnavailable: boolean,
 ): void {
+  // A chosen model that cannot be used now keeps the effort chosen for it.
+  const held = selected === undefined && next !== null;
   useEffect(() => {
-    if (catalogUnavailable) return;
+    if (catalogUnavailable || held) return;
     const efforts = selected?.reasoningEfforts ?? [];
     const currentAllowed =
       state.reasoningEffort !== null && efforts.includes(state.reasoningEffort);
-    const next = currentAllowed
+    const effort = currentAllowed
       ? state.reasoningEffort
-      : (efforts.find((effort) => effort === "medium") ?? efforts[0] ?? null);
-    if (next !== state.reasoningEffort) actions.setReasoningEffort(next);
-  }, [actions, catalogUnavailable, selected, state.reasoningEffort]);
+      : (efforts.find((offered) => offered === "medium") ?? efforts[0] ?? null);
+    if (effort !== state.reasoningEffort) actions.setReasoningEffort(effort);
+  }, [actions, catalogUnavailable, held, selected, state.reasoningEffort]);
 }
 
 interface WorkbenchCatalogEvidenceState {
@@ -2397,13 +2396,12 @@ function workbenchCatalogEvidenceSnapshot(
   selectedId: string | null,
   read: NonNullable<ChatSessionCatalog["modelCatalogRead"]>,
   human: boolean,
-  heldId: string | undefined,
 ): WorkbenchCatalogEvidenceSnapshot {
   const selected = read.capabilities.find((model) => model.id === selectedId);
   const fresh = isUsableSelectedCodingModel(selected);
   const selectionDigest = selectedId === null ? undefined : sha256Hex(selectedId);
-  const held =
-    selected !== undefined && !fresh && (selected.id === heldId || isOfferedOrRenewing(selected));
+  // A listed choice that cannot be used now is kept, never replaced; one listed no longer is refused.
+  const held = selected !== undefined && !fresh;
   const usableModelCount = read.capabilities.filter(isUsableSelectedCodingModel).length;
   const catalogDigest = sha256Hex(JSON.stringify([read.capabilities, usableModelCount]));
   return {
@@ -2457,7 +2455,6 @@ function useWorkbenchCatalogEvidence(
   state: CodingWorkbenchRuntimeState,
   catalog: ChatSessionCatalog | null,
   selection: Pick<CodingModelSelection, "human" | "lostChoice">,
-  heldId: string | undefined,
 ): void {
   // A lost choice stays the person's selection in the evidence, also while it comes back: refused,
   // never a fallback.
@@ -2469,10 +2466,10 @@ function useWorkbenchCatalogEvidence(
   useEffect(() => {
     const read = catalog?.modelCatalogRead;
     if (state.runtimePreference !== "managed-gateway" || read === undefined) return;
-    const snapshot = workbenchCatalogEvidenceSnapshot(selectedId, read, human, heldId);
+    const snapshot = workbenchCatalogEvidenceSnapshot(selectedId, read, human);
     reportWorkbenchCatalogDecision(previous.current, snapshot, read.correlationId);
     previous.current = snapshot.next;
-  }, [catalog?.modelCatalogRead, deadline, human, heldId, selectedId, state.runtimePreference]);
+  }, [catalog?.modelCatalogRead, deadline, human, selectedId, state.runtimePreference]);
 }
 
 // Owner decision 2026-12-12: a further Workbench opens beside this one and never waits on this one's

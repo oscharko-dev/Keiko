@@ -9127,15 +9127,26 @@ describe("CodingWorkbenchWindow model selection stability (#3642)", () => {
     expect(liveActions.adoptModel).not.toHaveBeenCalledWith("model-a");
   });
 
-  it("does not adopt a saved model nobody activated; it elects the activated fallback", async () => {
+  // Owner rule since #4951: a chosen model is never replaced, also while it cannot be used. The tests
+  // of the older rule, which elected a ready model instead, were turned around on purpose.
+  it("holds a saved model nobody activated and offers its activation, not another model", async () => {
     await serverChoice("model-b");
     publishCatalog([MODEL_A, { ...MODEL_B, conversationReady: undefined }]);
-    const liveActions = renderWorkbench(liveState({ selectedModelId: null }));
-    expect(liveActions.adoptModel).toHaveBeenCalledWith("model-a");
-    expect(liveActions.adoptModel).not.toHaveBeenCalledWith("model-b");
+    const liveActions = actions();
+    runtimeHookMock.mockReturnValue({ state: liveState(), actions: liveActions });
+    const view = render(<CodingWorkbenchWindow selectedRoot="/repo" />);
+    expect(vi.mocked(liveActions.adoptModel).mock.calls).toEqual([["model-b"]]);
+    runtimeHookMock.mockReturnValue({
+      state: liveState({ selectedModelId: "model-b" }),
+      actions: liveActions,
+    });
+    view.rerender(<CodingWorkbenchWindow selectedRoot="/repo" />);
+    expect(screen.getByRole("button", { name: "Activate model-b" })).toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: "Coding model: model-b" })).toBeInTheDocument();
+    expect(liveActions.adoptModel).toHaveBeenCalledOnce();
   });
 
-  it("removes a refuted configured model from the picker and restores it after recovery", async () => {
+  it("keeps a chosen model whose check failed, names it, and leaves the picker to usable ones", async () => {
     publishCatalog([
       { ...MODEL_A, conversationReady: true },
       { ...MODEL_B, conversationReady: false },
@@ -9144,9 +9155,14 @@ describe("CodingWorkbenchWindow model selection stability (#3642)", () => {
     const state = liveState({ selectedModelId: "model-b", reasoningEffort: "high" });
     runtimeHookMock.mockReturnValue({ state, actions: liveActions });
     const view = render(<CodingWorkbenchWindow selectedRoot="/repo" />);
-    expect(liveActions.adoptModel).toHaveBeenCalledWith("model-a");
+    expect(liveActions.adoptModel).not.toHaveBeenCalled();
+    expect(liveActions.setReasoningEffort).not.toHaveBeenCalled();
+    expect(screen.getByRole("alert")).toHaveTextContent("model-b did not pass");
     const user = userEvent.setup();
-    await user.click(screen.getByRole("combobox", { name: /Coding model/u }));
+    const picker = screen.getByRole("combobox", { name: "Coding model: model-b" });
+    expect(picker).toHaveTextContent("model-b");
+    await user.click(picker);
+    expect(screen.getByRole("option", { name: "model-a" })).toBeInTheDocument();
     expect(screen.queryByRole("option", { name: "model-b" })).not.toBeInTheDocument();
     await user.keyboard("{Escape}");
     vi.mocked(liveActions.adoptModel).mockClear();
@@ -9160,7 +9176,7 @@ describe("CodingWorkbenchWindow model selection stability (#3642)", () => {
     expect(liveActions.adoptModel).not.toHaveBeenCalled();
   });
 
-  it("restores the saved choice after all refuted coding models recover", async () => {
+  it("keeps the saved choice while every coding model is refuted and after they recover", async () => {
     await serverChoice("model-b");
     publishCatalog([{ ...MODEL_B, conversationReady: false }]);
     // The producer publishes no model here (the refuted one is filtered out); the refresh settled.
@@ -9171,15 +9187,9 @@ describe("CodingWorkbenchWindow model selection stability (#3642)", () => {
       actions: liveActions,
     });
     const view = render(<CodingWorkbenchWindow selectedRoot="/repo" />);
-    expect(liveActions.adoptModel).toHaveBeenCalledWith(null);
-    vi.mocked(liveActions.adoptModel).mockClear();
-    runtimeHookMock.mockReturnValue({
-      state: liveState({ selectedModelId: null }),
-      actions: liveActions,
-    });
     publishCatalog([{ ...MODEL_B, conversationReady: true }]);
     view.rerender(<CodingWorkbenchWindow selectedRoot="/repo" />);
-    expect(liveActions.adoptModel).toHaveBeenCalledWith("model-b");
+    expect(liveActions.adoptModel).not.toHaveBeenCalled();
   });
 
   // #3642 selection stability, ADR-0171 D2: a held choice that nobody activated in this process is
@@ -10546,18 +10556,28 @@ describe("CodingWorkbenchWindow model selection stability (#3642)", () => {
         configurationFingerprint: "fingerprint-1",
       },
     },
-  ])("does not hold an actually ineligible configured coding choice (%j)", (patch) => {
-    const unavailable = { ...MODEL_B, ...patch };
-    chatCatalogMock.models = [MODEL_A, unavailable];
-    chatCatalogMock.configuredModelIds = [MODEL_A.id, MODEL_B.id];
-    chatCatalogMock.modelCatalogRead = {
-      capabilities: [MODEL_A, unavailable],
-      source: "background",
-      correlationId: "actual-catalog-123",
-    };
-    const liveActions = renderWorkbench(liveState({ selectedModelId: MODEL_B.id }));
-    expect(liveActions.adoptModel).toHaveBeenCalledWith(MODEL_A.id);
-  });
+  ])(
+    "holds a chosen model that is configured but cannot be used for coding (%j)",
+    async (patch) => {
+      const unavailable = { ...MODEL_B, ...patch };
+      chatCatalogMock.models = [MODEL_A, unavailable];
+      chatCatalogMock.configuredModelIds = [MODEL_A.id, MODEL_B.id];
+      chatCatalogMock.modelCatalogRead = {
+        capabilities: [MODEL_A, unavailable],
+        source: "background",
+        correlationId: "actual-catalog-123",
+      };
+      const liveActions = renderWorkbench(
+        liveState({ canStart: true, selectedModelId: MODEL_B.id }),
+      );
+      expect(liveActions.adoptModel).not.toHaveBeenCalled();
+      expect(liveActions.setReasoningEffort).not.toHaveBeenCalled();
+      const user = userEvent.setup();
+      await user.type(screen.getByLabelText("Task instructions"), "Add a unit test");
+      await user.click(screen.getByRole("button", { name: "Start coding run" }));
+      expect(liveActions.start).not.toHaveBeenCalled();
+    },
+  );
 
   // #3905 AC4: a human choice whose forced tool-call proof lapsed, or was withdrawn because the
   // gateway re-pointed the alias, is not a refused choice. The server renews it by itself and says
@@ -10646,10 +10666,10 @@ describe("CodingWorkbenchWindow model selection stability (#3642)", () => {
         title: "a model that never claimed tool calling",
         patch: { toolCallingVerification: undefined },
       },
-    ])("still falls back from $title even when it is flagged", ({ patch }) => {
+    ])("holds $title too, even when it is flagged", ({ patch }) => {
       present(renewing(patch));
       const liveActions = renderWorkbench(liveState({ selectedModelId: MODEL_B.id }));
-      expect(liveActions.adoptModel).toHaveBeenCalledWith(MODEL_A.id);
+      expect(liveActions.adoptModel).not.toHaveBeenCalled();
     });
 
     it("records the pending choice as held, never as refused, then as restored", () => {
@@ -10949,7 +10969,7 @@ describe("CodingWorkbenchWindow model selection stability (#3642)", () => {
         expect(adoptedModels(liveActions)).toEqual([null, "model-b"]);
       });
 
-      it("goes on asking until the choice is back or the person picks", async () => {
+      it("takes the choice back once it is listed again and then offers its activation", async () => {
         await serverChoice("model-b");
         publishCatalog([MODEL_A]);
         const liveActions = selectingActions(null);
@@ -10958,12 +10978,10 @@ describe("CodingWorkbenchWindow model selection stability (#3642)", () => {
         // Listed again, but nobody activated it yet.
         publishCatalog([MODEL_A, { ...MODEL_B, conversationReady: undefined }]);
         view.rerender(<CodingWorkbenchWindow selectedRoot="/repo" />);
-        expect(screen.getByText(HINT)).toBeInTheDocument();
-        expect(adoptedModels(liveActions)).toEqual([]);
-        publishCatalog([MODEL_A, MODEL_B]);
         view.rerender(<CodingWorkbenchWindow selectedRoot="/repo" />);
         expect(adoptedModels(liveActions)).toEqual(["model-b"]);
         expect(screen.queryByText(HINT)).not.toBeInTheDocument();
+        expect(screen.getByRole("button", { name: "Activate model-b" })).toBeInTheDocument();
       });
 
       it("does not take another window's pick for an answer", async () => {

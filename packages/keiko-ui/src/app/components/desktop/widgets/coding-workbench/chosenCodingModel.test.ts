@@ -25,37 +25,37 @@ describe("useChosenCodingModel", () => {
     const { result, rerender } = renderHook(useChosenCodingModel, {
       initialProps: input({ savedId: "b", offered: [], loading: true, settled: false }),
     });
-    expect(result.current).toMatchObject({ removed: undefined, asks: false, remembered: "b" });
+    expect(result.current).toMatchObject({ lost: undefined, asks: false });
     rerender(input({ savedId: "b", offered: models("a", "b") }));
-    expect(result.current).toMatchObject({ removed: undefined, asks: false, remembered: "b" });
+    expect(result.current).toMatchObject({ lost: undefined, asks: false });
     rerender(input({ savedId: "b", offered: models("a") }));
-    expect(result.current).toMatchObject({ removed: "b", asks: true, remembered: "b" });
+    expect(result.current).toMatchObject({ lost: "b", asks: true, listed: undefined });
   });
 
   it("keeps this window's lost choice when the one another window saved is lost too", () => {
     const { result, rerender } = renderHook(useChosenCodingModel, {
       initialProps: input({ selectedId: "b", savedId: "a", offered: models("a") }),
     });
-    expect(result.current.removed).toBe("b");
+    expect(result.current.lost).toBe("b");
     rerender(input({ savedId: "a", offered: models("c") }));
-    expect(result.current).toMatchObject({ removed: "b", remembered: "b" });
+    expect(result.current).toMatchObject({ lost: "b", asks: true });
   });
 
   it("asks nothing while no other model can be chosen, and asks once one can", () => {
     const { result, rerender } = renderHook(useChosenCodingModel, {
       initialProps: input({ savedId: "b", offered: [] }),
     });
-    expect(result.current).toMatchObject({ removed: "b", asks: false });
+    expect(result.current).toMatchObject({ lost: "b", asks: false });
     rerender(input({ savedId: "b", offered: models("a") }));
-    expect(result.current).toMatchObject({ removed: "b", asks: true });
+    expect(result.current).toMatchObject({ lost: "b", asks: true });
   });
 
   it("lets a default it elected go, and holds the same model once the person picked it", () => {
     const { result, rerender } = renderHook(useChosenCodingModel, { initialProps: input({}) });
     act(() => result.current.adopted("a", true));
     rerender(input({ selectedId: "a", offered: models("c") }));
-    expect(result.current.removed).toBeUndefined();
+    expect(result.current.lost).toBeUndefined();
     act(() => result.current.picked());
-    expect(result.current.removed).toBe("a");
+    expect(result.current.lost).toBe("a");
   });
 });

@@ -1,5 +1,4 @@
 import { useEffect, useSyncExternalStore } from "react";
-import type { ModelCapability } from "@oscharko-dev/keiko-contracts";
 import { CODING_WORKBENCH_RUNTIME_MODEL_ID_MAX_CHARS } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 import { fetchCodingModelChoice, saveCodingModelChoice } from "@/lib/api";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
@@ -7,8 +6,8 @@ import { clientErrorEvidence } from "@/lib/client-error-evidence";
 
 // #3873 live review: after a run with "gemma-4-31b-it" the composer fell back to the first offered
 // model ("gpt-5.4") on the next visit. Only an explicit human choice is saved, never the default the
-// Workbench elects by itself, and a saved choice is honoured only while the gateway still offers
-// it; a removed one is never replaced by the default (`chosenCodingModel.ts`).
+// Workbench elects by itself, and a saved choice is never replaced by that default
+// (`chosenCodingModel.ts`).
 //
 // #4849 (owner decision 2026-12-18): the choice lives on the server
 // (`/api/coding-workbench/model-choice`), so another browser, another port or a cleared profile
@@ -214,14 +213,6 @@ export function rememberCodingModel(modelId: string | null): void {
   picks += 1;
   publish({ loaded: true, modelId: accepted });
   void saveChoice(accepted);
-}
-
-/** The saved model while the gateway still offers it; otherwise nothing. */
-export function offeredSavedCodingModel(
-  models: readonly ModelCapability[],
-  saved: string | null = savedCodingModel(),
-): ModelCapability | undefined {
-  return saved === null ? undefined : models.find((model) => model.id === saved);
 }
 
 /** Test seam: forgets what this page loaded, so each test starts like a fresh page. */
