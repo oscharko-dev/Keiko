@@ -29,8 +29,14 @@ import {
 import { withoutPaths } from "./customer-coding-task.mjs";
 import { installFrom } from "./customer-package.mjs";
 import { reportTimeline } from "./customer-product.mjs";
-import { withPersonsWindow } from "./customer-window.mjs";
-import { ASK_FIRST, FULL_ACCESS, pairCustomerProduct, SUPERVISED } from "./customer-workbench.mjs";
+import { comeBack, withPersonsWindow } from "./customer-window.mjs";
+import {
+  ASK_FIRST,
+  FULL_ACCESS,
+  pairCustomerProduct,
+  selectRepository,
+  SUPERVISED,
+} from "./customer-workbench.mjs";
 
 const TASK_MS = 900_000;
 const SETUP_MS = 900_000;
@@ -135,17 +141,20 @@ const STEPS = [
     parts: ["zeta"],
     text: one("zeta"),
     stopAt: "helper",
+    then: { step: "after-stop", mode: SUPERVISED, parts: ["eta"], text: one("eta") },
   },
-  { step: "after-stop", mode: SUPERVISED, parts: ["eta"], text: one("eta") },
   {
     step: "restart-while-working",
     mode: SUPERVISED,
     parts: ["theta"],
     text: one("theta"),
     restartAt: "helper",
+    then: { step: "after-restart", mode: SUPERVISED, parts: ["alpha"], text: one("alpha") },
   },
-  { step: "after-restart", mode: SUPERVISED, parts: ["alpha"], text: one("alpha") },
 ];
+
+// 1.8.0 keeps a workspace read-only while Undo is offered (known, keiko-lab board and W3).
+const HELD = /read-only while Undo is available/iu;
 
 /** The environment Keiko and nothing else needs: no gateway file, so that it asks for the setup. */
 function newProduct(root, artifact, port) {
@@ -161,7 +170,7 @@ function newProduct(root, artifact, port) {
       npmRuntime: true,
     },
   );
-  return { stateDir, port, pairingSecret, command, repository: join(root, "project") };
+  return { stateDir, port, pairingSecret, command, projects: join(root, "projects") };
 }
 
 /** Pairs the browser of a first start, where no window and no model exist yet. */
@@ -296,31 +305,75 @@ async function attempt(step, { product, models, window, workbench, from }) {
   return record;
 }
 
-async function runStep(step, { product, models, pictures }) {
-  reset(product.repository);
+/** Why the window does not let the person send, in the words it gives them. */
+async function whyBlocked(window) {
+  return window
+    .locator("button.cmp-send")
+    .first()
+    .evaluate((button) =>
+      (button.getAttribute("aria-describedby") ?? "")
+        .split(" ")
+        .map((id) => button.ownerDocument.getElementById(id)?.textContent ?? "")
+        .join(" "),
+    )
+    .catch(() => "");
+}
+
+/** One task in the window as it is, with what the files and the gateway's log say afterwards. */
+async function runTask(step, at) {
+  const { product, window, pictures, repository, models } = at;
   const from = Date.now();
-  const helperModel = models.helper;
-  return withPersonsWindow(product, product.repository, {
+  const record = { step: step.step, mode: step.mode.label };
+  Object.assign(record, await attempt(step, { ...at, product, from }));
+  if (record.refused !== undefined) {
+    const why = `${await whyBlocked(window.first())} ${await window
+      .first()
+      .innerText()
+      .catch(() => "")}`;
+    if (HELD.test(why)) record.known = "second message blocked while Undo is offered (1.8.0)";
+  }
+  await window.page().screenshot({ path: join(pictures, `${step.step}.png`) });
+  record.seconds = Math.round((Date.now() - from) / 1000);
+  record.changed = changed(repository);
+  record.expected = step.parts;
+  record.calls = modelCalls(from);
+  record.subagentModelSeen = Object.keys(record.calls).includes(`${models.helper} ok`);
+  record.told = withoutPaths(
+    await window
+      .first()
+      .innerText()
+      .catch(() => ""),
+  ).slice(-700);
+  return record;
+}
+
+/**
+ * A step in a project and a window of its own. Its follow-up is the second message in that window; where
+ * the known defect blocks it, it is noted, Keiko is started again and the task is still measured.
+ */
+async function runStep(step, { product, models, pictures }, note) {
+  const repository = join(product.projects, step.step);
+  writeProject(repository, models.helper);
+  await selectRepository(await pairCustomerProduct(product), repository);
+  await withPersonsWindow(product, repository, {
     watch: async () => undefined,
     work: async ({ window, workbench }) => {
-      const page = window.page();
-      const record = { step: step.step, mode: step.mode.label };
-      Object.assign(record, await attempt(step, { product, models, window, workbench, from }));
-      await page.screenshot({ path: join(pictures, `${step.step}.png`) });
-      record.seconds = Math.round((Date.now() - from) / 1000);
-      record.changed = changed(product.repository);
-      record.expected = step.parts;
-      record.calls = modelCalls(from);
-      record.subagentModelSeen = Object.keys(record.calls).some(
-        (key) => key === `${helperModel} ok`,
+      const at = { product, models, pictures, repository, window, workbench };
+      note(await runTask(step, at));
+      if (step.then === undefined) return;
+      reset(repository);
+      const next = await runTask(step.then, at);
+      note(next);
+      if (next.known === undefined) return;
+      product.command("stop", false);
+      product.command("start", false);
+      const again = await comeBack(window.first(), product);
+      note(
+        await runTask(
+          { ...step.then, step: `${step.then.step}-after-a-restart` },
+          { ...at, window: again },
+        ),
       );
-      record.told = withoutPaths(
-        await window
-          .first()
-          .innerText()
-          .catch(() => ""),
-      ).slice(-700);
-      return record;
     },
   });
 }
@@ -332,7 +385,6 @@ async function measure(argv) {
   const root = realpathSync(mkdtempSync(join(homedir(), "keiko-subagent-day-")));
   const artifact = installFrom(join(root, "app"), ["npm", ...requested]);
   const product = newProduct(root, artifact, await reservePort());
-  writeProject(product.repository, models.helper);
   const records = [];
   const note = (record) => {
     records.push(record);
@@ -347,11 +399,8 @@ async function measure(argv) {
     if (kind === "setup") return records;
     for (const record of await activate(product, [models.main, models.helper])) note(record);
     for (const step of STEPS) {
-      note(
-        await runStep(step, { product, models, pictures }).catch((error) => ({
-          step: step.step,
-          lab: withoutPaths(error.message.split("\n")[0]),
-        })),
+      await runStep(step, { product, models, pictures }, note).catch((error) =>
+        note({ step: step.step, lab: withoutPaths(error.message.split("\n")[0]) }),
       );
     }
   } finally {
