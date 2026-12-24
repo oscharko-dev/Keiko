@@ -7,6 +7,8 @@ import { createHash } from "node:crypto";
 import { lstatSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 
+import { BenchError } from "./bench-error.mjs";
+
 const MAX_ENTRIES = 200_000;
 // A person may move Keiko's folders with these variables; the bench guards those folders too.
 const FOLDER_VARIABLES = Object.freeze([
@@ -48,18 +50,33 @@ export function realKeikoFolders(env = process.env, platform = process.platform)
   return [...new Set(candidates)];
 }
 
-/** Where `path` really lies: its nearest existing ancestor with every link resolved, then the rest. */
+const ABSENT = new Set(["ENOENT", "ENOTDIR"]);
+
+/**
+ * Where `path` really lies: its nearest existing ancestor with every link resolved, then the rest.
+ * Only an absent part is skipped; a link that cannot be resolved throws, so a guard fails closed.
+ */
 function realLocation(path, real) {
   let existing = resolve(path);
   const rest = [];
   for (;;) {
     try {
       return join(real(existing), ...rest);
-    } catch {
+    } catch (error) {
+      if (!ABSENT.has(error?.code)) throw error;
       if (dirname(existing) === existing) return resolve(path);
       rest.unshift(basename(existing));
       existing = dirname(existing);
     }
+  }
+}
+
+/** A guarded folder's places; one whose link cannot be resolved is compared as written. */
+function folderPlaces(folder, real) {
+  try {
+    return [resolve(folder), realLocation(folder, real)];
+  } catch {
+    return [resolve(folder)];
   }
 }
 
@@ -69,7 +86,7 @@ function within(target, root) {
 
 /**
  * The guarded folder that holds `path` (or is it), or undefined, also through a link on the way.
- * Case is ignored on Windows.
+ * Case is ignored on Windows. A path whose links cannot be resolved throws `output-folder`.
  */
 export function realFolderHolding(
   path,
@@ -78,10 +95,21 @@ export function realFolderHolding(
   real = realpathSync.native,
 ) {
   const fold = (value) => (platform === "win32" ? value.toLowerCase() : value);
-  const places = (value) => [resolve(value), realLocation(value, real)].map(fold);
-  const targets = places(path);
+  let located;
+  try {
+    located = realLocation(path, real);
+  } catch (error) {
+    throw new BenchError(
+      "output-folder",
+      "a link on the way to the output folder cannot be resolved",
+      {
+        cause: error,
+      },
+    );
+  }
+  const targets = [resolve(path), located].map(fold);
   return folders.find((folder) => {
-    const roots = places(folder);
+    const roots = folderPlaces(folder, real).map(fold);
     return targets.some((target) => roots.some((root) => within(target, root)));
   });
 }

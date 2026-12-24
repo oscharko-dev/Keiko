@@ -13,6 +13,7 @@ import {
   readdirSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -149,18 +150,18 @@ function processRuns(pid) {
   }
 }
 
-/**
- * Refuses a mark that another running process holds; a stale mark is left for removal. A mark that
- * another run removed meanwhile is no holder: the caller tries again.
- */
-function refuseHeldLock(lock, pid, alive, read) {
-  let text;
+/** The mark's text, or undefined when there is none (another run may just have removed it). */
+function readMark(lock, read) {
   try {
-    text = read(lock, "utf8");
+    return read(lock, "utf8");
   } catch (error) {
-    if (error?.code === "ENOENT") return;
+    if (error?.code === "ENOENT") return undefined;
     throw error;
   }
+}
+
+/** Refuses a mark that another running process holds. */
+function refuseHeldMark(text, pid, alive) {
   const holder = Number.parseInt(text, 10);
   if (Number.isInteger(holder) && holder !== pid && alive(holder)) {
     throw new BenchError(
@@ -171,25 +172,58 @@ function refuseHeldLock(lock, pid, alive, read) {
 }
 
 /**
+ * Removes the stale mark `text` judged stale, and only that one: it is first renamed aside, which
+ * one run alone can do. A mark that changed meanwhile is another run's fresh one: it is put back.
+ */
+function removeStaleMark(lock, text, { pid, read, rename }) {
+  const aside = `${lock}.${String(pid)}.stale`;
+  try {
+    rename(lock, aside);
+  } catch (error) {
+    if (error?.code === "ENOENT") return;
+    throw error;
+  }
+  if (readMark(aside, read) === text) {
+    rmSync(aside, { force: true });
+    return;
+  }
+  rename(aside, lock);
+  throw new BenchError("output-folder", "another lab run took the output folder meanwhile");
+}
+
+/** Writes the mark unless one is there; true when it was written. */
+function writeMark(lock, own) {
+  try {
+    writeFileSync(lock, own, { flag: "wx" });
+    return true;
+  } catch (error) {
+    if (error?.code !== "EEXIST") throw error;
+    return false;
+  }
+}
+
+/**
  * Marks a claimed output folder as used by this process, so a second run on the same folder cannot
  * empty the first one's sandboxes. A mark left by a process that no longer runs is taken over.
- * Returns the function that removes the mark.
+ * Returns the function that removes the mark, and only while it is still this process's own.
  */
 export function lockLabOutput(
   outDir,
   bench,
-  { pid = process.pid, alive = processRuns, read = readFileSync } = {},
+  { pid = process.pid, alive = processRuns, read = readFileSync, rename = renameSync } = {},
 ) {
   const lock = join(resolve(outDir), `.keiko-lab-${bench}-running`);
+  const own = `${String(pid)}\n`;
   for (let attempt = 0; attempt < 2; attempt += 1) {
-    try {
-      writeFileSync(lock, `${String(pid)}\n`, { flag: "wx" });
-      return () => rmSync(lock, { force: true });
-    } catch (error) {
-      if (error?.code !== "EEXIST") throw error;
+    if (writeMark(lock, own)) {
+      return () => {
+        if (readMark(lock, read) === own) rmSync(lock, { force: true });
+      };
     }
-    refuseHeldLock(lock, pid, alive, read);
-    rmSync(lock, { force: true });
+    const text = readMark(lock, read);
+    if (text === undefined) continue;
+    refuseHeldMark(text, pid, alive);
+    removeStaleMark(lock, text, { pid, read, rename });
   }
   throw new BenchError("output-folder", "the output folder could not be marked as in use");
 }

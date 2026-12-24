@@ -6,6 +6,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -565,16 +566,52 @@ describe("result file", () => {
     expect(existsSync(mark)).toBe(false);
     // A mark another run removed between the failed write and the read is no holder: try again.
     writeFileSync(mark, "100\n");
+    let reads = 0;
     const vanished = lockLabOutput(out, "upgrade-lab", {
       pid: 400,
       alive: () => true,
-      read: () => {
+      read: (file, encoding) => {
+        reads += 1;
+        if (reads > 1) return readFileSync(file, encoding);
         rmSync(mark);
         throw Object.assign(new Error("gone"), { code: "ENOENT" });
       },
     });
     expect(readFileSync(mark, "utf8")).toBe("400\n");
+    // A release removes only its own mark, never one another run has written since.
+    writeFileSync(mark, "500\n");
     vanished();
+    expect(readFileSync(mark, "utf8")).toBe("500\n");
+    // Another run's fresh mark that replaced the stale one before the takeover is put back.
+    writeFileSync(mark, "100\n");
+    expect(() =>
+      lockLabOutput(out, "upgrade-lab", {
+        pid: 600,
+        alive: () => false,
+        rename: (from, to) => {
+          if (from === mark) writeFileSync(mark, "700\n");
+          renameSync(from, to);
+        },
+      }),
+    ).toThrow(
+      expect.objectContaining({
+        reason: "output-folder",
+        message: "another lab run took the output folder meanwhile",
+      }),
+    );
+    expect(readFileSync(mark, "utf8")).toBe("700\n");
+    // A stale mark another run took over first is gone at the rename: try again.
+    writeFileSync(mark, "100\n");
+    const second = lockLabOutput(out, "upgrade-lab", {
+      pid: 800,
+      alive: () => false,
+      rename: (from) => {
+        rmSync(from);
+        throw Object.assign(new Error("gone"), { code: "ENOENT" });
+      },
+    });
+    expect(readFileSync(mark, "utf8")).toBe("800\n");
+    second();
     writeFileSync(mark, "100\n");
     expect(() =>
       lockLabOutput(out, "upgrade-lab", {
@@ -715,6 +752,40 @@ describe("real Keiko folders", () => {
     expect(realFolderHolding(join(root, "gone", "x"), [join(root, "gone")])).toBe(
       join(root, "gone"),
     );
+  });
+
+  it("finds a guarded folder that is itself a link, ignores case on Windows, and fails closed", () => {
+    const data = resolve("/DATA/keiko-state");
+    const guarded = resolve("/home/p/.keiko");
+    // The guarded folder is a link to /DATA/keiko-state; the output folder lies in the real place.
+    const real = (path) => {
+      if (path === guarded) return data;
+      throw Object.assign(new Error("absent"), { code: "ENOENT" });
+    };
+    expect(realFolderHolding(join(data, "lab"), [guarded], "linux", real)).toBe(guarded);
+    // Resolved, the output folder's case differs from the guarded folder's: equal on Windows only.
+    const inData = resolve("/data/keiko-state/lab");
+    expect(realFolderHolding(inData, [guarded], "win32", real)).toBe(guarded);
+    expect(realFolderHolding(inData, [guarded], "linux", real)).toBeUndefined();
+    // A link on the way that cannot be resolved refuses the output folder.
+    const denied = () => {
+      throw Object.assign(new Error("denied"), { code: "EPERM" });
+    };
+    expect(() => realFolderHolding(resolve("/x/lab"), [guarded], "win32", denied)).toThrow(
+      expect.objectContaining({ reason: "output-folder" }),
+    );
+    // A guarded folder that cannot be resolved is compared as written; the others still count.
+    const deniedFolder = (path) => {
+      if (path === guarded) throw Object.assign(new Error("denied"), { code: "EACCES" });
+      throw Object.assign(new Error("absent"), { code: "ENOENT" });
+    };
+    const other = resolve("/elsewhere");
+    expect(realFolderHolding(join(other, "lab"), [guarded, other], "linux", deniedFolder)).toBe(
+      other,
+    );
+    expect(
+      realFolderHolding(resolve("/third/lab"), [guarded], "linux", deniedFolder),
+    ).toBeUndefined();
   });
 
   it("lists a guarded folder that is a link where it points, and a dangling one as gone", () => {

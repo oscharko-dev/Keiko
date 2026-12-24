@@ -152,6 +152,7 @@ vi.mock("../testing/upgrade-lab/scenario.mjs", async (importOriginal) => ({
   ...(await importOriginal()),
   // Publishes its section first, as the real one does, so a failure after it keeps the section.
   runStartVersion: async (context) => {
+    await fakes.duringRun?.(context);
     const section = fakes.sections.shift() ?? {
       from: context.from.label,
       scenarios: { clean: [{ id: "chat", status: "kept", part: null }] },
@@ -202,7 +203,7 @@ vi.mock("../testing/upgrade-lab/session/real-folders.mjs", () => ({
 
 const { DAMAGE_KINDS } = await import("../testing/upgrade-lab/damage.mjs");
 const { runStartVersion } = await vi.importActual("../testing/upgrade-lab/scenario.mjs");
-const { main } = await import("../testing/upgrade-lab/run.mjs");
+const { main, stopAndExit } = await import("../testing/upgrade-lab/run.mjs");
 
 const roots = [];
 function tempRoot() {
@@ -238,6 +239,7 @@ beforeEach(() => {
     verified: [],
     publishBeforeError: false,
     pairFailAt: 0,
+    duringRun: undefined,
     insideReal: false,
     realTruncated: false,
   });
@@ -632,6 +634,25 @@ describe("main", () => {
     const log = readFileSync(join(out, "bench-error.log"), "utf8");
     expect(log).toContain("the unclean seed broke");
     expect(log).toContain("the negative control missed its damage: 1.6.0/pod");
+  });
+
+  it("removes the run's own output-folder mark when the run is interrupted", async () => {
+    const out = join(tempRoot(), "interrupted");
+    const mark = join(out, ".keiko-lab-upgrade-lab-running");
+    const seen = [];
+    fakes.duringRun = async () => {
+      fakes.duringRun = undefined;
+      seen.push(existsSync(mark));
+      // Only the exit and the console are replaced: the mark comes from the running run itself.
+      await stopAndExit("bench failure (interrupted by SIGINT)", {
+        exit: (code) => seen.push(code),
+        write: () => undefined,
+        waitMs: 10,
+      });
+      seen.push(existsSync(mark));
+    };
+    await main(["--from", "1.6.0", "--to", "checkout", "--out", out], { log: () => undefined });
+    expect(seen).toEqual([true, 2, false]);
   });
 
   it("voids a run whose real Keiko folders could not be listed whole", async () => {
