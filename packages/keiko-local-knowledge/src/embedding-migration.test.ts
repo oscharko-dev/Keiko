@@ -1,9 +1,12 @@
 // Changing the central embedding model (#4821): the target model is embedded into a shadow table
 // while the old vectors keep answering, and one transaction moves every ready pod at once.
 
+import { persistChunkIndexedText } from "./indexing/chunk-indexed-text-persist.js";
+import { createEncryptedContentCipher } from "./store-content-cipher.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type {
+  ChunkId,
   EmbeddingModelIdentity,
   KnowledgeCapsuleId,
   KnowledgeSourceId,
@@ -849,5 +852,49 @@ describe("central embedding-model migration (#4821)", () => {
     const [pod] = listEmbeddingMigrationPods(store);
     expect(pod).toMatchObject({ state: "pending" });
     expect(pod?.errorCode).toBeUndefined();
+  });
+
+  // Encryption seals the same text differently every time, so only the writer can tell an unchanged
+  // rewrite from a changed one.
+  it("keeps the shadow vector when the same indexed text is persisted again, sealed or not", async () => {
+    const store = await twoPodStore();
+    const { db } = store._internal;
+    const cipher = createEncryptedContentCipher(new Uint8Array(32).fill(7));
+    const chunk = db
+      .prepare("SELECT id FROM chunks WHERE capsule_id = :c ORDER BY document_id, order_index")
+      .get({ c: String(POD_A) }) as { readonly id: ChunkId };
+    const row = {
+      capsuleId: POD_A,
+      chunkId: chunk.id,
+      contextualRetrievalKey: "key-1",
+      contextPrefix: "where the passage stands",
+      augmentedText: "where the passage stands: the passage",
+      contextStatus: "generated",
+      updatedAt: 1,
+    } as const;
+    // The fixture wrote this chunk in the clear; an encrypted store holds sealed columns only.
+    db.prepare("UPDATE chunks SET augmented_text = NULL, context_prefix = NULL WHERE id = :id").run(
+      {
+        id: chunk.id,
+      },
+    );
+    persistChunkIndexedText(db, cipher, row);
+    startEmbeddingMigration(store, TARGET, [{ capsuleId: POD_A, choice: "reindex" }]);
+    await reembedPodIntoShadow(store, POD_A, options(adapterFor(TARGET)));
+    const embedded = count(store, SHADOW, POD_A);
+
+    persistChunkIndexedText(db, cipher, { ...row, contextualRetrievalKey: "key-2", updatedAt: 2 });
+
+    expect(count(store, SHADOW, POD_A)).toBe(embedded);
+    expect(
+      db
+        .prepare(
+          "SELECT contextual_retrieval_key AS k, context_updated_at AS at FROM chunks WHERE id = :id",
+        )
+        .get({ id: chunk.id }),
+    ).toEqual({ k: "key-2", at: 2 });
+
+    persistChunkIndexedText(db, cipher, { ...row, augmentedText: "a changed passage" });
+    expect(count(store, SHADOW, POD_A)).toBe(embedded - 1);
   });
 });
