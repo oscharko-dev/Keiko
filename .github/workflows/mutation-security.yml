@@ -14,13 +14,19 @@ concurrency:
 permissions: {}
 
 jobs:
-  mutation-quality-gate:
-    name: Full mutation regression
+  # One run of everything lost its machine every night (#4814): 16 test runners on four cores. Each
+  # part now has a machine of its own and a limit well below the 73 minutes at which the first one
+  # was lost. A part is green when it measured; what it found is judged below.
+  mutation:
+    name: Mutation part (${{ matrix.part }})
     runs-on: ubuntu-latest
-    timeout-minutes: 180
+    timeout-minutes: 70
     permissions:
       contents: read
-      issues: write
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [gateway-1, gateway-2, stores-1, stores-2, authority, debug-launch-1, debug-launch-2, debug-launch-3]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -34,19 +40,68 @@ jobs:
         run: node scripts/check-runtime-toolchain.mjs --exact
       - run: npm ci --ignore-scripts
       - run: npm run build:packages
-      - name: Run security mutation suite
+      - name: Run one part of the security mutation suite
+        env:
+          MUTATION_PART: ${{ matrix.part }}
+        run: node scripts/run-security-mutation-suite.mjs --part "${MUTATION_PART}"
+      - name: Keep the report for the verdict
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mutation-report-${{ matrix.part }}
+          path: reports/mutation/parts/${{ matrix.part }}.json
+          if-no-files-found: error
+          # A part that is started again replaces its report: same commit, same sources.
+          overwrite: true
+          retention-days: 14
+
+  # On a machine of its own, and whatever became of the parts: a part that was lost cannot report
+  # that itself, and a lane that fails silently is worse than no lane (KEIKO-0588).
+  mutation-quality-gate:
+    name: Full mutation regression
+    needs: mutation
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26.13.1"
+          package-manager-cache: false
+      - name: Verify governed Node.js/npm toolchain
+        run: node scripts/check-runtime-toolchain.mjs --exact
+      - name: Fetch the reports of the parts
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: mutation-report-*
+          merge-multiple: true
+          path: reports/mutation/parts
+      - name: Judge all parts
         id: mutation
         continue-on-error: true
-        run: npm run test:mutation:security
-      # A scheduled quality lane that fails silently is worse than no lane: an unnoticed failure lets
-      # security-mutation regressions accumulate on `dev` invisibly. Mirroring the failure-persistence
-      # pattern from nightly-perf-evidence.yml so a broken run files (or updates) a tracking issue
-      # instead of scrolling by in Actions history unseen. KEIKO-0588.
+        run: |
+          status=0
+          node scripts/run-security-mutation-suite.mjs --verdict > verdict.txt 2>&1 || status=$?
+          cat verdict.txt
+          {
+            echo "verdict<<END_OF_VERDICT"
+            grep -E '^mutation-(security|quality): (NOT MEASURED|FAIL|PASS)' verdict.txt || true
+            echo "END_OF_VERDICT"
+          } >> "${GITHUB_OUTPUT}"
+          echo "status=${status}" >> "${GITHUB_OUTPUT}"
+          exit "${status}"
       - name: Report mutation failure as a tracking issue
         if: ${{ steps.mutation.outcome == 'failure' }}
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          VERDICT: ${{ steps.mutation.outputs.verdict }}
         run: |
           title="Security mutation suite failed on ${GITHUB_REF_NAME}"
           # Marker in the body, never in the title (issue #2740 mode) — a search that matches prose
@@ -54,12 +109,18 @@ jobs:
           marker="<!-- mutation-security:${GITHUB_REF_NAME} -->"
           existing=$(gh issue list --repo "${GITHUB_REPOSITORY}" --state open --search "\"${marker}\" in:body" --json number --jq '.[0].number // empty')
           # shellcheck disable=SC2016
-          body=$(printf '%s\n\nThe scheduled full security mutation regression suite (`npm run test:mutation:security`) failed on `%s`. The second-order mutation proof for the security-critical modules is unavailable or regressed; required pull-request and release CI remain the authoritative gating surface.\n\nRun: %s\n\nInvestigate locally with the same command, and land the repair before the next scheduled run. If the regression is intentional (e.g. a covered module was removed), update the mutation manifest in the same PR.' "${marker}" "${GITHUB_REF_NAME}" "${RUN_URL}")
+          body=$(printf '%s\n\nThe scheduled security mutation run is red on `%s`.\n\n```text\n%s\n```\n\n`NOT MEASURED` means that a part left no report about the present sources, so nothing is known about its sources: repair the lane first. `FAIL` means that the second-order mutation proof for the security-critical modules regressed. Required pull-request and release CI remain the authoritative gating surface.\n\nRun: %s\n\nTo see every regression, put the `mutation-report-*` artifacts of this run into `reports/mutation/parts/` and run `node scripts/run-security-mutation-suite.mjs --verdict` on the same commit; `--part <name>` measures one part again. Land the repair before the next scheduled run. If the regression is intentional (e.g. a covered module was removed), update the mutation manifest in the same PR.' "${marker}" "${GITHUB_REF_NAME}" "${VERDICT}" "${RUN_URL}")
           if [ -n "${existing}" ]; then
             gh issue comment "${existing}" --repo "${GITHUB_REPOSITORY}" --body "${body}"
           else
             gh issue create --repo "${GITHUB_REPOSITORY}" --title "${title}" --body "${body}"
           fi
+      # The process control knows this step by its name. It also runs when the issue could not be written.
+      - name: Stop without a verdict
+        if: ${{ !cancelled() && steps.mutation.outcome == 'failure' && steps.mutation.outputs.status == '3' }}
+        run: |
+          echo "A part left no report, so nothing was judged on ${GITHUB_REF_NAME}."
+          exit 1
       - name: Fail the lane after reporting
         if: ${{ steps.mutation.outcome == 'failure' }}
         run: |

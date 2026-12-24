@@ -630,6 +630,7 @@ it("re-runs exactly these lanes", () => {
     ".github/workflows/ci.yml",
     ".github/workflows/coding-workbench-customer-shape.yml",
     ".github/workflows/macos-native-boundary.yml",
+    ".github/workflows/nightly-test-control.yml",
     ".github/workflows/portable-assets.yml",
     ".github/workflows/workflow-hygiene.yml",
   ]);

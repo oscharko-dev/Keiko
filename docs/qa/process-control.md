@@ -166,8 +166,8 @@ grew after the answer was written, or less than a minute before it, the answer c
 alarm stays open: read the longer list and post a new answer. A list longer than 300 entries says how
 many are missing. Whatever an answer did not cover stays counted, also a result that arrives late, and
 the account continues at half its limit or higher, so a countermeasure that does not work alarms again
-soon. Alarms about a missing run, a red full control or a failed measurement close by themselves when
-the condition ends.
+soon. Alarms about a missing or repeatedly red run, a red full control or a failed measurement close by
+themselves when the condition ends.
 
 ## When it goes silent
 
@@ -175,10 +175,20 @@ A control that stops working must not look like a calm process:
 
 - **A scheduled quality run is missing.** Daily runs are overdue after 36 hours, weekly ones after 8
   days, counted from their start. The longest distance between two starts of a daily run from 2026-10-22
-  to 2026-12-22 was 32.4 hours, so the usual delay raises no alarm. A run that was cancelled or got no
-  runner counts as missing, and re-running an old night does not make it fresh. A run by hand counts
+  to 2026-12-22 was 32.4 hours, so the usual delay raises no alarm. A run that was cancelled, got
+  no runner, lost its machine or ended without a verdict counts as missing, and re-running an old
+  night does not make it fresh. A lost machine leaves a red job in which no step failed: GitHub shows
+  a failure, but nothing was measured. A job that joins the results of others ends with the step
+  `Stop without a verdict` when one of them is missing. A job that failed by its own step, such as a
+  broken build or a part whose tests could not start, still makes the run red. A run by hand counts
   only if it did the watched work: `e2e-extended.yml` can also be started for another proof alone. For
   `codeql.yml` a run after a merge is as good as the weekly one.
+- **A watched workflow is red twice in a row**, by schedule, by hand or after a merge. The alarm
+  `failing-<workflow>` names the jobs that
+  stayed red and those that are red only in the newest run. A nightly nobody repairs hides the next
+  defect behind its red: from 18 to 22 December 2026 `e2e-extended.yml` was never green, and a push that
+  could not work stood behind outdated test steps. It never stops proof reuse and ends with the next
+  green run, not while runs are missing. The full control has its own alarm, after one red run.
 - **A watched signal is red.** The nightly Sonar analysis of `dev` gates nothing and nobody waits for
   it, so its red run raises an alarm that closes with the next green night. A re-run of an older night
   does not close it.

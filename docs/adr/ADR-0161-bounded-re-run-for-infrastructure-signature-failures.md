@@ -118,6 +118,10 @@ native-boundary lane lost their only job the same way between 2026-12-17 and 202
 run `50323781993`). A release publish keeps the bound of one
 re-run in `classifyRunJobs`.
 
+`nightly-test-control.yml` joined the same day. It calls `ci.yml` for one commit of `dev`, so a second
+execution asserts what the first one would have. Run `51022576677` got no runner for two macOS jobs;
+without a finished night the process control stops the reuse of proofs until a person starts it again.
+
 A pull-request run is re-run only while an open pull request has the head it measured **and** no later
 run of the same workflow exists for that branch; otherwise it classifies `superseded`. A re-run keeps
 the event payload of its run: it would enter the pull request's concurrency group, cancel the newer

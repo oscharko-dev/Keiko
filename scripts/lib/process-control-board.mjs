@@ -6,6 +6,8 @@ import { cleanStreak, SHOWN } from "./process-control-reviews.mjs";
 import {
   accountText,
   CONTROL_KEY,
+  FAILING_PREFIX,
+  MISSING_PREFIX,
   DISAGREEMENT_KEY,
   FLOW_LIMITS_KEY,
   MEASUREMENT_KEY,
@@ -174,15 +176,28 @@ function resolvedBody(alarm, at) {
 function clearsItself(key) {
   return (
     [CONTROL_KEY, MEASUREMENT_KEY, DISAGREEMENT_KEY, FLOW_LIMITS_KEY].includes(key) ||
-    key.startsWith("missing-") ||
-    key.startsWith("failing-")
+    key.startsWith(MISSING_PREFIX) ||
+    key.startsWith(FAILING_PREFIX)
   );
 }
+
+/**
+ * Whether an open alarm without a signal waits on: for its answer, or, when the workflow gave no run
+ * since it was red, for a run at all, because nobody has seen it green.
+ */
+function staysOpen({ key }, signalling) {
+  if (!clearsItself(key)) return true;
+  return (
+    key.startsWith(FAILING_PREFIX) && signalling.has(key.replace(FAILING_PREFIX, MISSING_PREFIX))
+  );
+}
+
+const signallingKeys = ({ alarms }) => new Set(alarms.map(({ key }) => key));
 
 /** What must change on the board: comments to add, to update and to mark as resolved. */
 export function boardChanges(board, evaluation, writtenAt) {
   const open = new Map(board.filter(isOpen).map((alarm) => [alarm.key, alarm]));
-  const signalling = new Set(evaluation.alarms.map(({ key }) => key));
+  const signalling = signallingKeys(evaluation);
   const changes = [];
   for (const alarm of evaluation.alarms) {
     const body = alarmBody(alarm);
@@ -197,7 +212,7 @@ export function boardChanges(board, evaluation, writtenAt) {
     }
   }
   for (const alarm of open.values()) {
-    if (signalling.has(alarm.key) || !clearsItself(alarm.key)) continue;
+    if (signalling.has(alarm.key) || staysOpen(alarm, signalling)) continue;
     changes.push({
       kind: "resolve",
       key: alarm.key,
@@ -209,14 +224,13 @@ export function boardChanges(board, evaluation, writtenAt) {
 }
 
 /**
- * The keys open after this measurement: everything signalling now, plus every alarm that still
- * waits for its answer although the newest numbers look better.
+ * The keys open after this measurement: everything signalling now, plus every alarm that stays open
+ * although the newest numbers look better.
  */
 export function openKeys(board, evaluation) {
-  const waiting = board.filter((alarm) => isOpen(alarm) && !clearsItself(alarm.key));
-  return [
-    ...new Set([...evaluation.alarms.map(({ key }) => key), ...waiting.map(({ key }) => key)]),
-  ];
+  const signalling = signallingKeys(evaluation);
+  const waiting = board.filter((alarm) => isOpen(alarm) && staysOpen(alarm, signalling));
+  return [...signalling.union(new Set(waiting.map(({ key }) => key)))];
 }
 
 const VERDICTS = {

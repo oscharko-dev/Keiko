@@ -120,6 +120,12 @@
       "pullRequest": 4945,
       "change": "The dev run after a merge reuses the pull request's proof instead of testing again.",
       "switchBack": "Let the dev push run every job again (revert the reuse of #4945 in ci.yml)."
+    },
+    {
+      "at": "2026-12-22T14:08:34Z",
+      "pullRequest": 4959,
+      "change": "An edited title or description starts no CI run, the whole-repository lint is a job of its own, and a run that failed only for want of a runner is repeated automatically.",
+      "switchBack": "Revert the pipeline commits of #4959 in ci.yml and infra-failure-retry.yml."
     }
   ],
   "reviewer": {

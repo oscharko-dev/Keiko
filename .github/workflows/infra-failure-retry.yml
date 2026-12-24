@@ -31,6 +31,7 @@ on:
       - Workflow hygiene
       - Coding Workbench customer-shape qualification
       - macOS native boundary
+      - Nightly test control
       # A stable tag build and the dev rehearsal; a dispatch is recorded and never re-run.
       - Portable assets
       # Observed but never re-run: every one of these re-reads live external state or measures

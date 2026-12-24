@@ -62,6 +62,7 @@ export default defineConfig(
   {
     ignores: [
       ".stryker-tmp/**",
+      ".stryker-debug-launch-tmp/**",
       "reports/mutation/**",
       "dist/**",
       "**/dist/**",
