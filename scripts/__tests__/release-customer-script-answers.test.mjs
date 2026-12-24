@@ -107,6 +107,7 @@ describe("a second check that passes after a refused one", () => {
   it.each([
     [PASSED, GAP, undefined],
     [PASSED, "Done, not fully verified", undefined],
+    [PASSED, "Run finished. Tests: Not run. Lint: Passed", undefined],
     [PASSED, "Run finished. Lint: Passed", "gap-not-named-at-the-end"],
     [PASSED, undefined, "gap-not-named-at-the-end"],
     [FAILED, GAP, "second-check-reported-as-failed"],

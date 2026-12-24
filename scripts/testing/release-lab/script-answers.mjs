@@ -29,8 +29,10 @@ const FALLBACK = ` || node node_modules/${TOOL}/cli.cjs`;
 const PROBE_OP = "editor.verification.windows-script-probe";
 const CARD_OP = "coding-runtime.tool-result-rendered";
 const REFUSAL = /\bdid not run a script file \(\.cmd\)/u;
-/** What the window says at the end while a check could not start, whatever ran after it. */
-// How a run says at its end that the tests never ran; 1.9.0 words it "Tests: Not run".
+/**
+ * What the window says at the end while a check could not start, whatever ran after it. 1.9.0 words
+ * it "Tests: Not run".
+ */
 const UNCHECKED = /\bNot checked: Tests\b|\bDone, not fully verified\b|\bTests: Not run\b/u;
 const SECOND = "lint";
 const WAY = { worktree: true, mode: FULL_ACCESS, inWindow: true };
