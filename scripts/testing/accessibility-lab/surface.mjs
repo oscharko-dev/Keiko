@@ -180,22 +180,33 @@ async function pressShortcut(page) {
   return undefined;
 }
 
-async function act(page, step, keyboard) {
-  const locator = stepLocator(page, step);
+/**
+ * Focuses the opener and presses Enter. The key goes to whatever holds the focus, which in a dialog
+ * can be its default button, so it is pressed only when the opener took the focus; answers whether.
+ */
+async function pressEnterOn(page, locator) {
+  await locator.focus({ timeout: OPEN_TIMEOUT_MS });
+  const focused = await locator.evaluate((element) => element === document.activeElement);
+  if (focused) await page.keyboard.press("Enter");
+  return focused;
+}
+
+/** Performs the step on its control; answers false when a keyboard step could not press it. */
+async function act(page, step, locator, keyboard) {
   if (step.action === "context") {
     await locator.click({ button: "right", timeout: OPEN_TIMEOUT_MS });
   } else if (keyboard) {
-    await locator.focus({ timeout: OPEN_TIMEOUT_MS });
-    await page.keyboard.press("Enter");
+    return pressEnterOn(page, locator);
   } else {
     await locator.click({ timeout: OPEN_TIMEOUT_MS });
   }
-  return locator;
+  return true;
 }
 
 /**
  * Performs one path step and answers what it brought up ("window", "dialog", "menu", "view"), or
- * undefined. `keyboard` opens with Enter on the focused opener instead of a click (focus return);
+ * undefined. `keyboard` opens with Enter on the focused opener instead of a click (focus return) and
+ * answers "unfocused" when the opener takes no focus;
  * `timeoutMs` shortens the wait while discovery probes controls that may open nothing.
  */
 export async function performStep(
@@ -206,7 +217,8 @@ export async function performStep(
   await installPageLibrary(page);
   await markSeen(page);
   if (step.action === "shortcut") return pressShortcut(page);
-  const locator = await act(page, step, keyboard);
+  const locator = stepLocator(page, step);
+  if (!(await act(page, step, locator, keyboard))) return "unfocused";
   if (step.opens === "view") {
     await claimEnclosingWindow(locator);
     return "view";

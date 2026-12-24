@@ -128,7 +128,7 @@ export const MEASUREMENTS = Object.freeze({
     title: "Pointer-only control",
     criterion: "2.1.1",
     method:
-      "A visible element with a pointer cursor that is neither focusable nor inside or around a focusable element, nor a member of a composite widget whose container takes focus.",
+      "A visible element with a pointer cursor that is neither in the Tab order nor inside a control that is, nor a member of a composite widget whose container takes focus; a container around a control Tab reaches is listed for review.",
     limits:
       "Whether every function has a keyboard path elsewhere; a pointer cursor on an element without a click handler.",
   },
@@ -175,7 +175,7 @@ export const MEASUREMENTS = Object.freeze({
     title: "Control lost at 200 %",
     criterion: "1.4.4",
     method:
-      "At 200 % (640 by 512 CSS pixels): a control laid out in the surface that cannot be scrolled into view or is covered after scrolling.",
+      "At 200 % (640 by 512 CSS pixels): a control laid out in the surface that a person cannot scroll into view (a box with overflow hidden does not scroll for them) or that is covered after scrolling.",
     limits:
       "Truncated text; a control the layout hides on purpose behind another control is listed for review.",
   },
@@ -183,7 +183,7 @@ export const MEASUREMENTS = Object.freeze({
     title: "Reflow at 400 %",
     criterion: "1.4.10",
     method:
-      "At 400 % (320 by 256 CSS pixels): two-dimensional scrolling of the page or surface, and controls that cannot be scrolled into view or are covered.",
+      "At 400 % (320 by 256 CSS pixels): horizontal scrolling of the page or of any box in the surface, and controls that a person cannot scroll into view or that are covered.",
     limits:
       "Whether content needs a two-dimensional layout (editor, table, grid, canvas: listed for review); whether a hidden control has an equivalent.",
   },

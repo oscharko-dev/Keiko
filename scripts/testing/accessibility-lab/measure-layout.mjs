@@ -30,17 +30,61 @@ export async function measureTargetSize(ctx) {
 }
 
 /**
- * The controls laid out and reachable at 100 %, by signature. A control hidden or lost at a zoom
- * level counts only when 100 % showed it: a skip link parked off screen is no zoom defect.
+ * What 100 % showed, by signature: the names of the controls it reached and of those it did not (lost
+ * or hidden). A control hidden or lost at a zoom level counts only when 100 % reached it: a skip link
+ * parked off screen is no zoom defect. Look-alike controls (row actions) share a signature, so each one
+ * is kept: one that was out of reach at 100 % does not take the others out of the zoom checks.
  */
+export function inventoryOf(facts) {
+  const inventory = new Map();
+  const entryOf = (element) => {
+    const signature = signatureOf(element);
+    if (!inventory.has(signature)) inventory.set(signature, { reached: [], missed: [] });
+    return inventory.get(signature);
+  };
+  for (const element of facts.laidOut) entryOf(element).reached.push(element.label);
+  for (const element of facts.lost) {
+    const entry = entryOf(element);
+    take(entry.reached, element.label);
+    entry.missed.push(element.label);
+  }
+  for (const element of facts.hidden) entryOf(element).missed.push(element.label);
+  return inventory;
+}
+
+/** Takes one occurrence of a name off a list; answers whether it was there. */
+function take(names, name) {
+  const at = names.indexOf(name);
+  if (at >= 0) names.splice(at, 1);
+  return at >= 0;
+}
+
+/**
+ * The elements that 100 % reached and a zoom level does not. As many look-alikes as 100 % missed are
+ * left out: first those with the same name, then one with a name 100 % did not show (a name that
+ * changed in between).
+ */
+function newlyMissed(elements, inventory) {
+  const missed = new Map([...inventory].map(([key, entry]) => [key, [...entry.missed]]));
+  const wasMissed = (element) => take(missed.get(signatureOf(element)) ?? [], element.label);
+  return elements
+    .filter((element) => (inventory.get(signatureOf(element))?.reached.length ?? 0) > 0)
+    .filter((element) => !wasMissed(element))
+    .filter((element) => {
+      const signature = signatureOf(element);
+      const known = inventory.get(signature).reached.includes(element.label);
+      return known || missed.get(signature).pop() === undefined;
+    });
+}
+
+/** The inventory of the surface as it is open now, at 100 %. */
 export async function layoutInventory(page) {
   await installPageLibrary(page);
   const facts = await page.evaluate(
     (selector) => window.__a11yLab.layout(document.querySelector(selector)),
     ROOT_SELECTOR,
   );
-  const lost = new Set(facts.lost.map(signatureOf));
-  return new Set(facts.laidOut.map(signatureOf).filter((signature) => !lost.has(signature)));
+  return inventoryOf(facts);
 }
 
 export function signatureOf(element) {
@@ -70,7 +114,7 @@ const PAGE_ELEMENT = Object.freeze({
 });
 
 function lostObservation(facts, zoom, inventory) {
-  const lost = facts.lost.filter((element) => inventory.has(signatureOf(element)));
+  const lost = newlyMissed(facts.lost, inventory);
   if (lost.length === 0) return [];
   return [
     {
@@ -82,7 +126,7 @@ function lostObservation(facts, zoom, inventory) {
 }
 
 function hiddenObservation(facts, zoom, inventory) {
-  const vanished = facts.hidden.filter((element) => inventory.has(signatureOf(element)));
+  const vanished = newlyMissed(facts.hidden, inventory);
   if (vanished.length === 0) return [];
   return [
     {
@@ -122,16 +166,24 @@ function scrollObservations(facts, zoom) {
         : "The page scrolls horizontally at 320 CSS pixels.",
     });
   }
-  if (facts.rootScrollsX) {
-    out.push({
-      outcome: facts.twoD ? "review" : "finding",
-      element: { ...facts.root, anchor: `${facts.root.anchor}#scroll-x` },
-      detail: facts.twoD
-        ? "The surface scrolls horizontally around two-dimensional content (editor, table, grid or canvas): exemption candidate."
-        : "The surface scrolls horizontally at 320 CSS pixels.",
-    });
+  return [...out, ...facts.scrollersX.map(scrollerObservation)];
+}
+
+function scrollerDetail(box) {
+  if (box.twoD) {
+    return "This box scrolls horizontally around two-dimensional content (editor, table, grid or canvas): exemption candidate.";
   }
-  return out;
+  return box.showsContent
+    ? "This box scrolls horizontally at 320 CSS pixels."
+    : "This box scrolls horizontally at 320 CSS pixels, but nothing drawn reaches past its sides; does a hidden part (a tooltip?) widen it?";
+}
+
+function scrollerObservation(box) {
+  return {
+    outcome: box.showsContent && !box.twoD ? "finding" : "review",
+    element: { ...box, anchor: `${box.anchor}#scroll-x` },
+    detail: scrollerDetail(box),
+  };
 }
 
 /** The observations of one zoom level from the page's layout facts; pure, so it is unit tested. */

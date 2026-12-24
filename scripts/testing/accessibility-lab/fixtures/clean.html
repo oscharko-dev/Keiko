@@ -110,6 +110,79 @@
         min-height: 28px;
         margin-right: 16px;
       }
+      /* Boxes a person can scroll: a list, drawn smaller on a small viewport as the workspace does
+         with its windows, and a table that may scroll horizontally. */
+      .list {
+        width: 240px;
+        height: 220px;
+        overflow-y: auto;
+      }
+      .list button {
+        display: block;
+        min-height: 60px;
+        margin: 8px 0;
+        font-size: 32px;
+      }
+      /* Far below the others: only the right scroll distance reaches it when the list is scaled. */
+      .list button:last-child {
+        margin-top: 700px;
+      }
+      @media (max-width: 700px) {
+        .list {
+          transform: scale(0.5);
+          transform-origin: 0 0;
+        }
+      }
+      .table-box {
+        overflow: auto;
+      }
+      .table-box table {
+        width: 700px;
+      }
+      .table-box td {
+        text-align: right;
+      }
+      /* A control drawn outside a box that does not contain it, so the box does not cut it off. */
+      .frame {
+        height: 48px;
+        overflow: hidden;
+      }
+      .escaped {
+        position: absolute;
+      }
+      @media (max-width: 700px) {
+        .escaped {
+          margin-top: 60px;
+        }
+        .frame {
+          margin-bottom: 60px;
+        }
+      }
+      /* A narrow menu whose hidden tooltip widens what it scrolls, and nothing a person sees. */
+      .menu {
+        position: relative;
+        width: 120px;
+        height: 60px;
+        overflow-y: auto;
+      }
+      .menu button::after {
+        content: "A long tooltip that stays hidden";
+        position: absolute;
+        left: 100px;
+        white-space: nowrap;
+        opacity: 0;
+      }
+      /* A control parked outside its box, as a skip link is: focus scrolls the box to it, and the
+         control beside it must not count as lost afterwards. */
+      .parking {
+        position: relative;
+        height: 48px;
+        overflow: hidden;
+      }
+      .parked {
+        position: absolute;
+        left: 1500px;
+      }
       /* A thin splitter between a focusable scroll pane and a drop zone that wakes only during a
          drag: neither neighbour takes pointer input, so the splitter is spaced (2.5.8). */
       .split {
@@ -194,6 +267,25 @@
           ></span
         >
       </p>
+      <div class="list" role="group" aria-label="List">
+        <button type="button">One</button><button type="button">Two</button
+        ><button type="button">Three</button><button type="button">Four</button
+        ><button type="button">Five</button><button type="button">Six</button>
+      </div>
+      <div class="table-box">
+        <table>
+          <tr>
+            <th scope="row">Row</th>
+            <td><button type="button">Last cell</button></td>
+          </tr>
+        </table>
+      </div>
+      <div class="frame"><button type="button" class="escaped">Outside the frame</button></div>
+      <div class="menu" role="group" aria-label="Menu"><button type="button">Entry</button></div>
+      <div class="parking">
+        <button type="button">In the box</button>
+        <button type="button" class="parked">Parked</button>
+      </div>
       <div class="split">
         <section class="pane" tabindex="0" aria-label="Scrolled pane">
           <p>Pane text that may scroll.</p>

@@ -1,5 +1,5 @@
 // Accessibility lab (#4958): the negative control. Every run measures two local pages first: one
-// with exactly one planted defect per measurement, and its clean twin. Each planted defect must be
+// with planted defects, at least one per measurement, and its clean twin. Each planted defect must be
 // found with its criterion and the clean page must have no finding; otherwise the run does not count.
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -14,7 +14,20 @@ const CONTROL_PAGES = Object.freeze({
 const hasClass = (name) => (finding) => finding.classes.includes(name);
 const hasAnchor = (suffix) => (finding) => finding.anchor.endsWith(suffix);
 
-/** The planted defects: measurement, criterion and how the finding names the planted element. */
+/** Controls of one planted surface that are lost at 200 % and at 400 %. */
+function lostWhenZoomed(id, surface) {
+  const match = hasAnchor("#lost");
+  return [
+    { id: `${id}-at-200`, measurement: "resize-text", criterion: "1.4.4", surface, match },
+    { id: `${id}-at-400`, measurement: "reflow", criterion: "1.4.10", surface, match },
+  ];
+}
+
+/**
+ * The planted defects: measurement, criterion and how the finding names the planted element. Where the
+ * bench may only ask a person, `outcome` is "review"; `surface` is set where one surface must not stand
+ * in for another.
+ */
 export const PLANTED = Object.freeze([
   { id: "missing-label", measurement: "axe", rule: "label", match: hasClass("planted-label") },
   {
@@ -41,6 +54,13 @@ export const PLANTED = Object.freeze([
     measurement: "keyboard-reach",
     criterion: "2.1.1",
     match: hasClass("planted-minus-one"),
+  },
+  {
+    id: "clickable-container",
+    measurement: "keyboard-reach",
+    criterion: "2.1.1",
+    outcome: "review",
+    match: hasClass("planted-card"),
   },
   { id: "keyboard-trap", measurement: "keyboard-trap", criterion: "2.1.2", match: () => true },
   {
@@ -80,12 +100,22 @@ export const PLANTED = Object.freeze([
     match: hasClass("modal"),
   },
   {
-    id: "clipped-at-200",
-    measurement: "resize-text",
-    criterion: "1.4.4",
-    match: hasAnchor("#lost"),
+    id: "unfocusable-opener",
+    measurement: "focus-return",
+    criterion: "2.4.3",
+    outcome: "review",
+    match: hasAnchor("control-planted>guarded>detail"),
   },
-  { id: "clipped-at-400", measurement: "reflow", criterion: "1.4.10", match: hasAnchor("#lost") },
+  ...lostWhenZoomed("clipped", "control-planted"),
+  ...lostWhenZoomed("hidden-overflow", "control-planted>cut-panel"),
+  ...lostWhenZoomed("look-alike-controls", "control-planted>rows-panel"),
+  {
+    id: "inner-scroller",
+    measurement: "reflow",
+    criterion: "1.4.10",
+    match: (finding) =>
+      finding.classes.includes("planted-scroller") && finding.anchor.endsWith("#scroll-x"),
+  },
   {
     id: "fixed-width",
     measurement: "reflow",
@@ -107,12 +137,12 @@ export const PLANTED = Object.freeze([
 ]);
 
 /** Flattens observations of one control page into the facts the evaluation matches on. */
-function controlFindings(observations, page) {
+function controlFacts(observations, page) {
   return observations
-    .filter(
-      (observation) => observation.outcome === "finding" && observation.surface.startsWith(page),
-    )
+    .filter((observation) => observation.surface.startsWith(page))
     .map((observation) => ({
+      outcome: observation.outcome,
+      surface: observation.surface,
       measurement: observation.measurement,
       criterion: observation.criterion,
       rule: observation.rule ?? null,
@@ -122,16 +152,20 @@ function controlFindings(observations, page) {
 }
 
 /**
- * The verdict: every planted defect found with its criterion (and axe rule), nothing found on the
- * clean page. Pure, so it is unit tested with hostile inputs.
+ * The verdict: every planted defect found with its criterion (and axe rule), no finding on the clean
+ * page. Pure, so it is unit tested with hostile inputs.
  */
 export function evaluateControl(observations) {
-  const planted = controlFindings(observations, "control-planted");
-  const clean = controlFindings(observations, "control-clean");
+  const planted = controlFacts(observations, "control-planted");
+  const clean = controlFacts(observations, "control-clean").filter(
+    (fact) => fact.outcome === "finding",
+  );
   const cases = PLANTED.map((entry) => {
     const found = planted.some(
       (finding) =>
+        finding.outcome === (entry.outcome ?? "finding") &&
         finding.measurement === entry.measurement &&
+        (entry.surface === undefined || finding.surface === entry.surface) &&
         (entry.criterion === undefined || finding.criterion === entry.criterion) &&
         (entry.rule === undefined || finding.rule === entry.rule) &&
         entry.match(finding),
@@ -150,19 +184,32 @@ export function evaluateControl(observations) {
   };
 }
 
-/** A dialog of a control page, opened by the button with the given name. */
-function controlDialog(base, page, suffix, opener) {
+/** A dialog of a control page, opened by pressing the buttons with the given names in turn. */
+function controlDialog(base, page, suffix, ...openers) {
   return {
     ...base,
     key: `control-${page}>${suffix}`,
     kind: "dialog",
     name: `Control ${suffix} (${page})`,
-    depth: 1,
-    path: [
-      { action: "click", opens: "surface", scope: "root", role: "button", name: opener, nth: 0 },
-    ],
+    depth: openers.length,
+    path: openers.map((name) => ({
+      action: "click",
+      opens: "surface",
+      scope: "root",
+      role: "button",
+      name,
+      nth: 0,
+    })),
   };
 }
+
+/** The panels only the planted page has, each with the buttons that open it. */
+const PLANTED_PANELS = Object.freeze([
+  ["late-panel", "Open late panel"],
+  ["cut-panel", "Open cut panel"],
+  ["rows-panel", "Open rows panel"],
+  ["guarded>detail", "Open guarded panel", "Open detail"],
+]);
 
 /** The two control pages as surfaces: the page itself and its panels and dialog. */
 export function controlSurfaces() {
@@ -171,7 +218,8 @@ export function controlSurfaces() {
     const base = { kind: "shell", path: [], file, emptyState: false, windowType: null, depth: 0 };
     out.push({ ...base, key: `control-${name}`, name: `Control page (${name})` });
     out.push(controlDialog(base, name, "panel", "Open panel"));
-    if (name === "planted") out.push(controlDialog(base, name, "late-panel", "Open late panel"));
+    if (name === "planted")
+      out.push(...PLANTED_PANELS.map((panel) => controlDialog(base, name, ...panel)));
     out.push(
       controlDialog(
         base,

@@ -270,11 +270,20 @@ async function judgeWalkEnd(ctx, walk) {
 
 /**
  * The Tab walk of one surface. `visible` adds the pixel comparison for focus visibility; `reverse`
- * the Shift+Tab comparison.
+ * the Shift+Tab comparison. Every scroll position is put back afterwards.
  */
 export async function measureWalk(ctx, { visible = true, reverse = true } = {}) {
   await installPageLibrary(ctx.page);
   await ctx.page.mouse.move(1, 1);
+  await ctx.page.evaluate(() => window.__a11yLab.keepScroll());
+  try {
+    return await walkSurface(ctx, { visible, reverse });
+  } finally {
+    await ctx.page.evaluate(() => window.__a11yLab.restoreScroll());
+  }
+}
+
+async function walkSurface(ctx, { visible, reverse }) {
   // The walk starts at the surface's start even when the app focused a later control (a composer,
   // a middle field) or nothing in it (a panel, a notice), so none of its controls goes unmeasured.
   await focusStart(ctx.page);
@@ -295,10 +304,18 @@ function pointerOnlyDetail(element) {
   if (element.ariaHidden) {
     return "A pointer-only control hidden from assistive technology: a duplicate of a keyboard control, or a drag target?";
   }
+  if (element.holdsControl) {
+    return "A pointer-only container around a control that Tab reaches; does that control do the same?";
+  }
   if (element.roving) {
     return "A pointer-only control inside a tree, list or grid item; the item's keys may operate it.";
   }
   return "A control with a pointer cursor that no keyboard focus reaches.";
+}
+
+/** Whether a person has to judge a pointer-only element, instead of the bench calling it a finding. */
+function pointerOnlyUncertain(element) {
+  return element.uncertain || element.roving || element.ariaHidden || element.holdsControl;
 }
 
 /** Pointer-only controls (2.1.1) and positive tabindex (2.4.3), from the DOM of the surface. */
@@ -315,7 +332,7 @@ export async function measureKeyboardReach(ctx) {
     await ctx.record({
       measurement: "keyboard-reach",
       criterion: "2.1.1",
-      outcome: element.uncertain || element.roving || element.ariaHidden ? "review" : "finding",
+      outcome: pointerOnlyUncertain(element) ? "review" : "finding",
       element,
       detail: pointerOnlyDetail(element),
     });
@@ -410,8 +427,8 @@ async function judgeFocusAfterEscape(ctx, { fromBody }) {
 
 /**
  * Focus return (2.4.3): opens a dialog with the keyboard, closes it with Escape and finds where focus
- * went. Focus on the page body is a finding; Escape that does not close it, or a dialog that does
- * not open with Enter, is a review item.
+ * went. Focus on the page body is a finding; Escape that does not close it, a dialog that does not
+ * open with Enter, or an opener that takes no focus is a review item.
  */
 export async function measureFocusReturn(open, surface, condition, makeCtx) {
   const { context, page } = await open({ ...condition, stopBeforeLast: true });
@@ -420,13 +437,16 @@ export async function measureFocusReturn(open, surface, condition, makeCtx) {
     const last = surface.path.at(-1);
     // A missing opener throws and becomes a bench error; only "nothing opened" is a review item.
     const opened = await performStep(page, last, { keyboard: true });
-    if (opened === undefined || opened === "menu") {
+    if (opened === undefined || opened === "menu" || opened === "unfocused") {
       await ctx.record({
         measurement: "focus-return",
         criterion: "2.4.3",
         outcome: "review",
         element: openerElement(surface, last),
-        detail: "The dialog did not open with Enter on its focused opener.",
+        detail:
+          opened === "unfocused"
+            ? "The opener does not take keyboard focus, so the bench did not press Enter."
+            : "The dialog did not open with Enter on its focused opener.",
       });
       return;
     }

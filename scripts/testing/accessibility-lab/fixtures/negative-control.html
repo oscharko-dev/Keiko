@@ -3,8 +3,9 @@
   <head>
     <meta charset="utf-8" />
     <title>Accessibility lab negative control</title>
-    <!-- One planted defect per measurement of the accessibility lab (#4958). Each planted element
-         carries a `planted-*` class the control evaluation matches. The clean twin is clean.html. -->
+    <!-- The planted defects of the accessibility lab (#4958), at least one per measurement. Each
+         planted element carries a `planted-*` class the control evaluation matches. The clean twin is
+         clean.html. -->
     <style>
       body {
         font: 16px/1.5 sans-serif;
@@ -47,6 +48,17 @@
         padding: 8px;
         border: 1px solid #444;
       }
+      .planted-card {
+        cursor: pointer;
+        max-width: 280px;
+        border: 1px solid #444;
+      }
+      .planted-scroller {
+        overflow: auto;
+      }
+      .long-row {
+        width: 900px;
+      }
       .planted-pointer {
         cursor: pointer;
         display: inline-block;
@@ -72,6 +84,34 @@
         position: absolute;
         left: 900px;
         top: 4px;
+      }
+      /* A box that hides what sticks out: a script and focus can scroll it, a person cannot. */
+      .cut-box {
+        position: relative;
+        width: calc(100vw - 80px);
+        height: 48px;
+        overflow: hidden;
+      }
+      .planted-cut {
+        position: absolute;
+        left: 900px;
+      }
+      /* Look-alike row actions, the first one out of reach at 100 % already. */
+      .rows {
+        position: relative;
+        width: calc(100vw - 80px);
+        height: 48px;
+        overflow: clip;
+      }
+      .planted-row-action {
+        position: absolute;
+        left: 700px;
+      }
+      .planted-row-action:nth-child(1) {
+        left: 1400px;
+      }
+      .planted-row-action:nth-child(2) {
+        left: 900px;
       }
       .tiny {
         width: 16px;
@@ -145,16 +185,24 @@
       >
         Out of the tab order
       </div>
+      <!-- A control inside a clickable card may or may not do what the card does. -->
+      <div class="planted-card" onclick="this.dataset.clicked = 'yes'">
+        Clickable card <button type="button">Card action</button>
+      </div>
       <button type="button" class="planted-ring">No focus indicator</button>
       <button type="button" class="planted-opener">Open broken dialog</button>
       <p><button type="button" class="planted-panel-opener">Open panel</button></p>
       <p><button type="button" class="planted-late-opener">Open late panel</button></p>
+      <p><button type="button" class="planted-cut-opener">Open cut panel</button></p>
+      <p><button type="button" class="planted-rows-opener">Open rows panel</button></p>
+      <p><button type="button" class="planted-guarded-opener">Open guarded panel</button></p>
       <div>
         <button type="button" class="tiny planted-target-a" aria-label="Tiny one"></button
         ><button type="button" class="tiny planted-target-b" aria-label="Tiny two"></button>
       </div>
       <div class="planted-motion"></div>
       <div class="planted-wide"></div>
+      <div class="planted-scroller"><div class="long-row">A long row in an inner box</div></div>
       <div class="clip">
         <button type="button" class="planted-clipped">Clipped when zoomed</button>
       </div>
@@ -171,6 +219,45 @@
         const buttons = [...trap.querySelectorAll("button")];
         const next = buttons[(buttons.indexOf(document.activeElement) + 1) % buttons.length];
         next.focus();
+      });
+      function openPanel(label, content) {
+        const panel = document.createElement("div");
+        panel.className = "panel";
+        panel.setAttribute("role", "dialog");
+        panel.setAttribute("aria-label", label);
+        panel.innerHTML = content;
+        document.body.append(panel);
+        return panel;
+      }
+      // Its control sticks out of an overflow: hidden box once the page is zoomed.
+      document.querySelector(".planted-cut-opener").addEventListener("click", () => {
+        openPanel(
+          "Cut panel",
+          '<div class="cut-box"><button type="button" class="planted-cut">Cut off when zoomed</button></div>',
+        );
+      });
+      // One of three look-alike actions is out of reach at 100 %; zoom takes the other two as well.
+      document.querySelector(".planted-rows-opener").addEventListener("click", () => {
+        openPanel(
+          "Rows panel",
+          `<div class="rows">${'<button type="button" class="planted-row-action">Row action</button>'.repeat(3)}</div>`,
+        );
+      });
+      // Its opener cannot take focus while its default button holds it: Enter would press that.
+      document.querySelector(".planted-guarded-opener").addEventListener("click", () => {
+        const panel = openPanel(
+          "Guarded panel",
+          '<span role="button" class="planted-unfocusable">Open detail</span> <button type="button">Default action</button>',
+        );
+        const button = panel.querySelector("button");
+        button.addEventListener("click", () => {
+          openPanel("Default pressed", "<p>Default action pressed</p>").className = "wrong";
+        });
+        panel.querySelector(".planted-unfocusable").addEventListener("click", () => {
+          openPanel("Detail", '<p>Detail</p><button type="button">Close</button>').className =
+            "modal";
+        });
+        button.focus();
       });
       // A non-modal panel that does not take focus: the first Tab leaves it, so only a walk that
       // starts at its first control sees that this control shows no focus.

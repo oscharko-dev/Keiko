@@ -3,7 +3,7 @@
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   CONTRAST_MODES,
   LANGUAGES,
@@ -23,12 +23,16 @@ import {
   renderReport,
   statusLine,
 } from "../testing/accessibility-lab/report.mjs";
-import { requestVerdict, sameSurface } from "../testing/accessibility-lab/surface.mjs";
+import { performStep, requestVerdict, sameSurface } from "../testing/accessibility-lab/surface.mjs";
 import { privatePaths } from "../testing/accessibility-lab/lab-env.mjs";
 import { fixtureIntact } from "../testing/accessibility-lab/lab-fixtures.mjs";
 import { CONTROL_PLAN } from "../testing/accessibility-lab/negative-control.mjs";
 import { targetElement } from "../testing/accessibility-lab/measure-axe.mjs";
-import { leftModal, visibilityVerdict } from "../testing/accessibility-lab/measure-keyboard.mjs";
+import {
+  leftModal,
+  measureFocusReturn,
+  visibilityVerdict,
+} from "../testing/accessibility-lab/measure-keyboard.mjs";
 import {
   missingBuild,
   parseArgs,
@@ -172,6 +176,60 @@ describe("accessibility lab focus return targets", () => {
     expect(returnsFocus({ kind: "dialog", path: [] })).toBe(false);
     expect(returnsFocus({ kind: "window", path: [step] })).toBe(false);
     expect(returnsFocus({ kind: "view", path: [step, step] })).toBe(false);
+  });
+});
+
+describe("accessibility lab keyboard opener", () => {
+  const step = { action: "click", opens: "surface", scope: "page", role: "button", name: "Open" };
+
+  /** A page whose opener does or does not take focus; every key press is recorded. */
+  function fakePage(takesFocus) {
+    const opener = {
+      focus: vi.fn(async () => undefined),
+      evaluate: vi.fn(async () => takesFocus),
+    };
+    const press = vi.fn(async () => undefined);
+    const page = {
+      evaluate: async () => true,
+      locator: () => ({ getByRole: () => ({ nth: () => opener }) }),
+      keyboard: { press },
+      waitForFunction: async () => ({ jsonValue: async () => "dialog" }),
+    };
+    return { page, opener, press };
+  }
+
+  it("presses Enter only when the opener holds the focus", async () => {
+    const focused = fakePage(true);
+    await expect(performStep(focused.page, step, { keyboard: true })).resolves.toBe("dialog");
+    expect(focused.press.mock.calls).toEqual([["Enter"]]);
+    const elsewhere = fakePage(false);
+    await expect(performStep(elsewhere.page, step, { keyboard: true })).resolves.toBe("unfocused");
+    expect(elsewhere.opener.focus).toHaveBeenCalledOnce();
+    expect(elsewhere.press).not.toHaveBeenCalled();
+  });
+
+  it("lists an opener that takes no focus for review instead of pressing a key", async () => {
+    const { page, press } = fakePage(false);
+    const close = vi.fn(async () => undefined);
+    const record = vi.fn(async () => undefined);
+    const surface = { key: "window:files>dialog:x", kind: "dialog", path: [step] };
+    await measureFocusReturn(
+      async () => ({ page, context: { close } }),
+      surface,
+      { theme: "dark", lang: "en" },
+      () => ({ page, record }),
+    );
+    expect(record.mock.calls).toEqual([
+      [
+        expect.objectContaining({
+          measurement: "focus-return",
+          outcome: "review",
+          detail: "The opener does not take keyboard focus, so the bench did not press Enter.",
+        }),
+      ],
+    ]);
+    expect(press).not.toHaveBeenCalled();
+    expect(close).toHaveBeenCalledOnce();
   });
 });
 
