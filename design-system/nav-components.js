@@ -134,10 +134,8 @@
         const target = move(items, index, event, "vertical");
         if (!target && event.key !== "Escape") return;
         event.preventDefault();
-        if (target) {
-          items.forEach((other) => other.setAttribute("tabindex", other === target ? "0" : "-1"));
-          target.focus();
-        } else close(true);
+        if (target) target.focus();
+        else close(true);
       });
     });
     /** @param {Event} event */
