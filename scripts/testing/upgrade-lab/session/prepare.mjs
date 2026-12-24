@@ -172,6 +172,8 @@ const UI_INPUTS = Object.freeze([
   "scripts/build-ui.mjs",
   "scripts/check-ui-static-js-compat.mjs",
   "scripts/lib/host-executable.mjs",
+  "scripts/lib/is-main-module.mjs",
+  "scripts/lib/ui-static-root-boundary.mjs",
   "scripts/transpile-ui-static-js.mjs",
   "scripts/ui-static-cleanup.mjs",
 ]);
@@ -221,7 +223,8 @@ export function checkoutBuildSteps(root) {
       inputs: [INSTALLED_LOCKFILE, ...packageEntries, ...UI_INPUTS],
       command: "npm run build:ui",
     },
-    // Made from the finished pages and written last: a UI build that ended half way leaves them older.
+    // Made from the finished pages and written last: a UI build that ended after it replaced the
+    // pages leaves the hashes older, or missing.
     { outputs: ["dist/ui/csp-hashes.json"], inputs: [UI_PAGE], command: "npm run build:ui" },
   ];
 }

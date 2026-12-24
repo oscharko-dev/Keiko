@@ -16,7 +16,7 @@ import {
 import { request } from "node:http";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, posix, resolve } from "node:path";
 import { URL, fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -917,7 +917,7 @@ describe("prepare", () => {
     );
   });
 
-  it("refuses a UI build that ended half way, also when no source changed", () => {
+  it("refuses a UI build that ended between its pages and their hashes, with no source changed", () => {
     const root = builtCheckout();
     // The build replaces the pages first and writes their hashes last.
     checkoutFile(root, "dist/ui/static/index.html", day(3));
@@ -983,14 +983,14 @@ describe("prepare", () => {
     );
   });
 
-  /** The scripts of this repository that `script` imports, as paths from its root. */
-  function importedScripts(script) {
+  /** `script` and every script it imports, directly or through another, as paths from the root. */
+  function importedScripts(script, found = new Set()) {
+    if (found.has(script)) return found;
+    found.add(script);
     const text = readFileSync(join(REPO_ROOT, script), "utf8");
-    const imports = [...text.matchAll(/\bfrom "\.\/([^"]+)"/gu)].map(
-      ([, name]) => `scripts/${name}`,
-    );
-    expect(imports.length).toBeGreaterThan(0);
-    return imports;
+    for (const [, specifier] of text.matchAll(/\bfrom "(\.[^"]+)"/gu))
+      importedScripts(posix.join(posix.dirname(script), specifier), found);
+    return found;
   }
 
   it("covers what this repository really packs and builds from", () => {
@@ -1023,7 +1023,12 @@ describe("prepare", () => {
       expect(build.outputs).toContain(`${folder}/dist/index.js`);
       expect(ui.inputs).toContain(`${folder}/dist/index.js`);
     }
-    // The configuration each step reads beside the packages.
+    // The configuration and the scripts each step reads beside the packages.
+    const uiScripts = [...importedScripts("scripts/build-ui.mjs")];
+    expect(uiScripts).toContain("scripts/lib/ui-static-root-boundary.mjs");
+    expect([...importedScripts("scripts/build-packages.mjs")]).toEqual([
+      "scripts/build-packages.mjs",
+    ]);
     expect(install.inputs).toEqual(["package-lock.json"]);
     expect(build.inputs).toEqual(
       expect.arrayContaining([
@@ -1039,8 +1044,7 @@ describe("prepare", () => {
       expect.arrayContaining([
         "node_modules/.package-lock.json",
         "design-system",
-        "scripts/build-ui.mjs",
-        ...importedScripts("scripts/build-ui.mjs"),
+        ...uiScripts,
         ...[
           "src",
           "public",

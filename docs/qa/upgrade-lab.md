@@ -29,15 +29,15 @@ npm run lab:upgrade -- --from 1.7.2 --to keiko-1.8.0.tgz --out <folder>
   or older than what it is made from. `<out>/bench-error.log` names it, the newer input if there is
   one, and the commands to run. The outputs are:
   - the installed packages, made from `package-lock.json`;
-  - the entry files of `dist/` and of every shipped package's `dist/`, made from their sources and
-    the installed packages;
-  - the UI, made from its sources, the design system, the installed packages and those built
-    packages. `typecheck`, `lint` and `npm test` build the packages again, so run
-    `npm run build:ui` after them.
+  - the entry files of `dist/` and of every shipped package's `dist/`, made from their sources,
+    manifests, compiler configuration and build script, and from the installed packages;
+  - the UI, made from its sources, configuration and build scripts, the design system, the installed
+    packages and those built packages. `typecheck`, `lint` and `npm test` build the packages again,
+    so run `npm run build:ui` after them.
 
   A checkout whose packages were never built fails before that comparison, because the lab loads
   some of them itself. File times do not show everything: a build keeps the output of a source that
-  was deleted, outputs copied in from elsewhere can look new (`npm run clean` before the build
+  was deleted, build outputs copied in from elsewhere can look new (`npm run clean` before the build
   removes both), and a source changed while its build runs can be missing from it.
 
 - `--out` is the output folder, by default `.keiko-lab/upgrade/` (ignored by git). The folder must
