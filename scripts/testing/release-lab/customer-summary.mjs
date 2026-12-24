@@ -57,12 +57,16 @@ const directories = profileDirectories(directory, profiles, artifactLane, identi
 const receipts = profiles.flatMap((profile, index) =>
   readCustomerProfile(directories[index], profile, identity, stage),
 );
+const source =
+  process.env.CUSTOMER_CANDIDATE_PUBLISHED === "true"
+    ? "Bytes published by npm for release commit"
+    : "Packed by this run from commit";
 const heading =
   lane === "candidate"
     ? [
         "## Customer environment candidate",
         "",
-        `Unreleased commit \`${candidateCommit}\`, archive SHA-256 \`${stagedSha256}\`. This run approves nothing for publication.`,
+        `${source} \`${candidateCommit}\`, archive SHA-256 \`${stagedSha256}\`. This run approves nothing for publication.`,
       ]
     : ["## Customer environment release gate"];
 const report = [

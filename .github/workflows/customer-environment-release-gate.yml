@@ -13,7 +13,7 @@ on:
       profile:
         type: string
         default: all
-      # Only a branch calibration sets these, for an unreleased archive it staged itself. Such a run
+      # Only a branch calibration sets these, for a candidate archive it staged itself. Such a run
       # approves nothing for publication.
       candidate_commit:
         type: string
@@ -21,6 +21,9 @@ on:
       candidate_version:
         type: string
         default: ""
+      candidate_published:
+        type: boolean
+        default: false
       staged_root_artifact_id:
         type: string
       staged_root_sha256:
@@ -188,6 +191,7 @@ jobs:
           CUSTOMER_PROFILE_SELECTION: ${{ inputs.profile }}
           CUSTOMER_CANDIDATE_COMMIT: ${{ inputs.candidate_commit }}
           CUSTOMER_CANDIDATE_VERSION: ${{ inputs.candidate_version }}
+          CUSTOMER_CANDIDATE_PUBLISHED: ${{ inputs.candidate_published }}
           STAGED_ARTIFACT_ID: ${{ inputs.staged_root_artifact_id }}
           STAGED_SHA256: ${{ inputs.staged_root_sha256 }}
         run: node scripts/testing/release-lab/customer-summary.mjs "$RUNNER_TEMP/customer-results" "$STAGED_SHA256" "$STAGED_ARTIFACT_ID"

@@ -79,7 +79,7 @@ export function scriptChecks({ rules, guarded }) {
 }
 
 /** What Keiko told its model, its log and the person's card about one check. */
-export function saidAbout(result, lines) {
+function saidAbout(result, lines) {
   const facts = lines.map((line) => ({ ...line.extra, ...line }));
   const named = (name, field) => facts.filter(({ op }) => op === name).map((line) => line[field]);
   return {

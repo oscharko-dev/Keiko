@@ -176,7 +176,7 @@ export const readCall = (relativePath) => ({
   arguments: { relativePath, startLine: 1, maxLines: 200 },
 });
 const read = () => readCall(SOURCE);
-export const runCheck = (verifierId) => ({
+const runCheck = (verifierId) => ({
   name: "keiko_verification",
   arguments: { verifierId, targetPath: "", packageDir: "" },
 });
@@ -650,7 +650,7 @@ export function offeredToolsPlan() {
 }
 
 /** The sentences that name a shell, for a person to read. */
-export function shellTexts(instructions) {
+function shellTexts(instructions) {
   const sentences = instructions.split(/(?<=[.!?])\s|\\n/u);
   return [...new Set(sentences.filter((sentence) => /\bshell\b/iu.test(sentence)))];
 }

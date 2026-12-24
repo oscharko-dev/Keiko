@@ -64,7 +64,9 @@ function splitTopLevel(expression, operator) {
 /** A pull request has no dispatch event and no input, so such a term can never hold on one. */
 function needsDispatch(term) {
   if (term.startsWith("(") && term.endsWith(")")) return neverOnPullRequest(term.slice(1, -1));
-  return term === "github.event_name == 'workflow_dispatch'" || /^inputs\.\w+$/u.test(term);
+  if (term === "github.event_name == 'workflow_dispatch'") return true;
+  if (term === "github.event_name != 'pull_request'") return true;
+  return /^inputs\.[\w-]+(?: == '[^']+'| != '')?$/u.test(term);
 }
 
 /** A job that no pull request can start proves nothing about one. */
@@ -143,6 +145,9 @@ describe("release-only checks are judged on the release-cut pull request", () =>
     "${{ !cancelled() && github.event_name == 'workflow_dispatch' && inputs.x == 'y' }}",
     "${{ github.event_name == 'workflow_dispatch' && needs.stage.result == 'success' }}",
     "${{ (inputs.qualify || inputs.candidate) && !inputs.calibrate }}",
+    "inputs.profile == 'all'",
+    "inputs.customer-candidate != ''",
+    "github.event_name != 'pull_request'",
   ])("does not count a job that only a dispatch starts: %s", (condition) => {
     expect(neverOnPullRequest(condition)).toBe(true);
   });
@@ -153,6 +158,7 @@ describe("release-only checks are judged on the release-cut pull request", () =>
     "github.event_name == 'workflow_dispatch' && inputs.x || github.event_name == 'pull_request'",
     "${{ inputs.x || !cancelled() }}",
     "${{ !(inputs.x && inputs.y) }}",
+    "inputs.x == ''",
     "startsWith(github.head_ref, 'release/')",
   ])("still counts a job that a pull request can start: %s", (condition) => {
     expect(neverOnPullRequest(condition)).toBe(false);

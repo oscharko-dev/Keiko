@@ -128,14 +128,14 @@ const watchScript = (find, holdMs) =>
   ].join("; ");
 
 /** Waits for a file whose name matches, and opens it as a scanner may. */
-export const catchScript = (folder, pattern, holdMs) =>
+const catchScript = (folder, pattern, holdMs) =>
   watchScript(
     `foreach ($name in [IO.Directory]::GetFiles('${folder}', '${pattern}')) { try { $f = [IO.File]::Open($name, 'Open', 'Read', 'ReadWrite') } catch { continue };`,
     holdMs,
   );
 
 /** Waits until a file has another size than before; asking for the size does not hold the file. */
-export const catchChangedScript = (file, size, holdMs) =>
+const catchChangedScript = (file, size, holdMs) =>
   watchScript(
     `foreach ($name in '${file}') { try { if ([IO.FileInfo]::new($name).Length -eq ${String(size)}) { continue }; $f = [IO.File]::Open($name, 'Open', 'Read', 'ReadWrite') } catch { continue };`,
     holdMs,

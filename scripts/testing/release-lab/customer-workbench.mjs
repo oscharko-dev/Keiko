@@ -146,7 +146,7 @@ async function postWorkspace(session, path, body) {
 }
 
 /** Makes a worktree the one in use, also again after a restart. */
-export function activateWorktree(session, workspaceId) {
+function activateWorktree(session, workspaceId) {
   const body = { workspaceId, requestedBy: REQUESTED_BY, acquireLock: false };
   return postWorkspace(session, "/api/task-workspaces/active", body);
 }
@@ -235,7 +235,7 @@ export function refusedWithoutProgram({ status, json }, lines, condition) {
 }
 
 /** The states without the sandbox that differ in nothing but the rules for script files. */
-export const SCRIPT_STATES = ["script-rules", "helper-missing"];
+const SCRIPT_STATES = ["script-rules", "helper-missing"];
 
 export const scriptJudge = (condition, judgeScripts) =>
   SCRIPT_STATES.includes(condition) ? judgeScripts : () => [];

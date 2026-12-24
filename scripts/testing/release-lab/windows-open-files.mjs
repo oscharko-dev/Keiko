@@ -66,7 +66,7 @@ export function holdersOf(folder) {
   return parseHolders(said);
 }
 
-export function parseHolders(said) {
+function parseHolders(said) {
   const match = /^open ([\d,]*)\s*$/mu.exec(said);
   return match === null ? undefined : match[1].split(",").filter(Boolean).map(Number);
 }

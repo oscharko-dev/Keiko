@@ -7,7 +7,17 @@
     "fallow",
     "ws"
   ],
-  "ignoreBinaries": ["pwsh", "ldd", "sqlite3", "attrib", "icacls", "sandbox-exec"],
+  "ignoreBinaries": [
+    "pwsh",
+    "ldd",
+    "sqlite3",
+    "attrib",
+    "icacls",
+    "sandbox-exec",
+    "subst",
+    "taskkill.exe",
+    "tasklist.exe"
+  ],
   "workspaces": {
     ".": {
       "playwright": false,
@@ -26,6 +36,7 @@
         "scripts/testing/release-lab/customer-cleanup.mjs",
         "scripts/testing/release-lab/measure-update.mjs",
         "scripts/testing/release-lab/measure-update-window.mjs",
+        "scripts/testing/release-lab/gateway-server.mjs",
         "tests/e2e/**/*.spec.ts!",
         "tests/e2e/**/*.mts!",
         "tests/e2e/config/**/*.ts!",

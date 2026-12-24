@@ -43,7 +43,7 @@ const git = (root, ...args) =>
   execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: "pipe" }).trim();
 
 /** The project a person brings: about sixty files, passing tests and a feature branch. */
-export function addMediumProject(root) {
+function addMediumProject(root) {
   mkdirSync(join(root, "src"), { recursive: true });
   mkdirSync(join(root, "test"), { recursive: true });
   for (let index = 1; index <= MODULES; index += 1) {

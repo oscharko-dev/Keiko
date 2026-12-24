@@ -41,7 +41,7 @@ const LASTING = 12;
  * The breaks of the afternoon, in the order a person meets them: the model's first. `fault` is the
  * model's answer and `at` where it comes, `ends` the program that ends while the model is asked.
  */
-export const AFTERNOON = Object.freeze([
+const AFTERNOON = Object.freeze([
   {
     name: "gateway-error-lasting",
     mistake: { fault: "bad-gateway", times: LASTING, at: "changes" },

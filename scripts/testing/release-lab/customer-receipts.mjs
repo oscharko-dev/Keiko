@@ -169,7 +169,7 @@ export function selectedProfiles(selection) {
 
 /**
  * What a summary may conclude: `controls` for published releases, `staged` for a release's own
- * archive, `candidate` for an unreleased commit. Only `staged` may approve an archive.
+ * archive, `candidate` for a named commit. Only `staged` may approve an archive.
  */
 export function summaryLane({ stagedSha256, candidateCommit, selection, refType }) {
   if (candidateCommit !== "") {

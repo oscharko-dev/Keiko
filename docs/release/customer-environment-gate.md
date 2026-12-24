@@ -65,9 +65,11 @@ to produce a fresh result set. A rerun of **Release** reuses the already authori
 After npm 1.7.2 is published, the owner can dispatch **Coding Workbench customer-shape
 qualification** on the gate branch with `calibrate_customer_environment` enabled. This runs the
 published controls with no staged candidate. `customer_profile` narrows a calibration to one
-profile; a tag build always runs all nine. `customer_candidate` names an exact unreleased commit of
-one of this repository's branches: the run packs it as a tag build does and qualifies that archive
-instead of the published controls. A candidate run approves nothing for publication. The tag build runs the independent controls and the staged profiles as overlapping branches. The fixtures use a loopback LiteLLM-compatible endpoint,
+profile, to `windows-and-linux` or to `macos`; a tag build always runs all nine. `customer_candidate`
+names an exact commit of one of this repository's branches: the run packs it as a tag build does and
+qualifies that archive instead of the published controls. With `customer_published_candidate` the
+commit must be the one its release tag points to, and the run qualifies the bytes npm published for
+that version instead. A candidate run approves nothing for publication. The tag build runs the independent controls and the staged profiles as overlapping branches. The fixtures use a loopback LiteLLM-compatible endpoint,
 synthetic data and disposable user state. The workflow retains only closed verdicts and timings.
 
 ## Measurements

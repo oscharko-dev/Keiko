@@ -629,6 +629,11 @@ describe("customer environment release workflow", () => {
       type: "boolean",
       default: false,
     });
+    expect(workflow.on.workflow_dispatch.inputs.customer_published_candidate).toMatchObject({
+      type: "boolean",
+      default: false,
+    });
+    expect(jobs["refuse-published-without-commit"].steps[0].run).toContain("exit 1");
     expect(calibration).toMatchObject({
       if: "github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.calibrate_customer_environment && inputs.customer_profile != 'update' && inputs.customer_profile != 'host-facts' && !startsWith(inputs.customer_profile, 'guard') && inputs.customer_profile != 'update-window' && inputs.customer_profile != 'published' && !startsWith(inputs.customer_profile, 'publish-') && inputs.customer_profile != 'artifact-gateway' && !startsWith(inputs.customer_profile, 'replaced-programs') && inputs.customer_profile != 'cold-starts' && inputs.customer_profile != 'large-project' && inputs.customer_profile != 'workbench-day' && inputs.customer_profile != 'little-memory' && inputs.customer_profile != 'process-numbers' && !startsWith(inputs.customer_profile, 'cleanup') && inputs.customer_candidate == ''",
       uses: "./.github/workflows/customer-environment-release-gate.yml",
@@ -699,6 +704,8 @@ describe("customer environment release workflow", () => {
         "${{ !cancelled() && github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.calibrate_customer_environment && startsWith(inputs.customer_profile, 'publish-') && (needs.stage-customer-candidate.result == 'success' || (needs.stage-customer-candidate.result == 'skipped' && inputs.customer_candidate == '')) }}",
       "measure-replaced-programs":
         "${{ !cancelled() && github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.calibrate_customer_environment && startsWith(inputs.customer_profile, 'replaced-programs') && (needs.stage-customer-candidate.result == 'success' || (needs.stage-customer-candidate.result == 'skipped' && inputs.customer_candidate == '')) }}",
+      "refuse-published-without-commit":
+        "github.event_name == 'workflow_dispatch' && inputs.customer_published_candidate && inputs.customer_candidate == ''",
       "measure-cold-starts":
         "${{ !cancelled() && github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.calibrate_customer_environment && inputs.customer_profile == 'cold-starts' && (needs.stage-customer-candidate.result == 'success' || (needs.stage-customer-candidate.result == 'skipped' && inputs.customer_candidate == '')) }}",
       "measure-large-project":
@@ -771,6 +778,13 @@ describe("customer environment release workflow", () => {
     );
     // Published bytes are taken only for the commit that release was tagged on.
     expect(candidateRun).toContain('test "$(git rev-list -n 1 "v$release")" = "$CANDIDATE"');
+    expect(candidateRun).toContain('if [ "$PUBLISHED" = true ]; then');
+    expect(candidateRun).toContain('npm pack "@oscharko-dev/keiko@$release"');
+    for (const name of ["Install dependencies", "Build and verify the governed package"]) {
+      expect(jobs["stage-customer-candidate"].steps.find((step) => step.name === name).if).toBe(
+        "${{ !inputs.customer_published_candidate }}",
+      );
+    }
     expect(jobs["customer-candidate"]).toMatchObject({
       name: summaryLane({ ...candidate, stagedSha256: HEX }).caller,
       needs: "stage-customer-candidate",

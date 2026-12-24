@@ -11,7 +11,7 @@ import { fileURLToPath } from "node:url";
 const SCRIPT = fileURLToPath(import.meta.url);
 const SUFFIX = ".keiko-lab-neighbour";
 // The strong case: more than thirty changes a second in each folder.
-export const BUSY_PAUSE_MS = 15;
+const BUSY_PAUSE_MS = 15;
 const CLEANING_PAUSE_MS = 15;
 
 function ignoreNeighbour(repository) {
