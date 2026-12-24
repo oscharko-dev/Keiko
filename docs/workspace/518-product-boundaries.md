@@ -2,6 +2,10 @@
 
 Status: Wave 2 deliverable for [issue #522](https://github.com/oscharko-dev/Keiko/issues/522) under parent epic [#518](https://github.com/oscharko-dev/Keiko/issues/518).
 
+This is a record of June 2026. Several object types below are retired, Terminal among them, and
+newer windows are missing. The current list is `WindowType` in
+`packages/keiko-ui/src/app/components/desktop/windows/WindowsRegistry.ts`.
+
 Audit date: 2026-06-06. Builds on [518-capability-audit.md](518-capability-audit.md) and [518-reference-analysis.md](518-reference-analysis.md).
 
 ## Purpose

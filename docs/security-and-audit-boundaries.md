@@ -39,6 +39,16 @@ sandbox confines this run”. The Seatbelt limits in the table above still apply
 processes it knows to end with the run, but cannot confirm that every one has ended. Nothing is
 required.
 
+With the Windows sandbox, the folder a run works in must be on the drive Windows runs from, usually
+`C:`. A run in a folder on another drive or on a network share is refused. This also applies to the
+worktrees Keiko creates: if Keiko's state folder is on another drive, set `KEIKO_STATE_DIR` to a
+folder on the Windows drive and restart Keiko. The repository itself may stay on another drive when
+the run works in a new worktree.
+
+A project check or governed command ends together with the processes it started, so a dev server
+that a script leaves running is stopped when that step ends. On Windows without the sandbox, Keiko
+can only end the processes it has seen.
+
 Chat and Knowledge Pods give the model no shell. An MCP server that a person adds runs as its own
 program, outside this confinement, under that person's configuration.
 

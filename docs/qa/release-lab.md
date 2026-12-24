@@ -36,8 +36,8 @@ exactly as before.
 
 The default output folder is `.keiko-lab/release/` (ignored by git). A run replaces only a missing or
 empty folder or one it wrote itself. Exit code 0 means every selected case passed, 1 a case failed or
-was flaky, 2 the lab could not produce a trustworthy result (install, start or report missing, or
-no case passed). The default smoke run also requires a passing J22 time-advance case
+was flaky, 2 the lab could not produce a trustworthy result (install, start or report missing, no
+case passed, or any selected case was skipped, an optional one too). The default smoke run also requires a passing J22 time-advance case
 (`uf-4630`). A missing or skipped case invalidates the run even when other journeys pass.
 An expected failure cannot qualify a release. A focused `--grep` run only covers its selection.
 

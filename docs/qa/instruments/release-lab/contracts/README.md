@@ -46,7 +46,8 @@ nothing about the real inventory and cannot qualify a release.
 4. A test reference gives the repository-relative `path`, literal `title` and `proofSha256`. This
    fingerprint covers the named test, the suites around it with their tables, parameters, hooks and
    setup, every declaration and import in the file that these reach by name, and the module mocks of
-   the whole file. Comments, line endings and unrelated tests in the same file do not count. It
+   the whole file. Comments, line endings and unrelated tests in the same file do not count; a `@vitest-environment`
+   comment does. It
    cannot see state that another test in the file leaves behind, nor code in imported files. Review
    a changed shared test helper together with the rows that depend on it, and run the case after a
    product change. Direct Vitest proofs must match the repository's root, package, script or UI

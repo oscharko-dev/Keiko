@@ -589,7 +589,7 @@ drive path consistently for the duration of the session.
 
 ---
 
-### 7. Verification or terminal command is denied or times out
+### 7. Verification command is denied or times out
 
 | Field             | Value                                                                             |
 | ----------------- | --------------------------------------------------------------------------------- |
@@ -615,7 +615,7 @@ one of:
 
 **Root Cause**
 
-Keiko runs verification and terminal commands through an allowlist
+Keiko runs verification commands through an allowlist
 without invoking a shell. The allowlist exists so the workspace boundary
 and audited transport posture cannot be subverted by piping or by
 launching arbitrary binaries. `CWD_OUTSIDE_PROJECT` enforces that all

@@ -151,7 +151,7 @@ authenticates the capability itself.
   tarball shape directly under that base path is admitted, relative to the base. The path kind
   decides how the body is read: POMs, metadata, module files and checksums are text; jars and other
   files are binary; packuments are text; tarballs are binary; Python index pages are text and must be
-  UTF-8 (`index-invalid` otherwise), distribution files and their metadata are binary. A Python
+  UTF-8 (`index-invalid` otherwise), distribution files are binary, their PEP 658 metadata is text. A Python
   binding's base is the folder that holds the index (`.../pypi-group/` for
   `.../pypi-group/simple/`), so the relative file links Nexus-style indexes write stay below the
   binding; an absolute link under that base is moved onto the relay, a link to another host is left

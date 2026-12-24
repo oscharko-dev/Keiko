@@ -3,8 +3,7 @@
 Some files in this repository hold values that must change when other files are added, removed,
 renamed or edited: catalogs, inventories, source counts, line anchors, shrink-only ledgers and
 evidence bound to source digests. When one of them goes stale, a gate fails, often one CI round
-later and in a shard that looks unrelated (the 1.7.0 cut lost rounds to a stale op catalog, a missing
-support-code inventory entry and a coverage source count of 1330 against 1331 real files).
+later and in a shard that looks unrelated.
 
 One command keeps them current, and its verifying twin fails while any is stale:
 

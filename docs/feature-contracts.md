@@ -25,6 +25,11 @@ Knowledge Pods remain local, with no sharing roadmap or sharing placeholders (ow
 storage does not imply local model providers. Keep existing policy, containment and audit guards.
 See [Knowledge Pods](local-knowledge/knowledge-pods.md) for the compatibility contract.
 
+Connecting or rebinding a broad folder, for example a drive or the home folder, saves nothing until
+the person confirms. The route answers HTTP 200 with `confirmationRequired` (`reason`, `fileCount`,
+`capped`), so a client must check for that field and not treat 200 as done. Sending the request again
+with `confirmBroadFolder: true` connects the folder.
+
 ```bash
 npm install                # install all workspaces from the single root lockfile
 npm run provision:usearch  # ONCE per checkout — see AGENTS.md §2

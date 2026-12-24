@@ -997,6 +997,10 @@ loader before it replaces anything. Never the path, a digest of the content or t
 so a macOS or Linux launch records its health, browser handoff, failure and adoption lines like a
 Windows one.
 
+`memory.learn.pass.settled` also records the backlog of one learning pass: `backlogTurnCount`, the
+turns waiting in the Chats it read (at most one page each), and `oldestBacklogAgeMs`, how long the
+oldest of them had waited. See [learning passes](../memory/memoria-viva-learning-passes.md).
+
 ## Chat citations
 
 `client.citation.activated` records a citation click and its source selection under the
@@ -1562,6 +1566,18 @@ run's correlation: `outcome` is `reembedded` (the complete new index took the ol
 `index-dropped` (the stored text was unreadable, so the pod has no index until the run has extracted
 its documents again), with the `movedVectorCount` and the pod's digest.
 
+A pod whose policy denies external embeddings is never sent to the new model. Its
+`embedding-migration.pod-settled` line reads `podState: failed` with `podErrorKind: policy-denied`.
+`target-changed` means that the configured search model or its endpoint no longer matches the one the person chose:
+the start is refused, or the running change stops before the next pod. A status read that finds a change with no running job and no Knowledge Pod left in the store
+completes it, and writes `embedding-migration.cut-over` under the status request's correlation; a
+read inside a start request has none and writes it under the unknown id.
+
+Documents can share one embedding request. `indexing.document.embedding-started` then carries
+`flushDocumentCount` and `flushChunkCount`, the documents and chunks in that request. When a shared
+request fails and a document is sent again on its own, its line carries `isolationRetry: true`. That line still gives the counts of the failed shared
+request.
+
 One refresh of a pod (repository scan, manual crawl, apply step of a connector sync) runs at a time.
 A refresh that has to wait writes `indexing.source.refresh-turn` with the pod's digest: `phase` is
 `queued` when it starts waiting and `started` when the earlier refresh has ended, `durationMs` is the
@@ -1792,6 +1808,13 @@ names is that correlation id. `clean` or `reaped` means every process the step s
 ended before the step settled; any other `outcome` is a warning line, and the step failed closed
 with `CommandDescendantsUnprovenError` whatever its own exit code was. The CLI's `keiko verify` and
 the workflow engine's planned verification run the same sweep but do not record it yet.
+
+The same line can carry `gitAdmission`: whether the step's sandbox may run Apple's Git on the step's
+own checkout. It is set for a step without network access. `attested` means the Command Line Tools
+Git passed Keiko's check, `fallback-attested` that only the Git inside Xcode did.
+`attestation-failed` means neither passed, `no-checkout` that the folder has no `.git` directory of
+its own, and `lookup-failed` that Keiko could not tell. It says nothing about process cleanup, which
+`outcome` reports.
 
 On Windows without a container runtime (ADR-0043 D20, governed commands) a command-runner run and a
 workflow verify stage resolve the same step scope as the verifier, so their
@@ -2217,6 +2240,8 @@ a zero count retains the reserve. The recorded candidates make those decisions d
 `chat.request.dispatch` records the size and fitted controls of the serialized request after the
 transport is ready and the caller grants the send. A refused late grant records a correlated HTTP
 attempt and failure. Only an admitted send records the Chat dispatch before its transport outcome.
+`reasoningEffort` on that line is the value sent, not always one a person chose. The server can also send an effort that it merely prefers (memory learning prefers `low`, Jira draft batches prefer no reasoning, sent as
+`none`), and `none` also replaces the selected effort on a model that requires it for tool calls.
 
 Circuit admission that cannot fit a caller's remaining budget emits `gateway.circuit.wait` with
 `budget-refused`, `remainingMs` and `delayMs`; it does not fabricate a provider attempt or retry.

@@ -414,7 +414,7 @@ reviewed as 1.1.6 with its own transport prerelease `coding-runtime-1.1.6`; that
 secure-read helper `65cc98c3…`, the bytes Keiko 1.5.4 approves. It was published to npm on
 2026-11-20 for 1.5.4, whose manifest names no Windows runtime package: a Windows npm installation of
 1.5.4 gets its Coding Workbench with `npm install @oscharko-dev/keiko-coding-runtime-win32-x64@1.1.6`
-beside Keiko (proven in a Windows guest as a standard user). From 1.5.5 on the server approves the
+beside Keiko. From 1.5.5 on the server approves the
 bytes a release ships (see above) and refuses 1.1.6. The Windows package for 1.5.5 therefore takes
 1.1.7, with its own transport prerelease `coding-runtime-1.1.7`; it carries the same OpenCode 2.2.5
 and the same native bytes as the 1.5.5 portable release. The two macOS packages stay at 1.1.5: the
@@ -855,8 +855,8 @@ it, because each step is a security setting:
 3. Create the environment `release-tagging` with a deployment branch policy that allows `dev` only.
    Add the environment secret `KEIKO_RELEASE_TAG_APP_PRIVATE_KEY` (the private key) and the environment
    variable `KEIKO_RELEASE_TAG_APP_CLIENT_ID` (the App's client ID). Do not add a custom deployment
-   protection rule: the jobs reference it with `deployment: false`, and GitHub documents that such a
-   job fails at once in an environment that has one.
+   protection rule: the jobs reference it with `deployment: false`, which GitHub documents as
+   [not compatible with such a rule](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax).
 4. Add the App to the bypass list of the tag ruleset "Owner-only tag changes".
 
 Until then, `release-candidate.yml` still decides every candidate; an eligible one fails in its tag
