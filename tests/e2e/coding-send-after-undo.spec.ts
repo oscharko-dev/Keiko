@@ -83,16 +83,16 @@ async function bindFixtureWorkspace(page: Page): Promise<void> {
 }
 
 // The live run id, read from the REAL status route (the same truth the workbench polls).
-async function currentRunId(page: Page): Promise<string> {
+async function runtimeStatus(
+  page: Page,
+): Promise<{ readonly runId?: string; readonly state?: string }> {
   const response = await page.request.get("/api/coding-workbench/runtime/status", {
     // An idle keep-alive socket can close (Node keepAliveTimeout) as it is reused; the read is
     // idempotent, so retry the reset instead of failing the journey on a transport race.
     maxRetries: 2,
   });
   expect(response.ok()).toBe(true);
-  const body = (await response.json()) as { readonly runId?: string };
-  expect(typeof body.runId).toBe("string");
-  return body.runId ?? "";
+  return (await response.json()) as { readonly runId?: string; readonly state?: string };
 }
 
 test("a second message in the same window starts while the first run's Undo is open", async ({
@@ -119,13 +119,19 @@ test("a second message in the same window starts while the first run's Undo is o
   });
   await start.click();
   await expect(controls).toHaveAttribute("data-state", "succeeded");
-  const first = await currentRunId(page);
+  const first = (await runtimeStatus(page)).runId;
+  expect(typeof first).toBe("string");
   await expect(undo).toBeVisible();
   expect((await verified).ok()).toBe(true);
 
   await instructions.fill("And why is it named that way?");
   await expect(start).toBeEnabled();
   await start.click();
-  await expect.poll(() => currentRunId(page)).not.toBe(first);
-  await expect(controls).toHaveAttribute("data-state", "succeeded");
+  // One answer must name the second run and its success: the window may still show the first's.
+  await expect
+    .poll(async () => {
+      const status = await runtimeStatus(page);
+      return status.runId === first ? "first-run" : status.state;
+    })
+    .toBe("succeeded");
 });

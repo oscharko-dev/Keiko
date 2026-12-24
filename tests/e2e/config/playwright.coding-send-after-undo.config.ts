@@ -18,5 +18,6 @@ export default defineConfig({
       "coding-runtime-2385-server.mjs",
       "coding-runtime-send-after-undo-server.mjs",
     ),
+    env: { ...server.env, KEIKO_OS_KEYCHAIN: "off" },
   },
 });
