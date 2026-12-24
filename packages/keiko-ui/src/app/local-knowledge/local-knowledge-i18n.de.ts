@@ -968,7 +968,7 @@ export const DE_LOCAL_KNOWLEDGE_MESSAGES: LocalKnowledgeMessageCatalog = {
   "localKnowledge.migration.choice.delete": "Löschen",
   "localKnowledge.migration.choice.leave": "Unverändert lassen",
   "localKnowledge.migration.choose.deleteWarning":
-    "Zu löschende Pods: {names}. Sie werden sofort beim Start gelöscht, und Anhalten bringt sie nicht zurück.",
+    "Zu löschende Pods: {names} ({documentCount} Dokumente). Sie werden sofort beim Start gelöscht, und Anhalten bringt sie nicht zurück.",
   "localKnowledge.migration.choose.deleteAck":
     "Diese Pods und die von Keiko für die Suche vorbereiteten Daten endgültig löschen",
   "localKnowledge.migration.choose.start": "Einlesen starten",
@@ -980,6 +980,34 @@ export const DE_LOCAL_KNOWLEDGE_MESSAGES: LocalKnowledgeMessageCatalog = {
   "localKnowledge.migration.stopNoteUnconfigured":
     "Nach dem Anhalten muss jeder Pod neu eingelesen werden, bevor er wieder antwortet. Pods, die du löschen wolltest, sind bereits gelöscht.",
   "localKnowledge.migration.choose.needsAck": "Bestätige das Löschen, um fortzufahren.",
+  "localKnowledge.migration.starting": "{to} wird geprüft, bevor das Einlesen beginnt.",
+  "localKnowledge.migration.unfinished":
+    "Ein Wechsel zu {to} wurde nicht abgeschlossen. Deine Knowledge Pods antworten wie bisher.",
+  "localKnowledge.migration.discard": "Umstellung verwerfen",
+  "localKnowledge.migration.discarding": "Wird verworfen…",
+  "localKnowledge.migration.discardFailed":
+    "Die Umstellung konnte nicht verworfen werden. Versuch es erneut.",
+  "localKnowledge.migration.discardNote":
+    "Verwerfen entfernt, was mit {to} schon eingelesen wurde.",
+  "localKnowledge.migration.reason.settingsChanged":
+    "die Einstellungen zum Suchmodell haben sich während des Einlesens geändert. Wähle erneut, um fortzufahren",
+  "localKnowledge.migration.choose.localOnly":
+    "Seine Einstellungen halten den Inhalt auf diesem Computer, deshalb kann er nicht mit einem neuen Modell neu eingelesen werden.",
+  "localKnowledge.migration.choose.listChanged":
+    "Die Liste der Knowledge Pods hat sich geändert. Prüfe deine Auswahl.",
+  "localKnowledge.migration.choose.deleteWarning.one":
+    "Zu löschende Pods: {names} (1 Dokument). Sie werden gelöscht, sobald du startest, und Anhalten bringt sie nicht zurück.",
+  "localKnowledge.migration.refused.running": "Ein Wechsel des Suchmodells läuft bereits.",
+  "localKnowledge.migration.refused.noModel":
+    "Es ist kein Suchmodell eingerichtet. Wähle eines unter Einstellungen › Modelle.",
+  "localKnowledge.migration.refused.notNeeded":
+    "Das eingestellte Suchmodell ist schon in Gebrauch. Es muss nichts gewechselt werden.",
+  "localKnowledge.migration.refused.choices":
+    "Die Auswahl passt nicht mehr zu den Pods. Prüfe sie und starte erneut.",
+  "localKnowledge.migration.refused.cancelled":
+    "Der Wechsel wurde angehalten, bevor er begonnen hat.",
+  "localKnowledge.migration.refused.targetChanged":
+    "Das Suchmodell hat sich seit deiner Auswahl geändert. Prüfe den Wechsel erneut.",
   "localKnowledge.migration.progress": "Fortschritt",
   "localKnowledge.migration.summary.running": "Einlesen: {done} von {total} Pods fertig.",
   "localKnowledge.migration.summary.failed":
@@ -1001,7 +1029,7 @@ export const DE_LOCAL_KNOWLEDGE_MESSAGES: LocalKnowledgeMessageCatalog = {
   "localKnowledge.migration.reason.changed":
     "der Pod hat sich während des Einlesens geändert. Versuche es erneut, um ihn einzubeziehen",
   "localKnowledge.migration.reason.interrupted":
-    "die Änderung wurde unterbrochen, zum Beispiel durch einen Neustart. Versuche es erneut, um fortzufahren",
+    "die Änderung wurde unterbrochen, zum Beispiel durch einen Neustart. Versuche es erneut, dann geht es dort weiter",
   "localKnowledge.migration.reason.policyDenied":
     "die Einstellungen dieses Pods erlauben nicht, seinen Inhalt an ein Suchmodell zu senden",
   "localKnowledge.migration.reason.sourceRefused":

@@ -147,7 +147,7 @@ describe("EmbeddingMigrationPanel", () => {
 
     expect(
       screen.getByText(
-        "Pods to delete: Alpha. They are deleted as soon as you start, and stopping does not bring them back.",
+        "Pods to delete: Alpha (3 documents). They are deleted as soon as you start, and stopping does not bring them back.",
       ),
     ).toBeVisible();
     const start = screen.getByRole("button", { name: "Start and delete pods (1)" });
@@ -279,7 +279,7 @@ describe("EmbeddingMigrationPanel", () => {
 
     expect(
       screen.getByText(
-        "Pods to delete: Beta. They are deleted as soon as you start, and stopping does not bring them back.",
+        "Pods to delete: Beta (2 documents). They are deleted as soon as you start, and stopping does not bring them back.",
       ),
     ).toBeVisible();
     expect(
@@ -846,5 +846,99 @@ describe("EmbeddingMigrationPanel", () => {
     const user = await openDialog();
     await user.click(screen.getByRole("button", { name: "Continue" }));
     expect(await axe(document.body)).toHaveNoViolations();
+  });
+
+  it("shows a bar with the counted passages under the pod being processed only", async () => {
+    fetchMock.mockResolvedValue(RUNNING);
+    render(<EmbeddingMigrationPanel onPodsChanged={vi.fn()} />);
+    const bar = await screen.findByRole("progressbar", { name: "Alpha" });
+    expect(bar).toHaveAttribute("value", "4");
+    expect(bar).toHaveAttribute("max", "9");
+    expect(screen.getAllByRole("progressbar")).toHaveLength(1);
+  });
+
+  it("says that the new model is checked before anything is processed", async () => {
+    fetchMock.mockResolvedValue({ ...NEEDED, running: true, starting: true, run: RUNNING.run! });
+    render(<EmbeddingMigrationPanel onPodsChanged={vi.fn()} />);
+    expect(
+      await screen.findByText("Checking qwen3-embedding-8b before processing starts."),
+    ).toBeVisible();
+    expect(screen.queryByRole("list")).toBeNull();
+    expect(screen.getByRole("button", { name: "Stop processing" })).toBeEnabled();
+  });
+
+  it("offers to discard a change that is still open though nothing is left to choose", async () => {
+    fetchMock.mockResolvedValue({
+      ...NEEDED,
+      needed: false,
+      run: { id: "run-7", target: { modelId: TARGET.modelId } },
+    });
+    cancelMock.mockResolvedValue({ ...NEEDED, needed: false, pods: [] });
+    const { container } = render(<EmbeddingMigrationPanel onPodsChanged={vi.fn()} />);
+    expect(await screen.findByText(/A change to qwen3-embedding-8b did not finish/)).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Choose what happens to each pod" })).toBeNull();
+    fetchMock.mockResolvedValue({ ...NEEDED, needed: false, pods: [] });
+    await userEvent.click(screen.getByRole("button", { name: "Discard this change" }));
+    expect(cancelMock).toHaveBeenCalledWith("run-7");
+    await waitFor(() => expect(container).toBeEmptyDOMElement());
+  });
+
+  it("does not offer to process a pod whose content stays on this computer", async () => {
+    fetchMock.mockResolvedValue({
+      ...NEEDED,
+      pods: [{ ...NEEDED.pods[0]!, externalEmbeddingsDenied: true }, NEEDED.pods[1]!],
+    });
+    startMock.mockResolvedValue(RUNNING);
+    render(<EmbeddingMigrationPanel onPodsChanged={vi.fn()} />);
+    const user = await openDialog();
+    await user.click(screen.getByRole("button", { name: "Continue" }));
+    const alpha = screen.getByRole("group", { name: "Alpha · 3 documents" });
+    expect(within(alpha).queryByRole("radio", { name: "Process again" })).toBeNull();
+    expect(alpha).toHaveAccessibleDescription(/content on this computer/);
+    const all = screen.getByRole("group", { name: "For all pods" });
+    await user.click(within(all).getByRole("radio", { name: "Process again" }));
+    expect(screen.getByRole("button", { name: "Start processing" })).toBeDisabled();
+    await user.click(within(alpha).getByRole("radio", { name: "Leave as is" }));
+    await user.click(screen.getByRole("button", { name: "Start processing" }));
+    expect(startMock).toHaveBeenCalledWith(TARGET, [
+      { capsuleId: "cap-a", choice: "leave" },
+      { capsuleId: "cap-b", choice: "reindex" },
+    ]);
+  });
+
+  it("says a refused start in the person's language and describes the button with it", async () => {
+    window.localStorage.setItem(I18N_STORAGE_KEY, "de");
+    fetchMock.mockResolvedValue(NEEDED);
+    startMock.mockRejectedValue(
+      new ApiError("MIGRATION_RUNNING", "A search model change is already running.", 409),
+    );
+    render(
+      <I18nProvider>
+        <EmbeddingMigrationPanel onPodsChanged={vi.fn()} />
+      </I18nProvider>,
+    );
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Für jeden Pod entscheiden" }));
+    await user.click(screen.getByRole("button", { name: "Weiter" }));
+    const dialog = screen.getByRole("dialog");
+    const [all] = within(dialog).getAllByRole("group");
+    await user.click(within(all!).getByRole("radio", { name: "Neu einlesen" }));
+    const start = within(dialog).getByRole("button", { name: /starten/i });
+    await user.click(start);
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+      "Ein Wechsel des Suchmodells läuft bereits.",
+    );
+    expect(start).toHaveAccessibleDescription(/läuft bereits/);
+  });
+
+  it("says when the list of pods changed while the choice was open", async () => {
+    fetchMock.mockResolvedValue(NEEDED);
+    const { rerender } = render(<EmbeddingMigrationPanel onPodsChanged={vi.fn()} />);
+    const user = await openDialog();
+    await user.click(screen.getByRole("button", { name: "Continue" }));
+    expect(screen.queryByText(/list of Knowledge Pods changed/)).toBeNull();
+    fetchMock.mockResolvedValue({ ...NEEDED, pods: [NEEDED.pods[0]!] });
+    rerender(<EmbeddingMigrationPanel onPodsChanged={vi.fn()} overviewRevision={1} />);
+    expect(await screen.findByText(/list of Knowledge Pods changed/)).toBeVisible();
   });
 });

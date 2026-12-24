@@ -950,7 +950,7 @@ export const EN_LOCAL_KNOWLEDGE_MESSAGES = {
   "localKnowledge.migration.choice.delete": "Delete",
   "localKnowledge.migration.choice.leave": "Leave as is",
   "localKnowledge.migration.choose.deleteWarning":
-    "Pods to delete: {names}. They are deleted as soon as you start, and stopping does not bring them back.",
+    "Pods to delete: {names} ({documentCount} documents). They are deleted as soon as you start, and stopping does not bring them back.",
   "localKnowledge.migration.choose.deleteAck":
     "Permanently delete these pods and the data Keiko prepared for searching",
   "localKnowledge.migration.choose.start": "Start processing",
@@ -962,6 +962,31 @@ export const EN_LOCAL_KNOWLEDGE_MESSAGES = {
   "localKnowledge.migration.stopNoteUnconfigured":
     "If you stop, each pod needs to be processed again before it can answer. Pods you chose to delete are already deleted.",
   "localKnowledge.migration.choose.needsAck": "Confirm the deletion to continue.",
+  "localKnowledge.migration.starting": "Checking {to} before processing starts.",
+  "localKnowledge.migration.unfinished":
+    "A change to {to} did not finish. Your Knowledge Pods answer as before.",
+  "localKnowledge.migration.discard": "Discard this change",
+  "localKnowledge.migration.discarding": "Discarding…",
+  "localKnowledge.migration.discardFailed": "The change could not be discarded. Try again.",
+  "localKnowledge.migration.discardNote": "Discarding drops what was already processed with {to}.",
+  "localKnowledge.migration.reason.settingsChanged":
+    "the search model settings changed during processing. Choose again to continue",
+  "localKnowledge.migration.choose.localOnly":
+    "Its settings keep its content on this computer, so it cannot be processed with a new model.",
+  "localKnowledge.migration.choose.listChanged":
+    "The list of Knowledge Pods changed. Check your choices.",
+  "localKnowledge.migration.choose.deleteWarning.one":
+    "Pods to delete: {names} (1 document). They are deleted as soon as you start, and stopping does not bring them back.",
+  "localKnowledge.migration.refused.running": "A search model change is already running.",
+  "localKnowledge.migration.refused.noModel":
+    "No search model is configured. Choose one in Settings › Models.",
+  "localKnowledge.migration.refused.notNeeded":
+    "The configured search model is already in use. Nothing needs to change.",
+  "localKnowledge.migration.refused.choices":
+    "The choices no longer fit the pods. Check them and start again.",
+  "localKnowledge.migration.refused.cancelled": "The change was stopped before it started.",
+  "localKnowledge.migration.refused.targetChanged":
+    "The search model changed since you chose. Check the change again.",
   "localKnowledge.migration.progress": "Progress",
   "localKnowledge.migration.summary.running": "Processing: {done} of {total} pods ready.",
   "localKnowledge.migration.summary.failed": "Knowledge Pods that still need processing: {failed}.",
@@ -981,7 +1006,7 @@ export const EN_LOCAL_KNOWLEDGE_MESSAGES = {
   "localKnowledge.migration.reason.changed":
     "the pod changed during processing. Try again to include it",
   "localKnowledge.migration.reason.interrupted":
-    "the change was interrupted, for example by a restart. Try again to continue",
+    "the change was interrupted, for example by a restart. Try again to continue where it stopped",
   "localKnowledge.migration.reason.policyDenied":
     "this pod's settings do not allow its content to be sent to a search model",
   "localKnowledge.migration.reason.sourceRefused":

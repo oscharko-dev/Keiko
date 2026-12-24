@@ -624,7 +624,11 @@ function launchRun(
 }
 
 // ─── Status ──────────────────────────────────────────────────────────────────
-function countFor(store: KnowledgeStore, table: "documents" | "chunks" | "vectors_shadow", capsuleId: string): number {
+function countFor(
+  store: KnowledgeStore,
+  table: "documents" | "chunks" | "vectors_shadow",
+  capsuleId: string,
+): number {
   const row = store._internal.db
     .prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE capsule_id = :c`)
     .get({ c: capsuleId }) as { readonly n: number };
@@ -732,6 +736,15 @@ function recordedTarget(store: KnowledgeStore, dbPath: string): CentralEmbedding
   return STARTING.has(dbPath) ? undefined : readEmbeddingMigrationTarget(store)?.identity;
 }
 
+// A start that has reserved its store and not yet launched a run is still checking the model.
+function isStarting(dbPath: string): boolean {
+  return STARTING.has(dbPath) && !RUNS.has(dbPath);
+}
+
+function startingField(starting: boolean): Pick<EmbeddingMigrationStatusResponse, "starting"> {
+  return starting ? { starting: true } : {};
+}
+
 // The active model is reported as the store recorded it, even when it is no longer configured: a
 // replaced model must still show as active, so the migration away from it is offered (#4821).
 export function embeddingMigrationStatus(
@@ -749,14 +762,14 @@ export function embeddingMigrationStatus(
   const activeConfigured = isSameCentralModel(guard, active);
   const run = currentRun(store, dbPath);
   const recorded = recordedTarget(store, dbPath);
-  const starting = STARTING.has(dbPath) && !RUNS.has(dbPath);
+  const starting = isStarting(dbPath);
   return {
     ...(active === undefined ? {} : { active: { modelId: active.modelId } }),
     activeConfigured,
     ...targetField(target),
     needed: changeNeeded(target, active),
     running,
-    ...(starting ? { starting: true } : {}),
+    ...startingField(starting),
     ...(run === undefined ? {} : { run }),
     // Pods are compared with the model that answers, which also names the endpoint an old record of
     // the active model may lack.

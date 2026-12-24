@@ -2197,16 +2197,52 @@
                   <td>Choose what happens to each pod (process, delete, leave)</td>
                 </tr>
                 <tr>
-                  <td>Running, one row per pod</td>
+                  <td>Choosing: a pod keeps its content on this computer</td>
                   <td>
-                    Progress in passages, “Waiting” while the pod’s documents are being processed,
-                    “Already on {model}: keeps answering” for a pod on the active model, without the
-                    second half while that model is not configured, and “Already on {model}: answers
-                    once the change is complete” for a pod left on the new one. The banner names the
-                    running change’s own model, also when the configuration names another one by
-                    now.
+                    “Its settings keep its content on this computer, so it cannot be processed with
+                    a new model.” Process again is not offered for that pod.
+                  </td>
+                  <td>Delete or leave</td>
+                </tr>
+                <tr>
+                  <td>Choosing: the list of pods changed while the dialog was open</td>
+                  <td>“The list of Knowledge Pods changed. Check your choices.”</td>
+                  <td>Check, then start</td>
+                </tr>
+                <tr>
+                  <td>Choosing: pods to delete</td>
+                  <td>Their names and how many documents they hold in total.</td>
+                  <td>Confirm the deletion</td>
+                </tr>
+                <tr>
+                  <td>Starting</td>
+                  <td>
+                    “Checking {model} before processing starts.” No result of an earlier run is
+                    shown.
                   </td>
                   <td>Stop processing</td>
+                </tr>
+                <tr>
+                  <td>Running, one row per pod</td>
+                  <td>
+                    Progress in passages with a thin bar under the pod that is being processed,
+                    “Waiting” while the pod’s documents are being processed, “Already on {model}:
+                    keeps answering” for a pod on the active model, without the second half while
+                    that model is not configured, and “Already on {model}: answers once the change
+                    is complete” for a pod left on the new one. The banner names the running
+                    change’s own model, also when the configuration names another one by now.
+                  </td>
+                  <td>Stop processing</td>
+                </tr>
+                <tr>
+                  <td>The run ended and the change is still open</td>
+                  <td>
+                    Each open pod says why: the search model settings changed, Keiko was
+                    interrupted, or the new model could not process it. A new try keeps the passages
+                    already processed. Discard says what it drops. When the earlier model is
+                    configured again, the panel stays until the change is discarded.
+                  </td>
+                  <td>Try again, or Discard this change</td>
                 </tr>
                 <tr>
                   <td>Stop came too late</td>
@@ -2235,6 +2271,59 @@
               </tbody>
             </table>
           </section>
+        </div>
+
+        <div class="card" style="padding: 18px; margin-top: 14px">
+          <div class="kp-win kp-win--narrow mock" lang="en" id="mock-model-change">
+            <div style="display: grid; gap: 10px; padding: 14px 16px">
+              <div class="c-msg c-msg--info">
+                <span class="c-msg-ico" aria-hidden="true"
+                  ><span class="ico" data-licon="info" data-size="26"></span
+                ></span>
+                <div class="c-msg-bd">
+                  <b class="c-msg-tt" data-copy="mc.t">Search model change</b>
+                  <div class="c-msg-tx" data-copy="mc.run">
+                    Processing Knowledge Pods again with qwen3-embedding-8b.
+                  </div>
+                  <div class="kp-prog" style="margin-top: 14px">
+                    <span data-copy="mc.pod"
+                      >Product sheets · Processing: 620 of 1,840 passages</span
+                    >
+                    <div class="kp-prog-bar"><span style="width: 34%"></span></div>
+                  </div>
+                  <div style="margin-top: 14px">
+                    <button class="kp-btn" type="button" data-copy="mc.stop">
+                      Stop processing
+                    </button>
+                  </div>
+                </div>
+              </div>
+              <div class="c-msg c-msg--warn">
+                <span class="c-msg-ico" aria-hidden="true"
+                  ><span class="ico" data-licon="warning" data-size="26"></span
+                ></span>
+                <div class="c-msg-bd">
+                  <b class="c-msg-tt" data-copy="mc.t">Search model change</b>
+                  <div class="c-msg-tx" data-copy="mc.open">
+                    A change to qwen3-embedding-8b did not finish. Your Knowledge Pods answer as
+                    before.
+                  </div>
+                  <div style="margin-top: 14px">
+                    <button class="kp-btn" type="button" data-copy="mc.discard">
+                      Discard this change
+                    </button>
+                  </div>
+                  <small data-copy="mc.note"
+                    >Discarding drops what was already processed with qwen3-embedding-8b.</small
+                  >
+                </div>
+              </div>
+            </div>
+          </div>
+          <p class="kp-cap">
+            <b>Model change in the hub</b> · blue while it runs, with a bar only for the pod being
+            processed. Amber when the change waits for the person.
+          </p>
         </div>
 
         <div class="sub-head" id="words" style="margin-top: 26px"><h3>Words</h3></div>
@@ -3020,6 +3109,14 @@
             "tech.passages.s": "Index und Vektoren passen zusammen",
             "tech.last": "Letztes Einlesen",
             "tech.last.v": "Erfolgreich",
+            "mc.t": "Wechsel des Suchmodells",
+            "mc.run": "Knowledge Pods werden mit qwen3-embedding-8b neu eingelesen.",
+            "mc.pod": "Produktblätter · Wird eingelesen: 620 von 1.840 Abschnitten",
+            "mc.stop": "Einlesen anhalten",
+            "mc.open":
+              "Ein Wechsel zu qwen3-embedding-8b wurde nicht abgeschlossen. Deine Knowledge Pods antworten wie bisher.",
+            "mc.discard": "Umstellung verwerfen",
+            "mc.note": "Verwerfen entfernt, was mit qwen3-embedding-8b schon eingelesen wurde.",
             "tech.last.s": "Heute 17:12 · 0 fehlgeschlagen · 0 übersprungen",
             "tech.ctx": "Kontext beim Einlesen",
             "tech.ctx.v": "Aus · Standardmodell des Gateways",
