@@ -217,6 +217,26 @@ describe("coding model preference (#4849: kept by the server)", () => {
       });
     });
 
+    it("keeps the newer answer when an older read arrives after it", async () => {
+      await loadSavedCodingModel();
+      let answerOlder: (modelId: string) => void = () => undefined;
+      const older = new Promise<string>((resolve) => {
+        answerOlder = resolve;
+      });
+      vi.mocked(fetchCodingModelChoice).mockReturnValueOnce(older);
+      const { channel } = otherTab();
+      server.choice = "gemma-4-31b-it";
+      channel.postMessage("changed");
+      channel.postMessage("changed");
+      await waitFor(() => {
+        expect(savedCodingModel()).toBe("gemma-4-31b-it");
+      });
+      answerOlder("gpt-5.4");
+      await older;
+      await Promise.resolve();
+      expect(savedCodingModel()).toBe("gemma-4-31b-it");
+    });
+
     it("tells it about a saved pick without naming the model, and nothing about a failed one", async () => {
       const tab = otherTab();
       await loadSavedCodingModel();

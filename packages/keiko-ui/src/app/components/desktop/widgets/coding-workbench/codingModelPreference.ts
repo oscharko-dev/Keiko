@@ -38,6 +38,8 @@ const CHOICE_CHANGED = "changed";
 let crossTab: BroadcastChannel | undefined;
 /** Counts this page's own picks, so a read that started before one never undoes it. */
 let picks = 0;
+/** Counts the re-reads, so an older answer that arrives late never replaces a newer one. */
+let rereads = 0;
 let writesInFlight = 0;
 let refreshDue = false;
 
@@ -128,9 +130,11 @@ async function refreshChoice(): Promise<void> {
     return;
   }
   const picksBefore = picks;
+  const reread = (rereads += 1);
   try {
     const modelId = plainModelId(await fetchCodingModelChoice());
-    if (picks === picksBefore && modelId !== null) publish({ loaded: true, modelId });
+    if (picks === picksBefore && reread === rereads && modelId !== null)
+      publish({ loaded: true, modelId });
   } catch (error) {
     reportPreferenceFailure("read", error);
   }
@@ -227,6 +231,7 @@ export function resetSavedCodingModelForTests(): void {
   crossTab?.close();
   crossTab = undefined;
   picks = 0;
+  rereads = 0;
   writesInFlight = 0;
   refreshDue = false;
   listeners.clear();

@@ -47,9 +47,15 @@ function awaitsSavedChoice(state: CodingWorkbenchRuntimeState, savedLoaded: bool
   );
 }
 
-// A working run keeps its own model, and its composer offers no other: nothing to choose yet.
-function asksForAnotherModel(state: CodingWorkbenchRuntimeState, choiceRemoved: boolean): boolean {
-  return choiceRemoved && codingWorkbenchVisibleIdentity(state).source === "selection";
+// A working run keeps its own model and its composer offers no other, and before a repository is
+// chosen there is no composer: nothing to choose yet.
+function asksForAnotherModel(input: {
+  readonly state: CodingWorkbenchRuntimeState;
+  readonly setupVisible: boolean;
+  readonly chosenModelRemoved: boolean;
+}): boolean {
+  if (!input.chosenModelRemoved || input.setupVisible) return false;
+  return codingWorkbenchVisibleIdentity(input.state).source === "selection";
 }
 
 function modelBlocker(
@@ -73,7 +79,7 @@ export function useWorkbenchModelNotice(input: {
   readonly t: CodingWorkbenchTranslate;
   readonly setupVisible: boolean;
   readonly authorityError: string | null;
-  /** The model the person chose is gone from the gateway's list (`useCodingModelSelection`). */
+  /** The chosen model is gone and another one can be picked (`useCodingModelSelection`). */
   readonly chosenModelRemoved: boolean;
   /** The branch the checkout moved to outside Keiko since the window last read it (U-39). */
   readonly checkoutBranchChangedTo?: string | null;
@@ -88,7 +94,7 @@ export function useWorkbenchModelNotice(input: {
     savedModelId: saved.modelId,
     activation: modelActivation.state,
   });
-  const removed = asksForAnotherModel(state, input.chosenModelRemoved);
+  const removed = asksForAnotherModel(input);
   const modelReadiness = unknown || removed ? null : readiness;
   const setup = classifySetup({
     modelBlocker: modelBlocker(state, removed, unknown),

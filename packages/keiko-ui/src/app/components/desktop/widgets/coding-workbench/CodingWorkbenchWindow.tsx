@@ -1813,7 +1813,7 @@ export function CodingWorkbenchWindow({
     catalogInconclusive(chatCatalog, catalogSettled),
     pendingCodingModelIds(chatCatalog),
     saved,
-    configuredCatalogModels(chatCatalog),
+    chatCatalog,
   );
   useWorkbenchCatalogEvidence(state, chatCatalog, modelSelection, heldId);
   const { research, skills } = useRunChannels(state.run.value);
@@ -1910,7 +1910,7 @@ export function CodingWorkbenchWindow({
       t,
       setupVisible: repositoryRoot === null && !runIsActive,
       authorityError: authority.errorMessage,
-      chosenModelRemoved: modelSelection.removedChoice !== undefined,
+      chosenModelRemoved: modelSelection.asksForModel,
     });
   const taskBranchMove = movedTaskBranch(history.detail, {
     repositoryRoot,
@@ -2275,6 +2275,7 @@ interface CodingModelSelection {
   readonly human: boolean;
   /** Nothing is selected in its place: the person picks another model (`chosen-model-removed`). */
   readonly removedChoice: string | undefined;
+  readonly asksForModel: boolean;
   readonly onChange: (modelId: string | null) => void;
 }
 
@@ -2285,7 +2286,7 @@ function useCodingModelSelection(
   catalogEmpty: boolean,
   pendingModelIds: readonly string[] | undefined,
   saved: SavedCodingModelState,
-  configured: readonly ModelCapability[],
+  catalog: ChatSessionCatalog | null,
 ): CodingModelSelection {
   const [humanSelectedId, setHumanSelectedId] = useState<string | null>(null);
   const selectionPending =
@@ -2295,13 +2296,16 @@ function useCodingModelSelection(
   const catalogUnavailable = catalogEmpty || selectionPending;
   // #4849: nothing is elected before the server said which model the person chose last.
   const settled = !catalogUnavailable && saved.loaded;
+  // The list reads empty while it is read again, which says nothing about a chosen model.
+  const loading = catalog?.modelCatalogStatus === "loading";
   const selected = models.find((model) => model.id === state.selectedModelId);
   const choice = useChosenCodingModel({
     selectedId: state.selectedModelId,
     savedId: saved.modelId,
-    configured,
+    configured: configuredCatalogModels(catalog),
     offered: models,
-    settled,
+    loading,
+    settled: settled && !loading,
   });
   const { remembered, adopted } = choice;
   const next = codingModelToHold(selected?.id, models, choice);
@@ -2317,6 +2321,7 @@ function useCodingModelSelection(
   return {
     human: state.selectedModelId !== null && humanSelectedId === state.selectedModelId,
     removedChoice: choice.removed,
+    asksForModel: choice.asks,
     onChange: (modelId): void => {
       setHumanSelectedId(modelId);
       choice.picked();

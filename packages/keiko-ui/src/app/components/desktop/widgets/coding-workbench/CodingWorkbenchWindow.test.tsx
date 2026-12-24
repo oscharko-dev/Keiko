@@ -10949,6 +10949,82 @@ describe("CodingWorkbenchWindow model selection stability (#3642)", () => {
         expect(adoptedModels(liveActions)).toEqual([null, "model-b"]);
       });
 
+      it("goes on asking until the choice is back or the person picks", async () => {
+        await serverChoice("model-b");
+        publishCatalog([MODEL_A]);
+        const liveActions = selectingActions(null);
+        const view = render(<CodingWorkbenchWindow selectedRoot="/repo" />);
+        expect(screen.getByText(HINT)).toBeInTheDocument();
+        // Listed again, but nobody activated it yet.
+        publishCatalog([MODEL_A, { ...MODEL_B, conversationReady: undefined }]);
+        view.rerender(<CodingWorkbenchWindow selectedRoot="/repo" />);
+        expect(screen.getByText(HINT)).toBeInTheDocument();
+        expect(adoptedModels(liveActions)).toEqual([]);
+        publishCatalog([MODEL_A, MODEL_B]);
+        view.rerender(<CodingWorkbenchWindow selectedRoot="/repo" />);
+        expect(adoptedModels(liveActions)).toEqual(["model-b"]);
+        expect(screen.queryByText(HINT)).not.toBeInTheDocument();
+      });
+
+      it("does not take another window's pick for an answer", async () => {
+        await serverChoice("retired-model");
+        chatCatalogMock.models = [MODEL_A, MODEL_B];
+        const liveActions = selectingActions(null);
+        render(<CodingWorkbenchWindow selectedRoot="/repo" />);
+        act(() => rememberCodingModel("model-b"));
+        expect(adoptedModels(liveActions)).toEqual([]);
+        expect(screen.getByText(HINT)).toBeInTheDocument();
+      });
+
+      it("keeps the hint while the list is read again", async () => {
+        await serverChoice("retired-model");
+        publishCatalog([MODEL_A]);
+        catalogRefreshMock.settled = true;
+        const liveActions = selectingActions(null);
+        const view = render(<CodingWorkbenchWindow selectedRoot="/repo" />);
+        chatCatalogMock.models = [];
+        chatCatalogMock.modelCatalogStatus = "loading";
+        view.rerender(<CodingWorkbenchWindow selectedRoot="/repo" />);
+        expect(screen.getByText(HINT)).toBeInTheDocument();
+        chatCatalogMock.modelCatalogStatus = "ready";
+        view.rerender(<CodingWorkbenchWindow selectedRoot="/repo" />);
+        expect(screen.queryByText(HINT)).not.toBeInTheDocument();
+        expect(adoptedModels(liveActions)).toEqual([]);
+      });
+
+      it("counts a picked default as chosen", async () => {
+        chatCatalogMock.models = [MODEL_A, MODEL_B];
+        const liveActions = selectingActions(null);
+        const view = render(<CodingWorkbenchWindow selectedRoot="/repo" />);
+        view.rerender(<CodingWorkbenchWindow selectedRoot="/repo" />);
+        const user = userEvent.setup();
+        await user.click(screen.getByRole("combobox", { name: "Coding model: model-a" }));
+        await user.click(screen.getByRole("option", { name: "model-a" }));
+        chatCatalogMock.models = [MODEL_B];
+        view.rerender(<CodingWorkbenchWindow selectedRoot="/repo" />);
+        expect(adoptedModels(liveActions)).toEqual(["model-a", null]);
+      });
+
+      it("says at Start what is missing", async () => {
+        await serverChoice("retired-model");
+        chatCatalogMock.models = [MODEL_A];
+        renderWorkbench(liveState({ canStart: false }));
+        const user = userEvent.setup();
+        await user.type(screen.getByLabelText("Task instructions"), "Add a test");
+        const start = screen.getByRole("button", { name: "Start coding run" });
+        await user.click(start);
+        expect(start).toHaveAccessibleDescription(/The model you chose is no longer available/u);
+      });
+
+      it("offers no pick before a repository is chosen, because there is no composer", async () => {
+        await serverChoice("retired-model");
+        chatCatalogMock.models = [MODEL_A];
+        const liveActions = selectingActions(null);
+        render(<CodingWorkbenchWindow selectedRoot={undefined} />);
+        expect(screen.queryByText(HINT)).not.toBeInTheDocument();
+        expect(adoptedModels(liveActions)).toEqual([]);
+      });
+
       it("replaces a default nobody chose without asking", () => {
         chatCatalogMock.models = [MODEL_A];
         const liveActions = selectingActions(null);
