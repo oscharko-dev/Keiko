@@ -1162,7 +1162,7 @@ describe("central embedding-model migration routes (#4821)", () => {
     let release = (): void => undefined;
     const request = depsFor(tmp, NEW_MODEL, {
       takesText: () => {
-        // Its pod is also being processed: a run that is no longer this change's waits for nothing.
+        // Its pod is also being processed: a run that is no longer this change's starts no new wait.
         release = holdPodForIndexing(capsuleId as KnowledgeCapsuleId);
         inStore(tmp, (store) => {
           store._internal.db.exec(
