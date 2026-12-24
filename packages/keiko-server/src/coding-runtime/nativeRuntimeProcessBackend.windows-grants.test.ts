@@ -571,10 +571,10 @@ describe("a confined Windows launch", () => {
 
 describe("recordWindowsGatewayConfinementSpawned", () => {
   it("reports worktree access only for the workspace, not for a kept runtime capability", () => {
-    const written: Record<string, unknown>[] = [];
+    const log = createBufferedServerLogSink();
     const record = (workspaceRoot: string): unknown => {
       recordWindowsGatewayConfinementSpawned(
-        { write: (event) => written.push(event) },
+        log,
         "run-4931",
         createRuntimeGatewayConfinement({
           gatewayUrl: "http://127.0.0.1:1983/api/coding-sidecar/gateway",
@@ -588,7 +588,7 @@ describe("recordWindowsGatewayConfinementSpawned", () => {
         [{ principal: "capability", path: "C:\\keiko\\payload" }],
         workspaceRoot,
       );
-      return written.at(-1)?.extra;
+      return log.events.at(-1)?.extra;
     };
     expect(record("C:\\work")).toMatchObject({ windowsWorktreeAccess: "none" });
     expect(record("C:\\keiko\\payload")).toMatchObject({
