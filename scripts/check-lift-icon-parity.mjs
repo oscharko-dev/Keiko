@@ -18,7 +18,7 @@
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { parse as babelParse } from "@babel/parser";
+import { parse as babelParse, parseExpression } from "@babel/parser";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(here, "..");
@@ -442,17 +442,28 @@ const normaliseArg = (arg) => String(arg).replace(/\s+/gu, "");
 // hide the value that really draws the glyph.
 const GEAR_PATH_ORDER = ["cx", "cy", "rOut", "rIn", "teeth", "half", "slope", "gapHalf"];
 
+// The options are read by the parser, never by text patterns: it alone knows where a comment or a
+// string ends.
+function gearPathProperties(source) {
+  const node = source.trim().startsWith("{") ? parseExpression(source) : undefined;
+  return node?.type === "ObjectExpression" ? node.properties : [];
+}
+
+function gearPathKey(option) {
+  const plain = option.type === "ObjectProperty" && !option.computed && !option.shorthand;
+  return plain && GEAR_PATH_ORDER.includes(option.key.name) ? option.key.name : undefined;
+}
+
 function gearPathTuple(args) {
-  const object = /^\{(.*)\}$/su.exec(args.length === 1 ? args[0].trim() : "");
+  const source = args.length === 1 ? args[0] : "";
   const fields = new Map();
-  const body = (object?.[1] ?? "").replace(/\/\*[\s\S]*?\*\//gu, "").replace(/\/\/[^\n]*/gu, "");
-  for (const field of splitTopLevelArgs(body)) {
-    if (field.trim() === "") continue;
-    const property = /^\s*(\w+)\s*:(.+)$/su.exec(field);
-    if (!property || fields.has(property[1]) || !GEAR_PATH_ORDER.includes(property[1])) {
-      throw new Error(`unreadable gearPath option: ${field.trim().slice(0, 80)}`);
+  for (const option of gearPathProperties(source)) {
+    const key = gearPathKey(option);
+    if (key === undefined || fields.has(key)) {
+      const found = source.slice(option.start, option.end).slice(0, 80);
+      throw new Error(`unreadable gearPath option: ${found}`);
     }
-    fields.set(property[1], property[2]);
+    fields.set(key, source.slice(option.value.start, option.value.end));
   }
   if (fields.size !== GEAR_PATH_ORDER.length) {
     throw new Error(`gearPath needs one object with exactly: ${GEAR_PATH_ORDER.join(", ")}`);

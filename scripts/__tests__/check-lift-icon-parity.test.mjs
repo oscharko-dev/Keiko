@@ -88,7 +88,7 @@ describe("scripts/check-lift-icon-parity.mjs — lift-icons.jsx ↔ lift-glyphs.
     ["a quoted key", "gapHalf: 6.7", 'gapHalf: 6.7, "gapHalf": 40'],
     ["a repeated field", "gapHalf: 6.7", "gapHalf: 6.7, gapHalf: 40"],
     ["an extra field", "gapHalf: 6.7", "gapHalf: 6.7, bogus: 1"],
-    ["a missing field", "gapHalf: 6.7", ""],
+    ["a missing field", "gapHalf: 6.7,", ""],
   ])("refuses %s for gearPath instead of judging it", (_shape, search, replacement) => {
     const { jsxCopy, jsCopy } = fixtureCopy();
     const original = readFileSync(jsCopy, "utf8");
@@ -112,6 +112,20 @@ describe("scripts/check-lift-icon-parity.mjs — lift-icons.jsx ↔ lift-glyphs.
     }
 
     expect(checkParity({ jsxPath: jsxCopy, jsPath: jsCopy })).toEqual([]);
+  });
+
+  it.each([
+    ["line comments that open and close a block", "gapHalf: 6.7, // /*\n gapHalf: 40, // */"],
+    ["a comment ended by a line separator", "gapHalf: 6.7, // c\u2028 gapHalf: 40,"],
+    ["a comment ended by a carriage return", "gapHalf: 6.7, // c\r gapHalf: 40,"],
+  ])("sees a gearPath option that %s would hide from a text search", (_shape, replacement) => {
+    const { jsxCopy, jsCopy } = fixtureCopy();
+    const original = readFileSync(jsxCopy, "utf8");
+    const mutated = original.replace("gapHalf: 6.7,", replacement);
+    expect(mutated, "sanity: the gearPath option must exist in lift-icons.jsx").not.toBe(original);
+    writeFileSync(jsxCopy, mutated);
+
+    expect(() => checkParity({ jsxPath: jsxCopy, jsPath: jsCopy })).toThrow(/gearPath/u);
   });
 
   it("bites when a helper call argument is changed on the JSX side", () => {
