@@ -61,9 +61,9 @@ A file that could not be read just now, for example because a virus scanner hold
 and left as it is: the record of activated models is read again before the next change of the
 activated set. Only when it is still unreadable then, and that change must reach the disk (an
 activation, a failed check, Deactivate, or a removed or changed connection), is it replaced, so that no model comes back that failed or
-was deactivated. A choice that could not be read is replaced by a
-model the person picked, not by a turn with the default that stood in for it. Once the choice was read
-again, or after a restart, the usual rule holds: the model of the last answered turn is remembered.
+was deactivated. A choice that could not be read, or that is held back because its model must be
+activated first, is replaced by a model the person picked, not by a turn with the default that stood
+in for it. Once the choice counts again, or after a restart, the usual rule holds: the model of the last answered turn is remembered.
 
 ## Context
 
