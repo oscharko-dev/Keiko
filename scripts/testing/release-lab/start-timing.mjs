@@ -51,7 +51,10 @@ for (let round = 1; round <= ROUNDS; round += 1) {
       timed(bin, "stop", stateDir, cwd);
       results.push({ version, round, start, ms });
       console.log(JSON.stringify({ version, round, start, ms }));
-      if (ms > 12_000) console.log(`SLOW ${JSON.stringify(lines.slice(0, 80))}`);
+      if (ms > 12_000)
+        console.log(
+          `SLOW ${JSON.stringify({ lines: lines.length, first: lines.slice(0, 50), last: lines.slice(-50) })}`,
+        );
     }
   }
 }
