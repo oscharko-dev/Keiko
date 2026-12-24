@@ -235,8 +235,8 @@ function plannedSequenceCall(body, behavior) {
     const content = toolResultContent(body, sequence.current.id);
     if (repeatsStep(sequence, content)) return deliverStep(sequence);
     const result = content === undefined ? undefined : decodedToolResult(content);
-    advanceSequence(sequence, result, { offered, instructions, content });
-  } else advanceSequence(sequence, undefined, { offered, instructions });
+    advanceSequence(sequence, result, { offered, instructions, content }, takenCallIds(body));
+  } else advanceSequence(sequence, undefined, { offered, instructions }, takenCallIds(body));
   return deliverStep(sequence);
 }
 
@@ -253,12 +253,36 @@ function deliverStep(sequence) {
   return sequence.current;
 }
 
-function advanceSequence(sequence, result, request) {
+function advanceSequence(sequence, result, request, taken) {
   const call = sequence.plan.next(result, request);
   sequence.step += 1;
   sequence.delivered = 0;
   sequence.ended = call === undefined;
-  sequence.current = call === undefined ? undefined : { ...call, id: `call-twin-${sequence.step}` };
+  sequence.current =
+    call === undefined
+      ? undefined
+      : { ...call, id: unusedCallId(`call-twin-${sequence.step}`, taken) };
+}
+
+/**
+ * A model never names two calls alike in one conversation. The conversation outlives a plan and,
+ * across a restart, the twin itself, so only its history says which names are taken. A name used
+ * twice would answer a later step with the earlier task's result.
+ */
+function unusedCallId(name, taken) {
+  let id = name;
+  for (let count = 2; taken.has(id); count += 1) id = `${name}-${count}`;
+  return id;
+}
+
+function takenCallIds({ messages }) {
+  const all = Array.isArray(messages) ? messages : [];
+  return new Set(
+    all.flatMap((entry) => [
+      entry?.tool_call_id,
+      ...(entry?.tool_calls ?? []).map((call) => call.id),
+    ]),
+  );
 }
 
 function toolResultContent(body, callId) {

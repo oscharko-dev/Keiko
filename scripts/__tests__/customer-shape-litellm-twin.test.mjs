@@ -159,6 +159,64 @@ describe("customer-shape LiteLLM twin", () => {
     }
   });
 
+  it("answers a step of a later task with its own result, not an earlier task's", async () => {
+    let twin = await startCustomerShapeLiteLlmTwin();
+    try {
+      // A call that a break left unanswered holds its name too.
+      const messages = [
+        { role: "user", content: "x" },
+        { role: "assistant", tool_calls: [{ id: "call-twin-1" }] },
+      ];
+      const names = [];
+      const ask = async () => {
+        const response = await globalThis.fetch(`${twin.baseUrl}/chat/completions`, {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "x-litellm-key": apiKeyHeaderValue("x-litellm-key", CUSTOMER_SHAPE_API_KEY),
+          },
+          body: JSON.stringify({
+            model: "gemma-4-31b-it",
+            stream: true,
+            messages,
+            tools: [{ type: "function", function: { name: "edit" } }],
+          }),
+        });
+        return /"id":"(call-twin[^"]*)"/u.exec(await response.text())?.[1];
+      };
+      // The history of the conversation stays, as the runtime keeps it across the person's tasks.
+      const task = async (answer) => {
+        const seen = [];
+        let step = 0;
+        twin.planToolSequence({
+          next: (result) => {
+            if (step > 0) seen.push(result?.status);
+            step += 1;
+            return step === 1 ? { name: "edit", arguments: "{}" } : undefined;
+          },
+        });
+        const id = await ask();
+        names.push(id);
+        messages.push({
+          role: "tool",
+          tool_call_id: id,
+          content: JSON.stringify({ status: answer }),
+        });
+        await ask();
+        return seen;
+      };
+      expect(await task("completed")).toEqual(["completed"]);
+      expect(await task("failed")).toEqual(["failed"]);
+      // A restart of the computer starts a new twin; the runtime brings the conversation back.
+      await twin.close();
+      twin = await startCustomerShapeLiteLlmTwin();
+      expect(await task("denied")).toEqual(["denied"]);
+      expect(names).toEqual(["call-twin-1-2", "call-twin-1-3", "call-twin-1-4"]);
+    } finally {
+      await twin.close();
+    }
+  });
+
   it("streams a vLLM-style governed read call before its follow-up answer", async () => {
     const twin = await startCustomerShapeLiteLlmTwin();
     try {

@@ -783,7 +783,7 @@ async function main(source) {
     await exercise(context, records, async (day) => {
       await morning(day);
       await afternoon(day);
-      await breaksInARow(day);
+      if (process.env.KEIKO_DAY_ONLY !== "followups") await breaksInARow(day);
     });
   } finally {
     const out = process.env.KEIKO_CUSTOMER_PICTURES;

@@ -113,7 +113,7 @@ async function secondPart({ saved, folder, records }) {
       Object.assign(day, { window, workbench, picture });
       await step(day, "window-after-restart-of-the-computer", () => whatCameBack(day));
       await afternoon(day);
-      await breaksInARow(day);
+      if (process.env.KEIKO_DAY_ONLY !== "followups") await breaksInARow(day);
     };
     await openAgain(context, { name: "day-after", kept, work });
     context.stop();
