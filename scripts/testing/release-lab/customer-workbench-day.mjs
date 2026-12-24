@@ -562,7 +562,7 @@ async function restartKeiko(day) {
 }
 
 /** The morning: everything after the first task happens in the window the first task opened. */
-async function theDay(day) {
+export async function morning(day) {
   for (const entry of TASKS) await planned(day, entry);
   await step(day, "new-task", async () => (await startNewTask(day.window), {}));
   await planned(day, AFTER_NEW_TASK);
@@ -575,6 +575,10 @@ async function theDay(day) {
   await planned(day, BESIDE_SECOND);
   await step(day, "keiko-restarted", () => restartKeiko(day));
   await planned(day, AFTER_RESTART);
+}
+
+/** Red tests and their repair, then a long break and the work after it. */
+export async function afternoon(day) {
   for (const entry of [TESTS_FAIL, COMMIT_WHILE_RED, REPAIR]) await planned(day, entry);
   await step(day, "long-break", () => longBreak());
   await planned(day, AFTER_BREAK);
@@ -587,7 +591,8 @@ async function longBreak() {
   return { minutes };
 }
 
-async function exercise(context, records) {
+/** The first task in a new window, then `work` in the same window with the day as it stands. */
+export async function exercise(context, records, work) {
   const session = await prepareWorkbench(context);
   const workbench = await import("../coding-workbench-lab/wb-ui.mjs");
   const day = { context, workbench, records };
@@ -605,8 +610,7 @@ async function exercise(context, records) {
     afterwards: async (window, picture) => {
       day.window = window;
       day.picture = picture;
-      await theDay(day);
-      await breaksInARow(day);
+      await work(day);
     },
   });
   day.records.unshift({
@@ -627,6 +631,17 @@ async function exercise(context, records) {
   });
 }
 
+export function notAsPlanned(records) {
+  return records.filter(
+    ({ broke, sent, state, kept, confirmed, measured }) =>
+      broke !== undefined ||
+      sent === false ||
+      (sent && state !== "succeeded") ||
+      [kept, measured].includes(false) ||
+      confirmed === "not-accepted",
+  );
+}
+
 async function main(source) {
   if (!["win32", "darwin"].includes(process.platform)) {
     throw new Error("the working day is measured on Windows and macOS");
@@ -642,7 +657,11 @@ async function main(source) {
     createRepository(context.repository, "https://code.example.invalid/team/workbench-day.git");
     addMediumProject(context.repository);
     context.start();
-    await exercise(context, records);
+    await exercise(context, records, async (day) => {
+      await morning(day);
+      await afternoon(day);
+      await breaksInARow(day);
+    });
   } finally {
     const out = process.env.KEIKO_CUSTOMER_PICTURES;
     if (out) {
@@ -657,14 +676,7 @@ async function main(source) {
       rmSync(root, { force: true, recursive: true, maxRetries: 3 });
     }
   }
-  const broken = records.filter(
-    ({ broke, sent, state, kept, confirmed, measured }) =>
-      broke !== undefined ||
-      sent === false ||
-      (sent && state !== "succeeded") ||
-      [kept, measured].includes(false) ||
-      confirmed === "not-accepted",
-  );
+  const broken = notAsPlanned(records);
   process.stdout.write(
     `workbench day: ${String(records.length)} steps, ${String(broken.length)} not as planned\n`,
   );
