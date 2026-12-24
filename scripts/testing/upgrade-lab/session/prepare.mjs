@@ -3,7 +3,14 @@
 // `artifact.json` it writes, and checks that record itself (schema 1 only).
 import { spawnSync as nodeSpawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  writeFileSync,
+} from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { BenchError } from "./bench-error.mjs";
@@ -123,14 +130,14 @@ function prepareArgs(target, out) {
  * checkout are installed fresh every time.
  */
 export function prepareKeiko({ target, out }, overrides = {}) {
-  const { spawnSync, exists, writeLog, buildProblem, identify } = {
+  const { spawnSync, exists, writeLog, root, identify } = {
     ...PREPARE_DEPS,
     ...overrides,
   };
   const directory = resolve(out);
   const ready = reusable(target, directory, exists);
   if (ready !== undefined) return { ...ready, build: identify(target), reused: true };
-  const problem = target.from === "checkout" ? buildProblem() : undefined;
+  const problem = target.from === "checkout" ? checkoutBuildProblem(root) : undefined;
   if (problem !== undefined) throw new BenchError("prepare", problem);
   const build = identify(target);
   const result = spawnSync(process.execPath, prepareArgs(target, directory), {
@@ -149,50 +156,118 @@ export function prepareKeiko({ target, out }, overrides = {}) {
   return { ...validateArtifactRecord(readRecord(directory), target, exists), build, reused: false };
 }
 
-// What a checkout install packs: the CLI from `npm run build` and `npm run prepare:bin`, the UI
-// from `npm run build:ui`. Without them the lab would test a missing or an older interface.
-const CHECKOUT_BUILD = Object.freeze({
-  cli: ["dist", "cli", "index.js"],
-  ui: ["dist", "ui", "static", "index.html"],
-  uiHashes: ["dist", "ui", "csp-hashes.json"],
-});
-const UI_SOURCES = ["packages", "keiko-ui", "src"];
+const BUILD_ALL = "npm run build, npm run prepare:bin and npm run build:ui";
+const packageInputs = (name) =>
+  ["src", "package.json", "tsconfig.json"].map((entry) => `packages/${name}/${entry}`);
+// What `npm run build:ui` reads beside the sources of the packages the CLI and the server ship.
+const UI_INPUTS = Object.freeze([
+  ...packageInputs("keiko-editor"),
+  ...packageInputs("keiko-ui"),
+  "packages/keiko-ui/public",
+  "packages/keiko-ui/next.config.mjs",
+  "packages/keiko-ui/postcss.config.mjs",
+  "packages/keiko-ui/design-tokens.mjs",
+  "packages/keiko-ui/tsconfig.build.json",
+  "design-system",
+  "scripts/build-ui.mjs",
+  "scripts/transpile-ui-static-js.mjs",
+  "scripts/ui-static-cleanup.mjs",
+]);
 
-function newestMtime(directory) {
-  let newest = 0;
-  for (const entry of readdirSync(directory, { withFileTypes: true, recursive: true })) {
-    if (!entry.isFile()) continue;
-    newest = Math.max(newest, statSync(join(entry.parentPath, entry.name)).mtimeMs);
+/**
+ * The steps that make what a checkout install packs, in order: each step's outputs, the files and
+ * folders they are made from, and the command that makes them again. The packed packages come from
+ * the root `bundleDependencies`, so a new one is compared without a change here.
+ */
+export function checkoutBuildSteps(root) {
+  const manifest = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
+  const bundled = manifest.bundleDependencies.map((name) => name.split("/").at(-1));
+  const inputs = [
+    "src",
+    "tsconfig.base.json",
+    "tsconfig.json",
+    "tsconfig.build.json",
+    "tsconfig.packages.json",
+    "package-lock.json",
+    ...bundled.flatMap(packageInputs),
+  ];
+  return [
+    {
+      outputs: ["node_modules/.package-lock.json"],
+      inputs: ["package-lock.json"],
+      command: `npm install, ${BUILD_ALL}`,
+    },
+    {
+      outputs: [
+        "dist/cli/index.js",
+        "dist/index.js",
+        ...bundled.map((name) => `packages/${name}/dist/index.js`),
+      ],
+      inputs,
+      command: BUILD_ALL,
+    },
+    {
+      // The hashes are written last, so a UI build that failed half way leaves them old.
+      outputs: ["dist/ui/static/index.html", "dist/ui/csp-hashes.json"],
+      inputs: [...inputs, ...UI_INPUTS],
+      command: "npm run build:ui",
+    },
+  ];
+}
+
+/**
+ * The newest entry of `input`, a file or a folder with everything below it. Folders count too: a
+ * source that was only deleted leaves no newer file, but a newer folder.
+ */
+function newestEntry(root, input) {
+  const top = lstatSync(join(root, input));
+  let newest = { path: input, time: top.mtimeMs };
+  if (!top.isDirectory()) return newest;
+  for (const name of readdirSync(join(root, input), { recursive: true })) {
+    const path = `${input}/${name.replaceAll("\\", "/")}`;
+    const time = lstatSync(join(root, path)).mtimeMs;
+    if (time > newest.time) newest = { path, time };
   }
   return newest;
 }
 
+function stepProblem(root, { outputs, inputs, command }) {
+  const missing = [...outputs, ...inputs].find((path) => !existsSync(join(root, path)));
+  if (missing !== undefined) return `the checkout has no ${missing}: run ${command}`;
+  const newest = inputs
+    .map((input) => newestEntry(root, input))
+    .reduce((left, right) => (right.time > left.time ? right : left));
+  const stale = outputs.find((path) => lstatSync(join(root, path)).mtimeMs < newest.time);
+  if (stale === undefined) return undefined;
+  return `the checkout's ${stale} is older than ${newest.path}: run ${command}`;
+}
+
 /**
- * Why the checkout cannot be installed as it stands, or undefined: a build output that is missing,
- * or a UI build older than the newest UI source.
+ * Why the checkout cannot be installed as it stands, or undefined. The result names the checkout by
+ * its commit, so every packed build output must be there and at least as new as every source it is
+ * made from: an older one holds code of an earlier commit.
  */
-export function checkoutBuildProblem(
-  root = REPO_ROOT,
-  { exists = existsSync, mtime = (path) => statSync(path).mtimeMs, newest = newestMtime } = {},
-) {
-  const missing = Object.values(CHECKOUT_BUILD).find((parts) => !exists(join(root, ...parts)));
-  if (missing !== undefined) {
-    return `the checkout has no ${missing.join("/")}: run npm run build, npm run prepare:bin and npm run build:ui`;
-  }
-  if (mtime(join(root, ...CHECKOUT_BUILD.ui)) < newest(join(root, ...UI_SOURCES))) {
-    return "the checkout's UI build is older than its sources: run npm run build:ui";
+export function checkoutBuildProblem(root = REPO_ROOT) {
+  for (const step of checkoutBuildSteps(root)) {
+    const problem = stepProblem(root, step);
+    if (problem !== undefined) return problem;
   }
   return undefined;
+}
+
+function packageFileDigest(source, readFile) {
+  try {
+    return createHash("sha256").update(readFile(source)).digest("hex");
+  } catch (error) {
+    throw new BenchError("prepare", "the package file cannot be read", { cause: error });
+  }
 }
 
 /** What names the build itself: the version for npm, the file digest or the checkout's commit. */
 export function buildIdentity(target, { readFile = readFileSync, git = gitOutput } = {}) {
   if (target.from === "npm") return { from: "npm", version: target.source };
   if (target.from === "tarball") {
-    return {
-      from: "tarball",
-      sha256: createHash("sha256").update(readFile(target.source)).digest("hex"),
-    };
+    return { from: "tarball", sha256: packageFileDigest(target.source, readFile) };
   }
   return {
     from: "checkout",
@@ -224,6 +299,6 @@ const PREPARE_DEPS = Object.freeze({
   spawnSync: nodeSpawnSync,
   exists: existsSync,
   writeLog: defaultWriteLog,
-  buildProblem: () => checkoutBuildProblem(),
+  root: REPO_ROOT,
   identify: (target) => buildIdentity(target),
 });

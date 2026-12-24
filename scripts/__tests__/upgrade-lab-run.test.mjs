@@ -371,6 +371,14 @@ describe("result", () => {
     expect(failed).toContain("# Upgrade lab\n");
     expect(failed).toContain("(bench failure: start)");
     expect(failed).toContain("None.");
+    // The table is named by the first scenario there is, also behind a version that verified none.
+    const beside = renderSummary({
+      ...document,
+      startVersions: [section({ from: "1.5.15", scenarios: {}, negativeControl: [] }), section()],
+    });
+    expect(beside.split("\n").find((line) => line.startsWith("| From | Scenario"))).toBe(
+      text.split("\n").find((line) => line.startsWith("| From | Scenario")),
+    );
   });
 });
 

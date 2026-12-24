@@ -30,6 +30,7 @@ const fakes = vi.hoisted(() => ({
   profiles: [],
   seedArgs: [],
   verified: [],
+  lostIn: {},
 }));
 
 vi.mock("../testing/upgrade-lab/session/keiko-process.mjs", () => ({
@@ -56,7 +57,7 @@ vi.mock("../testing/upgrade-lab/session/keiko-process.mjs", () => ({
       stopClean: async () => {
         fakes.stops.push("clean");
         const failing = fakes.stopCleanFailure?.[artifact.productVersion];
-        if (failing !== undefined) {
+        if (failing !== undefined && fakes.label.endsWith(fakes.stopCleanFailsIn)) {
           const { BenchError } = await import("../testing/upgrade-lab/session/bench-error.mjs");
           throw new BenchError(failing, "the server ended with code 1");
         }
@@ -91,6 +92,9 @@ vi.mock("../testing/upgrade-lab/session/browser.mjs", () => ({
       blockedRequests: () => 0,
       close: async () => {
         if (fakes.closeError !== undefined) throw fakes.closeError;
+        const failing = fakes.closeFailure;
+        if (failing !== undefined && fakes.label.endsWith(failing))
+          throw new Error("profile locked");
       },
     };
   },
@@ -120,15 +124,29 @@ vi.mock("../testing/upgrade-lab/verify.mjs", async (importOriginal) => {
       await report("model-connection", "before-recovery", "the model is not active");
       await report("chat", "lost", "missing");
       const damaged = /damage-(.+)$/u.exec(fakes.label)?.[1];
+      const lost = [damaged, fakes.lostIn[fakes.label.split(": ").at(-1)]];
+      fakes.afterVerify?.();
       return {
         checks: CHECK_IDS.map((id) => ({
           id,
-          status: id === damaged ? "lost" : "kept",
-          part: id === damaged ? "missing" : null,
+          status: lost.includes(id) ? "lost" : "kept",
+          part: lost.includes(id) ? "missing" : null,
         })),
         nextExpected: { chat: { turns: ["a", "b"] } },
       };
     },
+  };
+});
+
+// Real copies without the Windows access lists: every one of them starts a PowerShell, which the
+// support tests cover and which makes a scenario run here depend on the machine's load.
+vi.mock("../testing/upgrade-lab/damage.mjs", async (importOriginal) => {
+  const original = await importOriginal();
+  const options = { platform: "linux" };
+  return {
+    ...original,
+    takeSnapshot: (sandbox, dir) => original.takeSnapshot(sandbox, dir, options),
+    restoreSnapshot: (sandbox, dir) => original.restoreSnapshot(sandbox, dir, options),
   };
 });
 
@@ -152,6 +170,14 @@ vi.mock("../testing/upgrade-lab/scenario.mjs", async (importOriginal) => ({
   ...(await importOriginal()),
   // Publishes its section first, as the real one does, so a failure after it keeps the section.
   runStartVersion: async (context) => {
+    if (fakes.realScenarios) {
+      const real = await vi.importActual("../testing/upgrade-lab/scenario.mjs");
+      const progress = (line) => {
+        context.progress(line);
+        fakes.label = line;
+      };
+      return real.runStartVersion({ ...context, progress });
+    }
     await fakes.duringRun?.(context);
     const section = fakes.sections.shift() ?? {
       from: context.from.label,
@@ -218,6 +244,7 @@ beforeEach(() => {
     stops: [],
     seedError: undefined,
     closeError: undefined,
+    closeFailure: undefined,
     screenshotError: undefined,
     shots: [],
     runError: undefined,
@@ -225,6 +252,7 @@ beforeEach(() => {
     killError: undefined,
     startFailure: undefined,
     stopCleanFailure: undefined,
+    stopCleanFailsIn: "",
     killCalls: 0,
     mockStops: 0,
     mockStopHangs: false,
@@ -237,6 +265,9 @@ beforeEach(() => {
     profiles: [],
     seedArgs: [],
     verified: [],
+    lostIn: {},
+    afterVerify: undefined,
+    realScenarios: false,
     publishBeforeError: false,
     pairFailAt: 0,
     duringRun: undefined,
@@ -563,6 +594,65 @@ describe("runStartVersion", () => {
     });
   });
 
+  // A new version that loses data and also crashes on its way down is the case the lab exists for:
+  // the checks are published before the browser closes and the server stops.
+  it.each([
+    ["clean", "chat"],
+    ["second-start", "repository"],
+    ["unclean", "knowledge-pod"],
+  ])("keeps the %s start's checks when that start does not stop", async (scenario, lost) => {
+    const failures = [
+      { stopCleanFailure: { "1.7.2": "stop-clean" }, stopCleanFailsIn: `: ${scenario}` },
+      { stopCleanFailure: undefined, closeFailure: `: ${scenario}` },
+    ];
+    const outcomes = [];
+    for (const failure of failures) {
+      Object.assign(fakes, { lostIn: { [scenario]: lost } }, failure);
+      const { context } = scenarioContext(false);
+      const published = [];
+      context.publish = (section) => published.push(section);
+      const error = await runStartVersion(context).then(
+        () => undefined,
+        (thrown) => thrown,
+      );
+      outcomes.push(error?.reason ?? error?.message);
+      const checks = published[0].scenarios[scenario];
+      expect(checks?.filter((check) => check.status === "lost")).toEqual([
+        { id: lost, status: "lost", part: "missing" },
+      ]);
+    }
+    expect(outcomes).toEqual(["target-stop", "profile locked"]);
+  });
+
+  it("keeps a damage case whose start does not stop", async () => {
+    Object.assign(fakes, {
+      stopCleanFailure: { "1.7.2": "stop-clean" },
+      stopCleanFailsIn: ": damage-settings-server",
+    });
+    const { context } = scenarioContext();
+    const published = [];
+    context.publish = (section) => published.push(section);
+    await expect(runStartVersion(context)).rejects.toMatchObject({ reason: "target-stop" });
+    expect(published[0].negativeControl.map(({ kind, outcome }) => [kind, outcome])).toEqual([
+      ["chat", "red-at-the-right-place"],
+      ["settings-server", "red-at-the-right-place"],
+    ]);
+  });
+
+  it("publishes no checks of a start during which the model mock stopped", async () => {
+    const { context } = scenarioContext();
+    let alive = true;
+    context.mock.alive = () => alive;
+    fakes.lostIn = { clean: "knowledge-pod" };
+    fakes.afterVerify = () => {
+      alive = false;
+    };
+    const published = [];
+    context.publish = (section) => published.push(section);
+    await expect(runStartVersion(context)).rejects.toMatchObject({ reason: "service-lost" });
+    expect(published[0].scenarios).toEqual({});
+  });
+
   it("stops the server when the browser does not close after a good step", async () => {
     fakes.closeError = new Error("profile locked");
     const { context } = scenarioContext();
@@ -596,6 +686,25 @@ describe("main", () => {
     ]);
     const summary = readFileSync(join(out, "summary.md"), "utf8");
     expect(summary).toContain("- 1.6.0/clean/model-connection: changed (model-asked-again)");
+    expect(summary).not.toContain("None.");
+  });
+
+  it("reports the losses of a new version that also crashes on its way down", async () => {
+    Object.assign(fakes, {
+      realScenarios: true,
+      lostIn: { clean: "chat" },
+      stopCleanFailure: { "1.7.2": "stop-clean" },
+      stopCleanFailsIn: ": clean",
+    });
+    const out = join(tempRoot(), "lost-and-crashed");
+    expect(
+      await main(["--from", "1.6.0", "--to", "checkout", "--out", out], { log: () => undefined }),
+    ).toBe(2);
+    const result = JSON.parse(readFileSync(join(out, "result.json"), "utf8"));
+    expect(result.benchFailure).toEqual({ reason: "target-stop" });
+    expect(result.losses).toEqual([{ check: "1.6.0/clean/chat", part: "missing" }]);
+    const summary = readFileSync(join(out, "summary.md"), "utf8");
+    expect(summary).toContain("- 1.6.0/clean/chat: missing");
     expect(summary).not.toContain("None.");
   });
 

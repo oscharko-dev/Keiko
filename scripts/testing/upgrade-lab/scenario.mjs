@@ -158,6 +158,11 @@ function targetFailure({ to, from }, label, error) {
   );
 }
 
+/**
+ * One start of the new version. `job.publish(checks)` hears its checks as soon as they are computed,
+ * before the browser closes and the server stops: a version that loses data and then crashes on its
+ * way down keeps the loss in the result.
+ */
 async function verifyNew(context, job) {
   const { to, from, mock } = context;
   context.progress(`${from.label} -> ${to.label}: ${job.label}`);
@@ -176,8 +181,8 @@ async function verifyNew(context, job) {
 function verifyStart(context, job) {
   const { sandbox, port, fixtures, expected, label, readinessAtStart, chatAtStart } = job;
   const { to, from, mock } = context;
-  return withKeiko({ side: to, sandbox, port, fixtures, stop: "clean" }, (page) =>
-    verifyThroughUi({
+  return withKeiko({ side: to, sandbox, port, fixtures, stop: "clean" }, async (page) => {
+    const verified = await verifyThroughUi({
       page,
       adapter: to.adapter,
       expected,
@@ -204,8 +209,11 @@ function verifyStart(context, job) {
             ),
           );
       },
-    }),
-  );
+    });
+    // Checks made while the model mock was gone prove nothing: `verifyNew` ends as `service-lost`.
+    if (mockLost(mock, label) === undefined) job.publish(verified.checks);
+    return verified;
+  });
 }
 
 /** Runs the negative control into `cases`, one planted damage after the other. */
@@ -223,9 +231,11 @@ async function damageCases(context, clean, cases) {
       sandbox: clean.sandbox,
       seeded: clean.seeded,
     });
-    const damaged = await verifyNew(context, { ...clean, label: `damage-${kind}` }); // NOSONAR typescript:S9382 -- one sandbox, cases run in order
-    const outcome = evaluateCase({ kind, clean: clean.checks, damaged: damaged.checks });
-    cases.push({ kind, outcome, removedRecords: removed, checks: damaged.checks });
+    const publish = (checks) => {
+      const outcome = evaluateCase({ kind, clean: clean.checks, damaged: checks });
+      cases.push({ kind, outcome, removedRecords: removed, checks });
+    };
+    await verifyNew(context, { ...clean, label: `damage-${kind}`, publish }); // NOSONAR typescript:S9382 -- one sandbox, cases run in order
   }
 }
 
@@ -239,15 +249,22 @@ async function cleanScenarios(context, section) {
   const snapshotDir = join(root, `${from.label}-snapshot`);
   takeSnapshot(sandbox, snapshotDir);
   const base = { sandbox, port, fixtures: seeded.fixtures };
-  const clean = await verifyNew(context, { ...base, expected: seeded.expected, label: "clean" });
-  section.scenarios.clean = clean.checks;
+  const publish = (label) => (checks) => {
+    section.scenarios[label] = checks;
+  };
+  const clean = await verifyNew(context, {
+    ...base,
+    expected: seeded.expected,
+    label: "clean",
+    publish: publish("clean"),
+  });
   section.starts.push(clean.record);
   const second = await verifyNew(context, {
     ...base,
     expected: clean.nextExpected,
     label: "second-start",
+    publish: publish("second-start"),
   });
-  section.scenarios["second-start"] = second.checks;
   section.starts.push(second.record);
   if (!context.negativeControl) return;
   const damage = { ...base, snapshotDir, checks: clean.checks, expected: seeded.expected };
@@ -275,15 +292,18 @@ async function uncleanScenario(context, section) {
     fixtures: killed.fixtures,
     expected: killed.expected,
     label: "unclean",
+    publish: (checks) => {
+      section.scenarios.unclean = checks;
+    },
   });
-  section.scenarios.unclean = unclean.checks;
   section.starts.push(unclean.record);
 }
 
 /**
  * Runs every scenario of one start version and returns its section of the result. The section is
- * handed to `publish(section)` before the first step and filled as the steps finish, so a later
- * failure keeps every scenario and damage case that was already verified, its losses included.
+ * handed to `publish(section)` before the first step and filled as soon as a start's checks are
+ * computed, so a later failure, that start's own stop included, keeps every scenario and damage case
+ * that was already verified, its losses included.
  */
 export async function runStartVersion(context) {
   const { from } = context;

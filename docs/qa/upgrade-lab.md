@@ -23,10 +23,14 @@ npm run lab:upgrade -- --from 1.7.2 --to keiko-1.8.0.tgz --out <folder>
 - `--from` names a published version or a package file; repeat it for several start versions,
   each a different one. `checkout` is no start version.
 - `--to` names a published version, a package file or `checkout` (this checkout, packed and
-  installed like a release). The checkout must be built first: without `dist/cli/index.js`,
-  `dist/ui/static/index.html` or `dist/ui/csp-hashes.json`, or with a UI build older than the
-  newest file under `packages/keiko-ui/src`, the lab refuses it (`prepare`) instead of testing a
-  missing or an older interface.
+  installed like a release). The checkout must be built first. The result names it by its commit, so
+  every build output that is packed must be there and at least as new as every source it is made
+  from: `dist/` and the bundled packages' `dist/` (`npm run build`), the UI (`npm run build:ui`),
+  and the installed packages against `package-lock.json` (`npm install`). Otherwise the lab refuses
+  the checkout (`prepare`), and `<out>/bench-error.log` names the older output, the newer source and
+  the commands to run. After a `git pull`, run the three build commands above again. The comparison
+  uses file times: a changed test file asks for a new build too, and build outputs copied in from
+  elsewhere look new.
 - `--out` is the output folder, by default `.keiko-lab/upgrade/` (ignored by git). The folder must
   not lie below a folder Keiko refuses as a repository location (`.claude`, `.keiko`, `.git`,
   `node_modules` and the other names in `@oscharko-dev/keiko-contracts/sensitive-path-patterns`):
@@ -161,7 +165,9 @@ paired, the negative control's outcomes, the real-folder guard and the lab's sou
 `verdictDigest` covers everything except durations and the `volatile` section (refused outbound
 requests, blocked browser requests), so two runs of the same versions give the same digest. A
 package file counts as the same only at the same path: its label holds a digest of that path. A
-start version whose later step failed still reports the scenarios it finished, and their losses.
+start version whose later step failed still reports every scenario and damage case it verified, and
+their losses. That includes the start that failed only while its browser closed or its server
+stopped: its checks are kept, but it has no entry in `starts`.
 
 | Exit | Meaning                                                                                                                                                                                                                                                                            |
 | ---- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -177,9 +183,12 @@ Every failure that is not the reported one is still written to `<out>/bench-erro
 A new version that does not start, answer or pair on the old data ends with exit 2 under its own
 reason, `target-start`; one that crashes on its way down (a clean stop with an exit code other than
 zero) ends as `target-stop`. Either can be the upgrade defect itself, for example a migration that
-throws: read the server log before you call it a lab fault, and never retry it away. A port another
+throws: read the server log before you call it a lab fault, and never retry it away. A new version
+that loses data and also ends as `target-stop` shows both: exit 2 and the losses it had before the
+stop. A port another
 process holds before a start is `port-left`, a lab fault. A model mock that stops during any start,
-old or new, is `service-lost`: every model use after it would fail and read as a loss. Once the
+old or new, is `service-lost`: every model use after it would fail and read as a loss, so the checks
+of a start that ended without the mock are not reported. Once the
 result is written the lab ends its process, at the latest a few seconds later, so a lab service that
 did not stop cannot keep it running. An interrupted run (Ctrl+C, a closed terminal or console, or
 SIGTERM on macOS and Linux) starts no further Keiko server, kills every one it started and every

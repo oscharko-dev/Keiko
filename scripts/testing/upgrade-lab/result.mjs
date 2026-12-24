@@ -98,7 +98,7 @@ function controlRows(sections) {
   );
 }
 
-/** The check ids of the first scenario any start version finished: a failed run may have fewer. */
+/** The check ids of the first scenario any start version verified: a failed run may have fewer. */
 function checkIds(sections) {
   for (const section of sections) {
     const first = Object.values(section.scenarios)[0];
