@@ -2278,7 +2278,9 @@ delivered than offered means the prompt's part for documents had no room for the
 answer's receipt says so. A regeneration refused because an image of its question is gone records
 `chat.regeneration.rejected` with the reason `attachments-unavailable`; `attachments-unsupported`
 means that the chosen model cannot take what the question carries. When a person loads earlier
-messages, `chat.messages.projected` carries `earlierRemaining`.
+messages, `chat.messages.projected` carries `earlierRemaining`. A page that was led further back to reach the
+question of an answer cut at the length limit carries `reachedBackRows`, also on the newest page,
+which then has no `earlierRemaining`.
 
 Gateway admission additionally records `imageCount`, optional `documentCount`, the selected
 `imageAccounting` rule, `imageReserveTokens`, `localPromptTokens`, `fallbackPromptTokens`, and,

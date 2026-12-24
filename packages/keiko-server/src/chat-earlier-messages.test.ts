@@ -198,9 +198,12 @@ describe("reading a long conversation back to its first message", () => {
       "cut",
     );
     await page(chatId, { limit: "1" });
-    expect(world.log.events.filter((line) => line.op === OPERATION).at(-1)?.extra).toMatchObject({
+    expect(world.log.events.filter((line) => line.op === OPERATION).at(-1)?.extra).toEqual({
       messageCount: 6,
+      omittedDocumentCount: 0,
       reachedBackRows: 5,
+      completeness: "complete",
+      loss: "none",
     });
   });
 });
