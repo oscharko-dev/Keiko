@@ -7,7 +7,6 @@ import {
   type ResolvedConn,
 } from "./ConnectionsLayer";
 import type { AppWindow, Connection } from "./types";
-import { groundingIntensity } from "./chatWindowActivity";
 import { connPath } from "./connectionUtils";
 
 function appWindow(patch: Partial<AppWindow> & Pick<AppWindow, "id" | "type">): AppWindow {
@@ -131,53 +130,6 @@ describe("connectionBadgeAriaLabel", () => {
   });
 });
 
-describe("groundingIntensity", () => {
-  it("classifies folder traffic by both file count and excerpt bytes", () => {
-    expect(
-      groundingIntensity({
-        groundingKind: "connected-context",
-        contextPack: { usage: { filesRead: 1, excerptBytes: 512 } },
-      }),
-    ).toBe("light");
-    expect(
-      groundingIntensity({
-        groundingKind: "connected-context",
-        contextPack: { usage: { filesRead: 4, excerptBytes: 512 } },
-      }),
-    ).toBe("heavy");
-    expect(
-      groundingIntensity({
-        groundingKind: "connected-context",
-        contextPack: { usage: { filesRead: 1, excerptBytes: 8_192 } },
-      }),
-    ).toBe("heavy");
-  });
-
-  it("classifies hybrid and local-knowledge traffic by reference count", () => {
-    expect(
-      groundingIntensity({
-        groundingKind: "hybrid",
-        contextPack: {
-          folder: { usage: { filesRead: 1, excerptBytes: 512 } },
-          knowledge: { referencesUsed: 4 },
-        },
-      }),
-    ).toBe("heavy");
-    expect(
-      groundingIntensity({
-        groundingKind: "local-knowledge",
-        contextPack: { referencesUsed: 1 },
-      }),
-    ).toBe("light");
-    expect(
-      groundingIntensity({
-        groundingKind: "local-knowledge",
-        contextPack: { referencesUsed: 4 },
-      }),
-    ).toBe("heavy");
-  });
-});
-
 describe("canonical scope cache invalidation", () => {
   it("updates the badge from the registered canonical scope without window identity changes", () => {
     const cache: Parameters<typeof resolveConnectionsCached>[0] = new Map();
@@ -220,19 +172,16 @@ describe("data-channel path direction", () => {
     ["source below the chat", { x: 0, y: 900 }, { x: 40, y: 0 }],
   ] as const;
 
-  it.each(places)(
-    "starts at the %s for both ways of drawing",
-    (_name, from, to) => {
-      for (const sourceType of ["connector", "files"] as const) {
-        const source = appWindow({ id: "source-1", type: sourceType, ...from });
-        const chat = appWindow({ id: "chat-1", type: "chat", ...to });
-        const wins = [source, chat];
-        const [drawnFromSource] = resolveConnections(wins, [conn("c-1", source.id, chat.id)]);
-        const [drawnFromChat] = resolveConnections(wins, [conn("c-1", chat.id, source.id)]);
-        const expected = connPath(source, chat).d;
-        expect(drawnFromSource?.d).toBe(expected);
-        expect(drawnFromChat?.d).toBe(expected);
-      }
-    },
-  );
+  it.each(places)("starts at the %s for both ways of drawing", (_name, from, to) => {
+    for (const sourceType of ["connector", "files"] as const) {
+      const source = appWindow({ id: "source-1", type: sourceType, ...from });
+      const chat = appWindow({ id: "chat-1", type: "chat", ...to });
+      const wins = [source, chat];
+      const [drawnFromSource] = resolveConnections(wins, [conn("c-1", source.id, chat.id)]);
+      const [drawnFromChat] = resolveConnections(wins, [conn("c-1", chat.id, source.id)]);
+      const expected = connPath(source, chat).d;
+      expect(drawnFromSource?.d).toBe(expected);
+      expect(drawnFromChat?.d).toBe(expected);
+    }
+  });
 });

@@ -10,6 +10,7 @@ import {
   raceUiAbort,
   watchBufferedModelStatusLazily,
   watchBufferedRequest,
+  watchChatSourceDeliveriesLazily,
 } from "@/lib/chat-buffered-model-status-lazy";
 import { notifyCodingHistoryRepositoryRemoved } from "@/lib/coding-history-events";
 import { restoredPendingToolTurn, useRestoredToolTurn } from "./useRestoredToolTurn";
@@ -5745,6 +5746,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         clientTurnId,
         retainPendingApproval,
       );
+      const stopSourceWatch = watchChatSourceDeliveriesLazily(signal, chat.id, correlationId);
       try {
         updateOwnedSendStatus(signal, "contacting");
         const result = await askGrounded(
@@ -5822,6 +5824,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         if (failure.canonicalTurnInProgress !== true) setReportedError(errorMessage(error_));
         return failure;
       } finally {
+        stopSourceWatch();
         stopConsentWatch();
       }
     },

@@ -1,0 +1,29 @@
+/* The moving points of a delivering connection (design-system/motion.html#flow). Only transform and
+   opacity animate; a point without a running animation is invisible. */
+.cmpFlowStream {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.cmpFlowPoint {
+  position: absolute;
+  top: -2px;
+  left: -22px;
+  width: 26px;
+  height: 4px;
+  border-radius: var(--radius-pill);
+  background: linear-gradient(90deg, transparent, var(--accent-text));
+  transform-origin: 22px 2px;
+  opacity: 0;
+}
+.cmpFlowPoint::after {
+  content: "";
+  position: absolute;
+  right: 0;
+  top: -1px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent-bright);
+  box-shadow: 0 0 6px var(--accent-glow);
+}

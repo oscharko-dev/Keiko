@@ -24,7 +24,6 @@ import {
 import { ChatSessionProvider } from "../context/ChatSessionContext";
 import { ErrorNoticeFromError } from "../ErrorNotice";
 import {
-  usePublishChatWindowActivity,
   usePublishChatWindowRuntime,
   type ChatWindowRuntimeTarget,
 } from "../windows/chatWindowActivity";
@@ -1743,7 +1742,6 @@ function useBoundChatWindowRuntime(
 ): void {
   const { windowId } = ctx;
   const { chatId, newChatRequestId, projectPath } = configuration;
-  usePublishChatWindowActivity(windowId, session.sending, session.latestGrounded);
   const runtimeTarget = useMemo<ChatWindowRuntimeTarget | undefined>(() => {
     if (newChatRequestId !== undefined || routing.lookupFailed || routing.targetMissing) {
       return undefined;
