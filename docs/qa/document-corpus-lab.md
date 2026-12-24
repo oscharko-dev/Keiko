@@ -172,7 +172,8 @@ the lab does not read them, and it does not judge warnings. Nor does it see whic
    untrusted: a code outside those sets, or an error name that is no plain identifier, could carry a
    path or document text, so the result holds it only as `open:<digest>` or
    `unnamed-error:<digest>`, still a finding. A throw that
-   escapes the product's iterator is a finding, and so is a failure of any step after the job has
+   escapes the product's iterator, its start included, is a finding (a thrown value the lab cannot
+   even inspect, such as a revoked proxy, is `unreadable-error`), and so is a failure of any step after the job has
    started (reading the job row, the pod summary, closing or reopening the store), named by step and
    error name. A job failure that no event names for the document is a finding too.
 3. **Every job ends as its documents say**: the status a job must end with follows from the fixed
@@ -272,9 +273,11 @@ Windows) or an unannounced 74 after that point. When a run fails this way, `resu
 all-documents job and the cancel-and-resume step gathered before the failure, marked as not counted; the cancel step keeps
 where the cancel landed.
 
-Any other error inside `run` or `download` (a full disk, a file held by another program, a list
-that cannot be read, a lab folder that is a file) is a lab failure too: exit code 2, named only by the error's name, never a crash that would read as exit
-code 1. A download names an entry `not-available` only when the address or its stream fails (a body the
+Any other error inside `run` or `download` (a full disk, a file held by another program, a lab
+folder that is a file; a list that cannot be read also leaves a failed result) is a lab failure too: exit code 2, named only by the error's name, never a crash that would read as exit
+code 1. A download asks for the stored bytes without a transfer encoding; a server that encodes anyway
+announces the encoded length, so only the streamed size check judges the size then. A download
+names an entry `not-available` only when the address or its stream fails (a body the
 remote side broke after its headers included); an error of the local cache stops the download as a
 lab failure.
 
