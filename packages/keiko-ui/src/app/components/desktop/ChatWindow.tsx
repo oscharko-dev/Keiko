@@ -4728,6 +4728,17 @@ function hasGroundingScope(chat: Chat | undefined): boolean {
   );
 }
 
+// A refusal holds only while a file is staged on a grounded chat; then it goes by itself
+// (design-system/messages.html).
+function heldAttachmentWarning(
+  warning: ChatSessionApi["attachmentWarning"],
+  stagedCount: number,
+  chat: Chat | undefined,
+): ChatSessionApi["attachmentWarning"] {
+  if (warning?.kind !== "grounded-refused") return warning;
+  return stagedCount > 0 && hasGroundingScope(chat) ? warning : undefined;
+}
+
 function isKnowledgePodUnavailable(error: unknown): boolean {
   return error instanceof ApiError && error.code === "KNOWLEDGE_POD_UNAVAILABLE";
 }
@@ -6990,7 +7001,11 @@ export function ChatWindow({
             clearError={session.clearError}
             notice={notice}
             clearNotice={session.clearNotice}
-            attachmentWarning={attachmentWarning}
+            attachmentWarning={heldAttachmentWarning(
+              attachmentWarning,
+              session.pendingAttachments.length,
+              activeChat,
+            )}
             canonicalVoiceTurnRequiresRetry={canonicalVoiceTurnRequiresRetry === true}
             retryPendingCanonicalVoiceTurn={retryPendingCanonicalVoiceTurn}
             discardPendingCanonicalVoiceTurn={discardPendingCanonicalVoiceTurn}

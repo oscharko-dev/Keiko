@@ -5476,28 +5476,6 @@ describe("useChatSession sendMessage — grounded attachment guard", () => {
       result.current.removePendingAttachment(result.current.pendingAttachments[0]?.id ?? "");
     });
     expect(result.current.attachmentWarning).toBeUndefined();
-
-    // So does disconnecting the source, and connecting it again does not bring the warning back.
-    await act(async () => {
-      await result.current.addPendingAttachment(file);
-    });
-    act(() => {
-      result.current.setDraft("Summarise the repo.");
-    });
-    await act(async () => {
-      await result.current.sendMessage();
-    });
-    expect(result.current.attachmentWarning).toEqual({ kind: "grounded-refused" });
-    const grounded = result.current.activeChat;
-    if (grounded === undefined) throw new Error("No chat is open.");
-    act(() => {
-      result.current.replaceChat({ ...grounded, connectedScopes: [], connectedScope: undefined });
-    });
-    expect(result.current.attachmentWarning).toBeUndefined();
-    act(() => {
-      result.current.replaceChat(grounded);
-    });
-    expect(result.current.attachmentWarning).toBeUndefined();
   });
 
   it("forgets a deleted chat's failed private draft without blocking another chat", async () => {

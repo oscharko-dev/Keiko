@@ -3858,17 +3858,6 @@ function isRecoverableFailedSend(input: TypedDraftRecovery): boolean {
   );
 }
 
-// A refusal holds only while a file is staged on a grounded chat; then it goes by itself
-// (design-system/messages.html).
-function currentAttachmentWarning(
-  warning: AttachmentWarning | undefined,
-  stagedCount: number,
-  chat: Chat | undefined,
-): AttachmentWarning | undefined {
-  if (warning?.kind !== "grounded-refused") return warning;
-  return stagedCount > 0 && chat !== undefined && hasGroundingScope(chat) ? warning : undefined;
-}
-
 /** Card actions carry only their typed choice and leave the composer's files staged. */
 function attachmentsForSend(
   options: SendMessageOptions | undefined,
@@ -4424,6 +4413,8 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       });
     }
     setPendingAttachments((previous) => previous.filter((attachment) => attachment.id !== id));
+    // Acting on a file answers what was said about it, so it goes (design-system/messages.html).
+    setAttachmentWarning(undefined);
   }, []);
 
   // Clears all pending attachments (exposed on the session API for surfaces that discard the whole
@@ -7157,16 +7148,6 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
   const noEligibleModels = noEligibleSessionModels(state, loading);
   const draftRevision = draftRevisionRef.current;
 
-  const composerWarning = currentAttachmentWarning(
-    attachmentWarning,
-    composerAttachments.length,
-    state.activeChat,
-  );
-  // What no longer holds is forgotten, so it cannot come back without another send.
-  useEffect(() => {
-    if (composerWarning === undefined) setAttachmentWarning(undefined);
-  }, [composerWarning]);
-
   return useMemo<UseChatSessionResult>(
     () => ({
       projects: state.projects,
@@ -7195,7 +7176,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       regeneratingMessageId,
       error,
       notice,
-      attachmentWarning: composerWarning,
+      attachmentWarning,
       clearError,
       sayBrowserWait,
       clearNotice,
@@ -7260,7 +7241,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       regeneratingMessageId,
       error,
       notice,
-      composerWarning,
+      attachmentWarning,
       clearError,
       sayBrowserWait,
       clearNotice,
