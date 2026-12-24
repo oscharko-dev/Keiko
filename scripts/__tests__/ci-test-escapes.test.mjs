@@ -314,8 +314,14 @@ describe("CI test escape report and green receipts", () => {
     fixture();
     const report = join(directory, "child", "failure.json");
     vi.stubEnv("KEIKO_TEST_FAILURE_REPORT", report);
-    const failure = { state: () => "failed", moduleId: resolve(skipped), secret: "not evidence" };
-    const green = { state: () => "passed", moduleId: resolve("tests/green.test.ts") };
+    const children = { allTests: () => [] };
+    const failure = {
+      state: () => "failed",
+      moduleId: resolve(skipped),
+      secret: "not evidence",
+      children,
+    };
+    const green = { state: () => "passed", moduleId: resolve("tests/green.test.ts"), children };
     new TestFailureReporter().onTestRunEnd([green, failure, failure]);
     expect(JSON.parse(readFileSync(report, "utf8"))).toEqual([skipped]);
   });

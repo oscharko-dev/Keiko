@@ -50,7 +50,7 @@ export const STAND_INS = Object.freeze([
 
 /**
  * Commands whose verdict depends on the processor, and what answers part of them elsewhere: the
- * editor evidence records compressed sizes, which differ between x64 and arm64 for the same file.
+ * editor evidence records compressed sizes, which can differ between machines for the same file.
  */
 export const X64_ONLY_COMMANDS = Object.freeze([
   {

@@ -68,6 +68,8 @@ export class LocalRun {
   jobs = [];
   queue = [];
   running = new Map();
+  /** What has been running since the load was last sampled. */
+  ran = [];
   stopped = false;
 
   /** `lanes` maps a lane name to `{ execute(job, log) }`; `selects` narrows by job name. */
@@ -206,8 +208,9 @@ export class LocalRun {
 
   async run() {
     this.enqueue();
-    this.monitor.sample();
+    this.monitor.sample(this.ran);
     this.fill();
+    this.ran = [...this.running.keys()].map(({ name }) => name);
     if (this.running.size === 0) return this.jobs;
     const ended = await this.nextEnd();
     if (ended !== undefined) this.running.delete(ended);

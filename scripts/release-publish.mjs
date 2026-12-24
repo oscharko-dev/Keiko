@@ -77,6 +77,7 @@ import {
   stagedNpmRootArtifact,
 } from "./lib/customer-shape-evidence.mjs";
 import { readFound } from "./lib/github-api.mjs";
+import { namedReleaseBuild } from "./lib/release-prebuild.mjs";
 import { treeProvenReleaseJobs } from "./lib/release-tree-proof.mjs";
 import { HOST_COMMAND_MAX_BUFFER_BYTES } from "./lib/host-command.mjs";
 import { readJsonFile } from "./lib/json.mjs";
@@ -725,7 +726,50 @@ function requiredPortableQualification(rootManifest) {
   const failures = portableQualificationFailures(qualification, rootManifest, head);
   if (failures.length > 0)
     fail(`qualified portable run provenance is invalid:\n  - ${failures.join("\n  - ")}`);
-  return qualification;
+  return { ...qualification, prebuild: releasePrebuildReader(qualification) };
+}
+
+// ADR-0178 D10: the tag build may release the files the release pull request built on the identical
+// tree, after it verified their attestation. Their manifests name that build. The publisher binds
+// the named run itself, and asks only when a manifest names another build than the tag's.
+function releasePrebuildReader({ repository, sourceSha }) {
+  const answers = new Map();
+  return (runId) => {
+    if (!answers.has(runId)) {
+      const built = namedReleaseBuild({
+        runGh: retriedGh,
+        repository,
+        sha: sourceSha,
+        runId,
+      });
+      if (!built.found) console.log(`release-publish: no pull-request build: ${built.reason}.`);
+      answers.set(runId, built);
+    }
+    return answers.get(runId);
+  };
+}
+
+// One lost read must not refuse a publish whose files are sound.
+function retriedGh(args) {
+  let result = commandResult("gh", args, { env: githubEnvironment() });
+  for (let attempt = 1; attempt < 3 && result.status !== 0; attempt += 1) {
+    result = commandResult("gh", args, { env: githubEnvironment() });
+  }
+  return result;
+}
+
+/** The build a manifest must name: the tag's own, or the proven pull-request build. */
+function expectedBuild(manifest, qualification) {
+  const commitSha = manifest.release?.commitSha;
+  if (commitSha === qualification.sourceSha) return qualification;
+  const built = qualification.prebuild(manifest.provenance?.buildWorkflowRunId);
+  if (!built.found || commitSha !== built.commitSha) return qualification;
+  return {
+    ...qualification,
+    sourceSha: built.commitSha,
+    runId: built.runId,
+    runAttempt: manifest.provenance?.buildWorkflowAttempt,
+  };
 }
 
 function portableQualificationFailures(qualification, rootManifest, head) {
@@ -799,7 +843,7 @@ function normalizePortableAssets(artifacts, baseDir, rootManifest, qualification
     if (byTarget.has(targetName)) failures.push(`duplicate portable platformTarget ${targetName}.`);
     byTarget.set(targetName, entry);
   }
-  return PORTABLE_RELEASE_TARGETS.flatMap((target) =>
+  const assets = PORTABLE_RELEASE_TARGETS.flatMap((target) =>
     normalizePortableTargetAsset(
       byTarget.get(target.platformTarget),
       target,
@@ -809,6 +853,21 @@ function normalizePortableAssets(artifacts, baseDir, rootManifest, qualification
       failures,
     ),
   );
+  if (qualification !== undefined) requireOneBuild(assets, failures);
+  return assets;
+}
+
+function requireOneBuild(assets, failures) {
+  const builds = new Set(
+    assets.map(({ manifest }) =>
+      [
+        manifest.release?.commitSha,
+        manifest.provenance?.buildWorkflowRunId,
+        manifest.provenance?.buildWorkflowAttempt,
+      ].join(" "),
+    ),
+  );
+  if (builds.size > 1) failures.push("every portable target must come from one build.");
 }
 
 function normalizePortableTargetAsset(
@@ -831,17 +890,24 @@ function normalizePortableTargetAsset(
     failures,
     ...context,
   });
-  return [
-    portableAssetRecord(
-      target,
-      context.archivePath,
-      context.manifestPath,
-      context.manifest,
-      entry,
-      failures,
-      context.setupPath,
-    ),
-  ];
+  const record = portableAssetRecord(
+    target,
+    context.archivePath,
+    context.manifestPath,
+    context.manifest,
+    entry,
+    failures,
+    context.setupPath,
+  );
+  return [{ ...record, ...builtElsewhere(context.manifest, qualification) }];
+}
+
+// The published manifests of a pull-request build name its commit, not the checked-out tag.
+function builtElsewhere(manifest, qualification) {
+  const commitSha = manifest.release?.commitSha;
+  return qualification === undefined || commitSha === qualification.sourceSha
+    ? {}
+    : { builtCommitSha: commitSha };
 }
 
 function portableTargetAssetContext(entry, target, baseDir, failures) {
@@ -933,18 +999,19 @@ function validatePortableAssetFiles({
 
 function validateQualificationBinding(manifest, target, qualification, failures) {
   if (qualification === undefined) return;
+  const expected = expectedBuild(manifest, qualification);
   const checks = [
-    [manifest.release?.commitSha, qualification.sourceSha, "source SHA"],
-    [manifest.provenance?.sourceCommitSha, qualification.sourceSha, "provenance source SHA"],
-    [manifest.release?.releaseTag, qualification.tag, "release tag"],
-    [manifest.provenance?.buildWorkflowRunId, qualification.runId, "workflow run id"],
+    [manifest.release?.commitSha, expected.sourceSha, "source SHA"],
+    [manifest.provenance?.sourceCommitSha, expected.sourceSha, "provenance source SHA"],
+    [manifest.release?.releaseTag, expected.tag, "release tag"],
+    [manifest.provenance?.buildWorkflowRunId, expected.runId, "workflow run id"],
   ];
   for (const [actual, expected, label] of checks) {
     if (actual !== expected) {
       failures.push(`${target.platformTarget}.${label} must match the downloaded workflow run.`);
     }
   }
-  if (!isStageAttemptOfRun(manifest.provenance?.buildWorkflowAttempt, qualification.runAttempt)) {
+  if (!isStageAttemptOfRun(manifest.provenance?.buildWorkflowAttempt, expected.runAttempt)) {
     failures.push(
       `${target.platformTarget}.workflow run attempt must be one of the downloaded workflow run.`,
     );

@@ -28,6 +28,8 @@ describe("the scanner the quick check takes", () => {
       version: job.env.GITLEAKS_VERSION,
       name: "linux_x64.tar.gz",
       sha256: job.env.GITLEAKS_LINUX_X64_SHA256,
+      logOptions: job.env.GITLEAKS_LOG_OPTS,
+      attrSource: job.env.GIT_ATTR_SOURCE,
     });
     for (const platform of ["darwin-arm64", "darwin-x64", "linux-arm64", "win32-x64"]) {
       expect(scannerFor(CI, platform).sha256).toMatch(/^[0-9a-f]{64}$/u);
@@ -39,6 +41,39 @@ describe("the scanner the quick check takes", () => {
     expect(scans).toHaveLength(2);
     for (const { run } of scans) {
       expect(run).toContain("git --redact=100 --no-banner --timeout=120 \\");
+      expect(run).toContain('--log-opts="${GITLEAKS_LOG_OPTS} ${QUALITY_BASE_SHA}..');
+    }
+  });
+
+  it("refuses a job that does not say how Git reads the range", () => {
+    for (const name of ["GITLEAKS_LOG_OPTS:", "GIT_ATTR_SOURCE:"]) {
+      expect(() => scannerFor(CI.replace(name, "OTHER:"), "linux-x64")).toThrow(name.slice(0, -1));
+    }
+  });
+
+  // The scanner reads `git log -p`. What Git leaves out of it, no rule can find.
+  it("has Git hand over every committed file as text", () => {
+    const repository = mkdtempSync(join(tmpdir(), "secret-scan-text-"));
+    const git = (...args) =>
+      execFileSync("git", ["-c", "commit.gpgsign=false", "-c", "user.name=t", ...args], {
+        cwd: repository,
+        encoding: "utf8",
+        env: { ...process.env, GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@keiko.invalid" },
+      });
+    try {
+      git("init", "--quiet");
+      writeFileSync(join(repository, ".gitattributes"), "*.cfg binary\n*.ini -diff\n");
+      writeFileSync(join(repository, "a.cfg"), "first-content\n");
+      writeFileSync(join(repository, "b.ini"), "second-content\n");
+      writeFileSync(join(repository, "c.txt"), "\0\nthird-content\n");
+      git("add", ".");
+      git("-c", "user.email=t@keiko.invalid", "commit", "--quiet", "-m", "add");
+      const read = git("log", "-p", "-U0", ...job.env.GITLEAKS_LOG_OPTS.split(" "), "HEAD");
+      for (const content of ["first-content", "second-content", "third-content"]) {
+        expect(read).toContain(`+${content}`);
+      }
+    } finally {
+      rmSync(repository, { recursive: true, force: true });
     }
   });
 
@@ -64,6 +99,37 @@ describe("the scanner the quick check takes", () => {
   });
 });
 
+// Git reads GIT_ATTR_SOURCE from 2.41 on; an older one still ends red on the scanner's error line.
+const [major, minor] = execFileSync("git", ["--version"], { encoding: "utf8" })
+  .match(/\d+/gu)
+  .map(Number);
+
+describe.skipIf(major === 2 && minor < 41)("attributes of the tree", () => {
+  // The scanner stops reading a range at an error line of Git and still exits 0.
+  it("cannot make Git write one while the job reads the range", () => {
+    const repository = mkdtempSync(join(tmpdir(), "secret-scan-attributes-"));
+    const env = { ...process.env, GIT_ATTR_SOURCE: job.env.GIT_ATTR_SOURCE };
+    const git = (...args) =>
+      spawnSync("git", ["-c", "commit.gpgsign=false", "-c", "user.name=t", ...args], {
+        cwd: repository,
+        encoding: "utf8",
+        env: { ...env, GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@keiko.invalid" },
+      });
+    try {
+      git("init", "--quiet");
+      writeFileSync(join(repository, ".gitattributes"), "!negated text\n");
+      writeFileSync(join(repository, "a.ts"), "content\n");
+      git("add", ".");
+      git("-c", "user.email=t@keiko.invalid", "commit", "--quiet", "-m", "add");
+      const read = git("log", "-p", "-U0", ...job.env.GITLEAKS_LOG_OPTS.split(" "), "HEAD");
+      expect(read.stderr).toBe("");
+      expect(read.stdout).toContain("+content");
+    } finally {
+      rmSync(repository, { recursive: true, force: true });
+    }
+  });
+});
+
 // The fake scanner is a shell script.
 describe.skipIf(process.platform === "win32")("the secret scan", () => {
   let root;
@@ -82,7 +148,12 @@ describe.skipIf(process.platform === "win32")("the secret scan", () => {
     return JSON.stringify({
       jobs: {
         "secret-scan": {
-          env: { GITLEAKS_VERSION: ARCHIVES.version, GITLEAKS_LINUX_X64_SHA256: sha },
+          env: {
+            GITLEAKS_VERSION: ARCHIVES.version,
+            GITLEAKS_LINUX_X64_SHA256: sha,
+            GITLEAKS_LOG_OPTS: job.env.GITLEAKS_LOG_OPTS,
+            GIT_ATTR_SOURCE: job.env.GIT_ATTR_SOURCE,
+          },
         },
       },
     });
@@ -165,10 +236,11 @@ describe.skipIf(process.platform === "win32")("the secret scan", () => {
     ]);
     const [history, squashed] = calls();
     const flags = "git --redact=100 --no-banner --timeout=120";
-    expect(history).toBe(`${flags} --log-opts=${base}..HEAD .`);
+    const options = job.env.GITLEAKS_LOG_OPTS;
+    expect(history).toBe(`${flags} --log-opts=${options} ${base}..HEAD .`);
     // The probe commit lives in the scan's own checkout, which is gone by now.
     expect(squashed).toMatch(
-      new RegExp(`^${flags} --log-opts=${base}\\.\\.[0-9a-f]{40} \\.$`, "u"),
+      new RegExp(`^${flags} --log-opts=${options} ${base}\\.\\.[0-9a-f]{40} \\.$`, "u"),
     );
   });
 
@@ -187,6 +259,7 @@ describe.skipIf(process.platform === "win32")("the secret scan", () => {
     expect(view).toContain("color unset");
     expect(view).toContain("GIT_CONFIG_NOSYSTEM=1");
     expect(view).toContain("GIT_ATTR_NOSYSTEM=1");
+    expect(view).toContain(`GIT_ATTR_SOURCE=${job.env.GIT_ATTR_SOURCE}\n`);
     expect(view).toMatch(/^PWD=.*keiko-gitleaks-.*\/checkout$/mu);
   });
 
@@ -206,6 +279,37 @@ describe.skipIf(process.platform === "win32")("the secret scan", () => {
     git("commit", "--quiet", "-m", "second addition");
     vi.stubEnv("FAKE_OUTPUT", "1 commits scanned. no leaks found");
     expect(scan().code).toBe(1);
+  });
+
+  // Git numbers no lines of such a file, and the job's options have the scanner read it all the same.
+  it("is red when a commit that only adds a file Git calls binary was not read", () => {
+    writeFileSync(join(repository, "c.bin"), "c\0d\n");
+    git("add", ".");
+    git("commit", "--quiet", "-m", "binary addition");
+    vi.stubEnv("FAKE_OUTPUT", "1 commits scanned. no leaks found");
+    expect(scan().code).toBe(1);
+    vi.stubEnv("FAKE_OUTPUT", "2 commits scanned. no leaks found");
+    expect(scan().code).toBe(0);
+  });
+
+  it("counts a commit once that adds both a text file and a binary file", () => {
+    writeFileSync(join(repository, "c.bin"), "c\0d\n");
+    writeFileSync(join(repository, "d.txt"), "d\n");
+    git("add", ".");
+    git("commit", "--quiet", "-m", "both kinds");
+    vi.stubEnv("FAKE_OUTPUT", "2 commits scanned. no leaks found");
+    expect(scan().code).toBe(0);
+  });
+
+  it("accepts that nothing was read when a binary file was only removed", () => {
+    writeFileSync(join(repository, "c.bin"), "c\0d\n");
+    git("add", ".");
+    git("commit", "--quiet", "-m", "binary");
+    base = git("rev-parse", "HEAD");
+    git("rm", "--quiet", "c.bin");
+    git("commit", "--quiet", "-m", "remove binary");
+    vi.stubEnv("FAKE_OUTPUT", "0 commits scanned. no leaks found");
+    expect(scan().code).toBe(0);
   });
 
   it("accepts that nothing was read when nothing was added", () => {

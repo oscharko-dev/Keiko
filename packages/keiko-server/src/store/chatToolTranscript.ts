@@ -662,7 +662,7 @@ function validTranscript(
     value.exchanges.length > MAX_EXCHANGES
   )
     return false;
-  if (!value.exchanges.every((exchange: unknown) => validExchange(exchange, identity)))
+  if (!value.exchanges.every((exchange: unknown) => verifiedExchange(exchange, identity)))
     return false;
   return (
     new Set(value.exchanges.map((exchange: ChatToolExchange) => exchange.call.id)).size ===
@@ -747,16 +747,28 @@ function projectStoredTranscript(
 // read made a turn quadratic in its tool calls (35 reads took 15 s under coverage in CI). A hit
 // still parses the text afresh, so no caller shares a decoded object; any byte change misses.
 const VERIFIED_TRANSCRIPTS_MAX = 1024;
+// Every transcript update rewrites the text, so the verdict above covers it only until the next
+// call. A turn therefore also keeps one verdict per exchange: an update checks what it changed
+// instead of every earlier result and tool descriptor again.
+const VERIFIED_EXCHANGES_MAX = 2 * MAX_EXCHANGES;
+const verifiedExchanges = new Set<string>();
 const verifiedTranscripts = new Set<string>();
 function verifiedFingerprint(json: string, identity: TranscriptIdentity | undefined): string {
   return sha256Hex(`${identity?.chatId ?? ""}\u0000${identity?.messageId ?? ""}\u0000${json}`);
 }
-function rememberVerified(fingerprint: string): void {
-  if (verifiedTranscripts.size >= VERIFIED_TRANSCRIPTS_MAX) {
-    const oldest = verifiedTranscripts.values().next();
-    if (oldest.done !== true) verifiedTranscripts.delete(oldest.value);
+function rememberVerified(verified: Set<string>, max: number, fingerprint: string): void {
+  if (verified.size >= max) {
+    const oldest = verified.values().next();
+    if (oldest.done !== true) verified.delete(oldest.value);
   }
-  verifiedTranscripts.add(fingerprint);
+  verified.add(fingerprint);
+}
+function verifiedExchange(value: unknown, identity: TranscriptIdentity | undefined): boolean {
+  const fingerprint = verifiedFingerprint(JSON.stringify(value), identity);
+  if (verifiedExchanges.has(fingerprint)) return true;
+  if (!validExchange(value, identity)) return false;
+  rememberVerified(verifiedExchanges, VERIFIED_EXCHANGES_MAX, fingerprint);
+  return true;
 }
 function decodeStoredTranscript(
   json: string | null,
@@ -773,7 +785,7 @@ function decodeStoredTranscript(
     const dropped = dropInvalidMarkers(parsed);
     if (verifiedTranscripts.has(fingerprint)) return parsed as StoredTranscript;
     if (validTranscript(parsed, identity)) {
-      rememberVerified(fingerprint);
+      rememberVerified(verifiedTranscripts, VERIFIED_TRANSCRIPTS_MAX, fingerprint);
       for (const marker of dropped) recordOmittedMarker(marker);
       return parsed;
     }

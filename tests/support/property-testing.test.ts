@@ -240,6 +240,50 @@ describe("measureScaling", () => {
     expect(scaling.repetitions).toBe(1 << 20);
   });
 
+  // CI, 2026-12-22 and 23: a linear rule read 8.001 and 9.09 against a limit of 8, on the same code
+  // that passed again. Timing one size to the end before the other lets a slow stretch hit one only.
+  it("times the two sizes in turns, so a slow stretch does not count as growth", () => {
+    let workedMs = 0;
+    let largeRuns = 0;
+    const sizes: number[] = [];
+    const scaling = measureScaling({
+      build: (size) => size,
+      run: (size: number) => {
+        sizes.push(size);
+        largeRuns += size === 16 ? 1 : 0;
+        const slow = size === 16 && largeRuns <= 6;
+        workedMs += size * 2.5 * (slow ? 3 : 1);
+        return workedMs;
+      },
+      size: 1,
+      maximumSize: 16,
+      cpuMs: () => (workedMs += 0.0001),
+    });
+    expect(scalingRatio(scaling)).toBeLessThan(LINEAR_RATIO_MAX);
+    expect(sizes.slice(-6)).toEqual([4, 16, 4, 16, 4, 16]);
+  });
+
+  // The calibration decides whether the clock could measure at all. A paired timing a little under
+  // the minimum only sharpens the ratio and must not turn a measured rule into an unmeasured one.
+  it("stays measurable when a later timing of the small size is a little faster", () => {
+    let workedMs = 0;
+    let largeRuns = 0;
+    const scaling = measureScaling({
+      build: (size) => size,
+      run: (size: number) => {
+        largeRuns += size === 16 ? 1 : 0;
+        workedMs += size === 4 && largeRuns >= 3 ? 9.8 : size * 2.55;
+        return workedMs;
+      },
+      size: 1,
+      maximumSize: 16,
+      minimumMs: 10,
+      cpuMs: () => (workedMs += 0.0001),
+    });
+    expect(scaling.smallMs).toBeLessThan(10);
+    expect(scaling.measurable).toBe(true);
+  });
+
   // CI, 2026-12-22: three ticks of 4 ms against 24 made a linear rule look eight times slower.
   describe.each([0.001, 4])("with a clock that advances every %d ms", (tickMs) => {
     const measured = (workMs: (size: number) => number): number => {

@@ -194,7 +194,8 @@ describe("candidateProvedEveryReusedJob", () => {
   const everyJob = [
     "Semantic duplication",
     "Core quality",
-    "Repository lint",
+    "Repository lint (1/2)",
+    "Repository lint (2/2)",
     "SonarJS rules after a rule engine change",
     "Coverage suite (keiko-ui)",
     "Coverage and SonarCloud",
@@ -214,6 +215,7 @@ describe("candidateProvedEveryReusedJob", () => {
     "WebKit smoke (shard 1/2)",
     "WebKit smoke (shard 2/2)",
     "ui",
+    "ui journeys",
     "Cross-platform smoke (ubuntu-latest)",
     "Coverage shard (scripts 1/3)",
     "Coverage shard (scripts 2/3)",

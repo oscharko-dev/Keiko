@@ -22,7 +22,7 @@ import { finished } from "node:stream/promises";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { UnavailableHereError } from "../lib/ci-local/expressions.mjs";
-import { LinuxLane, MacLane } from "../lib/ci-local/lanes.mjs";
+import { LinuxLane, MacLane, readResult } from "../lib/ci-local/lanes.mjs";
 import { approvedRelease, nodeRelease } from "../lib/ci-local/node-release.mjs";
 import { resolveHostExecutable } from "../lib/host-executable.mjs";
 
@@ -160,6 +160,17 @@ describe.skipIf(process.platform === "win32")("the Linux lane", () => {
     });
     state("down");
     expect(await LinuxLane.machine(docker)).toBeUndefined();
+  });
+
+  // The sandbox jobs have sudo there: a folder of this machine or Docker's socket would be theirs.
+  it.each([true, false])("gives a job no folder of this machine and no socket (%s)", (sandbox) => {
+    const args = linuxLane().containerArguments("job", sandbox);
+    const volumes = args.filter((_, index) => args[index - 1] === "--volume");
+    expect(volumes).toHaveLength(3);
+    for (const volume of volumes) expect(volume).toMatch(/^keiko-ci-[\w-]+:\//u);
+    const other =
+      /(^| )(-v|--volume=|--volumes-from|--mount|--privileged|--pid|--device|--network|--ipc|--cap-add)|docker\.sock/u;
+    expect(args.join(" ")).not.toMatch(other);
   });
 
   it("installs the dependencies once and keeps them for the next run", async () => {
@@ -434,6 +445,19 @@ describe.skipIf(process.platform === "win32")("the Linux lane", () => {
     expect(calls().filter((call) => call.startsWith("ps"))).toHaveLength(2);
   });
 
+  it("copies what the jobs uploaded out of the volume, without starting a container", async () => {
+    const lane = linuxLane();
+    lane.image = "keiko-ci-deps:x";
+    await lane.copyArtifacts(join(root, "kept"));
+    expect(existsSync(join(root, "kept"))).toBe(true);
+    expect(calls()).toEqual([
+      "create --name keiko-ci-copy-r1 --label keiko-ci-run=r1 --pull=never " +
+        "--volume keiko-ci-artifacts-r1:/home/runner/artifacts:ro keiko-ci-deps:x true",
+      `cp keiko-ci-copy-r1:/home/runner/artifacts/. ${join(root, "kept")}`,
+      "rm -f keiko-ci-copy-r1",
+    ]);
+  });
+
   it("removes only its own containers and volumes", async () => {
     state("leftover");
     await linuxLane().dispose();
@@ -634,5 +658,41 @@ describe.skipIf(process.platform === "win32")("the Node.js release", () => {
   it("is the one this repository approves for Apple silicon", () => {
     expect(approvedRelease().url).toMatch(/\/node-v26\.\d+\.\d+-darwin-arm64\.tar\.gz$/u);
     expect(approvedRelease().sha256).toMatch(/^[0-9a-f]{64}$/u);
+  });
+});
+
+describe("the answer of a job's container", () => {
+  it.each([
+    ["nothing", null],
+    ["no result", { steps: [] }],
+    ["a result that is no text", { result: true, steps: [] }],
+    ["no list of steps", { result: "success" }],
+  ])("fails a job that answered with %s", (_, answer) => {
+    const folder = mkdtempSync(join(tmpdir(), "ci-local-result-"));
+    try {
+      const path = join(folder, "result.json");
+      writeFileSync(path, JSON.stringify(answer));
+      expect(readResult(path, 0)).toMatchObject({ result: "failure", steps: [] });
+    } finally {
+      rmSync(folder, { recursive: true, force: true });
+    }
+  });
+
+  it("is read only from a regular file, and only its answers", () => {
+    const folder = mkdtempSync(join(tmpdir(), "ci-local-result-"));
+    try {
+      const real = join(folder, "real.json");
+      writeFileSync(
+        real,
+        JSON.stringify({ result: "success", steps: [], key: "ci.yml/x", log: "/etc" }),
+      );
+      expect(readResult(real, 0)).toEqual({ result: "success", steps: [] });
+      symlinkSync(real, join(folder, "link.json"));
+      expect(readResult(join(folder, "link.json"), 0)).toMatchObject({ result: "failure" });
+      expect(readResult(folder, 0)).toMatchObject({ result: "failure" });
+      expect(readResult(real, 1)).toMatchObject({ result: "failure" });
+    } finally {
+      rmSync(folder, { recursive: true, force: true });
+    }
   });
 });

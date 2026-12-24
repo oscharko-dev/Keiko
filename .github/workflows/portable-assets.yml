@@ -1,12 +1,22 @@
 name: Portable assets
 
+run-name: >-
+  ${{ github.event_name == 'pull_request' && format('PR {0} into {1}: {2}', github.event.pull_request.number, github.base_ref, github.event.pull_request.title) || '' }}
+
 # Builds and natively smokes the complete portable release on Windows and both macOS architectures.
 # Linux is no longer a release target (#4851, ADR-0183). Every stable artifact receives the
 # mandatory Ed25519 release signature after GitHub assigns immutable release and asset IDs. Apple
 # Developer ID and Microsoft Artifact Signing remain optional
 # defense in depth and are not release gates.
 
+# A release pull request (one that raises the root package version) builds the release files here too,
+# next to its CI. After the merge the stable tag build takes exactly these files when the tree is
+# identical, and builds them itself otherwise (ADR-0178 D10). Signing, attestation and publishing
+# stay on the tag.
 on:
+  pull_request:
+    branches:
+      - dev
   push:
     # A stable v* tag owns the one authoritative release build. A dev push rehearses the chain only
     # after its version is already published; the shared release-candidate planner prevents the same
@@ -27,12 +37,17 @@ on:
 
 permissions: {}
 
+env:
+  # The commit the built files name: a pull request builds its head, not the throwaway merge commit.
+  KEIKO_BUILD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+
 concurrency:
   # Only the newest dev head needs its rehearsal, so dev pushes share one group and a superseded
   # rehearsal is cancelled. Every tag run and manual dispatch gets a group of its own: a shared group
   # would still cancel a queued run when a third one arrives, even without cancel-in-progress.
-  group: ${{ github.event_name == 'push' && github.ref == 'refs/heads/dev' && 'portable-assets-dev-rehearsal' || format('portable-assets-run-{0}', github.run_id) }}
-  cancel-in-progress: ${{ github.event_name == 'push' && github.ref == 'refs/heads/dev' }}
+  # A newer head of a pull request replaces its build.
+  group: ${{ github.event_name == 'push' && github.ref == 'refs/heads/dev' && 'portable-assets-dev-rehearsal' || github.event_name == 'pull_request' && format('portable-assets-pr-{0}', github.event.pull_request.number) || format('portable-assets-run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' && github.ref == 'refs/heads/dev' }}
 
 jobs:
   rehearsal-readiness:
@@ -75,10 +90,145 @@ jobs:
           echo "This re-run owns no portable build, so it cannot measure this commit." >&2
           exit 1
 
+  # ADR-0178 D10. On a pull request: whether it is a release pull request. On the stable tag: whether
+  # a pull-request run built these files on the identical tree and attested them. Any doubt, a failed
+  # download or verification included, leaves the outputs empty, and the tag build builds.
+  release-files:
+    name: Decide who builds the release files
+    if: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-')) }}
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      attestations: read
+      contents: read
+      pull-requests: read
+    # Above the sum of its step limits: a cancelled job would leave the run unsuccessful after a
+    # full build, and the publish refuses such a run.
+    timeout-minutes: 40
+    outputs:
+      build: ${{ steps.plan.outputs.build }}
+      run-id: ${{ steps.verify.outcome == 'success' && steps.plan.outputs.run-id || '' }}
+      run-attempt: ${{ steps.verify.outcome == 'success' && steps.plan.outputs.run-attempt || '' }}
+      commit-sha: ${{ steps.verify.outcome == 'success' && steps.plan.outputs.commit-sha || '' }}
+      stage-artifact-ids: ${{ steps.verify.outcome == 'success' && steps.plan.outputs.stage-artifact-ids || '' }}
+      npm-artifact-id: ${{ steps.verify.outcome == 'success' && steps.plan.outputs.npm-artifact-id || '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26.13.1"
+          package-manager-cache: false
+      - name: Verify governed Node.js and npm toolchain
+        run: node scripts/check-runtime-toolchain.mjs --exact
+      - name: Decide who builds the release files
+        id: plan
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          KEIKO_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          KEIKO_HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
+        run: node scripts/release-prebuild.mjs
+      - name: Download the pull request's stages
+        if: ${{ steps.plan.outputs.run-id != '' }}
+        continue-on-error: true
+        timeout-minutes: 8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ steps.plan.outputs.stage-artifact-ids }}
+          path: prebuilt
+          run-id: ${{ steps.plan.outputs.run-id }}
+          github-token: ${{ github.token }}
+      - name: Download the pull request's root tarball
+        if: ${{ steps.plan.outputs.run-id != '' }}
+        continue-on-error: true
+        timeout-minutes: 5
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ steps.plan.outputs.npm-artifact-id }}
+          path: prebuilt/npm-root
+          run-id: ${{ steps.plan.outputs.run-id }}
+          github-token: ${{ github.token }}
+      - name: Download the pull request's file list
+        if: ${{ steps.plan.outputs.run-id != '' }}
+        continue-on-error: true
+        timeout-minutes: 5
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ steps.plan.outputs.digest-artifact-id }}
+          path: prebuilt-list
+          run-id: ${{ steps.plan.outputs.run-id }}
+          github-token: ${{ github.token }}
+      - name: Verify the attestation and every file
+        id: verify
+        if: ${{ steps.plan.outputs.run-id != '' }}
+        continue-on-error: true
+        timeout-minutes: 8
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          KEIKO_PREBUILD_NUMBER: ${{ steps.plan.outputs.number }}
+          KEIKO_PREBUILD_COMMIT: ${{ steps.plan.outputs.commit-sha }}
+          KEIKO_PREBUILD_RUN_ID: ${{ steps.plan.outputs.run-id }}
+          KEIKO_PREBUILD_RUN_ATTEMPT: ${{ steps.plan.outputs.run-attempt }}
+        run: node scripts/release-prebuild.mjs --verify prebuilt prebuilt-list/release-files.sha256
+
+  # ADR-0178 D10: names every file the two build jobs uploaded and attests the list with this run's
+  # identity. No dependency is installed here, so no third-party code meets the signing permission.
+  attest-release-files:
+    name: Attest the release files
+    needs: [release-files, stage, stage-npm-root]
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.release-files.outputs.build == 'true' && needs.stage.result == 'success' && needs.stage-npm-root.result == 'success' }}
+    runs-on: ubuntu-latest
+    permissions:
+      attestations: write
+      contents: read
+      id-token: write
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.KEIKO_BUILD_SHA }}
+          persist-credentials: false
+      - name: Verify checked-out commit
+        run: test "$(git rev-parse HEAD)" = "$KEIKO_BUILD_SHA"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26.13.1"
+          package-manager-cache: false
+      - name: Verify governed Node.js and npm toolchain
+        run: node scripts/check-runtime-toolchain.mjs --exact
+      - name: Download the built stages
+        timeout-minutes: 8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: portable-stage-*
+          path: prebuilt
+      - name: Download the built root tarball
+        timeout-minutes: 5
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: npm-root-release-${{ github.run_attempt }}
+          path: prebuilt/npm-root
+      - name: Name every built file with its digest
+        run: node scripts/release-prebuild.mjs --list prebuilt release-files.sha256
+      - name: Attest the file list
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: release-files.sha256
+      - name: Upload the file list
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-file-digests
+          path: release-files.sha256
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 30
+
   stage:
     name: Stage and smoke portable asset (${{ matrix.platform_target }})
-    needs: rehearsal-readiness
-    if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && ((startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-')) || (github.ref == 'refs/heads/dev' && needs.rehearsal-readiness.outputs.ready == 'true')))) }}
+    needs: [rehearsal-readiness, release-files]
+    if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && needs.release-files.outputs.build == 'true') || (github.event_name == 'push' && ((startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-') && needs.release-files.outputs.run-id == '') || (github.ref == 'refs/heads/dev' && needs.rehearsal-readiness.outputs.ready == 'true')))) }}
     strategy:
       fail-fast: false
       matrix:
@@ -96,13 +246,14 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ env.KEIKO_BUILD_SHA }}
           fetch-depth: 0
           persist-credentials: false
       - name: Verify checked-out commit
-        # The checkout binds the event commit; this proves it, because every artifact below is bound
-        # to GITHUB_SHA. Windows runs pwsh by default, and the test below is bash.
+        # The checkout binds the built commit; this proves it, because every artifact below is bound
+        # to it. Windows runs pwsh by default, and the test below is bash.
         shell: bash
-        run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+        run: test "$(git rev-parse HEAD)" = "$KEIKO_BUILD_SHA"
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "26.13.1"
@@ -147,8 +298,9 @@ jobs:
         if: startsWith(matrix.platform_target, 'macos-')
         run: node native/secure-workspace-read/test-protocol.mjs
       - name: Stage stable unsigned runtime for Keiko release trust
-        if: ${{ github.event_name == 'push' }}
-        run: node scripts/run-portable-assets-stage.mjs --target ${{ matrix.platform_target }} --release
+        if: ${{ github.event_name != 'workflow_dispatch' }}
+        shell: bash
+        run: node scripts/run-portable-assets-stage.mjs --target ${{ matrix.platform_target }} --commit-sha "$KEIKO_BUILD_SHA" --release
       - name: Stage unsigned runtime for manual smoke
         if: ${{ github.event_name == 'workflow_dispatch' && !inputs.evaluation_build }}
         run: node scripts/run-portable-assets-stage.mjs --target ${{ matrix.platform_target }}
@@ -273,10 +425,11 @@ jobs:
 
   assemble:
     name: Assemble portable release-trust bundle
-    needs: [stage, secure-read-harness, release-inputs]
-    if: ${{ !cancelled() && github.event_name == 'push' && ((startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-')) || github.ref == 'refs/heads/dev') && needs.stage.result == 'success' && needs.secure-read-harness.result == 'success' && (needs.release-inputs.result == 'success' || (github.ref == 'refs/heads/dev' && needs.release-inputs.result == 'skipped')) }}
+    needs: [release-files, stage, secure-read-harness, release-inputs]
+    if: ${{ !cancelled() && github.event_name == 'push' && ((startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-')) || github.ref == 'refs/heads/dev') && (needs.stage.result == 'success' || (needs.stage.result == 'skipped' && needs.release-files.outputs.run-id != '')) && needs.secure-read-harness.result == 'success' && (needs.release-inputs.result == 'success' || (github.ref == 'refs/heads/dev' && needs.release-inputs.result == 'skipped')) }}
     runs-on: ubuntu-latest
     permissions:
+      actions: read
       attestations: write
       contents: read
       id-token: write
@@ -307,8 +460,13 @@ jobs:
         timeout-minutes: 8
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: portable-stage-*
+          # This run's own stages, or the verified uploads of the release pull request (D10). An
+          # empty input is unset, so exactly one of the two selections applies.
+          pattern: ${{ needs.release-files.outputs.stage-artifact-ids == '' && 'portable-stage-*' || '' }}
+          artifact-ids: ${{ needs.release-files.outputs.stage-artifact-ids }}
           path: portable-stage-downloads
+          run-id: ${{ needs.release-files.outputs.run-id || github.run_id }}
+          github-token: ${{ github.token }}
       - name: Discard the partial staged artifacts of the bounded first attempt
         if: ${{ steps.download-stages.outcome != 'success' }}
         run: rm -rf portable-stage-downloads
@@ -317,12 +475,22 @@ jobs:
         timeout-minutes: 8
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: portable-stage-*
+          # This run's own stages, or the verified uploads of the release pull request (D10). An
+          # empty input is unset, so exactly one of the two selections applies.
+          pattern: ${{ needs.release-files.outputs.stage-artifact-ids == '' && 'portable-stage-*' || '' }}
+          artifact-ids: ${{ needs.release-files.outputs.stage-artifact-ids }}
           path: portable-stage-downloads
+          run-id: ${{ needs.release-files.outputs.run-id || github.run_id }}
+          github-token: ${{ github.token }}
       - name: Create the clean release bundle root
         run: mkdir portable-release-assets
       - name: Assemble and validate the release asset bundle
-        run: node scripts/assemble-portable-release-assets.mjs --bundle-root portable-release-assets --stages-root portable-stage-downloads --commit-sha "$GITHUB_SHA" --release-tag "v$(node -p 'require("./package.json").version')" --run-id "$GITHUB_RUN_ID" --run-attempt "$GITHUB_RUN_ATTEMPT" --version "$(node -p 'require("./package.json").version')"
+        # The stages name the build that made them; attestation and signing below name this tag run.
+        env:
+          BUILT_COMMIT: ${{ needs.release-files.outputs.commit-sha || github.sha }}
+          BUILT_RUN_ID: ${{ needs.release-files.outputs.run-id || github.run_id }}
+          BUILT_RUN_ATTEMPT: ${{ needs.release-files.outputs.run-attempt || github.run_attempt }}
+        run: node scripts/assemble-portable-release-assets.mjs --bundle-root portable-release-assets --stages-root portable-stage-downloads --commit-sha "$BUILT_COMMIT" --release-tag "v$(node -p 'require("./package.json").version')" --run-id "$BUILT_RUN_ID" --run-attempt "$BUILT_RUN_ATTEMPT" --version "$(node -p 'require("./package.json").version')"
       - name: Build the folder packages
         # ADR-0121 D9: the standalone folder package of each desktop target, built from the archive
         # assembled above and published with it. The publisher refuses a bundle without them.
@@ -374,10 +542,11 @@ jobs:
   # one its authorize job names, so the publish no longer waits twelve minutes for its own copy.
   stage-npm-root:
     name: Stage the single root npm tarball
-    needs: release-inputs
-    if: ${{ !cancelled() && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-') && needs.release-inputs.result == 'success' }}
+    needs: [release-files, release-inputs]
+    if: ${{ !cancelled() && ((github.event_name == 'pull_request' && needs.release-files.outputs.build == 'true') || (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-') && needs.release-inputs.result == 'success')) }}
     runs-on: ubuntu-latest
     permissions:
+      actions: read
       contents: read
     timeout-minutes: 45
     outputs:
@@ -386,9 +555,10 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ env.KEIKO_BUILD_SHA }}
           persist-credentials: false
       - name: Verify checked-out commit
-        run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+        run: test "$(git rev-parse HEAD)" = "$KEIKO_BUILD_SHA"
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "26.13.1"
@@ -396,15 +566,34 @@ jobs:
       - name: Verify governed Node.js and npm toolchain
         run: node scripts/check-runtime-toolchain.mjs --exact
       - name: Install dependencies
+        if: ${{ needs.release-files.outputs.npm-artifact-id == '' }}
         run: npm ci --ignore-scripts
       - name: Build and verify the governed package
+        if: ${{ github.event_name == 'push' && needs.release-files.outputs.npm-artifact-id == '' }}
         run: npm run prepack
+      # The release pull request builds what prepack builds; its CI runs prepack's checks on this
+      # tree, and a check runs once per tree (#4810).
+      - name: Build the governed package
+        if: ${{ github.event_name == 'pull_request' }}
+        run: npm run clean && npm run build && npm run prepare:bin && npm run build:ui && npm run prune:package-build-artifacts && npm run prune:package-native-optionals
       - name: Stage the checked root release tarball
-        id: stage
+        if: ${{ needs.release-files.outputs.npm-artifact-id == '' }}
         env:
           KEIKO_SMOKE_PACK_IGNORE_SCRIPTS: "1"
+        run: node scripts/installable-package-smoke.mjs --stage-release-root "$RUNNER_TEMP/keiko-root.tgz"
+      # ADR-0178 D10: the tarball the release pull request built on the identical tree. The native
+      # start tests below still run on it here, after the merge.
+      - name: Take the root tarball the release pull request built
+        if: ${{ needs.release-files.outputs.npm-artifact-id != '' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.release-files.outputs.npm-artifact-id }}
+          path: ${{ runner.temp }}
+          run-id: ${{ needs.release-files.outputs.run-id }}
+          github-token: ${{ github.token }}
+      - name: Record the staged tarball digest
+        id: stage
         run: |
-          node scripts/installable-package-smoke.mjs --stage-release-root "$RUNNER_TEMP/keiko-root.tgz"
           sha256="$(sha256sum "$RUNNER_TEMP/keiko-root.tgz" | cut -d' ' -f1)"
           test -n "$sha256"
           printf 'Staged npm archive SHA-256: %s\n' "$sha256"

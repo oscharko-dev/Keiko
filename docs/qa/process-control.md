@@ -182,7 +182,9 @@ A control that stops working must not look like a calm process:
   `Stop without a verdict` when one of them is missing. A job that failed by its own step, such as a
   broken build or a part whose tests could not start, still makes the run red. A run by hand counts
   only if it did the watched work: `e2e-extended.yml` can also be started for another proof alone. For
-  `codeql.yml` a run after a merge is as good as the weekly one.
+  `codeql.yml` a run after a merge is as good as the weekly one. A night on which
+  `macos-native-boundary.yml` skips its job, because this commit of `dev` already passed its last run,
+  counts as that green run.
 - **A watched workflow is red twice in a row**, by schedule, by hand or after a merge. The alarm
   `failing-<workflow>` names the jobs that
   stayed red and those that are red only in the newest run. A nightly nobody repairs hides the next

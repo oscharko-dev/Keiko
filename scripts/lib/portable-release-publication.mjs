@@ -548,7 +548,8 @@ export function manifestBindingsFromAssets(assets, head, releaseTag, snapshot) {
   const idOf = (name) => snapshot?.assets?.find((remote) => remote?.name === name)?.id;
   return assets.map((asset) => ({
     assetName: `${asset.platformTarget}-portable-manifest.json`,
-    commitSha: head,
+    // ADR-0178 D10: files a release pull request built name its commit.
+    commitSha: asset.builtCommitSha ?? head,
     releaseTag,
     ...(snapshot === undefined
       ? {}

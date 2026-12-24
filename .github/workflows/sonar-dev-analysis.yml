@@ -59,11 +59,13 @@ jobs:
             echo "No green dev run with merged coverage in the last seven days."
             exit 1
           fi
-          # An unchanged commit whose last analysis run was green is not analyzed again. A re-run always
+          # An unchanged commit whose last analysis run was green is not analyzed again, unless dev has
+          # an open issue: one can be reopened without a commit, and `dev` must hold none. A re-run always
           # analyzes: the last finished run is then an older one, not the attempt it repeats.
           analyzed="$(curl --proto '=https' -sSf "https://sonarcloud.io/api/project_analyses/search?project=oscharko-dev_Keiko&branch=dev&ps=1" | jq -r '.analyses[0].revision // ""' || true)"
           last="$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/sonar-dev-analysis.yml/runs?branch=dev&status=completed&per_page=30" --jq '.workflow_runs | sort_by(.updated_at) | last | .conclusion // ""')"
-          if [ "$analyzed" = "$sha" ] && [ "$last" = "success" ] && [ "$GITHUB_RUN_ATTEMPT" = "1" ]; then
+          open="$(curl --proto '=https' -sSf "https://sonarcloud.io/api/issues/search?componentKeys=oscharko-dev_Keiko&branch=dev&resolved=false&ps=1" | jq -r '.total' || true)"
+          if [ "$analyzed" = "$sha" ] && [ "$last" = "success" ] && [ "$open" = "0" ] && [ "$GITHUB_RUN_ATTEMPT" = "1" ]; then
             echo "SonarCloud already analyzed $sha and the last run was green; nothing to do."
             exit 0
           fi

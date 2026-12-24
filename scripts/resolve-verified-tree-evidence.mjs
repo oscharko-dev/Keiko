@@ -54,7 +54,7 @@ const shardLegs = (name, count) =>
 export const REUSABLE_GATES = Object.freeze({
   "semantic-duplication": { name: "Semantic duplication" },
   "core-quality": { name: "Core quality" },
-  "repository-lint": { name: "Repository lint" },
+  "repository-lint": { legs: shardLegs("Repository lint (#/2)", 2) },
   "sonar-rules-engine": { name: "SonarJS rules after a rule engine change" },
   "coverage-ui": { name: "Coverage suite (keiko-ui)" },
   "coverage-sonar": { name: "Coverage and SonarCloud" },
@@ -70,6 +70,7 @@ export const REUSABLE_GATES = Object.freeze({
   "firefox-smoke": { legs: shardLegs("Firefox smoke (shard #/2)", 2) },
   "webkit-smoke": { legs: shardLegs("WebKit smoke (shard #/2)", 2) },
   ui: { name: "ui" },
+  "ui-journeys": { name: "ui journeys" },
 });
 
 // The one leg a signed proof from the project's Mac can answer, and the step that then asks for it.

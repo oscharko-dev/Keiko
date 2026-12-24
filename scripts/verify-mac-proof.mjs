@@ -60,10 +60,11 @@ const KEPT = [
   "scripts/verify-mac-proof.mjs",
 ];
 
-export function guardedChange(paths) {
+export function guardedChange(paths, more = []) {
+  const entries = [...KEPT, ...more];
   const kept = (path) => {
     const name = path.toLowerCase();
-    return KEPT.some(
+    return entries.some(
       (entry) => name === entry.toLowerCase() || (entry.endsWith("/") && name.startsWith(entry)),
     );
   };
@@ -84,7 +85,7 @@ export function definitionDigest(workflow, check) {
 const CLOCK_SKEW_MS = 5 * 60_000;
 
 /** Whether `signature` is a signature of `text` by one of `signers` (public keys as ssh writes them). */
-export function signatureValid(text, signature, signers) {
+export function signatureValid(text, signature, signers, namespace = NAMESPACE) {
   if (signers.length === 0) return false;
   const directory = mkdtempSync(join(tmpdir(), "keiko-proof-"));
   try {
@@ -92,7 +93,7 @@ export function signatureValid(text, signature, signers) {
     const signed = join(directory, "proof.sig");
     writeFileSync(allowed, signers.map((key) => `${SIGNER_NAME} ${key}\n`).join(""));
     writeFileSync(signed, signature);
-    const args = ["-Y", "verify", "-f", allowed, "-I", SIGNER_NAME, "-n", NAMESPACE, "-s", signed];
+    const args = ["-Y", "verify", "-f", allowed, "-I", SIGNER_NAME, "-n", namespace, "-s", signed];
     execFileSync(SSH_KEYGEN, args, { input: text, stdio: ["pipe", "ignore", "ignore"] });
     return true;
   } catch {
@@ -103,7 +104,7 @@ export function signatureValid(text, signature, signers) {
 }
 
 /** What is wrong with the steps the statement reports, or undefined. */
-function stepRefusal(steps, required) {
+export function stepRefusal(steps, required) {
   // A step whose condition is false is skipped, as on GitHub. An unanswered one is not.
   const fine = ({ outcome, unchecked }) =>
     unchecked === undefined && (outcome === "success" || outcome === "skipped");
@@ -155,11 +156,11 @@ export function judge({ register, check, proof, tree, definition, now }) {
   }
 }
 
-function git(args, cwd) {
+export function git(args, cwd) {
   return execFileSync(GIT, args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
 }
 
-function fetchProof(ref, cwd) {
+export function fetchProof(ref, cwd) {
   try {
     // No depth: a proof commit has no parents, and a depth would turn a full clone into a shallow one.
     git(["fetch", "--quiet", "--no-tags", "origin", ref], cwd);
@@ -171,7 +172,7 @@ function fetchProof(ref, cwd) {
 }
 
 /** The register and the workflow as dev has them now, when `base` belongs to dev. */
-function fromDev(base, cwd) {
+export function fromDev(base, cwd) {
   try {
     git(["fetch", "--quiet", "--no-tags", "origin", "refs/heads/dev"], cwd);
     git(["merge-base", "--is-ancestor", base, "FETCH_HEAD"], cwd);
@@ -182,22 +183,41 @@ function fromDev(base, cwd) {
   }
 }
 
+function versionAt(ref, cwd) {
+  try {
+    return JSON.parse(git(["show", `${ref}:package.json`], cwd)).version;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Whether the change carries another version, whatever its branch is called. */
+export function releasesVersion(base, tree, cwd) {
+  return versionAt(base, cwd) !== versionAt(tree, cwd);
+}
+
+/** Why a pull request's change is not one a proof may answer, or undefined when it is. */
+function changeRefusal(base, cwd, { more, hostedRelease }) {
+  // NUL-separated, so no name is quoted; a submodule cannot hide itself through its own settings.
+  const diff = ["diff", "--name-only", "--no-renames", "--ignore-submodules=none", "-z"];
+  const changed = git([...diff, base, "HEAD"], cwd).split("\0");
+  if (hostedRelease && releasesVersion(base, "HEAD", cwd)) return "the change releases a version";
+  const guarded = guardedChange(changed.filter(Boolean), more);
+  return guarded === undefined ? undefined : `the change touches ${JSON.stringify(guarded)}`;
+}
+
 /**
- * Why this checkout is not a change on `base`, or undefined when it is. A pull request run checks out
- * the merge of the change onto its base; a push run of dev checks out the squash commit on it.
+ * Why this checkout is not a change on `base` a proof may answer, or undefined when it is. A pull
+ * request run checks out the merge of the change onto its base; a push run of dev checks out the
+ * squash commit on it. `hostedRelease` is for a check that a release always runs on GitHub.
  */
-function checkoutRefusal(base, cwd, pushed) {
+export function checkoutRefusal(base, cwd, { pushed = false, more, hostedRelease = false } = {}) {
   const [, ...parents] = git(["rev-list", "--parents", "-n", "1", "HEAD"], cwd).trim().split(" ");
   if (parents.length !== (pushed ? 1 : 2) || parents[0] !== base) {
     return pushed ? "HEAD is not one commit on that base" : "HEAD is not a merge onto that base";
   }
   // A push run judges what dev holds already: the verifier, the register and the workflow are dev's.
-  if (pushed) return undefined;
-  // NUL-separated, so no name is quoted; a submodule cannot hide itself through its own settings.
-  const diff = ["diff", "--name-only", "--no-renames", "--ignore-submodules=none", "-z"];
-  const changed = git([...diff, base, "HEAD"], cwd).split("\0");
-  const guarded = guardedChange(changed.filter(Boolean));
-  return guarded === undefined ? undefined : `the change touches ${JSON.stringify(guarded)}`;
+  return pushed ? undefined : changeRefusal(base, cwd, { more, hostedRelease });
 }
 
 /** Why the checkout does not carry the workflow dev has, or undefined when it does. */
@@ -230,7 +250,7 @@ export function inspect({ base, cwd, pushed, now = Date.now(), log: write = cons
     const dev = fromDev(base, cwd);
     const refused =
       dev.refusal ??
-      checkoutRefusal(base, cwd, pushed === true) ??
+      checkoutRefusal(base, cwd, { pushed: pushed === true }) ??
       workflowRefusal(dev.workflow, cwd);
     if (refused !== undefined) {
       log(`No proof is accepted: ${refused}.`);

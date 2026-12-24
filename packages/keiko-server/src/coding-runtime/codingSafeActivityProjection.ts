@@ -1267,7 +1267,13 @@ class SafeActivityProjection implements CodingSafeActivityProjection {
     this.entry = undefined;
   }
 
+  // With no reader there is nothing to copy or check; the texts still count as announced, because
+  // a later reader starts from a whole snapshot.
   private notify(): void {
+    if (this.subscribers.size === 0) {
+      if (this.entry !== undefined) takeTextDeltas(this.entry.texts, () => false, 0);
+      return;
+    }
     this.notifySubscribers([...this.subscribers.keys()], this.liveUpdateContent());
   }
 

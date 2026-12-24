@@ -22,6 +22,7 @@ import { hashFiles, parseCommandFile, runJob } from "../lib/ci-local/job-agent.m
 import { createCandidate, currentBase, gitIn, sealOrigin } from "../lib/ci-local/candidate.mjs";
 import { resolveHostExecutable } from "../lib/host-executable.mjs";
 import { checkProperty } from "../../tests/support/property-testing.ts";
+import { manifestRows } from "../lib/ci-local/actions.mjs";
 
 let root;
 
@@ -790,4 +791,17 @@ describe.skipIf(process.platform === "win32")("the merge candidate", () => {
     expect(() => create(shallow)).toThrow("shallow");
     expect(readFileSync(join(directory, "later.txt"), "utf8")).toBe("other");
   });
+});
+
+// The prepared dependency image is reused while these rows are equal.
+describe("the rows that decide what an install writes", () => {
+  const row = (path) => `100644 blob ${"a".repeat(40)}\t${path}`;
+
+  it.each(["package.json", "package-lock.json", "npm-shrinkwrap.json", ".npmrc"])(
+    "keep %s, at the root and in a workspace",
+    (name) => {
+      const rows = [row(name), row(`packages/x/${name}`), row("src/index.ts")].join("\n");
+      expect(manifestRows(rows)).toBe([row(name), row(`packages/x/${name}`)].join("\n"));
+    },
+  );
 });

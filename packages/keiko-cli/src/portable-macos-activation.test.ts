@@ -1,6 +1,6 @@
 import { ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chownSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
@@ -302,6 +302,8 @@ describe("activateMacosPortableRuntime", () => {
 
   it("applies the production root-ownership check before manager execution", async () => {
     const fixture = activationFixture();
+    // A root account creates the fixture root-owned, which the check accepts: give it another owner.
+    if (process.getuid?.() === 0) chownSync(fixture.manager, 65_534, 65_534);
     let executed = false;
 
     const activation = await activateMacosPortableRuntime(fixture.layout, "macos-arm64", {

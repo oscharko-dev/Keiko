@@ -26,6 +26,7 @@ import {
   runsAlone,
   serviceCommands,
   workflowCommands,
+  suitesOf,
 } from "../check-before-push.mjs";
 import { gitIn } from "../lib/ci-local/candidate.mjs";
 import { rebuildsPackages } from "../lib/package-rebuilds.mjs";
@@ -165,6 +166,16 @@ describe("the commands read from the workflows", () => {
     expect(plan(workflowCommands([workflow(command)])).run).toEqual([command]);
   });
 
+  it("leaves the Windows compiler check to Windows", () => {
+    const command = "npm run check:native:windows";
+    const commands = workflowCommands([workflow(command)]);
+    expect(plan(commands, "x64", [], "linux")).toEqual({
+      run: [],
+      leftOut: [{ command, reason: "it needs Windows" }],
+    });
+    expect(plan(commands, "x64", [], "win32").run).toEqual([command]);
+  });
+
   it("covers the evidence only a fresh UI build can judge, after that build", () => {
     const { run } = plan(workflowCommands(FILES), "x64");
     expect(run).toContain("npm run check:editor-release-evidence");
@@ -296,7 +307,8 @@ describe.skipIf(process.platform === "win32")("npm run check:before-push", () =>
     checkout({ "check:a": 'node -e "process.exit(process.argv[1].length === 40 ? 0 : 1)"' });
     expect(await main([], root)).toBe(0);
     expect(printed).toContain("✔ npm run check:a");
-    expect(printed).toContain("Not run: 1 other commands");
+    expect(printed).toContain("NOT RUN here:");
+    expect(printed).toContain("1 other commands of the Linux jobs");
   }, 30_000);
 
   it("is red for a value it does not know and for a check that was killed", async () => {
@@ -507,12 +519,14 @@ describe.skipIf(process.platform === "win32")("npm run check:before-push", () =>
     const runner = join(root, "node_modules", "vitest");
     mkdirSync(runner, { recursive: true });
     const script = [
-      'import { writeFileSync } from "node:fs";',
+      'import { appendFileSync, writeFileSync } from "node:fs";',
       "const told = [process.env.KEIKO_VITEST_MAX_WORKERS, ...process.argv.slice(2)];",
       'writeFileSync("started", told.join("\\n"));',
+      'appendFileSync("runs", told.slice(1).join(" ") + "\\n");',
       'console.log("\\u001B[41m FAIL \\u001B[49m scripts/__tests__/a.test.mjs > breaks");',
       'console.log("more\\n".repeat(60));',
-      "process.exit(process.env.FAKE_RED ? 1 : 0);",
+      "const red = process.env.FAKE_RED_IN;",
+      "process.exit(process.env.FAKE_RED || (red && told.join().includes(red)) ? 1 : 0);",
     ];
     writeFileSync(join(runner, "vitest.mjs"), script.join("\n"));
   }
@@ -524,7 +538,7 @@ describe.skipIf(process.platform === "win32")("npm run check:before-push", () =>
     writeFileSync(join(folder, "a.test.mjs"), 'import "node:fs";\n');
     writeFileSync(join(folder, "b.test.mjs"), 'import http from "node:http";\n');
     fakeVitest();
-    writeFileSync(join(root, ".gitignore"), "started\n");
+    writeFileSync(join(root, ".gitignore"), "started\nruns\n");
     git("add", ".");
     commitSigned();
     vi.stubEnv("KEIKO_VITEST_MAX_WORKERS", "3");
@@ -540,6 +554,201 @@ describe.skipIf(process.platform === "win32")("npm run check:before-push", () =>
     // Sixty lines follow it, so only the search for failed tests can have printed it.
     expect(printed).toContain("FAIL  scripts/__tests__/a.test.mjs > breaks");
     expect(printed).toContain("RED:\n  the 1 test files");
+  }, 30_000);
+
+  // Contracts, an interface that depends on them, a server test that reads the interface's sources
+  // without depending on it, a package that loads a script, and one that nothing of this reaches.
+  function packages() {
+    checkout();
+    const file = (path, text) => {
+      mkdirSync(join(root, path, ".."), { recursive: true });
+      writeFileSync(join(root, path), text);
+    };
+    const manifest = (name, rest = {}) => {
+      const json = JSON.stringify({ name: `@oscharko-dev/${name}`, ...rest });
+      file(`packages/${name}/package.json`, json);
+    };
+    const { scripts } = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
+    file("package.json", JSON.stringify({ workspaces: ["packages/*"], scripts }));
+    manifest("keiko-contracts");
+    manifest("keiko-ui", { dependencies: { "@oscharko-dev/keiko-contracts": "*" } });
+    manifest("keiko-server");
+    file("packages/keiko-server/src/reads.test.ts", 'const at = "../../keiko-ui/src/app";\n');
+    manifest("keiko-mcp");
+    manifest("keiko-cli");
+    file("packages/keiko-cli/src/pack.test.ts", 'import "../../../scripts/pack.mjs";\n');
+    file("scripts/pack.mjs", 'import "./lib/sizes.mjs";\n');
+    manifest("keiko-git");
+    fakeVitest();
+    file(".gitignore", "started\nruns\n");
+    git("add", ".");
+    commitSigned();
+    git("update-ref", "refs/remotes/origin/dev", "HEAD");
+    return (path) => {
+      file(path, "export {};\n");
+      git("add", ".");
+      commitSigned();
+    };
+  }
+
+  const runs = () => readFileSync(join(root, "runs"), "utf8").trim().split("\n");
+  const CAPABLE = { machine: () => [] };
+
+  it("checks nothing and says why when the machine could not judge the tests", async () => {
+    packages()("packages/keiko-contracts/src/codes.ts");
+    const asked = [];
+    const machine = (needs) => {
+      asked.push(needs);
+      return ["Docker is not running: start it."];
+    };
+    expect(await main([], root, { machine })).toBe(2);
+    expect(asked).toEqual([{ git: true, linuxTools: false, sandbox: true }]);
+    expect(printed).toContain("Nothing was checked:\n  Docker is not running: start it.");
+    expect(existsSync(join(root, "runs"))).toBe(false);
+  }, 60_000);
+
+  /** Records what the check asks of the machine, and answers that nothing is missing. */
+  function recorder() {
+    const asked = [];
+    return { asked, options: { machine: (needs) => (asked.push(needs), []) } };
+  }
+
+  it("asks for no sandbox and no Git when only keiko-ui's tests run", async () => {
+    const change = packages();
+    git("rm", "--quiet", "packages/keiko-server/src/reads.test.ts");
+    commitSigned();
+    git("update-ref", "refs/remotes/origin/dev", "HEAD");
+    change("packages/keiko-ui/src/app/page.ts");
+    const { asked, options } = recorder();
+    expect(await main([], root, options)).toBe(0);
+    expect(asked).toEqual([{ git: false, linuxTools: false, sandbox: false }]);
+  }, 60_000);
+
+  it("asks for the Linux sandbox tools when the sandbox's tests run", async () => {
+    const change = packages();
+    const folder = join(root, "packages", "keiko-sandbox");
+    mkdirSync(folder, { recursive: true });
+    const json = JSON.stringify({ name: "@oscharko-dev/keiko-sandbox" });
+    writeFileSync(join(folder, "package.json"), json);
+    git("add", ".");
+    commitSigned();
+    git("update-ref", "refs/remotes/origin/dev", "HEAD");
+    change("packages/keiko-sandbox/src/select.ts");
+    const { asked, options } = recorder();
+    expect(await main([], root, options)).toBe(0);
+    expect(asked).toEqual([{ git: true, linuxTools: true, sandbox: true }]);
+  }, 60_000);
+
+  it("asks for a sandbox for an evaluation alone", async () => {
+    checkout();
+    const run = "node dist/cli/index.js evaluate --suite all";
+    writeFileSync(join(root, ".github", "workflows", "ci.yml"), workflow(run));
+    git("add", ".");
+    commitSigned();
+    const asked = [];
+    const machine = (needs) => (asked.push(needs), ["no sandbox"]);
+    expect(await main([], root, { machine })).toBe(2);
+    expect(asked).toEqual([{ git: false, linuxTools: false, sandbox: true }]);
+  }, 30_000);
+
+  it("asks the machine for nothing that only the left-out tests would use", async () => {
+    packages()("packages/keiko-contracts/src/codes.ts");
+    const { asked, options } = recorder();
+    expect(await main(["--without-suites"], root, options)).toBe(0);
+    expect(asked).toEqual([{ git: false, linuxTools: false, sandbox: false }]);
+  }, 60_000);
+
+  // The red control: what only a dependent package's tests see must turn the check red.
+  it.each([
+    ["the interface's", "packages/keiko-ui/vitest.coverage.config.ts", "the tests of keiko-ui"],
+    [
+      "the others'",
+      "vitest.coverage.packages.config.ts",
+      "reaches (keiko-contracts, keiko-server)",
+    ],
+  ])(
+    "is red when %s package tests are",
+    async (_name, config, named) => {
+      packages()("packages/keiko-contracts/src/codes.ts");
+      vi.stubEnv("FAKE_RED_IN", config);
+      expect(await main([], root, CAPABLE)).toBe(1);
+      expect(printed.slice(printed.indexOf("RED:"))).toContain(named);
+      expect(printed).toContain("the tests of the other packages (3 of 6)");
+    },
+    60_000,
+  );
+
+  it("runs the tests of a package that only reads the changed one, and lists the runs", async () => {
+    packages()("packages/keiko-ui/src/app/page.ts");
+    expect(await main([], root, CAPABLE)).toBe(0);
+    expect(runs()).toEqual([
+      "run --config vitest.coverage.packages.config.ts packages/keiko-server/src/",
+      "run --config packages/keiko-ui/vitest.coverage.config.ts",
+    ]);
+    printed = "";
+    expect(await main(["--list"], root)).toBe(0);
+    expect(printed).toContain("run       the tests of keiko-ui");
+    printed = "";
+    git("update-ref", "-d", "refs/remotes/origin/dev");
+    expect(await main(["--list"], root)).toBe(0);
+    expect(printed).toContain("unknown   the package tests");
+  }, 60_000);
+
+  it("leaves the package tests to a caller that asks for it, and names them as not run", async () => {
+    packages()("packages/keiko-ui/src/app/page.ts");
+    // The red control of the same change: without the option a red package run turns the check red.
+    vi.stubEnv("FAKE_RED_IN", "vitest.coverage.packages.config.ts");
+    expect(await main(["--without-suites"], root, CAPABLE)).toBe(0);
+    expect(existsSync(join(root, "runs"))).toBe(false);
+    expect(printed.slice(printed.indexOf("NOT RUN here:"))).toContain(
+      "reaches (2 of 6; left to the caller by --without-suites)",
+    );
+    expect(await main([], root, CAPABLE)).toBe(1);
+    expect(runs().length).toBeGreaterThan(0);
+  }, 60_000);
+
+  it("runs no package tests on Windows and says for how many packages", () => {
+    vi.spyOn(process, "platform", "get").mockReturnValue("win32");
+    const affected = { packages: ["keiko-contracts", "keiko-ui"], total: 4 };
+    expect(suitesOf(affected).untested).toContain("(2 of 4;");
+    expect(suitesOf(affected)).toEqual({
+      suites: [],
+      untested: expect.stringContaining("the tests of the packages the change reaches"),
+    });
+    expect(suitesOf({ packages: [], total: 4 })).toEqual({ suites: [] });
+  });
+
+  it("follows a script to the package that loads the script importing it", async () => {
+    packages()("scripts/lib/sizes.mjs");
+    expect(await main([], root, CAPABLE)).toBe(0);
+    expect(runs()).toEqual([
+      "run --config vitest.coverage.packages.config.ts packages/keiko-cli/src/",
+    ]);
+  }, 60_000);
+
+  it("runs every package's tests for a change to a script the test configurations load", async () => {
+    packages()("scripts/lib/vitest-workers.mjs");
+    expect(await main([], root, CAPABLE)).toBe(0);
+    const folders = ["cli", "contracts", "git", "mcp", "server"].map(
+      (n) => `packages/keiko-${n}/src/`,
+    );
+    expect(runs()).toEqual([
+      `run --config vitest.coverage.packages.config.ts ${folders.join(" ")}`,
+      "run --config packages/keiko-ui/vitest.coverage.config.ts",
+    ]);
+  }, 60_000);
+
+  it("lists the package tests as left out on Windows", async () => {
+    packages()("packages/keiko-ui/src/app/page.ts");
+    vi.spyOn(process, "platform", "get").mockReturnValue("win32");
+    expect(await main(["--list"], root)).toBe(0);
+    expect(printed).toContain("left out  the tests of the packages the change reaches (2 of 6;");
+  }, 60_000);
+
+  it("names the folders of tests/ it never runs", async () => {
+    checkout();
+    expect(await main([], root)).toBe(0);
+    expect(printed).toContain("the tests under tests/ outside scripts/__tests__");
   }, 30_000);
 
   it("names the reading tests as not checked on Windows", async () => {

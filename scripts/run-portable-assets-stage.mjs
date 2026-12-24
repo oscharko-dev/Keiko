@@ -20,6 +20,7 @@ function fail(message) {
 
 function parseArgs(argv) {
   const options = {
+    commitSha: undefined,
     evaluation: false,
     release: false,
     outDir: join(repoRoot, ".portable-runtime", "staging"),
@@ -67,8 +68,14 @@ function applyBooleanOption(arg, options) {
   return true;
 }
 
+function commitShaOption(value) {
+  if (!COMMIT_PATTERN.test(value)) fail("--commit-sha must be a 40-hex commit SHA");
+  return value;
+}
+
 function applyValueOption(arg, value, options) {
   if (arg === "--target") options.target = value;
+  else if (arg === "--commit-sha") options.commitSha = commitShaOption(value);
   else if (arg === "--out-dir") options.outDir = resolve(value);
   else if (arg === "--payload-root") options.payloadRoot = resolve(value);
   else if (arg === "--step-node-package") options.stepNodePackage = resolve(value);
@@ -176,7 +183,7 @@ export function runPortableAssetsStage(argv, env = process.env) {
   const args = stageArgumentsForTarget(
     options,
     approvals,
-    resolveCommitSha(env),
+    options.commitSha ?? resolveCommitSha(env),
     packageVersion,
     workflowIdentity(env),
     env.APPLE_TEAM_ID,

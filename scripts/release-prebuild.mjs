@@ -1,0 +1,117 @@
+#!/usr/bin/env node
+// ADR-0178 D10: the portable-assets steps around the release files a release pull request builds.
+//
+//   (no argument)          on the pull request: whether this one has to build them; on the stable
+//                          tag: which pull-request run could provide them
+//   --list <root> <list>   on the pull request: name every built file with its digest
+//   --verify <root> <list> on the stable tag: the list is attested by that pull request's run and
+//                          the downloaded files are the listed ones
+//
+// The decisions live in scripts/lib/release-prebuild.mjs and release-prebuild-files.mjs.
+
+import { resolve } from "node:path";
+
+import { spawnHostExecutable } from "./lib/host-command.mjs";
+import { runReleaseAutomationCli } from "./lib/release-automation-cli.mjs";
+import {
+  assertFilesMatchList,
+  assertListAttested,
+  writeFileDigestList,
+} from "./lib/release-prebuild-files.mjs";
+import { prebuildOwed, resolveReleasePrebuild } from "./lib/release-prebuild.mjs";
+
+function versionAt(runGit, commit) {
+  const shown = runGit(["show", `${String(commit)}:package.json`]);
+  if (shown.status !== 0) throw new Error(`package.json of ${String(commit)} could not be read`);
+  return JSON.parse(String(shown.stdout)).version;
+}
+
+function pullRequestPlan(env, runGit) {
+  const owed = prebuildOwed({
+    repository: env.GITHUB_REPOSITORY,
+    headRepository: env.KEIKO_HEAD_REPOSITORY,
+    baseVersion: versionAt(runGit, env.KEIKO_BASE_SHA),
+    headVersion: versionAt(runGit, env.KEIKO_BUILD_SHA),
+  });
+  return {
+    line: owed
+      ? "Release pull request: this run builds the release files."
+      : "Not a release pull request: nothing to build here.",
+    outputs: `build=${String(owed)}\n`,
+  };
+}
+
+function tagPlan(env, runGh) {
+  const built = resolveReleasePrebuild({
+    runGh,
+    repository: env.GITHUB_REPOSITORY,
+    sha: env.GITHUB_SHA,
+  });
+  if (!built.found) {
+    return { line: `The tag build builds the release files: ${built.reason}.`, outputs: "" };
+  }
+  return {
+    line: `Pull-request run ${String(built.runId)} built the identical tree on ${built.commitSha}.`,
+    outputs: [
+      `number=${String(built.number)}`,
+      `run-id=${String(built.runId)}`,
+      `run-attempt=${String(built.runAttempt)}`,
+      `commit-sha=${built.commitSha}`,
+      `stage-artifact-ids=${built.stageArtifactIds.join(",")}`,
+      `npm-artifact-id=${String(built.npmArtifactId)}`,
+      `digest-artifact-id=${String(built.digestArtifactId)}`,
+      "",
+    ].join("\n"),
+  };
+}
+
+export function releasePrebuildPlan({ env, runGh, runGit }) {
+  return env.GITHUB_EVENT_NAME === "pull_request"
+    ? pullRequestPlan(env, runGit)
+    : tagPlan(env, runGh);
+}
+
+export async function verifyReleasePrebuild({ env, runGh, root, listPath }) {
+  assertListAttested({
+    runGh,
+    repository: env.GITHUB_REPOSITORY,
+    listPath,
+    number: Number(env.KEIKO_PREBUILD_NUMBER),
+    headSha: env.KEIKO_PREBUILD_COMMIT,
+    releasedSha: env.GITHUB_SHA,
+    runId: env.KEIKO_PREBUILD_RUN_ID,
+    runAttempt: env.KEIKO_PREBUILD_RUN_ATTEMPT,
+  });
+  await assertFilesMatchList(root, listPath);
+  return { line: "Taking the release files the release pull request built: they are attested." };
+}
+
+async function main([mode, root, listPath]) {
+  if (mode === "--list") {
+    await writeFileDigestList(root, listPath);
+    return 0;
+  }
+  if (mode === "--verify") {
+    // The file check is asynchronous; the reporter below is not.
+    const env = process.env;
+    const ghEnv = { ...env, GH_TOKEN: env.GITHUB_TOKEN };
+    const runGh = (args) => spawnHostExecutable("gh", args, { env: ghEnv });
+    const report = await verifyReleasePrebuild({ env, runGh, root, listPath });
+    process.stdout.write(`${report.line}\n`);
+    return 0;
+  }
+  return runReleaseAutomationCli("release-prebuild", ({ env, runGh }) =>
+    releasePrebuildPlan({
+      env,
+      runGh,
+      runGit: (args) => spawnHostExecutable("git", args),
+    }),
+  );
+}
+
+if (process.argv[1] !== undefined && resolve(process.argv[1]) === resolve(import.meta.filename)) {
+  process.exitCode = await main(process.argv.slice(2)).catch((error) => {
+    process.stderr.write(`release-prebuild: ${error.message}\n`);
+    return 1;
+  });
+}

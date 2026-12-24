@@ -380,8 +380,8 @@ export interface Scaling {
   readonly size: number;
   // How often the rule runs in `smallMs` and in `largeMs`.
   readonly repetitions: number;
-  // The time of that many runs at `size` and at four times `size`, from the fastest of three
-  // timings: noise only ever adds time.
+  // The time of that many runs at `size` and at four times `size`, from the fastest of the
+  // calibration and paired timings: noise only ever adds time.
   readonly smallMs: number;
   readonly largeMs: number;
   // False when even the largest size and repetition count ran faster than timer noise allows to
@@ -429,7 +429,13 @@ function clockStepMs(cpuMs: () => number): number {
 interface Timing {
   readonly repetitions: number;
   readonly ms: number;
+  // One more timing of the same input and repetition count.
+  readonly again: () => number;
 }
+
+// Rounds that time the two sizes in turns. A disturbance that lasts, such as a noisy neighbour or a
+// collection, would otherwise cover every timing of one size and none of the other.
+const PAIRED_ROUNDS = 3;
 
 // Builds the input first, so only the rule's own work is timed.
 // Each size is repeated until its own timing is long enough, so a fast one is not read off noise.
@@ -446,7 +452,9 @@ function timedAt<Input>(options: ScalingOptions<Input>, size: number, minimumMs:
     let ms = timed(repetitions);
     // A first timing can be slow because the engine had not optimised the rule yet.
     if (ms >= minimumMs) ms = Math.min(ms, timed(repetitions), timed(repetitions));
-    if (ms >= minimumMs || repetitions >= REPETITIONS_MAX) return { repetitions, ms };
+    if (ms >= minimumMs || repetitions >= REPETITIONS_MAX) {
+      return { repetitions, ms, again: () => timed(repetitions) };
+    }
     repetitions *= 2;
   }
 }
@@ -467,11 +475,18 @@ function measureOnce<Input>(options: ScalingOptions<Input>, minimumMs: number): 
   );
   const small = timedAt(options, size, comparableMs);
   const large = timedAt(options, size * SCALING_FACTOR, comparableMs);
+  let smallMs = small.ms;
+  let largeMs = large.ms;
+  for (let round = 0; round < PAIRED_ROUNDS; round += 1) {
+    smallMs = Math.min(smallMs, small.again());
+    largeMs = Math.min(largeMs, large.again());
+  }
   return {
     size,
     repetitions: small.repetitions,
-    smallMs: small.ms,
-    largeMs: (large.ms / large.repetitions) * small.repetitions,
+    smallMs,
+    largeMs: (largeMs / large.repetitions) * small.repetitions,
+    // Decided by the calibration: the lower minimum of the paired rounds sharpens the ratio only.
     measurable: small.ms >= minimumMs,
   };
 }
