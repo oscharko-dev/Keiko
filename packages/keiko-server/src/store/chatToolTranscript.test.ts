@@ -1,3 +1,4 @@
+import { CHAT_CUT_ANSWERS_MAX } from "@oscharko-dev/keiko-contracts/bff-wire";
 import {
   jiraOperationBindingForTool,
   jiraOperationForTool,
@@ -472,6 +473,56 @@ describe("ordinary Chat structured tool transcript", () => {
     expect(line).not.toContain("jira_create");
   });
 
+  it("keeps one record per cut answer, also after the turn completed, and logs the reason only", () => {
+    const { store, db, id, logs } = fixture();
+    db.prepare("UPDATE chat_messages SET client_turn_state = 'completed' WHERE id = ?").run(id);
+    const first = { reason: "length", answer: "3:0000000a" } as const;
+    const second = { reason: "length", answer: "4:0000000b" } as const;
+    for (const cut of [first, first, second])
+      store.updateChatToolTranscript(id, { kind: "answer-cut", cut }, "cut");
+    expect(store.findMessageById(id)?.toolTranscript?.cutAnswers).toEqual([first, second]);
+    expect(() => {
+      store.updateChatToolTranscript(
+        id,
+        { kind: "answer-cut", cut: { reason: "length", answer: "the answer text" } },
+        "cut",
+      );
+    }).toThrow("Invalid cut answer record");
+    const event = logs.events.filter((entry) => entry.op === "chat.tool-transcript.updated").at(-1);
+    const line = formatActivityLogProofLine(event ?? {});
+    expectActivityLogProof("chat.tool-transcript.updated.line", line);
+    expect(line).toContain("answer-cut");
+    expect(line).toContain("length");
+    expect(line).not.toContain("0000000b");
+  });
+
+  it("never evicts a cut record and withdraws one only for its own text", () => {
+    const { store, db, id } = fixture();
+    const cuts = Array.from({ length: CHAT_CUT_ANSWERS_MAX }, (_, index) => ({
+      reason: "length" as const,
+      answer: `1:${index.toString(16).padStart(8, "0")}`,
+    }));
+    for (const cut of cuts) store.updateChatToolTranscript(id, { kind: "answer-cut", cut }, "cut");
+    expect(() => {
+      store.updateChatToolTranscript(
+        id,
+        { kind: "answer-cut", cut: { reason: "length", answer: "2:000000ff" } },
+        "cut",
+      );
+    }).toThrow("Too many cut answers");
+    db.prepare("UPDATE chat_messages SET client_turn_state = 'completed' WHERE id = ?").run(id);
+    const [first, ...others] = cuts;
+    store.updateChatToolTranscript(
+      id,
+      { kind: "answer-whole", answer: first?.answer ?? "" },
+      "whole",
+    );
+    expect(store.findMessageById(id)?.toolTranscript?.cutAnswers).toEqual(others);
+    expect(() => {
+      store.updateChatToolTranscript(id, { kind: "answer-whole", answer: "some text" }, "whole");
+    }).toThrow("Invalid cut answer record");
+  });
+
   // Owner decision 2026-11-24: trimming the conversation to the model's window is shown, never
   // silent. Only the count is stored and logged.
   function storedElision(store: UiStore, id: string): unknown {
@@ -525,6 +576,7 @@ describe("ordinary Chat structured tool transcript", () => {
     ["turnEnd", "not an object", "turn-end"],
     ["claimNotice", "Note from Keiko", "claim-notice"],
     ["contextElision", { elidedResultCount: -1 }, "context-elision"],
+    ["cutAnswers", [{ reason: "stop", answer: "1:0000000a" }], "answer-cut"],
   ] as const)("drops an invalid %s on read and keeps the exchanges (#4355)", (key, bad, name) => {
     const { store, db, id, logs } = fixture();
     store.updateChatToolTranscript(id, { kind: "started", call }, "keep");

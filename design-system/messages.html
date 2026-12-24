@@ -638,8 +638,11 @@
                   <span class="sev-swatch" style="--sev-c: var(--feedback-info)"><i></i>Blue</span>
                 </td>
                 <td class="ex">
-                  A run that was interrupted, or whose programs Keiko could not confirm as ended.
-                  Nothing waits for the person — say what happened, what stays and what to check.
+                  A run that was interrupted, or whose programs Keiko could not confirm as ended. An
+                  answer the model cut at its length limit: the text stays, marked as not complete,
+                  and in a Chat without connected sources the latest answer offers
+                  <i>Continue answer</i>. Nothing waits for the person — say what happened, what
+                  stays and what to check.
                 </td>
               </tr>
               <tr>
@@ -1085,6 +1088,40 @@
               </div>
             </div>
             <figcaption class="mock-cap"><b>Hint</b> · no model active.</figcaption>
+          </figure>
+
+          <figure class="mock-fig">
+            <div class="mock" lang="en" id="mock-chat-cut">
+              <div class="mock-hd">
+                <span class="ico" data-licon="compose" data-size="15"></span
+                ><span data-copy="win.chat">Chat</span>
+              </div>
+              <div class="mock-bd">
+                <div data-copy="cut.answer">The release has three steps. First, the version is</div>
+                <div class="c-msg c-msg--info c-msg--compact">
+                  <span class="c-msg-ico"
+                    ><span class="ico" data-licon="info" data-size="18"></span
+                  ></span>
+                  <div class="c-msg-bd">
+                    <div class="c-msg-tt" data-copy="cut.tt">
+                      Answer stopped at the length limit
+                    </div>
+                    <div class="c-msg-tx" data-copy="cut.tx">
+                      The model reached its maximum length. The text is kept, but it is not
+                      complete.
+                    </div>
+                    <div class="c-msg-act">
+                      <button class="c-btn c-btn--sm" data-copy="act.continueAnswer">
+                        Continue answer
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <figcaption class="mock-cap">
+              <b>Info</b> · the model cut its answer at its length limit.
+            </figcaption>
           </figure>
 
           <figure class="mock-fig">
@@ -2272,6 +2309,11 @@
             "err.run.tx":
               "Die Verbindung zum Modell ist abgebrochen. Was schon da ist, bleibt im Chat.",
             "act.retry": "Erneut versuchen",
+            "cut.answer": "Das Release hat drei Schritte. Zuerst wird die Version",
+            "cut.tt": "Antwort am Längenlimit abgeschnitten",
+            "cut.tx":
+              "Das Modell hat seine maximale Länge erreicht. Der Text bleibt erhalten, ist aber nicht vollständig.",
+            "act.continueAnswer": "Antwort fortsetzen",
             "act.details": "Details",
             "err.send.tt": "Das Modell hat nicht geantwortet",
             "err.send.tx": "Deine Nachricht steht noch hier. Sende sie gleich noch einmal.",

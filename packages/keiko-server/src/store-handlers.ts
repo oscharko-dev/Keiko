@@ -2155,8 +2155,8 @@ function readHandoffTurn(
   const user = deps.store.findMessageById(userMessageId);
   if (user?.role !== "user" || user.chatId !== message.chatId) return undefined;
   if (!matchesHandoffTurn(deps, message, user)) return undefined;
-  const { claimNotice, turnEnd } = user.toolTranscript ?? {};
-  return { claimNotice, turnEnd };
+  const { claimNotice, turnEnd, cutAnswers } = user.toolTranscript ?? {};
+  return { claimNotice, turnEnd, cutAnswers };
 }
 
 function matchesHandoffTurn(deps: UiHandlerDeps, message: ChatMessage, user: ChatMessage): boolean {

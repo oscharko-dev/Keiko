@@ -4168,6 +4168,12 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
     "Pull completed, but editor buffers need recovery. Review open files before continuing.",
   "chat.turn.failed": "Turn failed",
   "chat.turn.cancelled": "Turn cancelled",
+  "chat.answerCut.length.title": "Answer stopped at the length limit",
+  "chat.answerCut.length.body":
+    "The model reached its maximum length. The text is kept, but it is not complete.",
+  "chat.answerCut.continue": "Continue answer",
+  "chat.answerCut.continuePrompt":
+    "Continue your answer exactly where it stopped, in the same language.",
   "chat.claimNotice.label": "Note from Keiko",
   "chat.claimNotice.noJiraCreate": "No Jira issue was created in this turn.",
   "chat.claimNotice.noJiraApproval":

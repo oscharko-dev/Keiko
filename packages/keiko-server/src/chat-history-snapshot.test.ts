@@ -1,3 +1,4 @@
+import { chatTurnEndAnswerFingerprint } from "@oscharko-dev/keiko-contracts/bff-wire";
 import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -818,3 +819,38 @@ it.each([0, 20])(
     );
   },
 );
+
+// #4885: an unfinished answer is named when recalled, and no summary takes a decision from it.
+describe("history of an answer cut at the length limit", () => {
+  function cutTurn(): ReturnType<typeof fixture> & { readonly said: string } {
+    const made = fixture();
+    const said = `Decision: drop table Q7-42. ${"Long conversation reference. ".repeat(100)}`;
+    const user = made.add("user", "What now for Q7-42?");
+    made.store.updateChatToolTranscript(
+      user.id,
+      {
+        kind: "answer-cut",
+        cut: { reason: "length", answer: chatTurnEndAnswerFingerprint(said) },
+      },
+      "cut",
+    );
+    made.add("assistant", said);
+    return { ...made, said };
+  }
+
+  it("names the cut on a recalled excerpt without letting the note match a query", () => {
+    const { store, chatId } = cutTurn();
+    const recalled = rehydrateChatHistory(store, chatId, "Q7-42?", new Set(), []);
+    expect(recalled).toContain("is not complete");
+    expect(rehydrateChatHistory(store, chatId, "Keiko limit?", new Set(), [])).toBeUndefined();
+  });
+
+  it("keeps the cut answer out of the summary of older turns", () => {
+    const { store, chatId, add } = cutTurn();
+    add("user", "Unrelated later question. ".repeat(100));
+    const current = add("user", "Continue.");
+    const history = captureChatHistory(store, chatId, current.id, profile(200), []);
+    expect(JSON.stringify(history.earlierCompaction)).toContain("What now");
+    expect(JSON.stringify(history.earlierCompaction)).not.toContain("drop table");
+  });
+});

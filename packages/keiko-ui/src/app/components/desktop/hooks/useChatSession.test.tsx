@@ -6274,6 +6274,24 @@ describe("useChatSession sendMessage — ungrounded attachment descriptors", () 
     return rendered;
   }
 
+  // #4885: Continue answer is Keiko's own message; the person's staged files stay for theirs.
+  it("sends no staged attachment with a message sent without attachments", async () => {
+    const { result } = await setupUngroundedAttachmentSession();
+    await act(async () => {
+      await result.current.addPendingAttachment(
+        new File(["Next question notes."], "for-next-turn.txt", { type: "text/plain" }),
+      );
+    });
+    await act(async () => {
+      await result.current.sendMessage({ text: "Continue.", withoutAttachments: true });
+    });
+    const sent = vi.mocked(sendDesktopChat).mock.calls[0]?.[0];
+    expect(sent?.content).toBe("Continue.");
+    expect(sent?.attachments).toBeUndefined();
+    expect(sent?.documentContext).toBeUndefined();
+    expect(result.current.pendingAttachments).toHaveLength(1);
+  });
+
   it("keeps the composer's pending file for the next message after choosing a GitHub verdict", async () => {
     const { result } = await setupUngroundedAttachmentSession();
     await act(async () => {

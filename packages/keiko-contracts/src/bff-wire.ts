@@ -845,6 +845,49 @@ export function isChatToolTurnEnd(value: unknown): value is ChatToolTurnEnd {
   );
 }
 
+/** Why an answer that was kept is not a finished one. */
+export const CHAT_CUT_ANSWER_REASONS = ["length"] as const;
+export type ChatCutAnswerReason = (typeof CHAT_CUT_ANSWER_REASONS)[number];
+/** At most one record per response version of one turn. */
+export const CHAT_CUT_ANSWERS_MAX = 50;
+/**
+ * One answer of this turn that the model did not finish, bound to its exact text by
+ * {@link chatTurnEndAnswerFingerprint}. The text itself is kept; whoever hands it on reads this
+ * record: the Chat, the coding handoff, the model history, summaries and recalled excerpts, the
+ * Git change description and memory learning. Grounded answers do not carry it.
+ */
+export interface ChatCutAnswer {
+  readonly reason: ChatCutAnswerReason;
+  readonly answer: string;
+}
+
+export function isChatCutAnswer(value: unknown): value is ChatCutAnswer {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+  const entry = value as Record<string, unknown>;
+  return (
+    Object.keys(entry).length === 2 &&
+    (CHAT_CUT_ANSWER_REASONS as readonly unknown[]).includes(entry.reason) &&
+    typeof entry.answer === "string" &&
+    CHAT_TURN_END_ANSWER_PATTERN.test(entry.answer)
+  );
+}
+
+export function isChatCutAnswerList(value: unknown): value is readonly ChatCutAnswer[] {
+  return (
+    Array.isArray(value) && value.length <= CHAT_CUT_ANSWERS_MAX && value.every(isChatCutAnswer)
+  );
+}
+
+/** The reason `text` was cut, when the turn's records say this exact text was. */
+export function chatCutAnswerReason(
+  cutAnswers: readonly ChatCutAnswer[] | undefined,
+  text: string,
+): ChatCutAnswerReason | undefined {
+  if (cutAnswers === undefined) return undefined;
+  const fingerprint = chatTurnEndAnswerFingerprint(text);
+  return cutAnswers.find((entry) => entry.answer === fingerprint)?.reason;
+}
+
 export interface ChatToolTranscript {
   readonly schemaVersion: 1;
   readonly exchanges: readonly ChatToolExchange[];
@@ -852,6 +895,8 @@ export interface ChatToolTranscript {
   readonly claimNotice?: ChatClaimNotice | undefined;
   /** Absent unless the turn ended early; the stored answer is then its English rendering. */
   readonly turnEnd?: ChatToolTurnEnd | undefined;
+  /** Absent unless an answer of this turn is stored unfinished. */
+  readonly cutAnswers?: readonly ChatCutAnswer[] | undefined;
   /** Absent unless older tool results reached the model only as a summary. */
   readonly contextElision?: ChatToolContextElision | undefined;
   /** Latest update retained for older clients and the existing consent event. */
@@ -1207,7 +1252,7 @@ export interface MessagesResponse {
   readonly messages: readonly ChatMessage[];
   /** Present while the conversation has rows before this page; read them with `before`. */
   readonly earlierCursor?: string;
-  readonly handoffTurn?: Pick<ChatToolTranscript, "claimNotice" | "turnEnd">;
+  readonly handoffTurn?: Pick<ChatToolTranscript, "claimNotice" | "turnEnd" | "cutAnswers">;
 }
 
 export interface MessageResponse {

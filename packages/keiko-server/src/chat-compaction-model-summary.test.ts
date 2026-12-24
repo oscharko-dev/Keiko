@@ -1,3 +1,4 @@
+import { chatTurnEndAnswerFingerprint } from "@oscharko-dev/keiko-contracts/bff-wire";
 import { conversationForGatewayWithCompaction } from "./conversation-compaction.js";
 import { countGatewayPromptTokens } from "@oscharko-dev/keiko-model-gateway/internal/prompt-token-accounting";
 import { resetServerLogger } from "../../../tests/support/activity-log-test-support.js";
@@ -1126,3 +1127,30 @@ function sourceBoundary(source: readonly ChatMessage[]): string {
   if (last === undefined) throw new TypeError("Missing source boundary");
   return last.id;
 }
+
+// #4885: an unfinished answer gives the summary model nothing to take for a fact.
+it("sends the summary model the cut note instead of an unfinished answer", async () => {
+  const calls: GatewayRequest[] = [];
+  const said = "Decision: drop table Q7-42.";
+  const input = defaultEnrichmentInput();
+  await enrichChatCompactionWithModelSummary(
+    deps(createInMemoryEvidenceStore(), structuredSummaryModel(calls)),
+    {
+      ...input,
+      historyPrefix: [
+        {
+          ...message("user", "What now?", 0),
+          toolTranscript: {
+            schemaVersion: 1,
+            exchanges: [],
+            cutAnswers: [{ reason: "length", answer: chatTurnEndAnswerFingerprint(said) }],
+          },
+        },
+        message("assistant", said, 1),
+      ],
+    },
+  );
+  const prompt = requireSummaryPrompt(requireFirstRequest(calls));
+  expect(prompt).toContain("is not complete");
+  expect(prompt).not.toContain("drop table");
+});

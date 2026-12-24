@@ -5094,6 +5094,11 @@ describe("GET /api/chats/messages", () => {
       messages: [{ id: source.id, content: source.content }],
       handoffTurn: {},
     });
+    const cut = { reason: "length", answer: "3:0000000a" } as const;
+    store.updateChatToolTranscript(user.id, { kind: "answer-cut", cut }, "cut");
+    expect(await (await browser.fetch(requested)).json()).toMatchObject({
+      handoffTurn: { cutAnswers: [cut] },
+    });
     expect(JSON.stringify(response)).not.toContain(user.content);
     requested.searchParams.set("turnUserMessageId", earlierUser.id);
     expect((await browser.fetch(requested)).status).toBe(404);

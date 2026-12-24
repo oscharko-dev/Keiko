@@ -43,7 +43,8 @@ import {
   type UiHandlerDeps,
   type Redactor,
 } from "./deps.js";
-import { usableGatewayMessages } from "./conversation-gateway.js";
+import { CUT_ANSWER_NOTE } from "./chat-cut-answers.js";
+import { usableGatewayTurns } from "./conversation-gateway.js";
 import type { ChatMessage } from "./store/index.js";
 import {
   persistChatCompactionEvidence,
@@ -624,7 +625,10 @@ function sourceTurnLines(
   record: ContextCompactionRecord,
   historyPrefix: readonly ChatMessage[],
 ): string[] {
-  const dropped = usableGatewayMessages(historyPrefix).slice(0, record.itemsBefore);
+  // An unfinished answer gives the summary model nothing to take for a fact.
+  const dropped = usableGatewayTurns(historyPrefix)
+    .slice(0, record.itemsBefore)
+    .map((turn) => (turn.cut === true ? { ...turn, content: CUT_ANSWER_NOTE } : turn));
   const indices = selectedSourceIndices(dropped.length);
   const lines = [`Compacted source turns: ${String(record.itemsBefore)}`];
   let previous = -1;

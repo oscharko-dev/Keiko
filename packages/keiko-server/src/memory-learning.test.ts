@@ -2,6 +2,7 @@
 // vault, a fake model port that answers the salience call the way a model following the production
 // prompt would. No network.
 
+import { chatTurnEndAnswerFingerprint } from "@oscharko-dev/keiko-contracts/bff-wire";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -535,6 +536,33 @@ describe("memory learning passes", () => {
     );
     expect(learner.calls()).toBe(1);
     expect(bodies(deps, chat)).toEqual(["I prefer tables for numbers."]);
+  });
+
+  // #4885: the person's words of a cut turn count; the unfinished text is never read as an answer.
+  it("learns the person's words of a cut turn without its unfinished answer", async () => {
+    const learner = fakeLearner();
+    const sent: string[] = [];
+    const deps = makeDeps({
+      modelPortFactory: () => ({
+        call: (request, signal): Promise<NormalizedResponse> => {
+          sent.push(JSON.stringify(request.messages));
+          return learner.port.call(request, signal);
+        },
+      }),
+    });
+    const chat = makeChat(deps);
+    const { userId } = writeTurn(deps, chat, "I write Atlas in Rust.");
+    deps.store.updateChatToolTranscript(
+      userId,
+      {
+        kind: "answer-cut",
+        cut: { reason: "length", answer: chatTurnEndAnswerFingerprint("Noted.") },
+      },
+      "cut",
+    );
+    await memoryLearningRuntime(deps).runPass("inactivity", undefined);
+    expect(bodies(deps, chat)).toEqual(["I write Atlas in Rust."]);
+    expect(sent.join("")).not.toContain("Noted.");
   });
 
   it("learns nothing while the person has never decided", async () => {

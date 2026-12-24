@@ -340,6 +340,10 @@ function buildSystemScopedCompactionContent(
   return parts.join("\n\n");
 }
 
+function isFinished(turn: GatewayConversationTurn): boolean {
+  return turn.cut !== true;
+}
+
 function buildSummaryContent(
   dropped: readonly DroppedTurn[],
   summaryTokenBudget: number,
@@ -349,7 +353,7 @@ function buildSummaryContent(
 ): (StructuredSummary & { readonly omittedSummaryCategories: readonly string[] }) | undefined {
   if (summaryTokenBudget <= 2) return undefined;
   const newDigest = buildStructuredCompactionDigest({
-    entries: dropped.map((turn) => ({
+    entries: dropped.filter(isFinished).map((turn) => ({
       stableId: turn.stableId,
       role: turn.role,
       content: turn.content,

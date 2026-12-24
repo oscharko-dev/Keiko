@@ -1,3 +1,4 @@
+import { chatTurnEndAnswerFingerprint } from "@oscharko-dev/keiko-contracts/bff-wire";
 import { createHash } from "node:crypto";
 import { useCallback, useRef } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -397,6 +398,23 @@ async function readyReview(
 }
 
 describe("private Chat handoff through Workbench layout reload", () => {
+  // #4885: a restored handoff says that the answer was cut, for a regenerated version as well.
+  it("restores the note of an answer the model cut at its length limit", async () => {
+    const text = "Later regenerated answer";
+    const answer = chatTurnEndAnswerFingerprint(text);
+    custody.readSource.mockResolvedValue({
+      messages: [historicalAssistant("Original private Chat reply")],
+      handoffTurn: { cutAnswers: [{ reason: "length", answer }] },
+    });
+    const source = { ...HANDOFF_SOURCE, version: 2, turnUserMessageId: "user-1" };
+    const cfg = { taskSeedReference: JSON.stringify(source), taskSeedId: source.id };
+    const view = renderHook(() =>
+      useWindowTaskSeed(cfg, { windowId: "w-1", updateCfg: () => undefined }),
+    );
+    await waitFor(() => expect(view.result.current.seed?.text).toContain("not complete"));
+    expect(view.result.current.seed?.text).toContain(text);
+  });
+
   it("keeps a reused slot's source transient until the claim is acknowledged", async () => {
     const original = "Original private Chat reply";
     const live = realHandoffWindow(original);

@@ -1233,6 +1233,8 @@ interface SendMessageOptions {
   // An immediate typed send supplies the editor's live text before React acknowledges the draft.
   // Spoken turns continue to preserve any independently typed draft.
   readonly clearDraftOnAdmission?: true;
+  // A fixed follow-up such as "continue the answer": the composer's files stay staged.
+  readonly withoutAttachments?: true;
   // Internal admission/result acknowledgement for the canonical Voice Twin handoff. Ordinary typed
   // callers retain the historical Promise<void> surface; Voice uses the terminal outcome so a blocked
   // send cannot silently consume a final transcript or arm speech for an unrelated later answer.
@@ -3857,7 +3859,8 @@ function attachmentsForSend(
   options: SendMessageOptions | undefined,
   pending: readonly PendingAttachment[],
 ): readonly PendingAttachment[] {
-  if (options?.githubReviewPublication !== undefined) return [];
+  if (options?.githubReviewPublication !== undefined || options?.withoutAttachments === true)
+    return [];
   return options?.canonicalVoiceTarget?.attachments ?? pending;
 }
 
@@ -7048,8 +7051,10 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
           messages:
             replacement === undefined
               ? previous.messages
-              : previous.messages.map((message) =>
-                  message.id === assistantMessageId ? replacement : message,
+              : previous.messages.map(
+                  (message) =>
+                    // The turn's own message travels too when it now records a cut answer.
+                    result.messages.find((next) => next.id === message.id) ?? message,
                 ),
         }));
         notifyTurnChat(result.chat, beforeTurn, acknowledgedChatRef.current);

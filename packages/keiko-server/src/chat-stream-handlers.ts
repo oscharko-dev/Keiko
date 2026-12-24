@@ -80,7 +80,8 @@ import type {
 } from "@oscharko-dev/keiko-contracts/bff-wire";
 import {
   commitChatAfterTurn,
-  completedChatContent,
+  keptChatAnswer,
+  createKeptAssistantMessage,
   buildGatewayAssembly,
   prepareDesktopChatPrompt,
   assemblyWithConversationImages,
@@ -91,7 +92,6 @@ import {
   captureAdmittedSnapshot,
   collectMemoryActions,
   completeDesktopChatTurn,
-  createAssistantMessage,
   desktopChatErrorResult,
   emptyMemoryResult,
   failDesktopChatTurn,
@@ -337,15 +337,17 @@ async function persistStreamedTurn(
 ): Promise<DesktopChatSendResponse | undefined> {
   const { request, chat, modelId, memoryContext: context } = prepared;
   const memory = memoryAsDelivered(deps, assembly.memory);
-  const redactedContent = completedChatContent(deps, turn.response, modelId);
+  const answer = keptChatAnswer(deps, turn.response, modelId);
+  const redactedContent = answer.content;
   const actions = await collectMemoryActions(deps, request, context, correlationId, userMessage.id);
   if (signal.aborted) return undefined;
-  const createdAssistant = createAssistantMessage(
+  const createdAssistant = createKeptAssistantMessage(
     deps,
     request,
-    redactedContent,
+    answer,
     modelId,
     userMessage,
+    correlationId,
   );
   const updatedChat = commitChatAfterTurn(deps, chat, request, modelId, correlationId);
   const [canonicalUser, assistantMessage] = completeDesktopChatTurn(

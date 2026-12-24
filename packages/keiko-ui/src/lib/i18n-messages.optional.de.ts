@@ -4390,6 +4390,12 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Der Pull wurde abgeschlossen, aber Editor-Puffer müssen wiederhergestellt werden. Prüfe offene Dateien, bevor du fortfährst.",
   "chat.turn.failed": "Beitrag fehlgeschlagen",
   "chat.turn.cancelled": "Beitrag abgebrochen",
+  "chat.answerCut.length.title": "Antwort am Längenlimit abgeschnitten",
+  "chat.answerCut.length.body":
+    "Das Modell hat seine maximale Länge erreicht. Der Text bleibt erhalten, ist aber nicht vollständig.",
+  "chat.answerCut.continue": "Antwort fortsetzen",
+  "chat.answerCut.continuePrompt":
+    "Setze deine Antwort genau dort fort, wo sie aufgehört hat, in derselben Sprache.",
   "chat.claimNotice.label": "Hinweis von Keiko",
   "chat.claimNotice.noJiraCreate": "In diesem Durchgang wurde kein Jira-Vorgang angelegt.",
   "chat.claimNotice.noJiraApproval":

@@ -268,7 +268,8 @@ function consumeHistoryUnit(
     state.tokens += tokens;
     return;
   }
-  const older = buildStructuredCompactionDigest({ entries: turns, redactionSecrets });
+  const finished = turns.filter((turn) => turn.cut !== true);
+  const older = buildStructuredCompactionDigest({ entries: finished, redactionSecrets });
   state.throughMessageId ??= unit.at(-1)?.id;
   state.digest = mergeHistoryDigests(older, state.digest);
   state.compactedCount += turns.length;
