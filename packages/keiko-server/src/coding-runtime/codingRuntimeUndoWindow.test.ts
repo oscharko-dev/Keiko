@@ -38,6 +38,7 @@ function subject(
     readonly changed?: number | "fails";
     readonly indexPaths?: number;
     readonly flags?: { readonly indexIncomplete?: true; readonly unsettled?: true };
+    readonly unavailable?: "windows-sandbox";
     readonly hold?: "held" | "stopped" | "fails";
   } = {},
 ): Subject {
@@ -65,6 +66,7 @@ function subject(
             deletions: 0,
             ...(input.indexPaths === undefined ? {} : { indexPathCount: input.indexPaths }),
             ...input.flags,
+            ...(input.unavailable === undefined ? {} : { unavailable: input.unavailable }),
           }),
     hold: (_runId): Promise<CodingRuntimeHoldResult> => {
       order.push("hold");
@@ -102,6 +104,12 @@ describe("the post-completion undo window", () => {
         extra: { runId: RUN_ID, event: "opened", windowMs: 60_000 },
       },
     ]);
+  });
+
+  it("holds a run whose Undo is withheld after a turn that changed files", async () => {
+    const { window } = subject({ changed: 0, unavailable: "windows-sandbox" });
+
+    await expect(window.hold(RUN_ID)).resolves.toEqual({ stopped: true, held: true });
   });
 
   it("is bounded by thirty minutes unless the caller names another bound", () => {

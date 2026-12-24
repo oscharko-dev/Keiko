@@ -12824,6 +12824,28 @@ describe("turn revert on the run port (B3, S04)", () => {
     }
   });
 
+  it("offers no undo for a run confined in the Windows sandbox", async () => {
+    const { control, revert } = revertControl();
+    const fixture = await startBridgeFixture(revertFacade, undefined, {
+      ...control,
+      toolIsolation: "sandbox",
+    });
+    try {
+      await expect(fixture.runtime.runPort.revertState?.(FIXTURE_RUN_ID)).resolves.toEqual({
+        staged: false,
+        fileCount: 0,
+        additions: 0,
+        deletions: 0,
+      });
+      await expect(
+        fixture.runtime.runPort.revertTurn?.(FIXTURE_RUN_ID, "undo"),
+      ).resolves.toMatchObject({ ok: false, reason: "nothing-to-undo" });
+      expect(revert.requests).toEqual([]);
+    } finally {
+      await fixture.stop();
+    }
+  });
+
   it("counts the newest turn's files through the runtime's session diff, without its patch", async () => {
     const { control, revert, activityLog } = revertControl();
     const fixture = await startBridgeFixture(revertFacade, undefined, control);

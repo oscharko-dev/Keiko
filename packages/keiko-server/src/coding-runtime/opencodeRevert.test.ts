@@ -167,6 +167,8 @@ function subject(
     readonly diffFails?: boolean;
     /** `false`: the turn's settlement recorded no image of its files. */
     readonly image?: boolean;
+    /** A run confined in Keiko's sandbox on Windows. */
+    readonly sandboxed?: boolean;
     /** The run is torn down (server stop) while the runtime is still answering the diff. */
     readonly disposedDuringDiff?: boolean;
     /**
@@ -229,6 +231,7 @@ function subject(
     readyRun: (runId) => (runId === RUN_ID && available ? run : undefined),
     abortTask,
     activityLog: log,
+    ...(input.sandboxed === true ? { undoUnavailable: "windows-sandbox" as const } : {}),
   });
   // The turn settled before the test begins: the composition records its image at that moment.
   if (
@@ -2465,5 +2468,57 @@ describe("the Undo's native write is gated and settled from the files (#4491)", 
     expect(run.revert).toBeUndefined();
     // A request refused before it did anything holds no turn back.
     expect(openCodeRevertHoldsTurn(run)).toBe(false);
+  });
+});
+
+describe("a run confined in the Windows sandbox offers no Undo", () => {
+  const NONE = { staged: false, fileCount: 0, additions: 0, deletions: 0 };
+
+  async function turnThatWrote(
+    content: string,
+    settle = true,
+  ): Promise<ReturnType<typeof subject>> {
+    const root = workspace({ "a.txt": "before\n" });
+    const sandboxed = subject({ root, sandboxed: true, image: false });
+    const key = openCodeNativeCallKey("msg_turn_reply", "call_edit");
+    beginOpenCodeTurnImages(sandboxed.run);
+    noteOpenCodeEditTargets(sandboxed.run, key, ["a.txt"]);
+    writeFileSync(join(root, "a.txt"), content);
+    recordOpenCodeEditSettled(sandboxed.run, key, undefined);
+    await sandboxed.run.agentImages?.work;
+    if (settle) recordOpenCodeTurnImage(sandboxed.run, sandboxed.log);
+    return sandboxed;
+  }
+
+  it("says Undo is unavailable after a settled turn that changed files", async () => {
+    const { port } = await turnThatWrote("after\n");
+
+    await expect(port.revertState(RUN_ID)).resolves.toEqual({
+      ...NONE,
+      unavailable: "windows-sandbox",
+    });
+  });
+
+  it("says nothing while the turn still runs", async () => {
+    const { port } = await turnThatWrote("after\n", false);
+
+    await expect(port.revertState(RUN_ID)).resolves.toEqual(NONE);
+  });
+
+  it("says nothing after a turn that left every file as it was", async () => {
+    const { port } = await turnThatWrote("before\n");
+
+    await expect(port.revertState(RUN_ID)).resolves.toEqual(NONE);
+  });
+
+  it("refuses an Undo without touching the runtime", async () => {
+    const { port, order } = await turnThatWrote("after\n");
+    order.length = 0;
+
+    await expect(port.revertTurn(RUN_ID, "undo")).resolves.toEqual({
+      ok: false,
+      reason: "nothing-to-undo",
+    });
+    expect(order).toEqual([]);
   });
 });

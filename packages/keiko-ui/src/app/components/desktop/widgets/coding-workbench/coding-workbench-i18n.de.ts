@@ -2447,6 +2447,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
     "Du vertraust diesem Repository bereits, aber diese Aufgabe hat die package.json in dessen oberstem Ordner geändert. Erlaube das, sobald du die Änderung angesehen hast; nur du kannst das entscheiden.",
   "codingWorkbench.trust.allow": "Build-Dateien dieses Repositorys vertrauen",
   "codingWorkbench.trust.allowing": "Wird freigegeben…",
+  "codingWorkbench.revert.unavailable.sandbox": "In der Sandbox gibt es kein Rückgängig.",
   "codingWorkbench.revert.region": "Letzter Durchgang",
   "codingWorkbench.revert.summary":
     "Der letzte Durchgang hat {count} Dateien geändert (+{additions} / -{deletions}).",

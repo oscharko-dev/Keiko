@@ -18,9 +18,13 @@ import {
   useCodingWorkbenchTranslate,
   type CodingWorkbenchTranslate,
 } from "./coding-workbench-i18n";
+import { Icons } from "../../Icons";
+import { InlineMessage } from "../shared/InlineMessage";
 import type { CodingWorkbenchMessageKey } from "./coding-workbench-i18n.en";
 import windowStyles from "./CodingWorkbenchWindow.module.css";
 import styles from "./CodingWorkbenchRevert.module.css";
+
+const InfoIcon = Icons.info;
 
 export interface CodingWorkbenchRevertBarProps {
   /** Counts of the newest turn or of the staged undo; `null` when the run offers no undo. */
@@ -183,6 +187,20 @@ function UnsettledNotice({ sendRefused }: { readonly sendRefused: boolean }): Re
   );
 }
 
+// Where the server offers no Undo for a turn that changed files (design-system/messages.html#mapping).
+function UndoUnavailableNotice(): ReactNode {
+  const t = useCodingWorkbenchTranslate();
+  return (
+    <InlineMessage
+      tone="info"
+      compact
+      announce
+      icon={<InfoIcon size={18} />}
+      title={t("codingWorkbench.revert.unavailable.sandbox")}
+    />
+  );
+}
+
 /**
  * Undo last turn / Restore changes (B3, S04). One action is offered at a time: Restore while an
  * undo is staged, Undo otherwise. Each asks for a confirmation first, because both rewrite
@@ -194,6 +212,7 @@ export function CodingWorkbenchRevertBar({
   sendRefused,
   ...row
 }: CodingWorkbenchRevertBarProps): ReactNode {
+  if (row.revert?.unavailable === "windows-sandbox") return <UndoUnavailableNotice />;
   // Nothing is offered while the files settle neither state: the notice names the two ways out.
   return row.revert?.unsettled === true ? (
     <UnsettledNotice sendRefused={sendRefused === true} />

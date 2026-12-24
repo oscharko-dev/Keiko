@@ -31,6 +31,7 @@ describe("turn revert contract (B3, S04)", () => {
       { session: "active", revert: { ...STATE, fileCount: 0, unsettled: true } },
       { session: "active", revert: { ...STATE, fileCount: 0, indexIncomplete: true } },
       { session: "active", revert: { ...STATE, index: "index-flags-changed" } },
+      { session: "active", revert: { ...STATE, fileCount: 0, unavailable: "windows-sandbox" } },
       {
         session: "active",
         revert: { ...STATE, fileCount: CODING_WORKBENCH_RUNTIME_REVERT_MAX_COUNT },
@@ -61,6 +62,10 @@ describe("turn revert contract (B3, S04)", () => {
     [
       "a non-boolean incomplete-index flag",
       { session: "active", revert: { ...STATE, indexIncomplete: 1 } },
+    ],
+    [
+      "an unknown unavailable reason",
+      { session: "active", revert: { ...STATE, unavailable: "mac" } },
     ],
     ["a string count", { session: "active", revert: { ...STATE, fileCount: "2" } }],
     [

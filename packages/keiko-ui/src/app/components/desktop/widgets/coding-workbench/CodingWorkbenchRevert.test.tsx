@@ -514,3 +514,35 @@ describe("CodingWorkbenchRevertBar refused send while unsettled", () => {
     expect(screen.queryByText(/Sending is blocked/u)).toBeNull();
   });
 });
+
+describe("CodingWorkbenchRevertBar where the sandbox offers no Undo", () => {
+  const WITHHELD: CodingWorkbenchRuntimeRevertState = {
+    staged: false,
+    fileCount: 0,
+    additions: 0,
+    deletions: 0,
+    unavailable: "windows-sandbox",
+  };
+
+  it("says so calmly, politely announced, with no action and no accessibility violation", async () => {
+    const { view } = renderBar(WITHHELD);
+
+    expect(screen.getByRole("status")).toHaveTextContent("Undo isn't available in the sandbox.");
+    expect(screen.getByRole("region")).toHaveAttribute("data-tone", "info");
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByRole("button")).toBeNull();
+    expect(await axe(view.container)).toHaveNoViolations();
+  });
+
+  it("says it in German with one sentence", () => {
+    expect(DE_CODING_WORKBENCH_MESSAGES["codingWorkbench.revert.unavailable.sandbox"]).toBe(
+      "In der Sandbox gibt es kein Rückgängig.",
+    );
+  });
+
+  it("says nothing for a state without the reason", () => {
+    const { view } = renderBar({ staged: false, fileCount: 0, additions: 0, deletions: 0 });
+
+    expect(view.container).toBeEmptyDOMElement();
+  });
+});

@@ -9,6 +9,7 @@ import {
 import type {
   CodingWorkbenchRuntimeRevertAction,
   CodingWorkbenchRuntimeRevertIndexOutcome,
+  CodingWorkbenchRuntimeRevertUnavailable,
 } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 
 import { correlationIdOrUnknown } from "../correlation.js";
@@ -320,6 +321,8 @@ export interface OpenCodeRevertPorts {
   /** Interrupts the turn in flight and resolves once the session is idle (`abortTask`). */
   readonly abortTask: (runId: string) => Promise<boolean>;
   readonly activityLog: ServerLogSink | undefined;
+  /** Set for a run confined in Keiko's sandbox on Windows: it offers no Undo and no Restore. */
+  readonly undoUnavailable?: CodingWorkbenchRuntimeRevertUnavailable | undefined;
 }
 
 export interface OpenCodeRevertRunPort {
@@ -396,6 +399,8 @@ async function revertTurn(
   const run = ports.readyRun(runId);
   if (run === undefined)
     return recordRevertRefusal(ports, runId, action, "run-unavailable", correlationId);
+  if (ports.undoUnavailable !== undefined)
+    return recordRevertRefusal(ports, runId, action, "nothing-to-undo", correlationId);
   const finish = beginNativeRunRevert(run);
   if (finish === undefined)
     return recordRevertRefusal(ports, runId, action, "workspace-changed", correlationId);
@@ -1155,6 +1160,23 @@ function heldRevertState(
   };
 }
 
+/**
+ * The state of a run that offers no Undo: no counts, and the reason only once the newest turn has
+ * settled and left files changed. The turn's own edit record decides that, not the runtime's diff,
+ * which the sandbox may leave empty.
+ */
+async function withheldRevertState(
+  run: OpenCodeRevertRun,
+  reason: CodingWorkbenchRuntimeRevertUnavailable,
+): Promise<CodingRuntimeRevertState> {
+  const none = { staged: false, fileCount: 0, additions: 0, deletions: 0 };
+  if (run.turnImage === undefined) return none;
+  await run.turnImage;
+  await run.agentImages?.work;
+  const changed = await unrecordedEdits(run.workspaceRoot, run.agentImages, []);
+  return changed > 0 ? { ...none, unavailable: reason } : none;
+}
+
 async function revertState(
   ports: OpenCodeRevertPorts,
   runId: string,
@@ -1162,6 +1184,7 @@ async function revertState(
 ): Promise<CodingRuntimeRevertState | undefined> {
   const run = ports.readyRun(runId);
   if (run === undefined) return undefined;
+  if (ports.undoUnavailable !== undefined) return withheldRevertState(run, ports.undoUnavailable);
   const held = heldRevertState(run.revert);
   if (held !== undefined) return held;
   const interrupts = run.interruptSeq ?? 0;

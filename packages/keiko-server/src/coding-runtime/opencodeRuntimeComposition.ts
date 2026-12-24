@@ -1,3 +1,4 @@
+import type { CodingWorkbenchRuntimeRevertUnavailable } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
 import {
   isolationWithholdsShell,
@@ -1290,7 +1291,7 @@ export function createOpenCodeRuntimeComposition(
       customAgents: toolProfile === "native",
       mcpMutations: input.mcpMutations,
       mcpRecovery,
-      snapshots: toolProfile === "native",
+      ...undoProfile(toolProfile, input.toolIsolation),
       mcpAuthorization: toolProfile === "native",
       mappedMcpStatus: toolProfile === "direct" && hasRuntimeMcp(input),
       mcpCredentials: input.mcpCredentials,
@@ -1468,6 +1469,27 @@ function recordNativeNarrowingRefused(
   );
 }
 
+// A run confined in Keiko's sandbox, which only Windows has, records its turns and offers no Undo.
+function undoProfile(
+  toolProfile: OpenCodeToolProfile,
+  isolation: OpenCodeToolIsolation | undefined,
+): Pick<RunPortProfile, "snapshots" | "undoUnavailable"> {
+  return {
+    snapshots: toolProfile === "native",
+    undoUnavailable: isolationWithholdsShell(isolation) ? "windows-sandbox" : undefined,
+  };
+}
+
+// Only a runtime that records snapshots offers a turn revert.
+function revertPorts(
+  profile: RunPortProfile,
+  ports: Parameters<typeof createOpenCodeRevertRunPort>[0],
+): Partial<OpenCodeRevertRunPort> {
+  return profile.snapshots
+    ? createOpenCodeRevertRunPort({ ...ports, undoUnavailable: profile.undoUnavailable })
+    : {};
+}
+
 /** What the tool profile decides about a run's port. */
 interface RunPortProfile {
   readonly mcpMutations?: NativeMcpMutationJournal | undefined;
@@ -1476,6 +1498,8 @@ interface RunPortProfile {
   readonly customAgents: boolean;
   /** Native runs record turn images for undo. */
   readonly snapshots: boolean;
+  /** Why a run records its turns and still offers no Undo; absent when it offers one. */
+  readonly undoUnavailable: CodingWorkbenchRuntimeRevertUnavailable | undefined;
   /** Native runs offer their MCP servers' OAuth authorization (#3903 AC3). */
   readonly mcpAuthorization: boolean;
   readonly mappedMcpStatus: boolean;
@@ -1578,7 +1602,7 @@ function createRunPort(
   approvals: ReturnType<typeof createOpenCodeV2ApprovalRequests>,
   profile: RunPortProfile,
 ): OpenCodeRunPort {
-  const { selectableAgents, snapshots, promptInputs, refreshInstructions } = profile;
+  const { selectableAgents, promptInputs, refreshInstructions } = profile;
   const readyRun = (runId: string): ReadyRun | undefined => {
     const run = runs.get(runId);
     return isReadyRun(run) ? run : undefined;
@@ -1609,9 +1633,7 @@ function createRunPort(
     ...runMcpPorts(readyRun, activityLog, profile),
     ...deliveryPorts,
     abortTask,
-    ...(snapshots
-      ? createOpenCodeRevertRunPort({ readyRun: revertRun, abortTask, activityLog })
-      : {}),
+    ...revertPorts(profile, { readyRun: revertRun, abortTask, activityLog }),
     waitForTerminal: nativeWaitForTerminal(readyRun, profile, diagnostics, activityLog),
     turnWaitExpired: (runId) => readyRun(runId)?.runtimeAdapter.turnWaitExpired?.() === true,
     listSchedules: (runId) => liveRunSchedules(runs.get(runId)),

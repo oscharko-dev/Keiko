@@ -1222,7 +1222,18 @@ export interface CodingWorkbenchRuntimeRevertState {
    * nothing is unsettled.
    */
   readonly unsettled?: boolean | undefined;
+  /**
+   * The run's newest settled turn changed files, and this run offers no Undo for them:
+   * `windows-sandbox` for a native run confined in Keiko's sandbox on Windows. The server decides it;
+   * absent while a turn runs, after a turn that changed nothing and on every other run.
+   */
+  readonly unavailable?: CodingWorkbenchRuntimeRevertUnavailable | undefined;
 }
+
+export const CODING_WORKBENCH_RUNTIME_REVERT_UNAVAILABLE_REASONS = ["windows-sandbox"] as const;
+
+export type CodingWorkbenchRuntimeRevertUnavailable =
+  (typeof CODING_WORKBENCH_RUNTIME_REVERT_UNAVAILABLE_REASONS)[number];
 
 /**
  * What an undo did to the paths the undone turn staged through Keiko's governed staging (U-34b).
@@ -1290,6 +1301,7 @@ function validateRevertState(value: unknown, errors: string[]): void {
         "indexPathCount",
         "indexIncomplete",
         "unsettled",
+        "unavailable",
       ],
       "revertChannelPayload",
     ),
@@ -1309,6 +1321,11 @@ function validateRevertState(value: unknown, errors: string[]): void {
 }
 
 function validateRevertFlags(value: Readonly<Record<string, unknown>>, errors: string[]): void {
+  if (
+    value.unavailable !== undefined &&
+    !isOneOf(value.unavailable, CODING_WORKBENCH_RUNTIME_REVERT_UNAVAILABLE_REASONS)
+  )
+    errors.push("revertChannelPayload.unavailable is invalid");
   for (const key of ["indexIncomplete", "unsettled"] as const) {
     if (value[key] !== undefined && typeof value[key] !== "boolean")
       errors.push(`revertChannelPayload.${key} is invalid`);

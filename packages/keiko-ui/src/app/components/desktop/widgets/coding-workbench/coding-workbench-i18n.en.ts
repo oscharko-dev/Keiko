@@ -2367,6 +2367,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
     "You already trusted this repository, but this task has changed the package.json in its top folder. Allow this once you have looked at the change; only you can decide.",
   "codingWorkbench.trust.allow": "Trust this repository's build files",
   "codingWorkbench.trust.allowing": "Allowing…",
+  "codingWorkbench.revert.unavailable.sandbox": "Undo isn't available in the sandbox.",
   "codingWorkbench.revert.region": "Last turn",
   "codingWorkbench.revert.summary":
     "The last turn changed {count} files (+{additions} / -{deletions}).",

@@ -1,5 +1,8 @@
 import type { CodingWorkbenchRuntimeFailureCode } from "@oscharko-dev/keiko-contracts";
-import type { CodingWorkbenchRuntimeRevertIndexOutcome } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
+import type {
+  CodingWorkbenchRuntimeRevertIndexOutcome,
+  CodingWorkbenchRuntimeRevertUnavailable,
+} from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 
 /**
  * The turn-revert vocabulary every layer of the Workbench shares (B3, S04): the runtime port that
@@ -66,6 +69,8 @@ export interface CodingRuntimeRevertState extends CodingRuntimeRevertCounts {
   readonly indexIncomplete?: boolean | undefined;
   /** An Undo or Restore the files could not settle holds the next turn back; absent otherwise. */
   readonly unsettled?: boolean | undefined;
+  /** The newest turn changed files and the run offers no Undo for them; absent otherwise. */
+  readonly unavailable?: CodingWorkbenchRuntimeRevertUnavailable | undefined;
 }
 
 export type CodingRuntimeRevertResult =

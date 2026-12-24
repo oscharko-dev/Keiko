@@ -264,6 +264,10 @@ the Workbench offers no Repair, and the supervisor's verified pin is the only Wi
 installing or updating. A machine carrying the 1.5.x `KeikoRuntimeGateway` service removes it with
 `keiko gateway-service uninstall` or a full `keiko uninstall` (2026-11-17, superseded 2026-11-19).
 
+A run with OpenCode's own tools confined this way offers no Undo (amended 2026-12-24). The server
+says so on the revert state (`unavailable: "windows-sandbox"`) once a settled turn changed files,
+holds that run like one that offers Undo, and refuses an Undo request as `nothing-to-undo`.
+
 ### D4 — macOS uses an entitled Endpoint Security System Extension
 
 Each macOS app contains one target-architecture system extension under the canonical app-bundle
@@ -751,3 +755,4 @@ done exactly that; an evaluation runtime is not such a fact and stays in the det
 | 1.13    | 2026-11-19 | D3/D8: retired the Windows gateway broker setup; the supervisor confines every Windows run without a service, administrator or UAC prompt (#4068, ADR-0043 D21). |
 | 1.14    | 2026-11-20 | D3/D8: the Windows release build stops when a built native helper differs from the approved pin; the secure-read pin follows the bytes the 1.5.4 build shipped (`8699612e…`), and the Windows npm runtime package is reviewed as 1.1.7 with the same bytes (#4068). |
 | 1.15    | 2026-12-23 | A Windows run with OpenCode's own tools searches with Keiko's search; OpenCode's `grep` and `glob` are withheld there and no ripgrep is resolved (owner decision). |
+| 1.16    | 2026-12-24 | D3: a Windows run with OpenCode's own tools in Keiko's sandbox offers no Undo and says so after a turn that changed files. |

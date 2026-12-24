@@ -169,7 +169,9 @@ export class CodingRuntimeUndoWindow {
           // An index record Keiko could not complete still offers Undo; an unsettled revert still
           // needs the run to be recoverable: the window stays held for both.
           state.indexIncomplete === true ||
-          state.unsettled === true)
+          state.unsettled === true ||
+          // Where Undo is withheld the run is held as elsewhere, so the window can say so.
+          state.unavailable !== undefined)
       );
     } catch (error) {
       // A turn whose changes cannot be read offers no undo; the run is stopped as before.
