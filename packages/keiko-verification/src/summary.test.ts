@@ -163,6 +163,11 @@ describe("renderMarkdownSummary", () => {
     expect(md).not.toContain(SECRET);
   });
 
+  it("heads a report with a step left out as not fully checked", () => {
+    const md = renderMarkdownSummary(report([result(), result({ status: "skipped" })]));
+    expect(md).toContain("### Verification: not fully checked");
+  });
+
   it("shows an em dash for a null exit code", () => {
     const md = renderMarkdownSummary(report([result({ status: "cancelled", exitCode: null })]));
     expect(md).toContain("| test | cancelled | — |");

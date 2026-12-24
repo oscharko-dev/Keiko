@@ -24,7 +24,7 @@ import type { CodingWorkbenchCodeTaskDeliveryAction } from "@oscharko-dev/keiko-
 
 export interface VerifiedCommitRuntimeDependencies extends Omit<
   VerifiedCommitServiceOptions,
-  "context" | "policyAllowsWithoutApproval" | "reserveCheckoutMutation"
+  "context" | "policyAllowsWithoutApproval" | "reserveCheckoutMutation" | "openFailures"
 > {
   readonly resolveWorkspace: (root: string) => WorkspaceInfo | undefined;
   readonly buffersClean: (root: string, runId: string) => boolean;

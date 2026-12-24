@@ -102,7 +102,7 @@ export interface EditorPatchApplyChangeCounts {
 }
 
 // The outcome of the post-apply verification run.
-//   - "passed"  — no step failed. The report itself says whether every planned step ran.
+//   - "passed"  — every planned step ran and passed.
 //   - "failed"  — at least one step failed; a guarded revert proposal accompanies the response (AC5).
 //   - "skipped" — verification was explicitly disabled by deployment policy.
 //   - "denied"  — egress isolation was required but no enforcing backend was available, so the untrusted

@@ -1421,7 +1421,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.commitResult.reason.verification-failed":
     "Die erforderliche Verifizierung war nicht erfolgreich.",
   "codingWorkbench.commitResult.reason.earlier-check-failed":
-    "Lass Keiko den Fehler beheben und die genannten Prüfungen erneut ausführen. Sobald sie bestehen, kannst du committen.",
+    "Lass Keiko den Fehler beheben und erneut prüfen. Sobald die Prüfung besteht, lass Keiko noch einmal committen.",
   "codingWorkbench.commitResult.reason.verification-stale":
     "Die Verifizierung passt nicht mehr zur vorgemerkten Änderung. Verifiziere sie erneut.",
   "codingWorkbench.commitResult.reason.candidate-drift":

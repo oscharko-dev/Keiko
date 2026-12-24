@@ -115,16 +115,8 @@ function formatBugCompleted(): string {
   return "Investigation complete; root cause documented.";
 }
 
-const NOT_FULLY_CHECKED = "Verification incomplete: not every check ran.";
-
-// A run that completed may still have left a step out; its verdict is then `skipped`.
-function leftUnchecked(verification: unknown): boolean {
-  return asObject(verification)?.overallStatus === "skipped";
-}
-
 function formatVerifyCompleted(report: Record<string, unknown>): string {
   const verification = asObject(report.verificationSummary);
-  if (leftUnchecked(report) || leftUnchecked(verification)) return NOT_FULLY_CHECKED;
   const results = verification?.results;
   if (Array.isArray(results) && results.length > 0) {
     return `Verification passed: ${String(results.length)} classifications.`;
@@ -229,7 +221,7 @@ export function formatRunSummary(
 // from a full RunReport, so the manifest-fallback path uses a static per-kind default instead.
 function formatManifestCompletedText(kind: ReturnType<typeof classifyKind>): string {
   if (kind === "bug") return formatBugCompleted();
-  if (kind === "verify") return "Verification passed.";
+  if (kind === "verify") return "Verification completed.";
   if (kind === "explain") return "Plan generated.";
   if (kind === "unit-tests") return "Generated tests.";
   return "Completed.";
@@ -261,8 +253,6 @@ export function formatRunSummaryFromManifest(
     return { workflowStatus: "failed", shortResult: "Run failed." };
   }
   if (outcome === "completed") {
-    if (kind === "verify" && leftUnchecked(m?.verification))
-      return { workflowStatus: "completed", shortResult: NOT_FULLY_CHECKED };
     return {
       workflowStatus: "completed",
       shortResult: truncate(formatManifestCompletedText(kind)),

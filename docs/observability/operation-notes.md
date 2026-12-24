@@ -926,7 +926,7 @@ peer's identity.
 `git.verified-commit` carries `openFailedCheckCount` on its `verification` and
 `verification-observed` lines and on the `verification-discarded` line of an overtaken check: the checks that ran red on this state of the files and have not
 passed again. A `verification` line with `passed: false` and a `failedCheckCount` of 0 beside a
-positive count is a green check held by an earlier red one. In Ask for approval and Supervised
+positive count and no `reason` other than `verification-failed` is a green check held by an earlier red one. In Ask for approval and Supervised
 workspace the commit is then refused as `earlier-check-failed`, and `coding-runtime.verification`
 records the same word as its `commitProofReason`. Full access commits it with the failing
 verification evidence bound.

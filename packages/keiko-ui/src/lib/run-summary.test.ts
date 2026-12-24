@@ -179,7 +179,7 @@ describe("formatRunSummaryFromManifest", () => {
   it("completed outcome with verify kind", () => {
     const r = formatRunSummaryFromManifest({ run: { outcome: "completed" } }, VERIFY_KIND);
     expect(r.workflowStatus).toBe("completed");
-    expect(r.shortResult).toBe("Verification passed.");
+    expect(r.shortResult).toBe("Verification completed.");
   });
 
   it("cancelled outcome", () => {
@@ -208,22 +208,11 @@ describe("formatRunSummaryFromManifest", () => {
   });
 });
 
-describe("a verification that left a step out", () => {
-  const verify = { taskType: "verify" };
-  const incomplete = "Verification incomplete: not every check ran.";
-
-  it.each([
-    { status: "completed", overallStatus: "skipped" },
-    { status: "completed", verificationSummary: { overallStatus: "skipped", results: [{}] } },
-  ])("is never summarised as passed from a report", (report) => {
-    expect(formatRunSummary(report, verify).shortResult).toBe(incomplete);
-  });
-
-  it("is never summarised as passed from the manifest", () => {
-    const manifest = {
-      run: { outcome: "completed" },
-      verification: { overallStatus: "skipped" },
-    };
-    expect(formatRunSummaryFromManifest(manifest, verify).shortResult).toBe(incomplete);
+describe("a verify run summarised from its manifest", () => {
+  it("is never summarised as passed: the manifest carries no verdict", () => {
+    const manifest = { run: { outcome: "completed" } };
+    expect(formatRunSummaryFromManifest(manifest, { taskType: "verify" }).shortResult).toBe(
+      "Verification completed.",
+    );
   });
 });

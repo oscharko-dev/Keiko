@@ -182,7 +182,7 @@ export type CodingToolCommitProofResult =
         | "buffers-dirty"
         | "candidate-drift"
         | "proof-unavailable"
-        /** Another check is still red on this candidate; this pass does not answer it. */
+        /** Another check is still red on this state of the files; this pass does not answer it. */
         | "earlier-check-failed";
       readonly nextAction:
         | "stage-then-verify"

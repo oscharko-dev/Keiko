@@ -59,13 +59,7 @@ export function summarizeForAudit(report: VerificationReport): VerificationAudit
 }
 
 function statusMark(status: VerificationStatus): string {
-  if (status === "passed") {
-    return "pass";
-  }
-  if (status === "skipped") {
-    return "skip";
-  }
-  return "FAIL";
+  return status === "passed" ? "pass" : "FAIL";
 }
 
 function markdownRow(result: VerificationResult): string {

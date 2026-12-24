@@ -78,6 +78,7 @@ function CommitReason({ result }: { readonly result: VerifiedCommitResult }): Re
     <InlineMessage
       tone="warn"
       compact
+      announce
       data-testid="cwb-commit-red-check"
       icon={<WarningIcon size={18} />}
       title={t("codingWorkbench.commitResult.redCheck.title", { checks })}

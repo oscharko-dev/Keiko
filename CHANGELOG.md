@@ -15,7 +15,8 @@ described in the [release policy](docs/release/release-policy.md).
 - Coding Workbench: a check that ran and failed is no longer replaced by a different check that
   passes afterwards on the same change. With Ask for approval and Supervised workspace the commit
   is then refused until the failed check passes, and the commit card names it. With Full access you
-  can still commit, and the failure is recorded.
+  can still commit, and the failure is recorded. The open checks are kept while Keiko runs; a
+  restart forgets them.
 
 ## 1.8.0
 
