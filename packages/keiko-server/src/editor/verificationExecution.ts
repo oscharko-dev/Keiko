@@ -717,6 +717,7 @@ export async function withGovernedWindowsStep<T>(
         ? { value: await runInWindowsStep(args, timed, run) }
         : { host: hostStepBackends(timed) };
     },
+    args.signal,
   );
   // Another backend needs no exclusive workspace: the command runs after the checks' queue is free.
   return "host" in inStep ? run(undefined, inStep.host) : inStep.value;
@@ -856,14 +857,18 @@ export async function executeVerificationEnforced(
   args: ExecuteVerificationArgs,
 ): Promise<ExecuteVerificationResult> {
   workspaceAdmission(args, "waiting");
-  return verificationWorkspaces.runExclusive(fileWriteKeys(args.workspace.root), async () => {
-    workspaceAdmission(args, "acquired");
-    try {
-      return await executeExclusiveVerification(args);
-    } finally {
-      workspaceAdmission(args, "released");
-    }
-  });
+  return verificationWorkspaces.runExclusive(
+    fileWriteKeys(args.workspace.root),
+    async () => {
+      workspaceAdmission(args, "acquired");
+      try {
+        return await executeExclusiveVerification(args);
+      } finally {
+        workspaceAdmission(args, "released");
+      }
+    },
+    args.signal,
+  );
 }
 
 // #4496: only a run the probe gave the Windows backend frames its steps to the supervisor, in a

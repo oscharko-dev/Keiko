@@ -212,6 +212,8 @@ export function writeRegistryEgressUserconfig(
   return {
     path: userconfig,
     remove: (): void => {
+      // Already gone, as after a cancelled install: nothing to remove and nothing to protect.
+      if (lstatSync(directory, { throwIfNoEntry: false }) === undefined) return;
       assertSameFolder(directory, made);
       remove(directory);
     },
