@@ -332,7 +332,7 @@ describe("findings", () => {
     ["confirmed without a fix", finding({}), /no file that fixes it/u],
     ["fixed without a cause", { ...fixed, cause: "" }, /names no cause/u],
     ["fixed without a proof", { ...fixed, proof: "" }, /names no proof/u],
-    ["fixed and not read again", fixed, /no later round that read the fix/u],
+    ["fixed and not read again", fixed, /not fixed, or taken back/u],
     ["old and not noted", finding({ preExisting: true }), /names no follow-up/u],
     ["of no part", finding({ part: "r9p9", status: "refuted", reason: "x" }), /names no part/u],
     ["not an object", "bad", /not an object/u],
@@ -357,7 +357,7 @@ describe("findings", () => {
     expect(problems()).toEqual([]);
     commit({ "src/a.mjs": lines(21) });
     review();
-    expect(problems().join()).toMatch(/has its fix in src\/a\.mjs taken back/u);
+    expect(problems().join()).toMatch(/not fixed, or taken back/u);
   });
 });
 
@@ -425,8 +425,9 @@ describe("a record that travels with a bundle", () => {
     const file = join(root, ".git", "export.json");
     expect(exportRecords({ cwd: root, target: file, env: {} })).toBe(1);
     const other = clone();
-    expect(importRecords({ cwd: other, source: file, env: {} })).toBe(1);
-    expect(importRecords({ cwd: other, source: file, env: {} })).toBe(1);
+    const once = { taken: 1, kept: 0 };
+    expect(importRecords({ cwd: other, source: file, env: {} })).toEqual(once);
+    expect(importRecords({ cwd: other, source: file, env: {} })).toEqual(once);
     expect(there(other)).toEqual([]);
     const own = gitIn(other);
     own("config", "commit.gpgsign", "false");
@@ -650,24 +651,41 @@ describe("what the first review found", () => {
 });
 
 describe("records that come from another clone", () => {
-  it("replace their earlier copy and never a further one", () => {
+  const exported = (name) => {
+    const file = join(root, ".git", name);
+    exportRecords({ cwd: root, target: file, env: {} });
+    return file;
+  };
+  const imported = (source) => importRecords({ cwd: root, source, env: {} });
+  const raise = () =>
+    after((record) => {
+      record.rounds[0].findings = [{ part: "r1p1", summary: "s", status: "confirmed" }];
+      record.rounds[0].verifier = "verifier";
+    });
+
+  it("never replace the record this clone wrote", () => {
+    reviewed();
+    const older = exported("older.json");
+    raise();
+    expect(imported(older)).toEqual({ taken: 0, kept: 1 });
+    expect(problems().join()).toMatch(/names no file that fixes it/u);
+  });
+
+  it("replace an earlier copy, but not one with more findings or rounds", () => {
     commit({ "src/a.mjs": lines(21) });
     plan({ cwd: root, env: {} });
-    const unfinished = join(root, ".git", "unfinished.json");
-    exportRecords({ cwd: root, target: unfinished, env: {} });
+    const unfinished = exported("unfinished.json");
     fill();
-    const finished = join(root, ".git", "finished.json");
-    exportRecords({ cwd: root, target: finished, env: {} });
+    const finished = exported("finished.json");
+    raise();
+    const found = exported("found.json");
     git("switch", "--quiet", "-c", "other");
-    for (const source of [unfinished, finished]) importRecords({ cwd: root, source, env: {} });
+    expect(imported(unfinished)).toEqual({ taken: 1, kept: 0 });
+    expect(imported(finished)).toEqual({ taken: 1, kept: 0 });
     expect(problems()).toEqual([]);
-    commit({ "src/a.mjs": lines(22) });
-    git("switch", "--quiet", "work");
-    git("merge", "--quiet", "--ff-only", "other");
-    review();
-    exportRecords({ cwd: root, target: finished, env: {} });
-    importRecords({ cwd: root, source: finished, env: {} });
-    expect(() => importRecords({ cwd: root, source: unfinished, env: {} })).toThrow(/more rounds/u);
+    expect(imported(found)).toEqual({ taken: 1, kept: 0 });
+    expect(imported(finished)).toEqual({ taken: 0, kept: 1 });
+    expect(problems().join()).toMatch(/names no file that fixes it/u);
   });
 
   it("are read together: a fix and a merge check of this clone count for them", () => {
@@ -696,5 +714,101 @@ describe("records that come from another clone", () => {
     plan({ cwd: root, env: {} });
     fill();
     expect(problems()).toEqual([]);
+  });
+});
+
+describe("what the second review found", () => {
+  const confirmed = (fix) => (record) => {
+    const finding = { part: "r1p1", summary: "s", status: "confirmed", cause: "c", proof: "p" };
+    record.rounds[0].findings = [{ ...finding, fix }];
+    record.rounds[0].verifier = "verifier";
+  };
+
+  it.each([
+    ["given back to dev", "src/a.mjs", lines(20)],
+    ["removed again", "src/added.mjs", undefined],
+  ])("accepts a fix where the file is %s", (_name, path, text) => {
+    commit({ [path]: "wrong\n", "src/other.mjs": "kept\n" });
+    review();
+    after(confirmed(path));
+    commit({ [path]: text });
+    review();
+    expect(problems()).toEqual([]);
+  });
+
+  it("keeps a fix read in another file after the raised commit is gone", () => {
+    reviewed();
+    after(confirmed("src/b.mjs"));
+    commit({ "src/b.mjs": "b\n" });
+    review();
+    after((record) => (record.rounds[0].to = "0".repeat(40)));
+    expect(problems()).toEqual([]);
+  });
+
+  it("is red when a merge of dev takes the fix back", () => {
+    reviewed();
+    after(confirmed("src/a.mjs"));
+    commit({ "src/a.mjs": lines(21).replace("line 1\n", "fixed\n") });
+    review();
+    devMoves({ "src/a.mjs": lines(20).replace("line 18\n", "theirs\n") });
+    git("merge", "--quiet", "--no-commit", "dev");
+    write("src/a.mjs", lines(21).replace("line 18\n", "theirs\n"));
+    git("commit", "--quiet", "-am", "merge without the fix");
+    review();
+    expect(problems().join()).toMatch(/not fixed, or taken back/u);
+  });
+
+  it("starts the reader at dev where dev changed the file", () => {
+    reviewed();
+    devMoves({ "src/a.mjs": `${lines(20)}${lines(30, "dev")}` });
+    expect(() => git("merge", "--quiet", "dev")).toThrow();
+    write("src/a.mjs", `${lines(21)}one\n`);
+    git("commit", "--quiet", "-am", "merge that drops dev");
+    review();
+    expect(read().rounds[1].parts[0].lines).toBeGreaterThan(29);
+  });
+
+  it("does not let a check from a bundle stand for this clone's own rounds", () => {
+    reviewed();
+    devMoves({ "src/new.mjs": "dev\n" });
+    git("merge", "--quiet", "--no-edit", "dev");
+    review();
+    const own = read();
+    const imported = { ...own, id: "1".repeat(16) };
+    write("imported-1111111111111111.json", JSON.stringify(imported), folder());
+    expect(after((record) => (record.mergeChecks = []))).toMatch(/no merge check for dev/u);
+  });
+
+  it("writes no record when nothing is to add, and says when a round was added", () => {
+    reviewed();
+    expect(plan({ cwd: root, env: {} })).toMatchObject({ round: false });
+    commit({ "package-lock.json": "{}\n" });
+    expect(plan({ cwd: root, env: {} })).toMatchObject({ round: true, files: 0 });
+    rmSync(folder(), { recursive: true });
+    git("reset", "--quiet", "--hard", "origin/dev");
+    plan({ cwd: root, env: {} });
+    expect(existsSync(recordFile())).toBe(false);
+  });
+
+  it("refuses one report for two readers, and a record that names no commit", () => {
+    reviewed();
+    const found = after((record, part) => {
+      record.rounds[0].parts.push({ ...part, reader: "another", files: {}, lines: 0 });
+    });
+    expect(found).toMatch(/is the report of two readers/u);
+    expect(after((record) => (record.rounds[0].to = "--help"))).toMatch(/not a readable/u);
+  });
+
+  it("counts hand-made data in a tests part against its limit", () => {
+    commit({ "a-baseline.json": lines(400), "b-baseline.json": lines(400) });
+    review();
+    const found = after((record) => {
+      const files = {};
+      for (const part of record.rounds[0].parts) Object.assign(files, part.files);
+      record.rounds[0].parts = [
+        { ...record.rounds[0].parts[0], roles: ["tests"], files, lines: 800 },
+      ];
+    });
+    expect(found).toMatch(/is too large: 800 changed lines, tests allows 700/u);
   });
 });

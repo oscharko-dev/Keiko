@@ -71,11 +71,10 @@ function fileRoleProblems(part) {
   });
 }
 
-/** Lines of the part, or of its files of one kind, as this clone can count them. */
-function countedLines(git, part, kind) {
+/** Lines of the part, as this clone can count them. */
+function countedLines(git, part) {
   let total = 0;
-  for (const [path, [before, after]] of Object.entries(part.files)) {
-    if (kind !== undefined && kindOf(path) !== kind) continue;
+  for (const [before, after] of Object.values(part.files)) {
     const lines = linesBetween(git, before, after);
     if (lines === undefined) return undefined;
     total += lines;
@@ -95,7 +94,7 @@ function sizeProblems(git, part, roundLines) {
   }
   if (roundLines <= SMALL_CHANGE || Object.keys(part.files).length < 2) return [];
   const limit = LIMITS[roles[0]];
-  const lines = countedLines(git, part, roles[0]) ?? part.lines;
+  const lines = counted ?? part.lines;
   if (lines <= limit) return [];
   return [`is too large: ${String(lines)} changed lines, ${roles[0]} allows ${String(limit)}`];
 }
@@ -125,7 +124,8 @@ function readerProblems(record) {
   const problems = twice(names).map((name) => `reader ${name} took more than one part`);
   const reports = readers.map(([, report]) => report).filter(filled);
   problems.push(...twice(reports).map((path) => `${path} is the report of two readers`));
-  if (!filled(record.author)) problems.push('the record does not name its "author"');
+  if (record.rounds.length > 0 && !filled(record.author))
+    problems.push('the record does not name its "author"');
   if (names.includes(record.author)) problems.push("the author is named as a reader");
   return problems;
 }
@@ -156,26 +156,27 @@ function raisedState(git, round, path) {
   return known ? stateIn(git, round.to, path) : undefined;
 }
 
+const insideRepository = (path) => filled(path) && !path.split("/").includes("..");
+
 /**
- * The fix is a change that another round read, and what is pushed did not go back to the state the
- * finding was raised on, also not as a merge with what `dev` brought since.
+ * The fix is a change that another round read, or the file is back to what `dev` has, so that there
+ * is nothing to read. What is pushed did not go back to the state the finding was raised on, also not
+ * as a merge with what `dev` brought since.
  */
-function fixProblem({ git, rounds, head, merged }, round, finding) {
-  if (!filled(finding.fix)) return "names no file that fixes it";
+function fixProblem({ git, rounds, head, onDev, merged }, round, finding) {
+  if (!insideRepository(finding.fix)) return "names no file that fixes it";
   const raised = raisedState(git, round, finding.fix);
-  if (raised === undefined) return `was raised on a commit this clone lacks: ${String(round.to)}`;
+  const now = head(finding.fix);
+  if (raised !== undefined && (now === raised || now === merged(finding.fix, raised, round.base))) {
+    return `has ${finding.fix} as it was when the finding was raised: not fixed, or taken back`;
+  }
   const read = rounds
     .filter((other) => other !== round)
     .flatMap(filesOf)
     .flatMap((files) => (files[finding.fix] === undefined ? [] : [files[finding.fix]]));
-  if (!read.some(([before, after]) => before !== after && after !== raised)) {
-    return `has no later round that read the fix in ${finding.fix}`;
-  }
-  const now = head(finding.fix);
-  if (now === raised || now === merged(finding.fix, raised, round.base)) {
-    return `has its fix in ${finding.fix} taken back`;
-  }
-  return undefined;
+  if (now === onDev(finding.fix)) return undefined;
+  if (read.some(([before, after]) => before !== after && after !== raised)) return undefined;
+  return `has no other round that read the fix in ${finding.fix}`;
 }
 
 function confirmedProblems(context, round, finding) {

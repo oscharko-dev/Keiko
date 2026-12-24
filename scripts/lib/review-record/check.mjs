@@ -72,29 +72,35 @@ export function isReviewed(git, steps, { base, head }) {
   return reached.has(`${head} ${base}`);
 }
 
-/** `dev` moved under a round: one reader has to have checked the change against the merged tree. */
-export function mergeCheckNeeded(records, base) {
-  return records.some(({ record }) => record.rounds.some((round) => round.base !== base));
+/** The record this clone writes; the others came with a bundle. */
+export const OWN = "record.json";
+
+function checkProblems({ name, record }, folder, base) {
+  return (record.mergeChecks ?? [])
+    .filter((check) => check?.base === base)
+    .map(({ reader, report }) =>
+      [
+        ...(typeof reader === "string" && reader.trim() ? [] : ["has no reader"]),
+        ...(reader === record.author ? ["was read by the author"] : []),
+        ...reportProblems(folder, report, []),
+      ].map((problem) => `${name}: the merge check ${problem}`),
+    );
 }
 
-function mergeProblems(folder, records, base) {
-  if (!mergeCheckNeeded(records, base)) return [];
-  const problems = records.flatMap(({ name, record }) =>
-    (record.mergeChecks ?? [])
-      .filter((check) => check?.base === base)
-      .map(({ reader, report }) =>
-        [
-          ...(typeof reader === "string" && reader.trim() ? [] : ["has no reader"]),
-          ...(reader === record.author ? ["was read by the author"] : []),
-          ...reportProblems(folder, report, []),
-        ].map((problem) => `${name}: the merge check ${problem}`),
-      ),
-  );
-  if (problems.length === 0) {
-    return [`dev moved after a round: no merge check for dev at ${base.slice(0, 12)}`];
-  }
-  // One complete check is enough; an imported one that nobody finished does not spoil it.
-  return problems.some((list) => list.length === 0) ? [] : problems.flat();
+/**
+ * `dev` moved under a round: a reader has to have checked the change against the merged tree. A
+ * check of this clone reads everything that would be pushed; one that came with a bundle counts
+ * for the rounds of its own record only.
+ */
+export function mergeProblems(folder, records, base) {
+  const moved = records.filter(({ record }) => record.rounds.some((round) => round.base !== base));
+  const complete = (entry) => checkProblems(entry, folder, base).some((list) => list.length === 0);
+  if (records.some((entry) => entry.name === OWN && complete(entry))) return [];
+  const open = moved.filter((entry) => !complete(entry));
+  if (open.length === 0) return [];
+  const found = records.flatMap((entry) => checkProblems(entry, folder, base)).flat();
+  const missing = `dev moved after a round: no merge check for dev at ${base.slice(0, 12)}`;
+  return found.length > 0 ? found : [missing];
 }
 
 /** The paths whose pushed content no recorded step leads to. */
@@ -121,6 +127,7 @@ export function reviewProblems({ cwd, base, env = process.env }) {
     folder,
     rounds: records.flatMap(({ record }) => record.rounds),
     head: (path) => stateIn(git, "HEAD", path),
+    onDev: (path) => stateIn(git, base, path),
     merged: (path, state, under) =>
       mergedState(git, stateIn(git, under, path), state, stateIn(git, base, path)),
   };

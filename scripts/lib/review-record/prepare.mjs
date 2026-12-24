@@ -4,7 +4,14 @@ import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
-import { mergeCheckNeeded, readChanges, readRecords, recordFolder, unreadPaths } from "./check.mjs";
+import {
+  mergeProblems,
+  OWN,
+  readChanges,
+  readRecords,
+  recordFolder,
+  unreadPaths,
+} from "./check.mjs";
 import { changesBetween, gitOf, linesBetween, stateIn } from "./git.mjs";
 import { isObject, isRecord, kindOf, LIMITS, reportPath, ROLES, SMALL_CHANGE } from "./rules.mjs";
 
@@ -58,9 +65,12 @@ function skeleton(id, to, part) {
 function filesToRead({ git, records, base, last }) {
   const pushed = changesBetween(git, base, "HEAD");
   const steps = readChanges(records);
-  const held = last && git.run(["cat-file", "-e", `${last}^{commit}`]).status === 0;
+  const known = (commit) => git.run(["cat-file", "-e", `${commit}^{commit}`]).status === 0;
+  const held = last !== undefined && known(last.to) && known(last.base);
   return unreadPaths(git, records, pushed).map(([path, [under, to]]) => {
-    const earlier = held ? stateIn(git, last, path) : under;
+    // Where `dev` changed the file since, the reader starts from `dev`, to see what of it is gone.
+    const unmoved = held && stateIn(git, last.base, path) === under;
+    const earlier = unmoved ? stateIn(git, last.to, path) : under;
     const wasRead = (steps.get(path) ?? []).some(([, after]) => after === earlier);
     const from = wasRead && earlier !== to ? earlier : under;
     return { path, states: [from, to, under], lines: linesBetween(git, from, to) };
@@ -84,7 +94,7 @@ function newRound({ number, to, base, files }) {
 }
 
 function ownRecord(found) {
-  const own = found.find(({ name }) => name === "record.json");
+  const own = found.find(({ name }) => name === OWN);
   const record = own?.record ?? { id: randomBytes(8).toString("hex"), author: "", rounds: [] };
   record.mergeChecks ??= [];
   return record;
@@ -105,24 +115,25 @@ export function plan({ cwd, env = process.env }) {
   const folder = recordFolder(git, env);
   const found = readable(folder);
   const record = ownRecord(found);
-  const last = record.rounds.at(-1)?.to;
+  const last = record.rounds.at(-1);
   const files = filesToRead({ git, records: found, base, last });
   if (files.length > 0) {
     const to = git.text("rev-parse", "HEAD");
     record.rounds.push(newRound({ number: record.rounds.length + 1, to, base, files }));
   }
-  const all = [...found, { record }];
-  const checks = all.flatMap((entry) => entry.record.mergeChecks ?? []);
-  const merge = mergeCheckNeeded(all, base) && !checks.some((check) => check?.base === base);
+  const all = [...found.filter(({ name }) => name !== OWN), { name: OWN, record }];
+  const planned = record.mergeChecks.some((check) => check?.base === base);
+  const merge = !planned && mergeProblems(folder, all, base).length > 0;
   if (merge) {
     const report = `reports/merge-${base.slice(0, 12)}-${token()}.md`;
     record.mergeChecks.push({ base, reader: "", report });
   }
-  const file = join(folder, "record.json");
+  const file = join(folder, OWN);
   mkdirSync(join(folder, "reports"), { recursive: true });
-  writeFileSync(file, `${JSON.stringify(record, undefined, 2)}\n`);
+  // Nothing to add: a record that holds nothing would only ask for its author.
+  if (files.length > 0 || merge) writeFileSync(file, `${JSON.stringify(record, undefined, 2)}\n`);
   const read = files.filter(({ path }) => kindOf(path) !== "generated");
-  return { file, files: read.length, merge };
+  return { file, files: read.length, round: files.length > 0, merge };
 }
 
 /** The report files a record names; only those below `reports/` are ever read or written. */
@@ -149,13 +160,20 @@ export function exportRecords({ cwd, target, env = process.env }) {
   return records.length;
 }
 
-/** Where an imported record goes: onto its earlier copy, never over one that is further. */
+const findingsIn = (record) =>
+  record.rounds.reduce((sum, round) => sum + (round.findings?.length ?? 0), 0);
+
+/**
+ * Where an imported record goes, or undefined when it stays out: the record this clone wrote is
+ * never replaced, and no copy that holds more rounds or findings by an older one.
+ */
 function targetOf(found, record) {
   const same = found.find((entry) => entry.record.id === record.id);
-  if (same && same.record.rounds.length > record.rounds.length) {
-    throw new Error(`${same.name} here has more rounds than the imported copy of it.`);
-  }
-  return same?.name ?? `imported-${record.id}.json`;
+  if (same === undefined) return `imported-${record.id}.json`;
+  const further =
+    same.record.rounds.length > record.rounds.length ||
+    findingsIn(same.record) > findingsIn(record);
+  return same.name === OWN || further ? undefined : same.name;
 }
 
 /** Adds exported records to this branch's folder. They count only for identical file content. */
@@ -167,11 +185,15 @@ export function importRecords({ cwd, source, env = process.env }) {
   }
   const found = readable(folder);
   // Everything is decided before the first write, so that a refusal leaves nothing behind.
-  const files = records.map((record) => [
-    join(folder, targetOf(found, record)),
+  const taken = records.flatMap((record) => {
+    const name = targetOf(found, record);
+    return name === undefined ? [] : [{ name, record }];
+  });
+  const files = taken.map(({ name, record }) => [
+    join(folder, name),
     `${JSON.stringify(record, undefined, 2)}\n`,
   ]);
-  for (const path of records.flatMap(reportsOf)) {
+  for (const path of taken.flatMap(({ record }) => reportsOf(record))) {
     const text = reports[path];
     if (typeof text === "string") files.push([join(folder, reportPath(path)), text]);
   }
@@ -179,5 +201,5 @@ export function importRecords({ cwd, source, env = process.env }) {
     mkdirSync(dirname(file), { recursive: true });
     writeFileSync(file, text);
   }
-  return records.length;
+  return { taken: taken.length, kept: records.length - taken.length };
 }

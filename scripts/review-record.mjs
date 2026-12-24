@@ -22,9 +22,9 @@ function check(cwd) {
 }
 
 function planned(cwd) {
-  const { file, files, merge } = plan({ cwd });
+  const { file, files, round, merge } = plan({ cwd });
   const added = [
-    files > 0 ? `${String(files)} files to read` : undefined,
+    round ? `a round with ${String(files)} files to read` : undefined,
     merge ? "a merge check" : undefined,
   ].filter(Boolean);
   if (added.length === 0) console.log(`Nothing new to read. The record: ${file}`);
@@ -47,7 +47,9 @@ function run([command, ...args], cwd) {
     return 0;
   }
   if (command !== "import") return usage();
-  console.log(`${String(importRecords({ cwd, source: file }))} records imported`);
+  const { taken, kept } = importRecords({ cwd, source: file });
+  const left = kept > 0 ? `, ${String(kept)} kept as this clone has them` : "";
+  console.log(`${String(taken)} records imported${left}`);
   return 0;
 }
 
