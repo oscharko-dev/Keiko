@@ -1262,6 +1262,15 @@ posix("the comparison with GitHub", () => {
   });
   afterEach(cleanUp);
 
+  it("summarizes no folder that holds no report", () => {
+    mkdirSync(join(folder, "empty"));
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const target = join(folder, "empty.json.gz");
+    expect(compareMain(["summarize", join(folder, "empty"), target])).toBe(2);
+    expect(existsSync(target)).toBe(false);
+    vi.restoreAllMocks();
+  });
+
   /** One upload per name: a report, or the UI job's summary. */
   function uploaded(name, reports, ui = { "a.tsx": [1, 2] }) {
     mkdirSync(join(folder, name), { recursive: true });

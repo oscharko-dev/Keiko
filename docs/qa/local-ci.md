@@ -64,8 +64,7 @@ commits and over the one commit a squash merge would add, in a fresh checkout wi
 settings. Its archive is downloaded once, checked against the pinned SHA-256 and kept in
 `~/.cache/keiko/gitleaks`. A scan that cannot run, reports an error or reads fewer commits than add
 text or a new binary file is red, and so is a shallow clone, which may lack history the job scans. Commit first: it refuses uncommitted
-work, because that is not what you push. It starts no git filter, so a file that a filter such as LFS
-rewrote and that was touched since can count as changed; `git add` it again. It runs in two stages: first what has turned pull requests red,
+work, because that is not what you push. It runs in two stages: first what has turned pull requests red,
 then the slow checks that have not (formatting, the supply chain, the native type check).
 After the first stage it says what is red and what is still unchecked.
 

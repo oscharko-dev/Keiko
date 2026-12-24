@@ -195,7 +195,11 @@ function validateSecretScans(executable) {
     ['GITLEAKS_LOG_OPTS: "--text --no-textconv"', /GITLEAKS_LOG_OPTS:/gu],
     ['GIT_ATTR_SOURCE: "4b825dc642cb6eb9a060e54bf8d69288fbee4904"', /GIT_ATTR_SOURCE:/gu],
   ];
-  const setOnce = settings.every(([line, name]) => executable.includes(line) && count(name) === 1);
+  // Before the job's steps: a step's own environment would leave the other scan without it.
+  const jobs = executable.split(/\n(?= {2}[\w-]+:\n)/u);
+  const scanJob = jobs.find((job) => job.includes('gitleaks" git ')) ?? "";
+  const [jobSettings] = scanJob.split("\n    steps:\n");
+  const setOnce = settings.every(([line, name]) => jobSettings.includes(line) && count(name) === 1);
   if (asText !== scans || !setOnce) {
     problems.push("every Gitleaks scan must read every committed file as text");
   }

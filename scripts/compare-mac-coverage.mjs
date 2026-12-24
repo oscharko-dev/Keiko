@@ -78,7 +78,12 @@ export function summarize(folder) {
       [...files].map(([path, hits]) => [path.replace(`${WORKSPACE}/`, ""), counted(hits)]),
     ),
   ]);
-  return { tests, coverage: { ...Object.fromEntries(coverage), [UI]: summarizeUi(folder) } };
+  const ui = summarizeUi(folder);
+  // An empty summary would read as a run that differs, not as a folder that holds no run.
+  if (suites.size === 0 && Object.keys(ui).length === 0) {
+    throw new Error("the folder holds no report of a coverage job");
+  }
+  return { tests, coverage: { ...Object.fromEntries(coverage), [UI]: ui } };
 }
 
 /** The keys whose value differs, a missing one included. */

@@ -163,6 +163,13 @@ describe("external quality integration configuration", () => {
     ]) {
       expect(findings({ ciWorkflow: ciWorkflow.replace(from, to) })).toContain(finding);
     }
+    // Moved from the job to one step, it is still there once, and one scan runs without it.
+    const line = '      GITLEAKS_LOG_OPTS: "--text --no-textconv"\n';
+    const step = "      - name: Install the checksum-pinned Gitleaks OSS binary\n";
+    const own = `${step}        env:\n    ${line}`;
+    const moved = ciWorkflow.replace(line, "").replace(step, own);
+    expect(moved).toContain(own);
+    expect(findings({ ciWorkflow: moved })).toContain(finding);
   });
 
   it("does not let a commented invocation satisfy the zero-scan guard", () => {
