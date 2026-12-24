@@ -775,6 +775,18 @@ posix("the lock on proof reuse", () => {
     expect(proofs).toEqual({});
   });
 
+  it("judges each proof again when the wait is over, and says which it drops", async () => {
+    const pr = pullRequest();
+    const at = new Date(NOW - REGISTER.maxAgeHours * HOUR + MINUTE).toISOString();
+    publish(pr, FIRST, statementFor(pr, { at }));
+    publish(pr, CLAIM, claimFor(pr));
+    const { proofs, waited, text } = await verify(pr);
+    expect(waited).toBeGreaterThan(MINUTE);
+    expect(proofs).toEqual({});
+    expect(text).toContain(`${FIRST}: proven.`);
+    expect(text).toContain(`${FIRST}: not covered, it no longer stands after the wait.`);
+  });
+
   it("judges the age of the measurement again when the wait is over", async () => {
     const { pr } = proven();
     const jobs = () => controlJobs(NOW, { measured: NOW - 36 * HOUR + MINUTE });

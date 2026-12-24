@@ -156,6 +156,9 @@ export function judge({ register, check, proof, tree, definition, now }) {
   }
 }
 
+// Naming the empty graft file makes git print advice about grafts into the errors it reports.
+export const NO_GRAFT_ADVICE = ["-c", "advice.graftFileDeprecated=false"];
+
 export function git(args, cwd, env = process.env) {
   const read = { cwd, env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] };
   return execFileSync(GIT, args, read);

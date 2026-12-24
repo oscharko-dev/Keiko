@@ -33,6 +33,7 @@ import {
   definitionDigest,
   GIT,
   guardedChange,
+  NO_GRAFT_ADVICE,
   REGISTER_PATH,
   releasesVersion,
   WORKFLOW_PATH,
@@ -70,8 +71,7 @@ export const DEV = "refs/remotes/origin/dev";
 
 export { asStored };
 
-// Naming the empty graft file makes git print advice about grafts into the errors it reports.
-export const NO_GRAFT_ADVICE = ["-c", "advice.graftFileDeprecated=false"];
+export { NO_GRAFT_ADVICE };
 
 // No shell. A commit named on the command line is checked to be a full commit id before it gets here.
 function output(cwd, args) {

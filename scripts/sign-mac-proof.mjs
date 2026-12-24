@@ -7,7 +7,14 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { asStored, GIT, NAMESPACE, proofRef, SSH_KEYGEN } from "./verify-mac-proof.mjs";
+import {
+  asStored,
+  GIT,
+  NAMESPACE,
+  NO_GRAFT_ADVICE,
+  proofRef,
+  SSH_KEYGEN,
+} from "./verify-mac-proof.mjs";
 
 export function signText(text, keyFile, namespace = NAMESPACE) {
   const directory = mkdtempSync(join(tmpdir(), "keiko-sign-"));
@@ -33,7 +40,8 @@ const IDENTITY = {
 
 function git(cwd, args, input) {
   const env = { ...asStored(), ...IDENTITY };
-  return execFileSync(GIT, args, { cwd, encoding: "utf8", input, env }).trim();
+  const read = { cwd, encoding: "utf8", input, env };
+  return execFileSync(GIT, [...NO_GRAFT_ADVICE, ...args], read).trim();
 }
 
 /** Stores `files` (`{ name: content }`, names without a folder) as a commit without parents. */

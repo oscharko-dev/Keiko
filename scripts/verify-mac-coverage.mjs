@@ -318,6 +318,8 @@ function stillStanding(proofs, checkout, { now, log }) {
       commits.get(check.id) === proofs[check.id] &&
       judge(check, proofs[check.id], at) === undefined;
     const kept = coverageChecks(context.register).filter(holds);
+    const dropped = Object.keys(proofs).filter((id) => !kept.some((check) => check.id === id));
+    for (const id of dropped) log(`${id}: not covered, it no longer stands after the wait.`);
     return Object.fromEntries(kept.map(({ id }) => [id, proofs[id]]));
   } catch (error) {
     log(`No coverage proof is accepted: ${error.message.split("\n")[0]}.`);
