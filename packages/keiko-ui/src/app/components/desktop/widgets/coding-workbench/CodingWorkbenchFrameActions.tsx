@@ -118,13 +118,16 @@ export function useWorkbenchMenuActions(
     readonly hasEvents: boolean;
     readonly hasTask: boolean;
     readonly canQueue: boolean;
+    readonly planned?: number | undefined;
   },
 ): readonly ActionsMenuItem[] {
   const t = useCodingWorkbenchTranslate();
   return [
     {
       key: "schedules",
-      label: t("codingWorkbench.schedules.title"),
+      label: available.planned
+        ? t("codingWorkbench.schedules.menuCount", { count: available.planned })
+        : t("codingWorkbench.schedules.title"),
       disabled: !available.hasTask,
       icon: <ClockIcon size={16} />,
       onSelect: () => open("schedules"),

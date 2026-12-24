@@ -58,6 +58,8 @@ interface CodingWorkbenchSchedulesProps {
   readonly runActive: boolean;
   readonly onWakeMayHaveRun?: (() => Promise<boolean>) | undefined;
   readonly panel?: { readonly open: boolean; readonly onClose: () => void };
+  /** Hears how many continuations will wake this task, so the closed panel's owner can say so. */
+  readonly onPlanned?: ((count: number) => void) | undefined;
 }
 
 export function CodingWorkbenchSchedules({
@@ -65,10 +67,16 @@ export function CodingWorkbenchSchedules({
   runActive,
   onWakeMayHaveRun,
   panel,
+  onPlanned,
 }: CodingWorkbenchSchedulesProps): ReactNode {
   const t = useCodingWorkbenchTranslate();
   const view = useTaskSchedules(taskId, runActive, onWakeMayHaveRun);
-  if (taskId === undefined || panel?.open === false) return null;
+  useReportPlanned(view.schedules, onPlanned);
+  if (taskId === undefined) return null;
+  // A list that could not be read says so without the panel: nobody opens it to look for a failure.
+  if (panel?.open === false) {
+    return view.listFailed ? <ScheduleFailure retry={view.retry} /> : null;
+  }
   if (panel === undefined && view.schedules.length === 0) return null;
   const contents = (
     <ScheduleList view={view} runActive={runActive} labelled={panel === undefined} />
@@ -83,6 +91,28 @@ export function CodingWorkbenchSchedules({
     >
       {contents}
     </CodingWorkbenchReadPanel>
+  );
+}
+
+function useReportPlanned(
+  schedules: readonly CodingWorkbenchSchedule[],
+  onPlanned: ((count: number) => void) | undefined,
+): void {
+  const planned = schedules.filter((schedule) => schedule.status === "active").length;
+  useEffect(() => {
+    onPlanned?.(planned);
+    return (): void => onPlanned?.(0);
+  }, [planned, onPlanned]);
+}
+
+function ScheduleFailure({ retry }: { readonly retry: () => void }): ReactNode {
+  const t = useCodingWorkbenchTranslate();
+  return (
+    <div className={noticeStyles.cmpNotice} data-tone="error" role="alert">
+      <ErrorMark size={16} aria-hidden="true" />
+      <span>{t("codingWorkbench.schedules.error")}</span>
+      <Button onClick={retry}>{t("codingWorkbench.schedules.retry")}</Button>
+    </div>
   );
 }
 
@@ -130,13 +160,7 @@ function ScheduleList({
           </li>
         ))}
       </ul>
-      {failed ? (
-        <div className={noticeStyles.cmpNotice} data-tone="error" role="alert">
-          <ErrorMark size={16} aria-hidden="true" />
-          <span>{t("codingWorkbench.schedules.error")}</span>
-          <Button onClick={retry}>{t("codingWorkbench.schedules.retry")}</Button>
-        </div>
-      ) : null}
+      {failed ? <ScheduleFailure retry={retry} /> : null}
       {!failed && waiting !== undefined ? (
         <output>{t(`codingWorkbench.schedules.waitsFor.${waiting}`)}</output>
       ) : null}
@@ -162,6 +186,8 @@ function heldBy(error: unknown): ScheduleHold | undefined {
 interface ScheduleView {
   readonly schedules: readonly CodingWorkbenchSchedule[];
   readonly failed: boolean;
+  /** The read alone failed; a failed change is only met inside the open panel. */
+  readonly listFailed: boolean;
   readonly waiting: ScheduleHold | undefined;
   readonly busy: boolean;
   readonly loading: boolean;
@@ -212,6 +238,7 @@ function useTaskSchedules(
     ...action,
     loading: settledReads === 0,
     failed: listFailed || action.failed,
+    listFailed,
   };
 }
 
@@ -269,7 +296,7 @@ function useScheduleAction(
   runActive: boolean,
   { followRun, runReads }: RunFollow,
   reread: () => void,
-): Omit<ScheduleView, "schedules" | "loading"> {
+): Omit<ScheduleView, "schedules" | "loading" | "listFailed"> {
   const [failedFor, setFailedFor] = useState<string | undefined>(undefined);
   // `reads` is the count of shown run reads when the change was held: a later one settles it.
   const [heldFor, setHeldFor] = useState<HeldChange | undefined>(undefined);

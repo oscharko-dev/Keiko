@@ -788,6 +788,26 @@
         <div class="wf-approval wf-spec-columns" id="wf-approval-menu">
           <div class="wf-spec-stack">
             <h3 data-de="Aufgabenmenü">Task menu</h3>
+            <p
+              data-de="Geplante Fortsetzungen warten hinter dem Menü: ⋯ zählt sie ruhig, der Eintrag nennt die Zahl. Ohne geplante Fortsetzung steht keine Zahl da. Ein Lesefehler steht unter der Kopfzeile, ohne dass man das Menü öffnet."
+            >
+              Planned continuations wait behind the menu: ⋯ counts them quietly and the entry names
+              the number. With none there is no number. A failed read stands below the header,
+              without opening the menu.
+            </p>
+            <span class="wf-spec-count-host"
+              ><button
+                type="button"
+                class="wf-spec-btn"
+                aria-label="Task actions"
+                aria-describedby="wf-menu-count"
+              >
+                ⋯</button
+              ><span class="wf-spec-count" aria-hidden="true">2</span
+              ><span hidden id="wf-menu-count" data-de="2 geplante Fortsetzungen"
+                >2 scheduled continuations</span
+              ></span
+            >
             <div class="wf-spec-card wf-spec-menu">
               <button type="button" class="wf-spec-btn" data-de="Weitere Workbench öffnen">
                 Open another Workbench</button
@@ -800,8 +820,8 @@
               <button type="button" class="wf-spec-btn" data-de="Fortsetzen in …">
                 Continue in…
               </button>
-              <button type="button" class="wf-spec-btn" data-de="Geplante Fortsetzungen">
-                Scheduled continuations
+              <button type="button" class="wf-spec-btn" data-de="Geplante Fortsetzungen · 2">
+                Scheduled continuations · 2
               </button>
               <button type="button" class="wf-spec-btn" data-de="Posteingang · 1 offen">
                 Inbox · 1 waiting
@@ -3927,8 +3947,7 @@ received "1.0 s"</pre>
           <p>
             Approved here and not built yet: "Allow for this task" and "Deny and tell Keiko…" on the
             decision card, the scope switch "This turn · Whole task", "Revert file", free-text line
-            comments, a waiting count on ⋯, collapsed earlier turns and the single tool-name
-            catalog.
+            comments, collapsed earlier turns and the single tool-name catalog.
           </p>
         </div>
         <table class="wf-tbl">

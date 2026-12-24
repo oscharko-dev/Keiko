@@ -8912,6 +8912,31 @@ describe("CodingWorkbenchWindow approved-skills channel state (#3417)", () => {
     expect(retry).toHaveBeenCalledOnce();
   });
 
+  // #4947: a failed read hid inside the information popover, where nobody looks for it.
+  it("says that the skills could not be read without the information popover", async () => {
+    const retry = vi.fn();
+    skillsHookMock.mockReturnValue({ status: "unavailable", skills: null, retry });
+    renderWorkbench(
+      liveState({
+        run: {
+          status: "ready",
+          error: null,
+          value: snapshot({ state: "running", runId: "run-1" }),
+        },
+        events: [event(1)],
+      }),
+      actions(),
+      undefined,
+      activeWorkspaceWithBinding("/repos/keiko-checkout", "/repos/keiko-checkout"),
+    );
+
+    const notice = screen.getByTestId("coding-skills-unread");
+    expect(notice).toHaveAttribute("data-tone", "hint");
+    expect(notice).toHaveTextContent("The approved skills could not be read.");
+    await userEvent.click(within(notice).getByRole("button", { name: "Try again" }));
+    expect(retry).toHaveBeenCalledOnce();
+  });
+
   it("keeps a ready empty listing silent", () => {
     skillsHookMock.mockReturnValue({ status: "ready", skills: null, retry: vi.fn() });
     renderWorkbench(

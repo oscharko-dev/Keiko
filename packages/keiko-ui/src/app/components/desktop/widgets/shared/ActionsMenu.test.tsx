@@ -19,6 +19,37 @@ function items(onSelect: (key: string) => void): readonly ActionsMenuItem[] {
 }
 
 describe("ActionsMenu", () => {
+  it("counts what waits behind the menu on its trigger and says what it counts", async () => {
+    const { container } = render(
+      <ActionsMenu
+        label="More actions"
+        items={items(vi.fn())}
+        disabled={false}
+        testId="menu"
+        count={{ value: 2, description: "2 scheduled continuations" }}
+      />,
+    );
+    const trigger = screen.getByTestId("menu");
+    expect(trigger).toHaveAccessibleName("More actions");
+    expect(trigger).toHaveAccessibleDescription("2 scheduled continuations");
+    expect(container).toHaveTextContent("2");
+    expect(await axe(container)).toHaveNoViolations();
+  });
+
+  it("shows no count when nothing waits", () => {
+    const { container } = render(
+      <ActionsMenu
+        label="More actions"
+        items={items(vi.fn())}
+        disabled={false}
+        testId="menu"
+        count={{ value: 0, description: "" }}
+      />,
+    );
+    expect(screen.getByTestId("menu")).not.toHaveAccessibleDescription();
+    expect(container).not.toHaveTextContent("0");
+  });
+
   it("opens on the trigger, focuses the first item and runs the chosen one", async () => {
     const chosen = vi.fn();
     const { container } = render(

@@ -265,3 +265,44 @@ describe("CodingWorkbenchSchedules", () => {
     expect(await axe(container)).toHaveNoViolations();
   });
 });
+
+// Planned continuations sit behind the task menu: the Workbench has to say that there are some, and
+// that they could not be read, while their panel is closed (#4947).
+describe("CodingWorkbenchSchedules while its panel is closed", () => {
+  const closed = { open: false, onClose: (): void => undefined };
+
+  it("reports how many continuations are planned", async () => {
+    const onPlanned = vi.fn();
+    listed([
+      schedule(),
+      schedule({ id: "aut_two" }),
+      schedule({ id: "aut_off", status: "paused" }),
+    ]);
+    const { container, unmount } = render(
+      <CodingWorkbenchSchedules
+        taskId="task-7"
+        runActive={false}
+        panel={closed}
+        onPlanned={onPlanned}
+      />,
+    );
+    await waitFor(() => {
+      expect(onPlanned).toHaveBeenLastCalledWith(2);
+    });
+    expect(container).toBeEmptyDOMElement();
+    unmount();
+    expect(onPlanned).toHaveBeenLastCalledWith(0);
+  });
+
+  it("shows a failed read with its retry", async () => {
+    vi.mocked(fetchCodingSchedules).mockRejectedValue(new Error("offline"));
+    render(<CodingWorkbenchSchedules taskId="task-7" runActive={false} panel={closed} />);
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("The schedules could not be read");
+    listed([]);
+    fireEvent.click(within(alert).getByRole("button", { name: "Retry" }));
+    await waitFor(() => {
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    });
+  });
+});

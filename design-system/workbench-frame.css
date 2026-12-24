@@ -755,6 +755,29 @@
   color: var(--fg-muted);
   font-family: var(--font-mono);
 }
+/* What waits behind the task menu, counted on its ⋯ trigger (shared/ActionsMenu.tsx). */
+.wf-spec-count-host {
+  position: relative;
+  align-self: flex-start;
+}
+
+.wf-spec-count {
+  position: absolute;
+  top: -5px;
+  right: -5px;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 var(--space-1);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-pill);
+  background: var(--surface-secondary);
+  color: var(--text-primary);
+  font-size: var(--text-caption);
+  font-variant-numeric: tabular-nums;
+  line-height: 13px;
+  text-align: center;
+}
+
 .wf-spec-btn {
   font: inherit;
   color: inherit;

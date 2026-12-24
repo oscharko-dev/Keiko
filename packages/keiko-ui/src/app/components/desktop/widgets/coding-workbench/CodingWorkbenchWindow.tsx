@@ -59,6 +59,7 @@ import {
 import { TranscriptFind, TranscriptSearch } from "./CodingWorkbenchTranscriptFind";
 import { useWorkbenchStopShortcut } from "./useWorkbenchStopShortcut";
 import { useWorkbenchReviewHandoff } from "./codingWorkbenchReviewHandoff";
+import type { ActionsMenuCount } from "../shared/ActionsMenu";
 import { CodingWorkbenchSchedules } from "./CodingWorkbenchSchedules";
 import { CodingWorkbenchToolCheck, useReadinessFocus } from "./CodingWorkbenchToolCheck";
 import { CodingTaskForkNotice, completedTaskTitle } from "./CodingTaskForkNotice";
@@ -284,7 +285,10 @@ import {
   type CodingWorkbenchRunWorkspace,
   type CodingWorkbenchRunWorkspaceBinding,
 } from "./useCodingWorkbenchRunWorkspace";
-import { ApprovedSkillsDisclosure } from "./CodingWorkbenchApprovedSkills";
+import {
+  ApprovedSkillsDisclosure,
+  ApprovedSkillsReadNotice,
+} from "./CodingWorkbenchApprovedSkills";
 import { CodingWorkbenchPairingHold, useHeldNotice } from "./codingWorkbenchPairingHold";
 import { CodingWorkbenchMcpServers } from "./CodingWorkbenchMcpServers";
 import {
@@ -3145,6 +3149,7 @@ function WorkbenchNotices({
         onOpenSettings={columns.onOpenSettings}
       />
       <CodingWorkbenchToolCheck state={state} onCheck={columns.actions.setSelectedModel} />
+      <ApprovedSkillsReadNotice status={columns.skills.status} retry={columns.skills.retry} />
       {columns.repositoryRoot !== null && workbenchRuntimeDisabled(state) ? (
         <WorkbenchNotice tone="info">{t("codingWorkbench.runtime.disabled")}</WorkbenchNotice>
       ) : null}
@@ -3173,10 +3178,11 @@ function WorkbenchHeader({
   const { columns } = menu;
   const { runIsActive, runWorkspace, state, activeWorkspace } = columns;
   const taskId = columns.history.detail?.task.id;
+  const [planned, setPlanned] = useState(0);
   return (
     <header className={styles["cmp-workbench-header"]}>
       <div className={styles.cmpHeaderRow}>
-        <WorkbenchHeaderMenu {...menu} />
+        <WorkbenchHeaderMenu {...menu} planned={planned} />
         <NewWorkbenchButton onOpen={columns.onOpenWorkbench} />
       </div>
       <CodingWorkbenchTrustAffordance
@@ -3191,6 +3197,7 @@ function WorkbenchHeader({
         runActive={runIsActive}
         onWakeMayHaveRun={columns.actions.readRunQuietly}
         panel={schedules}
+        onPlanned={setPlanned}
       />
     </header>
   );
@@ -3218,14 +3225,22 @@ function menuAvailability({
   };
 }
 
+// The continuations waiting behind the task menu, counted on it and named for assistive technology.
+function plannedCount(planned: number, t: CodingWorkbenchTranslate): ActionsMenuCount {
+  const key =
+    planned === 1 ? "codingWorkbench.schedules.planned.one" : "codingWorkbench.schedules.planned";
+  return { value: planned, description: t(key, { count: planned }) };
+}
+
 function WorkbenchHeaderMenu({
   columns,
   onChanges,
   openPanel,
-}: WorkbenchHeaderMenuProps): ReactNode {
+  planned,
+}: WorkbenchHeaderMenuProps & { readonly planned: number }): ReactNode {
   const { repositoryRoot, runIsActive, runWorkspace, state, history, skills } = columns;
   const t = useCodingWorkbenchTranslate();
-  const menu = useWorkbenchMenuActions(openPanel, menuAvailability(columns));
+  const menu = useWorkbenchMenuActions(openPanel, { ...menuAvailability(columns), planned });
   return (
     <SessionContextBar
       state={state}
@@ -3252,6 +3267,7 @@ function WorkbenchHeaderMenu({
           active={runIsActive}
           onHistory={columns.onOpenHistory}
           onChanges={onChanges}
+          menuCount={plannedCount(planned, t)}
           menuActions={[
             {
               key: "information",

@@ -16,8 +16,12 @@ import {
 import type { CodingWorkbenchMessageKey } from "./coding-workbench-i18n.en";
 import { DisclosureChevron } from "./CodingWorkbenchDisclosureChevron";
 import styles from "./CodingWorkbenchWindow.module.css";
+import { Icons } from "../../Icons";
+import { Button } from "../shared/Button";
+import { InlineMessage } from "../shared/InlineMessage";
 import { useHeldNotice } from "./codingWorkbenchPairingHold";
 
+const InfoIcon = Icons.info;
 const SKILLS_LABEL_ID = "coding-workbench-skills-label";
 
 // One label per closed category and per closed unavailable reason: a vocabulary the contract fixes,
@@ -82,6 +86,37 @@ export function ApprovedSkillsDisclosure({
         ))}
       </ul>
     </details>
+  );
+}
+
+/**
+ * The failed read of the approved skills, told where the person looks: the disclosure above sits in
+ * the information popover, which nobody opens to look for a failure (#4947).
+ */
+export function ApprovedSkillsReadNotice({
+  status,
+  retry,
+}: {
+  readonly status: CodingWorkbenchSkillsStatus;
+  readonly retry: () => void;
+}): ReactNode {
+  const t = useCodingWorkbenchTranslate();
+  const held = useHeldNotice("skills", status === "unavailable");
+  if (held || status !== "unavailable") return null;
+  return (
+    <InlineMessage
+      compact
+      announce
+      tone="hint"
+      data-testid="coding-skills-unread"
+      icon={<InfoIcon size={16} />}
+      title={t("codingWorkbench.skills.unavailable")}
+      actions={
+        <Button size="sm" onClick={retry}>
+          {t("codingWorkbench.skills.retry")}
+        </Button>
+      }
+    />
   );
 }
 

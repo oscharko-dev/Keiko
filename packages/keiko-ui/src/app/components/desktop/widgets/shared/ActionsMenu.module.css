@@ -3,6 +3,24 @@
   position: relative;
 }
 
+.cmpActionsMenuCount {
+  position: absolute;
+  top: -5px;
+  right: -5px;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 var(--space-1);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-pill);
+  background: var(--surface-secondary);
+  color: var(--text-primary);
+  font-size: var(--text-caption);
+  font-variant-numeric: tabular-nums;
+  line-height: 13px;
+  text-align: center;
+  pointer-events: none;
+}
+
 .cmpActionsMenuList {
   position: absolute;
   z-index: 20;
@@ -83,4 +101,13 @@
 .cmpActionsMenuItemText small {
   color: var(--text-secondary);
   font-size: 11.5px;
+}
+
+@media (forced-colors: active) {
+  .cmpActionsMenuCount {
+    forced-color-adjust: none;
+    border-color: CanvasText;
+    background: Canvas;
+    color: CanvasText;
+  }
 }
