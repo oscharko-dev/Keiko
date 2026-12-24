@@ -64,8 +64,9 @@ the tree it describes.
    repository path.
 4. Enter every finding of the round under `findings`: `part`, `summary` and `status`, `confirmed` or `refuted`.
    A refuted one has a `reason`. A confirmed one has `cause`, `proof` and `fix`, the path of the file that fixes
-   it, which another round has to read, or the path of a file it gives back to `dev`. One that was there before has `preExisting: true` and `followUp`. A round
-   with findings names a `verifier`.
+   it, which a later round has to read, or a file that it gives back to `dev`. The check sees that the fix was
+   read, not that it holds. One that was there before has `preExisting: true` and `followUp`. A round with
+   findings names a `verifier`.
 5. Commit the fixes and run `plan` again, until the last round confirms nothing that must be fixed.
 6. When `dev` was merged after a round, `plan` adds a merge check: one reader checks the change against the merged
    tree and fills in `reader` and the report. A check that came with a bundle counts for the rounds of its own
@@ -80,9 +81,8 @@ generator or check proves them.
 
 `.git` travels in no bundle. `npm run review:record -- export <file>` writes the records and reports of the
 checked-out branch into one file that goes with it, and `import <file>` adds them to the checked-out branch of the
-other clone, where they count only for identical content. An import never replaces the record that clone wrote,
-nor a copy that holds more rounds,
-findings or confirmed findings.
+other clone, where they count only for identical content. An import never replaces the record that clone wrote.
+Another copy of an imported record replaces it only with `import --replace <file>`.
 
 The record is demanded for content on its way to `dev`. A contributor whose work the maintainers review before it
 gets there is known by the `user.email` of their clone (the list is in `scripts/lib/review-record/check.mjs`); there

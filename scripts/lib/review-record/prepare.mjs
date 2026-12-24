@@ -160,26 +160,23 @@ export function exportRecords({ cwd, target, env = process.env }) {
   return records.length;
 }
 
-const findingsIn = (record) => record.rounds.flatMap((round) => round.findings ?? []);
-const confirmedIn = (record) =>
-  findingsIn(record).filter((finding) => finding?.status === "confirmed").length;
-
 /**
- * Where an imported record goes, or undefined when it stays out: the record this clone wrote is
- * never replaced, and no copy that holds more rounds, findings or confirmed ones by an older one.
+ * Where an imported record goes, or undefined when it stays out. The record this clone wrote is never
+ * replaced, and another copy that differs only when the person says so: which of two is newer cannot
+ * be told from them.
  */
-function targetOf(found, record) {
+function targetOf(found, record, replace) {
   const same = found.find((entry) => entry.record.id === record.id);
   if (same === undefined) return `imported-${record.id}.json`;
-  const further =
-    same.record.rounds.length > record.rounds.length ||
-    findingsIn(same.record).length > findingsIn(record).length ||
-    confirmedIn(same.record) > confirmedIn(record);
-  return same.name === OWN || further ? undefined : same.name;
+  if (same.name === OWN) return undefined;
+  if (replace || JSON.stringify(same.record) === JSON.stringify(record)) return same.name;
+  throw new Error(
+    `${same.name} holds another copy of this record. "import --replace" takes the imported one.`,
+  );
 }
 
 /** Adds exported records to this branch's folder. They count only for identical file content. */
-export function importRecords({ cwd, source, env = process.env }) {
+export function importRecords({ cwd, source, replace = false, env = process.env }) {
   const folder = recordFolder(gitOf(cwd), env);
   const { records, reports } = JSON.parse(readFileSync(source, "utf8"));
   if (!Array.isArray(records) || !records.every(isRecord) || !isObject(reports)) {
@@ -188,7 +185,7 @@ export function importRecords({ cwd, source, env = process.env }) {
   const found = readable(folder);
   // Everything is decided before the first write, so that a refusal leaves nothing behind.
   const taken = records.flatMap((record) => {
-    const name = targetOf(found, record);
+    const name = targetOf(found, record, replace);
     return name === undefined ? [] : [{ name, record }];
   });
   const files = taken.map(({ name, record }) => [

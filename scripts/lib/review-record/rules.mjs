@@ -4,7 +4,7 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { join, normalize, sep } from "node:path";
 
-import { linesBetween, stateIn } from "./git.mjs";
+import { linesBetween } from "./git.mjs";
 
 export const ROLES = Object.freeze(["code", "documents", "tests"]);
 /** The most changed lines of one part with more than one file, per role. */
@@ -148,46 +148,32 @@ function roleProblems(round) {
 
 const filesOf = (round) => [...round.parts.map((part) => part.files), round.generated ?? {}];
 
-/** What the file was when the finding was raised: as its round read it, else as that round's head. */
-function raisedState(git, round, path) {
-  const read = filesOf(round).find((files) => files[path] !== undefined);
-  if (read !== undefined) return read[path][1];
-  const known = git.run(["cat-file", "-e", `${round.to}^{commit}`]).status === 0;
-  return known ? stateIn(git, round.to, path) : undefined;
-}
-
-const insideRepository = (path) =>
-  filled(path) && !path.startsWith("/") && !path.split("/").includes("..");
-
 const readsOf = (rounds, path) =>
   rounds.flatMap(filesOf).flatMap((files) => (files[path] === undefined ? [] : [files[path]]));
 
 /**
- * The fix is a change that another round read, or the file is back to what `dev` has, so that there
- * is nothing to read. What is pushed did not go back to the state the finding was raised on, also not
- * as a merge with what `dev` brought since. Where this clone cannot tell that state, only a later
- * round of the same record shows the fix.
+ * A fix is a change that was read after the finding: in a later round of the same record, or in
+ * another record as what is pushed now. A file given back to `dev` leaves nothing to read. A file
+ * that is still as the finding's round read it is not fixed. Only the recorded states are compared,
+ * never a commit, so that the answer is the same in every clone.
  */
-function fixProblem({ git, rounds, own, head, onDev, merged }, round, finding) {
-  if (!insideRepository(finding.fix)) return "names no file that fixes it";
-  const raised = raisedState(git, round, finding.fix);
-  const now = head(finding.fix);
-  if (raised !== undefined && (now === raised || now === merged(finding.fix, raised, round.base))) {
-    return `has ${finding.fix} as it was when the finding was raised: not fixed, or taken back`;
+function fixProblem({ rounds, own, head, onDev }, round, finding) {
+  const { fix } = finding;
+  if (!filled(fix) || readsOf(rounds, fix).length === 0) {
+    return "names no file that a round read as its fix";
   }
-  const others =
-    raised === undefined
-      ? own.slice(own.indexOf(round) + 1)
-      : rounds.filter((other) => other !== round);
-  if (
-    readsOf(others, finding.fix).some(([before, after]) => before !== after && after !== raised)
-  ) {
+  const now = head(fix);
+  const [raised] = readsOf([round], fix).map(([, after]) => after);
+  if (now === raised) {
+    return `has ${fix} as it was when the finding was raised: not fixed, or taken back`;
+  }
+  const changes = (list) => readsOf(list, fix).filter(([before, after]) => before !== after);
+  const later = changes(own.slice(own.indexOf(round) + 1));
+  const elsewhere = changes(rounds.filter((other) => !own.includes(other)));
+  if (later.length > 0 || elsewhere.some(([, after]) => after === now) || now === onDev(fix)) {
     return undefined;
   }
-  // Only a file that a round has read can be given back; a mistyped path is on `dev` as well.
-  const known = raised !== undefined && readsOf(rounds, finding.fix).length > 0;
-  if (known && now === onDev(finding.fix)) return undefined;
-  return `has no other round that read the fix in ${finding.fix}`;
+  return `has no later round that read the fix in ${fix}`;
 }
 
 function confirmedProblems(context, round, finding) {
@@ -250,7 +236,7 @@ export function isRecord(record) {
 
 /**
  * The problems of one record. `rounds` are those of all records, so that a fix read elsewhere
- * counts; `head` gives the pushed state of a path, `merged` what a clean merge makes of one.
+ * counts; `head` gives the pushed state of a path, `onDev` the one it has on `dev`.
  */
 export function recordProblems(context, record) {
   const { git } = context;

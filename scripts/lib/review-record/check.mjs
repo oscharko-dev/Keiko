@@ -128,8 +128,6 @@ export function reviewProblems({ cwd, base, env = process.env }) {
     rounds: records.flatMap(({ record }) => record.rounds),
     head: (path) => stateIn(git, "HEAD", path),
     onDev: (path) => stateIn(git, base, path),
-    merged: (path, state, under) =>
-      mergedState(git, stateIn(git, under, path), state, stateIn(git, base, path)),
   };
   const problems = broken.map(({ name }) => `${name} is not a readable review record`);
   for (const { name, record } of records) {
