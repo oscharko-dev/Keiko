@@ -3838,6 +3838,15 @@ function voiceTurnModelId(
   return selected?.kind === "chat" ? selected.id : chat?.selectedModel;
 }
 
+// The cut note of the answer being spoken; the transcript is read only while there is one.
+function useSpokenCutNote(
+  messages: readonly ChatMessage[],
+  answer: ChatMessage | undefined,
+): string | undefined {
+  const facts = useCutFacts(answer === undefined ? NO_MESSAGES : messages);
+  return useCutAnswerText(facts.get(answer?.id ?? "")?.records, answer?.content ?? "")?.note;
+}
+
 function ComposerCoreImpl({
   ready,
   reading,
@@ -3998,12 +4007,7 @@ function ComposerCoreImpl({
     turnEndOfAnswer(messages, voiceAnswer),
     voiceAnswer?.content ?? "",
   );
-  // Read only while an answer is spoken.
-  const voiceCutFacts = useCutFacts(voiceAnswer === undefined ? NO_MESSAGES : messages);
-  const voiceCutText = useCutAnswerText(
-    voiceCutFacts.get(voiceAnswer?.id ?? "")?.records,
-    voiceAnswer?.content ?? "",
-  );
+  const voiceCutNote = useSpokenCutNote(messages, voiceAnswer);
   const playback = useAssistantSpeech({
     profile: voiceCapability?.profile ?? "none",
     // Only the canonical assistant answer produced after a spoken user turn is eligible. Typed chat and
@@ -4015,7 +4019,7 @@ function ComposerCoreImpl({
         ? undefined
         : speechTextWithNote(
             voiceTurnEndText ?? speakableAnswerText(voiceAnswer),
-            joinAnswerNotes(voiceClaimNoticeText, voiceCutText?.note),
+            joinAnswerNotes(voiceClaimNoticeText, voiceCutNote),
           ),
     preparation: voiceAnswer === undefined ? undefined : speechPreparationEvidence(voiceAnswer),
     messageId: voiceAnswer?.id,

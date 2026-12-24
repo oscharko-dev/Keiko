@@ -1,5 +1,4 @@
 import { CHAT_CUT_ANSWERS_COLUMN } from "./chatCutAnswers.js";
-import type { CutQuestion } from "./types.js";
 import { decodeStoredDocumentContext, encodeStoredDocumentContext } from "./chatDocumentContext.js";
 import { projectChatToolMutationHistory } from "./chatToolMutationProjection.js";
 import { decodeChatToolTranscriptForHistory, withChatCutAnswers } from "./chatToolTranscript.js";
@@ -29,6 +28,7 @@ import type {
   WorkflowStatus,
   GatewayHistoryVisitor,
   ChatMessagePage,
+  CutQuestion,
 } from "./types.js";
 import { invalidRequest, notFound, UiStoreError } from "./errors.js";
 
