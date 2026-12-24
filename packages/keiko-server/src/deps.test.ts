@@ -1,3 +1,4 @@
+import { installationDenialCause } from "./launch-directory.js";
 import {
   chatAuthorityFixture,
   CHAT_AUTHORITY_TEST_NOW,
@@ -2571,6 +2572,45 @@ describe("buildUiHandlerDeps — UiStore wiring (ADR-0013)", () => {
       }
     });
   }
+
+  // #4847: the UI data folder of an explicit `--ui-db` holds more than the database (the gateway
+  // configuration, memory, managed checkouts), so the folder and everything in it is Keiko's own.
+  it("names the folder of an explicit UI database as a data folder", async () => {
+    const data = realpathSync(tmp("db-folder-"));
+    mkdirSync(join(data, "memory"));
+    const deps = buildUiHandlerDeps({
+      configPath: undefined,
+      evidenceDir: tmp("ev-db-folder-"),
+      env: { KEIKO_STATE_DIR: tmp("state-db-folder-") },
+      uiDbPath: join(data, "keiko-ui.db"),
+    });
+
+    try {
+      expect(installationDenialCause(data)).toBe("keiko-data-folder");
+      expect(installationDenialCause(join(data, "memory"))).toBe("keiko-data-folder");
+    } finally {
+      await deps.dispose?.();
+    }
+  });
+
+  it("does not turn the home folder into a data folder when the UI database lies in it", async () => {
+    const home = realpathSync(tmp("db-home-"));
+    mkdirSync(join(home, "work"));
+    vi.stubEnv("HOME", home);
+    vi.stubEnv("USERPROFILE", home);
+    const deps = buildUiHandlerDeps({
+      configPath: undefined,
+      evidenceDir: tmp("ev-db-home-"),
+      env: { KEIKO_STATE_DIR: tmp("state-db-home-") },
+      uiDbPath: join(home, "keiko-ui.db"),
+    });
+
+    try {
+      expect(installationDenialCause(join(home, "work"))).toBeUndefined();
+    } finally {
+      await deps.dispose?.();
+    }
+  });
 
   // ADR-0121 D9: a Keiko that runs inside its own program folder (folder packages, managed portable
   // launch) holds program files and, in a team package, the gateway token; it starts with no

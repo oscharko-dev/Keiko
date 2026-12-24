@@ -386,7 +386,8 @@ export interface WorkspaceLifecycleServiceDeps extends WorkspaceActivityLogSeam 
   readonly store: WorkspaceInstanceStore;
   readonly activePointerStore: ActiveWorkspacePointerStore;
   /** Whether the workspace's repository still belongs to the project registry at selection. */
-  readonly repositoryRegistered?: ((repositoryRoot: string) => boolean) | undefined;
+  readonly repositoryRegistered?:
+    ((repositoryRoot: string, correlationId: string | undefined) => boolean) | undefined;
   // The Keiko-owned managed worktree root. Active binding re-proves persisted paths are still
   // contained before exposing them to task-bound surfaces.
   readonly managedRoot: string;

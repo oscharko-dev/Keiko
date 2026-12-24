@@ -55,23 +55,6 @@ function systemName(path: string): string | undefined {
   return resolved.kind === "named" ? resolved.name : undefined;
 }
 
-/**
- * The folder of the UI database as a data folder, unless it is the home folder itself, also under a
- * linked name: a database placed directly there must not turn everything a person owns into
- * Keiko's data.
- */
-export function uiDbDataFolder(uiDbPath: string, home: string = homedir()): string | undefined {
-  const folder = dirname(uiDbPath);
-  const isHome =
-    isSameFolder(folder, home) ||
-    isSameFolder(systemName(folder) ?? folder, systemName(home) ?? home);
-  return isHome ? undefined : folder;
-}
-
-function isSameFolder(left: string, right: string): boolean {
-  return containsPath(left, right) && containsPath(right, left);
-}
-
 // The system's name of a launch directory, kept per directory: the working directory of a running
 // Keiko does not change. A launch directory that cannot be resolved is refused as it was given, and
 // only for this call: a passing failure (a share not yet mounted, a scan holding the folder) must
@@ -277,26 +260,26 @@ async function dataFolderDenialAsync(
   return (await overlapsKeikoDataFolderAsync(path, systemPath)) ? "keiko-data-folder" : undefined;
 }
 
-// A data folder's operating-system name (links followed, Windows short names written out), kept
-// per folder once resolved. A folder that does not exist yet, or cannot be resolved, keeps its
-// spelling, uncached, so the name is asked again later; the lexical comparison still applies, so
+// The operating-system names a data folder has had (links followed, Windows short names written
+// out). The name is asked again on every check, so a re-pointed link protects its new target; the
+// earlier names stay, because the running server still holds what it opened there. A folder that
+// does not exist yet, or cannot be resolved, adds nothing; the lexical comparison still applies, so
 // this never admits a path.
-const dataFolderNames = new Map<string, string>();
+const dataFolderNames = new Map<string, Set<string>>();
 
-function rememberedName(folder: string, resolved: SystemName): string {
-  if (resolved.kind !== "named") return folder;
-  dataFolderNames.set(folder, resolved.name);
-  return resolved.name;
+function folderNames(folder: string, resolved: SystemName): readonly string[] {
+  const names = dataFolderNames.get(folder) ?? new Set([folder]);
+  if (resolved.kind === "named") names.add(resolved.name);
+  dataFolderNames.set(folder, names);
+  return [...names];
 }
 
-function folderSystemName(folder: string): string {
-  return dataFolderNames.get(folder) ?? rememberedName(folder, resolveSystemName(folder));
+function folderSystemNames(folder: string): readonly string[] {
+  return folderNames(folder, resolveSystemName(folder));
 }
 
-async function folderSystemNameAsync(folder: string): Promise<string> {
-  return (
-    dataFolderNames.get(folder) ?? rememberedName(folder, await resolveSystemNameAsync(folder))
-  );
+async function folderSystemNamesAsync(folder: string): Promise<readonly string[]> {
+  return folderNames(folder, await resolveSystemNameAsync(folder));
 }
 
 // A data folder that lies in a `.keiko` folder below a folder is the designed layout of a Keiko
@@ -318,6 +301,18 @@ function overlaps(folder: string, path: string): boolean {
   return containsPath(path, folder) && !inKeikoRuntimeRoot(folder, path);
 }
 
+// Whether one of a data folder's names is, lies inside or holds the path under either of the path's
+// names.
+function namesOverlap(
+  names: readonly string[],
+  path: string,
+  pathName: string | undefined,
+): boolean {
+  return names.some(
+    (name) => overlaps(name, path) || (pathName !== undefined && overlaps(name, pathName)),
+  );
+}
+
 /**
  * Whether an absolute path is one of Keiko's data folders, lies inside one, or contains one. Both
  * the given spellings and the operating system's names are compared; `pathName` is the path's own
@@ -330,12 +325,7 @@ export function overlapsKeikoDataFolder(
   folders: readonly string[] = keikoDataFolders(),
 ): boolean {
   if (!isAbsolute(path)) return false;
-  return folders.some((folder) => {
-    if (overlaps(folder, path)) return true;
-    const folderName = folderSystemName(folder);
-    if (folderName !== folder && overlaps(folderName, path)) return true;
-    return pathName !== undefined && pathName !== path && overlaps(folderName, pathName);
-  });
+  return folders.some((folder) => namesOverlap(folderSystemNames(folder), path, pathName));
 }
 
 /** `overlapsKeikoDataFolder` for an asynchronous caller: folder names never block the event loop. */
@@ -345,12 +335,8 @@ export async function overlapsKeikoDataFolderAsync(
   folders: readonly string[] = keikoDataFolders(),
 ): Promise<boolean> {
   if (!isAbsolute(path)) return false;
-  const names = await Promise.all(folders.map(folderSystemNameAsync));
-  return folders.some((folder, index) => {
-    const folderName = names[index] ?? folder;
-    if (overlaps(folder, path) || overlaps(folderName, path)) return true;
-    return pathName !== undefined && pathName !== path && overlaps(folderName, pathName);
-  });
+  const names = await Promise.all(folders.map(folderSystemNamesAsync));
+  return names.some((folderName) => namesOverlap(folderName, path, pathName));
 }
 
 /**
@@ -366,13 +352,8 @@ export async function insideKeikoDataFolderAsync(
   // parent that does not exist.
   const resolved = await resolveSystemNameAsync(path);
   const pathName = resolved.kind === "named" ? resolved.name : path;
-  const names = await Promise.all(folders.map(folderSystemNameAsync));
-  return folders.some((folder, index) => {
-    const folderName = names[index] ?? folder;
-    return [folder, folderName].some(
-      (name) => containsPath(name, path) || containsPath(name, pathName),
-    );
-  });
+  const names = (await Promise.all(folders.map(folderSystemNamesAsync))).flat();
+  return names.some((name) => containsPath(name, path) || containsPath(name, pathName));
 }
 
 /**
@@ -390,5 +371,5 @@ export function holdsKeikoDataFolder(
   const resolved = systemName(path) ?? path;
   const holds = (folder: string): boolean =>
     containsPath(path, folder) || (path !== resolved && containsPath(resolved, folder));
-  return folders.some((folder) => holds(folder) || holds(folderSystemName(folder)));
+  return folders.some((folder) => folderSystemNames(folder).some(holds));
 }

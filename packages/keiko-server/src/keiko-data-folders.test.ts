@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, unlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -13,6 +13,7 @@ import {
   uiDbDataFolder,
 } from "./launch-directory.js";
 import { isRegisteredLocalRoot, keikoOwnRootRefused } from "./task-workspace/canonical-root.js";
+import { folderView } from "./task-workspace/folder-workspace.js";
 import { resetServerLogger } from "../../../tests/support/activity-log-test-support.js";
 import { createBufferedServerLogSink } from "../../../tests/support/buffered-server-log.js";
 import { createServerLogger, setServerLogger } from "./observability/index.js";
@@ -185,9 +186,9 @@ describe("Keiko's own data folders (#4847)", () => {
           { path: project },
         ],
       };
-      expect(isRegisteredLocalRoot(store as never, root)).toBe(false);
-      expect(isRegisteredLocalRoot(store as never, install)).toBe(true);
-      expect(isRegisteredLocalRoot(store as never, project)).toBe(true);
+      expect(isRegisteredLocalRoot(store as never, root, undefined)).toBe(false);
+      expect(isRegisteredLocalRoot(store as never, install, undefined)).toBe(true);
+      expect(isRegisteredLocalRoot(store as never, project, undefined)).toBe(true);
       expect(keikoOwnRootRefused(state, "bind-correlation")).toBe(true);
       const lines = activityLog.events.filter((event) => event.op === "workspace.root.denied");
       expect(lines.map((line): unknown => line.extra?.reason)).toEqual([
@@ -209,6 +210,41 @@ describe("a place beside Keiko's data (#4847)", () => {
     expect(await insideKeikoDataFolderAsync(project)).toBe(false);
     expect(await insideKeikoDataFolderAsync(state)).toBe(true);
     expect(await insideKeikoDataFolderAsync(join(state, "nested"))).toBe(true);
+  });
+
+  it("records a refused restore of a data folder under the request that asked (#4847)", () => {
+    const { uiData } = layout();
+    const activityLog = createBufferedServerLogSink();
+    setServerLogger(createServerLogger({ sink: activityLog, level: "info" }));
+    try {
+      const store = { listProjects: (): { path: string }[] => [{ path: uiData }] };
+      const instances = {
+        getById: (): unknown => ({ workspaceKind: "folder", repositoryRoot: uiData }),
+      };
+      const view = folderView(store as never, instances as never, "folder-1", "restore-request");
+      expect(view).toEqual({ cause: "root-unregistered" });
+      const lines = activityLog.events.filter((event) => event.op === "workspace.root.denied");
+      expect(lines.map((line) => line.correlationId)).toEqual(["restore-request"]);
+    } finally {
+      resetServerLogger();
+    }
+  });
+
+  it("refuses the new target of a re-pointed data folder link and keeps refusing the old one", async () => {
+    const { root } = layout();
+    const first = join(root, "first-state");
+    const second = join(root, "second-state");
+    const link = join(root, "state-link");
+    for (const folder of [first, second]) mkdirSync(folder);
+    symlinkSync(first, link, "junction");
+    vi.stubEnv("KEIKO_STATE_DIR", link);
+    expect(pathDenialCause(first)).toBe("keiko-data-folder");
+    unlinkSync(link);
+    symlinkSync(second, link, "junction");
+    expect(pathDenialCause(second)).toBe("keiko-data-folder");
+    expect(await pathDenialCauseAsync(second)).toBe("keiko-data-folder");
+    // The running server still holds the databases it opened under the first target.
+    expect(pathDenialCause(first)).toBe("keiko-data-folder");
   });
 });
 

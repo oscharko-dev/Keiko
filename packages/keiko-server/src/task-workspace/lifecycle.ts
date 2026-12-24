@@ -585,7 +585,7 @@ async function activateSelection(
   ) =>
     activePointerStore.transaction(() => {
       admit();
-      if (ctx.deps.repositoryRegistered?.(current.repositoryRoot) === false)
+      if (ctx.deps.repositoryRegistered?.(current.repositoryRoot, request.correlationId) === false)
         throw new TaskWorkspaceError("MISSING_REPOSITORY", "Select a registered repository.");
       const activated = activate();
       assertBindableManagedPath(ctx, activated.instance);

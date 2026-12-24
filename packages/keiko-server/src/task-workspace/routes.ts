@@ -490,7 +490,7 @@ async function setAdmittedActiveWorkspace(
   request: SetActiveWorkspaceRequest,
 ): Promise<ActiveWorkspaceView> {
   const { workspaceId, acquireLock, correlationId } = request;
-  assertRepositoryRegistered(deps, workspaceId);
+  assertRepositoryRegistered(deps, workspaceId, correlationId);
   const target = deps.workspaceProvisioning?.getInstance(workspaceId);
   if (target?.executionLocation === "local")
     lifecycle.assertOwnFolder?.(target.repositoryRoot, request.placeChosen === true);
@@ -535,9 +535,16 @@ async function reserveStoredLocalSelection(
  * adding the repository brings it back, exactly as for a Local checkout or a folder. Selected, a run
  * started in it would register the repository again unasked (#4667).
  */
-function assertRepositoryRegistered(deps: UiHandlerDeps, workspaceId: string): void {
+function assertRepositoryRegistered(
+  deps: UiHandlerDeps,
+  workspaceId: string,
+  correlationId: string | undefined,
+): void {
   const instance = deps.workspaceProvisioning?.getInstance(workspaceId);
-  if (instance !== undefined && !isRegisteredLocalRoot(deps.store, instance.repositoryRoot)) {
+  if (
+    instance !== undefined &&
+    !isRegisteredLocalRoot(deps.store, instance.repositoryRoot, correlationId)
+  ) {
     throw new TaskWorkspaceError("MISSING_REPOSITORY", "Select a registered repository.");
   }
 }

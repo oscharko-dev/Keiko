@@ -299,9 +299,9 @@ import {
   recordWorkspaceRootDenied,
 } from "./workspace-root-denial-log.js";
 import { pathDenialCause, pathDenialReason } from "./files-deny.js";
-import { holdsKeikoDataFolder, insideProgramFolder, uiDbDataFolder } from "./launch-directory.js";
+import { holdsKeikoDataFolder, insideProgramFolder } from "./launch-directory.js";
 import { containsPath } from "@oscharko-dev/keiko-git";
-import { announceKeikoDataFolders } from "./keiko-data-folders.js";
+import { announceKeikoDataFolders, uiDatabaseFolder } from "./keiko-data-folders.js";
 import type { CodexSubscriptionProfileCoordinator } from "./coding-codex-subscription.js";
 import {
   assertUiDbOutsideProject,
@@ -3975,7 +3975,8 @@ function buildWorkspaceLifecycle(
   return createWorkspaceLifecycleService({
     ...binding,
     provisioning: args.provisioning,
-    repositoryRegistered: (root) => isRegisteredLocalRoot(args.uiStore, root),
+    repositoryRegistered: (root, correlationId) =>
+      isRegisteredLocalRoot(args.uiStore, root, correlationId),
   });
 }
 
@@ -5334,9 +5335,12 @@ function runtimePathFields(options: BuildHandlerDepsOptions): {
     options.activityLog ?? processServerLogSink(),
   );
   // Keiko's own data folders are never a workspace (#4847): the composition names the runtime state
-  // directory and the UI database folder it actually uses. `uiDbProjectOverlap` refuses a project in
-  // that folder at registration; naming it here also refuses it on every later read and binding.
-  announceKeikoDataFolders([resolveRuntimeStateDir(options.env), uiDbDataFolder(resolvedUiDbPath)]);
+  // directory it actually uses and the folder of its UI database, so a configured one is refused
+  // like the default.
+  announceKeikoDataFolders([
+    resolveRuntimeStateDir(options.env),
+    uiDatabaseFolder(resolvedUiDbPath),
+  ]);
   return { resolvedUiDbPath, runtimeConfigPath: localGatewayConfigPath(resolvedUiDbPath) };
 }
 
