@@ -574,7 +574,7 @@ function EndRunButton({
   const keys = END_KINDS[kind];
   return (
     <>
-      <Button variant="ghost" disabled={ending || runId === undefined} onClick={end}>
+      <Button size="sm" disabled={ending || runId === undefined} onClick={end}>
         {ending ? t(keys.pending) : t(keys.label)}
       </Button>
       {note === undefined ? null : <p className={styles.cmpMigrationNote}>{note}</p>}

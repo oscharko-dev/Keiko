@@ -1222,7 +1222,8 @@ describe("EmbeddingMigrationPanel", () => {
     expect(
       await screen.findByRole("button", { name: "Choose what happens to each pod" }),
     ).toBeVisible();
-    expect(screen.queryByText(/already in use/)).toBeNull();
+    // The notice is dropped by an effect of that same status, one render later.
+    await waitFor(() => expect(screen.queryByText(/already in use/)).toBeNull());
 
     fetchMock.mockResolvedValue(settled);
     rerender(<EmbeddingMigrationPanel onPodsChanged={onPodsChanged} overviewRevision={2} />);
