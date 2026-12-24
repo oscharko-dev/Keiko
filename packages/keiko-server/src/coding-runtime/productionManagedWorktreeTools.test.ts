@@ -1735,13 +1735,14 @@ describe("production managed worktree tools", () => {
   it("applies an edit of a resumed run, whose expiry already counts the pause", async () => {
     const input = baseEditAdmissionInput();
     const current = "export const value = 1;\n";
+    // What the real authority offers beside the two methods the facade is typed to use.
+    const resumed = Object.assign({}, input.authority, {
+      activeExpiresAt: (_runId: string, issuedAt: string): string =>
+        new Date(Date.parse(issuedAt) + 3 * 3_600_000).toISOString(),
+    });
     const facade = createProductionManagedWorktreeToolFacade({
       ...input,
-      authority: {
-        ...input.authority,
-        activeExpiresAt: (_runId: string, issuedAt: string) =>
-          new Date(Date.parse(issuedAt) + 3 * 3_600_000).toISOString(),
-      },
+      authority: resumed,
       secureWorkspaceTextRead: { readText: () => Promise.resolve({ ok: true, text: current }) },
       onRuntimeEvent: vi.fn(),
     });
