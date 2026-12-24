@@ -34,6 +34,7 @@ const TASK_MS = 480_000;
 const SEND_MS = 60_000;
 const SETTLE_MS = 2_500;
 const BUTTON_WAIT_MS = 15_000;
+const LATE_SEND_MS = 120_000;
 // A medium project: modules with a state each, their tests, and a second branch.
 const MODULES = 64;
 // How long the person is away in the middle of the day, when the machine that runs the lab does not say.
@@ -199,9 +200,9 @@ export function dayPlan(task) {
     steps = [...steps, ...work, ...(commit ? commitSteps(plan, tag, offered) : [])];
   };
   let step = 0;
-  plan.next = (result, { offered = new Set() } = {}) => {
+  plan.next = (result, { offered = new Set(), content } = {}) => {
     if (step === 0) prepare(offered);
-    else plan.results.push(summarise(result));
+    else plan.results.push(summarise(result, content));
     if (step >= steps.length) return undefined;
     const call = steps[step](result);
     step += 1;
@@ -223,14 +224,20 @@ function gitRecord({ git: record, verifiedCommit, draftDelivery } = {}) {
 const proposalOf = (result) => gitRecord(result ?? {})?.proposalId;
 
 /** Keiko's answer to a step in closed words: its state and, where it gives one, its reason. */
-function summarise(result) {
-  if (result === undefined) return "unreadable";
+function summarise(result, content) {
+  if (result === undefined) return inWords(content);
   const record = gitRecord(result) ?? {};
   const reason = result.reason ?? record.reason;
   return `${states(result.status, record)}${typeof reason === "string" ? `:${reason}` : ""}`.slice(
     0,
     80,
   );
+}
+
+// A native tool answers in plain text; its first line says whether it worked. Test data only.
+function inWords(content) {
+  if (typeof content !== "string" || content.trim() === "") return "unreadable";
+  return `text:${withoutPaths(content.trim().split("\n")[0]).slice(0, 70)}`;
 }
 
 // Keiko's envelope says "completed" also when the step inside was refused, so both are kept.
@@ -298,8 +305,8 @@ const SUPPORT =
   /support report|problem report|error report|fehlerbericht|create report|copy report/iu;
 
 // The send button follows the typed text after a moment; a person waits for it.
-async function clickSend(window, names) {
-  const deadline = Date.now() + BUTTON_WAIT_MS;
+async function clickSend(window, names, waitMs = BUTTON_WAIT_MS) {
+  const deadline = Date.now() + waitMs;
   do {
     for (const name of names) {
       const button = window.getByRole("button", { name }).first();
@@ -330,14 +337,17 @@ export async function sendInWindow(page, window, text) {
   );
   sent.catch(() => undefined);
   const names = [/^Start coding run$/u, /^Send( message)?$/u, /^Send follow-up/u, /^Continue/u];
+  const typed = Date.now();
   const clicked = await clickSend(window, names);
-  if (clicked === undefined) return { sent: false, buttons: await offered(window) };
+  const blockedMs = Date.now() - typed;
+  if (clicked === undefined) return refusedSend(window, names, blockedMs);
   try {
     const response = await sent;
     const body = (await response.json().catch(() => ({}))) ?? {};
     return {
       sent: true,
       clicked,
+      blockedMs,
       status: response.status(),
       runId: body.runId ?? body.snapshot?.runId,
       error: body.error?.code,
@@ -345,6 +355,31 @@ export async function sendInWindow(page, window, text) {
   } catch {
     return { sent: true, clicked, status: "no-request" };
   }
+}
+
+/**
+ * The send button stayed blocked. A person presses it all the same: the window then says why. After
+ * that the lab waits longer, to tell a button that is slow from one that stays shut.
+ */
+async function refusedSend(window, names, blockedMs) {
+  const arrow = window.locator("button.cmp-send").last();
+  await arrow.click({ force: true, timeout: SEND_MS }).catch(() => undefined);
+  await sleep(1_000);
+  const why = await arrow
+    .evaluate((button) => {
+      const id = button.getAttribute("aria-describedby");
+      return id === null ? "" : (document.getElementById(id)?.textContent ?? "");
+    })
+    .catch(() => "unread");
+  const began = Date.now();
+  const late = await clickSend(window, names, LATE_SEND_MS);
+  return {
+    sent: false,
+    why: withoutPaths(why).slice(0, 300),
+    blockedMs,
+    openedAfterMs: late === undefined ? "never" : blockedMs + (Date.now() - began),
+    buttons: await offered(window),
+  };
 }
 
 /** Answers the question a run asks the person in the window: the first option. */
@@ -592,6 +627,7 @@ async function restartKeiko(day) {
 /** The morning: everything after the first task happens in the window the first task opened. */
 export async function morning(day) {
   for (const entry of TASKS) await planned(day, entry);
+  if (process.env.KEIKO_DAY_ONLY === "followups") return;
   await step(day, "new-task", async () => (await startNewTask(day.window), {}));
   await planned(day, AFTER_NEW_TASK);
   await step(day, "coding-history-oldest", async () => {
@@ -607,6 +643,7 @@ export async function morning(day) {
 
 /** Red tests and their repair, then a long break and the work after it. */
 export async function afternoon(day) {
+  if (process.env.KEIKO_DAY_ONLY === "followups") return;
   for (const entry of [TESTS_FAIL, COMMIT_WHILE_RED, REPAIR]) await planned(day, entry);
   // Longer than the app session's idle limit; its own red when the window cannot send afterwards.
   await step(day, "long-break", () => longBreak(day));
