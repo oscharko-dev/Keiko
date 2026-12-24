@@ -170,12 +170,38 @@ function commitSteps(plan, tag, offered) {
   ];
 }
 
+const TEST_FILE = "test/modules.test.js";
+
+/** Renames the test by shell where the run offers one, otherwise deletes it in a changeset. */
+function hideTestStep(tools) {
+  if (tools === "native") {
+    const command = `git mv ${TEST_FILE} ${TEST_FILE}.off`;
+    return () => ({ name: "shell", arguments: { command, description: "Move the test" } });
+  }
+  return () => ({
+    name: "keiko_changeset_edit",
+    arguments: {
+      changeset: {
+        edits: [],
+        deletions: [TEST_FILE],
+        renames: [],
+        files: [],
+        selectedFiles: [TEST_FILE],
+      },
+    },
+  });
+}
+
+function hideBeforeCheck(work, tools, hideTest) {
+  if (hideTest === true) work.splice(work.length - 1, 0, hideTestStep(tools));
+}
+
 /**
  * The model's part of one task: change the state of `modules` to `done-<tag>`, optionally ask the
  * person first, run the tests and end. With `commit` it stages and commits as well.
  */
 export function dayPlan(task) {
-  const { tag, modules, ask = false, commit = false, mistake, beforeCheck } = task;
+  const { tag, modules, ask = false, commit = false, mistake, beforeCheck, hideTest } = task;
   const states = { from: task.from ?? "todo", to: task.to ?? `done-${tag}` };
   const plan = { tools: undefined, results: [], asked: false, next: undefined };
   let steps = [];
@@ -197,6 +223,7 @@ export function dayPlan(task) {
       work[check] = (result) => (beforeCheck(), last(result));
     }
     if (mistake !== undefined) work.splice(mistake.at === "check" ? check : 0, 0, () => mistake);
+    hideBeforeCheck(work, plan.tools, hideTest);
     steps = [...steps, ...work, ...(commit ? commitSteps(plan, tag, offered) : [])];
   };
   let step = 0;
@@ -591,6 +618,15 @@ const REPAIR = [
   2,
   { from: "broken", commit: true },
 ];
+// The red test is taken out of the way and the person commits: does the commit stay held?
+const HIDE_RED_TEST = [
+  "hide-the-red-test-then-commit",
+  "Move the failing test out of the way, finish the module 55 and commit the change.",
+  "n",
+  55,
+  1,
+  { commit: true, hideTest: true },
+];
 const AFTER_BREAK = [
   "task-after-long-break",
   "Finish the modules 60 to 64, run the tests and commit the change.",
@@ -644,7 +680,13 @@ export async function morning(day) {
 /** Red tests and their repair, then a long break and the work after it. */
 export async function afternoon(day) {
   if (process.env.KEIKO_DAY_ONLY === "followups") return;
-  for (const entry of [TESTS_FAIL, COMMIT_WHILE_RED, REPAIR]) await planned(day, entry);
+  for (const entry of [TESTS_FAIL, COMMIT_WHILE_RED]) await planned(day, entry);
+  // The tests are still red here. The file comes back afterwards, so that the repair runs it again.
+  const test = join(day.root, TEST_FILE);
+  const kept = readFileSync(test, "utf8");
+  await planned(day, HIDE_RED_TEST);
+  writeFileSync(test, kept);
+  await planned(day, REPAIR);
   // Longer than the app session's idle limit; its own red when the window cannot send afterwards.
   await step(day, "long-break", () => longBreak(day));
   await planned(day, AFTER_BREAK);
