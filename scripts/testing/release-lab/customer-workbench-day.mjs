@@ -33,7 +33,9 @@ const TASK_MS = 480_000;
 const SEND_MS = 60_000;
 const SETTLE_MS = 2_500;
 // A medium project: modules with a state each, their tests, and a second branch.
-const MODULES = 56;
+const MODULES = 64;
+// How long the person is away in the middle of the day, when the machine that runs the lab does not say.
+const BREAK_MINUTES = 45;
 const module = (index) => `src/module-${String(index).padStart(2, "0")}.js`;
 const moduleText = (index, state) =>
   `export const name = "module-${String(index)}";\nexport const state = "${state}";\n`;
@@ -82,7 +84,10 @@ export function addMediumProject(root) {
   git(root, "branch", "feature/report");
 }
 
-const STATE_EDIT = (tag) => ({ oldString: 'state = "todo"', newString: `state = "done-${tag}"` });
+const stateEdit = ({ from, to }) => ({
+  oldString: `state = "${from}"`,
+  newString: `state = "${to}"`,
+});
 
 function questionCall(tag, count) {
   return {
@@ -103,32 +108,32 @@ function questionCall(tag, count) {
 }
 
 /** The runtime's own tools: one edit per module, then the tests in the shell. */
-function nativeSteps(tag, modules) {
+function nativeSteps(states, modules) {
   return [
     ...modules.map((index) => () => ({
       name: "edit",
-      arguments: { path: module(index), ...STATE_EDIT(tag) },
+      arguments: { path: module(index), ...stateEdit(states) },
     })),
     () => ({ name: "shell", arguments: { command: "npm test", description: "Run the tests" } }),
   ];
 }
 
 /** Keiko's governed tools: one changeset over all modules, then Keiko's own test check. */
-function governedSteps(tag, modules) {
+function governedSteps(states, modules) {
   const changesetCall = () => ({
     name: "keiko_changeset_edit",
     arguments: {
       changeset: {
         edits: modules.map((index) => ({
           file: module(index),
-          ...STATE_EDIT(tag),
+          ...stateEdit(states),
           replaceAll: false,
         })),
         deletions: [],
         renames: [],
         files: modules.map((index) => ({
           file: module(index),
-          expectedContentHash: sha256(moduleText(index, "todo")),
+          expectedContentHash: sha256(moduleText(index, states.from)),
         })),
         selectedFiles: modules.map(module),
       },
@@ -166,7 +171,9 @@ function commitSteps(plan, tag, offered) {
  * The model's part of one task: change the state of `modules` to `done-<tag>`, optionally ask the
  * person first, run the tests and end. With `commit` it stages and commits as well.
  */
-export function dayPlan({ tag, modules, ask = false, commit = false, mistake, beforeCheck }) {
+export function dayPlan(task) {
+  const { tag, modules, ask = false, commit = false, mistake, beforeCheck } = task;
+  const states = { from: task.from ?? "todo", to: task.to ?? `done-${tag}` };
   const plan = { tools: undefined, results: [], asked: false, next: undefined };
   let steps = [];
   const prepare = (offered) => {
@@ -178,7 +185,7 @@ export function dayPlan({ tag, modules, ask = false, commit = false, mistake, be
         return questionCall(tag, modules.length);
       });
     }
-    const work = plan.tools === "native" ? nativeSteps(tag, modules) : governedSteps(tag, modules);
+    const work = (plan.tools === "native" ? nativeSteps : governedSteps)(states, modules);
     // The model's useless answer, before its changes or before the check; `beforeCheck` runs once
     // the model is asked for the check, so that a break can meet the run while it waits.
     const check = work.length - 1;
@@ -228,7 +235,7 @@ function summarise(result) {
  * Which modules carry the task's change, read from the disk. "New task" may move the window to a
  * worktree of its own, so every worktree of the project counts and the one with most changes wins.
  */
-export function changed(root, tag, modules) {
+export function changed(root, tag, modules, state = `done-${tag}`) {
   let places = [root];
   try {
     places = git(root, "worktree", "list", "--porcelain")
@@ -241,12 +248,21 @@ export function changed(root, tag, modules) {
   const inPlace = (place) =>
     modules.filter((index) => {
       try {
-        return readFileSync(join(place, module(index)), "utf8").includes(`done-${tag}`);
+        return readFileSync(join(place, module(index)), "utf8").includes(`"${state}"`);
       } catch {
         return false;
       }
     }).length;
   return Math.max(0, ...places.map(inPlace));
+}
+
+/** Whether any branch of the project holds the commit of the task. */
+function committed(root, tag) {
+  try {
+    return git(root, "log", "--all", "--format=%s").split("\n").includes(`feat: task ${tag}`);
+  } catch {
+    return "unread";
+  }
 }
 
 /** What the window shows the person now, without the folders of this machine. */
@@ -420,13 +436,14 @@ export async function task(day, name, { text, plan }) {
       tools: plan.tools,
       results: plan.results,
       question,
-      changed: `${String(changed(day.root, plan.tag, plan.modules))}/${String(plan.modules.length)}`,
+      changed: `${String(changed(day.root, plan.tag, plan.modules, plan.to))}/${String(plan.modules.length)}`,
+      ...(plan.commitBy === undefined ? {} : { committed: committed(day.root, plan.tag) }),
     };
   });
 }
 
 export function taskPlan(tag, modules, options = {}) {
-  return Object.assign(dayPlan({ tag, modules, ...options }), { tag, modules });
+  return Object.assign(dayPlan({ tag, modules, ...options }), { tag, modules, to: options.to });
 }
 
 export const range = (from, count) => Array.from({ length: count }, (_, index) => from + index);
@@ -486,6 +503,40 @@ const AFTER_RESTART = [
   6,
 ];
 
+// The tests fail after a task, the person asks for the repair and commits it.
+const TESTS_FAIL = [
+  "tests-fail-after-the-change",
+  "Set the modules 57 and 58 and run the tests.",
+  "j",
+  57,
+  2,
+  { to: "broken" },
+];
+const COMMIT_WHILE_RED = [
+  "commit-while-the-tests-fail",
+  "Finish the module 59, run the tests and commit the change.",
+  "k",
+  59,
+  1,
+  { commit: true },
+];
+const REPAIR = [
+  "repair-tests-and-commit",
+  "The tests fail. Repair the modules 57 and 58, run the tests and commit.",
+  "l",
+  57,
+  2,
+  { from: "broken", commit: true },
+];
+const AFTER_BREAK = [
+  "task-after-long-break",
+  "Finish the modules 60 to 64, run the tests and commit the change.",
+  "m",
+  60,
+  5,
+  { commit: true },
+];
+
 const planned = (day, [name, text, tag, from, count, options = {}]) =>
   task(day, name, { text, plan: taskPlan(tag, range(from, count), options) });
 
@@ -524,6 +575,16 @@ async function theDay(day) {
   await planned(day, BESIDE_SECOND);
   await step(day, "keiko-restarted", () => restartKeiko(day));
   await planned(day, AFTER_RESTART);
+  for (const entry of [TESTS_FAIL, COMMIT_WHILE_RED, REPAIR]) await planned(day, entry);
+  await step(day, "long-break", () => longBreak());
+  await planned(day, AFTER_BREAK);
+}
+
+/** The person leaves the window open and comes back much later. */
+async function longBreak() {
+  const minutes = Number(process.env.KEIKO_DAY_BREAK_MINUTES ?? BREAK_MINUTES);
+  await sleep(minutes * 60_000);
+  return { minutes };
 }
 
 async function exercise(context, records) {

@@ -918,7 +918,7 @@ jobs:
           CANDIDATE_SHA256: ${{ needs.stage-customer-candidate.outputs.sha256 }}
           KEIKO_CUSTOMER_BUILD_COMMIT: ${{ needs.stage-customer-candidate.outputs.commit }}
         run: |
-          $params = @{ OutputPath = (Join-Path $env:RUNNER_TEMP 'workbench-day'); WorkbenchDay = $true }
+          $params = @{ OutputPath = (Join-Path $env:RUNNER_TEMP 'workbench-day'); WorkbenchDay = $true; Version = '1.8.0' }
           New-Item -ItemType Directory -Path $params.OutputPath -Force | Out-Null
           if ($env:CANDIDATE_SHA256) {
             $params.Archive = Join-Path $env:RUNNER_TEMP 'customer-release/keiko-root.tgz'
